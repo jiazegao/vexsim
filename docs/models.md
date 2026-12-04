@@ -67,9 +67,17 @@ torque_out  = G * torque_core,   w_core = G * w_out,   G = 36 / 18 / 6 (red / gr
 - **Voltage mode (`move_voltage`).** Applies the commanded voltage, ±12 V, limited by the battery. By default it is **not speed-capped**, so 12 V spins about 13% past rated speed (113 rpm on the red cartridge).
   - **Unverified**, and the first thing to measure on a real robot (see below).
   - `motor.voltage_cap` holds voltage commands to that fraction of rated speed, as a firmware that caps them would (1.0: rated speed; 0, the default: no cap). The command still sets the voltage, but no more than the velocity loop would apply to hold the cap. A calibration session's free spin tells which a robot does ([calibration.md](calibration.md#collecting-and-fitting-a-session)).
-- **Position mode and hold.** A position P loop (15 /s) produces a velocity target, which feeds the velocity loop above. `HOLD` captures the position at the moment the motor stops, holds it within 1° under half of stall torque, and springs back after overshooting.
-- **Zero commands.** `move_voltage(0)` and `move_velocity(0)` stop the motor using its brake mode.
-  - The PROS docs state this for `brake()` and velocity 0. For voltage 0 it's an **assumption**, to be verified in Phase 7.
+- **Position mode and hold.** A position P loop (15 /s) produces a velocity target, which feeds the velocity loop above. `HOLD` captures the position at the moment the motor stops (`motor.hold_target`, below), holds it within 1° under half of stall torque, and springs back after overshooting.
+- **Zero commands.** `brake()` and `move_velocity(0)` stop the motor in its brake mode, as the PROS docs say. What `move_voltage(0)` (and `move(0)`) does is an **assumption**: nobody has measured it, and the sources don't agree. PROS 4's `motors.h` says `move_voltage` "will not respect brake modes", which would make every mode stop alike; vexide brakes with a 0 rpm velocity command, which fits any reading. `motor.zero_voltage` sets it:
+  - `brake_mode`, the default (what vexsim has always done): as the brake mode says, `HOLD` holding.
+  - `no_hold`: as the brake mode says, but `HOLD` only brakes.
+  - `short`: brakes, whatever the brake mode.
+  - `coast`: coasts, whatever the brake mode.
+
+  `motor.hold_target` says where `HOLD` holds: `command`, the default, where the motor was when it was stopped, pulling it back there; or `rest`, where it comes to rest (its speed estimate under 1% of its rated speed), braking until then. Both are the 5.5 W motor's settings too, unless `motor_5_5w.zero_voltage` or `motor_5_5w.hold_target` say otherwise. Every run and bench prints which it used, a run's record keeps them (the app shows them over the run), and a run's console says so the first time its code tells a motor in `HOLD` 0 V.
+  - It matters. Stopped by 0 V from 25 in/s, `full_omni_6m` comes to rest 0.37 in on in `HOLD` (after rolling 0.90 and being pulled back), 2.08 in in `BRAKE` and 6.96 in in `COAST`; from 60 in/s, 4.08, 6.63 and 36.82 in. Every LemLib 0.5.6 motion ends with `move(0)`, and 1239E's routines set their drive to `HOLD`, so their results assume `HOLD` holds after 0 V.
+  - Under `no_hold`, `HOLD` after 0 V stops as `BRAKE` does, while `brake()` in `HOLD` still holds: pushed with 30 N, it gives way 0.67 in where `BRAKE` gives way 14.6.
+  - A robot answers it: stop from 30 in/s by `move_voltage(0)` and by `brake()` in each mode, and push it by hand (the calibration program's T1, [PLAN.md section 20](../PLAN.md#20-motion-control-the-way-the-research-measures-it-phases-1824)). The default stays until one has.
 - **Brake modes:**
   - `COAST`: windings open, so zero current.
   - `BRAKE`: windings shorted, so back-EMF brakes the motor, with a time constant of about 0.13 s at typical loads.

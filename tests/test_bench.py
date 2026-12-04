@@ -1,6 +1,7 @@
 """Phase 6: scenarios, trials, metrics, the Monte-Carlo runner, and reports."""
 
 import copy
+import json
 import math
 
 import numpy as np
@@ -234,8 +235,15 @@ def test_report_and_cli(tmp_path, capsys):
     assert code == 0
     printed = capsys.readouterr().out
     assert "8 trials" in printed and "tracking wheels + IMU / RAMSETE" in printed
+    # what it assumed of what nobody has measured (21.1)
+    assumed = "motor.zero_voltage: brake_mode, motor.hold_target: command"
+    assert f"assuming {assumed} (not measured on a robot)" in printed
+    settings = json.loads((out / "bench.json").read_text(encoding="utf-8"))
+    assert settings["assumes"] == dict(item.split(": ") for item in assumed.split(", "))
+    assert settings["seeds"] == [0, 1] and settings["ambient_c"] == 25.0
     html = (out / "report.html").read_text(encoding="utf-8")
     assert "S-curve under a mid-path shove" in html and html.count("data:image/png;base64") == 6
+    assert assumed in html
     assert "push (0, 25) N for 0.3 s at 1.2 s" in html
     assert len((out / "trials.csv").read_text().splitlines()) == 9
     assert len(list(out.glob("worst_*.csv"))) == 4

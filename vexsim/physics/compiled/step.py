@@ -43,7 +43,7 @@ from vexsim.physics.compiled.views import (
     _release,
 )
 from vexsim.physics.mechanism import Mechanism
-from vexsim.physics.motor import CoreConstants, Motor55Spec, MotorSpec, V5Motor
+from vexsim.physics.motor import ZERO_VOLTAGE, CoreConstants, Motor55Spec, MotorSpec, V5Motor
 from vexsim.physics.power import PowerSystem
 from vexsim.physics.thermal import MotorThermal, Thermal55Spec, ThermalSpec
 
@@ -229,6 +229,7 @@ class Compiled:
                 v[at + M[name]] = getattr(motor.core, name)
             for name in SPEC:
                 v[at + M[name]] = getattr(motor.spec, name)
+            v[at + M["zero_voltage"]] = ZERO_VOLTAGE.index(motor.spec.zero_voltage)
             for name in THERMAL:
                 v[at + M[name]] = getattr(thermal.spec, name)
         self._supply()

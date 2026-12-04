@@ -386,7 +386,7 @@ test("marks a config's mistakes at their lines as you type", async ({ page }) =>
   await expect(page.getByTestId("config-editor")).toHaveCount(0);
 });
 
-test("a recorded run says which physics step made it", async ({ page }) => {
+test("a recorded run says which physics step made it, and what it assumed", async ({ page }) => {
   test.setTimeout(90_000);
   const runCount = async () => ((await (await page.request.get("/api/runs")).json()) as unknown[]).length;
   const before = await runCount();
@@ -397,10 +397,15 @@ test("a recorded run says which physics step made it", async ({ page }) => {
   await page.getByTestId("run").click();
   await expect.poll(runCount, { timeout: 60_000 }).toBe(before + 1);
   // the test server's computer has a compiler (the Build page's check needs one), so the
-  // run's worker took the compiled step; hovering over the run says so, with its command
-  const [newest] = (await (await page.request.get("/api/runs")).json()) as { physics: string }[];
+  // run's worker took the compiled step; hovering over the run says so, with its command,
+  // and what it assumed of what 0 V does (unmeasured: the defaults, as nothing overrides them)
+  const [newest] = (await (await page.request.get("/api/runs")).json()) as { physics: string; assumes: Record<string, string> }[];
   expect(newest.physics).toBe("compiled");
+  expect(newest.assumes).toEqual({ "motor.zero_voltage": "brake_mode", "motor.hold_target": "command" });
   await page.getByTestId("tab-runs").click();
   const run = page.getByTestId("open-run").first();
-  await expect(run).toHaveAttribute("title", /^vexsim run .*\n\nSimulated with the compiled physics step\n\nOpen this run/s);
+  await expect(run).toHaveAttribute(
+    "title",
+    /^vexsim run .*\n\nSimulated with the compiled physics step\n\nAssuming motor\.zero_voltage: brake_mode, motor\.hold_target: command \(not measured on a robot\)\n\nOpen this run/s,
+  );
 });

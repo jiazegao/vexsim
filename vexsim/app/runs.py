@@ -85,6 +85,9 @@ class RunRecord(BaseModel):
     # digit, so a record says which its numbers are. None: recorded before vexsim said,
     # or it ended before its first step.
     physics: Physics | None = None
+    # What it assumed of what nobody has measured: motor.zero_voltage and motor.hold_target
+    # (docs/models.md). None: recorded before vexsim said.
+    assumes: dict[str, str] | None = None
 
 
 def runs_root(workspace: str | Path) -> Path:
@@ -194,6 +197,7 @@ class TapeRecorder:
         console: list[str] = (),
         follow_start: float | None = None,
         physics: str | None = None,
+        assumes: dict[str, str] | None = None,
     ) -> RunRecord:
         """Write the run's folder (once) and return its record."""
         self.finished = True
@@ -208,6 +212,7 @@ class TapeRecorder:
             samples=len(self.samples),
             follow_start=None if follow_start is None else round(follow_start, 4),
             physics=physics or None,
+            assumes=assumes or None,
         )
         tape = {"scene": self.scene, "samples": self.samples, "events": self.events}
         with gzip.open(self.folder / "tape.json.gz", "wt", encoding="utf-8") as f:

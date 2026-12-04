@@ -66,6 +66,8 @@ def cmd_run(args: argparse.Namespace) -> int:
         error = sim.recorder.pose_error(mode) if sim.recorder is not None else None
         if error is not None and sim.reported_pose is not None:
             print(f"  the robot code's pose vs. the true one during {mode}: {error}")
+        said = ", ".join(f"{key}: {value}" for key, value in sim.assumptions.items())
+        print(f"  assuming {said} (not measured on a robot: docs/models.md)")
         if args.screenshot:
             from vexsim.viz.viewer import LiveSource, Viewer
 

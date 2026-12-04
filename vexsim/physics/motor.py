@@ -40,6 +40,39 @@ from vexsim.v5 import CARTRIDGE_FREE_RPM
 # 200 rpm, and the firmware treats it as green's (18:1, 900 ticks a turn).
 CARTRIDGE_RATIO = {"red": 36, "green": 18, "blue": 6, "5.5w": 18}
 
+# What a motor does when code commands it 0 V (move(0), move_voltage(0)), as
+# ``motor.zero_voltage`` says. Nobody has measured it (docs/models.md):
+#   brake_mode  stops as its brake mode says, HOLD holding (vexsim's assumption, the default)
+#   no_hold     stops as its brake mode says, but HOLD only brakes
+#   short       brakes, whatever its brake mode
+#   coast       coasts, whatever its brake mode
+# brake() and move_velocity(0) always stop as the brake mode says, as PROS documents.
+ZERO_VOLTAGE = ("brake_mode", "no_hold", "short", "coast")
+# Where HOLD holds, as ``motor.hold_target`` says:
+#   command  where the motor was when it was stopped, pulling back to it (the default)
+#   rest     where it comes to rest, braking until then
+HOLD_TARGET = ("command", "rest")
+# "rest": its speed estimate below this share of its rated speed
+REST_SPEED = 0.01
+
+
+def zero_volt_note(port: int, spec: MotorSpec) -> str:
+    """What a run's console says the first time its code tells a motor in HOLD 0 V."""
+    rule, at_rest = spec.zero_voltage, spec.hold_target == "rest"
+    does = {
+        "brake_mode": "brakes it, then holds it where it comes to rest"
+        if at_rest
+        else "holds it where it was when told, pulling it back there",
+        "no_hold": "brakes it without holding",
+        "short": "brakes it without holding",
+        "coast": "lets it coast",
+    }[rule]
+    return (
+        f"port {port} told 0 V in HOLD: vexsim {does} ({spec.group}.zero_voltage: {rule}"
+        f"{', hold_target: rest' if at_rest else ''}). What a real motor does isn't measured "
+        "(docs/models.md)"
+    )
+
 
 @dataclass(frozen=True)
 class MotorSpec:
@@ -69,11 +102,26 @@ class MotorSpec:
     # The most voltage the motor puts on its windings, whatever the battery gives and the
     # command asks (inf: the battery's)
     max_drive_v: float = math.inf
+    # What 0 V does, and where HOLD holds (ZERO_VOLTAGE, HOLD_TARGET)
+    zero_voltage: str = "brake_mode"
+    hold_target: str = "command"
+
+    # its settings that are one of a few words, not a number: what each can be
+    choices: ClassVar[dict[str, tuple[str, ...]]] = {
+        "zero_voltage": ZERO_VOLTAGE,
+        "hold_target": HOLD_TARGET,
+    }
 
     def __post_init__(self) -> None:
         group = self.group
+        for name, allowed in self.choices.items():
+            if getattr(self, name) not in allowed:
+                words = ", ".join(allowed)
+                raise ValueError(
+                    f"{group}.{name} must be one of {words}, got {getattr(self, name)!r}"
+                )
         for name, value in vars(self).items():
-            if name in ("coulomb_fraction", "voltage_cap", "max_drive_v"):
+            if name in ("coulomb_fraction", "voltage_cap", "max_drive_v") or name in self.choices:
                 continue
             if not (math.isfinite(value) and value > 0):
                 raise ValueError(f"{group}.{name} must be positive, got {value}")
@@ -209,6 +257,10 @@ class V5Motor:
         self._position_cmd = 0.0
         self._max_speed = self.rated_speed
         self._hold_target = 0.0
+        # Stopped by a 0 V command (it then stops as motor.zero_voltage says), or by brake(),
+        # move_velocity(0) or field control (as its brake mode says)
+        self._zero_volt_stop = False
+        self._hold_pending = False  # hold_target "rest": braking until it comes to rest
         self._integral_v = 0.0
         self._velocity_est = 0.0
         self._accel_est = 0.0
@@ -232,8 +284,25 @@ class V5Motor:
     def brake_mode(self, mode: BrakeMode) -> None:
         if mode is BrakeMode.HOLD and self._brake_mode is not BrakeMode.HOLD:
             self._hold_target = self.position
+            self._hold_pending = self.spec.hold_target == "rest"
             self._integral_v = 0.0
         self._brake_mode = BrakeMode(mode)
+
+    @property
+    def stopping(self) -> BrakeMode:
+        """How it stops while stopped: as its brake mode says, but after a 0 V command as
+        ``motor.zero_voltage`` says."""
+        mode = self._brake_mode
+        if not self._zero_volt_stop:
+            return mode
+        rule = self.spec.zero_voltage
+        if rule == "no_hold":
+            return BrakeMode.BRAKE if mode is BrakeMode.HOLD else mode
+        if rule == "short":
+            return BrakeMode.BRAKE
+        if rule == "coast":
+            return BrakeMode.COAST
+        return mode
 
     @property
     def current_limit_a(self) -> float:
@@ -252,7 +321,7 @@ class V5Motor:
 
     def set_voltage(self, volts: float) -> None:
         if volts == 0:
-            self.stop()
+            self._stop(zero_volts=True)
             return
         limit = self.spec.max_command_v
         self._enter(ControlMode.VOLTAGE)
@@ -272,8 +341,20 @@ class V5Motor:
         self._max_speed = min(cap, self.rated_speed)
 
     def stop(self) -> None:
-        if self._mode is not ControlMode.STOPPED:
+        """Stop as the brake mode says: brake(), move_velocity(0), field control."""
+        self._stop(zero_volts=False)
+
+    def _stop(self, zero_volts: bool) -> None:
+        stopped = self._mode is ControlMode.STOPPED
+        held = stopped and self.stopping is BrakeMode.HOLD
+        self._zero_volt_stop = zero_volts
+        # HOLD holds from when it starts holding: the stop, or a stop that holds after one
+        # that didn't (brake() after move(0) when 0 V doesn't hold)
+        if not stopped or (not held and self.stopping is BrakeMode.HOLD):
             self._hold_target = self.position
+            self._hold_pending = self.spec.hold_target == "rest"
+            if stopped:
+                self._integral_v = 0.0
         self._enter(ControlMode.STOPPED)
 
     def _enter(self, mode: ControlMode) -> None:
@@ -337,7 +418,7 @@ class V5Motor:
         v_bus = max(self.supply.bus_voltage, 0.0)
         v_drive = min(v_bus, self.spec.max_drive_v)  # a 5.5W motor's 8 V, else the battery's
         limited = False
-        if self._mode is ControlMode.STOPPED and self._brake_mode is BrakeMode.COAST:
+        if self._mode is ControlMode.STOPPED and self.stopping is BrakeMode.COAST:
             volts, current = 0.0, 0.0
         else:
             volts = min(max(self._drive_voltage(v_drive, dt), -v_drive), v_drive)
@@ -372,7 +453,12 @@ class V5Motor:
             return self._velocity_loop(
                 self._position_loop(self._position_cmd, self._max_speed), v_bus, dt
             )
-        if self._brake_mode is BrakeMode.HOLD:
+        if self.stopping is BrakeMode.HOLD:
+            if self._hold_pending:  # hold_target "rest"
+                if abs(self._velocity_est) > REST_SPEED * self.rated_speed:
+                    return 0.0  # braking until it comes to rest
+                self._hold_target, self._integral_v = self.position, 0.0
+                self._hold_pending = False
             return self._velocity_loop(
                 self._position_loop(self._hold_target, self.rated_speed), v_bus, dt
             )

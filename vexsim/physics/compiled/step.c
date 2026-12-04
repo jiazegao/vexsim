@@ -97,6 +97,18 @@ static double velocity_loop(double *m, double target, double v_bus, double dt) {
 	return command;
 }
 
+/* V5Motor.stopping: how a stopped motor stops */
+static int stopping(const double *m) {
+	int brake = (int)m[M_BRAKE_MODE];
+	if (m[M_ZERO_VOLT_STOP] == 0.0) return brake;
+	switch ((int)m[M_ZERO_VOLTAGE]) {
+	case ZERO_NO_HOLD: return brake == BRAKE_HOLD ? BRAKE_BRAKE : brake;
+	case ZERO_SHORT: return BRAKE_BRAKE;
+	case ZERO_COAST: return BRAKE_COAST;
+	default: return brake;
+	}
+}
+
 /* V5Motor._drive_voltage */
 static double drive_voltage(double *m, double v_bus, double dt) {
 	int mode = (int)m[M_MODE];
@@ -109,8 +121,15 @@ static double drive_voltage(double *m, double v_bus, double dt) {
 	if (mode == MODE_VELOCITY) return velocity_loop(m, m[M_VELOCITY_CMD], v_bus, dt);
 	if (mode == MODE_POSITION)
 		return velocity_loop(m, position_loop(m, m[M_POSITION_CMD], m[M_MAX_SPEED]), v_bus, dt);
-	if ((int)m[M_BRAKE_MODE] == BRAKE_HOLD)
+	if (stopping(m) == BRAKE_HOLD) {
+		if (m[M_HOLD_PENDING] != 0.0) { /* hold_target "rest" */
+			if (fabs(m[M_VELOCITY_EST]) > VEXSIM_REST_SPEED * m[M_RATED_SPEED])
+				return 0.0; /* braking until it comes to rest */
+			m[M_HOLD_TARGET] = m[M_POSITION], m[M_INTEGRAL_V] = 0.0;
+			m[M_HOLD_PENDING] = 0.0;
+		}
 		return velocity_loop(m, position_loop(m, m[M_HOLD_TARGET], m[M_RATED_SPEED]), v_bus, dt);
+	}
 	return 0.0; /* BRAKE: windings shorted */
 }
 
@@ -129,7 +148,7 @@ static double motor_update(double *m, double *b, double omega, double dt) {
 	w_core = omega * m[M_RATIO];
 	v_bus = py_max(b[R_BUS_VOLTAGE], 0.0);
 	v_drive = py_min(v_bus, m[M_MAX_DRIVE_V]); /* a 5.5W motor's 8 V, else the battery's */
-	if ((int)m[M_MODE] == MODE_STOPPED && (int)m[M_BRAKE_MODE] == BRAKE_COAST) {
+	if ((int)m[M_MODE] == MODE_STOPPED && stopping(m) == BRAKE_COAST) {
 		volts = 0.0, current = 0.0;
 	} else {
 		double i_limit;

@@ -7,7 +7,7 @@ from __future__ import annotations
 import zlib
 from pathlib import Path
 
-from vexsim.physics.motor import BrakeMode, ControlMode
+from vexsim.physics.motor import HOLD_TARGET, REST_SPEED, ZERO_VOLTAGE, BrakeMode, ControlMode
 
 MAX_DOF = 16  # the body's three and a gear group each
 MAX_WHEELS = 32
@@ -35,10 +35,11 @@ ROBOT: tuple[str | tuple[str, int], ...] = (
 MOTOR: tuple[str, ...] = (
     "position", "velocity", "current", "voltage", "torque", "power_in", "current_limited",
     "mode", "brake_mode", "voltage_cmd", "velocity_cmd", "position_cmd", "max_speed",
-    "hold_target", "integral_v", "velocity_est", "accel_est", "current_limit",
-    "supply_current_cap", "winding_c", "housing_c",
+    "hold_target", "zero_volt_stop", "hold_pending", "integral_v", "velocity_est", "accel_est",
+    "current_limit", "supply_current_cap", "winding_c", "housing_c",
     "sign", "dof", "gear",
     "ratio", "rated_speed",
+    "zero_voltage",  # its spec's motor.zero_voltage, as ZERO_VOLTAGE's index
     "resistance_ohm", "kt", "ke", "coulomb_nm", "viscous_nm_s", "smoothing_rad_s",
     "velocity_kp", "velocity_ki", "velocity_filter_s", "integral_gate", "position_kp",
     "voltage_cap", "max_drive_v",
@@ -87,6 +88,7 @@ COLUMN = {name: i for i, name in enumerate(WHEEL)}
 def layout_id() -> int:
     """A number for the tables as they are: a library built for other ones isn't used."""
     modes = [[m.name for m in enum] for enum in (ControlMode, BrakeMode)]
+    modes += [list(ZERO_VOLTAGE), list(HOLD_TARGET), [REST_SPEED]]
     tables = (ROBOT, MOTOR, MECHANISM, WHEEL, ARRAYS, MAX_DOF, MAX_WHEELS, MAX_OCV, modes)
     return zlib.crc32(repr(tables).encode())
 
@@ -121,6 +123,10 @@ def header() -> str:
         "/* V5Motor's control and brake modes */",
         "enum { " + ", ".join(f"MODE_{m.name}" for m in ControlMode) + " };",
         "enum { " + ", ".join(f"BRAKE_{m.name}" for m in BrakeMode) + " };",
+        '/* what 0 V does (motor.zero_voltage); "rest" (motor.hold_target): below this share',
+        " * of the rated speed */",
+        "enum { " + ", ".join(f"ZERO_{name.upper()}" for name in ZERO_VOLTAGE) + " };",
+        f"#define VEXSIM_REST_SPEED {REST_SPEED!r}",
         "",
         "/* the robot's NumPy arrays */",
         "typedef struct {",

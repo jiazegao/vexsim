@@ -2,16 +2,18 @@
 
 A key ``<group>.<name>`` replaces one scalar field of that group's spec
 dataclass, e.g. ``motor.free_current_a: 0.2``, ``battery.internal_resistance_ohm: 0.15``,
-``wheel.omni.lateral_mu: 0.08`` or ``field.wall_restitution: 0.1``. Sensor keys
+``wheel.omni.lateral_mu: 0.08`` or ``field.wall_restitution: 0.1``, or one of its few
+settings that are words, e.g. ``motor.zero_voltage: no_hold``. Sensor keys
 (``sensor.imu.scale_error``) apply on top of each sensor's noise preset. ``motor`` and
-``thermal`` are the 11W motor's; ``motor_5_5w`` and ``thermal_5_5w`` the 5.5W motor's.
+``thermal`` are the 11W motor's; ``motor_5_5w`` and ``thermal_5_5w`` the 5.5W motor's,
+but for the motor's words, which are both motors' unless ``motor_5_5w``'s say otherwise.
 """
 
 from __future__ import annotations
 
 import dataclasses
 import math
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -42,6 +44,31 @@ def scalar_fields(group: str) -> list[str]:
     return [f.name for f in dataclasses.fields(PARAM_GROUPS[group]) if f.type in ("float", float)]
 
 
+def choice_fields(group: str) -> dict[str, tuple[str, ...]]:
+    """The group's settings that are one of a few words, and what each can be."""
+    return dict(getattr(PARAM_GROUPS[group], "choices", {}))
+
+
+def config_assumptions(config: Any) -> dict[str, str]:
+    """``assumptions`` for a robot config (a RobotConfig), as a run of it uses them."""
+    sets = [*config.drivetrain.gearing.values(), *config.mechanisms.values()]
+    cartridges = {s.motor_cartridge(port) for s in sets for port in s.motors}
+    return assumptions(resolve_params(config.overrides), cartridges)
+
+
+def assumptions(params: PhysicsParams, cartridges: Iterable[str] = ()) -> dict[str, str]:
+    """The settings of what nobody has measured, as a run used them: ``motor.zero_voltage``
+    and ``motor.hold_target``, and the 5.5W motor's too where its motors are among
+    ``cartridges`` and say otherwise."""
+    said = {f"motor.{name}": getattr(params.motor, name) for name in choice_fields("motor")}
+    if "5.5w" in cartridges:
+        for name in choice_fields("motor_5_5w"):
+            value = getattr(params.motor_5_5w, name)
+            if value != said[f"motor.{name}"]:
+                said[f"motor_5_5w.{name}"] = value
+    return said
+
+
 def _is_number(value: Any) -> bool:
     return isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value)
 
@@ -54,10 +81,16 @@ def check_overrides(overrides: Mapping[str, Any]) -> list[tuple[str, str, str]]:
         group, _, name = key.rpartition(".")
         if group in PARAM_GROUPS:
             known = scalar_fields(group)
-            if name not in known:
-                problems.append(
-                    ("error", key, f"unknown {group} parameter; known: {', '.join(known)}")
-                )
+            choices = choice_fields(group)
+            if name in choices:
+                if value in choices[name]:
+                    per_group.setdefault(group, {})[name] = value
+                else:
+                    words = ", ".join(choices[name])
+                    problems.append(("error", key, f"must be one of {words}, got {value!r}"))
+            elif name not in known:
+                names = ", ".join([*known, *choices])
+                problems.append(("error", key, f"unknown {group} parameter; known: {names}"))
             elif not _is_number(value):
                 problems.append(("error", key, f"must be a number, got {value!r}"))
             else:
@@ -136,7 +169,12 @@ def resolve_params(overrides: Mapping[str, Any] | None = None) -> PhysicsParams:
     for key, value in overrides.items():
         group, _, name = key.rpartition(".")
         if group in PARAM_GROUPS:
-            values[group][name] = float(value)
+            values[group][name] = value if name in choice_fields(group) else float(value)
+    # What 0 V does is the firmware's: the 11W motor's settings are the 5.5W motor's too,
+    # unless its own say otherwise
+    for name in choice_fields("motor"):
+        if name in values["motor"]:
+            values["motor_5_5w"].setdefault(name, values["motor"][name])
     sensors = {
         group.removeprefix("sensor."): vals
         for group, vals in values.items()

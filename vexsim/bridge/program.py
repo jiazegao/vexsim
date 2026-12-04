@@ -306,7 +306,10 @@ class CppProgram:
             if verb == "M":
                 kind = cmd[2]
                 if kind == "v":
-                    motor.set_voltage(int(cmd[3]) / 1000.0)
+                    millivolts = int(cmd[3])
+                    motor.set_voltage(millivolts / 1000.0)
+                    if millivolts == 0:
+                        sim.zero_volts(abs(port), motor)
                 elif kind == "s":
                     motor.set_velocity(rpm_to_rad_s(float(cmd[3])))
                 elif kind == "p":

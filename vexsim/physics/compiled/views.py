@@ -100,6 +100,8 @@ SharedMotor = _view(
     },
     watched=("spec", "core", "thermal", "supply", "ratio", "rated_speed", "gear"),
     current_limited=_flag(M["current_limited"]),
+    _zero_volt_stop=_flag(M["zero_volt_stop"]),
+    _hold_pending=_flag(M["hold_pending"]),
     _mode=_choice(M["mode"], ControlMode),
     _brake_mode=_choice(M["brake_mode"], BrakeMode),
 )  # fmt: skip

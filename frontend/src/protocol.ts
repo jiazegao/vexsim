@@ -698,6 +698,7 @@ export interface RunRecord {
   kept?: boolean;
   follow_start?: number | null;
   physics?: "compiled" | "python" | null;
+  assumes?: Record<string, string> | null;
 }
 
 /** A run ended (finished, stopped, restarted, failed) and was recorded. */

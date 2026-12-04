@@ -85,10 +85,19 @@ export function madeBy(run: RunRecord): string | null {
   return null;
 }
 
-/** What hovering over a run in the history says: its command, what made it, what a click does. */
+/** What a run assumed of what nobody has measured (what 0 V does to a motor, where HOLD
+ * holds), as its record says. Null for a run recorded before vexsim said. */
+export function assumed(run: RunRecord): string | null {
+  const said = Object.entries(run.assumes ?? {});
+  if (said.length === 0) return null;
+  return `Assuming ${said.map(([key, value]) => `${key}: ${value}`).join(", ")} (not measured on a robot)`;
+}
+
+/** What hovering over a run in the history says: its command, what made it, what it
+ * assumed, what a click does. */
 export function runTitle(run: RunRecord): string {
   const made = madeBy(run);
-  return [run.command, made && `Simulated with ${made}`, "Open this run to play it back"].filter(Boolean).join("\n\n");
+  return [run.command, made && `Simulated with ${made}`, assumed(run), "Open this run to play it back"].filter(Boolean).join("\n\n");
 }
 
 /** A recording with a new name (and label). */

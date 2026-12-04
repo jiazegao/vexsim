@@ -6,6 +6,7 @@ import base64
 import csv
 import html
 import io
+import json
 import math
 import os
 import re
@@ -201,12 +202,24 @@ def _worst_case_chart(result: BenchResult, trials: dict) -> bytes:
 # --- report -------------------------------------------------------------------------------------
 
 
+def describe_assumptions(assumes: dict[str, str]) -> str:
+    """``motor.zero_voltage: brake_mode, motor.hold_target: command``."""
+    return ", ".join(f"{key}: {value}" for key, value in assumes.items()) or "not recorded"
+
+
+def write_settings(path: Path, result: BenchResult) -> Path:
+    """bench.json: how the trials beside it were run (the scenario, seeds, assumptions)."""
+    path.write_text(json.dumps(result.settings(), indent=2) + "\n", encoding="utf-8")
+    return path
+
+
 def write_report(result: BenchResult, out_dir: str | Path, *, worst_cases: bool = True) -> Path:
     """Write trials.csv, summary.csv, worst-case telemetry, charts/*.png and report.html."""
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     write_csv(out / "trials.csv", result.rows)
     write_csv(out / "summary.csv", _flat_summary(result))
+    write_settings(out / "bench.json", result)
 
     s = result.loaded.scenario
     tolerance = getattr(s.task, "tolerance_in", None)
@@ -328,6 +341,7 @@ def _html(result: BenchResult, charts: list[tuple[str, bytes | None]], worst_htm
         ("varies per seed", "; ".join(randomized)),
         ("disturbances", disturbances),
         ("time limit", f"{s.time_limit_s:g} s"),
+        ("assuming (not measured on a robot)", html.escape(describe_assumptions(result.assumes))),
     ]
     settings_html = "".join(f"<tr><th>{k}</th><td>{v}</td></tr>" for k, v in settings)
     command = (

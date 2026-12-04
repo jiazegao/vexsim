@@ -38,7 +38,8 @@ from vexsim.devices.devices import ImuDevice
 from vexsim.devices.suite import SensorSuite
 from vexsim.physics.arena import Arena
 from vexsim.physics.field import Walls
-from vexsim.physics.params import resolve_params
+from vexsim.physics.motor import BrakeMode, V5Motor, zero_volt_note
+from vexsim.physics.params import assumptions, resolve_params
 from vexsim.physics.robot import Robot
 from vexsim.physics.world import PRIORITY_CONTROL, PRIORITY_RECORD, World
 from vexsim.runtime.drawing import Drawings, Pen
@@ -214,6 +215,9 @@ class Simulation:
                 boundary = self.arena = Arena.of(self.field, params.field)
         robot = Robot(config, params=params, pose=si_start, battery_soc=battery_soc, walls=boundary)
         self.robot = self.world.add_system(robot)
+        # what it assumes of what nobody has measured (motor.zero_voltage, motor.hold_target)
+        cartridges = {motor.cartridge for motor in robot.motors.values()}
+        self.assumptions: dict[str, str] = assumptions(params, cartridges)
         if self.arena is not None:
             self.arena.robots.append(robot)
             self.world.add_system(self.arena)  # pieces move after the robot
@@ -236,6 +240,7 @@ class Simulation:
         self.lcd: dict[int, str] = {}  # brain screen lines (pros::lcd) from native programs
         self.controller_screen: dict[int, str] = {}
         self.reported_pose: Pose | None = None  # the robot code's own estimate, if it reports one
+        self._zero_volt_noted: set[str] = set()  # the motor kinds told 0 V in HOLD so far
         self._echo = echo
         # what the robot code drew on the field
         self.drawings = Drawings(warn=self.log, enabled=drawings)
@@ -302,6 +307,14 @@ class Simulation:
         self.console.append(line)
         if self._echo is not None:
             self._echo(line)
+
+    def zero_volts(self, port: int, motor: V5Motor) -> None:
+        """The robot code told the motor on ``port`` 0 V. The first time it does that to a
+        motor (of a kind) in HOLD, the console says what vexsim assumes that does."""
+        group = motor.spec.group
+        if motor.brake_mode is BrakeMode.HOLD and group not in self._zero_volt_noted:
+            self._zero_volt_noted.add(group)
+            self.log(zero_volt_note(port, motor.spec))
 
     # --- localization ----------------------------------------------------------------------
 

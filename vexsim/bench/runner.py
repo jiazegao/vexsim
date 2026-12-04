@@ -17,6 +17,7 @@ import numpy as np
 from vexsim.bench.scenario import LoadedScenario, load_scenario
 from vexsim.bench.trial import ROBOT_CODE, available_localizers, run_trial
 from vexsim.config.loader import load_robot
+from vexsim.physics.params import config_assumptions, resolve_params
 from vexsim.workers import default_workers, process_pool
 
 # Metrics summarized per combination, with how to read them.
@@ -34,6 +35,15 @@ SUMMARY_METRICS = [
     ("peak_motor_temp_c", "peak motor temperature (C)"),
     ("wall_contacts", "wall contacts"),
 ]
+
+
+def _version() -> str:
+    from importlib.metadata import PackageNotFoundError, version
+
+    try:
+        return version("vexsim")
+    except PackageNotFoundError:
+        return "unknown"
 
 
 @lru_cache(maxsize=8)
@@ -61,6 +71,25 @@ class BenchResult:
     workers: int = 1
     executables: dict[str, str] = field(default_factory=dict)  # PROS-project controllers, built
     pairs: list[tuple[str, str]] | None = None  # (localizer, controller) combinations run
+    # what its trials assumed of what nobody has measured (motor.zero_voltage, ...)
+    assumes: dict[str, str] = field(default_factory=dict)
+    ambient_c: float = math.nan  # the motors' surroundings, as the robot's config has them
+
+    def settings(self) -> dict:
+        """What bench.json says of how the trials were run, beside trials.csv."""
+        s = self.loaded.scenario
+        return {
+            "vexsim-bench": 1,
+            "scenario": s.name,
+            "scenario_path": str(self.scenario_path),
+            "seeds": self.seeds,
+            "combinations": [list(c) for c in self.combos()],
+            "assumes": self.assumes,
+            "ambient_c": self.ambient_c,
+            "workers": self.workers,
+            "wall_time_s": round(self.wall_time_s, 1),
+            "vexsim": _version(),
+        }
 
     def combos(self) -> list[tuple[str, str]]:
         if self.pairs is not None:
@@ -171,4 +200,6 @@ def run_bench(
         workers=workers,
         executables=executables,
         pairs=pairs,
+        assumes=config_assumptions(config),
+        ambient_c=resolve_params(config.overrides).thermal.ambient_c,
     )

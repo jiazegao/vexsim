@@ -44,6 +44,7 @@ def _device(sim: Simulation, port: int, kind: type):
 
 class Motor:
     def __init__(self, sim: Simulation, port: int):
+        self._sim = sim
         self._device: MotorDevice = _device(sim, port, MotorDevice)
         self.port = abs(port)
         self._sign = -1.0 if port < 0 else 1.0
@@ -55,6 +56,8 @@ class Motor:
 
     def move_voltage(self, millivolts: float) -> None:
         self._device.motor.set_voltage(self._sign * millivolts / 1000.0)
+        if millivolts == 0:
+            self._sim.zero_volts(self.port, self._device.motor)
 
     def move_velocity(self, rpm: float) -> None:
         self._device.motor.set_velocity(self._sign * rpm_to_rad_s(rpm))

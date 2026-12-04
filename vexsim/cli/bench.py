@@ -43,9 +43,12 @@ def cmd_bench(args: argparse.Namespace) -> int:
     except ValueError as exc:
         print(f"error: {exc}")
         return EXIT_INVALID
+    from vexsim.bench.report import describe_assumptions
+
     print(
         f"\n{result.loaded.scenario.name}: {len(result.rows)} trials in {result.wall_time_s:.0f} s"
     )
+    print(f"  assuming {describe_assumptions(result.assumes)} (not measured on a robot)")
     width = max(len(f"{e['localizer']} / {e['controller']}") for e in result.summary())
     print(
         f"  {'localizer / controller':<{width}}  success  final error mean/p95  loc error mean/p95"
@@ -63,10 +66,11 @@ def cmd_bench(args: argparse.Namespace) -> int:
 
         path = write_report(result, out, worst_cases=not args.no_worst)
     except ModuleNotFoundError:
-        from vexsim.bench.report import write_csv
+        from vexsim.bench.report import write_csv, write_settings
 
         out.mkdir(parents=True, exist_ok=True)
         path = write_csv(out / "trials.csv", result.rows)
+        write_settings(out / "bench.json", result)
         print('note: install the viz extra for the HTML report: pip install -e ".[viz]"')
     print(f"wrote {path}")
     return EXIT_OK
