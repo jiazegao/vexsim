@@ -20,6 +20,9 @@ dev = [
     "ruff>=0.5",
     # the UI's server, for its tests (Starlette's TestClient runs on httpx2)
     "fastapi>=0.115",
+    # FastAPI 0.165 calls OpenTelemetry's get_logger() as 1.45 has it, and 1.46 changed it
+    # (every request fails): until FastAPI follows
+    "opentelemetry-api<1.46",
     "uvicorn>=0.30",
     "websockets>=13",
     "httpx2>=2",
@@ -31,6 +34,7 @@ viz = [
 # `vexsim ui`: the browser app (its page is prebuilt into vexsim/ui/static)
 ui = [
     "fastapi>=0.115",
+    "opentelemetry-api<1.46",  # (as in dev, above)
     "uvicorn>=0.30",
     "websockets>=13",
 ]
