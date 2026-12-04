@@ -1,0 +1,132 @@
+"""25.0: the MCL review's numbers over 1239E's MCL logs (vexsim.mclstats, vexsim mcl-stats),
+computed alike for a real robot's log and a simulated one's."""
+
+from __future__ import annotations
+
+import json
+import math
+
+import numpy as np
+import pytest
+
+from tests.conftest import ROOT
+from vexsim.cli import main
+from vexsim.mcllog import MclLog, parse
+from vexsim.mclstats import TARGETS, TeamMap, stats
+
+
+def cast(x, y, degrees, pins_off=0, bases_scored=0, face=67.4):
+    distance, kind = TeamMap(stack_face=face).cast(
+        np.array([x], float), np.array([y], float), np.array([math.radians(degrees)]),
+        np.array([pins_off]), np.array([bases_scored]),
+    )  # fmt: skip
+    return round(float(distance[0]), 3), TARGETS[int(kind[0])]
+
+
+def test_the_map_is_the_teams_as_mcl_reads_it():
+    assert cast(60, 0, 0) == (10.2, "wall")  # the right wall at 70.2
+    assert cast(60, 23.5, 0) == (7.4, "stack")  # a wall stack's face, 2.8 in off the wall
+    assert cast(60, 23.5, 0, face=68.0) == (8.0, "stack")  # as in the code of logs 99-110
+    assert cast(60, 58, 0) == (6.5, "loader")
+    assert cast(0, -10, 90) == (8.406, "pole")  # the high center base; the low one unseen
+    assert cast(0, 10, 90) == (13.5, "pin")  # the pin at (0, 23.5), a 4 in cross (its arm
+    # along the ray is parallel to it: no hit, as in the team's code)
+    assert cast(0, 10, 90, pins_off=1 << 8) == (60.2, "wall")  # picked up: off the map
+    assert cast(30, 23.5, 0) == (37.4, "stack")  # past the unscored alliance base at (47, 23.5)
+    assert cast(30, 23.5, 0, bases_scored=1 << 2) == (14.5, "alliance base")
+    assert cast(-30, 23.5, 180) == (14.5, "neutral base")  # every sensor sees them
+
+
+MOUNT = 2.0  # each made-up sensor sits this far ahead of the pose, pointing forward
+
+
+def log_text(n=40, *, step=0.5, extra_mcl=0.0) -> str:
+    """A robot driving +x from (20, 10), each update about ``step`` (faster and slower by a
+    third, so a delay would show), logging four sensors: one reads
+    the wall right (used), one nothing, one the lift 150 mm away, one 5 in short (used).
+    Nothing of the map stands between y = 10 and the wall."""
+    lines = []
+    xs = [20.0]
+    for i in range(1, n):
+        xs.append(xs[-1] + step * (1 + math.sin(i / 3) / 3))
+    for i in range(n):
+        x = xs[i]
+        before = xs[max(i - 1, 0)]  # the rays start from the estimate before
+        ox = before + MOUNT
+        wall_mm = round((70.2 - ox) * 25.4)
+        short_mm = round((70.2 - ox - 5) * 25.4)
+        lines += [
+            f"{wall_mm},{ox},10,0,63,90,0,0",
+            f"9999,{ox},10,0,0,-1,0,2",
+            f"150,{ox},10,0,10,11,0,2",
+            f"{short_mm},{ox},10,0,40,-1,0,0",
+            f"{x},10",
+            f"{1.0 + 0.03 * i:.3f}",
+            f"{x + extra_mcl * (i % 2)},10,0",
+        ]
+        moved = x - xs[max(i - 1, 0)]
+        stats_line = [1.0, 1.0, x, 10, 90, 16.7, 0, 0, moved, 0, 0, 0, 0, 0,
+                      "nan" if i == 7 else 900, int(i % 10 == 0), int(i == 7), 2048, 0.35, 0,
+                      0, 1, 0, 4.0]  # fmt: skip
+        lines.append(",".join(map(str, stats_line)))
+    return "\n".join(lines) + "\n"
+
+
+def test_the_numbers_over_a_log():
+    found = stats([MclLog("made-up", parse(log_text()))])
+    sensor, filter_ = found["pooled"]["sensor"], found["pooled"]["filter"]
+    assert sensor["nothing_pct"] == 25.0 and sensor["nothing_size_minus1_pct"] == 100.0
+    assert sensor["nothing_confidence_0_pct"] == 100.0
+    assert sensor["close_confidence_10_pct"] == 100.0  # the lift, 150 mm away
+    assert sensor["in_range_size_minus1_pct"] == pytest.approx(100 / 3, abs=0.01)
+    # of 39 moves by 3 sensors in range, the lift repeats every time, and the other two once,
+    # between the first two updates (their rays start from the same estimate)
+    assert sensor["repeats_while_moving_pct"] == pytest.approx(100 * 41 / 117, abs=0.01)
+    assert filter_["used_per_update"] == 2.0
+    assert filter_["used_off_map_pct"] == 50.0  # the reading 5 in short of the wall
+    assert filter_["used_wall_short_pct"] == 50.0 and filter_["used_wall_long_pct"] == 0.0
+    assert filter_["jitter_rms_in"] == 0.0 and filter_["jumps_over_1in_pct"] == 0.0
+    assert filter_["lag_ms"]["median"] == 0.0  # the estimate is odometry's, no later
+    assert filter_["collapses"] == 1 and filter_["particles"] == 2048
+    assert filter_["resamples_per_s"] == pytest.approx(4 / 1.17, abs=0.01)
+    assert filter_["period_ms"]["median"] == pytest.approx(30.0)
+    assert filter_["compute_ms"] == {"median": 4.0, "max": 4.0}
+    # MCL moving its estimate an inch more than odometry every other update: jitter, jumps
+    jumpy = stats([MclLog("jumpy", parse(log_text(extra_mcl=1.2)))])["pooled"]["filter"]
+    assert jumpy["jitter_rms_in"] == pytest.approx(1.2) and jumpy["jumps_over_1in_pct"] == 100.0
+
+
+def test_parked_repeats_count_once():
+    still = stats([MclLog("still", parse(log_text(step=0.0)))])["pooled"]
+    assert still["filter"]["used_per_update"] == 2.0  # used every update...
+    assert still["sensor"]["repeats_while_moving_pct"] is None  # (it never moved)
+    # ...but its two readings counted once: one on the map, one 5 in short
+    assert still["filter"]["used_off_map_pct"] == 50.0
+
+
+def test_mcl_stats_prints_and_writes_them(tmp_path, capsys):
+    (tmp_path / "mcl_log1.1239e").write_text(log_text())
+    out = tmp_path / "stats.json"
+    assert main(["mcl-stats", str(tmp_path / "mcl_log1.1239e"), "--json", str(out)]) == 0
+    printed = capsys.readouterr().out
+    assert "1 log(s), 40 updates over 1.2 s, 160 readings" in printed
+    assert "used_off_map_pct             50.0" in printed
+    assert json.loads(out.read_text())["pooled"]["filter"]["used_per_update"] == 2.0
+    assert main(["mcl-stats", str(tmp_path / "nothing.1239e")]) == 1
+
+
+def test_what_older_logs_dont_have_is_unknown(capsys):
+    """Logs from before 11/29 (a reading and a ray a sensor, no stats line) score what they
+    have: what MCL used, the confidence and the filter's stats are unknown, not zero."""
+    log = MclLog.read(ROOT / "examples" / "logs" / "left40_simulated.1239e")
+    found = stats([log, MclLog("made-up", parse(log_text()))])
+    assert found["pooled"]["formats"] == [4, 8]
+    old, new = found["each"]
+    assert old["used_per_update"] is None and old["used_off_map_pct"] is None
+    assert new["used_per_update"] == 2.0
+    alone = stats([log])["pooled"]
+    assert alone["sensor"]["nothing_pct"] > 0
+    assert alone["sensor"]["nothing_confidence_0_pct"] is None
+    assert alone["filter"]["resamples_per_s"] is None and alone["filter"]["collapses"] is None
+    assert main(["mcl-stats", str(ROOT / "examples" / "logs" / "left40_simulated.1239e")]) == 0
+    assert "nothing_confidence_0_pct     -" in capsys.readouterr().out

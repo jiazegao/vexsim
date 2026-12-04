@@ -10,6 +10,7 @@ from __future__ import annotations
 from vexsim.cli.analysis import (
     add_analysis,
     cmd_drift,
+    cmd_mcl_stats,
     cmd_motor_curves,
     cmd_odometry,
     cmd_validate_config,
@@ -82,6 +83,7 @@ __all__ = [
     "cmd_validate_config",
     "cmd_motor_curves",
     "cmd_drift",
+    "cmd_mcl_stats",
     "cmd_odometry",
     "add_analysis",
     "cmd_build",

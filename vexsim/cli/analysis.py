@@ -133,6 +133,43 @@ def cmd_odometry(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def cmd_mcl_stats(args: argparse.Namespace) -> int:
+    import json
+    from pathlib import Path
+
+    from vexsim.mcllog import MclLog, MclLogError
+    from vexsim.mclstats import TeamMap, stats
+
+    try:
+        logs = [MclLog.read(path) for path in args.logs]
+    except MclLogError as exc:
+        print(f"error: {exc}")
+        return EXIT_INVALID
+    found = stats(logs, team_map=TeamMap(stack_face=args.stack_face))
+    pooled = found["pooled"]
+    print(f"{found['logs']} log(s), {pooled['updates']} updates over {pooled['seconds']} s, "
+          f"{pooled['readings']} readings (-: not in the logs)")  # fmt: skip
+
+    def shown(value):
+        return "-" if value is None else value
+
+    for part in ("sensor", "filter"):
+        print(f"{part}:")
+        for key, value in pooled[part].items():
+            if isinstance(value, dict):
+                value = ", ".join(f"{k} {shown(v)}" for k, v in value.items())
+            print(f"  {key:<28} {shown(value)}")
+    if len(found["each"]) > 1:
+        print("each log: updates, used per update, used off the map (%), lag (ms)")
+        for row in found["each"]:
+            print(f"  {row['log']:<22} {row['updates']:>6} {shown(row['used_per_update'])!s:>6} "
+                  f"{shown(row['used_off_map_pct'])!s:>7} {shown(row['lag_ms'])!s:>6}")  # fmt: skip
+    if args.json:
+        Path(args.json).write_text(json.dumps(found, indent=1) + "\n", encoding="utf-8")
+        print(f"wrote {args.json}")
+    return EXIT_OK
+
+
 def add_analysis(sub) -> None:
     """The parser's commands: validate-config, motor-curves, drift, odometry."""
     p = sub.add_parser(
@@ -145,6 +182,22 @@ def add_analysis(sub) -> None:
     p.add_argument("--strict", action="store_true", help="treat warnings as failures")
     p.add_argument("-q", "--quiet", action="store_true", help="print only problems and the result")
     p.set_defaults(func=cmd_validate_config)
+
+    p = sub.add_parser(
+        "mcl-stats",
+        help="what MCL logs say of the distance sensors and the filter (1239E's log format)",
+        description=(
+            "The MCL review's numbers (docs/research/1239e_mcl_sensor_packet.md, section 2) over "
+            "1239E's MCL logs, real or simulated alike: what nothing reads as, confidence close "
+            "up, sizes, repeats, sensors used per update, used readings off the team's map, the "
+            "estimate's lag and jitter against odometry, ESS, resamples, compute and the loop."
+        ),
+    )
+    p.add_argument("logs", nargs="+", help="mcl_log<N>.1239e files")
+    p.add_argument("--stack-face", type=float, default=67.4,
+                   help="the wall stacks' face in the map (68.0 for logs 99-110)")  # fmt: skip
+    p.add_argument("--json", help="also write the numbers to this JSON file")
+    p.set_defaults(func=cmd_mcl_stats)
 
     p = sub.add_parser(
         "motor-curves",

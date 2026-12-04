@@ -1076,6 +1076,12 @@ Options: `--script gentle|aggressive`, `--noise`, `--seed`, `--out`, `--csv`.
 
 ![Odometry baselines on the aggressive drive](docs/img/odometry_aggressive.png)
 
+**`vexsim mcl-stats`** scores MCL logs in team 1239E's format, a real robot's and a simulated one's alike, with the numbers the team's MCL review used ([docs/research/1239e_mcl_sensor_packet.md](docs/research/1239e_mcl_sensor_packet.md), section 2). For the sensors: how they report nothing, confidence close up, object sizes, readings repeated while the robot moved. For the filter: how many readings MCL used each update, and how many of those the team's own map can't explain (more than 3 in from what their ray should read, walls short or long); the estimate's lag behind odometry, its jitter and its jumps; the particles' effective sample size, resamples, compute time and the loop's period:
+```
+vexsim mcl-stats card/mcl_log*.1239e --json stats.json
+```
+Logs from before 11/29 have no confidence, sizes or filter stats: those print as `-`. `--stack-face` moves the wall stacks' face in the map (68.0 for the code of logs 99–110).
+
 ---
 
 ## 11. Benchmarking algorithms: `vexsim bench`
@@ -1419,6 +1425,7 @@ vexsim/
 | `v5.py` | V5 constants: 21 smart ports, cartridge speeds (100/200/600 rpm, and the 5.5 W motor's 200), ±12000 mV, 11 W and 5.5 W per motor, the 88 W motor budget, the 18 in starting size. |
 | `geometry.py` | Robot shapes: `Outline`, the union of rectangles, circles and polygons. Its outside edge exactly (segments and arcs, holes included), inside tests, signed distances, the contacts of discs (`discs`: a circle in a notch touches both sides), how far it reaches, bounds, area and moments (Green's theorem), overlap with a convex polygon, and loops to draw. `polygon_problem` says what's wrong with an outline. |
 | `mcllog.py` | MCL logs as 1239E's code writes them: `parse` reads the updates (each sensor's reading and ray, the particles, the time, the estimate and its spread), `MclLog` gives a log's path to follow, its summary, and each update as drawings. |
+| `mclstats.py` | The MCL review's numbers over 1239E's MCL logs (`vexsim mcl-stats`): `stats` pools the logs' sensor readings and filter updates, and `TeamMap` casts their rays on the team's map as its MCL does (walls, wall stacks, loaders, the bases, the pins and the pole, with what's scored or picked up) to find the readings it can't explain. |
 | `workers.py` | `process_pool`: worker processes for the benchmark, the calibration fit and sweeps, each of which exits when the process that made the pool ends (a cancelled job's workers don't go on simulating for nobody). |
 
 ### `config/`: robot and field configs
