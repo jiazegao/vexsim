@@ -63,14 +63,20 @@ pros::Task* liftMacroTask = nullptr;
 float liftTargetHeight = 0.0;
 std::atomic<bool> liftResetting{false};  // true while lift drives to bottom
 std::atomic<bool> liftResetAbort{false}; // set by driver (R1/R2) to cancel a reset
-constexpr float LIFT_GEAR_RATIO = 84.0 / 12.0;  // 12:84 gearing -> 7 motor deg per lift-arm deg
+float liftMaxSpeed = 127.0f;
 void initLiftPID() {
+
+    if (bothLiftMotorsInstalled()) {
+		liftPID.kP = 1.5;
+		liftPID.kD = 1.5;
+	}
+
     liftMacroTask = new pros::Task ([](){
         bool wasEnabled = false;
         while (true) {
             bool active = enableLiftPID && !liftResetting;
             if (active) {
-                float error = std::fmax(-60.0, liftTargetHeight*LIFT_GEAR_RATIO - liftMotors.get_position_all()[0]);
+                float error = std::fmax(-60.0, liftTargetHeight - liftMotors.get_position_all()[0]);
                 if (!wasEnabled) {            // just took over: clear integral, no derivative kick
                     liftPID.reset();
                     liftPID.prevError = error;
@@ -78,6 +84,7 @@ void initLiftPID() {
                 float output = liftPID.update(error);
                 // hardstop: never push up past max height
                 if (output > 0 && liftMotors.get_position_all()[0] >= LIFT_MAX_MOTOR_DEG) output = 0;
+                if (std::fabs(output) > liftMaxSpeed) output = liftMaxSpeed * (output > 0 ? 1 : -1);
                 if (std::fabs(output) > 1.0f) liftMotors.move(output);
                 else liftMotors.brake();
             }
@@ -88,15 +95,17 @@ void initLiftPID() {
 }
 
 static float clampLiftTarget(float t) {
-    return std::fmin(t, LIFT_MAX_MOTOR_DEG / LIFT_GEAR_RATIO);  // hardstop
+    return std::fmin(t, LIFT_MAX_MOTOR_DEG);  // hardstop
 }
 
-void setLift(LIFT_STAGES newTargetEnum) {
+void setLift(LIFT_STAGES newTargetEnum, float newMaxSpeed) {
     liftTargetHeight = clampLiftTarget(LIFT_HEIGHTS[newTargetEnum]);
+    liftMaxSpeed = newMaxSpeed;
 }
 
-void setLift(float newTargetInch) {
+void setLift(float newTargetInch, float newMaxSpeed) {
     liftTargetHeight = clampLiftTarget(newTargetInch);
+    liftMaxSpeed = newMaxSpeed;
 }
 
 pros::Task liftResetTask([](){});
@@ -136,6 +145,27 @@ void hardResetClaw() {
     });
 }
 
+pros::Task clawListenTask([](){});
+void clawListen(float target_x, float target_y, float distance, int timeout_ms, int velocity) {
+    clawListenTask = pros::Task([=](){
+        uint32_t start = pros::millis();
+        
+        while (pros::millis() - start < timeout_ms) {
+            auto botPos = chassis.getPose();
+
+            float bot_x = botPos.x;
+            float bot_y = botPos.y;
+
+            float diff_sqr = (bot_x - target_x) * (bot_x - target_x) + (bot_y - target_y) * (bot_y - target_y);
+            if (diff_sqr < distance * distance) {
+                closeClaw(velocity);
+            }
+
+            pros::delay(20);
+        }
+    });
+}
+
 float passive_height = 0.0;
 bool liftOnPID = false;
 
@@ -156,11 +186,11 @@ void updateLiftMotors() {
     prevShift = shift;
     if (shift) return;  // ignore other buttons while the combo is held
 
-    // DOWN lift at set "passive" toggle height
-    if (controller.get_digital(pros::E_CONTROLLER_DIGITAL_DOWN)) {
-        liftOnPID = true;
-        setLift(passive_height);
-    }
+    // DOWN toggles the wedge (once per press)
+    static bool prevDown = false;
+    bool down = controller.get_digital(pros::E_CONTROLLER_DIGITAL_DOWN);
+    if (down && !prevDown) wedge.toggle();
+    prevDown = down;
     //L2 reset lift spin intake, spin claw roller intake,
     // rotate grippers to grab position, keep claw rollers intaking at 50 rpm until L1,
     // or B are pressed

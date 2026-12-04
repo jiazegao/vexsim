@@ -1,20 +1,20 @@
 # 1239E six-bar, in vexsim
 
-Team 1239E's 2026-27 code for its six-bar robot, from the `six-bar` branch of [jiazegao/1239e_2026-27](https://github.com/jiazegao/1239e_2026-27) at `e625439` (2026-11-25). It has RCL and MCL on six distance sensors and a tracking wheel, on top of LemLib; a six-bar lift with a claw, claw rollers and a front intake; and two match routines (LEFT 5-PIN, RIGHT 5-PIN) and a skills routine. The robot is [`examples/robots/1239e_six_bar.yaml`](../../robots/1239e_six_bar.yaml), the field [`examples/fields/1239e_six_bar.yaml`](../../fields/1239e_six_bar.yaml).
+Team 1239E's 2026-27 code for its six-bar robot, from the `six-bar` branch of [jiazegao/1239e_2026-27](https://github.com/jiazegao/1239e_2026-27) at `0fdd635` (2026-12-04): `1862a9e`, the code the team's MCL review left ([docs/research/1239e_mcl_sensor_packet.md](../../../docs/research/1239e_mcl_sensor_packet.md)), and the mirrored right-side routines. It has RCL and MCL on six distance sensors and a tracking wheel, on top of LemLib; a six-bar lift with a claw, claw rollers and a front intake, and a pneumatic wedge; ten match routines (`L_5P`, `L_5P_E`, `L_5P_A`, `L_4P`, `L_4P_E` and their right-side `R_` twins), `soloAWP` and `skills`. The robot is [`examples/robots/1239e_six_bar.yaml`](../../robots/1239e_six_bar.yaml), the field [`examples/fields/1239e_six_bar.yaml`](../../fields/1239e_six_bar.yaml).
 
-The branch left `main` on 2026-11-11, after the commit the first port copied (`fb5a42a`, in [`1239e_2026-27`](../1239e_2026-27/README.md)). Its RCL, MCL, timer and selector are that code's, changed, so the same edits make it run in the simulator, each marked `// vexsim:` and harmless on the robot:
+It was first ported at `e625439` (2026-11-25), then again from `0fdd635` with the same edits, each marked `// vexsim:` and harmless on the robot:
 - `include/custom/Tracking_Util.hpp`: `Timer` reads `pros::micros()` instead of `std::chrono`.
-- `src/custom/auton_selector.cpp`: under `#ifdef VEXSIM`, `runAuton()` takes the routine's name from `VEXSIM_AUTON`: `LEFT 5-PIN`, `RIGHT 5-PIN`, or `Skills` for the selector's Skills button (which runs `safe_skills()`). `startMcl` only starts MCL, where vexsim put the robot (`VEXSIM_START`), for following a log (`vexsim run --follow`).
+- `src/custom/auton_selector.cpp`: under `#ifdef VEXSIM`, `runAuton()` takes the routine's name from `VEXSIM_AUTON`, as the selector names them (`L_5P`, `R_4P_E`, ...), or `Skills` for the selector's Skills button (which runs `skills()`). `startMcl` only starts MCL, where vexsim put the robot (`VEXSIM_START`), for following a log (`vexsim run --follow`).
+- `src/main.cpp`: the team's `autonomous()` calls one routine itself (`left4pinElims()`, the selector commented out); under `#ifdef VEXSIM`, it goes through `runAuton()` when `VEXSIM_AUTON` is set. And `VEXSIM_BRAKE=hold` (or `brake`) sets the drive's brake mode in `opcontrol()`, which is otherwise coast.
 - `src/custom/MclTracking.cpp`: under `#ifdef VEXSIM`, MCL seeds its random numbers from `VEXSIM_SEED`, and each update draws what MCL sees on the simulator's field (`vexsim::draw_*`): every sensor's ray to its reading, every 16th particle, and the particles' 2-sigma spread.
 - `src/custom/util_funcs.cpp`: under `#ifdef VEXSIM`, `startMcl()` prints the `--start` matching the pose it sets, and `VEXSIM_TRACKING` (`odom`, `rcl`, `mcl` or the default `rcl+mcl`) chooses whether RCL's start reset and MCL run.
-- `src/main.cpp`: under `#ifdef VEXSIM`, `VEXSIM_BRAKE=hold` (or `brake`) sets the drive's brake mode in `opcontrol()`, which is otherwise coast.
 - `include/custom/util_funcs.hpp`: `// vexsim: drive(inches)` above `moveForward`, so the autonomous maker can draw where a route's `moveForward` steps end.
 
-**Logging, with vexsim's logger**, as in the first port (these run on the robot too). The team's MCL log is gone: `initLog()`, its `mcl_log<N>.1239e` files and `DATA.1239e` counter, `MclTracking::logMcl()` and its logging task, and the `MCL_Log_Format` switch. Instead:
+**Two logs.** The team's MCL log is the code's own, as on the robot: `initLog()` opens `mcl_log<N>.1239e` on the card (`DATA.1239e` counts them), and `MclTracking::logMcl()` writes every MCL update to it, each sensor's reading, confidence, object size, velocity and status, then the pose and a line of 24 numbers on the filter (the format is the packet's Appendix A). So a simulated run's log reads in the same tools as a real one's. Beside it, vexsim's logger (these run on the robot too):
 - `include/vexsim_log.hpp`, `src/vexsim_log.cpp`: the logger, as `vexsim logger add` copies it.
-- `src/main.cpp`: `initRoutineLog()` (in `initialize()`) adds LemLib's pose (`lemlib`), MCL's (`mcl`) and MCL's spread (`mcl_spread_x`, `mcl_spread_y`) to every log, and rumbles the controller when there's no card, as `initLog()` did; `autonomous()` saves the log when `runAuton()` returns.
-- `src/custom/auton_selector.cpp`: `runAuton()` starts the log, named for the routine it runs (`vexsim_0001_left_5_pin.csv`, `..._skills.csv`), when a card is in.
-- `src/custom/MclTracking.cpp`: `updateSpread()` keeps the particles' spread each update, where `logMcl()` logged it.
+- `src/main.cpp`: `initRoutineLog()` (in `initialize()`, after `initLog()`) adds LemLib's pose (`lemlib`), MCL's (`mcl`) and MCL's spread (`mcl_spread_x`, `mcl_spread_y`) to every log; `autonomous()` saves it when the routine returns.
+- `src/custom/auton_selector.cpp`: `runAuton()` starts the log, named for the routine it runs (`vexsim_0001_l_5p.csv`, `..._skills.csv`), when a card is in.
+- `src/custom/MclTracking.cpp`: `updateSpread()` keeps the particles' spread each update, for that log.
 
 In vexsim, `--sd FOLDER` stands in for the card.
 
@@ -24,13 +24,13 @@ Left out: `firmware/`, the PROS and LVGL headers (`include/api.h`, `include/pros
 
 ```
 vexsim run examples/robots/1239e_six_bar.yaml --program examples/pros_projects/1239e_six_bar \
-    --field examples/fields/1239e_six_bar.yaml --start=57,6.75,0 --env "VEXSIM_AUTON=LEFT 5-PIN"
-vexsim run ... --start=6.75,57,90 --env "VEXSIM_AUTON=RIGHT 5-PIN"
-vexsim run ... --start=57,0,0 --env VEXSIM_AUTON=Skills [--sd card]   # its log in card/
-vexsim run ... --routine left3pinv2                                    # any routine in auton.hpp
+    --field examples/fields/1239e_six_bar.yaml --start=62,6.5,0 --env VEXSIM_AUTON=L_5P [--sd card]
+vexsim run ... --start=6.5,62,90 --env VEXSIM_AUTON=R_5P
+vexsim run ... --start=62,6.5,0 --env VEXSIM_AUTON=Skills --mode skills
+vexsim run ... --routine soloAWP                                       # any routine in auton.hpp
 ```
 
-`--routine` runs any routine `include/custom/auton.hpp` declares (`left5pin`, `right5pin`, `safe_skills`, `left3pin`, `left3pinv2`, `skills`, `testPid`) inside the team's own `autonomous()`, from its `setPose`, without the selector. In `vexsim ui`, the saved runs *1239E six-bar: LEFT 5-PIN*, *RIGHT 5-PIN*, *Skills* and *driver* fill in the run bar, and the sweep *1239E six-bar: RCL + MCL vs odometry* runs the three routines with and without RCL and MCL, six seeds each, from a hand's placement error (0.5 in, 1°).
+`--routine` runs any routine `include/custom/auton.hpp` declares inside the team's own `autonomous()`, from its `setPose` (the five-pin routines set theirs in `leftGeneralStart()` and `rightGeneralStart()`, which vexsim follows), without the selector. With `--sd card`, the run leaves the team's `mcl_log1.1239e` in `card/` (and vexsim's log, when `VEXSIM_AUTON` picked the routine). The robot starts where the team puts it, a few inches from the wall: RCL's front reset puts it at x ≈ 62 in the team's logs 1001 and 1018, not at the routines' nominal 57. In `vexsim ui`, the saved runs *1239E six-bar: L_5P*, *R_5P*, *L_4P_E* (the routine `autonomous()` runs now), *Skills* and *driver* fill in the run bar, and the sweep *1239E six-bar: RCL + MCL vs odometry* runs the four routines with and without RCL and MCL, six seeds each, from a hand's placement error (0.5 in, 1°).
 
 ## The robot and the field
 
@@ -42,7 +42,9 @@ Assumed, so measure them: the mass (7 kg), the footprint (14 × 14.5 in), the CG
 
 Two things the simulator can't do as the robot is built:
 - **Motor 20** is plugged in for skills only, so the robot config is the match robot, with the lift on motor 19. The code's calls to motor 20 fail with `ENODEV`, as on the robot without it. For skills with both, add 20 to `lift`'s motors.
-- **Picking up pins and cups.** vexsim's mechanisms don't pick anything up. As movable pieces, the pins a routine grabs were pushed and flung across the field, and one flung into a sensor's beam pulled MCL 18 in off. So the field has the 12 pins and cups as fixed elements every sensor sees and the robot drives through, where MCL's map has them.
+- **Picking up pins and cups.** vexsim's mechanisms don't pick anything up. As movable pieces, the pins a routine grabs were pushed and flung across the field, and one flung into a sensor's beam pulled MCL 18 in off. So the field has the 12 pins and cups as fixed elements every sensor sees and the robot drives through, where MCL's map has them. The code tells MCL which ones it took (`setPinAndCupDisability()`), and which alliance bases it scored (`setAllianceBaseScored()`); the field doesn't follow yet (phase 25.6 in [PLAN.md](../../../PLAN.md#21-distance-sensors-the-field-and-timing-as-1239es-logs-show-them-phase-25)).
+
+**The IMU** reads 354.343° for a turn: the code multiplies its rotation by 360/354.343 (`ScaledIMU`), so the simulated IMU has that scale error (−1.5714%), as measured. **The wedge** (a pneumatic on three-wire port A) remembers what the code sets it to; vexsim doesn't simulate three-wire devices yet.
 
 The field is the six-bar code's MCL map and RCL obstacles. Its notes say how tall the bases are, by which sensors see over them: the center base 5 in ("> 5 inch is high"), the neutral bases 5.8 in, the alliance bases 3.25 in. The six-bar's sensors are 2.1 to 5.5 in high, so these heights decide what each one sees. The first port's field (`1239e_2026-27.yaml`) made every base 6 in, which only had to fall between that robot's 4.19 and 9.12 in sensors.
 
@@ -52,12 +54,12 @@ The sweep above, averaged over its six seeds (position error between LemLib's po
 
 | Routine | Time (s) | RCL + MCL: mean / max / final | Odometry only |
 |---|---:|---:|---:|
-| LEFT 5-PIN | 14.6 | 2.3 / 7.9 / 4.9 | 3.8 / 7.8 / 6.4 |
-| RIGHT 5-PIN | 14.6 | 3.6 / 8.7 / 4.2 | 3.3 / 8.0 / 7.7 |
-| Skills (`safe_skills`) | 13.9 | 0.6 / 1.4 / 1.0 | 1.2 / 1.9 / 1.5 |
+| L_5P | 15.1 | 6.9 / 19.9 / 1.0 | 17.0 / 22.1 / 14.8 |
+| R_5P | 15.1 | 17.2 / 30.0 / 15.7 | 17.0 / 22.0 / 15.8 |
+| L_4P_E | 13.8 | 15.6 / 30.4 / 17.9 | 15.2 / 18.5 / 18.1 |
+| Skills | 52.5 | 2.3 / 14.6 / 0.6 | 10.3 / 14.9 / 10.9 |
 
-All three routines run to the end on every seed. With RCL and MCL, each ends closer to the truth than with odometry alone, on average. In the middle of the match routines, the worst moments are about as far off with them as without (7.9 and 8.7 in, against 7.8 and 8.0): on RIGHT 5-PIN, MCL loses track for a while on one seed of six (below).
+All four routines run to the end on every seed. But this robot isn't calibrated, and it shows at once: every routine opens with the same open-loop pivot backwards, one side at full speed and the other at an eighth, for a second (`leftGeneralStart()`, `rightGeneralStart()`, and the same in `left4pinElims()` and `skills()`). In the team's logs 1001 and 1018 the real robot turns about 120° in it and moves 18 in, mostly backwards. The simulated one turns about 200° and slides 25 in sideways, which its one tracking wheel, which only measures forward motion, can't see: odometry alone is 15–18 in off from then on. RCL and MCL bring L_5P and Skills back (1.0 and 0.6 in off at the end), not R_5P and L_4P_E, where MCL, pulled toward wrong fits, does no better than odometry, or worse at times. The team's MCL review found the same of its own port ([the packet](../../../docs/research/1239e_mcl_sensor_packet.md), §6: in left5pin's open-loop opening "it turns 2–3 times faster than the real robot"). Calibrating the robot's turning (phase 25.8) comes before reading anything more into these numbers.
 
 Worth checking on the robot:
-- **The bases MCL ignores.** Since 11/23, `low_center_base_visible` and `alliance_base_visible` are false for every sensor; on 11/22 they were true for the four low sensors (front, back, left and right, 2.1 to 3.3 in high), as the notes' heights say. If the bases are as tall as the notes say, those four see the center base, and all but the front one (3.33 in) see the alliance bases, while MCL's map says they see over them. On RIGHT 5-PIN, one seed in six loses track that way: turning in place at about (11, 42), 13 in from the alliance base at (23.5, 47), with the left, right and back sensors reading the base, LemLib's pose, pulled toward MCL's estimate, moved 4 in in half a second, and went on to be 23 in off at worst (12 in on average). With the alliance bases too low for any sensor to see, that run averages 3.2 in. With the 11/22 flags, RIGHT 5-PIN's mean error is 2.1 in instead of 3.6 (max 8.4 instead of 8.7, though it ends 5.4 in off instead of 4.2), and LEFT 5-PIN and Skills come out a little better (2.2 / 6.2 / 1.8 and 0.6 / 1.3 / 0.6). Taking the simulated IMU's scale error out instead doesn't help: RIGHT 5-PIN's mean error is 3.5 in, another seed losing track. The runs are this sensitive: before its claw's motors were 5.5 W ones, three seeds in six lost track. If the flags were turned off for a reason on the real field, the heights in the field config are what to correct.
-- **`setPinAndCupVisibility()` does the opposite of its name.** It stores `visible` in `cup_and_pin_disabled[index]`, so the routines' `setPinAndCupVisibility(3, false)` leaves pin 3 in MCL's map after the robot takes it, and `true` would take it out. `cup_and_pin_disabled[index] = !visible;` matches the name. (The simulation can't show the effect: its pins stay where they start.)
+- **The bases MCL ignores.** `low_center_base_visible` is false for every sensor, and the alliance bases count only once scored. If the bases are as tall as the map's notes say (the center base 5 in, the alliance bases 3.25 in), the four sensors `configs.hpp`'s notes put 2.1 to 3.3 in high see the center base and the alliance bases, while MCL's map says they see over them. The team's MCL review measured those four at 5.0 and 5.25 in on its bench (11/29), which would fit the map: one of the two is out of date ([PLAN.md section 21](../../../PLAN.md#21-distance-sensors-the-field-and-timing-as-1239es-logs-show-them-phase-25)). The first port found that seeing the bases cost RIGHT 5-PIN one seed in six its track.

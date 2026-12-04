@@ -44,8 +44,9 @@ sweeps:
   - name: '1239E six-bar: RCL + MCL vs odometry'
     description: 'The six-bar robot''s routines (examples/pros_projects/1239e_six_bar): RCL + MCL against odometry alone'
     runs:
-      - '1239E six-bar: LEFT 5-PIN'
-      - '1239E six-bar: RIGHT 5-PIN'
+      - '1239E six-bar: L_5P'
+      - '1239E six-bar: R_5P'
+      - '1239E six-bar: L_4P_E'
       - '1239E six-bar: Skills'
     vary:
       VEXSIM_TRACKING: [rcl+mcl, odom]

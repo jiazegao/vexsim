@@ -410,6 +410,7 @@ def _find_definitions(project: Path, found: Routines) -> None:
     wanted = {r.name: r for r in found.routines}
     bases = {r.base for r in found.routines}
     located: dict[str, Routine] = {}
+    bodies: dict[str, list[_Token]] = {}  # every void f() beside the routines, by name
     src = project / "src"
     for path in sorted(src.rglob("*")) if src.is_dir() else []:
         if path.suffix not in SOURCE_SUFFIXES or not path.is_file():
@@ -424,9 +425,27 @@ def _find_definitions(project: Path, found: Routines) -> None:
             for fn in _functions(statement):
                 routine = wanted.get(fn.name)
                 takes_nothing = fn.params in ([], ["void"]) and fn.returns == ["void"]
+                if takes_nothing:
+                    bodies.setdefault(fn.name, statement.body)
                 if routine is not None and takes_nothing and fn.name not in located:
                     located[fn.name] = replace(routine, start=_set_pose(statement.body), source=rel)
+    for name, routine in located.items():
+        if routine.start is None:  # set in a helper it calls, as leftGeneralStart() does it
+            located[name] = replace(routine, start=_called_set_pose(bodies[name], bodies))
     found.routines = [located.get(r.name, r) for r in found.routines]
+
+
+def _called_set_pose(
+    body: list[_Token], bodies: dict[str, list[_Token]]
+) -> tuple[float, float, float] | None:
+    """The setPose of the first function ``body`` calls with no arguments that has one,
+    among the ``bodies`` defined beside it."""
+    for k, t in enumerate(body[:-2]):
+        if t.text in bodies and body[k + 1].text == "(" and body[k + 2].text == ")":
+            start = _set_pose(bodies[t.text])
+            if start is not None:
+                return start
+    return None
 
 
 def _set_pose(body: list[_Token]) -> tuple[float, float, float] | None:

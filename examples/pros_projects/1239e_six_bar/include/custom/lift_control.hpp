@@ -23,11 +23,11 @@ void lowerLift(int velocity = 60);
 void stopLift();
 
 // ----------------- BASIC MOTOR MACROS -----------------
-enum LIFT_STAGES {IDLE_HEIGHT, FIRST_STACK, SECOND_STACK, THIRD_STACK, FOUTH_STACK, FIFTH_STACK};
+enum LIFT_STAGES {IDLE_HEIGHT, GRAB_HEIGHT, FIRST_STACK, SECOND_STACK, THIRD_STACK, FOURTH_STACK, FIFTH_STACK};
 // Lift-arm degrees above bottom. Written as (motor deg / 7) so you can tune using the P: value on the controller.
-constexpr float LIFT_HEIGHTS[6] = {0.0, 1000.0/7, 2000.0/7, 3000.0/7, 4000.0/7, 4900.0/7};  // max = 5000 motor deg
+constexpr float LIFT_HEIGHTS[7] = {-300.0, 1086.0f, 1500.0f, 2124.0f, 2968.0f, 3652.0f, 4300.0f};  // max = 5000 motor deg
 // Software hardstop: lift will never be driven above this (motor degrees, same units as the P: value).
-constexpr float LIFT_MAX_MOTOR_DEG = 4850.0;
+constexpr float LIFT_MAX_MOTOR_DEG = 4850.0f;
 
 inline bool enableLiftPID = false;
 inline bool clawHomed = true;
@@ -37,10 +37,12 @@ inline bool clawHomed = true;
 */
 void initLiftPID();
 
-void setLift(LIFT_STAGES newTargetEnum);
-void setLift(float newTargetInch);
+void setLift(LIFT_STAGES newTargetEnum, float newMaxSpeed = 127.0f);
+void setLift(float newTargetInch, float newMaxSpeed = 127.0f);
 void resetLift();
 bool isLiftResetting();
 void hardResetClaw();
+
+void clawListen(float target_x, float target_y, float distance, int timeout_ms = 1000, int velocity = 127);
 
 void updateLiftMotors();

@@ -16,9 +16,17 @@ struct AutonEntry {
 // Auton Collection
 inline int autonCount = 0;
 inline void noAuton() {}
-constexpr std::array<AutonEntry, 2> AutonCollection = {{
-    {"LEFT 5-PIN", left5pin},
-    {"RIGHT 5-PIN", right5pin}
+constexpr std::array<AutonEntry, 10> AutonCollection = {{
+    {"L_5P", left5pin},
+    {"L_5P_E", left5pinElims},
+    {"L_5P_A", left5pinAWP},
+    {"L_4P", left4pin},
+    {"L_4P_E", left4pinElims},
+    {"R_5P", right5pin},
+    {"R_5P_E", right5pinElims},
+    {"R_5P_A", right5pinAWP},
+    {"R_4P", right4pin},
+    {"R_4P_E", right4pinElims}
 }};
 
 // GUI objects

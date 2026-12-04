@@ -133,29 +133,34 @@ def test_the_robot_is_where_the_code_says():
 
 
 def test_the_routines_and_where_they_start():
-    """The routine list reads auton.hpp; each saved run starts its routine at its setPose, and
-    the selector's two routines are the saved match runs."""
+    """The routine list reads auton.hpp; each saved run starts its routine at its setPose (in
+    a helper it calls, for the five-pin routines' leftGeneralStart() and rightGeneralStart()),
+    and the selector names the routines as the saved runs do."""
     from vexsim.app.launch import read_configurations
     from vexsim.bridge.routines import find_routines
 
     found = find_routines(PROJECT)
     names = {r.name for r in found.routines}
-    assert {"left5pin", "right5pin", "safe_skills", "left3pin", "skills", "testPid"} <= names
+    assert {"left5pin", "left4pinElims", "right5pinAWP", "soloAWP", "skills", "testPid"} <= names
     assert found.named("left5pin").start_pose() == pytest.approx((57, 6.75, 0))
-    assert found.named("right5pin").start_pose() == pytest.approx((6.75, 57, 90))
-    assert found.named("safe_skills").start_pose() == pytest.approx((57, 0, 0))
+    assert found.named("left4pinElims").start_pose() == pytest.approx((57, 6.75, 0))
+    assert found.named("right5pinAWP").start_pose() == pytest.approx((6.75, 57, 90))
+    assert found.named("skills").start_pose() == pytest.approx((57, 6.75, 0))
     selector = (PROJECT / "include" / "custom" / "auton_selector.hpp").read_text()
-    assert dict(re.findall(r'\{"([^"]+)",\s*(\w+)\}', selector)) == {
-        "LEFT 5-PIN": "left5pin",
-        "RIGHT 5-PIN": "right5pin",
-    }
+    entries = dict(re.findall(r'\{"([^"]+)",\s*(\w+)\}', selector))
+    assert len(entries) == 10 and entries["L_5P"] == "left5pin" and entries["R_5P"] == "right5pin"
+    assert entries["L_4P_E"] == "left4pinElims"  # what autonomous() runs now
     saved = {c.name: c for c in read_configurations(ROOT) if c.name.startswith("1239E six-bar")}
-    assert len(saved) == 4  # the three routines and driver control
+    assert len(saved) == 5  # four routines and driver control
     for configuration in saved.values():
         assert configuration.program == "examples/pros_projects/1239e_six_bar"
         if configuration.routine is not None:
-            start = found.named(configuration.routine).start_pose()
-            assert tuple(configuration.start) == pytest.approx(start), configuration.name
+            # where the team's logs put the robot, 5 in nearer the wall than the routines'
+            # nominal pose (x 62 against 57), facing as the routine says
+            x, y, heading = found.named(configuration.routine).start_pose()
+            start = configuration.start
+            assert start[2] == pytest.approx(heading), configuration.name
+            assert math.dist(start[:2], (x, y)) == pytest.approx(5.0, abs=0.1), configuration.name
 
 
 def test_the_sweep_runs_every_routine_both_ways():
@@ -164,22 +169,21 @@ def test_the_sweep_runs_every_routine_both_ways():
 
     sweep = next(s for s in read_sweeps(ROOT) if s.name == "1239E six-bar: RCL + MCL vs odometry")
     trials = expand(sweep, read_configurations(ROOT))
-    assert len(trials) == 3 * 2 * 6
-    assert {t.spec.routine for t in trials} == {"left5pin", "right5pin", "safe_skills"}
+    assert len(trials) == 4 * 2 * 6
+    assert {t.spec.routine for t in trials} == {"left5pin", "right5pin", "left4pinElims", "skills"}
     assert {t.variation["VEXSIM_TRACKING"] for t in trials} == {"rcl+mcl", "odom"}
 
 
-LOGGING_GONE = ("initLog", "logMcl", "mclLog", "MCL_Log_Format", "LogData", "log_queue",
-                "AsyncLogger", "DATA.1239e", "mcl_log", "VEXSIM_SD_DIR")  # fmt: skip
-
-
-def test_the_mcl_log_is_gone():
-    """As in the first port: vexsim's logger logs each routine, the team's MCL log is out."""
-    for path in sorted((PROJECT / "src").rglob("*")) + sorted((PROJECT / "include").rglob("*")):
-        if path.suffix in (".c", ".cpp", ".h", ".hpp"):
-            text = path.read_text(errors="replace")
-            left = [name for name in LOGGING_GONE if name in text]
-            assert not left, f"{path.relative_to(PROJECT)} still has {left}"
+def test_the_teams_mcl_log_is_kept_beside_vexsims():
+    """The team's MCL log (mcl_log<N>.1239e, every MCL update) is the code's own, so a simulated
+    run's scores with the same tools as a real one's; vexsim's logger logs each routine too."""
+    text = {p.name: p.read_text(errors="replace") for p in (PROJECT / "src").rglob("*.cpp")}
+    assert "initLog();\t// Critical; DO NOT REMOVE" in text["main.cpp"]
+    assert "initRoutineLog();  // vexsim" in text["main.cpp"]
+    assert (
+        '"/usd/mcl_log"' in text["util_funcs.cpp"]
+        and "void MclTracking::logMcl()" in text["MclTracking.cpp"]
+    )
 
 
 def _run(executable, env, start, seconds=None, seed=1):
@@ -202,8 +206,8 @@ def test_routines_are_picked_by_name(port_exe):
     routine's startMcl() says where the simulated robot should start."""
     start = "start the simulated robot with --start="
     picks = {
-        "RIGHT 5-PIN": f"startMcl: pose (6.75, 57, 0); {start}6.75,57,90",
-        "Skills": f"startMcl: pose (57, 0, 90); {start}57,0,0",
+        "R_5P": f"startMcl: pose (6.75, 57, 0); {start}6.75,57,90",
+        "Skills": f"startMcl: pose (57, 6.75, 90); {start}57,6.75,0",
         "LEFT 99": 'VEXSIM_AUTON: no routine named "LEFT 99"',
     }
     for name, said in picks.items():
@@ -212,17 +216,18 @@ def test_routines_are_picked_by_name(port_exe):
 
 
 def test_left_5_pin_runs_localizes_and_logs_itself(port_exe, tmp_path):
-    """LEFT 5-PIN runs to the end with RCL and MCL keeping LemLib's pose near the truth, its
-    lift and claw move as the code says, and it logs itself to the card (here, the folder
-    standing in for one) with vexsim's logger."""
+    """L_5P runs to the end of autonomous, RCL and MCL bringing LemLib's pose back near the
+    truth after the open-loop opening the simulated robot turns too fast in (the robot isn't
+    calibrated: README), its lift and claw move as the code says, and it logs itself to the card
+    (here, the folder standing in for one): the team's MCL log, and vexsim's logger's."""
     from vexsim.calibration.log import RobotLog
 
     card = tmp_path / "card"
-    sim = _run(port_exe, {"VEXSIM_AUTON": "LEFT 5-PIN", "VEXSIM_SD_DIR": str(card)}, (57, 6.75, 0))
+    sim = _run(port_exe, {"VEXSIM_AUTON": "L_5P", "VEXSIM_SD_DIR": str(card)}, (57, 6.75, 0))
     rows = [r for r in sim.recorder.rows if r[1] == "autonomous"]
-    assert 13 < rows[-1][0] - rows[0][0] < 16  # the routine takes 14.6 s
+    assert 14 < rows[-1][0] - rows[0][0] < 16  # it runs to the end of the period
     error = sim.recorder.pose_error("autonomous")
-    assert error.mean_in < 4.0 and error.max_in < 10.0 and error.final_in < 6.0
+    assert error.mean_in < 10.0 and error.final_in < 3.0
     # What the simulated robot can't be as the code has it, said on the console: the drive's
     # groups declare their 5.5 W motors blue (until initialize() sets them green), and the
     # skills-only lift motor. Every motor the code sets green is a 5.5 W one.
@@ -234,11 +239,11 @@ def test_left_5_pin_runs_localizes_and_logs_itself(port_exe, tmp_path):
     columns = sim.recorder.columns
     lift = [r[columns.index("lift_deg")] for r in rows]
     claw = [r[columns.index("claw_deg")] for r in rows]
-    assert 400 < max(lift) < 714  # toward THIRD_STACK + 20 (448.6), below the top
+    assert 400 < max(lift) < 714  # toward a stack's height, below the top
     assert min(claw) == pytest.approx(-13, abs=0.5)  # closed against its stop
 
-    log = RobotLog.read(card / "vexsim_0001_left_5_pin.csv")
-    assert (log.info["name"], log.info["mode"]) == ("LEFT 5-PIN", "autonomous")
+    log = RobotLog.read(card / "vexsim_0001_l_5p.csv")
+    assert (log.info["name"], log.info["mode"]) == ("L_5P", "autonomous")
     assert log.ports("m") == [7, 8, 10, 13, 14, 15, 16, 17, 18, 19]  # the drive's and mechanisms'
     assert log.ports("d") == [2, 3, 4, 5, 11, 21] and log.ports("imu") == [6]
     assert log.poses() == ["lemlib", "mcl"] and len(log) > 1000
@@ -246,3 +251,11 @@ def test_left_5_pin_runs_localizes_and_logs_itself(port_exe, tmp_path):
     x, y, _ = log.pose("lemlib")
     believed = sim.reported_pose
     assert math.dist((x[-1], y[-1]), (believed.x, believed.y)) < 0.5
+
+    # the team's own log of every MCL update, as on the robot: six 8-value sensor lines and a
+    # 24-value stats line an update, one every 25-35 ms for about 13 s
+    assert (card / "DATA.1239e").read_text().strip() == "1"
+    lines = (card / "mcl_log1.1239e").read_text().splitlines()
+    widths = [len(line.split(",")) for line in lines]
+    updates = widths.count(24)  # (the last update may be cut off as the run ends)
+    assert 300 < updates < 700 and 6 * updates <= widths.count(8) <= 6 * (updates + 1)

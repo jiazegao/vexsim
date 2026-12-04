@@ -108,6 +108,26 @@ def test_symbols_are_as_the_compiler_names_them():
     assert Routine("left40", 1).renamed == "vexsim_routine__Z6left40v"
 
 
+def test_a_routine_starts_where_a_helper_it_calls_puts_the_robot(tmp_path):
+    """As 1239E's five-pin routines start in leftGeneralStart(): the first function a routine
+    calls, with no arguments, that sets the pose."""
+    header = "void left(); void right(); void neither();\n"
+    source = """
+#include "custom/auton.hpp"
+void toggle() { lift(); }
+void left() { toggle(); leftStart(); chassis.moveToPoint(0, 0, 1000); }
+void right() { chassis.setPose(6.75, 57, 0); leftStart(); }  // its own comes first
+void neither() { toggle(); }
+void leftStart() {
+    chassis.setBrakeMode(pros::E_MOTOR_BRAKE_HOLD);
+    chassis.setPose(57, 6.75, 90);
+}
+"""
+    found = find_routines(project(tmp_path, header, {"auton.cpp": source}))
+    start = {r.name: r.start for r in found.routines}
+    assert start == {"left": (57, 6.75, 90), "right": (6.75, 57, 0), "neither": None}
+
+
 def test_a_routine_starts_where_its_set_pose_puts_the_robot(tmp_path):
     header = "void a(); void b(); void c(); void d(); void e(); void f();\n"
     header += "namespace side { void g(); void h(); }\n"

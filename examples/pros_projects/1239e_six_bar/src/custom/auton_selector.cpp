@@ -69,7 +69,7 @@ void init_auton_selector() {
 }
 
 // vexsim's logger (vexsim_log.hpp): the routine's log, by its name, to the SD card (without
-// a card nothing is logged, and initialize() rumbles the controller to say so).
+// a card nothing is logged).
 static void startRoutineLog(std::string_view name) {
     if (pros::c::usd_is_installed()) vexsim_log::start(std::string(name).c_str());
 }
@@ -78,8 +78,8 @@ static void startRoutineLog(std::string_view name) {
 void runAuton() {
 #ifdef VEXSIM
     // vexsim: nobody taps the simulated brain screen, so the routine comes from the
-    // VEXSIM_AUTON environment variable (vexsim run --env "VEXSIM_AUTON=LEFT 5-PIN"), and
-    // "Skills" is the Skills button set to Y.
+    // VEXSIM_AUTON environment variable (vexsim run --env VEXSIM_AUTON=L_5P), and "Skills" is
+    // the Skills button set to Y.
     if (const char* name = std::getenv("VEXSIM_AUTON")) {
         // "startMcl" only starts MCL, with no resets, where the run put the robot
         // (VEXSIM_START), for following a log (vexsim run --follow).
@@ -100,7 +100,7 @@ void runAuton() {
     // Auton Selection
 	if (runningSkills) {
         startRoutineLog("Skills");
-        safe_skills();
+        skills();
 		return;
 	}
     if (autonCount >= 0 && autonCount < (int)AutonCollection.size()) {

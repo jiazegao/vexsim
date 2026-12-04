@@ -81,6 +81,9 @@ inline pros::Motor clawGrippersMotor(18, pros::MotorGearset::green);
 inline pros::Motor clawIntakeMotor(-16, pros::MotorGearset::green);
 inline lemlib::PID liftPID(1.2, 0.0, 0.5);
 
+// Pneumatics
+inline pros::adi::Pneumatics wedge('A', false);  // single-acting, starts retracted
+
 inline lemlib::Drivetrain drivetrain(&leftMotors,
                               &rightMotors,
                               11.413500,
@@ -90,7 +93,7 @@ inline lemlib::Drivetrain drivetrain(&leftMotors,
 );
 
 // IMU
-inline ScaledIMU imu(6, 360.0, 360.0); // Adjust actual_reading based on your IMU's behavior
+inline ScaledIMU imu(6, 360.0, 354.343); // Adjust actual_reading based on your IMU's behavior
 
 // Odometry
 inline pros::Rotation vertRotation(-9);
@@ -192,6 +195,11 @@ inline RclSensor back_right_rcl(&back_right_dist, 6.104868, -5.833577, 135.0, 15
 inline RclTracking RclMain(&chassis, 1, false, 0.5, 4.0, 200.0, 6.0, 50);
 inline MclTracking MclMain(&chassis, &drivetrain, DISTANCE_COLLECTION, {&vertRotation, 2.75, 0.0}, {nullptr, 0.0, 0.0}, 0, 0, 0, true);
 
+enum MCL_Log_Format {DISABLED, SDCARD, SCREEN};
+inline MCL_Log_Format mclLogType = SDCARD;
+inline std::ofstream* mclLog = nullptr;
+inline Timer mclLogTimer(100000000.0f);
+
 // RCL obstacles
 inline Circle_Obstacle neutral_base1(0.0, 0.0, 4.0);
 inline Circle_Obstacle neutral_base2(-47.0, 23.5, 4.0);
@@ -212,18 +220,33 @@ inline Circle_Obstacle match_loader3(-68.5, -58.75, 3.5);  // bottom left
 inline Circle_Obstacle match_loader4(68.5, -58.75, 3.5);   // bottom right
 
 inline std::vector<Line_> leftAutonObstacles = {
-    {{-72.0, 72.0}, {32.0, -32.0}},
-    {{32.0, 32.0}, {-72.0, -72.0}},
-    {{32.0, -32.0}, {32.0, -72.0}},
-    {{32.0, 32.0}, {32.0, 72.0}}
+    {{-72.0, 72.0}, {30.0, -30.0}},
+    {{30.0, 30.0}, {-72.0, -72.0}},
+    {{30.0, -30.0}, {30.0, -72.0}},
+    {{30.0, 30.0}, {30.0, 72.0}},
+    {{-72.0, 72.0}, {30.0, 72.0}},
+    {{-72.0, 72.0}, {-72.0, -72.0}},
+    {{-72.0, -72.0}, {30.0, -72.0}}
 };
 
 inline std::vector<Line_> rightAutonObstacles = {
-    {{-72.0, -72.0}, {32.0, 32.0}},
-    {{32.0, 32.0}, {72.0, 32.0}},
-    {{72.0, -72.0}, {-32.0, 32.0}},
-    {{-32.0, 32.0}, {-72.0, 32.0}}
+    {{-72.0, -72.0}, {30.0, 30.0}},
+    {{30.0, 30.0}, {72.0, 30.0}},
+    {{-72.0, 30.0}, {-30.0, 30.0}},
+    {{-30.0, 30.0}, {72.0, -72.0}},
+    {{-72.0, 30.0}, {-72.0, -72.0}},
+    {{-72.0, -72.0}, {72.0, -72.0}},
+    {{72.0, 30.0}, {72.0, -72.0}}
 };
+
+inline std::vector<Line_> soloAWPObstacles = {
+    {{-72.0f, 72.0f}, {-72.0f, -72.0f}},
+    {{-72.0f, -72.0f}, {72.0f, -72.0f}},
+    {{72.0f, -72.0f}, {-72.0f, 72.0f}},
+    {{-72.0f, 72.0f}, {-23.5f, 72.0f}},
+    {{-23.5f, 72.0f}, {-23.5f, 23.5f}}
+};
+
 
 // Disable Line
 // inline Line_Obstacle disableLine(-72.0, 72.0, 72.0, -72.0);

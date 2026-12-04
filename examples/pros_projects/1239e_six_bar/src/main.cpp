@@ -18,8 +18,8 @@
 #include <string>  // vexsim
 
 // vexsim's logger (vexsim_log.hpp) logs each autonomous routine to the SD card, with every
-// device on the robot (runAuton() starts it): here, what only the code knows besides, as
-// LemLib has poses (degrees clockwise from +y).
+// device on the robot (runAuton() starts it), beside the team's MCL log (initLog()): here, what
+// only the code knows besides, as LemLib has poses (degrees clockwise from +y).
 void initRoutineLog() {
 	vexsim_log::pose("lemlib", [] {
 		lemlib::Pose p = chassis.getPose();
@@ -31,19 +31,17 @@ void initRoutineLog() {
 	});
 	vexsim_log::value("mcl_spread_x", [] { return MclMain.getSpread().x; });
 	vexsim_log::value("mcl_spread_y", [] { return MclMain.getSpread().y; });
-
-	// If SD card is absent, rumble controller: nothing will be logged
-	if (!pros::c::usd_is_installed()) controller.rumble("-.-.");
 }
 
 void initialize() {
-	// pros::lcd::initialize();
     chassis.calibrate();
     chassis.setPose(0, 0, 0);
+	pros::lcd::initialize();
 
-	init_auton_selector();
+	//init_auton_selector();
 	initControllerDisplay();
-	initRoutineLog();
+	initLog();	// Critical; DO NOT REMOVE
+	initRoutineLog();  // vexsim
 	initLiftPID();
 	//initBrainDisplay();
 
@@ -65,11 +63,22 @@ void competition_initialize() {}
 
 void autonomous() {
 	enableLiftPID = true;
+
 	chassis.setBrakeMode(pros::E_MOTOR_BRAKE_HOLD);
 	// hardResetClaw();
 	clawGrippersMotor.set_zero_position(13.0);
-	runAuton();
-	vexsim_log::stop();  // saves the routine's log; it saves itself if autonomous ends first
+#ifdef VEXSIM
+	// vexsim: VEXSIM_AUTON picks the routine as the selector's runAuton() does (the code calls
+	// one routine here); without it, vexsim's --routine switches the one called below.
+	if (std::getenv("VEXSIM_AUTON")) {
+		runAuton();
+		vexsim_log::stop();
+		return;
+	}
+#endif
+	// runAuton();
+	left4pinElims();
+	vexsim_log::stop();  // saves a routine's log, if one was started; it saves itself if autonomous ends first
 }
 
 void opcontrol() {
@@ -83,7 +92,7 @@ void opcontrol() {
 	}
 #endif
 	enableLiftPID = false;
-	startBrainFBDisplay();
+	//startBrainFBDisplay();
 
 	hardResetClaw();
 	resetLift();

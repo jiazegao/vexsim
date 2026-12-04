@@ -64,9 +64,9 @@ mechanisms:
   front_intake: {motors: [17], cartridge: blue, inertia_kgm2: 0.0002, friction_nm: 0.02}
 
 sensors:
-  # ScaledIMU imu(6, 360.0, 360.0): no scale correction yet, so this IMU's scale error isn't
-  # measured; vexsim draws one, as a real IMU has one.
-  - {type: imu, port: 6, pos_in: [0, 0]}
+  # ScaledIMU imu(6, 360.0, 354.343): the code multiplies the IMU's rotation by 360/354.343,
+  # as this IMU reads 354.343 degrees for a full turn: a scale error of -1.5714%.
+  - {type: imu, port: 6, pos_in: [0, 0], scale_error: -0.015714}
   # pros::Rotation vertRotation(-9): a 2.75 in vertical tracking wheel on the center line
   # (lemlib::TrackingWheel(&vertRotation, 2.75, 0)). The code reverses it. A vertical
   # wheel reads the same anywhere along the center line; mid-robot is assumed.
