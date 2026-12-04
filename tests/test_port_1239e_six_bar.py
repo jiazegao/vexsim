@@ -221,6 +221,7 @@ def test_left_5_pin_runs_localizes_and_logs_itself(port_exe, tmp_path):
     calibrated: README), its lift and claw move as the code says, and it logs itself to the card
     (here, the folder standing in for one): the team's MCL log, and vexsim's logger's."""
     from vexsim.calibration.log import RobotLog
+    from vexsim.mcllog import MclLog
 
     card = tmp_path / "card"
     sim = _run(port_exe, {"VEXSIM_AUTON": "L_5P", "VEXSIM_SD_DIR": str(card)}, (57, 6.75, 0))
@@ -252,10 +253,12 @@ def test_left_5_pin_runs_localizes_and_logs_itself(port_exe, tmp_path):
     believed = sim.reported_pose
     assert math.dist((x[-1], y[-1]), (believed.x, believed.y)) < 0.5
 
-    # the team's own log of every MCL update, as on the robot: six 8-value sensor lines and a
-    # 24-value stats line an update, one every 25-35 ms for about 13 s
+    # the team's own log of every MCL update, as on the robot, one every 25-35 ms for about
+    # 13 s: each sensor's reading, confidence, size, velocity and status, and the filter's
     assert (card / "DATA.1239e").read_text().strip() == "1"
-    lines = (card / "mcl_log1.1239e").read_text().splitlines()
-    widths = [len(line.split(",")) for line in lines]
-    updates = widths.count(24)  # (the last update may be cut off as the run ends)
-    assert 300 < updates < 700 and 6 * updates <= widths.count(8) <= 6 * (updates + 1)
+    mcl = MclLog.read(card / "mcl_log1.1239e")
+    assert 300 < len(mcl.updates) < 700 and not mcl.stale_pose  # it logs each update's own
+    update = mcl.updates[100]
+    assert len(update.readings) == 6 and len(update.readings[0]) == 8
+    assert update.stat("valid_particles") > 0
+    assert update.stat("sync") == pytest.approx(0.35) or update.stat("sync") == pytest.approx(0.173)

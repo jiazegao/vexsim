@@ -1,22 +1,28 @@
 """MCL logs: a robot's Monte Carlo localization, update by update, as its code wrote it.
 
 The format is the one team 1239E's code writes to the SD card (``MclTracking`` in
-examples/pros_projects/1239e_2026-27) and their log visualizer reads: a block of lines
-per update, numbers separated by commas,
+examples/pros_projects/1239e_2026-27 and 1239e_six_bar) and their log visualizer reads: a
+block of lines per update, numbers separated by commas,
 
     reading_mm, x, y, angle     a line per distance sensor: its reading (9999: nothing),
-    ...                         and the ray MCL cast for it (inches; radians from +x)
+    ...                         and the ray MCL cast for it (inches; radians from +x); since
+                                11/29 also its confidence, and since that afternoon its
+                                object size, object velocity and status (``SENSOR_FIELDS``)
     x, y                        a line per particle it logged
     ...
-    t                           seconds since the log began
-    x, y, theta                 the estimate (inches; radians counter-clockwise from +x),
-                                as it stood before this update
-    std_x, std_y                the particles' spread (inches)
+    t                           seconds since the log began (since MCL started)
+    x, y, theta                 the estimate (inches; radians counter-clockwise from +x): as
+                                it stood before this update, in the team's code before
+                                ``22d5630`` (11/28), after it since (``MclLog.stale_pose``)
+    std_x, std_y, ...           the particles' spread (inches); since 11/29 afternoon 22 more
+                                numbers on the chassis, odometry and filter (``STATS``; the
+                                ESS is NaN after a collapse)
 
 Lines are told apart by how many numbers they have, so any number of sensors and particles
 reads. ``MclLog.drawings`` turns an update into what the browser draws (rays, particles and
 a 2-sigma ellipse, as the team's visualizer draws them); ``MclLog.path`` is where the robot
-went by its own estimate, for a run to follow (``vexsim.runtime.follow``).
+went by its own estimate, for a run to follow (``vexsim.runtime.follow``). The latest
+format in full: docs/research/1239e_mcl_sensor_packet.md, Appendix A.
 """
 
 from __future__ import annotations
@@ -24,11 +30,29 @@ from __future__ import annotations
 import math
 import statistics as st
 from dataclasses import dataclass
+from functools import cached_property
 from pathlib import Path
 
 NO_READING_MM = 9000  # PROS reads 9999 mm when a distance sensor sees nothing
 MM_PER_IN = 25.4
 NO_READING_IN = 10.0  # how long a ray that read nothing is drawn
+# A sensor line's numbers, as many as the log's format has (4, 5 or 8)
+SENSOR_FIELDS = ("mm", "x", "y", "angle", "confidence", "size", "velocity", "status")
+# What a sensor line's status says of the reading (``MclTracking``'s SENSOR_* codes)
+STATUS = ("used", "disabled", "out of range", "low confidence", "exclusion line", "wall angle")
+# The line after the estimate: the spread, and since 11/29 afternoon the rest (24 in all).
+# chassis_*: LemLib's pose after this update's sync (theta in VEX degrees, clockwise from
+# +y); speed_*: lemlib::getSpeed (in/s, deg/s); d_*: the motion predict() applied (in, rad);
+# vertical_deg, horizontal_deg: the tracking wheels' cumulative degrees; imu_theta: the
+# IMU's heading (radians from +x); ess (NaN after a collapse), resampled, collapsed,
+# valid_particles; sync: the share LemLib's pose moved toward MCL's; pins_off, bases_scored:
+# the 12-bit and 4-bit masks; set_pose_count, marker, compute_ms (this update's so far).
+STATS = (
+    "std_x", "std_y", "chassis_x", "chassis_y", "chassis_theta", "speed_x", "speed_y",
+    "speed_theta", "d_vert", "d_horiz", "d_theta", "vertical_deg", "horizontal_deg",
+    "imu_theta", "ess", "resampled", "collapsed", "valid_particles", "sync", "pins_off",
+    "bases_scored", "set_pose_count", "marker", "compute_ms",
+)  # fmt: skip
 MAX_BYTES = 64 * 1024 * 1024
 
 
@@ -45,13 +69,26 @@ class Update:
     particles: tuple[tuple[float, float], ...]
     estimate: tuple[float, float, float]  # x, y (in), theta (rad, counter-clockwise from +x)
     spread: tuple[float, float]  # standard deviation in x and y (in)
+    readings: tuple[tuple[float, ...], ...] = ()  # each sensor line in full (SENSOR_FIELDS)
+    stats: tuple[float, ...] = ()  # the line after the estimate in full (STATS)
+
+    def reading(self, sensor: int, name: str) -> float | None:
+        """One of a sensor line's numbers by its name in ``SENSOR_FIELDS``; None if the
+        log's format hasn't it."""
+        k = SENSOR_FIELDS.index(name)
+        row = self.readings[sensor] if sensor < len(self.readings) else ()
+        return row[k] if k < len(row) else None
+
+    def stat(self, name: str) -> float | None:
+        """One of the numbers after the estimate by its name in ``STATS``; None if the log's
+        format hasn't it."""
+        k = STATS.index(name)
+        return self.stats[k] if k < len(self.stats) else None
 
 
 def _numbers(line: str) -> tuple[float, ...]:
-    values = tuple(float(v) for v in line.split(",") if v.strip())
-    if not all(math.isfinite(v) for v in values):
-        raise ValueError("not a finite number")
-    return values
+    """A line's numbers; NaN (and inf) read, for the caller to judge."""
+    return tuple(float(v) for v in line.split(",") if v.strip())
 
 
 def parse(text: str) -> list[Update]:
@@ -70,16 +107,20 @@ def parse(text: str) -> list[Update]:
         except ValueError:
             values = ()
         n = len(values)
-        if estimate is not None:  # after the estimate: the spread ends the update
-            if n != 2:
+        if estimate is not None:  # after the estimate: the spread (and more) ends the update
+            if not (n == 2 or n == len(STATS)) or not all(map(math.isfinite, values[:2])):
                 break
-            updates.append(Update(t, tuple(sensors), tuple(particles), estimate, values))
+            update = Update(t, tuple(r[:4] for r in sensors), tuple(particles), estimate,
+                            values[:2], tuple(sensors), values)  # fmt: skip
+            updates.append(update)
             sensors, particles, t, estimate = [], [], None, None
+        elif not all(map(math.isfinite, values)):  # (only the ESS may be NaN)
+            break
         elif t is not None:  # after the time: the estimate
             if n != 3:
                 break
             estimate = values
-        elif n == 4 and not particles:
+        elif n in (4, 5, len(SENSOR_FIELDS)) and not particles:
             sensors.append(values)
         elif n == 2:
             particles.append(values)
@@ -140,16 +181,39 @@ class MclLog:
         """Each update's estimate: x, y (in) and heading (degrees counter-clockwise from +x)."""
         return [(x, y, math.degrees(theta)) for x, y, theta in (u.estimate for u in self.updates)]
 
+    @cached_property
+    def stale_pose(self) -> bool:
+        """Whether each update logged the estimate from the update before it, as the team's
+        code did before ``22d5630`` (11/28), rather than its own. An update's sensor lines
+        give the rays MCL cast this update, from the estimate before it; a mount keeps its
+        distance from the pose its ray started from, so whichever estimate they keep their
+        distance from is the one they started from."""
+        own, before = [], []
+        for previous, update in zip(self.updates, self.updates[1:], strict=False):
+            if update.sensors:
+                ox, oy = update.sensors[0][1], update.sensors[0][2]
+                own.append(math.hypot(ox - update.estimate[0], oy - update.estimate[1]))
+                before.append(math.hypot(ox - previous.estimate[0], oy - previous.estimate[1]))
+        if len(own) < 3:
+            return True  # (nothing to tell them apart by: the older format)
+        return st.pstdev(own) <= st.pstdev(before)
+
     def path(self) -> tuple[list[float], list[tuple[float, float, float]]]:
         """Where the robot went by its estimate: times from the first update, and poses
-        (x, y in inches, theta in radians, unwrapped). An update logs the estimate from the
-        update before it, so each estimate goes with the time of the update before."""
+        (x, y in inches, theta in radians, unwrapped). Where an update logged the estimate
+        from the update before it (``stale_pose``), each goes with the time of the update
+        before."""
         if len(self.updates) < 3:
             raise MclLogError("an MCL log needs 3 updates or more to follow")
-        times = [u.t - self.start_t for u in self.updates[:-1]]
+        if self.stale_pose:
+            times = [u.t - self.start_t for u in self.updates[:-1]]
+            later = self.updates[1:]
+        else:
+            times = [u.t - self.start_t for u in self.updates]
+            later = self.updates
         poses = []
-        theta = self.updates[1].estimate[2]
-        for u in self.updates[1:]:
+        theta = later[0].estimate[2]
+        for u in later:
             x, y, t = u.estimate
             theta += math.remainder(t - theta, math.tau)
             poses.append((x, y, theta))

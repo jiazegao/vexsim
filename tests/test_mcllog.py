@@ -59,6 +59,60 @@ def test_logs_read_update_by_update(tmp_path):
     assert looks_like_one(text) and not looks_like_one("x: 1\n")
 
 
+def new_log_text(poses, *, dt=0.025, stale=False, collapse_at=None) -> str:
+    """An MCL log in the format since 11/29 afternoon: 8 numbers a sensor line, 24 after the
+    estimate. Each update's rays start 3 in ahead of the estimate before it, and it logs its
+    own (since 22d5630), or (``stale``) start from and log the one before."""
+    lines = []
+    for i, (x, y, theta) in enumerate(poses):
+        cast = poses[max(i - 1, 0)] if not stale else poses[max(i - 1, 0)]
+        logged = (x, y, theta) if not stale else cast
+        for k in range(6):
+            nothing = k == 1
+            mm, conf, size, status = (9999, 0, -1, 2) if nothing else (300 + k, 63, 100, 0)
+            ox, oy = cast[0] + 3.0 * math.cos(cast[2]), cast[1] + 3.0 * math.sin(cast[2])
+            lines.append(f"{mm},{ox},{oy},{cast[2] + k},{conf},{size},0,{status}")
+        lines.append(f"{x + 0.5},{y - 0.5}")
+        collapsed = collapse_at == i
+        stats = [1.5, 2, x, y, 90 - math.degrees(theta), 0, 0, 0, 0.1, 0, 0.001, 10 * i, 0,
+                 theta, "nan" if collapsed else 800.5, 0, int(collapsed), 2048, 0.35, 0, 0, 1,
+                 0, 3.5]  # fmt: skip
+        lines += [f"{0.8 + i * dt:.3f}", "{},{},{}".format(*logged), ",".join(map(str, stats))]
+    return "\n".join(lines) + "\n"
+
+
+def test_logs_since_11_29_read_with_every_number(tmp_path):
+    poses = [(-20 + 0.5 * i, 10.0 + 0.2 * i, 0.3) for i in range(30)]
+    updates = parse(new_log_text(poses, collapse_at=10))
+    assert len(updates) == 30  # the ESS's NaN after a collapse reads, and the rest after it
+    u = updates[10]
+    assert math.isnan(u.stat("ess")) and u.stat("collapsed") == 1
+    assert u.stat("valid_particles") == 2048 and u.stat("compute_ms") == 3.5
+    assert u.stat("chassis_x") == poses[10][0] and u.spread == (1.5, 2)
+    assert u.reading(1, "mm") == 9999 and u.reading(1, "size") == -1
+    assert u.reading(1, "status") == 2 and u.reading(0, "confidence") == 63
+    assert u.sensors[0][0] == 300 and len(u.sensors[0]) == 4  # the first four, as before
+    # the formats before: confidence alone (11/29 morning), or nothing past the ray
+    old = parse(log_text([(0, 0, 0)] * 3))[0]
+    assert old.stat("ess") is None and old.reading(0, "confidence") is None
+    assert old.stat("std_x") == 1.5
+    lines = log_text([(0, 0, 0)] * 3).splitlines()
+    morning = "\n".join(line + ",42" if line.count(",") == 3 else line for line in lines)
+    assert parse(morning)[0].reading(0, "confidence") == 42
+
+
+def test_a_log_says_whether_it_logged_each_updates_own_pose(tmp_path):
+    """Since 22d5630 (11/28) an update logs its own estimate, and its rays start from the one
+    before; before, it logged the one before. The path pairs each estimate with its time."""
+    poses = [(-20 + 0.5 * i, 10.0, 0.3 + 0.01 * i) for i in range(30)] + [(-5.0, 10.0, 0.6)] * 10
+    log = MclLog("own", parse(new_log_text(poses)))
+    assert not log.stale_pose
+    times, path = log.path()
+    assert len(times) == len(path) == len(poses)
+    assert path[5][0] == pytest.approx(poses[5][0]) and times[5] == pytest.approx(5 * 0.025)
+    assert MclLog("stale", parse(new_log_text(poses, stale=True))).stale_pose
+
+
 def test_a_log_is_a_path_and_drawings(tmp_path):
     poses = [(0, 0, 3.0), (1, 0, 3.1), (2, 0, -3.1), (3, 0, -3.0)]  # through +-pi
     (tmp_path / "mcl_log7.1239e").write_text(log_text(poses))
