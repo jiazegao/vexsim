@@ -376,6 +376,17 @@ Python algorithms use the same device and port model as C++. A C++ algorithm run
 | 24.3 | Chaining: entry and exit speeds | Two chained S-curve halves 0.3 s faster than unchained at equal final error |
 | 24.4 | The feedforward fit | kA within 10% and kV within 3% from a made-up log |
 | 24.5 | An LTV unicycle tracker | No worse than b̄-RAMSETE on S5 and both blocks; its table built in under 2 ms of Brain time |
+| 25.0 | The groundwork for 1239E's logs ([section 21](#21-distance-sensors-the-field-and-timing-as-1239es-logs-show-them-phase-25)): the six-bar code re-ported from the team's latest, with its own MCL log; the new log formats read; a tool that computes the packet's targets alike on real and simulated logs; PROS's exact distance outputs | The re-port's routines run, and a simulated run's MCL log reads in the same tool as a real one; on the real logs the tool gets the packet's sensor-level numbers (what "nothing" reads as, confidence at 20–200 mm, the 36 ms period) |
+| 25.1 | Readings that don't come from the map: occlusion episodes, the lift and claw in front of their sensors, clutter, other robots | On several logged paths, the share of used readings more than 3 in off the map and the sensors used per tick fall within the real logs' range |
+| 25.2 | Glancing walls read short, as the logs' incidence table says | The median residual and the share more than 3 in short, by incidence, within the table's spread |
+| 25.3 | Timing: each sensor 36 ± 1 ms at its own phase, 4 ms from scene to sample | The estimate's lag against odometry 16 ± 2 ms (300 ms windows); 17–22% of 30 ms ticks repeat a sample |
+| 25.4 | Confidence that tracks whether a reading is wrong; 10 at 200 mm or less | The confidence buckets by distance and error class within the table's; 10 on about 95% of readings under 200 mm |
+| 25.5 | A centre-weighted cone that reports one dominant surface | The pin-off-the-axis table, a clean-wall bias of 0.2 in or less, the bench's wall-stack table |
+| 25.6 | The field as the sensors see it: wall stacks, element state (picked pins, scored bases) | Stacks read as on the bench; a pin the code marks picked up leaves the field; a scored base appears |
+| 25.7 | Object size by target, angle and distance; −1 on weak returns | The size tables within their 10th–90th percentiles; the lift's 10–12 |
+| 25.8 | Odometry: the sideways slip of fast curves | Log 128's manoeuvre slides 8–10 in, once the robot is calibrated |
+| 25.9 | Each sensor's static scale and offset; white noise of 0.3% | The per-sensor wall fits recovered within their spread |
+| 25.10 | Pushes and other robots on the field | A parked robot captures beams within 10° as the reference world's; pushes as its |
 
 ## 12. Risks and mitigations
 | Risk | Mitigation |
@@ -1140,3 +1151,34 @@ Also a held-out run of another kind of maneuver, and a held-out check in positio
 **Don'ts** (the research's): don't change RAMSETE's gain without the settle; don't use LemLib's `moveToPoint` as a settle; don't publish a comparison from an anchor whose gains, limits or end differ from what users run, and print each anchor's settings; don't charge compute from live times; don't use `thermal.ambient_c` for hot motors; don't trust a calibration check whose "real" robot is the model itself; don't read consistency from a spread in which each seed is another robot; don't compare anchors across commits; don't take battery charge for the consistency variable, when temperature is; don't make GPS available on match fields by default; don't benchmark Override methods on 66 W drives without saying so; don't let one acceleration limit stand in for the motors.
 
 **Open questions**, most of them for a robot: what `move_voltage(0)` does in each brake mode, and where HOLD holds (T1); the host-to-Brain factor for real robot code (T9); the actuation latency, the thermal constants, the voltage cap and the 5.5 W motor's voltage response; the IMU's scale error, its sign and how it differs each way, across many IMUs; why a stiffer RAMSETE gain leaves a 0.6–0.9 in cross-track residual undisturbed (omni slip in the last bend, kT's steep tanh near 0, or the feedback's lag: a straight-line test with kT = 0 tells them apart); whether 12.9 in/s² is real all-omni robots' turning limit (the session's arc test); how many seeds a controller A/B test needs with realistic localization; Override's current wording for the autonomous win point.
+
+## 21. Distance sensors, the field and timing as 1239E's logs show them (phase 25)
+The team's MCL review (2026-11-28 to 12-04) measured, on 38 SD-card logs of the six-bar robot, a bench test and a replay simulator tuned to the logs (`mcl_tune`, its "reference world"), what vexsim's own comparison ([1239e_real_vs_sim.md](docs/1239e_real_vs_sim.md)) found missing: glancing-angle failures, confidence, things off the map, and late readings. Its packet is [docs/research/1239e_mcl_sensor_packet.md](docs/research/1239e_mcl_sensor_packet.md), verbatim; its §1 ranks ten changes, its §2 gives the targets, §8 the traps. This phase builds them, each behind a setting whose default is today's behavior, then checks them against the targets on several logs. The logs themselves stay out of the repository.
+
+**What checking it found** (2026-12-04, against `358e45e` and the team's `1862a9e`): every "vexsim today" statement holds (the bridge's object size 400, and 0 where PROS gives −1; velocity 0; 33 ms and 10 ms; one ray; `blocked_mm` the only occluder; no wall stacks; the six sensors sampling in step), and so does every rule of the robot's MCL and Appendix A's log format, but:
+- *The wall-angle gate is at 50°.* The code skips a wall hit more than 50° from square-on (its 40° is from the wall's surface), and the packet's own incidence tables count used readings at 45–50°; read its "40° gate" as 50°.
+- *The log parser* is `vexsim/mcllog.py` (the browser only plays its result), and it also rejects the NaN the stats line's ESS holds after a collapse.
+- *Log 1023's collapse at 350°/s* was vexsim's replay, not the real robot; and the [vexsim doc]'s logs are the first robot's, not the six-bar's.
+- *Sensor heights:* `configs.hpp`'s comments (front 3.33 in, back 3.03, left and right 2.08, back-left and back-right 5.525: what vexsim has) and the review's bench (front 5.25, the rest 5.0) disagree. The user chose the comments (2026-12-04). The team's map treats the 5 in center base as invisible to every sensor and unscored alliance bases (3.25 in) as invisible, which fits the bench's heights better: a question for the robot.
+
+**Decided** (2026-12-04): the re-port keeps vexsim's edits (`Timer`, the seed, `VEXSIM_AUTON`, MCL's drawings, `VEXSIM_TRACKING`, `VEXSIM_BRAKE`, the start print, the maker's hint) and the team's MCL log beside vexsim's logger, so simulated and real logs score with the same tool. The order: the groundwork (25.0), then 25.1–25.10 as the packet ranks them, one commit each.
+
+**25.0 The groundwork.**
+- The six-bar code re-ported from `six-bar` at `0fdd635` (`1862a9e` and the mirrored right-side routines), the robot file's IMU given the raw scale error the code now corrects (−1.5714%).
+- `vexsim.mcllog` reads the 5- and 8-field sensor lines and the 24-value stats line, as well as the old formats.
+- A statistics tool computing §2's numbers the same way on real and simulated logs, minding §8: the MCL clock starts about 2 s after the telemetry's; parked repeats are counted once; each log's code version decides its settings; and confidence-63 wall residuals are not a target to tune on.
+- The bridge gives robot code what PROS gives: object size −1 when nothing is seen, and the size and velocity of what is.
+
+**25.1–25.10**, as the packet's §1 ranks them; each item's spec is the packet's section named:
+1. Readings not from the map (§5.4, §5.5): persistent occlusion episodes per sensor (the reference world's stationary probabilities and 30-sample mean length), the lift and claw as occluders with their sizes and confidence 10, clutter in the field config, other robots.
+2. Glancing walls (§4.5): the per-sensor short readings at 35–50°, the shortening past 50°, the far-and-glancing miss; the empirical table, not a cone, until the physics is known.
+3. Timing (§4.2): a period of 36 ms with 1 ms of jitter, each sensor at its own random phase, 4 ms from scene to sample. Charging robot code's compute time is phase 20.4's.
+4. Confidence (§4.7): first whether a reading is clean or grossly wrong, then its confidence from `CONF_TABLE` (or a fit of it); 10 at 200 mm or less.
+5. The beam (§4.6): sub-rays over ±12°, weighted by a profile, the reflectivity, cos(incidence)/d^p, binned at 1.5 in, the heaviest bin reported; σ and p fitted to the pin table, the clean-wall bias and the bench's stack table.
+6. The field (§5.1–5.3): the eight wall stacks with heights and per-stack pin state; pins the code marks picked up (`setPinAndCupDisability`) leave; scored bases (`setAllianceBaseScored`) appear.
+7. Object size (§4.8): `gain × reflectivity × g(incidence) × h(distance)`, −1 on weak returns.
+8. Odometry (§6): the six-bar robot calibrated enough that log 128's fast backing curve slides as it did.
+9. Bias and noise (§4.3): each sensor's static scale and offset (the logs' wall fits, or drawn per device), white noise of max(1.5 mm, 0.3%). Phase 22.3's distance work is this.
+10. Pushes and other robots (§5.4, §6): parked or scripted robots as obstacles that capture beams; pushes, as the reference world's four 4 in shoves.
+
+**Validation** (§8): on simulated logs, residuals against the simulated MCL's estimate, as on real ones, and against the truth for what those miss; several logs, not one (the left5pin runs 161, 163–165 and 167, 1001, 1018, and mixed 11/29 runs); 256 paired seeds or more for a comparison; the numbers each log's code version needs (§8's table).
