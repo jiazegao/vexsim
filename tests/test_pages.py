@@ -320,11 +320,15 @@ def test_the_server_benchmarks_a_scenario_and_keeps_it(client):
     scenario = "examples/scenarios/s_curve.yaml"
     info = ScenarioInfo.model_validate(client.get(f"/api/bench/scenario?path={scenario}").json())
     assert info.localizers == ["tracking wheels + IMU", "drive encoders + IMU"]
-    assert [c.name for c in info.controllers] == ["pure pursuit", "RAMSETE"]
+    names = ["pure pursuit", "RAMSETE", "RAMSETE on drive encoders", "textbook RAMSETE (Python)"]
+    assert [c.name for c in info.controllers] == names
+    # vexsim's own motions are robot code: one combination each, however many localizers
+    assert [c.native for c in info.controllers] == [False, True, True, False]
     assert "→" in info.task and info.disturbances == ["push (0, 25) N for 0.3 s at 1.2 s"]
 
     request = {"kind": "bench", "scenario": scenario, "seeds": 2, "workers": 1}
-    request |= {"localizers": ["tracking wheels + IMU"]}
+    python = ["pure pursuit", "textbook RAMSETE (Python)"]  # (no build needed)
+    request |= {"localizers": ["tracking wheels + IMU"], "controllers": python}
     job = finished(client, request)
     assert job["state"] == "succeeded", job["error"]
     assert job["progress"] == [4, 4]  # 2 seeds x 1 localizer x 2 controllers
@@ -332,13 +336,11 @@ def test_the_server_benchmarks_a_scenario_and_keeps_it(client):
     assert [a["id"] for a in listed] == [job["result"]["id"]]
     result_id = listed[0]["id"]
     bench = BenchResult.model_validate(client.get(f"/api/results/bench/{result_id}").json())
-    assert len(bench.rows) == 4 and [c.controller for c in bench.combos] == [
-        "pure pursuit",
-        "RAMSETE",
-    ]
+    assert len(bench.rows) == 4 and [c.controller for c in bench.combos] == python
     assert bench.summary[0].stats["final_error_in"] is not None
-    assert (
-        bench.command == f'vexsim bench {scenario} --seeds 2 --localizers "tracking wheels + IMU"'
+    assert bench.command == (
+        f'vexsim bench {scenario} --seeds 2 --localizers "tracking wheels + IMU" '
+        '--controllers "pure pursuit,textbook RAMSETE (Python)"'
     )
     assert len(bench.worst) == 2 and bench.worst[0].file in bench.files
 

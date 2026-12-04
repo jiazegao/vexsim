@@ -1,4 +1,4 @@
-# Follow an S-curve while being shoved: compare two localizers and two path followers.
+# Follow an S-curve while being shoved: compare two localizers and the path followers.
 #   vexsim bench examples/scenarios/s_curve.yaml --seeds 100
 version: 1
 name: S-curve under a mid-path shove
@@ -26,4 +26,10 @@ randomize:
 localizers: [tracking wheels + IMU, drive encoders + IMU]
 controllers:
   - {name: pure pursuit, kind: pure_pursuit}
-  - {name: RAMSETE, kind: ramsete}
+  # vexsim's own motions as an export runs them: Motions::ramsete in the robot code, on a LemLib
+  # chassis with the robot's tracking wheels and IMU, or its drive's encoders and IMU
+  - {name: RAMSETE, kind: vexsim_motions}
+  - {name: RAMSETE on drive encoders, kind: vexsim_motions, options: {odometry: drive}}
+  # the textbook RAMSETE in Python (vexsim.algorithms.control.paths.Ramsete): what a Python
+  # program's chassis.follow(method="ramsete") runs, not what an export runs
+  - {name: textbook RAMSETE (Python), kind: ramsete}

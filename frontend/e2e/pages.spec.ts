@@ -91,15 +91,18 @@ test("benchmarks a scenario, then plays its worst case back on the field", async
   const scenario = page.getByTestId("scenario-info");
   await expect(scenario).toContainText("push (0, 25) N for 0.3 s at 1.2 s");
   await scenario.getByLabel("drive encoders + IMU").uncheck();
+  // vexsim's own motions are robot code, one combination each whatever the localizers: 2 more
   await page.getByTestId("bench-seeds").fill("2");
+  await expect(scenario).toContainText("8 trials");
+  for (const native of ["RAMSETE", "RAMSETE on drive encoders"]) await scenario.getByLabel(native, { exact: true }).uncheck();
   await expect(scenario).toContainText("4 trials");
   await page.getByTestId("bench-run").click();
 
   const result = page.getByTestId("bench-result");
   await expect(result).toBeVisible({ timeout: JOB });
-  await expect(page.getByTestId("bench-summary").locator("tbody tr")).toHaveText([/tracking wheels \+ IMU \/ pure pursuit/, /tracking wheels \+ IMU \/ RAMSETE/]);
+  await expect(page.getByTestId("bench-summary").locator("tbody tr")).toHaveText([/tracking wheels \+ IMU \/ pure pursuit/, /tracking wheels \+ IMU \/ textbook RAMSETE \(Python\)/]);
   await expect(page.getByTestId("bench-charts").locator(".plot").first()).toBeVisible();
-  await expect(result.locator(".command code")).toHaveText('vexsim bench examples/scenarios/s_curve.yaml --seeds 2 --localizers "tracking wheels + IMU"');
+  await expect(result.locator(".command code")).toHaveText('vexsim bench examples/scenarios/s_curve.yaml --seeds 2 --localizers "tracking wheels + IMU" --controllers "pure pursuit,textbook RAMSETE (Python)"');
 
   await page.getByTestId("watch-worst").first().click();
   await expect(page.getByTestId("timeline")).toBeVisible({ timeout: 30_000 });

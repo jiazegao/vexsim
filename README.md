@@ -788,7 +788,7 @@ Each motion runs as `yield from chassis.<motion>(...)`. It returns when the moti
 | `move_to_pose(x, y, h)` | boomerang (LemLib `moveToPose`): chase a carrot point `lead` × distance behind the target, then square up | `lead` (0.6), `max_volts` (9 V), `settle_radius_in` |
 | `drive(d)` | a straight line on a trapezoid or S-curve (jerk-limited) profile, with heading hold | `profile`, `max_speed_fraction`, `max_accel_in_s2`, `max_jerk_in_s3` |
 | `follow(waypoints, method="pure_pursuit")` | pure pursuit along a Catmull-Rom spline through the waypoints | `lookahead_in`, `max_speed_fraction` |
-| `follow(waypoints, method="ramsete")` | RAMSETE on a speed-, acceleration- and curvature-limited trajectory | `b`, `zeta`, `max_lateral_accel_in_s2` |
+| `follow(waypoints, method="ramsete")` | the textbook RAMSETE on a speed-, acceleration- and curvature-limited trajectory, commanding wheel speeds (not vexsim's own motions for robot code, which follow a feedforward model of the drive: [benchmarked apart](docs/benchmarking.md)) | `b` (1/m², 5), `zeta`, `max_lateral_accel_in_s2` |
 
 There are also `chassis.tank(l, r)` and `chassis.arcade(throttle, turn)` (-127..127, positive turn = clockwise, like LemLib), `chassis.apply(DriveCommand(...))` for raw volts or wheel speeds, and `chassis.stop()`.
 
@@ -1084,13 +1084,18 @@ A benchmark runs one task many times (seeds) for every combination of the locali
 vexsim bench examples/scenarios/s_curve.yaml --seeds 100
 ```
 ```
-S-curve under a mid-path shove: 400 trials in 97 s
-  localizer / controller                success  final error mean/p95  loc error mean/p95
-  tracking wheels + IMU / pure pursuit      47%     2.13 /  3.70 in      1.40 /  2.87 in
-  tracking wheels + IMU / RAMSETE           17%     3.39 /  5.87 in      1.40 /  2.85 in
-  drive encoders + IMU / pure pursuit       18%     3.58 /  6.52 in      4.56 /  7.76 in
-  drive encoders + IMU / RAMSETE            18%     3.07 /  5.12 in      2.08 /  4.54 in
+S-curve under a mid-path shove: 600 trials in 27 s
+  assuming motor.zero_voltage: brake_mode, motor.hold_target: command (not measured on a robot)
+  localizer / controller                             success  final error mean/p95  loc error mean/p95
+  tracking wheels + IMU / pure pursuit                   48%     2.12 /  3.76 in      1.39 /  2.88 in
+  drive encoders + IMU / pure pursuit                    18%     3.58 /  6.52 in      4.56 /  7.76 in
+  robot code / RAMSETE                                   73%     1.59 /  3.47 in      1.38 /  2.86 in
+  robot code / RAMSETE on drive encoders                  5%     4.49 /  7.45 in      4.34 /  7.47 in
+  tracking wheels + IMU / textbook RAMSETE (Python)      17%     3.39 /  5.86 in      1.40 /  2.88 in
+  drive encoders + IMU / textbook RAMSETE (Python)       18%     3.07 /  5.12 in      2.08 /  4.54 in
 ```
+`RAMSETE` is vexsim's own motions as an export runs them (`kind: vexsim_motions`, below); `textbook RAMSETE (Python)` is what a Python program's `chassis.follow(method="ramsete")` runs. The second line says what the trials assumed of what nobody has measured on a robot ([docs/models.md](docs/models.md#firmware-behavior-modeled)).
+
 Options: `--seeds N` and `--first-seed S`; `--workers` (default CPU cores − 1); `--localizers` and `--controllers` (comma-separated subsets of the scenario's); `--out DIR` (default `bench_<scenario>`); `--no-worst` (don't re-run the worst cases).
 
 | Output | Contents |
@@ -1098,12 +1103,18 @@ Options: `--seeds N` and `--first-seed S`; `--workers` (default CPU cores − 1)
 | `report.html` | settings, summary table, distribution charts, worst cases; opens offline in any browser |
 | `trials.csv` | one row per trial: every metric, and what was randomized |
 | `summary.csv` | per combination: success rate, timeouts, and the mean / median / p95 / max of every metric |
+| `bench.json` | how the trials were run: the scenario, seeds, combinations, and what they assumed |
 | `charts/*.png` | the report's charts |
 | `worst_<localizer>__<controller>.csv` | the telemetry of each combination's worst seed; watch it with `vexsim replay` |
 
 Trials are deterministic: any row of `trials.csv` reproduces exactly from its seed, in one process or many. [docs/benchmarking.md](docs/benchmarking.md) discusses an example 100-seed result, and its full report is [docs/benchmarks/s_curve_100/report.html](docs/benchmarks/s_curve_100/report.html).
 
-![Final position error, all 400 trials](docs/benchmarks/s_curve_100/charts/final_position_error.png)
+![Final position error, all 600 trials](docs/benchmarks/s_curve_100/charts/final_position_error.png)
+
+**Comparing two runs.** `vexsim bench compare A B` pairs two runs' trials by seed (A and B are output folders; with one folder, `--a` and `--b` pick two of its combinations) and prints, for each metric, the mean difference with its 95% interval and the p95's change; for success, each side's Wilson interval and the seeds gained and lost with McNemar's exact p; and a verdict, `regression`, `no regression` or `improvement`, on rules for final error, success, completion time, localization, energy and heat ([docs/benchmarking.md](docs/benchmarking.md#comparing-two-runs-vexsim-bench-compare)). `--trades-time`, `--json FILE` and `--fail-on-regression` (exit 1, for CI) as needed:
+```
+vexsim bench compare docs/benchmarks/s_curve_100 --a "tracking wheels + IMU / pure pursuit" --b "robot code / RAMSETE"
+```
 
 ### Writing a scenario
 ```yaml
@@ -1138,7 +1149,7 @@ controllers:
 | `move_to_pose` | `x, y, heading, tolerance_in` (2), `heading_tolerance_deg` (3) | `boomerang` |
 | `turn_to_heading` | `heading, heading_tolerance_deg` (2) | `turn_pid` |
 | `drive` | `distance_in, tolerance_in` (1) | `profiled_trapezoid`, `profiled_scurve` |
-| `follow` | `waypoints, tolerance_in` (2, at the end) | `pure_pursuit`, `ramsete` |
+| `follow` | `waypoints, tolerance_in` (2, at the end) | `pure_pursuit`, `ramsete` (the textbook RAMSETE in Python), `vexsim_motions` |
 
 | Disturbance `type` | Fields | Effect |
 |---|---|---|
@@ -1174,7 +1185,9 @@ controllers:
   - {name: Python boomerang, kind: boomerang}
   - {name: LemLib moveToPose, kind: pros, project: ../pros_projects/lemlib_bench}
 ```
-The project is built once, and each trial runs its `initialize()` and `autonomous()`. `vexsim::benchmark_task()` gives the task: its `type`, the start pose odometry should assume, the target, `forwards`, `distance`, `timeout_ms`, for `follow` the path as a LemLib path file, and the controller's options through `task.option(name, fallback)`. Poses use LemLib's convention. Completion is when `autonomous()` returns, and the code's own localization shows as the localizer `robot code`. `examples/pros_projects/lemlib_bench` maps every task type to a LemLib motion.
+The project is built once, and each trial runs its `initialize()` and `autonomous()`. `vexsim::benchmark_task()` gives the task: its `type`, the start pose odometry should assume, the target, `forwards`, `distance`, `timeout_ms`, for `follow` the path as a LemLib path file and the `waypoints`, and the controller's options through `task.option(name, fallback)`. Poses use LemLib's convention. Completion is when `autonomous()` returns, and the code's own localization shows as the localizer `robot code`. `examples/pros_projects/lemlib_bench` maps every task type to a LemLib motion.
+
+**vexsim's own motions** (`kind: vexsim_motions`, for `follow` tasks) are robot code too: a PROS project that comes with vexsim runs the motions library exactly as an export copies it, on a LemLib chassis made from the robot's config (its drive, tracking wheels and IMU) with the drive model an export writes, and follows the waypoints with `Motions::ramsete`. Options: `b` or `b_bar`, and `zeta` (RAMSETE's gains); `brake` (`coast`, `brake` or `hold`); `odometry` (`tracking_wheels` or `drive`); and the drive model's numbers ([docs/benchmarking.md](docs/benchmarking.md#vexsims-own-motions-as-an-export-runs-them)).
 
 ### Metrics
 | Column | Meaning |
@@ -1499,7 +1512,8 @@ vexsim/
 | `cpp/route/runner.cpp` | The route runner, compiled into route builds: it reads the steps from the file `VEXSIM_ROUTE` names, makes LemLib's calls, vexsim's own motions' and the team's, and says on the console as each step starts and its call returns, and as each motion starts and ends. |
 | `logger.py` | vexsim's logger: `logger_files` (its two files, as a project gets them) and `add_logger` (`vexsim logger add`). |
 | `cpp/logger/` | vexsim's logger, `include/vexsim_log.hpp` and `src/vexsim_log.cpp`: finds the devices on every port, logs them every 10 ms with the code's own poses, numbers and marks, and saves the log to the next numbered file on the SD card or prints it. |
-| `cpp/motions/` | vexsim's own motions for a LemLib chassis: `include/vexsim/trajectory.hpp` (plans: an arc, or a smooth path through points, timed on a speed profile within the drive's limits), `include/vexsim/motions.hpp` and `src/vexsim/motions.cpp` (`vexsim::Motions`: `moveArc` and `ramsete`, followed with RAMSETE and a feedforward model of the drive, queued with LemLib's motions). A LemLib project's builds can include them, a route build compiles them (unless the project has its own copy), and an export copies them into the project. |
+| `cpp/motions/` | vexsim's own motions for a LemLib chassis: `include/vexsim/trajectory.hpp` (plans: an arc, or a smooth path through points, timed on a speed profile within the drive's limits), `include/vexsim/motions.hpp` and `src/vexsim/motions.cpp` (`vexsim::Motions`: `moveArc` and `ramsete`, followed with RAMSETE and a feedforward model of the drive, queued with LemLib's motions). A LemLib project's builds can include them, a route build and the bench's `vexsim_motions` build compile them (unless the project has its own copy), and an export copies them into the project. |
+| `cpp/bench_motions/` | The PROS project behind `kind: vexsim_motions`: a LemLib chassis made from what the task says of the robot, following the task's waypoints with `vexsim::Motions::ramsete`. |
 | `cpp/runtime/` | The C++ side, linked into every build: `host.cpp` (process setup, the protocol loop, console capture, crash reports; a route build's runner in place of `autonomous()`), `scheduler.cpp` (the lockstep FreeRTOS-style scheduler: tasks, delays, mutexes, notifications, and the tasks the route runner follows: those LemLib starts for its async motions), `devices.cpp` (the PROS device C API over a device table), `lvgl.cpp` (the LVGL stand-in), `usd.cpp` (the `--sd` folder that stands in for the SD card: on Linux the robot host defines `fopen` and `fopen64` itself, on Windows the link wraps them), `defaults/` (empty competition functions, used only when the code has none, like PROS's weak defaults). |
 
 ### `bench/`: benchmarks
@@ -1508,8 +1522,10 @@ vexsim/
 | `scenario.py` | The scenario YAML schema: tasks, disturbances, randomization and controllers; `load_scenario`. |
 | `trial.py` | One trial: builds the robot with the seed's randomization, runs the localizer and controller (or the PROS project), applies disturbances, and records. |
 | `metrics.py` | `score`: the metrics, from a trial's true and estimated poses. |
-| `runner.py` | `run_bench`: every seed × localizer × controller in parallel processes, then the worst-case re-runs. |
-| `report.py` | `trials.csv`, `summary.csv`, the charts, and the self-contained `report.html`. |
+| `runner.py` | `run_bench`: every seed × localizer × controller in parallel processes, then the worst-case re-runs; what the trials assumed. |
+| `motions.py` | `kind: vexsim_motions`: what vexsim's bench project (`bridge/cpp/bench_motions`) is told of the robot, from its config (`robot_options`), and which robots it can drive. |
+| `report.py` | `trials.csv`, `summary.csv`, `bench.json`, the charts, and the self-contained `report.html`. |
+| `compare.py` | `vexsim bench compare`: two runs' trials paired by seed; each metric's mean difference with its t interval, success's Wilson intervals and McNemar's exact p, and the verdict on the no-regression rules. |
 
 ### `calibration/`: fitting the model to a robot
 | Module | What it does |

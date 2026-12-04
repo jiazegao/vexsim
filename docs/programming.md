@@ -117,7 +117,7 @@ The chassis is built from the robot's `left` and `right` gear groups, so it exis
 | `move_to_pose(x, y, h)` | boomerang (LemLib `moveToPose`): chase a carrot point `lead` x distance behind the target, then square up | `lead` (0.6), `max_volts` (9 V), `settle_radius_in` |
 | `drive(d)` | straight line on a trapezoid or S-curve (jerk-limited) motion profile, with heading hold (velocity mode) | `profile`, `max_speed_fraction`, `max_accel_in_s2`, `max_jerk_in_s3` |
 | `follow(waypoints, method="pure_pursuit")` | pure pursuit along a Catmull-Rom spline through the waypoints | `lookahead_in`, `max_speed_fraction` |
-| `follow(waypoints, method="ramsete")` | RAMSETE tracking of a speed-, acceleration- and curvature-limited trajectory | `b`, `zeta`, `max_lateral_accel_in_s2` |
+| `follow(waypoints, method="ramsete")` | the textbook RAMSETE tracking a speed-, acceleration- and curvature-limited trajectory, commanding wheel speeds through the motors' velocity loops (not vexsim's own motions for robot code, which drive a feedforward model of the drive: [benchmarking.md](benchmarking.md#example-result-s-curve-under-a-mid-path-shove-100-seeds-600-trials) compares them) | `b` (1/m², 5), `zeta`, `max_lateral_accel_in_s2` |
 
 Every motion is also a plain controller (`vexsim/algorithms/control/`) with `step(pose, frame, dt) -> DriveCommand` and `done()`. You can write your own and run it with `yield from chassis.run(my_controller, timeout_ms)`.
 

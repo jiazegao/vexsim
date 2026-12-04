@@ -31,7 +31,12 @@ class ScenarioProblem(ValueError):
 def describe_scenario(path: Path, root: Path) -> dict:
     """What the page shows about a scenario before it runs (raises ScenarioProblem)."""
     from vexsim.bench.report import describe_disturbance, describe_task
-    from vexsim.bench.scenario import CONTROLLER_KINDS, LoadedScenario, validate_scenario
+    from vexsim.bench.scenario import (
+        CONTROLLER_KINDS,
+        NATIVE_KINDS,
+        LoadedScenario,
+        validate_scenario,
+    )
     from vexsim.bench.trial import available_localizers
     from vexsim.config.loader import validate_robot
 
@@ -60,7 +65,12 @@ def describe_scenario(path: Path, root: Path) -> dict:
         "randomized": _randomized(s),
         "localizers": available_localizers(loaded, robot.config),
         "controllers": [
-            {"name": c.name, "kind": c.kind or default_kind, "project": c.project}
+            {
+                "name": c.name,
+                "kind": c.kind or default_kind,
+                "project": c.project,
+                "native": (c.kind or default_kind) in NATIVE_KINDS,
+            }
             for c in loaded.controllers
         ],
     }

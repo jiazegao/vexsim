@@ -1,6 +1,6 @@
 # Benchmarking algorithms
 
-`vexsim bench` runs a scenario many times (seeds) for every combination of the localizers and controllers it lists. Controllers can be Python or your PROS C++ project. Trials run in parallel processes, and the results come out as CSVs plus a self-contained HTML report.
+`vexsim bench` runs a scenario many times (seeds) for every combination of the localizers and controllers it lists. Controllers can be Python, your PROS C++ project, or vexsim's own motions as an export runs them. Trials run in parallel processes, and the results come out as CSVs plus a self-contained HTML report. `vexsim bench compare` then compares two runs (or two combinations of one) seed by seed, and says whether one regresses on the other.
 
 ```
 vexsim bench examples/scenarios/s_curve.yaml --seeds 100
@@ -10,6 +10,7 @@ vexsim bench examples/scenarios/s_curve.yaml --seeds 100
 | `report.html` | settings, summary table, distribution charts, worst cases; opens in any browser, no internet needed |
 | `trials.csv` | one row per trial: every metric, plus what was randomized (true start, battery charge, physics parameters) |
 | `summary.csv` | per combination: success rate, timeouts, and mean / median / p95 / max of every metric |
+| `bench.json` | how the trials were run: the scenario, the seeds, the combinations, and what they assumed of what nobody has measured (`motor.zero_voltage`, `motor.hold_target`: [models.md](models.md#firmware-behavior-modeled)) |
 | `charts/*.png` | the report's charts as images |
 | `worst_<localizer>__<controller>.csv` | full telemetry of each combination's worst seed; watch it with `vexsim replay ROBOT.yaml worst_....csv` |
 
@@ -17,25 +18,30 @@ vexsim bench examples/scenarios/s_curve.yaml --seeds 100
 
 **Options:** `--seeds N` and `--first-seed S` pick the seeds. `--workers` defaults to CPU cores - 1. `--localizers` and `--controllers` take comma-separated subsets of the scenario's lists. `--no-worst` skips the worst-case re-runs.
 
-**Speed:** about 1 s of CPU per trial for the example. 400 trials take about 100 s on 4 cores.
+**Speed:** about 0.15 s of CPU per trial for the example, with the compiled physics step ([models.md](models.md)). Its 600 trials take about 30 s on 4 cores.
 
-## Example result: S-curve under a mid-path shove (100 seeds, 400 trials)
-[`examples/scenarios/s_curve.yaml`](../examples/scenarios/s_curve.yaml): follow an S through four waypoints and get shoved sideways (25 N for 0.3 s) at 1.2 s. Each seed varies the robot's true start (σ 0.5 in, 1°; odometry believes it's exactly at the start), the battery charge (60–100%), and the omni roller friction (0.15–0.25).
+**Assumptions.** Every run prints what it assumed of what nobody has measured on a robot, and its report and `bench.json` say so too: what `move_voltage(0)` does in each brake mode, and where `HOLD` holds ([models.md](models.md#firmware-behavior-modeled)). Set them in the robot's config to see how much a result depends on them.
+
+## Example result: S-curve under a mid-path shove (100 seeds, 600 trials)
+[`examples/scenarios/s_curve.yaml`](../examples/scenarios/s_curve.yaml): follow an S through four waypoints and get shoved sideways (25 N for 0.3 s) at 1.2 s. Each seed varies the robot's true start (σ 0.5 in, 1°; odometry believes it's exactly at the start), the battery charge (60–100%), and the omni roller friction (0.15–0.25). The followers: pure pursuit in Python; vexsim's own RAMSETE as an export runs it (`kind: vexsim_motions`), on the robot's tracking wheels and on its drive's encoders; and the textbook RAMSETE in Python.
 
 | localizer / controller | success (≤ 2 in) | final error mean / p95 | localization error mean / p95 |
 |---|---|---|---|
-| tracking wheels + IMU / pure pursuit | **47%** | **2.13 / 3.70 in** | **1.40 / 2.87 in** |
-| tracking wheels + IMU / RAMSETE | 17% | 3.39 / 5.87 in | 1.40 / 2.85 in |
+| tracking wheels + IMU / pure pursuit | 48% | 2.12 / 3.76 in | 1.39 / 2.88 in |
 | drive encoders + IMU / pure pursuit | 18% | 3.58 / 6.52 in | 4.56 / 7.76 in |
-| drive encoders + IMU / RAMSETE | 18% | 3.07 / 5.12 in | 2.08 / 4.54 in |
+| robot code / RAMSETE | **73%** | **1.59 / 3.47 in** | **1.38 / 2.86 in** |
+| robot code / RAMSETE on drive encoders | 5% | 4.49 / 7.45 in | 4.34 / 7.47 in |
+| tracking wheels + IMU / textbook RAMSETE (Python) | 17% | 3.39 / 5.86 in | 1.40 / 2.88 in |
+| drive encoders + IMU / textbook RAMSETE (Python) | 18% | 3.07 / 5.12 in | 2.08 / 4.54 in |
 
-![Final position error, all 400 trials](benchmarks/s_curve_100/charts/final_position_error.png)
+![Final position error, all 600 trials](benchmarks/s_curve_100/charts/final_position_error.png)
 
 ![Final error against localization error](benchmarks/s_curve_100/charts/where_the_final_error_comes_from.png)
 
 **How to read this**
-- **Drive encoders never see the shove.** Their points lie along the diagonal of the scatter: the robot believed it was on the path, so its final error *is* its localization error. The horizontal tracking wheel measures the sideways slide, which cuts localization error by more than half.
-- **RAMSETE's misses are control misses.** With the same tracking wheels + IMU localization (1.40 in), RAMSETE ends 3.4 in off against pure pursuit's 2.1 in. Its points sit well above the diagonal: the robot knew where it was but didn't get there. RAMSETE follows a fixed schedule and reports done when the schedule ends, wherever the robot is: every trial completes at exactly 3.40 s. After the shove it has to catch up, and its catch-up speed is capped to stay within the omni rollers' sideways grip. Pure pursuit keeps chasing until it actually reaches the end. A good next experiment is to check how much of the gap that cap explains, by benchmarking RAMSETE with a higher `max_lateral_accel_in_s2` or a longer trajectory.
+- **Drive encoders never see the shove.** Their points lie along the diagonal of the scatter: the robot believed it was on the path, so its final error *is* its localization error. The horizontal tracking wheel measures the sideways slide, which cuts localization error by more than half, for vexsim's RAMSETE (LemLib's odometry) as for pure pursuit (vexsim's).
+- **vexsim's own RAMSETE ends closest.** On tracking wheels it succeeds 73% of the time, against pure pursuit's 48%, with the same localization error (1.38 in against 1.39): the difference is control. Paired by seed (`vexsim bench compare`, below), it ends 0.53 in closer (95% interval 0.26 to 0.81 in), and of the seeds where one succeeds and the other doesn't, it wins 43 and loses 18 (McNemar's p = 0.002). It pays for that in time and energy: it follows its plan's clock, so every trial ends at 4.40 s wherever the robot is, 0.19 s after pure pursuit's on average, on 42% more energy. Ending on arrival, with a settle, is [phase 18](../PLAN.md#20-motion-control-the-way-the-research-measures-it-phases-1824).
+- **The textbook RAMSETE in Python is another controller.** It's `vexsim.algorithms.control.paths.Ramsete`, what a Python program's `chassis.follow(method="ramsete")` runs, not what an export runs: its own path and limits, a gain of b = 5 (b̄ = b·W² = 0.46 on this 12 in track, against vexsim's motions' 0.19), and wheel speeds through the motors' velocity loops in place of a feedforward model of the drive. It also ends on its plan's clock, at 3.40 s, and succeeds 17% of the time. This page used to publish its result as "RAMSETE"; vexsim's motions are what a route exports.
 - **Nothing reaches 100%** within a strict 2 in tolerance after a shove and a start-placement error. The ~1.4 in floor of tracking-wheel localization comes largely from start placement: 1° of heading error grows to about 1.7 in across this roughly 100 in path.
 
 Full report: [`benchmarks/s_curve_100/report.html`](benchmarks/s_curve_100/report.html). Download it and open it in a browser.
@@ -77,7 +83,7 @@ controllers:
 | `move_to_pose` | `x, y, heading, tolerance_in` (2), `heading_tolerance_deg` (3) | `boomerang` |
 | `turn_to_heading` | `heading, heading_tolerance_deg` (2) | `turn_pid` |
 | `drive` | `distance_in, tolerance_in` (1) | `profiled_trapezoid`, `profiled_scurve` |
-| `follow` | `waypoints, tolerance_in` (2, at the end) | `pure_pursuit`, `ramsete` |
+| `follow` | `waypoints, tolerance_in` (2, at the end) | `pure_pursuit`, `ramsete` (the textbook RAMSETE, in Python), `vexsim_motions` (vexsim's own, as exported: [below](#vexsims-own-motions-as-an-export-runs-them)) |
 
 **Disturbances.** Times are from the start of the task.
 
@@ -141,6 +147,25 @@ void autonomous() {
 }
 ```
 
+## vexsim's own motions, as an export runs them
+`kind: vexsim_motions` benchmarks vexsim's motions library (`vexsim/motions.hpp`, `vexsim::Motions`) as the autonomous maker exports it into a team's project. It's robot code: a PROS project that comes with vexsim, built with the library exactly as an export copies it. Each trial tells it what the robot is, from the robot's config: its drive's ports, gearing, wheels and track, its tracking wheels and IMU, and the model of its drive an export writes ([the README](../README.md#autonomous-routes)). It makes a LemLib chassis of them, calibrates in `initialize()`, and follows the task's waypoints with `Motions::ramsete`, as an exported route's step does. The trial is over when that motion is.
+
+```yaml
+controllers:
+  - {name: RAMSETE, kind: vexsim_motions}
+  - {name: RAMSETE on drive encoders, kind: vexsim_motions, options: {odometry: drive}}
+  - {name: RAMSETE, b̄ 2, kind: vexsim_motions, options: {b_bar: 2, zeta: 0.7, brake: hold}}
+```
+| Option | Meaning |
+|---|---|
+| `b`, or `b_bar` | RAMSETE's gain: `b` in 1/m² (the library's default, 2), or `b_bar`, the same without units (b = b̄ / W², W the track width in metres) |
+| `zeta` | RAMSETE's damping (0.7) |
+| `brake` | the drive's brake mode: `coast` (PROS's default), `brake` or `hold` |
+| `odometry` | `tracking_wheels` (the robot's, where it has them; the default) or `drive`, LemLib's odometry from the drive's motor encoders. The IMU is used either way, where the robot has one |
+| `kS`, `kV`, `kA`, `kT`, `kP`, `maxVelocity`, `maxAccel`, `maxLateralAccel` | the drive model's numbers, in place of the ones vexsim works out from the robot's config |
+
+It takes `follow` tasks, on differential drives with both sides geared alike and tracking wheels that measure along or across the robot.
+
 **Example: LemLib's moveToPose against the Python boomerang** ([`examples/scenarios/lemlib_vs_python.yaml`](../examples/scenarios/lemlib_vs_python.yaml), 20 seeds). The task is the approach to (30, 30) facing 90°, on the example robot, with start placement error and varied roller friction:
 
 | localizer / controller | success (≤ 2 in, 3°) | final error mean / p95 | completion time mean / p95 | localization error mean |
@@ -166,4 +191,27 @@ void autonomous() {
 | `energy_j`, `peak_motor_temp_c` | battery energy used; the hottest motor |
 | `wall_contacts` | how many times the robot ran into a field wall during the trial; the HTML report shows its mean when any trial touched a wall |
 
-**Drivetrains:** the built-in Python controllers drive the `left` and `right` sides, so they work on differential drives and H-drives. To benchmark an X-drive or mecanum robot, use a PROS project controller (`kind: pros`), which drives whatever motors its code drives, or your own Python controller (`file.py:factory`).
+## Comparing two runs: `vexsim bench compare`
+```
+vexsim bench compare before/ after/                   # each combination the two runs share
+vexsim bench compare docs/benchmarks/s_curve_100 --a "tracking wheels + IMU / pure pursuit" --b "robot code / RAMSETE"
+```
+`A` and `B` are bench output folders (or their `trials.csv`). With one folder, `--a` and `--b` pick two of its combinations, by `localizer / controller` or by a name only one has.
+
+**Pairs, not summaries.** Trials pair by seed: the same seed starts the robot in the same place, with the same battery and the same drawn parameters, so a pair's difference is the change's alone, and pairs resolve far smaller changes than two summaries do. For each metric it prints the pairs' mean difference, B − A, with its 95% interval (Student's t), and the 95th percentile's change. For success: each side's rate with its Wilson 95% interval, and the seeds B gained and lost, with McNemar's exact p.
+
+**The verdict.** B regresses on A unless all of these hold:
+1. no new timeouts;
+2. final error: the mean difference's interval tops out at +0.15 in or less;
+3. final error's p95 is A's + 0.30 in or less;
+4. success is down 5 points at most, with no significant loss (McNemar p < 0.05);
+5. completion time: the interval tops out at +0.10 s or less, unless `--trades-time` says B trades time for accuracy;
+6. localization error at the end: the interval tops out at +0.10 in or less, and no more trials are lost (an estimate more than 6 in off at some point);
+7. energy is 10% worse at most, and the motors' heat (their peak above the surroundings) 10% and 1 °C worse at most.
+
+It claims an improvement when, besides, final error's interval is wholly below 0, and McNemar's p is under 0.05 (more gained than lost) or success is up 5 points. `--json FILE` writes the comparisons out; `--fail-on-regression` exits with 1 when B regresses, for scripts and CI. Runs that assumed differently (`bench.json`) are compared all the same, and the output says so.
+
+**How many seeds.** 100 seeds for development and 300 for a release; tune on seeds from 1000 up (`--first-seed 1000`) and check on 0–99. To judge a controller change, compare its control error, apart from localization error: with realistic localization, 100 seeds couldn't resolve a 0.22 in control improvement in the true final error (its interval ±0.25 in). [PLAN.md section 20](../PLAN.md#20-motion-control-the-way-the-research-measures-it-phases-1824) has where these rules come from.
+
+## Drivetrains
+The built-in Python controllers drive the `left` and `right` sides, so they work on differential drives and H-drives. To benchmark an X-drive or mecanum robot, use a PROS project controller (`kind: pros`), which drives whatever motors its code drives, or your own Python controller (`file.py:factory`).

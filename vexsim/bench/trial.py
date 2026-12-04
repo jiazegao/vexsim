@@ -23,6 +23,8 @@ from vexsim.algorithms.control.paths import PurePursuit, Ramsete, generate_traje
 from vexsim.algorithms.localization.base import Localizer, Pose
 from vexsim.algorithms.localization.baselines import baseline_localizers
 from vexsim.bench.metrics import TrialMetrics, score
+from vexsim.bench.motions import KIND as MOTIONS_KIND
+from vexsim.bench.motions import robot_options
 from vexsim.bench.scenario import ControllerSpec, LoadedScenario
 from vexsim.config.loader import load_field, load_robot
 from vexsim.config.robot import RobotConfig
@@ -175,6 +177,7 @@ def encode_task(task, start: Pose, time_limit_s: float, options: dict[str, Any])
         speed = float(options.get("path_speed", 100))
         points = spline(task.waypoints, 1.0)
         fields.append("path=" + " ".join(f"{x:.4f},{y:.4f},{speed:g}" for x, y in points))
+        fields.append("waypoints=" + " ".join(f"{x:.6g},{y:.6g}" for x, y in task.waypoints))
     fields += [f"opt.{k}={v}" for k, v in options.items()]
     return ";".join(fields)
 
@@ -301,7 +304,12 @@ def _run_pros_trial(
 
     s = loaded.scenario
     setup = _setup(loaded, seed)
-    env = {"VEXSIM_TASK": encode_task(s.task, setup.nominal, s.time_limit_s, controller.options)}
+    options = dict(controller.options)
+    if controller.kind == MOTIONS_KIND:
+        # what the robot is, as its config (not this seed's draw) has it, as an export would
+        robot = robot_options(load_robot(loaded.path(s.robot)))
+        options = {**robot, **options}
+    env = {"VEXSIM_TASK": encode_task(s.task, setup.nominal, s.time_limit_s, options)}
     sim = Simulation(
         setup.config,
         program=CppProgram(executable, env=env),

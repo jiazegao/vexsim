@@ -76,14 +76,94 @@ def cmd_bench(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def cmd_bench_compare(args: argparse.Namespace) -> int:
+    import json
+    from pathlib import Path
+
+    from vexsim.bench.compare import compare, describe, read_run
+
+    try:
+        run_a = read_run(args.run_a)
+        run_b = read_run(args.run_b) if args.run_b else run_a
+        if args.a or args.b or args.run_b is None:
+            if args.run_b is None and not (args.a and args.b):
+                raise ValueError("two combinations of one run: say which with --a and --b")
+            sides = [(run_a.pick(args.a), run_b.pick(args.b))]
+        else:  # two runs: each combination they share, against itself
+            shared = [c for c in run_a.combinations() if c in run_b.combinations()]
+            if not shared:
+                raise ValueError(
+                    "the runs share no combination: say which to compare with --a and --b"
+                )
+            names = [f"{loc} / {ctrl}" for loc, ctrl in shared]
+            sides = [(run_a.pick(name), run_b.pick(name)) for name in names]
+        comparisons = []
+        for (combo_a, rows_a), (combo_b, rows_b) in sides:
+            comparisons.append(
+                compare(
+                    rows_a,
+                    rows_b,
+                    a=f"{combo_a[0]} / {combo_a[1]} ({run_a.path})",
+                    b=f"{combo_b[0]} / {combo_b[1]} ({run_b.path})",
+                    trades_time=args.trades_time,
+                    ambient=(run_a.ambient_c, run_b.ambient_c),
+                    assumes=(run_a.assumes, run_b.assumes),
+                )
+            )
+    except (OSError, ValueError, KeyError) as exc:
+        print(f"error: {exc}")
+        return EXIT_INVALID
+    print("\n\n".join(describe(c) for c in comparisons))
+    if args.json:
+        out = Path(args.json)
+        out.write_text(json.dumps([c.as_dict() for c in comparisons], indent=2) + "\n")
+        print(f"wrote {out}")
+    if args.fail_on_regression and any(c.regresses for c in comparisons):
+        return EXIT_INVALID
+    return EXIT_OK
+
+
+def compare_parser() -> argparse.ArgumentParser:
+    """``vexsim bench compare``'s parser (main() hands it the arguments after the two words)."""
+    p = argparse.ArgumentParser(
+        prog="vexsim bench compare",
+        description=(
+            "Compare B's trials with A's, paired by seed: each metric's mean difference with "
+            "its 95%% interval and its p95's change, success with Wilson intervals and "
+            "McNemar's exact p, and a verdict on whether B regresses (docs/benchmarking.md). "
+            "A and B are bench output folders (or their trials.csv); with one folder, --a "
+            "and --b say which of its combinations to compare."
+        ),
+    )
+    p.add_argument("run_a", metavar="A", help="the baseline: a bench output folder or trials.csv")
+    p.add_argument("run_b", metavar="B", nargs="?", help="the candidate (default: A's folder)")
+    p.add_argument("--a", help='A\'s combination: "localizer / controller", or a controller')
+    p.add_argument("--b", help="B's combination, the same way")
+    p.add_argument(
+        "--trades-time",
+        action="store_true",
+        help="B trades completion time for accuracy: don't hold its time to A's",
+    )
+    p.add_argument("--json", help="also write the comparisons to this JSON file")
+    p.add_argument(
+        "--fail-on-regression",
+        action="store_true",
+        help="exit with code 1 when B regresses on A",
+    )
+    p.set_defaults(func=cmd_bench_compare)
+    return p
+
+
 def add_bench(sub) -> None:
-    """The parser's commands: bench."""
+    """The parser's commands: bench (and bench compare, which main() hands to its own parser)."""
     p = sub.add_parser(
         "bench",
         help="Monte-Carlo comparison of localizers and controllers on a scenario",
         description=(
             "Run every seed x localizer x controller of a scenario in parallel, then write "
-            "trials.csv, summary.csv, worst-case telemetry and a self-contained report.html."
+            "trials.csv, summary.csv, bench.json, worst-case telemetry and a self-contained "
+            "report.html. `vexsim bench compare A B` compares two runs, paired by seed "
+            "(vexsim bench compare --help)."
         ),
     )
     p.add_argument("scenario", help="scenario YAML file")

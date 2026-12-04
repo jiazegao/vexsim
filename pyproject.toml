@@ -57,6 +57,10 @@ include = ["vexsim*"]
     "cpp/logger/src/*.cpp",
     "cpp/calibration/*.cpp",
     "cpp/calibration/*.h",
+    # vexsim's own motions as a bench controller (kind: vexsim_motions)
+    "cpp/bench_motions/project.pros",
+    "cpp/bench_motions/include/*.h",
+    "cpp/bench_motions/src/*.cpp",
 ]
 # The physics step in C, compiled where there's a compiler (vexsim/physics/compiled)
 "vexsim.physics.compiled" = ["*.c", "*.h"]

@@ -43,5 +43,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         if reconfigure is not None:
             reconfigure(errors="replace")
 
-    args = build_parser().parse_args(argv)
+    words = list(sys.argv[1:] if argv is None else argv)
+    if words[:2] == ["bench", "compare"]:  # bench's own word, before a scenario's path
+        from vexsim.cli.bench import compare_parser
+
+        args = compare_parser().parse_args(words[2:])
+    else:
+        args = build_parser().parse_args(words)
     return args.func(args)

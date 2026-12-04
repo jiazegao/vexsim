@@ -81,8 +81,11 @@ CONTROLLER_KINDS = {
     "move_to_pose": ("boomerang",),
     "turn_to_heading": ("turn_pid",),
     "drive": ("profiled_trapezoid", "profiled_scurve"),
-    "follow": ("pure_pursuit", "ramsete"),
+    "follow": ("pure_pursuit", "ramsete", "vexsim_motions"),
 }
+# Kinds that are robot code: a PROS project, built, that localizes itself. vexsim_motions is
+# vexsim's own motions as an export runs them (bench/motions.py), its project vexsim's.
+NATIVE_KINDS = ("pros", "vexsim_motions")
 
 
 # --- disturbances -------------------------------------------------------------------------------
@@ -149,7 +152,7 @@ class ControllerSpec(_Model):
 
     @property
     def native(self) -> bool:
-        return self.kind == "pros"
+        return self.kind in NATIVE_KINDS
 
 
 class Scenario(_Model):
@@ -226,6 +229,13 @@ def _check_scenario(s: Scenario) -> list:
             issues.append(
                 ConfigIssue("error", f"controllers[{i}].project", "only kind: pros takes a project")
             )
+        if kind == "vexsim_motions" and kind in kinds:
+            from vexsim.bench.motions import check_options
+
+            issues += [
+                ConfigIssue("error", f"controllers[{i}].options", problem)
+                for problem in check_options(c.options)
+            ]
         if ":" not in kind and kind not in kinds:
             issues.append(
                 ConfigIssue(

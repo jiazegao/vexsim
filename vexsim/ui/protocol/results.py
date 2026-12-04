@@ -79,6 +79,7 @@ class ScenarioController(_Message):
     name: str
     kind: str
     project: str | None
+    native: bool = False  # robot code (a PROS project) that localizes itself: one combination
 
 
 class ScenarioInfo(_Message):

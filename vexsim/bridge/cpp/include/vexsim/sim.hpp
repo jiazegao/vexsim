@@ -20,6 +20,8 @@
 #include <map>
 #include <sstream>
 #include <string>
+#include <utility>
+#include <vector>
 
 extern "C" void vexsim_report_pose(double x_in, double y_in, double theta_deg);
 extern "C" void vexsim_draw(const char* command);
@@ -40,6 +42,7 @@ struct Task {
 	double distance = 0;                               // drive: inches along the current heading
 	int timeout_ms = 0;                                // the scenario's time limit
 	std::string path;  // follow: the reference path as a LemLib path file ("x, y, speed" lines, endData)
+	std::vector<std::pair<double, double>> waypoints;  // follow: the scenario's waypoints, the start first
 	std::map<std::string, std::string> options;  // the scenario's controller options
 
 	explicit operator bool() const { return !type.empty(); }
@@ -91,6 +94,13 @@ inline Task parse_task(const char* text) {
 				task.path += line.str();
 			}
 			task.path += "endData\n";
+		} else if (key == "waypoints") {
+			std::stringstream points(value);
+			std::string point;
+			while (std::getline(points, point, ' ')) {
+				parse_numbers(point, v, 2);
+				task.waypoints.emplace_back(v[0], v[1]);
+			}
 		} else if (key.rfind("opt.", 0) == 0) {
 			task.options[key.substr(4)] = value;
 		}

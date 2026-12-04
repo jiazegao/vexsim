@@ -208,8 +208,11 @@ def describe_assumptions(assumes: dict[str, str]) -> str:
 
 
 def write_settings(path: Path, result: BenchResult) -> Path:
-    """bench.json: how the trials beside it were run (the scenario, seeds, assumptions)."""
-    path.write_text(json.dumps(result.settings(), indent=2) + "\n", encoding="utf-8")
+    """bench.json: how the trials beside it were run (the scenario, seeds, assumptions), a
+    setting a line."""
+    settings = {**result.settings(), "scenario_path": _display(result.scenario_path)}
+    lines = [f"  {json.dumps(key)}: {json.dumps(value)}" for key, value in settings.items()]
+    path.write_text("{\n" + ",\n".join(lines) + "\n}\n", encoding="utf-8")
     return path
 
 

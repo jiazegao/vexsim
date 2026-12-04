@@ -500,12 +500,14 @@ def build_project(
     debug: bool = False,
     log: Callable[[str], None] | None = None,
     route: Sequence[str] | None = None,
+    motions: bool = False,
 ) -> BuildResult:
     """Build (incrementally) a PROS 4 project; returns the robot host executable.
 
     ``route``: a route build (bridge/runner.py), with the team's functions from these headers
     (relative to the project). It shares the project's objects with its other builds, and
-    has an executable of its own."""
+    has an executable of its own. ``motions``: with vexsim's own motions (vexsim/motions.hpp)
+    compiled in, as a route build has them, unless the project has its own copy."""
     start = time.perf_counter()
     project = Path(project).resolve()
     if not is_pros_project(project):
@@ -567,7 +569,8 @@ def build_project(
     if lemlib_version:
         _write_if_changed(generated / "vexsim_lemlib_pose.cpp", LEMLIB_POSE_SOURCE)
         sources.append(generated / "vexsim_lemlib_pose.cpp")
-    if runner is not None and not (project / "src" / "vexsim" / "motions.cpp").is_file():
+    own = (project / "src" / "vexsim" / "motions.cpp").is_file()
+    if (runner is not None or motions) and lemlib_version and not own:
         _write_if_changed(generated / "vexsim_motions.cpp", MOTIONS_SOURCE.read_text("utf-8"))
         sources.append(generated / "vexsim_motions.cpp")  # (unless the project has its own)
 

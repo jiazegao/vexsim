@@ -14,6 +14,9 @@ from pathlib import Path
 
 import numpy as np
 
+from vexsim.bench.motions import KIND as MOTIONS_KIND
+from vexsim.bench.motions import PROJECT as MOTIONS_PROJECT
+from vexsim.bench.motions import why_not
 from vexsim.bench.scenario import LoadedScenario, load_scenario
 from vexsim.bench.trial import ROBOT_CODE, available_localizers, run_trial
 from vexsim.config.loader import load_robot
@@ -158,13 +161,21 @@ def run_bench(
         raise ValueError(f"unknown controllers {sorted(unknown)} (scenario has {names})")
 
     # PROS-project controllers localize themselves: one combination each, built once here
-    # (the workers only run the executable).
+    # (the workers only run the executable). vexsim's own motions are vexsim's project, with
+    # the motions library as an export copies it.
     executables = {}
     for c in loaded.controllers:
         if c.native and c.name in ctrls:
             from vexsim.bridge.build import build_project
 
-            executables[c.name] = str(build_project(loaded.path(c.project)).executable)
+            if c.kind == MOTIONS_KIND:
+                why = why_not(config)
+                if why:
+                    raise ValueError(f"controller {c.name!r}: {why}")
+                built = build_project(MOTIONS_PROJECT, motions=True)
+            else:
+                built = build_project(loaded.path(c.project))
+            executables[c.name] = str(built.executable)
     pairs = []
     for c in ctrls:
         pairs += [(ROBOT_CODE, c)] if c in executables else [(loc, c) for loc in locs]

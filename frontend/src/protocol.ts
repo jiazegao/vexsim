@@ -1183,6 +1183,7 @@ export interface ScenarioController {
   name: string;
   kind: string;
   project: string | null;
+  native?: boolean;
 }
 
 /** A benchmark scenario, described (`GET /api/bench/scenario?path=`). */

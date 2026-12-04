@@ -114,8 +114,9 @@ export function BenchPage(props: {
     );
   };
   const toggle = (list: string[], name: string) => (list.includes(name) ? list.filter((n) => n !== name) : [...list, name]);
-  // a PROS-project controller localizes itself: one combination; the others, one per localizer
-  const combos = info ? info.controllers.filter((c) => controllers.includes(c.name)).reduce((n, c) => n + (c.kind === "pros" ? 1 : localizers.length), 0) : 0;
+  // robot code (a PROS project, vexsim's own motions) localizes itself: one combination; the
+  // others, one per localizer
+  const combos = info ? info.controllers.filter((c) => controllers.includes(c.name)).reduce((n, c) => n + (c.native ? 1 : localizers.length), 0) : 0;
   const trials = count > 0 ? count * combos : 0;
 
   return (
