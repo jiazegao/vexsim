@@ -22,6 +22,10 @@
 # and past 45 degrees it reads nothing 80% of the time (glancing_miss: 58-93% in vexsim's
 # comparison with the first robot's logs, docs/1239e_real_vs_sim.md).
 #
+# 25.3, timing: each sensor takes a sample every 36 ms, give or take 1 ms each time, at its
+# own phase, and a sample shows the scene 4 ms before it's there to read (the logs: a new
+# sample every 36.0 ms; the review's reference world, calibrated on them).
+#
 version: 1
 name: 1239E six-bar, sensors as logged
 
@@ -101,7 +105,11 @@ sensors:
   - {type: distance, port: 11, pos_in: [-5.833577, -6.104868], heading_deg: -135, height_in: 5.525,     # back right
      occlusion: {share: 0.15}, glancing_short: [0.00, 0.00]}
 
-overrides:  # (phase 25.2: above)
+overrides:  # (phases 25.2 and 25.3: above)
   sensor.distance.grazing_50: 0.90
   sensor.distance.grazing_60: 0.72
   sensor.distance.glancing_miss: 0.8
+  sensor.distance.period_ms: 36
+  sensor.distance.period_jitter_ms: 1
+  sensor.distance.phase: random
+  sensor.distance.latency_ms: 4

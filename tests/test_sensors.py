@@ -402,6 +402,47 @@ def test_grazing_fractions_are_checked():
             sensor_spec("distance", overrides={"grazing_50": value})
 
 
+def test_distance_sensors_on_clocks_of_their_own():
+    """With jitter or a phase of their own (phase 25.3) each distance sensor samples every
+    period_ms give or take period_jitter_ms, from its own random start; the clocks draw from a
+    stream of their own, so a still robot's readings are what they'd be without them."""
+    timing = {"sensor.distance.period_ms": 36, "sensor.distance.period_jitter_ms": 1,
+              "sensor.distance.phase": "random", "sensor.distance.latency_ms": 4}  # fmt: skip
+
+    def run(overrides):
+        data = with_distance()
+        data["sensors"].append({"type": "distance", "port": 14, "pos_in": [-7, 0],
+                                "heading_deg": 180})  # fmt: skip
+        data["overrides"] = overrides
+        world, robot, sensors = setup("default", seed=2, data=data)
+        times, values = {13: [], 14: []}, {13: [], 14: []}
+        for port in times:
+            device = sensors.device(port)
+            sample, measure = device.sample, device.measure
+
+            def sampled(now_us, port=port, sample=sample):
+                times[port].append(now_us // 1000)
+                sample(now_us)
+
+            def measured(now_us, port=port, measure=measure):
+                values[port].append(measure(now_us))
+                return values[port][-1]
+
+            device.sample, device.measure = sampled, measured
+        world.run_for(4.0)
+        return times, values
+
+    together, plain = run({})
+    assert together[13] == together[14] == list(range(0, 4000, 33))  # today's: at once
+    own, values = run(timing)
+    for port in (13, 14):
+        gaps = np.diff(own[port])
+        assert set(gaps) <= {35, 36, 37} and np.mean(gaps) == pytest.approx(36, abs=0.3)
+        assert own[port][0] < 36
+        assert values[port][:100] == plain[port][:100]  # the same noise, sample by sample
+    assert own[13][0] != own[14][0]  # each at its own phase
+
+
 # --- determinism ----
 
 

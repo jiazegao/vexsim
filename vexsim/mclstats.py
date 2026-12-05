@@ -340,7 +340,10 @@ def _changing(updates) -> tuple[int, int]:
 
 
 def _sample_period(p: _Pool) -> float | None:
-    """The sensors' sample period (ms) the repeats imply: T / (1 - the share repeated)."""
+    """The sensors' sample period (ms) the repeats imply: T / (1 - the share repeated), for
+    a steady loop of T ms shorter than the period. A loop that waits 25 ms or 35 ms, as the
+    team's has since 1862a9e (driving or not), breaks that: compare such logs by the share
+    repeated instead."""
     if not p.changing or not p.period_ms or p.changing_repeats >= p.changing:
         return None
     return _r(float(np.median(p.period_ms)) / (1 - p.changing_repeats / p.changing), 1)

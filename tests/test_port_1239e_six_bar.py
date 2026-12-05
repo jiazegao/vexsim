@@ -16,8 +16,12 @@ from vexsim.runtime.simulation import Simulation
 PROJECT = ROOT / "examples" / "pros_projects" / "1239e_six_bar"
 ROBOT = ROOT / "examples" / "robots" / "1239e_six_bar.yaml"
 AS_LOGGED = ROOT / "examples" / "robots" / "1239e_six_bar_as_logged.yaml"
-PHASE_25 = ("occlusion", "occluders", "glancing_short")  # what only the robot as logged has:
-PHASE_25_OVERRIDES = ("grazing_50", "grazing_60", "glancing_miss")  # its sensors' settings
+# What only the robot as logged has: its distance sensors' settings, and its overrides
+PHASE_25 = ("occlusion", "occluders", "glancing_short")
+PHASE_25_OVERRIDES = (
+    "grazing_50", "grazing_60", "glancing_miss",  # 25.2
+    "period_ms", "period_jitter_ms", "phase", "latency_ms",  # 25.3
+)  # fmt: skip
 FIELD = ROOT / "examples" / "fields" / "1239e_six_bar.yaml"
 CONFIGS = PROJECT / "include" / "custom" / "configs.hpp"
 SKILLS_ONLY = 20  # the lift's second motor: plugged in for skills only (the team's README)

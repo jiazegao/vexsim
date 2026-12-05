@@ -5,6 +5,8 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import replace
 
+import numpy as np
+
 from vexsim.config.field import FieldConfig
 from vexsim.core.rng import RngStreams
 from vexsim.devices.devices import (
@@ -52,11 +54,14 @@ class SensorSuite:
         field = field or FieldConfig()
         overrides: Mapping[str, dict[str, float]] = robot.params.sensor_overrides
         self.devices: dict[int, Device] = {}
+        self._clocks: dict[int, np.random.Generator] = {}  # sensors on clocks of their own
 
         def spec(kind: str, preset: str):
             found = sensor_spec(kind, noise or preset, overrides.get(kind))
             if noise_only:  # a replay's timing and no per-device errors: the noise alone
                 found = replace(found, period_ms=1.0, latency_ms=0.0, **STATIC.get(kind, {}))
+                if kind == "distance":
+                    found = replace(found, period_jitter_ms=0.0, phase="together")
             return found
 
         def streams(kind: str, port: int):
@@ -81,11 +86,16 @@ class SensorSuite:
                     else None
                 )
                 device = DistanceDevice(cfg, robot, field, distance_spec, noisy, arena, unmapped)
+                if distance_spec.own_clock:  # (phase 25.3: drawn from a stream of its own)
+                    self._clocks[cfg.port] = rng.stream(f"sensor.distance.{cfg.port}.timing")
             self.devices[cfg.port] = device
 
     def attach(self, world: World) -> SensorSuite:
         world.add_system(self)
-        for device in self.devices.values():
+        for port, device in self.devices.items():
+            if port in self._clocks:
+                self._on_its_own_clock(world, device, self._clocks[port])
+                continue
             world.every(
                 device.period_ms,
                 lambda w, d=device: d.sample(w.clock.us),
@@ -93,6 +103,20 @@ class SensorSuite:
                 name=f"{device.kind}.{device.port}",
             )
         return self
+
+    @staticmethod
+    def _on_its_own_clock(world: World, device: Device, clock: np.random.Generator) -> None:
+        """Sample ``device`` every period give or take its jitter, from its own phase."""
+        spec, name = device.spec, f"{device.kind}.{device.port}"
+        period, jitter = spec.period_ms, spec.period_jitter_ms
+
+        def sample(w: World) -> None:
+            device.sample(w.clock.us)
+            wait = round(period + clock.uniform(-jitter, jitter)) if jitter else period
+            w.after(max(wait, 1), sample, priority=PRIORITY_SENSOR, name=name)
+
+        first = int(clock.integers(0, round(period))) if spec.phase == "random" else 0
+        world.after(first, sample, priority=PRIORITY_SENSOR, name=name)
 
     def step(self, world: World, dt: float) -> None:
         # Every millisecond, so only what has something to do is asked: the devices that

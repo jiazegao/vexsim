@@ -13,12 +13,18 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, fields, replace
-from typing import Any
+from typing import Any, ClassVar
 
 
 def _check(spec: Any, prefix: str) -> None:
+    choices = getattr(spec, "choices", {})
     for f in fields(spec):
         value = getattr(spec, f.name)
+        if f.name in choices:
+            if value not in choices[f.name]:
+                words = ", ".join(choices[f.name])
+                raise ValueError(f"{prefix}.{f.name} must be one of {words}, got {value!r}")
+            continue
         if not (math.isfinite(value) and value >= 0):
             raise ValueError(f"{prefix}.{f.name} must be >= 0, got {value}")
     period = getattr(spec, "period_ms", 1.0)
@@ -91,9 +97,23 @@ class DistanceSensorSpec:
     # and more than 60 degrees off, grazing_60 (phase 25.2; 1: as far as it is).
     grazing_50: float = 1.0
     grazing_60: float = 1.0
+    # Timing (phase 25.3): each period this many ms longer or shorter, uniformly (in whole
+    # ms), and whether every distance sensor samples at once from the start ("together") or
+    # each at its own random phase ("random").
+    period_jitter_ms: float = 0.0
+    phase: str = "together"
+
+    choices: ClassVar[dict[str, tuple[str, ...]]] = {"phase": ("together", "random")}
+
+    @property
+    def own_clock(self) -> bool:
+        """Whether each sensor samples on a clock of its own (jitter, or its own phase)."""
+        return self.period_jitter_ms > 0 or self.phase != "together"
 
     def __post_init__(self) -> None:
         _check(self, "sensor.distance")
+        if self.period_jitter_ms >= self.period_ms:
+            raise ValueError("sensor.distance.period_jitter_ms must be less than period_ms")
         if self.glancing_miss > 1:
             raise ValueError("sensor.distance.glancing_miss is a probability: 0 to 1")
         for name in ("grazing_50", "grazing_60"):
