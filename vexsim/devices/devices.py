@@ -30,6 +30,7 @@ from vexsim.devices.specs import (
     MotorSensorSpec,
     RotationSensorSpec,
 )
+from vexsim.physics.arena import cast_rays
 from vexsim.physics.motor import V5Motor
 from vexsim.physics.robot import Robot
 from vexsim.units import in_to_m, rad_s_to_rpm
@@ -296,6 +297,8 @@ class DistanceDevice(Device):
         if (drawn or spec.confidence != "linear") and unmapped is None:
             raise ValueError(f"distance sensor {cfg.port}: its occlusions need a random stream")
         self._episode: float | None = None  # in an occlusion episode: the fraction it reads
+        # the cone's last reading (phase 25.5): (mm, degrees off square, whether a wall)
+        self._cone_hit: tuple[float, float, bool] | None = None
         self.mount = (in_to_m(cfg.pos_in[0]), in_to_m(cfg.pos_in[1]))
         self.heading = math.radians(cfg.heading_deg)
         self.height = None if cfg.height_in is None else in_to_m(cfg.height_in)
@@ -317,6 +320,8 @@ class DistanceDevice(Device):
     def true_distance_mm(self) -> float | None:
         if self.blocked_mm is not None:
             return self.blocked_mm
+        if self.spec.beam == "cone":
+            return self._cone_mm()
         ox, oy, angle = self._beam()
         if self.arena is not None:
             meters = self.arena.ray((ox, oy), angle, height=self.height)
@@ -328,11 +333,43 @@ class DistanceDevice(Device):
         beam and the surface's normal, by the wall, element or piece nearest the hit."""
         return self._surface(mm)[0]
 
+    def _cone_mm(self) -> float | None:
+        """What a cone of rays reads (phase 25.5): the strongest return, not an average."""
+        spec = self.spec
+        ox, oy, angle = self._beam()
+        off = np.radians(np.linspace(-spec.beam_half_deg, spec.beam_half_deg, int(spec.beam_rays)))
+        if self.arena is not None:
+            meters, cos_inc, wall = self.arena.rays((ox, oy), angle + off, height=self.height)
+        else:
+            meters, cos_inc, wall = cast_rays((ox, oy), angle + off, self.half_size)
+        hit = np.isfinite(meters)
+        if not hit.any():
+            self._cone_hit = None
+            return None
+        inches = np.where(hit, meters, 0.0) / 0.0254
+        weight = np.exp(-0.5 * (off / math.radians(spec.beam_sigma_deg)) ** 2) * cos_inc
+        weight = np.where(hit, weight / np.maximum(inches, 0.1) ** spec.beam_power, 0.0)
+        bins = np.floor(inches / spec.beam_bin_in).astype(int)
+        heaviest = int(np.argmax(np.bincount(bins[hit], weights=weight[hit])))
+        members = np.flatnonzero(hit & (bins == heaviest))
+        top = members[np.argmax(weight[members])]
+        if wall[top]:
+            # a wall reads along the axis: how glancing walls read is 25.2's, as measured,
+            # and a cone's near edge would read them short at any angle
+            meters, cos_inc, wall = cast_rays((ox, oy), np.array([angle]), self.half_size)
+            top = 0
+        mm = float(meters[top]) * 1000.0
+        angle_deg = math.degrees(math.acos(min(1.0, float(cos_inc[top]))))
+        self._cone_hit = (mm, angle_deg, bool(wall[top]))
+        return mm
+
     def _surface(self, mm: float) -> tuple[float, bool]:
         """How far off square the beam meets what it hits ``mm`` away, and whether that's a
         field wall (rather than an element or a piece)."""
         if self.blocked_mm is not None:
             return 0.0, False
+        if self._cone_hit is not None and self._cone_hit[0] == mm:  # the cone's last reading
+            return self._cone_hit[1], self._cone_hit[2]
         ox, oy, angle = self._beam()
         beam = np.array([math.cos(angle), math.sin(angle)])
         hit = np.array([ox, oy]) + beam * (mm / 1000.0)

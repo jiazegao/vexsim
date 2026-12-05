@@ -107,11 +107,24 @@ class DistanceSensorSpec:
     # gross_errors "table" adds each confidence bucket's share of gross errors, as the logs'.
     confidence: str = "linear"
     gross_errors: str = "none"
+    # The beam (phase 25.5): "ray", one ray along the axis (today's), or "cone": beam_rays
+    # rays across +/- beam_half_deg, each weighted by a Gaussian of beam_sigma_deg off the
+    # axis and cos(incidence) / distance^beam_power, their distances put in bins of
+    # beam_bin_in; the heaviest ray of the heaviest bin is what it reads (one surface, never
+    # between two). The cone's numbers are fitted to how often the logs read a pin by its
+    # angle off the axis (docs/models.md).
+    beam: str = "ray"
+    beam_rays: float = 25.0
+    beam_half_deg: float = 8.0
+    beam_sigma_deg: float = 7.0
+    beam_power: float = 1.0
+    beam_bin_in: float = 1.5
 
     choices: ClassVar[dict[str, tuple[str, ...]]] = {
         "phase": ("together", "random"),
         "confidence": ("linear", "table"),
         "gross_errors": ("none", "table"),
+        "beam": ("ray", "cone"),
     }
 
     @property
@@ -125,6 +138,10 @@ class DistanceSensorSpec:
             raise ValueError("sensor.distance.period_jitter_ms must be less than period_ms")
         if self.gross_errors != "none" and self.confidence != "table":
             raise ValueError("sensor.distance.gross_errors needs confidence: table")
+        if self.beam_rays < 2 or self.beam_rays != round(self.beam_rays):
+            raise ValueError("sensor.distance.beam_rays must be a whole number, 2 or more")
+        if self.beam_sigma_deg <= 0 or self.beam_bin_in <= 0:
+            raise ValueError("sensor.distance.beam_sigma_deg and beam_bin_in must be positive")
         if self.glancing_miss > 1:
             raise ValueError("sensor.distance.glancing_miss is a probability: 0 to 1")
         for name in ("grazing_50", "grazing_60"):

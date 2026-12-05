@@ -531,6 +531,22 @@ class Arena:
 
     # --- sensing ----------------------------------------------------------------------------
 
+    def rays(
+        self, origin, angles: np.ndarray, *, height: float | None = None
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """``cast_rays`` on the field's walls, its obstacles a ray ``height`` m above the floor
+        doesn't pass over, and its pieces."""
+        shapes = [
+            shape
+            for shape in self.obstacles
+            if height is None or shape.height is None or shape.height > height
+        ]
+        shapes += [
+            Shape(True, center, 0.0, (r, r))
+            for center, r in zip(self.pieces.position, self.pieces.radius, strict=True)
+        ]
+        return cast_rays(origin, angles, self.half_size, shapes)
+
     def ray(
         self, origin, angle: float, *, pieces: bool = True, height: float | None = None
     ) -> float | None:
@@ -556,6 +572,64 @@ class Arena:
                 if t is not None and t < best:
                     best = t
         return best
+
+
+def cast_rays(
+    origin, angles: np.ndarray, half_size: tuple[float, float], shapes=()
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Many rays from one point at once (a distance sensor's cone, phase 25.5): for each
+    angle, the distance (m) to the first of the field's walls and ``shapes``, the cosine of
+    the angle it meets that surface at (1: square on), and whether that's a wall."""
+    ox, oy = float(origin[0]), float(origin[1])
+    dx, dy = np.cos(angles), np.sin(angles)
+    hx, hy = half_size
+    with np.errstate(divide="ignore", invalid="ignore"):
+        tx = np.where(dx > 0, (hx - ox) / dx, np.where(dx < 0, (-hx - ox) / dx, np.inf))
+        ty = np.where(dy > 0, (hy - oy) / dy, np.where(dy < 0, (-hy - oy) / dy, np.inf))
+    best = np.minimum(tx, ty)
+    cos_inc = np.where(tx <= ty, np.abs(dx), np.abs(dy))
+    wall = np.ones(len(angles), dtype=bool)
+    for shape in shapes:
+        if shape.circle:
+            cx, cy = ox - shape.center[0], oy - shape.center[1]
+            b = cx * dx + cy * dy
+            disc = b * b - (cx * cx + cy * cy - shape.half[0] ** 2)
+            with np.errstate(invalid="ignore"):
+                t = -b - np.sqrt(disc)
+            hit = (disc >= 0) & (t >= 0) & (t < best)
+            if hit.any():
+                nx, ny = (cx + t * dx) / shape.half[0], (cy + t * dy) / shape.half[0]
+                best = np.where(hit, t, best)
+                cos_inc = np.where(hit, np.abs(nx * dx + ny * dy), cos_inc)
+                wall &= ~hit
+            continue
+        c, s = math.cos(shape.heading), math.sin(shape.heading)
+        lx, ly = (
+            c * (ox - shape.center[0]) + s * (oy - shape.center[1]),
+            -s * (ox - shape.center[0]) + c * (oy - shape.center[1]),
+        )
+        ldx, ldy = c * dx + s * dy, -s * dx + c * dy
+        near, far = np.full(len(angles), -np.inf), np.full(len(angles), np.inf)
+        axis = np.zeros(len(angles), dtype=int)
+        inside = np.ones(len(angles), dtype=bool)
+        for k, (o, d, h) in enumerate(((lx, ldx, shape.half[0]), (ly, ldy, shape.half[1]))):
+            flat = np.abs(d) < 1e-12
+            inside &= ~(flat & (abs(o) > h))
+            with np.errstate(divide="ignore", invalid="ignore"):
+                t1, t2 = (-h - o) / d, (h - o) / d
+            lo, hi = (
+                np.where(flat, -np.inf, np.minimum(t1, t2)),
+                np.where(flat, np.inf, np.maximum(t1, t2)),
+            )
+            axis = np.where(lo > near, k, axis)
+            near, far = np.maximum(near, lo), np.minimum(far, hi)
+        t = np.maximum(near, 0.0)
+        hit = inside & (near <= far) & (far >= 0) & (t < best)
+        if hit.any():
+            best = np.where(hit, t, best)
+            cos_inc = np.where(hit, np.where(axis == 0, np.abs(ldx), np.abs(ldy)), cos_inc)
+            wall &= ~hit
+    return best, cos_inc, wall
 
 
 def _no_pieces() -> Pieces:

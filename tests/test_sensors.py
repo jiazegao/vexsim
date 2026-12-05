@@ -473,6 +473,54 @@ def test_confidence_from_the_logs_table():
         sensor_spec("distance", overrides={"gross_errors": "table"})
 
 
+def test_many_rays_at_once_are_the_single_rays():
+    from vexsim.config import load_field
+    from vexsim.physics.arena import Arena
+
+    arena = Arena.of(load_field(EXAMPLE_ROBOT.parents[1] / "fields" / "1239e_six_bar.yaml"))
+    rng = np.random.default_rng(0)
+    for _ in range(60):
+        origin = rng.uniform(-1.6, 1.6, 2)
+        angles = rng.uniform(-math.pi, math.pi, 20)
+        height = rng.choice([None, 0.05, 0.14])
+        meters, cos_inc, wall = arena.rays(origin, angles, height=height)
+        assert np.all((cos_inc >= 0) & (cos_inc <= 1 + 1e-12))
+        for k, angle in enumerate(angles):
+            assert meters[k] == pytest.approx(arena.ray(origin, angle, height=height), abs=1e-9)
+
+
+def test_a_cone_reads_a_pin_near_its_axis_and_walls_along_it():
+    """With beam: cone (phase 25.5) a pin near the axis wins the reading over the wall behind
+    it, one well off it doesn't, and a wall reads along the axis, at any angle."""
+    from vexsim.config.field import FieldConfig
+    from vexsim.core.rng import RngStreams
+    from vexsim.physics.arena import Arena
+
+    def reading(off_deg, beam="cone", heading_deg=0.0, pin_in=30.0):
+        # the sensor 7 in ahead of the robot faces the +x wall 70 in away; a 4 in pin between
+        x0 = -70.2 + 7
+        pin = (x0 + 7 + pin_in * math.cos(math.radians(off_deg)),
+               pin_in * math.sin(math.radians(off_deg)))  # fmt: skip
+        field = FieldConfig(size_in=(140.4, 140.4), elements=[
+            {"type": "obstacle", "shape": "circle", "pos_in": list(pin), "diameter_in": 4,
+             "solid": False}])  # fmt: skip
+        data = copy.deepcopy(ROBOT_DATA)
+        data["overrides"] = {"sensor.distance.beam": beam}
+        robot = Robot(load_robot(data), pose=(in_to_m(x0), 0.0, math.radians(heading_deg)))
+        suite = SensorSuite(robot, RngStreams(0), field=field, noise="ideal",
+                            arena=Arena.of(field))  # fmt: skip
+        return suite.device(DISTANCE).true_distance_mm() / 25.4
+
+    assert reading(0, "ray") == pytest.approx(28, abs=0.1)  # the pin's near side
+    assert reading(5, "ray") == pytest.approx(140.4 - 7 - 7, abs=0.1)  # past it: the wall
+    assert reading(5) == pytest.approx(28, abs=0.5)  # the cone: the pin, 5 degrees off
+    assert reading(15) == pytest.approx(140.4 - 14, abs=0.1)  # well off it: the wall
+    for heading in (10, 30, 45):  # a wall along the axis, as one ray reads it (the pin aside)
+        assert reading(-60, heading_deg=heading) == pytest.approx(
+            reading(-60, "ray", heading_deg=heading), abs=1e-6
+        )
+
+
 # --- determinism ----
 
 

@@ -32,6 +32,11 @@
 # with the field not yet the map's (25.6), they put 45% of MCL's readings off its map, where
 # the logs have 19-26% (39% without them).
 #
+# 25.5, the beam: a cone, whose strongest return is what it reads, so a pin near the axis
+# wins over the wall behind it, as in the logs (sensor.distance.beam: cone, with the cone
+# fitted to how often they read a pin by its angle off the axis). A wall reads along the
+# axis: how glancing walls read is 25.2's.
+#
 version: 1
 name: 1239E six-bar, sensors as logged
 
@@ -111,7 +116,7 @@ sensors:
   - {type: distance, port: 11, pos_in: [-5.833577, -6.104868], heading_deg: -135, height_in: 5.525,     # back right
      occlusion: {share: 0.15}, glancing_short: [0.00, 0.00]}
 
-overrides:  # (phases 25.2 to 25.4: above)
+overrides:  # (phases 25.2 to 25.5: above)
   sensor.distance.grazing_50: 0.90
   sensor.distance.grazing_60: 0.72
   sensor.distance.glancing_miss: 0.8
@@ -120,3 +125,4 @@ overrides:  # (phases 25.2 to 25.4: above)
   sensor.distance.phase: random
   sensor.distance.latency_ms: 4
   sensor.distance.confidence: table
+  sensor.distance.beam: cone
