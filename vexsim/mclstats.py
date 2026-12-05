@@ -4,7 +4,7 @@ and a real robot's are scored the same way.
 
 The logs are 1239E's (``vexsim.mcllog``): each update's readings (with confidence, object size,
 velocity and status since 11/29) and its estimate, odometry and filter state. There is no truth
-on a real field, so residuals are against the map MCL itself uses (``TEAM_MAP``), from the rays
+on a real field, so residuals are against the map MCL itself uses (``TeamMap``), from the rays
 the log records, as the review's were; on a simulated log, compare against its estimate the
 same way (packet section 8), and against the truth apart.
 
@@ -27,6 +27,7 @@ MAX_RANGE_IN = 100.0  # MclTracking's MAX_RANGE: the map reads nothing past it
 OFF_IN = 3.0  # a reading more than this off the map is "off the map" (the packet's measure)
 CLOSE_MM = 200  # PROS documents confidence only above this
 WINDOW_S = 0.30  # the estimate's lag against odometry, measured over windows this long
+CHANGING_MM = 6  # a sensor whose readings either side of a tick differ this much sees a change
 
 
 # --- the team's map (MclTracking.hpp, 1862a9e) ------------------------------------------------
@@ -164,6 +165,8 @@ class _Pool:
     beyond_2000: int = 0
     moving_pairs: int = 0
     moving_repeats: int = 0
+    changing: int = 0  # ticks a sensor's scene changed on (CHANGING_MM)
+    changing_repeats: int = 0
     used: int = 0
     used_off: int = 0
     used_wall: int = 0
@@ -293,6 +296,9 @@ def _add(pool: _Pool, log: MclLog, team_map: TeamMap) -> None:
         pool.used_wall_short += int(np.sum(wall & (residual < -OFF_IN)))
         pool.used_wall_long += int(np.sum(wall & (residual > OFF_IN)))
     pool.lag_ms += _lags(updates)
+    ticks, repeats = _changing(updates)
+    pool.changing += ticks
+    pool.changing_repeats += repeats
 
 
 def _moved(a, b) -> bool:
@@ -314,6 +320,30 @@ def _correction(a, b) -> float | None:
     oy = d_vert * math.sin(theta) - (d_horiz or 0) * math.cos(theta)
     mx, my = b.estimate[0] - a.estimate[0], b.estimate[1] - a.estimate[1]
     return math.hypot(mx - ox, my - oy)
+
+
+def _changing(updates) -> tuple[int, int]:
+    """Of the ticks a sensor's scene changed on (its readings either side at least
+    ``CHANGING_MM`` apart, all three in range), how many repeated the reading before. A sample
+    every P ms read by a loop every T ms repeats 1 - T/P of them; where the scene changes
+    slowly, equal readings repeat as well, which ``repeats_while_moving_pct`` counts."""
+    if len(updates) < 3:
+        return 0, 0
+    width = max(len(u.readings) for u in updates)
+    mm = np.full((len(updates), width), float(NO_READING_MM))
+    for k, u in enumerate(updates):
+        for i, row in enumerate(u.readings):
+            mm[k, i] = row[0]
+    a, b, c = mm[:-2], mm[1:-1], mm[2:]
+    counted = (np.maximum(np.maximum(a, b), c) < NO_READING_MM) & (np.abs(c - a) >= CHANGING_MM)
+    return int(counted.sum()), int((counted & (a == b)).sum())
+
+
+def _sample_period(p: _Pool) -> float | None:
+    """The sensors' sample period (ms) the repeats imply: T / (1 - the share repeated)."""
+    if not p.changing or not p.period_ms or p.changing_repeats >= p.changing:
+        return None
+    return _r(float(np.median(p.period_ms)) / (1 - p.changing_repeats / p.changing), 1)
 
 
 def _lags(updates) -> list[float]:
@@ -386,6 +416,8 @@ def _report(p: _Pool) -> dict[str, Any]:
             "max_mm": _r(p.max_mm, 0),
             "beyond_2000mm_pct": _pct(p.beyond_2000, p.readings),
             "repeats_while_moving_pct": _pct(p.moving_repeats, p.moving_pairs),
+            "repeats_while_changing_pct": _pct(p.changing_repeats, p.changing),
+            "sample_period_ms": _sample_period(p),
         },
         "filter": {
             "used_per_update": _r(st.fmean(p.used_per_update)) if p.used_per_update else None,

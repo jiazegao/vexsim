@@ -14,9 +14,6 @@ from vexsim.units import rad_s_to_rpm
 NAN = math.nan
 BRAKE_CODE = {BrakeMode.COAST: 0, BrakeMode.BRAKE: 1, BrakeMode.HOLD: 2}  # PROS enum values
 PERIOD_MS = 10
-# What the simulated distance sensors report besides the distance and its confidence, as the
-# robot code sees it (bridge/cpp/runtime/devices.cpp): a large object (a wall)
-DISTANCE_OBJECT_SIZE = 400
 
 
 class RobotLogger:
@@ -94,10 +91,10 @@ def _sensor_values(kind: str, device) -> list[float]:
         if value is None:
             return [NAN] * 4
         return [value.x_m, value.y_m, value.heading_deg, value.error_m]
-    if kind == "distance":  # mm; with nothing in range, no confidence and no object
+    if kind == "distance":  # mm, confidence and object size; with nothing in range, 0 and -1
         if value is None:
-            return [NAN, 0, 0]
-        return [value, device.confidence, DISTANCE_OBJECT_SIZE]
+            return [NAN, 0, device.object_size]
+        return [value, device.confidence, device.object_size]
     if value is None:
         return [NAN]
     if kind == "imu":

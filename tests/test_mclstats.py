@@ -82,6 +82,10 @@ def test_the_numbers_over_a_log():
     # of 39 moves by 3 sensors in range, the lift repeats every time, and the other two once,
     # between the first two updates (their rays start from the same estimate)
     assert sensor["repeats_while_moving_pct"] == pytest.approx(100 * 41 / 117, abs=0.01)
+    # where the scene changes (the wall and the short reading; not the lift), the one repeat
+    # each in 38 ticks: a sample every 30.8 ms, as a 30 ms loop would see it
+    assert sensor["repeats_while_changing_pct"] == pytest.approx(100 * 2 / 76, abs=0.01)
+    assert sensor["sample_period_ms"] == pytest.approx(30 / (1 - 2 / 76), abs=0.05)
     assert filter_["used_per_update"] == 2.0
     assert filter_["used_off_map_pct"] == 50.0  # the reading 5 in short of the wall
     assert filter_["used_wall_short_pct"] == 50.0 and filter_["used_wall_long_pct"] == 0.0

@@ -337,6 +337,16 @@ def test_imu_offsets_and_calibration(test_exe):
     ]
 
 
+def test_distance_sensor_outputs_are_what_pros_gives(test_exe):
+    """Facing a wall in range, the distance with the device's confidence, size and velocity;
+    with nothing in range, what the real sensor gives: 9999, confidence 0, size -1 (not 0)."""
+    out = console(sim_run(test_exe, "distance", 0.3))
+    mm = int(re.match(r"distance (\d+) ", out[0]).group(1))
+    assert 1500 < mm < 1700 and out[0].endswith(" confidence 63 size 400 velocity 0.0")
+    far = console(sim_run(test_exe, "distance", 0.3, start=Pose(-60, 0, 0)))  # 3 m: too far
+    assert far == ["distance 9999 confidence 0 size -1 velocity 0.0"]
+
+
 def test_wrong_and_unsimulated_devices(test_exe):
     out = console(sim_run(test_exe, "missing", 0.05))
     assert "move on empty port: PROS_ERR errno ENODEV" in out

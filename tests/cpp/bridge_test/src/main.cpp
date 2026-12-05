@@ -209,6 +209,11 @@ static void device_scenarios() {
 		double r = imu.get_rotation();
 		printf("during calibration: %s errno %s\n", r == PROS_ERR_F ? "PROS_ERR_F" : "value",
 		       errno == EAGAIN ? "EAGAIN" : "other");
+	} else if (is("distance")) {
+		pros::Distance sensor(13);
+		pros::delay(200);
+		printf("distance %d confidence %d size %d velocity %.1f\n", sensor.get(), sensor.get_confidence(),
+		       sensor.get_object_size(), sensor.get_object_velocity());
 	} else if (is("missing")) {
 		errno = 0;
 		int32_t result = pros::Motor(7).move(50);

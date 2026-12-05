@@ -766,7 +766,7 @@ bot.controller.get_digital_new_press("R1")
 | `MotorGroup` | every `Motor` command, applied to all its motors; getters read the first motor; `get_position_all` |
 | `Imu` | `reset` (starts a ~2 s calibration), `is_calibrating`, `get_rotation`, `get_heading`, `get_gyro_rate_z`, `set_rotation`, `set_heading`, `tare_rotation` |
 | `Rotation` | `get_position`, `get_angle`, `get_velocity`, `reset_position`, `set_reversed` |
-| `Distance` | `get` |
+| `Distance` | `get`, `get_confidence`, `get_object_size`, `get_object_velocity` (9999, 0, −1 and 0 with nothing in range) |
 | `Gps` | `initialize_full`, `set_offset`, `get_offset`, `set_position`, `set_data_rate`, `get_position`, `get_position_x`, `get_position_y`, `get_heading`, `get_heading_raw`, `get_yaw`, `get_pitch`, `get_roll`, `get_position_and_orientation`, `get_error`, `get_gyro_rate` |
 | `Controller` | `get_analog`, `get_digital`, `get_digital_new_press` |
 
@@ -951,7 +951,7 @@ A copy the project already has is left as it is (the export says so, when it dif
 | `pros::Motor`, `pros::MotorGroup` | everything: `move*`, getters (and `_all`), brake modes, current and voltage limits, encoder units, gearing, zero position. Drive motors turn the wheels; `mechanisms:` motors turn lifts, intakes and arms. |
 | `pros::Imu` | rotation, heading, yaw, z gyro rate, tare/set offsets, `reset`, `is_calibrating`. Pitch and roll read 0 (flat field), acceleration 0. Clockwise-positive. |
 | `pros::Rotation` | position, angle, velocity, reversal, `reset`, `set_position` |
-| `pros::Distance` | distance to walls and game elements; confidence 63 and object size 400 when something is in range; object velocity 0 |
+| `pros::Distance` | distance to walls and game elements, its confidence (63, unless `sensor.distance` makes it fall with distance and angle) and an object size of 400; with nothing in range, 9999, confidence 0 and object size −1, as the real sensor gives. Object velocity 0 |
 | `pros::Gps` | position (m) and heading (deg clockwise from +y) with the offset and initial position the code sets; error, raw heading, yaw, z gyro rate; it keeps its last position without a view of the code strip |
 | `pros::Controller` | the master's sticks and buttons (keyboard, gamepad or `--input`), `get_digital_new_press` / `_new_release`; screen text is kept. The partner controller is not connected. |
 | Tasks, `delay`, `delay_until`, mutexes, notifications, `millis`, `micros` | everything, in lockstep (below) |
@@ -1076,7 +1076,7 @@ Options: `--script gentle|aggressive`, `--noise`, `--seed`, `--out`, `--csv`.
 
 ![Odometry baselines on the aggressive drive](docs/img/odometry_aggressive.png)
 
-**`vexsim mcl-stats`** scores MCL logs in team 1239E's format, a real robot's and a simulated one's alike, with the numbers the team's MCL review used ([docs/research/1239e_mcl_sensor_packet.md](docs/research/1239e_mcl_sensor_packet.md), section 2). For the sensors: how they report nothing, confidence close up, object sizes, readings repeated while the robot moved. For the filter: how many readings MCL used each update, and how many of those the team's own map can't explain (more than 3 in from what their ray should read, walls short or long); the estimate's lag behind odometry, its jitter and its jumps; the particles' effective sample size, resamples, compute time and the loop's period:
+**`vexsim mcl-stats`** scores MCL logs in team 1239E's format, a real robot's and a simulated one's alike, with the numbers the team's MCL review used ([docs/research/1239e_mcl_sensor_packet.md](docs/research/1239e_mcl_sensor_packet.md), section 2). For the sensors: how they report nothing, confidence close up, object sizes, readings repeated while the robot moved, and the sample period the repeats imply. For the filter: how many readings MCL used each update, and how many of those the team's own map can't explain (more than 3 in from what their ray should read, walls short or long); the estimate's lag behind odometry, its jitter and its jumps; the particles' effective sample size, resamples, compute time and the loop's period:
 ```
 vexsim mcl-stats card/mcl_log*.1239e --json stats.json
 ```
@@ -1666,7 +1666,7 @@ All use the arc method, which is exact for constant-curvature motion. X-drive, m
 - A robot's outline (its footprint or `shape`) is flat and fixed: it has no height, and doesn't change as mechanisms move.
 - There are no other robots (a benchmark `push` disturbance stands in for a shove).
 - The field is flat: no ramps, nothing to climb, no pitch or roll.
-- The distance sensor is a ray (the real one has a cone of view), and its confidence is constant.
+- The distance sensor is a ray (the real one has a cone of view). Its confidence is 63 unless its settings make it fall with distance and angle, and whatever it sees, the object's size is 400 and its velocity 0 (phase 25 models them from team 1239E's logs).
 - Not simulated: ADI devices (outputs only remember what was written), the optical, vision and AI vision sensors, serial and radio links, the SD card (unless `--sd` names a folder for it), and touch input on the brain screen (LVGL runs headless).
 - Compute time on the brain isn't charged, and precompiled ARM libraries other than LemLib can't run.
 - Many physics parameters are estimates until you [calibrate](#12-calibrating-to-your-robot). Voltage-mode speed and thermal timing are the least certain; [docs/models.md](docs/models.md#calibrating-against-a-real-robot) lists experiments to measure them.

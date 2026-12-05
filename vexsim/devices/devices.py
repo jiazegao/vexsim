@@ -254,6 +254,14 @@ class ImuDevice(Device):
         )
 
 
+# What a V5 Distance Sensor gives besides the distance, as 1239E's logs measured it: with
+# nothing in range (9999 mm), confidence 0, object size -1 and velocity 0; with something, an
+# object size of 0 to 400 (vexsim's is SEEN_OBJECT_SIZE until phase 25.7 models it) and the
+# object's velocity in m/s (vexsim's is 0).
+NO_OBJECT_SIZE = -1
+SEEN_OBJECT_SIZE = 400
+
+
 class DistanceDevice(Device):
     """V5 Distance Sensor: a ray from the sensor to the nearest field wall, or to a game
     element when the field has an arena of them."""
@@ -276,8 +284,10 @@ class DistanceDevice(Device):
         self.height = None if cfg.height_in is None else in_to_m(cfg.height_in)
         self.half_size = (in_to_m(field.size_in[0]) / 2, in_to_m(field.size_in[1]) / 2)
         self.blocked_mm: float | None = None  # something held in front of it (a hand): this far
-        self.confidence = 0  # the published reading's (0 to 63; 0 with none)
-        self._confidences: deque[int] = deque()  # each pending reading's
+        # the published reading's confidence (0 to 63), object size and velocity (m/s), as
+        # PROS gives them; with nothing in range, 0, -1 and 0
+        self.confidence, self.object_size, self.object_velocity = 0, NO_OBJECT_SIZE, 0.0
+        self._besides: deque[tuple[int, int, float]] = deque()  # each pending reading's
 
     def _beam(self) -> tuple[float, float, float]:
         """Where the sensor is (m, field frame) and which way it points (rad)."""
@@ -333,26 +343,27 @@ class DistanceDevice(Device):
         spec = self.spec
         true = self.true_distance_mm()
         if true is None or not spec.min_range_mm <= true <= spec.max_range_mm:
-            self._confidences.append(0)
+            self._besides.append((0, NO_OBJECT_SIZE, 0.0))
             return None
         shaped = spec.glancing_miss or spec.confidence_per_m or spec.confidence_per_deg
         angle = self.incidence_deg(true) if shaped else 0.0
         glancing = angle > spec.glancing_deg and true > spec.glancing_mm
         if spec.glancing_miss and glancing and self.rng.random() < spec.glancing_miss:
-            self._confidences.append(0)
+            self._besides.append((0, NO_OBJECT_SIZE, 0.0))
             return None
         sigma = spec.short_noise_mm if true < 200.0 else spec.long_noise_fraction * true
         reading = true + (self.rng.normal(0.0, sigma) if sigma else 0.0)
         lost = (
             spec.confidence_per_m * max(true / 1000.0 - 0.2, 0.0) + spec.confidence_per_deg * angle
         )
-        self._confidences.append(int(min(max(round(63 - lost), 0), 63)))
+        confidence = int(min(max(round(63 - lost), 0), 63))
+        self._besides.append((confidence, SEEN_OBJECT_SIZE, 0.0))
         return max(round(reading), 0)
 
     def publish(self, now_us: int) -> None:
         while self._pending and self._pending[0][0] <= now_us:
             self.published_at_us, self.value = self._pending.popleft()
-            self.confidence = self._confidences.popleft()
+            self.confidence, self.object_size, self.object_velocity = self._besides.popleft()
 
 
 class GpsDevice(Device):

@@ -234,6 +234,19 @@ class Distance:
         value = self._device.value
         return DISTANCE_NO_OBJECT if value is None else value
 
+    def get_confidence(self) -> int:
+        """How sure the sensor is of the distance, 0 to 63; 0 when nothing is in range."""
+        return self._device.confidence
+
+    def get_object_size(self) -> int:
+        """The object's size, 0 to 400; -1 when nothing is in range, as the sensor gives."""
+        return self._device.object_size
+
+    def get_object_velocity(self) -> float:
+        """The object's velocity in m/s (the real sensor's is positive closing); 0 when
+        nothing is in range."""
+        return self._device.object_velocity
+
 
 class Gps:
     """V5 GPS Sensor, in PROS units: meters from the field center, and heading in degrees

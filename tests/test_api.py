@@ -132,7 +132,14 @@ def test_rotation_and_distance_api():
     assert tracker.get_position() == 0
     tracker.set_reversed(True)
     assert 0 <= tracker.get_angle() < 36000
-    assert 0 < sim.bot.Distance(13).get() < 9999
+    distance = sim.bot.Distance(13)
+    assert 0 < distance.get() < 9999
+    assert distance.get_confidence() == 63 and distance.get_object_size() == 400
+    assert distance.get_object_velocity() == 0.0
+    distance._device.blocked_mm = 5000.0  # out of range: what the sensor gives for nothing
+    sim.run_for(0.2)
+    assert (distance.get(), distance.get_confidence(), distance.get_object_size()) == (9999, 0, -1)
+    assert distance.get_object_velocity() == 0.0
 
 
 def test_wrong_device_type_is_a_clear_error():
