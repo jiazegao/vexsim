@@ -11,7 +11,15 @@ from __future__ import annotations
 import math
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, StrictBool, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    FiniteFloat,
+    StrictBool,
+    StrictInt,
+    model_validator,
+)
 
 from vexsim.config.issues import ConfigIssue
 
@@ -86,6 +94,17 @@ class PieceConfig(_Model):
 ElementConfig = Annotated[ObstacleConfig | PieceConfig, Field(discriminator="type")]
 
 
+class PushesConfig(_Model):
+    """Other robots shoving yours (phase 25.10): ``count`` times, at random moments between
+    ``after_s`` and ``after_s + within_s`` into the run, it moves ``distance_in`` sideways, to
+    its left or right, at once, and keeps going: nothing on board feels it but the sensors."""
+
+    count: Annotated[StrictInt, Field(ge=1, le=100)]
+    distance_in: PositiveFloat = 4.0
+    after_s: NonNegative = 3.0
+    within_s: PositiveFloat = 12.0
+
+
 class FieldConfig(_Model):
     version: Literal[1] = 1
     name: str = "V5RC field (empty)"
@@ -93,6 +112,7 @@ class FieldConfig(_Model):
     # measure slightly less between the walls, so measure yours for wall resets.
     size_in: tuple[PositiveFloat, PositiveFloat] = (144.0, 144.0)
     elements: tuple[ElementConfig, ...] = ()
+    pushes: PushesConfig | None = None  # other robots shoving yours (phase 25.10)
 
     @property
     def obstacles(self) -> list[ObstacleConfig]:
@@ -103,7 +123,7 @@ class FieldConfig(_Model):
         return [e for e in self.elements if e.type == "piece"]
 
 
-FIELD_MODELS: tuple[type[BaseModel], ...] = (FieldConfig, ObstacleConfig, PieceConfig)
+FIELD_MODELS: tuple[type[BaseModel], ...] = (FieldConfig, ObstacleConfig, PieceConfig, PushesConfig)
 
 
 def check_field(cfg: FieldConfig) -> list[ConfigIssue]:

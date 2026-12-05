@@ -11,11 +11,14 @@ as ``vexsim.bridge.CppProgram`` (compiled PROS code) that provides
 from __future__ import annotations
 
 import csv
+import math
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import ModuleType
 from typing import Any, Protocol
+
+import numpy as np
 
 from vexsim.algorithms.localization.base import Localizer, Pose
 from vexsim.algorithms.localization.baselines import baseline_localizers
@@ -225,6 +228,9 @@ class Simulation:
             self.robot, self.world.rng, field=self.field, noise=noise, arena=self.arena
         )
         self.sensors.attach(self.world)
+        self.pushes: list[tuple[float, float]] = []  # (s, inches to its left) as they came
+        if self.field.pushes is not None:
+            self._schedule_pushes(self.field.pushes)
         native = bool(getattr(program, "native", False))
         baselines = [] if native else baseline_localizers(config)  # robot code localizes itself
         self.localizer = localizer or (baselines[-1] if baselines else None)
@@ -295,6 +301,23 @@ class Simulation:
 
     def run_until_finished(self, max_seconds: float) -> bool:
         return self.world.run_until(lambda w: self.finished, timeout_s=max_seconds)
+
+    def _schedule_pushes(self, pushes) -> None:
+        """Other robots shove this one (phase 25.10): at random moments, it's moved sideways,
+        at once, keeping its speed, so nothing on board feels it but the sensors."""
+        rng = self.world.rng.stream("field.pushes")
+        moments = np.sort(rng.uniform(pushes.after_s, pushes.after_s + pushes.within_s,
+                                      pushes.count))  # fmt: skip
+        sides = rng.choice((-1.0, 1.0), pushes.count)
+        robot = self.robot
+
+        def shove(world, side: float) -> None:
+            left = np.array([-math.sin(robot.heading), math.cos(robot.heading)])
+            robot.cg_position = robot.cg_position + left * side * in_to_m(pushes.distance_in)
+            self.pushes.append((round(world.time, 3), side * pushes.distance_in))
+
+        for at, side in zip(moments, sides, strict=True):
+            self.world.after(round(float(at) * 1000), lambda w, side=side: shove(w, float(side)))
 
     def close(self) -> None:
         """Stop a native program's host process (Python programs need nothing)."""

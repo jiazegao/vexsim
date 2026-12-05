@@ -28,6 +28,7 @@ PHASE_25_OVERRIDES = (
 )  # fmt: skip
 FIELD = ROOT / "examples" / "fields" / "1239e_six_bar.yaml"
 FIELD_AS_LOGGED = ROOT / "examples" / "fields" / "1239e_six_bar_as_logged.yaml"
+FIELD_MATCH = ROOT / "examples" / "fields" / "1239e_six_bar_match.yaml"
 CONFIGS = PROJECT / "include" / "custom" / "configs.hpp"
 SKILLS_ONLY = 20  # the lift's second motor: plugged in for skills only (the team's README)
 
@@ -163,7 +164,7 @@ def test_the_routines_and_where_they_start():
     assert len(entries) == 10 and entries["L_5P"] == "left5pin" and entries["R_5P"] == "right5pin"
     assert entries["L_4P_E"] == "left4pinElims"  # what autonomous() runs now
     saved = {c.name: c for c in read_configurations(ROOT) if c.name.startswith("1239E six-bar")}
-    assert len(saved) == 6  # four routines, driver control, and L_5P with the sensors as logged
+    assert len(saved) == 7  # four routines, driver control, L_5P as logged and match-like
     for configuration in saved.values():
         assert configuration.program == "examples/pros_projects/1239e_six_bar"
         if configuration.routine is not None:
@@ -212,6 +213,20 @@ def test_the_field_as_logged_is_the_field_and_what_the_sensors_see():
     scored = [e for e in added if e["name"].startswith("scored alliance base")]
     assert len(scored) == 4 and not any(e["present"] for e in scored)
     assert len(added) == 20
+
+
+def test_the_match_field_is_the_field_as_logged_with_other_robots():
+    """1239e_six_bar_match.yaml is the field as logged with the reference world's three parked
+    robots and four shoves a run (phase 25.10)."""
+    assert validate_field(FIELD_MATCH).ok
+    as_logged, match = load_field(FIELD_AS_LOGGED), load_field(FIELD_MATCH)
+    assert match.elements[: len(as_logged.elements)] == as_logged.elements
+    robots = match.elements[len(as_logged.elements) :]
+    assert [(e.name, e.pos_in, e.diameter_in) for e in robots] == [
+        ("parked robot 1", (18, 44), 15), ("parked robot 2", (14, -36), 15),
+        ("parked robot 3", (-8, 0), 15),
+    ]  # fmt: skip
+    assert as_logged.pushes is None and (match.pushes.count, match.pushes.distance_in) == (4, 4)
 
 
 def test_the_sweep_runs_every_routine_both_ways():

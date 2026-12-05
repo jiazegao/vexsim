@@ -387,6 +387,8 @@ elements:
 | `reflectivity` | obstacles: how strongly it returns a distance sensor's light, against a wall's (default 1): the object size it reads |
 | `present`, `changes` | obstacles: whether it's on the field at the start (default true), and whether the robot code may take it away or put it back with `vexsim::set_element(name, present)` (default false: it stays, whatever the code says) |
 
+Beside `elements`, a field can have `pushes: {count, distance_in, after_s, within_s}`: other robots shoving yours, `count` times at random moments between `after_s` (3) and `after_s + within_s` (12) seconds into the run, each moving it `distance_in` (4) sideways at once, which nothing on board feels but the sensors ([docs/models.md](docs/models.md#sensors-vexsimdevices)).
+
 Validation: elements must be inside the walls; a piece that starts overlapping a wall, a solid obstacle or another piece gets a warning. Without `--field`, the robot drives on an empty 144 × 144 in field.
 
 ---
@@ -1668,9 +1670,9 @@ All use the arc method, which is exact for constant-curvature motion. X-drive, m
 ## 17. Limits: what isn't modeled
 - Robots don't pick up, carry or score pieces; mechanisms move but touch nothing.
 - A robot's outline (its footprint or `shape`) is flat and fixed: it has no height, and doesn't change as mechanisms move.
-- There are no other robots (a benchmark `push` disturbance stands in for a shove).
+- There are no other robots: a parked one is an obstacle, and a benchmark's `push` disturbance or a field's `pushes` stand in for a shove.
 - The field is flat: no ramps, nothing to climb, no pitch or roll.
-- The distance sensor is a ray (the real one has a cone of view). Its confidence is 63 unless its settings make it fall with distance and angle, and whatever it sees, the object's size is 400 and its velocity 0 (phase 25 models them from team 1239E's logs).
+- The distance sensor is a ray unless `sensor.distance.beam: cone`, its confidence 63 and its object size 400 unless its settings model them from team 1239E's logs (phase 25), and its object velocity always 0.
 - Not simulated: ADI devices (outputs only remember what was written), the optical, vision and AI vision sensors, serial and radio links, the SD card (unless `--sd` names a folder for it), and touch input on the brain screen (LVGL runs headless).
 - Compute time on the brain isn't charged, and precompiled ARM libraries other than LemLib can't run.
 - Many physics parameters are estimates until you [calibrate](#12-calibrating-to-your-robot). Voltage-mode speed and thermal timing are the least certain; [docs/models.md](docs/models.md#calibrating-against-a-real-robot) lists experiments to measure them.

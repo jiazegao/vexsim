@@ -999,6 +999,7 @@ export interface FieldConfig {
   name?: string;
   size_in?: [number, number];
   elements?: (ObstacleConfig | PieceConfig)[];
+  pushes?: PushesConfig | null;
 }
 
 /** A fixed field element. The robot and pieces can't pass through it unless it's low enough to drive over (`solid: false`); a distance sensor sees it unless the sensor's beam is above its `height_in`. */
@@ -1029,6 +1030,14 @@ export interface PieceConfig {
   friction?: number;
   restitution?: number;
   color?: string | null;
+}
+
+/** Other robots shoving yours (phase 25.10): `count` times, at random moments between `after_s` and `after_s + within_s` into the run, it moves `distance_in` sideways, to its left or right, at once, and keeps going: nothing on board feels it but the sensors. */
+export interface PushesConfig {
+  count: number;
+  distance_in?: number;
+  after_s?: number;
+  within_s?: number;
 }
 
 /** Where something is written in a config: 1-based lines and columns, the end just past its last character. */
