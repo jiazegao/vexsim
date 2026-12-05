@@ -187,6 +187,9 @@ def test_the_robot_as_logged_is_the_robot_but_for_its_sensors():
                 sensor.pop(key, None)
         for key in PHASE_25_OVERRIDES:
             config["overrides"].pop(f"sensor.distance.{key}", None)
+        config["overrides"].pop("wheel.omni.lateral_mu", None)  # 25.8's calibration
+        config["body"].pop("mass_kg")
+        config["body"].pop("inertia_kgm2", None)
     assert as_logged == base
 
 

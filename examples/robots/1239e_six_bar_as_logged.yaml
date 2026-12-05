@@ -42,11 +42,18 @@
 # (the field as logged has the elements') and the sensor's size_gain: the front sensor's sizes
 # run 15% over, the back's 11% under, on the same walls.
 #
+# 25.8, the drive: 9 kg (assumed 7) and the omni rollers' sideways friction at 0.5 (0.2), fitted
+# to the routines' open-loop opening in the team's logs 1001 and 1018 (left -16, right -127 for
+# a second): the real robot turns 17, 54, 99 and 124 degrees by 0.25, 0.5, 0.75 and 1 s, this
+# one 17, 52, 91 and 128 (the robot as 1239e_six_bar.yaml has it: 43, 109, 175, 232). The real
+# one stops backing after 0.75 s, likely against the alliance base it scores on, which the
+# field lets the robot drive over.
+#
 version: 1
 name: 1239E six-bar, sensors as logged
 
 body:
-  mass_kg: 7.0                  # assumed
+  mass_kg: 9.0                  # fitted (25.8: above; 1239e_six_bar.yaml assumes 7)
   footprint_in: [14, 14.5]      # assumed; must contain the sensors at y +/-6.76, x -5.83
   cg_in: [0, 0, 5]              # assumed
   battery: v5_default
@@ -121,7 +128,7 @@ sensors:
   - {type: distance, port: 11, pos_in: [-5.833577, -6.104868], heading_deg: -135, height_in: 5.525,     # back right
      occlusion: {share: 0.15}, glancing_short: [0.00, 0.00]}
 
-overrides:  # (phases 25.2 to 25.7: above)
+overrides:  # (phases 25.2 to 25.8: above)
   sensor.distance.grazing_50: 0.90
   sensor.distance.grazing_60: 0.72
   sensor.distance.glancing_miss: 0.8
@@ -132,3 +139,4 @@ overrides:  # (phases 25.2 to 25.7: above)
   sensor.distance.confidence: table
   sensor.distance.beam: cone
   sensor.distance.object_size: model
+  wheel.omni.lateral_mu: 0.5
