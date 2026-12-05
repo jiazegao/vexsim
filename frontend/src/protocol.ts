@@ -965,6 +965,7 @@ export interface DistanceConfig {
   noise?: "ideal" | "default" | "harsh";
   occlusion?: OcclusionConfig | null;
   occluders?: OccluderConfig[];
+  glancing_short?: [number, number] | null;
 }
 
 /** Episodes in which something that isn't on the field stands in front of a distance sensor (phase 25.1): `share` of its samples, in episodes of `samples` samples on average, read short, each episode at its own fraction (from `fraction`) of the distance to what the sensor would have seen. */

@@ -283,8 +283,9 @@ class DistanceDevice(Device):
         # What it reads that isn't on the field (phase 25.1), drawn from a stream of its own
         # (``unmapped``) so that the readings' noise is the same with it as without
         self.occlusion, self.occluders = cfg.occlusion, cfg.occluders
+        self.glancing_short = cfg.glancing_short  # (phase 25.2)
         self._unmapped = unmapped
-        if (self.occlusion or self.occluders) and unmapped is None:
+        if (self.occlusion or self.occluders or self.glancing_short) and unmapped is None:
             raise ValueError(f"distance sensor {cfg.port}: its occlusions need a random stream")
         self._episode: float | None = None  # in an occlusion episode: the fraction it reads
         self.mount = (in_to_m(cfg.pos_in[0]), in_to_m(cfg.pos_in[1]))
@@ -317,8 +318,13 @@ class DistanceDevice(Device):
     def incidence_deg(self, mm: float) -> float:
         """How far off square the beam meets what it hits ``mm`` away: the angle between the
         beam and the surface's normal, by the wall, element or piece nearest the hit."""
+        return self._surface(mm)[0]
+
+    def _surface(self, mm: float) -> tuple[float, bool]:
+        """How far off square the beam meets what it hits ``mm`` away, and whether that's a
+        field wall (rather than an element or a piece)."""
         if self.blocked_mm is not None:
-            return 0.0
+            return 0.0, False
         ox, oy, angle = self._beam()
         beam = np.array([math.cos(angle), math.sin(angle)])
         hit = np.array([ox, oy]) + beam * (mm / 1000.0)
@@ -327,6 +333,7 @@ class DistanceDevice(Device):
             nearest, normal = hx - abs(hit[0]), np.array([1.0, 0.0])
         else:
             nearest, normal = hy - abs(hit[1]), np.array([0.0, 1.0])
+        wall = True
         if self.arena is not None:
             for shape in self.arena.obstacles:
                 if (
@@ -337,7 +344,7 @@ class DistanceDevice(Device):
                     continue  # the beam passes over it
                 gap, out, _ = shape.signed_distance(hit)
                 if abs(gap) < abs(nearest):
-                    nearest, normal = gap, out
+                    nearest, normal, wall = gap, out, False
             for center, radius in zip(
                 self.arena.pieces.position, self.arena.pieces.radius, strict=True
             ):
@@ -345,7 +352,8 @@ class DistanceDevice(Device):
                 gap = math.hypot(*offset) - radius
                 if abs(gap) < abs(nearest) and gap > -radius:
                     nearest, normal = gap, offset / max(math.hypot(*offset), 1e-12)
-        return math.degrees(math.acos(min(1.0, abs(float(beam @ normal)))))
+                    wall = False
+        return math.degrees(math.acos(min(1.0, abs(float(beam @ normal))))), wall
 
     def _occluded(self) -> float | None:
         """The next sample's occlusion episode, if it's in one: the fraction of the distance
@@ -373,6 +381,19 @@ class DistanceDevice(Device):
                 return occluder
         return None
 
+    def _grazing(self, angle: float) -> float:
+        """The fraction of its distance a field wall met ``angle`` degrees off square reads:
+        past 50 degrees the spec's ``grazing_50`` and ``grazing_60``; at 35-50, short now and
+        then, as each sensor's ``glancing_short`` says."""
+        spec = self.spec
+        if angle > 60:
+            return spec.grazing_60
+        if angle > 50:
+            return spec.grazing_50
+        if self.glancing_short and self._unmapped.random() < self.glancing_short[angle >= 45]:
+            return float(self._unmapped.uniform(0.5, 0.95))
+        return 1.0
+
     def measure(self, now_us: int) -> int | None:
         spec = self.spec
         episode = self._occluded()  # (the episodes go on whatever the sensor sees)
@@ -388,8 +409,11 @@ class DistanceDevice(Device):
             self._besides.append((0, NO_OBJECT_SIZE, 0.0))
             return None
         shaped = spec.glancing_miss or spec.confidence_per_m or spec.confidence_per_deg
+        grazing = self.glancing_short or spec.grazing_50 < 1 or spec.grazing_60 < 1
         # what isn't on the field meets the beam square on, as far as anyone knows
-        angle = self.incidence_deg(true) if shaped and not unmapped else 0.0
+        angle, wall = self._surface(true) if (shaped or grazing) and not unmapped else (0.0, False)
+        if grazing and wall and angle >= 35:  # glancing field walls read short (phase 25.2)
+            true *= self._grazing(angle)
         glancing = angle > spec.glancing_deg and true > spec.glancing_mm
         if spec.glancing_miss and glancing and self.rng.random() < spec.glancing_miss:
             self._besides.append((0, NO_OBJECT_SIZE, 0.0))

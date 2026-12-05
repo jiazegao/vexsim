@@ -387,6 +387,8 @@ Pieces don't spin. Robots can't drive over or pick them up: intakes and scoring 
 
 Both draw from a random stream of their own, so outside its episodes a sensor reads exactly what it would without them, and two runs, one with and one without, differ only where these readings are. `examples/robots/1239e_six_bar_as_logged.yaml` has the episodes the review calibrated for 1239E's six sensors (from 5% of the right sensor's samples to 40% of the left's) and the lift in front of the front sensor, as the logs show it.
 
+**Distance sensor: glancing walls read short.** The team's logs have field walls met far off square reading short: a median of 3.3 in short at 50–60° from square-on and 13.7 in past 60°, and the side sensors often short already at 35–50° (the packet, section 4.5). Why isn't known (the near edge of the beam's cone would explain it only past about 65°), so it's modeled as measured: past 50° a wall reads `sensor.distance.grazing_50` of its distance, past 60° `grazing_60` (0.90 and 0.72 as the review calibrated them), and at 35–45° and 45–50° a sensor's `glancing_short: [p35, p45]` is the chance it reads the wall short, 0.5 to 0.95 of the way. Only the field's walls do this; elements and pieces read as before. Without them (1, 1 and none) nothing changes.
+
 ### GPS
 The V5 GPS Sensor is a camera that reads the code strip around the field perimeter.
 - **Fix.** The sensor has a fix while its camera's line of sight meets a wall between `min_range_m` (0.3 m) and `max_range_m` (4 m) away, unblocked by an obstacle. Closer, it sees too little strip; farther, the strip is too small to read. Both limits are estimates.

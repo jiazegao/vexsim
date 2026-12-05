@@ -372,6 +372,36 @@ def test_a_mechanism_in_front_of_a_sensor_is_what_it_reads():
     assert device.value == wall and (device.confidence, device.object_size) == (63, 400)
 
 
+def test_glancing_walls_read_short():
+    """Past 50 degrees off square a wall reads grazing_50 of its distance, past 60 grazing_60;
+    at 35-50 a sensor's glancing_short is the chance it reads it short (phase 25.2)."""
+    data = with_distance(glancing_short=[1.0, 0.0])
+    data["overrides"] = {"sensor.distance.grazing_50": 0.9, "sensor.distance.grazing_60": 0.72}
+
+    def reading(heading_deg, settings=data):
+        # from near the bottom wall, the beam meets the right wall this far off square
+        pose = (in_to_m(40), in_to_m(-60), math.radians(heading_deg))
+        world, robot, sensors = setup(data=settings, pose=pose)
+        device = sensors.device(DISTANCE)
+        assert device.incidence_deg(device.true_distance_mm()) == pytest.approx(heading_deg)
+        return device.measure(0), device.true_distance_mm()
+
+    for heading, fraction in ((30, 1.0), (55, 0.9), (65, 0.72)):
+        mm, true = reading(heading)
+        assert mm == pytest.approx(fraction * true, abs=1), heading
+    shorts = [reading(40) for _ in range(20)]  # 35-45 degrees: always short here
+    assert all(0.5 * true - 1 <= mm <= 0.95 * true + 1 for mm, true in shorts)
+    assert reading(47)[0] == pytest.approx(reading(47)[1], abs=1)  # 45-50: never here
+    mm, true = reading(65, with_distance())  # without the settings, as far as it is
+    assert mm == pytest.approx(true, abs=1)
+
+
+def test_grazing_fractions_are_checked():
+    for value in (0.0, 1.5):
+        with pytest.raises(ValueError, match="grazing_50 is a fraction"):
+            sensor_spec("distance", overrides={"grazing_50": value})
+
+
 # --- determinism ----
 
 

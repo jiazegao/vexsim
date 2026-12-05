@@ -16,7 +16,8 @@ from vexsim.runtime.simulation import Simulation
 PROJECT = ROOT / "examples" / "pros_projects" / "1239e_six_bar"
 ROBOT = ROOT / "examples" / "robots" / "1239e_six_bar.yaml"
 AS_LOGGED = ROOT / "examples" / "robots" / "1239e_six_bar_as_logged.yaml"
-PHASE_25 = ("occlusion", "occluders")  # the sensors' settings only the robot as logged has
+PHASE_25 = ("occlusion", "occluders", "glancing_short")  # what only the robot as logged has:
+PHASE_25_OVERRIDES = ("grazing_50", "grazing_60", "glancing_miss")  # its sensors' settings
 FIELD = ROOT / "examples" / "fields" / "1239e_six_bar.yaml"
 CONFIGS = PROJECT / "include" / "custom" / "configs.hpp"
 SKILLS_ONLY = 20  # the lift's second motor: plugged in for skills only (the team's README)
@@ -176,6 +177,8 @@ def test_the_robot_as_logged_is_the_robot_but_for_its_sensors():
         for sensor in config["sensors"]:
             for key in PHASE_25:
                 sensor.pop(key, None)
+        for key in PHASE_25_OVERRIDES:
+            config["overrides"].pop(f"sensor.distance.{key}", None)
     assert as_logged == base
 
 

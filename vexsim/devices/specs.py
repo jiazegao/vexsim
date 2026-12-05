@@ -87,11 +87,18 @@ class DistanceSensorSpec:
     # per degree off square.
     confidence_per_m: float = 0.0
     confidence_per_deg: float = 0.0
+    # A field wall met more than 50 degrees off square reads this fraction of the distance,
+    # and more than 60 degrees off, grazing_60 (phase 25.2; 1: as far as it is).
+    grazing_50: float = 1.0
+    grazing_60: float = 1.0
 
     def __post_init__(self) -> None:
         _check(self, "sensor.distance")
         if self.glancing_miss > 1:
             raise ValueError("sensor.distance.glancing_miss is a probability: 0 to 1")
+        for name in ("grazing_50", "grazing_60"):
+            if not 0 < getattr(self, name) <= 1:
+                raise ValueError(f"sensor.distance.{name} is a fraction of the distance: 0 to 1")
 
 
 @dataclass(frozen=True)

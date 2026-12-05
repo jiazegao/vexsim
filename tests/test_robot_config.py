@@ -351,6 +351,7 @@ def test_distance_occlusion_and_occluders_are_checked(robot_data):
         {"occluders": [{"when": {"lift": [10, 90]}, "mm": 140, "size": [12, 10]}]},
         {"occluders": [{"when": {"lift": [10, 90]}, "mm": 140, "confidence": 64}]},
         {"occluders": [{"when": {}, "mm": 140}]},
+        {"glancing_short": [1.2, 0.0]},  # a chance (phase 25.2)
     ):
         data = {**distance, "occlusion": None, "occluders": [], **bad}
         robot_data["sensors"][3] = data

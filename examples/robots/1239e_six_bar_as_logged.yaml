@@ -15,6 +15,13 @@
 #   3-10% of ticks) follow no claw position the logs or the routine show, and the team's code
 #   ignores the back sensor under 200 mm.
 #
+# 25.2, glancing walls read short, as the review calibrated them on logs 99-169: at 35-45 and
+# 45-50 degrees off square, the chance a sensor reads a wall short, 0.5 to 0.95 of the way
+# (glancing_short: the side sensors fail earliest); past 50 degrees a wall reads 0.90 of its
+# distance and past 60, 0.72 (sensor.distance.grazing_50 and _60, below); and far (past 1.5 m)
+# and past 45 degrees it reads nothing 80% of the time (glancing_miss: 58-93% in vexsim's
+# comparison with the first robot's logs, docs/1239e_real_vs_sim.md).
+#
 version: 1
 name: 1239E six-bar, sensors as logged
 
@@ -81,15 +88,20 @@ sensors:
   # Distance sensors: DISTANCE_COLLECTION's ports, RclSensor(h, v, a) and MCL's
   # sensor_mounts for where they point, and the heights in configs.hpp's notes on them.
   - {type: distance, port: 2,  pos_in: [ 2.754921,  6.500079], heading_deg: 0,    height_in: 3.327301,  # front
-     occlusion: {share: 0.12},
+     occlusion: {share: 0.12}, glancing_short: [0.00, 0.23],
      occluders: [{when: {lift: [180, 714]}, mm: 140, size: [10, 12], confidence: 11}]}
   - {type: distance, port: 21, pos_in: [-5.374094, -4.756890], heading_deg: 180,  height_in: 3.025004,  # back
-     occlusion: {share: 0.06}}
+     occlusion: {share: 0.06}, glancing_short: [0.00, 0.25]}
   - {type: distance, port: 3,  pos_in: [ 0.289449,  6.759719], heading_deg: 90,   height_in: 2.077872,  # left
-     occlusion: {share: 0.40}}
+     occlusion: {share: 0.40}, glancing_short: [0.26, 0.48]}
   - {type: distance, port: 5,  pos_in: [ 0.289449, -6.759720], heading_deg: -90,  height_in: 2.077872,  # right
-     occlusion: {share: 0.05}}
+     occlusion: {share: 0.05}, glancing_short: [0.50, 0.64]}
   - {type: distance, port: 4,  pos_in: [-5.833577,  6.104867], heading_deg: 135,  height_in: 5.525,     # back left
-     occlusion: {share: 0.12}}
+     occlusion: {share: 0.12}, glancing_short: [0.10, 0.00]}
   - {type: distance, port: 11, pos_in: [-5.833577, -6.104868], heading_deg: -135, height_in: 5.525,     # back right
-     occlusion: {share: 0.15}}
+     occlusion: {share: 0.15}, glancing_short: [0.00, 0.00]}
+
+overrides:  # (phase 25.2: above)
+  sensor.distance.grazing_50: 0.90
+  sensor.distance.grazing_60: 0.72
+  sensor.distance.glancing_miss: 0.8

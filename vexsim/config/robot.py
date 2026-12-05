@@ -441,6 +441,9 @@ class DistanceConfig(_Model):
     # What it reads that isn't on the field (phase 25.1): none unless given.
     occlusion: OcclusionConfig | None = None
     occluders: tuple[OccluderConfig, ...] = ()
+    # The chance a field wall met 35-45 and 45-50 degrees off square reads short, 0.5 to 0.95
+    # of the way (phase 25.2; never unless given).
+    glancing_short: tuple[Fraction, Fraction] | None = None
 
 
 class GpsConfig(_Model):
