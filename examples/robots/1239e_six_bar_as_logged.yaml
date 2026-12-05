@@ -49,6 +49,10 @@
 # one stops backing after 0.75 s, likely against the alliance base it scores on, which the
 # field lets the robot drive over.
 #
+# 25.9, bias and noise: each sensor reads (1 + scale) times the distance plus offset_in, as
+# the logs' fits on bare walls say (the packet, 4.3: reading = a + b d; the left sensor's of
+# 11/30, the later of its two), and its white noise is only 1.5 mm, or 0.3% past 0.5 m.
+#
 version: 1
 name: 1239E six-bar, sensors as logged
 
@@ -115,20 +119,20 @@ sensors:
   # Distance sensors: DISTANCE_COLLECTION's ports, RclSensor(h, v, a) and MCL's
   # sensor_mounts for where they point, and the heights in configs.hpp's notes on them.
   - {type: distance, port: 2,  pos_in: [ 2.754921,  6.500079], heading_deg: 0,    height_in: 3.327301,  # front
-     occlusion: {share: 0.12}, glancing_short: [0.00, 0.23], size_gain: 1.15,
+     occlusion: {share: 0.12}, glancing_short: [0.00, 0.23], size_gain: 1.15, scale: 0.026, offset_in: -0.65,
      occluders: [{when: {lift: [180, 714]}, mm: 140, size: [10, 12], confidence: 11}]}
   - {type: distance, port: 21, pos_in: [-5.374094, -4.756890], heading_deg: 180,  height_in: 3.025004,  # back
-     occlusion: {share: 0.06}, glancing_short: [0.00, 0.25], size_gain: 0.89}
+     occlusion: {share: 0.06}, glancing_short: [0.00, 0.25], size_gain: 0.89, scale: 0.019, offset_in: -0.37}
   - {type: distance, port: 3,  pos_in: [ 0.289449,  6.759719], heading_deg: 90,   height_in: 2.077872,  # left
-     occlusion: {share: 0.40}, glancing_short: [0.26, 0.48]}
+     occlusion: {share: 0.40}, glancing_short: [0.26, 0.48], scale: -0.069, offset_in: 1.42}
   - {type: distance, port: 5,  pos_in: [ 0.289449, -6.759720], heading_deg: -90,  height_in: 2.077872,  # right
-     occlusion: {share: 0.05}, glancing_short: [0.50, 0.64]}
+     occlusion: {share: 0.05}, glancing_short: [0.50, 0.64], scale: -0.018, offset_in: 0.45}
   - {type: distance, port: 4,  pos_in: [-5.833577,  6.104867], heading_deg: 135,  height_in: 5.525,     # back left
-     occlusion: {share: 0.12}, glancing_short: [0.10, 0.00]}
+     occlusion: {share: 0.12}, glancing_short: [0.10, 0.00], scale: 0.005, offset_in: 0.16}
   - {type: distance, port: 11, pos_in: [-5.833577, -6.104868], heading_deg: -135, height_in: 5.525,     # back right
-     occlusion: {share: 0.15}, glancing_short: [0.00, 0.00]}
+     occlusion: {share: 0.15}, glancing_short: [0.00, 0.00], scale: -0.011, offset_in: 0.10}
 
-overrides:  # (phases 25.2 to 25.8: above)
+overrides:  # (phases 25.2 to 25.9: above)
   sensor.distance.grazing_50: 0.90
   sensor.distance.grazing_60: 0.72
   sensor.distance.glancing_miss: 0.8
@@ -140,3 +144,6 @@ overrides:  # (phases 25.2 to 25.8: above)
   sensor.distance.beam: cone
   sensor.distance.object_size: model
   wheel.omni.lateral_mu: 0.5
+  sensor.distance.short_noise_mm: 1.5
+  sensor.distance.long_noise_fraction: 0.003
+  sensor.distance.noise_floor_mm: 1.5

@@ -586,6 +586,24 @@ def test_object_size_as_the_logs_give_it():
     assert sensors.device(DISTANCE)._besides[-1][1] == 400  # today's
 
 
+def test_a_sensors_own_bias_and_its_noise():
+    """A distance sensor reads (1 + scale) times the distance plus offset_in (phase 25.9), and
+    its noise past 200 mm is at least noise_floor_mm."""
+    biased = with_distance(scale=0.05, offset_in=1.0)
+    world, robot, sensors = setup(data=biased)
+    device = sensors.device(DISTANCE)
+    true = device.true_distance_mm()
+    assert device.measure(0) == round(1.05 * true + 25.4)
+    data = with_distance()
+    data["overrides"] = {"sensor.distance.long_noise_fraction": 0.003,
+                         "sensor.distance.noise_floor_mm": 1.5}  # fmt: skip
+    for x_in, sigma in ((50, 1.5), (0, 0.003 * (72 - 7) * 25.4)):  # 15 in and 65 in away
+        world, robot, sensors = setup("default", data=data, pose=(in_to_m(x_in), 0.0, 0.0))
+        device = sensors.device(DISTANCE)
+        readings = [device.measure(0) for _ in range(3000)]
+        assert np.std(readings) == pytest.approx(sigma, rel=0.1), x_in
+
+
 # --- determinism ----
 
 

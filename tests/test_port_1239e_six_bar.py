@@ -17,13 +17,14 @@ PROJECT = ROOT / "examples" / "pros_projects" / "1239e_six_bar"
 ROBOT = ROOT / "examples" / "robots" / "1239e_six_bar.yaml"
 AS_LOGGED = ROOT / "examples" / "robots" / "1239e_six_bar_as_logged.yaml"
 # What only the robot as logged has: its distance sensors' settings, and its overrides
-PHASE_25 = ("occlusion", "occluders", "glancing_short", "size_gain")
+PHASE_25 = ("occlusion", "occluders", "glancing_short", "size_gain", "scale", "offset_in")
 PHASE_25_OVERRIDES = (
     "grazing_50", "grazing_60", "glancing_miss",  # 25.2
     "period_ms", "period_jitter_ms", "phase", "latency_ms",  # 25.3
     "confidence", "gross_errors",  # 25.4
     "beam",  # 25.5
     "object_size",  # 25.7
+    "short_noise_mm", "long_noise_fraction", "noise_floor_mm",  # 25.9
 )  # fmt: skip
 FIELD = ROOT / "examples" / "fields" / "1239e_six_bar.yaml"
 FIELD_AS_LOGGED = ROOT / "examples" / "fields" / "1239e_six_bar_as_logged.yaml"

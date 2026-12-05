@@ -324,7 +324,7 @@ Every sensor has a `type`, a `port` and a `noise` preset (`ideal`, `default` or 
 |---|---|
 | `imu` | `pos_in`, `mount_yaw_deg`; optional `scale_error`: this IMU's measured error, (reading − true) / true over a full turn, e.g. `0.002528` for one that reads 360.91° per real turn. Without it each simulated IMU draws a random one. |
 | `rotation` | `reversed`; optional `tracking_wheel: {pos_in, heading_deg, diameter_in}`. A tracking wheel's `heading_deg` is the direction of travel it measures: 0 for vertical (forward), 90 for horizontal (sideways). |
-| `distance` | `pos_in`, `heading_deg` (where the beam points); optional `height_in`: the beam's height above the floor, so field elements no taller than that pass under it; `occlusion` and `occluders`: what it reads that isn't on the field; `glancing_short`: how often it reads walls met 35–50° off square short; `size_gain`: its object sizes against the other sensors' ([docs/models.md](docs/models.md#sensors-vexsimdevices)) |
+| `distance` | `pos_in`, `heading_deg` (where the beam points); optional `height_in`: the beam's height above the floor, so field elements no taller than that pass under it; `occlusion` and `occluders`: what it reads that isn't on the field; `glancing_short`: how often it reads walls met 35–50° off square short; `size_gain`: its object sizes against the other sensors'; `scale` and `offset_in`: its own bias, reading (1 + scale) × distance + offset ([docs/models.md](docs/models.md#sensors-vexsimdevices)) |
 | `gps` | `pos_in` (where the sensor sits), `mount_yaw_deg` (where its camera faces; 180 = backward) |
 
 Odometry offsets are measured from the footprint center: a vertical wheel by its `y` (+left), a horizontal wheel by its `x` (+forward).

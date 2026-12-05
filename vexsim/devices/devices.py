@@ -296,6 +296,7 @@ class DistanceDevice(Device):
         self.glancing_short = cfg.glancing_short  # (phase 25.2)
         self._unmapped = unmapped
         self.size_gain = cfg.size_gain  # (phase 25.7)
+        self.scale, self.offset_mm = cfg.scale, cfg.offset_in * 25.4  # (phase 25.9)
         drawn = self.occlusion or self.occluders or self.glancing_short
         modeled = spec.confidence != "linear" or spec.object_size != "fixed"
         if (drawn or modeled) and unmapped is None:
@@ -500,8 +501,13 @@ class DistanceDevice(Device):
         if spec.glancing_miss and glancing and self.rng.random() < spec.glancing_miss:
             self._besides.append((0, NO_OBJECT_SIZE, 0.0))
             return None
-        sigma = spec.short_noise_mm if true < 200.0 else spec.long_noise_fraction * true
-        reading = true + (self.rng.normal(0.0, sigma) if sigma else 0.0)
+        sigma = (
+            spec.short_noise_mm
+            if true < 200.0
+            else max(spec.noise_floor_mm, spec.long_noise_fraction * true)
+        )
+        biased = true * (1.0 + self.scale) + self.offset_mm  # the sensor's own (phase 25.9)
+        reading = biased + (self.rng.normal(0.0, sigma) if sigma else 0.0)
         lost = (
             spec.confidence_per_m * max(true / 1000.0 - 0.2, 0.0) + spec.confidence_per_deg * angle
         )

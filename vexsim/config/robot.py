@@ -446,6 +446,9 @@ class DistanceConfig(_Model):
     glancing_short: tuple[Fraction, Fraction] | None = None
     # Its object sizes against the other sensors', for the same target (phase 25.7)
     size_gain: PositiveFloat = 1.0
+    # Its own bias (phase 25.9): it reads (1 + scale) times the distance, plus offset_in
+    scale: Annotated[float, Field(gt=-0.5, lt=0.5, allow_inf_nan=False)] = 0.0
+    offset_in: Annotated[float, Field(ge=-12, le=12, allow_inf_nan=False)] = 0.0
 
 
 class GpsConfig(_Model):

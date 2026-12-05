@@ -84,6 +84,7 @@ class DistanceSensorSpec:
     max_range_mm: float = 2000.0
     short_noise_mm: float = 7.5  # std. dev. below 200 mm (VEX: about +/-15 mm)
     long_noise_fraction: float = 0.025  # std. dev. above 200 mm (VEX: about +/-5%)
+    noise_floor_mm: float = 0.0  # above 200 mm, the std. dev. is at least this (phase 25.9)
     # Real sensors miss surfaces met at a glancing angle far away: past glancing_deg off
     # square and glancing_mm, a reading is missed this often (0: never).
     glancing_miss: float = 0.0
