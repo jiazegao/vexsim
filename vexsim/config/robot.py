@@ -384,6 +384,51 @@ class RotationConfig(_Model):
     noise: NoisePreset = "default"
 
 
+Share = Annotated[float, Field(ge=0, lt=1, allow_inf_nan=False)]
+Fraction = Annotated[float, Field(ge=0, le=1, allow_inf_nan=False)]
+
+
+class OcclusionConfig(_Model):
+    """Episodes in which something that isn't on the field stands in front of a distance
+    sensor (phase 25.1): ``share`` of its samples, in episodes of ``samples`` samples on
+    average, read short, each episode at its own fraction (from ``fraction``) of the
+    distance to what the sensor would have seen."""
+
+    share: Share
+    samples: PositiveFloat = 30.0
+    fraction: tuple[Fraction, Fraction] = (0.15, 0.95)
+
+    @model_validator(mode="after")
+    def _ordered(self) -> OcclusionConfig:
+        if self.fraction[0] > self.fraction[1]:
+            raise ValueError("fraction is [lowest, highest]")
+        return self
+
+
+class OccluderConfig(_Model):
+    """Part of the robot that comes in front of a distance sensor (phase 25.1): while each
+    mechanism ``when`` names is within its range of output angles (degrees from the start),
+    the sensor reads ``mm`` away, with an object size from ``size`` (each reading's drawn
+    between the two) and, if given, this ``confidence``."""
+
+    when: dict[Name, tuple[FiniteFloat, FiniteFloat]] = Field(min_length=1)
+    mm: PositiveFloat
+    size: tuple[Annotated[int, Field(ge=-1, le=400)], Annotated[int, Field(ge=-1, le=400)]] = (
+        400,
+        400,
+    )
+    confidence: Annotated[int, Field(ge=0, le=63)] | None = None
+
+    @model_validator(mode="after")
+    def _ordered(self) -> OccluderConfig:
+        for name, (low, high) in self.when.items():
+            if low > high:
+                raise ValueError(f"when.{name} is [lowest, highest] degrees")
+        if self.size[0] > self.size[1]:
+            raise ValueError("size is [smallest, largest]")
+        return self
+
+
 class DistanceConfig(_Model):
     type: Literal["distance"]
     port: SensorPort
@@ -393,6 +438,9 @@ class DistanceConfig(_Model):
     # pass under the beam; without it the sensor sees every element.
     height_in: PositiveFloat | None = None
     noise: NoisePreset = "default"
+    # What it reads that isn't on the field (phase 25.1): none unless given.
+    occlusion: OcclusionConfig | None = None
+    occluders: tuple[OccluderConfig, ...] = ()
 
 
 class GpsConfig(_Model):
@@ -436,5 +484,7 @@ ROBOT_MODELS: tuple[type[BaseModel], ...] = (
     ImuConfig,
     RotationConfig,
     DistanceConfig,
+    OcclusionConfig,
+    OccluderConfig,
     GpsConfig,
 )

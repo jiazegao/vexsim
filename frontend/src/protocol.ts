@@ -963,6 +963,23 @@ export interface DistanceConfig {
   heading_deg?: number;
   height_in?: number | null;
   noise?: "ideal" | "default" | "harsh";
+  occlusion?: OcclusionConfig | null;
+  occluders?: OccluderConfig[];
+}
+
+/** Episodes in which something that isn't on the field stands in front of a distance sensor (phase 25.1): `share` of its samples, in episodes of `samples` samples on average, read short, each episode at its own fraction (from `fraction`) of the distance to what the sensor would have seen. */
+export interface OcclusionConfig {
+  share: number;
+  samples?: number;
+  fraction?: [number, number];
+}
+
+/** Part of the robot that comes in front of a distance sensor (phase 25.1): while each mechanism `when` names is within its range of output angles (degrees from the start), the sensor reads `mm` away, with an object size from `size` (each reading's drawn between the two) and, if given, this `confidence`. */
+export interface OccluderConfig {
+  when: Record<string, [number, number]>;
+  mm: number;
+  size?: [number, number];
+  confidence?: number | null;
 }
 
 export interface GpsConfig {

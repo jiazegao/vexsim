@@ -311,6 +311,67 @@ def test_distance_sensor_range_and_noise():
     assert far.true_distance_mm() > 2000 and far.measure(0) is None
 
 
+# --- readings that don't come from the field (phase 25.1) --------------------------------------
+
+
+def with_distance(**settings):
+    data = copy.deepcopy(ROBOT_DATA)
+    sensor = next(s for s in data["sensors"] if s["type"] == "distance")
+    sensor.update(settings)
+    data["mechanisms"] = {"lift": {"motors": [7], "cartridge": "red", "range_deg": [0, 720]}}
+    return data
+
+
+def test_occlusion_episodes_have_their_share_and_length():
+    occlusion = {"share": 0.3, "samples": 10, "fraction": [0.5, 0.5]}
+    world, robot, sensors = setup(data=with_distance(occlusion=occlusion))
+    device = sensors.device(DISTANCE)
+    true = device.true_distance_mm()
+    readings = np.array([device.measure(0) for _ in range(40000)], dtype=float)
+    short = np.abs(readings - 0.5 * true) < 1
+    assert np.all(short | (np.abs(readings - true) < 1))
+    assert short.mean() == pytest.approx(0.3, abs=0.02)
+    starts = np.flatnonzero(np.diff(short.astype(int)) == 1)
+    assert short.sum() / len(starts) == pytest.approx(10, rel=0.1)  # samples an episode
+
+
+def test_outside_its_episodes_a_sensor_reads_what_it_would_without_them():
+    """The episodes draw from a stream of their own: the readings' noise is the same with
+    them as without, so a run with them and one without differ only where they are."""
+
+    def readings(**settings):
+        world, robot, sensors = setup("default", seed=3, data=with_distance(**settings))
+        device = sensors.device(DISTANCE)
+        return np.array([device.measure(0) for _ in range(3000)], dtype=float)
+
+    plain = readings()
+    assert np.array_equal(readings(occlusion={"share": 0.0}), plain)
+    occluded = readings(occlusion={"share": 0.2})
+    differ = occluded != plain
+    assert 0.1 < differ.mean() < 0.3
+    assert np.all(occluded[differ] < 0.96 * plain[differ] + 60)  # short (up to the noise)
+
+
+def test_a_mechanism_in_front_of_a_sensor_is_what_it_reads():
+    occluder = {"when": {"lift": [100, 200]}, "mm": 140, "size": [10, 12], "confidence": 11}
+    world, robot, sensors = setup(data=with_distance(occluders=[occluder]))
+    device, lift = sensors.device(DISTANCE), robot.mechanisms["lift"]
+    world.run_for(0.1)
+    wall = device.value
+    assert wall > 1000 and (device.confidence, device.object_size) == (63, 400)
+    lift.angle = math.radians(150) / lift.ratio  # raised in front of it
+    world.run_for(0.1)
+    assert device.value == 140 and device.confidence == 11 and 10 <= device.object_size <= 12
+    sizes = set()
+    for _ in range(60):
+        world.run_for(0.04)
+        sizes.add(device.object_size)
+    assert sizes == {10, 11, 12}
+    lift.angle = math.radians(250) / lift.ratio  # above it again
+    world.run_for(0.1)
+    assert device.value == wall and (device.confidence, device.object_size) == (63, 400)
+
+
 # --- determinism ----
 
 

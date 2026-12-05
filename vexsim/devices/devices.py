@@ -276,9 +276,17 @@ class DistanceDevice(Device):
         spec: DistanceSensorSpec,
         rng: np.random.Generator,
         arena=None,
+        unmapped: np.random.Generator | None = None,
     ):
         super().__init__(cfg.port, spec.period_ms, spec.latency_ms)
         self.spec, self.rng, self.robot, self.arena = spec, rng, robot, arena
+        # What it reads that isn't on the field (phase 25.1), drawn from a stream of its own
+        # (``unmapped``) so that the readings' noise is the same with it as without
+        self.occlusion, self.occluders = cfg.occlusion, cfg.occluders
+        self._unmapped = unmapped
+        if (self.occlusion or self.occluders) and unmapped is None:
+            raise ValueError(f"distance sensor {cfg.port}: its occlusions need a random stream")
+        self._episode: float | None = None  # in an occlusion episode: the fraction it reads
         self.mount = (in_to_m(cfg.pos_in[0]), in_to_m(cfg.pos_in[1]))
         self.heading = math.radians(cfg.heading_deg)
         self.height = None if cfg.height_in is None else in_to_m(cfg.height_in)
@@ -339,14 +347,49 @@ class DistanceDevice(Device):
                     nearest, normal = gap, offset / max(math.hypot(*offset), 1e-12)
         return math.degrees(math.acos(min(1.0, abs(float(beam @ normal)))))
 
+    def _occluded(self) -> float | None:
+        """The next sample's occlusion episode, if it's in one: the fraction of the distance
+        it reads. Each sample, an episode ends with probability 1/samples, and one starts so
+        that ``share`` of the samples are in one."""
+        occlusion = self.occlusion
+        if occlusion is None:
+            return None
+        end = 1.0 / max(occlusion.samples, 1.0)
+        if self._episode is not None:
+            if self._unmapped.random() < end:
+                self._episode = None
+        elif self._unmapped.random() < end * occlusion.share / (1.0 - occlusion.share):
+            self._episode = float(self._unmapped.uniform(*occlusion.fraction))
+        return self._episode
+
+    def _occluder(self):
+        """The part of the robot in front of the sensor now, if one is."""
+        mechanisms = self.robot.mechanisms
+        for occluder in self.occluders:
+            if all(
+                low <= mechanisms[name].position_deg <= high
+                for name, (low, high) in occluder.when.items()
+            ):
+                return occluder
+        return None
+
     def measure(self, now_us: int) -> int | None:
         spec = self.spec
-        true = self.true_distance_mm()
+        episode = self._occluded()  # (the episodes go on whatever the sensor sees)
+        occluder = self._occluder() if self.occluders else None
+        if occluder is not None:
+            true, unmapped = occluder.mm, True
+        else:
+            true = self.true_distance_mm()
+            unmapped = episode is not None and true is not None and self.blocked_mm is None
+            if unmapped:
+                true *= episode
         if true is None or not spec.min_range_mm <= true <= spec.max_range_mm:
             self._besides.append((0, NO_OBJECT_SIZE, 0.0))
             return None
         shaped = spec.glancing_miss or spec.confidence_per_m or spec.confidence_per_deg
-        angle = self.incidence_deg(true) if shaped else 0.0
+        # what isn't on the field meets the beam square on, as far as anyone knows
+        angle = self.incidence_deg(true) if shaped and not unmapped else 0.0
         glancing = angle > spec.glancing_deg and true > spec.glancing_mm
         if spec.glancing_miss and glancing and self.rng.random() < spec.glancing_miss:
             self._besides.append((0, NO_OBJECT_SIZE, 0.0))
@@ -357,7 +400,13 @@ class DistanceDevice(Device):
             spec.confidence_per_m * max(true / 1000.0 - 0.2, 0.0) + spec.confidence_per_deg * angle
         )
         confidence = int(min(max(round(63 - lost), 0), 63))
-        self._besides.append((confidence, SEEN_OBJECT_SIZE, 0.0))
+        size = SEEN_OBJECT_SIZE
+        if occluder is not None:
+            if occluder.confidence is not None:
+                confidence = occluder.confidence
+            low, high = occluder.size
+            size = int(self._unmapped.integers(low, high + 1)) if high > low else low
+        self._besides.append((confidence, size, 0.0))
         return max(round(reading), 0)
 
     def publish(self, now_us: int) -> None:

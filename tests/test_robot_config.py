@@ -328,3 +328,30 @@ def test_overrides_key_format(robot_data):
     assert load_robot(robot_data).overrides == {"wheel.omni.lateral_mu": 0.08}
     robot_data["overrides"] = {"Not A Key": 1}
     assert not validate_robot(robot_data).ok
+
+
+# --- distance sensors' readings off the field (phase 25.1) -----------------------------------
+
+
+def test_distance_occlusion_and_occluders_are_checked(robot_data):
+    distance = robot_data["sensors"][3]
+    assert distance["type"] == "distance"
+    distance["occlusion"] = {"share": 0.12}
+    distance["occluders"] = [{"when": {"lift": [180, 714]}, "mm": 140, "size": [10, 12]}]
+    report = validate_robot(robot_data)
+    assert issues_at(report, "error") == {
+        ("sensors[3].occluders[0].when.lift", "no mechanism named 'lift'")
+    }
+    robot_data["mechanisms"] = {"lift": {"motors": [7], "cartridge": "red"}}
+    assert validate_robot(robot_data).ok
+    for bad in (
+        {"occlusion": {"share": 1.0}},  # always occluded: no episode would ever end
+        {"occlusion": {"share": 0.1, "fraction": [0.9, 0.2]}},
+        {"occluders": [{"when": {"lift": [90, 10]}, "mm": 140}]},
+        {"occluders": [{"when": {"lift": [10, 90]}, "mm": 140, "size": [12, 10]}]},
+        {"occluders": [{"when": {"lift": [10, 90]}, "mm": 140, "confidence": 64}]},
+        {"occluders": [{"when": {}, "mm": 140}]},
+    ):
+        data = {**distance, "occlusion": None, "occluders": [], **bad}
+        robot_data["sensors"][3] = data
+        assert not validate_robot(robot_data).ok, bad

@@ -203,6 +203,15 @@ def check_robot(cfg: RobotConfig) -> list[ConfigIssue]:
                 f"sensors[{k}].pos_in",
                 f"{sensor.type} at {_fmt(sensor.pos_in)} is outside the {footprint}",
             )
+        if sensor.type == "distance":
+            for j, occluder in enumerate(sensor.occluders):
+                for name in occluder.when:
+                    if name not in cfg.mechanisms:
+                        add(
+                            "error",
+                            f"sensors[{k}].occluders[{j}].when.{name}",
+                            f"no mechanism named {name!r}",
+                        )
         if sensor.type == "rotation" and sensor.tracking_wheel is not None:
             tw = sensor.tracking_wheel
             if not inside(tw.pos_in):

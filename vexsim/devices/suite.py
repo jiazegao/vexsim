@@ -75,7 +75,12 @@ class SensorSuite:
                 device = GpsDevice(cfg, robot, field, spec("gps", cfg.noise), noisy, arena)
             else:
                 distance_spec = spec("distance", cfg.noise)
-                device = DistanceDevice(cfg, robot, field, distance_spec, noisy, arena)
+                unmapped = (  # (a stream only for a sensor that reads things off the field)
+                    rng.stream(f"sensor.distance.{cfg.port}.unmapped")
+                    if cfg.occlusion or cfg.occluders
+                    else None
+                )
+                device = DistanceDevice(cfg, robot, field, distance_spec, noisy, arena, unmapped)
             self.devices[cfg.port] = device
 
     def attach(self, world: World) -> SensorSuite:

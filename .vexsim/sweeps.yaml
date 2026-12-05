@@ -53,3 +53,12 @@ sweeps:
     seeds: 6
     placement_sd: [0.5, 0.5, 1]
     max_seconds: 75
+
+  - name: '1239E six-bar: sensors as logged vs not'
+    description: 'L_5P with the six-bar robot as it is and with its distance sensors as the team''s logs show them (examples/robots/1239e_six_bar_as_logged.yaml, phase 25), seed by seed'
+    runs:
+      - '1239E six-bar: L_5P'
+      - '1239E six-bar, sensors as logged: L_5P'
+    seeds: 6
+    placement_sd: [0.5, 0.5, 1]
+    max_seconds: 75

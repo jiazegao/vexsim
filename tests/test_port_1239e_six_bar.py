@@ -15,6 +15,8 @@ from vexsim.runtime.simulation import Simulation
 
 PROJECT = ROOT / "examples" / "pros_projects" / "1239e_six_bar"
 ROBOT = ROOT / "examples" / "robots" / "1239e_six_bar.yaml"
+AS_LOGGED = ROOT / "examples" / "robots" / "1239e_six_bar_as_logged.yaml"
+PHASE_25 = ("occlusion", "occluders")  # the sensors' settings only the robot as logged has
 FIELD = ROOT / "examples" / "fields" / "1239e_six_bar.yaml"
 CONFIGS = PROJECT / "include" / "custom" / "configs.hpp"
 SKILLS_ONLY = 20  # the lift's second motor: plugged in for skills only (the team's README)
@@ -47,7 +49,7 @@ def port_exe(lemlib_build):
 
 
 def test_configs_are_clean():
-    for report in (validate_robot(ROBOT), validate_field(FIELD)):
+    for report in (validate_robot(ROBOT), validate_robot(AS_LOGGED), validate_field(FIELD)):
         assert report.ok and report.issues == []
     field = load_field(FIELD)
     assert field.size_in == (140.4, 140.4) and field.pieces == []
@@ -151,7 +153,7 @@ def test_the_routines_and_where_they_start():
     assert len(entries) == 10 and entries["L_5P"] == "left5pin" and entries["R_5P"] == "right5pin"
     assert entries["L_4P_E"] == "left4pinElims"  # what autonomous() runs now
     saved = {c.name: c for c in read_configurations(ROOT) if c.name.startswith("1239E six-bar")}
-    assert len(saved) == 5  # four routines and driver control
+    assert len(saved) == 6  # four routines, driver control, and L_5P with the sensors as logged
     for configuration in saved.values():
         assert configuration.program == "examples/pros_projects/1239e_six_bar"
         if configuration.routine is not None:
@@ -161,6 +163,20 @@ def test_the_routines_and_where_they_start():
             start = configuration.start
             assert start[2] == pytest.approx(heading), configuration.name
             assert math.dist(start[:2], (x, y)) == pytest.approx(5.0, abs=0.1), configuration.name
+
+
+def test_the_robot_as_logged_is_the_robot_but_for_its_sensors():
+    """1239e_six_bar_as_logged.yaml is this robot with its distance sensors as the team's logs
+    show them (phase 25); nothing else may differ from 1239e_six_bar.yaml."""
+    as_logged = load_robot(AS_LOGGED).model_dump()
+    sensors = [s for s in as_logged["sensors"] if s["type"] == "distance"]
+    assert all(s["occlusion"] for s in sensors) and sensors[0]["occluders"]
+    for config in (base := load_robot(ROBOT).model_dump(), as_logged):
+        del config["name"]
+        for sensor in config["sensors"]:
+            for key in PHASE_25:
+                sensor.pop(key, None)
+    assert as_logged == base
 
 
 def test_the_sweep_runs_every_routine_both_ways():

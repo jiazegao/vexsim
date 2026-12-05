@@ -381,6 +381,12 @@ Pieces don't spin. Robots can't drive over or pick them up: intakes and scoring 
 - Heading is clockwise-positive, as in VEX.
 - An IMU's own scale error, if measured, can be given in the robot config (`scale_error`); it then replaces the random per-device draw, under every preset.
 
+**Distance sensor: readings that don't come from the field.** Real distance sensors also read things the field config doesn't have: someone's leg, a robot parked by the field, the robot's own lift. Team 1239E's logs had a quarter of the readings their MCL used more than 3 in off its map ([the MCL review's packet](research/1239e_mcl_sensor_packet.md), section 5.4). Two settings of a distance sensor in the robot config give it such readings, and without them it reads only the field:
+- `occlusion: {share, samples, fraction}`: episodes in which something stands in front of the sensor. Each sample, an episode ends with probability 1/`samples` (30: about a second), and one starts often enough that `share` of the samples are in one; an episode reads its own fraction, drawn from `fraction` (0.15 to 0.95), of the way to what the sensor would have seen.
+- `occluders: [{when, mm, size, confidence}]`: parts of the robot that come in front of it. While each mechanism `when` names is within its range of output angles, the sensor reads `mm` away, with an object size drawn from `size` and, if given, that `confidence`.
+
+Both draw from a random stream of their own, so outside its episodes a sensor reads exactly what it would without them, and two runs, one with and one without, differ only where these readings are. `examples/robots/1239e_six_bar_as_logged.yaml` has the episodes the review calibrated for 1239E's six sensors (from 5% of the right sensor's samples to 40% of the left's) and the lift in front of the front sensor, as the logs show it.
+
 ### GPS
 The V5 GPS Sensor is a camera that reads the code strip around the field perimeter.
 - **Fix.** The sensor has a fix while its camera's line of sight meets a wall between `min_range_m` (0.3 m) and `max_range_m` (4 m) away, unblocked by an obstacle. Closer, it sees too little strip; farther, the strip is too small to read. Both limits are estimates.
