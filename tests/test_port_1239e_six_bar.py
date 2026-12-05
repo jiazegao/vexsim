@@ -21,6 +21,7 @@ PHASE_25 = ("occlusion", "occluders", "glancing_short")
 PHASE_25_OVERRIDES = (
     "grazing_50", "grazing_60", "glancing_miss",  # 25.2
     "period_ms", "period_jitter_ms", "phase", "latency_ms",  # 25.3
+    "confidence", "gross_errors",  # 25.4
 )  # fmt: skip
 FIELD = ROOT / "examples" / "fields" / "1239e_six_bar.yaml"
 CONFIGS = PROJECT / "include" / "custom" / "configs.hpp"

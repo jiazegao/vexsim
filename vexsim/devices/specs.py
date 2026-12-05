@@ -102,8 +102,17 @@ class DistanceSensorSpec:
     # each at its own random phase ("random").
     period_jitter_ms: float = 0.0
     phase: str = "together"
+    # Confidence (phase 25.4): "linear" (above) or "table", drawn from 1239E's logs' table by
+    # the distance and how far the reading is off it, 10 at 200 mm or less; and with "table",
+    # gross_errors "table" adds each confidence bucket's share of gross errors, as the logs'.
+    confidence: str = "linear"
+    gross_errors: str = "none"
 
-    choices: ClassVar[dict[str, tuple[str, ...]]] = {"phase": ("together", "random")}
+    choices: ClassVar[dict[str, tuple[str, ...]]] = {
+        "phase": ("together", "random"),
+        "confidence": ("linear", "table"),
+        "gross_errors": ("none", "table"),
+    }
 
     @property
     def own_clock(self) -> bool:
@@ -114,6 +123,8 @@ class DistanceSensorSpec:
         _check(self, "sensor.distance")
         if self.period_jitter_ms >= self.period_ms:
             raise ValueError("sensor.distance.period_jitter_ms must be less than period_ms")
+        if self.gross_errors != "none" and self.confidence != "table":
+            raise ValueError("sensor.distance.gross_errors needs confidence: table")
         if self.glancing_miss > 1:
             raise ValueError("sensor.distance.glancing_miss is a probability: 0 to 1")
         for name in ("grazing_50", "grazing_60"):

@@ -82,7 +82,10 @@ class SensorSuite:
                 distance_spec = spec("distance", cfg.noise)
                 unmapped = (  # (a stream only for a sensor that reads things off the field)
                     rng.stream(f"sensor.distance.{cfg.port}.unmapped")
-                    if cfg.occlusion or cfg.occluders or cfg.glancing_short
+                    if cfg.occlusion
+                    or cfg.occluders
+                    or cfg.glancing_short
+                    or distance_spec.confidence != "linear"
                     else None
                 )
                 device = DistanceDevice(cfg, robot, field, distance_spec, noisy, arena, unmapped)

@@ -443,6 +443,36 @@ def test_distance_sensors_on_clocks_of_their_own():
     assert own[13][0] != own[14][0]  # each at its own phase
 
 
+def test_confidence_from_the_logs_table():
+    """With confidence: table (phase 25.4) a reading's confidence is drawn from 1239E's logs'
+    table by its distance and how far it's off, 10 at 200 mm or less; gross_errors: table then
+    puts each bucket's share of gross errors in the readings' place."""
+
+    def readings(x_in, **overrides):
+        data = with_distance()
+        data["overrides"] = {f"sensor.distance.{k}": v for k, v in overrides.items()}
+        device = setup(data=data, pose=(in_to_m(x_in), 0.0, 0.0))[2].device(DISTANCE)
+        true = device.true_distance_mm()
+        found = []
+        for _ in range(4000):
+            mm = device.measure(0)
+            found.append((mm, device._besides[-1][0]))
+        return true, np.array(found, dtype=float)
+
+    true, found = readings(50, confidence="table")  # 15 in from the wall, read exactly
+    assert true == pytest.approx(15 * 25.4, abs=1) and np.all(found[:, 0] == round(true))
+    assert np.mean(found[:, 1] == 63) == pytest.approx(0.959, abs=0.015)  # the table's
+    assert set(found[:, 1]) - {63} <= set(range(0, 63))
+    true, close = readings(60, confidence="table")  # 5 in: 10 whatever it reads
+    assert true < 200 and np.all(close[:, 1] == 10)
+    true, gross = readings(50, confidence="table", gross_errors="table")
+    wrong = gross[:, 0] != round(true)
+    assert wrong.mean() == pytest.approx(0.109, abs=0.015)  # each bucket's share, weighted
+    assert np.mean(gross[wrong, 0] < true) == pytest.approx(0.75, abs=0.07)  # mostly short
+    with pytest.raises(ValueError, match="gross_errors needs confidence: table"):
+        sensor_spec("distance", overrides={"gross_errors": "table"})
+
+
 # --- determinism ----
 
 

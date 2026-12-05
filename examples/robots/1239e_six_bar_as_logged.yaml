@@ -26,6 +26,12 @@
 # own phase, and a sample shows the scene 4 ms before it's there to read (the logs: a new
 # sample every 36.0 ms; the review's reference world, calibrated on them).
 #
+# 25.4, confidence: drawn from the logs' table by the distance and how far the reading is off
+# it (a wrong reading gets less confidence, but not always), 10 at 200 mm or less. Not the
+# review's gross errors per confidence bucket (sensor.distance.gross_errors: table): here,
+# with the field not yet the map's (25.6), they put 45% of MCL's readings off its map, where
+# the logs have 19-26% (39% without them).
+#
 version: 1
 name: 1239E six-bar, sensors as logged
 
@@ -105,7 +111,7 @@ sensors:
   - {type: distance, port: 11, pos_in: [-5.833577, -6.104868], heading_deg: -135, height_in: 5.525,     # back right
      occlusion: {share: 0.15}, glancing_short: [0.00, 0.00]}
 
-overrides:  # (phases 25.2 and 25.3: above)
+overrides:  # (phases 25.2 to 25.4: above)
   sensor.distance.grazing_50: 0.90
   sensor.distance.grazing_60: 0.72
   sensor.distance.glancing_miss: 0.8
@@ -113,3 +119,4 @@ overrides:  # (phases 25.2 and 25.3: above)
   sensor.distance.period_jitter_ms: 1
   sensor.distance.phase: random
   sensor.distance.latency_ms: 4
+  sensor.distance.confidence: table

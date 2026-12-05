@@ -15,6 +15,13 @@ import numpy as np
 
 from vexsim.config.field import FieldConfig
 from vexsim.config.robot import DistanceConfig, GpsConfig, ImuConfig, RotationConfig
+from vexsim.devices.confidence import (
+    CLOSE_CONFIDENCE,
+    CLOSE_MM,
+    GROSS,
+    gross_error,
+    table_confidence,
+)
 from vexsim.devices.frame import GpsReading, ImuReading, MotorReading, RotationReading
 from vexsim.devices.specs import (
     DistanceSensorSpec,
@@ -285,7 +292,8 @@ class DistanceDevice(Device):
         self.occlusion, self.occluders = cfg.occlusion, cfg.occluders
         self.glancing_short = cfg.glancing_short  # (phase 25.2)
         self._unmapped = unmapped
-        if (self.occlusion or self.occluders or self.glancing_short) and unmapped is None:
+        drawn = self.occlusion or self.occluders or self.glancing_short
+        if (drawn or spec.confidence != "linear") and unmapped is None:
             raise ValueError(f"distance sensor {cfg.port}: its occlusions need a random stream")
         self._episode: float | None = None  # in an occlusion episode: the fraction it reads
         self.mount = (in_to_m(cfg.pos_in[0]), in_to_m(cfg.pos_in[1]))
@@ -394,14 +402,33 @@ class DistanceDevice(Device):
             return float(self._unmapped.uniform(0.5, 0.95))
         return 1.0
 
+    def _from_table(self, reading: float, field_mm: float | None, occluder) -> tuple:
+        """The reading and its confidence by 1239E's logs' table (phase 25.4): 10 at 200 mm or
+        less; otherwise drawn by the field's distance and how far the reading is off it, and
+        then, with ``gross_errors``, perhaps a gross error in the reading's place (None: out of
+        range)."""
+        if reading <= CLOSE_MM:
+            return reading, CLOSE_CONFIDENCE
+        if field_mm is None:
+            field_mm = self.true_distance_mm() if occluder is not None else None
+        if field_mm is None:
+            field_mm = reading
+        confidence, bucket = table_confidence(field_mm, abs(reading - field_mm), self._unmapped)
+        if self.spec.gross_errors == "table" and self._unmapped.random() < GROSS[bucket]:
+            reading = gross_error(reading, self._unmapped)
+            if not self.spec.min_range_mm <= reading <= self.spec.max_range_mm:
+                return None, 0
+        return reading, confidence
+
     def measure(self, now_us: int) -> int | None:
         spec = self.spec
         episode = self._occluded()  # (the episodes go on whatever the sensor sees)
         occluder = self._occluder() if self.occluders else None
+        field_mm = None  # what it would read of the field alone (phase 25.4's confidence)
         if occluder is not None:
             true, unmapped = occluder.mm, True
         else:
-            true = self.true_distance_mm()
+            true = field_mm = self.true_distance_mm()
             unmapped = episode is not None and true is not None and self.blocked_mm is None
             if unmapped:
                 true *= episode
@@ -424,6 +451,11 @@ class DistanceDevice(Device):
             spec.confidence_per_m * max(true / 1000.0 - 0.2, 0.0) + spec.confidence_per_deg * angle
         )
         confidence = int(min(max(round(63 - lost), 0), 63))
+        if spec.confidence == "table":
+            reading, confidence = self._from_table(reading, field_mm, occluder)
+            if reading is None:
+                self._besides.append((0, NO_OBJECT_SIZE, 0.0))
+                return None
         size = SEEN_OBJECT_SIZE
         if occluder is not None:
             if occluder.confidence is not None:
