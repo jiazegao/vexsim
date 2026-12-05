@@ -65,6 +65,7 @@ class Shape:
     height: float | None = None  # m above the floor; None = taller than any sensor
     solid: bool = True  # False: robots and pieces pass over it; only sensors see it
     seen_within: float | None = None  # m: distance sensors see it only this close
+    reflectivity: float = 1.0  # against a field wall's (a distance sensor's object size)
 
     @property
     def radius(self) -> float:
@@ -208,6 +209,7 @@ class Arena:
                 height=None if o.height_in is None else in_to_m(o.height_in),
                 solid=o.solid,
                 seen_within=None if o.seen_within_in is None else in_to_m(o.seen_within_in),
+                reflectivity=o.reflectivity,
             )
             for i, o in enumerate(field.obstacles)
         ]
@@ -555,7 +557,7 @@ class Arena:
 
     def rays(
         self, origin, angles: np.ndarray, *, height: float | None = None
-    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
         """``cast_rays`` on the field's walls, its obstacles a ray ``height`` m above the floor
         doesn't pass over, and its pieces."""
         shapes = [
@@ -598,10 +600,11 @@ class Arena:
 
 def cast_rays(
     origin, angles: np.ndarray, half_size: tuple[float, float], shapes=()
-) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """Many rays from one point at once (a distance sensor's cone, phase 25.5): for each
     angle, the distance (m) to the first of the field's walls and ``shapes``, the cosine of
-    the angle it meets that surface at (1: square on), and whether that's a wall."""
+    the angle it meets that surface at (1: square on), whether that's a wall, and its
+    reflectivity (a wall's: 1)."""
     ox, oy = float(origin[0]), float(origin[1])
     dx, dy = np.cos(angles), np.sin(angles)
     hx, hy = half_size
@@ -611,6 +614,7 @@ def cast_rays(
     best = np.minimum(tx, ty)
     cos_inc = np.where(tx <= ty, np.abs(dx), np.abs(dy))
     wall = np.ones(len(angles), dtype=bool)
+    reflect = np.ones(len(angles))
     for shape in shapes:
         if shape.circle:
             cx, cy = ox - shape.center[0], oy - shape.center[1]
@@ -626,6 +630,7 @@ def cast_rays(
                 best = np.where(hit, t, best)
                 cos_inc = np.where(hit, np.abs(nx * dx + ny * dy), cos_inc)
                 wall &= ~hit
+                reflect = np.where(hit, shape.reflectivity, reflect)
             continue
         c, s = math.cos(shape.heading), math.sin(shape.heading)
         lx, ly = (
@@ -655,7 +660,8 @@ def cast_rays(
             best = np.where(hit, t, best)
             cos_inc = np.where(hit, np.where(axis == 0, np.abs(ldx), np.abs(ldy)), cos_inc)
             wall &= ~hit
-    return best, cos_inc, wall
+            reflect = np.where(hit, shape.reflectivity, reflect)
+    return best, cos_inc, wall, reflect
 
 
 def _no_pieces() -> Pieces:

@@ -46,6 +46,9 @@ class ObstacleConfig(_Model):
     seen_within_in: PositiveFloat | None = None
     present: StrictBool = True
     changes: StrictBool = False
+    # How strongly it returns a distance sensor's light, against a field wall's (phase 25.7:
+    # the object size the sensor reports)
+    reflectivity: PositiveFloat = 1.0
 
     @model_validator(mode="after")
     def _shape_size(self) -> ObstacleConfig:

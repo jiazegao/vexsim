@@ -37,6 +37,11 @@
 # fitted to how often they read a pin by its angle off the axis). A wall reads along the
 # axis: how glancing walls read is 25.2's.
 #
+# 25.7, object size: as the logs give it, by the reading's confidence (no size on 1% of
+# confidence-63 readings, on 51% at 10-19), its distance and angle, the target's reflectivity
+# (the field as logged has the elements') and the sensor's size_gain: the front sensor's sizes
+# run 15% over, the back's 11% under, on the same walls.
+#
 version: 1
 name: 1239E six-bar, sensors as logged
 
@@ -103,10 +108,10 @@ sensors:
   # Distance sensors: DISTANCE_COLLECTION's ports, RclSensor(h, v, a) and MCL's
   # sensor_mounts for where they point, and the heights in configs.hpp's notes on them.
   - {type: distance, port: 2,  pos_in: [ 2.754921,  6.500079], heading_deg: 0,    height_in: 3.327301,  # front
-     occlusion: {share: 0.12}, glancing_short: [0.00, 0.23],
+     occlusion: {share: 0.12}, glancing_short: [0.00, 0.23], size_gain: 1.15,
      occluders: [{when: {lift: [180, 714]}, mm: 140, size: [10, 12], confidence: 11}]}
   - {type: distance, port: 21, pos_in: [-5.374094, -4.756890], heading_deg: 180,  height_in: 3.025004,  # back
-     occlusion: {share: 0.06}, glancing_short: [0.00, 0.25]}
+     occlusion: {share: 0.06}, glancing_short: [0.00, 0.25], size_gain: 0.89}
   - {type: distance, port: 3,  pos_in: [ 0.289449,  6.759719], heading_deg: 90,   height_in: 2.077872,  # left
      occlusion: {share: 0.40}, glancing_short: [0.26, 0.48]}
   - {type: distance, port: 5,  pos_in: [ 0.289449, -6.759720], heading_deg: -90,  height_in: 2.077872,  # right
@@ -116,7 +121,7 @@ sensors:
   - {type: distance, port: 11, pos_in: [-5.833577, -6.104868], heading_deg: -135, height_in: 5.525,     # back right
      occlusion: {share: 0.15}, glancing_short: [0.00, 0.00]}
 
-overrides:  # (phases 25.2 to 25.5: above)
+overrides:  # (phases 25.2 to 25.7: above)
   sensor.distance.grazing_50: 0.90
   sensor.distance.grazing_60: 0.72
   sensor.distance.glancing_miss: 0.8
@@ -126,3 +131,4 @@ overrides:  # (phases 25.2 to 25.5: above)
   sensor.distance.latency_ms: 4
   sensor.distance.confidence: table
   sensor.distance.beam: cone
+  sensor.distance.object_size: model

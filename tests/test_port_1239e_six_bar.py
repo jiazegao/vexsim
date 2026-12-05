@@ -17,12 +17,13 @@ PROJECT = ROOT / "examples" / "pros_projects" / "1239e_six_bar"
 ROBOT = ROOT / "examples" / "robots" / "1239e_six_bar.yaml"
 AS_LOGGED = ROOT / "examples" / "robots" / "1239e_six_bar_as_logged.yaml"
 # What only the robot as logged has: its distance sensors' settings, and its overrides
-PHASE_25 = ("occlusion", "occluders", "glancing_short")
+PHASE_25 = ("occlusion", "occluders", "glancing_short", "size_gain")
 PHASE_25_OVERRIDES = (
     "grazing_50", "grazing_60", "glancing_miss",  # 25.2
     "period_ms", "period_jitter_ms", "phase", "latency_ms",  # 25.3
     "confidence", "gross_errors",  # 25.4
     "beam",  # 25.5
+    "object_size",  # 25.7
 )  # fmt: skip
 FIELD = ROOT / "examples" / "fields" / "1239e_six_bar.yaml"
 FIELD_AS_LOGGED = ROOT / "examples" / "fields" / "1239e_six_bar_as_logged.yaml"
@@ -199,6 +200,8 @@ def test_the_field_as_logged_is_the_field_and_what_the_sensors_see():
     assert len(pins) == 12 and all(e["changes"] for e in pins)
     for e in pins:
         e["changes"] = False
+    for e in as_logged:  # 25.7's
+        e["reflectivity"] = 1.0
     added = as_logged[len(base) :]
     assert as_logged[: len(base)] == base
     assert sum("wall stack" in e["name"] for e in added) == 16  # cups and a pin, eight stacks

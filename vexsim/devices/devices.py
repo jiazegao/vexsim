@@ -19,7 +19,9 @@ from vexsim.devices.confidence import (
     CLOSE_CONFIDENCE,
     CLOSE_MM,
     GROSS,
+    UNMAPPED_REFLECTIVITY,
     gross_error,
+    object_size,
     table_confidence,
 )
 from vexsim.devices.frame import GpsReading, ImuReading, MotorReading, RotationReading
@@ -293,12 +295,15 @@ class DistanceDevice(Device):
         self.occlusion, self.occluders = cfg.occlusion, cfg.occluders
         self.glancing_short = cfg.glancing_short  # (phase 25.2)
         self._unmapped = unmapped
+        self.size_gain = cfg.size_gain  # (phase 25.7)
         drawn = self.occlusion or self.occluders or self.glancing_short
-        if (drawn or spec.confidence != "linear") and unmapped is None:
+        modeled = spec.confidence != "linear" or spec.object_size != "fixed"
+        if (drawn or modeled) and unmapped is None:
             raise ValueError(f"distance sensor {cfg.port}: its occlusions need a random stream")
         self._episode: float | None = None  # in an occlusion episode: the fraction it reads
-        # the cone's last reading (phase 25.5): (mm, degrees off square, whether a wall)
-        self._cone_hit: tuple[float, float, bool] | None = None
+        # the cone's last reading (phase 25.5): mm, degrees off square, whether a wall, and
+        # the reflectivity of what it read
+        self._cone_hit: tuple[float, float, bool, float] | None = None
         self.mount = (in_to_m(cfg.pos_in[0]), in_to_m(cfg.pos_in[1]))
         self.heading = math.radians(cfg.heading_deg)
         self.height = None if cfg.height_in is None else in_to_m(cfg.height_in)
@@ -339,9 +344,11 @@ class DistanceDevice(Device):
         ox, oy, angle = self._beam()
         off = np.radians(np.linspace(-spec.beam_half_deg, spec.beam_half_deg, int(spec.beam_rays)))
         if self.arena is not None:
-            meters, cos_inc, wall = self.arena.rays((ox, oy), angle + off, height=self.height)
+            meters, cos_inc, wall, reflect = self.arena.rays(
+                (ox, oy), angle + off, height=self.height
+            )
         else:
-            meters, cos_inc, wall = cast_rays((ox, oy), angle + off, self.half_size)
+            meters, cos_inc, wall, reflect = cast_rays((ox, oy), angle + off, self.half_size)
         hit = np.isfinite(meters)
         if not hit.any():
             self._cone_hit = None
@@ -359,22 +366,22 @@ class DistanceDevice(Device):
             # one short), and a narrow thing on the axis, a stack's pin, still reads (the bench)
             axis = np.array([angle])
             if self.arena is not None:
-                meters, cos_inc, wall = self.arena.rays((ox, oy), axis, height=self.height)
+                meters, cos_inc, wall, reflect = self.arena.rays((ox, oy), axis, height=self.height)
             else:
-                meters, cos_inc, wall = cast_rays((ox, oy), axis, self.half_size)
+                meters, cos_inc, wall, reflect = cast_rays((ox, oy), axis, self.half_size)
             top = 0
         mm = float(meters[top]) * 1000.0
         angle_deg = math.degrees(math.acos(min(1.0, float(cos_inc[top]))))
-        self._cone_hit = (mm, angle_deg, bool(wall[top]))
+        self._cone_hit = (mm, angle_deg, bool(wall[top]), float(reflect[top]))
         return mm
 
-    def _surface(self, mm: float) -> tuple[float, bool]:
-        """How far off square the beam meets what it hits ``mm`` away, and whether that's a
-        field wall (rather than an element or a piece)."""
+    def _surface(self, mm: float) -> tuple[float, bool, float]:
+        """How far off square the beam meets what it hits ``mm`` away, whether that's a
+        field wall (rather than an element or a piece), and how well it reflects."""
         if self.blocked_mm is not None:
-            return 0.0, False
+            return 0.0, False, 1.0
         if self._cone_hit is not None and self._cone_hit[0] == mm:  # the cone's last reading
-            return self._cone_hit[1], self._cone_hit[2]
+            return self._cone_hit[1], self._cone_hit[2], self._cone_hit[3]
         ox, oy, angle = self._beam()
         beam = np.array([math.cos(angle), math.sin(angle)])
         hit = np.array([ox, oy]) + beam * (mm / 1000.0)
@@ -383,7 +390,7 @@ class DistanceDevice(Device):
             nearest, normal = hx - abs(hit[0]), np.array([1.0, 0.0])
         else:
             nearest, normal = hy - abs(hit[1]), np.array([0.0, 1.0])
-        wall = True
+        wall, reflect = True, 1.0
         if self.arena is not None:
             for shape in self.arena.obstacles:
                 if (
@@ -396,7 +403,7 @@ class DistanceDevice(Device):
                     continue  # too far to be seen
                 gap, out, _ = shape.signed_distance(hit)
                 if abs(gap) < abs(nearest):
-                    nearest, normal, wall = gap, out, False
+                    nearest, normal, wall, reflect = gap, out, False, shape.reflectivity
             for center, radius in zip(
                 self.arena.pieces.position, self.arena.pieces.radius, strict=True
             ):
@@ -404,8 +411,8 @@ class DistanceDevice(Device):
                 gap = math.hypot(*offset) - radius
                 if abs(gap) < abs(nearest) and gap > -radius:
                     nearest, normal = gap, offset / max(math.hypot(*offset), 1e-12)
-                    wall = False
-        return math.degrees(math.acos(min(1.0, abs(float(beam @ normal))))), wall
+                    wall, reflect = False, 1.0
+        return math.degrees(math.acos(min(1.0, abs(float(beam @ normal))))), wall, reflect
 
     def _occluded(self) -> float | None:
         """The next sample's occlusion episode, if it's in one: the fraction of the distance
@@ -481,8 +488,12 @@ class DistanceDevice(Device):
             return None
         shaped = spec.glancing_miss or spec.confidence_per_m or spec.confidence_per_deg
         grazing = self.glancing_short or spec.grazing_50 < 1 or spec.grazing_60 < 1
+        sized = spec.object_size == "model"
         # what isn't on the field meets the beam square on, as far as anyone knows
-        angle, wall = self._surface(true) if (shaped or grazing) and not unmapped else (0.0, False)
+        if (shaped or grazing or sized) and not unmapped:
+            angle, wall, reflect = self._surface(true)
+        else:
+            angle, wall, reflect = 0.0, False, UNMAPPED_REFLECTIVITY
         if grazing and wall and angle >= 35:  # glancing field walls read short (phase 25.2)
             true *= self._grazing(angle)
         glancing = angle > spec.glancing_deg and true > spec.glancing_mm
@@ -506,6 +517,8 @@ class DistanceDevice(Device):
                 confidence = occluder.confidence
             low, high = occluder.size
             size = int(self._unmapped.integers(low, high + 1)) if high > low else low
+        elif sized:  # (phase 25.7)
+            size = object_size(reading, confidence, angle, reflect, self.size_gain, self._unmapped)
         self._besides.append((confidence, size, 0.0))
         return max(round(reading), 0)
 

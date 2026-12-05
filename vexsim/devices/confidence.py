@@ -37,6 +37,41 @@ CONF_TABLE = (
 GROSS = (0.10, 0.28, 0.33, 0.36, 0.54)  # each bucket's share of extra gross errors
 
 
+# Object size (phase 25.7), from logs 99-1018 over 200 mm: by confidence bucket, how often a
+# reading has no size (-1), and its median size when it has one (8, 38, 53, 85 and 82 over
+# every target, scaled to a wall square on, 97); at confidence 63, the median by distance (mm)
+# against its 82; walls by incidence (97 square on, 71 at 45-55 degrees); the spread (walls'
+# 10th-90th percentiles, 71-108 around 89). Something off the map reads as a wall would:
+# what it loses (70 against a wall's 89) is in its lower confidence.
+NO_SIZE = (0.010, 0.070, 0.105, 0.509, 1.0)
+SIZE = (97, 101, 63, 45, 9)
+SIZE_BY_MM = ((300, 1.05), (550, 0.93), (850, 1.01), (1200, 1.12), (1700, 1.30), (2300, 1.49))
+SIZE_PER_DEGREE = 0.0054  # lost per degree off square
+UNMAPPED_REFLECTIVITY = 1.0
+SIZE_SPREAD = 0.16  # lognormal sigma
+CLOSE_SIZE = 85  # a wall at 200 mm or less
+
+
+def object_size(
+    mm: float, confidence: int, angle_deg: float, reflectivity: float, gain: float,
+    rng: np.random.Generator,
+) -> int:  # fmt: skip
+    """The object size a reading reports by the model of 1239E's logs: -1 as often as its
+    confidence bucket has none, otherwise its bucket's size by the distance, the angle, the
+    target's reflectivity and the sensor's gain, with the logs' spread, 0 to 400."""
+    if mm <= CLOSE_MM:
+        base, missing = CLOSE_SIZE, NO_SIZE[0]
+    else:
+        bucket = next(k for k, (low, high) in enumerate(BUCKETS) if low <= confidence <= high)
+        base, missing = SIZE[bucket], NO_SIZE[bucket]
+    if rng.random() < missing:
+        return -1
+    at_mm = np.interp(mm, [m for m, _ in SIZE_BY_MM], [f for _, f in SIZE_BY_MM])
+    angle = max(0.0, 1.0 - SIZE_PER_DEGREE * angle_deg)
+    size = base * at_mm * angle * reflectivity * gain * float(np.exp(rng.normal(0.0, SIZE_SPREAD)))
+    return int(min(max(round(size), 0), 400))
+
+
 def error_class(error_mm: float) -> int:
     error_in = error_mm / MM_PER_IN
     return 0 if error_in <= 1.0 else 1 if error_in <= 3.0 else 2

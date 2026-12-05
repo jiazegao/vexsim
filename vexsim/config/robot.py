@@ -444,6 +444,8 @@ class DistanceConfig(_Model):
     # The chance a field wall met 35-45 and 45-50 degrees off square reads short, 0.5 to 0.95
     # of the way (phase 25.2; never unless given).
     glancing_short: tuple[Fraction, Fraction] | None = None
+    # Its object sizes against the other sensors', for the same target (phase 25.7)
+    size_gain: PositiveFloat = 1.0
 
 
 class GpsConfig(_Model):

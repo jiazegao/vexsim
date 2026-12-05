@@ -966,6 +966,7 @@ export interface DistanceConfig {
   occlusion?: OcclusionConfig | null;
   occluders?: OccluderConfig[];
   glancing_short?: [number, number] | null;
+  size_gain?: number;
 }
 
 /** Episodes in which something that isn't on the field stands in front of a distance sensor (phase 25.1): `share` of its samples, in episodes of `samples` samples on average, read short, each episode at its own fraction (from `fraction`) of the distance to what the sensor would have seen. */
@@ -1013,6 +1014,7 @@ export interface ObstacleConfig {
   seen_within_in?: number | null;
   present?: boolean;
   changes?: boolean;
+  reflectivity?: number;
 }
 
 /** A movable game piece, modeled as a disc that slides on the tiles. */

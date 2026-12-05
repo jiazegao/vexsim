@@ -114,6 +114,10 @@ class DistanceSensorSpec:
     # between two). The cone's numbers are fitted to how often the logs read a pin by its
     # angle off the axis (docs/models.md).
     beam: str = "ray"
+    # Object size (phase 25.7): "fixed", 400 for anything (today's), or "model", from 1239E's
+    # logs by the reading's confidence, its distance and angle, the target's reflectivity and
+    # the sensor's size_gain, -1 as often as a weak return gives none (devices/confidence.py)
+    object_size: str = "fixed"
     beam_rays: float = 25.0
     beam_half_deg: float = 8.0
     beam_sigma_deg: float = 7.0
@@ -125,6 +129,7 @@ class DistanceSensorSpec:
         "confidence": ("linear", "table"),
         "gross_errors": ("none", "table"),
         "beam": ("ray", "cone"),
+        "object_size": ("fixed", "model"),
     }
 
     @property

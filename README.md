@@ -324,7 +324,7 @@ Every sensor has a `type`, a `port` and a `noise` preset (`ideal`, `default` or 
 |---|---|
 | `imu` | `pos_in`, `mount_yaw_deg`; optional `scale_error`: this IMU's measured error, (reading − true) / true over a full turn, e.g. `0.002528` for one that reads 360.91° per real turn. Without it each simulated IMU draws a random one. |
 | `rotation` | `reversed`; optional `tracking_wheel: {pos_in, heading_deg, diameter_in}`. A tracking wheel's `heading_deg` is the direction of travel it measures: 0 for vertical (forward), 90 for horizontal (sideways). |
-| `distance` | `pos_in`, `heading_deg` (where the beam points); optional `height_in`: the beam's height above the floor, so field elements no taller than that pass under it; `occlusion` and `occluders`: what it reads that isn't on the field; `glancing_short`: how often it reads walls met 35–50° off square short ([docs/models.md](docs/models.md#sensors-vexsimdevices)) |
+| `distance` | `pos_in`, `heading_deg` (where the beam points); optional `height_in`: the beam's height above the floor, so field elements no taller than that pass under it; `occlusion` and `occluders`: what it reads that isn't on the field; `glancing_short`: how often it reads walls met 35–50° off square short; `size_gain`: its object sizes against the other sensors' ([docs/models.md](docs/models.md#sensors-vexsimdevices)) |
 | `gps` | `pos_in` (where the sensor sits), `mount_yaw_deg` (where its camera faces; 180 = backward) |
 
 Odometry offsets are measured from the footprint center: a vertical wheel by its `y` (+left), a horizontal wheel by its `x` (+forward).
@@ -384,6 +384,7 @@ elements:
 | `mass_kg`, `friction`, `restitution` | pieces: mass; ground friction coefficient (default 0.4); share of speed kept in a bounce (default 0.3) |
 | `color` | `"#rrggbb"`, for the viewer only |
 | `seen_within_in` | obstacles: distance sensors see it only this close (a low cup, lost at range) |
+| `reflectivity` | obstacles: how strongly it returns a distance sensor's light, against a wall's (default 1): the object size it reads |
 | `present`, `changes` | obstacles: whether it's on the field at the start (default true), and whether the robot code may take it away or put it back with `vexsim::set_element(name, present)` (default false: it stays, whatever the code says) |
 
 Validation: elements must be inside the walls; a piece that starts overlapping a wall, a solid obstacle or another piece gets a warning. Without `--field`, the robot drives on an empty 144 × 144 in field.

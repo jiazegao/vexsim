@@ -86,6 +86,7 @@ class SensorSuite:
                     or cfg.occluders
                     or cfg.glancing_short
                     or distance_spec.confidence != "linear"
+                    or distance_spec.object_size != "fixed"
                     else None
                 )
                 device = DistanceDevice(cfg, robot, field, distance_spec, noisy, arena, unmapped)

@@ -483,7 +483,8 @@ def test_many_rays_at_once_are_the_single_rays():
         origin = rng.uniform(-1.6, 1.6, 2)
         angles = rng.uniform(-math.pi, math.pi, 20)
         height = rng.choice([None, 0.05, 0.14])
-        meters, cos_inc, wall = arena.rays(origin, angles, height=height)
+        meters, cos_inc, wall, reflect = arena.rays(origin, angles, height=height)
+        assert np.all(reflect > 0)
         assert np.all((cos_inc >= 0) & (cos_inc <= 1 + 1e-12))
         for k, angle in enumerate(angles):
             assert meters[k] == pytest.approx(arena.ray(origin, angle, height=height), abs=1e-9)
@@ -549,6 +550,40 @@ def test_elements_seen_only_close_and_ones_the_code_changes():
     assert not arena.set_present("stack", False)  # it doesn't change
     assert reading(24, "ray") == pytest.approx(24 * 25.4, abs=0.5)  # the wall, the pin gone
     assert arena.set_present("pin", True) and "pin" in {o.name for o in arena.obstacles}
+
+
+def test_object_size_as_the_logs_give_it():
+    """With object_size: model (phase 25.7) a reading's object size is -1 as often as the logs'
+    for its confidence, otherwise a wall's 97 square on, by distance, angle, reflectivity and the
+    sensor's gain, with the logs' spread; without it, 400 for anything."""
+    from vexsim.devices.confidence import object_size
+
+    rng = np.random.default_rng(1)
+
+    def sizes(confidence, mm=600, angle=0.0, reflectivity=1.0, gain=1.0):
+        return np.array([object_size(mm, confidence, angle, reflectivity, gain, rng)
+                         for _ in range(4000)])  # fmt: skip
+
+    wall = sizes(63)
+    assert np.mean(wall == -1) == pytest.approx(0.01, abs=0.005)
+    assert np.median(wall[wall >= 0]) == pytest.approx(97 * 0.943, rel=0.04)
+    assert np.mean(sizes(15) == -1) == pytest.approx(0.509, abs=0.03)
+    assert np.all(sizes(5) == -1)
+    pin = sizes(63, reflectivity=0.42)
+    assert np.median(pin[pin >= 0]) == pytest.approx(0.42 * np.median(wall[wall >= 0]), rel=0.06)
+    glancing = sizes(63, angle=50, gain=1.15)
+    assert np.median(glancing[glancing >= 0]) == pytest.approx(
+        0.73 * 1.15 * np.median(wall[wall >= 0]), rel=0.06
+    )
+    data = with_distance()
+    data["overrides"] = {"sensor.distance.object_size": "model"}
+    world, robot, sensors = setup(data=data)
+    device = sensors.device(DISTANCE)
+    seen = {device.measure(0) and device._besides[-1][1] for _ in range(50)}
+    assert seen and all(-1 <= s <= 400 for s in seen) and seen != {400}
+    world, robot, sensors = setup(data=with_distance())
+    sensors.device(DISTANCE).measure(0)
+    assert sensors.device(DISTANCE)._besides[-1][1] == 400  # today's
 
 
 # --- determinism ----
