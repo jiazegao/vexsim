@@ -23,8 +23,12 @@
 # comparison with the first robot's logs, docs/1239e_real_vs_sim.md).
 #
 # 25.3, timing: each sensor takes a sample every 36 ms, give or take 1 ms each time, at its
-# own phase, and a sample shows the scene 4 ms before it's there to read (the logs: a new
-# sample every 36.0 ms; the review's reference world, calibrated on them).
+# own phase (the logs: a new sample every 35.5 ms), and the tracking wheel's value changes
+# every 20 ms (sensor.rotation.period_ms), as the logs show it: each 30 ms tick's travel is 20
+# or 40 ms of motion. A sample shows the scene 19 ms before it's there to read, which puts the
+# readings about 22 ms behind the wheel (the logs: 22.3 ms, vexsim mcl-stats' delay, all but
+# the side sensors; L_5P on eight seeds, 24.5 +/- 3.1). The review's 4 ms counted a wheel with
+# no delay.
 #
 # 25.4, confidence: drawn from the logs' table by the distance and how far the reading is off
 # it (a wrong reading gets less confidence, but not always), 10 at 200 mm or less. Not the
@@ -51,7 +55,10 @@
 #
 # 25.9, bias and noise: each sensor reads (1 + scale) times the distance plus offset_in, as
 # the logs' fits on bare walls say (the packet, 4.3: reading = a + b d; the left sensor's of
-# 11/30, the later of its two), and its white noise is only 1.5 mm, or 0.3% past 0.5 m.
+# 11/30, the later of its two), and its white noise is only 1.5 mm, or 0.3% past 0.5 m. The
+# left and right fits are in question: parked at the start, the real sensors read 103 and 64
+# mm more than these give, and pairs of sensors facing opposite walls mostly make the field
+# 143-145 in across, not 140.4 (PLAN.md section 21; a test on the robot, T10, settles it).
 #
 version: 1
 name: 1239E six-bar, sensors as logged
@@ -139,7 +146,8 @@ overrides:  # (phases 25.2 to 25.9: above)
   sensor.distance.period_ms: 36
   sensor.distance.period_jitter_ms: 1
   sensor.distance.phase: random
-  sensor.distance.latency_ms: 4
+  sensor.distance.latency_ms: 19
+  sensor.rotation.period_ms: 20
   sensor.distance.confidence: table
   sensor.distance.beam: cone
   sensor.distance.object_size: model

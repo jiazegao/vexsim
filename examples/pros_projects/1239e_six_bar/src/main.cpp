@@ -38,7 +38,7 @@ void initialize() {
     chassis.setPose(0, 0, 0);
 	pros::lcd::initialize();
 
-	//init_auton_selector();
+	init_auton_selector();
 	initControllerDisplay();
 	initLog();	// Critical; DO NOT REMOVE
 	initRoutineLog();  // vexsim
@@ -55,6 +55,8 @@ void initialize() {
 	liftMotors.set_brake_mode_all(pros::E_MOTOR_BRAKE_HOLD);
 	liftMotors.set_encoder_units_all(pros::MotorEncoderUnits::degrees);
 	liftMotors.set_zero_position_all(0.0);
+
+	clawGrippersMotor.set_brake_mode(pros::MotorBrake::hold);
 }
 
 void disabled() {}
@@ -65,19 +67,10 @@ void autonomous() {
 	enableLiftPID = true;
 
 	chassis.setBrakeMode(pros::E_MOTOR_BRAKE_HOLD);
-	// hardResetClaw();
 	clawGrippersMotor.set_zero_position(13.0);
-#ifdef VEXSIM
-	// vexsim: VEXSIM_AUTON picks the routine as the selector's runAuton() does (the code calls
-	// one routine here); without it, vexsim's --routine switches the one called below.
-	if (std::getenv("VEXSIM_AUTON")) {
-		runAuton();
-		vexsim_log::stop();
-		return;
-	}
-#endif
-	// runAuton();
-	left4pinElims();
+	// vexsim: runAuton() runs the routine VEXSIM_AUTON names (auton_selector.cpp), and without
+	// it the selector's, which vexsim's --routine switches
+	runAuton();
 	vexsim_log::stop();  // saves a routine's log, if one was started; it saves itself if autonomous ends first
 }
 
@@ -95,7 +88,8 @@ void opcontrol() {
 	//startBrainFBDisplay();
 
 	hardResetClaw();
-	resetLift();
+	setLift(0.0f, 127.0f);	// full speed for teleop PID hold (auton may have lowered it)
+	resetLift();			// PID takes over and holds bottom once the reset finishes
 
 	while (true) {
 
