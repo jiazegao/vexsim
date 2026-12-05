@@ -354,9 +354,14 @@ class DistanceDevice(Device):
         members = np.flatnonzero(hit & (bins == heaviest))
         top = members[np.argmax(weight[members])]
         if wall[top]:
-            # a wall reads along the axis: how glancing walls read is 25.2's, as measured,
-            # and a cone's near edge would read them short at any angle
-            meters, cos_inc, wall = cast_rays((ox, oy), np.array([angle]), self.half_size)
+            # where a wall is what it sees most, it reads along the axis, as one ray would: how
+            # glancing walls read is 25.2's, as measured (a cone's near edge would read every
+            # one short), and a narrow thing on the axis, a stack's pin, still reads (the bench)
+            axis = np.array([angle])
+            if self.arena is not None:
+                meters, cos_inc, wall = self.arena.rays((ox, oy), axis, height=self.height)
+            else:
+                meters, cos_inc, wall = cast_rays((ox, oy), axis, self.half_size)
             top = 0
         mm = float(meters[top]) * 1000.0
         angle_deg = math.degrees(math.acos(min(1.0, float(cos_inc[top]))))
@@ -387,6 +392,8 @@ class DistanceDevice(Device):
                     and shape.height <= self.height
                 ):
                     continue  # the beam passes over it
+                if shape.seen_within is not None and mm / 1000.0 > shape.seen_within:
+                    continue  # too far to be seen
                 gap, out, _ = shape.signed_distance(hit)
                 if abs(gap) < abs(nearest):
                     nearest, normal, wall = gap, out, False

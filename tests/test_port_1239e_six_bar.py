@@ -25,6 +25,7 @@ PHASE_25_OVERRIDES = (
     "beam",  # 25.5
 )  # fmt: skip
 FIELD = ROOT / "examples" / "fields" / "1239e_six_bar.yaml"
+FIELD_AS_LOGGED = ROOT / "examples" / "fields" / "1239e_six_bar_as_logged.yaml"
 CONFIGS = PROJECT / "include" / "custom" / "configs.hpp"
 SKILLS_ONLY = 20  # the lift's second motor: plugged in for skills only (the team's README)
 
@@ -186,6 +187,24 @@ def test_the_robot_as_logged_is_the_robot_but_for_its_sensors():
         for key in PHASE_25_OVERRIDES:
             config["overrides"].pop(f"sensor.distance.{key}", None)
     assert as_logged == base
+
+
+def test_the_field_as_logged_is_the_field_and_what_the_sensors_see():
+    """1239e_six_bar_as_logged.yaml (the field) is this field with its pins and cups following
+    the code, and the wall stacks and scored alliance bases on top (phase 25.6)."""
+    assert validate_field(FIELD_AS_LOGGED).ok
+    base = load_field(FIELD).model_dump()["elements"]
+    as_logged = load_field(FIELD_AS_LOGGED).model_dump()["elements"]
+    pins = [e for e in as_logged if (e["name"] or "").startswith("pin or cup")]
+    assert len(pins) == 12 and all(e["changes"] for e in pins)
+    for e in pins:
+        e["changes"] = False
+    added = as_logged[len(base) :]
+    assert as_logged[: len(base)] == base
+    assert sum("wall stack" in e["name"] for e in added) == 16  # cups and a pin, eight stacks
+    scored = [e for e in added if e["name"].startswith("scored alliance base")]
+    assert len(scored) == 4 and not any(e["present"] for e in scored)
+    assert len(added) == 20
 
 
 def test_the_sweep_runs_every_routine_both_ways():

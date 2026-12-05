@@ -339,4 +339,7 @@ class CppProgram:
             sim.reported_pose = Pose(x, y, 90.0 - theta)
         for command in reply.drawings:
             sim.drawings.apply(command)
+        for name, present in reply.elements:  # (phase 25.6: if the field lets it change)
+            if sim.arena is not None:
+                sim.arena.set_present(name, present)
         self.finished_serials.update(reply.finished)

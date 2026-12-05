@@ -521,6 +521,36 @@ def test_a_cone_reads_a_pin_near_its_axis_and_walls_along_it():
         )
 
 
+def test_elements_seen_only_close_and_ones_the_code_changes():
+    """An element with seen_within_in is seen only that close (phase 25.6), and one the field
+    lets change can be taken off and put back."""
+    from vexsim.config.field import FieldConfig
+    from vexsim.core.rng import RngStreams
+    from vexsim.physics.arena import Arena
+
+    stack = {"type": "obstacle", "name": "stack", "shape": "rect", "pos_in": [68.65, 0],
+             "size_in": [3.1, 11], "seen_within_in": 18, "solid": False}  # fmt: skip
+    pin = {"type": "obstacle", "name": "pin", "shape": "rect", "pos_in": [68.9, 0],
+           "size_in": [2.6, 1], "solid": False, "changes": True}  # fmt: skip
+    field = FieldConfig(size_in=(140.4, 140.4), elements=[stack, pin])
+    arena = Arena.of(field)
+
+    def reading(from_wall_in, beam):
+        data = copy.deepcopy(ROBOT_DATA)
+        data["overrides"] = {"sensor.distance.beam": beam}
+        robot = Robot(load_robot(data), pose=(in_to_m(70.2 - from_wall_in - 7), 0.0, 0.0))
+        suite = SensorSuite(robot, RngStreams(0), field=field, noise="ideal", arena=arena)
+        return suite.device(DISTANCE).true_distance_mm()
+
+    for beam in ("ray", "cone"):  # the review's bench: 210-223 mm at 12 in, 547-558 at 24
+        assert reading(12, beam) == pytest.approx((12 - 3.1) * 25.4, abs=0.5)  # the cups
+        assert reading(24, beam) == pytest.approx((24 - 2.6) * 25.4, abs=0.5)  # the pin
+    assert arena.set_present("pin", False) and not arena.set_present("pin", False)
+    assert not arena.set_present("stack", False)  # it doesn't change
+    assert reading(24, "ray") == pytest.approx(24 * 25.4, abs=0.5)  # the wall, the pin gone
+    assert arena.set_present("pin", True) and "pin" in {o.name for o in arena.obstacles}
+
+
 # --- determinism ----
 
 

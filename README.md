@@ -383,6 +383,8 @@ elements:
 | `solid` | obstacles: `false` for an element low enough to drive over (a base the robot straddles). Robots and pieces pass over it; sensors still see it. The viewer draws it as an outline. |
 | `mass_kg`, `friction`, `restitution` | pieces: mass; ground friction coefficient (default 0.4); share of speed kept in a bounce (default 0.3) |
 | `color` | `"#rrggbb"`, for the viewer only |
+| `seen_within_in` | obstacles: distance sensors see it only this close (a low cup, lost at range) |
+| `present`, `changes` | obstacles: whether it's on the field at the start (default true), and whether the robot code may take it away or put it back with `vexsim::set_element(name, present)` (default false: it stays, whatever the code says) |
 
 Validation: elements must be inside the walls; a piece that starts overlapping a wall, a solid obstacle or another piece gets a warning. Without `--field`, the robot drives on an empty 144 × 144 in field.
 
@@ -986,6 +988,7 @@ vexsim::report_pose(pose.x, pose.y, pose.theta);   // inches, theta clockwise fr
 ```
 - `vexsim::report_pose(x, y, theta)` shows your own odometry as the estimated pose (in the viewer, telemetry and the headless summary). LemLib's pose is read automatically.
 - `vexsim::benchmark_task()` returns the task of a benchmark trial (see [C++ controllers](#c-controllers-your-pros-project)).
+- `vexsim::set_element(name, present)` takes the field config's element of that name off the field, or puts it back, if the config says it `changes`: a pin the code picked up, a base it scored. The simulated mechanisms pick nothing up, so the field changes only as the code says.
 - `vexsim::draw_*` draws on the field in the browser app, in named layers, like `bot.draw` in Python ([section 8](#drawing-on-the-field-botdraw)): a layer keeps what was drawn into it until `draw_clear`. Points take LemLib's x and y, and angles are LemLib's too, degrees clockwise from +y:
 ```cpp
 #ifdef VEXSIM
@@ -1515,7 +1518,7 @@ vexsim/
 | `functions.py` | The team's functions a route can call (`find_functions`): the `void` functions a route's headers declare that take numbers, `bool`s or enum values, with their parameters' names, types and defaults, how each moves the robot (its `// vexsim:` comment, a `Hint`), and why each other one can't be called; the enums they take (`find_enums`, from the headers and the project headers they include). |
 | `runner.py` | Route builds: `find_chassis` finds the project's `lemlib::Chassis` by its declaration; `runner_source` generates the build's extra file (the headers, `cpp/route/runner.cpp`, a call wrapper for each function and a table of each enum's values); `RouteRecord` reads the runner's console lines into when, and where, each step ended. |
 | `doctor.py` | `vexsim doctor`: toolchain checks, a test build and run, and which physics step the simulator takes. |
-| `cpp/include/` | The PROS 4 shim headers robot code compiles against: `api.h`; `pros/*.h(pp)` (motors, IMU, rotation, distance, GPS, rtos, misc, llemu, screen, adi, and stubs for unsimulated devices); `liblvgl/` (LLEMU and the LVGL stand-in); `vexsim/sim.hpp` (`report_pose`, `benchmark_task`); `vexsim/newlib_compat.h` (newlib extras). |
+| `cpp/include/` | The PROS 4 shim headers robot code compiles against: `api.h`; `pros/*.h(pp)` (motors, IMU, rotation, distance, GPS, rtos, misc, llemu, screen, adi, and stubs for unsimulated devices); `liblvgl/` (LLEMU and the LVGL stand-in); `vexsim/sim.hpp` (`report_pose`, `benchmark_task`, `draw_*`, `set_element`); `vexsim/newlib_compat.h` (newlib extras). |
 | `cpp/route/runner.cpp` | The route runner, compiled into route builds: it reads the steps from the file `VEXSIM_ROUTE` names, makes LemLib's calls, vexsim's own motions' and the team's, and says on the console as each step starts and its call returns, and as each motion starts and ends. |
 | `logger.py` | vexsim's logger: `logger_files` (its two files, as a project gets them) and `add_logger` (`vexsim logger add`). |
 | `cpp/logger/` | vexsim's logger, `include/vexsim_log.hpp` and `src/vexsim_log.cpp`: finds the devices on every port, logs them every 10 ms with the code's own poses, numbers and marks, and saves the log to the next numbered file on the SD card or prints it. |

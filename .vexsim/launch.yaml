@@ -113,7 +113,7 @@ configurations:
     robot: examples/robots/1239e_six_bar_as_logged.yaml
     program: examples/pros_projects/1239e_six_bar
     routine: left5pin
-    field: examples/fields/1239e_six_bar.yaml
+    field: examples/fields/1239e_six_bar_as_logged.yaml
     start: [62, 6.5, 0]
 
   - name: '1239E six-bar: R_5P'

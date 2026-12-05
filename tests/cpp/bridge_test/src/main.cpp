@@ -214,6 +214,13 @@ static void device_scenarios() {
 		pros::delay(200);
 		printf("distance %d confidence %d size %d velocity %.1f\n", sensor.get(), sensor.get_confidence(),
 		       sensor.get_object_size(), sensor.get_object_velocity());
+	} else if (is("element")) {
+		vexsim::set_element("box", false);  // the field lets it change
+		vexsim::set_element("wall", false);  // it doesn't
+		pros::delay(10);
+		printf("took them\n");
+		vexsim::set_element("box", true);
+		pros::delay(10);
 	} else if (is("missing")) {
 		errno = 0;
 		int32_t result = pros::Motor(7).move(50);

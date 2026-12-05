@@ -1010,6 +1010,9 @@ export interface ObstacleConfig {
   height_in?: number | null;
   solid?: boolean;
   color?: string | null;
+  seen_within_in?: number | null;
+  present?: boolean;
+  changes?: boolean;
 }
 
 /** A movable game piece, modeled as a disc that slides on the tiles. */

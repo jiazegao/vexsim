@@ -1129,10 +1129,18 @@ void MclTracking::setObstacles(std::vector<Line_>* newLineObstaclesPtr, std::vec
 
 void MclTracking::setPinAndCupDisability(int index, bool disabled) {
     cup_and_pin_disabled[index] = disabled;
+#ifdef VEXSIM
+    // vexsim: the field's pin or cup leaves with the robot, as MCL's map says (its mechanisms
+    // pick nothing up); the as-logged field lets it (examples/fields/1239e_six_bar_as_logged.yaml)
+    vexsim::set_element("pin or cup " + std::to_string(index), !disabled);
+#endif
 }
 
 void MclTracking::setAllianceBaseScored(int index, bool scored) {
     alliance_base_scored[index] = scored;
+#ifdef VEXSIM
+    vexsim::set_element("scored alliance base " + std::to_string(index), scored);  // vexsim: as above
+#endif
 }
 
 void MclTracking::startAsyncLogger() {

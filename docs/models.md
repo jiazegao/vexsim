@@ -342,7 +342,7 @@ Pieces don't spin. Robots can't drive over or pick them up: intakes and scoring 
 
 **Low elements.** An obstacle with `solid: false` is low enough to drive over, like a goal base the robot straddles. Robots and pieces pass over it; only sensors see it.
 
-**Sensors.** Distance sensors see obstacles and pieces. An obstacle with a `height_in` is seen only by distance sensors whose beam (`height_in` in the robot config) is lower than its top; a sensor without a height, or an obstacle without one, sees or blocks everything. A GPS camera's view of the code strip is blocked by obstacles, not by pieces.
+**Sensors.** Distance sensors see obstacles and pieces, those with a `seen_within_in` only that close (phase 25.6: on 1239E's bench a wall stack's cups read at 12 in and were lost at 24, where a pin in the middle cup still read). An obstacle that `changes` can be taken off the field or put back by the robot code (`vexsim::set_element`), as when it picks a pin up or scores a base; one that isn't `present` at the start comes on when the code says. An obstacle with a `height_in` is seen only by distance sensors whose beam (`height_in` in the robot config) is lower than its top; a sensor without a height, or an obstacle without one, sees or blocks everything. A GPS camera's view of the code strip is blocked by obstacles, not by pieces.
 
 **What the tests check** (`tests/test_elements.py`):
 - the robot stops flush at a barrier and squares up, at a round goal, and against a corner

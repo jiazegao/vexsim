@@ -471,6 +471,15 @@ void vexsim_report_pose(double x_in, double y_in, double theta_deg) {
 	host_emit("P " + fmt(x_in) + " " + fmt(y_in) + " " + fmt(theta_deg));
 }
 
+// vexsim::set_element (sim.hpp): a field element the code took away or put back.
+void vexsim_set_element(const char* name, int present) {
+	api_call();
+	std::string line(name ? name : "");
+	for (char& c : line)
+		if (c == '\n' || c == '\r') c = ' ';
+	host_emit(std::string("X ") + (present ? "1 " : "0 ") + line);
+}
+
 // Whether anything shows what the robot code draws. The simulator says not ($VEXSIM_DRAWINGS=0)
 // where nobody watches (a sweep's trials, a fit's replays), and drawing then costs nothing.
 int vexsim_drawing(void) {

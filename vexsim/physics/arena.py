@@ -64,6 +64,7 @@ class Shape:
     color: str | None = None
     height: float | None = None  # m above the floor; None = taller than any sensor
     solid: bool = True  # False: robots and pieces pass over it; only sensors see it
+    seen_within: float | None = None  # m: distance sensors see it only this close
 
     @property
     def radius(self) -> float:
@@ -182,6 +183,7 @@ class Arena:
         self.spec: FieldSpec = walls.spec
         self.obstacles = obstacles or []
         self.solid = [o for o in self.obstacles if o.solid]  # what robots and pieces hit
+        self.changeable: dict[str, Shape] = {}  # by name: what the robot code may change
         self.pieces = pieces or _no_pieces()
         self.robots: list[Robot] = []
         self.piece_contacts: list[tuple[np.ndarray, int]] = []  # (point, piece) this step
@@ -191,7 +193,7 @@ class Arena:
 
     @classmethod
     def of(cls, field: FieldConfig, spec: FieldSpec | None = None) -> Arena:
-        obstacles = [
+        shapes = [
             Shape(
                 circle=o.shape == "circle",
                 center=np.array([in_to_m(o.pos_in[0]), in_to_m(o.pos_in[1])]),
@@ -205,9 +207,11 @@ class Arena:
                 color=o.color,
                 height=None if o.height_in is None else in_to_m(o.height_in),
                 solid=o.solid,
+                seen_within=None if o.seen_within_in is None else in_to_m(o.seen_within_in),
             )
             for i, o in enumerate(field.obstacles)
         ]
+        obstacles = [s for s, o in zip(shapes, field.obstacles, strict=True) if o.present]
         cfgs = field.pieces
         positions = [[in_to_m(p.pos_in[0]), in_to_m(p.pos_in[1])] for p in cfgs]
         pieces = Pieces(
@@ -220,7 +224,25 @@ class Arena:
             names=[p.name or f"piece {i}" for i, p in enumerate(cfgs)],
             colors=[p.color for p in cfgs],
         )
-        return cls(Walls.of(field, spec), obstacles, pieces)
+        arena = cls(Walls.of(field, spec), obstacles, pieces)
+        arena.changeable = {
+            s.name: s for s, o in zip(shapes, field.obstacles, strict=True) if o.changes
+        }
+        return arena
+
+    def set_present(self, name: str, present: bool) -> bool:
+        """Put an element the field lets change (``changes: true``) on the field or take it
+        off (the robot code's vexsim::set_element); whether that changed anything."""
+        shape = self.changeable.get(name)
+        if shape is None or any(o is shape for o in self.obstacles) == present:
+            return False
+        if present:
+            self.obstacles.append(shape)
+        else:
+            self.obstacles = [o for o in self.obstacles if o is not shape]
+        self.solid = [o for o in self.obstacles if o.solid]
+        self._room.clear()  # (what's in reach of each robot changed)
+        return True
 
     @property
     def half_size(self) -> tuple[float, float]:
@@ -564,7 +586,7 @@ class Arena:
             if height is not None and shape.height is not None and shape.height <= height:
                 continue
             t = shape.ray(o, d)
-            if t is not None and t < best:
+            if t is not None and t < best and (shape.seen_within is None or t <= shape.seen_within):
                 best = t
         if pieces:
             for center, r in zip(self.pieces.position, self.pieces.radius, strict=True):
@@ -597,6 +619,8 @@ def cast_rays(
             with np.errstate(invalid="ignore"):
                 t = -b - np.sqrt(disc)
             hit = (disc >= 0) & (t >= 0) & (t < best)
+            if shape.seen_within is not None:
+                hit &= t <= shape.seen_within
             if hit.any():
                 nx, ny = (cx + t * dx) / shape.half[0], (cy + t * dy) / shape.half[0]
                 best = np.where(hit, t, best)
@@ -625,6 +649,8 @@ def cast_rays(
             near, far = np.maximum(near, lo), np.minimum(far, hi)
         t = np.maximum(near, 0.0)
         hit = inside & (near <= far) & (far >= 0) & (t < best)
+        if shape.seen_within is not None:
+            hit &= t <= shape.seen_within
         if hit.any():
             best = np.where(hit, t, best)
             cos_inc = np.where(hit, np.where(axis == 0, np.abs(ldx), np.abs(ldy)), cos_inc)

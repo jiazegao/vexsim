@@ -40,6 +40,12 @@ class ObstacleConfig(_Model):
     height_in: PositiveFloat | None = None  # top above the floor; omitted = taller than sensors
     solid: StrictBool = True  # false: robots and pieces pass over it (a low base, a line)
     color: str | None = None  # for the viewer, e.g. "#808080"
+    # As the sensors see it (phase 25.6): a distance sensor sees it only this close (a low
+    # cup is lost at range); whether it's there at the start; and whether the robot code
+    # may take it away or put it back (vexsim::set_element, by its name).
+    seen_within_in: PositiveFloat | None = None
+    present: StrictBool = True
+    changes: StrictBool = False
 
     @model_validator(mode="after")
     def _shape_size(self) -> ObstacleConfig:
@@ -47,6 +53,10 @@ class ObstacleConfig(_Model):
             raise ValueError("a rect obstacle needs size_in: [length, width]")
         if self.shape == "circle" and self.diameter_in is None:
             raise ValueError("a circle obstacle needs diameter_in")
+        if not self.present and not self.changes:
+            raise ValueError("an obstacle that isn't there at the start needs changes: true")
+        if self.changes and not self.name:
+            raise ValueError("an obstacle the robot code changes needs a name")
         return self
 
     @property

@@ -24,6 +24,7 @@
 #include <vector>
 
 extern "C" void vexsim_report_pose(double x_in, double y_in, double theta_deg);
+extern "C" void vexsim_set_element(const char* name, int present);
 extern "C" void vexsim_draw(const char* command);
 extern "C" int vexsim_drawing(void);
 
@@ -121,6 +122,14 @@ inline Task& benchmark_task() {
  * clockwise from +y, so (0, 0, 90) faces +x.
  */
 inline void report_pose(double x_in, double y_in, double theta_deg) { vexsim_report_pose(x_in, y_in, theta_deg); }
+
+/*
+ * A field element the code picked up, scored or put back: vexsim takes the field config's
+ * element of this name off the field (present false) or puts it back (true), if the config
+ * lets it change (changes: true); otherwise nothing happens. The simulated mechanisms pick
+ * nothing up, so the field changes only as the code says it does.
+ */
+inline void set_element(const std::string& name, bool present) { vexsim_set_element(name.c_str(), present ? 1 : 0); }
 
 /*
  * Drawing on the field, to debug with: the browser app (vexsim ui) shows what robot code

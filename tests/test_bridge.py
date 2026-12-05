@@ -347,6 +347,29 @@ def test_distance_sensor_outputs_are_what_pros_gives(test_exe):
     assert far == ["distance 9999 confidence 0 size -1 velocity 0.0"]
 
 
+def test_robot_code_takes_away_and_puts_back_field_elements(test_exe):
+    """vexsim::set_element (phase 25.6) takes a field element away or puts it back, if the
+    field lets it change; otherwise nothing happens."""
+    from vexsim.config.field import FieldConfig
+
+    field = FieldConfig(elements=[
+        {"type": "obstacle", "name": "box", "shape": "rect", "pos_in": [40, 40],
+         "size_in": [4, 4], "changes": True},
+        {"type": "obstacle", "name": "wall", "shape": "rect", "pos_in": [-40, 40],
+         "size_in": [4, 4]},
+    ])  # fmt: skip
+    program = CppProgram(test_exe, env={"VEXSIM_TEST": "element"})
+    sim = Simulation(load_robot(ROBOT), program=program, field=field, seed=0, echo=None)
+    sim.start("driver")
+    try:
+        sim.run_for(0.005)
+        assert {o.name for o in sim.arena.obstacles} == {"wall"}
+        sim.run_for(0.02)
+        assert {o.name for o in sim.arena.obstacles} == {"wall", "box"}
+    finally:
+        sim.close()
+
+
 def test_wrong_and_unsimulated_devices(test_exe):
     out = console(sim_run(test_exe, "missing", 0.05))
     assert "move on empty port: PROS_ERR errno ENODEV" in out
