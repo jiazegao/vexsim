@@ -153,8 +153,12 @@ def cmd_mcl_stats(args: argparse.Namespace) -> int:
     def shown(value):
         return "-" if value is None else value
 
-    for part in ("sensor", "filter"):
-        print(f"{part}:")
+    headings = {
+        "confidence": "confidence (readings over 200 mm, a parked robot's once; off the map, in):",
+        "delay": "delay (ms) of each sensor's readings behind the tracking wheel:",
+    }
+    for part in ("sensor", "filter", "confidence", "delay"):
+        print(headings.get(part, f"{part}:"))
         for key, value in pooled[part].items():
             if isinstance(value, dict):
                 value = ", ".join(f"{k} {shown(v)}" for k, v in value.items())
@@ -189,8 +193,10 @@ def add_analysis(sub) -> None:
         description=(
             "The MCL review's numbers (docs/research/1239e_mcl_sensor_packet.md, section 2) over "
             "1239E's MCL logs, real or simulated alike: what nothing reads as, confidence close "
-            "up, sizes, repeats, sensors used per update, used readings off the team's map, the "
-            "estimate's lag and jitter against odometry, ESS, resamples, compute and the loop."
+            "up, sizes, repeats and the sample period, sensors used per update, used readings off "
+            "the team's map, the estimate's lag and jitter against odometry, ESS, resamples, "
+            "compute and the loop; readings off the map by confidence (section 4.7); and how far "
+            "each sensor's readings trail the tracking wheel (section 2.1)."
         ),
     )
     p.add_argument("logs", nargs="+", help="mcl_log<N>.1239e files")

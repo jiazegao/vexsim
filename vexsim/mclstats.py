@@ -6,7 +6,11 @@ The logs are 1239E's (``vexsim.mcllog``): each update's readings (with confidenc
 velocity and status since 11/29) and its estimate, odometry and filter state. There is no truth
 on a real field, so residuals are against the map MCL itself uses (``TeamMap``), from the rays
 the log records, as the review's were; on a simulated log, compare against its estimate the
-same way (packet section 8), and against the truth apart.
+same way (packet section 8), and against the truth apart. A parked robot's readings count
+once (``_counts``), the review's table of readings by confidence is section 4.7's, and each
+sensor's delay behind the tracking wheel (``_delay_runs``) is section 2.1's: what timing
+settings are judged by, since it doesn't depend on the robot's code, as the estimate's lag
+behind odometry does (the team's code compensates 20 ms of sensor lag since 12/1).
 
     vexsim mcl-stats mcl_log99.1239e mcl_log100.1239e ...  [--json out.json]
 """
@@ -28,6 +32,26 @@ OFF_IN = 3.0  # a reading more than this off the map is "off the map" (the packe
 CLOSE_MM = 200  # PROS documents confidence only above this
 WINDOW_S = 0.30  # the estimate's lag against odometry, measured over windows this long
 CHANGING_MM = 6  # a sensor whose readings either side of a tick differ this much sees a change
+# A parked robot's readings count once (the review's rule): a sensor's reading counts again only
+# once the sensor has moved more than KEEP_IN or turned more than KEEP_DEG since its last
+# counted one, by the rays the log records (a parked robot's estimate keeps moving a little).
+KEEP_IN = 0.5
+KEEP_DEG = 2.0
+# The packet's section 4.7 table: readings over CLOSE_MM, used or not, by confidence
+CONFIDENCE_ROWS = ("63", "63 bare wall", "40-62", "20-39", "under 20")
+# The six-bar's DISTANCE_COLLECTION, the order its logs' sensor lines are in
+SENSOR_NAMES = ("front", "back", "left", "right", "back left", "back right")
+# How far each sensor's readings trail the tracking wheel (the packet, 2.1), the review's way:
+# runs of DELAY_TICKS ticks or more in which a sensor's reading was used, DELAY_MM apart (with
+# confidence DELAY_CONFIDENCE or more past CLOSE_MM), off one bare wall whose distance along
+# the ray changed DELAY_SPAN_IN or more; each trial delay in DELAY_TRIALS_MS.
+DELAY_TICKS = 10
+DELAY_MM = (60, 1524)
+DELAY_CONFIDENCE = 60
+DELAY_SPAN_IN = 4.0
+DELAY_TRIALS_MS = np.arange(-20.0, 130.1, 5.0)
+# The left and right sensors rarely look the way the robot drives: theirs stay out of "all"
+SIDEWAYS = ("left", "right")
 
 
 # --- the team's map (MclTracking.hpp, 1862a9e) ------------------------------------------------
@@ -167,6 +191,9 @@ class _Pool:
     moving_repeats: int = 0
     changing: int = 0  # ticks a sensor's scene changed on (CHANGING_MM)
     changing_repeats: int = 0
+    changing_ms: float = 0.0  # those ticks' lengths, summed
+    scored: dict[str, list[float]] = field(default_factory=dict)  # CONFIDENCE_ROWS' residuals (in)
+    delay_runs: list[tuple[int, np.ndarray]] = field(default_factory=list)  # sensor, sums by delay
     used: int = 0
     used_off: int = 0
     used_wall: int = 0
@@ -186,6 +213,7 @@ class _Pool:
     lag_ms: list[float] = field(default_factory=list)
     particles: int = 0
     formats: set[int] = field(default_factory=set)
+    sensors: int = 0  # the most sensor lines an update had
 
 
 def stats(logs: list[MclLog], *, team_map: TeamMap | None = None) -> dict[str, Any]:
@@ -213,16 +241,20 @@ def _add(pool: _Pool, log: MclLog, team_map: TeamMap) -> None:
     if not updates:
         return
     pool.formats.add(len(updates[0].readings[0]) if updates[0].readings else 0)
+    pool.sensors = max(pool.sensors, max(len(u.readings) for u in updates))
     pool.updates += len(updates)
     pool.seconds += log.duration
     if updates[0].stat("resampled") is not None:
         pool.stats_seconds += log.duration
     previous = None
-    last_counted: dict[int, tuple] = {}
+    counted_used: dict[int, tuple] = {}  # each sensor's last counted used reading's ray
+    counted_any: dict[int, tuple] = {}  # and its last counted reading's, used or not
     rays: list[tuple] = []  # used readings to cast: x, y, angle, pins_off, bases, reading (in)
+    scored: list[tuple] = []  # readings over CLOSE_MM to cast, as rays, and their confidence
     for u in updates:
         moved = _moved(previous, u)
         used_now = 0
+        pins, bases = u.stat("pins_off") or 0, u.stat("bases_scored") or 0
         for i, row in enumerate(u.readings):
             mm = row[0]
             pool.readings += 1
@@ -258,13 +290,10 @@ def _add(pool: _Pool, log: MclLog, team_map: TeamMap) -> None:
                         pool.moving_repeats += before == mm
             if status == 0:
                 used_now += 1
-                # parked repeats count once: the same reading from the same pose
-                key = (mm, round(row[1], 2), round(row[2], 2), round(row[3], 3))
-                if last_counted.get(i) != key:
-                    last_counted[i] = key
-                    pins = u.stat("pins_off") or 0
-                    bases = u.stat("bases_scored") or 0
+                if _counts(counted_used, i, row):
                     rays.append((row[1], row[2], row[3], pins, bases, mm / MM_PER_IN))
+            if conf is not None and CLOSE_MM < mm < NO_READING_MM and _counts(counted_any, i, row):
+                scored.append((row[1], row[2], row[3], pins, bases, mm / MM_PER_IN, conf))
         if u.readings and u.reading(0, "status") is not None:
             pool.used_per_update.append(used_now)
         ess = u.stat("ess")
@@ -295,10 +324,34 @@ def _add(pool: _Pool, log: MclLog, team_map: TeamMap) -> None:
         pool.used_wall += int(wall.sum())
         pool.used_wall_short += int(np.sum(wall & (residual < -OFF_IN)))
         pool.used_wall_long += int(np.sum(wall & (residual > OFF_IN)))
+    if scored:
+        a = np.array(scored, dtype=float)
+        distance, kind = team_map.cast(a[:, 0], a[:, 1], a[:, 2], a[:, 3], a[:, 4])
+        residual, conf = a[:, 5] - distance, a[:, 6]
+        wall = kind == TARGETS.index("wall")
+        rows = (conf == 63, (conf == 63) & wall, (conf >= 40) & (conf < 63),
+                (conf >= 20) & (conf < 40), conf < 20)  # fmt: skip
+        for name, row in zip(CONFIDENCE_ROWS, rows, strict=True):
+            pool.scored.setdefault(name, []).extend(residual[row].tolist())
     pool.lag_ms += _lags(updates)
-    ticks, repeats = _changing(updates)
+    pool.delay_runs += _delay_runs(updates, team_map)
+    ticks, repeats, ms = _changing(updates)
     pool.changing += ticks
     pool.changing_repeats += repeats
+    pool.changing_ms += ms
+
+
+def _counts(last: dict[int, tuple], sensor: int, row) -> bool:
+    """Whether ``sensor``'s reading (its log line ``row``) counts, a parked robot's once: only
+    when the sensor has moved more than KEEP_IN or turned more than KEEP_DEG since its last
+    counted reading (the review's rule; ``last`` keeps that one's ray)."""
+    before = last.get(sensor)
+    if before is not None:
+        turned = abs(math.degrees(math.remainder(row[3] - before[2], math.tau)))
+        if math.hypot(row[1] - before[0], row[2] - before[1]) <= KEEP_IN and turned <= KEEP_DEG:
+            return False
+    last[sensor] = (row[1], row[2], row[3])
+    return True
 
 
 def _moved(a, b) -> bool:
@@ -322,13 +375,14 @@ def _correction(a, b) -> float | None:
     return math.hypot(mx - ox, my - oy)
 
 
-def _changing(updates) -> tuple[int, int]:
+def _changing(updates) -> tuple[int, int, float]:
     """Of the ticks a sensor's scene changed on (its readings either side at least
-    ``CHANGING_MM`` apart, all three in range), how many repeated the reading before. A sample
-    every P ms read by a loop every T ms repeats 1 - T/P of them; where the scene changes
-    slowly, equal readings repeat as well, which ``repeats_while_moving_pct`` counts."""
+    ``CHANGING_MM`` apart, all three in range), how many repeated the reading before, and
+    those ticks' lengths summed (ms). A sample every P ms read by a loop every T ms repeats
+    1 - T/P of them; where the scene changes slowly, equal readings repeat as well, which
+    ``repeats_while_moving_pct`` counts."""
     if len(updates) < 3:
-        return 0, 0
+        return 0, 0, 0.0
     width = max(len(u.readings) for u in updates)
     mm = np.full((len(updates), width), float(NO_READING_MM))
     for k, u in enumerate(updates):
@@ -336,17 +390,172 @@ def _changing(updates) -> tuple[int, int]:
             mm[k, i] = row[0]
     a, b, c = mm[:-2], mm[1:-1], mm[2:]
     counted = (np.maximum(np.maximum(a, b), c) < NO_READING_MM) & (np.abs(c - a) >= CHANGING_MM)
-    return int(counted.sum()), int((counted & (a == b)).sum())
+    t = np.array([u.t for u in updates])
+    lengths = (t[1:-1] - t[:-2]) * 1000  # each counted tick's, since the tick before
+    return int(counted.sum()), int((counted & (a == b)).sum()), float(counted.sum(1) @ lengths)
 
 
 def _sample_period(p: _Pool) -> float | None:
-    """The sensors' sample period (ms) the repeats imply: T / (1 - the share repeated), for
-    a steady loop of T ms shorter than the period. A loop that waits 25 ms or 35 ms, as the
-    team's has since 1862a9e (driving or not), breaks that: compare such logs by the share
-    repeated instead."""
-    if not p.changing or not p.period_ms or p.changing_repeats >= p.changing:
+    """The sensors' sample period (ms) the repeats imply: the counted ticks' time over the new
+    samples among them. Each new sample shows up on one tick, while the loop is quicker than
+    the sensor, so it holds for any mix of tick lengths: a steady loop of T ms (T / (1 - the
+    share repeated)) or the team's since 1862a9e, which waits 25 ms driving and 35 ms not."""
+    if not p.changing or p.changing_repeats >= p.changing:
         return None
-    return _r(float(np.median(p.period_ms)) / (1 - p.changing_repeats / p.changing), 1)
+    return _r(p.changing_ms / (p.changing - p.changing_repeats), 1)
+
+
+def _delay_runs(updates, team_map: TeamMap) -> list[tuple[int, np.ndarray]]:
+    """The runs that tell how far each sensor's readings trail the tracking wheel, the
+    review's way: DELAY_TICKS or more ticks in a row in which one sensor's reading was used,
+    DELAY_MM apart (with confidence DELAY_CONFIDENCE or more past CLOSE_MM), and its ray, as
+    the log records it, met the same bare wall of the team's map. The robot's pose is dead-
+    reckoned from the logged wheel and heading increments (d_vert, d_horiz, d_theta),
+    anchored at MCL's estimate on the run's first tick, and for each delay in DELAY_TRIALS_MS
+    the wall's distance along the sensor's ray is taken from the pose that long before each
+    reading. A run counts when that distance changes DELAY_SPAN_IN or more; it gives, by
+    delay, the sums of its readings (mm) against those distances (in), each less its mean:
+    S_yy, S_yd, S_dd (a 3 x delays array), for a fit with an offset and a scale of its own."""
+    if len(updates) < DELAY_TICKS + 1 or updates[1].stat("d_vert") is None:
+        return []
+    width = min(len(u.readings) for u in updates)
+    if width == 0 or updates[1].reading(0, "status") is None:
+        return []
+    t = np.array([u.t for u in updates])
+    est = np.array([u.estimate for u in updates])
+    inc = np.array([[u.stat(k) or 0.0 for k in ("d_vert", "d_horiz", "d_theta")] for u in updates])
+    lines = np.array([[u.readings[i][:4] for i in range(width)] for u in updates])
+    conf = np.array([[u.reading(i, "confidence") for i in range(width)] for u in updates], float)
+    status = np.array([[u.reading(i, "status") for i in range(width)] for u in updates], float)
+    # where each sensor sits on the robot: its ray as the code casts it (the heading this
+    # update, the position the update before)
+    theta = est[1:, 2:3]
+    rel_x, rel_y = lines[1:, :, 1] - est[:-1, 0:1], lines[1:, :, 2] - est[:-1, 1:2]
+    turn = lines[1:, :, 3] - theta
+    mount = np.stack([
+        np.median(np.cos(theta) * rel_x + np.sin(theta) * rel_y, axis=0),
+        np.median(-np.sin(theta) * rel_x + np.cos(theta) * rel_y, axis=0),
+        np.arctan2(np.mean(np.sin(turn), axis=0), np.mean(np.cos(turn), axis=0)),
+    ], axis=1)  # fmt: skip
+    # what each logged ray meets on the map, and which wall (WALLS' order) if a wall
+    flat = lines.reshape(-1, 4)
+    pins = np.repeat([u.stat("pins_off") or 0 for u in updates], width)
+    bases = np.repeat([u.stat("bases_scored") or 0 for u in updates], width)
+    distance, kind = team_map.cast(flat[:, 1], flat[:, 2], flat[:, 3], pins, bases)
+    hit_x = flat[:, 1] + distance * np.cos(flat[:, 3])
+    hit_y = flat[:, 2] + distance * np.sin(flat[:, 3])
+    which = np.argmin(np.abs(np.stack([hit_y + 70.2, hit_x - 70.2, hit_y - 70.2, hit_x + 70.2])), 0)
+    wall = np.where(kind == TARGETS.index("wall"), which, -1).reshape(len(updates), width)
+    mm = lines[:, :, 0]
+    good = (status == 0) & (mm >= DELAY_MM[0]) & (mm <= DELAY_MM[1])
+    good &= (mm <= CLOSE_MM) | (conf >= DELAY_CONFIDENCE)
+    wall = np.where(good, wall, -1)
+    heading = est[0, 2] + np.cumsum(inc[:, 2]) - inc[0, 2]  # the IMU's, from the first update
+    runs = []
+    for i in range(width):
+        k = 0
+        while k < len(updates):
+            w = wall[k, i]
+            end = k + 1
+            while end < len(updates) and w >= 0 and wall[end, i] == w:
+                end += 1
+            if w >= 0 and end - k >= DELAY_TICKS:
+                sums = _delay_sums(t, est, inc, heading, mm[k:end, i], mount[i], int(w), k, end)
+                if sums is not None:
+                    runs.append((i, sums))
+            k = end
+    return runs
+
+
+def _delay_sums(t, est, inc, heading, readings, mount, wall, first, end) -> np.ndarray | None:
+    """One run's sums by trial delay (``_delay_runs``), its ticks ``first`` to ``end``."""
+    lo = max(int(np.searchsorted(t, t[first] - DELAY_TRIALS_MS[-1] / 1000 - 0.05)) - 1, 0)
+    hi = min(int(np.searchsorted(t, t[end - 1] - DELAY_TRIALS_MS[0] / 1000 + 0.05)) + 1, len(t))
+    ticks = np.arange(lo, hi)
+    th = heading[ticks] - heading[first] + est[first, 2]  # anchored at MCL's heading
+    mid = th - 0.5 * inc[ticks, 2]  # each update's motion at the heading halfway through it
+    step_x = inc[ticks, 0] * np.cos(mid) + inc[ticks, 1] * np.sin(mid)
+    step_y = inc[ticks, 0] * np.sin(mid) - inc[ticks, 1] * np.cos(mid)
+    step_x[0] = step_y[0] = 0.0
+    cx, cy = np.cumsum(step_x), np.cumsum(step_y)
+    at = first - lo
+    px, py = est[first, 0] + cx - cx[at], est[first, 1] + cy - cy[at]
+    y = readings - readings.mean()
+    sums = np.empty((3, len(DELAY_TRIALS_MS)))
+    for j, delay in enumerate(DELAY_TRIALS_MS):
+        when = t[first:end] - delay / 1000
+        x0, y0, h = (np.interp(when, t[ticks], v) for v in (px, py, th))
+        ox = x0 + np.cos(h) * mount[0] - np.sin(h) * mount[1]
+        oy = y0 + np.sin(h) * mount[0] + np.cos(h) * mount[1]
+        ray = h + mount[2]
+        with np.errstate(divide="ignore", invalid="ignore"):
+            if wall % 2 == 0:  # the bottom (y = -70.2) or top (70.2) wall
+                d = ((70.2 if wall == 2 else -70.2) - oy) / np.sin(ray)
+            else:  # the right (x = 70.2) or left (-70.2)
+                d = ((70.2 if wall == 1 else -70.2) - ox) / np.cos(ray)
+        if not np.all(np.isfinite(d)):
+            return None
+        if delay == 0 and np.ptp(d) < DELAY_SPAN_IN:
+            return None
+        dc = d - d.mean()
+        sums[:, j] = (y @ y, y @ dc, dc @ dc)
+    return sums
+
+
+def _best_delay(sums: np.ndarray) -> float | None:
+    """The trial delay whose wall distances fit a run's readings best (``sums``: S_yy, S_yd,
+    S_dd by delay), refined by a parabola through it and its neighbours; None if the best is
+    at either end."""
+    s_yy, s_yd, s_dd = sums
+    with np.errstate(divide="ignore", invalid="ignore"):
+        error = s_yy - s_yd**2 / s_dd
+    if not np.all(np.isfinite(error)):
+        return None
+    m = int(np.argmin(error))
+    if m in (0, len(error) - 1):
+        return None
+    a, b, c = error[m - 1 : m + 2]
+    step = DELAY_TRIALS_MS[1] - DELAY_TRIALS_MS[0]
+    curve = a - 2 * b + c
+    return float(DELAY_TRIALS_MS[m] + (0.5 * step * (a - c) / curve if curve > 0 else 0.0))
+
+
+def _delays(runs: list[tuple[int, np.ndarray]], sensors: int) -> dict[str, Any]:
+    """How far each sensor's readings trail the tracking wheel (ms): the median of its runs'
+    best delays, each run fitted alone (pooled, a few long runs outweigh the rest), with the
+    median's standard error from the runs' spread; and all but the left and right together."""
+
+    def one(best: list[float]) -> dict[str, Any]:
+        if not best:
+            return {"ms": None, "error_ms": None, "runs": 0}
+        q1, median, q3 = np.percentile(best, [25, 50, 75])
+        error = 1.2533 * (q3 - q1) / 1.349 / math.sqrt(len(best)) if len(best) >= 3 else None
+        return {"ms": _r(median, 1), "error_ms": _r(error, 1), "runs": len(best)}
+
+    names = list(SENSOR_NAMES)
+    if sensors != len(SENSOR_NAMES):
+        names = [f"sensor {i}" for i in range(sensors)]
+    best = [(names[i], _best_delay(s)) for i, s in runs if i < len(names)]
+    best = [(name, b) for name, b in best if b is not None]
+    found = {name: one([b for n, b in best if n == name]) for name in names}
+    found["all"] = one([b for n, b in best if n not in SIDEWAYS])
+    return found
+
+
+def _confidence(p: _Pool) -> dict[str, Any]:
+    """The packet's section 4.7 table: readings over CLOSE_MM, used or not, a parked robot's
+    once, by confidence; their residual against the map from the rays the log records."""
+    found = {}
+    for name in CONFIDENCE_ROWS:
+        r = np.abs(np.array(p.scored.get(name, [])))
+        found[name] = {
+            "readings": len(r),
+            "median_in": _r(float(np.median(p.scored[name]))) if len(r) else None,
+            "within_1in_pct": _pct(int(np.sum(r <= 1.0)), len(r)),
+            "within_2in_pct": _pct(int(np.sum(r <= 2.0)), len(r)),
+            "over_3in_pct": _pct(int(np.sum(r > OFF_IN)), len(r)),
+        }  # fmt: skip
+    return found
 
 
 def _lags(updates) -> list[float]:
@@ -446,4 +655,6 @@ def _report(p: _Pool) -> dict[str, Any]:
                 "max": _r(max(p.period_ms)) if p.period_ms else None,
             },
         },  # fmt: skip
+        "confidence": _confidence(p),
+        "delay": _delays(p.delay_runs, p.sensors),
     }

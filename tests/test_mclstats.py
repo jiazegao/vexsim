@@ -95,6 +95,19 @@ def test_the_numbers_over_a_log():
     assert filter_["resamples_per_s"] == pytest.approx(4 / 1.17, abs=0.01)
     assert filter_["period_ms"]["median"] == pytest.approx(30.0)
     assert filter_["compute_ms"] == {"median": 4.0, "max": 4.0}
+    # the readings over 200 mm by confidence, as section 4.7 counts them: the wall's (63) on
+    # the map, the other's (40) 5 in short; each counted once the sensor has moved half an inch
+    table = found["pooled"]["confidence"]
+    assert table["63 bare wall"]["within_1in_pct"] == 100.0 and table["63"]["over_3in_pct"] == 0.0
+    assert table["40-62"]["over_3in_pct"] == 100.0 and table["40-62"]["median_in"] == -5.0
+    assert table["20-39"]["readings"] == 0 and table["20-39"]["median_in"] is None
+    assert 20 < table["63"]["readings"] == table["40-62"]["readings"] < 40
+    # each reading shows the wall from the estimate before (the rays start there): a tick, 30
+    # ms, behind the wheel; the short reading's confidence keeps it out
+    delay = found["pooled"]["delay"]
+    assert delay["sensor 0"]["ms"] == pytest.approx(30.0, abs=1.0)
+    assert delay["sensor 0"]["runs"] == 1 and delay["sensor 3"]["runs"] == 0
+    assert delay["all"]["ms"] == delay["sensor 0"]["ms"]
     # MCL moving its estimate an inch more than odometry every other update: jitter, jumps
     jumpy = stats([MclLog("jumpy", parse(log_text(extra_mcl=1.2)))])["pooled"]["filter"]
     assert jumpy["jitter_rms_in"] == pytest.approx(1.2) and jumpy["jumps_over_1in_pct"] == 100.0
@@ -106,6 +119,49 @@ def test_parked_repeats_count_once():
     assert still["sensor"]["repeats_while_moving_pct"] is None  # (it never moved)
     # ...but its two readings counted once: one on the map, one 5 in short
     assert still["filter"]["used_off_map_pct"] == 50.0
+    assert still["confidence"]["63"]["readings"] == still["confidence"]["40-62"]["readings"] == 1
+
+
+def test_a_parked_robots_wandering_estimate_counts_once_too():
+    """A parked robot's estimate keeps moving a little: its readings still count once, until
+    a sensor has moved more than half an inch or turned more than 2 degrees (the review's rule)."""
+    text = log_text(step=0.0)
+    wandering = []
+    for k, line in enumerate(text.splitlines()):
+        numbers = line.split(",")
+        if len(numbers) == 8:  # a sensor line: wobble its ray by 0.2 in and 0.9 degrees each way
+            numbers[1] = f"{float(numbers[1]) + 0.2 * math.sin(k):.3f}"
+            numbers[3] = f"{math.radians(0.9) * math.cos(k):.4f}"
+        wandering.append(",".join(numbers))
+    pooled = stats([MclLog("wandering", parse("\n".join(wandering) + "\n"))])["pooled"]
+    assert pooled["confidence"]["63"]["readings"] == 1
+    assert pooled["filter"]["used_off_map_pct"] == 50.0
+
+
+def stepped_log(period_ms=36.0, ticks=(25, 35), n=60) -> str:
+    """A robot driving +x at 30 in/s, its loop waiting 25 ms and 35 ms by turns (the team's
+    since 1862a9e), its one sensor sampling the wall every ``period_ms`` and holding it."""
+    lines, t, x = [], 1.0, 0.0
+    for i in range(n):
+        held = math.floor(t * 1000 / period_ms) * period_ms / 1000  # the latest sample's time
+        wall_mm = round((70.2 - (20 + 30 * (held - 1.0)) - MOUNT) * 25.4)
+        lines += [f"{wall_mm},{20 + x + MOUNT},10,0,63,90,0,0", f"{20 + x},10", f"{t:.3f}",
+                  f"{20 + x},10,0"]  # fmt: skip
+        stats_line = [1.0, 1.0, 20 + x, 10, 90, 30, 0, 0, 0, 0, 0, 0, 0, 0, 900, 0, 0, 2048,
+                      0.35, 0, 0, 1, 0, 4.0]  # fmt: skip
+        lines.append(",".join(map(str, stats_line)))
+        step = ticks[i % len(ticks)] / 1000
+        t, x = t + step, x + 30 * step
+    return "\n".join(lines) + "\n"
+
+
+def test_the_sample_period_from_a_loop_of_two_tick_lengths():
+    """Each new sample shows on one tick while the loop is quicker than the sensor, so the
+    counted ticks' time over the new samples among them is the period, whatever the ticks."""
+    found = stats([MclLog("stepped", parse(stepped_log()))])["pooled"]["sensor"]
+    assert found["sample_period_ms"] == pytest.approx(36.0, abs=0.7)
+    steady = stats([MclLog("steady", parse(stepped_log(ticks=(30,))))])["pooled"]["sensor"]
+    assert steady["sample_period_ms"] == pytest.approx(36.0, abs=0.7)
 
 
 def test_mcl_stats_prints_and_writes_them(tmp_path, capsys):
@@ -115,6 +171,8 @@ def test_mcl_stats_prints_and_writes_them(tmp_path, capsys):
     printed = capsys.readouterr().out
     assert "1 log(s), 40 updates over 1.2 s, 160 readings" in printed
     assert "used_off_map_pct             50.0" in printed
+    assert "delay (ms) of each sensor's readings behind the tracking wheel:" in printed
+    assert "  40-62                        readings " in printed
     assert json.loads(out.read_text())["pooled"]["filter"]["used_per_update"] == 2.0
     assert main(["mcl-stats", str(tmp_path / "nothing.1239e")]) == 1
 
