@@ -62,3 +62,11 @@ sweeps:
     seeds: 6
     placement_sd: [0.5, 0.5, 1]
     max_seconds: 75
+
+  - name: '1239E: Left start, the route step by step'
+    description: 'The route examples/pros_projects/1239e_2026-27/routes/left_start.yaml over 100 seeds: how each step ended against where the robot really was, the time it took and the perimeter check (PLAN.md 19.5)'
+    runs:
+      - '1239E: Left start (route)'
+    seeds: 100
+    placement_sd: [0.5, 0.5, 1]
+    max_seconds: 30

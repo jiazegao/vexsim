@@ -24,9 +24,12 @@ from vexsim.app.sweeps import (
     measure,
     read_sweeps,
     run_trial,
+    summarize,
+    summary_lines,
     variations,
     write_sweeps,
 )
+from vexsim.cli import main
 from vexsim.ui.protocol import (
     BenchResult,
     CalibrationResult,
@@ -210,6 +213,143 @@ def test_a_trial_is_measured_while_its_program_runs():
     assert m["mean_in"] == pytest.approx(sum(errors) / len(errors))
     assert m["trace"] == [0.0, None, 2.0]  # every 0.1 s from the first estimate; none at 1.1 s
     assert measure([])["mean_in"] is None and measure([])["trace"] == []
+    assert m["lost"] is False and measure([])["lost"] is None  # never 6 in off
+    rows.insert(-1, row(1.245, "autonomous", (24, 0, 0), (24, 7, 0)))
+    assert measure(rows)["lost"] is True
+
+
+def step(number, label, result, end, **more):
+    """A step's row, as a trial keeps it (runtime/motions.py's ``Motion.row``)."""
+    row = {
+        "number": number, "name": label.split()[0], "label": label, "phase": "autonomous",
+        "target": {}, "started_s": 0.0, "ended_s": 1.0, "duration_s": 1.0, "result": result,
+        "end": end, "pose": None, "estimate": None, "error_in": None, "error_deg": None,
+        "believed_in": None, "believed_deg": None, "localization_in": None,
+        "exit_speed_in_s": 0.0, "exit_yaw_deg_s": 0.0, "moving": False, "missed": False,
+    }  # fmt: skip
+    return {**row, **more}
+
+
+def test_a_sweeps_steps_are_summed_up_over_its_seeds():
+    def trial(seed, steps, seconds, gap, lost=False, cut=False):
+        period = {
+            "name": "autonomous", "limit_s": None, "seconds": seconds, "cut": cut,
+            "overran": seconds > 15, "pose": None, "estimate": None, "perimeter_gap_in": gap,
+            "perimeter_clear": gap > 0.02,
+        }  # fmt: skip
+        return {
+            "run": "Left", "variation": "as saved", "seed": seed, "finished": True,
+            "error": None, "seconds": seconds, "mean_in": 0.5 + seed, "max_in": 1.0 + seed,
+            "final_in": 0.25 * (seed + 1), "lost": lost, "steps": steps, "autonomous": period,
+        }  # fmt: skip
+
+    drive, turn = "moveToPoint (24, 0)", "turnToHeading 90°"
+    rows = [
+        trial(0, [step(1, drive, "settled", "settled", error_in=0.5, believed_in=0.25),
+                  step(2, turn, "settled", "settled", error_deg=1.0, believed_deg=0.5)], 14.0, 3.0),
+        trial(1, [step(1, drive, "timeout", "gave up", error_in=2.5, believed_in=2.0),
+                  step(2, turn, "settled", "settled", error_deg=3.0, believed_deg=1.0,
+                       moving=True, missed=True)], 15.5, 0.0),
+        trial(2, [step(1, drive, "settled", "settled", error_in=0.75, believed_in=0.5),
+                  step(2, turn, None, None, ended_s=None, duration_s=None),
+                  step(3, "wait", None, None, started_s=None, ended_s=None, duration_s=None)],
+              16.0, 5.0, lost=True),
+    ]  # fmt: skip
+    rows.append({**trial(0, [], 3.0, 9.0), "variation": "odom"})
+    first, other = summarize(rows)
+    assert (first["run"], first["variation"], first["trials"]) == ("Left", "as saved", 3)
+    assert other["variation"] == "odom" and other["steps"] == []
+    assert first["late"] == 2 and first["autonomous_limit_s"] == 15  # 15.5 and 16 s
+    assert first["perimeter_checked"] == 3 and first["perimeter_clear"] == 2
+    assert first["perimeter_gap_in"]["min"] == 0.0 and first["lost"] == 1
+    assert first["autonomous_s"]["mean"] == pytest.approx(15.1666, abs=1e-3)
+    assert first["final_in"] == {
+        "n": 3, "mean": 0.5, "p95": pytest.approx(0.725), "min": 0.25, "max": 0.75,
+    }  # fmt: skip
+    one, two, three = first["steps"]
+    assert one["label"] == drive and one["results"] == {"settled": 2, "timeout": 1}
+    assert one["error_in"]["mean"] == pytest.approx(1.25) and one["error_in"]["max"] == 2.5
+    assert one["believed_in"]["mean"] == pytest.approx(2.75 / 3) and one["error_deg"] is None
+    assert two["results"] == {"settled": 2, "still going": 1} and two["ended"] == 2
+    assert two["error_deg"]["n"] == 2 and (two["moving"], two["missed"]) == (1, 1)
+    assert three["results"] == {"not reached": 1} and three["ended"] == 0
+    text = "\n".join(summary_lines([first]))
+    assert "Left, as saved: 3 trials" in text
+    assert "2 of 3 past its 15 s" in text
+    assert "clear of the perimeter in 2 of 3 (the nearest wall 0.00 in away" in text
+    assert "lost (over 6 in off at some point) in 1 of 3" in text
+    assert "1.25 / 2.3" in text and "/ 2.50 in" in text and "settled 2, timeout 1" in text
+    assert "settled while moving 1; outside its tolerance 1" in text
+    assert "not reached 1" in text
+
+
+MOTIONS_WORKSPACE = """\
+version: 1
+configurations:
+  - name: Motions
+    robot: {robot}
+    program: {project}
+    field: {field}
+    env: {{VEXSIM_TEST: motions}}
+"""
+
+
+def test_a_sweep_from_the_command_line_says_how_each_motion_went(tmp_path, in_cache, capsys):
+    """`vexsim sweep`: the bridge tests' program, which reports five motions, over two
+    seeds: what it prints, and what it keeps."""
+    from tests.test_bridge import TEST_PROJECT
+
+    examples = ROOT / "examples"
+    workspace = tmp_path / "ws"
+    (workspace / ".vexsim").mkdir(parents=True)
+    (workspace / ".vexsim" / "launch.yaml").write_text(
+        MOTIONS_WORKSPACE.format(
+            robot=(examples / "robots" / "full_omni_6m.yaml").as_posix(),
+            project=TEST_PROJECT.as_posix(),
+            field=(examples / "fields" / "v5rc_empty.yaml").as_posix(),
+        ),
+        encoding="utf-8",
+    )
+    out = tmp_path / "kept"
+    args = ["sweep", "--root", str(workspace), "--runs", "Motions", "--seeds", "2"]
+    args += ["--placement", "0.5,0.5,1", "--workers", "1", "--max-seconds", "20"]
+    with in_cache():
+        assert main([*args, "--out", str(out)]) == 0
+    printed = capsys.readouterr().out
+    assert "sweep: 1 run x 1 variation x 2 seeds: 2 trials" in printed
+    assert "Motions, as saved: 2 trials" in printed
+    assert "all within its 15 s" in printed and "clear of the perimeter in 2 of 2" in printed
+    assert "drive (24, 0)" in printed and "settled while moving 2" in printed
+    assert "still going 2" in printed  # the fifth, when its autonomous returned
+    (kept,) = results.list_results(out)
+    result = SweepResult.model_validate(results.read_result(out, kept["id"]))
+    assert result.files == ["trials.csv", "steps.csv"]
+    assert len(result.summary) == 1 and len(result.summary[0].steps) == 5
+    assert [len(trial.steps) for trial in result.trials] == [5, 5]
+    assert result.trials[0].autonomous.perimeter_clear and result.trials[0].lost is False
+    second = result.summary[0].steps[1]
+    assert second.moving == 2 and second.missed == 2 and second.error_in.n == 2
+    folder = results.result_dir(out, kept["id"])
+    with (folder / "steps.csv").open(newline="", encoding="utf-8") as file:
+        steps = list(csv.DictReader(file))
+    assert len(steps) == 10 and steps[1]["label"] == "drive (24, 0)"
+    assert steps[1]["moving"] == "True"
+    with (folder / "trials.csv").open(newline="", encoding="utf-8") as file:
+        (first, _) = list(csv.DictReader(file))
+    assert (first["lost"], first["late"], first["perimeter_clear"]) == ("False", "False", "True")
+    assert float(first["autonomous_s"]) == pytest.approx(result.trials[0].autonomous.seconds)
+    # the summary alone, as JSON, and what a sweep can't be
+    with in_cache():
+        assert main([*args, "--out", str(out), "--json", "--seeds", "1"]) == 0
+    assert '"summary"' in capsys.readouterr().out
+    assert main(["sweep", "--root", str(workspace), "--list"]) == 0
+    assert "has no sweeps" in capsys.readouterr().out
+    assert main(["sweep", "--root", str(workspace), "Nope"]) == 1
+    assert "no sweep named 'Nope'" in capsys.readouterr().out
+    assert main(["sweep", "--root", str(workspace), "--runs", "Nope"]) == 1
+    assert "no saved run named 'Nope'" in capsys.readouterr().out
+    assert main(["sweep", "--root", str(workspace), "--runs", "Motions", "--vary", "X"]) == 1
+    assert "--vary takes NAME=value" in capsys.readouterr().out
 
 
 def test_a_sweep_runs_as_a_job_and_keeps_its_trials():

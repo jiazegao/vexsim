@@ -988,6 +988,81 @@ def endpoints(route: Route, record, period_s: float | None = None) -> dict:
     }
 
 
+def step_target(step: Step):
+    """What a step aims for (runtime/motions.py's ``Target``): a motion's point, heading or
+    pose, a path's last point; nothing for a pause, one of the team's functions, or an arc."""
+    from vexsim.runtime.motions import Target
+
+    target = step.target
+    if step.kind == "move_to_point":
+        return Target(x=target[0], y=target[1])
+    if step.kind == "move_to_pose":
+        return Target(x=target[0], y=target[1], theta=target[2])
+    if step.kind in ("turn_to_heading", "swing_to_heading"):
+        return Target(theta=target[0])
+    if step.kind in ("turn_to_point", "swing_to_point"):
+        away = 0.0 if step.option("forwards", True) else 180.0
+        return Target(x=target[0], y=target[1], theta=away, facing=True)
+    if step.kind == "ramsete" and step.points:
+        x, y = step.points[-1]
+        heading = step.option("end_heading")
+        return Target(x=x, y=y, theta=None if heading is None else float(heading))
+    return Target()
+
+
+def step_rows(route: Route, record) -> list[dict]:
+    """Each step of ``route`` as it went in a run, from its ``RouteRecord``, in the form a
+    run's reported motions take (runtime/motions.py's ``Motion.row``): how it ended, how far
+    the robot really was from the step's target, how far LemLib thought it was, and how fast
+    the robot still moved. A LemLib motion ends "done" or, having used up its timeout,
+    "timeout"; one with a minimum speed or an early exit passes its target, and the others
+    settle on it."""
+    from vexsim.algorithms.localization.base import Pose
+    from vexsim.runtime import motions
+
+    def pose(value) -> Pose | None:
+        return None if value is None else Pose(value[0], value[1], 90.0 - value[2])
+
+    def moment(at) -> motions.Moment:
+        speed, yaw = at.speeds or (0.0, 0.0)
+        return motions.Moment(at.time_s, pose(at.pose), pose(at.lemlib), speed, yaw)
+
+    rows = []
+    for number, step in enumerate(route.steps, 1):
+        seen = record.steps.get(number)
+        target = step_target(step)
+        if seen is None or seen.started is None:  # the run ended before it
+            rows.append(_unstarted(number, step, target))
+            continue
+        motion = motions.Motion(
+            number, number, step.kind, target, "autonomous", 0.0, moment(seen.started)
+        )
+        end = record.step_end(number)
+        if end is not None:
+            motion.ended, motion.result = moment(end), "done"
+            if step.kind in MOTIONS:
+                moving = record.motion_time(number)
+                passes = bool(step.option("min_speed", 0) or step.option("early_exit", 0))
+                motion.end = motions.PASSED if passes else motions.SETTLED
+                if moving is not None and round(moving * 1000) >= step.timeout:
+                    motion.result, motion.end = "timeout", motions.GAVE_UP
+        rows.append({**motion.row(), "label": label(step)})
+    return rows
+
+
+def _unstarted(number: int, step: Step, target) -> dict:
+    """The row of a step the run never reached."""
+    keys = (
+        "started_s", "ended_s", "duration_s", "result", "end", "pose", "estimate", "error_in",
+        "error_deg", "believed_in", "believed_deg", "localization_in", "exit_speed_in_s",
+        "exit_yaw_deg_s",
+    )  # fmt: skip
+    return {
+        "number": number, "name": step.kind, "label": label(step), "phase": "autonomous",
+        "target": target.row(), **dict.fromkeys(keys), "moving": False, "missed": False,
+    }  # fmt: skip
+
+
 def route_job(params: dict, report) -> dict:
     """A ``route`` job: ``run_route`` on ``params["route"]`` (relative to ``params["root"]``),
     or on ``params["text"]`` as that file, when the editor's text isn't saved."""

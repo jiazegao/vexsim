@@ -38,6 +38,13 @@ configurations:
     field: examples/fields/1239e_2026-27.yaml
     start: [60, 0, 0]
 
+  - name: '1239E: Left start (route)'
+    robot: examples/robots/1239e_2026-27.yaml
+    program: examples/pros_projects/1239e_2026-27
+    route: examples/pros_projects/1239e_2026-27/routes/left_start.yaml
+    field: examples/fields/1239e_2026-27.yaml
+    start: [60, 0, 0]
+
   - name: '1239E: Left 30'
     robot: examples/robots/1239e_2026-27.yaml
     program: examples/pros_projects/1239e_2026-27

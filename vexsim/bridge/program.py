@@ -326,7 +326,9 @@ class CppProgram:
                 true = Pose.from_si(sim.robot.pose)
                 pose = (true.x, true.y, (90.0 - true.heading) % 360.0)
                 time_s = (now_us - (self.autonomous_us or 0)) / 1e6
-                known = self.route_record.read(text, time_s, pose)
+                now = sim.motions.moment()
+                speeds = (now.speed_in_s, now.yaw_deg_s)
+                known = self.route_record.read(text, time_s, pose, speeds)
                 if known and not text.startswith(runner.EVENT + "can't run"):
                     continue  # the runner's notes are for vexsim; why it can't run is for you
             sim.log(text)

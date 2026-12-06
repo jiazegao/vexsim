@@ -9,6 +9,7 @@ so they need g++ and LemLib's source."""
 from __future__ import annotations
 
 import json
+import math
 import shutil
 from pathlib import Path
 
@@ -679,6 +680,48 @@ def test_a_route_runs_in_1239es_autonomous_and_says_where_each_step_ended(route_
         isinstance(s["timed_out"], bool) for s in steps if s["kind"].startswith(("move", "turn"))
     )
     assert result["ended_s"] == steps[-1]["ended_s"] and result["period_s"] == 15
+
+
+def test_a_trial_of_a_route_judges_each_step_against_its_target(route_build, in_cache):
+    """A sweep's trial of a route (phase 19.5): each step's result, its exit speed and the
+    robot's true distance to the step's target, beside what LemLib thought."""
+    from vexsim.app.runspec import build
+    from vexsim.app.sweeps import run_trial
+
+    route_build()
+    spec = RunSpec(
+        robot="examples/robots/1239e_2026-27.yaml", program="examples/pros_projects/1239e_2026-27",
+        route="examples/pros_projects/1239e_2026-27/routes/left_start.yaml",
+        field="examples/fields/1239e_2026-27.yaml", start=(60, 0, 0),
+    )  # fmt: skip
+    with in_cache():
+        executable = build(check(spec, ROOT), log=None)
+        trial = run_trial(0, spec.model_dump(), str(ROOT), str(executable), 30.0)
+    assert trial["error"] is None and trial["finished"]
+    steps = trial["steps"]
+    assert [s["name"] for s in steps] == [
+        "call", "turn_to_heading", "move_to_point", "call", "wait", "move_to_point",
+    ]  # fmt: skip
+    assert steps[1]["label"] == "turn_to_heading 270 max_speed 100"
+    turn, drive, last = steps[1], steps[2], steps[5]
+    # the turn's target is a heading, the drives' a point: each is measured against its own
+    assert turn["target"]["theta"] == 270 and turn["error_in"] is None
+    off = abs((turn["pose"][2] - 270 + 180) % 360 - 180)
+    assert turn["error_deg"] == pytest.approx(off, abs=1e-3) and off < 15
+    assert turn["believed_deg"] is not None and turn["exit_yaw_deg_s"] is not None
+    assert drive["target"]["x"] == 14 and drive["error_deg"] is None
+    there = math.hypot(drive["pose"][0] - 14, drive["pose"][1])
+    assert drive["error_in"] == pytest.approx(there, abs=1e-3)
+    thought = math.hypot(drive["estimate"][0] - 14, drive["estimate"][1])
+    assert drive["believed_in"] == pytest.approx(thought, abs=1e-3)
+    assert abs(drive["error_in"] - drive["believed_in"]) <= drive["localization_in"] + 1e-6
+    # a LemLib motion that used up its timeout gave up; one with a minimum speed passes
+    assert {s["result"] for s in steps} <= {"done", "timeout"}
+    assert all((s["end"] == "gave up") == (s["result"] == "timeout") for s in (turn, drive, last))
+    assert last["end"] in ("passed", "gave up") and steps[0]["end"] is None  # a call claims nothing
+    assert steps[4]["duration_s"] == pytest.approx(0.1) and steps[4]["error_in"] is None
+    period = trial["autonomous"]
+    assert period["seconds"] < 15 and period["perimeter_clear"] and not period["overran"]
 
 
 def test_a_changed_step_reruns_without_a_rebuild(route_build, in_cache):

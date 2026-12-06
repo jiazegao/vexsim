@@ -327,6 +327,11 @@ class MotionLog:
             return
         motion.ended, motion.result, motion.end = self.moment(), result, end
 
+    @property
+    def going(self) -> bool:
+        """Whether a motion the code started hasn't ended yet."""
+        return bool(self._open)
+
     # --- the periods -----------------------------------------------------------------------
 
     @property
@@ -365,6 +370,27 @@ class MotionLog:
     def lines(self) -> list[str]:
         """The motions as a table, for the terminal."""
         return motion_lines(self.rows())
+
+
+LAST_MOTION_S = 5.0  # how long a run waits, once its program is over, for a motion still going
+
+
+def run_to_the_end(sim: Simulation, max_seconds: float) -> bool:
+    """Run ``sim`` until its program finishes (False if ``max_seconds`` pass first), and then
+    a little longer if what it started is still going: a route's last motion, or a motion
+    its code reported and hasn't ended, since autonomous() may return while one goes on."""
+    began = sim.world.time
+    if not sim.run_until_finished(max_seconds):
+        return False
+    record = getattr(sim.program, "route_record", None)
+
+    def over(world) -> bool:
+        return not sim.motions.going and (record is None or record.done)
+
+    left = min(LAST_MOTION_S, max_seconds - (sim.world.time - began))
+    if left > 0 and not over(sim.world):
+        sim.world.run_until(over, timeout_s=left)
+    return True
 
 
 def perimeter_gap_in(sim: Simulation) -> float | None:

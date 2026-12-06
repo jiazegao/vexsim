@@ -14,6 +14,7 @@ from vexsim.cli.calibrate import add_calibrate, add_routine
 from vexsim.cli.calibration import add_calibration
 from vexsim.cli.projects import add_projects
 from vexsim.cli.running import add_logs, add_run
+from vexsim.cli.sweeps import add_sweeps
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -27,6 +28,7 @@ def build_parser() -> argparse.ArgumentParser:
     add_run(sub)
     add_projects(sub)
     add_bench(sub)
+    add_sweeps(sub)
     add_logs(sub)
     add_routine(sub)
     add_calibration(sub)

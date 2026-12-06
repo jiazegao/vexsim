@@ -4,8 +4,12 @@
 A sweep runs each of its saved runs (from .vexsim/launch.yaml) once per variation (values
 of environment variables the robot code reads) and seed, with the robot put down a little
 off its start as a hand would, headless and in parallel. It measures how far the robot
-code's pose was from the truth while the program ran. Team 1239E's evaluation of its
-localization (examples/scripts/evaluate_1239e.py) is one::
+code's pose was from the truth while the program ran, and how the routine went: each of
+its steps (a route's, or the motions the robot code reports: runtime/motions.py) against
+where the robot really was, how long the autonomous period took, and whether the robot
+ended it clear of the field's perimeter. ``summarize`` sums each run and variation up over
+its seeds. Team 1239E's evaluation of its localization
+(examples/scripts/evaluate_1239e.py) is one::
 
     version: 1
     sweeps:
@@ -19,8 +23,8 @@ localization (examples/scripts/evaluate_1239e.py) is one::
 Placement errors are drawn as that script draws them (numpy's ``default_rng([seed,
 1239])``), so a seed puts the robot down the same way for every run and variation, and
 the two agree. A sweep's result goes to the workspace's .vexsim/sweeps/<id>/ (see
-results.py): every trial's numbers and its error over time in result.json, and
-trials.csv.
+results.py): every trial's numbers, its steps and its error over time in result.json, with
+the summary; and trials.csv and steps.csv.
 """
 
 from __future__ import annotations
@@ -43,6 +47,7 @@ from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, ValidationEr
 from vexsim.app.launch import Inline, dump_yaml, read_configurations
 from vexsim.app.runspec import RunSpec
 from vexsim.config.yaml_io import parse_yaml
+from vexsim.runtime.motions import AUTONOMOUS_S, LOST_IN, TOUCHING_IN
 
 if TYPE_CHECKING:
     from vexsim.app.jobs import Report
@@ -61,6 +66,7 @@ PLACEMENT_STREAM = 1239  # the random stream of placement errors, as evaluate_12
 ACTIVE_PHASES = ("autonomous", "opcontrol")  # when the program runs the robot
 TRACE_STEP_MS = 100  # the error over time, every this often
 MAX_TRIALS = 5000
+NO_OUTCOME: dict[str, Any] = {"steps": [], "autonomous": None}
 
 
 def _text(value: Any) -> Any:
@@ -255,6 +261,7 @@ def measure(rows: list[list]) -> dict[str, Any]:
         "max_in": None,
         "final_in": None,
         "max_deg": None,
+        "lost": None,
         "trace": [],
     }
     if not estimated:
@@ -272,17 +279,34 @@ def measure(rows: list[list]) -> dict[str, Any]:
         max_in=max(distance),
         final_in=distance[-1],
         max_deg=max(turn),
+        lost=max(distance) > LOST_IN,  # the code's pose that far off at some point
         trace=[None if e is None else round(e, 3) for e in trace],
     )
     return out
+
+
+def outcome(sim, prepared) -> dict[str, Any]:
+    """How a run's routine went: its steps (a route's, else the motions its code reported),
+    each against where the robot really was, and its autonomous period."""
+    record = getattr(sim.program, "route_record", None)
+    if record is not None and prepared.route is not None:
+        from vexsim.app.routes import step_rows
+
+        steps = step_rows(prepared.route.route, record)
+    else:
+        steps = sim.motions.rows()
+    period = sim.motions.autonomous
+    return {"steps": steps, "autonomous": None if period is None else period.row()}
 
 
 def run_trial(
     index: int, spec_data: dict, root: str, executable: str | None, max_seconds: float
 ) -> dict:
     """One trial (in a pool's worker): run the spec headless until its program finishes
-    or ``max_seconds`` pass, and measure it. Never raises: a failure is the row's error."""
+    (and a motion it left going ends) or ``max_seconds`` pass, and measure it. Never raises:
+    a failure is the row's error."""
     from vexsim.app.runspec import check, program_factory, simulation_factory
+    from vexsim.runtime.motions import run_to_the_end
 
     started = time.perf_counter()
     spec = RunSpec.model_validate(spec_data)
@@ -292,13 +316,16 @@ def run_trial(
         make_program, mode = program_factory(prepared, executable)
         sim = simulation_factory(prepared, make_program, mode, echo=None, drawings=False)()
         try:
-            finished = sim.run_until_finished(max_seconds)
+            finished = run_to_the_end(sim, max_seconds)
         finally:
             sim.close()
-        result = {"finished": finished, "error": None, **measure(sim.recorder.rows)}
+        result = {
+            "finished": finished, "error": None, **measure(sim.recorder.rows),
+            **outcome(sim, prepared),
+        }  # fmt: skip
     except Exception as exc:  # the trial failed; the sweep goes on
         message = getattr(exc, "message", None) or str(exc) or type(exc).__name__
-        result = {"finished": False, "error": message, **measure([])}
+        result = {"finished": False, "error": message, **measure([]), **NO_OUTCOME}
     finally:  # a Python program's environment variables don't outlive its trial
         os.environ.clear()
         os.environ.update(environment)
@@ -382,6 +409,7 @@ def run_sweep(params: dict, report: Report) -> dict:
         finished = [row for row in rows if row is not None]
         unfinished = sum(not row["finished"] for row in finished)
         _write_csv(folder / "trials.csv", finished)
+        _write_steps(folder / "steps.csv", finished)
         about = results.write_result(
             folder,
             "sweeps",
@@ -397,7 +425,8 @@ def run_sweep(params: dict, report: Report) -> dict:
                 "workers": workers,
                 "wall_time_s": wall,
                 "trials": finished,
-                "files": ["trials.csv"],
+                "summary": summarize(finished),
+                "files": ["trials.csv", "steps.csv"],
             },
         )
     except BaseException:
@@ -409,8 +438,19 @@ def run_sweep(params: dict, report: Report) -> dict:
 
 CSV_COLUMNS = [
     "run", "variation", "seed", "start_x_in", "start_y_in", "start_heading_deg", "finished",
-    "seconds", "mean_in", "max_in", "final_in", "max_deg", "error",
+    "seconds", "mean_in", "max_in", "final_in", "max_deg", "lost", "autonomous_s", "late",
+    "perimeter_gap_in", "perimeter_clear", "error",
 ]  # fmt: skip
+STEP_COLUMNS = [
+    "number", "label", "result", "end", "started_s", "ended_s", "duration_s", "error_in",
+    "error_deg", "believed_in", "believed_deg", "localization_in", "exit_speed_in_s",
+    "exit_yaw_deg_s", "moving", "missed",
+]  # fmt: skip
+
+
+def _late(period: dict | None) -> bool | None:
+    """Whether an autonomous period (``Period.row``) didn't fit in its time."""
+    return None if period is None else bool(period["overran"] or period["cut"])
 
 
 def _write_csv(path: Path, rows: list[dict]) -> Path:
@@ -418,11 +458,194 @@ def _write_csv(path: Path, rows: list[dict]) -> Path:
         writer = csv.writer(f)
         writer.writerow(CSV_COLUMNS)
         for row in rows:
+            period = row.get("autonomous") or {}
             values = [row["run"], row["variation"], row["seed"], *row["start"], row["finished"]]
             values += [row[k] for k in ("seconds", "mean_in", "max_in", "final_in", "max_deg")]
+            values += [row.get("lost"), period.get("seconds"), _late(row.get("autonomous"))]
+            values += [period.get("perimeter_gap_in"), period.get("perimeter_clear")]
             values.append(row["error"] or "")
             writer.writerow(_cell(v) for v in values)
     return path
+
+
+def _write_steps(path: Path, rows: list[dict]) -> Path:
+    """Every trial's steps, a line each."""
+    with path.open("w", newline="", encoding="utf-8") as f:
+        writer = csv.writer(f)
+        writer.writerow(["run", "variation", "seed", *STEP_COLUMNS])
+        for row in rows:
+            for step in row.get("steps") or []:
+                values = [row["run"], row["variation"], row["seed"]]
+                writer.writerow(_cell(v) for v in [*values, *(step[k] for k in STEP_COLUMNS)])
+    return path
+
+
+# --- summed up over the seeds ------------------------------------------------------------------
+
+
+def _spread(values) -> dict[str, float] | None:
+    """How a number came out over the trials that have it (None if none does)."""
+    found = [float(v) for v in values if v is not None]
+    if not found:
+        return None
+    numbers = np.asarray(found)
+    return {
+        "n": len(found),
+        "mean": float(numbers.mean()),
+        "p95": float(np.percentile(numbers, 95)),
+        "min": float(numbers.min()),
+        "max": float(numbers.max()),
+    }
+
+
+def summarize_steps(trials: list[list[dict]]) -> list[dict[str, Any]]:
+    """Each step over the trials: how it ended (the code's words, counted), and how its
+    numbers came out. A step the run didn't get to counts as "not reached", and one still
+    going when the run ended as "still going"."""
+    numbers = sorted({step["number"] for steps in trials for step in steps})
+    out = []
+    for number in numbers:
+        rows = [step for steps in trials for step in steps if step["number"] == number]
+        labels: dict[str, int] = {}
+        results: dict[str, int] = {}
+        for row in rows:
+            labels[row["label"]] = labels.get(row["label"], 0) + 1
+            if row["started_s"] is None:
+                word = "not reached"
+            else:
+                word = row["result"] or "still going"
+            results[word] = results.get(word, 0) + 1
+        out.append(
+            {
+                "number": number,
+                "label": max(labels, key=labels.get),
+                "varies": len(labels) > 1,  # it isn't the same motion in every trial
+                "trials": len(rows),
+                "ended": sum(row["ended_s"] is not None for row in rows),
+                "results": dict(sorted(results.items(), key=lambda item: -item[1])),
+                "moving": sum(row["moving"] for row in rows),
+                "missed": sum(row["missed"] for row in rows),
+                **{
+                    key: _spread(row[key] for row in rows)
+                    for key in (
+                        "ended_s", "duration_s", "error_in", "error_deg", "believed_in",
+                        "believed_deg", "localization_in", "exit_speed_in_s", "exit_yaw_deg_s",
+                    )
+                },
+            }  # fmt: skip
+        )
+    return out
+
+
+def summarize(rows: list[dict]) -> list[dict[str, Any]]:
+    """Each run and variation of a sweep, over its seeds: how long its program and its
+    autonomous period took, how often the routine didn't fit in its time, ended touching the
+    perimeter, or lost the robot; how far the code's pose was from the truth; and each step
+    (``summarize_steps``)."""
+    groups: dict[tuple[str, str], list[dict]] = {}
+    for row in rows:
+        groups.setdefault((row["run"], row["variation"]), []).append(row)
+    out = []
+    for (run, variation), trials in groups.items():
+        periods = [t["autonomous"] for t in trials if t.get("autonomous")]
+        gaps = [p["perimeter_gap_in"] for p in periods if p["perimeter_gap_in"] is not None]
+        limit = next((p["limit_s"] for p in periods if p["limit_s"]), None)
+        out.append(
+            {
+                "run": run,
+                "variation": variation,
+                "trials": len(trials),
+                "finished": sum(bool(t["finished"]) for t in trials),
+                "failed": sum(bool(t["error"]) for t in trials),
+                "seconds": _spread(t["seconds"] for t in trials),
+                "autonomous_s": _spread(p["seconds"] for p in periods),
+                "autonomous_limit_s": limit or AUTONOMOUS_S,
+                "late": sum(bool(_late(p)) for p in periods),
+                "perimeter_checked": len(gaps),
+                "perimeter_clear": sum(gap > TOUCHING_IN for gap in gaps),
+                "perimeter_gap_in": _spread(gaps),
+                "estimated": sum(t["mean_in"] is not None for t in trials),
+                "lost": sum(bool(t.get("lost")) for t in trials),
+                "mean_in": _spread(t["mean_in"] for t in trials),
+                "max_in": _spread(t["max_in"] for t in trials),
+                "final_in": _spread(t["final_in"] for t in trials),
+                "steps": summarize_steps([t.get("steps") or [] for t in trials]),
+            }
+        )
+    return out
+
+
+def _numbers(spread: dict | None, digits: int = 2, unit: str = "") -> str:
+    """A spread as "mean / p95 / max"."""
+    if spread is None:
+        return "-"
+    values = " / ".join(f"{spread[key]:.{digits}f}" for key in ("mean", "p95", "max"))
+    return values + unit
+
+
+def summary_lines(summary: list[dict]) -> list[str]:
+    """A sweep's summary (``summarize``) as text, for the terminal."""
+    lines = []
+    for group in summary:
+        n = group["trials"]
+        unfinished = n - group["finished"]
+        lines.append(
+            f"{group['run']}, {group['variation']}: {_count(n, 'trial')}"
+            + (f", {unfinished} unfinished" if unfinished else "")
+            + (f", {group['failed']} failed" if group["failed"] else "")
+        )
+        if group["autonomous_s"] is not None:
+            late = group["late"]
+            fits = "all within" if not late else f"{late} of {n} past"
+            lines.append(
+                f"  autonomous: {_numbers(group['autonomous_s'])} s (mean / p95 / max), "
+                f"{fits} its {group['autonomous_limit_s']:g} s"
+            )
+        if group["perimeter_checked"]:
+            checked, clear = group["perimeter_checked"], group["perimeter_clear"]
+            nearest = group["perimeter_gap_in"]["min"]
+            lines.append(
+                f"  at its end: clear of the perimeter in {clear} of {checked} "
+                f"(the nearest wall {nearest:.2f} in away at the closest)"
+            )
+        if group["estimated"]:
+            lines.append(
+                f"  the code's position: off by {group['mean_in']['mean']:.2f} in on average, "
+                f"{_numbers(group['final_in'])} in at the end (mean / p95 / max); lost (over "
+                f"{LOST_IN:g} in off at some point) in {group['lost']} of {group['estimated']}"
+            )
+        steps = group["steps"]
+        if steps:
+            width = max(6, min(44, max(len(step["label"]) for step in steps)))
+            off = "really off: mean / p95 / max"
+            lines.append(
+                f"  {'#':>3}  {'step':<{width}}  {'ended (s)':>9}  {off:<30}  "
+                f"{'it thought':<12}  how it ended"
+            )
+            for step in steps:
+                off = (
+                    _numbers(step["error_in"], 2, " in")
+                    if step["error_in"]
+                    else _numbers(step["error_deg"], 1, "°")
+                )
+                thought = step["believed_in"] or step["believed_deg"]
+                unit = " in" if step["believed_in"] else "°"
+                believed = "-" if thought is None else f"{thought['mean']:.2f}{unit}"
+                ended = "-" if step["ended_s"] is None else f"{step['ended_s']['mean']:.2f}"
+                results = ", ".join(f"{word} {count}" for word, count in step["results"].items())
+                notes = []
+                if step["moving"]:
+                    notes.append(f"settled while moving {step['moving']}")
+                if step["missed"]:
+                    notes.append(f"outside its tolerance {step['missed']}")
+                if step["varies"]:
+                    notes.append("not the same step in every trial")
+                name = step["label"][:width]
+                lines.append(
+                    f"  {step['number']:>3}  {name:<{width}}  {ended:>9}  {off:<30}  "
+                    f"{believed:<12}  {results}" + (f" ({'; '.join(notes)})" if notes else "")
+                )
+    return lines
 
 
 def _cell(value) -> str:

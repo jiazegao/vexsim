@@ -227,6 +227,8 @@ class Moment:
     time_s: float
     pose: tuple[float, float, float]
     lemlib: tuple[float, float, float] | None = None
+    # how fast the robot really moved and turned then (in/s, deg/s), where the run kept it
+    speeds: tuple[float, float] | None = None
 
 
 @dataclass
@@ -260,13 +262,19 @@ class RouteRecord:
     steps: dict[int, StepRecord] = field(default_factory=dict)
     motions: dict[int, MotionRecord] = field(default_factory=dict)
 
-    def read(self, text: str, time_s: float, pose: tuple[float, float, float]) -> bool:
+    def read(
+        self,
+        text: str,
+        time_s: float,
+        pose: tuple[float, float, float],
+        speeds: tuple[float, float] | None = None,
+    ) -> bool:
         """Note one console line of the run; False if it isn't the runner's."""
         if not text.startswith(EVENT):
             return False
         words = text[len(EVENT) :].split()
         lemlib = _pose(words[-3:]) if len(words) >= 3 else None
-        moment = Moment(time_s, pose, lemlib)
+        moment = Moment(time_s, pose, lemlib, speeds)
         if text.startswith(EVENT + "can't run: "):
             self.error = text[len(EVENT + "can't run: ") :]
         elif words == ["starts"]:

@@ -18,6 +18,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         simulation_factory,
     )
     from vexsim.bridge.host import HostError
+    from vexsim.runtime.motions import run_to_the_end
     from vexsim.runtime.simulation import ScriptedInput
 
     try:
@@ -52,7 +53,7 @@ def cmd_run(args: argparse.Namespace) -> int:
             sim = factory()
             if args.seconds is not None:
                 sim.run_for(args.seconds)
-            elif not sim.run_until_finished(args.max_seconds):
+            elif not run_to_the_end(sim, args.max_seconds):
                 print(f"stopped after {args.max_seconds:g} s (the program was still running)")
         except HostError as exc:
             print(f"error: {exc}")

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from vexsim.app.runspec import RunSpec
 from vexsim.app.sweeps import Sweep
@@ -175,6 +175,114 @@ class SweepVariation(_Message):
     env: dict[str, str]
 
 
+class MotionTarget(_Message):
+    """What a step aims for, as the robot code has it (LemLib's frame)."""
+
+    x: float | None
+    y: float | None
+    theta: float | None  # the heading to end at; with ``facing``, the angle off the point
+    facing: bool  # to end facing (x, y), not there
+    tolerance_in: float | None
+    tolerance_deg: float | None
+
+
+class MotionRow(_Message):
+    """One step of a routine as it went (``vexsim.runtime.motions.Motion.row``): a motion the
+    robot code reported, or a route's step. Times are seconds into its period; poses are
+    LemLib's (x, y in inches, theta in degrees clockwise from +y)."""
+
+    number: int  # from 1
+    name: str
+    label: str
+    phase: str
+    target: MotionTarget
+    started_s: float | None  # None: the run ended before it
+    ended_s: float | None  # None: it was still going when the run ended
+    duration_s: float | None
+    result: str | None  # the code's word for how it ended
+    end: Literal["settled", "passed", "gave up"] | None
+    pose: tuple[float, float, float] | None  # where the robot really was when it ended
+    estimate: tuple[float, float, float] | None  # where the code thought it was
+    error_in: float | None  # the robot's true distance to the target
+    error_deg: float | None
+    believed_in: float | None  # the same from the code's estimate
+    believed_deg: float | None
+    localization_in: float | None  # the estimate's own error then
+    exit_speed_in_s: float | None  # how fast the robot still moved (over 30 ms)
+    exit_yaw_deg_s: float | None
+    moving: bool  # called settled while moving
+    missed: bool  # called settled or passed outside its tolerance
+
+
+class PeriodRow(_Message):
+    """How a competition period went (``vexsim.runtime.motions.Period.row``)."""
+
+    name: str
+    limit_s: float | None  # field control's; None: the code decided
+    seconds: float | None  # how long it took; None: still going when the run stopped
+    cut: bool  # field control ended it
+    overran: bool  # with no field control, it ran past its time
+    pose: tuple[float, float, float] | None  # the robot when its time was up, or it ended
+    estimate: tuple[float, float, float] | None
+    perimeter_gap_in: float | None  # from the robot's outline to the nearest wall then
+    perimeter_clear: bool | None
+
+
+class Spread(_Message):
+    """A number over the trials that have it."""
+
+    n: int
+    mean: float
+    p95: float
+    min: float
+    max: float
+
+
+class StepSummary(_Message):
+    """One step over a run and variation's trials."""
+
+    number: int
+    label: str
+    varies: bool  # it isn't the same step in every trial
+    trials: int
+    ended: int
+    results: dict[str, int]  # how it ended, counted ("not reached", "still going" too)
+    moving: int
+    missed: int
+    ended_s: Spread | None
+    duration_s: Spread | None
+    error_in: Spread | None
+    error_deg: Spread | None
+    believed_in: Spread | None
+    believed_deg: Spread | None
+    localization_in: Spread | None
+    exit_speed_in_s: Spread | None
+    exit_yaw_deg_s: Spread | None
+
+
+class SweepSummary(_Message):
+    """A run and variation of a sweep, over its seeds (``vexsim.app.sweeps.summarize``)."""
+
+    run: str
+    variation: str
+    trials: int
+    finished: int
+    failed: int
+    seconds: Spread | None
+    autonomous_s: Spread | None
+    autonomous_limit_s: float
+    late: int  # trials whose autonomous didn't fit in its time
+    perimeter_checked: int
+    perimeter_clear: int
+    perimeter_gap_in: Spread | None
+    estimated: int  # trials whose code reported a pose
+    lost: int  # of those, the ones more than 6 in off at some point
+    mean_in: Spread | None
+    max_in: Spread | None
+    final_in: Spread | None
+    steps: list[StepSummary]
+
+
 class SweepTrial(_Message):
     """One run of a sweep: what ran (``spec``, to run it again exactly), whether its program
     finished, and how far the robot code's pose was from the truth (None without one)."""
@@ -195,8 +303,12 @@ class SweepTrial(_Message):
     max_in: float | None
     final_in: float | None
     max_deg: float | None
+    lost: bool | None = None  # its pose more than 6 in off at some point
     trace: list[float | None]  # the position error every trace_step_s
     wall_s: float
+    # how its routine went (results kept before these were measured have neither)
+    steps: list[MotionRow] = []
+    autonomous: PeriodRow | None = None
 
 
 class SweepResult(_Message):
@@ -210,4 +322,5 @@ class SweepResult(_Message):
     workers: int
     wall_time_s: float
     trials: list[SweepTrial]
+    summary: list[SweepSummary] = []
     files: list[str]

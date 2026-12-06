@@ -1308,6 +1308,106 @@ export interface SweepVariation {
   env: Record<string, string>;
 }
 
+/** What a step aims for, as the robot code has it (LemLib's frame). */
+export interface MotionTarget {
+  x: number | null;
+  y: number | null;
+  theta: number | null;
+  facing: boolean;
+  tolerance_in: number | null;
+  tolerance_deg: number | null;
+}
+
+/** One step of a routine as it went (`vexsim.runtime.motions.Motion.row`): a motion the robot code reported, or a route's step. Times are seconds into its period; poses are LemLib's (x, y in inches, theta in degrees clockwise from +y). */
+export interface MotionRow {
+  number: number;
+  name: string;
+  label: string;
+  phase: string;
+  target: MotionTarget;
+  started_s: number | null;
+  ended_s: number | null;
+  duration_s: number | null;
+  result: string | null;
+  end: "settled" | "passed" | "gave up" | null;
+  pose: [number, number, number] | null;
+  estimate: [number, number, number] | null;
+  error_in: number | null;
+  error_deg: number | null;
+  believed_in: number | null;
+  believed_deg: number | null;
+  localization_in: number | null;
+  exit_speed_in_s: number | null;
+  exit_yaw_deg_s: number | null;
+  moving: boolean;
+  missed: boolean;
+}
+
+/** How a competition period went (`vexsim.runtime.motions.Period.row`). */
+export interface PeriodRow {
+  name: string;
+  limit_s: number | null;
+  seconds: number | null;
+  cut: boolean;
+  overran: boolean;
+  pose: [number, number, number] | null;
+  estimate: [number, number, number] | null;
+  perimeter_gap_in: number | null;
+  perimeter_clear: boolean | null;
+}
+
+/** A number over the trials that have it. */
+export interface Spread {
+  n: number;
+  mean: number;
+  p95: number;
+  min: number;
+  max: number;
+}
+
+/** One step over a run and variation's trials. */
+export interface StepSummary {
+  number: number;
+  label: string;
+  varies: boolean;
+  trials: number;
+  ended: number;
+  results: Record<string, number>;
+  moving: number;
+  missed: number;
+  ended_s: Spread | null;
+  duration_s: Spread | null;
+  error_in: Spread | null;
+  error_deg: Spread | null;
+  believed_in: Spread | null;
+  believed_deg: Spread | null;
+  localization_in: Spread | null;
+  exit_speed_in_s: Spread | null;
+  exit_yaw_deg_s: Spread | null;
+}
+
+/** A run and variation of a sweep, over its seeds (`vexsim.app.sweeps.summarize`). */
+export interface SweepSummary {
+  run: string;
+  variation: string;
+  trials: number;
+  finished: number;
+  failed: number;
+  seconds: Spread | null;
+  autonomous_s: Spread | null;
+  autonomous_limit_s: number;
+  late: number;
+  perimeter_checked: number;
+  perimeter_clear: number;
+  perimeter_gap_in: Spread | null;
+  estimated: number;
+  lost: number;
+  mean_in: Spread | null;
+  max_in: Spread | null;
+  final_in: Spread | null;
+  steps: StepSummary[];
+}
+
 /** One run of a sweep: what ran (`spec`, to run it again exactly), whether its program finished, and how far the robot code's pose was from the truth (None without one). */
 export interface SweepTrial {
   index: number;
@@ -1326,8 +1426,11 @@ export interface SweepTrial {
   max_in: number | null;
   final_in: number | null;
   max_deg: number | null;
+  lost?: boolean | null;
   trace: (number | null)[];
   wall_s: number;
+  steps?: MotionRow[];
+  autonomous?: PeriodRow | null;
 }
 
 /** A sweep's result (`GET /api/results/sweeps/{id}`); live, its trials arrive one by one as the job's items. */
@@ -1339,6 +1442,7 @@ export interface SweepResult {
   workers: number;
   wall_time_s: number;
   trials: SweepTrial[];
+  summary?: SweepSummary[];
   files: string[];
 }
 
