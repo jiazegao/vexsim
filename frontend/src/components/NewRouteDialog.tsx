@@ -60,7 +60,7 @@ export function NewRouteDialog(props: {
           <h2 id="new-route-title">New route</h2>
         </header>
         <p className="muted small">
-          An autonomous route for a project that uses LemLib: its motions, pauses and the team's own functions, one step after another. It opens in the autonomous maker, starting where the run bar's start is (
+          An autonomous route for a project that uses LemLib, or holds FBLib: the library's motions, pauses and the team's own functions, one step after another. It opens in the autonomous maker, starting where the run bar's start is (
           {start.map((v) => Number(v.toFixed(2))).join(", ")}): drag it on the field to move it.
         </p>
         <label className="field">

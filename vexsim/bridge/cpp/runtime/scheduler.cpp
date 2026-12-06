@@ -560,7 +560,7 @@ bool mutex_recursive_give(mutex_t mutex) { return mutex_give(mutex); }
 }  // namespace c
 }  // namespace pros
 
-// vexsim's own, for the route runner (vexsim/bridge/cpp/route/runner.cpp)
+// vexsim's own, for the route runner (vexsim/bridge/cpp/route/lemlib.cpp)
 void vexsim_follow_tasks(void* mutex, void (*started)(std::uint32_t), void (*ended)(std::uint32_t)) {
 	Lock lk(S().m);
 	F().mutex = static_cast<SimMutex*>(mutex);

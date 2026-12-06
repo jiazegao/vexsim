@@ -568,7 +568,10 @@ def build(prepared: Prepared, log: Callable[[str], None] | None = print) -> Path
     route = prepared.route.route if prepared.route is not None else None
     try:
         result = build_project(
-            prepared.project, log=log, route=list(route.functions) if route else None
+            prepared.project,
+            log=log,
+            route=list(route.functions) if route else None,
+            route_library=route.library if route else "lemlib",
         )
     except BuildError as exc:
         raise RunError(str(exc)) from None
@@ -584,13 +587,14 @@ def build(prepared: Prepared, log: Callable[[str], None] | None = print) -> Path
 
 
 def program_factory(
-    prepared: Prepared, executable: str | os.PathLike[str] | None = None
+    prepared: Prepared, executable: str | os.PathLike[str] | None = None, *, plan: bool = False
 ) -> tuple[Callable[[], Any], str]:
     """A function that makes the program for each simulation, and the competition mode.
 
     A Python program is imported here, in this process, with the spec's environment
     variables set; a PROS project needs its ``executable`` (see ``build``) and gets them
-    through its robot host process.
+    through its robot host process. ``plan``: the run's route planned (its library's own dry
+    run of it, bridge/runner.py), not run.
     """
     spec = prepared.spec
     if prepared.project is not None:
@@ -600,11 +604,13 @@ def program_factory(
             raise ValueError("a PROS project needs its executable: build it first")
         name = prepared.project.resolve().name
         route = None
+        library = "lemlib"
         if prepared.route is not None:
             from vexsim.app.routes import runner_input
 
             checked = prepared.route
             route = runner_input(checked.route, checked.functions, checked.drive)
+            library = checked.route.library
 
         env = dict(spec.env)
         if spec.sd:  # the folder that stands in for the SD card (bridge/cpp/runtime/usd.cpp)
@@ -620,6 +626,8 @@ def program_factory(
                 env=env,
                 routine=spec.routine,
                 route=route,
+                route_library=library,
+                plan=plan,
             )
 
         return make_cpp, spec.mode or "autonomous"

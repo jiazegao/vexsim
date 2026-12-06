@@ -13,10 +13,11 @@ from pathlib import Path
 import pytest
 
 from tests.conftest import ROOT
-from tests.test_routes import HEAD, team_project
+from tests.test_routes import FB_HEAD, FB_STEPS, HEAD, fblib_project, route_file, team_project
 from vexsim.app.autons import (
     BEGIN,
     END,
+    FBLIB_HEADER,
     GENERATED,
     ExportError,
     declarations,
@@ -281,3 +282,119 @@ def test_an_exported_route_builds_is_listed_and_runs_where_the_route_ran(
     text = (project / GENERATED).read_bytes()
     again = export(project)  # exporting again changes nothing
     assert not again.changes and (project / GENERATED).read_bytes() == text
+
+
+# --- a project that holds FBLib: its routes as FBLib routines (PLAN.md 26.5) -------------------
+
+
+def test_an_fblib_projects_routes_are_fblib_routines_its_selector_can_list(tmp_path):
+    project = fblib_project(tmp_path)
+    steps = FB_STEPS.replace(", heading_tolerance: 1", "")
+    route_file(project, FB_HEAD.replace("Test route", 'Left "2" pin') + steps, "left.yaml")
+    solo = FB_HEAD.replace("Test route", "Solo") + "  - {wait_until: 6}\n"
+    route_file(project, solo, "solo.yaml")
+    old = HEAD.replace("Test route", "Old").replace("team.hpp", "robot/config.hpp")
+    route_file(project, old + "  - {move_to_pose: [0, 0, 0], timeout: 900}\n", "old.yaml")
+    plan = plan_export(project)
+    assert [(r.name, r.route) for r in plan.routines] == [
+        ("left_2_pin", "routes/left.yaml"), ("solo", "routes/solo.yaml"),
+    ]  # fmt: skip
+    assert plan.left_out == [
+        "routes/old.yaml: its motions are LemLib's, and this project's routes export as FBLib's"
+    ]
+    assert [(f.path, f.state) for f in plan.files] == [(GENERATED, "new"), (FBLIB_HEADER, "new")]
+    source, header = (f.after for f in plan.files)
+    turn = (
+        "    ::robot::chassis.turnToPoint(-24, 0, 800, "
+        "{.direction = FBLIB::TurnDirection::CW, .offset = 180});"
+    )
+    assert source.splitlines()[3:] == """\
+#include <cstdint>
+#include "FBLib/FB_API.hpp"
+#include "robot/config.hpp"
+#include "vexsim_autons.hpp"
+
+namespace vexsim_routes {
+
+namespace {
+// A pause, which a preview (FBLib's dry run of a routine, for the selector's screen)
+// doesn't keep
+void wait(std::uint32_t ms) {
+    if (!::robot::chassis.isDryRun()) pros::delay(ms);
+}
+}  // namespace
+
+// Left "2" pin (routes/left.yaml)
+void left_2_pin() {
+    ::robot::chassis.setPose({-48, -24, FBLIB::vexToStdRad(0)});
+    ::robot::chassis.moveToPoint(-24, -24, 1500, {.maxSpeed = 80, .targetTolerance = 2});
+    TURN
+    ::robot::chassis.moveDistance(-6, 800, {.earlyExitRange = 2});
+    ::robot::chassis.swingToHeading(90, FBLIB::SwingSide::Left, 900, {}, true);
+    ::robot::chassis.waitUntilDist(30);
+    ::robot::chassis.moveArc(0, -12, 18, 2000, {.forwards = false});
+    ::robot::chassis.moveBoomerang(12, 12, 270, 2500, {.lead = 0.4, .leadDecay = 0.1});
+    ::robot::chassis.turnToHeading(45, 700, {.minSpeed = 20});
+    robot::liftTo(robot::LiftHeight::UP);
+    wait(100);
+    ::robot::chassis.waitUntilSettled();
+}
+
+// Solo (routes/solo.yaml)
+void solo() {
+    ::robot::chassis.setPose({-48, -24, FBLIB::vexToStdRad(0)});
+    ::robot::chassis.waitUntilDist(6);
+}
+
+void registerRoutes(FBLIB::AutonSelector& selector) {
+    selector.registerAuton("Left \\"2\\" pin", left_2_pin);
+    selector.registerAuton("Solo", solo);
+}
+
+}  // namespace vexsim_routes
+""".replace("    TURN", turn).splitlines()
+    assert header.splitlines()[3:] == """\
+#pragma once
+
+#include "FBLib/FB_API.hpp"
+
+namespace vexsim_routes {
+
+void left_2_pin();  // Left "2" pin (routes/left.yaml)
+void solo();  // Solo (routes/solo.yaml)
+
+/// Every routine above for the selector, each under its route's name. Call it in
+/// initialize(), before the selector's init().
+void registerRoutes(FBLIB::AutonSelector& selector);
+
+}  // namespace vexsim_routes
+""".splitlines()
+    # nothing registers them yet: said, until one of the project's own sources does
+    assert len(plan.notes) == 1 and "vexsim_routes::registerRoutes()" in plan.notes[0]
+    main_cpp = project / "src" / "main.cpp"
+    main_cpp.write_text(main_cpp.read_text() + "void f() { vexsim_routes::registerRoutes(s); }\n")
+    done = export(project)
+    assert done.notes == [] and done.changes
+    assert (project / GENERATED).read_text() == source
+    assert (project / FBLIB_HEADER).read_text() == header
+    assert not (project / AUTON_HEADER).exists()  # (LemLib projects' header: not this one's)
+    again = export(project)
+    assert not again.changes and [f.state for f in again.files] == ["unchanged", "unchanged"]
+    # with its last route gone, the files are written with none: the program, which
+    # includes the header either way, still builds
+    for path in (project / "routes").glob("*.yaml"):
+        path.unlink()
+    emptied = export(project)
+    assert emptied.routines == [] and [f.state for f in emptied.files] == ["changed", "changed"]
+    text = (project / GENERATED).read_text()
+    assert "(void)selector;  // (no routes yet)" in text and "registerAuton" not in text
+    assert "Nothing is exported yet" in (project / FBLIB_HEADER).read_text()
+
+
+def test_a_project_with_neither_library_has_nothing_to_export(tmp_path):
+    project = fblib_project(tmp_path)
+    route_file(project, FB_HEAD + "  - {wait: 10}\n")
+    shutil.rmtree(project / "include" / "FBLib")
+    with pytest.raises(ExportError, match="uses neither LemLib nor FBLib"):
+        plan_export(project)
+

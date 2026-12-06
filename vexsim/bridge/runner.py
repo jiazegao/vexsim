@@ -2,17 +2,25 @@
 
 A route build (``build_project(..., route=headers)``) adds one file to the project's build,
 in vexsim's build cache, so the project doesn't change: the project's headers, included as
-its own files include them; the runner (cpp/route/runner.cpp); and after it the table of
-the team's functions those headers declare (functions.py) and the project's own LemLib
-chassis (``find_chassis``). The runner reads the route's steps when it runs, from the file
-``VEXSIM_ROUTE`` names, which app/routes.py writes from the route's YAML as the run starts:
-so a changed step reruns without a rebuild, and only a change to the headers rebuilds.
+its own files include them; the runner (cpp/route/common.cpp, then the part for the route's
+motion library: lemlib.cpp or fblib.cpp); and after it the table of the team's functions
+those headers declare (functions.py) and the project's own chassis (``find_chassis``). The
+runner reads the route's steps when it runs, from the file ``VEXSIM_ROUTE`` names, which
+app/routes.py writes from the route's YAML as the run starts: so a changed step reruns
+without a rebuild, and only a change to the headers rebuilds.
 
-It runs as 12.1's routines do, inside autonomous(): the routine switch (routines.py) runs
-it in place of the first routine autonomous() calls, and in a project without routines the
-robot host runs it in place of autonomous(). It says what it does on the console (each step
-as it starts and as its call returns, each LemLib motion as it starts and ends), which
-``RouteRecord`` reads into where, and when, each step ended.
+LemLib's runs as 12.1's routines do, inside autonomous(): the routine switch (routines.py)
+runs it in place of the first routine autonomous() calls, and in a project without routines
+the robot host runs it in place of autonomous(). FBLib's runs where the robot's code runs
+its routine: FBLib's selector asks vexsim for the run's route (vexsim::run_route() in
+vexsim/sim.hpp) and runs it in the selected routine's place, after whatever the program
+does first. Either says what it does on the console (each step as it starts and as its call
+returns, each LemLib motion as it starts and ends), which ``RouteRecord`` reads into where,
+and when, each step ended; FBLib's motions it reads from FBLib's own reports of them.
+
+With ``VEXSIM_ROUTE_PLAN`` set, FBLib's plans the route in place of running it: FBLib's own
+dry run of the steps (what its selector previews a routine with), which the record keeps as
+the route's ``plan``.
 """
 
 from __future__ import annotations
@@ -25,16 +33,67 @@ from vexsim.bridge.functions import TEMPLATE_DIRS, Function, Functions
 from vexsim.bridge.routines import _statements, _tokens
 
 ENV = "VEXSIM_ROUTE"
+PLAN_ENV = "VEXSIM_ROUTE_PLAN"  # set: FBLib's runner plans the route (a dry run), not runs it
 EVENT = "vexsim: route "  # how the runner's console lines begin
-CORE = Path(__file__).parent / "cpp" / "route" / "runner.cpp"
+_ROUTE = Path(__file__).parent / "cpp" / "route"
+CORE = {"lemlib": (_ROUTE / "common.cpp", _ROUTE / "lemlib.cpp"),
+        "fblib": (_ROUTE / "common.cpp", _ROUTE / "fblib.cpp")}  # fmt: skip
+# The chassis a route drives, as each library's code declares it, the library's header, and
+# the folders that are the library's own (not searched for the project's chassis)
+CHASSIS = {"lemlib": "lemlib", "fblib": "FBLIB"}
+API_HEADER = {"lemlib": "lemlib/api.hpp", "fblib": "FBLib/FB_API.hpp"}
+FBLIB_HEADER = "include/FBLib/Chassis.hpp"  # a project that holds FBLib has this
 HEADER_SUFFIXES = (".h", ".hpp", ".hh", ".hxx")
 _NAME = re.compile(r"[A-Za-z_]\w*")
 
 
+def uses_fblib(project: str | Path) -> bool:
+    """Whether ``project`` holds FBLib (github.com/jiazegao/FBLib): the library is source in
+    the project itself, not a PROS template."""
+    return (Path(project) / FBLIB_HEADER).is_file()
+
+
+def project_library(project: str | Path) -> str | None:
+    """The motion library a route in ``project`` would drive with: lemlib, fblib, or None if
+    it has neither. A project with both drives with LemLib unless a route says otherwise."""
+    from vexsim.bridge import lemlib
+    from vexsim.bridge.build import BuildError, project_templates
+
+    try:
+        if lemlib.find_version(project, project_templates(Path(project))):
+            return "lemlib"
+    except BuildError:
+        pass
+    return "fblib" if uses_fblib(project) else None
+
+
+def library_missing(project: str | Path, library: str) -> str | None:
+    """Why ``project`` can't run a route whose motions are ``library``'s; None if it can."""
+    from vexsim.bridge import lemlib
+    from vexsim.bridge.build import BuildError, project_templates
+
+    project = Path(project)
+    if library == "fblib":
+        if uses_fblib(project):
+            return None
+        return (
+            f"the route's motions are FBLib's (library: fblib), and {project.name} doesn't hold "
+            f"FBLib (it has no {FBLIB_HEADER})"
+        )
+    try:
+        version = lemlib.find_version(project, project_templates(project))
+    except BuildError as exc:
+        return str(exc)
+    if version:
+        return None
+    hint = " (it holds FBLib: a route for it says library: fblib)" if uses_fblib(project) else ""
+    return f"a route runs LemLib's motions, and {project.name} doesn't use LemLib{hint}"
+
+
 @dataclass(frozen=True)
 class Chassis:
-    """The project's ``lemlib::Chassis``: ``name`` as C++ code calls it, and where it's
-    declared (relative to the project)."""
+    """The project's ``lemlib::Chassis`` (or ``FBLIB::Chassis``): ``name`` as C++ code calls
+    it, and where it's declared (relative to the project)."""
 
     name: str
     file: str
@@ -42,11 +101,14 @@ class Chassis:
     header: bool  # declared in a header, which the runner includes; else defined in a source
 
 
-def find_chassis(project: str | Path) -> Chassis | str:
-    """The project's LemLib chassis, or why vexsim can't drive it from a route."""
+def find_chassis(project: str | Path, library: str = "lemlib") -> Chassis | str:
+    """The project's chassis of ``library`` (LemLib's, or FBLib's), or why vexsim can't drive
+    it from a route."""
     from vexsim.bridge.build import SOURCE_SUFFIXES
 
     project = Path(project)
+    space = CHASSIS[library]
+    kind = f"{space}::Chassis"
     found: list[Chassis] = []
     hidden: list[str] = []
     for top, suffixes in (("include", HEADER_SUFFIXES), ("src", SOURCE_SUFFIXES)):
@@ -57,11 +119,13 @@ def find_chassis(project: str | Path) -> Chassis | str:
                 continue
             if top == "include" and len(rel.parts) > 2 and rel.parts[1] in TEMPLATE_DIRS:
                 continue
+            if library == "fblib" and len(rel.parts) > 2 and rel.parts[1] == "FBLib":
+                continue  # the library's own files
             text = path.read_text(encoding="utf-8", errors="replace")
             if "Chassis" not in text:
                 continue
             for statement in _statements(_tokens(text)):
-                declared = _declared(statement)
+                declared = _declared(statement, space)
                 if declared is None:
                     continue
                 name, specifiers, line = declared
@@ -79,22 +143,23 @@ def find_chassis(project: str | Path) -> Chassis | str:
         return next((c for c in found if c.header), found[0])
     if names:
         return (
-            f"the project declares more than one lemlib::Chassis ({', '.join(names)}), so "
+            f"the project declares more than one {kind} ({', '.join(names)}), so "
             "vexsim can't tell which one a route drives"
         )
     if hidden:
         return (
-            f"the project's lemlib::Chassis ({hidden[0]}) is static, so only its own file can "
+            f"the project's {kind} ({hidden[0]}) is static, so only its own file can "
             "reach it, and a route can't drive it"
         )
     return (
-        "vexsim can't find the project's lemlib::Chassis (a declaration such as "
-        "lemlib::Chassis chassis(...); in a header or a source file)"
+        f"vexsim can't find the project's {kind} (a declaration such as "
+        f"{kind} chassis(...); in a header or a source file)"
     )
 
 
-def _declared(statement) -> tuple[str, set[str], int] | None:
-    """The name a statement declares a ``lemlib::Chassis`` by, its specifiers and line."""
+def _declared(statement, space: str = "lemlib") -> tuple[str, set[str], int] | None:
+    """The name a statement declares a ``lemlib::Chassis`` (or another ``space``'s) by, its
+    specifiers and line."""
     tokens = statement.tokens
     words = [t.text for t in tokens]
     k, specifiers = 0, set()
@@ -102,7 +167,7 @@ def _declared(statement) -> tuple[str, set[str], int] | None:
         specifiers.add(words[k])
         k += 1
     rest = words[k:]
-    for prefix in (["::", "lemlib", "::", "Chassis"], ["lemlib", "::", "Chassis"], ["Chassis"]):
+    for prefix in (["::", space, "::", "Chassis"], [space, "::", "Chassis"], ["Chassis"]):
         if rest[: len(prefix)] == prefix:
             at = k + len(prefix)
             break
@@ -125,28 +190,32 @@ def runner_source(
     chassis: Chassis,
     stage: Path,
     left_out: dict[str, str] | None = None,
+    library: str = "lemlib",
 ) -> str:
     """The route build's extra file: ``headers`` (relative to the project; the staged copies
-    under ``stage``), the runner, the team's ``functions`` (and why it can't call those
-    ``left_out``) and the ``chassis``."""
+    under ``stage``), the runner for ``library``'s motions, the team's ``functions`` (and why
+    it can't call those ``left_out``) and the ``chassis``."""
     project = Path(project)
+    kind = f"{CHASSIS[library]}::Chassis"
     lines = [
         "// Generated by vexsim (vexsim/bridge/runner.py) for a route build: the route runner,",
-        "// the team's functions from the route's headers, and the project's LemLib chassis.",
+        f"// the team's functions from the route's headers, and the project's {kind}.",
     ]
     if (project / "include" / "main.h").is_file():
         lines.append('#include "main.h"')
-    lines.append('#include "lemlib/api.hpp"')
+    lines.append(f'#include "{API_HEADER[library]}"')
     included = list(dict.fromkeys([*headers, *([chassis.file] if chassis.header else [])]))
     lines += [f'#include "{_include(h, stage)}"' for h in included]
     if not chassis.header:
-        lines.append(_namespaced(chassis.name, lambda base: f"extern lemlib::Chassis {base};"))
-    lines += ["", CORE.read_text(encoding="utf-8").rstrip("\n"), ""]
+        lines.append(_namespaced(chassis.name, lambda base: f"extern {kind} {base};"))
+    for part in CORE[library]:
+        lines += ["", part.read_text(encoding="utf-8").rstrip("\n")]
+    lines.append("")
     enums = {e.name: f"enum_{k}" for k, e in enumerate(functions.used_enums())}
     lines += [
         "namespace vexsim_route {",
         "",
-        f"lemlib::Chassis& chassis() {{ return ::{chassis.name}; }}",
+        f"{kind}& chassis() {{ return ::{chassis.name}; }}",
     ]
     if enums:
         lines += ["", "// the enums the functions take, by their values' names"]
@@ -250,17 +319,38 @@ class StepRecord:
 class MotionRecord:
     started: Moment | None = None
     ended: Moment | None = None
+    result: str | None = None  # how it ended in its library's own word, where it reports one
+    end: str | None = None  # and as vexsim classes that: settled, passed or gave up
+
+
+@dataclass(frozen=True)
+class PlanStep:
+    """A step in the library's own dry run of the route: where it ended (LemLib's
+    convention), how long its motions took there, and how the last of them ended."""
+
+    number: int
+    pose: tuple[float, float, float]
+    seconds: float
+    result: str | None
 
 
 @dataclass
 class RouteRecord:
-    """What a route's run said, line by line (``CppProgram`` hands it the console's)."""
+    """What a route's run said, line by line (``CppProgram`` hands it the console's).
+    ``reported``: the route's library reports its motions to vexsim itself (FBLib), so they
+    come by ``motion_event``, and the runner says when the chassis has settled."""
 
     started: Moment | None = None
     ended: Moment | None = None
     error: str | None = None
     steps: dict[int, StepRecord] = field(default_factory=dict)
     motions: dict[int, MotionRecord] = field(default_factory=dict)
+    reported: bool = False
+    settled: Moment | None = None  # every motion the route started has ended
+    # the library's dry run of the route, where the run asked for it (runner.PLAN_ENV)
+    plan_steps: dict[int, PlanStep] = field(default_factory=dict)
+    plan_path: list[tuple[float, float]] = field(default_factory=list)
+    planned: bool = False
 
     def read(
         self,
@@ -281,6 +371,10 @@ class RouteRecord:
             self.started = moment
         elif words == ["ends"]:
             self.ended = moment
+        elif words == ["settled"]:
+            self.settled = moment
+        elif words[:1] == ["plan"]:
+            return self._read_plan(words[1:])
         elif len(words) >= 4 and words[0] == "step" and words[1].isdigit():
             step = self.steps.setdefault(int(words[1]), StepRecord(int(words[1])))
             if words[2] == "starts":
@@ -297,13 +391,71 @@ class RouteRecord:
             return False
         return True
 
+    def _read_plan(self, words: list[str]) -> bool:
+        """A line of the library's dry run: a step's end, a stretch of its path, its end."""
+        try:
+            if words[:1] == ["step"] and len(words) >= 7:
+                number = int(words[1])
+                x, y, theta, ms = (float(w) for w in words[2:6])
+                result = None if words[6] == "-" else " ".join(words[6:])  # ("early exit")
+                self.plan_steps[number] = PlanStep(number, (x, y, theta), ms / 1000.0, result)
+            elif words[:1] == ["path"]:
+                numbers = [float(w) for w in words[1:]]
+                self.plan_path += list(zip(numbers[0::2], numbers[1::2], strict=False))
+            elif words == ["ends"]:
+                self.planned = True
+            else:
+                return False
+        except ValueError:
+            return False
+        return True
+
+    def motion_event(
+        self,
+        event: str,
+        time_s: float,
+        pose: tuple[float, float, float],
+        estimate: tuple[float, float, float] | None = None,
+        speeds: tuple[float, float] | None = None,
+    ) -> None:
+        """A motion the robot's code reported to vexsim (``vexsim::motion_started`` and
+        ``motion_ended``: "start ID ..." and "end ID END RESULT"), by its own id; ``estimate``
+        is where the code's odometry put the robot then."""
+        words = event.split()
+        if len(words) < 2 or not words[1].lstrip("-").isdigit():
+            return
+        motion = self.motions.setdefault(int(words[1]), MotionRecord())
+        if words[0] == "start":
+            motion.started = Moment(time_s, pose)
+        elif words[0] == "end":
+            from vexsim.runtime.motions import ENDS
+
+            motion.ended = Moment(time_s, pose, estimate, speeds)
+            motion.result = " ".join(words[3:]) or None
+            kind = words[2] if len(words) > 2 else ""
+            motion.end = ENDS[int(kind)] if kind.isdigit() and int(kind) < len(ENDS) else None
+
     @property
     def done(self) -> bool:
         """Whether there's nothing more to learn: the route can't run, or it ran and every
         motion it started has ended."""
         if self.error is not None:
             return True
+        if self.reported:
+            return self.settled is not None
         return self.ended is not None and all(m.ended is not None for m in self.motions.values())
+
+    def step_motions(self, number: int) -> list[MotionRecord]:
+        """The motions step ``number`` started that ran (one a library numbered and never
+        ran was a preview's, or cancelled before its turn)."""
+        step = self.steps.get(number)
+        return [] if step is None else [self.motions[k] for k in step.motions if k in self.motions]
+
+    def step_result(self, number: int) -> str | None:
+        """How step ``number``'s last motion ended, in its library's own word (FBLib's
+        "settled", "stopped", "timeout"...), where the library says."""
+        ended = [m for m in self.step_motions(number) if m.ended is not None]
+        return ended[-1].result if ended else None
 
     def step_end(self, number: int) -> Moment | None:
         """When step ``number`` ended: its call returned and every motion it started ended
@@ -314,6 +466,8 @@ class RouteRecord:
         end = step.called
         for k in step.motions:
             motion = self.motions.get(k)
+            if motion is None and self.reported and self.settled is not None:
+                continue  # numbered, and never ran: nothing to wait for
             if motion is None or motion.ended is None:
                 return None
             if motion.ended.time_s > end.time_s:
@@ -325,6 +479,12 @@ class RouteRecord:
         motions queued before it) to when it ended."""
         step = self.steps.get(number)
         if step is None or step.started is None:
+            return None
+        ran = self.step_motions(number)
+        if self.reported and len(ran) == 1:  # as its library timed it: start to end
+            motion = ran[0]
+            if motion.started and motion.ended:
+                return motion.ended.time_s - motion.started.time_s
             return None
         if len(step.motions) == 1:  # an async motion: its task's life
             motion = self.motions.get(step.first_motion)

@@ -262,6 +262,23 @@ export interface RouteStepEnd {
   pose: [number, number, number] | null;
   lemlib: [number, number, number] | null;
   timed_out: boolean | null;
+  result?: string | null;
+}
+
+/** A step in its library's own dry run of the route (same convention). */
+export interface RoutePlanStep {
+  number: number;
+  pose: [number, number, number] | null;
+  seconds: number | null;
+  result: string | null;
+}
+
+/** A route as its library plans it: FBLib's dry run of the steps, its controllers on an ideal drive (what its selector previews a routine with). */
+export interface RoutePlan {
+  error: string | null;
+  steps: RoutePlanStep[];
+  seconds: number | null;
+  path: [number, number][];
 }
 
 /** A route run headless: where each step ended. */
@@ -274,6 +291,7 @@ export interface RouteRun {
   period_s: number;
   steps: RouteStepEnd[];
   path?: [number, number, number, number][];
+  plan?: RoutePlan | null;
 }
 
 export interface RouteParamInfo {
@@ -313,6 +331,7 @@ export interface NotRouteFunctionInfo {
 /** A step as the route's file has it: `kind` is a motion's (move_to_point...), a pause's, `call`, or `invalid` (it doesn't read). */
 export interface RouteStepData {
   kind: string;
+  library?: "lemlib" | "fblib";
   target: number[];
   timeout: number | null;
   side: "left" | "right" | null;
@@ -325,6 +344,7 @@ export interface RouteStepData {
 /** A route (`vexsim.app.routes.Route`), its numbers in LemLib's convention. */
 export interface RouteData {
   name: string;
+  library?: "lemlib" | "fblib";
   start: [number, number, number];
   robot: string | null;
   field: string | null;
@@ -395,7 +415,7 @@ export interface RoutePatched {
   check: RouteCheck;
 }
 
-/** A new route in a PROS project's routes/ folder (never over a file), with the robot and field given (workspace paths) and its start where the run bar has it (x, y, heading). */
+/** A new route in a PROS project's routes/ folder (never over a file), with the robot and field given (workspace paths) and its start where the run bar has it (x, y, heading). Its motions are the project's library's: LemLib's, or FBLib's in a project that holds FBLib and not LemLib. */
 export interface NewRouteRequest {
   project: string;
   name: string;

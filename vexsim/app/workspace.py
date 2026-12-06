@@ -244,12 +244,10 @@ class Workspace:
 
     def _project(self, folder: Path) -> WorkspaceItem:
         lemlib = (folder / "include" / "lemlib").is_dir()
-        return WorkspaceItem(
-            "project",
-            self.relative(folder),
-            folder.name,
-            "PROS project with LemLib" if lemlib else "PROS project",
-        )
+        fblib = (folder / "include" / "FBLib" / "Chassis.hpp").is_file()  # (its source, in it)
+        library = " with LemLib" if lemlib else " with FBLib" if fblib else ""
+        detail = f"PROS project{library}"
+        return WorkspaceItem("project", self.relative(folder), folder.name, detail)
 
     def scan_routes(self, project: str | os.PathLike[str]) -> list[WorkspaceItem]:
         """A PROS project's autonomous routes (the YAML files in its routes/ folder)."""

@@ -322,10 +322,13 @@ void host_busy(const Tcb* task, double seconds) {
 using namespace vexsim;
 
 namespace {
-// A route build's runner, when VEXSIM_ROUTE names a route (vexsim/bridge/cpp/route/runner.cpp):
+// A route build's runner, when VEXSIM_ROUTE names a route (vexsim/bridge/cpp/route/lemlib.cpp):
 // the routine switch runs it, if the build has one; else it runs in place of autonomous().
 void (*g_route)(void) = nullptr;
 bool g_routine_switch = false;
+// A route the robot code runs itself, where its own code picks the routine (a library with a
+// selector, such as FBLib): the route build's runner offers it, vexsim::run_route() runs it.
+void (*g_offered_route)(void) = nullptr;
 
 void (*phase_function(const Phase& phase))() {
 	if (g_route && !g_routine_switch && std::strcmp(phase.name, "autonomous") == 0) return g_route;
@@ -337,6 +340,12 @@ extern "C" {
 void vexsim_set_route(void (*run)(void)) { g_route = run; }
 void vexsim_routine_switch(void) { g_routine_switch = true; }
 void (*vexsim_route(void))(void) { return g_route; }
+void vexsim_offer_route(void (*run)(void)) { g_offered_route = run; }
+int vexsim_run_route(void) {
+	if (!g_offered_route) return 0;
+	g_offered_route();
+	return 1;
+}
 }
 
 int main() {

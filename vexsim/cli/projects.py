@@ -127,18 +127,36 @@ def cmd_route(args: argparse.Namespace) -> int:
             else ""
         )
     )
-    row = "  {:>4}  {:>7}  {:>8}  {:<20}  {:<20}  {}"
-    print(row.format("step", "ends at", "took (s)", "robot (x, y, θ)", "LemLib (x, y, θ)", "what"))
+    # (an FBLib route has FBLib's own plan of it too: its dry run of the steps)
+    plan = result.get("plan")
+    planned = {s["number"]: s for s in plan["steps"]} if plan else {}
+    library = route.motions.title
+    row = "  {:>4}  {:>7}  {:>8}  {:<20}  {:<20}  " + ("{:<20}  " if plan else "{}") + "{}"
+    head = ["step", "ends at", "took (s)", "robot (x, y, θ)", f"{library} (x, y, θ)"]
+    print(row.format(*head, f"{library}'s plan" if plan else "", "what"))
+
+    def spot(pose) -> str:
+        return ", ".join(f"{v:.1f}" for v in pose) if pose else "-"
+
     for step in result["steps"]:
+        there = spot(planned.get(step["number"], {}).get("pose")) if plan else ""
         if step["ended_s"] is None:
             where = "didn't end" if step["started_s"] is not None else "didn't start"
-            print(row.format(step["number"], where, "", "", "", step["label"]))
+            print(row.format(step["number"], where, "", "", "", there, step["label"]))
             continue
-        pose = ", ".join(f"{v:.1f}" for v in step["pose"])
-        lemlib = ", ".join(f"{v:.1f}" for v in step["lemlib"]) if step["lemlib"] else "-"
         flag = " (used up its timeout)" if step["timed_out"] else ""
+        if step.get("result") and not step["timed_out"]:
+            flag = f" ({step['result']})"  # its library's own word for how it ended
         ended, took = f"{step['ended_s']:.3f}", f"{step['duration_s']:.3f}"
-        print(row.format(step["number"], ended, took, pose, lemlib, step["label"] + flag))
+        cells = [step["number"], ended, took, spot(step["pose"]), spot(step["lemlib"])]
+        print(row.format(*cells, there, step["label"] + flag))
+    if plan and plan["error"]:
+        print(f"  {library}'s plan: {plan['error']}")
+    elif plan and plan["seconds"] is not None:
+        print(
+            f"  {library}'s plan is its own dry run of the steps, on an ideal drive: "
+            f"{plan['seconds']:.2f} s of motion"
+        )
     return EXIT_OK if result["error"] is None else EXIT_INVALID
 
 

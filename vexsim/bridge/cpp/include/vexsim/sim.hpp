@@ -29,6 +29,10 @@ extern "C" void vexsim_set_element(const char* name, int present);
 extern "C" void vexsim_draw(const char* command);
 extern "C" int vexsim_drawing(void);
 extern "C" void vexsim_motion(const char* event);
+extern "C" int vexsim_run_route(void);
+
+// What this vexsim has beyond its first sim.hpp, for code that builds with older ones too
+#define VEXSIM_ROUTES 1  // vexsim::run_route()
 
 namespace vexsim {
 
@@ -280,6 +284,18 @@ inline void motion_ended(int id, const std::string& result, MotionEnd end = Moti
 	std::snprintf(buf, sizeof buf, "end %d %d ", id, static_cast<int>(end));
 	vexsim_motion((buf + result.substr(0, 80)).c_str());
 }
+
+/*
+ * Routes, for a motion library. vexsim's autonomous maker runs a route (a list of the
+ * library's motions, pauses and the team's own functions) through a runner it builds into
+ * the program. For LemLib the runner takes the place of the routine autonomous() calls. A
+ * library whose own code picks the routine (a selector) runs the route there instead:
+ *
+ *   if (vexsim::run_route()) return;  // the run has a route, and it ran in the routine's place
+ *
+ * False, at once, in a run without a route.
+ */
+inline bool run_route() { return vexsim_run_route() != 0; }
 
 }  // namespace vexsim
 

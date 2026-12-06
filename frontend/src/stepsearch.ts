@@ -2,7 +2,8 @@
 // functions as options, and how well what's typed matches each one.
 
 import type { RouteFunctionInfo } from "./protocol";
-import { MOTION_INFO, MOTIONS } from "./route";
+import type { Library } from "./route";
+import { LIBRARY_TITLE, motionInfo, motionsOf } from "./route";
 
 export interface StepOption {
   id: string; // what it adds: a motion's or a pause's kind, or call:name
@@ -15,16 +16,12 @@ export interface StepOption {
   words: readonly string[]; // what a search looks in
 }
 
+// (each pause: its kind, its title, and the call it makes with LemLib and with FBLib)
 const PAUSES = [
-  ["wait", "Wait (ms)", "pros::delay(ms)"],
-  ["wait_until", "Wait until the motion is this far along", "chassis.waitUntil(distance)"],
-  ["wait_until_done", "Wait until the motion is done", "chassis.waitUntilDone()"],
+  ["wait", "Wait (ms)", "pros::delay(ms)", "pros::delay(ms)"],
+  ["wait_until", "Wait until the motion is this far along", "chassis.waitUntil(distance)", "chassis.waitUntilDist(distance)"],
+  ["wait_until_done", "Wait until the motion is done", "chassis.waitUntilDone()", "chassis.waitUntilSettled()"],
 ] as const;
-
-/** `move_to_point` as C++ names it: `moveToPoint`. */
-function camel(kind: string): string {
-  return kind.replace(/_([a-z])/g, (_, c: string) => c.toUpperCase());
-}
 
 function fileOf(header: string): string {
   return header.split("/").at(-1) ?? header;
@@ -33,14 +30,16 @@ function fileOf(header: string): string {
 /** Every step there is to add: LemLib's motions, vexsim's, the pauses, the functions of the
  * route's headers (`listed`), then those of the project's other headers (`more`), which add
  * their header to the route when picked. */
-export function stepOptions(listed: readonly RouteFunctionInfo[], more: readonly RouteFunctionInfo[] = []): StepOption[] {
-  const options: StepOption[] = MOTIONS.map((kind) => {
-    const info = MOTION_INFO[kind];
-    const call = `${info.own ? "motions" : "chassis"}.${camel(kind)}`;
-    const group = info.own ? "vexsim" : "LemLib";
-    return { id: kind, kind, title: info.title, detail: call, group, words: [info.title, kind, call, group] };
+export function stepOptions(listed: readonly RouteFunctionInfo[], more: readonly RouteFunctionInfo[] = [], library: Library = "lemlib"): StepOption[] {
+  const options: StepOption[] = motionsOf(library).map((kind) => {
+    const info = motionInfo(kind, library)!;
+    const group = info.own ? "vexsim" : LIBRARY_TITLE[library];
+    return { id: kind, kind, title: info.title, detail: info.call, group, words: [info.title, kind, info.call, group] };
   });
-  for (const [kind, title, call] of PAUSES) options.push({ id: kind, kind, title, detail: call, group: "pause", words: [title, kind, call] });
+  for (const [kind, title, lemlib, fblib] of PAUSES) {
+    const call = library === "fblib" ? fblib : lemlib;
+    options.push({ id: kind, kind, title, detail: call, group: "pause", words: [title, kind, call] });
+  }
   const named = new Set(listed.map((fn) => fn.name));
   const functions = [...listed.map((fn) => [fn, undefined] as const), ...more.filter((fn) => !named.has(fn.name)).map((fn) => [fn, fn.header] as const)];
   for (const [fn, header] of functions) {

@@ -1,7 +1,7 @@
 import { describe as group, expect, it } from "vitest";
 import type { RouteData, RouteFunctionInfo, RouteStepData } from "../src/protocol";
 import type { RouteDriveInfo } from "../src/protocol";
-import { bearing, describe, dropEdit, newRoutePath, newStep, numbersText, plan, pointsOf, relativePath, rotateAbout, routeFileName, stepValue, timeoutFor, turnAmount, withDrag, wrap360 } from "../src/route";
+import { bearing, describe, dropEdit, infoOf, motionInfo, motionsOf, newRoutePath, newStep, numbersText, optionDefault, plan, pointsOf, relativePath, rotateAbout, routeFileName, stepValue, timeoutFor, turnAmount, withDrag, wrap360 } from "../src/route";
 
 function step(kind: string, target: number[], extra: Partial<RouteStepData> = {}): RouteStepData {
   return { kind, target, timeout: 1000, side: null, options: {}, function: null, args: {}, label: kind, ...extra };
@@ -214,5 +214,101 @@ group("vexsim's own motions", () => {
     const path = newStep("ramsete", [0, 0, 90], undefined, undefined, DRIVE, 10); // facing +x: off to its right, -y
     expect(path.target).toEqual([24, -12, 48, -24]);
     expect(newStep("ramsete", [0, 0, 0], undefined, [12, 36], DRIVE, 10).target).toEqual([12, 36]); // a click on the field
+  });
+});
+
+group("a route with FBLib's motions (library: fblib)", () => {
+  const fb = (kind: string, target: number[], extra: Partial<RouteStepData> = {}): RouteStepData => step(kind, target, { library: "fblib", ...extra });
+  const fbRoute = (start: [number, number, number], steps: RouteStepData[]): RouteData => ({ ...route(start, steps), library: "fblib" });
+
+  it("has FBLib's motions and not LemLib's, each with its own options", () => {
+    expect(motionsOf("fblib")).toEqual(["move_to_point", "move_distance", "turn_to_heading", "turn_to_point", "swing_to_heading", "move_arc", "move_boomerang"]);
+    expect(motionInfo("move_to_pose", "fblib")).toBeNull();
+    expect(motionInfo("move_boomerang", "lemlib")).toBeNull();
+    expect(motionInfo("move_arc", "fblib")?.target).toBe("arc_to"); // to a point, round a radius
+    expect(motionInfo("move_arc", "lemlib")?.target).toBe("arc"); // vexsim's own: a radius and degrees
+    expect(motionInfo("turn_to_point", "fblib")?.options).toEqual(["direction", "max_speed", "min_speed", "tolerance", "offset"]);
+    expect(motionInfo("move_boomerang", "fblib")?.call).toBe("chassis.moveBoomerang");
+    expect(infoOf(fb("move_distance", [12]))?.target).toBe("distance");
+    expect(infoOf(step("move_distance", [12]))).toBeNull(); // not one of LemLib's
+    expect(optionDefault(fb("move_to_point", [0, 0]), "tolerance")).toBe(1); // inches
+    expect(optionDefault(fb("turn_to_heading", [0]), "tolerance")).toBe(2); // degrees
+    expect(optionDefault(fb("move_boomerang", [0, 0, 0]), "lead")).toBe(0.5);
+    expect(optionDefault(step("move_to_pose", [0, 0, 0]), "lead")).toBe(0.6);
+  });
+
+  it("plans a distance along the heading, a turn so far clockwise of its point, a boomerang to its pose", () => {
+    const planned = plan(
+      fbRoute([0, 0, 90], [
+        fb("move_distance", [12]),
+        fb("move_distance", [6], { options: { forwards: false } }),
+        fb("move_distance", [-6]),
+        fb("turn_to_point", [0, 24]),
+        fb("turn_to_point", [0, 24], { options: { offset: 180 } }),
+        fb("move_boomerang", [24, 24, 0], { options: { lead: 0.4 } }),
+      ]),
+      [],
+      12,
+    );
+    close(planned[0].pose, [12, 0, 90]); // facing +x: ahead is +x
+    close(planned[1].pose, [6, 0, 90]); // told to drive backwards
+    close(planned[2].pose, [0, 0, 90]); // a negative distance is backwards too
+    close(planned[3].pose, [0, 0, 0]); // facing (0, 24): +y
+    close(planned[4].pose, [0, 0, 180]); // its back to it
+    close(planned[5].pose, [24, 24, 0]);
+    expect(planned.every((p) => p.known)).toBe(true);
+  });
+
+  it("plans an arc round a circle through where it is and its point, ending along it", () => {
+    // from (0, 0) to (10, 10) round a 10 in circle: counter-clockwise about (0, 10), clockwise about (10, 0)
+    const [ccw] = plan(fbRoute([0, 0, 90], [fb("move_arc", [10, 10, 10])]), [], 12);
+    close(ccw.pose, [10, 10, 0]); // a quarter turn counter-clockwise from facing +x: +y
+    close(ccw.path[Math.floor(ccw.path.length / 2)], [10 * Math.sin(Math.PI / 4), 10 - 10 * Math.cos(Math.PI / 4)]);
+    const [cw] = plan(fbRoute([0, 0, 0], [fb("move_arc", [10, 10, -10])]), [], 12);
+    close(cw.pose, [10, 10, 90]); // clockwise from facing +y: +x
+    // a radius shorter than half the way there is stretched to a half circle
+    const [half] = plan(fbRoute([0, 0, 0], [fb("move_arc", [20, 0, -1])]), [], 12);
+    close(half.pose, [20, 0, 180]);
+    close(half.path[Math.floor(half.path.length / 2)], [10, 10]);
+    // backwards: the same way round, its back leading
+    const [back] = plan(fbRoute([0, 0, 270], [fb("move_arc", [10, 10, 10], { options: { forwards: false } })]), [], 12);
+    close(back.pose, [10, 10, 180]);
+  });
+
+  it("takes FBLib's own plan of a step for where it ends, once a run brings one", () => {
+    const steps = [fb("move_to_point", [24, 0]), fb("turn_to_heading", [0])];
+    const own = { error: null, seconds: 1.5, path: [], steps: [{ number: 1, pose: [23.4, 0.3, 91] as [number, number, number], seconds: 0.9, result: "settled" }, { number: 2, pose: null, seconds: null, result: null }] };
+    const planned = plan(fbRoute([0, 0, 90], steps), [], 12, [], null, own);
+    close(planned[0].pose, [23.4, 0.3, 91]);
+    expect(planned[0]).toMatchObject({ own: true, seconds: 0.9, result: "settled", known: true });
+    close(planned[1].pose, [23.4, 0.3, 0]); // (no plan of its own: its target, from where the plan left the robot)
+    expect(planned[1].own).toBeUndefined();
+  });
+
+  it("writes a new motion without async (an FBLib call waits as it is), and its own shapes", () => {
+    const made = newStep("move_to_point", [0, 0, 90], undefined, undefined, null, 12, "fblib");
+    expect(stepValue(made)).toEqual({ move_to_point: [24, 0], timeout: 1600 });
+    expect(stepValue(newStep("move_distance", [0, 0, 90], undefined, undefined, null, 12, "fblib"))).toEqual({ move_distance: 24, timeout: 1600 });
+    expect(stepValue(newStep("move_arc", [0, 0, 0], undefined, undefined, null, 12, "fblib"))).toMatchObject({ move_arc: [12, 24, -24] });
+    expect(stepValue(newStep("move_boomerang", [0, 0, 0], undefined, undefined, null, 12, "fblib"))).toMatchObject({ move_boomerang: [0, 24, 0] });
+    expect(stepValue(fb("swing_to_heading", [90], { side: "right", options: { async: true, tolerance: 3 } }))).toEqual({ swing_to_heading: 90, locked_side: "right", timeout: 1000, tolerance: 3, async: true });
+  });
+
+  it("describes them, saying async only where a motion goes on at once", () => {
+    expect(describe(fb("move_to_point", [24, 0]))).toBe("Move to (24, 0)");
+    expect(describe(fb("move_to_point", [24, 0], { options: { async: true, forwards: false } }))).toBe("Move to (24, 0) · backwards · async");
+    expect(describe(fb("move_distance", [-6]))).toBe("Move 6 in back");
+    expect(describe(fb("move_distance", [6], { options: { forwards: false } }))).toBe("Move 6 in back");
+    expect(describe(fb("move_arc", [48, 24, 18]))).toBe("Arc to (48, 24), radius 18 in counter-clockwise");
+    expect(describe(fb("turn_to_point", [0, 24], { options: { offset: 180, tolerance: 3 } }))).toBe("Turn to face (0, 24) · within 3° · its back to it");
+    expect(describe(fb("move_boomerang", [0, 48, 270], { options: { lead: 0.4 } }))).toBe("Boomerang to (0, 48) facing 270° · lead 0.4");
+    expect(describe(step("move_to_point", [24, 0]))).toBe("Move to (24, 0) · async"); // LemLib's goes on at once
+  });
+
+  it("drags an arc's point and keeps its radius, a boomerang's heading and keeps its point", () => {
+    const made = fbRoute([0, 0, 0], [fb("move_arc", [10, 10, 18]), fb("move_boomerang", [20, 20, 90]), fb("swing_to_heading", [90], { side: "left" })]);
+    expect(dropEdit(made, { grip: { kind: "target", index: 0 }, value: [12, 14] })).toEqual({ op: "set", location: "steps[0].move_arc", value: [12, 14, 18] });
+    expect(dropEdit(made, { grip: { kind: "heading", index: 1 }, value: [45] })).toEqual({ op: "set", location: "steps[1].move_boomerang", value: [20, 20, 45] });
+    expect(dropEdit(made, { grip: { kind: "heading", index: 2 }, value: [45] })).toEqual({ op: "set", location: "steps[2].swing_to_heading", value: 45 });
   });
 });

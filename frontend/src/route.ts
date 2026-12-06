@@ -1,8 +1,9 @@
 // The autonomous maker (PLAN.md 13.2): a route's steps as the server reads them, where each
-// one is planned to end, as LemLib's targets say, and the values the editor writes back.
-// Poses here are LemLib's: x, y (inches) and theta, degrees clockwise from +y.
+// one is planned to end, as its library's targets say, and the values the editor writes back.
+// Poses here are LemLib's: x, y (inches) and theta, degrees clockwise from +y. A route's
+// motions are LemLib's, or FBLib's (`library: fblib`), which has its own (PLAN.md 26.5).
 
-import type { MotionHintInfo, RouteData, RouteDriveInfo, RouteFunctionInfo, RouteStepData } from "./protocol";
+import type { MotionHintInfo, RouteData, RouteDriveInfo, RouteFunctionInfo, RoutePlan, RouteStepData } from "./protocol";
 import type { Limits } from "./trajectory";
 import { planArc, planPath } from "./trajectory";
 
@@ -11,13 +12,26 @@ export type Point = readonly [number, number];
 
 /** LemLib's motions, then vexsim's own (vexsim/motions.hpp): an arc, and a RAMSETE path. */
 export const MOTIONS = ["move_to_point", "move_to_pose", "turn_to_heading", "turn_to_point", "swing_to_heading", "swing_to_point", "move_arc", "ramsete"] as const;
+/** FBLib's motions (a route with `library: fblib`). */
+export const FBLIB_MOTIONS = ["move_to_point", "move_distance", "turn_to_heading", "turn_to_point", "swing_to_heading", "move_arc", "move_boomerang"] as const;
 export const PAUSES = ["wait", "wait_until", "wait_until_done"] as const;
-export type Motion = (typeof MOTIONS)[number];
+export type Library = "lemlib" | "fblib";
+export type Motion = (typeof MOTIONS)[number] | (typeof FBLIB_MOTIONS)[number];
 
-/** Each motion's own key: what it's written with (a point, a pose, a heading, an arc's
- * radius and degrees, or a path's points), and its options in the order its params struct
- * has them (the order they're written in). */
-export const MOTION_INFO: Record<Motion, { target: "point" | "pose" | "heading" | "arc" | "path"; options: readonly string[]; swing?: boolean; wholeSpeeds?: boolean; own?: boolean; title: string }> = {
+/** A motion's own key: what it's written with (a point, a pose, a heading, a distance, an
+ * arc's radius and degrees, FBLib's arc to a point with a radius, or a path's points), and
+ * its options in the order its params struct has them (the order they're written in). */
+export interface MotionInfo {
+  target: "point" | "pose" | "heading" | "distance" | "arc" | "arc_to" | "path";
+  options: readonly string[];
+  swing?: boolean;
+  wholeSpeeds?: boolean;
+  own?: boolean;
+  title: string;
+  call: string; // as code calls it: chassis.moveToPoint
+}
+
+export const MOTION_INFO: Record<(typeof MOTIONS)[number], Omit<MotionInfo, "call">> = {
   move_to_point: { target: "point", options: ["forwards", "max_speed", "min_speed", "early_exit"], title: "Move to a point" },
   move_to_pose: { target: "pose", options: ["forwards", "horizontal_drift", "lead", "max_speed", "min_speed", "early_exit"], title: "Move to a pose" },
   turn_to_heading: { target: "heading", options: ["direction", "max_speed", "min_speed", "early_exit"], wholeSpeeds: true, title: "Turn to a heading" },
@@ -27,6 +41,60 @@ export const MOTION_INFO: Record<Motion, { target: "point" | "pose" | "heading" 
   move_arc: { target: "arc", options: ["forwards", "max_velocity", "max_accel"], own: true, title: "Arc" },
   ramsete: { target: "path", options: ["forwards", "max_velocity", "max_accel", "end_heading"], own: true, title: "RAMSETE path" },
 };
+
+const FB_SPEEDS = ["max_speed", "min_speed", "tolerance"] as const;
+export const FBLIB_MOTION_INFO: Record<(typeof FBLIB_MOTIONS)[number], Omit<MotionInfo, "call">> = {
+  move_to_point: { target: "point", options: ["forwards", ...FB_SPEEDS, "early_exit"], title: "Move to a point" },
+  move_distance: { target: "distance", options: ["forwards", ...FB_SPEEDS, "early_exit"], title: "Move a distance" },
+  turn_to_heading: { target: "heading", options: ["direction", ...FB_SPEEDS], title: "Turn to a heading" },
+  turn_to_point: { target: "point", options: ["direction", ...FB_SPEEDS, "offset"], title: "Turn to face a point" },
+  swing_to_heading: { target: "heading", options: ["direction", ...FB_SPEEDS], swing: true, title: "Swing to a heading" },
+  move_arc: { target: "arc_to", options: ["forwards", ...FB_SPEEDS], title: "Arc to a point" },
+  move_boomerang: { target: "pose", options: ["forwards", ...FB_SPEEDS, "heading_tolerance", "lead", "lead_decay"], title: "Boomerang to a pose" },
+};
+
+/** A library's name, as people write it. */
+export const LIBRARY_TITLE: Record<Library, string> = { lemlib: "LemLib", fblib: "FBLib" };
+
+const camel = (kind: string) => kind.replace(/_([a-z])/g, (_, letter: string) => letter.toUpperCase());
+
+/** `library`'s motions, in the order they're offered. */
+export function motionsOf(library: Library = "lemlib"): readonly Motion[] {
+  return library === "fblib" ? FBLIB_MOTIONS : MOTIONS;
+}
+
+/** What `kind` is among `library`'s motions; null if it isn't one of them. */
+export function motionInfo(kind: string, library: Library = "lemlib"): MotionInfo | null {
+  const table: Record<string, Omit<MotionInfo, "call">> = library === "fblib" ? FBLIB_MOTION_INFO : MOTION_INFO;
+  const info = Object.hasOwn(table, kind) ? table[kind] : null;
+  return info ? { ...info, call: `${info.own ? "motions" : "chassis"}.${camel(kind)}` } : null;
+}
+
+/** A step's motion, in its route's library; null for a pause or a call. */
+export function infoOf(step: Pick<RouteStepData, "kind" | "library">): MotionInfo | null {
+  return motionInfo(step.kind, step.library ?? "lemlib");
+}
+
+/** FBLib's defaults for its options (a tolerance is its motion's own: see `optionDefault`). */
+export const FBLIB_OPTION_DEFAULTS: Record<string, number | boolean | string> = {
+  forwards: true,
+  direction: "shortest",
+  max_speed: 127,
+  min_speed: 0,
+  heading_tolerance: 2,
+  early_exit: 0,
+  lead: 0.5,
+  lead_decay: 0,
+  offset: 0,
+  async: false,
+};
+
+/** What an option a step leaves out is: its library's default. */
+export function optionDefault(step: Pick<RouteStepData, "kind" | "library">, name: string): number | boolean | string {
+  if (step.library !== "fblib") return OPTION_DEFAULTS[name];
+  if (name === "tolerance") return step.kind.startsWith("turn") || step.kind.startsWith("swing") ? 2 : 1; // degrees, or inches
+  return FBLIB_OPTION_DEFAULTS[name];
+}
 
 /** LemLib's defaults for the options (as its params structs have them). */
 export const OPTION_DEFAULTS: Record<string, number | boolean | string> = {
@@ -40,13 +108,14 @@ export const OPTION_DEFAULTS: Record<string, number | boolean | string> = {
   async: true,
 };
 
-export function isMotion(kind: string): kind is Motion {
-  return (MOTIONS as readonly string[]).includes(kind);
+export function isMotion(kind: string, library: Library = "lemlib"): kind is Motion {
+  return motionInfo(kind, library) !== null;
 }
 
-/** Whether `kind` is one of vexsim's own motions, planned on a speed profile. */
-export function isOwn(kind: string): boolean {
-  return isMotion(kind) && !!MOTION_INFO[kind].own;
+/** Whether `kind` is one of vexsim's own motions (on LemLib's chassis), planned on a speed
+ * profile. */
+export function isOwn(kind: string, library: Library = "lemlib"): boolean {
+  return !!motionInfo(kind, library)?.own;
 }
 
 /** A RAMSETE step's points, each (x, y): its target is them one after another. */
@@ -123,6 +192,8 @@ export interface Planned {
   ran: boolean; // its end is where the last run's robot was, which the plan goes on from
   speeds?: number[]; // vexsim's own motions: the speed (in/s) at each point of the path, every 10 ms
   seconds?: number; // and how long it takes
+  own?: boolean; // its end is its library's own plan of it (FBLib's dry run), not the target's geometry
+  result?: string | null; // and how its motion ended there, in the library's word
 }
 
 /** Where each step of `route` is planned to end, and the way there: LemLib's targets for its
@@ -130,20 +201,29 @@ export interface Planned {
  * as they plan, with the `drive` model's limits, and for the team's functions, what their
  * `// vexsim:` comments say. One that doesn't say stays put, unless the last run (`ran`: each
  * step's end in it, or null) says where it ended. */
-export function plan(route: RouteData, functions: readonly RouteFunctionInfo[], track: number, ran: readonly (LemPose | null)[] = [], drive: RouteDriveInfo | null = null): Planned[] {
+export function plan(
+  route: RouteData,
+  functions: readonly RouteFunctionInfo[],
+  track: number,
+  ran: readonly (LemPose | null)[] = [],
+  drive: RouteDriveInfo | null = null,
+  own: RoutePlan | null = null, // the library's own plan of the route as it is (FBLib's dry run of it)
+): Planned[] {
   const byName = new Map(functions.map((f) => [f.name, f]));
   let at: LemPose = route.start;
   return route.steps.map((step, k) => {
     const made = planStep(at, step, byName.get(step.function ?? ""), track, drive);
     let planned: Planned = { ...made, ran: false };
-    if (!made.known && ran[k]) planned = { pose: ran[k]!, path: [], known: false, ran: true };
+    const dry = own?.steps[k];
+    if (dry?.pose) planned = { ...planned, pose: dry.pose, known: true, own: true, seconds: dry.seconds ?? undefined, result: dry.result };
+    else if (!made.known && ran[k]) planned = { pose: ran[k]!, path: [], known: false, ran: true };
     at = planned.pose;
     return planned;
   });
 }
 
 function option(step: RouteStepData, name: string): number | boolean | string {
-  return step.options[name] ?? OPTION_DEFAULTS[name];
+  return step.options[name] ?? optionDefault(step, name);
 }
 
 /** One step from `at`: where it ends and the way there. */
@@ -152,6 +232,10 @@ export function planStep(at: LemPose, step: RouteStepData, fn: RouteFunctionInfo
   const forwards = option(step, "forwards") !== false;
   const facing = (to: Point, from: Point = here) => (Math.hypot(to[0] - from[0], to[1] - from[1]) < NEAR ? at[2] : wrap360(bearing(from, to) + (forwards ? 0 : 180)));
   const [a, b, c] = step.target;
+  if (step.library === "fblib") {
+    const made = planFblib(at, step, track);
+    if (made) return made;
+  }
   switch (step.kind) {
     case "move_to_point": {
       const to: Point = [a, b];
@@ -185,6 +269,50 @@ export function planStep(at: LemPose, step: RouteStepData, fn: RouteFunctionInfo
       return { pose: at, path: [], known: false };
     default: // the pauses
       return { pose: at, path: [], known: true };
+  }
+}
+
+/** One of FBLib's motions from `at`, where its target's geometry differs from LemLib's of the
+ * same name (null: it doesn't). A distance is along the heading (back, if negative or told
+ * to drive backwards); a turn to a point ends `offset` degrees clockwise of it; an arc goes to
+ * its point round a circle of its radius through both (the shorter way; counter-clockwise for
+ * a positive radius), ending along the circle; a boomerang is LemLib's move to a pose. */
+function planFblib(at: LemPose, step: RouteStepData, track: number): Omit<Planned, "ran"> | null {
+  const here: Point = [at[0], at[1]];
+  const forwards = option(step, "forwards") !== false;
+  const [a, b, c] = step.target;
+  switch (step.kind) {
+    case "move_distance": {
+      const travel = a * (forwards ? 1 : -1);
+      const [dx, dy] = ahead(at[2]);
+      const to: Point = [at[0] + dx * travel, at[1] + dy * travel];
+      return { pose: [to[0], to[1], at[2]], path: [here, to], known: true };
+    }
+    case "turn_to_point": {
+      const away = Math.hypot(a - at[0], b - at[1]) < NEAR;
+      return { pose: [at[0], at[1], away ? at[2] : wrap360(bearing(here, [a, b]) + Number(option(step, "offset")))], path: [], known: true };
+    }
+    case "move_arc": {
+      const chord = Math.hypot(a - at[0], b - at[1]);
+      if (chord < NEAR) return { pose: at, path: [], known: true };
+      if (Math.abs(c) < 1e-3) return planStep(at, { ...step, kind: "move_to_point", library: "lemlib", target: [a, b] }, undefined, track);
+      const half = chord / 2;
+      const radius = Math.max(Math.abs(c), half);
+      const high = Math.sqrt(Math.max(radius * radius - half * half, 0));
+      const side = c >= 0 ? 1 : -1; // counter-clockwise: the center is left of the way there
+      const [ux, uy] = [(a - at[0]) / chord, (b - at[1]) / chord];
+      const center: Point = [(at[0] + a) / 2 - side * high * uy, (at[1] + b) / 2 + side * high * ux];
+      const sweep = 2 * Math.asin(Math.min(1, half / radius)) / DEG; // degrees round the circle
+      const way = arc(here, center, -side * sweep);
+      // along the circle where it ends: a quarter turn on from the line out from the center
+      const out = Math.atan2(b - center[1], a - center[0]) / DEG;
+      const along = out + side * 90 + (forwards ? 0 : 180); // counter-clockwise from +x
+      return { pose: [a, b, wrap360(90 - along)], path: [...way.slice(0, -1), [a, b]], known: true };
+    }
+    case "move_boomerang":
+      return { pose: [a, b, wrap360(c)], path: boomerang(here, [a, b, c], Number(option(step, "lead")), forwards), known: true };
+    default:
+      return null;
   }
 }
 
@@ -286,9 +414,10 @@ export function stepValue(step: RouteStepData): StepValue {
     return { call: step.function, ...args };
   }
   if (step.kind === "wait" || step.kind === "wait_until") return { [step.kind]: step.target[0] };
-  if (!isMotion(step.kind)) return { wait: 0 };
-  const info = MOTION_INFO[step.kind];
-  const target = info.target === "heading" ? step.target[0] : info.target === "path" ? pointsOf(step).map((p) => [...p]) : [...step.target];
+  const info = infoOf(step);
+  if (!info) return { wait: 0 };
+  const single = info.target === "heading" || info.target === "distance";
+  const target = single ? step.target[0] : info.target === "path" ? pointsOf(step).map((p) => [...p]) : [...step.target];
   const value: Record<string, unknown> = { [step.kind]: target };
   if (info.swing) value.locked_side = step.side ?? "left";
   value.timeout = step.timeout ?? 1000;
@@ -300,7 +429,7 @@ export function stepValue(step: RouteStepData): StepValue {
  * the more it turns, or for one of vexsim's own, half a second more than its plan takes
  * (milliseconds, in hundreds). */
 export function timeoutFor(step: RouteStepData, at: LemPose, track = 12, drive: RouteDriveInfo | null = null): number {
-  if (isOwn(step.kind)) {
+  if (isOwn(step.kind, step.library ?? "lemlib")) {
     const seconds = planStep(at, step, undefined, track, drive).seconds ?? 0;
     return Math.max(800, Math.ceil((seconds + 0.5) * 10) * 100);
   }
@@ -316,15 +445,26 @@ export function timeoutFor(step: RouteStepData, at: LemPose, track = 12, drive: 
  * right). A motion waits until it's done (LemLib's default is to go on at once), so the route
  * runs as it's drawn, one step after another. Its timeout fits its plan (vexsim's own motions
  * plan with the `drive` model's limits, `track` inches across). */
-export function newStep(kind: string, at: LemPose, fn?: RouteFunctionInfo, target?: number[], drive: RouteDriveInfo | null = null, track = 12): RouteStepData {
-  const base: RouteStepData = { kind, target: [], timeout: null, side: null, options: {}, function: null, args: {}, label: kind };
+export function newStep(kind: string, at: LemPose, fn?: RouteFunctionInfo, target?: number[], drive: RouteDriveInfo | null = null, track = 12, library: Library = "lemlib"): RouteStepData {
+  const base: RouteStepData = { kind, library, target: [], timeout: null, side: null, options: {}, function: null, args: {}, label: kind };
   const [dx, dy] = ahead(at[2]);
   const [rx, ry] = rightOf(at[2]);
   const round = (v: number) => Math.round(v * 10) / 10;
   const motion = (made: RouteStepData): RouteStepData => {
-    const step = { ...made, target: target ?? made.target, options: { async: false } };
-    return { ...step, timeout: isOwn(kind) ? timeoutFor(step, at, track, drive) : timeoutFor(step, at) };
+    // (an FBLib call waits for its motion as it is; LemLib's has to be told to)
+    const step: RouteStepData = { ...made, target: target ?? made.target, options: library === "fblib" ? {} : { async: false } };
+    return { ...step, timeout: isOwn(kind, library) ? timeoutFor(step, at, track, drive) : timeoutFor(step, at, track) };
   };
+  if (library === "fblib") {
+    switch (kind) {
+      case "move_distance":
+        return motion({ ...base, target: [24] });
+      case "move_arc": // to a point ahead and to the right, round a 24 in circle
+        return motion({ ...base, target: [round(at[0] + dx * 24 + rx * 12), round(at[1] + dy * 24 + ry * 12), -24] });
+      case "move_boomerang":
+        return motion({ ...base, target: [round(at[0] + dx * 24), round(at[1] + dy * 24), round(at[2])] });
+    }
+  }
   switch (kind) {
     case "move_to_point":
     case "turn_to_point":
@@ -361,25 +501,41 @@ export function describe(step: RouteStepData): string {
   const n = (v: number) => String(Number(v.toFixed(2)));
   const extras: string[] = [];
   const opt = step.options;
-  if (opt.forwards === false) extras.push("backwards");
+  if (opt.forwards === false && step.kind !== "move_distance") extras.push("backwards");
   if (opt.max_speed !== undefined) extras.push(`max ${opt.max_speed}`);
   if (opt.min_speed !== undefined) extras.push(`min ${opt.min_speed}`);
   if (opt.early_exit !== undefined) extras.push(`exit ${opt.early_exit} early`);
   if (opt.lead !== undefined) extras.push(`lead ${opt.lead}`);
   if (opt.horizontal_drift !== undefined) extras.push(`drift ${opt.horizontal_drift}`);
-  if (opt.direction !== undefined && opt.direction !== "auto") extras.push(String(opt.direction));
+  if (opt.direction !== undefined && opt.direction !== "auto" && opt.direction !== "shortest") extras.push(String(opt.direction));
   if (opt.max_velocity !== undefined) extras.push(`max ${opt.max_velocity} in/s`);
   if (opt.max_accel !== undefined) extras.push(`accel ${opt.max_accel} in/s²`);
   if (opt.end_heading !== undefined) extras.push(`ends facing ${opt.end_heading}°`);
-  if (isMotion(step.kind)) extras.push(opt.async === false ? "waits" : "async");
+  const fblib = step.library === "fblib";
+  if (opt.tolerance !== undefined) extras.push(`within ${opt.tolerance}${step.kind.startsWith("turn") || step.kind.startsWith("swing") ? "°" : " in"}`);
+  if (opt.heading_tolerance !== undefined) extras.push(`heading within ${opt.heading_tolerance}°`);
+  if (opt.lead_decay !== undefined) extras.push(`lead decay ${opt.lead_decay}`);
+  if (opt.offset !== undefined && opt.offset !== 0) extras.push(opt.offset === 180 ? "its back to it" : `${opt.offset}° clockwise of it`);
+  // a motion goes on at once (LemLib's way) or waits (FBLib's): said where it's the other
+  if (infoOf(step)) {
+    if (fblib) opt.async === true && extras.push("async");
+    else extras.push(opt.async === false ? "waits" : "async");
+  }
   const [a, b, c] = step.target;
   let head: string;
+  if (fblib && step.kind === "move_arc") return [`Arc to (${n(a)}, ${n(b)}), radius ${n(Math.abs(c))} in ${c < 0 ? "clockwise" : "counter-clockwise"}`, ...extras].join(" · ");
   switch (step.kind) {
     case "move_to_point":
       head = `Move to (${n(a)}, ${n(b)})`;
       break;
     case "move_to_pose":
       head = `Move to (${n(a)}, ${n(b)}) facing ${n(c)}°`;
+      break;
+    case "move_boomerang":
+      head = `Boomerang to (${n(a)}, ${n(b)}) facing ${n(c)}°`;
+      break;
+    case "move_distance":
+      head = `Move ${n(Math.abs(a))} in ${a < 0 !== (opt.forwards === false) ? "back" : "ahead"}`;
       break;
     case "turn_to_heading":
       head = `Turn to ${n(a)}°`;
@@ -454,8 +610,10 @@ export function withDrag(route: RouteData, dragged: Dragged | null): RouteData {
   const steps = route.steps.map((step, i) => {
     if (i !== grip.index) return step;
     if (grip.kind === "waypoint") return { ...step, target: step.target.map((v, k) => (k === 2 * grip.point ? a : k === 2 * grip.point + 1 ? b : v)) };
-    if (grip.kind === "target") return { ...step, target: step.kind === "move_to_pose" ? [a, b, step.target[2]] : [a, b] };
-    return { ...step, target: step.kind === "move_to_pose" ? [step.target[0], step.target[1], a] : [a] };
+    // (a pose keeps its heading as its point moves, and FBLib's arc its radius)
+    const three = step.target.length === 3;
+    if (grip.kind === "target") return { ...step, target: three ? [a, b, step.target[2]] : [a, b] };
+    return { ...step, target: three ? [step.target[0], step.target[1], a] : [a] };
   });
   return { ...route, steps };
 }
@@ -467,7 +625,7 @@ export function dropEdit(route: RouteData, dragged: Dragged): { op: "set"; locat
   if (grip.kind === "start" || grip.kind === "start-heading") return { op: "set", location: "start", value: [...moved.start] };
   const step = moved.steps[grip.index];
   if (grip.kind === "waypoint") return { op: "set", location: `steps[${grip.index}].ramsete[${grip.point}]`, value: [...pointsOf(step)[grip.point]] };
-  const value = step.kind === "turn_to_heading" || step.kind === "swing_to_heading" ? step.target[0] : [...step.target];
+  const value = infoOf(step)?.target === "heading" ? step.target[0] : [...step.target];
   return { op: "set", location: `steps[${grip.index}].${step.kind}`, value };
 }
 

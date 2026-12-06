@@ -100,16 +100,25 @@ class CppProgram:
         env: dict[str, str] | None = None,
         routine: str | None = None,
         route: str | None = None,
+        route_library: str = "lemlib",
+        plan: bool = False,
     ):
         """``routine``: the routine to run in place of the one autonomous() calls
         (routines.py). ``route``: a route build's route, as its runner reads it
-        (app/routes.py's ``runner_input``); ``route_record`` then says how it went."""
+        (app/routes.py's ``runner_input``); ``route_record`` then says how it went.
+        ``route_library``: whose motions the route's are; FBLib's runs where the code runs
+        its routine, and its motions come by FBLib's own reports of them. ``plan``: have the
+        runner plan the route (FBLib's dry run of it) in place of running it."""
         self.executable = Path(executable)
         self.env = env
         self.routine = routine
         self.routine_ran = False  # the switch said it ran it
         self.route = route
-        self.route_record = RouteRecord() if route is not None else None
+        self.route_library = route_library
+        self.plan = plan
+        self.route_record = (
+            RouteRecord(reported=route_library == "fblib") if route is not None else None
+        )
         self.autonomous_us: int | None = None  # when the autonomous period started
         self._route_file: Path | None = None
         self.name = name or self.executable.parent.name
@@ -177,6 +186,8 @@ class CppProgram:
                 file.write(self.route)
             self._route_file = Path(name)
             env[runner.ENV] = name
+            if self.plan:
+                env[runner.PLAN_ENV] = "1"
         self.host = RobotHost(
             self.executable,
             devices,
@@ -205,8 +216,16 @@ class CppProgram:
     def phase_over(self, name: str) -> None:
         """A competition function returned, or its period ended."""
         record = self.route_record
-        if name == "autonomous" and record is not None and record.started is None and self.sim:
-            if record.error is None and not self.routine_ran:
+        begun = record is not None and (record.started is not None or record.plan_steps)
+        if name == "autonomous" and record is not None and not begun and self.sim:
+            if record.error is None and record.reported and not record.planned:
+                record.error = (
+                    "autonomous() didn't run the route: FBLib's AutonSelector::runSelected() "
+                    "runs it in the routine's place, as does FBLIB::simulator::runRoute() (an "
+                    "FBLib from before it could has neither)"
+                )
+                self.sim.log(f"vexsim: {record.error}")
+            elif record.error is None and not record.reported and not self.routine_ran:
                 record.error = (
                     f"autonomous() didn't call a routine from {routines.AUTON_HEADER} that vexsim "
                     "can switch, so the route didn't run"
@@ -346,6 +365,20 @@ class CppProgram:
             sim.reported_pose = Pose(x, y, 90.0 - theta)
         for event in reply.motions:  # (after the pose: what the code thought as it said so)
             sim.motions.read(event)
+            record = self.route_record
+            if record is not None and record.reported:
+                true = Pose.from_si(sim.robot.pose)
+                thought = sim.reported_pose
+                now = sim.motions.moment()
+                record.motion_event(
+                    event,
+                    (now_us - (self.autonomous_us or 0)) / 1e6,
+                    (true.x, true.y, (90.0 - true.heading) % 360.0),
+                    None
+                    if thought is None
+                    else (thought.x, thought.y, (90.0 - thought.heading) % 360.0),
+                    (now.speed_in_s, now.yaw_deg_s),
+                )
         for command in reply.drawings:
             sim.drawings.apply(command)
         for name, present in reply.elements:  # (phase 25.6: if the field lets it change)

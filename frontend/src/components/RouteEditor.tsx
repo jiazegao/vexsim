@@ -4,8 +4,8 @@ import { api } from "../api";
 import { spanRange } from "../configdoc";
 import { isActive, useJob } from "../jobs";
 import type { RouteCheck, RouteDriveInfo, RouteEdit, RouteFile, RouteFunctionInfo, RouteParamInfo, RouteRun, RoutesExport, RouteStepData, TextSpan, WorkspaceInfo } from "../protocol";
-import type { Dragged, LemPose, Motion, Planned, Point, StepValue } from "../route";
-import { ahead, bearing, copiedSteps, copySteps, describe, dropEdit, isMotion, isOwn, MOTION_INFO, newStep, OPTION_DEFAULTS, plan, pointsOf, relativePath, stepValue, withDrag } from "../route";
+import type { Dragged, LemPose, Library, Motion, Planned, Point, StepValue } from "../route";
+import { ahead, bearing, copiedSteps, copySteps, describe, dropEdit, infoOf, isOwn, LIBRARY_TITLE, motionInfo, newStep, optionDefault, plan, pointsOf, relativePath, stepValue, withDrag } from "../route";
 import type { StepOption } from "../stepsearch";
 import { stepOptions } from "../stepsearch";
 import { ExportDialog } from "./ExportDialog";
@@ -16,7 +16,11 @@ import { YamlEditor } from "./YamlEditor";
 
 const CHECK_DELAY_MS = 250; // after the last keystroke
 const RUN_DELAY_MS = 600; // after the last edit: then the route runs headless
-const FIELD_TOOLS: readonly Motion[] = ["move_to_point", "move_to_pose", "turn_to_point", "swing_to_point", "ramsete"];
+// The motions a click on the field adds a step of, there: LemLib's (and vexsim's own), FBLib's
+const FIELD_TOOLS: Record<Library, readonly Motion[]> = {
+  lemlib: ["move_to_point", "move_to_pose", "turn_to_point", "swing_to_point", "ramsete"],
+  fblib: ["move_to_point", "move_boomerang", "move_arc", "turn_to_point"],
+};
 
 interface Checked {
   text: string; // the text this is the check of
@@ -138,14 +142,18 @@ export function RouteEditor(props: {
   const simulated = run?.text === text ? run.result : null;
   const running = isActive(job.job?.state) && runFor.current === text;
 
-  // the plan: each step's end as LemLib's targets say, following a drag as it goes
+  // the plan: each step's end as its library's targets say, following a drag as it goes. An
+  // FBLib route's run brings FBLib's own plan of it (its dry run of the steps), which is the
+  // plan from then on, until the route changes.
   const ran = useMemo(() => simulated?.steps.map((s) => (s.pose ? ([...s.pose] as unknown as LemPose) : null)) ?? [], [simulated]);
   const drawn = useMemo(() => (route ? withDrag(route, dragged) : null), [route, dragged]);
   const track = shown?.track ?? 12;
   const drive = shown?.drive ?? null;
-  const planned = useMemo(() => (drawn ? plan(drawn, functions, track, ran, drive) : []), [drawn, functions, track, ran, drive]);
+  const library: Library = route?.library ?? "lemlib";
+  const own = dragged ? null : (simulated?.plan ?? null);
+  const planned = useMemo(() => (drawn ? plan(drawn, functions, track, ran, drive, own) : []), [drawn, functions, track, ran, drive, own]);
   const marks = useMemo(() => marksOf(planned, shown?.preview ?? null), [planned, shown]);
-  const options = useMemo(() => stepOptions(functions, shown?.more_functions ?? []), [functions, shown]);
+  const options = useMemo(() => stepOptions(functions, shown?.more_functions ?? [], library), [functions, shown, library]);
 
   useEffect(() => {
     if (selected !== null && selected >= steps.length) setSelected(steps.length ? steps.length - 1 : null);
@@ -174,7 +182,7 @@ export function RouteEditor(props: {
     return made;
   };
   const set = (location: string, value: unknown, done: string | null = null) => change([{ op: "set", location, value }], done).catch(() => {});
-  /** An option back to LemLib's default: taken out (if it's written). */
+  /** An option back to its library's default: taken out (if it's written). */
   const unset = (index: number, key: string) => {
     if (!(key in (steps[index]?.options ?? {})) && !(key in (steps[index]?.args ?? {}))) return;
     change([{ op: "remove", location: `steps[${index}].${key}` }]).catch(() => {});
@@ -191,7 +199,7 @@ export function RouteEditor(props: {
   const afterSelected = () => (selected === null ? steps.length : selected + 1);
   const addKind = (kind: string, fn?: RouteFunctionInfo) => {
     const at = afterSelected();
-    const step = newStep(kind, before(at), fn, undefined, drive, track);
+    const step = newStep(kind, before(at), fn, undefined, drive, track, library);
     insert(stepValue(step), at, `Added step ${at + 1}: ${describe(step)}.`);
   };
   /** A step picked in "Add a step": a function from a header the route doesn't list yet
@@ -207,7 +215,7 @@ export function RouteEditor(props: {
     const add = !route?.functions.includes(header) && !headersAdding.current.has(header);
     if (add) headersAdding.current.add(header);
     const at = afterSelected();
-    const step = newStep("call", before(at), option.fn);
+    const step = newStep("call", before(at), option.fn, undefined, null, track, library);
     const edits: RouteEdit[] = [
       ...(add ? [{ op: "add" as const, location: "functions", value: header }] : []),
       { op: "insert", location: `steps[${at}]`, value: stepValue(step) },
@@ -219,8 +227,11 @@ export function RouteEditor(props: {
   const addAt = (kind: Motion, point: Point) => {
     const at = afterSelected();
     const from = before(at);
-    const target = kind === "move_to_pose" ? [point[0], point[1], Math.round(bearing([from[0], from[1]], point))] : [point[0], point[1]];
-    const step = newStep(kind, from, undefined, target, drive, track);
+    // a pose faces the way there; FBLib's arc bends round a circle as wide as it is far
+    const shape = motionInfo(kind, library)?.target;
+    const far = Math.hypot(point[0] - from[0], point[1] - from[1]);
+    const third = shape === "pose" ? [Math.round(bearing([from[0], from[1]], point))] : shape === "arc_to" ? [-Math.max(6, Math.round(far))] : [];
+    const step = newStep(kind, from, undefined, [point[0], point[1], ...third], drive, track, library);
     insert(stepValue(step), at, `Added step ${at + 1}: ${describe(step)}.`);
   };
   const remove = (index: number) =>
@@ -511,7 +522,9 @@ export function RouteEditor(props: {
                               {end?.ended_s != null ? ` ${end.ended_s.toFixed(2)} s` : ""}
                               {off != null ? ` · ${off.toFixed(1)} in off` : ""}
                               {end?.timed_out ? <span className="bad" title="It used up its timeout"> ⏱</span> : null}
+                              {end?.result && !end.timed_out && end.result !== "settled" ? <span className={GAVE_UP.includes(end.result) ? "bad" : "muted"} title={`How ${LIBRARY_TITLE[library]} says its motion ended`}> {end.result}</span> : null}
                               {end?.ended_s == null && planned[i]?.seconds != null ? <span className="muted" title="How long its plan takes"> {planned[i].seconds!.toFixed(2)} s planned</span> : null}
+                              {planned[i]?.own && planned[i].result && GAVE_UP.includes(planned[i].result!) ? <span className="bad" title={`${LIBRARY_TITLE[library]}'s own dry run of this step ends ${planned[i].result}, on an ideal drive: it doesn't reach its target as it is`}> plan: {planned[i].result}</span> : null}
                             </span>
                           </div>
                           {i === selected && (
@@ -548,9 +561,9 @@ export function RouteEditor(props: {
             <button type="button" className={`small${tool === null ? " on" : ""}`} aria-pressed={tool === null} onClick={() => setTool(null)} data-testid="tool-select" title="Select a step by its number; drag the start, and the selected step's target and heading">
               Select
             </button>
-            {FIELD_TOOLS.map((kind) => (
-              <button key={kind} type="button" className={`small${tool === kind ? " on" : ""}`} aria-pressed={tool === kind} onClick={() => setTool(tool === kind ? null : kind)} data-testid={`tool-${kind}`} title={`Click the field: a "${MOTION_INFO[kind].title.toLowerCase()}" step there`}>
-                {MOTION_INFO[kind].title}
+            {FIELD_TOOLS[library].map((kind) => (
+              <button key={kind} type="button" className={`small${tool === kind ? " on" : ""}`} aria-pressed={tool === kind} onClick={() => setTool(tool === kind ? null : kind)} data-testid={`tool-${kind}`} title={`Click the field: a "${motionInfo(kind, library)?.title.toLowerCase()}" step there`}>
+                {motionInfo(kind, library)?.title}
               </button>
             ))}
             <span className="view-switch route-mirror" role="group" aria-label="Mirror">
@@ -573,6 +586,7 @@ export function RouteEditor(props: {
             run={simulated}
             stale={stale}
             tool={tool}
+            toolTitle={tool ? (motionInfo(tool, library)?.title ?? null) : null}
             onSelect={setSelected}
             onDrag={(d) => d && setDragged(d)}
             onDrop={dropped}
@@ -587,7 +601,7 @@ export function RouteEditor(props: {
                   ? simulated.error
                     ? `Simulated: ${simulated.error}`
                     : simulated.finished && ends != null
-                      ? `Simulated: done ${ends.toFixed(2)} s into the ${simulated.period_s} s autonomous period${ends > simulated.period_s ? " (too long!)" : ""}`
+                      ? `Simulated: done ${ends.toFixed(2)} s into the ${simulated.period_s} s autonomous period${ends > simulated.period_s ? " (too long!)" : ""}${planNote(simulated, library)}`
                       : "Simulated: some steps didn't end"
                   : errors
                     ? "It runs once its errors are fixed."
@@ -746,7 +760,7 @@ function RouteHead(props: {
           ))}
         </select>
       </Row>
-      {props.check.drive && route.steps.some((step) => isOwn(step.kind)) && <DriveModel route={route.drive ?? {}} drive={props.check.drive} onSet={props.onSet} onRemove={props.onRemove} />}
+      {props.check.drive && route.steps.some((step) => isOwn(step.kind, step.library ?? "lemlib")) && <DriveModel route={route.drive ?? {}} drive={props.check.drive} onSet={props.onSet} onRemove={props.onRemove} />}
       <details className="route-headers" open={route.functions.length === 0 && props.check.headers.length > 0}>
         <summary className="small">
           The team's functions: {route.functions.length ? route.functions.map((h) => h.split("/").at(-1)).join(", ") : "none yet"}
@@ -794,6 +808,31 @@ function DriveModel(props: { route: Record<string, number>; drive: RouteDriveInf
   );
 }
 
+// How a motion's own word says it ended short of what it was asked (FBLib's)
+const GAVE_UP: readonly string[] = ["stopped", "stalled", "timeout", "cancelled"];
+// The turn a direction left out makes, as its option's own value in the form
+const SHORT_WAY = "";
+const LABELS: Record<string, string> = {
+  max_speed: "Max speed",
+  min_speed: "Min speed",
+  early_exit: "Exit early",
+  lead: "Lead",
+  horizontal_drift: "Drift",
+  tolerance: "Tolerance",
+  heading_tolerance: "Heading tolerance",
+  lead_decay: "Lead decay",
+  offset: "Offset",
+};
+const UNITS: Record<string, string> = { heading_tolerance: "°", offset: "° clockwise", early_exit: "in" };
+
+/** What an FBLib route's run says of FBLib's own plan of it, for the line under the field. */
+function planNote(run: RouteRun, library: Library): string {
+  const plan = run.plan;
+  if (!plan) return "";
+  if (plan.error) return ` · ${LIBRARY_TITLE[library]}'s own plan: ${plan.error}`;
+  return plan.seconds != null ? ` · ${LIBRARY_TITLE[library]}'s own plan (dotted): ${plan.seconds.toFixed(2)} s of motion` : "";
+}
+
 /** The selected step's form: everything it says, each written in place as it changes. */
 function StepForm(props: {
   step: RouteStepData;
@@ -814,10 +853,13 @@ function StepForm(props: {
   const { step, index } = props;
   const id = (key: string) => `step-${index}-${key}`;
   let body: ReactNode = null;
-  if (isMotion(step.kind)) {
-    const info = MOTION_INFO[step.kind];
+  const info = infoOf(step);
+  const fblib = step.library === "fblib";
+  const title = LIBRARY_TITLE[step.library ?? "lemlib"];
+  if (info) {
     const target = step.target;
-    const setTarget = (i: number, value: number | null) => value !== null && props.onSet(info.target === "heading" ? step.kind : `${step.kind}[${i}]`, value);
+    const single = info.target === "heading" || info.target === "distance"; // written as one number
+    const setTarget = (i: number, value: number | null) => value !== null && props.onSet(single ? step.kind : `${step.kind}[${i}]`, value);
     const option = (key: string) => step.options[key];
     const drive = props.drive;
     // vexsim's own motions' options: what one left empty is, and as its box shows it
@@ -827,7 +869,7 @@ function StepForm(props: {
       end_heading: ["Ends facing", "°", "the way the path goes (degrees clockwise from +y)", "auto"],
     };
     const number = (key: string, label: string, whole = false) => {
-      const [, unit, empty, shown] = owned[key] ?? [label, "", `LemLib's ${OPTION_DEFAULTS[key]}`, String(OPTION_DEFAULTS[key])];
+      const [, unit, empty, shown] = owned[key] ?? [label, UNITS[key] ?? "", `${title}'s ${optionDefault(step, key)}`, String(optionDefault(step, key))];
       return (
         <Row label={label} key={key} unit={unit}>
           <NumberBox
@@ -880,6 +922,22 @@ function StepForm(props: {
             </Row>
           </>
         )}
+        {info.target === "distance" && (
+          <Row label="Distance" unit="in">
+            <NumberBox value={target[0]} label="Distance (inches along its heading; negative: backwards)" onCommit={(v) => setTarget(0, v)} testid={id("distance")} />
+          </Row>
+        )}
+        {info.target === "arc_to" && (
+          <>
+            <Row label="Point" unit="in">
+              <NumberBox value={target[0]} label="x (in)" onCommit={(v) => setTarget(0, v)} testid={id("x")} />
+              <NumberBox value={target[1]} label="y (in)" onCommit={(v) => setTarget(1, v)} testid={id("y")} />
+            </Row>
+            <Row label="Radius" unit="in">
+              <NumberBox value={target[2]} label="Radius (inches; positive bends counter-clockwise, negative clockwise)" onCommit={(v) => setTarget(2, v)} testid={id("radius")} />
+            </Row>
+          </>
+        )}
         {(info.target === "point" || info.target === "pose" || info.target === "heading") && (
           <Row label={info.target === "heading" ? "Heading" : info.target === "pose" ? "Pose" : "Point"} unit={info.target === "heading" ? "°" : "in"}>
             {info.target !== "heading" && (
@@ -915,26 +973,43 @@ function StepForm(props: {
           if (key === "direction")
             return (
               <Row label="Turns" key={key}>
-                <select value={String(option(key) ?? "auto")} onChange={(e) => (e.target.value === "auto" ? props.onUnset(key) : props.onSet(key, e.target.value))} data-testid={id(key)} aria-label="Turns">
-                  <option value="auto">the short way (auto)</option>
+                <select
+                  value={option(key) === "cw" || option(key) === "ccw" ? String(option(key)) : SHORT_WAY /* (left out, or written as the library's own word for it) */}
+                  onChange={(e) => (e.target.value === SHORT_WAY ? props.onUnset(key) : props.onSet(key, e.target.value))}
+                  data-testid={id(key)}
+                  aria-label="Turns"
+                >
+                  <option value={SHORT_WAY}>the short way ({fblib ? "shortest" : "auto"})</option>
                   <option value="cw">clockwise</option>
                   <option value="ccw">counter-clockwise</option>
                 </select>
               </Row>
             );
-          const labels: Record<string, string> = { max_speed: "Max speed", min_speed: "Min speed", early_exit: "Exit early", lead: "Lead", horizontal_drift: "Drift", ...Object.fromEntries(Object.entries(owned).map(([k, v]) => [k, v[0]])) };
+          const labels: Record<string, string> = { ...LABELS, ...Object.fromEntries(Object.entries(owned).map(([k, v]) => [k, v[0]])) };
           return number(key, labels[key] ?? key, (key === "max_speed" || key === "min_speed") && !!info.wholeSpeeds);
         })}
         <Row label="Then">
-          <select value={option("async") === false ? "wait" : "go"} onChange={(e) => (e.target.value === "wait" ? props.onSet("async", false) : props.onUnset("async"))} data-testid={id("async")} aria-label="Then">
+          {/* (LemLib's call goes on at once unless told to wait; FBLib's waits unless told to go on) */}
+          <select
+            value={(option("async") ?? !fblib) ? "go" : "wait"}
+            onChange={(e) => ((e.target.value === "go") === !fblib ? props.onUnset("async") : props.onSet("async", e.target.value === "go"))}
+            data-testid={id("async")}
+            aria-label="Then"
+          >
             <option value="go">goes on at once (async)</option>
             <option value="wait">waits until it's done</option>
           </select>
         </Row>
-        {seconds != null && (
+        {seconds != null && !props.planned?.own && (
           <p className={`small ${short ? "bad" : "muted"}`} data-testid={id("plan")}>
             Its plan takes {seconds.toFixed(2)} s
             {short ? `: more than its timeout, which would stop it short (make the timeout ${Math.ceil((seconds + 0.5) * 10) * 100} ms or more)` : ", and it's over when the plan is."}
+          </p>
+        )}
+        {props.planned?.own && (
+          <p className={`small ${props.planned.result && GAVE_UP.includes(props.planned.result) ? "bad" : "muted"}`} data-testid={id("plan")}>
+            {title}'s own dry run of it (an ideal drive) ends {props.planned.result ?? "it"}
+            {seconds != null ? ` after ${seconds.toFixed(2)} s` : ""} at ({props.planned.pose[0].toFixed(1)}, {props.planned.pose[1].toFixed(1)}) facing {props.planned.pose[2].toFixed(0)}°.
           </p>
         )}
       </>

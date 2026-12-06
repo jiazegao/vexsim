@@ -501,13 +501,15 @@ def build_project(
     log: Callable[[str], None] | None = None,
     route: Sequence[str] | None = None,
     motions: bool = False,
+    route_library: str = "lemlib",
 ) -> BuildResult:
     """Build (incrementally) a PROS 4 project; returns the robot host executable.
 
     ``route``: a route build (bridge/runner.py), with the team's functions from these headers
-    (relative to the project). It shares the project's objects with its other builds, and
-    has an executable of its own. ``motions``: with vexsim's own motions (vexsim/motions.hpp)
-    compiled in, as a route build has them, unless the project has its own copy."""
+    (relative to the project), its runner the one for ``route_library``'s motions. It shares
+    the project's objects with its other builds, and has an executable of its own.
+    ``motions``: with vexsim's own motions (vexsim/motions.hpp) compiled in, as a route build
+    has them, unless the project has its own copy."""
     start = time.perf_counter()
     project = Path(project).resolve()
     if not is_pros_project(project):
@@ -563,14 +565,17 @@ def build_project(
     flags_key = _digest(tc.cxx, tc.version_text, *opt, *map(str, includes), *DEFINES)
 
     generated = out / "generated"
-    runner = _runner_parts(project, list(route), lemlib_version) if route is not None else None
+    runner = None
+    if route is not None:
+        runner = _runner_parts(project, list(route), lemlib_version, route_library)
     _generate_assets(project, generated / "vexsim_assets.cpp")
     sources.append(generated / "vexsim_assets.cpp")
     if lemlib_version:
         _write_if_changed(generated / "vexsim_lemlib_pose.cpp", LEMLIB_POSE_SOURCE)
         sources.append(generated / "vexsim_lemlib_pose.cpp")
     own = (project / "src" / "vexsim" / "motions.cpp").is_file()
-    if (runner is not None or motions) and lemlib_version and not own:
+    lemlib_runner = runner is not None and runner.library == "lemlib"
+    if (lemlib_runner or motions) and lemlib_version and not own:
         _write_if_changed(generated / "vexsim_motions.cpp", MOTIONS_SOURCE.read_text("utf-8"))
         sources.append(generated / "vexsim_motions.cpp")  # (unless the project has its own)
 
@@ -716,23 +721,29 @@ class _Runner:
     headers: list[str]
     functions: object  # functions.Functions
     chassis: object  # runner.Chassis
+    library: str = "lemlib"  # whose motions the route's are: lemlib or fblib
 
 
-def _runner_parts(project: Path, headers: list[str], lemlib_version: str | None) -> _Runner:
+def _runner_parts(
+    project: Path, headers: list[str], lemlib_version: str | None, library: str = "lemlib"
+) -> _Runner:
     """What a route build's runner (bridge/runner.py) is made of; raises BuildError when
     there's no runner to make."""
     from vexsim.bridge.functions import find_functions
-    from vexsim.bridge.runner import find_chassis
+    from vexsim.bridge.runner import find_chassis, library_missing
 
-    if not lemlib_version:
-        raise BuildError(f"a route runs LemLib's motions, and {project.name} doesn't use LemLib")
-    chassis = find_chassis(project)
+    missing = library_missing(project, library)
+    if missing or (library == "lemlib" and not lemlib_version):
+        raise BuildError(
+            missing or f"a route runs LemLib's motions, and {project.name} doesn't use LemLib"
+        )
+    chassis = find_chassis(project, library)
     if isinstance(chassis, str):
         raise BuildError(chassis)
     functions = find_functions(project, headers)
     if functions.missing:
         raise BuildError(f"{project.name} has no {', '.join(functions.missing)}")
-    return _Runner(project, headers, functions, chassis)
+    return _Runner(project, headers, functions, chassis, library)
 
 
 def _runner_file(
@@ -751,7 +762,9 @@ def _runner_file(
     }
     kept = replace(functions, functions=[f for f in functions.functions if f.name not in undefined])
     path = generated / "vexsim_route.cpp"
-    text = runner_source(runner.project, runner.headers, kept, runner.chassis, stage, undefined)
+    text = runner_source(
+        runner.project, runner.headers, kept, runner.chassis, stage, undefined, runner.library
+    )
     _write_if_changed(path, text)
     return path, undefined
 

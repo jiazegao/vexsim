@@ -5,7 +5,7 @@ import type { Palette } from "../palette";
 import { mix, readPalette, withAlpha } from "../palette";
 import type { Preview, RouteRun, RouteStepData } from "../protocol";
 import type { Dragged, Grip, LemPose, Motion, Planned, Point } from "../route";
-import { bearing, isMotion, MOTION_INFO, numbersText, pointsOf, shortest, toVexsim } from "../route";
+import { bearing, infoOf, numbersText, pointsOf, shortest, toVexsim } from "../route";
 import { blockedBy } from "../startpose";
 import { onThemeChange } from "../theme";
 import type { View } from "../view";
@@ -31,14 +31,14 @@ interface Marker {
 
 /** Whether `steps[index]` has a target the field can drag (a point it goes to or faces). */
 export function targetOf(step: RouteStepData | undefined): Point | null {
-  if (!step || !isMotion(step.kind)) return null;
-  const kind = MOTION_INFO[step.kind].target;
-  return kind === "point" || kind === "pose" ? [step.target[0], step.target[1]] : null;
+  const kind = step ? infoOf(step)?.target : null;
+  return step && (kind === "point" || kind === "pose" || kind === "arc_to") ? [step.target[0], step.target[1]] : null;
 }
 
 /** Whether `steps[index]` ends at a heading the field can turn. */
 export function turnsTo(step: RouteStepData | undefined): boolean {
-  return !!step && (step.kind === "turn_to_heading" || step.kind === "swing_to_heading" || step.kind === "move_to_pose");
+  const kind = step ? infoOf(step)?.target : null;
+  return kind === "heading" || kind === "pose";
 }
 
 /** What a step's end overlaps (the robot's outline there): field elements, or the walls. */
@@ -65,6 +65,7 @@ export function RouteField(props: {
   run: RouteRun | null; // the last simulated run, if it's of this route as it is
   stale: boolean; // the drawn route isn't the text's just now
   tool: Motion | null;
+  toolTitle: string | null; // the tool's step, as its button names it
   onSelect: (index: number | null) => void;
   onDrag: (dragged: Dragged | null) => void; // as it goes (null: over)
   onDrop: (dragged: Dragged) => void;
@@ -227,7 +228,8 @@ export function RouteField(props: {
       drawField(ctx, v, colors, [w, h]);
       if (p.preview) drawElements(ctx, v, colors, p.preview, p.preview.pieces);
       ctx.globalAlpha = p.stale ? 0.45 : 1;
-      // the last run: the path it drove
+      // the library's own plan of the route (FBLib's dry run), then the last run: the path it drove
+      if (p.run?.plan?.path?.length) line(p.run.plan.path, withAlpha(colors.target, 0.75), 1.5, [2, 3]);
       if (p.run?.path?.length) line(p.run.path.map(([, x, y]) => [x, y] as const), withAlpha(colors.truth, 0.8), 2);
       // the plan: the way to each step's end, and the robot's outline there
       let from: Point | null = p.start ? [p.start[0], p.start[1]] : null;
@@ -532,7 +534,7 @@ export function RouteField(props: {
     <div className="diagram route-field" ref={box} data-testid="route-field">
       <canvas ref={canvas} tabIndex={0} aria-label="The route on its field: drag the start, and the selected step's target, heading or points" data-testid="route-canvas" />
       <div className="readout-tip" ref={readout} hidden aria-live="polite" data-testid="route-drag-readout" />
-      {p.tool && <div className="hint">Click the field to add {p.tool === "ramsete" ? "a RAMSETE path to" : MOTION_INFO[p.tool].title.toLowerCase()} there (Esc: done)</div>}
+      {p.tool && <div className="hint">Click the field to add {p.tool === "ramsete" ? "a RAMSETE path to" : (p.toolTitle ?? p.tool).toLowerCase()} there (Esc: done)</div>}
       {!p.preview && <div className="hint">The robot or field doesn't read: fix the route's robot and field</div>}
     </div>
   );

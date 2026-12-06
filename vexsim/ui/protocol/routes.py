@@ -21,8 +21,30 @@ class RouteStepEnd(_Message):
     ended_s: float | None  # None: it didn't end before the run did
     duration_s: float | None
     pose: tuple[float, float, float] | None  # where the robot really was
-    lemlib: tuple[float, float, float] | None  # where LemLib's odometry put it
+    lemlib: tuple[float, float, float] | None  # where its library's odometry put it
     timed_out: bool | None  # a motion that used up its timeout; None: not a motion
+    # how its last motion ended in its library's own word, where the library says (FBLib's
+    # settled, stopped, passed, timeout, stalled...)
+    result: str | None = None
+
+
+class RoutePlanStep(_Message):
+    """A step in its library's own dry run of the route (same convention)."""
+
+    number: int
+    pose: tuple[float, float, float] | None  # where the dry run ended it
+    seconds: float | None  # how long its motions took there; None: it started none
+    result: str | None  # how the last of them ended there
+
+
+class RoutePlan(_Message):
+    """A route as its library plans it: FBLib's dry run of the steps, its controllers on an
+    ideal drive (what its selector previews a routine with)."""
+
+    error: str | None
+    steps: list[RoutePlanStep]
+    seconds: float | None  # the motions' time in all
+    path: list[tuple[float, float]]  # where it went: x, y
 
 
 class RouteRun(_Message):
@@ -36,6 +58,7 @@ class RouteRun(_Message):
     period_s: float  # the autonomous period it's measured against
     steps: list[RouteStepEnd]
     path: list[tuple[float, float, float, float]] = []  # where it drove: time, x, y, theta
+    plan: RoutePlan | None = None  # its library's own plan of it, where it has one (FBLib)
 
 
 class RoutineInfo(_Message):
@@ -116,6 +139,7 @@ class RouteStepData(_Message):
     `call`, or `invalid` (it doesn't read)."""
 
     kind: str
+    library: Literal["lemlib", "fblib"] = "lemlib"  # whose motions its route's are
     target: list[float]  # a motion's x, y (and theta), or theta; a wait's ms or distance
     timeout: int | None
     side: Literal["left", "right"] | None
@@ -129,6 +153,7 @@ class RouteData(_Message):
     """A route (``vexsim.app.routes.Route``), its numbers in LemLib's convention."""
 
     name: str
+    library: Literal["lemlib", "fblib"] = "lemlib"  # whose motions its steps are
     start: tuple[float, float, float]
     robot: str | None  # as written, relative to its file
     field: str | None
@@ -213,7 +238,9 @@ class RoutePatched(_Message):
 
 class NewRouteRequest(_Message):
     """A new route in a PROS project's routes/ folder (never over a file), with the robot and
-    field given (workspace paths) and its start where the run bar has it (x, y, heading)."""
+    field given (workspace paths) and its start where the run bar has it (x, y, heading).
+    Its motions are the project's library's: LemLib's, or FBLib's in a project that holds
+    FBLib and not LemLib."""
 
     project: str
     name: str

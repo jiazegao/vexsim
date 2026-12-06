@@ -121,11 +121,13 @@ def _route_checked(ws: Workspace, file: Path, text: str) -> RouteCheck:
     places: dict[str, TextSpan] = {}
     if route is not None:
         data = RouteData(
-            name=route.name, start=route.start, robot=route.robot, field=route.field,
+            name=route.name, library=route.library, start=route.start, robot=route.robot,
+            field=route.field,
             functions=list(route.functions), drive=route.drive,
             steps=[
                 RouteStepData(
-                    kind=step.kind, target=list(step.target), timeout=step.timeout,
+                    kind=step.kind, library=step.library, target=list(step.target),
+                    timeout=step.timeout,
                     side=step.side, options=dict(step.options), function=step.function,
                     args=dict(step.args), label=routes.label(step),
                 )  # fmt: skip
@@ -176,7 +178,9 @@ def _route_checked(ws: Workspace, file: Path, text: str) -> RouteCheck:
     drive = None
     model = checked.drive
     robot = checked.robot
-    if model is None and route is not None and robot is not None:  # what an arc would drive with
+    # what an arc would drive with (vexsim's own motions, which only a LemLib route has)
+    lemlib = route is not None and route.library == routes.LEMLIB.key
+    if model is None and lemlib and robot is not None:
         if robot.drivetrain.type in ("differential", "hdrive"):
             model = routes.route_drive(route, robot)
     if model is not None:
