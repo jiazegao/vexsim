@@ -157,9 +157,10 @@ vexsim bench examples/scenarios/s_curve.yaml --seeds 20
 | `examples/inputs/` | `strafe_square.csv`: scripted controller input |
 | `examples/pros_projects/` | `minimal_pros4` (its own tracking-wheel odometry, driving a square), `lemlib_template` (LemLib's own example program), `lemlib_bench` (LemLib motions as benchmark controllers), `calibration` (the calibration routine for `full_omni_6m`), `1239e_2026-27` (a real team's code, and a route, `routes/left_start.yaml`), `1239e_six_bar` (the same team's code for its six-bar robot, from another branch) |
 | `examples/scenarios/` | benchmark scenarios: `s_curve`, `pose_approach`, `lemlib_vs_python` |
-| `examples/scripts/` | `evaluate_1239e.py`: runs every 1239E routine and measures its localization; `calibration_guide_pictures.py`: makes [the calibration guide](docs/calibration_guide.md)'s pictures, from a whole session on a simulated 1239E |
+| `examples/scripts/` | `evaluate_1239e.py`: runs every 1239E routine and measures its localization; `calibration_guide_pictures.py`: makes [the calibration guide](docs/calibration_guide.md)'s pictures, from a whole session on a simulated 1239E; `fetch_fblib.py`: gets [FBLib](docs/fblib.md) as vexsim runs it |
+| `examples/fblib/` | FBLib's side of its use in vexsim, as three patches to its repository until it has them ([section 9](#another-library-fblib)) |
 | `examples/logs/` | `full_omni_routine.csv`: the calibration routine as a robot logs it, recorded in the simulator by `full_omni_6m` with its wheels' friction and its battery changed, to fit the parameters back ([section 12](#12-calibrating-to-your-robot)); `left40_simulated.1239e`: an MCL log in 1239E's format, written by the simulated 1239E robot running Left 40, to play and replay ([section 7](#7-the-browser-app-vexsim-ui)) |
-| `.vexsim/` | for `vexsim ui` ([section 7](#7-the-browser-app-vexsim-ui)): `launch.yaml`, the saved runs (every example and 1239E routine, the six-bar robot's among them, and two that replay MCL logs), and `sweeps.yaml`, the 1239E evaluations as sweeps |
+| `.vexsim/` | for `vexsim ui` ([section 7](#7-the-browser-app-vexsim-ui)): `launch.yaml`, the saved runs (every example and 1239E routine, the six-bar robot's among them, and two that replay MCL logs), and `sweeps.yaml`, the 1239E evaluations as sweeps, and one of a route step by step |
 
 ---
 
@@ -416,6 +417,7 @@ Without `--program`, you drive the robot from the keyboard or a gamepad. To star
 | `--robot-log FILE.csv` | a robot log: what the robot's own sensors read, as on a real robot (for calibration) |
 | `--sd FOLDER` | PROS projects: a folder that stands in for the brain's SD card (made if it isn't there): files the code opens under `/usd/` go there, as [vexsim's logger](#vexsims-logger)'s logs do |
 | `--headless` | no window: run, print a summary, save files |
+| `--motions FILE.json` | headless: write the motions the robot code reported, and each period's time and perimeter check ([below](#6-running-a-simulation-vexsim-run)) |
 | `--seconds S` / `--max-seconds S` | headless: run exactly S seconds / give up after S (default 180) |
 | `--screenshot FILE.png` | headless: save the final frame |
 | `--env KEY=VALUE` | an environment variable for the robot program (repeatable). `VEXSIM_SEED` is always set to the seed, and for C++ programs `VEXSIM_START` to the start pose, as LemLib has it (`x,y,theta`). |
@@ -439,6 +441,48 @@ autonomous finished at t = 17.37 s
   estimated pose x   42.37  y   21.51  heading  207.7
   the robot code's pose vs. the true one during autonomous: mean 1.66 in, max 7.00 in (at 7.3 s), final 1.78 in; heading mean 0.53, max 4.3 deg
 ```
+
+**Each motion against the truth.** Robot code that reports its motions ([`vexsim::motion_started`](#vexsim-extras-for-c-vexsimsimhpp); [FBLib](docs/fblib.md) does) gets a row for each: when it ended (seconds into its period) and how long it took, the code's word for how it ended, how far the robot truly was from the motion's target, how far the code thought it was, and how fast the robot still moved. A row is marked when the code called it settled while the robot moved (over 2 in/s or 10°/s), or arrived outside the tolerance it gave. The last line is the period: how long `autonomous()` took, and how far the robot's outline was from the nearest wall when it ended (the autonomous win point's perimeter rule). A run in `autonomous` mode goes on, up to 5 s, until a motion still going when `autonomous()` returned has ended.
+```
+  the motions the robot code reported (18), each against its own target:
+      #    ended    took  motion                                       how it ended  really off        it thought        still moving
+      1     2.60    0.50  moveToPoint (35, 14)                         timeout       7.04 in           9.36 in           53.7 in/s, 8°/s
+     ...
+     18    15.42    1.29  moveToPoint (47.5, -23.5)                    settled       0.59 in           0.70 in           1.7 in/s, 0°/s
+  autonomous took 14.94 s; when it ended the robot was 13.80 in from the nearest wall (clear of the perimeter)
+```
+
+### Many runs: `vexsim sweep`
+```
+vexsim sweep [NAME] [--list] [--runs RUN ...] [--vary NAME=V1,V2] [--seeds N] [--first-seed N]
+             [--placement X,Y,HEADING] [--max-seconds S] [--workers N] [--out FOLDER] [--json] [--root FOLDER]
+```
+A sweep runs the folder's saved runs (`.vexsim/launch.yaml`) once per seed and per value of the environment variables it varies, with the robot put down a little off its start each time, as a hand does. `NAME` is a saved sweep (`.vexsim/sweeps.yaml`; `--list` shows them), and `--runs` makes one on the spot. It is the app's [Sweeps page](#7-the-browser-app-vexsim-ui) from a terminal, and its result is kept with the page's.
+
+For each run and variation it prints, over the seeds:
+- **the autonomous period:** how long it took (mean, 95th percentile, worst) and how many trials ran past 15 s;
+- **the perimeter:** in how many trials the robot ended the period clear of the walls, and the nearest it came;
+- **the code's position:** how far it was from the truth on average and at the end, and in how many trials it was lost (over 6 in off at some point);
+- **each step:** for a route, or for code that reports its motions, when it ended, how far off the robot really was (mean, 95th percentile, worst), how far the code thought it was, and how it ended, counted.
+```
+vexsim sweep "1239E: Left start, the route step by step"
+```
+```
+1239E: Left start, the route step by step: 1 run x 1 variation x 100 seeds: 100 trials in 7 s
+  autonomous: 2.76 / 2.76 / 2.77 s (mean / p95 / max), all within its 15 s
+  at its end: clear of the perimeter in 100 of 100 (the nearest wall 28.53 in away at the closest)
+  the code's position: off by 0.80 in on average, 0.85 / 1.75 / 2.34 in at the end (mean / p95 / max); lost (over 6 in off at some point) in 0 of 100
+    #  step                                          ended (s)  really off: mean / p95 / max    it thought    how it ended
+    1  moveForward(inches=-10, timeout=800, minSpee       0.51  -                               -             done 100
+    2  turn_to_heading 270 max_speed 100                  1.31  3.5 / 5.2 / 6.3°                3.44°         timeout 100
+    3  move_to_point (14, 0) max_speed 60                 2.31  12.40 / 13.33 / 13.68 in        12.69 in      timeout 100
+    4  startFrontIntake()                                 1.32  -                               -             done 100
+    5  wait 100 ms                                        1.42  -                               -             done 100
+    6  move_to_point (36, 0) forwards false min_spe       2.76  3.00 / 3.88 / 4.33 in           2.83 in       done 100
+```
+Here the route's turn uses up its timeout 3.5° off every time, and its drive to (14, 0) is cut off 12.4 in short: the next step takes over, as the route was written.
+
+`result.json` has everything, `trials.csv` a row per trial and `steps.csv` a row per step of every trial. `--vary FBLIB_ANGULAR_KP=120,171.9,240` (repeatable; every combination runs) tries values without a rebuild, for code that reads its settings from the environment.
 
 ### The viewer
 It shows the field with 24 in tiles; the robot (true pose) and a blue outline where its odometry thinks it is; path trails; the active motion's target or path (orange); each wheel shaded from dark (gripping) to red (sliding), with sideways roller forces as orange ticks; wall and obstacle contacts (orange dots); obstacles and pieces. The side panel shows the poses and the odometry error, speed, battery, each motor's current and temperature, the controller sticks, the brain screen (`pros::lcd` lines from C++ code) and the console.
@@ -638,6 +682,7 @@ The tabs along the top hold a page for each of the other commands: *Sweeps*, *Be
 **Sweeps** runs saved runs many times over: each one once per *variation* (values of environment variables its program reads) and per *seed*, with the robot put down a little off its start each time, as a hand does. Every trial runs headless, in parallel, until its program finishes or the time limit passes, and is measured by how far the robot code's pose was from the truth while the program ran (autonomous and driver control): the mean, the maximum and the error at the end, the worst heading error, and how long the program ran.
 - **This repository's sweeps are team 1239E's evaluation** ([docs/porting_1239e.md](docs/porting_1239e.md#7-evaluate-the-localization)): *1239E: localization* runs every routine in each of the four localization modes (`VEXSIM_TRACKING`) with 6 seeds, the 216 runs behind that page's table (a few minutes on a 4-core computer); *1239E: RCL + MCL vs odometry* is `evaluate_1239e.py`'s default, 54 runs. Their numbers are the script's, exactly: the same runs, from the same placements, measured the same way. *1239E six-bar: RCL + MCL vs odometry* runs the six-bar robot's three routines both ways, 6 seeds each (36 runs; [its port's README](examples/pros_projects/1239e_six_bar/README.md#what-the-simulation-found) has the table).
 - **Making one:** pick a sweep, or *New sweep…*: a name, the saved runs (*Filter*, *All*, *None*), and under *Vary environment variables* one row per variable with its values separated by commas (every combination runs). Then the seeds (and the first one), the placement error (standard deviations in x and y, inches, and heading, degrees; a seed puts the robot down the same way for every run and variation), the time limit and the worker processes (all but one core by default). The count below says how many trials that makes. *Save* keeps it in the folder's `.vexsim/sweeps.yaml`, for a team to commit; *Run* runs what the form says, saved or not.
+- **From a terminal:** `vexsim sweep NAME` runs the same sweep and prints more: the autonomous time, the perimeter check, and each step of a route or each motion the code reports, over the trials ([section 6](#many-runs-vexsim-sweep)). The page shows such a result without the per-step summary, which is in its `result.json` and `steps.csv`.
 - **The results** fill in as trials finish: a table with a row per saved run and a column per variation (the mean / max / final error averaged over the seeds; the lowest mean in each row in bold); the error over time, a chart per saved run with a line per variation, for one seed at a time, all on one scale; and *Every trial*, with its numbers. *Watch* runs a trial again on the *Simulate* page, exactly (same seed, same placement), recorded like any run. *trials.csv* downloads the table of trials.
 
 **Bench: benchmarks** (`vexsim bench`, [section 11](#11-benchmarking-algorithms-vexsim-bench)). Pick a scenario (or click one in the workspace list) and the page describes it: the task, the robot, what goes wrong, what each seed changes. Choose the localizers and controllers to compare, the seeds and the workers, and *Run*; a bar counts the trials. The result: each combination's success rate, final position error and localization error at the end (mean and 95th percentile), completion time and path error; a chart per metric of how often each combination does at least that well; and each combination's worst trial, which *Watch on the field* plays back on the *Simulate* page with the scenario's robot and field, plots and all. *Open the report* opens the HTML report `vexsim bench` writes (it needs matplotlib: `pip install -e ".[viz]"`), and the CSVs download. The command line that runs the same benchmark is at the bottom.
@@ -991,6 +1036,7 @@ vexsim::report_pose(pose.x, pose.y, pose.theta);   // inches, theta clockwise fr
 ```
 - `vexsim::report_pose(x, y, theta)` shows your own odometry as the estimated pose (in the viewer, telemetry and the headless summary). LemLib's pose is read automatically.
 - `vexsim::benchmark_task()` returns the task of a benchmark trial (see [C++ controllers](#c-controllers-your-pros-project)).
+- `vexsim::motion_started(id, name, target)` and `vexsim::motion_ended(id, result, end)` report a motion with what it aims for (`vexsim::MotionTarget`: `x`, `y`, `theta` as LemLib has them, `facing`, the tolerances) and how the code says it ended (`vexsim::MotionEnd::settled`, `passed` or `gave_up`). vexsim records where the robot really was at both moments, and a headless run and a sweep then list each motion against the truth ([section 6](#6-running-a-simulation-vexsim-run), [docs/cpp.md](docs/cpp.md)). A report costs no simulated time.
 - `vexsim::set_element(name, present)` takes the field config's element of that name off the field, or puts it back, if the config says it `changes`: a pin the code picked up, a base it scored. The simulated mechanisms pick nothing up, so the field changes only as the code says.
 - `vexsim::draw_*` draws on the field in the browser app, in named layers, like `bot.draw` in Python ([section 8](#drawing-on-the-field-botdraw)): a layer keeps what was drawn into it until `draw_clear`. Points take LemLib's x and y, and angles are LemLib's too, degrees clockwise from +y:
 ```cpp
@@ -1024,6 +1070,21 @@ if (const char* name = std::getenv("AUTON")) selected = find_routine(name);
 - **Edited LemLib headers work as on the robot.** If the project has a complete copy of `include/lemlib/` (or `include/fmt/`) that differs from the release's, its code compiles against its own copy while LemLib itself is built from source, and the build notes which headers differ. Edits must keep class layouts the same (access and `const` changes are fine; new data members are not).
 
 ![LemLib's example program in the simulator](docs/img/lemlib_template.png)
+
+### Another library: FBLib
+A library that isn't LemLib needs nothing from vexsim to build and run, if it comes as source in the project: [FBLib](https://github.com/jiazegao/FBLib), with its own odometry, MCL, motions and screen selector, builds as it is. To be measured and tuned it needs a little of its own, which FBLib has in one file ([docs/fblib.md](docs/fblib.md)):
+- **It reports** its pose and each motion's target and exit, so a run lists every motion against where the robot really was ([section 6](#6-running-a-simulation-vexsim-run)).
+- **It takes settings from the run:** gains, exit conditions and MCL constants, as environment variables or a benchmark controller's `options`, so a sweep or a benchmark tries values with no rebuild.
+- **The run chooses** the routine its screen selector would, and seeds its random numbers.
+- **It runs a benchmark's task** with its own motion.
+
+FBLib is another repository. `python examples/scripts/fetch_fblib.py fblib` gets it as vexsim runs it; then, from that folder:
+```
+vexsim sweep Routes                         # its template's two routes, 8 runs each: every motion against the truth
+vexsim sweep "Left: angular gains"          # the left route with nine pairs of turning gains
+vexsim bench sim/scenarios/turn_90.yaml     # one turn with seven sets of gains, beside vexsim's own
+```
+[examples/fblib](examples/fblib/README.md) has the details, and [docs/fblib.md](docs/fblib.md) what the first runs found and how another library can do the same.
 
 ### Differences from the robot
 - **Compute time is free.** A long calculation takes no simulated time; on the robot it delays every task at its priority and below.
@@ -1212,6 +1273,14 @@ The project is built once, and each trial runs its `initialize()` and `autonomou
 | `path_rms_in`, `path_max_in` | follow tasks: the true path's distance to the reference |
 | `loc_error_final_in`, `loc_error_max_in`, `loc_error_per_100in` | the estimate against the truth |
 | `energy_j`, `peak_motor_temp_c`, `wall_contacts` | battery energy used, the hottest motor, wall hits |
+| `exit_speed_in_s`, `exit_yaw_deg_s`, `settled_while_moving` | how fast the robot truly moved and turned (over 30 ms) when the controller reported done, and whether that was above 2 in/s or 10°/s |
+| `dwell_s` | how long the robot had been stopped inside the tolerance by then |
+| `control_error_in` | the estimate's distance to the target at the end: the controller's share of the final error, apart from the localizer's |
+| `lost` | the estimate was more than 6 in off at some point |
+| `perimeter_gap_in`, `perimeter_clear` | on a field with walls: the robot's outline to the nearest wall at the end, and whether it was clear |
+| `reported` | robot code that reports its motions: its own word for how the motion ended |
+
+`vexsim bench` prints a note for each of these that happened: which combinations reported done while the robot still moved, got lost, or ended touching a wall, and how the robot code says its motions ended.
 
 The built-in Python controllers drive the `left` and `right` sides (differential drives and H-drives). Benchmark X-drive and mecanum robots with a PROS project controller, or your own Python one.
 
@@ -1425,7 +1494,7 @@ vexsim/
 ### Top level
 | Module | What it does |
 |---|---|
-| `cli/` | Every `vexsim` command: parses arguments, loads configs, wires the pieces below together, and prints results. A module a group of commands, each with its part of the parser: `analysis` (validate-config, motor-curves, drift, odometry), `running` (run, plot, replay), `projects` (build, doctor, routines, route), `bench`, `calibration` (calibration, logger), `calibrate` (calibrate, calibration-routine) and `app` (ui, shortcut, vscode). `parser.py` puts the parser together (`build_parser`) and has `main(argv)`, which returns the exit code; both are imported from `vexsim.cli`. |
+| `cli/` | Every `vexsim` command: parses arguments, loads configs, wires the pieces below together, and prints results. A module a group of commands, each with its part of the parser: `analysis` (validate-config, motor-curves, drift, odometry), `running` (run, plot, replay), `projects` (build, doctor, routines, route), `bench`, `sweeps` (sweep), `calibration` (calibration, logger), `calibrate` (calibrate, calibration-routine) and `app` (ui, shortcut, vscode). `parser.py` puts the parser together (`build_parser`) and has `main(argv)`, which returns the exit code; both are imported from `vexsim.cli`. |
 | `__main__.py` | Makes `python -m vexsim` work. |
 | `units.py` | Conversions between VEX units and SI (`in_to_m`, `rpm_to_rad_s`, `mv_to_v`, ...). The simulator computes in SI and converts only at its boundaries. |
 | `v5.py` | V5 constants: 21 smart ports, cartridge speeds (100/200/600 rpm, and the 5.5 W motor's 200), ±12000 mV, 11 W and 5.5 W per motor, the 88 W motor budget, the 18 in starting size. |
@@ -1509,6 +1578,7 @@ vexsim/
 | `recorder.py` | `Recorder`: the 10 ms telemetry log, and `pose_error` (the estimate against the truth). `Log` reads a CSV back for plots and replays. |
 | `drawing.py` | What robot code draws on the field: `Drawings` (layers of shapes, from `vexsim::draw_*` commands or `bot.draw`, a `Pen`). `packed` is how layers travel to the page and into a recording: a run of points of one color and size (a cloud of particles) as one `points` shape, less than half the bytes. |
 | `follow.py` | `PathFollower`: the virtual driver of `--follow`, which drives along a logged path through the program's sticks and drive curve (`ExpoCurve`, LemLib's, inverted). |
+| `motions.py` | `MotionLog` (a simulation's `motions`): the motions robot code reports (`vexsim::motion_started`, `motion_ended`), each with the true and estimated pose and the true speed when it ended, so its real error to its target is known beside the one the code believed (`Motion.row`); and each competition period's time and distance to the perimeter (`Period.row`). `motion_lines` and `period_line` print them; `run_to_the_end` runs a simulation until its program is done and its last motion has ended. |
 
 ### `bridge/`: PROS 4 C++ code in the loop
 | Module | What it does |
@@ -1569,7 +1639,7 @@ vexsim/
 | `workspace.py` | `Workspace`: finds what vexsim can use in a folder, by content (robots, fields, scenarios, Python programs, PROS projects and their routes, inputs, telemetry logs, calibration sessions, robot logs, MCL logs), and refuses paths outside it. A session's runs and report are the session's, not listed on their own. A Python file is a robot program by what it defines (`initialize`, `autonomous` or `opcontrol`, at its top level), not by text it only holds: a test with a program in a string isn't one. |
 | `jobs.py` | `JobManager`: long tasks (builds, analyses, benchmarks, fits, sweeps, route runs; `JOB_KINDS` names each kind's function), each in a process of its own, with their output, progress and the parts of their result that come early (a sweep's finished trials), cancel, and one job at a time per key (a second build of a project joins the first). |
 | `results.py` | What the long jobs found, kept in the workspace's `.vexsim/bench/`, `sweeps/`, `calibrations/` and `checks/`: a folder per result with its `result.json` and files; the newest 20 of each kind stay. |
-| `sweeps.py` | Sweeps: `.vexsim/sweeps.yaml` (`read_sweeps`, `write_sweeps`), a sweep's trials (`expand`: saved runs × variations × seeds, with placement errors drawn as `evaluate_1239e.py` draws them), one trial run headless and measured (`run_trial`, `measure`), and the sweep as a job (`run_sweep`). |
+| `sweeps.py` | Sweeps: `.vexsim/sweeps.yaml` (`read_sweeps`, `write_sweeps`), a sweep's trials (`expand`: saved runs × variations × seeds, with placement errors drawn as `evaluate_1239e.py` draws them), one trial run headless and measured (`run_trial`, `measure`: the estimate's error, each step or reported motion, the autonomous period), the trials summed up per run and variation (`summarize`, `summarize_steps`, `summary_lines`), and the sweep as a job (`run_sweep`), which also writes `trials.csv` and `steps.csv`. |
 | `benchmarks.py`, `calibrate.py`, `analyze.py` | The *Bench*, *Calibrate* (its quick fit) and *Analyze* pages' jobs: `vexsim bench`, `calibration-routine`, `calibrate`, `motor-curves`, `drift` and `odometry`, returning what their charts draw (and saving their results), with `describe_scenario` and `routine_plan` for what the pages show before a run. |
 | `calsession.py` | The *Calibrate* page's session and autonomous check: the jobs that write the program (`program_job`), run a practice session with the simulated student (`practice_job`, on a robot made unlike its config by `student.unlike`), collect over USB (`usb_job`, stopped gracefully), fit (`fit_job`, writing the report and a `report.json` for the page) and check the autonomous (`check_job`); `session_state` (each run's result line, from `run_result`), `collect_logs`, `set_use`, `apply_session` (refused when the config changed since the fit), `program_info`, the pass marks (`pass_marks`, `save_marks`) and `end_found`, an end read from tape marks. |
 | `logtape.py` | `robot_log_tape`: a robot log of vexsim's logger as a tape to play on the field, its code's first pose (or, for a calibration test, the pose by `odometry` from its spot) with each distance sensor's reading as a ray, the other poses drawn beside it with their paths; a log with no path to play says so (`NothingToPlay`). |
@@ -1601,7 +1671,7 @@ vexsim/
 | Folder | What it holds |
 |---|---|
 | `examples/` | robot and field configs, Python and C++ programs, inputs, scenarios, scripts ([the table above](#the-example-files)) |
-| `docs/` | deep dives: [models.md](docs/models.md) (every parameter's source, measurement experiments), [conventions.md](docs/conventions.md), [programming.md](docs/programming.md), [cpp.md](docs/cpp.md), [benchmarking.md](docs/benchmarking.md) (a worked 100-seed example), [calibration.md](docs/calibration.md), [calibration_guide.md](docs/calibration_guide.md) (calibrating, step by step, for students), [porting_1239e.md](docs/porting_1239e.md), [1239e_real_vs_sim.md](docs/1239e_real_vs_sim.md); images and an example report |
+| `docs/` | deep dives: [models.md](docs/models.md) (every parameter's source, measurement experiments), [conventions.md](docs/conventions.md), [programming.md](docs/programming.md), [cpp.md](docs/cpp.md), [benchmarking.md](docs/benchmarking.md) (a worked 100-seed example), [calibration.md](docs/calibration.md), [calibration_guide.md](docs/calibration_guide.md) (calibrating, step by step, for students), [porting_1239e.md](docs/porting_1239e.md), [1239e_real_vs_sim.md](docs/1239e_real_vs_sim.md), [fblib.md](docs/fblib.md) (a library with its own motions and localization, measured and tuned in vexsim); images and an example report |
 | `frontend/` | the browser app's source (React and TypeScript, the field drawn on a canvas), its unit tests (`tests/`, Vitest) and its end-to-end tests (`e2e/`, Playwright). `src/App.tsx` is the shell (the header, the workspace list, the page on show); what each feature keeps is a hook in `src/app/` (`useWorkspace`, `useRunForm`, `useRuns`, `useRealLog`, `useEditors`, `useAddress`, `useKeys`), beside the Simulate page (`SimulatePage.tsx`); the other pages are in `src/pages/`, and what they're made of in `src/components/` |
 | `tests/` | the test suite, including a C++ test project for the bridge (`tests/cpp/bridge_test`) |
 | `PLAN.md` | the design plan and the phase history |
@@ -1685,7 +1755,7 @@ pytest          # every test (the C++ bridge tests skip without g++, unless VEXS
 ruff check .    # lint
 ruff format .   # format
 ```
-CI (`.github/workflows/ci.yml`) runs on Windows (with MSYS2 g++) and Linux, with Python 3.11 and 3.13: lint, every test with the C++ bridge required (on the compiled physics step with 3.13, on the Python one with 3.11), validation of every example config, and every example command, uploading the plots and telemetry as artifacts. A Linux job runs every test once more with both physics steps, compared at every step. A Linux job checks the browser app: types, unit tests, a fresh build that must match the committed one, and the end-to-end tests. Another, on Windows and Linux, installs the VS Code extension in a real VS Code and opens the app in its panel.
+CI (`.github/workflows/ci.yml`) runs on Windows (with MSYS2 g++) and Linux, with Python 3.11 and 3.13: lint, every test with the C++ bridge required (on the compiled physics step with 3.13, on the Python one with 3.11), validation of every example config, and every example command, uploading the plots and telemetry as artifacts. A Linux job runs every test once more with both physics steps, compared at every step. A Linux job checks the browser app: types, unit tests, a fresh build that must match the committed one, and the end-to-end tests. Another, on Windows and Linux, installs the VS Code extension in a real VS Code and opens the app in its panel. Another, on both, fetches [FBLib](docs/fblib.md) (`examples/scripts/fetch_fblib.py`) and runs `tests/test_fblib.py` on it, which plain `pytest` skips: set `VEXSIM_FBLIB_DIR` to a fetched copy to run them yourself.
 
 **The browser app** (`frontend/`, with Node.js 22):
 ```

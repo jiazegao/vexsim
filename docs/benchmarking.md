@@ -191,6 +191,21 @@ It takes `follow` tasks, on differential drives with both sides geared alike and
 | `energy_j`, `peak_motor_temp_c` | battery energy used; the hottest motor |
 | `wall_contacts` | how many times the robot ran into a field wall during the trial; the HTML report shows its mean when any trial touched a wall |
 
+### How a trial ended
+A controller that says "done" while the robot still rolls, or 3 in from where it believes it is, can score well on `final_error_in` by luck. These say how it ended:
+
+| Column | Meaning |
+|---|---|
+| `exit_speed_in_s`, `exit_yaw_deg_s` | the robot's true speed and turning, over the last 30 ms, when the controller reported done |
+| `settled_while_moving` | it reported done above 2 in/s or 10°/s |
+| `dwell_s` | how long the robot had been stopped inside the tolerance by then (0: it wasn't; empty: it timed out) |
+| `control_error_in` | the estimate's distance to the target at the end: what the controller left of the position it was given. With `loc_error_final_in` it bounds `final_error_in`, and `vexsim bench compare` reports it, since it resolves a controller change that the true error hides behind localization noise |
+| `lost` | the estimate was more than 6 in off at some point |
+| `perimeter_gap_in`, `perimeter_clear` | on a field with walls: from the robot's outline to the nearest wall at the end, and whether it was clear of it |
+| `reported` | robot code that [reports its motions](cpp.md): its own word for how the trial's motion ended (`settled`, `timeout`, ...) |
+
+`vexsim bench` prints a note for each that happened ("reported done while the robot still moved … in 30 of 30 trials"), and `summary.csv` and the report count them per combination.
+
 ## Comparing two runs: `vexsim bench compare`
 ```
 vexsim bench compare before/ after/                   # each combination the two runs share

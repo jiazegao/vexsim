@@ -192,6 +192,77 @@ jobs:
         if: failure()
         run: python .github/scripts/pytest_annotations.py pytest.xml pytest.log
 
+  # FBLib (github.com/jiazegao/FBLib): a PROS library with motions, localization and a screen
+  # selector of its own, built and run as it is (PLAN.md section 22): its template's routes
+  # with each motion reported, its saved sweeps, its benchmarks. It is another repository, so
+  # this job fetches the commit examples/scripts/fetch_fblib.py names, with examples/fblib's
+  # patches on top; plain pytest skips these tests.
+  fblib:
+    name: FBLib / ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+
+      - name: Install
+        run: python -m pip install -e ".[dev,viz,ui]"
+
+      - uses: msys2/setup-msys2@v2
+        if: runner.os == 'Windows'
+        id: msys2
+        with:
+          msystem: UCRT64
+          update: false
+          install: mingw-w64-ucrt-x86_64-gcc
+
+      - name: Point vexsim at MinGW g++
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: Add-Content $env:GITHUB_ENV "VEXSIM_CXX=${{ steps.msys2.outputs.msys2-location }}\ucrt64\bin\g++.exe"
+
+      - name: Fetch FBLib
+        run: python examples/scripts/fetch_fblib.py fblib
+
+      - name: vexsim's tests of it
+        shell: bash
+        timeout-minutes: 20
+        run: pytest tests/test_fblib.py --junitxml=pytest.xml -o faulthandler_timeout=600 2>&1 | tee pytest.log
+        env:
+          VEXSIM_FBLIB_DIR: fblib
+          VEXSIM_REQUIRE_CXX: "1"
+          PYTHONUNBUFFERED: "1"
+
+      - name: Report test failures as annotations
+        if: failure()
+        run: python .github/scripts/pytest_annotations.py pytest.xml pytest.log
+
+      # the commands its sim/README.md gives, from its folder (fewer seeds)
+      - name: Its routes and a benchmark, from its folder
+        shell: bash
+        working-directory: fblib
+        run: |
+          vexsim run sim/robot.yaml --program . --field sim/field.yaml --start 62,6.5,0 --env "FBLIB_AUTON=Left 5 pin AWP" --headless --motions ../fblib_left_motions.json
+          vexsim sweep Routes --seeds 2 --workers 2 --out ../fblib_routes
+          vexsim bench sim/scenarios/turn_90.yaml --seeds 4 --workers 2 --out ../fblib_turn_90
+
+      - uses: actions/upload-artifact@v4
+        if: matrix.os == 'ubuntu-latest'
+        with:
+          name: fblib
+          path: |
+            fblib_left_motions.json
+            fblib_routes/
+            fblib_turn_90/
+
   frontend:
     name: Browser app
     runs-on: ubuntu-latest

@@ -151,6 +151,30 @@ vexsim::report_pose(pose.x, pose.y, pose.theta);
 ```
 Robot code sees field coordinates as it defines them. The x and y axes are vexsim's, but θ = 0 faces +y. If your code starts at θ = 0, start the simulated robot facing +y with `--start x,y,90`.
 
+**Say what each motion aims for,** and vexsim says how far off it really ended. A motion library, or your own code, reports a motion when it starts and when it ends:
+```cpp
+#ifdef VEXSIM
+vexsim::motion_started(id, "moveToPoint", {.x = 24, .y = 24, .tolerance_in = 1});
+// ... the motion ...
+vexsim::motion_ended(id, "settled", vexsim::MotionEnd::settled);
+#endif
+```
+- **The target** (`vexsim::MotionTarget`) is in LemLib's frame, like `report_pose`: `x`, `y` in inches and `theta` in degrees clockwise from +y. Leave out what the motion doesn't have: a turn gives only `theta`. A turn to face a point gives `x`, `y` and `facing = true`, with `theta` then how far clockwise of the point to face (180 to back up to it). `tolerance_in` and `tolerance_deg` are what the code counts as arrived, if it says.
+- **`id`** is any number that is new for each motion. **The name** and **the result** are the code's own words, shown as they are.
+- **`MotionEnd`** says which kind of end it was: `settled` (arrived and stopped), `passed` (reached its target without stopping, chained into the next) or `gave_up` (a timeout, a stall, a cancel, stopped short).
+- A report costs no simulated time, and without it nothing changes.
+
+`vexsim run --headless` then lists the motions (`--motions FILE` writes them as JSON), and `vexsim sweep` sums each one up over many runs:
+```
+  the motions the robot code reported (18), each against its own target:
+      #    ended    took  motion                                       how it ended  really off        it thought        still moving
+      1     2.60    0.50  moveToPoint (35, 14)                         timeout       7.04 in           9.36 in           53.7 in/s, 8°/s
+     ...
+     18    15.42    1.29  moveToPoint (47.5, -23.5)                    settled       0.59 in           0.70 in           1.7 in/s, 0°/s
+  autonomous took 14.94 s; when it ended the robot was 13.80 in from the nearest wall (clear of the perimeter)
+```
+"Really off" is the true distance to the target when the motion ended; "it thought" is the same from the pose the code reports, which is what its exit conditions saw. A row is marked when the code called a motion settled while the robot still moved (over 2 in/s or 10°/s, over 30 ms), or settled or passed outside the tolerance it gave. [FBLib](fblib.md) reports every motion this way from one place in its motion task.
+
 ## Differences from the robot
 - **Compute time is free.** A long calculation takes no simulated time. On the robot it delays everything at its priority and below.
 - **Integer sizes.** `int` is 4 bytes everywhere. On the V5 `long` and pointers are 4 bytes. On 64-bit Windows `long` is 4 bytes and pointers 8; on 64-bit Linux and macOS both are 8. Code that assumes `sizeof(long) == 4` or stores pointers in `int` needs fixing.

@@ -1,0 +1,603 @@
+From e60943ebd850fc00f5b0b1dcaebaa36a5617ab29 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 6 Dec 2026 04:42:34 +0000
+Subject: [PATCH 2/3] Template: its robot, field, runs, sweeps and benchmarks
+ for vexsim
+
+What vexsim needs to run the template, and the two lines the template
+needs to be run by it.
+
+- sim/robot.yaml, sim/field.yaml: 1239E's six-bar robot and the 2026-27
+  field as vexsim models them, with the distance sensors as the team's
+  SD-card logs show them. Copies of vexsim's own files (its
+  examples/robots and examples/fields 1239e_six_bar_as_logged.yaml, at
+  its commit 1d14dbd) under a header that says so.
+- .vexsim/launch.yaml: the saved runs "Left 5 pin AWP", "Right 5 pin
+  AWP" and "Driver control", for `vexsim ui` and `vexsim sweep`.
+- .vexsim/sweeps.yaml: "Routes" (both routes, 8 runs each), "Routes: MCL
+  on and off", "Left: lateral gains" and "Left: angular gains".
+- sim/scenarios/: four vexsim benchmarks of single motions, each with
+  this project as several controllers that differ in their settings: a
+  90 degree turn (turnToHeading), a 48 in drive (moveDistance), a curve
+  to a pose (moveBoomerang) and an S-curve with a shove (moveRAMSETE).
+- main.cpp: autonomous() first offers the run to
+  simulator::runBenchmark(), which returns false at once unless vexsim
+  is benchmarking.
+- autons.cpp: setPinTaken() and setAllianceBaseScored() also tell the
+  simulated field (simulator::setElement), whose elements sim/field.yaml
+  names the same way, so the simulated distance sensors see the pins
+  leave and the scored base fill as MCL's own map has it.
+- .gitignore: vexsim's results (.vexsim/ but for the two files above,
+  bench_*/).
+
+Nothing changes on the robot: both calls do nothing in a robot build.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01BmHDQBkqYTctMtG1LLK236
+---
+ .gitignore                  |   6 ++
+ .vexsim/launch.yaml         |  25 ++++++
+ .vexsim/sweeps.yaml         |  48 +++++++++++
+ sim/field.yaml              |  85 +++++++++++++++++++
+ sim/robot.yaml              | 165 ++++++++++++++++++++++++++++++++++++
+ sim/scenarios/drive_48.yaml |  24 ++++++
+ sim/scenarios/s_curve.yaml  |  32 +++++++
+ sim/scenarios/to_pose.yaml  |  25 ++++++
+ sim/scenarios/turn_90.yaml  |  28 ++++++
+ src/main.cpp                |   3 +
+ src/robot/autons.cpp        |  12 ++-
+ 11 files changed, 451 insertions(+), 2 deletions(-)
+ create mode 100644 .vexsim/launch.yaml
+ create mode 100644 .vexsim/sweeps.yaml
+ create mode 100644 sim/field.yaml
+ create mode 100644 sim/robot.yaml
+ create mode 100644 sim/scenarios/drive_48.yaml
+ create mode 100644 sim/scenarios/s_curve.yaml
+ create mode 100644 sim/scenarios/to_pose.yaml
+ create mode 100644 sim/scenarios/turn_90.yaml
+
+diff --git a/.gitignore b/.gitignore
+index 7dce208..fdd0e44 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -16,3 +16,9 @@ temp.errors
+ *.ini
+ .d/
+ tests/build/
++
++# vexsim: what it keeps of its runs (the saved runs and sweeps are kept)
++.vexsim/*
++!.vexsim/launch.yaml
++!.vexsim/sweeps.yaml
++bench_*/
+diff --git a/.vexsim/launch.yaml b/.vexsim/launch.yaml
+new file mode 100644
+index 0000000..6f78566
+--- /dev/null
++++ b/.vexsim/launch.yaml
+@@ -0,0 +1,25 @@
++# Run configurations for `vexsim ui`: pick one in the run bar to fill it in.
++# Each takes what `vexsim run` does; paths are relative to the folder vexsim ui opened.
++# The app rewrites this file when you save from it (comments here aren't kept).
++version: 1
++configurations:
++  - name: Left 5 pin AWP
++    robot: sim/robot.yaml
++    program: .
++    field: sim/field.yaml
++    start: [62, 6.5, 0]
++    env: {FBLIB_AUTON: Left 5 pin AWP}
++
++  - name: Right 5 pin AWP
++    robot: sim/robot.yaml
++    program: .
++    field: sim/field.yaml
++    start: [6.5, 62, 90]
++    env: {FBLIB_AUTON: Right 5 pin AWP}
++
++  - name: Driver control
++    robot: sim/robot.yaml
++    program: .
++    field: sim/field.yaml
++    mode: driver
++    start: [62, 6.5, 0]
+diff --git a/.vexsim/sweeps.yaml b/.vexsim/sweeps.yaml
+new file mode 100644
+index 0000000..3766d11
+--- /dev/null
++++ b/.vexsim/sweeps.yaml
+@@ -0,0 +1,48 @@
++# Sweeps for `vexsim ui`: each runs saved runs (.vexsim/launch.yaml) once per variation of
++# their environment variables and per seed, puts the robot down a little off its start
++# (placement_sd: x, y in inches, heading in degrees), and measures how far the robot
++# code's pose is from the truth. The app rewrites this file when you save from it
++# (comments here aren't kept).
++version: 1
++sweeps:
++  - name: Routes
++    description: 'Both routes, 8 times each, the robot put down a little off its start: how each motion ended against where the robot really was, the time, the perimeter'
++    runs:
++      - Left 5 pin AWP
++      - Right 5 pin AWP
++    seeds: 8
++    placement_sd: [0.5, 0.5, 1]
++    max_seconds: 30
++
++  - name: 'Routes: MCL on and off'
++    description: 'What MCL is worth on each route: with it, and on odometry from the start''s wall reset alone'
++    runs:
++      - Left 5 pin AWP
++      - Right 5 pin AWP
++    vary:
++      FBLIB_MCL: ['on', 'off']
++    seeds: 8
++    placement_sd: [0.5, 0.5, 1]
++    max_seconds: 30
++
++  - name: 'Left: lateral gains'
++    description: 'The left route with the drive''s distance gains varied (the template''s are kP 10, kD 0.2)'
++    runs:
++      - Left 5 pin AWP
++    vary:
++      FBLIB_LATERAL_KP: [7, 10, 14]
++      FBLIB_LATERAL_KD: [0.2, 0.6]
++    seeds: 6
++    placement_sd: [0.5, 0.5, 1]
++    max_seconds: 30
++
++  - name: 'Left: angular gains'
++    description: 'The left route with the turning gains varied (the template''s are kP 171.9, kD 11.17)'
++    runs:
++      - Left 5 pin AWP
++    vary:
++      FBLIB_ANGULAR_KP: [120, 171.9, 240]
++      FBLIB_ANGULAR_KD: [8, 11.17, 16]
++    seeds: 6
++    placement_sd: [0.5, 0.5, 1]
++    max_seconds: 30
+diff --git a/sim/field.yaml b/sim/field.yaml
+new file mode 100644
+index 0000000..53af5dd
+--- /dev/null
++++ b/sim/field.yaml
+@@ -0,0 +1,85 @@
++# The 2026-27 field as this robot's distance sensors see it, as the vexsim simulator models it
++# (https://github.com/jiazegao/vexsim).
++# Copied from vexsim's examples/fields/1239e_six_bar_as_logged.yaml (its commit 1d14dbd). The
++# notes below are that file's, and the "PLAN.md", "docs/" and other files they name are
++# vexsim's. Copy it again when vexsim's model of this field changes. sim/README.md says how
++# it is used.
++#
++# The six-bar's field (1239e_six_bar.yaml) as team 1239E's distance sensors see it (PLAN.md
++# section 21, phase 25.6), for the robot as logged (examples/robots/1239e_six_bar_as_logged.yaml).
++# Everything of 1239e_six_bar.yaml's is here, and a test keeps it so; on top:
++# - The eight wall stacks MCL's map has (a face 2.8 in off the wall, 11 in wide, at +/-23.5 on
++#   each wall). On the review's bench (the packet, 5.2), square to the wall: at 12 in a stack's
++#   cups read 3.0-3.2 in in front of the wall, and at 24 in they are lost and the wall reads,
++#   unless the middle cup holds a pin, which reads 2.6 in in front of it. So each stack is its
++#   cups' face, 3.1 in deep, which distance sensors see within 18 in (assumed: between 12 and
++#   24), and a pin in its middle cup, 2.6 in deep and 1 in wide, seen from anywhere (every
++#   stack is assumed to hold one).
++# - The pins and cups leave the field when the code says they're picked up
++#   (setPinAndCupDisability, changes: true), and each alliance base, once the code scores it
++#   (setAllianceBaseScored), has the pins stacked on it, a post 1.5 in across seen from
++#   anywhere, named by MCL's index (alliance_bases: 0 leftmost, 1 downmost, 2 rightmost,
++#   3 upmost). The mapped 5 in box would read 2.5 in short of it: the logs read the scored
++#   bases 2.45-3.0 in past the box.
++# - 25.7: each element's reflectivity, against a wall's, from the median object sizes the logs
++#   have for it (the packet, 4.8: walls 89, stacks 58, loaders 49, pins and cups 37, alliance
++#   bases 20); the neutral bases and the center weren't measured, and stay a wall's.
++#
++version: 1
++name: 2026-27 field (1239E six-bar), as the sensors see it
++size_in: [140.4, 140.4]         # FIELD_HALF_LENGTH = 70.2: their field, measured
++elements:
++  # Match loaders against the side walls, 4 x 4 in (MCL's match_loaders)
++  - {type: obstacle, name: match loader 1, shape: rect, pos_in: [ 68.35,  58.75], size_in: [3.7, 4], color: "#6b6b6b", reflectivity: 0.55}
++  - {type: obstacle, name: match loader 2, shape: rect, pos_in: [-68.35,  58.75], size_in: [3.7, 4], color: "#6b6b6b", reflectivity: 0.55}
++  - {type: obstacle, name: match loader 3, shape: rect, pos_in: [-68.35, -58.75], size_in: [3.7, 4], color: "#6b6b6b", reflectivity: 0.55}
++  - {type: obstacle, name: match loader 4, shape: rect, pos_in: [ 68.35, -58.75], size_in: [3.7, 4], color: "#6b6b6b", reflectivity: 0.55}
++  # Center: a pole every sensor sees (high_center_base), on a square base (low_center_base)
++  - {type: obstacle, name: center base, shape: rect, pos_in: [0, 0], size_in: [5.611, 5.611], height_in: 5, solid: false, color: "#9a9a9a"}
++  - {type: obstacle, name: center pole, shape: circle, pos_in: [0, 0], diameter_in: 3.187, color: "#6b6b6b"}
++  # Neutral bases, 5 x 5 in (neutral_bases)
++  - {type: obstacle, name: neutral base 1, shape: rect, pos_in: [-47, 23.5], size_in: [5, 5], height_in: 5.8, solid: false, color: "#9a9a9a"}
++  - {type: obstacle, name: neutral base 2, shape: rect, pos_in: [-23.5, 47], size_in: [5, 5], height_in: 5.8, solid: false, color: "#9a9a9a"}
++  - {type: obstacle, name: neutral base 3, shape: rect, pos_in: [47, -23.5], size_in: [5, 5], height_in: 5.8, solid: false, color: "#9a9a9a"}
++  - {type: obstacle, name: neutral base 4, shape: rect, pos_in: [23.5, -47], size_in: [5, 5], height_in: 5.8, solid: false, color: "#9a9a9a"}
++  # Alliance bases, 5 x 5 in (alliance_bases)
++  - {type: obstacle, name: alliance base 1, shape: rect, pos_in: [23.5, 47], size_in: [5, 5], height_in: 3.25, solid: false, color: "#a98bc4", reflectivity: 0.22}
++  - {type: obstacle, name: alliance base 2, shape: rect, pos_in: [47, 23.5], size_in: [5, 5], height_in: 3.25, solid: false, color: "#a98bc4", reflectivity: 0.22}
++  - {type: obstacle, name: alliance base 3, shape: rect, pos_in: [-23.5, -47], size_in: [5, 5], height_in: 3.25, solid: false, color: "#a98bc4", reflectivity: 0.22}
++  - {type: obstacle, name: alliance base 4, shape: rect, pos_in: [-47, -23.5], size_in: [5, 5], height_in: 3.25, solid: false, color: "#a98bc4", reflectivity: 0.22}
++  # Pins and cups (pins_and_cups), in the map's order: setPinAndCupVisibility(i, ...)
++  # names the i-th here
++  - {type: obstacle, name: pin or cup 0,  pos_in: [-47.5,  47.5], shape: circle, diameter_in: 4, solid: false, changes: true, color: "#d4a017", reflectivity: 0.42}
++  - {type: obstacle, name: pin or cup 1,  pos_in: [-23.5,  23.5], shape: circle, diameter_in: 4, solid: false, changes: true, color: "#d4a017", reflectivity: 0.42}
++  - {type: obstacle, name: pin or cup 2,  pos_in: [ 47.5,  47.5], shape: circle, diameter_in: 4, solid: false, changes: true, color: "#d4a017", reflectivity: 0.42}
++  - {type: obstacle, name: pin or cup 3,  pos_in: [ 23.5,  23.5], shape: circle, diameter_in: 4, solid: false, changes: true, color: "#d4a017", reflectivity: 0.42}
++  - {type: obstacle, name: pin or cup 4,  pos_in: [-47.5, -47.5], shape: circle, diameter_in: 4, solid: false, changes: true, color: "#d4a017", reflectivity: 0.42}
++  - {type: obstacle, name: pin or cup 5,  pos_in: [-23.5, -23.5], shape: circle, diameter_in: 4, solid: false, changes: true, color: "#d4a017", reflectivity: 0.42}
++  - {type: obstacle, name: pin or cup 6,  pos_in: [ 47.5, -47.5], shape: circle, diameter_in: 4, solid: false, changes: true, color: "#d4a017", reflectivity: 0.42}
++  - {type: obstacle, name: pin or cup 7,  pos_in: [ 23.5, -23.5], shape: circle, diameter_in: 4, solid: false, changes: true, color: "#d4a017", reflectivity: 0.42}
++  - {type: obstacle, name: pin or cup 8,  pos_in: [  0.0,  23.5], shape: circle, diameter_in: 4, solid: false, changes: true, color: "#d4a017", reflectivity: 0.42}
++  - {type: obstacle, name: pin or cup 9,  pos_in: [  0.0, -23.5], shape: circle, diameter_in: 4, solid: false, changes: true, color: "#d4a017", reflectivity: 0.42}
++  - {type: obstacle, name: pin or cup 10, pos_in: [ 23.5,   0.0], shape: circle, diameter_in: 4, solid: false, changes: true, color: "#d4a017", reflectivity: 0.42}
++  - {type: obstacle, name: pin or cup 11, pos_in: [-23.5,   0.0], shape: circle, diameter_in: 4, solid: false, changes: true, color: "#d4a017", reflectivity: 0.42}
++  # Wall stacks (phase 25.6): each stack's cups (seen within 18 in) and the pin in its middle cup
++  - {type: obstacle, name: top wall stack at -23.5 cups, shape: rect, pos_in: [-23.5, 68.65], size_in: [11, 3.1], seen_within_in: 18, solid: false, color: "#c9a227", reflectivity: 0.65}
++  - {type: obstacle, name: top wall stack at -23.5 pin, shape: rect, pos_in: [-23.5, 68.9], size_in: [1, 2.6], solid: false, color: "#d4a017", reflectivity: 0.42}
++  - {type: obstacle, name: top wall stack at +23.5 cups, shape: rect, pos_in: [23.5, 68.65], size_in: [11, 3.1], seen_within_in: 18, solid: false, color: "#c9a227", reflectivity: 0.65}
++  - {type: obstacle, name: top wall stack at +23.5 pin, shape: rect, pos_in: [23.5, 68.9], size_in: [1, 2.6], solid: false, color: "#d4a017", reflectivity: 0.42}
++  - {type: obstacle, name: bottom wall stack at -23.5 cups, shape: rect, pos_in: [-23.5, -68.65], size_in: [11, 3.1], seen_within_in: 18, solid: false, color: "#c9a227", reflectivity: 0.65}
++  - {type: obstacle, name: bottom wall stack at -23.5 pin, shape: rect, pos_in: [-23.5, -68.9], size_in: [1, 2.6], solid: false, color: "#d4a017", reflectivity: 0.42}
++  - {type: obstacle, name: bottom wall stack at +23.5 cups, shape: rect, pos_in: [23.5, -68.65], size_in: [11, 3.1], seen_within_in: 18, solid: false, color: "#c9a227", reflectivity: 0.65}
++  - {type: obstacle, name: bottom wall stack at +23.5 pin, shape: rect, pos_in: [23.5, -68.9], size_in: [1, 2.6], solid: false, color: "#d4a017", reflectivity: 0.42}
++  - {type: obstacle, name: right wall stack at -23.5 cups, shape: rect, pos_in: [68.65, -23.5], size_in: [3.1, 11], seen_within_in: 18, solid: false, color: "#c9a227", reflectivity: 0.65}
++  - {type: obstacle, name: right wall stack at -23.5 pin, shape: rect, pos_in: [68.9, -23.5], size_in: [2.6, 1], solid: false, color: "#d4a017", reflectivity: 0.42}
++  - {type: obstacle, name: right wall stack at +23.5 cups, shape: rect, pos_in: [68.65, 23.5], size_in: [3.1, 11], seen_within_in: 18, solid: false, color: "#c9a227", reflectivity: 0.65}
++  - {type: obstacle, name: right wall stack at +23.5 pin, shape: rect, pos_in: [68.9, 23.5], size_in: [2.6, 1], solid: false, color: "#d4a017", reflectivity: 0.42}
++  - {type: obstacle, name: left wall stack at -23.5 cups, shape: rect, pos_in: [-68.65, -23.5], size_in: [3.1, 11], seen_within_in: 18, solid: false, color: "#c9a227", reflectivity: 0.65}
++  - {type: obstacle, name: left wall stack at -23.5 pin, shape: rect, pos_in: [-68.9, -23.5], size_in: [2.6, 1], solid: false, color: "#d4a017", reflectivity: 0.42}
++  - {type: obstacle, name: left wall stack at +23.5 cups, shape: rect, pos_in: [-68.65, 23.5], size_in: [3.1, 11], seen_within_in: 18, solid: false, color: "#c9a227", reflectivity: 0.65}
++  - {type: obstacle, name: left wall stack at +23.5 pin, shape: rect, pos_in: [-68.9, 23.5], size_in: [2.6, 1], solid: false, color: "#d4a017", reflectivity: 0.42}
++  # Scored alliance bases (phase 25.6): the pins stacked on a base once the code scores it, by MCL's index
++  - {type: obstacle, name: scored alliance base 0, shape: circle, pos_in: [-47, -23.5], diameter_in: 1.5, present: false, changes: true, solid: false, color: "#7b5aa6", reflectivity: 0.22}
++  - {type: obstacle, name: scored alliance base 1, shape: circle, pos_in: [-23.5, -47], diameter_in: 1.5, present: false, changes: true, solid: false, color: "#7b5aa6", reflectivity: 0.22}
++  - {type: obstacle, name: scored alliance base 2, shape: circle, pos_in: [47, 23.5], diameter_in: 1.5, present: false, changes: true, solid: false, color: "#7b5aa6", reflectivity: 0.22}
++  - {type: obstacle, name: scored alliance base 3, shape: circle, pos_in: [23.5, 47], diameter_in: 1.5, present: false, changes: true, solid: false, color: "#7b5aa6", reflectivity: 0.22}
+diff --git a/sim/robot.yaml b/sim/robot.yaml
+new file mode 100644
+index 0000000..1fb2e48
+--- /dev/null
++++ b/sim/robot.yaml
+@@ -0,0 +1,165 @@
++# The robot this template is for: team 1239E's six-bar robot, with its drive and its distance
++# sensors as the team's logs show them, as the vexsim simulator models it
++# (https://github.com/jiazegao/vexsim).
++# Copied from vexsim's examples/robots/1239e_six_bar_as_logged.yaml (its commit 1d14dbd). The
++# notes below are that file's, and the "PLAN.md", "docs/" and other files they name are
++# vexsim's. Copy it again when vexsim's model of this robot changes. sim/README.md says how
++# it is used.
++#
++# Team 1239E's six-bar robot (1239e_six_bar.yaml) with its distance sensors as the team's
++# SD-card logs show them (PLAN.md section 21, phase 25), one item at a time. Everything else
++# is 1239e_six_bar.yaml's, and a test keeps it so: change the robot there, then here.
++#
++# 25.1, readings that don't come from the field:
++# - occlusion: the share of each sensor's samples in episodes in which something that isn't
++#   on the field stands in front of it, a second or so each, reading 0.15 to 0.95 of the way
++#   to what the sensor would have seen (the team's MCL review's reference world, which it
++#   calibrated on logs 99-169).
++# - The lift in front of the front sensor. On the team's logs it reads 127-147 mm (143 on
++#   12/3) at an object size of 10-12 and confidence 8-17 (11 on 12/3), for 28-35% of the
++#   first 15 s of the 11/30 left5pin runs. How high the lift is then isn't logged: from 180
++#   degrees up, the simulated L_5P's lift is up for that share of its 15 s (assumed).
++# - Not the claw in front of the back sensor: its readings (2-112 mm, a second at most, on
++#   3-10% of ticks) follow no claw position the logs or the routine show, and the team's code
++#   ignores the back sensor under 200 mm.
++#
++# 25.2, glancing walls read short, as the review calibrated them on logs 99-169: at 35-45 and
++# 45-50 degrees off square, the chance a sensor reads a wall short, 0.5 to 0.95 of the way
++# (glancing_short: the side sensors fail earliest); past 50 degrees a wall reads 0.90 of its
++# distance and past 60, 0.72 (sensor.distance.grazing_50 and _60, below); and far (past 1.5 m)
++# and past 45 degrees it reads nothing 80% of the time (glancing_miss: 58-93% in vexsim's
++# comparison with the first robot's logs, docs/1239e_real_vs_sim.md).
++#
++# 25.3, timing: each sensor takes a sample every 36 ms, give or take 1 ms each time, at its
++# own phase (the logs: a new sample every 35.5 ms), and the tracking wheel's value changes
++# every 20 ms (sensor.rotation.period_ms), as the logs show it: each 30 ms tick's travel is 20
++# or 40 ms of motion. A sample shows the scene 19 ms before it's there to read, which puts the
++# readings about 22 ms behind the wheel (the logs: 22.3 ms, vexsim mcl-stats' delay, all but
++# the side sensors; L_5P on eight seeds, 24.5 +/- 3.1). The review's 4 ms counted a wheel with
++# no delay.
++#
++# 25.4, confidence: drawn from the logs' table by the distance and how far the reading is off
++# it (a wrong reading gets less confidence, but not always), 10 at 200 mm or less. Not the
++# review's gross errors per confidence bucket (sensor.distance.gross_errors: table): here,
++# with the field not yet the map's (25.6), they put 45% of MCL's readings off its map, where
++# the logs have 19-26% (39% without them).
++#
++# 25.5, the beam: a cone, whose strongest return is what it reads, so a pin near the axis
++# wins over the wall behind it, as in the logs (sensor.distance.beam: cone, with the cone
++# fitted to how often they read a pin by its angle off the axis). A wall reads along the
++# axis: how glancing walls read is 25.2's.
++#
++# 25.7, object size: as the logs give it, by the reading's confidence (no size on 1% of
++# confidence-63 readings, on 51% at 10-19), its distance and angle, the target's reflectivity
++# (the field as logged has the elements') and the sensor's size_gain: the front sensor's sizes
++# run 15% over, the back's 11% under, on the same walls.
++#
++# 25.8, the drive: 9 kg (assumed 7) and the omni rollers' sideways friction at 0.5 (0.2), fitted
++# to the routines' open-loop opening in the team's logs 1001 and 1018 (left -16, right -127 for
++# a second): the real robot turns 17, 54, 99 and 124 degrees by 0.25, 0.5, 0.75 and 1 s, this
++# one 17, 52, 91 and 128 (the robot as 1239e_six_bar.yaml has it: 43, 109, 175, 232). The real
++# one stops backing after 0.75 s, likely against the alliance base it scores on, which the
++# field lets the robot drive over.
++#
++# 25.9, bias and noise: each sensor reads (1 + scale) times the distance plus offset_in, as
++# the logs' fits on bare walls say (the packet, 4.3: reading = a + b d; the left sensor's of
++# 11/30, the later of its two), and its white noise is only 1.5 mm, or 0.3% past 0.5 m. The
++# left and right fits are in question: parked at the start, the real sensors read 103 and 64
++# mm more than these give, and pairs of sensors facing opposite walls mostly make the field
++# 143-145 in across, not 140.4 (PLAN.md section 21; a test on the robot, T10, settles it).
++#
++version: 1
++name: 1239E six-bar, sensors as logged
++
++body:
++  mass_kg: 9.0                  # fitted (25.8: above; 1239e_six_bar.yaml assumes 7)
++  footprint_in: [14, 14.5]      # assumed; must contain the sensors at y +/-6.76, x -5.83
++  cg_in: [0, 0, 5]              # assumed
++  battery: v5_default
++
++drivetrain:
++  type: differential
++  # lemlib::Drivetrain(&leftMotors, &rightMotors, 11.4135 in track width, 2.75 in wheels,
++  # 450 rpm, horizontal drift 2: LemLib's value for all omni wheels). Three wheels a side
++  # and their 4.5 in spacing are assumed.
++  wheels:
++    - {name: lf, pos_in: [ 4.5,  5.70675], type: omni, diameter_in: 2.75}
++    - {name: lm, pos_in: [ 0.0,  5.70675], type: omni, diameter_in: 2.75}
++    - {name: lb, pos_in: [-4.5,  5.70675], type: omni, diameter_in: 2.75}
++    - {name: rf, pos_in: [ 4.5, -5.70675], type: omni, diameter_in: 2.75}
++    - {name: rm, pos_in: [ 0.0, -5.70675], type: omni, diameter_in: 2.75}
++    - {name: rb, pos_in: [-4.5, -5.70675], type: omni, diameter_in: 2.75}
++  gearing:
++    # leftMotors({-15, -14, -13}) and rightMotors({8, 7, 10}), blue, 450 rpm at the wheels:
++    # 36:48. The first motor a side (15 and 8) is a 5.5 W motor: initialize() sets it green
++    # ("Override gearset for 5.5 motors": set_gearing(green, 0), index 0), and every motor
++    # the code makes green is a 5.5 W one (the team; its README's "the third, 13 and 10" is
++    # wrong). Geared 2.25:1 up from its 200 rpm, to the same 450 (assumed to match).
++    left:  {motors: [-15, -14, -13], cartridge: blue, ratio: "36:48", wheels: [lf, lm, lb],
++            motors_5_5w: [-15]}
++    right: {motors: [8, 7, 10],      cartridge: blue, ratio: "36:48", wheels: [rf, rm, rb],
++            motors_5_5w: [8]}
++
++mechanisms:
++  # liftMotors({-19, 20}), blue, 12:84 (LIFT_GEAR_RATIO: 7 motor degrees per lift degree).
++  # Motor 20 is plugged in for skills only (the team's README), so this is the match robot,
++  # with motor 19 alone: for skills, add 20 to motors. The lift starts at the bottom, its
++  # hard stop; LIFT_HEIGHTS reach 4900 motor degrees (700 here) and the code says the top
++  # is 5000 ("max = 5000 motor deg"). Load, inertia and friction are assumed.
++  lift: {motors: [-19], cartridge: blue, ratio: "12:84", inertia_kgm2: 0.0025,
++         load_torque_nm: 0.5, friction_nm: 0.05, range_deg: [0, 714]}
++  # The claw's two motors are 5.5 W ones: the code declares them green, and every motor the
++  # team's code declares green or red is a 5.5 W motor (the team). The match robot's motors
++  # come to 88 W, the motor rule's limit: the drive's 55, the lift's 19 and the intake's 17
++  # at 11 W each, and the claw's two at 5.5.
++  # clawGrippersMotor(18), in motor degrees from closed: hardResetClaw() drives it
++  # shut against its stop and calls that 0, and autonomous() assumes it starts at 13 (so
++  # the stop is at -13 here). It opens to 200 (openClaw(200)); the open stop is assumed.
++  claw: {motors: [18], cartridge: 5.5w, inertia_kgm2: 0.0005, friction_nm: 0.05,
++         range_deg: [-13, 207]}
++  claw_rollers: {motors: [-16], cartridge: 5.5w, inertia_kgm2: 0.0001, friction_nm: 0.02}
++  front_intake: {motors: [17], cartridge: blue, inertia_kgm2: 0.0002, friction_nm: 0.02}
++
++sensors:
++  # ScaledIMU imu(6, 360.0, 354.343): the code multiplies the IMU's rotation by 360/354.343,
++  # as this IMU reads 354.343 degrees for a full turn: a scale error of -1.5714%.
++  - {type: imu, port: 6, pos_in: [0, 0], scale_error: -0.015714}
++  # pros::Rotation vertRotation(-9): a 2.75 in vertical tracking wheel on the center line
++  # (lemlib::TrackingWheel(&vertRotation, 2.75, 0)). The code reverses it. A vertical
++  # wheel reads the same anywhere along the center line; mid-robot is assumed.
++  - type: rotation
++    port: 9
++    reversed: true
++    tracking_wheel: {pos_in: [0, 0], heading_deg: 0, diameter_in: 2.75}
++  # Distance sensors: DISTANCE_COLLECTION's ports, RclSensor(h, v, a) and MCL's
++  # sensor_mounts for where they point, and the heights in configs.hpp's notes on them.
++  - {type: distance, port: 2,  pos_in: [ 2.754921,  6.500079], heading_deg: 0,    height_in: 3.327301,  # front
++     occlusion: {share: 0.12}, glancing_short: [0.00, 0.23], size_gain: 1.15, scale: 0.026, offset_in: -0.65,
++     occluders: [{when: {lift: [180, 714]}, mm: 140, size: [10, 12], confidence: 11}]}
++  - {type: distance, port: 21, pos_in: [-5.374094, -4.756890], heading_deg: 180,  height_in: 3.025004,  # back
++     occlusion: {share: 0.06}, glancing_short: [0.00, 0.25], size_gain: 0.89, scale: 0.019, offset_in: -0.37}
++  - {type: distance, port: 3,  pos_in: [ 0.289449,  6.759719], heading_deg: 90,   height_in: 2.077872,  # left
++     occlusion: {share: 0.40}, glancing_short: [0.26, 0.48], scale: -0.069, offset_in: 1.42}
++  - {type: distance, port: 5,  pos_in: [ 0.289449, -6.759720], heading_deg: -90,  height_in: 2.077872,  # right
++     occlusion: {share: 0.05}, glancing_short: [0.50, 0.64], scale: -0.018, offset_in: 0.45}
++  - {type: distance, port: 4,  pos_in: [-5.833577,  6.104867], heading_deg: 135,  height_in: 5.525,     # back left
++     occlusion: {share: 0.12}, glancing_short: [0.10, 0.00], scale: 0.005, offset_in: 0.16}
++  - {type: distance, port: 11, pos_in: [-5.833577, -6.104868], heading_deg: -135, height_in: 5.525,     # back right
++     occlusion: {share: 0.15}, glancing_short: [0.00, 0.00], scale: -0.011, offset_in: 0.10}
++
++overrides:  # (phases 25.2 to 25.9: above)
++  sensor.distance.grazing_50: 0.90
++  sensor.distance.grazing_60: 0.72
++  sensor.distance.glancing_miss: 0.8
++  sensor.distance.period_ms: 36
++  sensor.distance.period_jitter_ms: 1
++  sensor.distance.phase: random
++  sensor.distance.latency_ms: 19
++  sensor.rotation.period_ms: 20
++  sensor.distance.confidence: table
++  sensor.distance.beam: cone
++  sensor.distance.object_size: model
++  wheel.omni.lateral_mu: 0.5
++  sensor.distance.short_noise_mm: 1.5
++  sensor.distance.long_noise_fraction: 0.003
++  sensor.distance.noise_floor_mm: 1.5
+diff --git a/sim/scenarios/drive_48.yaml b/sim/scenarios/drive_48.yaml
+new file mode 100644
+index 0000000..17fde3e
+--- /dev/null
++++ b/sim/scenarios/drive_48.yaml
+@@ -0,0 +1,24 @@
++# A straight 48 in drive, with FBLib's distance gains varied.
++#   vexsim bench sim/scenarios/drive_48.yaml --seeds 30
++version: 1
++name: A 48 in drive
++description: >
++  Drive 48 in straight ahead and stop, on the six-bar robot as the team's logs show it. The
++  template's distance gains are kP 10, kD 0.2; the others are tries around them.
++robot: ../robot.yaml
++noise: default
++time_limit_s: 5
++task: {type: drive, distance_in: 48}
++randomize:
++  start_xy_in: 0.5
++  start_heading_deg: 1.0
++  battery_soc: [0.6, 1.0]
++localizers: [tracking wheels + IMU]
++controllers:
++  - {name: vexsim's profiled drive (Python), kind: profiled_trapezoid}
++  - {name: FBLib as it is, kind: pros, project: ../..}
++  - {name: FBLib kP 7 kD 0.2, kind: pros, project: ../.., options: {lateral_kp: 7, lateral_kd: 0.2}}
++  - {name: FBLib kP 10 kD 0.6, kind: pros, project: ../.., options: {lateral_kp: 10, lateral_kd: 0.6}}
++  - {name: FBLib kP 14 kD 0.2, kind: pros, project: ../.., options: {lateral_kp: 14, lateral_kd: 0.2}}
++  - {name: FBLib kP 14 kD 0.6, kind: pros, project: ../.., options: {lateral_kp: 14, lateral_kd: 0.6}}
++  - {name: FBLib kP 14 kD 1.0, kind: pros, project: ../.., options: {lateral_kp: 14, lateral_kd: 1.0}}
+diff --git a/sim/scenarios/s_curve.yaml b/sim/scenarios/s_curve.yaml
+new file mode 100644
+index 0000000..786ed64
+--- /dev/null
++++ b/sim/scenarios/s_curve.yaml
+@@ -0,0 +1,32 @@
++# An S-shaped path (moveRAMSETE) with a shove halfway, its top speed and gain varied.
++#   vexsim bench sim/scenarios/s_curve.yaml --seeds 30
++version: 1
++name: An S-curve, shoved halfway
++description: >
++  Follow an S through four waypoints on the six-bar robot as the team's logs show it; 1.2 s
++  in, another robot shoves ours sideways for 0.3 s. This robot has no sideways tracking
++  wheel, so its odometry can't see the shove, nor a slide in a fast bend. FBLib's RAMSETE
++  doesn't slow for bends by itself: max_speed is how fast it may go (127 is flat out).
++robot: ../robot.yaml
++start: {x: -40, y: -20, heading: 0}
++noise: default
++time_limit_s: 10
++task:
++  type: follow
++  waypoints: [[-40, -20], [-10, -20], [10, 10], [40, 10]]
++  tolerance_in: 2.0
++disturbances:
++  - {type: push, at_s: 1.2, duration_s: 0.3, force_n: [0, 25]}
++randomize:
++  start_xy_in: 0.5
++  start_heading_deg: 1.0
++  battery_soc: [0.6, 1.0]
++localizers: [tracking wheels + IMU]
++controllers:
++  - {name: vexsim's pure pursuit (Python), kind: pure_pursuit}
++  - {name: FBLib as it is, kind: pros, project: ../..}
++  - {name: FBLib speed 90, kind: pros, project: ../.., options: {max_speed: 90}}
++  - {name: FBLib speed 90 b_bar 4, kind: pros, project: ../.., options: {max_speed: 90, b_bar: 4}}
++  - {name: FBLib speed 70, kind: pros, project: ../.., options: {max_speed: 70}}
++  - {name: FBLib speed 70 b_bar 4, kind: pros, project: ../.., options: {max_speed: 70, b_bar: 4}}
++  - {name: FBLib speed 50, kind: pros, project: ../.., options: {max_speed: 50}}
+diff --git a/sim/scenarios/to_pose.yaml b/sim/scenarios/to_pose.yaml
+new file mode 100644
+index 0000000..167f57b
+--- /dev/null
++++ b/sim/scenarios/to_pose.yaml
+@@ -0,0 +1,25 @@
++# Drive to a pose (moveBoomerang), with its top speed and lead varied.
++#   vexsim bench sim/scenarios/to_pose.yaml --seeds 30
++version: 1
++name: To a pose
++description: >
++  From the origin facing +x to (30, 30) facing +y, on the six-bar robot as the team's logs
++  show it. FBLib's boomerang doesn't slow for the curve by itself: max_speed is how fast it
++  may go (127 is flat out).
++robot: ../robot.yaml
++noise: default
++time_limit_s: 6
++task: {type: move_to_pose, x: 30, y: 30, heading: 90}
++randomize:
++  start_xy_in: 0.5
++  start_heading_deg: 1.0
++  battery_soc: [0.6, 1.0]
++localizers: [tracking wheels + IMU]
++controllers:
++  - {name: vexsim's boomerang (Python), kind: boomerang}
++  - {name: FBLib as it is, kind: pros, project: ../..}
++  - {name: FBLib speed 100, kind: pros, project: ../.., options: {max_speed: 100}}
++  - {name: FBLib speed 80, kind: pros, project: ../.., options: {max_speed: 80}}
++  - {name: FBLib speed 60, kind: pros, project: ../.., options: {max_speed: 60}}
++  - {name: FBLib speed 60 lead 0.3, kind: pros, project: ../.., options: {max_speed: 60, lead: 0.3}}
++  - {name: FBLib speed 40, kind: pros, project: ../.., options: {max_speed: 40}}
+diff --git a/sim/scenarios/turn_90.yaml b/sim/scenarios/turn_90.yaml
+new file mode 100644
+index 0000000..2adf113
+--- /dev/null
++++ b/sim/scenarios/turn_90.yaml
+@@ -0,0 +1,28 @@
++# A 90 degree turn on the spot, with FBLib's turning gains varied.
++#   vexsim bench sim/scenarios/turn_90.yaml --seeds 30
++# Each seed puts the robot down a little off its start, with another battery charge. The
++# controllers are this project (the template's robot: sim/robot.yaml), each with its own
++# settings (FBLib/Simulator.hpp lists them), beside vexsim's own turn for reference.
++version: 1
++name: A 90 degree turn
++description: >
++  Turn from facing +x to facing +y, on the six-bar robot as the team's logs show it. The
++  template's turning gains are kP 171.9, kD 11.17; the others are tries around them.
++robot: ../robot.yaml
++noise: default
++time_limit_s: 4
++task: {type: turn_to_heading, heading: 90}
++randomize:
++  start_xy_in: 0.5
++  start_heading_deg: 1.0
++  battery_soc: [0.6, 1.0]
++localizers: [tracking wheels + IMU]
++controllers:
++  - {name: vexsim's turn (Python), kind: turn_pid}
++  - {name: FBLib as it is, kind: pros, project: ../..}
++  - {name: FBLib kP 120 kD 8, kind: pros, project: ../.., options: {angular_kp: 120, angular_kd: 8}}
++  - {name: FBLib kP 120 kD 11.17, kind: pros, project: ../.., options: {angular_kp: 120, angular_kd: 11.17}}
++  - {name: FBLib kP 171.9 kD 8, kind: pros, project: ../.., options: {angular_kp: 171.9, angular_kd: 8}}
++  - {name: FBLib kP 171.9 kD 16, kind: pros, project: ../.., options: {angular_kp: 171.9, angular_kd: 16}}
++  - {name: FBLib kP 240 kD 11.17, kind: pros, project: ../.., options: {angular_kp: 240, angular_kd: 11.17}}
++  - {name: FBLib kP 240 kD 16, kind: pros, project: ../.., options: {angular_kp: 240, angular_kd: 16}}
+diff --git a/src/main.cpp b/src/main.cpp
+index 9e3d580..2b23695 100644
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -58,6 +58,9 @@ void disabled() {}
+ void competition_initialize() {}
+ 
+ void autonomous() {
++    // In the vexsim simulator, a benchmark gives the robot one motion to make
++    // in place of a routine (nothing on the robot: see FBLib/Simulator.hpp)
++    if (simulator::runBenchmark(chassis)) return;
+     startAutonomous();
+     selector.runSelected();
+ }
+diff --git a/src/robot/autons.cpp b/src/robot/autons.cpp
+index 626e6c1..48e9cae 100644
+--- a/src/robot/autons.cpp
++++ b/src/robot/autons.cpp
+@@ -1,6 +1,7 @@
+ #include "robot/autons.hpp"
+ 
+ #include <cstdint>
++#include <string>
+ #include <vector>
+ 
+ #include "pros/rtos.hpp"
+@@ -99,12 +100,19 @@ void startLocalization(const Pose& start, const std::vector<MclTracking::LineObs
+     chassis.mcl().startTracking();
+ }
+ 
++// (Each also tells the vexsim simulator's field, where the route runs there:
++// sim/field.yaml names its elements this way. Nothing on the robot.)
++
+ void setAllianceBaseScored(int index, bool scored) {
+-    if (!chassis.isDryRun()) chassis.mcl().setFieldGroup(ALLIANCE_BASE_GROUP + index, scored);
++    if (chassis.isDryRun()) return;
++    chassis.mcl().setFieldGroup(ALLIANCE_BASE_GROUP + index, scored);
++    simulator::setElement("scored alliance base " + std::to_string(index), scored);
+ }
+ 
+ void setPinTaken(int index, bool taken) {
+-    if (!chassis.isDryRun()) chassis.mcl().setFieldGroup(PIN_GROUP + index, !taken);
++    if (chassis.isDryRun()) return;
++    chassis.mcl().setFieldGroup(PIN_GROUP + index, !taken);
++    simulator::setElement("pin or cup " + std::to_string(index), !taken);
+ }
+ 
+ void startAutonomous() {
+-- 
+2.43.0
+
