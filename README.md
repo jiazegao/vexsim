@@ -962,7 +962,7 @@ A copy the project already has is left as it is (the export says so, when it dif
 | Tasks, `delay`, `delay_until`, mutexes, notifications, `millis`, `micros` | everything, in lockstep (below) |
 | `pros::battery`, `pros::competition` | from the battery model; status per mode |
 | `pros::lcd` (LLEMU), `pros::screen::print` | text lines appear in the viewer's brain-screen panel; drawing is ignored; screen buttons are never pressed |
-| LVGL 9 (`liblvgl`) | a stand-in: screens, objects, labels, buttons, images (including LVGL image-converter files), event callbacks, timers and the common style setters compile and run. Nothing is drawn and no event fires. A missing function fails to compile: add it to `vexsim/bridge/cpp/include/liblvgl/lvgl.h` and `runtime/lvgl.cpp`. |
+| LVGL 9 (`liblvgl`) | a stand-in: screens, objects, labels, buttons, images (including LVGL image-converter files), event callbacks, timers, the common style setters, the Montserrat fonts PROS has, and canvases with what is drawn on them (lines, rectangles, triangles, arcs, text: a selector's path preview) compile and run. Nothing is drawn and no event fires. A missing function fails to compile: add it to `vexsim/bridge/cpp/include/liblvgl/lvgl.h` and `runtime/lvgl.cpp`. |
 | `printf`, `std::cout`, `std::cerr` | console panel and terminal, stamped with simulated time |
 | `pros::adi::*` | not simulated yet: outputs remember what was written (a `Pneumatics` reads back as extended); inputs read 0 |
 | `pros::Optical`, `Vision`, `Link`, `Serial` | not simulated yet: calls fail with `ENODEV`, and the first one logs a note |

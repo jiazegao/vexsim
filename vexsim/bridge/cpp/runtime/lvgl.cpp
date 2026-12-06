@@ -1,12 +1,14 @@
 // vexsim robot host: the LVGL stand-in (include/liblvgl/lvgl.h). Objects keep
-// their place in the tree, text, flags and callbacks; nothing is drawn and no
-// event ever fires, because the simulated brain has no screen to touch.
+// their place in the tree, text, flags and callbacks; nothing is drawn (a canvas
+// counts what would have been) and no event ever fires, because the simulated
+// brain has no screen to touch.
 #include <cstdarg>
 #include <cstdio>
 #include <string>
 #include <vector>
 
 #include "liblvgl/lvgl.h"
+#include "pros/rtos.h"
 
 struct _lv_event_dsc_t {
 	lv_event_cb_t cb;
@@ -24,6 +26,7 @@ struct _lv_obj_t {
 	lv_obj_flag_t flags = 0;
 	lv_state_t state = LV_STATE_DEFAULT;
 	void* user_data = nullptr;
+	uint32_t draws = 0;  // a canvas: what was drawn on it since it was last filled
 };
 
 struct _lv_event_t {
@@ -40,6 +43,25 @@ struct _lv_timer_t {
 	void* user_data;
 	bool paused;
 };
+
+
+struct _lv_font_t {
+	int line_height;
+};
+extern "C" {
+const lv_font_t lv_font_montserrat_10{10};
+const lv_font_t lv_font_montserrat_12{12};
+const lv_font_t lv_font_montserrat_14{14};
+const lv_font_t lv_font_montserrat_16{16};
+const lv_font_t lv_font_montserrat_18{18};
+const lv_font_t lv_font_montserrat_20{20};
+const lv_font_t lv_font_montserrat_24{24};
+const lv_font_t lv_font_montserrat_30{30};
+const lv_font_t lv_font_montserrat_36{36};
+const lv_font_t lv_font_montserrat_40{40};
+const lv_font_t lv_font_montserrat_42{42};
+const lv_font_t lv_font_montserrat_48{48};
+}
 
 namespace {
 
@@ -242,5 +264,80 @@ void lv_timer_set_period(lv_timer_t* timer, uint32_t period) {
 }
 void* lv_timer_get_user_data(lv_timer_t* timer) { return timer ? timer->user_data : nullptr; }
 uint32_t lv_timer_handler(void) { return 5; }
+
+
+void lv_obj_set_parent(lv_obj_t* obj, lv_obj_t* parent) {
+	if (!obj || obj->parent == parent) return;
+	if (obj->parent) {
+		auto& siblings = obj->parent->children;
+		for (auto it = siblings.begin(); it != siblings.end(); ++it) {
+			if (*it == obj) {
+				siblings.erase(it);
+				break;
+			}
+		}
+	}
+	obj->parent = parent;
+	if (parent) parent->children.push_back(obj);
+}
+void lv_obj_move_to_index(lv_obj_t* obj, int32_t index) {
+	if (!obj || !obj->parent) return;
+	auto& siblings = obj->parent->children;
+	int32_t n = static_cast<int32_t>(siblings.size());
+	if (index < 0) index += n;
+	if (index < 0 || index >= n) return;
+	for (auto it = siblings.begin(); it != siblings.end(); ++it) {
+		if (*it == obj) {
+			siblings.erase(it);
+			break;
+		}
+	}
+	siblings.insert(siblings.begin() + index, obj);
+}
+void lv_obj_remove_style_all(lv_obj_t*) {}
+void lv_label_set_long_mode(lv_obj_t*, lv_label_long_mode_t) {}
+void lv_image_set_inner_align(lv_obj_t*, lv_image_align_t) {}
+
+uint32_t lv_tick_get(void) { return pros::c::millis(); }
+
+// Canvases: what is drawn is counted, not drawn
+void lv_draw_line_dsc_init(lv_draw_line_dsc_t* dsc) {
+	if (dsc) *dsc = lv_draw_line_dsc_t{.width = 1, .opa = LV_OPA_COVER};
+}
+void lv_draw_rect_dsc_init(lv_draw_rect_dsc_t* dsc) {
+	if (dsc) *dsc = lv_draw_rect_dsc_t{.bg_opa = LV_OPA_COVER, .border_opa = LV_OPA_COVER};
+}
+void lv_draw_triangle_dsc_init(lv_draw_triangle_dsc_t* draw_dsc) {
+	if (draw_dsc) *draw_dsc = lv_draw_triangle_dsc_t{.bg_opa = LV_OPA_COVER};
+}
+void lv_draw_arc_dsc_init(lv_draw_arc_dsc_t* dsc) {
+	if (dsc) *dsc = lv_draw_arc_dsc_t{.width = 1, .opa = LV_OPA_COVER};
+}
+void lv_draw_label_dsc_init(lv_draw_label_dsc_t* dsc) {
+	if (dsc) *dsc = lv_draw_label_dsc_t{.font = LV_FONT_DEFAULT, .opa = LV_OPA_COVER};
+}
+static void drawn(lv_layer_t* layer) {
+	if (layer && layer->canvas) layer->canvas->draws++;
+}
+void lv_draw_line(lv_layer_t* layer, const lv_draw_line_dsc_t*) { drawn(layer); }
+void lv_draw_rect(lv_layer_t* layer, const lv_draw_rect_dsc_t*, const lv_area_t*) { drawn(layer); }
+void lv_draw_triangle(lv_layer_t* layer, const lv_draw_triangle_dsc_t*) { drawn(layer); }
+void lv_draw_arc(lv_layer_t* layer, const lv_draw_arc_dsc_t*) { drawn(layer); }
+void lv_draw_label(lv_layer_t* layer, const lv_draw_label_dsc_t*, const lv_area_t*) { drawn(layer); }
+lv_obj_t* lv_canvas_create(lv_obj_t* parent) { return create(parent); }
+void lv_canvas_set_buffer(lv_obj_t* obj, void*, int32_t w, int32_t h, lv_color_format_t) {
+	lv_obj_set_size(obj, w, h);
+}
+void lv_canvas_set_px(lv_obj_t* obj, int32_t, int32_t, lv_color_t, lv_opa_t) {
+	if (obj) obj->draws++;
+}
+void lv_canvas_fill_bg(lv_obj_t* obj, lv_color_t, lv_opa_t) {
+	if (obj) obj->draws = 0;
+}
+void lv_canvas_init_layer(lv_obj_t* canvas, lv_layer_t* layer) {
+	if (layer) layer->canvas = canvas;
+}
+void lv_canvas_finish_layer(lv_obj_t*, lv_layer_t*) {}
+uint32_t vexsim_lv_canvas_draw_count(const lv_obj_t* canvas) { return canvas ? canvas->draws : 0; }
 
 }  // extern "C"

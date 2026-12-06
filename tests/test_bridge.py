@@ -430,6 +430,9 @@ def test_lvgl_stand_in_runs_screen_code(test_exe):
         "logo 2x1 format 0x12",
         "after delete 1",
         "sqrtf 4.0 sinf 0.0",
+        # a path preview's canvas: its drawing calls are taken and counted, not drawn
+        "canvas 240 x 240 drew 6, box at 0 of 3 on screen, bytes 230404, tick 0, default font 1",
+        "after a fill 0",
     ]
 
 
