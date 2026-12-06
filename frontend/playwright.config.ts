@@ -1,6 +1,6 @@
 import { mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { defineConfig, devices } from "@playwright/test";
 
 // The end-to-end tests drive the built app (vexsim/ui/static) served by a real
@@ -11,6 +11,10 @@ import { defineConfig, devices } from "@playwright/test";
 //
 // A second `vexsim ui` serves a folder with nothing in it (NEW, emptied before the tests), for
 // the tests of a first run: e2e/start.spec.ts.
+//
+// A third serves FBLib's folder (github.com/jiazegao/FBLib, another repository), where
+// VEXSIM_FBLIB_DIR names a checkout of it, for e2e/fblib.spec.ts, which is skipped elsewhere.
+// Its runs and results go to folders of their own too, not the checkout's .vexsim.
 export const PORT = 8653;
 export const TOKEN = "e2e-token";
 export const RUNS = join(tmpdir(), "vexsim-e2e-runs");
@@ -18,6 +22,11 @@ export const RESULTS = join(tmpdir(), "vexsim-e2e-results");
 export const NEW_PORT = 8654;
 export const NEW = join(tmpdir(), "vexsim-e2e-new-folder");
 export const NEW_URL = `http://127.0.0.1:${NEW_PORT}`;
+export const FBLIB = process.env.VEXSIM_FBLIB_DIR ? resolve(process.env.VEXSIM_FBLIB_DIR) : "";
+export const FBLIB_PORT = 8655;
+export const FBLIB_URL = `http://127.0.0.1:${FBLIB_PORT}`;
+export const FBLIB_RUNS = join(tmpdir(), "vexsim-e2e-fblib-runs");
+export const FBLIB_RESULTS = join(tmpdir(), "vexsim-e2e-fblib-results");
 const python = process.env.VEXSIM_PYTHON ?? "python";
 mkdirSync(NEW, { recursive: true }); // there for its server to open (e2e/setup.ts empties it)
 
@@ -53,5 +62,17 @@ export default defineConfig({
       timeout: 60_000,
       stdout: "pipe",
     },
+    ...(FBLIB
+      ? [
+          {
+            command: `"${python}" -m vexsim ui "${FBLIB}" --port ${FBLIB_PORT} --no-browser --token ${TOKEN}`,
+            url: `${FBLIB_URL}/api/info`,
+            reuseExistingServer: false,
+            timeout: 60_000,
+            stdout: "pipe" as const,
+            env: { VEXSIM_RUNS_DIR: FBLIB_RUNS, VEXSIM_RESULTS_DIR: FBLIB_RESULTS },
+          },
+        ]
+      : []),
   ],
 });

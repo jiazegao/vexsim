@@ -152,6 +152,31 @@ def test_the_run_can_leave_mcl_off(executable, left):
     assert off.recorder.pose_error("autonomous").mean_in > with_mcl + 2.0
 
 
+def test_it_says_which_settings_it_reads(left):
+    """FBLib tells vexsim each setting it reads from its run, with the value its own code has
+    for it (simulator::number() and the rest, through vexsim::setting). The app's Settings
+    form is made from that: the routine as the selector's own list, each gain and constant
+    under its heading with the code's value beside its box."""
+    rows = left.settings.rows()
+    said = {row["name"]: row for row in rows}
+    assert len(said) >= 40
+    # the form starts with the routine, then the gains, the exits and localization
+    assert list(dict.fromkeys(row["group"] for row in rows)) == [
+        "Routine", "Lateral PID", "Angular PID", "Exits", "MCL",
+    ]  # fmt: skip
+    auton = said["FBLIB_AUTON"]  # a list of the routines the selector has registered
+    assert auton["kind"] == "choice" and auton["choices"][:2] == [LEFT, RIGHT]
+    assert auton["value"] == ""  # (the code's: none, whichever the run picked)
+    assert said["FBLIB_ALLIANCE"]["choices"] == ["red", "blue", "none"]
+    kp = said["FBLIB_LATERAL_KP"]
+    assert (kp["kind"], kp["group"], kp["label"]) == ("number", "Lateral PID", "lateral_kp")
+    assert float(kp["value"]) == 10
+    assert said["FBLIB_ANGULAR_KP"]["value"] == "171.9"  # (a float's, as the code wrote it)
+    assert (said["FBLIB_MCL"]["kind"], said["FBLIB_MCL"]["value"]) == ("flag", "on")
+    assert said["FBLIB_MCL_SENSOR_LAG_MS"]["group"] == "MCL"
+    assert said["FBLIB_LOCALIZE"]["choices"] == ["off", "on", "left", "right"]
+
+
 def test_its_saved_runs_and_sweeps_read_and_a_trial_runs(executable):
     assert validate_robot(FBLIB / "sim" / "robot.yaml").ok
     runs = {c.name: c for c in read_configurations(FBLIB)}
@@ -348,12 +373,13 @@ def test_its_sample_route_runs_step_by_step(sample):
     checked = load_route(FBLIB / SAMPLE)
     assert checked.ok and not checked.issues, checked.issues
     route = checked.route
-    assert route.library == "fblib" and len(route.steps) == 11
+    assert route.library == "fblib" and len(route.steps) == 12
+    assert route.steps[-1].kind == "move_ramsete" and len(checked.paths[11]) > 20
     assert sample["error"] is None and sample["started"] and sample["finished"]
     steps = sample["steps"]
     # every step ended, in order, well inside the autonomous period
     ends = [step["ended_s"] for step in steps]
-    assert None not in ends and ends == sorted(ends) and 4 < ends[-1] < 12
+    assert None not in ends and ends == sorted(ends) and 4 < ends[-1] < 13
     # FBLib says how each of its motions ended; a function or a pause has no such word
     for step in steps:
         if step["kind"] in FBLIB_MOTIONS:
@@ -367,8 +393,10 @@ def test_its_sample_route_runs_step_by_step(sample):
     assert math.hypot(last[0] - thought[0], last[1] - thought[1]) < 3
     apart = [math.dist(step["pose"][:2], step["lemlib"][:2]) for step in steps]
     assert max(apart) < 12, apart
-    # and the robot ends on its last target, the alliance base at (47, 23.5)
-    assert math.hypot(last[0] - 47, last[1] - 23.5) < 3
+    # it scores on the alliance base at (47, 23.5), and ends where its path does, (38, 38)
+    base = steps[9]["pose"]
+    assert steps[9]["kind"] == "move_to_point" and math.hypot(base[0] - 47, base[1] - 23.5) < 3
+    assert steps[-1]["kind"] == "move_ramsete" and math.hypot(last[0] - 38, last[1] - 38) < 3
     assert len(sample["path"]) > 200 and sample["path"][0][1:3] == [57.0, 6.75]
 
 
@@ -378,9 +406,12 @@ def test_fblibs_own_dry_run_is_the_routes_plan(sample):
     plan = sample["plan"]
     assert plan["error"] is None
     by = {step["number"]: step for step in plan["steps"]}
-    assert sorted(by) == list(range(1, 12))
-    # an ideal drive settles on each target: the first move's (35, 14), the last's (47, 23.5)
-    assert by[2]["result"] == by[10]["result"] == "settled"
+    assert sorted(by) == list(range(1, 13))
+    # an ideal drive settles on each target: the first move's (35, 14), the last's (47, 23.5),
+    # and the end of the path, (38, 38), facing the way its last stretch goes
+    assert by[2]["result"] == by[10]["result"] == by[12]["result"] == "settled"
+    assert math.hypot(by[12]["pose"][0] - 38, by[12]["pose"][1] - 38) < 2.05
+    assert abs(math.remainder(by[12]["pose"][2] - 347, 360)) < 5.05
     assert math.hypot(by[2]["pose"][0] - 35, by[2]["pose"][1] - 14) < 1.05
     assert math.hypot(by[10]["pose"][0] - 47, by[10]["pose"][1] - 23.5) < 1.05
     assert abs(by[9]["pose"][2] - 240) < 2.05  # turn_to_heading 240, within its tolerance
@@ -391,7 +422,7 @@ def test_fblibs_own_dry_run_is_the_routes_plan(sample):
     assert 2 < plan["seconds"] < 8
     path = plan["path"]
     assert len(path) > 40 and path[0] == [57.0, 6.75]
-    assert math.hypot(path[-1][0] - 47, path[-1][1] - 23.5) < 1.05
+    assert math.hypot(path[-1][0] - 38, path[-1][1] - 38) < 2.05
     # the robot it's simulated with drives it slower, and ends each step somewhere else
     assert sample["ended_s"] > plan["seconds"]
 

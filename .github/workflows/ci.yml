@@ -330,8 +330,17 @@ jobs:
       - name: Install Chromium
         run: npx playwright install --with-deps chromium
 
+      # FBLib is another repository: e2e/fblib.spec.ts runs the app on its folder (the maker
+      # with FBLib's motions, a run's motions, its settings, a sweep), on the commit vexsim is
+      # kept in step with. Those tests are skipped where VEXSIM_FBLIB_DIR isn't set.
+      - name: Fetch FBLib
+        working-directory: .
+        run: python examples/scripts/fetch_fblib.py "$RUNNER_TEMP/fblib"
+
       - name: End-to-end tests
         run: npm run e2e
+        env:
+          VEXSIM_FBLIB_DIR: ${{ runner.temp }}/fblib
 
       - uses: actions/upload-artifact@v4
         if: failure()
