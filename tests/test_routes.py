@@ -867,8 +867,10 @@ def fblib_project(folder: Path) -> Path:
     for part in ("include/FBLib", "include/robot", "src/FBLib", "routes"):
         (project / part).mkdir(parents=True)
     (project / "project.pros").write_text('{"py/state": {"templates": {}}}')
-    library = "#pragma once\nnamespace FBLIB { class Chassis {}; }\n"
+    library = "#pragma once\nnamespace FBLIB { class Chassis { int lastMotionId(); }; }\n"
     (project / "include" / "FBLib" / "Chassis.hpp").write_text(library)
+    simulator = "#pragma once\nnamespace FBLIB::simulator { bool runRoute(); }\n"
+    (project / "include" / "FBLib" / "Simulator.hpp").write_text(simulator)
     # (the library's own files say Chassis too, and aren't where the project's is declared)
     (project / "src" / "FBLib" / "Chassis.cpp").write_text("FBLIB::Chassis previewed(a, b);\n")
     (project / "include" / "robot" / "config.hpp").write_text(FB_CONFIG)
@@ -1018,6 +1020,13 @@ def test_a_route_needs_a_project_with_its_library(tmp_path):
     assert project_headers(project) == ["include/robot/config.hpp"]
     (project / "include" / "robot" / "config.hpp").write_text("#pragma once\n")
     assert "can't find the project's FBLIB::Chassis" in find_chassis(project, "fblib")
+    # an FBLib from before it could run a route says so, in place of a compiler's error
+    (project / "include" / "FBLib" / "Simulator.hpp").write_text("#pragma once\n")
+    assert library_missing(project, "fblib") == (
+        "project's FBLib is from before it could run a route in the simulator (its "
+        "include/FBLib/Simulator.hpp has no runRoute()): a route needs a newer FBLib"
+    )
+    assert project_library(project) == "fblib"  # (it is still an FBLib project)
 
 
 def test_a_new_route_takes_its_projects_library():

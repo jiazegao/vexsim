@@ -43,6 +43,12 @@ CORE = {"lemlib": (_ROUTE / "common.cpp", _ROUTE / "lemlib.cpp"),
 CHASSIS = {"lemlib": "lemlib", "fblib": "FBLIB"}
 API_HEADER = {"lemlib": "lemlib/api.hpp", "fblib": "FBLib/FB_API.hpp"}
 FBLIB_HEADER = "include/FBLib/Chassis.hpp"  # a project that holds FBLib has this
+# What FBLib's part of the runner calls that an FBLib from before December 2026 hasn't: where
+# each is declared, and its name
+FBLIB_NEEDS = (
+    ("include/FBLib/Simulator.hpp", "runRoute"),
+    ("include/FBLib/Chassis.hpp", "lastMotionId"),
+)
 HEADER_SUFFIXES = (".h", ".hpp", ".hh", ".hxx")
 _NAME = re.compile(r"[A-Za-z_]\w*")
 
@@ -74,12 +80,20 @@ def library_missing(project: str | Path, library: str) -> str | None:
 
     project = Path(project)
     if library == "fblib":
-        if uses_fblib(project):
-            return None
-        return (
-            f"the route's motions are FBLib's (library: fblib), and {project.name} doesn't hold "
-            f"FBLib (it has no {FBLIB_HEADER})"
-        )
+        if not uses_fblib(project):
+            return (
+                f"the route's motions are FBLib's (library: fblib), and {project.name} doesn't "
+                f"hold FBLib (it has no {FBLIB_HEADER})"
+            )
+        for header, name in FBLIB_NEEDS:
+            path = project / header
+            text = path.read_text(encoding="utf-8", errors="replace") if path.is_file() else ""
+            if name not in text:
+                return (
+                    f"{project.name}'s FBLib is from before it could run a route in the "
+                    f"simulator (its {header} has no {name}()): a route needs a newer FBLib"
+                )
+        return None
     try:
         version = lemlib.find_version(project, project_templates(project))
     except BuildError as exc:

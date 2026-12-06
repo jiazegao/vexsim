@@ -1344,6 +1344,7 @@ The team's MCL review (2026-11-28 to 12-04) measured, on 38 SD-card logs of the 
   - A backwards `moveToPoint` turns much further than its dry run: 23 in backwards from the start ends facing 172 to 198° where the dry run ends it at 113°, 1.9 to 3.5 in from its target.
   - A boomerang its own dry run can't make: from (47, 22) facing 68° to (38, 38) facing 0° with lead 0.4, the dry run ends `Stalled` 6.6 in to the side of the target.
   - An exported routine drives as its route did: with ideal sensors each of eight motions ended within 0.11 in of where the route's run ended it, the same way. With noisy sensors the two differ by about half an inch, as two seeds do, since the selector previews the routine it has selected and the two programs start autonomous at different moments.
+- *An older FBLib* (its `main`, until that branch is merged) has neither `runRoute()` nor `lastMotionId()`: a route in a project with one says so (`runner.library_missing`), where it would have been a compiler's error in the runner.
 - *Not done:* `moveRAMSETE` as a step (it takes a list of poses along a path, which the maker would have to write out); a browser test of the maker on an FBLib project in CI (the page's unit tests and the hand check above are what there is).
 
 **26.6 Each repository tests against the other.** Done (2026-12-06).
