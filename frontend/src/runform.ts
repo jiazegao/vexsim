@@ -1,7 +1,7 @@
 // The run form: text fields as typed, turned into a RunSpec (or a reason it can't be),
 // and remembered per workspace in this browser.
 
-import type { RunSpec, WorkspaceItem } from "./protocol";
+import type { ProgramSetting, RunSpec, WorkspaceItem } from "./protocol";
 
 export const MODES = ["autonomous", "driver", "match", "skills"] as const;
 export const NOISE = ["ideal", "default", "harsh"] as const;
@@ -193,4 +193,63 @@ export function saveForm(workspace: string, form: RunForm): void {
   } catch {
     // storage off: the form just isn't remembered
   }
+}
+
+// --- the program's settings: the environment, a variable at a time ------------------------------
+
+/** What the environment (the form's KEY=VALUE lines) gives `name`: its last line's value, or
+ * null if no line gives it. */
+export function envValue(env: string, name: string): string | null {
+  let found: string | null = null;
+  for (const raw of env.split("\n")) {
+    const line = raw.trim();
+    const at = line.indexOf("=");
+    if (at > 0 && line.slice(0, at).trim() === name) found = line.slice(at + 1);
+  }
+  return found;
+}
+
+/** The environment with `name` given `value`: in its line's place, or on a new line at the
+ * end; with null, not given at all. Every other line stays as it was typed. */
+export function withEnv(env: string, name: string, value: string | null): string {
+  const lines = env === "" ? [] : env.split("\n");
+  const mine = (raw: string) => {
+    const at = raw.indexOf("=");
+    return at > 0 && raw.slice(0, at).trim() === name;
+  };
+  const first = lines.findIndex(mine);
+  const kept = lines.filter((raw, i) => !mine(raw) || (value !== null && i === first));
+  if (value === null) return kept.join("\n");
+  const line = `${name}=${value}`;
+  if (first < 0) return [...kept.filter((raw, i) => raw.trim() !== "" || i < kept.length - 1), line].join("\n");
+  return kept.map((raw) => (mine(raw) ? line : raw)).join("\n");
+}
+
+/** A program's settings under their headings, in the order it said them (those with no
+ * heading first). */
+export function settingGroups(settings: readonly ProgramSetting[]): { group: string; settings: ProgramSetting[] }[] {
+  const groups: { group: string; settings: ProgramSetting[] }[] = [];
+  for (const setting of settings) {
+    const name = setting.group ?? "";
+    let found = groups.find((g) => g.group === name);
+    if (!found) {
+      found = { group: name, settings: [] };
+      if (name === "") groups.unshift(found);
+      else groups.push(found);
+    }
+    found.settings.push(setting);
+  }
+  return groups;
+}
+
+/** The settings the environment gives a value. */
+export function settingsGiven(settings: readonly ProgramSetting[], env: string): ProgramSetting[] {
+  return settings.filter((setting) => envValue(env, setting.name) !== null);
+}
+
+/** A switch's value as on or off, whichever word says it ("" if it's neither). */
+export function flagWord(value: string): "on" | "off" | "" {
+  const word = value.trim().toLowerCase();
+  if (["1", "true", "on", "yes"].includes(word)) return "on";
+  return ["0", "false", "off", "no"].includes(word) ? "off" : "";
 }

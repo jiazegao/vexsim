@@ -234,6 +234,125 @@ def test_a_project_opened_as_the_workspace_lists_what_it_keeps_beside_its_code(t
     assert {(i.kind, i.path) for i in Workspace(outer).scan()} == {("project", "bot")}
 
 
+def test_a_run_tells_how_its_motions_went_as_it_makes_them_and_its_record_keeps_them(build):
+    """The Simulate page's Motions tab: a live run says how its routine goes whenever a motion
+    or a period starts or ends (a ``motions`` message, which a viewer who joins late gets
+    too), and its record keeps the last of it (motions.json) for when the run is opened
+    again. A run with no steps to tell of says and keeps nothing."""
+    from tests.test_bridge import TEST_PROJECT
+    from vexsim.ui.protocol import MotionsMessage, RunMotions
+
+    executable = build(TEST_PROJECT).executable
+    heard = Recorder()
+    spec = RunSpec(
+        robot=ROBOT, program=str(TEST_PROJECT), field="examples/fields/v5rc_empty.yaml",
+        env={"VEXSIM_TEST": "motions"},
+    )  # fmt: skip
+    session = Session("s-motions", spec, base=ROOT, listener=heard)
+    session.start(str(executable))
+    try:
+        session.command({"cmd": "speed", "value": 0})
+        wait_for(lambda: heard.of("recorded"), timeout=60, about=lambda: doing(session))
+        caught_up = [m for m in session.catch_up()[0] if m["type"] == "motions"]
+    finally:
+        session.stop()
+    sent = heard.of("motions")
+    # said as the run goes (with each frame in which something of it changed), not at its end
+    assert len(sent) >= 2 and len(sent[0]["steps"]) < 5
+    assert [len(m["steps"]) for m in sent] == sorted(len(m["steps"]) for m in sent)
+    last = MotionsMessage.model_validate(sent[-1])
+    assert caught_up == [sent[-1]]
+    assert not last.route and [step.label for step in last.steps] == [
+        "drive (12, 0)", "drive (24, 0)", "turn 180°", "drive (30, 0)",
+        "turn to face (0, 24), 180° off",
+    ]  # fmt: skip
+    assert [step.result for step in last.steps] == ["settled", "settled", "timeout", "passed", None]
+    autonomous = next(p for p in last.periods if p.name == "autonomous")
+    assert autonomous.seconds is not None and autonomous.perimeter_clear
+    # a step's time on the run's own clock: where a recording of the run shows its end
+    first = last.steps[0]
+    assert first.time_s > first.ended_s > 0 and last.steps[4].time_s is None
+    record = heard.of("recorded")[0]["run"]
+    assert first.time_s < record["duration"]
+    # the run goes on for a motion its program left going when it finished (autonomous() may
+    # return while one does), as `vexsim run --headless` waits for it: here one that never ends
+    began = first.time_s - first.ended_s
+    assert record["duration"] == pytest.approx(began + autonomous.seconds + 5, abs=0.1)
+    kept = runs.read_motions(runs.runs_root(ROOT), record["id"])
+    assert RunMotions.model_validate(kept) == RunMotions(
+        steps=last.steps, periods=last.periods, route=False
+    )
+    assert runs.read_motions(runs.runs_root(ROOT), "20200101-000000-0000") is None
+
+
+SETTINGS_PROGRAM = """\
+from vexsim.api import delay
+
+
+def initialize(bot):
+    kp = bot.setting("DEMO_KP", 2.5, group="Drive", about="volts per inch")
+    side = bot.setting("DEMO_SIDE", "left", label="Side", choices=["left", "right"])
+    bot.print(f"kp {kp} side {side}")
+    yield delay(10)
+
+
+def autonomous(bot):
+    yield delay(50)
+"""
+
+
+def test_a_run_says_its_programs_settings_and_the_app_keeps_them(tmp_path, monkeypatch):
+    """The run bar's form of a program's settings: a live run tells its viewers which
+    settings its program says it reads (a ``settings`` message, a late viewer's too), and
+    vexsim keeps them by the program's path, for ``GET /api/settings`` to answer with before
+    the program runs again."""
+    pytest.importorskip("fastapi")
+    from fastapi.testclient import TestClient
+
+    from vexsim.ui.protocol import ProgramSettings, SettingsMessage
+    from vexsim.ui.server import create_app
+
+    monkeypatch.setenv("VEXSIM_CACHE_DIR", str(tmp_path / "cache"))  # (the worker's too)
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    shutil.copy(ROOT / ROBOT, workspace / "robot.yaml")
+    (workspace / "demo.py").write_text(SETTINGS_PROGRAM)
+    (workspace / "other.py").write_text("def autonomous(bot):\n    yield\n")
+    app = create_app(
+        workspace, token=TOKEN, port=8642, hosts={"testserver"}, origins={"http://testserver"}
+    )
+    with TestClient(app) as client:
+        client.headers["authorization"] = f"Bearer {TOKEN}"
+        before = client.get("/api/settings", params={"program": "demo.py"}).json()
+        assert before == {"program": "demo.py", "known": False, "settings": []}
+
+        heard = Recorder()
+        spec = RunSpec(robot="robot.yaml", program="demo.py", env={"DEMO_KP": "4"})
+        session = Session("s-settings", spec, base=workspace, listener=heard)
+        session.start()
+        try:
+            session.command({"cmd": "speed", "value": 0})
+            wait_for(lambda: heard.of("recorded"), timeout=60, about=lambda: doing(session))
+            caught_up = [m for m in session.catch_up()[0] if m["type"] == "settings"]
+        finally:
+            session.stop()
+        assert "kp 4.0 side left" in "\n".join(session.console)  # the run's value, and its own
+        sent = heard.of("settings")
+        assert len(sent) == 1 and caught_up == sent
+        said = SettingsMessage.model_validate(sent[0]).settings
+        assert [(s.name, s.kind, s.value, s.group) for s in said] == [
+            ("DEMO_KP", "number", "2.5", "Drive"), ("DEMO_SIDE", "choice", "left", ""),
+        ]  # fmt: skip
+        assert said[1].label == "Side" and said[1].choices == ["left", "right"]
+
+        after = client.get("/api/settings", params={"program": "demo.py"})
+        kept = ProgramSettings.model_validate(after.json())
+        assert kept.known and kept.settings == said
+        other = client.get("/api/settings", params={"program": "other.py"}).json()
+        assert other["known"] is False
+        assert client.get("/api/settings", params={"program": "../x.py"}).status_code == 422
+
+
 def test_a_runs_record_measures_its_pose_while_the_program_ran_the_robot(tmp_path):
     """Robot code may report a pose before it has been told where it is: a library whose
     odometry starts with its chassis says (0, 0) all through initialize. The record's error

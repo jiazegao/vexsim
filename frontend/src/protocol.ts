@@ -9,7 +9,7 @@ export type ResultKind = "bench" | "sweeps" | "calibrations" | "checks";
 export type DrawColor = "violet" | "blue" | "orange" | "aqua" | "yellow" | "magenta" | "green" | "red" | "ink" | "muted";
 export type Shape = ["point", number, number, DrawColor, number] | ["points", DrawColor, number, number[]] | ["line", number, number, number, number, DrawColor] | ["circle", number, number, number, DrawColor] | ["ellipse", number, number, number, number, number, DrawColor] | ["pose", number, number, number, DrawColor] | ["text", number, number, string, DrawColor];
 export type StartJob = BuildJob | DoctorJob | MotorCurvesJob | DriftJob | OdometryJob | BenchJob | CalibrateJob | SweepJob | RouteJob | CalibrationProgramJob | CalibrationPracticeJob | CalibrationUsbJob | CalibrationFitJob | CalibrationCheckJob;
-export type ServerMessage = SessionMessage | StatusMessage | SceneMessage | FrameMessage | OverlayMessage | DrawingsMessage | FollowingMessage | ConsoleMessage | BuildMessage | ErrorMessage | RecordedMessage | ChangedMessage;
+export type ServerMessage = SessionMessage | StatusMessage | SceneMessage | FrameMessage | OverlayMessage | DrawingsMessage | FollowingMessage | MotionsMessage | SettingsMessage | ConsoleMessage | BuildMessage | ErrorMessage | RecordedMessage | ChangedMessage;
 export type ClientCommand = SimpleCommand | StepCommand | SpeedCommand | InputCommand;
 
 /** A virtual driver that drives the robot along a log's path (`vexsim.runtime.follow`): the program's driver control, through its own sticks and drive curve. */
@@ -690,6 +690,38 @@ export interface FollowingMessage {
   start: number;
 }
 
+/** How the run's routine has gone so far: sent whenever a step or a period starts or ends. */
+export interface MotionsMessage {
+  steps: MotionRow[];
+  periods: PeriodRow[];
+  route: boolean;
+  type: "motions";
+}
+
+/** A setting a program says it reads from its run's environment (`vexsim::setting`, `bot.setting`: `vexsim.runtime.settings`). */
+export interface ProgramSetting {
+  name: string;
+  kind: "number" | "flag" | "text" | "choice";
+  value: string;
+  label?: string;
+  group?: string;
+  about?: string;
+  choices?: string[];
+}
+
+/** What a program said of its settings the last time it ran (`GET /api/settings?program=`). `known` is false for one that hasn't run yet. */
+export interface ProgramSettings {
+  program: string;
+  known: boolean;
+  settings: ProgramSetting[];
+}
+
+/** The settings the run's program says it reads: sent when it has said them (as it starts), and again if it says more. */
+export interface SettingsMessage {
+  type: "settings";
+  settings: ProgramSetting[];
+}
+
 /** How far the robot code's pose was from the true one (see `Recorder.pose_error`). */
 export interface PoseErrorSummary {
   mean_in: number;
@@ -757,6 +789,7 @@ export interface Telemetry {
 export interface RunDetails {
   run: RunRecord;
   console: string[];
+  motions?: RunMotions | null;
 }
 
 export interface RunUpdate {
@@ -1351,6 +1384,7 @@ export interface MotionRow {
   target: MotionTarget;
   started_s: number | null;
   ended_s: number | null;
+  time_s?: number | null;
   duration_s: number | null;
   result: string | null;
   end: "settled" | "passed" | "gave up" | null;
@@ -1380,6 +1414,13 @@ export interface PeriodRow {
   estimate: [number, number, number] | null;
   perimeter_gap_in: number | null;
   perimeter_clear: boolean | null;
+}
+
+/** How a run's routine went (`vexsim.app.frames.routine_of`): each step, against where the robot really was, and each competition period. */
+export interface RunMotions {
+  steps: MotionRow[];
+  periods: PeriodRow[];
+  route: boolean;
 }
 
 /** A number over the trials that have it. */

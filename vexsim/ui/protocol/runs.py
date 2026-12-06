@@ -8,6 +8,7 @@ from pydantic import Field
 
 from vexsim.app.runs import RunRecord
 from vexsim.ui.protocol.base import DrawColor, Shape, _Message
+from vexsim.ui.protocol.results import RunMotions
 from vexsim.ui.protocol.sessions import FrameState, Overlay, Scene
 
 
@@ -40,6 +41,7 @@ class Telemetry(_Message):
 class RunDetails(_Message):
     run: RunRecord
     console: list[str]
+    motions: RunMotions | None = None  # how its routine went, if it had one to tell of
 
 
 class RunUpdate(_Message):

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { WorkspaceItem } from "../src/protocol";
-import { emptyForm, formToSpec, reconcile, sameRun, specToForm } from "../src/runform";
+import type { ProgramSetting, WorkspaceItem } from "../src/protocol";
+import { emptyForm, envValue, flagWord, formToSpec, reconcile, sameRun, settingGroups, settingsGiven, specToForm, withEnv } from "../src/runform";
 
 function item(kind: WorkspaceItem["kind"], path: string, problem = ""): WorkspaceItem {
   return { kind, path, name: path, detail: "", problem };
@@ -110,5 +110,50 @@ describe("the run form", () => {
     expect(reconcile(form, items)).toEqual({ ...form, robot: "bot.yaml", field: "", input: "" });
     const kept = { ...emptyForm(), robot: "broken.yaml", field: "field.yaml" };
     expect(reconcile(kept, items)).toEqual(kept); // a pick that's there stays, even a broken one
+  });
+});
+
+describe("a program's settings, in the run's environment", () => {
+  const setting = (name: string, patch: Partial<ProgramSetting> = {}): ProgramSetting => ({ name, kind: "number", value: "10", label: "", group: "", about: "", choices: [], ...patch });
+
+  it("reads what the environment gives a variable: its last line's", () => {
+    const env = "FBLIB_AUTON=Left 5 pin AWP\n KP = 12\nnot a line\nKP=14\nEMPTY=";
+    expect(envValue(env, "FBLIB_AUTON")).toBe("Left 5 pin AWP");
+    expect(envValue(env, "KP")).toBe("14");
+    expect(envValue(env, "EMPTY")).toBe("");
+    expect(envValue(env, "KD")).toBeNull();
+    expect(envValue("", "KP")).toBeNull();
+  });
+
+  it("gives a variable a value in its line's place, or on a new line, and takes it away", () => {
+    const env = "A=1\nKP=12\n# as typed\nB=2";
+    expect(withEnv(env, "KP", "14")).toBe("A=1\nKP=14\n# as typed\nB=2");
+    expect(withEnv(env, "KD", "0.5")).toBe("A=1\nKP=12\n# as typed\nB=2\nKD=0.5");
+    expect(withEnv(env, "KP", null)).toBe("A=1\n# as typed\nB=2");
+    expect(withEnv(env, "KD", null)).toBe(env); // (wasn't given: as it was)
+    expect(withEnv("", "KP", "12")).toBe("KP=12");
+    expect(withEnv("A=1\n", "KP", "12")).toBe("A=1\nKP=12"); // (not after a blank last line)
+    expect(withEnv("KP=1\nA=2\nKP=3", "KP", "5")).toBe("KP=5\nA=2"); // given twice: once now
+    expect(withEnv("FBLIB_AUTON=Left 5 pin AWP", "FBLIB_AUTON", "Right 5 pin AWP")).toBe("FBLIB_AUTON=Right 5 pin AWP");
+    // what the form writes is what a run reads
+    const form = { ...emptyForm(), robot: "r.yaml", env: withEnv("A=1", "KP", "12") };
+    expect((formToSpec(form) as { spec: { env: Record<string, string> } }).spec.env).toEqual({ A: "1", KP: "12" });
+  });
+
+  it("puts settings under their headings, in the order the program said them", () => {
+    const settings = [setting("KP", { group: "Drive PID" }), setting("PARTICLES", { group: "MCL" }), setting("NOTE"), setting("KD", { group: "Drive PID" })];
+    expect(settingGroups(settings).map((g) => [g.group, g.settings.map((s) => s.name)])).toEqual([
+      ["", ["NOTE"]],
+      ["Drive PID", ["KP", "KD"]],
+      ["MCL", ["PARTICLES"]],
+    ]);
+    expect(settingGroups([])).toEqual([]);
+    expect(settingsGiven(settings, "KD=0.5\nOTHER=1").map((s) => s.name)).toEqual(["KD"]);
+  });
+
+  it("takes a switch's value in any of the words that say it", () => {
+    expect(["1", "true", "ON", " yes "].map(flagWord)).toEqual(["on", "on", "on", "on"]);
+    expect(["0", "False", "off", "no"].map(flagWord)).toEqual(["off", "off", "off", "off"]);
+    expect(flagWord("maybe")).toBe("");
   });
 });

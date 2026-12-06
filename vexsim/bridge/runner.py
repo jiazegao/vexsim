@@ -365,6 +365,7 @@ class RouteRecord:
     plan_steps: dict[int, PlanStep] = field(default_factory=dict)
     plan_path: list[tuple[float, float]] = field(default_factory=list)
     planned: bool = False
+    version: int = 0  # goes up with each line and each motion event it takes in
 
     def read(
         self,
@@ -376,6 +377,7 @@ class RouteRecord:
         """Note one console line of the run; False if it isn't the runner's."""
         if not text.startswith(EVENT):
             return False
+        self.version += 1
         words = text[len(EVENT) :].split()
         lemlib = _pose(words[-3:]) if len(words) >= 3 else None
         moment = Moment(time_s, pose, lemlib, speeds)
@@ -438,6 +440,7 @@ class RouteRecord:
         words = event.split()
         if len(words) < 2 or not words[1].lstrip("-").isdigit():
             return
+        self.version += 1
         motion = self.motions.setdefault(int(words[1]), MotionRecord())
         if words[0] == "start":
             motion.started = Moment(time_s, pose)

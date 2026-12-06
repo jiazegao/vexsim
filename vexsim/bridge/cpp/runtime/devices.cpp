@@ -510,6 +510,15 @@ void vexsim_motion(const char* event) {
 	host_emit("MOTION " + line);
 }
 
+// vexsim::setting (sim.hpp): a setting the code says it reads from the run's environment, for
+// the app's form of them. Not a PROS call: saying one costs the robot code no simulated time.
+void vexsim_setting(const char* line) {
+	std::string text(line ? line : "");
+	for (char& c : text)
+		if (c == '\n' || c == '\r') c = ' ';
+	host_emit("SETTING " + text);
+}
+
 void vexsim_set_pose_source(int (*source)(double*, double*, double*)) { g_pose_source = source; }
 
 namespace pros {

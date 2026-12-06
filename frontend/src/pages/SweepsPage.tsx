@@ -5,10 +5,10 @@ import { JobStatus, ProblemBox, ResultList } from "../components/JobPanel";
 import { LineChart } from "../components/LineChart";
 import { isActive, latest, useJob } from "../jobs";
 import { fixed } from "../pose";
-import type { ResultAbout, RunConfiguration, RunProblem, Sweep, SweepResult, SweepTrial, SweepVariation, SweepsFile } from "../protocol";
+import type { ProgramSetting, ResultAbout, RunConfiguration, RunProblem, StepSummary, Sweep, SweepRank, SweepResult, SweepSummary, SweepTrial, SweepVariation, SweepsFile } from "../protocol";
 import { when } from "../recording";
 import type { SweepForm } from "../sweeps";
-import { emptyForm, formToSweep, missingRuns, seedsOf, sweepTable, sweepToForm, traceCharts, trialCount, trialName, variationsOf } from "../sweeps";
+import { emptyForm, endedWell, formToSweep, missingRuns, programsOf, valuesHint, rankColumn, resultsText, runsWithSteps, seedsOf, spreadText, stepBelieved, stepNotes, stepOff, stepRows, sweepTable, sweepToForm, traceCharts, trialCount, trialName, variationsOf } from "../sweeps";
 
 const NEW = ""; // the picker's value for a sweep not saved yet
 
@@ -19,6 +19,10 @@ interface Shown {
   trials: SweepTrial[];
   step: number;
   about: ResultAbout | null;
+  // a finished sweep's: each run and variation summed up over its seeds, and the variations
+  // ranked (a sweep still running has neither yet)
+  summary: SweepSummary[];
+  ranking: SweepRank[];
 }
 
 /** Sweeps: saved runs run many times over (each variation of their environment
@@ -44,7 +48,7 @@ export function SweepsPage(props: { configurations: RunConfiguration[]; onWatch:
   const open = useCallback(async (id: string) => {
     try {
       const result = await api.result<SweepResult>("sweeps", id);
-      setShown({ sweep: result.sweep, variations: result.variations, trials: result.trials, step: result.trace_step_s, about: result.about });
+      setShown({ sweep: result.sweep, variations: result.variations, trials: result.trials, step: result.trace_step_s, about: result.about, summary: result.summary ?? [], ranking: result.ranking ?? [] });
     } catch (error) {
       setMessage({ text: `Couldn't open that sweep's result: ${(error as Error).message}`, bad: true });
     }
@@ -96,7 +100,7 @@ export function SweepsPage(props: { configurations: RunConfiguration[]; onWatch:
   const liveTrials = live ? (live.items as unknown as SweepTrial[]) : null; // the same until more come
   const liveVariations = useMemo(() => (liveSweep ? variationsOf(liveSweep) : []), [liveSweep]);
   const view: Shown | null = useMemo(() => {
-    if (liveTrials && liveSweep) return { sweep: liveSweep, variations: liveVariations, trials: liveTrials, step: 0.1, about: null };
+    if (liveTrials && liveSweep) return { sweep: liveSweep, variations: liveVariations, trials: liveTrials, step: 0.1, about: null, summary: [], ranking: [] };
     return shown;
   }, [liveTrials, liveSweep, liveVariations, shown]);
 
@@ -134,6 +138,22 @@ export function SweepsPage(props: { configurations: RunConfiguration[]; onWatch:
     setShown(null);
     setProblem(await job.start({ kind: "sweep", sweep: draft, workers: workers ? Math.max(1, Math.floor(Number(workers))) : null }));
   };
+
+  // the settings the chosen runs' programs say they read (the last time each ran), to offer
+  // as the variables to vary
+  const programs = useMemo(() => programsOf(form.runs, props.configurations), [form.runs, props.configurations]);
+  const [known, setKnown] = useState<ProgramSetting[]>([]);
+  useEffect(() => {
+    let current = true;
+    Promise.all(programs.map((program) => api.settings(program).then((found) => found.settings, () => [] as ProgramSetting[]))).then((found) => {
+      const byName = new Map<string, ProgramSetting>();
+      for (const setting of found.flat()) if (!byName.has(setting.name)) byName.set(setting.name, setting);
+      if (current) setKnown([...byName.values()]);
+    });
+    return () => {
+      current = false;
+    };
+  }, [programs]);
 
   const runs = props.configurations.map((c) => c.name);
   const listed = runs.filter((name) => name.toLowerCase().includes(filter.trim().toLowerCase()));
@@ -209,10 +229,10 @@ export function SweepsPage(props: { configurations: RunConfiguration[]; onWatch:
               <legend>Vary environment variables</legend>
               {form.vary.map((row, i) => (
                 <div className="form-row" key={i}>
-                  <input placeholder="VARIABLE" value={row.key} onChange={(e) => set({ vary: form.vary.map((r, j) => (j === i ? { ...r, key: e.target.value } : r)) })} aria-label="Variable" data-testid="vary-key" />
+                  <input placeholder="VARIABLE" value={row.key} onChange={(e) => set({ vary: form.vary.map((r, j) => (j === i ? { ...r, key: e.target.value } : r)) })} aria-label="Variable" data-testid="vary-key" list="vary-names" />
                   <input
                     className="grow"
-                    placeholder="values, separated by commas"
+                    placeholder={valuesHint(known.find((k) => k.name === row.key.trim()))}
                     value={row.values}
                     onChange={(e) => set({ vary: form.vary.map((r, j) => (j === i ? { ...r, values: e.target.value } : r)) })}
                     aria-label="Values"
@@ -226,6 +246,15 @@ export function SweepsPage(props: { configurations: RunConfiguration[]; onWatch:
               <button type="button" className="ghost small" onClick={() => set({ vary: [...form.vary, { key: "", values: "" }] })} data-testid="vary-add">
                 Add a variable
               </button>
+              {/* the settings these runs' programs say they read: a variable's box offers them */}
+              <datalist id="vary-names" data-testid="vary-names">
+                {known.map((k) => (
+                  <option key={k.name} value={k.name}>
+                    {[k.group, k.label].filter(Boolean).join(": ") || k.name} (the code's: {k.value === "" ? "nothing" : k.value})
+                  </option>
+                ))}
+              </datalist>
+              {known.length > 0 && <span className="muted small"> {known.length} settings these runs' programs say they read are offered as you type a variable.</span>}
             </fieldset>
             <div className="form-row">
               <label className="field narrow-ish">
@@ -343,7 +372,7 @@ function formToSweepOf(sweep: Sweep): Sweep | null {
 }
 
 function SweepView(props: { shown: Shown; live: boolean; onWatch: (trial: SweepTrial, name: string) => Promise<void> }) {
-  const { sweep, variations, trials, step, about } = props.shown;
+  const { sweep, variations, trials, step, about, summary, ranking } = props.shown;
   const labels = useMemo(() => variations.map((v) => v.label), [variations]);
   const table = useMemo(() => sweepTable(trials, sweep.runs, labels), [trials, sweep.runs, labels]);
   const seeds = useMemo(() => seedsOf(trials), [trials]);
@@ -424,6 +453,8 @@ function SweepView(props: { shown: Shown; live: boolean; onWatch: (trial: SweepT
           </strong>
         </div>
       )}
+      {ranking.length > 1 && <Ranking sweep={sweep} ranking={ranking} />}
+      <RoutineSteps sweep={sweep} labels={labels} summary={summary} />
       <div className="form-row">
         <h3>Error over time</h3>
         <label className="field narrow-ish inline">
@@ -487,5 +518,229 @@ function SweepView(props: { shown: Shown; live: boolean; onWatch: (trial: SweepT
         </div>
       </details>
     </section>
+  );
+}
+
+/** A sweep's variations, best first: by how far the code's position was from the truth over
+ * every run and seed (vexsim/app/sweeps.py's ``rank``, as `vexsim sweep` prints it). */
+function Ranking(props: { sweep: Sweep; ranking: SweepRank[] }) {
+  const { sweep, ranking } = props;
+  const failed = ranking.some((r) => r.failed > 0);
+  return (
+    <>
+      <h3>Ranked</h3>
+      <p className="muted small">
+        The variations, best first by how far the robot code's position was from the truth on average, each over its {ranking[0].trials} trial{ranking[0].trials === 1 ? "" : "s"} ({ranking[0].runs} saved run
+        {ranking[0].runs === 1 ? "" : "s"}). “Lost” counts the trials in which it was over 6 in off at some point.
+      </p>
+      <div className="table-scroll">
+        <table className="data" data-testid="sweep-ranking">
+          <thead>
+            <tr>
+              <th className="num">#</th>
+              <th>{rankColumn(sweep)}</th>
+              <th className="num">On average (in)</th>
+              <th className="num">At the end (in)</th>
+              <th className="num">At worst (in)</th>
+              <th className="num">Lost</th>
+              {failed && <th className="num">Failed</th>}
+            </tr>
+          </thead>
+          <tbody>
+            {ranking.map((r, i) => (
+              <tr key={r.variation}>
+                <td className="num">{i + 1}</td>
+                <td className={i === 0 && r.mean_in !== null ? "best" : ""}>{r.variation}</td>
+                {r.mean_in === null ? (
+                  <td colSpan={4} className="muted">
+                    its code reported no position
+                  </td>
+                ) : (
+                  <>
+                    <td className={`num${i === 0 ? " best" : ""}`}>{fixed(r.mean_in, 2)}</td>
+                    <td className="num">{fixed(r.final_in, 2)}</td>
+                    <td className="num">{fixed(r.max_in, 2)}</td>
+                    <td className="num">
+                      {r.lost} of {r.estimated}
+                    </td>
+                  </>
+                )}
+                {failed && <td className="num">{r.failed}</td>}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </>
+  );
+}
+
+/** A unit after its number: inches apart from it, degrees against it. */
+function unitText(unit: "in" | "°"): string {
+  return unit === "in" ? " in" : "°";
+}
+
+/** How the routine went over a sweep's trials: its autonomous period, and each step (a
+ * route's, or the motions the robot code reported) against where the robot really was. One
+ * saved run at a time, a column for each variation; one variation's steps in full below. */
+function RoutineSteps(props: { sweep: Sweep; labels: string[]; summary: SweepSummary[] }) {
+  const { sweep, labels, summary } = props;
+  const runs = useMemo(() => runsWithSteps(summary, sweep.runs), [summary, sweep.runs]);
+  const [picked, setPicked] = useState<string | null>(null);
+  const [detailed, setDetailed] = useState<string | null>(null);
+  const run = picked !== null && runs.includes(picked) ? picked : runs[0];
+  const rows = useMemo(() => (run === undefined ? [] : stepRows(summary, run, labels)), [summary, run, labels]);
+  if (run === undefined) return null;
+  const varied = labels.length > 1;
+  const groups = labels.map((label) => summary.find((g) => g.run === run && g.variation === label) ?? null);
+  const detail = detailed !== null && labels.includes(detailed) ? detailed : labels[0];
+  const steps = groups[labels.indexOf(detail)]?.steps ?? [];
+  const cell = (step: StepSummary | null, best: boolean) => {
+    const off = step && stepOff(step);
+    if (!step) return <span className="muted">–</span>;
+    const digits = off?.unit === "in" ? 2 : 1;
+    return (
+      <>
+        <span className={best ? "best" : ""}>{off ? `${off.spread.mean.toFixed(digits)} / ${off.spread.max.toFixed(digits)}${unitText(off.unit)}` : "–"}</span>
+        {!endedWell(step) && <div className="muted small">{resultsText(step.results)}</div>}
+      </>
+    );
+  };
+  return (
+    <>
+      <div className="form-row">
+        <h3>The routine, step by step</h3>
+        {runs.length > 1 && (
+          <label className="field inline">
+            <span>Saved run</span>
+            <select value={run} onChange={(e) => setPicked(e.target.value)} data-testid="sweep-steps-run">
+              {runs.map((name) => (
+                <option key={name} value={name}>
+                  {name}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+      </div>
+      <div className="table-scroll">
+        <table className="data" data-testid="sweep-periods">
+          <thead>
+            <tr>
+              {varied && <th>{rankColumn(sweep)}</th>}
+              <th className="num">Autonomous (s): mean / p95 / max</th>
+              <th className="num">Past its time</th>
+              <th className="num">Clear of the perimeter at its end</th>
+              <th className="num">Nearest wall (in)</th>
+              <th className="num">Lost</th>
+            </tr>
+          </thead>
+          <tbody>
+            {groups.map((g, i) =>
+              g === null ? null : (
+                <tr key={labels[i]}>
+                  {varied && <td>{labels[i]}</td>}
+                  <td className="num">{spreadText(g.autonomous_s)}</td>
+                  <td className="num">{g.autonomous_s ? `${g.late} of ${g.autonomous_s.n} (${fixed(g.autonomous_limit_s, 0)} s)` : "–"}</td>
+                  <td className="num">{g.perimeter_checked ? `${g.perimeter_clear} of ${g.perimeter_checked}` : "–"}</td>
+                  <td className="num">{g.perimeter_gap_in ? fixed(g.perimeter_gap_in.min, 2) : "–"}</td>
+                  <td className="num">{g.estimated ? `${g.lost} of ${g.estimated}` : "–"}</td>
+                </tr>
+              ),
+            )}
+          </tbody>
+        </table>
+      </div>
+      {rows.length > 0 && (
+        <>
+          <p className="muted small">
+            Each step's end over the trials: how far the robot really was from the step's target, mean / worst (for a turn, in degrees)
+            {varied ? "; the nearest on average in bold" : ""}. Where a step didn't always end as a motion should, how it ended is beside it.
+          </p>
+          <div className="table-scroll">
+            <table className="data sweep-table" data-testid="sweep-steps">
+              <thead>
+                <tr>
+                  <th className="num">#</th>
+                  <th>Step</th>
+                  {labels.map((label) => (
+                    <th key={label} className="num">
+                      {label}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((row) => (
+                  <tr key={row.number}>
+                    <td className="num">{row.number}</td>
+                    <td>{row.label}</td>
+                    {row.cells.map((step, i) => (
+                      <td key={labels[i]} className="num">
+                        {cell(step, row.best === i)}
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <details className="steps-full" data-testid="sweep-step-details">
+            <summary>
+              Each step in full <span className="muted small">— when it ended, how long it took, what the code believed, how fast the robot still moved</span>
+            </summary>
+            {varied && (
+              <label className="field inline">
+                <span>{rankColumn(sweep)}</span>
+                <select value={detail} onChange={(e) => setDetailed(e.target.value)} data-testid="sweep-steps-variation">
+                  {labels.map((label) => (
+                    <option key={label} value={label}>
+                      {label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            <div className="table-scroll">
+              <table className="data" data-testid="sweep-steps-full">
+                <thead>
+                  <tr>
+                    <th className="num">#</th>
+                    <th>Step</th>
+                    <th className="num">Ended (s)</th>
+                    <th className="num">Took (s)</th>
+                    <th className="num">Really off: mean / p95 / max</th>
+                    <th className="num">It thought</th>
+                    <th className="num">Still moving (in/s)</th>
+                    <th>How it ended</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {steps.map((step) => {
+                    const off = stepOff(step);
+                    const notes = stepNotes(step);
+                    return (
+                      <tr key={step.number}>
+                        <td className="num">{step.number}</td>
+                        <td>{step.label}</td>
+                        <td className="num">{step.ended_s ? fixed(step.ended_s.mean, 2) : "–"}</td>
+                        <td className="num">{step.duration_s ? fixed(step.duration_s.mean, 2) : "–"}</td>
+                        <td className="num">{off ? `${spreadText(off.spread, off.unit === "in" ? 2 : 1)}${unitText(off.unit)}` : "–"}</td>
+                        <td className="num">{stepBelieved(step)}</td>
+                        <td className="num">{step.exit_speed_in_s ? fixed(step.exit_speed_in_s.mean, 1) : "–"}</td>
+                        <td>
+                          {resultsText(step.results)}
+                          {notes.length > 0 && <span className="muted small"> ({notes.join("; ")})</span>}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </details>
+        </>
+      )}
+    </>
   );
 }

@@ -11,6 +11,10 @@ dicts with a ``type``:
 - ``overlay``: a Python chassis motion's path and target, when they change
 - ``drawings``: what the robot code has drawn on the field, by layer, when it changes
 - ``following``: a run that follows a log began to, at ``start`` (simulated seconds)
+- ``motions``: how the routine has gone so far (``vexsim.app.frames.routine_of``): its steps
+  and periods, whenever one starts or ends
+- ``settings``: the settings the program says it reads from its environment
+  (``vexsim.runtime.settings``), once it has said them
 - ``console``: new lines of program output
 - ``error``: ``message``, config ``issues``, ``traceback``
 - ``recorded``: a run ended and was written to the workspace's .vexsim/runs (``run``, its
@@ -108,6 +112,11 @@ class Worker:
         self.console_sent = 0
         self.overlay_key: Any = None
         self.drawn = -1  # the version of the robot code's drawings last sent
+        self.route = None  # the route the run runs (app.routes.Route), if it runs one
+        self.program_over: float | None = None  # when the program finished, while a motion goes on
+        self.program = None  # the program's folder (a PROS project) or file (Python), if any
+        self.settings_sent = 0  # the version of the program's settings last sent
+        self.routine: Any = None  # the version of the routine's steps and periods last sent
         self.following: float | None = None  # when the run began following its log, as sent
         self.warnings: list[str] = []  # about the start, for the console
         self.debt = 0.0  # simulated seconds owed to real time
@@ -164,6 +173,8 @@ class Worker:
         try:
             spec = RunSpec.model_validate(self.spec_data)
             prepared = check(spec, self.base)
+            self.route = None if prepared.route is None else prepared.route.route
+            self.program = prepared.project or prepared.program_file
             try:
                 make_program, self.mode = program_factory(prepared, self.executable)
             finally:
@@ -207,6 +218,9 @@ class Worker:
         self.console_sent = 0
         self.overlay_key = None
         self.drawn = -1
+        self.routine = None
+        self.settings_sent = 0
+        self.program_over = None
         self.following = None
         self.debt = 0.0
         self.rate_samples.clear()
@@ -279,10 +293,12 @@ class Worker:
         try:
             if sim.world.time > tape.samples[-1]["t"]:
                 self.record_sample()  # where it ended
+            self.send_routine()  # (how its last motion ended, for a viewer still watching)
             record = tape.finish(
                 ended,
                 message,
                 duration=sim.world.time,
+                routine=self.routine_now(),
                 recorder=sim.recorder,
                 console=self.console_log,
                 follow_start=getattr(sim.input_source, "start_s", None),
@@ -373,7 +389,7 @@ class Worker:
                 sim.world.step()
                 if tape is not None and tape.due(sim.world.time):
                     self.record_sample()
-                if sim.finished:
+                if self.over(sim):
                     break
         except HostError as exc:
             self.flush_console()
@@ -383,11 +399,25 @@ class Worker:
             self.flush_console()
             self.error(f"{type(exc).__name__}: {exc}", trace=traceback.format_exc())
             return
-        if sim.finished and self.state in ("running", "paused"):
+        if self.over(sim) and self.state in ("running", "paused"):
             self.flush_console()
             message = f"{sim.mode} finished at {sim.world.time:.2f} s"
             self.status("finished", message)
             self.finish_run("finished", message)
+
+    def over(self, sim) -> bool:
+        """Whether the run is over: its program has finished, and so has what it left going (a
+        route's last motion, or one its code reported: autonomous() may return while one goes
+        on), or that hasn't ended in LAST_MOTION_S. As ``vexsim run --headless`` waits for it."""
+        from vexsim.runtime.motions import LAST_MOTION_S
+
+        if not sim.finished:
+            return False
+        if self.program_over is None:
+            self.program_over = sim.world.time
+        record = getattr(sim.program, "route_record", None)
+        going = sim.motions.going or (record is not None and not record.done)
+        return not going or sim.world.time - self.program_over >= LAST_MOTION_S
 
     def flush_console(self) -> None:
         sim = self.sim
@@ -417,10 +447,52 @@ class Worker:
         if sim.drawings.version != self.drawn:
             self.drawn = sim.drawings.version
             self.send({"type": "drawings", "layers": packed(sim.drawings.snapshot())})
+        self.send_routine()
+        self.send_settings()
         start = getattr(sim.input_source, "start_s", None)
         if start is not None and start != self.following:
             self.following = start
             self.send({"type": "following", "start": round(start, 4)})
+
+    def routine_now(self) -> dict | None:
+        """How the run's routine has gone so far; None for a run with no steps to tell of (it
+        runs no route, and its code reports no motions)."""
+        from vexsim.app.frames import routine_of
+
+        sim = self.sim
+        if sim is None:
+            return None
+        routine = routine_of(sim, self.route)
+        return routine if routine["steps"] else None
+
+    def send_settings(self) -> None:
+        """Tell the viewers which settings the program says it reads, once it has said them
+        (and again if it says more), and keep them for the next time something asks."""
+        from vexsim.runtime.settings import remember
+
+        sim = self.sim
+        if sim is None or sim.settings.version == self.settings_sent:
+            return
+        self.settings_sent = sim.settings.version
+        rows = sim.settings.rows()
+        self.send({"type": "settings", "settings": rows})
+        if self.program is not None:
+            remember(self.program, rows)
+
+    def send_routine(self) -> None:
+        """Tell the viewers how the routine has gone, if that has changed."""
+        from vexsim.app.frames import routine_version
+
+        sim = self.sim
+        if sim is None:
+            return
+        version = routine_version(sim)
+        if version == self.routine:
+            return
+        self.routine = version
+        routine = self.routine_now()
+        if routine is not None:
+            self.send({"type": "motions", **routine})
 
     # --- commands --------------------------------------------------------------------------
 

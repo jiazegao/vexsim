@@ -1,0 +1,86 @@
+// How a run's routine went, as the Simulate page's Motions tab says it: each step (a route's,
+// or a motion the robot code reported: vexsim::motion_started and motion_ended) against where
+// the robot really was, and each competition period. The words are `vexsim run --headless`'s
+// (vexsim/runtime/motions.py).
+
+import type { MotionRow, PeriodRow, RunMotions } from "./protocol";
+
+const AUTONOMOUS_S = 15; // the autonomous period, where field control doesn't say
+
+/** A distance and an angle off, whichever a step has: `1.20 in, 3.5°`. */
+function off(distance: number | null, turn: number | null): string {
+  const parts: string[] = [];
+  if (distance !== null) parts.push(`${distance.toFixed(2)} in`);
+  if (turn !== null) parts.push(`${turn.toFixed(1)}°`);
+  return parts.join(", ") || "–";
+}
+
+/** How far the robot really ended from the step's target. */
+export function reallyOff(row: MotionRow): string {
+  return off(row.error_in, row.error_deg);
+}
+
+/** How far its code thought it was: what its controller left. */
+export function thoughtOff(row: MotionRow): string {
+  return off(row.believed_in, row.believed_deg);
+}
+
+/** How fast the robot still moved when the step ended. */
+export function stillMoving(row: MotionRow): string {
+  return row.exit_speed_in_s === null ? "–" : `${row.exit_speed_in_s.toFixed(1)} in/s, ${(row.exit_yaw_deg_s ?? 0).toFixed(0)}°/s`;
+}
+
+/** How a step ended, in its code's own word; what it's doing, if it hasn't. */
+export function howEnded(row: MotionRow): string {
+  if (row.started_s === null) return "not reached";
+  return row.result || (row.ended_s === null ? "still going" : "done");
+}
+
+/** Whether a step ended short of what it was asked: it gave up (a timeout, a stall, stopped
+ * short, cancelled), or the run got to its end first. */
+export function fellShort(row: MotionRow): boolean {
+  return row.end === "gave up" || (row.started_s !== null && row.ended_s === null) || row.started_s === null;
+}
+
+/** What to doubt of a step that says it ended well. */
+export function doubts(row: MotionRow): string[] {
+  const notes: string[] = [];
+  if (row.moving) notes.push("called settled while moving");
+  if (row.missed) notes.push("outside its tolerance");
+  return notes;
+}
+
+/** A competition period as a line: how long its code took, and for autonomous where the robot
+ * was when it counted (the autonomous win point wants it off the perimeter). */
+export function periodText(period: PeriodRow): string {
+  const limit = period.limit_s || AUTONOMOUS_S;
+  // under field control the period lasts its time: the robot is judged when it is up
+  const waited = !!period.held && period.at_s != null && period.at_s >= limit - 1e-3;
+  let text: string;
+  if (period.seconds === null) {
+    text = `${period.name} is still going`;
+  } else {
+    text = `${period.name} took ${period.seconds.toFixed(2)} s`;
+    if (period.cut) text += " (field control ended it)";
+    else if (period.overran) text += `, ${(period.seconds - limit).toFixed(2)} s past its time`;
+    else if (waited) text += ` of its ${limit} s`;
+  }
+  if (period.perimeter_gap_in !== null) {
+    const timeUp = period.overran || period.cut || waited;
+    text += `; when ${timeUp ? "its time was up" : "it ended"} the robot was ${period.perimeter_gap_in.toFixed(2)} in from the nearest wall (${period.perimeter_clear ? "clear of the perimeter" : "touching the perimeter"})`;
+  }
+  return text;
+}
+
+/** The periods worth a line: the ones a routine runs in (not initialize, nor a disabled wait). */
+export function periodsToTell(motions: RunMotions): PeriodRow[] {
+  return motions.periods.filter((p) => p.name === "autonomous" || motions.steps.some((s) => s.phase === p.name));
+}
+
+/** The step the run is at when its clock says `t`: the last one that ended by then (null
+ * before the first ends). */
+export function stepAt(motions: RunMotions, t: number): number | null {
+  let found: number | null = null;
+  for (const row of motions.steps) if (row.time_s != null && row.time_s <= t + 1e-6) found = row.number;
+  return found;
+}

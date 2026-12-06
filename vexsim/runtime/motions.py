@@ -207,6 +207,8 @@ class Motion:
             "target": self.target.row(),
             "started_s": at(self.started),
             "ended_s": at(ended),
+            # the run's own clock then: where a recording of the run has it
+            "time_s": None if ended is None else round(ended.time_s, 3),
             "duration_s": None if ended is None else round(ended.time_s - self.started.time_s, 3),
             "result": self.result,
             "end": self.end,
@@ -274,6 +276,7 @@ class MotionLog:
         self.sim = sim
         self.motions: list[Motion] = []
         self.periods: list[Period] = []
+        self.version = 0  # goes up whenever a motion or a period starts or ends
         self._open: dict[int, Motion] = {}
         self._recent: deque[tuple[int, float, float, float]] = deque(maxlen=8)
         sim.world.every(SAMPLE_MS, self._sample, priority=PRIORITY_RECORD, name="motions")
@@ -329,6 +332,7 @@ class MotionLog:
         )  # fmt: skip
         self.motions.append(motion)
         self._open[id] = motion
+        self.version += 1
         return motion
 
     def ended(self, id: int, result: str, end: str = SETTLED) -> None:
@@ -336,6 +340,7 @@ class MotionLog:
         if motion is None:  # (one the log never saw start)
             return
         motion.ended, motion.result, motion.end = self.moment(), result, end
+        self.version += 1
 
     @property
     def going(self) -> bool:
@@ -356,6 +361,7 @@ class MotionLog:
     def period_started(self, name: str, limit_s: float | None, held: bool = False) -> None:
         period = Period(name, self.sim.world.time, limit_s, held)
         self.periods.append(period)
+        self.version += 1
         if name == "autonomous":
             after = limit_s if limit_s is not None else AUTONOMOUS_S
             self.sim.world.after(round(after * 1000), lambda w: self._time_up(period))
@@ -365,6 +371,7 @@ class MotionLog:
         # field control whether or not it is, since the period (and the robot) went on
         if period.ended is None or period.held:
             period.at_limit = self.moment(gap=True)
+            self.version += 1
 
     def period_ended(self, name: str, timed_out: bool) -> None:
         period = self.period
@@ -373,6 +380,7 @@ class MotionLog:
         period.ended, period.cut = self.moment(gap=True), timed_out
         if timed_out and period.at_limit is None:
             period.at_limit = period.ended
+        self.version += 1
 
     # --- what a run says of them ------------------------------------------------------------
 

@@ -511,6 +511,67 @@ textarea {
   flex: 1 1 100%;
 }
 
+/* The program's settings (the run bar's Settings): its own form of what it reads from its
+   environment, under the program's headings. A long list scrolls in its own box. */
+.more.settings .more-body {
+  display: block;
+  max-height: 46vh;
+  overflow: auto;
+}
+
+.more.settings .more-body > p {
+  margin: 0 0 8px;
+}
+
+.settings-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.settings-group {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 6px 14px;
+  margin: 0;
+  padding: 0;
+  border: none;
+  min-width: 0;
+}
+
+.settings-group legend {
+  padding: 0 0 2px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.settings-group .setting {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(96px, 46%);
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.settings-group .setting > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.settings-group .setting.given > span {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.settings-group .setting input,
+.settings-group .setting select {
+  width: 100%;
+  min-width: 0;
+}
+
 /* --- controls and status ----------------------------------------------------------- */
 
 .controls {
@@ -976,6 +1037,23 @@ section.console {
   resize: vertical;
   white-space: pre-wrap;
   word-break: break-word;
+}
+
+/* the run's motions (the Motions tab): a table, not the console's lines */
+.lines.motions {
+  white-space: normal;
+}
+
+.lines.motions table.data {
+  width: 100%;
+}
+
+.lines.motions .warn {
+  color: var(--warning-text);
+}
+
+.lines.motions p {
+  margin: 6px 0 0;
 }
 
 .line.error {
@@ -2529,7 +2607,8 @@ table.data tr.chosen td {
   background: var(--accent-wash);
 }
 
-table.data td.best {
+table.data td.best,
+table.data td .best {
   font-weight: 700;
 }
 

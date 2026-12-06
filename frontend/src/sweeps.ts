@@ -4,7 +4,7 @@
 
 import type { ChartData } from "./analysis";
 import { MAX_SERIES } from "./plots";
-import type { RunConfiguration, Sweep, SweepTrial, SweepVariation } from "./protocol";
+import type { ProgramSetting, RunConfiguration, Spread, StepSummary, Sweep, SweepSummary, SweepTrial, SweepVariation } from "./protocol";
 
 export const MAX_TRIALS = 5000;
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -113,6 +113,26 @@ export function missingRuns(sweep: Sweep, configurations: RunConfiguration[]): s
   return sweep.runs.filter((run) => !names.has(run));
 }
 
+/** The programs the named saved runs run, each once, in the runs' order. */
+export function programsOf(runs: readonly string[], configurations: readonly RunConfiguration[]): string[] {
+  const programs: string[] = [];
+  for (const name of runs) {
+    const program = configurations.find((c) => c.name === name)?.program;
+    if (program && !programs.includes(program)) programs.push(program);
+  }
+  return programs;
+}
+
+/** What a variable's box of values says while it's empty: for a setting its program told of,
+ * the value its code has, or the values it can take. */
+export function valuesHint(setting: ProgramSetting | undefined): string {
+  const plain = "values, separated by commas";
+  if (!setting) return plain;
+  if (setting.kind === "flag") return `on, off (the code's: ${setting.value})`;
+  if (setting.kind === "choice" && setting.choices?.length) return `some of: ${setting.choices.join(", ")}`;
+  return setting.value === "" ? plain : `${plain} (the code's: ${setting.value})`;
+}
+
 // --- results ---------------------------------------------------------------------------
 
 export interface Cell {
@@ -188,4 +208,85 @@ export function seedsOf(trials: SweepTrial[]): number[] {
 /** A trial's name: its saved run, variation and seed. */
 export function trialName(trial: SweepTrial, varied: boolean): string {
   return `${trial.run}${varied ? `, ${trial.variation}` : ""}, seed ${trial.seed}`;
+}
+
+// --- how the routine went: each step over the trials, and the variations ranked ------------------
+
+/** A step's error at its end, over the trials: its distance from its target (in), or for a
+ * step with no place to reach (a turn) its angle from it. */
+export function stepOff(step: StepSummary): { spread: Spread; unit: "in" | "°" } | null {
+  if (step.error_in) return { spread: step.error_in, unit: "in" };
+  return step.error_deg ? { spread: step.error_deg, unit: "°" } : null;
+}
+
+/** What the code believed it was off by, on average. */
+export function stepBelieved(step: StepSummary): string {
+  const spread = step.believed_in ?? step.believed_deg;
+  return spread ? `${spread.mean.toFixed(step.believed_in ? 2 : 1)}${step.believed_in ? " in" : "°"}` : "–";
+}
+
+/** How a step ended over its trials, in the code's own words: `settled 6, timeout 2`. */
+export function resultsText(results: Record<string, number>): string {
+  return Object.entries(results)
+    .map(([word, count]) => `${word} ${count}`)
+    .join(", ");
+}
+
+/** Whether every trial of a step ended the way a motion is meant to: none gave up (a timeout,
+ * a stall, stopped short), was cut off, or wasn't reached. */
+export function endedWell(step: StepSummary): boolean {
+  const good = new Set(["settled", "passed", "done", "finished", "early exit", "earlyexit"]);
+  return Object.keys(step.results).every((word) => good.has(word.toLowerCase()));
+}
+
+/** What to say of a step beside its numbers: where it was called settled while still moving,
+ * or outside its own tolerance, or isn't the same step in every trial. */
+export function stepNotes(step: StepSummary): string[] {
+  const notes: string[] = [];
+  if (step.moving) notes.push(`called settled while moving in ${step.moving}`);
+  if (step.missed) notes.push(`outside its tolerance in ${step.missed}`);
+  if (step.varies) notes.push("not the same step in every trial");
+  return notes;
+}
+
+export interface StepRow {
+  number: number;
+  label: string;
+  cells: (StepSummary | null)[]; // one per variation, in order (null: it has no such step)
+  best: number | null; // the variation whose trials ended it nearest its target, on average
+}
+
+/** A saved run's steps, each across the variations. */
+export function stepRows(summary: readonly SweepSummary[], run: string, variations: readonly string[]): StepRow[] {
+  const groups = variations.map((variation) => summary.find((g) => g.run === run && g.variation === variation) ?? null);
+  const numbers = [...new Set(groups.flatMap((g) => g?.steps.map((s) => s.number) ?? []))].sort((a, b) => a - b);
+  return numbers.map((number) => {
+    const cells = groups.map((g) => g?.steps.find((s) => s.number === number) ?? null);
+    let best: number | null = null;
+    cells.forEach((cell, i) => {
+      const off = cell && stepOff(cell)?.spread.mean;
+      if (off == null) return;
+      const leader = best === null ? null : stepOff(cells[best]!)!.spread.mean;
+      if (leader === null || off < leader) best = i;
+    });
+    const first = cells.find((c) => c !== null);
+    return { number, label: first?.label ?? "", cells, best: variations.length > 1 ? best : null };
+  });
+}
+
+/** The saved runs whose trials say how their routine went (their steps, or their autonomous
+ * period), in the sweep's order. */
+export function runsWithSteps(summary: readonly SweepSummary[], runs: readonly string[]): string[] {
+  return runs.filter((run) => summary.some((g) => g.run === run && (g.steps.length > 0 || g.autonomous_s !== null)));
+}
+
+/** What a ranking's first column is called: the variable, when the sweep varies one. */
+export function rankColumn(sweep: Sweep): string {
+  const varied = Object.keys(sweep.vary ?? {});
+  return varied.length === 1 ? varied[0] : "Variation";
+}
+
+/** A spread as `mean / p95 / max`. */
+export function spreadText(spread: Spread | null | undefined, digits = 2): string {
+  return spread ? `${spread.mean.toFixed(digits)} / ${spread.p95.toFixed(digits)} / ${spread.max.toFixed(digits)}` : "–";
 }

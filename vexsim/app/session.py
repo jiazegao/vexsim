@@ -54,6 +54,8 @@ class Session:
         self.overlay: dict | None = None
         self.drawings: dict | None = None  # what the robot code has drawn, as last sent
         self.following: dict | None = None  # where a run that follows a log began to
+        self.motions: dict | None = None  # how its routine has gone, as last sent
+        self.settings: dict | None = None  # the settings its program says it reads
         self.frame: dict | None = None
         self.error: dict | None = None
         self.build_log: list[str] = []
@@ -98,6 +100,10 @@ class Session:
                 messages.append(self.drawings)
             if self.following is not None:
                 messages.append(self.following)
+            if self.motions is not None:
+                messages.append(self.motions)
+            if self.settings is not None:
+                messages.append(self.settings)
             if self.console:
                 messages.append({"type": "console", "lines": list(self.console)})
             if self.error is not None:
@@ -265,7 +271,7 @@ class Session:
                 self.mode = message.get("mode") or self.mode
             elif kind == "scene":  # a run begins: nothing of the one before is left
                 self.scene, self.overlay, self.frame, self.error = message, None, None, None
-                self.drawings = self.following = None
+                self.drawings = self.following = self.motions = self.settings = None
                 self.console.clear()
                 self.run_id = message.get("run_id")
             elif kind == "frame":
@@ -276,6 +282,10 @@ class Session:
                 self.drawings = message
             elif kind == "following":
                 self.following = message
+            elif kind == "motions":
+                self.motions = message
+            elif kind == "settings":
+                self.settings = message
             elif kind == "console":
                 self.console.extend(message["lines"])
             elif kind == "error":

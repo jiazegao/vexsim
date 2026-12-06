@@ -203,6 +203,9 @@ class MotionRow(_Message):
     target: MotionTarget
     started_s: float | None  # None: the run ended before it
     ended_s: float | None  # None: it was still going when the run ended
+    # when it ended on the run's own clock, where a recording of the run has it (results
+    # kept before rows had it have none)
+    time_s: float | None = None
     duration_s: float | None
     result: str | None  # the code's word for how it ended
     end: Literal["settled", "passed", "gave up"] | None
@@ -237,6 +240,15 @@ class PeriodRow(_Message):
     estimate: tuple[float, float, float] | None
     perimeter_gap_in: float | None  # from the robot's outline to the nearest wall then
     perimeter_clear: bool | None
+
+
+class RunMotions(_Message):
+    """How a run's routine went (``vexsim.app.frames.routine_of``): each step, against where
+    the robot really was, and each competition period."""
+
+    steps: list[MotionRow]
+    periods: list[PeriodRow]
+    route: bool  # the steps are a route's (the autonomous maker's), not motions the code reported
 
 
 class Spread(_Message):

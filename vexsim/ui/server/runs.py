@@ -37,7 +37,11 @@ def add_runs(app: FastAPI, server: UIServer) -> None:
             record = runs.read_record(_runs_root(), run_id)
         except (OSError, ValueError):
             return _missing(run_id)
-        return RunDetails(run=record, console=runs.read_console(_runs_root(), run_id))
+        return RunDetails(
+            run=record,
+            console=runs.read_console(_runs_root(), run_id),
+            motions=runs.read_motions(_runs_root(), run_id),
+        )
 
     @app.patch("/api/runs/{run_id}", responses={404: {}})
     def update_run(run_id: str, update: RunUpdate):

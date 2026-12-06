@@ -10,7 +10,7 @@ import { Timeline } from "../components/Timeline";
 import type { Layers } from "../draw";
 import type { Playhead } from "../playhead";
 import type { Editor } from "../problems";
-import type { RunProblem } from "../protocol";
+import type { ProgramSetting, RunProblem } from "../protocol";
 import { COMPARE_DASHES } from "../recording";
 import type { RunForm } from "../runform";
 import { canRecordVideo } from "../video";
@@ -33,6 +33,7 @@ export function SimulatePage(props: {
   form: RunForm;
   onForm: Dispatch<SetStateAction<RunForm>>;
   runForm: ReturnType<typeof useRunForm>;
+  settings: readonly ProgramSetting[]; // what the run form's program says it reads from its environment
   onRun: () => void;
   onNewRobot: () => void;
   runbarFolded: boolean;
@@ -70,6 +71,7 @@ export function SimulatePage(props: {
         workspace={workspace}
         form={form}
         routines={routines}
+        settings={props.settings}
         onChange={props.onForm}
         onRun={props.onRun}
         starting={starting}
@@ -211,6 +213,8 @@ export function SimulatePage(props: {
         store={store}
         history={recording?.console ?? null}
         plots={recording ? <Plots shown={recording} compared={compared} playhead={playhead} /> : null}
+        motions={recording ? recording.motions : (store?.motions ?? null)}
+        playhead={recording ? playhead : null}
         problem={problem}
         root={root}
         editor={editor}

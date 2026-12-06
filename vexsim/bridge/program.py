@@ -379,6 +379,8 @@ class CppProgram:
                     else (thought.x, thought.y, (90.0 - thought.heading) % 360.0),
                     (now.speed_in_s, now.yaw_deg_s),
                 )
+        for line in reply.settings:
+            sim.settings.read(line)
         for command in reply.drawings:
             sim.drawings.apply(command)
         for name, present in reply.elements:  # (phase 25.6: if the field lets it change)

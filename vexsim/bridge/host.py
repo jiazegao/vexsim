@@ -41,6 +41,7 @@ class Reply:
     drawings: list[str] = field(default_factory=list)  # vexsim::draw_* commands, in order
     elements: list[tuple[str, bool]] = field(default_factory=list)  # vexsim::set_element
     motions: list[str] = field(default_factory=list)  # vexsim::motion_started / _ended
+    settings: list[str] = field(default_factory=list)  # vexsim::setting
     finished: list[int] = field(
         default_factory=list
     )  # serials of competition functions that returned
@@ -150,6 +151,8 @@ class RobotHost:
                 reply.elements.append((name, present == "1"))
             elif verb == "MOTION":
                 reply.motions.append(rest)
+            elif verb == "SETTING":
+                reply.settings.append(rest)
             elif verb == "F":
                 reply.finished.append(int(rest))
             elif verb in ("LCD", "CTRL"):

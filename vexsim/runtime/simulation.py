@@ -49,6 +49,7 @@ from vexsim.runtime.drawing import Drawings, Pen
 from vexsim.runtime.motions import MotionLog
 from vexsim.runtime.program import Coroutine, as_generator
 from vexsim.runtime.recorder import Recorder
+from vexsim.runtime.settings import Setting, Settings, text_of
 from vexsim.units import in_to_m
 
 ORIGIN = Pose(0.0, 0.0, 0.0)
@@ -142,6 +143,46 @@ class Bot:
     def print(self, *args: Any) -> None:
         """Print to the console panel (and the terminal), stamped with simulation time."""
         self._sim.log(" ".join(str(a) for a in args))
+
+    def setting(
+        self,
+        name: str,
+        default: float | bool | str = "",
+        *,
+        label: str = "",
+        group: str = "",
+        about: str = "",
+        choices: tuple[str, ...] | list[str] = (),
+    ) -> Any:
+        """A value this program takes from its run's environment (``vexsim run --env
+        NAME=value``, a sweep's ``vary``): the variable's, as ``default``'s kind (a number, on
+        or off, or text), or ``default`` where the run doesn't say. Saying which settings a
+        program reads, and what its own code has for each, is what lets the app offer them
+        as a form in its run bar, and its Sweeps page offer them to vary
+        (``vexsim.runtime.settings``). Call it as the program starts: in initialize()."""
+        import os
+
+        kind, value = text_of(default)
+        listed = tuple(str(c) for c in choices)
+        if listed and kind == "text":
+            kind = "choice"
+        self._sim.settings.say(Setting(name, kind, value, label, group, about, listed))
+        given = os.environ.get(name)
+        if given is None:
+            return default
+        if kind == "flag":
+            word = given.strip().lower()
+            if word in ("1", "true", "on", "yes"):
+                return True
+            return False if word in ("0", "false", "off", "no") else default
+        if kind == "number":
+            try:
+                number = float(given)
+            except ValueError:
+                return default
+            whole = isinstance(default, int) and number == int(number)
+            return int(number) if whole else number
+        return given
 
     @property
     def pose(self) -> Pose:
@@ -258,6 +299,7 @@ class Simulation:
         self.recorder = Recorder(self) if record else None
         # the motions the robot code reports, and how its periods ended (runtime/motions.py)
         self.motions = MotionLog(self)
+        self.settings = Settings()  # what the program says it reads from its environment
 
         self.world.every(10, self._before_program, priority=PRIORITY_CONTROL - 1, name="inputs")
         self.world.every(1, self._tick_program, priority=PRIORITY_CONTROL, name="program")

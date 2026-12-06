@@ -93,6 +93,19 @@ describe("a session store", () => {
     expect(store.lines).toEqual([{ kind: "build", text: "compiling" }]);
   });
 
+  it("keeps how the run's routine has gone and which settings its program reads, until the next run", () => {
+    const store = new SessionStore("s1");
+    store.apply(SCENE);
+    expect([store.motions, store.settings]).toEqual([null, null]);
+    const periods = [{ name: "autonomous", limit_s: null, held: false, seconds: null, cut: false, overran: false, at_s: null, pose: null, estimate: null, perimeter_gap_in: null, perimeter_clear: null }];
+    store.apply({ type: "motions", steps: [], periods, route: true });
+    store.apply({ type: "settings", settings: [{ name: "KP", kind: "number", value: "10" }] });
+    expect(store.motions).toEqual({ steps: [], periods, route: true });
+    expect(store.settings).toEqual([{ name: "KP", kind: "number", value: "10" }]);
+    store.apply(SCENE); // a restart: the run before is gone
+    expect([store.motions, store.settings]).toEqual([null, null]);
+  });
+
   it("clears its paths when time goes backwards", () => {
     const store = new SessionStore("s1");
     store.apply(frame(5, 10));

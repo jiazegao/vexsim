@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { RunConfiguration, Sweep, SweepTrial } from "../src/protocol";
-import { emptyForm, formToSweep, missingRuns, seedsOf, sweepTable, sweepToForm, traceCharts, trialCount, trialName, variationLabel, variationsOf } from "../src/sweeps";
+import type { RunConfiguration, Spread, StepSummary, Sweep, SweepSummary, SweepTrial } from "../src/protocol";
+import { emptyForm, endedWell, formToSweep, missingRuns, programsOf, rankColumn, valuesHint, resultsText, runsWithSteps, seedsOf, spreadText, stepBelieved, stepNotes, stepOff, stepRows, sweepTable, sweepToForm, traceCharts, trialCount, trialName, variationLabel, variationsOf } from "../src/sweeps";
 
 const SWEEP: Sweep = {
   name: "1239E: localization",
@@ -107,5 +107,85 @@ describe("a sweep's results", () => {
     expect(seedsOf(trials)).toEqual([0, 1]);
     expect(trialName(trials[2], true)).toBe("1239E: Left 40, odom, seed 0");
     expect(trialName(trials[2], false)).toBe("1239E: Left 40, seed 0");
+  });
+});
+
+describe("how a sweep's routine went, step by step", () => {
+  const spread = (mean: number, max = mean, n = 3): Spread => ({ n, mean, p95: max, min: mean, max });
+  const stepOf = (number: number, label: string, patch: Partial<StepSummary> = {}): StepSummary => ({
+    number, label, varies: false, trials: 3, ended: 3, results: { settled: 3 }, moving: 0, missed: 0, ended_s: spread(1), duration_s: spread(0.8),
+    error_in: null, error_deg: null, believed_in: null, believed_deg: null, localization_in: null, exit_speed_in_s: spread(0.4), exit_yaw_deg_s: spread(2), ...patch,
+  }); // prettier-ignore
+  const group = (run: string, variation: string, steps: StepSummary[], patch: Partial<SweepSummary> = {}): SweepSummary => ({
+    run, variation, trials: 3, finished: 3, failed: 0, seconds: spread(15), autonomous_s: spread(14.9, 15.2), autonomous_limit_s: 15, late: 1, perimeter_checked: 3, perimeter_clear: 3,
+    perimeter_gap_in: spread(12), estimated: 3, lost: 0, mean_in: spread(1), max_in: spread(5), final_in: spread(1), steps, ...patch,
+  }); // prettier-ignore
+  const SUMMARY = [
+    group("Left", "120", [stepOf(1, "moveToPoint (35, 14)", { error_in: spread(3.1, 8), believed_in: spread(0.7) }), stepOf(2, "turnToHeading 240°", { error_deg: spread(1.2, 2), believed_deg: spread(0.9) })]),
+    group("Left", "240", [
+      stepOf(1, "moveToPoint (35, 14)", { error_in: spread(0.8, 0.9), believed_in: spread(0.6), results: { settled: 2, timeout: 1 }, moving: 1, missed: 2 }),
+      stepOf(2, "turnToHeading 240°", { error_deg: spread(3.6, 4), results: { stopped: 3 } }),
+      stepOf(3, "moveToPoint (47, 23.5)", { results: { "not reached": 3 }, ended: 0, ended_s: null, duration_s: null, varies: true }),
+    ]),
+    group("Driver", "120", [], { autonomous_s: null }), // a run with no routine to say anything of
+  ];
+
+  it("lines a run's steps up across the variations, the nearest to its target marked", () => {
+    const rows = stepRows(SUMMARY, "Left", ["120", "240"]);
+    expect(rows.map((r) => [r.number, r.label, r.best])).toEqual([
+      [1, "moveToPoint (35, 14)", 1], // 0.8 in beats 3.1
+      [2, "turnToHeading 240°", 0], // 1.2° beats 3.6
+      [3, "moveToPoint (47, 23.5)", null], // nobody got to it
+    ]);
+    expect(rows[2].cells[0]).toBeNull(); // (the first variation has no third step)
+    expect(stepRows(SUMMARY, "Left", ["120"])[0].best).toBeNull(); // one variation: nothing to mark
+    expect(runsWithSteps(SUMMARY, ["Driver", "Left", "Gone"])).toEqual(["Left"]);
+  });
+
+  it("says how far off a step ended, in inches or (a turn) degrees, and what its code believed", () => {
+    const [move, turn, unreached] = SUMMARY[1].steps;
+    expect(stepOff(move)).toEqual({ spread: spread(0.8, 0.9), unit: "in" });
+    expect(stepOff(turn)?.unit).toBe("°");
+    expect(stepOff(unreached)).toBeNull();
+    expect([stepBelieved(move), stepBelieved(SUMMARY[0].steps[1]), stepBelieved(unreached)]).toEqual(["0.60 in", "0.9°", "–"]);
+    expect(spreadText(spread(1.234, 5.678))).toBe("1.23 / 5.68 / 5.68");
+    expect(spreadText(null)).toBe("–");
+  });
+
+  it("says how a step ended in the code's words, and what to doubt of it", () => {
+    const [move, turn, unreached] = SUMMARY[1].steps;
+    expect(resultsText(move.results)).toBe("settled 2, timeout 1");
+    expect([endedWell(SUMMARY[0].steps[0]), endedWell(move), endedWell(turn), endedWell(unreached)]).toEqual([true, false, false, false]);
+    expect(stepNotes(move)).toEqual(["called settled while moving in 1", "outside its tolerance in 2"]);
+    expect(stepNotes(unreached)).toEqual(["not the same step in every trial"]);
+    expect(stepNotes(turn)).toEqual([]);
+  });
+
+  it("names a ranking's column after the one variable a sweep varies", () => {
+    expect(rankColumn(SWEEP)).toBe("VEXSIM_TRACKING");
+    expect(rankColumn({ ...SWEEP, vary: { A: ["1"], B: ["2"] } })).toBe("Variation");
+    expect(rankColumn({ ...SWEEP, vary: {} })).toBe("Variation");
+  });
+});
+
+describe("the variables a sweep can vary", () => {
+  it("are the settings its runs' programs say they read", () => {
+    const saved: RunConfiguration[] = [
+      { name: "Left", robot: "r.yaml", program: "." },
+      { name: "Right", robot: "r.yaml", program: "." },
+      { name: "Tour", robot: "r.yaml", program: "tour.py" },
+      { name: "By hand", robot: "r.yaml" },
+    ];
+    expect(programsOf(["Tour", "Left", "Right", "By hand", "Gone"], saved)).toEqual(["tour.py", "."]);
+    expect(programsOf([], saved)).toEqual([]);
+  });
+
+  it("say what a setting's own value is where its values go", () => {
+    const base = { name: "KP", label: "", group: "", about: "", choices: [] };
+    expect(valuesHint(undefined)).toBe("values, separated by commas");
+    expect(valuesHint({ ...base, kind: "number", value: "10" })).toBe("values, separated by commas (the code's: 10)");
+    expect(valuesHint({ ...base, kind: "flag", value: "on" })).toBe("on, off (the code's: on)");
+    expect(valuesHint({ ...base, kind: "choice", value: "", choices: ["Left", "Right"] })).toBe("some of: Left, Right");
+    expect(valuesHint({ ...base, kind: "text", value: "" })).toBe("values, separated by commas");
   });
 });

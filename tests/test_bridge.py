@@ -486,6 +486,54 @@ def test_reported_pose_becomes_the_estimate(test_exe):
     assert error.final_in == pytest.approx(math.hypot(12, 24)) and error.max_deg == 0
 
 
+def test_robot_code_says_which_settings_it_reads(test_exe, tmp_path, monkeypatch):
+    """vexsim::setting (sim.hpp): the variables the code reads from its run's environment,
+    each with the value its code has for it, a form's words for it, and its choices. What a
+    global's constructor says before main() arrives with the rest, in the order said; one
+    said again is as it says now. Saying one reads nothing: the run's own value is the
+    variable's."""
+    from vexsim.runtime import settings
+
+    program = CppProgram(test_exe, env={"VEXSIM_TEST": "settings", "TEST_KP": "14"})
+    sim = Simulation(load_robot(ROBOT), program=program, echo=None)
+    sim.start("driver")
+    try:
+        sim.run_for(0.02)
+    finally:
+        sim.close()
+    assert "TEST_KP is 14" in "\n".join(sim.console)
+    said = {row["name"]: row for row in sim.settings.rows()}
+    assert list(said) == [
+        "TEST_KP", "TEST_PARTICLES", "TEST_MCL", "TEST_AUTON", "TEST_NOTE", "TEST_KD",
+    ]  # fmt: skip
+    assert said["TEST_KD"]["value"] == "171.9"  # (a float's own digits, not a double's of it)
+    assert said["TEST_KP"] == {
+        "name": "TEST_KP", "kind": "number", "value": "12", "label": "", "group": "Drive PID",
+        "about": "", "choices": [],
+    }  # fmt: skip
+    particles = said["TEST_PARTICLES"]
+    assert (particles["value"], particles["label"]) == ("2048", "Particles")
+    assert (said["TEST_MCL"]["kind"], said["TEST_MCL"]["value"]) == ("flag", "on")
+    routine = said["TEST_AUTON"]
+    assert (routine["kind"], routine["value"], routine["label"]) == ("choice", "", "Routine")
+    assert routine["choices"] == ["Left 5 pin", "Right 5 pin"]  # (a tab in one is a space)
+    assert (said["TEST_NOTE"]["kind"], said["TEST_NOTE"]["value"]) == ("text", "as it is")
+    # a program without any says none
+    quiet = Simulation(
+        load_robot(ROBOT), program=CppProgram(test_exe, env={"VEXSIM_TEST": "x"}), echo=None
+    )
+    quiet.start("driver")
+    quiet.run_for(0.02)
+    quiet.close()
+    assert quiet.settings.rows() == [] and quiet.settings.version == 0
+    # kept for the next time something asks, by the program's path
+    monkeypatch.setenv("VEXSIM_CACHE_DIR", str(tmp_path / "cache"))
+    assert settings.recall(TEST_PROJECT) is None
+    settings.remember(TEST_PROJECT, sim.settings.rows())
+    assert settings.recall(TEST_PROJECT) == sim.settings.rows()
+    assert settings.recall(EXAMPLE) is None
+
+
 def test_robot_code_draws_on_the_field(test_exe):
     program = CppProgram(test_exe, env={"VEXSIM_TEST": "draw"})
     sim = Simulation(load_robot(ROBOT), program=program, echo=None)

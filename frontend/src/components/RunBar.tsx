@@ -1,8 +1,9 @@
 import { useState } from "react";
 import { lemlibTheta } from "../pose";
-import type { ProjectRoutines, RunConfiguration, WorkspaceInfo } from "../protocol";
+import type { ProgramSetting, ProjectRoutines, RunConfiguration, WorkspaceInfo } from "../protocol";
 import type { RunForm } from "../runform";
-import { MODES, NOISE, sameRun, STICKS } from "../runform";
+import { MODES, NOISE, sameRun, settingsGiven, STICKS } from "../runform";
+import { SettingsForm } from "./SettingsForm";
 
 const ANY_LOG = "*"; // a saved run that follows whichever log it's given
 const ROUTE = "route:"; // the routine list's routes: no routine is called that
@@ -12,6 +13,7 @@ export function RunBar(props: {
   workspace: WorkspaceInfo | null;
   form: RunForm;
   routines: ProjectRoutines | null; // the program's, when it's a PROS project
+  settings?: readonly ProgramSetting[]; // what the program says it reads from its environment
   onChange: (form: RunForm) => void;
   onRun: () => void;
   starting: boolean;
@@ -35,6 +37,8 @@ export function RunBar(props: {
   const theta = Number.isFinite(heading) ? lemlibTheta(heading) : null;
   const project = of("project").some((item) => item.path === form.program);
   const following = !!form.follow || form.following;
+  const settings = form.program ? (props.settings ?? []) : [];
+  const given = settingsGiven(settings, form.env).length;
   const listed = project ? props.routines : null;
   const routines = listed?.found ? listed : null;
   const routes = listed?.routes ?? [];
@@ -303,10 +307,26 @@ export function RunBar(props: {
             </label>
             <label className="field env">
               <span>Environment for the program (KEY=VALUE per line)</span>
-              <textarea rows={3} value={form.env} onChange={(e) => set("env")(e.target.value)} placeholder="VEXSIM_AUTON=Left 40" spellCheck={false} />
+              <textarea rows={3} value={form.env} onChange={(e) => set("env")(e.target.value)} placeholder="VEXSIM_AUTON=Left 40" spellCheck={false} data-testid="env" />
+              {form.program && settings.length === 0 && (
+                <span className="muted small">A program can say which of these it reads (vexsim::setting, bot.setting in Python): they're then a form here, beside More, once it has run.</span>
+              )}
             </label>
           </div>
         </details>
+        {settings.length > 0 && (
+          <details className="more settings" data-testid="settings">
+            <summary title="What the program says it reads from its environment, the last time it ran: each with the value its own code has for it">
+              Settings{given ? ` · ${given} set` : ""}
+            </summary>
+            <div className="more-body">
+              <p className="muted small">
+                What the program says it reads from its run. A box left empty keeps the code's own value (shown in it); what you give is this run's, and is kept with a saved run (as its environment: More).
+              </p>
+              <SettingsForm settings={settings} env={form.env} onEnv={set("env")} />
+            </div>
+          </details>
+        )}
         <OnSave runOnSave={props.runOnSave} onRunOnSave={props.onRunOnSave} />
         <span className="spacer" />
         <div className="configs" aria-label="Saved runs">

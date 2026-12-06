@@ -165,3 +165,41 @@ def test_delay_validation():
     assert delay(5).ms == 5
     with pytest.raises(ValueError):
         delay(-1)
+
+
+def test_a_program_says_which_settings_it_reads_and_takes_the_runs(monkeypatch):
+    """``bot.setting``: a value the program takes from its run's environment, as its
+    default's kind, and said to vexsim with that default, for the app's form of a program's
+    settings (vexsim/runtime/settings.py)."""
+    monkeypatch.setenv("TEST_KP", "4")
+    monkeypatch.setenv("TEST_FAST", "on")
+    monkeypatch.setenv("TEST_COUNT", "12")
+    monkeypatch.setenv("TEST_GAIN", "not a number")
+    monkeypatch.delenv("TEST_SIDE", raising=False)
+    sim = sim_with()
+    bot = sim.bot
+    assert bot.setting("TEST_KP", 2.5, group="Drive", about="per inch") == 4.0
+    assert bot.setting("TEST_FAST", False) is True
+    assert bot.setting("TEST_COUNT", 3) == 12 and isinstance(bot.setting("TEST_COUNT", 3), int)
+    assert bot.setting("TEST_GAIN", 1.5) == 1.5  # (what the run gives doesn't read: its own)
+    assert bot.setting("TEST_SIDE", "left", choices=["left", "right"], label="Side") == "left"
+    assert bot.setting("TEST_NOTE") == ""
+    assert sim.settings.rows() == [
+        {"name": "TEST_KP", "kind": "number", "value": "2.5", "label": "", "group": "Drive",
+         "about": "per inch", "choices": []},
+        {"name": "TEST_FAST", "kind": "flag", "value": "off", "label": "", "group": "",
+         "about": "", "choices": []},
+        {"name": "TEST_COUNT", "kind": "number", "value": "3", "label": "", "group": "",
+         "about": "", "choices": []},
+        {"name": "TEST_GAIN", "kind": "number", "value": "1.5", "label": "", "group": "",
+         "about": "", "choices": []},
+        {"name": "TEST_SIDE", "kind": "choice", "value": "left", "label": "Side", "group": "",
+         "about": "", "choices": ["left", "right"]},
+        {"name": "TEST_NOTE", "kind": "text", "value": "", "label": "", "group": "",
+         "about": "", "choices": []},
+    ]  # fmt: skip
+    version = sim.settings.version
+    bot.setting("TEST_KP", 2.5, group="Drive", about="per inch")  # said again, the same
+    assert sim.settings.version == version
+    bot.setting("not a name", 1)  # (isn't a variable's name: left out)
+    assert len(sim.settings.rows()) == 6

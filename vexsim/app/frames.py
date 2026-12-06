@@ -238,3 +238,28 @@ def overlay_of(sim) -> dict[str, Any]:
             heading = getattr(active, "heading", None)
             target = [_r(active.x), _r(active.y), None if heading is None else _r(heading, 2)]
     return {"type": "overlay", "path": path, "target": target}
+
+
+def routine_of(sim, route=None) -> dict[str, Any]:
+    """How the run's routine has gone so far: its steps (``route``'s, if it runs one of the
+    autonomous maker's; else the motions its code reported: runtime/motions.py), each against
+    where the robot really was, and its competition periods."""
+    record = getattr(sim.program, "route_record", None)
+    if record is not None and route is not None:
+        from vexsim.app.routes import step_rows
+
+        started_us = getattr(sim.program, "autonomous_us", None) or 0
+        steps = step_rows(route, record, started_us / 1e6)
+    else:
+        steps = sim.motions.rows()
+    return {
+        "steps": steps,
+        "periods": [period.row() for period in sim.motions.periods],
+        "route": record is not None and route is not None,
+    }
+
+
+def routine_version(sim) -> tuple[int, int]:
+    """A number that changes whenever ``routine_of`` would say something new."""
+    record = getattr(sim.program, "route_record", None)
+    return (sim.motions.version, -1 if record is None else record.version)

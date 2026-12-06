@@ -10,6 +10,7 @@ from pydantic import Field
 from vexsim.app.runs import RunRecord
 from vexsim.app.runspec import RunSpec
 from vexsim.ui.protocol.base import Issue, SessionState, Shape, _Message
+from vexsim.ui.protocol.results import RunMotions
 from vexsim.ui.protocol.scene import FieldScene, RobotScene
 
 
@@ -133,6 +134,43 @@ class FollowingMessage(_Message):
     start: float
 
 
+class MotionsMessage(RunMotions):
+    """How the run's routine has gone so far: sent whenever a step or a period starts or
+    ends."""
+
+    type: Literal["motions"]
+
+
+class ProgramSetting(_Message):
+    """A setting a program says it reads from its run's environment (``vexsim::setting``,
+    ``bot.setting``: ``vexsim.runtime.settings``)."""
+
+    name: str  # the environment variable
+    kind: Literal["number", "flag", "text", "choice"]
+    value: str  # what the code has for it, as the variable would say it ("": nothing)
+    label: str = ""  # what a form calls it ("": its name)
+    group: str = ""  # the heading it goes under
+    about: str = ""  # a line of what it does
+    choices: list[str] = []  # the values it can take, if they are few
+
+
+class ProgramSettings(_Message):
+    """What a program said of its settings the last time it ran
+    (``GET /api/settings?program=``). ``known`` is false for one that hasn't run yet."""
+
+    program: str
+    known: bool
+    settings: list[ProgramSetting]
+
+
+class SettingsMessage(_Message):
+    """The settings the run's program says it reads: sent when it has said them (as it
+    starts), and again if it says more."""
+
+    type: Literal["settings"]
+    settings: list[ProgramSetting]
+
+
 class RecordedMessage(_Message):
     """A run ended (finished, stopped, restarted, failed) and was recorded."""
 
@@ -175,6 +213,8 @@ ServerMessage = Annotated[
         OverlayMessage,
         DrawingsMessage,
         FollowingMessage,
+        MotionsMessage,
+        SettingsMessage,
         ConsoleMessage,
         BuildMessage,
         ErrorMessage,

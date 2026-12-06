@@ -173,7 +173,24 @@ vexsim::motion_ended(id, "settled", vexsim::MotionEnd::settled);
      18    15.42    1.29  moveToPoint (47.5, -23.5)                    settled       0.59 in           0.70 in           1.7 in/s, 0°/s
   autonomous took 14.94 s; when it ended the robot was 13.80 in from the nearest wall (clear of the perimeter)
 ```
+The browser app lists them as the run goes, in the *Motions* tab under the field.
+
 "Really off" is the true distance to the target when the motion ended; "it thought" is the same from the pose the code reports, which is what its exit conditions saw. A row is marked when the code called a motion settled while the robot still moved (over 2 in/s or 10°/s, over 30 ms), or settled or passed outside the tolerance it gave. [FBLib](fblib.md) reports every motion this way from one place in its motion task.
+
+**Say which settings the code reads,** and the app offers them as a form. Code that takes a value from its environment (a gain to tune, the routine to run) says so as it starts, with the value its own code has:
+```cpp
+#ifdef VEXSIM
+vexsim::setting("LATERAL_KP", 10, {.group = "Drive PID", .about = "volts per inch"});
+vexsim::setting("USE_MCL", true);
+vexsim::setting("AUTON", "", {.label = "Routine", .choices = {"Left", "Right"}});
+#endif
+const char* kp = std::getenv("LATERAL_KP");  // the run's value, if it gives one
+```
+- **The value** is the code's own: a number, `true` or `false` for a switch (`on` and `off` in the form; the code decides which other words it takes), or text. With `choices`, the form is a list of them.
+- **`label`** is what the form calls it (its variable's name, if left out), **`group`** the heading it goes under, **`about`** a line of help.
+- Say each one by the end of `initialize()`. One said again replaces what was said (a selector that knows its routines only once they are registered says its routine twice). Saying one reads nothing and costs no simulated time.
+
+The run bar's *Settings* then has them, each box showing the code's value; what is filled in becomes the run's `NAME=value` lines. vexsim keeps what a program said the last time it ran. `vexsim run --headless --settings FILE` writes them as JSON, and the Sweeps page offers them as the variables to vary. `VEXSIM_SETTINGS` is defined when the header has `vexsim::setting`, for code that builds with older ones too.
 
 ## Differences from the robot
 - **Compute time is free.** A long calculation takes no simulated time. On the robot it delays everything at its priority and below.

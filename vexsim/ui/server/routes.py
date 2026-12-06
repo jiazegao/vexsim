@@ -17,6 +17,7 @@ from vexsim.ui.protocol import (
     NewRoute,
     NewRouteRequest,
     NotRoutineInfo,
+    ProgramSettings,
     ProjectRoutines,
     RouteCheckRequest,
     RouteFile,
@@ -171,7 +172,22 @@ def add_routes(app: FastAPI, server: UIServer) -> None:
 
 
 def add_routines(app: FastAPI, server: UIServer) -> None:
-    """Endpoints: a PROS project's routines and routes."""
+    """Endpoints: a PROS project's routines and routes, and a program's settings."""
+
+    @app.get("/api/settings", responses={422: {"model": RunProblem}})
+    def program_settings(program: str):
+        """The settings a program said it reads from its run's environment, the last time it
+        ran (``ProgramSettings``): what the run bar offers as a form."""
+        from vexsim.runtime.settings import recall
+
+        try:
+            path = server.workspace.path(program)
+        except ValueError as exc:
+            return JSONResponse(RunProblem(error=str(exc), issues=[]).model_dump(), 422)
+        if path.name == "project.pros":  # a project, named by its file
+            path = path.parent
+        rows = recall(path)
+        return ProgramSettings(program=program, known=rows is not None, settings=rows or [])
 
     @app.get("/api/routines", responses={422: {"model": RunProblem}})
     def project_routines(project: str) -> Response:

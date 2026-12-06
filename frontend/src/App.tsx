@@ -10,6 +10,7 @@ import { useEditors } from "./app/useEditors";
 import { useKeys } from "./app/useKeys";
 import { useRealLog } from "./app/useRealLog";
 import { useRunForm } from "./app/useRunForm";
+import { useSettings } from "./app/useSettings";
 import { useRuns } from "./app/useRuns";
 import { useWorkspace } from "./app/useWorkspace";
 import { FirstRun, firstSteps } from "./components/FirstRun";
@@ -100,6 +101,7 @@ export function App() {
   const runForm = useRunForm({ form, setForm, ws, setProblem });
   const runs = useRuns({ root, playhead, form, setForm, setProblem, setPage, configurations, runOnSave });
   const { store, busy, spec, source, recording, startRun, loadRuns, attach } = runs;
+  const settings = useSettings({ ready: !!info, program: form.program, rescans: ws.rescans, store });
   const log = useRealLog({ runs, playhead, form, setForm, workspace, configurations, routines: runForm.routines, setProblem, setPage, setCalibration });
   const { realLog, openRealLog } = log;
   const editors = useEditors({ ws, setForm, setPage });
@@ -442,6 +444,7 @@ export function App() {
             form={form}
             onForm={setForm}
             runForm={runForm}
+            settings={settings}
             onRun={run}
             onNewRobot={() => editors.setNewRobot(true)}
             runbarFolded={runbarFolded}

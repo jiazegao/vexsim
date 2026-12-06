@@ -22,6 +22,12 @@ static unsigned now() { return static_cast<unsigned>(pros::millis()); }
 struct Announce {
 	Announce() {
 		if (is("console")) printf("from a global constructor\n");
+		// A library's global objects read the run's settings as they are constructed, before
+		// main(): what they say of them then reaches vexsim too
+		if (is("settings")) {
+			vexsim::setting("TEST_KP", 10.5, {.group = "Drive PID", .about = "volts per inch"});
+			vexsim::setting("TEST_PARTICLES", 2048, {.label = "Particles"});
+		}
 	}
 } announce;
 
@@ -278,6 +284,16 @@ static void device_scenarios() {
 void initialize() {
 	scheduler_scenarios();
 	device_scenarios();
+	if (is("settings")) {
+		vexsim::setting("TEST_MCL", true, {.group = "Localization"});
+		vexsim::setting("TEST_AUTON", "", {.label = "Routine", .choices = {"Left 5 pin", "Right\t5 pin"}});
+		vexsim::setting("TEST_NOTE", "as it\nis");
+		vexsim::setting("TEST_KP", 12.0, {.group = "Drive PID"});  // said again: as it says now
+		vexsim::setting("TEST_KD", 171.9f);                        // a float, as a float says it
+		vexsim::setting("not a name", 1);                          // (left out)
+		const char* kp = std::getenv("TEST_KP");
+		printf("TEST_KP is %s\n", kp ? kp : "not given");
+	}
 }
 
 void competition_initialize() {}

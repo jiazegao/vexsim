@@ -1,19 +1,23 @@
 import type { ReactNode } from "react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { Playhead } from "../playhead";
 import type { Editor, Place, Problem } from "../problems";
 import { embedded, HOSTS, openInHost } from "../host";
 import { absolute, EDITORS, editorUrl, linkSegments, shortPath } from "../problems";
-import type { RunProblem } from "../protocol";
+import type { RunMotions, RunProblem } from "../protocol";
 import { useRoving } from "../roving";
 import { useScrollFocus } from "../scrollfocus";
 import type { Line, SessionStore } from "../session";
+import { MotionsTable } from "./MotionsTable";
 
-type Tab = "console" | "build" | "problems" | "plots";
+type Tab = "console" | "build" | "problems" | "motions" | "plots";
 
 export function ConsolePanel(props: {
   store: SessionStore | null;
   history: string[] | null; // a recorded run's console, shown instead of the live session's
   plots: ReactNode | null; // the shown recording's plots
+  motions: RunMotions | null; // how the shown run's routine went: the live run's, or the recording's
+  playhead?: Playhead | null; // a recording's: the step it's at is marked, and a step takes it to its end
   problem: RunProblem | null;
   root: string;
   editor: Editor;
@@ -87,6 +91,7 @@ export function ConsolePanel(props: {
           {tabButton("build", "Build", build.length)}
           {tabButton("problems", "Problems", problems.length, "problems-tab")}
           {tabButton("plots", "Plots", 0, "plots-tab")}
+          {tabButton("motions", "Motions", props.motions?.steps.length ?? 0, "motions-tab")}
         </div>
         <span className="spacer" />
         {!embedded && (
@@ -118,6 +123,8 @@ export function ConsolePanel(props: {
         (props.plots ?? <div className="plots-empty">Plots of a run appear once it's recorded: when it ends, or when you open one from Runs.</div>)
       ) : tab === "problems" ? (
         <Problems problems={problems} root={root} editor={editor} />
+      ) : tab === "motions" ? (
+        <MotionsTable motions={props.motions} playhead={props.playhead ?? null} />
       ) : (
         <Lines
           lines={tab === "console" ? output : build}

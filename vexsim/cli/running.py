@@ -75,6 +75,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         said = ", ".join(f"{key}: {value}" for key, value in sim.assumptions.items())
         print(f"  assuming {said} (not measured on a robot: docs/models.md)")
         _print_motions(sim, args.motions)
+        _keep_settings(sim, prepared, args.settings)
         if args.screenshot:
             from vexsim.viz.viewer import LiveSource, Viewer
 
@@ -115,6 +116,25 @@ def cmd_run(args: argparse.Namespace) -> int:
         log.info = {"vexsim-log": "2", "name": f"{name} in vexsim", "devices": devices}
         print(f"wrote {log.write(args.robot_log)}")
     return EXIT_OK
+
+
+def _keep_settings(sim, prepared, path: str | None) -> None:
+    """The settings the run's program said it reads from its environment
+    (runtime/settings.py): kept for the app's form of them, and written to ``path`` as JSON,
+    if given."""
+    from vexsim.runtime.settings import remember
+
+    rows = sim.settings.rows()
+    program = prepared.project or prepared.program_file
+    if rows and program is not None:
+        remember(program, rows)
+    if path:
+        import json
+
+        with open(path, "w", encoding="utf-8") as file:
+            json.dump({"settings": rows}, file, indent=1)
+            file.write("\n")
+        print(f"wrote {path} ({len(rows)} setting{'' if len(rows) == 1 else 's'})")
 
 
 def _print_motions(sim, path: str | None) -> None:
@@ -261,6 +281,12 @@ def add_run(sub) -> None:
         metavar="FILE",
         help="headless: write the motions the robot code reported (vexsim::motion_started and "
         "motion_ended) and how each period ended, as JSON",
+    )
+    p.add_argument(
+        "--settings",
+        metavar="FILE",
+        help="headless: write the settings the robot code says it reads from its environment "
+        "(vexsim::setting, bot.setting), each with the value its code has for it, as JSON",
     )
     p.add_argument("--headless", action="store_true", help="no window: run, print, save")
     p.add_argument("--seconds", type=float, help="headless: run exactly this long")

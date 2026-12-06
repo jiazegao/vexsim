@@ -10,6 +10,9 @@ A run's folder holds:
 - ``telemetry.csv.gz``: the 10 ms telemetry log of ``vexsim run --record`` (for plots;
   ``vexsim plot`` and ``vexsim replay`` read it too)
 - ``console.txt``: what the program printed
+- ``motions.json``: how its routine went (``vexsim.app.frames.routine_of``): each step (a
+  route's, or the motions its code reported) against where the robot really was, and its
+  competition periods; none for a run with no steps to tell of
 - ``sd/``: the robot's SD card (``VEXSIM_SD_DIR``), for programs that write logs to it
 
 Only the newest ``KEEP`` runs stay, plus the ones marked kept. ``VEXSIM_RUNS_DIR`` puts
@@ -37,6 +40,7 @@ from vexsim.runtime.drawing import count, packed
 from vexsim.runtime.recorder import ACTIVE_PHASES
 
 RUNS_DIR = ".vexsim/runs"
+MOTIONS_FILE = "motions.json"
 KEEP = 50
 TAPE_PERIOD_S = 0.05
 MAX_SAMPLES = 36_000  # 30 min at TAPE_PERIOD_S; past that, every other sample goes
@@ -199,6 +203,7 @@ class TapeRecorder:
         follow_start: float | None = None,
         physics: str | None = None,
         assumes: dict[str, str] | None = None,
+        routine: dict[str, Any] | None = None,
     ) -> RunRecord:
         """Write the run's folder (once) and return its record."""
         self.finished = True
@@ -227,6 +232,8 @@ class TapeRecorder:
         (self.folder / "console.txt").write_text(
             "".join(f"{line}\n" for line in console), encoding="utf-8"
         )
+        if routine is not None:
+            (self.folder / MOTIONS_FILE).write_text(json.dumps(finite(routine)), encoding="utf-8")
         _write_record(self.folder, record)
         return record
 
@@ -291,6 +298,16 @@ def delete_run(root: Path, run_id: str) -> None:
 def read_console(root: Path, run_id: str) -> list[str]:
     path = run_dir(root, run_id) / "console.txt"
     return path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
+
+
+def read_motions(root: Path, run_id: str) -> dict | None:
+    """How a recorded run's routine went (its motions.json); None if it has none (a run with
+    no routine, or one recorded before runs kept it)."""
+    path = run_dir(root, run_id) / MOTIONS_FILE
+    try:
+        return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else None
+    except (OSError, ValueError):
+        return None
 
 
 def read_tape(root: Path, run_id: str) -> dict:

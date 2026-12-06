@@ -30,9 +30,11 @@ extern "C" void vexsim_draw(const char* command);
 extern "C" int vexsim_drawing(void);
 extern "C" void vexsim_motion(const char* event);
 extern "C" int vexsim_run_route(void);
+extern "C" void vexsim_setting(const char* line);
 
 // What this vexsim has beyond its first sim.hpp, for code that builds with older ones too
-#define VEXSIM_ROUTES 1  // vexsim::run_route()
+#define VEXSIM_ROUTES 1    // vexsim::run_route()
+#define VEXSIM_SETTINGS 1  // vexsim::setting()
 
 namespace vexsim {
 
@@ -296,6 +298,72 @@ inline void motion_ended(int id, const std::string& result, MotionEnd end = Moti
  * False, at once, in a run without a route.
  */
 inline bool run_route() { return vexsim_run_route() != 0; }
+
+/*
+ * Settings, for vexsim's app. Code that takes a value from the run's environment (a gain to
+ * tune, the routine to run: `vexsim run --env NAME=value`, a sweep's `vary`) can say so, with
+ * the value its own code has for it. The app then offers the program's settings as a form in
+ * its run bar, in place of typing NAME=value lines, and its Sweeps page offers them to vary.
+ *
+ *   vexsim::setting("LATERAL_KP", 10, {.group = "Drive PID"});      // a number
+ *   vexsim::setting("USE_MCL", true, {.about = "off: odometry alone"});  // on or off
+ *   vexsim::setting("AUTON", "", {.label = "Routine", .choices = {"Left", "Right"}});
+ *
+ * Say each one as the program starts (by the end of initialize()): vexsim keeps what a
+ * program said the last time it ran. Saying one reads nothing (the code still reads the
+ * variable itself, with std::getenv) and costs the code no simulated time.
+ */
+struct SettingInfo {
+	std::string label;                 // what the form calls it (empty: the variable's name)
+	std::string group;                 // the heading it goes under
+	std::string about;                 // a line of what it does
+	std::vector<std::string> choices;  // the values it can take, if they are few
+};
+
+namespace detail {
+inline std::string setting_field(std::string text) {
+	for (char& c : text)
+		if (static_cast<unsigned char>(c) < ' ') c = ' ';  // (tabs and newlines part the fields)
+	return text;
+}
+
+inline void say_setting(const std::string& variable, const char* kind, const std::string& value,
+                        const SettingInfo& info) {
+	std::string line = setting_field(variable) + "\t" + kind + "\t" + setting_field(value) + "\t" +
+	                   setting_field(info.label) + "\t" + setting_field(info.group) + "\t" +
+	                   setting_field(info.about) + "\t";
+	for (const std::string& choice : info.choices) line += setting_field(choice) + "\x1f";
+	vexsim_setting(line.c_str());
+}
+}  // namespace detail
+
+/* A number the code reads from the variable, and the value its code has for it. */
+inline void setting(const std::string& variable, double value, const SettingInfo& info = {}) {
+	char buf[32];
+	std::snprintf(buf, sizeof buf, "%.10g", value);
+	detail::say_setting(variable, "number", buf, info);
+}
+inline void setting(const std::string& variable, float value, const SettingInfo& info = {}) {
+	char buf[32];
+	std::snprintf(buf, sizeof buf, "%.7g", static_cast<double>(value));  // (as a float says it: 171.9)
+	detail::say_setting(variable, "number", buf, info);
+}
+inline void setting(const std::string& variable, int value, const SettingInfo& info = {}) {
+	setting(variable, static_cast<double>(value), info);
+}
+
+/* A switch: the variable says on or off (the code decides which other words it takes). */
+inline void setting(const std::string& variable, bool value, const SettingInfo& info = {}) {
+	detail::say_setting(variable, "flag", value ? "on" : "off", info);
+}
+
+/* Text, or with `choices` one of a few values. */
+inline void setting(const std::string& variable, const std::string& value, const SettingInfo& info = {}) {
+	detail::say_setting(variable, info.choices.empty() ? "text" : "choice", value, info);
+}
+inline void setting(const std::string& variable, const char* value, const SettingInfo& info = {}) {
+	setting(variable, std::string(value ? value : ""), info);
+}
 
 }  // namespace vexsim
 

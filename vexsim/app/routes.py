@@ -1265,13 +1265,14 @@ def step_target(step: Step):
     return Target()
 
 
-def step_rows(route: Route, record) -> list[dict]:
+def step_rows(route: Route, record, started_s: float = 0.0) -> list[dict]:
     """Each step of ``route`` as it went in a run, from its ``RouteRecord``, in the form a
     run's reported motions take (runtime/motions.py's ``Motion.row``): how it ended, how far
     the robot really was from the step's target, how far its library thought it was, and how
     fast the robot still moved. A LemLib motion ends "done" or, having used up its timeout,
     "timeout"; one with a minimum speed or an early exit passes its target, and the others
-    settle on it. An FBLib motion ends as FBLib says it did."""
+    settle on it. An FBLib motion ends as FBLib says it did. ``started_s``: when the run's
+    autonomous period began, on the run's clock (a row's ``time_s`` is on that clock)."""
     from vexsim.algorithms.localization.base import Pose
     from vexsim.runtime import motions
 
@@ -1280,7 +1281,7 @@ def step_rows(route: Route, record) -> list[dict]:
 
     def moment(at) -> motions.Moment:
         speed, yaw = at.speeds or (0.0, 0.0)
-        return motions.Moment(at.time_s, pose(at.pose), pose(at.lemlib), speed, yaw)
+        return motions.Moment(at.time_s + started_s, pose(at.pose), pose(at.lemlib), speed, yaw)
 
     rows = []
     for number, step in enumerate(route.steps, 1):
@@ -1290,7 +1291,7 @@ def step_rows(route: Route, record) -> list[dict]:
             rows.append(_unstarted(number, step, target))
             continue
         motion = motions.Motion(
-            number, number, step.kind, target, "autonomous", 0.0, moment(seen.started)
+            number, number, step.kind, target, "autonomous", started_s, moment(seen.started)
         )
         end = record.step_end(number)
         if end is not None:
@@ -1311,7 +1312,8 @@ def step_rows(route: Route, record) -> list[dict]:
 def _unstarted(number: int, step: Step, target) -> dict:
     """The row of a step the run never reached."""
     keys = (
-        "started_s", "ended_s", "duration_s", "result", "end", "pose", "estimate", "error_in",
+        "started_s", "ended_s", "time_s", "duration_s", "result", "end", "pose", "estimate",
+        "error_in",
         "error_deg", "believed_in", "believed_deg", "localization_in", "exit_speed_in_s",
         "exit_yaw_deg_s",
     )  # fmt: skip

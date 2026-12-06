@@ -3,7 +3,7 @@
 
 import { api } from "./api";
 import { Playback } from "./playback";
-import type { RunRecord, Telemetry } from "./protocol";
+import type { RunMotions, RunRecord, Telemetry } from "./protocol";
 
 export interface Recording {
   key: string; // the run's id, or "log:" and the log's path
@@ -13,6 +13,7 @@ export interface Recording {
   playback: Playback;
   telemetry: Telemetry | null; // a log's comes with it; a run's is fetched for the plots
   console: string[] | null; // null: the live session's own console shows instead
+  motions: RunMotions | null; // how its routine went (a run's; a log has none)
   robot: string; // the robot and field the run form names while this is shown
   field: string;
 }
@@ -29,6 +30,7 @@ export async function openRun(id: string, own = false): Promise<Recording> {
     playback: new Playback(tape),
     telemetry: null,
     console: own ? null : details.console,
+    motions: details.motions ?? null,
     robot: run.spec.robot,
     field: run.spec.field ?? "",
   };
@@ -45,6 +47,7 @@ export async function openLog(log: string, robot: string, field: string): Promis
     playback: new Playback(replay.tape),
     telemetry: replay.telemetry,
     console: [],
+    motions: null,
     robot,
     field,
   };
@@ -62,6 +65,7 @@ export async function openWorstCase(result: string, file: string, robot: string,
     playback: new Playback(replay.tape),
     telemetry: replay.telemetry,
     console: [],
+    motions: null,
     robot,
     field,
   };

@@ -10,6 +10,8 @@ import type {
   ErrorMessage,
   FrameMessage,
   OverlayMessage,
+  ProgramSetting,
+  RunMotions,
   RunRecord,
   SceneMessage,
   ServerMessage,
@@ -40,6 +42,8 @@ export class SessionStore {
   overlay: OverlayMessage | null = null;
   drawings: Record<string, Shape[]> = {}; // what the robot code has drawn, by layer
   following: number | null = null; // when a run that follows a log began to (its log's start)
+  motions: RunMotions | null = null; // how its routine has gone so far: its steps and periods
+  settings: ProgramSetting[] | null = null; // the settings its program says it reads, once it has
   programStart: number | null = null; // when the first period after initialize began
   frame: FrameMessage | null = null;
   error: ErrorMessage | null = null;
@@ -90,6 +94,8 @@ export class SessionStore {
         this.overlay = null;
         this.drawings = {};
         this.following = null;
+        this.motions = null;
+        this.settings = null;
         this.programStart = null;
         this.frame = null;
         this.error = null;
@@ -120,6 +126,12 @@ export class SessionStore {
         break;
       case "following":
         this.following = message.start;
+        break;
+      case "motions":
+        this.motions = { steps: message.steps, periods: message.periods, route: message.route };
+        break;
+      case "settings":
+        this.settings = message.settings;
         break;
       case "console":
         this.addLines("console", message.lines);

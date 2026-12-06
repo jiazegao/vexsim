@@ -324,13 +324,10 @@ def measure(rows: list[list]) -> dict[str, Any]:
 def outcome(sim, prepared) -> dict[str, Any]:
     """How a run's routine went: its steps (a route's, else the motions its code reported),
     each against where the robot really was, and its autonomous period."""
-    record = getattr(sim.program, "route_record", None)
-    if record is not None and prepared.route is not None:
-        from vexsim.app.routes import step_rows
+    from vexsim.app.frames import routine_of
 
-        steps = step_rows(prepared.route.route, record)
-    else:
-        steps = sim.motions.rows()
+    route = None if prepared.route is None else prepared.route.route
+    steps = routine_of(sim, route)["steps"]
     period = sim.motions.autonomous
     return {"steps": steps, "autonomous": None if period is None else period.row()}
 
