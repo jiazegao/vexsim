@@ -137,6 +137,14 @@ def test_the_drive_model_is_worked_out_from_the_robot_and_fitted_to_its_log():
     # scrub; a mecanum drive has no left and right sides for the model
     assert characterize(load_robot(ROBOTS / "traction_6m.yaml")).max_lateral_accel > 60
     assert characterize(load_robot(ROBOTS / "hdrive_5m.yaml")).kT < 0.3
+
+
+def test_a_robot_with_cone_beam_sensors_is_characterized_too():
+    """The robot as logged sees along a cone (phase 25.5). Characterizing a drive runs it
+    open-loop with no walls, so it leaves the field, and its sensors then have the walls
+    behind them: that raised, and with it a route of that robot wouldn't open in the maker."""
+    model = characterize(load_robot(ROBOTS / "1239e_six_bar_as_logged.yaml"))
+    assert 0.1 < model.kV < 0.3 and model.max_velocity > 30
     assert fit_log(load_robot(ROBOTS / "mecanum_4m.yaml"), None) is None
 
 

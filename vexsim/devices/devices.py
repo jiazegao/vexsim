@@ -350,7 +350,9 @@ class DistanceDevice(Device):
             )
         else:
             meters, cos_inc, wall, reflect = cast_rays((ox, oy), angle + off, self.half_size)
-        hit = np.isfinite(meters)
+        # (a sensor that has left the field, as a robot driven open-loop with no walls does,
+        # has the walls behind it: nothing in front to see)
+        hit = np.isfinite(meters) & (meters >= 0.0)
         if not hit.any():
             self._cone_hit = None
             return None

@@ -522,6 +522,21 @@ def test_a_cone_reads_a_pin_near_its_axis_and_walls_along_it():
         )
 
 
+def test_a_cone_outside_the_walls_reads_nothing():
+    """A robot driven open-loop with no walls to stop it (the drive's characterization) leaves
+    the field: its sensor's rays then start outside the walls, which are behind it, and it
+    reads nothing (it raised, counting returns at negative distances)."""
+    from vexsim.core.rng import RngStreams
+
+    data = copy.deepcopy(ROBOT_DATA)
+    data["overrides"] = {"sensor.distance.beam": "cone"}
+    for x_in in (60.0, 80.0, 400.0):  # inside, just outside, and far outside the +x wall
+        robot = Robot(load_robot(data), pose=(in_to_m(x_in), 0.0, 0.0))
+        device = SensorSuite(robot, RngStreams(0), noise="ideal").device(DISTANCE)
+        reading = device.true_distance_mm()
+        assert (reading is None) == (x_in > 72 - 7), x_in
+
+
 def test_elements_seen_only_close_and_ones_the_code_changes():
     """An element with seen_within_in is seen only that close (phase 25.6), and one the field
     lets change can be taken off and put back."""
