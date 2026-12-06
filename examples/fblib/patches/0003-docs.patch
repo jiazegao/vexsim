@@ -1,4 +1,4 @@
-From b87a103084e51f9f631da64f53ad89ede5d20b39 Mon Sep 17 00:00:00 2001
+From fe754c057c5e493a21ac1ac2e31b558303325d9c Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sun, 6 Dec 2026 04:43:29 +0000
 Subject: [PATCH 3/3] Docs: simulating with vexsim
@@ -160,7 +160,7 @@ index fe0702b..a5fe0f4 100644
  
 diff --git a/sim/README.md b/sim/README.md
 new file mode 100644
-index 0000000..7624335
+index 0000000..c56d422
 --- /dev/null
 +++ b/sim/README.md
 @@ -0,0 +1,191 @@
@@ -234,7 +234,7 @@ index 0000000..7624335
 +
 +The template's routes keep 1239E's LemLib timeline, so most motions are cut off by their timeout while still moving, by design: the next motion takes over. Read those rows for where the robot was at each hand-over.
 +
-+**In the app.** `vexsim ui` in this folder opens vexsim's browser app. Its run bar has "Left 5 pin AWP", "Right 5 pin AWP" and "Driver control" ([.vexsim/launch.yaml](../.vexsim/launch.yaml)). It draws the field, the robot where it really is and where FBLib thinks it is, the distance sensors' beams, and plots of anything the run records. A finished run can be scrubbed back and forth.
++**In the app.** `vexsim ui` in this folder opens vexsim's browser app. Its run bar has "Left 5 pin AWP", "Right 5 pin AWP" and "Driver control" ([.vexsim/launch.yaml](../.vexsim/launch.yaml)). It draws the field, the robot where it really is and where FBLib thinks it is, the distance sensors' beams, and plots of anything the run records. A finished run can be scrubbed back and forth. The app's Sweeps page has the sweeps below, and its Bench page the four benchmarks.
 +
 +## Routes over many runs: sweeps
 +
