@@ -231,7 +231,8 @@ class Period:
     name: str
     started_s: float
     limit_s: float | None  # field control's (a match's 15 s); None: the code decides
-    ended: Moment | None = None  # when it ended
+    held: bool = False  # field control holds it to that time, whenever its function returns
+    ended: Moment | None = None  # when its function returned, or field control ended it
     cut: bool = False  # field control ended it
     at_limit: Moment | None = None  # the robot when its time was up, if it was still going
 
@@ -241,15 +242,24 @@ class Period:
         code finished before that."""
         return self.at_limit or self.ended
 
+    @property
+    def overran(self) -> bool:
+        """With no field control to end it, its code was still going when its time was up."""
+        if self.at_limit is None or self.cut:
+            return False
+        return self.ended is None or self.ended.time_s > self.at_limit.time_s
+
     def row(self) -> dict[str, Any]:
         moment = self.decides
         gap = None if moment is None else moment.gap_in
         return {
             "name": self.name,
             "limit_s": self.limit_s,
+            "held": self.held,
             "seconds": None if self.ended is None else round(self.ended.time_s - self.started_s, 3),
             "cut": self.cut,
-            "overran": self.at_limit is not None and not self.cut,
+            "overran": self.overran,
+            "at_s": None if moment is None else round(moment.time_s - self.started_s, 3),
             "pose": lemlib(moment.true) if moment else None,
             "estimate": lemlib(moment.estimate) if moment else None,
             "perimeter_gap_in": None if gap is None else round(gap, 3),
@@ -343,15 +353,17 @@ class MotionLog:
     def autonomous(self) -> Period | None:
         return next((p for p in self.periods if p.name == "autonomous"), None)
 
-    def period_started(self, name: str, limit_s: float | None) -> None:
-        period = Period(name, self.sim.world.time, limit_s)
+    def period_started(self, name: str, limit_s: float | None, held: bool = False) -> None:
+        period = Period(name, self.sim.world.time, limit_s, held)
         self.periods.append(period)
         if name == "autonomous":
             after = limit_s if limit_s is not None else AUTONOMOUS_S
             self.sim.world.after(round(after * 1000), lambda w: self._time_up(period))
 
     def _time_up(self, period: Period) -> None:
-        if period.ended is None:  # still going: where the robot is as the period's time ends
+        # Where the robot is as the period's time ends: if its code is still going, and under
+        # field control whether or not it is, since the period (and the robot) went on
+        if period.ended is None or period.held:
             period.at_limit = self.moment(gap=True)
 
     def period_ended(self, name: str, timed_out: bool) -> None:
@@ -449,6 +461,10 @@ def motion_lines(rows: list[dict[str, Any]]) -> list[str]:
 
 def period_line(row: dict[str, Any]) -> str:
     """An autonomous period's row (``Period.row``) as a line."""
+    limit = row["limit_s"] or AUTONOMOUS_S
+    at = row.get("at_s")
+    # under field control the period lasts its time: the robot is judged when it is up
+    waited = bool(row.get("held")) and at is not None and at >= limit - 1e-3
     if row["seconds"] is None:
         text = "autonomous was still going when the run stopped"
     else:
@@ -456,10 +472,13 @@ def period_line(row: dict[str, Any]) -> str:
         if row["cut"]:
             text += " (field control ended it)"
         elif row["overran"]:
-            text += f", {row['seconds'] - (row['limit_s'] or AUTONOMOUS_S):.2f} s past its time"
+            text += f", {row['seconds'] - limit:.2f} s past its time"
+        elif waited:
+            text += f" of its {limit:g} s"
     gap = row["perimeter_gap_in"]
     if gap is not None:
-        when = "when its time was up" if row["overran"] or row["cut"] else "when it ended"
+        time_up = row["overran"] or row["cut"] or waited
+        when = "when its time was up" if time_up else "when it ended"
         state = "clear of the perimeter" if row["perimeter_clear"] else "touching the perimeter"
         text += f"; {when} the robot was {gap:.2f} in from the nearest wall ({state})"
     return text

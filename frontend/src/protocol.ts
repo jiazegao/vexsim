@@ -1351,9 +1351,11 @@ export interface MotionRow {
 export interface PeriodRow {
   name: string;
   limit_s: number | null;
+  held?: boolean;
   seconds: number | null;
   cut: boolean;
   overran: boolean;
+  at_s?: number | null;
   pose: [number, number, number] | null;
   estimate: [number, number, number] | null;
   perimeter_gap_in: number | null;

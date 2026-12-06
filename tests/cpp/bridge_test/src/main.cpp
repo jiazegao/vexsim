@@ -283,7 +283,9 @@ void initialize() {
 void competition_initialize() {}
 
 void disabled() {
-	if (is("competition")) printf("disabled %u status %d\n", now(), pros::competition::get_status());
+	if (is("competition") || is("hold")) {
+		printf("disabled %u status %d\n", now(), pros::competition::get_status());
+	}
 }
 
 // Motions as a library reports them (vexsim::motion_started and motion_ended): four, on the
@@ -334,6 +336,23 @@ static void motion_reports() {
 
 void autonomous() {
 	if (is("motions")) motion_reports();
+	if (is("hold")) {
+		// As a library with a motion task of its own leaves things: a task that goes on driving
+		// after autonomous() has returned. Under field control the period lasts its time.
+		static pros::Task driving(
+		    [] {
+			    while (true) {
+				    left_drive.move(40);
+				    right_drive.move(-40);
+				    printf("driving %u status %d\n", now(), pros::competition::get_status());
+				    pros::delay(100);
+			    }
+		    },
+		    "driving");
+		pros::delay(200);
+		printf("autonomous returns %u\n", now());
+		return;
+	}
 	if (is("competition")) {
 		while (true) {
 			printf("autonomous %u status %d\n", now(), pros::competition::get_status());
@@ -343,5 +362,6 @@ void autonomous() {
 }
 
 void opcontrol() {
+	if (is("hold")) printf("opcontrol %u status %d\n", now(), pros::competition::get_status());
 	if (is("competition")) printf("opcontrol %u status %d\n", now(), pros::competition::get_status());
 }

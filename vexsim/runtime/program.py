@@ -79,3 +79,6 @@ class Coroutine:
         close = getattr(self.generator, "close", None)
         if close is not None:
             close()
+
+    def disable(self) -> None:
+        """Field control ends a period whose function had returned: nothing is left to stop."""

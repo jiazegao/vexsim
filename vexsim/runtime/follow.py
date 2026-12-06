@@ -156,6 +156,10 @@ def drive_geometry(config) -> tuple[float, float]:
 class PathFollower:
     """An input source that drives along ``path`` once opcontrol starts (see the module)."""
 
+    # The run's clock is the log's: field control doesn't hold its periods to their times
+    # (``Simulation.start``), so in a match autonomous() hands over as soon as it returns
+    own_clock = True
+
     def __init__(
         self,
         path: LoggedPath,

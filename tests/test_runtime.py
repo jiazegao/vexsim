@@ -10,6 +10,7 @@ from vexsim.algorithms.localization.base import Pose
 from vexsim.api import delay
 from vexsim.cli import main
 from vexsim.config import load_robot
+from vexsim.runtime.motions import period_line
 from vexsim.runtime.program import load_program
 from vexsim.runtime.recorder import Log
 from vexsim.runtime.simulation import ScriptedInput, Simulation
@@ -19,14 +20,17 @@ CONFIG = load_robot(EXAMPLE_ROBOT)
 TOUR = ROOT / "examples" / "programs" / "tour.py"
 
 
-def run_program(mode="autonomous", seconds=None, **functions):
+def run_program(mode="autonomous", seconds=None, limit=30, **functions):
     sim = Simulation(CONFIG, program=types.SimpleNamespace(**functions), noise="ideal", echo=None)
     sim.start(mode)
     if seconds is None:
-        assert sim.run_until_finished(30)
+        assert sim.run_until_finished(limit)
     else:
         sim.run_for(seconds)
     return sim
+
+
+MATCH_S = 130  # a whole match: initialize, 15 s of autonomous, 1:45 of driver control
 
 
 def test_delay_timing_and_bare_yield():
@@ -83,10 +87,69 @@ def test_match_mode_cuts_autonomous_at_15_seconds():
         phases.append(("driver", bot.millis()))
         yield delay(50)
 
-    sim = run_program("match", autonomous=autonomous, opcontrol=opcontrol)
+    sim = run_program("match", limit=MATCH_S, autonomous=autonomous, opcontrol=opcontrol)
     (_, auton_start), (_, driver_start) = phases
     assert driver_start - auton_start == pytest.approx(15000, abs=2)
     assert sim.phase == "done"
+    # the driver period lasts its 1:45 too, though opcontrol() returned at once
+    assert sim.world.time * 1000 - driver_start == pytest.approx(105000, abs=2)
+    row = sim.motions.autonomous.row()
+    assert row["cut"] and row["held"] and row["seconds"] == pytest.approx(15.0, abs=0.002)
+
+
+def test_a_period_under_field_control_lasts_its_time_whenever_its_function_returns():
+    """On a field, autonomous is 15 s however soon autonomous() returns: the motors keep their
+    last commands (and a library's own tasks keep running) until the robot is disabled.
+    The robot is judged, for the win point's perimeter rule, when the time is up."""
+    seen = {}
+
+    def autonomous(bot):
+        seen["auton"] = bot.millis()
+        bot.MotorGroup([1, 2, 3]).move(40)  # spinning on the spot, and never stopped
+        bot.MotorGroup([-4, -5, -6]).move(-40)
+        yield delay(1000)
+        seen["returned"] = bot.millis()
+
+    def opcontrol(bot):
+        seen["driver"] = bot.millis()
+        yield delay(50)
+
+    sim = run_program("match", seconds=18.0, autonomous=autonomous, opcontrol=opcontrol)
+    assert seen["returned"] - seen["auton"] == pytest.approx(1000, abs=2)
+    assert seen["driver"] - seen["auton"] == pytest.approx(15000, abs=2)  # not when it returned
+    assert sim.phase == "opcontrol"
+    rows = sim.recorder.rows
+    in_autonomous = [r for r in rows if r[1] == "autonomous"]
+    assert in_autonomous[-1][0] - in_autonomous[0][0] == pytest.approx(15.0, abs=0.02)
+    assert all(abs(r[9]) > 90 for r in in_autonomous[200:])  # turning (deg/s) to the very end
+    assert all(motor.voltage == 0 for motor in sim.robot.motors.values())  # disabled at 15 s
+    assert abs(rows[-1][9]) < 1  # and stopped: nothing commands the motors in driver control
+    row = sim.motions.autonomous.row()
+    assert row["seconds"] == pytest.approx(1.0, abs=0.002) and not row["cut"]
+    assert row["held"] and not row["overran"] and row["at_s"] == pytest.approx(15.0, abs=0.002)
+    assert "took 1.00 s of its 15 s; when its time was up" in period_line(row)
+
+
+def test_a_limit_without_field_control_only_caps_the_period():
+    """A competition switch has no clock: with a limit given (a benchmark's time limit),
+    autonomous ends when its function returns, or at the limit if it hasn't."""
+    sim = Simulation(CONFIG, program=types.SimpleNamespace(autonomous=lambda bot: None), echo=None)
+    sim.start("autonomous", autonomous_limit_s=5.0)
+    assert sim.run_until_finished(10)
+    row = sim.motions.autonomous.row()
+    assert row["seconds"] < 0.1 and not row["held"] and not row["cut"]
+    assert row["at_s"] == row["seconds"] and row["limit_s"] == 5.0
+    assert sim.world.time < 3.0  # (initialize's two seconds, and no waiting)
+
+    def forever(bot):
+        while True:
+            yield delay(100)
+
+    sim = Simulation(CONFIG, program=types.SimpleNamespace(autonomous=forever), echo=None)
+    sim.start("autonomous", autonomous_limit_s=1.0)
+    assert sim.run_until_finished(10)
+    row = sim.motions.autonomous.row()
+    assert row["cut"] and row["seconds"] == pytest.approx(1.0, abs=0.002) and not row["held"]
 
 
 def test_a_match_without_autonomous_idles_through_it():
@@ -97,7 +160,7 @@ def test_a_match_without_autonomous_idles_through_it():
         driver.append(bot.millis())
         yield delay(50)
 
-    sim = run_program("match", opcontrol=opcontrol)
+    sim = run_program("match", limit=MATCH_S, opcontrol=opcontrol)
     assert sim.phase == "done" and driver and driver[0] >= 15000
     assert sim.robot.pose == pytest.approx((0.0, 0.0, 0.0), abs=1e-6)
 

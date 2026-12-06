@@ -279,11 +279,23 @@ class Simulation:
         ):
             raise ValueError("the program has no autonomous() function")
         self.mode = mode
+        # (name, its time limit, whether field control holds it to that time). A period
+        # field control times (a match's, a skills run's) lasts its whole time, whenever
+        # its function returns; a limit given to a mode without one only caps the period.
+        # A run that follows a log keeps the log's clock, not a field's: its autonomous only
+        # sets the code up, and driver control, where the follower drives, starts as it returns.
+        own_clock = bool(getattr(self.input_source, "own_clock", False))
         self._phases = [
-            (name, autonomous_limit_s if name == "autonomous" and autonomous_limit_s else limit)
+            (
+                name,
+                autonomous_limit_s if name == "autonomous" and autonomous_limit_s else limit,
+                limit is not None and not own_clock,
+            )
             for name, limit in MODES[mode]
         ]
         self._current = None
+        self._held = False
+        self._returned = False
 
     @property
     def finished(self) -> bool:
@@ -382,23 +394,39 @@ class Simulation:
         if self._current is None:
             if not self._phases:
                 return
-            name, limit = self._phases.pop(0)
+            name, limit, self._held = self._phases.pop(0)
+            self._returned = False
             self.phase = name
-            self.motions.period_started(name, limit)
+            self.motions.period_started(name, limit, held=self._held)
             if self.native:
                 self._current = self.program.start_phase(name, limit, now)
             else:
                 fn = getattr(self.program, name, None) if self.program else None
                 fn = fn or DEFAULTS[name]
                 self._current = Coroutine(name, as_generator(fn, self.bot), now, limit)
-        self._current.tick(now)
-        if self._current.finished:
-            self.motions.period_ended(self.phase, self._current.timed_out)
-            if self._current.timed_out:
+        current = self._current
+        current.tick(now)
+        if not current.finished:
+            return
+        if self._held and not current.timed_out:
+            # Its function returned before field control's time was up. On a field the period
+            # goes on: the code's other tasks run and the motors keep their last commands (a
+            # motion a library's own task is still making, a motor left running) until the
+            # robot is disabled at the period's end.
+            if not self._returned:
+                self._returned = True
+                self.motions.period_ended(self.phase, False)  # how long the code took
+            if now < current.end_us:
+                return
+            current.disable()
+            self._disable()
+        else:
+            self.motions.period_ended(self.phase, current.timed_out)
+            if current.timed_out:
                 self._disable()
-            self._current = None
-            if not self._phases:
-                self.phase = "done"
+        self._current = None
+        if not self._phases:
+            self.phase = "done"
 
     def _disable(self) -> None:
         """Field control ending a period: every motor stops."""

@@ -432,7 +432,7 @@ Without `--program`, you drive the robot from the keyboard or a gamepad. To star
 | `match` | `initialize` (disabled), 15 s `autonomous`, 105 s `opcontrol`, then `disabled` | field control |
 | `skills` | `initialize` (disabled), 60 s `autonomous`, then `disabled` | field control |
 
-When a period's time runs out, every motor stops.
+Under field control (`match`, `skills`) a period lasts its whole time, as on a field. If `autonomous()` returns early, the period goes on: the code's other tasks keep running and the motors keep their last commands (a motion a library's own task is still making, a motor nobody stopped) until the time is up. Then every motor stops and the next period starts. So a `match` run always has its 15 s of autonomous, and a `skills` run its 60 s. With a competition switch (`autonomous`) there is no clock: the run ends when `autonomous()` returns.
 
 **The headless summary** compares the estimate with the truth:
 ```
@@ -442,7 +442,7 @@ autonomous finished at t = 17.37 s
   the robot code's pose vs. the true one during autonomous: mean 1.66 in, max 7.00 in (at 7.3 s), final 1.78 in; heading mean 0.53, max 4.3 deg
 ```
 
-**Each motion against the truth.** Robot code that reports its motions ([`vexsim::motion_started`](#vexsim-extras-for-c-vexsimsimhpp); [FBLib](docs/fblib.md) does) gets a row for each: when it ended (seconds into its period) and how long it took, the code's word for how it ended, how far the robot truly was from the motion's target, how far the code thought it was, and how fast the robot still moved. A row is marked when the code called it settled while the robot moved (over 2 in/s or 10°/s), or arrived outside the tolerance it gave. The last line is the period: how long `autonomous()` took, and how far the robot's outline was from the nearest wall when it ended (the autonomous win point's perimeter rule). A run in `autonomous` mode goes on, up to 5 s, until a motion still going when `autonomous()` returned has ended.
+**Each motion against the truth.** Robot code that reports its motions ([`vexsim::motion_started`](#vexsim-extras-for-c-vexsimsimhpp); [FBLib](docs/fblib.md) does) gets a row for each: when it ended (seconds into its period) and how long it took, the code's word for how it ended, how far the robot truly was from the motion's target, how far the code thought it was, and how fast the robot still moved. A row is marked when the code called it settled while the robot moved (over 2 in/s or 10°/s), or arrived outside the tolerance it gave. The last line is the period: how long `autonomous()` took, and how far the robot's outline was from the nearest wall when it ended, or under field control when the period's time was up (the autonomous win point's perimeter rule). A run in `autonomous` mode goes on, up to 5 s, until a motion still going when `autonomous()` returned has ended.
 ```
   the motions the robot code reported (18), each against its own target:
       #    ended    took  motion                                       how it ended  really off        it thought        still moving
@@ -509,7 +509,7 @@ A connected gamepad works too, through SDL's mapping. The sticks match. The Xbox
 vexsim run examples/robots/traction_6m.yaml --program examples/programs/tank_drive.py \
     --follow examples/logs/left40_simulated.1239e --headless
 ```
-The robot starts where the log's first estimate puts it, unless `--start` says otherwise; C++ programs can read that pose from `VEXSIM_START` to start their own localization there (the 1239E port does, with `VEXSIM_AUTON=startMcl`). In `match` mode, an `autonomous()` that returns early hands over to `opcontrol` at once.
+The robot starts where the log's first estimate puts it, unless `--start` says otherwise; C++ programs can read that pose from `VEXSIM_START` to start their own localization there (the 1239E port does, with `VEXSIM_AUTON=startMcl`). A run that follows a log keeps the log's clock, not a field's: in `match` mode its `autonomous()`, which only sets the code up, hands over to `opcontrol` as soon as it returns.
 
 ### Telemetry, plots and replays
 - `--record run.csv` logs a row every 10 ms: `time_s, phase`; the true pose (`x_in, y_in, heading_deg`); the estimated pose (`est_x_in, est_y_in, est_heading_deg`); `speed_in_s, yaw_rate_deg_s, battery_v, battery_soc`; each motor's `motor<p>_current_a, motor<p>_temp_c, motor<p>_volts`; and each mechanism's `<name>_deg`.

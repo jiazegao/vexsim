@@ -65,7 +65,7 @@ On the six-bar robot as logged, 6 December 2026. These are simulation results, n
 | | Left 5 pin AWP | Right 5 pin AWP |
 |---|---|---|
 | `autonomous()` returns at | 14.94 s | 15.19 s, past the 15 s in every run |
-| Its last drive, under field control (`--mode match`), is cut | 5.7 in from its target on average (3.0-10.6), at 20 in/s | 3.8 in (0.1-9.0), at 20 in/s |
+| Its last drive, under field control (`--mode match`), is cut at 15 s | 4.6 in from its target on average (1.8-9.6), at 20 in/s | 3.8 in (0.1-9.0), at 20 in/s |
 | The same drive, left to finish, ends | 1.0 in from its target (1.6 at worst), at 15.5 s | 1.0 in (1.5 at worst), at 15.4 s |
 | FBLib's position, with MCL | 0.95 in off on average, never lost | 1.12 in, never lost |
 | Without MCL | 6.4 in off, lost (over 6 in) in 8 of 8 | 7.9 in, lost in 8 of 8 |
@@ -111,6 +111,5 @@ A stand-in `vexsim/sim.hpp` that records the calls lets the library test all of 
 - **The robot file is a model.** It is fitted to the team's logs where they exist and assumed elsewhere; a gain that wins here is where to start on the robot.
 - **Mechanisms don't handle game pieces.** The routine tells the field what it took or scored.
 - **The screen draws nothing.** The selector and the path preview build and run against a stand-in.
-- **A period under field control ends when its function returns.** In `match` and `skills` modes vexsim moves on as soon as `autonomous()` returns, where a field waits out the 15 s. FBLib's left route returns at 14.94 s with a motion still running, which driver control then cancels 50 ms sooner than a field would disable the robot: about an inch of travel ([PLAN.md](../PLAN.md), section 22).
 - **The app doesn't show the motions table yet.** `vexsim run --headless` and `vexsim sweep` print it; the app's Sweeps page shows a sweep's result without the per-step summary, which is in its `result.json` and `steps.csv`.
 - **FBLib's changes aren't in FBLib yet.** They are three patches here until its repository has them ([PLAN.md](../PLAN.md), section 22).

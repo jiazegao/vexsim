@@ -240,6 +240,38 @@ def test_mode_changes_kill_the_competition_task_but_not_user_tasks(test_exe):
     assert finished == [1, 3, 4]  # autonomous (2) never returned: it was deleted
 
 
+def test_a_period_under_field_control_goes_on_after_its_function_returns(test_exe):
+    """A match's autonomous lasts its time (here 1 s) though autonomous() returns after 0.2:
+    the code's own task keeps driving, with the field still saying autonomous, until the
+    robot is disabled and driver control starts."""
+    program = CppProgram(test_exe, env={"VEXSIM_TEST": "hold"})
+    sim = Simulation(load_robot(ROBOT), program=program, seed=0, echo=None)
+    sim.start("match", autonomous_limit_s=1.0)
+    try:
+        sim.run_for(1.6)
+    finally:
+        sim.close()
+    out = "\n".join(console(sim))
+    began = int(re.search(r"autonomous returns (\d+)", out).group(1)) - 200
+    disabled, opcontrol = (
+        int(re.search(rf"{name} (\d+) status", out).group(1)) for name in ("disabled", "opcontrol")
+    )
+    assert disabled - began == pytest.approx(1000, abs=2)
+    assert opcontrol - began == pytest.approx(1000, abs=3)
+    found = re.findall(r"driving (\d+) status (\d+)", out)
+    driving = [(int(ms), int(status)) for ms, status in found]
+    field, connected, autonomous = 8, 4, 2  # pros::competition::get_status()'s bits
+    in_period = [status for ms, status in driving if ms - began < 1000]
+    assert in_period == [field | connected | autonomous] * 10  # autonomous for the whole second
+    after = [status for ms, status in driving if ms - began > 1005]
+    assert after == [field | connected] * 5  # then driver control's
+    row = sim.motions.autonomous.row()
+    assert row["seconds"] == pytest.approx(0.2, abs=0.003) and row["held"] and not row["cut"]
+    assert row["at_s"] == pytest.approx(1.0, abs=0.002)
+    turning = [abs(r[9]) for r in sim.recorder.rows if r[1] == "autonomous"]
+    assert len(turning) == pytest.approx(100, abs=1) and min(turning[40:]) > 30  # deg/s, to the end
+
+
 # --- devices, through the simulation ------------------------------------------------------------
 
 

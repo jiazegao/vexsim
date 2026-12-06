@@ -205,6 +205,31 @@ def test_a_run_follows_a_logs_path(tmp_path):
     assert factory().input_source is not follower  # a restart follows it afresh
 
 
+def test_a_run_that_follows_a_log_keeps_the_logs_clock_in_a_match(tmp_path):
+    """A replay uses a match to set its code up in autonomous() (the 1239E port starts its
+    MCL there, where the log starts) before the follower drives through driver control:
+    the period isn't held to a field's 15 s, as a match without a log to follow is."""
+    folder = follow_workspace(tmp_path, straight())
+    tank = (folder / "tank.py").read_text()
+    (folder / "tank.py").write_text(tank + "\n\ndef autonomous(bot):\n    yield delay(100)\n")
+    spec = RunSpec(
+        robot="robot.yaml",
+        program="tank.py",
+        mode="match",
+        start=(-20, 10, 0),
+        follow=Follow(log="logs/mcl_log1.1239e"),
+    )
+    prepared = check(spec, folder)
+    make, mode = program_factory(prepared)
+    sim = simulation_factory(prepared, make, mode, echo=None)()
+    assert sim.run_until_finished(30)
+    follower = sim.input_source
+    assert follower.done and follower.start_s == pytest.approx(2.12, abs=0.03)  # not 17 s
+    row = sim.motions.autonomous.row()
+    assert not row["held"] and row["seconds"] == pytest.approx(0.1, abs=0.01)
+    assert max(follower.following) < 3
+
+
 def test_a_run_follows_a_robot_logs_pose(tmp_path):
     """A robot log from vexsim's logger: the path is the first pose the code logged, from its
     first setPose on (the rows before, at (0, 0, 0), aren't where the robot was)."""

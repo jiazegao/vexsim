@@ -223,11 +223,17 @@ class PeriodRow(_Message):
     """How a competition period went (``vexsim.runtime.motions.Period.row``)."""
 
     name: str
-    limit_s: float | None  # field control's; None: the code decided
-    seconds: float | None  # how long it took; None: still going when the run stopped
+    limit_s: float | None  # its time limit; None: the code decided
+    # field control holds the period to its time (a match, a skills run): it goes on after
+    # its function returns. Otherwise a limit only caps it (results kept before this say no)
+    held: bool = False
+    seconds: float | None  # how long its code took; None: still going when the run stopped
     cut: bool  # field control ended it
     overran: bool  # with no field control, it ran past its time
-    pose: tuple[float, float, float] | None  # the robot when its time was up, or it ended
+    # seconds into the period at which the robot was judged: when its time was up, if it
+    # was still going or field control held it; else when its code finished
+    at_s: float | None = None
+    pose: tuple[float, float, float] | None  # the robot then
     estimate: tuple[float, float, float] | None
     perimeter_gap_in: float | None  # from the robot's outline to the nearest wall then
     perimeter_clear: bool | None

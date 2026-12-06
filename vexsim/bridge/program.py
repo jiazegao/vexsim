@@ -79,6 +79,11 @@ class HostPhase:
         self.program.phase_over(self.name)
         self.program.start_phase("disabled", None, 0)
 
+    def disable(self) -> None:
+        """Field control ends a period whose function had already returned: disabled() starts
+        (the code's other tasks ran on until now, as they do on a field)."""
+        self.program.start_phase("disabled", None, 0)
+
 
 class CppProgram:
     """A ``vexsim build`` executable, run in lockstep with the simulation."""
