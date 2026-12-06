@@ -216,6 +216,42 @@ def placement(
     return (start[0] + float(dx), start[1] + float(dy), start[2] + float(dh))
 
 
+def replays(
+    sweep: Sweep, configurations: list[RunConfiguration], logs: list[str], root: Path
+) -> tuple[Sweep, list[RunConfiguration]]:
+    """``sweep`` with each of its runs once per log to follow (``vexsim sweep --follow``): a
+    run named for both, which follows the log, with the saved run's own sticks and drive
+    curve, from where the log starts. So a real robot's logs are replayed through the code,
+    each once per variation and seed. Raises SweepError."""
+    from vexsim.app.runspec import Follow, RunError, log_start
+
+    saved = {c.name: c for c in configurations}
+    missing = [name for name in sweep.runs if name not in saved]
+    if missing:
+        names = ", ".join(repr(name) for name in missing)
+        raise SweepError(f"no saved run named {names} (they're in .vexsim/launch.yaml)")
+    shown = [Path(log).name for log in logs]
+    if len(set(shown)) != len(shown):
+        raise SweepError("two logs to follow have the same file name")
+    derived, names = [], []
+    for name in sweep.runs:
+        base = saved[name]
+        for log, file in zip(logs, shown, strict=True):
+            try:
+                start = log_start(root / log)
+            except RunError as exc:
+                raise SweepError(exc.message) from None
+            title = f"{name}: {file}"
+            if len(title) > 80:  # a saved run's name is 80 characters at most
+                title = f"{name[: max(1, 77 - len(file))]}…: {file}"[:80]
+            follow = (base.follow or Follow()).model_copy(update={"log": str(log)})
+            derived.append(
+                base.model_copy(update={"name": title, "follow": follow, "start": start})
+            )
+            names.append(title)
+    return sweep.model_copy(update={"runs": names}), derived
+
+
 def expand(sweep: Sweep, configurations: list[RunConfiguration]) -> list[Trial]:
     """The sweep's trials: each run, each variation, each seed (raises SweepError)."""
     saved = {c.name: c for c in configurations}
@@ -342,14 +378,17 @@ def _run_trial(args: tuple) -> dict:
 def run_sweep(params: dict, report: Report) -> dict:
     """A sweep as a job: each trial's row as an item once it's done, then the result.
     Params: ``sweep`` (a Sweep's data), ``root`` (the workspace), ``results`` (where results
-    go) and ``workers``."""
+    go), ``workers``, and ``follow``: logs to replay with each of its runs (``replays``)."""
     from vexsim.app import results
     from vexsim.app.runspec import RunError, build, check
     from vexsim.workers import default_workers, process_pool
 
     root = Path(params["root"])
     sweep = Sweep.model_validate(params["sweep"])
-    trials = expand(sweep, read_configurations(root))
+    configurations = read_configurations(root)
+    if params.get("follow"):
+        sweep, configurations = replays(sweep, configurations, list(params["follow"]), root)
+    trials = expand(sweep, configurations)
     runs, combos = len(sweep.runs), len(variations(sweep))
     report(
         f"{sweep.name}: {_count(runs, 'run')} x {_count(combos, 'variation')} x "
@@ -426,6 +465,7 @@ def run_sweep(params: dict, report: Report) -> dict:
                 "wall_time_s": wall,
                 "trials": finished,
                 "summary": summarize(finished),
+                "ranking": rank(finished),
                 "files": ["trials.csv", "steps.csv"],
             },
         )
@@ -528,8 +568,15 @@ def summarize_steps(trials: list[list[dict]]) -> list[dict[str, Any]]:
                 **{
                     key: _spread(row[key] for row in rows)
                     for key in (
-                        "ended_s", "duration_s", "error_in", "error_deg", "believed_in",
-                        "believed_deg", "localization_in", "exit_speed_in_s", "exit_yaw_deg_s",
+                        "ended_s",
+                        "duration_s",
+                        "error_in",
+                        "error_deg",
+                        "believed_in",
+                        "believed_deg",
+                        "localization_in",
+                        "exit_speed_in_s",
+                        "exit_yaw_deg_s",
                     )
                 },
             }  # fmt: skip
@@ -573,6 +620,66 @@ def summarize(rows: list[dict]) -> list[dict[str, Any]]:
             }
         )
     return out
+
+
+def rank(rows: list[dict]) -> list[dict[str, Any]]:
+    """A sweep's variations, best first by how far the code's pose was from the truth: each
+    over all of its trials (every run, every seed) that have an estimate. The order is by the
+    mean error, then the error at the end; a variation with no estimate at all comes last.
+    Empty for a sweep with one variation: there is nothing to rank."""
+    groups: dict[str, list[dict]] = {}
+    for row in rows:
+        groups.setdefault(row["variation"], []).append(row)
+    if len(groups) < 2:
+        return []
+    out = []
+    for variation, trials in groups.items():
+        estimated = [t for t in trials if t["mean_in"] is not None]
+        mean = _spread(t["mean_in"] for t in estimated)
+        final = _spread(t["final_in"] for t in estimated)
+        worst = _spread(t["max_in"] for t in estimated)
+        out.append(
+            {
+                "variation": variation,
+                "runs": len({t["run"] for t in trials}),
+                "trials": len(trials),
+                "failed": sum(bool(t["error"]) for t in trials),
+                "estimated": len(estimated),
+                "lost": sum(bool(t.get("lost")) for t in estimated),
+                "mean_in": None if mean is None else mean["mean"],
+                "final_in": None if final is None else final["mean"],
+                "max_in": None if worst is None else worst["max"],
+            }
+        )
+    inf = float("inf")
+    out.sort(key=lambda r: (r["mean_in"] is None, r["mean_in"] or inf, r["final_in"] or inf))
+    return out
+
+
+def ranking_lines(ranking: list[dict], varied: list[str] | tuple[str, ...] = ()) -> list[str]:
+    """A sweep's ranking (``rank``) as a table, for the terminal; ``varied``: the variables
+    the sweep varies (one names the column: its values are the labels)."""
+    if not ranking:
+        return []
+    column = varied[0] if len(varied) == 1 else "variation"
+    width = max(len(column), max(len(r["variation"]) for r in ranking))
+    runs, trials = ranking[0]["runs"], ranking[0]["trials"]
+    lines = [
+        f"ranked by how far the code's position was from the truth, each over "
+        f"{_count(trials, 'trial')} ({_count(runs, 'run')}):",
+        f"  {'#':>2}  {column:<{width}}  {'on average':>10}  {'at the end':>10}  "
+        f"{'at worst':>9}  lost (over {LOST_IN:g} in off)",
+    ]
+    for place, r in enumerate(ranking, start=1):
+        if r["mean_in"] is None:
+            lines.append(f"  {place:>2}  {r['variation']:<{width}}  no estimate")
+            continue
+        lines.append(
+            f"  {place:>2}  {r['variation']:<{width}}  {r['mean_in']:>7.2f} in  "
+            f"{r['final_in']:>7.2f} in  {r['max_in']:>6.2f} in  {r['lost']} of {r['estimated']}"
+            + (f"  ({r['failed']} failed)" if r["failed"] else "")
+        )
+    return lines
 
 
 def _numbers(spread: dict | None, digits: int = 2, unit: str = "") -> str:

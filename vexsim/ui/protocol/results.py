@@ -294,6 +294,21 @@ class SweepSummary(_Message):
     steps: list[StepSummary]
 
 
+class SweepRank(_Message):
+    """A variation of a sweep over all its trials, as ``vexsim.app.sweeps.rank`` orders them:
+    best first by how far the code's pose was from the truth."""
+
+    variation: str
+    runs: int
+    trials: int
+    failed: int
+    estimated: int  # trials whose code reported a pose
+    lost: int  # of those, the ones more than 6 in off at some point
+    mean_in: float | None  # the position error, averaged over the trials' means
+    final_in: float | None  # ... at the end
+    max_in: float | None  # the worst moment of any trial
+
+
 class SweepTrial(_Message):
     """One run of a sweep: what ran (``spec``, to run it again exactly), whether its program
     finished, and how far the robot code's pose was from the truth (None without one)."""
@@ -334,4 +349,5 @@ class SweepResult(_Message):
     wall_time_s: float
     trials: list[SweepTrial]
     summary: list[SweepSummary] = []
+    ranking: list[SweepRank] = []  # its variations, best first (none with one variation)
     files: list[str]

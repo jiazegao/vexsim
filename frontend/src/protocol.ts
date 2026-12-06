@@ -1392,6 +1392,19 @@ export interface StepSummary {
   exit_yaw_deg_s: Spread | null;
 }
 
+/** A variation of a sweep over all its trials, as `vexsim.app.sweeps.rank` orders them: best first by how far the code's pose was from the truth. */
+export interface SweepRank {
+  variation: string;
+  runs: number;
+  trials: number;
+  failed: number;
+  estimated: number;
+  lost: number;
+  mean_in: number | null;
+  final_in: number | null;
+  max_in: number | null;
+}
+
 /** A run and variation of a sweep, over its seeds (`vexsim.app.sweeps.summarize`). */
 export interface SweepSummary {
   run: string;
@@ -1449,6 +1462,7 @@ export interface SweepResult {
   wall_time_s: number;
   trials: SweepTrial[];
   summary?: SweepSummary[];
+  ranking?: SweepRank[];
   files: string[];
 }
 

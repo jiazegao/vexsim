@@ -6,5 +6,3 @@ frontend/src/protocol.ts linguist-generated=true eol=lf
 vexsim/ui/static/icons/*.png binary
 vexsim/ui/static/icons/*.ico binary
 vexsim/ui/static/icons/*.icns binary
-# FBLib's patches (examples/fblib): applied as they are, so their line endings stay the repository's
-examples/fblib/patches/*.patch -text

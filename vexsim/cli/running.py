@@ -64,9 +64,14 @@ def cmd_run(args: argparse.Namespace) -> int:
         print(f"{mode} finished at t = {sim.world.time:.2f} s")
         print(f"  true pose      x {true.x:7.2f}  y {true.y:7.2f}  heading {true.heading_360:6.1f}")
         print(f"  estimated pose x {est.x:7.2f}  y {est.y:7.2f}  heading {est.heading_360:6.1f}")
-        error = sim.recorder.pose_error(mode) if sim.recorder is not None else None
+        # (a mode's periods in which the program runs the robot, and what they're called)
+        phases, during = {
+            "driver": (("opcontrol",), "driver control"),
+            "match": (("autonomous", "opcontrol"), "autonomous and driver control"),
+        }.get(mode, (("autonomous",), "autonomous"))
+        error = sim.recorder.pose_error(phases) if sim.recorder is not None else None
         if error is not None and sim.reported_pose is not None:
-            print(f"  the robot code's pose vs. the true one during {mode}: {error}")
+            print(f"  the robot code's pose vs. the true one during {during}: {error}")
         said = ", ".join(f"{key}: {value}" for key, value in sim.assumptions.items())
         print(f"  assuming {said} (not measured on a robot: docs/models.md)")
         _print_motions(sim, args.motions)

@@ -158,7 +158,7 @@ vexsim bench examples/scenarios/s_curve.yaml --seeds 20
 | `examples/pros_projects/` | `minimal_pros4` (its own tracking-wheel odometry, driving a square), `lemlib_template` (LemLib's own example program), `lemlib_bench` (LemLib motions as benchmark controllers), `calibration` (the calibration routine for `full_omni_6m`), `1239e_2026-27` (a real team's code, and a route, `routes/left_start.yaml`), `1239e_six_bar` (the same team's code for its six-bar robot, from another branch) |
 | `examples/scenarios/` | benchmark scenarios: `s_curve`, `pose_approach`, `lemlib_vs_python` |
 | `examples/scripts/` | `evaluate_1239e.py`: runs every 1239E routine and measures its localization; `calibration_guide_pictures.py`: makes [the calibration guide](docs/calibration_guide.md)'s pictures, from a whole session on a simulated 1239E; `fetch_fblib.py`: gets [FBLib](docs/fblib.md) as vexsim runs it |
-| `examples/fblib/` | FBLib's side of its use in vexsim, as three patches to its repository until it has them ([section 9](#another-library-fblib)) |
+| `examples/fblib/` | how [FBLib](docs/fblib.md), which is another repository, is fetched and tested here ([section 9](#another-library-fblib)) |
 | `examples/logs/` | `full_omni_routine.csv`: the calibration routine as a robot logs it, recorded in the simulator by `full_omni_6m` with its wheels' friction and its battery changed, to fit the parameters back ([section 12](#12-calibrating-to-your-robot)); `left40_simulated.1239e`: an MCL log in 1239E's format, written by the simulated 1239E robot running Left 40, to play and replay ([section 7](#7-the-browser-app-vexsim-ui)) |
 | `.vexsim/` | for `vexsim ui` ([section 7](#7-the-browser-app-vexsim-ui)): `launch.yaml`, the saved runs (every example and 1239E routine, the six-bar robot's among them, and two that replay MCL logs), and `sweeps.yaml`, the 1239E evaluations as sweeps, and one of a route step by step |
 
@@ -454,8 +454,9 @@ autonomous finished at t = 17.37 s
 
 ### Many runs: `vexsim sweep`
 ```
-vexsim sweep [NAME] [--list] [--runs RUN ...] [--vary NAME=V1,V2] [--seeds N] [--first-seed N]
-             [--placement X,Y,HEADING] [--max-seconds S] [--workers N] [--out FOLDER] [--json] [--root FOLDER]
+vexsim sweep [NAME] [--list] [--runs RUN ...] [--vary NAME=V1,V2] [--follow LOG ...] [--seeds N]
+             [--first-seed N] [--placement X,Y,HEADING] [--max-seconds S] [--workers N] [--out FOLDER]
+             [--json] [--root FOLDER]
 ```
 A sweep runs the folder's saved runs (`.vexsim/launch.yaml`) once per seed and per value of the environment variables it varies, with the robot put down a little off its start each time, as a hand does. `NAME` is a saved sweep (`.vexsim/sweeps.yaml`; `--list` shows them), and `--runs` makes one on the spot. It is the app's [Sweeps page](#7-the-browser-app-vexsim-ui) from a terminal, and its result is kept with the page's.
 
@@ -483,6 +484,22 @@ vexsim sweep "1239E: Left start, the route step by step"
 Here the route's turn uses up its timeout 3.5° off every time, and its drive to (14, 0) is cut off 12.4 in short: the next step takes over, as the route was written.
 
 `result.json` has everything, `trials.csv` a row per trial and `steps.csv` a row per step of every trial. `--vary FBLIB_ANGULAR_KP=120,171.9,240` (repeatable; every combination runs) tries values without a rebuild, for code that reads its settings from the environment.
+
+**Ranked.** A sweep with more than one variation ends with them ranked, best first by how far the code's position was from the truth, each over all of its runs and seeds:
+```
+ranked by how far the code's position was from the truth, each over 12 trials (2 runs):
+   #  FBLIB_MCL_SENSOR_LAG_MS  on average  at the end   at worst  lost (over 6 in off)
+   1  20                          1.05 in     0.68 in    5.74 in  0 of 12
+   2  40                          1.07 in     0.57 in    5.73 in  0 of 12
+   3  30                          1.09 in     0.65 in    7.24 in  1 of 12
+   4  10                          1.22 in     1.15 in    6.76 in  2 of 12
+   5  0                           1.28 in     1.12 in    6.43 in  2 of 12
+```
+
+**Replaying logs.** `--follow LOG ...` replays logs, a real robot's MCL logs or vexsim's robot logs: each run once per log (and per variation and seed), following the log through the program's driver control from where the log starts, as [`vexsim run --follow`](#following-a-real-robots-log) does. The saved run says how the program drives from the sticks (its `follow`: the sticks and the drive curve) and whatever its code needs to start localizing in driver control (its `env`). So a localizer's settings are ranked on the paths a real robot drove:
+```
+vexsim sweep --runs "Replay an MCL log" --follow ~/logs/mcl_log*.1239e --vary FBLIB_MCL_SENSOR_LAG_MS=0,20,40
+```
 
 ### The viewer
 It shows the field with 24 in tiles; the robot (true pose) and a blue outline where its odometry thinks it is; path trails; the active motion's target or path (orange); each wheel shaded from dark (gripping) to red (sliding), with sideways roller forces as orange ticks; wall and obstacle contacts (orange dots); obstacles and pieces. The side panel shows the poses and the odometry error, speed, battery, each motor's current and temperature, the controller sticks, the brain screen (`pros::lcd` lines from C++ code) and the console.
@@ -1079,12 +1096,14 @@ A library that isn't LemLib needs nothing from vexsim to build and run, if it co
 - **It takes settings from the run:** gains, exit conditions and MCL constants, as environment variables or a benchmark controller's `options`, so a sweep or a benchmark tries values with no rebuild.
 - **The run chooses** the routine its screen selector would, and seeds its random numbers.
 - **It runs a benchmark's task** with its own motion.
+- **Its localization logs in a format vexsim reads** (team 1239E's MCL log), so `vexsim mcl-stats` scores its filter as it scores a real robot's, a real robot's log replays through it (`--follow`), and a sweep ranks its constants ([section 6](#many-runs-vexsim-sweep)).
 
 FBLib is another repository. `python examples/scripts/fetch_fblib.py fblib` gets it as vexsim runs it; then, from that folder:
 ```
 vexsim sweep Routes                         # its template's two routes, 8 runs each: every motion against the truth
 vexsim sweep "Left: angular gains"          # the left route with nine pairs of turning gains
 vexsim bench sim/scenarios/turn_90.yaml     # one turn with seven sets of gains, beside vexsim's own
+vexsim sweep "MCL: sensor lag"              # a constant of its localization, ranked over both routes
 ```
 [examples/fblib](examples/fblib/README.md) has the details, and [docs/fblib.md](docs/fblib.md) what the first runs found and how another library can do the same.
 
@@ -1149,6 +1168,8 @@ Options: `--script gentle|aggressive`, `--noise`, `--seed`, `--out`, `--csv`.
 ```
 vexsim mcl-stats card/mcl_log*.1239e --json stats.json
 ```
+[FBLib](docs/fblib.md)'s MCL writes its log in the same format, so a library other than the team's is scored the same way, on a simulated robot or a real one.
+
 A parked robot's readings count once, as the review counted them: a sensor's reading counts again only once the sensor has moved more than half an inch or turned more than 2° since the last one counted. The sample period is the time of the ticks on which a sensor's scene changed over the new samples among them, which holds for any loop quicker than the sensor (the team's has waited 25 ms driving and 35 ms not since 12/4). The delay is the review's measure: runs of ten or more ticks in which a sensor read one bare wall, the pose dead-reckoned from the logged wheel and heading increments, and the delay whose wall distances fit each run's readings best; it gives each sensor's median over its runs, and all but the left and right, which rarely look the way the robot drives, together. Logs from before 11/29 have no confidence, sizes or filter stats: those print as `-`. `--stack-face` moves the wall stacks' face in the map (68.0 for the code of logs 99–110).
 
 ---

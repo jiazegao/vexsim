@@ -22,7 +22,10 @@ from vexsim.app.sweeps import (
     expand,
     label,
     measure,
+    rank,
+    ranking_lines,
     read_sweeps,
+    replays,
     run_trial,
     summarize,
     summary_lines,
@@ -30,6 +33,7 @@ from vexsim.app.sweeps import (
     write_sweeps,
 )
 from vexsim.cli import main
+from vexsim.cli.sweeps import replay_seconds
 from vexsim.ui.protocol import (
     BenchResult,
     CalibrationResult,
@@ -350,6 +354,96 @@ def test_a_sweep_from_the_command_line_says_how_each_motion_went(tmp_path, in_ca
     assert "no saved run named 'Nope'" in capsys.readouterr().out
     assert main(["sweep", "--root", str(workspace), "--runs", "Motions", "--vary", "X"]) == 1
     assert "--vary takes NAME=value" in capsys.readouterr().out
+
+
+def test_a_sweeps_variations_are_ranked_by_the_codes_position_error():
+    """Best first, each variation over every run and seed that has an estimate; one with no
+    estimate last; nothing to rank with one variation."""
+
+    def row(run, variation, mean, final, worst, lost=False, error=None):
+        return {
+            "run": run, "variation": variation, "mean_in": mean, "final_in": final,
+            "max_in": worst, "lost": lost, "error": error,
+        }  # fmt: skip
+
+    rows = [
+        row("left", "0", 2.0, 1.0, 5.0), row("right", "0", 4.0, 3.0, 9.0, lost=True),
+        row("left", "20", 1.0, 0.5, 3.0), row("right", "20", 2.0, 1.5, 4.0),
+        row("left", "40", 1.5, 2.5, 3.5), row("right", "40", 1.5, 0.5, 7.0),
+        row("left", "off", None, None, None), row("right", "off", None, None, None, error="x"),
+    ]  # fmt: skip
+    ranking = rank(rows)
+    assert [r["variation"] for r in ranking] == ["20", "40", "0", "off"]  # (1.5, 1.5, 3.0, none)
+    best, _, worst, none = ranking
+    assert best == {
+        "variation": "20", "runs": 2, "trials": 2, "failed": 0, "estimated": 2, "lost": 0,
+        "mean_in": 1.5, "final_in": 1.0, "max_in": 4.0,
+    }  # fmt: skip
+    assert worst["lost"] == 1 and worst["max_in"] == 9.0
+    assert none["mean_in"] is None and none["estimated"] == 0 and none["failed"] == 1
+    lines = ranking_lines(ranking, ["LAG_MS"])
+    assert lines[0].startswith("ranked by how far the code's position was from the truth")
+    assert "each over 2 trials (2 runs)" in lines[0] and "LAG_MS" in lines[1]
+    assert lines[2].split()[:4] == ["1", "20", "1.50", "in"] and lines[2].endswith("0 of 2")
+    assert lines[-1].split()[:2] == ["4", "off"] and "no estimate" in lines[-1]
+    assert rank(rows[:2]) == [] and ranking_lines([]) == []
+
+
+def test_a_sweep_replays_logs_through_its_runs(tmp_path, in_cache, capsys):
+    """`vexsim sweep --follow LOGS`: each run once per log, following it from where it starts
+    through the program's driver control, per variation and seed; then the ranking."""
+    from tests.test_mcllog import follow_workspace, log_text, straight
+
+    (tmp_path / "ws").mkdir()
+    folder = follow_workspace(tmp_path / "ws", straight())  # logs/mcl_log1.1239e, at 20 in/s
+    slow = folder / "logs" / "mcl_log2.1239e"
+    slow.write_text(log_text(straight(n=60, speed_in_s=12.0)))
+    (folder / ".vexsim").mkdir()
+    (folder / ".vexsim" / "launch.yaml").write_text(
+        "version: 1\nconfigurations:\n  - name: Replay\n    robot: robot.yaml\n"
+        "    program: tank.py\n    mode: driver\n    follow: {}\n",
+        encoding="utf-8",
+    )
+    runs = read_configurations(folder)
+    sweep = Sweep(name="replays", runs=["Replay"], vary={"NOTHING": ["a", "b"]}, seeds=1)
+    logs = [str(folder / "logs" / "mcl_log1.1239e"), str(slow)]
+    replayed, derived = replays(sweep, runs, logs, folder)
+    assert replayed.runs == ["Replay: mcl_log1.1239e", "Replay: mcl_log2.1239e"]
+    assert [c.follow.log for c in derived] == logs and derived[0].start == (-20.0, 10.0, 0.0)
+    assert derived[0].mode == "driver" and len(expand(replayed, derived)) == 4
+    with pytest.raises(SweepError, match="no saved run named 'Other'"):
+        replays(sweep.model_copy(update={"runs": ["Other"]}), runs, logs, folder)
+    with pytest.raises(SweepError, match="same file name"):
+        replays(sweep, runs, [logs[0], logs[0]], folder)
+    with pytest.raises(SweepError, match="robot.yaml"):
+        replays(sweep, runs, [str(folder / "robot.yaml")], folder)  # not a log
+
+    # a trial's time limit covers the longest log, in whole seconds (3.9 s and 2.67 s here)
+    assert replay_seconds(logs) == 60.0 and replay_seconds(logs, at_least=5.0) == 14.0
+    long = folder / "logs" / "long.1239e"
+    long.write_text(log_text(straight(n=2333)))  # 70.86 s
+    assert replay_seconds([str(long)]) == 81.0
+    assert replay_seconds([str(folder / "robot.yaml")]) == 60.0  # not a log: nothing to cover
+
+    out = tmp_path / "kept"
+    args = ["sweep", "--root", str(folder), "--runs", "Replay", "--follow", *logs]
+    args += ["--vary", "NOTHING=a,b", "--seeds", "1", "--workers", "1", "--out", str(out)]
+    with in_cache():
+        assert main(args) == 0
+    printed = capsys.readouterr().out
+    assert "sweep: 2 runs x 2 variations x 1 seed: 4 trials" in printed
+    assert "Replay: mcl_log1.1239e, a: 1 trial" in printed
+    assert "Replay: mcl_log2.1239e, b: 1 trial" in printed
+    assert "ranked by how far the code's position was from the truth, each over 2 trials" in printed
+    (kept,) = results.list_results(out)
+    result = SweepResult.model_validate(results.read_result(out, kept["id"]))
+    assert [r.variation for r in result.ranking] in (["a", "b"], ["b", "a"])
+    assert all(r.runs == 2 and r.estimated == 2 and r.lost == 0 for r in result.ranking)
+    assert all(trial.finished and trial.spec.follow.log in logs for trial in result.trials)
+    by_log = {Path(trial.spec.follow.log).name: trial for trial in result.trials}
+    # each ended with its log: the quick one drove 60 in and took 3.9 s, the slow one 21.6 in
+    assert by_log["mcl_log1.1239e"].end[0] == pytest.approx(40, abs=2.5)
+    assert by_log["mcl_log2.1239e"].end[0] == pytest.approx(1.6, abs=2.5)
 
 
 def test_a_sweep_runs_as_a_job_and_keeps_its_trials():

@@ -1,6 +1,6 @@
-"""Get FBLib (https://github.com/jiazegao/FBLib) as vexsim runs it: the commit named below,
-with the patches in examples/fblib/patches applied on top (FBLib's side of its use in
-vexsim, until its own repository has them: examples/fblib/README.md).
+"""Get FBLib (https://github.com/jiazegao/FBLib) at the commit vexsim is tested with: the
+head of its branch `claude/vexsim-integration`, which has its side of its use in vexsim
+(examples/fblib/README.md).
 
     python examples/scripts/fetch_fblib.py [FOLDER]        (default: fblib)
 
@@ -16,29 +16,25 @@ import sys
 from pathlib import Path
 
 REPO = "https://github.com/jiazegao/FBLib"
-# its pull request's branch (claude/vex-v5-library-structure-gdvmis), 2026-12-05
-COMMIT = "7898e3f5e316ee71d38ce289d37b7c8c6a287055"
-PATCHES = Path(__file__).resolve().parent.parent / "fblib" / "patches"
+BRANCH = "claude/vexsim-integration"
+COMMIT = "3efaf79ecf25e444201a92c224d12b703d31f21b"  # that branch, 2026-12-06
 
 
 def git(folder: Path, *args: str) -> None:
     subprocess.run(["git", "-C", str(folder), *args], check=True)
 
 
-def fetch(folder: Path) -> Path:
-    """FBLib at ``COMMIT`` in ``folder`` (new, or empty), with the patches applied."""
+def fetch(folder: Path, commit: str = COMMIT) -> Path:
+    """FBLib at ``commit`` in ``folder`` (new, or empty)."""
     if folder.exists() and any(folder.iterdir()):
         raise SystemExit(f"{folder} isn't empty: give a new folder")
     folder.mkdir(parents=True, exist_ok=True)
     git(folder, "init", "--quiet")
-    # its files as the repository has them, on Windows too: the patches are in its line endings
+    # its files as the repository has them, on Windows too (its configs and logs are compared)
     git(folder, "config", "core.autocrlf", "false")
-    git(folder, "fetch", "--quiet", "--depth", "1", REPO, COMMIT)
+    git(folder, "fetch", "--quiet", "--depth", "1", REPO, commit)
     git(folder, "checkout", "--quiet", "FETCH_HEAD")
-    patches = sorted(PATCHES.glob("*.patch"))
-    for patch in patches:
-        git(folder, "apply", "--whitespace=nowarn", str(patch))
-    print(f"FBLib {COMMIT[:7]} in {folder}" + (f", with {len(patches)} patches" if patches else ""))
+    print(f"FBLib {commit[:7]} in {folder}")
     return folder
 
 
