@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "../api";
-import { comboLabel, ecdfCharts, meanP95, percent, summaryOf, xUnitOf } from "../bench";
+import { comboLabel, ecdfCharts, finalError, meanP95, percent, summaryOf, xUnitOf } from "../bench";
 import { FileLink } from "../components/FileLink";
 import { JobStatus, ProblemBox, ResultList } from "../components/JobPanel";
 import { LineChart } from "../components/LineChart";
@@ -248,6 +248,7 @@ export function BenchPage(props: {
 function BenchView(props: { result: BenchResult; onWorstCase: (result: string, file: string, robot: string, field: string) => Promise<void> }) {
   const { result } = props;
   const charts = useMemo(() => ecdfCharts(result), [result]);
+  const final = finalError(result); // a turn's is its heading
   const [watching, setWatching] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const file = (name: string) => api.resultFileUrl("bench", result.about.id, name);
@@ -286,8 +287,8 @@ function BenchView(props: { result: BenchResult; onWorstCase: (result: string, f
           <tr>
             <th>Localizer / controller</th>
             <th className="num">Succeeded</th>
-            <th className="num" title="Mean / 95th percentile">
-              Final error (in)
+            <th className="num" title={`${final.title}: mean / 95th percentile`}>
+              Final error ({final.unit})
             </th>
             <th className="num" title="Mean / 95th percentile">
               Localization error (in)
@@ -309,7 +310,7 @@ function BenchView(props: { result: BenchResult; onWorstCase: (result: string, f
                   {percent(s?.success_rate)}
                   {s && s.timeouts > 0 ? <span className="muted small"> ({s.timeouts} timed out)</span> : null}
                 </td>
-                <td className="num">{meanP95(s?.stats.final_error_in)}</td>
+                <td className="num">{meanP95(s?.stats[final.key])}</td>
                 <td className="num">{meanP95(s?.stats.loc_error_final_in)}</td>
                 <td className="num">{fixed(s?.stats.completion_time_s?.mean, 2)}</td>
                 <td className="num">{fixed(s?.stats.path_rms_in?.mean, 2)}</td>

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { driftPaths, isDifferential, motorCharts, odometryCharts, odometryPaths, parseFrictions } from "../src/analysis";
-import { comboLabel, ecdfCharts, meanP95, percent, xUnitOf } from "../src/bench";
+import { comboLabel, ecdfCharts, finalError, meanP95, percent, xUnitOf } from "../src/bench";
 import { calibrationCharts, uncertainty } from "../src/calibration";
 import type { BenchResult, CalibrationResult, Drift, MotorCurves, Odometry, WorkspaceItem } from "../src/protocol";
 
@@ -99,6 +99,27 @@ describe("the Bench page", () => {
     expect(meanP95({ mean: 1.234, median: 1, p95: 2.5, max: 3 })).toBe("1.23 / 2.50");
     expect(meanP95(null)).toBe("—");
     expect([percent(0.95), percent(null)]).toEqual(["95%", "—"]);
+  });
+
+  it("measures a turn by its heading: it has no position to reach", () => {
+    expect(finalError(result).key).toBe("final_error_in");
+    const turned = (controller: string, heading: number) => ({ localizer: "robot code", controller, final_error_in: 0, final_heading_error_deg: heading });
+    const turn = {
+      combos: [
+        { localizer: "robot code", controller: "kD 8" },
+        { localizer: "robot code", controller: "kD 16" },
+      ],
+      rows: [turned("kD 8", 1), turned("kD 8", 2), turned("kD 16", 4)],
+      scenario: { tolerance_in: null },
+    } as unknown as BenchResult;
+    expect(finalError(turn)).toEqual({ key: "final_heading_error_deg", title: "Final heading error", unit: "°" });
+    const [heading] = ecdfCharts(turn);
+    expect([heading.id, heading.title, xUnitOf(heading)]).toEqual(["final_heading_error_deg", "Final heading error", "°"]);
+    expect(heading.x).toEqual([1, 2, 4]); // not the position's, which is 0 in every trial
+    expect(heading.refs).toBeUndefined();
+    // a drive to a pose has both, and is still measured by where it ends
+    const pose = { ...turn, scenario: { tolerance_in: 2 } } as unknown as BenchResult;
+    expect(finalError(pose).key).toBe("final_error_in");
   });
 });
 
