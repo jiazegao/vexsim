@@ -43,7 +43,7 @@ def cmd_bench(args: argparse.Namespace) -> int:
     except ValueError as exc:
         print(f"error: {exc}")
         return EXIT_INVALID
-    from vexsim.bench.report import describe_assumptions
+    from vexsim.bench.report import describe_assumptions, ending_notes
 
     print(
         f"\n{result.loaded.scenario.name}: {len(result.rows)} trials in {result.wall_time_s:.0f} s"
@@ -60,6 +60,8 @@ def cmd_bench(args: argparse.Namespace) -> int:
             f"  {label:<{width}}  {e['success_rate'] * 100:6.0f}%  "
             f"{fe['mean']:7.2f} / {fe['p95']:5.2f} in    {le['mean']:6.2f} / {le['p95']:5.2f} in"
         )
+    for line in ending_notes(result.summary()):
+        print(f"  note: {line}")
     out = Path(args.out or f"bench_{Path(args.scenario).stem}")
     try:
         from vexsim.bench.report import write_report

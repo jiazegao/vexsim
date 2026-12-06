@@ -283,6 +283,35 @@ def write_worst_cases(result: BenchResult, out: Path) -> dict:
     return trials
 
 
+def ending_notes(summary: list[dict]) -> list[str]:
+    """What stands out in how the trials ended (phase 19.2), a line for each kind: the
+    combinations whose controller reported done while the robot still moved, whose estimate
+    lost the robot, or that left the robot touching a wall; and, where the robot code
+    reports its motions, its own words for how they ended."""
+
+    def which(key: str) -> str:
+        found = [
+            f"{e['localizer']} / {e['controller']} in {e[key]} of {e['trials']}"
+            for e in summary
+            if e.get(key)
+        ]
+        return "; ".join(found)
+
+    notes = []
+    for key, what in (
+        ("moving", "reported done while the robot still moved (over 2 in/s or 10 deg/s)"),
+        ("lost", "the estimate was over 6 in off at some point"),
+        ("touching", "ended touching a wall"),
+    ):
+        if which(key):
+            notes.append(f"{what}: {which(key)} trials")
+    for entry in summary:
+        if entry.get("reported"):
+            words = ", ".join(f"{word} {count}" for word, count in entry["reported"].items())
+            notes.append(f"{entry['localizer']} / {entry['controller']}'s own code says: {words}")
+    return notes
+
+
 def _fmt(value, digits: int = 2) -> str:
     if value is None or (isinstance(value, float) and math.isnan(value)):
         return "&ndash;"
@@ -305,6 +334,8 @@ def _html(result: BenchResult, charts: list[tuple[str, bytes | None]], worst_htm
         ("completion median (s)", lambda e: _fmt(_stat(e, "completion_time_s", "median"))),
         ("path RMS mean (in)", lambda e: _fmt(_stat(e, "path_rms_in", "mean"))),
         ("localization error mean / p95 (in)", lambda e: _pair(e, "loc_error_final_in")),
+        ("control error mean / p95 (in)", lambda e: _pair(e, "control_error_in")),
+        ("speed at done mean (in/s)", lambda e: _fmt(_stat(e, "exit_speed_in_s", "mean"), 1)),
         ("energy mean (J)", lambda e: _fmt(_stat(e, "energy_j", "mean"), 0)),
         ("wall contacts mean", _wall_contacts),
         ("timeouts", lambda e: str(e["timeouts"])),
@@ -317,6 +348,11 @@ def _html(result: BenchResult, charts: list[tuple[str, bytes | None]], worst_htm
         + "</tr>"
         for e in summary
     )
+    notes = ending_notes(summary)
+    endings = ""
+    if notes:
+        items = "".join(f"<li>{html.escape(note)}</li>" for note in notes)
+        endings = f"<p>How the trials ended:</p><ul>{items}</ul>"
     images = "".join(
         f"<figure><figcaption>{html.escape(title)}</figcaption>"
         f"<img alt='{html.escape(title)}' src='data:image/png;base64,{base64.b64encode(png).decode()}'></figure>"
@@ -376,6 +412,7 @@ code {{ background: var(--panel); padding: 1px 5px; border-radius: 4px; font-siz
 <h2>Summary</h2>
 <p>A trial succeeds when the robot finishes within the task tolerance before the time limit. p95 = 95th percentile.</p>
 <div class="wrap"><table><thead><tr><th>localizer</th><th>controller</th>{head}</tr></thead><tbody>{body}</tbody></table></div>
+{endings}
 <h2>Distributions</h2>
 <p>Each curve shows the share of trials (y) that did at least as well as x: further left and higher is better.
 In the scatter plot, points far above the diagonal missed the target even though the robot knew where it was

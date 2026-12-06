@@ -274,6 +274,7 @@ def run_trial(
         energy_j=state["energy"],
         peak_motor_temp_c=state["peak"],
         wall_contacts=state["walls"] + sim.robot.wall_hits,
+        perimeter_gap_in=_gap(sim),
     )
     return TrialResult(
         seed=seed,
@@ -363,6 +364,8 @@ def _run_pros_trial(
         energy_j=state["energy"],
         peak_motor_temp_c=state["peak"],
         wall_contacts=state["walls"] + sim.robot.wall_hits,
+        perimeter_gap_in=_gap(sim),
+        reported=_reported(sim),
     )
     true_start = setup.true_start
     return TrialResult(
@@ -378,6 +381,23 @@ def _run_pros_trial(
         estimate=data[:, 4:7],
         telemetry=sim if record else None,
     )
+
+
+def _gap(sim: Simulation) -> float:
+    """The robot's outline to the nearest wall now (in); NaN on a field without walls."""
+    from vexsim.runtime.motions import perimeter_gap_in
+
+    gap = perimeter_gap_in(sim)
+    return math.nan if gap is None else gap
+
+
+def _reported(sim: Simulation) -> str:
+    """How the robot code says its motion ended (vexsim::motion_ended), if it reports its
+    motions: the last one's word, or "still going"."""
+    motions = sim.motions.motions
+    if not motions:
+        return ""
+    return motions[-1].result or "still going"
 
 
 def _schedule_disturbances(sim: Simulation, disturbances) -> None:

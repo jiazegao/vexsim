@@ -37,7 +37,20 @@ SUMMARY_METRICS = [
     ("energy_j", "energy (J)"),
     ("peak_motor_temp_c", "peak motor temperature (C)"),
     ("wall_contacts", "wall contacts"),
+    ("exit_speed_in_s", "speed when it reported done (in/s)"),
+    ("dwell_s", "time stopped in tolerance before done (s)"),
+    ("control_error_in", "control error: the estimate to the target (in)"),
+    ("perimeter_gap_in", "nearest wall at the end (in)"),
 ]
+
+
+def _counts(words) -> dict[str, int]:
+    """How often each word came up (none of the empty ones), the commonest first."""
+    found: dict[str, int] = {}
+    for word in words:
+        if word:
+            found[word] = found.get(word, 0) + 1
+    return dict(sorted(found.items(), key=lambda item: -item[1]))
 
 
 def _version() -> str:
@@ -114,6 +127,11 @@ class BenchResult:
                 "trials": len(rows),
                 "success_rate": float(np.mean([r["success"] for r in rows])) if rows else math.nan,
                 "timeouts": int(sum(r["timed_out"] for r in rows)),
+                # how they ended: done while still moving, an estimate lost, a wall touched
+                "moving": int(sum(bool(r.get("settled_while_moving")) for r in rows)),
+                "lost": int(sum(bool(r.get("lost")) for r in rows)),
+                "touching": int(sum(not r.get("perimeter_clear", True) for r in rows)),
+                "reported": _counts(r.get("reported") or "" for r in rows),
             }
             for key, _ in SUMMARY_METRICS:
                 values = np.array([r[key] for r in rows], dtype=float)

@@ -124,6 +124,11 @@ class BenchSummary(_Message):
     success_rate: float | None
     timeouts: int
     stats: dict[str, Stats | None]  # by metric key; None when no trial has a value
+    # how its trials ended (results kept before these were measured have none)
+    moving: int = 0  # reported done while the robot still moved
+    lost: int = 0  # the estimate more than 6 in off at some point
+    touching: int = 0  # ended touching a wall
+    reported: dict[str, int] = {}  # the robot code's own words for how its motion ended
 
 
 class WorstCase(_Message):

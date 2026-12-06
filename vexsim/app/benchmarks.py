@@ -159,6 +159,7 @@ def run_benchmark(params: dict, report: Report) -> dict:
                 "summary": [
                     {
                         **{k: e[k] for k in ("localizer", "controller", "trials", "timeouts")},
+                        **{k: e[k] for k in ("moving", "lost", "touching", "reported")},
                         "success_rate": e["success_rate"],
                         "stats": {key: e[key] for key, _ in SUMMARY_METRICS},
                     }

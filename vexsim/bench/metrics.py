@@ -15,6 +15,7 @@ from vexsim.bench.scenario import (
     MoveToPoseTask,
     TurnTask,
 )
+from vexsim.runtime.motions import LOST_IN, MOVING_DEG_S, MOVING_IN_S, SPEED_WINDOW_MS, TOUCHING_IN
 
 NAN = float("nan")
 
@@ -37,6 +38,20 @@ class TrialMetrics:
     energy_j: float
     peak_motor_temp_c: float
     wall_contacts: int  # times the robot ran into a field wall
+    # How it ended (phase 19.2). The robot's true speed and turning, over 30 ms, when the
+    # controller reported done; whether that was "done" while still moving (over 2 in/s or
+    # 10 deg/s); and how long the robot had been stopped inside the tolerance by then.
+    exit_speed_in_s: float = NAN
+    exit_yaw_deg_s: float = NAN
+    settled_while_moving: bool = False
+    dwell_s: float = NAN  # NaN: it timed out
+    # the estimate's distance to the target at the end: what the controller left of the
+    # position it was given. With the localization error it bounds the final error.
+    control_error_in: float = NAN
+    lost: bool = False  # the estimate was more than 6 in off at some point
+    perimeter_gap_in: float = NAN  # the robot's outline to the nearest wall at the end
+    perimeter_clear: bool = True  # not touching one
+    reported: str = ""  # how its own code says its motion ended, if it reports motions
 
     def as_dict(self) -> dict:
         return asdict(self)
@@ -76,8 +91,12 @@ def score(
     energy_j: float,
     peak_motor_temp_c: float,
     wall_contacts: int = 0,
+    perimeter_gap_in: float = NAN,
+    reported: str = "",
 ) -> TrialMetrics:
-    """``truth``/``estimate``: (n, 3) arrays of x in, y in, heading deg, sampled at ``time``."""
+    """``truth``/``estimate``: (n, 3) arrays of x in, y in, heading deg, sampled at ``time``.
+    ``perimeter_gap_in``: the robot's outline to the nearest wall at the end, where the
+    field has walls; ``reported``: the robot code's own word for how its motion ended."""
     start = tuple(truth[0])
     tx, ty, th = target_of(task, start)
     tolerance = getattr(task, "tolerance_in", 1.0)
@@ -114,6 +133,25 @@ def score(
 
     loc = np.hypot(*(estimate[:, :2] - truth[:, :2]).T)
     distance = float(np.hypot(*np.diff(truth[:, :2], axis=0).T).sum())
+
+    # the robot's true speeds over the last SPEED_WINDOW_MS, at every sample
+    step = float(np.median(np.diff(time))) if len(time) > 1 else 0.01
+    back = max(1, round(SPEED_WINDOW_MS / 1000.0 / step))
+    before = np.maximum(np.arange(len(time)) - back, 0)
+    seconds = np.maximum(time - time[before], 1e-9)
+    speed = np.hypot(*(truth[:, :2] - truth[before, :2]).T) / seconds
+    yaw = np.abs(_wrap(truth[:, 2] - truth[before, 2])) / seconds
+    done = int(np.searchsorted(time, completion_time_s + 1e-9, side="right")) - 1
+    done = min(max(done, 0), len(time) - 1)  # the last sample by the time it reported done
+    stopped = (speed <= MOVING_IN_S) & (yaw <= MOVING_DEG_S)
+    moving = bool(not timed_out and not stopped[done])
+    dwell = NAN
+    if not timed_out:
+        resting = inside & stopped
+        since = done
+        while since > 0 and resting[since] and resting[since - 1]:
+            since -= 1
+        dwell = float(time[done] - time[since]) if resting[done] else 0.0
     heading_ok = math.isnan(final_heading) or final_heading <= heading_tol
     return TrialMetrics(
         success=bool(not timed_out and position_error[-1] <= tolerance and heading_ok),
@@ -132,4 +170,13 @@ def score(
         energy_j=energy_j,
         peak_motor_temp_c=peak_motor_temp_c,
         wall_contacts=wall_contacts,
+        exit_speed_in_s=float(speed[done]),
+        exit_yaw_deg_s=float(yaw[done]),
+        settled_while_moving=moving,
+        dwell_s=dwell,
+        control_error_in=float(math.hypot(estimate[-1, 0] - tx, estimate[-1, 1] - ty)),
+        lost=bool(loc.max() > LOST_IN),
+        perimeter_gap_in=perimeter_gap_in,
+        perimeter_clear=bool(math.isnan(perimeter_gap_in) or perimeter_gap_in > TOUCHING_IN),
+        reported=reported,
     )

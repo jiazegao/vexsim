@@ -41,6 +41,7 @@ HEAT_C = 1.0  # heat this much worse (as well as 10%) is worse: a degree is in t
 # (metric, how it reads, its unit): compared in this order where either side has numbers
 METRICS = (
     ("final_error_in", "final position error", "in"),
+    ("control_error_in", "control error (the estimate to the target)", "in"),
     ("final_heading_error_deg", "final heading error", "deg"),
     ("completion_time_s", "completion time", "s"),
     ("settle_time_s", "settle time", "s"),

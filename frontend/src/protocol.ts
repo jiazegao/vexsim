@@ -1261,6 +1261,10 @@ export interface BenchSummary {
   success_rate: number | null;
   timeouts: number;
   stats: Record<string, Stats | null>;
+  moving?: number;
+  lost?: number;
+  touching?: number;
+  reported?: Record<string, number>;
 }
 
 export interface WorstCase {

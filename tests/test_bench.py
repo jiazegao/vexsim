@@ -1,6 +1,7 @@
 """Phase 6: scenarios, trials, metrics, the Monte-Carlo runner, and reports."""
 
 import copy
+import csv
 import json
 import math
 
@@ -99,6 +100,37 @@ def test_metrics_for_a_point_task():
     assert math.isnan(m.final_heading_error_deg) and math.isnan(m.path_rms_in)
     assert m.loc_error_final_in == pytest.approx(0.5)
     assert m.distance_in == pytest.approx(11.0 + abs(x[-1] - 11.0), rel=1e-6)
+
+
+def test_metrics_say_how_a_trial_ended():
+    """Phase 19.2: the robot's true speed when the controller reported done, "done" while
+    still moving, the time stopped in tolerance before that, and the control error, which
+    with the localization error bounds the final error."""
+    task = MoveToPointTask(type="move_to_point", x=10, y=0, tolerance_in=1.0)
+    t = np.arange(0, 2.0, 0.01)
+    x = np.minimum(t * 10, 9.8)  # 10 in/s to 9.8 in, there from 0.98 s on
+    truth = np.column_stack([x, np.zeros_like(t), np.zeros_like(t)])
+    estimate = truth + [0.25, 0.25, 0.0]
+    common = dict(timed_out=False, energy_j=0, peak_motor_temp_c=0)
+    early = score(task, t, truth, estimate, completion_time_s=0.5, **common)
+    assert early.exit_speed_in_s == pytest.approx(10.0) and early.settled_while_moving
+    assert early.dwell_s == 0.0  # it reported done at 10 in/s, 5 in short
+    late = score(task, t, truth, estimate, completion_time_s=1.5, perimeter_gap_in=0.0, **common)
+    assert late.exit_speed_in_s == pytest.approx(0.0) and not late.settled_while_moving
+    # stopped (under 2 in/s over 30 ms) inside the tolerance from about 1.0 s on
+    assert late.dwell_s == pytest.approx(0.5, abs=0.04)
+    assert late.control_error_in == pytest.approx(math.hypot(0.05, 0.25))  # from (10.05, 0.25)
+    assert late.final_error_in <= late.control_error_in + late.loc_error_final_in + 1e-9
+    assert not late.lost and not late.perimeter_clear and early.perimeter_clear  # no walls: clear
+    far = truth + [0.0, 7.0, 0.0]
+    lost = score(task, t, truth, far, completion_time_s=1.5, timed_out=True, energy_j=0,
+                 peak_motor_temp_c=0, reported="stalled")  # fmt: skip
+    assert lost.lost and math.isnan(lost.dwell_s) and not lost.settled_while_moving
+    assert lost.reported == "stalled" and lost.as_dict()["reported"] == "stalled"
+    turning = truth.copy()
+    turning[:, 0], turning[:, 2] = 9.8, np.minimum(t * 90, 180.0)  # on the spot, 90 deg/s
+    spun = score(task, t, turning, turning, completion_time_s=1.0, **common)
+    assert spun.exit_yaw_deg_s == pytest.approx(90.0) and spun.settled_while_moving
 
 
 def test_metrics_settle_time_and_paths():
@@ -208,6 +240,80 @@ def test_custom_localizer_and_controller_from_files(tmp_path):
     result = run_trial(loaded, 0, "algos.py:my_odom", loaded.controllers[0])
     assert result.localizer == "algos.py:my_odom" and result.controller == "slow"
     assert result.metrics.final_error_in < 2.0
+
+
+HASTY = """\
+from vexsim.algorithms.control.base import DriveCommand
+
+
+class Hasty:
+    # drives at a steady speed and reports done the moment its pose passes the target,
+    # or (patient) stops there and reports done half a second later
+
+    def __init__(self, x, speed, patient):
+        self.x, self.speed, self.patient, self.since = x, speed, patient, None
+
+    def step(self, pose, frame, dt):
+        if self.since is None and pose.x >= self.x:
+            self.since = 0.0
+        elif self.since is not None:
+            self.since += dt
+        if self.since is not None and self.patient:
+            return DriveCommand.stop()
+        return DriveCommand(self.speed, self.speed, mode="velocity")
+
+    def done(self):
+        return self.since is not None and (not self.patient or self.since >= 0.5)
+
+
+def hasty(task, geometry, speed=10.0, patient=False):
+    return Hasty(task.x, speed, patient)
+"""
+
+
+def test_a_controller_that_reports_done_while_moving_is_flagged(tmp_path, capsys):
+    """Phase 19.2's mark: done at 10 in/s is not settled, and the bench says so."""
+    (tmp_path / "algos.py").write_text(HASTY)
+    data = copy.deepcopy(load_yaml_file(POSE))
+    data.update(
+        name="Hasty",
+        robot=str(SCENARIO_DIR / ".." / "robots" / "full_omni_6m.yaml"),
+        field=str(SCENARIO_DIR / ".." / "fields" / "v5rc_empty.yaml"),
+        task={"type": "move_to_point", "x": 20, "y": 0, "tolerance_in": 3},
+        localizers=["tracking wheels + IMU"],
+        controllers=[
+            {"name": "hasty", "kind": "algos.py:hasty"},
+            {"name": "patient", "kind": "algos.py:hasty", "options": {"patient": True}},
+        ],
+        disturbances=[],
+    )
+    scenario = tmp_path / "hasty.yaml"
+    scenario.write_text(json.dumps(data))  # (JSON is YAML)
+    loaded = LoadedScenario(validate_scenario(data).raise_for_errors(), tmp_path)
+    hasty = run_trial(loaded, 0, "tracking wheels + IMU", loaded.controllers[0]).metrics
+    assert hasty.exit_speed_in_s == pytest.approx(10.0, abs=1.5) and hasty.settled_while_moving
+    assert hasty.dwell_s == 0.0 and not hasty.timed_out
+    patient = run_trial(loaded, 0, "tracking wheels + IMU", loaded.controllers[1]).metrics
+    assert not patient.settled_while_moving and patient.exit_speed_in_s < 2.0
+    assert 0.2 < patient.dwell_s < 0.5  # stopped inside the tolerance before it said so
+    for m in (hasty, patient):  # the bound holds on every trial
+        assert m.final_error_in <= m.control_error_in + m.loc_error_final_in + 1e-6
+        assert m.perimeter_clear and m.perimeter_gap_in > 20 and not m.lost
+    out = tmp_path / "out"
+    args = ["bench", str(scenario), "--seeds", "2", "--workers", "1", "--out", str(out)]
+    assert main([*args, "--no-worst"]) == 0
+    printed = capsys.readouterr().out
+    assert (
+        "note: reported done while the robot still moved (over 2 in/s or 10 deg/s): "
+        "tracking wheels + IMU / hasty in 2 of 2 trials\n"
+    ) in printed
+    assert "patient in" not in printed
+    with (out / "trials.csv").open(newline="", encoding="utf-8") as file:
+        rows = list(csv.DictReader(file))
+    flagged = {(row["controller"], row["settled_while_moving"]) for row in rows}
+    assert flagged == {("hasty", "True"), ("patient", "False")} and len(rows) == 4
+    new = {"exit_speed_in_s", "dwell_s", "control_error_in", "lost", "perimeter_gap_in", "reported"}
+    assert new <= set(rows[0])
 
 
 # --- runner, report, CLI ----
