@@ -161,6 +161,13 @@ Left 2 pin: 12 step(s), done 9.63 s into the 15 s autonomous period
 - *An exported routine drives as its route did:* with ideal sensors each of eight motions ended within 0.11 in of where the route's run ended it, the same way. With noisy sensors the two differ by about half an inch, as two seeds do: the selector previews the routine it has selected, so the two programs start autonomous at different moments.
 - *FBLib's selector was still previewing when a simulated autonomous started.* A field leaves the robot disabled after `initialize()`; a simulated run doesn't, and a routine whose first step is a motion had it queue 13 ms behind the preview's simulated ones. FBLib now finishes its first preview before `initialize()` returns, in a simulated run only.
 
+**What a path showed** (FBLib at `70a0577`, the robot as logged; simulation, not the robot; FBLib's [sim/README.md](https://github.com/jiazegao/FBLib/blob/claude/vexsim-integration/sim/README.md#what-the-makers-first-routes-showed) has the runs as a table):
+- *The sample route, which now ends on a path,* runs to the path's end on six seeds: 8.8 to 10.2 s, ending 0.9 to 1.4 in from it (settled in five, on its timeout in one), after scoring 0.4 to 0.9 in from the alliance base.
+- *`moveRAMSETE`'s own `max_accel` (100) is more than this robot stops with.* A 57 in path at `max_speed` 90 reaches its end at about 38 in/s, overshoots by 5 in, and the stall exit ends the motion while it turns back, facing 53 to 57° where the path ends at 236°. With `max_accel` 50 and `b_bar` 4 it ends 0.9 to 1.0 in off, facing 234°: `Settled` in one run of three, `Stalled` in two.
+- *A path at `max_speed` 80 doesn't start from rest.* Its first command is a tenth of its top speed (8 of 127, about 0.75 V), which doesn't move the simulated robot. The profile follows the distance covered, so the command never rises, and the stall exit ends the motion a second later. `min_speed` 25 gets it moving and makes the motion a chained one: it ends `Passed`, 3 to 6 in beyond the path's end.
+- *The settle doesn't get inside 1 in and 2° here.* A path ends about an inch and 4° from its end, `Stopped`. With `tolerance` 2 and `heading_tolerance` 5 the same end is `Settled`, half a second sooner. The sample's step has those, with `max_accel` 60 and `b_bar` 4.
+- *An exported path drives as its route did:* the routine and the route's run stay within an inch of each other along the path. How `moveRAMSETE` ends once it is by the path's end can differ (`Stopped` in one, `Stalled` in the other).
+
 ## In the app
 
 What `vexsim run --headless` and `vexsim sweep` print is on the page too (`vexsim ui`, opened on FBLib's folder). None of it is FBLib's alone: any program that [reports its motions](#motion-reports) or [says its settings](cpp.md#whats-simulated) gets the same.
@@ -177,9 +184,10 @@ Both repositories are public, so each tests against the other.
 
 | Where | Runs | Against | A failure means |
 |---|---|---|---|
-| vexsim's CI, *FBLib (pinned)*, Linux and Windows | `tests/test_fblib.py` (17 tests) and the commands of FBLib's README | the FBLib commit `examples/scripts/fetch_fblib.py` names | a change to vexsim broke FBLib's use of it: the build fails |
+| vexsim's CI, *FBLib (pinned)*, Linux and Windows | `tests/test_fblib.py` (19 tests) and the commands of FBLib's README | the FBLib commit `examples/scripts/fetch_fblib.py` names | a change to vexsim broke FBLib's use of it: the build fails |
+| vexsim's CI, *Browser app* | `frontend/e2e/fblib.spec.ts` (2 tests), the app on FBLib's folder: a route drawn with a path, run against FBLib's plan, saved and exported; a run's motions, its settings as a form, a sweep of a setting ranked | the same commit | a change to vexsim broke the app on an FBLib project: the build fails |
 | vexsim's CI, *FBLib (head)* | the same | FBLib's branch as it is | FBLib has moved on from the pinned commit: the job is red and the build still passes, until the pin moves |
-| FBLib's CI, *In the vexsim simulator* | its `sim/check.py`: both routes, the sample route and its dry run, the route exported into a copy and run as a routine, a benchmark | vexsim's `ui` branch as it is | a change to FBLib broke a route, or a change to vexsim broke FBLib's check |
+| FBLib's CI, *In the vexsim simulator* | its `sim/check.py`: both routes, the sample route with its path and its dry run, the route exported into a copy (its path as poses) and run as a routine, a run that writes the settings the library tells, a benchmark | vexsim's `ui` branch as it is | a change to FBLib broke a route, or a change to vexsim broke FBLib's check |
 
 FBLib's check has wide limits (a route finishes, FBLib's position is within 2.5 in of the truth on average, the robot ends off the perimeter): it catches a change that breaks a route, not one that makes it a little worse. To move the pin, see [examples/fblib](../examples/fblib/README.md).
 
@@ -225,15 +233,15 @@ FBLib's side is small, and nothing in it is FBLib's alone:
 1. **One file knows about the simulator.** It includes `vexsim/sim.hpp` under `#ifdef VEXSIM` and gives the rest of the library plain functions that do nothing on the robot. No other file has an `#ifdef`.
 2. **Report the pose** from the odometry loop (`vexsim::report_pose`).
 3. **Report each motion** where motions start and end (`vexsim::motion_started`, `motion_ended`), with the target as the motion itself knows it. A motion defined from where the robot stands (a relative drive) knows its target once it has started.
-4. **Read settings from the run:** an environment variable, or in a benchmark `vexsim::benchmark_task().options`. Apply them where the configuration is taken, so no caller changes.
+4. **Read settings from the run:** an environment variable, or in a benchmark `vexsim::benchmark_task().options`. Apply them where the configuration is taken, so no caller changes. Say each one where it is read, with the value the code has for it (`vexsim::setting`), and the app offers them as a form and a sweep offers them to vary.
 5. **Let the run choose** what a person would choose on the screen.
 6. **Seed random numbers** from `VEXSIM_SEED`.
 7. **Run a benchmark's task** with the library's own motion (`vexsim::benchmark_task()`), called first in `autonomous()`.
 8. **Describe the robot** in a robot file, keep saved runs and sweeps in `.vexsim/`, and scenarios beside them.
-9. **Run a route where a routine runs:** call `vexsim::run_route()` there; it runs the route the maker is trying and says whether there was one. A library whose calls vexsim's route runner knows (LemLib's, FBLib's) gets the maker; another would need its part of the runner (`vexsim/bridge/cpp/route/`, 190 lines for FBLib) and its motions in `vexsim/app/routes.py`.
+9. **Run a route where a routine runs:** call `vexsim::run_route()` there; it runs the route the maker is trying and says whether there was one. A library whose calls vexsim's route runner knows (LemLib's, FBLib's) gets the maker; another would need its part of the runner (`vexsim/bridge/cpp/route/`, 210 lines for FBLib) and its motions in `vexsim/app/routes.py`.
 10. **Log the localizer** in a format vexsim reads (1239E's MCL log: `vexsim/mcllog.py` has it line by line), and give the code a way to start localizing in driver control where the run put the robot (`VEXSIM_START`), so real logs replay through it.
 
-A stand-in `vexsim/sim.hpp` that records the calls lets the library test all of this in its own tests, with no vexsim installed: FBLib's `tests/fakepros/vexsim/sim.hpp` is 115 lines.
+A stand-in `vexsim/sim.hpp` that records the calls lets the library test all of this in its own tests, with no vexsim installed: FBLib's `tests/fakepros/vexsim/sim.hpp` is 170 lines.
 
 ## Limits
 
