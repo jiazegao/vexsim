@@ -316,6 +316,28 @@ def test_a_controller_that_reports_done_while_moving_is_flagged(tmp_path, capsys
     assert new <= set(rows[0])
 
 
+def test_a_turns_table_has_its_heading_error_and_time(tmp_path, capsys):
+    """A turn has nowhere to drive to: the command prints its heading error and how long it
+    took, where other tasks have the position error and the estimate's."""
+    data = copy.deepcopy(load_yaml_file(POSE))
+    data.update(
+        name="Turn",
+        robot=str(SCENARIO_DIR / ".." / "robots" / "full_omni_6m.yaml"),
+        task={"type": "turn_to_heading", "heading": 90},
+        localizers=["tracking wheels + IMU"],
+        controllers=[{"name": "turn", "kind": "turn_pid"}],
+        disturbances=[],
+    )
+    scenario = tmp_path / "turn.yaml"
+    scenario.write_text(json.dumps(data))
+    args = ["bench", str(scenario), "--seeds", "1", "--workers", "1", "--no-worst"]
+    assert main([*args, "--out", str(tmp_path / "out")]) == 0
+    printed = capsys.readouterr().out
+    assert "success  heading error mean/p95  time mean/p95" in printed
+    row = next(line for line in printed.splitlines() if "tracking wheels + IMU / turn" in line)
+    assert "deg" in row and row.rstrip().endswith("s")
+
+
 # --- runner, report, CLI ----
 
 

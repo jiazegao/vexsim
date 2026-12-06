@@ -305,10 +305,13 @@ def ending_notes(summary: list[dict]) -> list[str]:
     ):
         if which(key):
             notes.append(f"{what}: {which(key)} trials")
+    said = []
     for entry in summary:
         if entry.get("reported"):
             words = ", ".join(f"{word} {count}" for word, count in entry["reported"].items())
-            notes.append(f"{entry['localizer']} / {entry['controller']}'s own code says: {words}")
+            said.append(f"{entry['controller']}: {words}")
+    if said:
+        notes.append("how the robot code says its motion ended: " + "; ".join(said))
     return notes
 
 

@@ -50,15 +50,24 @@ def cmd_bench(args: argparse.Namespace) -> int:
     )
     print(f"  assuming {describe_assumptions(result.assumes)} (not measured on a robot)")
     width = max(len(f"{e['localizer']} / {e['controller']}") for e in result.summary())
-    print(
-        f"  {'localizer / controller':<{width}}  success  final error mean/p95  loc error mean/p95"
+    # a turn's result is its heading, and how long it took: it has nowhere to drive to
+    turn = result.loaded.scenario.task.type == "turn_to_heading"
+    columns = "heading error mean/p95  time mean/p95" if turn else (
+        "final error mean/p95  loc error mean/p95"
     )
+    print(f"  {'localizer / controller':<{width}}  success  {columns}")
     for e in result.summary():
         label = f"{e['localizer']} / {e['controller']}"
-        fe, le = e["final_error_in"], e["loc_error_final_in"]
+        if turn:
+            first, second = e["final_heading_error_deg"], e["completion_time_s"]
+            units = ("deg", "s")
+        else:
+            first, second = e["final_error_in"], e["loc_error_final_in"]
+            units = ("in", "in")
         print(
             f"  {label:<{width}}  {e['success_rate'] * 100:6.0f}%  "
-            f"{fe['mean']:7.2f} / {fe['p95']:5.2f} in    {le['mean']:6.2f} / {le['p95']:5.2f} in"
+            f"{first['mean']:7.2f} / {first['p95']:5.2f} {units[0]:<3}   "
+            f"{second['mean']:6.2f} / {second['p95']:5.2f} {units[1]}"
         )
     for line in ending_notes(result.summary()):
         print(f"  note: {line}")
