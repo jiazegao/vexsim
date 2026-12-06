@@ -179,13 +179,57 @@ def plan_path(
     the robot faces (backwards: the way it faces away from), bends through each point as a
     Catmull-Rom curve does, and ends facing ``end_heading`` (the robot's, radians) or, if
     None, the way the last stretch goes. At most ``speed`` in/s."""
+    path = _path(x, y, heading, points, forwards, end_heading)
+    return _profile(path, forwards, speed, limits, dt)
+
+
+def path_poses(
+    x: float,
+    y: float,
+    heading: float,
+    points: Sequence[tuple[float, float]],
+    end_heading: float | None = None,
+    spacing: float = 0.5,
+) -> list[tuple[float, float, float]]:
+    """The same path (``plan_path``'s, driven forwards) as poses a fixed way apart along it:
+    x, y and the way the path goes there (radians counter-clockwise from +x), about every
+    ``spacing`` inches, the first where it starts and the last where it ends. What a library
+    that follows a list of poses takes (FBLib's moveRAMSETE)."""
+    path = _path(x, y, heading, points, True, end_heading)
+    total = path[-1].s
+    count = max(1, int(round(total / spacing))) if total > 1e-9 else 0
+    poses = []
+    j = 1
+    for k in range(count + 1):
+        s = total * k / count if count else 0.0
+        while j < len(path) - 1 and path[j].s < s:
+            j += 1
+        p, q = (path[j - 1], path[j]) if len(path) > 1 else (path[0], path[0])
+        ds = q.s - p.s
+        f = (s - p.s) / ds if ds > 1e-12 else 0.0
+        f = max(0.0, min(1.0, f))
+        poses.append(
+            (p.x + f * (q.x - p.x), p.y + f * (q.y - p.y), p.heading + f * (q.heading - p.heading))
+        )
+    return poses
+
+
+def _path(
+    x: float,
+    y: float,
+    heading: float,
+    points: Sequence[tuple[float, float]],
+    forwards: bool,
+    end_heading: float | None,
+) -> list[_Sample]:
+    """The path's samples, about STEP inches apart (see ``plan_path``)."""
     q = [(x, y)]
     for p in points:
         if _distance(q[-1][0], q[-1][1], p[0], p[1]) > 1e-6:
             q.append((float(p[0]), float(p[1])))
     travel = heading + (0.0 if forwards else PI)
     if len(q) < 2:
-        return _profile([_Sample(0.0, x, y, travel, 0.0)], forwards, speed, limits, dt)
+        return [_Sample(0.0, x, y, travel, 0.0)]
     m = len(q) - 1
     first = _distance(q[0][0], q[0][1], q[1][0], q[1][1])
     tangent = [(math.cos(travel) * first, math.sin(travel) * first)]
@@ -223,4 +267,4 @@ def plan_path(
                 s += _distance(path[-1].x, path[-1].y, px, py)
             path.append(_Sample(s, px, py, h, bend))
             previous = h
-    return _profile(path, forwards, speed, limits, dt)
+    return path

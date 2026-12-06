@@ -458,6 +458,93 @@ def test_a_route_exports_as_a_routine_its_selector_runs(tmp_path, in_cache, samp
         assert row["ended_s"] == pytest.approx(step["ended_s"], abs=0.05)
 
 
+# A path for FBLib's RAMSETE, with what the simulated robot needs to settle on its end: a
+# gentler stop than FBLib's 100 in/s^2, harder steering, and tolerances it can meet
+A_PATH = """\
+version: 1
+name: A path
+library: fblib
+robot: ../sim/robot.yaml
+field: ../sim/field.yaml
+start: [48, -40, 270]
+steps:
+  - {move_ramsete: [[24, -28], [0, -44]], timeout: 5000, max_speed: 90, max_accel: 50, b_bar: 4,
+     tolerance: 2, heading_tolerance: 5}
+  - {turn_to_heading: 0, timeout: 1000}
+"""
+PATH_CALL = (
+    "::robot::chassis.moveRAMSETE(a_path_path_1, 5000, {.bBar = 4, .maxSpeed = 90, "
+    ".targetTolerance = 2, .headingTolerance = 5, .maxAccel = 50});"
+)
+
+
+def test_a_path_is_written_out_and_fblibs_ramsete_follows_it(tmp_path, in_cache):
+    """FBLib's moveRAMSETE takes the poses of a path. A route's move_ramsete step names the
+    points its path goes through: vexsim writes the path out (app/routeplan.py), the route's
+    run follows those poses, FBLib's dry run of them is the plan, and the export writes the
+    same poses above the routine, which follows them from the selector."""
+    project = tmp_path / "FBLib"
+    skip = shutil.ignore_patterns(".git", "bin", ".d", "firmware", "tests", "build")
+    shutil.copytree(FBLIB, project, ignore=skip)
+    route = project / "routes" / "a_path.yaml"
+    route.write_text(A_PATH)
+    checked = load_route(route)
+    assert checked.ok and not checked.issues, checked.issues
+    poses = checked.paths[0]
+    assert poses[0] == (48.0, -40.0, 3.1416) and poses[-1][:2] == (0.0, -44.0)
+
+    def off_the_path(x: float, y: float) -> float:
+        return min(math.hypot(x - px, y - py) for px, py, _ in poses)
+
+    with in_cache():
+        ran = run_route(route, noise="ideal", log=None)
+        assert ran["error"] is None and ran["finished"], ran["error"]
+        step, plan = ran["steps"][0], ran["plan"]["steps"][0]
+        # FBLib's own dry run of the poses settles on the path's end, the way it goes there
+        assert plan["result"] == "settled"
+        assert math.hypot(plan["pose"][0], plan["pose"][1] + 44) < 2.05
+        assert abs(plan["pose"][2] - 236.31) < 5.05
+        assert max(off_the_path(x, y) for x, y in ran["plan"]["path"][:-40]) < 1.5
+        # the simulated robot follows it (wide of it in its tightest bend) to its end
+        assert step["result"] in ("settled", "stopped", "stalled", "timeout")
+        assert math.hypot(step["pose"][0], step["pose"][1] + 44) < 4
+        driven = [(x, y) for t, x, y, _ in ran["path"] if t <= step["ended_s"]]
+        assert max(off_the_path(x, y) for x, y in driven) < 4
+
+        done = export(project)
+        assert ("a_path", "routes/a_path.yaml") in [(r.name, r.route) for r in done.routines]
+        source = (project / GENERATED).read_text()
+        assert "static const std::vector<FBLIB::Pose> a_path_path_1 = {" in source
+        assert "    {48.00f, -40.00f, 3.1416f}, {" in source
+        assert "    " + PATH_CALL in source.splitlines()
+
+        given = route_defaults(str(route))
+        spec = RunSpec(
+            robot=given["robot"], program=given["program"], field=given["field"],
+            start=given["start"], seed=0, noise="ideal", env={"FBLIB_AUTON": "A path"},
+        )  # fmt: skip
+        prepared = check(spec)
+        make_program, mode = program_factory(prepared, build_run(prepared, log=None))
+        sim = simulation_factory(prepared, make_program, mode, echo=None, drawings=False)()
+        try:
+            assert run_to_the_end(sim, 40)
+        finally:
+            sim.close()
+    rows = sim.motions.rows()
+    assert [row["name"] for row in rows] == ["moveRAMSETE", "turnToHeading"]
+    # FBLib aims a path at its last pose, the way it goes there: the route's step, as written out
+    target = rows[0]["target"]
+    assert (target["x"], target["y"]) == (0.0, -44.0)
+    assert target["theta"] == pytest.approx(236.31, abs=0.01)
+    assert (target["tolerance_in"], target["tolerance_deg"]) == (2.0, 5.0)
+    # and the routine drives the route's path: the two runs are within an inch of each other
+    # all the way (how the motion ends, once it is by the path's end, is another matter: a
+    # few ms decide between "settled", "stopped" and "stalled")
+    assert rows[0]["error_in"] < 4
+    x, y = rows[0]["pose"][:2]
+    assert math.hypot(x - step["pose"][0], y - step["pose"][1]) < 2
+
+
 def test_the_route_commands_show_fblibs_plan_and_what_an_export_writes(in_cache, capsys, sample):
     with in_cache():
         assert main(["route", "check", str(FBLIB / SAMPLE)]) == 0

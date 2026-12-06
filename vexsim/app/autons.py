@@ -11,7 +11,9 @@ A project that holds FBLib (github.com/jiazegao/FBLib) has its routes exported a
 routines: ``src/vexsim_autons.cpp`` and a header of its own, ``include/vexsim_autons.hpp``,
 both written whole, with the routines in a namespace and one function that registers each
 with FBLib's selector under its route's name (``vexsim_routes::registerRoutes(selector)``,
-which the program calls in initialize())."""
+which the program calls in initialize()). A route's RAMSETE path is written out above its
+routine as the poses FBLib follows (app/routeplan.py), the same ones its run in the simulator
+followed."""
 
 from __future__ import annotations
 
@@ -153,7 +155,8 @@ def plan_export(project: str | os.PathLike[str]) -> Export:
     before = header.read_text(encoding="utf-8") if header.is_file() else None
     # (FBLib's routines are in a namespace of vexsim's own, where no name is taken)
     theirs = set() if fblib else _names_taken(project, before)
-    exported: list[tuple[Routine, Route, object, object]] = []
+    # (each with its route, its functions, its drive model, and its paths written out)
+    exported: list[tuple[Routine, Route, object, object, dict]] = []
     for path in files:
         rel = path.relative_to(project).as_posix()
         checked = load_route(path)
@@ -188,7 +191,7 @@ def plan_export(project: str | os.PathLike[str]) -> Export:
             continue
         routine = Routine(name, rel, checked.route.start)
         plan.routines.append(routine)
-        exported.append((routine, checked.route, checked.functions, checked.drive))
+        exported.append((routine, checked.route, checked.functions, checked.drive, checked.paths))
     if not exported and not emptied:
         raise ExportError("no route can be exported: " + "; ".join(plan.left_out))
     source = project / GENERATED
@@ -206,7 +209,7 @@ def plan_export(project: str | os.PathLike[str]) -> Export:
         return plan
     plan.files.append(FileChange(GENERATED, written, generated_source(project, exported, chassis)))
     plan.files.append(FileChange(AUTON_HEADER, before, declarations(before, plan.routines)))
-    if any(route.own_motions for _, route, _, _ in exported):
+    if any(route.own_motions for _, route, *_ in exported):
         _library(plan)
     if before is None:
         plan.notes.append(
@@ -254,10 +257,10 @@ def _library(plan: Export) -> None:
 
 def generated_source(project: Path, exported: list, chassis) -> str:
     """``src/vexsim_autons.cpp``: each route as a routine, the headers its calls need."""
-    headers = list(dict.fromkeys(h for _, route, _, _ in exported for h in route.functions))
+    headers = list(dict.fromkeys(h for _, route, *_ in exported for h in route.functions))
     if chassis.header:
         headers.append(chassis.file)
-    own = any(route.own_motions for _, route, _, _ in exported)
+    own = any(route.own_motions for _, route, *_ in exported)
     includes = (["main.h"] if (project / "include" / "main.h").is_file() else []) + [
         "lemlib/api.hpp",
         *(["vexsim/motions.hpp"] if own else []),
@@ -276,7 +279,7 @@ def generated_source(project: Path, exported: list, chassis) -> str:
         for space in reversed(scope):
             text = f"namespace {space} {{ {text} }}"
         lines.append(text)
-    for routine, route, functions, drive in exported:
+    for routine, route, functions, drive, _ in exported:
         lines += ["", *routine_source(routine, route, functions, chassis.name, drive)]
     return "\n".join(lines) + "\n"
 
@@ -306,8 +309,9 @@ def routine_source(
     ]
 
 
-def step_call(step: Step, functions, chassis: str) -> str:
-    """A step as the C++ call the route runner makes for it."""
+def step_call(step: Step, functions, chassis: str, path: str | None = None) -> str:
+    """A step as the C++ call the route runner makes for it. ``path``: the name of the
+    written-out poses an FBLib RAMSETE step follows (``fblib_source`` defines them)."""
     fblib = step.library == FBLIB.key
     if step.kind == "wait":
         return f"{'wait' if fblib else 'pros::delay'}({_number(step.target[0])});"
@@ -328,6 +332,10 @@ def step_call(step: Step, functions, chassis: str) -> str:
     args = [_number(v) for v in step.target]
     if step.kind == "ramsete":  # a std::vector<vexsim::Waypoint>
         args = ["{" + ", ".join(f"{{{_number(x)}, {_number(y)}}}" for x, y in step.points) + "}"]
+    elif fblib and motion.shape == "path":  # a std::vector<FBLIB::Pose>, written out
+        if path is None:
+            raise ValueError("an FBLib RAMSETE step's call needs its written-out path's name")
+        args = [path]
     if motion.swing:
         enum = "FBLIB::SwingSide" if fblib else "lemlib::DriveSide"
         args.append(f"{enum}::{library.sides[step.side]}")
@@ -336,7 +344,7 @@ def step_call(step: Step, functions, chassis: str) -> str:
     params = [  # designated initializers, in the order the library's params struct has them
         f".{option.field} = {_option(name, given[name], library)}"
         for name, option in library.options.items()
-        if name in given
+        if name in given and option.field
     ]
     # the call goes on at once, or waits: written only where it isn't the library's way
     other = step.is_async != library.async_default
@@ -397,7 +405,7 @@ def fblib_header(exported: list) -> str:
 def fblib_source(project: Path, exported: list, chassis) -> str:
     """``src/vexsim_autons.cpp`` for a project that holds FBLib: each route as a routine, as
     the route runner makes its calls (bridge/cpp/route/fblib.cpp), and their registration."""
-    headers = list(dict.fromkeys(h for _, route, _, _ in exported for h in route.functions))
+    headers = list(dict.fromkeys(h for _, route, *_ in exported for h in route.functions))
     if chassis.header:
         headers.append(chassis.file)
     includes = (["main.h"] if (project / "include" / "main.h").is_file() else []) + [
@@ -411,6 +419,7 @@ def fblib_source(project: Path, exported: list, chassis) -> str:
         f"// routine, declared in {FBLIB_HEADER}. vexsim rewrites this file whole when the",
         "// routes are exported again: change the routes, not this file.",
         "#include <cstdint>",
+        *(["#include <vector>"] if any(paths for *_, paths in exported) else []),
         *(f'#include "{h}"' for h in dict.fromkeys(includes)),
     ]
     if not chassis.header:
@@ -420,7 +429,7 @@ def fblib_source(project: Path, exported: list, chassis) -> str:
             text = f"namespace {space} {{ {text} }}"
         lines.append(text)
     lines += ["", f"namespace {NAMESPACE} {{"]
-    if any(step.kind == "wait" for _, route, _, _ in exported for step in route.steps):
+    if any(step.kind == "wait" for _, route, *_ in exported for step in route.steps):
         lines += [
             "",
             "namespace {",
@@ -431,12 +440,15 @@ def fblib_source(project: Path, exported: list, chassis) -> str:
             "}",
             "}  // namespace",
         ]
-    for routine, route, functions, _ in exported:
+    for routine, route, functions, _, paths in exported:
         x, y, theta = (_number(v) for v in route.start)
+        named = {k: f"{routine.name}_path_{k + 1}" for k in paths}
         body = [
             f"{name}.setPose({{{x}, {y}, FBLIB::vexToStdRad({theta})}});",
-            *(step_call(step, functions, name) for step in route.steps),
+            *(step_call(step, functions, name, named.get(k)) for k, step in enumerate(route.steps)),
         ]
+        for k in paths:
+            lines += ["", *path_source(named[k], route, k, paths[k])]
         lines += [
             "",
             f"// {route.name} ({routine.route})",
@@ -457,6 +469,30 @@ def fblib_source(project: Path, exported: list, chassis) -> str:
         f"}}  // namespace {NAMESPACE}",
     ]
     return "\n".join(lines) + "\n"
+
+
+POSES_A_LINE = 3
+
+
+def path_source(name: str, route: Route, index: int, poses: list) -> list[str]:
+    """A RAMSETE step's path written out as the poses FBLib follows: a constant the routine
+    passes to moveRAMSETE."""
+    from vexsim.app.routeplan import PATH_SPACING_IN, pose_text
+
+    step = route.steps[index]
+    through = ", ".join(f"({_number(x)}, {_number(y)})" for x, y in step.points)
+    start = "its start" if index == 0 else f"step {index}'s end"
+    lines = [
+        f"// {route.name}, step {index + 1}: from {start} through {through}, a pose about each",
+        f"// {_number(PATH_SPACING_IN)} in of the path: x, y (in) and the way the path goes there",
+        "// (radians counter-clockwise from +x)",
+        f"static const std::vector<FBLIB::Pose> {name} = {{",
+    ]
+    texts = ["{" + ", ".join(f"{v}f" for v in pose_text(pose)) + "}" for pose in poses]
+    for at in range(0, len(texts), POSES_A_LINE):
+        lines.append(INDENT + ", ".join(texts[at : at + POSES_A_LINE]) + ",")
+    lines.append("};")
+    return lines
 
 
 def _quoted(text: str) -> str:

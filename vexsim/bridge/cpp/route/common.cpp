@@ -12,6 +12,7 @@
 //   N turn_to_heading THETA TIMEOUT ...      after it), timeout, options and async
 //   N move_arc RADIUS DEGREES TIMEOUT ...    vexsim's own motions (vexsim/motions.hpp)
 //   N ramsete X1 Y1 X2 Y2... TIMEOUT ...
+//   N move_ramsete X1 Y1 T1 X2 Y2 T2... TIMEOUT ...   FBLib's path, written out: its poses
 //   N call NAME [ARGUMENT]...                one of the team's functions
 //   N wait MS | N wait_until DISTANCE | N wait_until_done
 //
@@ -163,10 +164,16 @@ bool read(const char* path, Route& route, std::string& why) {
 		why = std::string("can't open ") + (path ? path : "the route");
 		return false;
 	}
-	char line[4096];
 	bool header = false;
-	while (std::fgets(line, sizeof line, file)) {
-		std::vector<std::string> words = split(line);
+	std::string line;  // (a written-out path's line is as long as its path)
+	char part[4096];
+	while (std::fgets(part, sizeof part, file)) {
+		line += part;
+		if (line.empty() || line.back() != '\n') {
+			if (!std::feof(file)) continue;  // the rest of the line is still to come
+		}
+		std::vector<std::string> words = split(line.c_str());
+		line.clear();
 		if (words.empty()) continue;
 		if (!header) {
 			header = words.size() == 2 && words[0] == "vexsim-route" && words[1] == "1";

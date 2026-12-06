@@ -25,7 +25,7 @@ from vexsim.app.autons import (
     plan_export,
     routine_name,
 )
-from vexsim.app.routes import run_route
+from vexsim.app.routes import load_route, run_route, runner_input
 from vexsim.bridge.routines import AUTON_HEADER, find_routines
 from vexsim.cli import main
 
@@ -285,6 +285,49 @@ def test_an_exported_route_builds_is_listed_and_runs_where_the_route_ran(
 
 
 # --- a project that holds FBLib: its routes as FBLib routines (PLAN.md 26.5) -------------------
+
+
+def test_an_fblib_path_is_exported_as_the_poses_its_run_followed(tmp_path):
+    """FBLib's moveRAMSETE takes a list of poses: the export writes the path out above its
+    routine, the numbers the route's runner read (app/routeplan.py)."""
+    project = fblib_project(tmp_path)
+    steps = """\
+  - {move_to_point: [-48, -18], timeout: 1500}
+  - {move_ramsete: [[-47, -15]], timeout: 3000, max_speed: 90, max_accel: 50, b_bar: 4,
+     end_heading: 45, velocity_profile: false}
+  - {wait: 100}
+  - {move_ramsete: [[-40, -10]], timeout: 2000, async: true}
+"""
+    path = route_file(project, FB_HEAD.replace("Test route", "Curve") + steps, "curve.yaml")
+    plan = plan_export(project)
+    source = plan.files[0].after
+    assert "#include <cstdint>\n#include <vector>\n" in source
+    lines = source.splitlines()
+    at = lines.index("// Curve, step 2: from step 1's end through (-47, -15), a pose about each")
+    assert lines[at + 1 : at + 4] == [
+        "// 0.5 in of the path: x, y (in) and the way the path goes there",
+        "// (radians counter-clockwise from +x)",
+        "static const std::vector<FBLIB::Pose> curve_path_2 = {",
+    ]
+    end = lines.index("};", at)
+    written = " ".join(lines[at + 4 : end]).replace("{", "").replace("},", "").replace("f", "")
+    numbers = [float(v) for v in written.replace(",", " ").split()]
+    checked = load_route(path)
+    assert numbers == [v for pose in checked.paths[1] for v in pose]  # what its run follows
+    assert lines[at + 4].startswith("    {-48.00f, -18.00f, 1.5708f}, {")
+    assert lines[end - 1].endswith("{-47.00f, -15.00f, 0.7854f},")  # facing 45, as it says
+    # the calls: the path by its name, the options its params struct has, in its order
+    assert (
+        "    ::robot::chassis.moveRAMSETE(curve_path_2, 3000, {.bBar = 4, .maxSpeed = 90, "
+        ".useVelocityProfile = false, .maxAccel = 50});"
+    ) in lines
+    assert "    ::robot::chassis.moveRAMSETE(curve_path_4, 2000, {}, true);" in lines
+    assert lines.index("static const std::vector<FBLIB::Pose> curve_path_4 = {") < lines.index(
+        "void curve() {"
+    )
+    # the route's runner reads the same numbers
+    words = runner_input(checked.route, checked.functions, None, checked.paths).splitlines()[3]
+    assert [float(w) for w in words.split()[2 : 2 + len(numbers)]] == numbers
 
 
 def test_an_fblib_projects_routes_are_fblib_routines_its_selector_can_list(tmp_path):

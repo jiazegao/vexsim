@@ -102,6 +102,22 @@ const char* run_step(const Step& s, FBLIB::Chassis& c, bool plan) {
 		set(s, "lead", p.lead);
 		set(s, "lead_decay", p.leadDecay);
 		c.moveBoomerang(number(0), number(1), number(2), number(3), p, go_on);
+	} else if (s.kind == "move_ramsete") {
+		// the path written out (app/routeplan.py): x y theta for each pose, then the timeout;
+		// read as the floats an export's literals are
+		if (s.words.size() < 4 || s.words.size() % 3 != 1) return "its path isn't written out as poses";
+		std::vector<FBLIB::Pose> path;
+		auto word = [&s](std::size_t i) { return std::strtof(s.words[i].c_str(), nullptr); };
+		for (std::size_t k = 0; k + 3 < s.words.size(); k += 3) path.push_back({word(k), word(k + 1), word(k + 2)});
+		FBLIB::RAMSETEParams p;
+		set(s, "b_bar", p.bBar);
+		set(s, "zeta", p.zeta);
+		speeds(s, p);
+		set(s, "heading_tolerance", p.headingTolerance);
+		set(s, "lookahead", p.lookaheadDist);
+		set(s, "velocity_profile", p.useVelocityProfile);
+		set(s, "max_accel", p.maxAccel);
+		c.moveRAMSETE(path, number(s.words.size() - 1), p, go_on);
 	} else {
 		return "this runner doesn't know that kind of step";
 	}

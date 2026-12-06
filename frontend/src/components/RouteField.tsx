@@ -282,10 +282,10 @@ export function RouteField(props: {
         ctx.stroke();
       }
       if (turnsTo(step) && planned) drawHandle(planned.pose, drag?.grip.kind === "heading");
-      if (step?.kind === "ramsete" && index !== null) {
-        // its points, joined from where it sets off, to drag
+      if (step && infoOf(step)?.target === "path" && index !== null) {
+        // its points, joined from where it sets off (where its planned path starts), to drag
         const points = pointsOf(step);
-        const setOff = index === 0 ? p.start : p.planned[index - 1]?.pose;
+        const setOff = planned?.path[0] ?? (index === 0 ? p.start : p.planned[index - 1]?.pose);
         if (setOff) line([[setOff[0], setOff[1]], ...points], withAlpha(colors.focus, 0.6), 1, [3, 3]);
         points.forEach((point, k) => {
           const [wx, wy] = toScreen(v, point[0], point[1]);
@@ -396,7 +396,7 @@ export function RouteField(props: {
         const step = p.steps[index];
         const planned = p.planned[index];
         if (planned && turnsTo(step) && near(px, py, handleAt(planned.pose), HANDLE_PX + 4)) return { kind: "heading", index };
-        if (step?.kind === "ramsete") {
+        if (step && infoOf(step)?.target === "path") {
           const points = pointsOf(step);
           for (let k = points.length - 1; k >= 0; k--) if (near(px, py, points[k], HANDLE_PX + 4)) return { kind: "waypoint", index, point: k };
         }
@@ -534,7 +534,7 @@ export function RouteField(props: {
     <div className="diagram route-field" ref={box} data-testid="route-field">
       <canvas ref={canvas} tabIndex={0} aria-label="The route on its field: drag the start, and the selected step's target, heading or points" data-testid="route-canvas" />
       <div className="readout-tip" ref={readout} hidden aria-live="polite" data-testid="route-drag-readout" />
-      {p.tool && <div className="hint">Click the field to add {p.tool === "ramsete" ? "a RAMSETE path to" : (p.toolTitle ?? p.tool).toLowerCase()} there (Esc: done)</div>}
+      {p.tool && <div className="hint">Click the field to add {p.tool === "ramsete" || p.tool === "move_ramsete" ? "a RAMSETE path to" : (p.toolTitle ?? p.tool).toLowerCase()} there (Esc: done)</div>}
       {!p.preview && <div className="hint">The robot or field doesn't read: fix the route's robot and field</div>}
     </div>
   );

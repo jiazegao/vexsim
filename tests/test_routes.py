@@ -11,12 +11,14 @@ from __future__ import annotations
 import json
 import math
 import shutil
+from itertools import pairwise
 from pathlib import Path
 
 import pytest
 import yaml
 
 from tests.conftest import ROOT
+from vexsim.app.routeplan import PATH_SPACING_IN, plan, route_paths
 from vexsim.app.routes import (
     FBLIB,
     KINDS,
@@ -32,7 +34,7 @@ from vexsim.app.routes import (
 )
 from vexsim.app.runspec import RunError, RunSpec, check
 from vexsim.app.workspace import Workspace
-from vexsim.bridge.functions import Hint, find_functions
+from vexsim.bridge.functions import Function, Functions, Hint, Param, find_functions
 from vexsim.bridge.runner import (
     Chassis,
     RouteRecord,
@@ -928,7 +930,7 @@ def test_each_library_has_its_own_motions_and_words():
     assert problems("  - {move_to_pose: [0, 0, 0], timeout: 900}\n") == [
         "steps[0]: move_to_pose is one of LemLib's motions, and this route's are FBLib's "
         "(move_to_point, move_distance, turn_to_heading, turn_to_point, swing_to_heading, "
-        "move_arc, move_boomerang)"
+        "move_arc, move_boomerang, move_ramsete)"
     ]
     assert "one of FBLib's motions, and this route's are LemLib's" in problems(
         "  - {move_boomerang: [0, 0, 0], timeout: 900}\n", "lemlib"
@@ -1062,6 +1064,131 @@ def test_an_fblib_route_mirrors_its_arcs_and_offsets(tmp_path):
         {"swing_to_heading": 270, "locked_side": "right", "timeout": 900},
         {"move_boomerang": [-12, 12, 90], "timeout": 2500},
     ]
+
+
+PLANNED = """\
+start: [48, -40, 270]
+steps:
+  - {move_to_point: [24, -40], timeout: 1000}
+  - {move_to_point: [36, -28], timeout: 1000, forwards: false}
+  - {move_distance: -6, timeout: 1000}
+  - {turn_to_heading: 0, timeout: 1000}
+  - {turn_to_point: [10, 10], timeout: 1000, offset: 180}
+  - {swing_to_heading: 90, locked_side: right, timeout: 1000, direction: cw}
+  - {move_arc: [20, 0, 18], timeout: 1000}
+  - {move_boomerang: [0, 24, 300], timeout: 1000}
+  - {call: moveForward, args: {inches: 5}}
+  - {call: turnBy}
+  - {move_ramsete: [[-24, 36], [-40, 12]], timeout: 3000, end_heading: 180}
+  - {wait: 100}
+  - {call: unknown}
+  - {move_ramsete: [[-20, -10]], timeout: 3000}
+"""
+
+
+def test_an_fblib_route_plans_its_ends_as_the_maker_does():
+    """The targets' geometry, step for step as frontend/src/route.ts has it (its test holds
+    it to these numbers too): an FBLib path is written out from where this plan has the step
+    before it end, and drawn in the maker from where that one does."""
+    data = yaml.safe_load("version: 1\nname: Plan\nlibrary: fblib\nrobot: r.yaml\n" + PLANNED)
+    route, issues = read_route(data)
+    assert route is not None, issues
+    number = Param("inches", "float", "number")
+    functions = Functions(
+        functions=[
+            Function("moveForward", "h.hpp", 1, (number,), hint=Hint("drive", ("inches",))),
+            Function(
+                "turnBy", "h.hpp", 2, (Param("degrees", "float", "number", default="30"),),
+                hint=Hint("turn_by", ("degrees",)),
+            ),
+            Function("unknown", "h.hpp", 3),  # (nothing says how it moves the robot: it stays)
+        ]
+    )  # fmt: skip
+    ends = plan(route, functions, 10.4)
+    assert [[round(v, 6) + 0.0 for v in end] for end in ends] == [
+        [24, -40, 270], [36, -28, 225], [40.242641, -23.757359, 225],
+        [40.242641, -23.757359, 0], [40.242641, -23.757359, 138.143382],
+        [36.369592, -22.027157, 90], [20, 0, 273.71222], [0, 24, 300], [-4.330127, 26.5, 300],
+        [-4.330127, 26.5, 330], [-40, 12, 180], [-40, 12, 180], [-40, 12, 180],
+        [-20, -10, 137.726311],
+    ]  # fmt: skip
+    # its two paths written out: from where the step before each ends, facing as the robot does
+    paths = route_paths(route, functions, 10.4)
+    assert sorted(paths) == [10, 13]
+    first, second = paths[10], paths[13]
+    assert first[0] == (-4.33, 26.5, 2.0944)  # (facing 330: 120 degrees counter-clockwise of +x)
+    assert first[-1] == (-40.0, 12.0, -1.5708)  # ends facing 180, as it says: -y
+    assert second[0] == first[-1] and second[-1] == (-20.0, -10.0, -0.833)
+    for poses in (first, second):  # a pose about each half inch, each the way the path goes
+        gaps = [math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in pairwise(poses)]
+        assert max(gaps) < PATH_SPACING_IN + 0.02 and min(gaps) > PATH_SPACING_IN - 0.05
+        for a, b in pairwise(poses[2:-2]):
+            along = math.atan2(b[1] - a[1], b[0] - a[0])
+            between = a[2] + math.remainder(b[2] - a[2], math.tau) / 2  # (-pi and pi are one)
+            assert abs(math.remainder(along - between, math.tau)) < 0.05
+    assert len(first) == 108 and len(second) == 62
+    assert route_paths(read_route({**data, "library": "lemlib", "steps": []})[0]) == {}
+
+
+def test_an_fblib_path_is_read_checked_and_written_out_for_its_runner(tmp_path):
+    def problems(steps: str) -> list[str]:
+        data = yaml.safe_load(FB_HEAD + steps)
+        return [f"{i.location}: {i.message}" for i in read_route(data, partial=True)[1]]
+
+    assert problems("  - {move_ramsete: [24, 24], timeout: 900}\n") == [
+        "steps[0].move_ramsete[0]: must be a point: [x, y] (inches)",
+        "steps[0].move_ramsete[1]: must be a point: [x, y] (inches)",
+    ]
+    assert problems("  - {move_ramsete: [[0, 0]], timeout: 900, zeta: 1, b_bar: 0}\n") == [
+        "steps[0].b_bar: must be more than 0",
+        "steps[0].zeta: must be more than 0 and less than 1",
+    ]
+    assert problems("  - {move_ramsete: [[0, 0]], timeout: 900, forwards: false}\n")[0].startswith(
+        "steps[0].forwards: unknown key 'forwards'"
+    )  # (FBLib's RAMSETE drives forwards)
+    assert problems("  - {move_ramsete: [[0, 0]], timeout: 9, velocity_profile: 1}\n") == [
+        "steps[0].velocity_profile: must be true or false"
+    ]
+    project = fblib_project(tmp_path)
+    steps = """\
+  - {move_to_point: [-48, 0], timeout: 1500}
+  - {move_ramsete: [[-36, 20], [-12, 20]], timeout: 3000, max_speed: 90, max_accel: 50,
+     b_bar: 4, end_heading: 90, velocity_profile: false, async: true}
+  - {move_ramsete: [[-12, 20]], timeout: 1000}
+"""
+    checked = load_route(route_file(project, FB_HEAD + steps))
+    assert checked.ok, checked.issues
+    route = checked.route
+    assert [w.message for w in checked.issues] == [
+        "the path goes nowhere: its points are where the robot is planned to be already"
+    ]
+    assert label(route.steps[1]) == (
+        "move_ramsete (-36, 20) (-12, 20) b_bar 4 max_speed 90 velocity_profile false "
+        "max_accel 50 end_heading 90 async"
+    )
+    target = step_target(route.steps[1]).row()
+    assert (target["x"], target["y"], target["theta"]) == (-12.0, 20.0, 90.0)
+    poses = checked.paths[1]
+    assert poses[0] == (-48.0, 0.0, 1.5708)  # from the move's end, facing +y as it left it
+    assert poses[-1] == (-12.0, 20.0, 0.0) and checked.paths[2] == [(-12.0, 20.0, 0.0)]
+    lines = runner_input(route, checked.functions, None, checked.paths).splitlines()
+    words = lines[3].split()
+    # the poses, then the timeout and the options its params struct has (not the heading its
+    # path ends at: that is in the poses)
+    assert words[:5] == ["2", "move_ramsete", "-48.00", "0.00", "1.5708"]
+    assert len(words) == 2 + 3 * len(poses) + 6
+    assert words[-9:] == [
+        "-12.00", "20.00", "0.0000", "3000", "b_bar=4", "max_speed=90",
+        "velocity_profile=false", "max_accel=50", "async=true",
+    ]  # fmt: skip
+    assert lines[4] == "3 move_ramsete -12.00 20.00 0.0000 1000"
+    with pytest.raises(ValueError, match="need their poses"):
+        runner_input(route, checked.functions)
+    # mirrored: its points, and the heading it ends at
+    path = route_file(project, FB_HEAD + steps)
+    mirrored = yaml.safe_load(mirror_text(path.read_text(), path, "x")[0])
+    assert mirrored["steps"][1]["move_ramsete"] == [[36, 20], [12, 20]]
+    assert mirrored["steps"][1]["end_heading"] == 270
 
 
 def test_an_fblib_route_is_read_from_the_motions_its_library_reports():

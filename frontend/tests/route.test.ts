@@ -1,7 +1,7 @@
 import { describe as group, expect, it } from "vitest";
 import type { RouteData, RouteFunctionInfo, RouteStepData } from "../src/protocol";
 import type { RouteDriveInfo } from "../src/protocol";
-import { bearing, describe, dropEdit, infoOf, motionInfo, motionsOf, newRoutePath, newStep, numbersText, optionDefault, plan, pointsOf, relativePath, rotateAbout, routeFileName, stepValue, timeoutFor, turnAmount, withDrag, wrap360 } from "../src/route";
+import { bearing, describe, dropEdit, infoOf, motionInfo, motionsOf, newRoutePath, newStep, numbersText, optionDefault, pathLength, plan, pointsOf, relativePath, rotateAbout, routeFileName, stepValue, timeoutFor, turnAmount, withDrag, wrap360 } from "../src/route";
 
 function step(kind: string, target: number[], extra: Partial<RouteStepData> = {}): RouteStepData {
   return { kind, target, timeout: 1000, side: null, options: {}, function: null, args: {}, label: kind, ...extra };
@@ -11,7 +11,7 @@ function route(start: [number, number, number], steps: RouteStepData[]): RouteDa
   return { name: "test", start, robot: null, field: null, functions: [], steps };
 }
 
-const close = (actual: readonly number[], expected: number[]) => actual.forEach((v, i) => expect(v).toBeCloseTo(expected[i], 6));
+const close = (actual: readonly number[], expected: number[], digits = 6) => actual.forEach((v, i) => expect(v).toBeCloseTo(expected[i], digits));
 
 const MOVE_FORWARD: RouteFunctionInfo = {
   name: "moveForward",
@@ -222,13 +222,18 @@ group("a route with FBLib's motions (library: fblib)", () => {
   const fbRoute = (start: [number, number, number], steps: RouteStepData[]): RouteData => ({ ...route(start, steps), library: "fblib" });
 
   it("has FBLib's motions and not LemLib's, each with its own options", () => {
-    expect(motionsOf("fblib")).toEqual(["move_to_point", "move_distance", "turn_to_heading", "turn_to_point", "swing_to_heading", "move_arc", "move_boomerang"]);
+    expect(motionsOf("fblib")).toEqual(["move_to_point", "move_distance", "turn_to_heading", "turn_to_point", "swing_to_heading", "move_arc", "move_boomerang", "move_ramsete"]);
     expect(motionInfo("move_to_pose", "fblib")).toBeNull();
     expect(motionInfo("move_boomerang", "lemlib")).toBeNull();
     expect(motionInfo("move_arc", "fblib")?.target).toBe("arc_to"); // to a point, round a radius
     expect(motionInfo("move_arc", "lemlib")?.target).toBe("arc"); // vexsim's own: a radius and degrees
     expect(motionInfo("turn_to_point", "fblib")?.options).toEqual(["direction", "max_speed", "min_speed", "tolerance", "offset"]);
     expect(motionInfo("move_boomerang", "fblib")?.call).toBe("chassis.moveBoomerang");
+    const path = motionInfo("move_ramsete", "fblib");
+    expect([path?.target, path?.call, path?.own]).toEqual(["path", "chassis.moveRAMSETE", undefined]); // FBLib's own, not vexsim's
+    expect(path?.options).toEqual(["b_bar", "zeta", "max_speed", "min_speed", "tolerance", "heading_tolerance", "lookahead", "velocity_profile", "max_accel", "end_heading"]);
+    expect(motionInfo("ramsete", "fblib")).toBeNull(); // vexsim's own path is LemLib routes'
+    expect(optionDefault(fb("move_ramsete", [0, 0]), "max_accel")).toBe(100);
     expect(infoOf(fb("move_distance", [12]))?.target).toBe("distance");
     expect(infoOf(step("move_distance", [12]))).toBeNull(); // not one of LemLib's
     expect(optionDefault(fb("move_to_point", [0, 0]), "tolerance")).toBe(1); // inches
@@ -303,6 +308,74 @@ group("a route with FBLib's motions (library: fblib)", () => {
     expect(describe(fb("turn_to_point", [0, 24], { options: { offset: 180, tolerance: 3 } }))).toBe("Turn to face (0, 24) · within 3° · its back to it");
     expect(describe(fb("move_boomerang", [0, 48, 270], { options: { lead: 0.4 } }))).toBe("Boomerang to (0, 48) facing 270° · lead 0.4");
     expect(describe(step("move_to_point", [24, 0]))).toBe("Move to (24, 0) · async"); // LemLib's goes on at once
+  });
+
+  // The numbers are vexsim/app/routeplan.py's (which tests/test_routes.py holds to the same
+  // ones): a path of FBLib's is written out, for the run and for the export, from where that
+  // plan has the step before it end, and drawn here from where this one does
+  it("plans a route's ends as vexsim's Python does, from which an FBLib path is written out", () => {
+    const moves: RouteFunctionInfo[] = [
+      { name: "moveForward", header: "h.hpp", line: 1, declaration: "", params: [{ name: "inches", type: "float", kind: "number", default: null, value: null, values: [] }], required: 1, hint: { motion: "drive", args: ["inches"] }, hint_problem: null },
+      { name: "turnBy", header: "h.hpp", line: 2, declaration: "", params: [{ name: "degrees", type: "float", kind: "number", default: "30", value: 30, values: [] }], required: 0, hint: { motion: "turn_by", args: ["degrees"] }, hint_problem: null },
+      { name: "unknown", header: "h.hpp", line: 3, declaration: "", params: [], required: 0, hint: null, hint_problem: null },
+    ];
+    const steps = [
+      fb("move_to_point", [24, -40]),
+      fb("move_to_point", [36, -28], { options: { forwards: false } }),
+      fb("move_distance", [-6]),
+      fb("turn_to_heading", [0]),
+      fb("turn_to_point", [10, 10], { options: { offset: 180 } }),
+      fb("swing_to_heading", [90], { side: "right", options: { direction: "cw" } }),
+      fb("move_arc", [20, 0, 18]),
+      fb("move_boomerang", [0, 24, 300]),
+      fb("call", [], { function: "moveForward", args: { inches: 5 } }),
+      fb("call", [], { function: "turnBy" }),
+      fb("move_ramsete", [-24, 36, -40, 12], { options: { end_heading: 180 } }),
+      fb("wait", [100]),
+      fb("call", [], { function: "unknown" }),
+      fb("move_ramsete", [-20, -10]),
+    ];
+    const python = [
+      [24, -40, 270], [36, -28, 225], [40.242641, -23.757359, 225], [40.242641, -23.757359, 0], [40.242641, -23.757359, 138.143382],
+      [36.369592, -22.027157, 90], [20, 0, 273.71222], [0, 24, 300], [-4.330127, 26.5, 300], [-4.330127, 26.5, 330],
+      [-40, 12, 180], [-40, 12, 180], [-40, 12, 180], [-20, -10, 137.726311],
+    ]; // prettier-ignore
+    const planned = plan(fbRoute([48, -40, 270], steps), moves, 10.4);
+    planned.forEach((made, k) => close(made.pose, python[k], 5));
+    // each path sets off from where the step before it ended, the way the robot faces there
+    close(planned[10].path[0], [-4.330127, 26.5], 5);
+    close(planned[13].path[0], [-40, 12], 5);
+    expect(pathLength(planned[10].path)).toBeCloseTo(53.5, 0); // (107 half-inch stretches, written out)
+  });
+
+  it("draws an FBLib path where it's written out from, whatever a dry run or a run says of the step before", () => {
+    const steps = [fb("move_to_point", [24, 0]), fb("move_ramsete", [48, 12]), fb("turn_to_heading", [0])];
+    const own = { error: null, seconds: 2, path: [], steps: [{ number: 1, pose: [23.2, 0.4, 92] as [number, number, number], seconds: 0.9, result: "settled" }, { number: 2, pose: [47.5, 11.6, 60] as [number, number, number], seconds: 1.1, result: "settled" }, { number: 3, pose: null, seconds: null, result: null }] };
+    const planned = plan(fbRoute([0, 0, 90], steps), [], 12, [], null, own);
+    close(planned[0].pose, [23.2, 0.4, 92]); // the dry run's
+    close(planned[1].path[0], [24, 0]); // the path, from the target itself
+    close(planned[1].path.at(-1)!, [48, 12]);
+    close(planned[1].pose, [47.5, 11.6, 60]); // where the dry run ended it
+    close(planned[2].pose, [47.5, 11.6, 0]); // and what follows goes on from there
+    // (a LemLib route's path is planned as the robot starts it, from wherever it is)
+    const lemlib = plan(route([0, 0, 90], [step("call", [], { function: "unknown" }), step("ramsete", [48, 12])]), [], 12, [[5, 5, 90], null], DRIVE);
+    close(lemlib[1].path[0], [5, 5]);
+  });
+
+  it("adds, writes, describes and drags an FBLib path as it does vexsim's own", () => {
+    const made = newStep("move_ramsete", [0, 0, 90], undefined, undefined, null, 12, "fblib"); // facing +x: off to its right, -y
+    expect(made.target).toEqual([24, -12, 48, -24]);
+    expect(made.options).toEqual({}); // it waits, as FBLib's calls do
+    expect(made.timeout).toBe(timeoutFor(made, [0, 0, 90], 12));
+    expect(made.timeout).toBe(4700); // by its own length (54 in), with room to settle on its end
+    expect(timeoutFor(fb("move_ramsete", [0.5, 0]), [0, 0, 90], 12)).toBe(1500);
+    expect(stepValue(fb("move_ramsete", [24, 24, 48, 0], { timeout: 3000, options: { max_speed: 90, max_accel: 50, end_heading: 180 } }))).toEqual({ move_ramsete: [[24, 24], [48, 0]], timeout: 3000, max_speed: 90, max_accel: 50, end_heading: 180 }); // prettier-ignore
+    expect(describe(fb("move_ramsete", [24, 24, 48, 0], { options: { max_speed: 90, b_bar: 4, velocity_profile: false } }))).toBe("RAMSETE path through (24, 24), (48, 0) · max 90 · b̄ 4 · no speed profile");
+    const r = fbRoute([0, 0, 0], [fb("move_ramsete", [24, 24, 48, 0])]);
+    const dragged = { grip: { kind: "waypoint" as const, index: 0, point: 1 }, value: [50, 6] };
+    expect(withDrag(r, dragged).steps[0].target).toEqual([24, 24, 50, 6]);
+    expect(dropEdit(r, dragged)).toEqual({ op: "set", location: "steps[0].move_ramsete[1]", value: [50, 6] });
+    expect(newStep("move_ramsete", [0, 0, 0], undefined, [12, 36], null, 12, "fblib").target).toEqual([12, 36]); // a click on the field
   });
 
   it("drags an arc's point and keeps its radius, a boomerang's heading and keeps its point", () => {

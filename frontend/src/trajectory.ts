@@ -145,13 +145,26 @@ export function planArc(x: number, y: number, heading: number, radius: number, t
  * Catmull-Rom curve does, and ends facing `endHeading` (the robot's, radians) or, if null,
  * the way the last stretch goes. At most `speed` in/s. */
 export function planPath(x: number, y: number, heading: number, points: readonly (readonly [number, number])[], forwards: boolean, endHeading: number | null, speed: number, limits: Limits, dt = 0.01): State[] {
+  return profile(pathSamples(x, y, heading, points, forwards, endHeading), forwards, speed, limits, dt);
+}
+
+/** The same path (driven forwards) as the points it goes through, about a quarter inch
+ * apart, each with the way the path goes there (radians counter-clockwise from +x): what a
+ * path that's followed as it's drawn is, whatever speed it's driven at (FBLib's moveRAMSETE
+ * takes poses along it: vexsim/app/routeplan.py). */
+export function pathPoints(x: number, y: number, heading: number, points: readonly (readonly [number, number])[], endHeading: number | null): { x: number; y: number; heading: number; s: number }[] {
+  return pathSamples(x, y, heading, points, true, endHeading).map(({ x, y, heading, s }) => ({ x, y, heading, s }));
+}
+
+/** The path's samples, about STEP inches apart (see `planPath`). */
+function pathSamples(x: number, y: number, heading: number, points: readonly (readonly [number, number])[], forwards: boolean, endHeading: number | null): Sample[] {
   const q: [number, number][] = [[x, y]];
   for (const p of points) {
     const last = q[q.length - 1];
     if (distance(last[0], last[1], p[0], p[1]) > 1e-6) q.push([p[0], p[1]]);
   }
   const travel = heading + (forwards ? 0 : PI);
-  if (q.length < 2) return profile([{ s: 0, x, y, heading: travel, curvature: 0 }], forwards, speed, limits, dt);
+  if (q.length < 2) return [{ s: 0, x, y, heading: travel, curvature: 0 }];
   const m = q.length - 1; // pieces, each a cubic Hermite curve
   const first = distance(q[0][0], q[0][1], q[1][0], q[1][1]);
   const tangent: [number, number][] = [[Math.cos(travel) * first, Math.sin(travel) * first]];
@@ -202,5 +215,5 @@ export function planPath(x: number, y: number, heading: number, points: readonly
       previous = h;
     }
   }
-  return profile(path, forwards, speed, limits, dt);
+  return path;
 }

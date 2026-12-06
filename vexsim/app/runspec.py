@@ -609,7 +609,7 @@ def program_factory(
             from vexsim.app.routes import runner_input
 
             checked = prepared.route
-            route = runner_input(checked.route, checked.functions, checked.drive)
+            route = runner_input(checked.route, checked.functions, checked.drive, checked.paths)
             library = checked.route.library
 
         env = dict(spec.env)

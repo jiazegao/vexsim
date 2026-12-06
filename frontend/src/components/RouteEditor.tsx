@@ -19,7 +19,7 @@ const RUN_DELAY_MS = 600; // after the last edit: then the route runs headless
 // The motions a click on the field adds a step of, there: LemLib's (and vexsim's own), FBLib's
 const FIELD_TOOLS: Record<Library, readonly Motion[]> = {
   lemlib: ["move_to_point", "move_to_pose", "turn_to_point", "swing_to_point", "ramsete"],
-  fblib: ["move_to_point", "move_boomerang", "move_arc", "turn_to_point"],
+  fblib: ["move_to_point", "move_boomerang", "move_arc", "move_ramsete", "turn_to_point"],
 };
 
 interface Checked {
@@ -822,8 +822,12 @@ const LABELS: Record<string, string> = {
   heading_tolerance: "Heading tolerance",
   lead_decay: "Lead decay",
   offset: "Offset",
+  b_bar: "Steering b̄",
+  zeta: "Damping ζ",
+  lookahead: "Lookahead",
+  max_accel: "Max accel",
 };
-const UNITS: Record<string, string> = { heading_tolerance: "°", offset: "° clockwise", early_exit: "in" };
+const UNITS: Record<string, string> = { heading_tolerance: "°", offset: "° clockwise", early_exit: "in", lookahead: "in", max_accel: "in/s²" };
 
 /** What an FBLib route's run says of FBLib's own plan of it, for the line under the field. */
 function planNote(run: RouteRun, library: Library): string {
@@ -862,12 +866,16 @@ function StepForm(props: {
     const setTarget = (i: number, value: number | null) => value !== null && props.onSet(single ? step.kind : `${step.kind}[${i}]`, value);
     const option = (key: string) => step.options[key];
     const drive = props.drive;
-    // vexsim's own motions' options: what one left empty is, and as its box shows it
-    const owned: Record<string, [string, string, string, string]> = {
-      max_velocity: ["Max speed", "in/s", drive ? `the drive's, ${drive.max_velocity}` : "the drive's", drive ? String(drive.max_velocity) : "auto"],
-      max_accel: ["Max accel", "in/s²", drive ? `the drive's, ${drive.max_accel}` : "the drive's", drive ? String(drive.max_accel) : "auto"],
-      end_heading: ["Ends facing", "°", "the way the path goes (degrees clockwise from +y)", "auto"],
-    };
+    // vexsim's own motions' options: what one left empty is, and as its box shows it (an
+    // FBLib path's are FBLib's, but for where its path ends facing)
+    const facing: [string, string, string, string] = ["Ends facing", "°", "the way the path goes (degrees clockwise from +y)", "auto"];
+    const owned: Record<string, [string, string, string, string]> = fblib
+      ? { end_heading: facing }
+      : {
+          max_velocity: ["Max speed", "in/s", drive ? `the drive's, ${drive.max_velocity}` : "the drive's", drive ? String(drive.max_velocity) : "auto"],
+          max_accel: ["Max accel", "in/s²", drive ? `the drive's, ${drive.max_accel}` : "the drive's", drive ? String(drive.max_accel) : "auto"],
+          end_heading: facing,
+        };
     const number = (key: string, label: string, whole = false) => {
       const [, unit, empty, shown] = owned[key] ?? [label, UNITS[key] ?? "", `${title}'s ${optionDefault(step, key)}`, String(optionDefault(step, key))];
       return (
@@ -906,17 +914,17 @@ function StepForm(props: {
           <>
             {points.map(([x, y], k) => (
               <Row key={k} label={`Point ${k + 1}`} unit="in">
-                <NumberBox value={x} label={`Point ${k + 1}: x (in)`} onCommit={(v) => v !== null && props.onSet(`ramsete[${k}][0]`, v)} testid={id(`point-${k}-x`)} />
-                <NumberBox value={y} label={`Point ${k + 1}: y (in)`} onCommit={(v) => v !== null && props.onSet(`ramsete[${k}][1]`, v)} testid={id(`point-${k}-y`)} />
+                <NumberBox value={x} label={`Point ${k + 1}: x (in)`} onCommit={(v) => v !== null && props.onSet(`${step.kind}[${k}][0]`, v)} testid={id(`point-${k}-x`)} />
+                <NumberBox value={y} label={`Point ${k + 1}: y (in)`} onCommit={(v) => v !== null && props.onSet(`${step.kind}[${k}][1]`, v)} testid={id(`point-${k}-y`)} />
                 {points.length > 1 && (
-                  <button type="button" className="ghost small" onClick={() => props.onTakeOut(`ramsete[${k}]`)} title="Take this point out" aria-label={`Take point ${k + 1} out`} data-testid={id(`point-${k}-remove`)}>
+                  <button type="button" className="ghost small" onClick={() => props.onTakeOut(`${step.kind}[${k}]`)} title="Take this point out" aria-label={`Take point ${k + 1} out`} data-testid={id(`point-${k}-remove`)}>
                     ×
                   </button>
                 )}
               </Row>
             ))}
             <Row label="">
-              <button type="button" className="small" onClick={() => props.onAdd("ramsete", nextPoint())} title="Another point at the path's end, to go through after the others (drag it on the field)" data-testid={id("add-point")}>
+              <button type="button" className="small" onClick={() => props.onAdd(step.kind, nextPoint())} title="Another point at the path's end, to go through after the others (drag it on the field)" data-testid={id("add-point")}>
                 Add a point
               </button>
             </Row>
@@ -982,6 +990,15 @@ function StepForm(props: {
                   <option value={SHORT_WAY}>the short way ({fblib ? "shortest" : "auto"})</option>
                   <option value="cw">clockwise</option>
                   <option value="ccw">counter-clockwise</option>
+                </select>
+              </Row>
+            );
+          if (key === "velocity_profile")
+            return (
+              <Row label="Speed" key={key}>
+                <select value={option(key) === false ? "flat" : "profiled"} onChange={(e) => (e.target.value === "flat" ? props.onSet(key, false) : props.onUnset(key))} data-testid={id(key)} aria-label="Speed along the path">
+                  <option value="profiled">speeds up and slows down along the path</option>
+                  <option value="flat">its top speed all the way (no profile)</option>
                 </select>
               </Row>
             );

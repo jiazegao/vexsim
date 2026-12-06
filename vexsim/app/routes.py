@@ -46,7 +46,12 @@ steps:
   - {move_distance: -6, timeout: 800}
   - {move_arc: [48, 24, 18], timeout: 2000}                  # to (48, 24), radius 18 in
   - {move_boomerang: [0, 48, 270], timeout: 2500, lead: 0.4}
+  - {move_ramsete: [[24, 60], [48, 48]], timeout: 3000, max_speed: 90}   # a path through them
 ```
+
+FBLib's ``moveRAMSETE`` follows a list of poses, so a ``move_ramsete`` step's path is written
+out before the route runs (app/routeplan.py): from where the step before is planned to end,
+through its points.
 
 ``read_route`` reads a route's data, each problem at its place (a dotted location, as
 configs have them: ``steps[2].timeout``); ``check_route`` checks it against its project,
@@ -78,8 +83,10 @@ Value = int | float | bool | str
 
 @dataclass(frozen=True)
 class Option:
-    field: str  # the field of the library's params struct (vexsim's, for its own motions)
-    kind: str  # "bool", "number", "speed", "direction", "positive" or "angle"
+    # the field of the library's params struct (vexsim's, for its own motions); "": none, it
+    # shapes what the step's call is given (the heading a written-out path ends at)
+    field: str
+    kind: str  # "bool", "number", "speed", "direction", "positive", "ratio" or "angle"
     default: Value | None  # the library's; None: its motion's own, or the drive model's
 
 
@@ -157,18 +164,27 @@ PAUSES = ("wait", "wait_until", "wait_until_done")
 # FBLib's (github.com/jiazegao/FBLib), a route's with ``library: fblib``: its options in the
 # order its params structs declare them, and its motions. Speeds are its drive commands (0 to
 # 127), a tolerance is inches for a move and degrees for a turn, and a turn_to_point's offset
-# is degrees clockwise of the point (180: its back to it).
+# is degrees clockwise of the point (180: its back to it). A RAMSETE path's: how hard it
+# steers back onto the path (b_bar) and how damped (zeta), how far ahead along the path its
+# reference is (lookahead, in), whether its speed is profiled along the path and how fast
+# that speeds up and slows down (max_accel, in/s^2), and the heading the path ends at.
 FBLIB_OPTIONS: dict[str, Option] = {
     "forwards": Option("forwards", "bool", True),
     "direction": Option("direction", "direction", "shortest"),
+    "b_bar": Option("bBar", "positive", 2),
+    "zeta": Option("zeta", "ratio", 0.7),
     "max_speed": Option("maxSpeed", "speed", 127),
     "min_speed": Option("minSpeed", "speed", 0),
     "tolerance": Option("targetTolerance", "positive", None),
     "heading_tolerance": Option("headingTolerance", "positive", 2),
+    "lookahead": Option("lookaheadDist", "positive", 2),
+    "velocity_profile": Option("useVelocityProfile", "bool", True),
+    "max_accel": Option("maxAccel", "positive", 100),
     "early_exit": Option("earlyExitRange", "number", 0),
     "lead": Option("lead", "number", 0.5),
     "lead_decay": Option("leadDecay", "number", 0),
     "offset": Option("offset", "angle", 0),
+    "end_heading": Option("", "angle", None),
 }
 _FB_SPEEDS = ("max_speed", "min_speed", "tolerance")
 FBLIB_MOTIONS: dict[str, Motion] = {
@@ -197,6 +213,14 @@ FBLIB_MOTIONS: dict[str, Motion] = {
         "moveBoomerang", ("x", "y", "theta"),
         ("forwards", *_FB_SPEEDS, "heading_tolerance", "lead", "lead_decay"),
         params="BoomerangParams",
+    ),
+    # along a smooth path through points ([[x, y], ...], kept as x1, y1, x2, y2...), which
+    # is written out as the poses FBLib follows (app/routeplan.py)
+    "move_ramsete": Motion(
+        "moveRAMSETE", ("points",),
+        ("b_bar", "zeta", *_FB_SPEEDS, "heading_tolerance", "lookahead", "velocity_profile",
+         "max_accel", "end_heading"),
+        params="RAMSETEParams",
     ),
 }  # fmt: skip
 
@@ -598,6 +622,8 @@ def _read_motion(
             read = reader.number(value, place, whole=kind_of == "speed" and motion.whole_speeds)
             if read is None or kind_of == "angle":
                 pass
+            elif kind_of == "ratio" and not 0 < read < 1:
+                reader.error(place, "must be more than 0 and less than 1")
             elif kind_of == "positive" and read <= 0:
                 reader.error(place, "must be more than 0")
             elif read < 0:
@@ -638,6 +664,9 @@ class CheckedRoute:
     robot: Any = None  # RobotConfig
     field: Any = None  # FieldConfig, or None for the empty field
     drive: Any = None  # the DriveModel its own motions drive with (``route_drive``), if any
+    # an FBLib route's RAMSETE paths written out: each path step's poses, by the step's place
+    # (``routeplan.route_paths``)
+    paths: dict[int, list[tuple[float, float, float]]] = dataclasses.field(default_factory=dict)
 
     @property
     def errors(self) -> list[ConfigIssue]:
@@ -714,7 +743,29 @@ def check_route(route: Route, path: str | os.PathLike[str]) -> CheckedRoute:
             )
             warning("start", message)
         _check_drive(checked, error)
+    _write_paths(checked, warning)
     return checked
+
+
+def _write_paths(checked: CheckedRoute, warning) -> None:
+    """An FBLib route's RAMSETE paths, written out as the poses its library follows: from
+    where the step before each is planned to end (a swing turns about one side of the robot's
+    drive, so the robot's track width is in it)."""
+    from vexsim.app.routeplan import route_paths
+
+    route = checked.route
+    track = None
+    if checked.robot is not None:
+        from vexsim.runtime.follow import drive_geometry
+
+        track = drive_geometry(checked.robot)[0]
+    checked.paths = route_paths(route, checked.functions, track)
+    for k, poses in checked.paths.items():
+        if len(poses) < 2:
+            warning(
+                f"steps[{k}].{route.steps[k].kind}",
+                "the path goes nowhere: its points are where the robot is planned to be already",
+            )
 
 
 def _check_drive(checked: CheckedRoute, error) -> None:
@@ -931,10 +982,13 @@ def call_arguments(step: Step, functions) -> list[Value]:
     return values
 
 
-def runner_input(route: Route, functions, drive=None) -> str:
+def runner_input(route: Route, functions, drive=None, paths=None) -> str:
     """The route as vexsim's route runner reads it (bridge/runner.py): a line for its start,
     one for the ``drive`` model its own motions drive with (``route_drive``), then one for
-    each step, numbered from 1."""
+    each step, numbered from 1. An FBLib route's RAMSETE paths are written out, each as the
+    poses of ``paths`` (``CheckedRoute.paths``): x y theta, one after another."""
+    from vexsim.app.routeplan import pose_words
+
     if any(step.kind == INVALID for step in route.steps):
         raise ValueError("a route with steps that don't read can't run")
     lines = [f"vexsim-route {VERSION}", "start " + " ".join(_text(v) for v in route.start)]
@@ -947,11 +1001,21 @@ def runner_input(route: Route, functions, drive=None) -> str:
         if step.kind == "call":
             words += [step.function, *(_text(v) for v in call_arguments(step, functions))]
         elif step.motion is not None:
-            words += [_text(v) for v in step.target]
+            written = step.library == FBLIB.key and step.motion.shape == "path"
+            if written:  # the poses its library follows, not the points they go through
+                if paths is None or number - 1 not in paths:
+                    raise ValueError("a route's RAMSETE paths need their poses to run")
+                words += pose_words(paths, number - 1)
+            else:
+                words += [_text(v) for v in step.target]
             if step.side is not None:
                 words.append(step.side)
             words.append(str(step.timeout))
-            words += [f"{name}={_text(value)}" for name, value in step.options]
+            words += [
+                f"{name}={_text(value)}"
+                for name, value in step.options
+                if name == "async" or LIBRARIES[step.library].options[name].field
+            ]
         else:
             words += [_text(v) for v in step.target]
         lines.append(" ".join(words))
