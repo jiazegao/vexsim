@@ -292,6 +292,32 @@ def test_the_stamp_covers_a_projects_routes_and_what_theyre_checked_against(tmp_
     assert ws.stamp().digest == before.digest
 
 
+def test_the_stamp_covers_what_a_project_opened_as_the_workspace_keeps(tmp_path):
+    """With the project itself as the workspace, its robots and fields are listed, so the
+    stamp must change with them; its sources still aren't what a scan reads."""
+    project = ROOT / "examples" / "pros_projects" / "minimal_pros4"
+    shutil.copytree(project, tmp_path, dirs_exist_ok=True)
+    (tmp_path / "sim").mkdir()
+    shutil.copy(ROOT / ROBOT, tmp_path / "sim" / "robot.yaml")
+    for path in tmp_path.rglob("*"):
+        if path.is_file():
+            settle(path)
+    ws = Workspace(tmp_path)
+    assert [(i.kind, i.path) for i in ws.scan()] == [("robot", "sim/robot.yaml"), ("project", ".")]
+    before = ws.stamp()
+    assert before.settled and ws.scan() and ws.scans == 1
+
+    shutil.copy(ROOT / ROBOT, tmp_path / "sim" / "other.yaml")
+    settle(tmp_path / "sim" / "other.yaml", ago=5)
+    assert ws.stamp().digest != before.digest
+    assert ("robot", "sim/other.yaml") in [(i.kind, i.path) for i in ws.scan()] and ws.scans == 2
+    before = ws.stamp()
+    source = tmp_path / "src" / "main.cpp"
+    source.write_text(source.read_text(encoding="utf-8") + "\n", encoding="utf-8")
+    settle(source, ago=5)
+    assert ws.stamp().digest == before.digest
+
+
 def test_the_server_answers_from_the_stamp_when_nothing_changed(served):
     client, folder = served, served.folder
     ws = client.app.state.server.workspace

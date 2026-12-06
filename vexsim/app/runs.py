@@ -34,6 +34,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 from vexsim.app.jsonsafe import finite
 from vexsim.app.runspec import RunSpec
 from vexsim.runtime.drawing import count, packed
+from vexsim.runtime.recorder import ACTIVE_PHASES
 
 RUNS_DIR = ".vexsim/runs"
 KEEP = 50
@@ -202,7 +203,11 @@ class TapeRecorder:
         """Write the run's folder (once) and return its record."""
         self.finished = True
         self.folder.mkdir(parents=True, exist_ok=True)
-        error = recorder.pose_error() if recorder is not None and recorder.rows else None
+        # while the program ran the robot, as a sweep measures it and `vexsim run` prints it:
+        # before that, code may report a pose it hasn't been told yet (0, 0 at start-up)
+        error = None
+        if recorder is not None and recorder.rows:
+            error = recorder.pose_error(ACTIVE_PHASES)
         record = RunRecord(
             **self.record,
             duration=round(duration, 3),

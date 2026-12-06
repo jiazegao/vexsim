@@ -49,6 +49,8 @@ KIND_ORDER: tuple[str, ...] = (
 )
 SKIP_DIRS = {"node_modules", "__pycache__", "build", "dist", "bin", "venv", "env", "site-packages"}
 MAX_DEPTH = 8
+# a PROS project's own folders: its code, its SDK and its routes (listed with the project)
+PROJECT_DIRS = {"src", "include", "firmware", "static", "routes"}
 MAX_FILES = 20_000
 MAX_READ = 512 * 1024  # bytes read to classify a file
 # A file written this lately could be written again with the same size and the same time (a
@@ -169,7 +171,8 @@ class Workspace:
 
         def walk(folder: str, depth: int) -> None:
             entries = listing(folder)
-            if any(e.name == "project.pros" and not e.is_dir() for e in entries):
+            project = any(e.name == "project.pros" and not e.is_dir() for e in entries)
+            if project:
                 for entry in entries:  # a project: its routes, and what they're checked against
                     if entry.name == "project.pros":
                         note(entry)
@@ -179,7 +182,12 @@ class Workspace:
                         whole(entry.path, SDK_INCLUDES)
                         lemlib = os.path.isdir(os.path.join(entry.path, "lemlib"))
                         digest.update(f"{entry.path}\0lemlib={lemlib}\n".encode())
-                return
+                if depth > 0:
+                    return
+                # the workspace is the project: what it keeps beside its code is read too
+                entries = [
+                    e for e in entries if e.name != "project.pros" and e.name not in PROJECT_DIRS
+                ]
             for entry in entries:
                 if not entry.is_dir():
                     note(entry)
@@ -204,8 +212,13 @@ class Workspace:
             if "project.pros" in files:
                 items.append(self._project(here))
                 items += self._routes(here)
-                dirs[:] = []  # a project's sources and headers aren't workspace files
-                continue
+                if depth > 0:
+                    dirs[:] = []  # a project's sources and headers aren't workspace files
+                    continue
+                # The workspace is the project itself (a team's repository, with its saved
+                # runs in its .vexsim): the robots, fields and scenarios it keeps beside
+                # its code are its workspace's
+                dirs[:] = [d for d in dirs if d not in PROJECT_DIRS]
             session = self._session(here) if _SESSION_FILE in files else None
             if session is not None:
                 items.append(session)

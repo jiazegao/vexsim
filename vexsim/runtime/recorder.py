@@ -17,6 +17,10 @@ from vexsim.units import m_to_in
 if TYPE_CHECKING:
     from vexsim.runtime.simulation import Simulation
 
+# The periods in which the program runs the robot. Before them (initialize) robot code may
+# already report a pose, but not one it has been told: its odometry starts at (0, 0).
+ACTIVE_PHASES = ("autonomous", "opcontrol")
+
 BASE_COLUMNS = [
     "time_s",
     "phase",
@@ -89,12 +93,14 @@ class Recorder:
         row += [m.position_deg for m in self.mechanisms]
         self.rows.append(row)
 
-    def pose_error(self, phase: str | None = None) -> PoseError | None:
+    def pose_error(self, phase: str | tuple[str, ...] | None = None) -> PoseError | None:
         """How far the estimated pose (the robot code's own, for C++ programs) was from the
-        true one, over the rows of ``phase`` (all rows if None); None without estimates."""
+        true one, over the rows of ``phase`` (a period's name, or several; all rows if
+        None); None without estimates."""
+        phases = (phase,) if isinstance(phase, str) else phase
         t, dist, turn = [], [], []
         for row in self.rows:
-            if (phase is not None and row[1] != phase) or math.isnan(row[5]):
+            if (phases is not None and row[1] not in phases) or math.isnan(row[5]):
                 continue
             t.append(row[0])
             dist.append(math.hypot(row[2] - row[5], row[3] - row[6]))

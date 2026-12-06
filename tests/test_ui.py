@@ -208,6 +208,69 @@ def test_workspace_finds_what_vexsim_can_use(tmp_path):
         workspace.path("../elsewhere.yaml")
 
 
+def test_a_project_opened_as_the_workspace_lists_what_it_keeps_beside_its_code(tmp_path):
+    """A team's repository is its PROS project, with its saved runs in its .vexsim: the
+    robots, fields and scenarios it keeps (FBLib's sim/ folder) are listed, its code and SDK
+    aren't looked into. A project inside a workspace is listed alone, as before."""
+    examples = ROOT / "examples"
+    shutil.copytree(examples / "pros_projects" / "minimal_pros4", tmp_path, dirs_exist_ok=True)
+    (tmp_path / "sim" / "scenarios").mkdir(parents=True)
+    shutil.copy(examples / "robots" / "full_omni_6m.yaml", tmp_path / "sim" / "robot.yaml")
+    shutil.copy(examples / "fields" / "practice_elements.yaml", tmp_path / "sim" / "field.yaml")
+    shutil.copy(examples / "robots" / "mecanum_4m.yaml", tmp_path)  # beside project.pros
+    for code in ("src", "include", "firmware", "static", "bin"):  # the project's own
+        (tmp_path / code).mkdir(exist_ok=True)
+        shutil.copy(examples / "robots" / "xdrive_4m.yaml", tmp_path / code)
+    found = {(i.kind, i.path) for i in Workspace(tmp_path).scan()}
+    assert found == {
+        ("project", "."),
+        ("robot", "mecanum_4m.yaml"),
+        ("robot", "sim/robot.yaml"),
+        ("field", "sim/field.yaml"),
+    }
+
+    outer = tmp_path.parent / (tmp_path.name + "_outer")
+    shutil.copytree(tmp_path, outer / "bot")
+    assert {(i.kind, i.path) for i in Workspace(outer).scan()} == {("project", "bot")}
+
+
+def test_a_runs_record_measures_its_pose_while_the_program_ran_the_robot(tmp_path):
+    """Robot code may report a pose before it has been told where it is: a library whose
+    odometry starts with its chassis says (0, 0) all through initialize. The record's error
+    is over autonomous and driver control, as a sweep's is and `vexsim run` prints."""
+    from vexsim.config import load_robot
+    from vexsim.runtime.recorder import ACTIVE_PHASES
+    from vexsim.runtime.simulation import Simulation
+
+    sim = Simulation(load_robot(ROOT / ROBOT), echo=None)
+    blank = [0.0] * (len(sim.recorder.columns) - 8)
+    nan = float("nan")
+    sim.recorder.rows = [
+        [0.00, "initialize", 60.0, 6.0, 0.0, nan, nan, nan, *blank],  # no pose yet
+        [0.01, "initialize", 60.0, 6.0, 0.0, 0.0, 0.0, 0.0, *blank],  # odometry's own zero
+        [2.00, "initialize", 60.0, 6.0, 0.0, 0.0, 0.0, 0.0, *blank],
+        [2.01, "autonomous", 60.0, 6.0, 0.0, 60.0, 5.0, 0.0, *blank],  # told its start: 1 in off
+        [3.00, "autonomous", 50.0, 6.0, 0.0, 50.0, 3.0, 2.0, *blank],  # 3 in off
+        [3.01, "opcontrol", 50.0, 6.0, 0.0, 50.0, 4.0, 0.0, *blank],  # 2 in off
+    ]
+    assert sim.recorder.pose_error().mean_in > 25  # every row: mostly the 60 in of start-up
+    assert sim.recorder.pose_error("autonomous").mean_in == pytest.approx(2.0)
+    active = sim.recorder.pose_error(ACTIVE_PHASES)
+    assert active.mean_in == pytest.approx(2.0) and active.final_in == pytest.approx(2.0)
+    assert active.max_in == pytest.approx(3.0) and active.max_at_s == 3.0
+
+    base = {"spec": RunSpec(robot=ROBOT), "command": "vexsim run r.yaml", "mode": "match"}
+    base |= {"id": "20261206-000000-0000", "name": "a run", "created": 1.0, "kept": False}
+    base |= {"robot": "r", "field": "f"}
+    tape = runs.TapeRecorder(tmp_path / base["id"], base, {"type": "scene"})
+    record = tape.finish("finished", None, duration=3.01, recorder=sim.recorder)
+    assert record.pose_error.mean_in == pytest.approx(2.0) and record.pose_error.max_in == 3.0
+    sim.recorder.rows = sim.recorder.rows[:3]  # stopped before the program ran the robot
+    early = runs.TapeRecorder(tmp_path / "20261206-000000-0001", base, {"type": "scene"})
+    assert early.finish("stopped", None, duration=2.0, recorder=sim.recorder).pose_error is None
+    sim.close()
+
+
 # --- jobs -----------------------------------------------------------------------------------
 
 

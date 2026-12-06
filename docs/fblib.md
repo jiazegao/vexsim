@@ -29,6 +29,7 @@ FBLib has a simulator of its own, in its tests: an ideal drivetrain with virtual
 | **The field** | elements whose config says `changes`; `vexsim::set_element` | `setPinTaken()` and `setAllianceBaseScored()` tell the field what they tell MCL's map |
 | **Benchmarks** | `vexsim::benchmark_task()`; how each trial ended ([benchmarking.md](benchmarking.md#how-a-trial-ended)) | `simulator::runBenchmark()` runs the task with FBLib's motion for it |
 | **Many runs** | `vexsim sweep`, with each step summed up over the trials | saved runs and sweeps in its `.vexsim/` |
+| **The app** | `vexsim ui` opened on a project itself lists the robots, fields and scenarios it keeps beside its code; a run's average error is measured while the program runs the robot | its files for vexsim in `sim/`, its saved runs with `program: .` |
 
 On the robot none of FBLib's side does anything. One file, `Simulator.cpp`, has the only `#ifdef VEXSIM`; in a robot build its functions return at once.
 

@@ -48,6 +48,7 @@ from vexsim.app.launch import Inline, dump_yaml, read_configurations
 from vexsim.app.runspec import RunSpec
 from vexsim.config.yaml_io import parse_yaml
 from vexsim.runtime.motions import AUTONOMOUS_S, LOST_IN, TOUCHING_IN
+from vexsim.runtime.recorder import ACTIVE_PHASES
 
 if TYPE_CHECKING:
     from vexsim.app.jobs import Report
@@ -63,7 +64,6 @@ HEADER = """\
 # (comments here aren't kept).
 """
 PLACEMENT_STREAM = 1239  # the random stream of placement errors, as evaluate_1239e.py's
-ACTIVE_PHASES = ("autonomous", "opcontrol")  # when the program runs the robot
 TRACE_STEP_MS = 100  # the error over time, every this often
 MAX_TRIALS = 5000
 NO_OUTCOME: dict[str, Any] = {"steps": [], "autonomous": None}
