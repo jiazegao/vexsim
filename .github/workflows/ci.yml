@@ -197,14 +197,23 @@ jobs:
   # with each motion reported, its saved sweeps, its benchmarks. It is another repository, so
   # this job fetches the commit examples/scripts/fetch_fblib.py names; plain pytest skips
   # these tests.
+  # FBLib is another repository. "pinned" is the commit vexsim is kept in step with
+  # (examples/scripts/fetch_fblib.py): it has to pass. "head" is its branch as it is now: it
+  # says when FBLib has moved on from that commit, and doesn't fail the build. (FBLib's own CI
+  # runs its routes in vexsim on every push: its sim/check.py.)
   fblib:
-    name: FBLib / ${{ matrix.os }}
+    name: FBLib (${{ matrix.fblib }}) / ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
+    continue-on-error: ${{ matrix.fblib == 'head' }}
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
+        fblib: [pinned]
+        include:
+          - os: ubuntu-latest
+            fblib: head
     steps:
       - uses: actions/checkout@v4
 
@@ -230,7 +239,7 @@ jobs:
         run: Add-Content $env:GITHUB_ENV "VEXSIM_CXX=${{ steps.msys2.outputs.msys2-location }}\ucrt64\bin\g++.exe"
 
       - name: Fetch FBLib
-        run: python examples/scripts/fetch_fblib.py fblib
+        run: python examples/scripts/fetch_fblib.py fblib ${{ matrix.fblib == 'head' && '--head' || '' }}
 
       - name: vexsim's tests of it
         shell: bash
@@ -256,9 +265,11 @@ jobs:
           vexsim run sim/robot.yaml --program . --field sim/field.yaml --start 62,6.5,0 --env "FBLIB_AUTON=Left 5 pin AWP" --headless --sd ../fblib_card
           vexsim mcl-stats ../fblib_card/mcl_log1.1239e
           vexsim sweep --runs "Replay a left route's MCL log" --follow ../fblib_card/mcl_log1.1239e --vary FBLIB_MCL_SENSOR_LAG_MS=0,20 --seeds 1 --workers 2 --out ../fblib_replays
+          vexsim route run routes/left_2_pin.yaml
+          vexsim route export . --dry-run
 
       - uses: actions/upload-artifact@v4
-        if: matrix.os == 'ubuntu-latest'
+        if: matrix.os == 'ubuntu-latest' && matrix.fblib == 'pinned'
         with:
           name: fblib
           path: |

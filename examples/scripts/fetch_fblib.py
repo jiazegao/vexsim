@@ -1,12 +1,15 @@
-"""Get FBLib (https://github.com/jiazegao/FBLib) at the commit vexsim is tested with: the
-head of its branch `claude/vexsim-integration`, which has its side of its use in vexsim
+"""Get FBLib (https://github.com/jiazegao/FBLib) at the commit vexsim is tested with: one
+on its branch `claude/vexsim-integration`, which has its side of its use in vexsim
 (examples/fblib/README.md).
 
-    python examples/scripts/fetch_fblib.py [FOLDER]        (default: fblib)
+    python examples/scripts/fetch_fblib.py [FOLDER]           (default: fblib)
+    python examples/scripts/fetch_fblib.py [FOLDER] --head    that branch as it is now
 
 Then, from that folder: `vexsim sweep Routes`, `vexsim bench sim/scenarios/turn_90.yaml`,
-`vexsim ui` (its sim/README.md has the rest). vexsim's own tests of it run with
-VEXSIM_FBLIB_DIR set to the folder (tests/test_fblib.py). It needs git and the network.
+`vexsim route run routes/left_2_pin.yaml`, `vexsim ui` (its sim/README.md has the rest).
+vexsim's own tests of it run with VEXSIM_FBLIB_DIR set to the folder (tests/test_fblib.py):
+CI runs them on the commit below, and on the branch's head too, to say when FBLib has moved
+on from what vexsim is kept in step with. It needs git and the network.
 """
 
 from __future__ import annotations
@@ -17,7 +20,7 @@ from pathlib import Path
 
 REPO = "https://github.com/jiazegao/FBLib"
 BRANCH = "claude/vexsim-integration"
-COMMIT = "3efaf79ecf25e444201a92c224d12b703d31f21b"  # that branch, 2026-12-06
+COMMIT = "a360695e211b697bac61393279b62536d26bc7a5"  # that branch, 2026-12-06
 
 
 def git(folder: Path, *args: str) -> None:
@@ -25,7 +28,8 @@ def git(folder: Path, *args: str) -> None:
 
 
 def fetch(folder: Path, commit: str = COMMIT) -> Path:
-    """FBLib at ``commit`` in ``folder`` (new, or empty)."""
+    """FBLib at ``commit`` (or a branch's head, given its name) in ``folder`` (new, or
+    empty)."""
     if folder.exists() and any(folder.iterdir()):
         raise SystemExit(f"{folder} isn't empty: give a new folder")
     folder.mkdir(parents=True, exist_ok=True)
@@ -34,9 +38,14 @@ def fetch(folder: Path, commit: str = COMMIT) -> Path:
     git(folder, "config", "core.autocrlf", "false")
     git(folder, "fetch", "--quiet", "--depth", "1", REPO, commit)
     git(folder, "checkout", "--quiet", "FETCH_HEAD")
-    print(f"FBLib {commit[:7]} in {folder}")
+    done = subprocess.run(
+        ["git", "-C", str(folder), "rev-parse", "--short", "HEAD"],
+        check=True, capture_output=True, text=True,
+    )  # fmt: skip
+    print(f"FBLib {done.stdout.strip()} in {folder}")
     return folder
 
 
 if __name__ == "__main__":
-    fetch(Path(sys.argv[1] if len(sys.argv) > 1 else "fblib"))
+    given = [arg for arg in sys.argv[1:] if arg != "--head"]
+    fetch(Path(given[0] if given else "fblib"), BRANCH if "--head" in sys.argv else COMMIT)
