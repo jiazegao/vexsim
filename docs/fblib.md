@@ -96,6 +96,8 @@ The filter's own timing isn't comparable: computing is free in the simulator (th
 
 The team found 20-25 ms of sensor lag on the robot; the simulator, whose sensors trail the tracking wheel by 20-25 ms because the logs' do, agrees. Fewer particles cost accuracy here, and what the Brain can afford is a separate question: the simulator doesn't charge for computing (PLAN.md, phase 20).
 
+"Lost" counts the runs that were ever 6 in off. For the template's own settings that sits on a line: its worst moment on a route is 5.4 to 6.6 in. These tables are from FBLib `3efaf79`; since then FBLib finishes its selector's first preview before a simulated autonomous starts ([below](#routes-drawn-on-the-field)), which moves the start by a few hundredths of a second and changes a run as another seed does. On 8 placements each, the routes' average error is 1.02 and 1.14 in where it was 0.95 and 1.12, and 1 run of 8 on each crosses 6 in where none did. So read "never lost" as "about 6 in off at its worst", and trust the averages and the large counts (half the runs lost at 128 particles, or with `faultTolerance` 0.05).
+
 On the replays the robot is "lost" (over 6 in off at some point) in 2 or 3 of 18 at every lag: nearly all in two logs, one of them 87 s long, which runs far past the route, where the left route's exclusion lines leave MCL few beams.
 
 A replay follows the estimate the log recorded, which is the only record of where the real robot went: where the robot's localization was wrong, the replay drives the wrong path too. It tests a filter on a real robot's motion and simulated sensors, not on the real readings.
