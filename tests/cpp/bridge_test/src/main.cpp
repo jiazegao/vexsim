@@ -286,7 +286,54 @@ void disabled() {
 	if (is("competition")) printf("disabled %u status %d\n", now(), pros::competition::get_status());
 }
 
+// Motions as a library reports them (vexsim::motion_started and motion_ended): four, on the
+// vertical tracking wheel's own "odometry", which is an inch ahead of the truth.
+static void motion_reports() {
+	pros::Rotation wheel(11);  // 2 in across
+	wheel.reset_position();
+	left_drive.set_brake_mode_all(pros::E_MOTOR_BRAKE_HOLD);
+	right_drive.set_brake_mode_all(pros::E_MOTOR_BRAKE_HOLD);
+	auto x = [&] { return wheel.get_position() / 36000.0 * 2.0 * 3.14159265358979 + 1.0; };
+	auto drive_to = [&](double target) {
+		left_drive.move_voltage(6000);
+		right_drive.move_voltage(6000);
+		while (x() < target) {
+			vexsim::report_pose(x(), 0, 90);
+			pros::delay(10);
+		}
+	};
+	// 1: to (12, 0), stopping there before saying so
+	vexsim::motion_started(1, "drive", {.x = 12, .y = 0, .tolerance_in = 3});
+	drive_to(12);
+	left_drive.brake();
+	right_drive.brake();
+	pros::delay(500);
+	vexsim::report_pose(x(), 0, 90);
+	vexsim::motion_ended(1, "settled");
+	// 2: on to (24, 0), called settled while still rolling, in a tolerance it doesn't keep
+	vexsim::motion_started(2, "drive", {.x = 24, .y = 0, .tolerance_in = 0.25});
+	drive_to(24);
+	vexsim::report_pose(x(), 0, 90);
+	vexsim::motion_ended(2, "settled", vexsim::MotionEnd::settled);
+	left_drive.brake();
+	right_drive.brake();
+	pros::delay(500);
+	// 3: a turn it gives up on, where it stands
+	vexsim::motion_started(3, "turn", {.theta = 180, .tolerance_deg = 2});
+	pros::delay(100);
+	vexsim::motion_ended(3, "timeout", vexsim::MotionEnd::gave_up);
+	// 4: one that passes through without stopping, and 5: one still going at the end
+	vexsim::motion_started(4, "drive", {.x = 30, .y = 0});
+	drive_to(30);
+	vexsim::motion_ended(4, "passed", vexsim::MotionEnd::passed);
+	left_drive.brake();
+	right_drive.brake();
+	vexsim::motion_started(5, "turn", {.x = 0, .y = 24, .theta = 180, .facing = true});
+	pros::delay(200);
+}
+
 void autonomous() {
+	if (is("motions")) motion_reports();
 	if (is("competition")) {
 		while (true) {
 			printf("autonomous %u status %d\n", now(), pros::competition::get_status());

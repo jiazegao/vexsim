@@ -17,6 +17,7 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <limits>
 #include <map>
 #include <sstream>
 #include <string>
@@ -27,6 +28,7 @@ extern "C" void vexsim_report_pose(double x_in, double y_in, double theta_deg);
 extern "C" void vexsim_set_element(const char* name, int present);
 extern "C" void vexsim_draw(const char* command);
 extern "C" int vexsim_drawing(void);
+extern "C" void vexsim_motion(const char* event);
 
 namespace vexsim {
 
@@ -229,6 +231,54 @@ inline void draw_text(const std::string& layer, double x, double y, const std::s
 	for (char& c : line)
 		if (c == '\n' || c == '\r') c = ' ';
 	vexsim_draw(("text " + detail::layer_name(layer) + buf + line).c_str());
+}
+
+/*
+ * Motions, for vexsim's reports. A motion library (or your own code) says when a motion
+ * starts, with what it aims for, and how it ended; vexsim notes where the robot really was
+ * at both moments. `vexsim run --headless` then lists each motion: when it ended, how long it
+ * took, how it ended, how far the robot really was from the target, how far the code thought
+ * it was, and how fast the robot was still moving. Sweeps (`vexsim sweep`, the app's Sweeps
+ * page) sum them up over many runs.
+ *
+ *   vexsim::motion_started(id, "moveToPoint", {.x = 24, .y = 24, .tolerance_in = 1});
+ *   ...
+ *   vexsim::motion_ended(id, "settled", vexsim::MotionEnd::settled);
+ *
+ * The target is in the frame of the pose the code reports (report_pose; LemLib's by itself):
+ * inches, theta in degrees clockwise from +y. Leave x and y NaN for a motion with no
+ * position to reach (a turn), and theta NaN for one with no heading to end at. Reporting
+ * costs the code no simulated time, so a run is the same with and without it.
+ */
+struct MotionTarget {
+	double x = std::numeric_limits<double>::quiet_NaN();  // where it should end (in)
+	double y = std::numeric_limits<double>::quiet_NaN();
+	double theta = std::numeric_limits<double>::quiet_NaN();  // the heading it should end at
+	bool facing = false;  // it should end facing (x, y) instead, `theta` degrees clockwise of it
+	double tolerance_in = std::numeric_limits<double>::quiet_NaN();  // how close counts, if it says
+	double tolerance_deg = std::numeric_limits<double>::quiet_NaN();
+};
+
+/* How a motion ended, as the code sees it. */
+enum class MotionEnd {
+	settled,  // it arrived and stopped there
+	passed,   // it reached its target without stopping (chained into what comes next)
+	gave_up,  // it ended without arriving: a timeout, a stall, a cancel, stopped short
+};
+
+/* A motion started. `id` tells it from the others (any number, new for each motion). */
+inline void motion_started(int id, const std::string& name, const MotionTarget& target = {}) {
+	char buf[200];
+	std::snprintf(buf, sizeof buf, "start %d %d %.6g %.6g %.6g %.6g %.6g ", id, target.facing ? 1 : 0, target.x,
+	              target.y, target.theta, target.tolerance_in, target.tolerance_deg);
+	vexsim_motion((buf + name.substr(0, 80)).c_str());
+}
+
+/* It ended: `result` is the code's own word for how ("settled", "timeout", ...). */
+inline void motion_ended(int id, const std::string& result, MotionEnd end = MotionEnd::settled) {
+	char buf[40];
+	std::snprintf(buf, sizeof buf, "end %d %d ", id, static_cast<int>(end));
+	vexsim_motion((buf + result.substr(0, 80)).c_str());
 }
 
 }  // namespace vexsim

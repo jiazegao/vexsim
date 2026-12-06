@@ -46,6 +46,7 @@ from vexsim.physics.params import assumptions, resolve_params
 from vexsim.physics.robot import Robot
 from vexsim.physics.world import PRIORITY_CONTROL, PRIORITY_RECORD, World
 from vexsim.runtime.drawing import Drawings, Pen
+from vexsim.runtime.motions import MotionLog
 from vexsim.runtime.program import Coroutine, as_generator
 from vexsim.runtime.recorder import Recorder
 from vexsim.units import in_to_m
@@ -255,6 +256,8 @@ class Simulation:
         self._phases: list[tuple[str, float | None]] = []
         self._current: Coroutine | None = None
         self.recorder = Recorder(self) if record else None
+        # the motions the robot code reports, and how its periods ended (runtime/motions.py)
+        self.motions = MotionLog(self)
 
         self.world.every(10, self._before_program, priority=PRIORITY_CONTROL - 1, name="inputs")
         self.world.every(1, self._tick_program, priority=PRIORITY_CONTROL, name="program")
@@ -381,6 +384,7 @@ class Simulation:
                 return
             name, limit = self._phases.pop(0)
             self.phase = name
+            self.motions.period_started(name, limit)
             if self.native:
                 self._current = self.program.start_phase(name, limit, now)
             else:
@@ -389,6 +393,7 @@ class Simulation:
                 self._current = Coroutine(name, as_generator(fn, self.bot), now, limit)
         self._current.tick(now)
         if self._current.finished:
+            self.motions.period_ended(self.phase, self._current.timed_out)
             if self._current.timed_out:
                 self._disable()
             self._current = None

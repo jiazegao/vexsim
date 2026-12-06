@@ -12,7 +12,8 @@
 //   [MODE <serial> <phase> <status bits>] [readings: m/i/r/d/c/b lines] RUN <time_us>
 // and the host runs every due task until all are blocked, then answers with
 // commands (M, B, L, I), console text (T), screens (LCD, CTRL), poses (P),
-// warnings (E), finished competition functions (F <serial>) and finally
+// drawings (D), field elements (X), motions (MOTION start|end ...), warnings
+// (E), finished competition functions (F <serial>) and finally
 // W <next wake time in us, or -1>. STOP ends the process.
 // Fatal problems end the process after a BUSY or CRASH line.
 

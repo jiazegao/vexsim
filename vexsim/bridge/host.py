@@ -40,6 +40,7 @@ class Reply:
     pose: tuple[float, float, float] | None = None  # last vexsim::report_pose (LemLib convention)
     drawings: list[str] = field(default_factory=list)  # vexsim::draw_* commands, in order
     elements: list[tuple[str, bool]] = field(default_factory=list)  # vexsim::set_element
+    motions: list[str] = field(default_factory=list)  # vexsim::motion_started / _ended
     finished: list[int] = field(
         default_factory=list
     )  # serials of competition functions that returned
@@ -147,6 +148,8 @@ class RobotHost:
             elif verb == "X":
                 present, _, name = rest.partition(" ")
                 reply.elements.append((name, present == "1"))
+            elif verb == "MOTION":
+                reply.motions.append(rest)
             elif verb == "F":
                 reply.finished.append(int(rest))
             elif verb in ("LCD", "CTRL"):

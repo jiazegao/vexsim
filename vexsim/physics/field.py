@@ -73,6 +73,29 @@ class Walls:
         """The perimeter of a field config (its size is measured inside the walls)."""
         return cls((in_to_m(field.size_in[0]) / 2, in_to_m(field.size_in[1]) / 2), spec)
 
+    def gap(self, robot: Robot) -> float:
+        """How far (m) the robot's footprint is from the nearest wall: 0 when it rests
+        against one (a contact moves it back inside, to the wall's face)."""
+        cg = robot.cg_position
+        c, s = math.cos(robot.heading), math.sin(robot.heading)
+        rotate = np.array([[c, s], [-s, c]])
+        world = cg + robot.footprint_corners @ rotate
+        nearest = math.inf
+        for axis in (0, 1):
+            for sign in (1.0, -1.0):
+                reach = float(np.max(sign * world[:, axis]))
+                if robot.footprint_arcs:  # a shape's round edges: their furthest point that way
+                    toward = np.zeros(2)
+                    toward[axis] = sign
+                    toward = toward @ rotate.T  # body frame
+                    angle = math.atan2(toward[1], toward[0])
+                    for arc in robot.footprint_arcs:
+                        if arc.covers(angle):
+                            place = cg + (np.array(arc.center) + arc.radius * toward) @ rotate
+                            reach = max(reach, sign * float(place[axis]))
+                nearest = min(nearest, self.half_size[axis] - reach)
+        return nearest
+
     def resolve(self, robot: Robot) -> list[WallContact]:
         """Push the robot's footprint back inside the walls; returns this step's contacts."""
         half = self.half_size

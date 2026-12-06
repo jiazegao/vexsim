@@ -68,6 +68,7 @@ def cmd_run(args: argparse.Namespace) -> int:
             print(f"  the robot code's pose vs. the true one during {mode}: {error}")
         said = ", ".join(f"{key}: {value}" for key, value in sim.assumptions.items())
         print(f"  assuming {said} (not measured on a robot: docs/models.md)")
+        _print_motions(sim, args.motions)
         if args.screenshot:
             from vexsim.viz.viewer import LiveSource, Viewer
 
@@ -108,6 +109,30 @@ def cmd_run(args: argparse.Namespace) -> int:
         log.info = {"vexsim-log": "2", "name": f"{name} in vexsim", "devices": devices}
         print(f"wrote {log.write(args.robot_log)}")
     return EXIT_OK
+
+
+def _print_motions(sim, path: str | None) -> None:
+    """What the run's motions came to (runtime/motions.py): each one the robot code
+    reported, against where the robot really was, and how the autonomous period ended;
+    written to ``path`` as JSON too, if given."""
+    from vexsim.runtime.motions import motion_lines, period_line
+
+    rows = sim.motions.rows()
+    periods = [period.row() for period in sim.motions.periods]
+    if rows:
+        print(f"  the motions the robot code reported ({len(rows)}), each against its own target:")
+        for line in motion_lines(rows):
+            print("  " + line)
+    autonomous = next((row for row in periods if row["name"] == "autonomous"), None)
+    if autonomous is not None and (rows or autonomous["perimeter_gap_in"] is not None):
+        print("  " + period_line(autonomous))
+    if path:
+        import json
+
+        with open(path, "w", encoding="utf-8") as file:
+            json.dump({"motions": rows, "periods": periods}, file, indent=1)
+            file.write("\n")
+        print(f"wrote {path}")
 
 
 def cmd_plot(args: argparse.Namespace) -> int:
@@ -224,6 +249,12 @@ def add_run(sub) -> None:
         "--robot-log",
         help="write a robot log: what the robot's own sensors read, as on a real robot "
         "(for vexsim calibrate, or to compare with a real robot's log)",
+    )
+    p.add_argument(
+        "--motions",
+        metavar="FILE",
+        help="headless: write the motions the robot code reported (vexsim::motion_started and "
+        "motion_ended) and how each period ended, as JSON",
     )
     p.add_argument("--headless", action="store_true", help="no window: run, print, save")
     p.add_argument("--seconds", type=float, help="headless: run exactly this long")

@@ -337,6 +337,8 @@ class CppProgram:
         if reply.pose is not None:
             x, y, theta = reply.pose
             sim.reported_pose = Pose(x, y, 90.0 - theta)
+        for event in reply.motions:  # (after the pose: what the code thought as it said so)
+            sim.motions.read(event)
         for command in reply.drawings:
             sim.drawings.apply(command)
         for name, present in reply.elements:  # (phase 25.6: if the field lets it change)

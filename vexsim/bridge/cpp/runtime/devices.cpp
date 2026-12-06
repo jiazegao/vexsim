@@ -500,6 +500,16 @@ void vexsim_draw(const char* command) {
 	host_emit("D " + line);
 }
 
+// vexsim::motion_started / motion_ended (sim.hpp): a motion the code started or ended, for the
+// simulator's record of how the run's motions went. Not a PROS call: reporting never costs
+// the robot code simulated time, so a library runs the same with and without it.
+void vexsim_motion(const char* event) {
+	std::string line(event ? event : "");
+	for (char& c : line)
+		if (c == '\n' || c == '\r') c = ' ';
+	host_emit("MOTION " + line);
+}
+
 void vexsim_set_pose_source(int (*source)(double*, double*, double*)) { g_pose_source = source; }
 
 namespace pros {
