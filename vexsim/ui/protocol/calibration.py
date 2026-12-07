@@ -19,10 +19,12 @@ class FitParameter(_Message):
 
 
 class CalibrationSetup(_Message):
-    """What a fit adjusts unless told otherwise (``GET /api/calibrate/parameters?robot=``)."""
+    """What a fit adjusts unless told otherwise (``GET /api/calibrate/parameters?robot=``), and
+    every other parameter it can adjust (``--fit``)."""
 
     robot: str
     parameters: list[FitParameter]
+    others: list[FitParameter]
 
 
 class RoutineRequest(_Message):
@@ -166,7 +168,10 @@ class CalibrationProgram(_Message):
     exists: bool
     pros_project: bool  # pros c n made it a project: it builds and uploads to the robot
     written: bool  # its src/main.cpp is the calibration program
+    other_main: bool  # its src/main.cpp is another program's (written over only when asked)
+    other_code: list[str]  # another program's code beside it (src/autons.cpp): never written over
     plan: ProgramPlan | None
+    plan_files: list[str]  # the plan's plan.txt and plan.yaml, in the workspace
 
 
 class SessionRun(_Message):
@@ -284,6 +289,34 @@ class SessionCollected(_Message):
     state: CalibrationSessionState
 
 
+class CardLog(_Message):
+    name: str  # vexsim_0001_left_40.csv
+    detail: str  # what it is ("robot log: Left 40", "calibration log: push, run 2")
+    size: int  # bytes
+    modified: float  # when it was written (s since 1970)
+
+
+class CardLogs(_Message):
+    """The brain's SD card in this computer, and vexsim's logs on it
+    (``GET /api/calibration/card``)."""
+
+    card: str | None  # where it is (E:\, /Volumes/NO NAME); None: none with vexsim's logs found
+    logs: list[CardLog]
+
+
+class CardImportRequest(_Message):
+    names: Annotated[list[str], Field(min_length=1)]  # logs on the card, by name
+    folder: str  # where they go, in the workspace (made if it isn't there)
+
+
+class CardImported(_Message):
+    """The card's logs copied into the workspace (``POST /api/calibration/card``)."""
+
+    card: str
+    copied: list[str]  # each, as the workspace names it
+    there: list[str]  # those in the folder already, the same
+
+
 class SessionUseRequest(_Message):
     session: str
     file: str
@@ -314,6 +347,27 @@ class PassMarks(_Message):
 class SavePassMarks(_Message):
     max_distance_in: Annotated[float, Field(gt=0)]
     max_heading_deg: Annotated[float, Field(gt=0)]
+
+
+class LoggerRequest(_Message):
+    project: str  # a PROS project in the workspace
+
+
+class WrittenFile(_Message):
+    path: str
+    state: Literal["new", "updated", "same"]
+
+
+class ProjectLogger(_Message):
+    """vexsim's logger in a PROS project (``GET /api/logger?project=``; ``POST /api/logger``
+    adds it, as ``vexsim logger add`` does)."""
+
+    project: str
+    files: list[RoutineFile]  # its two files: new, the same as vexsim's, or different
+    starts: bool  # the project's src/ calls vexsim_log::start
+    lemlib: bool
+    main_cpp: str  # what to add to src/main.cpp (with LemLib's pose, for a LemLib project)
+    wrote: list[WrittenFile]  # what adding it wrote (none, before)
 
 
 class EndRequest(_Message):
@@ -360,6 +414,7 @@ class AutonCheckResult(_Message):
 
     about: ResultAbout
     routine: str
+    env: dict[str, str] = {}  # the program's environment (none in a check from before 27.4)
     robot: str | None
     field: str | None
     program: str | None

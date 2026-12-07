@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import type { WorkspaceInfo } from "../protocol";
+import type { RunRecord, WorkspaceInfo } from "../protocol";
 import { useRoving } from "../roving";
 import { AutonCheck } from "./calibrate/AutonCheck";
 import { QuickFit } from "./calibrate/QuickFit";
@@ -32,6 +32,7 @@ export function CalibratePage(props: {
   onEdit: (path: string) => void;
   onPlayLog: (path: string) => void;
   onRescan: () => void;
+  runs: RunRecord[]; // the recorded runs (the quick fit fits one's robot log)
   guide: (doc: string, at?: string | null) => { href: string; go: () => void }; // a link into the guide
 }) {
   const { tab } = props;
@@ -71,7 +72,7 @@ export function CalibratePage(props: {
         />
       </div>
       <div hidden={tab !== "check"}>
-        <AutonCheck workspace={props.workspace} robot={props.robot} onRobot={props.onRobot} onPlayLog={props.onPlayLog} />
+        <AutonCheck workspace={props.workspace} robot={props.robot} onRobot={props.onRobot} onPlayLog={props.onPlayLog} onRescan={props.onRescan} />
       </div>
       <div hidden={tab !== "quick"}>
         <QuickFit
@@ -83,6 +84,8 @@ export function CalibratePage(props: {
           project={props.project}
           onProject={props.onProject}
           onApply={props.onApply}
+          onRescan={props.onRescan}
+          runs={props.runs}
         />
       </div>
     </div>

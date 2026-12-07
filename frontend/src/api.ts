@@ -8,6 +8,8 @@ import type {
   CalibrationProgram,
   CalibrationSessionState,
   CalibrationSetup,
+  CardImported,
+  CardLogs,
   ConfigCheck,
   ConfigEdit,
   ConfigFile,
@@ -31,6 +33,7 @@ import type {
   PreferencesInfo,
   Preview,
   ProgramSettings,
+  ProjectLogger,
   ProjectRoutines,
   Replay,
   RestartSession,
@@ -225,6 +228,10 @@ export const api = {
   /** The calibration logs on the brain's card (folder null) or in a folder, into the session. */
   collectSession: (session: string, folder: string | null, robot: string) =>
     orProblem<SessionCollected>(`/api/calibration/collect${robot ? `?robot=${encodeURIComponent(robot)}` : ""}`, post({ session, folder })),
+  /** The brain's SD card in this computer, and vexsim's logs on it. */
+  card: () => request<CardLogs>("/api/calibration/card"),
+  /** Copy the card's logs named into a folder of the workspace. */
+  importFromCard: (names: string[], folder: string) => orProblem<CardImported>("/api/calibration/card", post({ names, folder })),
   /** Leave a run out of the fit, or put it back. */
   setRunUse: (session: string, file: string, use: boolean, robot: string) =>
     orProblem<CalibrationSessionState>(`/api/calibration/use${robot ? `?robot=${encodeURIComponent(robot)}` : ""}`, post({ session, file, use })),
@@ -236,6 +243,12 @@ export const api = {
     orProblem<PassMarks>("/api/calibration/marks", { method: "PUT", body: JSON.stringify({ max_distance_in, max_heading_deg }) }),
   /** Where two corners' tape marks put the robot. */
   endFound: (robot: string, field: string, text: string) => orProblem<EndFound>("/api/calibration/end", post({ robot, field, text })),
+  /** vexsim's logger in a PROS project: its two files as they are there, whether its code starts a log, what src/main.cpp adds. */
+  logger: (project: string) => orProblem<ProjectLogger>(`/api/logger?project=${encodeURIComponent(project)}`, { method: "GET" }),
+  /** Add vexsim's logger to a PROS project (`vexsim logger add`). */
+  addLogger: (project: string) => orProblem<ProjectLogger>("/api/logger", post({ project })),
+  /** A text file a plan or a session's fit wrote (plan.txt, plan.yaml, report.md, changes.yaml), to download. */
+  calibrationFileUrl: (path: string) => withToken(`/api/calibration/file?path=${encodeURIComponent(path)}`),
   /** A picture in the workspace (a plan's map, a report's plot), for an <img>. */
   imageUrl: (path: string, version = "") => withToken(`/api/image?path=${encodeURIComponent(path)}${version ? `&v=${encodeURIComponent(version)}` : ""}`),
   /** The settings a program said it reads from its run's environment, the last time it ran. */

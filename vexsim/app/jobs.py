@@ -44,6 +44,7 @@ JOB_KINDS: dict[str, str] = {
     "route": "vexsim.app.routes:route_job",
     "settings": "vexsim.app.settings:settings_job",
     "calibration_program": "vexsim.app.calsession:program_job",
+    "calibration_plan": "vexsim.app.calsession:plan_job",
     "calibration_practice": "vexsim.app.calsession:practice_job",
     "calibration_usb": "vexsim.app.calsession:usb_job",
     "calibration_fit": "vexsim.app.calsession:fit_job",

@@ -378,30 +378,45 @@ def program_files(config: RobotConfig, plan: Plan, project: str | Path) -> list[
     return out
 
 
-def check_folder(project: str | Path, *, force: bool = False) -> None:
-    """Raises ProgramError unless the folder is free for the program: empty, a new PROS
-    project, or the program's own (``force``: a main.cpp of someone else's is written over)."""
+def other_code(project: str | Path) -> list[str]:
+    """The code in a project's src/ that the program doesn't write (each file from the
+    project, as src/autons.cpp): a project with any is another program, not written over."""
     project = Path(project)
     ours = {"main.cpp", "vexsim_log.cpp"}
     src = project / "src"
-    others = sorted(
+    return sorted(
         p.relative_to(project).as_posix()
         for p in (src.rglob("*") if src.is_dir() else [])
         if p.suffix in (".c", ".cc", ".cpp") and p.name not in ours
     )
+
+
+def check_folder(
+    project: str | Path,
+    *,
+    force: bool = False,
+    force_it: str = "--force writes over it",
+    name: str | None = None,
+) -> None:
+    """Raises ProgramError unless the folder is free for the program: empty, a new PROS
+    project, or the program's own (``force``: a main.cpp of someone else's is written over;
+    ``force_it`` says how to ask for that). ``name``: the folder as the message names it, with
+    its files below it as name/src/main.cpp (its path as given, unless named)."""
+    project = Path(project)
+    others = other_code(project)
     if others:
         raise ProgramError(
-            f"{project} has code of its own ({', '.join(others[:3])}): the calibration program "
-            "goes in a project of its own (pros c n vexsim_calibration)"
+            f"{project if name is None else name} has code of its own ({', '.join(others[:3])}): "
+            "the calibration program goes in a project of its own (pros c n vexsim_calibration)"
         )
-    main = src / "main.cpp"
+    main = project / "src" / "main.cpp"
     if main.is_file() and not force:
         text = main.read_text(encoding="utf-8", errors="replace")
         if MARK not in text and PROS_TEMPLATE not in text:
             raise ProgramError(
-                f"{main} isn't the calibration program's, nor a new PROS project's: the "
-                "program goes in a project of its own (pros c n vexsim_calibration), or "
-                "--force writes over it"
+                f"{main if name is None else f'{name}/src/main.cpp'} isn't the calibration "
+                "program's, nor a new PROS project's: the program goes in a project of its own "
+                f"(pros c n vexsim_calibration), or {force_it}"
             )
 
 

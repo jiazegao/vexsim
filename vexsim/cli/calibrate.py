@@ -122,9 +122,10 @@ def _calibrate_session(args: argparse.Namespace, config) -> int:
     import datetime
     from pathlib import Path
 
+    from vexsim.app.calsession import write_session_report
     from vexsim.calibration.feedforward import drive_section
     from vexsim.calibration.fit import UNITS, worker_count
-    from vexsim.calibration.report import apply_changes, why_not, write_report
+    from vexsim.calibration.report import apply_changes, why_not
     from vexsim.calibration.session import Session
     from vexsim.calibration.session_fit import SessionError, calibrate
 
@@ -153,7 +154,10 @@ def _calibrate_session(args: argparse.Namespace, config) -> int:
         print(f"error: {exc}")
         return EXIT_INVALID
     when = datetime.date.today().isoformat()
-    report, writes = write_report(config, result, session.folder / "report", when=when)
+    # as the app's fit writes it: with report.json, for the app to show it and apply it
+    text = Path(args.robot).read_text(encoding="utf-8")
+    robot_file = Path(args.robot).resolve().as_posix()
+    report, writes = write_session_report(config, result, session.folder, robot_file, text, when)
     for number, step in enumerate(result.steps, 1):
         print(f"\n{number}. {step.name}")
         if step.skipped:
@@ -181,7 +185,6 @@ def _calibrate_session(args: argparse.Namespace, config) -> int:
         print(f"{len(writes)} change(s) to write: vexsim calibrate {args.robot} {args.log} --apply")
         return EXIT_OK
     robot = Path(args.robot)
-    text = robot.read_text(encoding="utf-8")
     robot.write_text(
         apply_changes(text, writes, session.folder.name, when), encoding="utf-8", newline=""
     )

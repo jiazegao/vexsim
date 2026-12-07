@@ -1,14 +1,17 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "../../api";
-import { calibrationCharts, uncertainty } from "../../calibration";
+import { calibrationCharts, fitList, parameterGroups, parameterValue, uncertainty, workersOf } from "../../calibration";
 import { FileLink } from "../../components/FileLink";
 import { JobStatus, ProblemBox, ResultList } from "../../components/JobPanel";
 import { LineChart } from "../../components/LineChart";
 import { isActive, latest, useJob } from "../../jobs";
 import { fixed } from "../../pose";
-import type { CalibrationResult, FitParameter, FittedDrive, ResultAbout, RoutinePlan, RunProblem, WorkspaceInfo } from "../../protocol";
+import type { CalibrationResult, FitParameter, FittedDrive, ResultAbout, RoutinePlan, RunProblem, RunRecord, WorkspaceInfo } from "../../protocol";
 import { when } from "../../recording";
 import { runFileLabel } from "../../runfiles";
+import { CardImport } from "./CardImport";
+import { RunLogPicker } from "./RunLogPicker";
+import { WorkersField } from "./WorkersField";
 
 /** The quick fit, from one run (`vexsim calibration-routine` and `vexsim calibrate ROBOT LOG`):
  * put the routine in a PROS project for the real robot to drive on open floor and log; then fit
@@ -22,6 +25,8 @@ export function QuickFit(props: {
   project: string;
   onProject: (path: string) => void;
   onApply: (robot: string, values: Record<string, number>) => Promise<void>;
+  onRescan: () => void;
+  runs: RunRecord[]; // the recorded runs, as the app lists them
 }) {
   const items = props.workspace?.items ?? [];
   const robots = useMemo(() => items.filter((i) => i.kind === "robot" && !i.problem), [items]);
@@ -44,9 +49,14 @@ export function QuickFit(props: {
   const [parameters, setParameters] = useState<FitParameter[]>([]);
   // the parameters not to fit: kept as the robot's list loads, so a box unticked meanwhile stays so
   const [skipped, setSkipped] = useState<string[]>([]);
-  const chosen = parameters.map((p) => p.name).filter((name) => !skipped.includes(name));
+  const [others, setOthers] = useState<FitParameter[]>([]); // every other one it can fit
+  const [added, setAdded] = useState<string[]>([]); // those of them listed, to fit too (unless unticked)
+  const fitting = fitList(parameters, skipped, added);
+  const count = fitting?.length ?? parameters.length;
+  const groups = useMemo(() => parameterGroups(others.filter((p) => !added.includes(p.name))), [others, added]);
   const [compareOnly, setCompareOnly] = useState(false);
   const [iterations, setIterations] = useState("12");
+  const [workers, setWorkers] = useState(""); // "": vexsim's own number
   const [problem, setProblem] = useState<RunProblem | null>(null);
   const [saved, setSaved] = useState<ResultAbout[]>([]);
   const [shown, setShown] = useState<CalibrationResult | null>(null);
@@ -105,6 +115,8 @@ export function QuickFit(props: {
       .then((found) => {
         if (!current || "problem" in found) return;
         setParameters(found.ok.parameters);
+        setOthers(found.ok.others);
+        setAdded((now) => now.filter((name) => found.ok.others.some((p) => p.name === name))); // (another robot's may not have them)
       })
       .catch(() => {});
     return () => {
@@ -121,9 +133,10 @@ export function QuickFit(props: {
         kind: "calibrate",
         robot,
         log,
-        fit: chosen.length === parameters.length ? null : chosen,
+        fit: fitting,
         compare_only: compareOnly,
         max_iterations: maxIterations >= 1 && maxIterations <= 100 ? maxIterations : 12,
+        workers: workersOf(workers),
       }),
     );
   };
@@ -133,7 +146,8 @@ export function QuickFit(props: {
     <div className="page-split" data-testid="quick-fit">
         <div className="page-main">
           <p className="muted">
-            A quicker fit than a session's, from one run of a short drive routine on open floor: it fits the wheels' grip and rolling only. Same as{" "}
+            A quicker fit than a session's, from one run of a short drive routine on open floor: it fits the wheels' grip and rolling, and any other
+            parameter you add. Same as{" "}
             <code>vexsim calibration-routine</code> and <code>vexsim calibrate ROBOT LOG</code>; results are kept in <code>.vexsim/calibrations/</code>.
           </p>
           <section className="card" data-testid="routine">
@@ -212,8 +226,9 @@ export function QuickFit(props: {
                     and upload the project, and run autonomous with the robot on open floor.
                   </li>
                   <li>
-                    Copy <code>/usd/vexsim_log.csv</code> from the SD card into this workspace, or save the terminal's output to a <code>.txt</code>{" "}
-                    file here (the log is printed there too). Then fit it below.
+                    Its log is on the SD card as <code>/usd/vexsim_0001_calibration.csv</code>, numbered up from there, a run each: bring it in below
+                    with <i>Import from the card</i>. Without a card, save the terminal's output to a <code>.txt</code> file here (the log is printed
+                    there). Then fit it below.
                   </li>
                 </ol>
               </>
@@ -238,16 +253,50 @@ export function QuickFit(props: {
                 <span>Iterations, at most</span>
                 <input type="number" min={1} max={100} value={iterations} onChange={(e) => setIterations(e.target.value)} disabled={compareOnly} />
               </label>
+              <WorkersField value={workers} onChange={setWorkers} testid="calibrate-workers" />
             </div>
+            <CardImport
+              folder="calibration/quick"
+              testid="fit-card"
+              onImported={(paths) => {
+                if (paths[0]) props.onLog(paths[0]);
+                props.onRescan();
+              }}
+            />
+            <RunLogPicker runs={props.runs} onPick={props.onLog} />
             <fieldset className="choices" disabled={compareOnly}>
               <legend>Parameters to fit (values now)</legend>
-              {parameters.map((p) => (
-                <label key={p.name}>
+              {[...parameters, ...others.filter((o) => added.includes(o.name))].map((p) => (
+                <label key={p.name} data-testid={added.includes(p.name) ? "fit-added" : undefined}>
                   <input type="checkbox" checked={!skipped.includes(p.name)} onChange={() => setSkipped(skipped.includes(p.name) ? skipped.filter((n) => n !== p.name) : [...skipped, p.name])} />{" "}
-                  <code>{p.name}</code> <span className="muted small">{+p.value.toPrecision(4)}{p.overridden ? ", from the config" : ""}</span>
+                  <code>{p.name}</code> <span className="muted small">{parameterValue(p)}</span>
                 </label>
               ))}
             </fieldset>
+            <div className="form-row">
+              {/* (a div, not a label: a label's name would take in every option's) */}
+              <div className="field wide" title="Any of the simulator's physics parameters, as vexsim calibrate --fit names them: it's fitted with those above">
+                <span id="fit-other-name">Fit another parameter too</span>
+                <select
+                  aria-labelledby="fit-other-name"
+                  value=""
+                  disabled={compareOnly || groups.length === 0}
+                  onChange={(e) => e.target.value && setAdded([...added, e.target.value])}
+                  data-testid="fit-other"
+                >
+                  <option value="">Pick one to add…</option>
+                  {groups.map(([group, list]) => (
+                    <optgroup key={group} label={group}>
+                      {list.map((p) => (
+                        <option key={p.name} value={p.name}>
+                          {p.name} ({parameterValue(p)})
+                        </option>
+                      ))}
+                    </optgroup>
+                  ))}
+                </select>
+              </div>
+            </div>
             <div className="form-row">
               <label className="check" title="Replay the log with the robot as configured, and fit nothing">
                 <input type="checkbox" checked={compareOnly} onChange={(e) => setCompareOnly(e.target.checked)} /> Only compare (fit nothing)
@@ -258,7 +307,7 @@ export function QuickFit(props: {
                   Cancel
                 </button>
               ) : (
-                <button type="button" className="primary" disabled={!robot || !log || (!compareOnly && chosen.length === 0)} onClick={run} data-testid="calibrate-run">
+                <button type="button" className="primary" disabled={!robot || !log || (!compareOnly && count === 0)} onClick={run} data-testid="calibrate-run">
                   {compareOnly ? "Compare" : "Fit"}
                 </button>
               )}

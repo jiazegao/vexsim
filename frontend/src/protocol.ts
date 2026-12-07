@@ -8,7 +8,7 @@ export type ConfigKind = "robot" | "field";
 export type ResultKind = "bench" | "sweeps" | "calibrations" | "checks";
 export type DrawColor = "violet" | "blue" | "orange" | "aqua" | "yellow" | "magenta" | "green" | "red" | "ink" | "muted";
 export type Shape = ["point", number, number, DrawColor, number] | ["points", DrawColor, number, number[]] | ["line", number, number, number, number, DrawColor] | ["circle", number, number, number, DrawColor] | ["ellipse", number, number, number, number, number, DrawColor] | ["pose", number, number, number, DrawColor] | ["text", number, number, string, DrawColor];
-export type StartJob = BuildJob | DoctorJob | MotorCurvesJob | DriftJob | OdometryJob | BenchJob | CalibrateJob | SweepJob | RouteJob | CalibrationProgramJob | CalibrationPracticeJob | CalibrationUsbJob | CalibrationFitJob | CalibrationCheckJob;
+export type StartJob = BuildJob | DoctorJob | MotorCurvesJob | DriftJob | OdometryJob | BenchJob | CalibrateJob | SweepJob | RouteJob | CalibrationProgramJob | CalibrationPracticeJob | CalibrationUsbJob | CalibrationFitJob | CalibrationCheckJob | CalibrationPlanJob;
 export type ServerMessage = SessionMessage | StatusMessage | SceneMessage | FrameMessage | OverlayMessage | DrawingsMessage | FollowingMessage | MotionsMessage | SettingsMessage | ConsoleMessage | BuildMessage | ErrorMessage | RecordedMessage | ChangedMessage;
 export type ClientCommand = SimpleCommand | StepCommand | SpeedCommand | InputCommand;
 
@@ -257,9 +257,20 @@ export interface CalibrationCheckJob {
   logs: string[];
   ends: string[];
   routine?: string | null;
+  env?: Record<string, string>;
   seeds?: number;
   max_distance_in?: number | null;
   max_heading_deg?: number | null;
+  workers?: number | null;
+}
+
+/** Plan a calibration session on the field, without its program (`vexsim calibration plan`): the plan and its maps in the folder's plan/, as the program's would be. */
+export interface CalibrationPlanJob {
+  kind: "calibration_plan";
+  robot: string;
+  field: string;
+  folder: string;
+  margin?: number;
   workers?: number | null;
 }
 
@@ -1586,10 +1597,11 @@ export interface FitParameter {
   overridden: boolean;
 }
 
-/** What a fit adjusts unless told otherwise (`GET /api/calibrate/parameters?robot=`). */
+/** What a fit adjusts unless told otherwise (`GET /api/calibrate/parameters?robot=`), and every other parameter it can adjust (`--fit`). */
 export interface CalibrationSetup {
   robot: string;
   parameters: FitParameter[];
+  others: FitParameter[];
 }
 
 export interface RoutineRequest {
@@ -1725,7 +1737,10 @@ export interface CalibrationProgram {
   exists: boolean;
   pros_project: boolean;
   written: boolean;
+  other_main: boolean;
+  other_code: string[];
   plan: ProgramPlan | null;
+  plan_files: string[];
 }
 
 /** One of a session's runs: its log, what collecting made of it, and what it measured. */
@@ -1837,6 +1852,31 @@ export interface SessionCollected {
   state: CalibrationSessionState;
 }
 
+export interface CardLog {
+  name: string;
+  detail: string;
+  size: number;
+  modified: number;
+}
+
+/** The brain's SD card in this computer, and vexsim's logs on it (`GET /api/calibration/card`). */
+export interface CardLogs {
+  card: string | null;
+  logs: CardLog[];
+}
+
+export interface CardImportRequest {
+  names: string[];
+  folder: string;
+}
+
+/** The card's logs copied into the workspace (`POST /api/calibration/card`). */
+export interface CardImported {
+  card: string;
+  copied: string[];
+  there: string[];
+}
+
 export interface SessionUseRequest {
   session: string;
   file: string;
@@ -1866,6 +1906,25 @@ export interface PassMarks {
 export interface SavePassMarks {
   max_distance_in: number;
   max_heading_deg: number;
+}
+
+export interface LoggerRequest {
+  project: string;
+}
+
+export interface WrittenFile {
+  path: string;
+  state: "new" | "updated" | "same";
+}
+
+/** vexsim's logger in a PROS project (`GET /api/logger?project=`; `POST /api/logger` adds it, as `vexsim logger add` does). */
+export interface ProjectLogger {
+  project: string;
+  files: RoutineFile[];
+  starts: boolean;
+  lemlib: boolean;
+  main_cpp: string;
+  wrote: WrittenFile[];
 }
 
 /** Where two corners' tape marks put the robot (`parse_end`'s words). */
@@ -1909,6 +1968,7 @@ export interface CheckSim {
 export interface AutonCheckResult {
   about: ResultAbout;
   routine: string;
+  env?: Record<string, string>;
   robot: string | null;
   field: string | null;
   program: string | null;

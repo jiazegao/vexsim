@@ -27,7 +27,7 @@ from vexsim.ui.protocol import (
     StartJob,
     SweepsFile,
 )
-from vexsim.ui.server.common import FILE_TYPES, JSON, run_problem
+from vexsim.ui.server.common import DOWNLOADS, FILE_TYPES, JSON, run_problem
 from vexsim.ui.server.state import UIServer
 
 _JOBS = TypeAdapter(StartJob)
@@ -121,7 +121,7 @@ def add_jobs(app: FastAPI, server: UIServer) -> None:
             return JSONResponse({"detail": f"no file {name} in {result_id}"}, status_code=404)
         media = FILE_TYPES.get(path.suffix.lower(), "application/octet-stream")
         headers = {"Content-Security-Policy": "sandbox"}  # a report is a page of its own
-        if path.suffix.lower() in (".csv", ".yaml"):
+        if path.suffix.lower() in DOWNLOADS:
             headers["Content-Disposition"] = f'attachment; filename="{path.name}"'
         return FileResponse(path, media_type=media, headers=headers)
 

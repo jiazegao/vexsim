@@ -58,12 +58,28 @@ def write_routine(config: RobotConfig, project: Path, root: Path) -> dict:
 
 def parameters(config: RobotConfig) -> list[dict]:
     """The parameters a fit adjusts unless told otherwise, with their values now."""
-    from vexsim.calibration.fit import current_value, default_parameters
+    from vexsim.calibration.fit import default_parameters
 
-    return [
-        {"name": name, "value": current_value(config, name), "overridden": name in config.overrides}
-        for name in default_parameters(config)
-    ]
+    return [_parameter(config, name) for name in default_parameters(config)]
+
+
+def other_parameters(config: RobotConfig) -> list[dict]:
+    """Every other parameter a fit can adjust (``--fit``) that the robot's replay uses (no
+    traction wheel's on an omni drive, no 5.5W motor's without one, no field's), with its value
+    now: not one it can't start from (0, or no limit: motor.voltage_cap, motor.max_drive_v,
+    unless overridden)."""
+    from vexsim.calibration.fit import default_parameters, fits_from, fittable_parameters
+
+    defaults = set(default_parameters(config))
+    found = [_parameter(config, n) for n in fittable_parameters(config) if n not in defaults]
+    return [p for p in found if fits_from(p["value"])]
+
+
+def _parameter(config: RobotConfig, name: str) -> dict:
+    from vexsim.calibration.fit import current_value
+
+    value = current_value(config, name)
+    return {"name": name, "value": value, "overridden": name in config.overrides}
 
 
 def calibrate(params: dict, report: Report) -> dict:

@@ -2,13 +2,16 @@
 tools (``vexsim calibration program``, ``collect``, ``check-auton`` and ``vexsim calibrate``).
 
     the plan and the program   ``program_job`` plans the session on the field and writes the
-                               program into a PROS project; ``program_info`` reads back what it
-                               wrote (plan/plan.json, the maps)
+                               program into a PROS project (``plan_job``: the plan alone);
+                               ``program_info`` reads back what it wrote (plan/plan.json, the
+                               maps)
     a practice session         ``practice_job``: the simulated student runs the program in
                                vexsim, on the robot as a real one is (``student.unlike``), its
                                logs collected into a session marked as practice
     collecting                 ``collect_logs`` (from the card, or a folder), ``usb_job`` (over
-                               USB, until stopped), ``set_use`` (a run left out, or back in)
+                               USB, until stopped), ``set_use`` (a run left out, or back in);
+                               ``card_state`` and ``import_card_logs``: a routine's logs from
+                               the card, for the check and the quick fit
     each run's result          ``session_state``: the session's runs, each with a line of what
                                it measured (as the brain's screen said), and its latest fit
     the fit                    ``fit_job``: the session fitted, its report written, and
@@ -16,7 +19,9 @@ tools (``vexsim calibration program``, ``collect``, ``check-auton`` and ``vexsim
                                writes its changes into a robot config's text
     the autonomous check       ``check_job``, kept with the results (.vexsim/checks/);
                                ``pass_marks`` and ``save_marks`` (.vexsim/calibration.yaml),
-                               ``end_found`` (two corners' tape marks, read as the student types)
+                               ``end_found`` (two corners' tape marks, read as the student types),
+                               ``logger_state`` and ``add_project_logger`` (``vexsim logger
+                               add``: vexsim's logger in the competition code)
 
 The jobs' params name files as absolute paths, beside the workspace's names for them
 (``*_name``) for what the page shows.
@@ -46,6 +51,7 @@ if TYPE_CHECKING:
 PRACTICE_LIMIT_S = 1200.0  # simulated seconds a practice session may take, at most
 PRACTICE_CHUNK_S = 5.0  # it's run this much at a time, to say how it's going
 CHECK_PLOTS = ("paths.png", "apart.png", "readings.png")
+PLAN_FILES = ("plan.txt", "plan.yaml")  # the plan's, in words and as data, to download
 REPORT_PLOTS = {  # the fit's plots (calibration/report.py), as the page names them
     "free_spin.png": "The free spin: logged against simulated, before the fit and after",
     "held_out.png": "The held-out run: logged against simulated, with what the fit found",
@@ -68,48 +74,105 @@ def digest(text: str) -> str:
 # --- the plan and the program -----------------------------------------------------------------
 
 
+FORCE_IT = "tick Write over its src/main.cpp to write over it"  # (the page's way to --force)
+
+
 def program_job(params: dict, report: Report) -> dict:
     """``vexsim calibration program``: plan the session for the robot on the field, and write
     the program and the plan (its maps) into the folder. Params: ``robot``, ``field`` and
-    ``folder`` (absolute), ``root`` (the workspace's), ``margin``, ``force``, ``workers``."""
-    from vexsim.calibration.fit import worker_count
-    from vexsim.calibration.plan import MARGIN_IN, make_plan, write_plan
+    ``folder`` (absolute), ``root`` (the workspace's), ``margin``, ``force``, ``workers``. Its
+    result says what it wrote (``wrote``: each file, and whether it was new, updated or the
+    same; the plan's, written)."""
+    from vexsim.calibration.plan import write_plan
     from vexsim.calibration.program import ProgramError, check_folder, write_program
+
+    folder, root = Path(params["folder"]), Path(params["root"])
+    force = bool(params.get("force"))
+    try:  # (the folder named as the page names it, / and all, on Windows too)
+        check_folder(folder, force=force, force_it=FORCE_IT, name=_relative(root, folder))
+    except ProgramError as exc:
+        raise ValueError(str(exc)) from None
+    config, plan = _plan(params, report)
+    wrote = [
+        {"path": _relative(root, path), "state": state}
+        for path, state in write_program(config, plan, folder, force=force)
+    ]
+    for path in write_plan(plan, folder / "plan"):
+        wrote.append({"path": _relative(root, path), "state": "written"})
+    for file in wrote:
+        report(f"{file['path']}: {file['state']}")
+    for line in plan.text().splitlines():
+        report(line)
+    return {
+        "folder": _relative(root, folder),
+        "missing": [t.title for t in plan.missing],
+        "wrote": wrote,
+    }
+
+
+def plan_job(params: dict, report: Report) -> dict:
+    """``vexsim calibration plan --out FOLDER/plan``: plan the session for the robot on the
+    field, without its program (to try a field's config or a margin first): the plan and its
+    maps in the folder's plan/. Params as ``program_job``'s, but ``force``. A folder with the
+    program in it is refused: its plan is the one the program was written with."""
+    from vexsim.calibration.plan import write_plan
+
+    folder, root = Path(params["folder"]), Path(params["root"])
+    if program_info(root, folder)["written"]:
+        raise ValueError(
+            f"{_relative(root, folder)} has the calibration program, written with its plan: "
+            "plan and write it again, or plan in another folder"
+        )
+    _, plan = _plan(params, report)
+    wrote = [
+        {"path": _relative(root, path), "state": "written"}
+        for path in write_plan(plan, folder / "plan")
+    ]
+    for line in plan.text().splitlines():
+        report(line)
+    return {
+        "folder": _relative(root, folder),
+        "missing": [t.title for t in plan.missing],
+        "wrote": wrote,
+    }
+
+
+def _plan(params: dict, report: Report):
+    """The robot's config, and the session planned for it on the field."""
+    from vexsim.calibration.fit import worker_count
+    from vexsim.calibration.plan import MARGIN_IN, make_plan
     from vexsim.config import load_field, load_robot
 
     config, field = load_robot(params["robot"]), load_field(params["field"])
-    folder, root = Path(params["folder"]), Path(params["root"])
-    force = bool(params.get("force"))
-    try:
-        check_folder(folder, force=force)
-    except ProgramError as exc:
-        raise ValueError(str(exc)) from None
     margin = float(params.get("margin") or MARGIN_IN)
-    plan = make_plan(
-        config, field, margin=margin, workers=worker_count(params.get("workers")), progress=report
-    )
-    for path, state in write_program(config, plan, folder, force=force):
-        report(f"{_relative(root, path)}: {state}")
-    write_plan(plan, folder / "plan")
-    for line in plan.text().splitlines():
-        report(line)
-    return {"folder": _relative(root, folder), "missing": [t.title for t in plan.missing]}
+    workers = worker_count(params.get("workers"))
+    return config, make_plan(config, field, margin=margin, workers=workers, progress=report)
 
 
 def program_info(root: Path, folder: Path) -> dict:
     """``CalibrationProgram``: what's in a program's folder: whether the program and a PROS
     project are there, and the plan it was written with (its tests, in the menu's order, each
     with how many runs it takes, where it goes and its map)."""
-    from vexsim.calibration.program import DRIVE_RUNS, MARK, RUNS
+    from vexsim.calibration.program import DRIVE_RUNS, MARK, PROS_TEMPLATE, RUNS, other_code
 
     main = folder / "src" / "main.cpp"
-    written = main.is_file() and MARK in main.read_text(encoding="utf-8", errors="replace")
+    text = main.read_text(encoding="utf-8", errors="replace") if main.is_file() else None
+    written = text is not None and MARK in text
     out: dict = {
         "folder": _relative(root, folder),
         "exists": folder.is_dir(),
         "pros_project": (folder / "project.pros").is_file(),
         "written": written,
+        # another program's main.cpp, which the program is written over only when asked
+        "other_main": text is not None and not written and PROS_TEMPLATE not in text,
+        # code of another program's beside it, which it's never written over
+        "other_code": other_code(folder),
         "plan": None,
+        "plan_files": [
+            _relative(root, folder / "plan" / name)
+            for name in PLAN_FILES
+            if (folder / "plan" / name).is_file()
+        ],
     }
     try:
         plan = json.loads((folder / "plan" / "plan.json").read_text(encoding="utf-8"))
@@ -265,6 +328,66 @@ def collect_logs(folder: Path, source: Path | None) -> dict:
     return {"card": str(card), "added": len(added), "messages": said}
 
 
+def card_state() -> dict:
+    """``CardLogs``: the brain's SD card in this computer (as collecting finds it) and vexsim's
+    logs on it, each with what it is, as the workspace's list would say (a routine's log by its
+    name, a calibration program's test, the quick fit's routine)."""
+    from vexsim.app.workspace import Workspace
+    from vexsim.calibration.session import card_logs, find_card
+
+    card = find_card()
+    if card is None:
+        return {"card": None, "logs": []}
+    # read as the workspace's files are, from the card's own folder: on Windows the card is
+    # another drive, with no path to it from the workspace's
+    reader = Workspace(card)
+    logs = []
+    for path in card_logs(card):
+        item = reader.classify(path)
+        stat = path.stat()
+        logs.append(
+            {
+                "name": path.name,
+                "detail": item.detail if item is not None else "",
+                "size": stat.st_size,
+                "modified": stat.st_mtime,
+            }
+        )
+    return {"card": str(card), "logs": logs}
+
+
+def import_card_logs(root: Path, folder: Path, names: list[str]) -> dict:
+    """``CardImported``: the card's logs named copied into ``folder`` of the workspace (made if
+    it isn't there), each by its own name; one there already, the same, isn't copied again,
+    and one of the same name that's another log is kept, the new one beside it (-2, -3...:
+    each card numbers its logs from 1)."""
+    from vexsim.calibration.session import card_logs, find_card
+
+    card = find_card()
+    if card is None:
+        raise ValueError(
+            "no SD card with vexsim's logs found: put the brain's card in this computer"
+        )
+    on_card = {path.name: path for path in card_logs(card)}
+    for name in names:
+        if name not in on_card:
+            raise ValueError(f"{name} isn't one of the card's logs")
+    folder.mkdir(parents=True, exist_ok=True)
+    copied, there = [], []
+    for name in dict.fromkeys(names):
+        source = on_card[name]
+        data = source.read_bytes()
+        target, n = folder / name, 2
+        while target.is_file() and target.read_bytes() != data:
+            target, n = folder / f"{source.stem}-{n}{source.suffix}", n + 1
+        if target.is_file():
+            there.append(_relative(root, target))
+            continue
+        target.write_bytes(data)
+        copied.append(_relative(root, target))
+    return {"card": str(card), "copied": copied, "there": there}
+
+
 def usb_job(params: dict, report: Report) -> dict:
     """Collect over USB (no card in the brain): ``pros terminal`` (or ``command``) until the
     job is stopped, each log the program prints added to the session as it ends. Params:
@@ -313,6 +436,10 @@ def session_state(root: Path, folder: Path, config: RobotConfig | None) -> dict:
         report = json.loads((folder / "report" / "report.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         pass
+    else:  # a fit made with the command names its robot's config by its full path
+        named = Path(str(report.get("robot_file", "")))
+        if named.is_absolute() and Path(root).resolve() in named.resolve().parents:
+            report["robot_file"] = _relative(root, named)
     return {
         "path": _relative(root, folder),
         "name": folder.name,
@@ -467,7 +594,6 @@ def fit_job(params: dict, report: Report) -> dict:
     and ``robot_name`` (the workspace's), ``session``, ``field`` (absolute; None: none, the
     distance sweeps skipped), ``workers``."""
     from vexsim.calibration.fit import worker_count
-    from vexsim.calibration.report import write_report
     from vexsim.calibration.session import Session
     from vexsim.calibration.session_fit import SessionError, calibrate
     from vexsim.config import load_field, load_robot
@@ -485,22 +611,42 @@ def fit_job(params: dict, report: Report) -> dict:
         )
     except SessionError as exc:
         raise ValueError(str(exc)) from None
-    when = datetime.date.today().isoformat()
-    folder = session.folder / "report"
-    _, writes = write_report(config, found, folder, when=when)
-    data = report_data(found, writes, when, params.get("robot_name") or robot.name, digest(text))
-    data["plots"] = [
-        {"title": title, "file": name}
-        for name, title in REPORT_PLOTS.items()
-        if (folder / name).is_file()
-    ]
-    (folder / "report.json").write_text(json.dumps(finite(data), indent=1) + "\n", encoding="utf-8")
+    robot_file = params.get("robot_name") or robot.name
+    _, writes = write_session_report(config, found, session.folder, robot_file, text)
     held = found.held_out
     return {
         "session": session.folder.name,
         "changes": len(writes),
         "matches": None if held is None else held.matches,
     }
+
+
+def write_session_report(
+    config: RobotConfig,
+    found,
+    folder: Path,
+    robot_file: str,
+    config_text: str,
+    when: str | None = None,
+) -> tuple[Path, list]:
+    """A session's fit written into its report/, by the app's fit and ``vexsim calibrate ROBOT
+    SESSION`` alike: report.md, changes.yaml and the plots, and report.json (``SessionReport``:
+    what the page shows, and what its Apply writes). ``robot_file``: the config as the page
+    names it (a workspace path; the command's, its full path), ``config_text``: its text as it
+    was fitted. report.md's path, and the changes."""
+    from vexsim.calibration.report import write_report
+
+    when = when or datetime.date.today().isoformat()
+    report = Path(folder) / "report"
+    path, writes = write_report(config, found, report, when=when)
+    data = report_data(found, writes, when, robot_file, digest(config_text))
+    data["plots"] = [
+        {"title": title, "file": name}
+        for name, title in REPORT_PLOTS.items()
+        if (report / name).is_file()
+    ]
+    (report / "report.json").write_text(json.dumps(finite(data), indent=1) + "\n", encoding="utf-8")
+    return path, writes
 
 
 def report_data(found, writes, when: str, robot_file: str, config_digest: str) -> dict:
@@ -612,15 +758,11 @@ def check_job(params: dict, report: Report) -> dict:
     """``vexsim calibration check-auton``, kept with the results (``AutonCheckResult``).
     Params: ``robot``, ``field``, ``program`` and ``logs`` (absolute), their workspace names
     (``robot_name``, ``field_name``, ``program_name``, ``log_names``), ``ends`` (each log's tape
-    marks), ``routine``, ``seeds``, ``max_distance_in`` and ``max_heading_deg`` (None: the
-    team's, or vexsim's), ``root`` (the workspace's), ``results`` (where results go),
-    ``workers``."""
-    import shutil
-
-    from vexsim.app import results
-    from vexsim.calibration.auton import AutonError, check_auton, load_marks, write_report
+    marks), ``routine``, ``env`` (the program's), ``seeds``, ``max_distance_in`` and
+    ``max_heading_deg`` (None: the team's, or vexsim's), ``root`` (the workspace's),
+    ``results`` (where results go), ``workers``."""
+    from vexsim.calibration.auton import AutonError, check_auton, load_marks
     from vexsim.calibration.fit import worker_count
-    from vexsim.config import load_field, load_robot
 
     try:
         marks = load_marks(
@@ -638,29 +780,49 @@ def check_job(params: dict, report: Report) -> dict:
             marks=marks,
             routine=params.get("routine") or None,
             seeds=seeds,
+            env=params.get("env") or None,
             workers=min(worker_count(params.get("workers")), seeds),
             say=report,
         )
     except AutonError as exc:
         raise ValueError(str(exc)) from None
-    store = Path(params["results"])
-    result_id, folder = results.new_result(store)
+    about = keep_check(check, params, Path(params["results"]))
+    return {"id": about["id"], "passed": check.passed}
+
+
+def keep_check(check, params: dict, store: Path, written: Path | None = None) -> dict:
+    """A check kept with the results (``store``: .vexsim/checks/), by the app's check and
+    ``vexsim calibration check-auton`` alike: its report.md and plots, and result.json
+    (``check_data``, what the page shows). ``written``: the folder the command wrote its
+    report in, copied rather than drawn again. Its ``about``."""
+    import shutil
+
+    from vexsim.app import results
+    from vexsim.calibration.auton import write_report
+    from vexsim.config import load_field, load_robot
+
+    _, folder = results.new_result(store)
     try:
-        write_report(check, load_robot(params["robot"]), load_field(params["field"]), folder)
-        verdict = "passes" if check.passed else "fails"
-        runs = len(check.runs)
+        if written is None:
+            write_report(check, load_robot(params["robot"]), load_field(params["field"]), folder)
+        else:
+            for name in ("report.md", *CHECK_PLOTS):
+                if (written / name).is_file():
+                    shutil.copyfile(written / name, folder / name)
+        m, runs = check.marks, len(check.runs)
         about = results.write_result(
             folder,
             "checks",
             f"{check.routine} against {runs} real run{'s' if runs != 1 else ''}",
-            f"{verdict} at {marks.max_distance_in:g} in, {marks.max_heading_deg:g} degrees",
+            f"{'passes' if check.passed else 'fails'} at {m.max_distance_in:g} in, "
+            f"{m.max_heading_deg:g} degrees",
             check_data(check, params, folder),
         )
     except BaseException:
         shutil.rmtree(folder, ignore_errors=True)
         raise
     results.prune(store)
-    return {"id": about["id"], "passed": check.passed}
+    return about
 
 
 def check_data(check, params: dict, folder: Path) -> dict:
@@ -673,6 +835,7 @@ def check_data(check, params: dict, folder: Path) -> dict:
     names = params.get("log_names") or [Path(p).name for p in params["logs"]]
     return {
         "routine": check.routine,
+        "env": dict(params.get("env") or {}),
         "robot": params.get("robot_name"),
         "field": params.get("field_name"),
         "program": params.get("program_name"),
@@ -704,6 +867,42 @@ def check_data(check, params: dict, folder: Path) -> dict:
         "real_spread": pose(check.real_spread),
         "plots": [name for name in CHECK_PLOTS if (folder / name).is_file()],
     }
+
+
+def logger_state(root: Path, project: Path) -> dict:
+    """``ProjectLogger``: vexsim's logger in a PROS project, as ``vexsim logger add`` would
+    write it: each of its two files new, the same as vexsim's or different; whether the
+    project's code starts a log; and what to add to src/main.cpp (for a LemLib project, with
+    LemLib's pose, which the check needs)."""
+    from vexsim.bridge.logger import (
+        MAIN_CPP,
+        MAIN_CPP_LEMLIB,
+        file_state,
+        logger_files,
+        starts_a_log,
+    )
+
+    lemlib = (project / "include" / "lemlib").is_dir()
+    return {
+        "project": _relative(root, project),
+        "files": [
+            {"path": _relative(root, path), "state": file_state(path, text)}
+            for path, text in logger_files(project)
+        ],
+        "starts": starts_a_log(project),
+        "lemlib": lemlib,
+        "main_cpp": MAIN_CPP_LEMLIB if lemlib else MAIN_CPP,
+        "wrote": [],
+    }
+
+
+def add_project_logger(root: Path, project: Path) -> dict:
+    """``vexsim logger add``: the logger's files copied into the project; its state now, with
+    what was written (each file "new", "updated" or already the "same")."""
+    from vexsim.bridge.logger import add_logger
+
+    wrote = [{"path": _relative(root, p), "state": state} for p, state in add_logger(project)]
+    return {**logger_state(root, project), "wrote": wrote}
 
 
 def pass_marks(root: Path) -> dict:

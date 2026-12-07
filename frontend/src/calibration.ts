@@ -2,7 +2,7 @@
 // replay of it, and how sure the fit is of each value.
 
 import type { ChartData } from "./analysis";
-import type { CalibrationResult } from "./protocol";
+import type { CalibrationResult, FitParameter } from "./protocol";
 
 const SERIES_STYLE: Record<string, { slot: number; dash?: number[] }> = {
   "robot log": { slot: 3 },
@@ -29,4 +29,40 @@ export function calibrationCharts(result: CalibrationResult): ChartData[] {
 /** How sure a fit is of a value: its standard deviation, or that the log hardly says. */
 export function uncertainty(spread: number): string {
   return spread < 0.5 ? `±${Math.max(0.1, +(spread * 100).toPrecision(2))}%` : "poorly determined by this log";
+}
+
+/** The parameters a fit can adjust beyond the default ones, by group (motor, wheel.omni, ...),
+ * in the server's order: for the quick fit's picker. */
+export function parameterGroups(others: readonly FitParameter[]): [string, FitParameter[]][] {
+  const groups = new Map<string, FitParameter[]>();
+  for (const parameter of others) {
+    const group = parameter.name.slice(0, parameter.name.lastIndexOf("."));
+    groups.set(group, [...(groups.get(group) ?? []), parameter]);
+  }
+  return [...groups];
+}
+
+/** What the quick fit fits: the default parameters, then those added, but those unticked
+ * (`skipped`); null when that's every default one and no other (the fit's own default). */
+export function fitList(defaults: readonly FitParameter[], skipped: readonly string[], added: readonly string[]): string[] | null {
+  const chosen = [...defaults.map((p) => p.name), ...added].filter((name) => !skipped.includes(name));
+  if (chosen.length === defaults.length && chosen.every((name, i) => name === defaults[i].name)) return null;
+  return [...new Set(chosen)];
+}
+
+/** A parameter's value now, as the quick fit lists it. */
+export function parameterValue(parameter: FitParameter): string {
+  return `${+parameter.value.toPrecision(4)}${parameter.overridden ? ", from the config" : ""}`;
+}
+
+/** How many simulations a calibration job runs at once, as typed (`--workers`); null: vexsim's
+ * own number (this computer's cores, up to 8). */
+export function workersOf(text: string): number | null {
+  const value = Math.floor(Number(text));
+  return text.trim() && Number.isFinite(value) && value >= 1 ? Math.min(64, value) : null;
+}
+
+/** The number vexsim takes when no number is typed: this computer's cores, up to 8. */
+export function defaultWorkers(cores: number | undefined = typeof navigator === "undefined" ? undefined : navigator.hardwareConcurrency): number {
+  return Math.min(8, Math.max(1, cores || 1));
 }

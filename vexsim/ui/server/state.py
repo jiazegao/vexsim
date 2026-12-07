@@ -275,9 +275,14 @@ class UIServer:
             params.update(scenario=str(scenario), root=root, results=str(store))
             return self.jobs.submit(kind, params, title=f"Bench: {info['name']}")
         if kind == "calibrate":
+            from vexsim.calibration.fit import check_parameters
+
             robot, log = self.robot_file(request.robot), ws.path(request.log, run_file=True)
             if not log.is_file():
                 raise ValueError(f"{request.log} doesn't exist")
+            if request.fit is not None:  # a typo fails now, not after the log is read
+                check_parameters(request.fit)
+                params["fit"] = list(dict.fromkeys(request.fit))
             store = results.results_root(ws.root, "calibrations")
             params.update(
                 robot=str(robot),
@@ -316,7 +321,7 @@ class UIServer:
                 raise ValueError(f"{relative} isn't a folder of its own")
             return path
 
-        if kind == "calibration_program":
+        if kind in ("calibration_program", "calibration_plan"):
             target = folder(request.folder)
             params.update(
                 robot=str(self.robot_file(request.robot)),
@@ -324,8 +329,28 @@ class UIServer:
                 folder=str(target),
                 root=root,
             )
-            title = f"Plan and write the calibration program: {target.name}"
-            return self.jobs.submit(kind, params, title=title, key=f"{kind}:{target}")
+            if kind == "calibration_plan":
+                from vexsim.app.calsession import program_info
+
+                if program_info(ws.root, target)["written"]:  # (its plan is the program's)
+                    raise ValueError(
+                        f"{request.folder} has the calibration program, written with its plan: "
+                        "plan and write it again, or plan in another folder"
+                    )
+                title = f"Plan the calibration session: {target.name}"
+            else:
+                title = f"Plan and write the calibration program: {target.name}"
+            # One plan of a folder at a time, the program's or its own: the same job asked for
+            # again is joined, and the other kind waits for it
+            job = self.jobs.submit(kind, params, title=title, key=f"calibration_plan:{target}")
+            if job.kind != kind:
+                raise ValueError(
+                    f"a plan of {request.folder} is being made (Plan only): wait for it to end"
+                    if job.kind == "calibration_plan"
+                    else f"the calibration program is being written into {request.folder}: "
+                    "wait for it to end"
+                )
+            return job
         if kind == "calibration_practice":
             session = folder(request.session)
             params.update(
@@ -356,6 +381,8 @@ class UIServer:
                 raise ValueError("give where each run ended: two corners' tape marks per log")
             logs = [self.robot_file(log) for log in request.logs]
             program = folder(request.program)
+            if request.routine:  # one of the project's, or the check would build it for nothing
+                _check_routine(program, request.program, request.routine)
             params.update(
                 robot=str(self.robot_file(request.robot)),
                 robot_name=request.robot,
@@ -418,3 +445,15 @@ class UIServer:
         for session in list(self.sessions.values()):
             session.stop()
         self.jobs.shutdown()
+
+
+def _check_routine(project: Path, name: str, routine: str) -> None:
+    """Raises ValueError unless ``routine`` is one of the project's routines."""
+    from vexsim.bridge.routines import AUTON_HEADER, find_routines
+
+    found = find_routines(project)
+    if found is None:
+        raise ValueError(f"{name} has no {AUTON_HEADER}, so no routines to pick from")
+    if found.named(routine) is None:
+        names = ", ".join(r.name for r in found.routines) or "none"
+        raise ValueError(f"{name} has no routine {routine}() (its routines: {names})")

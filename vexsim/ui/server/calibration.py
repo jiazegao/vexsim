@@ -1,12 +1,12 @@
-"""Endpoints for calibration: a session (/api/calibration/...) and the quick fit
-(/api/calibrate/...)."""
+"""Endpoints for calibration: a session (/api/calibration/...), vexsim's logger in a project
+(/api/logger) and the quick fit (/api/calibrate/...)."""
 
 from __future__ import annotations
 
 from pathlib import Path
 
 from fastapi import FastAPI
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 
 from vexsim.app import configs
 from vexsim.app.runspec import RunError, RunSpec
@@ -15,9 +15,14 @@ from vexsim.ui.protocol import (
     CalibrationProgram,
     CalibrationSessionState,
     CalibrationSetup,
+    CardImported,
+    CardImportRequest,
+    CardLogs,
     EndFound,
     EndRequest,
+    LoggerRequest,
     PassMarks,
+    ProjectLogger,
     RoutinePlan,
     RoutineRequest,
     RunProblem,
@@ -29,8 +34,17 @@ from vexsim.ui.protocol import (
     SessionUseRequest,
 )
 from vexsim.ui.server.checks import _checked
-from vexsim.ui.server.common import robot_config, run_problem
+from vexsim.ui.server.common import FILE_TYPES, robot_config, run_problem
 from vexsim.ui.server.state import UIServer
+
+# The text files calibration writes beside its maps and plots, by their folder: a plan's (its
+# program's plan/, or the plan's own) and a session's report's
+TEXT_FILES = {
+    ("plan", "plan.txt"),
+    ("plan", "plan.yaml"),
+    ("report", "report.md"),
+    ("report", "changes.yaml"),
+}
 
 
 def add_session(app: FastAPI, server: UIServer) -> None:
@@ -67,6 +81,21 @@ def add_session(app: FastAPI, server: UIServer) -> None:
             return _detail(exc)
         return CalibrationProgram.model_validate(program_info(server.workspace.root, path))
 
+    @app.get("/api/calibration/file", responses={404: {}})
+    def calibration_file(path: str) -> Response:
+        """A text file a plan or a session's fit wrote (``TEXT_FILES``), to download."""
+        try:
+            file = server.workspace.path(path)
+        except ValueError:
+            file = None
+        if file is None or (file.parent.name, file.name) not in TEXT_FILES or not file.is_file():
+            return JSONResponse({"detail": f"no plan or report file {path}"}, status_code=404)
+        headers = {
+            "Content-Disposition": f'attachment; filename="{file.name}"',
+            "Cache-Control": "no-cache",
+        }
+        return FileResponse(file, media_type=FILE_TYPES[file.suffix.lower()], headers=headers)
+
     @app.get("/api/calibration/session", responses={422: {"model": RunProblem}})
     def calibration_session(path: str, robot: str | None = None):
         """A calibration session: its runs (each with what it measured, by ``robot``'s config)
@@ -93,6 +122,29 @@ def add_session(app: FastAPI, server: UIServer) -> None:
         except (OSError, ValueError) as exc:
             return _detail(exc)
         return SessionCollected(**found, state=state)
+
+    @app.get("/api/calibration/card")
+    def calibration_card() -> CardLogs:
+        """The brain's SD card in this computer, and vexsim's logs on it: a routine's for the
+        autonomous check, the quick fit's routine's."""
+        from vexsim.app.calsession import card_state
+
+        return CardLogs.model_validate(card_state())
+
+    @app.post("/api/calibration/card", responses={422: {"model": RunProblem}})
+    def import_from_card(request: CardImportRequest):
+        """The card's logs named, copied into a folder of the workspace (by name: the browser
+        names no file outside it)."""
+        from vexsim.app.calsession import import_card_logs
+
+        try:
+            folder = server.workspace.path(request.folder)
+            if folder == server.workspace.root or folder.is_file():
+                raise ValueError(f"{request.folder or '.'} isn't a folder of its own")
+            found = import_card_logs(server.workspace.root, folder, request.names)
+        except (OSError, ValueError) as exc:
+            return _detail(exc)
+        return CardImported.model_validate(found)
 
     @app.post("/api/calibration/use", responses={422: {"model": RunProblem}})
     def calibration_use(request: SessionUseRequest, robot: str | None = None):
@@ -154,20 +206,55 @@ def add_session(app: FastAPI, server: UIServer) -> None:
             return _detail(exc)
         return EndFound.model_validate(found)
 
+    # --- vexsim's logger in the competition code (the autonomous check's) ---------------------
+
+    def _project(relative: str) -> Path:
+        from vexsim.bridge.build import is_pros_project
+
+        path = server.workspace.path(relative)
+        if not is_pros_project(path):
+            raise ValueError(f"{relative} isn't a PROS project")
+        return path
+
+    @app.get("/api/logger", responses={422: {"model": RunProblem}})
+    def project_logger(project: str):
+        """vexsim's logger in a PROS project (``ProjectLogger``): each of its files as
+        ``vexsim logger add`` would find it, and whether the project's code starts a log."""
+        from vexsim.app.calsession import logger_state
+
+        try:
+            found = logger_state(server.workspace.root, _project(project))
+        except (OSError, ValueError) as exc:
+            return _detail(exc)
+        return ProjectLogger.model_validate(found)
+
+    @app.post("/api/logger", responses={422: {"model": RunProblem}})
+    def add_project_logger(request: LoggerRequest):
+        """``vexsim logger add``: the logger's two files copied into the project."""
+        from vexsim.app.calsession import add_project_logger
+
+        try:
+            found = add_project_logger(server.workspace.root, _project(request.project))
+        except (OSError, ValueError) as exc:
+            return _detail(exc)
+        return ProjectLogger.model_validate(found)
+
 
 def add_quick_fit(app: FastAPI, server: UIServer) -> None:
     """Endpoints: the quick fit: what it can fit, and its routine."""
 
     @app.get("/api/calibrate/parameters", responses={422: {"model": RunProblem}})
     def calibration_setup(robot: str):
-        """The parameters a fit adjusts unless told otherwise, with their values now."""
-        from vexsim.app.calibrate import parameters
+        """The parameters a fit adjusts unless told otherwise, and every other one it can,
+        with their values now."""
+        from vexsim.app.calibrate import other_parameters, parameters
 
         try:
             config = robot_config(server, robot)
         except RunError as exc:
             return run_problem(exc)
-        return CalibrationSetup(robot=robot, parameters=parameters(config))
+        found = {"parameters": parameters(config), "others": other_parameters(config)}
+        return CalibrationSetup.model_validate({"robot": robot, **found})
 
     @app.post("/api/calibrate/routine", responses={422: {"model": RunProblem}})
     def calibration_routine(request: RoutineRequest):

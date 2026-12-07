@@ -1,10 +1,17 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "../../api";
+import { checkLines, isRoutineLog, notRoutineLogs, outsideWorkspace, poseText } from "../../autoncheck";
+import { workersOf } from "../../calibration";
+import { FileLink } from "../../components/FileLink";
 import { JobStatus, ProblemBox, ResultList } from "../../components/JobPanel";
 import { isActive, latest, useJob } from "../../jobs";
-import type { AutonCheckResult, EndFound, PassMarks, ResultAbout, RunProblem, WorkspaceInfo } from "../../protocol";
+import type { AutonCheckResult, EndFound, PassMarks, ProjectRoutines, ResultAbout, RunProblem, WorkspaceInfo } from "../../protocol";
 import { when } from "../../recording";
+import { parseEnv } from "../../runform";
+import { CardImport } from "./CardImport";
+import { LoggerBox } from "./LoggerBox";
 import { figure, NeedsMatplotlib } from "./SessionPanel";
+import { WorkersField } from "./WorkersField";
 
 const EXAMPLE_END = "front-left: 23.5 from -x, 40 from +y; back-right: 35.25 from -x, 52 from +y";
 const PLOTS: Record<string, string> = {
@@ -63,21 +70,29 @@ function EndInput(props: { robot: string; field: string; log: string; value: str
 
 /** The autonomous check (`vexsim calibration check-auton`): a routine's real runs, their ends
  * measured with tape, against the same routine in the calibrated simulator, at the team's pass marks. */
-export function AutonCheck(props: { workspace: WorkspaceInfo | null; robot: string; onRobot: (path: string) => void; onPlayLog: (path: string) => void }) {
-  const items = props.workspace?.items ?? [];
+export function AutonCheck(props: { workspace: WorkspaceInfo | null; robot: string; onRobot: (path: string) => void; onPlayLog: (path: string) => void; onRescan: () => void }) {
+  const { workspace } = props; // (a new one each time the folder is read again)
+  const items = workspace?.items ?? [];
   const robots = useMemo(() => items.filter((i) => i.kind === "robot" && !i.problem), [items]);
   const fields = useMemo(() => items.filter((i) => i.kind === "field" && !i.problem), [items]);
   const projects = useMemo(() => items.filter((i) => i.kind === "project"), [items]);
   // a routine's logs (the competition code's), not the calibration program's
-  const logs = useMemo(() => items.filter((i) => i.kind === "robotlog" && !i.detail.startsWith("calibration log")), [items]);
+  const logs = useMemo(() => items.filter(isRoutineLog), [items]);
   const robot = props.robot || robots[0]?.path || "";
   const [field, setField] = useState("");
   const [project, setProject] = useState("");
   const fieldPath = field || fields[0]?.path || "";
   const projectPath = project || projects.find((p) => p.detail.includes("LemLib"))?.path || projects[0]?.path || "";
+  const [routines, setRoutines] = useState<ProjectRoutines | null>(null);
+  const [routine, setRoutine] = useState(""); // "": as the logs name it
+  const [env, setEnv] = useState(""); // KEY=VALUE, a line each
   const [chosen, setChosen] = useState<string[]>([]);
+  // the logs last copied in from the card, and the folder's listing they were copied into (once
+  // it's read again, those that aren't a routine's are named)
+  const [imported, setImported] = useState<{ paths: string[]; listing: WorkspaceInfo | null } | null>(null);
   const [ends, setEnds] = useState<Record<string, string>>({});
   const [seeds, setSeeds] = useState("3");
+  const [workers, setWorkers] = useState(""); // "": vexsim's own number
   const [marks, setMarks] = useState<PassMarks | null>(null);
   const [distance, setDistance] = useState("");
   const [heading, setHeading] = useState("");
@@ -126,6 +141,26 @@ export function AutonCheck(props: { workspace: WorkspaceInfo | null; robot: stri
       .catch(() => {});
   }, [loadMarks, loadSaved, follow]);
 
+  useEffect(() => setRoutine(""), [projectPath]); // another project's: as the logs name it
+  useEffect(() => {
+    // the project's routines, to say which one the logs are of: read again with the folder (its
+    // include/custom/auton.hpp changed meanwhile), keeping the one picked while it's there
+    if (!projectPath) return setRoutines(null);
+    let current = true;
+    api
+      .routines(projectPath)
+      .then((found) => {
+        if (!current) return;
+        const listed = "ok" in found ? found.ok : null;
+        setRoutines(listed);
+        setRoutine((now) => (listed?.routines.some((r) => r.name === now) ? now : ""));
+      })
+      .catch(() => current && setRoutines(null));
+    return () => {
+      current = false;
+    };
+  }, [projectPath, workspace]);
+
   const saveMarks = async () => {
     const result = await api.savePassMarks(Number(distance), Number(heading)).catch((error) => ({ problem: problemOf(error) }));
     if ("ok" in result) {
@@ -134,10 +169,19 @@ export function AutonCheck(props: { workspace: WorkspaceInfo | null; robot: stri
     } else setMarksProblem(result.problem);
   };
   const changedMarks = marks !== null && (Number(distance) !== marks.max_distance_in || Number(heading) !== marks.max_heading_deg);
-  const ready = chosen.length > 0 && chosen.every((log) => (ends[log] ?? "").trim());
+  // the logs ticked that the list shows: a file copied in that isn't a routine's log has no box
+  const picked = chosen.filter((path) => logs.some((log) => log.path === path));
+  const ready = picked.length > 0 && picked.every((log) => (ends[log] ?? "").trim());
+  const skipped = imported && imported.listing !== workspace ? notRoutineLogs(imported.paths, items) : [];
   const running = isActive(job.job?.state);
   const run = async () => {
     setShown(null);
+    let environment: Record<string, string>;
+    try {
+      environment = parseEnv(env);
+    } catch (error) {
+      return setProblem(problemOf(error));
+    }
     const count = Math.floor(Number(seeds));
     setProblem(
       await job.start({
@@ -145,9 +189,12 @@ export function AutonCheck(props: { workspace: WorkspaceInfo | null; robot: stri
         robot,
         field: fieldPath,
         program: projectPath,
-        logs: chosen,
-        ends: chosen.map((log) => ends[log] ?? ""),
+        logs: picked,
+        ends: picked.map((log) => ends[log] ?? ""),
+        routine: routine || null,
+        env: environment,
         seeds: count >= 1 && count <= 10 ? count : 3,
+        workers: workersOf(workers),
         max_distance_in: changedMarks ? Number(distance) : null,
         max_heading_deg: changedMarks ? Number(heading) : null,
       }),
@@ -190,6 +237,43 @@ export function AutonCheck(props: { workspace: WorkspaceInfo | null; robot: stri
           </p>
           <ProblemBox problem={marksProblem} />
         </section>
+        <section className="card" data-testid="check-code">
+          <h2>The code the robot ran</h2>
+          <div className="form-row">
+            <label className="field grow">
+              <span>The PROS project the robot ran</span>
+              <select value={projectPath} onChange={(e) => setProject(e.target.value)} data-testid="check-program">
+                {projects.length === 0 && <option value="">No PROS projects in this workspace</option>}
+                {projects.map((p) => (
+                  <option key={p.path} value={p.path}>
+                    {p.name} ({p.path})
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="field grow" title="Which of the project's routines the logs are of, when their name doesn't say (Left 40 is left40())">
+              <span>Its routine</span>
+              <select value={routine} onChange={(e) => setRoutine(e.target.value)} data-testid="check-routine">
+                <option value="">As the logs name it</option>
+                {routines?.routines.map((r) => (
+                  <option key={r.name} value={r.name}>
+                    {r.name}()
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          {routines && !routines.found && (
+            <p className="small warning-text" data-testid="check-no-routines">
+              ⚠ {projectPath.split("/").at(-1)} has no {routines.header}: the check runs one of the routines it declares.
+            </p>
+          )}
+          <label className="field" title="As vexsim calibration check-auton --env gives it: a switch the code reads, as the real robot ran it">
+            <span>Environment for the program (KEY=VALUE per line)</span>
+            <textarea rows={2} value={env} onChange={(e) => setEnv(e.target.value)} placeholder="VEXSIM_TRACKING=odom" spellCheck={false} data-testid="check-env" />
+          </label>
+          <LoggerBox project={projectPath} />
+        </section>
         <section className="card" data-testid="check-runs">
           <h2>The real runs</h2>
           <div className="form-row">
@@ -213,20 +297,9 @@ export function AutonCheck(props: { workspace: WorkspaceInfo | null; robot: stri
                 ))}
               </select>
             </label>
-            <label className="field grow">
-              <span>The PROS project the robot ran</span>
-              <select value={projectPath} onChange={(e) => setProject(e.target.value)} data-testid="check-program">
-                {projects.length === 0 && <option value="">No PROS projects in this workspace</option>}
-                {projects.map((p) => (
-                  <option key={p.path} value={p.path}>
-                    {p.name} ({p.path})
-                  </option>
-                ))}
-              </select>
-            </label>
           </div>
           {logs.length === 0 ? (
-            <p className="muted">No routine's robot logs in this workspace yet: copy them from the brain's card into it (they're listed under Robot logs).</p>
+            <p className="muted">No routine's robot logs in this workspace yet: import them from the brain's card, below (they're listed under Robot logs).</p>
           ) : (
             <fieldset className="choices stack">
               <legend>Its logs (one routine's)</legend>
@@ -244,11 +317,26 @@ export function AutonCheck(props: { workspace: WorkspaceInfo | null; robot: stri
               })}
             </fieldset>
           )}
+          <CardImport
+            folder="calibration/auton"
+            testid="check-card"
+            onImported={(paths) => {
+              setChosen(paths);
+              setImported({ paths, listing: workspace });
+              props.onRescan();
+            }}
+          />
+          {skipped.length > 0 && (
+            <p className="small warning-text" data-testid="check-not-routine">
+              ⚠ Not a routine's log, so not picked: {skipped.join(", ")}.
+            </p>
+          )}
           <div className="form-row">
             <label className="field narrow-ish">
               <span>Simulated runs</span>
               <input type="number" min={1} max={10} value={seeds} onChange={(e) => setSeeds(e.target.value)} />
             </label>
+            <WorkersField value={workers} onChange={setWorkers} testid="check-workers" />
             <span className="spacer" />
             {running ? (
               <button type="button" onClick={job.cancel}>
@@ -294,7 +382,12 @@ function CheckView(props: { result: AutonCheckResult; onPlayLog: (path: string) 
         <h2>{result.about.title}</h2>
         <span className="muted small">
           {when(result.about.created)} · {result.robot} · {result.program}
+          {Object.entries(result.env ?? {}).map(([key, value]) => ` · ${key}=${value}`)}
         </span>
+        <span className="spacer" />
+        <FileLink className="button" href={file("report.md")} name="report.md" title="The check's report, as vexsim calibration check-auton writes it" testid="check-report">
+          report.md
+        </FileLink>
       </header>
       <div className={`verdict ${result.passed ? "good" : "bad"}`} data-testid="check-verdict">
         <strong>
@@ -336,7 +429,14 @@ function CheckView(props: { result: AutonCheckResult; onPlayLog: (path: string) 
               <td className="num">{run.run_rms_in === null ? "—" : `${run.run_rms_in.toFixed(2)} in`}</td>
               <td className="num">{run.parted_s === null ? "never" : `${run.parted_s.toFixed(1)} s`}</td>
               <td>
-                <button type="button" className="ghost small" onClick={() => props.onPlayLog(run.log)} title="Play the log on the field, beside its routine run in the simulator" data-testid="check-play">
+                <button
+                  type="button"
+                  className="ghost small"
+                  disabled={outsideWorkspace(run.log)}
+                  onClick={() => props.onPlayLog(run.log)}
+                  title={outsideWorkspace(run.log) ? `${run.log} is outside this folder: copy it in to play it` : "Play the log on the field, beside its routine run in the simulator"}
+                  data-testid="check-play"
+                >
                   Play
                 </button>
               </td>
@@ -344,12 +444,37 @@ function CheckView(props: { result: AutonCheckResult; onPlayLog: (path: string) 
           ))}
         </tbody>
       </table>
-      {result.sim_end && (
-        <p className="muted small">
-          The simulated runs ended at {figure(result.sim_end[0])}, {figure(result.sim_end[1])} in, {figure(result.sim_end[2])}° (their mean
-          {result.sim_spread ? `; up to ${result.sim_spread[0].toFixed(1)} in and ${result.sim_spread[1].toFixed(1)}° apart` : ""}).
-        </p>
+      {result.sims.length > 0 && (
+        <table className="data compact" data-testid="check-sims">
+          <thead>
+            <tr>
+              <th>Simulated run</th>
+              <th className="num">Ended at</th>
+            </tr>
+          </thead>
+          <tbody>
+            {result.sims.map((sim) => (
+              <tr key={sim.seed}>
+                <td>seed {sim.seed}</td>
+                <td className="num">{poseText(sim.end)}</td>
+              </tr>
+            ))}
+            {result.sim_end && (
+              <tr>
+                <td>
+                  <i>the seeds' mean</i>
+                </td>
+                <td className="num">{poseText(result.sim_end)}</td>
+              </tr>
+            )}
+          </tbody>
+        </table>
       )}
+      {checkLines(result).map((line, i) => (
+        <p key={i} className="muted small" data-testid="check-line">
+          {line}
+        </p>
+      ))}
       {result.plots.length === 0 && <NeedsMatplotlib what="The plots" then="check it again" />}
       <div className="report-plots">
         {result.plots.map((name) => (

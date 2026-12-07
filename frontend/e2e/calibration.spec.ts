@@ -1,0 +1,409 @@
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { expect, type Page, test } from "@playwright/test";
+import { RESULTS, TOKEN } from "../playwright.config";
+
+// Phase 27.4: calibration all in the app. vexsim's logger added to the competition code from
+// the Autonomous check tab, as `vexsim logger add` adds it; the check's routine, environment and
+// workers; any parameter in the quick fit; the session's plan alone, its files, and the program
+// written over another's main.cpp when asked; logs from the card and from a recorded run; the
+// check's and the session's reports.
+
+const HERE = "calibration-27-e2e"; // in the repository, made by the tests and taken away after
+const AUTON = `${HERE}/auton`; // a PROS project with no logger yet
+const ROBOT = "examples/robots/1239e_2026-27.yaml";
+const FIELD = "examples/fields/1239e_2026-27.yaml";
+const MINUTE = 60_000;
+
+let problems: string[] = []; // the page's errors, which fail the test
+
+function write(path: string, text: string): void {
+  const file = join("..", path);
+  mkdirSync(join(file, ".."), { recursive: true });
+  writeFileSync(file, text);
+}
+
+test.beforeAll(() => {
+  rmSync(join("..", HERE), { recursive: true, force: true });
+  write(`${AUTON}/project.pros`, "{}\n");
+  write(`${AUTON}/src/main.cpp`, '#include "main.h"\n\nvoid autonomous() {}\n');
+  write(`${HERE}/team/src/main.cpp`, "void opcontrol() { drive(); }\n"); // another program's
+  write(`${HERE}/competition/src/main.cpp`, "void opcontrol() { drive(); }\n"); // ...with code of its own
+  write(`${HERE}/competition/src/autons.cpp`, "void left40() {}\n");
+  // a session with a run (its log isn't there: enough to start a fit)
+  const run = "{file: vexsim_0001_device_check.csv, test: device_check, run: 1, name: device check, started_ms: 0, ended: finished, quality: good, use: true}";
+  write(`${HERE}/session/session.yaml`, `robot: 1239E\nfield: null\nruns:\n- ${run}\n`);
+  // ...fitted at a terminal (vexsim calibrate ROBOT SESSION): its report, as the command writes it
+  const report = { robot: "1239E", robot_file: ROBOT, config_digest: "", fitted: "2026-11-07", session: "session", steps: [], held_out: null, drive: null, drive_section: null };
+  write(`${HERE}/session/report/report.json`, JSON.stringify({ ...report, changes: [], warnings: [], plots: [] }));
+  write(`${HERE}/session/report/report.md`, "# Calibration of 1239E\n");
+  write(`${HERE}/session/report/changes.yaml`, "changes: {}\n");
+});
+test.afterAll(() => rmSync(join("..", HERE), { recursive: true, force: true }));
+
+test.beforeEach(async ({ page }) => {
+  problems = [];
+  page.on("pageerror", (error) => problems.push(String(error)));
+  page.on("console", (message) => {
+    if (message.type() === "error") problems.push(message.text());
+  });
+  await page.goto(`/?token=${TOKEN}`);
+});
+
+test.afterEach(async ({ page }) => {
+  expect(problems).toEqual([]);
+  for (const job of await (await page.request.get("/api/jobs")).json()) {
+    if (job.state === "queued" || job.state === "running") await page.request.delete(`/api/jobs/${job.id}`);
+  }
+});
+
+/** The newest job of a kind the server has, as `GET /api/jobs` lists it. */
+async function newest(page: Page, kind: string): Promise<{ params: Record<string, unknown>; state: string }> {
+  const jobs = (await (await page.request.get("/api/jobs")).json()) as { kind: string; params: Record<string, unknown>; state: string }[];
+  return jobs.filter((j) => j.kind === kind).at(-1)!;
+}
+
+async function autonCheck(page: Page): Promise<void> {
+  await page.getByTestId("page-calibrate").click();
+  await page.getByTestId("calibrate-tab-check").click();
+}
+
+test("adds vexsim's logger to the competition code, and says what its main.cpp adds", async ({ page }) => {
+  await autonCheck(page);
+  await page.getByTestId("check-program").selectOption(AUTON);
+  const logger = page.getByTestId("logger");
+  await expect(logger.getByTestId("logger-says")).toHaveText("⚠ vexsim's logger isn't in auton yet: add it, then log from src/main.cpp as below.");
+  await expect(logger.getByTestId("logger-files").locator("li")).toHaveText([`${AUTON}/include/vexsim_log.hpp new`, `${AUTON}/src/vexsim_log.cpp new`]);
+  await expect(logger.getByTestId("logger-main")).toContainText('vexsim_log::start("my routine");');
+
+  await logger.getByTestId("logger-add").click();
+  await expect(logger.getByTestId("logger-wrote")).toHaveText("Added: include/vexsim_log.hpp (new), src/vexsim_log.cpp (new).");
+  await expect(logger.getByTestId("logger-files").locator(".badge")).toHaveText(["already there", "already there"]);
+  await expect(logger.getByTestId("logger-add")).toBeDisabled();
+  expect(readFileSync(join("..", AUTON, "src", "vexsim_log.cpp"), "utf-8")).toBe(readFileSync("../vexsim/bridge/cpp/logger/src/vexsim_log.cpp", "utf-8"));
+  // the code doesn't start a log yet: it says so, until it does (read again when the window gets
+  // the focus back from the editor it was changed in)
+  await expect(logger.getByTestId("logger-says")).toContainText("its code never starts a log");
+  write(`${AUTON}/src/main.cpp`, '#include "vexsim_log.hpp"\n\nvoid autonomous() { vexsim_log::start("Left 40"); }\n');
+  await expect(async () => {
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await expect(logger.getByTestId("logger-says")).toHaveText("vexsim's logger is in auton, and its code starts a log.", { timeout: 2000 });
+  }).toPass({ timeout: 30_000 });
+  await expect(logger.getByTestId("logger-wrote")).toBeVisible(); // (what adding it wrote, still)
+  await page.getByTestId("check-program").selectOption(`examples/pros_projects/1239e_2026-27`);
+  await expect(logger.getByTestId("logger-says")).toHaveText("vexsim's logger is in 1239e_2026-27, and its code starts a log.");
+  await expect(logger.getByTestId("logger-main")).toContainText("lemlib::Pose p = chassis.getPose();"); // a LemLib project's
+  expect(existsSync(join("..", AUTON, "include", "vexsim_log.hpp"))).toBe(true);
+});
+
+test("checks the routine picked, with the program's environment", async ({ page }) => {
+  await autonCheck(page);
+  await page.getByTestId("check-robot").selectOption("examples/robots/1239e_2026-27.yaml");
+  await page.getByTestId("check-field").selectOption("examples/fields/1239e_2026-27.yaml");
+  await page.getByTestId("check-program").selectOption("examples/pros_projects/1239e_2026-27");
+  const routine = page.getByTestId("check-routine");
+  await expect(routine.locator("option").first()).toHaveText("As the logs name it");
+  await expect(routine.locator("option", { hasText: "left40()" })).toHaveCount(1);
+  await routine.selectOption("left40");
+  const env = page.getByTestId("check-env");
+  await env.fill("VEXSIM_TRACKING");
+  await page.getByTestId("check-runs").getByText("examples/logs/full_omni_routine.csv").click();
+  await page.getByTestId("check-end").fill("front-left: 27 from +x, 56.75 from +y; back-right: 19.5 from +x, 39.5 from +y");
+  await page.getByTestId("check-run").click();
+  const runs = page.getByTestId("check-runs");
+  await expect(runs.getByTestId("page-problem")).toContainText('environment lines are KEY=VALUE, not "VEXSIM_TRACKING"');
+  await env.fill("VEXSIM_TRACKING=odom");
+  await page.getByTestId("check-workers").fill("1");
+  await page.getByTestId("check-run").click();
+  await expect(runs.getByTestId("job")).toBeVisible();
+  await expect(runs.getByTestId("page-problem")).toHaveCount(0);
+  const jobs = await (await page.request.get("/api/jobs")).json();
+  const check = jobs.filter((j: { kind: string }) => j.kind === "calibration_check").at(-1);
+  expect(check.params.routine).toBe("left40");
+  expect(check.params.env).toEqual({ VEXSIM_TRACKING: "odom" });
+  expect(check.params.workers).toBe(1);
+  // a project with no routines says so: the check runs one of them
+  await page.getByTestId("check-program").selectOption("examples/pros_projects/calibration");
+  await expect(page.getByTestId("check-no-routines")).toContainText("calibration has no include/custom/auton.hpp");
+  await expect(routine).toHaveValue("");
+  // a routine declared in the editor meanwhile is there once the folder is read again
+  const read = page.waitForResponse((r) => r.url().includes(`/api/routines?project=${encodeURIComponent(AUTON)}`));
+  await page.getByTestId("check-program").selectOption(AUTON);
+  await read; // (none yet)
+  await expect(page.getByTestId("check-no-routines")).toContainText("auton has no include/custom/auton.hpp");
+  write(`${AUTON}/include/custom/auton.hpp`, "void right20();\n");
+  await expect(async () => {
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await expect(routine.locator("option", { hasText: "right20()" })).toHaveCount(1, { timeout: 2000 });
+  }).toPass({ timeout: 30_000 });
+  await expect(page.getByTestId("check-no-routines")).toHaveCount(0);
+});
+
+test("fits any of the simulator's parameters in the quick fit, not only the wheels'", async ({ page }) => {
+  await page.getByTestId("page-calibrate").click();
+  await page.getByTestId("calibrate-tab-quick").click();
+  await page.getByTestId("calibrate-robot").selectOption("examples/robots/full_omni_6m.yaml");
+  await page.getByTestId("calibrate-log").selectOption("examples/logs/full_omni_routine.csv");
+  const other = page.getByTestId("fit-other");
+  await expect(other.locator("optgroup")).not.toHaveCount(0);
+  await expect(other.locator('optgroup[label="motor"] option').first()).toHaveText("motor.reference_voltage_v (12.8)");
+  await other.selectOption("motor.free_current_a");
+  await expect(other).toHaveValue(""); // ready for another
+  const added = page.getByTestId("fit-added");
+  await expect(added).toHaveText(["motor.free_current_a 0.15"]);
+  await expect(other.locator('option[value="motor.free_current_a"]')).toHaveCount(0); // (added already)
+  await expect(other.locator('option[value="wheel.traction.mu"]')).toHaveCount(0); // (no traction wheels: it changes nothing)
+  await other.selectOption("chassis.wheel_stiffness_n_per_m");
+  await added.filter({ hasText: "chassis.wheel_stiffness_n_per_m" }).getByRole("checkbox").uncheck(); // not fitted after all
+  await expect(added).toHaveCount(2);
+  const fit = page.getByTestId("fit");
+  await fit.getByLabel(/longitudinal_mu/).uncheck();
+  await fit.getByLabel(/rolling_resistance/).uncheck();
+  await page.getByTestId("calibrate-workers").fill("3");
+  await page.getByTestId("calibrate-run").click();
+  await expect(fit.getByTestId("job")).toBeVisible();
+  const job = await newest(page, "calibrate");
+  expect(job.params.fit).toEqual(["wheel.omni.lateral_mu", "motor.free_current_a"]);
+  expect(job.params.workers).toBe(3);
+});
+
+test("plans the session alone, then writes its program over another's main.cpp when asked", async ({ page }) => {
+  test.setTimeout(8 * MINUTE);
+  await page.getByTestId("page-calibrate").click();
+  await page.getByTestId("session-robot").selectOption(ROBOT);
+  await page.getByTestId("session-field").selectOption(FIELD);
+  await page.getByTestId("program-folder").fill(`${HERE}/team`);
+  await page.getByTestId("program-workers").fill("2");
+
+  // the plan alone: each test's spot, with its room to spare, and the plan's files
+  await page.getByTestId("program-plan").click();
+  const rows = page.getByTestId("plan-tests").locator("tbody tr");
+  await expect(rows).toHaveCount(10, { timeout: 3 * MINUTE });
+  expect((await newest(page, "calibration_plan")).params.workers).toBe(2);
+  await expect(page.getByTestId("plan-tests").locator("thead")).toContainText("Room to spare");
+  await expect(rows.filter({ hasText: "Straight" })).toContainText(/\d+\.\d in/);
+  const downloading = page.waitForEvent("download");
+  await page.getByTestId("plan-files").getByRole("link", { name: "plan.txt" }).click();
+  const download = await downloading;
+  expect(download.suggestedFilename()).toBe("plan.txt");
+  expect(readFileSync((await download.path())!, "utf-8")).toContain("Room to spare: ");
+  await expect(page.getByTestId("plan-files").getByRole("link")).toHaveText(["plan.txt", "plan.yaml"]);
+  await expect(page.getByTestId("program-wrote")).toContainText("What it wrote");
+  expect(existsSync(join("..", HERE, "team", "plan", "plan.yaml"))).toBe(true);
+
+  // the program: not over another program's main.cpp, unless asked, and asked again
+  await page.getByTestId("program-write").click();
+  const card = page.getByTestId("session-program");
+  await expect(card.getByTestId("job-error")).toContainText(`${HERE}/team/src/main.cpp isn't the calibration program's`, { timeout: MINUTE });
+  await expect(card.getByTestId("job-error")).toContainText("or tick Write over its src/main.cpp to write over it");
+  await page.getByTestId("program-force").getByRole("checkbox").check();
+  await page.getByTestId("program-write").click();
+  await expect(page.getByTestId("program-confirm")).toContainText(`Write the calibration program over ${HERE}/team/src/main.cpp? The code in it now is lost.`);
+  await page.getByTestId("program-confirm-write").click();
+  await expect(page.getByTestId("program-steps")).toBeVisible({ timeout: 3 * MINUTE });
+  const wrote = page.getByTestId("program-wrote");
+  await wrote.locator("summary").click();
+  await expect(wrote.locator("li", { hasText: "src/main.cpp" })).toHaveText(`${HERE}/team/src/main.cpp updated`);
+  await expect(page.getByTestId("program-plan")).toBeDisabled(); // its plan is the program's now
+  expect(readFileSync(join("..", HERE, "team", "src", "main.cpp"), "utf-8")).toContain("vexsim's calibration program");
+});
+
+test("doesn't offer to write over a project with code of its own", async ({ page }) => {
+  await page.getByTestId("page-calibrate").click();
+  await page.getByTestId("session-robot").selectOption(ROBOT);
+  await page.getByTestId("session-field").selectOption(FIELD);
+  await page.getByTestId("program-folder").fill(`${HERE}/competition`);
+  await page.getByTestId("program-write").click();
+  const card = page.getByTestId("session-program");
+  await expect(card.getByTestId("job-error")).toContainText(`${HERE}/competition has code of its own (src/autons.cpp)`, { timeout: MINUTE });
+  await expect(page.getByTestId("program-force")).toHaveCount(0); // (writing over main.cpp wouldn't do)
+});
+
+test("fits a session with the workers asked for, and its report downloads", async ({ page }) => {
+  await page.getByTestId("page-calibrate").click();
+  await page.getByTestId("session-robot").selectOption(ROBOT);
+  await page.getByTestId("session-path").fill(`${HERE}/session`);
+  await expect(page.getByTestId("session-run")).toHaveCount(1);
+  // its report: report.md and changes.yaml, to keep
+  const files = page.getByTestId("session-report-files");
+  await expect(files.getByRole("link")).toHaveText(["report.md", "changes.yaml"]);
+  const downloading = page.waitForEvent("download");
+  await files.getByRole("link", { name: "report.md" }).click();
+  const download = await downloading;
+  expect(download.suggestedFilename()).toBe("report.md");
+  expect(readFileSync((await download.path())!, "utf-8")).toBe("# Calibration of 1239E\n");
+
+  await page.getByTestId("session-fit-workers").fill("2");
+  await page.getByTestId("session-fit-run").click();
+  await expect.poll(async () => (await newest(page, "calibration_fit"))?.params.workers).toBe(2);
+});
+
+test("shows a check's seeds, where they started and how far they spread, and its report.md", async ({ page }) => {
+  // a check's result, as the check keeps it (with the logs of a terminal's, its report.md)
+  const id = "20261207-101500-ab12";
+  const folder = join(RESULTS, "checks", id);
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(join(folder, "report.md"), "# Autonomous check: left40\n");
+  const about = { id, kind: "checks", title: "left40 against 2 real runs", created: Date.now() / 1000, summary: "passes at 2 in, 2 degrees" };
+  const run = (log: string, end: number[]) => ({ log, end: "", measured: end, end_off: [0.4, 0.3], run_rms_in: 0.8, parted_s: null });
+  writeFileSync(
+    join(folder, "result.json"),
+    JSON.stringify({
+      about,
+      routine: "left40",
+      env: { VEXSIM_TRACKING: "odom" },
+      robot: ROBOT,
+      field: FIELD,
+      program: "examples/pros_projects/1239e_2026-27",
+      start: [60, 0, 0],
+      marks: { max_distance_in: 2, max_heading_deg: 2, source: "vexsim's defaults" },
+      passed: true,
+      failures: [],
+      warnings: [],
+      // (the second as a check made at a terminal names a log outside the workspace: on the card)
+      runs: [run("vexsim_0001_left_40.csv", [46.5, 21.9, 204.5]), run("/media/team/VEX/vexsim_0002_left_40.csv", [46.9, 21.2, 205.1])],
+      sims: [
+        { seed: 0, end: [46.86, 21.52, 204.8] },
+        { seed: 1, end: [46.58, 21.66, 204.9] },
+      ],
+      sim_end: [46.72, 21.59, 204.85],
+      end_off: [0.12, -0.05],
+      run_rms_in: 0.8,
+      sim_spread: [0.16, 0.05],
+      real_spread: [0.41, 0.3],
+      plots: [],
+    }),
+  );
+  await autonCheck(page);
+  await page.getByTestId("results").getByRole("button", { name: /left40 against 2 real runs/ }).click();
+  const shown = page.getByTestId("check-result");
+  await expect(shown.locator(".result-head")).toContainText("VEXSIM_TRACKING=odom");
+  await expect(shown.getByTestId("check-table").locator("tbody td:first-child")).toHaveText(["vexsim_0001_left_40.csv", "vexsim_0002_left_40.csv"]);
+  await expect(shown.getByTestId("check-play").first()).toBeEnabled();
+  const away = shown.getByTestId("check-play").nth(1); // outside this folder: nothing to play
+  await expect(away).toBeDisabled();
+  await expect(away).toHaveAttribute("title", "/media/team/VEX/vexsim_0002_left_40.csv is outside this folder: copy it in to play it");
+  const sims = shown.getByTestId("check-sims").locator("tbody tr");
+  await expect(sims.locator("td:first-child")).toHaveText(["seed 0", "seed 1", "the seeds' mean"]);
+  await expect(sims.locator("td.num")).toHaveText(["46.86, 21.52 in, 204.8°", "46.58, 21.66 in, 204.9°", "46.72, 21.59 in, 204.8°"]);
+  await expect(shown.getByTestId("check-line")).toHaveText([
+    "Simulated from 60.00, 0.00 in, 0.0° (the routine's setPose), 2 times, each until the robot was still after the period ended.",
+    "The real end (the runs' mean) is 0.12 in and -0.1° from the simulated one.",
+    "The simulated runs end within 0.16 in and 0.1° of their mean; the real ones within 0.41 in and 0.3° of theirs.",
+  ]);
+  const downloading = page.waitForEvent("download");
+  await shown.getByTestId("check-report").click();
+  const download = await downloading;
+  expect(download.suggestedFilename()).toBe("report.md");
+  expect(readFileSync((await download.path())!, "utf-8")).toBe("# Autonomous check: left40\n");
+});
+
+test("fits a recorded run's robot log, and looks for the brain's card", async ({ page }) => {
+  test.setTimeout(3 * MINUTE);
+  // the quick fit's recorded runs, open before the run is made: it's there after
+  await page.getByTestId("page-calibrate").click();
+  await page.getByTestId("calibrate-tab-quick").click();
+  const picker = page.getByTestId("run-logs");
+  await picker.locator("summary").click();
+  await expect(picker.getByTestId("run-logs-run").locator("option").first()).toHaveText(/^(No recorded runs yet|Pick a run…)$/);
+  await page.getByTestId("page-simulate").click();
+  // a run of the tour that logs its robot's sensors, as a real robot's logger does
+  await page.getByTestId("config").selectOption("Tour (Python)");
+  await page.locator("details.more:not(.settings) summary").click();
+  await page.getByTestId("robot-log").check();
+  await page.locator(".controls .speed select").selectOption("0");
+  await page.getByTestId("run").click();
+  await expect(page.getByTestId("shown-run")).toHaveText("Tour (Python)", { timeout: 2 * MINUTE });
+  const id = ((await (await page.request.get("/api/runs")).json()) as { id: string }[])[0].id;
+
+  // the quick fit picks it from the runs (the list it had open, not read again)
+  await page.getByTestId("page-calibrate").click();
+  await expect(picker).toHaveAttribute("open", "");
+  await picker.getByTestId("run-logs-run").selectOption(id);
+  await expect(picker.getByTestId("run-logs-log")).toHaveValue(`.vexsim/runs/${id}/robot_log.csv`);
+  await picker.getByTestId("run-logs-use").click();
+  await expect(page.getByTestId("calibrate-log")).toHaveValue(`.vexsim/runs/${id}/robot_log.csv`);
+
+  // the card, from the quick fit and the check: none in this computer, or one with vexsim's logs
+  for (const [tab, testid] of [
+    ["quick", "fit-card"],
+    ["check", "check-card"],
+  ]) {
+    await page.getByTestId(`calibrate-tab-${tab}`).click();
+    const card = page.getByTestId(testid);
+    await card.locator("summary").click();
+    await expect(card.getByTestId("card-says")).toHaveText(/^(No SD card with vexsim's logs found: put the brain's card in this computer|The card at )/);
+  }
+});
+
+/** The brain's card, as the server would find one: its logs listed, and those asked for copied
+ * into the workspace (written as each is, from `logs`), with the answer the server gives. No card
+ * in a test's computer: tests/test_calibration_in_app.py checks the server's own, from a folder
+ * standing in for the card. */
+async function standInCard(page: Page, folder: string, logs: Record<string, { detail: string; lines: string[] }>): Promise<string> {
+  const card = "/media/team/VEX";
+  await page.route("**/api/calibration/card", async (route) => {
+    if (route.request().method() === "GET") {
+      const listed = Object.entries(logs).map(([name, log]) => ({ name, detail: log.detail, size: 2048, modified: Date.now() / 1000 }));
+      await route.fulfill({ json: { card, logs: listed } });
+      return;
+    }
+    const asked = route.request().postDataJSON() as { names: string[]; folder: string };
+    expect(asked.folder).toBe(folder);
+    for (const name of asked.names) write(`${folder}/${name}`, logs[name].lines.join("\n") + "\n");
+    await route.fulfill({ json: { card, copied: asked.names.map((name) => `${folder}/${name}`), there: [] } });
+  });
+  return card;
+}
+
+const ROWS = Array.from({ length: 20 }, (_, i) => `${i * 10},12800,${-60 + i * 0.5},0,90`);
+const ROUTINE_LOG = { detail: "robot log: Left 40", lines: ["# vexsim-log: 2", "# name: Left 40", "time_ms,battery_mv,pose_lemlib_x_in,pose_lemlib_y_in,pose_lemlib_theta_deg", ...ROWS] };
+
+test("copies the logs picked on the card into the workspace, for the check", async ({ page }) => {
+  const log = "vexsim_0001_left_40.csv";
+  const push = "vexsim_0002_push.csv"; // a calibration program's test: not a routine's log
+  const folder = `${HERE}/from-card`;
+  const calibration = ["# vexsim-log: 2", "# program: vexsim calibration", "# test: push", "# run: 2", "time_ms,battery_mv,m1_velocity_rpm", ...ROWS.map((r) => r.split(",").slice(0, 3).join(","))];
+  const card = await standInCard(page, folder, { [log]: ROUTINE_LOG, [push]: { detail: "calibration log: push, run 2", lines: calibration } });
+  await autonCheck(page);
+  const importer = page.getByTestId("check-card");
+  await importer.locator("summary").click();
+  await expect(importer.getByTestId("card-says")).toHaveText(`The card at ${card}: 2 of vexsim's logs.`);
+  await expect(importer.getByTestId("card-copy")).toBeDisabled();
+  await importer.getByLabel(log).check();
+  await importer.getByLabel(push).check();
+  await expect(importer.getByTestId("card-folder")).toHaveValue("calibration/auton");
+  await importer.getByTestId("card-folder").fill(folder);
+  await importer.getByTestId("card-copy").click();
+  await expect(importer.getByTestId("card-copied")).toHaveText(`Copied 2 logs into ${folder}.`);
+  // the routine's listed with the workspace's logs, picked for the check; the test's said not to be one
+  const runs = page.getByTestId("check-runs");
+  const picked = runs.locator(".check-log", { hasText: `${folder}/${log}` });
+  await expect(picked.getByTestId("check-log")).toBeChecked();
+  await expect(runs.getByTestId("check-not-routine")).toHaveText(`⚠ Not a routine's log, so not picked: ${push} (calibration log: push, run 2).`);
+  await expect(runs.locator(".check-log", { hasText: push })).toHaveCount(0);
+  // its end, and the check takes the routine's log alone
+  await expect(page.getByTestId("check-run")).toBeDisabled();
+  await picked.getByTestId("check-end").fill("front-left: 27 from +x, 56.75 from +y; back-right: 19.5 from +x, 39.5 from +y");
+  await expect(page.getByTestId("check-run")).toBeEnabled();
+  await page.getByTestId("check-run").click();
+  await expect(runs.getByTestId("job")).toBeVisible();
+  expect((await newest(page, "calibration_check")).params.log_names).toEqual([`${folder}/${log}`]);
+});
+
+test("copies the quick fit's log from the card, and picks it", async ({ page }) => {
+  const log = "vexsim_0003_calibration.csv";
+  const folder = `${HERE}/quick`;
+  await standInCard(page, folder, { [log]: { ...ROUTINE_LOG, detail: "robot log: calibration" } });
+  await page.getByTestId("page-calibrate").click();
+  await page.getByTestId("calibrate-tab-quick").click();
+  const importer = page.getByTestId("fit-card");
+  await importer.locator("summary").click();
+  await importer.getByLabel(log).check();
+  await expect(importer.getByTestId("card-folder")).toHaveValue("calibration/quick");
+  await importer.getByTestId("card-folder").fill(folder);
+  await importer.getByTestId("card-copy").click();
+  await expect(importer.getByTestId("card-copied")).toHaveText(`Copied 1 log into ${folder}.`);
+  await expect(page.getByTestId("calibrate-log")).toHaveValue(`${folder}/${log}`);
+  await expect(page.getByTestId("calibrate-log").locator("option:checked")).toHaveText(`${log} (${folder}/${log})`); // (listed, once read again)
+});
