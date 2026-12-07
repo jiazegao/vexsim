@@ -196,15 +196,21 @@ def kind_of(text: str) -> ConfigKind | None:
     except yaml.YAMLError:
         data = None
     if isinstance(data, Mapping):
-        if "drivetrain" in data or "body" in data:
-            return "robot"
-        if "size_in" in data or "elements" in data:
-            return "field"
-        return None
+        return kind_of_keys(data)
     # unreadable: guess from its top-level keys, so it can be opened and fixed
     if re.search(r"^(drivetrain|body)\s*:", text, re.MULTILINE):
         return "robot"
     if re.search(r"^(size_in|elements)\s*:", text, re.MULTILINE):
+        return "field"
+    return None
+
+
+def kind_of_keys(data: Mapping) -> ConfigKind | None:
+    """Robot or field, by a config's top-level keys: a drivetrain or a body makes it a robot
+    (one whose drivetrain is misspelled is still one, to fix), a size or elements a field."""
+    if "drivetrain" in data or "body" in data:
+        return "robot"
+    if "size_in" in data or "elements" in data:
         return "field"
     return None
 

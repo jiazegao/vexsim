@@ -1,4 +1,4 @@
-import { copyFileSync, existsSync, readFileSync } from "node:fs";
+import { copyFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import { NEW, NEW_URL, RUNS, TOKEN } from "../playwright.config";
@@ -6,7 +6,8 @@ import { NEW, NEW_URL, RUNS, TOKEN } from "../playwright.config";
 // Phase 27.6: the Analyze page as the commands are. `vexsim mcl-stats` as the MCL logs tool,
 // over the workspace's logs and those a recorded run's code wrote to its SD card; each analysis's
 // picture and CSV, as its command's --out and --csv write them; motor curves' samples; each
-// tool's last result, there again after a reload; and New field, in a folder with none.
+// tool's last result, there again after a reload; New field, in a folder with none; and a robot
+// whose drivetrain is misspelled, listed to fix.
 
 const WORKSPACE = resolve(import.meta.dirname, "../.."); // what the test server opened
 const LOG = "examples/logs/left40_simulated.1239e"; // a simulated 1239E run's MCL log
@@ -241,5 +242,21 @@ test("makes a field in a folder with none, from the workspace list and the run b
     for (const path of made) {
       if (existsSync(join(NEW, path))) await page.request.delete(`${NEW_URL}/api/files?path=${encodeURIComponent(path)}`);
     }
+  }
+});
+
+test("lists a robot whose drivetrain is misspelled under Unreadable configs, and opens it to fix", async ({ page }) => {
+  const path = "misspelled.yaml";
+  writeFileSync(join(NEW, path), readFileSync(join(WORKSPACE, ROBOT), "utf-8").replace("\ndrivetrain:", "\ndrivetrian:"));
+  try {
+    await page.goto(`${NEW_URL}/?token=${TOKEN}`);
+    const item = page.getByTestId(`item-${path}`);
+    await expect(item).toContainText("drivetrain: required key is missing (+1 more)");
+    await expect(page.getByTestId("workspace").locator("section", { has: item }).getByRole("heading")).toContainText("Unreadable configs");
+    await item.click();
+    await expect(page.locator('[data-testid="config-editor"]:not([hidden])')).toHaveAttribute("data-path", path);
+    await expect(page.getByTestId("config-state")).toContainText("2 errors");
+  } finally {
+    await page.request.delete(`${NEW_URL}/api/files?path=${path}`);
   }
 });

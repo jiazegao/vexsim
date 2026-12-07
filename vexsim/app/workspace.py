@@ -378,6 +378,9 @@ class Workspace:
             issue = exc.issues[0]
             where = f" ({issue.location})" if issue.location else ""
             return WorkspaceItem("invalid", relative, path.name, problem=issue.message + where)
+        from vexsim.app.configs import kind_of_keys
+        from vexsim.config.loader import validate_robot
+
         if not isinstance(data, dict):
             return None
         name = str(data.get("name") or path.stem)
@@ -387,8 +390,12 @@ class Workspace:
             task = data.get("task")
             kind = task.get("type", "") if isinstance(task, dict) else ""
             return WorkspaceItem("scenario", relative, name, f"benchmark scenario: {kind}".strip())
-        if "size_in" in data or "elements" in data:
+        kind = kind_of_keys(data)  # as the editor tells them apart
+        if kind == "field":
             return self._field(path, relative, name)
+        if kind == "robot":  # a robot with no drivetrain (its key misspelled, say): to fix
+            problem = _first_error(validate_robot(path))
+            return WorkspaceItem("invalid", relative, path.name, problem=problem)
         return None
 
     def _robot(self, path: Path, relative: str, name: str) -> WorkspaceItem:

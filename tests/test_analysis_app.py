@@ -271,3 +271,28 @@ def test_a_new_field_is_made_never_over_a_file(tmp_path):
             assert refused.status_code == 422 and why in refused.json()["detail"]
     assert "Again" not in (workspace / "fields" / "home.yaml").read_text(encoding="utf-8")
     assert not (tmp_path / "away.yaml").exists() and not (workspace / "x.yaml").exists()
+
+
+# --- a config that doesn't read as one --------------------------------------------------------
+
+
+def test_a_robot_with_its_drivetrain_misspelled_is_listed_to_fix(tmp_path):
+    """A robot config whose drivetrain is misspelled still has a body: a robot by the editor's
+    rule (``configs.kind_of``). The workspace lists it under Unreadable configs, saying what's
+    wrong, and it opens in its editor, the misspelling marked. YAML that's neither a robot nor a
+    field stays unlisted."""
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    text = (ROOT / ROBOT).read_text(encoding="utf-8").replace("\ndrivetrain:", "\ndrivetrian:")
+    (workspace / "robot.yaml").write_text(text, encoding="utf-8")
+    (workspace / "workflow.yaml").write_text("on: push\njobs: {}\n", encoding="utf-8")
+    with serving(workspace) as client:
+        items = client.get("/api/workspace").json()["items"]
+        why = "drivetrain: required key is missing (+1 more)"
+        assert [(i["kind"], i["path"], i["problem"]) for i in items] == [
+            ("invalid", "robot.yaml", why)
+        ]
+        opened = client.get("/api/config", params={"path": "robot.yaml"}).json()
+        assert opened["kind"] == "robot"
+        marked = {(i["location"], i["message"]) for i in opened["check"]["issues"]}
+        assert ("drivetrian", "unknown key 'drivetrian' (did you mean 'drivetrain'?)") in marked
