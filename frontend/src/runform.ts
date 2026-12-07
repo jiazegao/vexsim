@@ -30,6 +30,7 @@ export interface RunForm {
   curve: string; // its LemLib drive curve "deadband, min output, curve"; "" = none
   following: boolean; // a saved run that follows any log it's given (follow, sticks, curve)
   env: string; // KEY=VALUE, one per line
+  sd: string; // PROS projects: a folder of the workspace's that stands in for the SD card; "" = a fresh card each run
   busy: string; // PROS projects: seconds a task may run without blocking (0 = no limit)
 }
 
@@ -53,6 +54,7 @@ export function emptyForm(): RunForm {
     curve: "",
     following: false,
     env: "",
+    sd: "",
     busy: "5",
   };
 }
@@ -99,6 +101,7 @@ export function formToSpec(form: RunForm): { spec: RunSpec } | { error: string }
       input: form.input || null,
       follow: following ? { log: form.follow || null, sticks: form.sticks, curve } : null,
       env,
+      ...(form.sd.trim() ? { sd: form.sd.trim() } : {}),
       busy_timeout: busy,
     };
     return { spec };
@@ -130,6 +133,7 @@ export function specToForm(spec: RunSpec, config = ""): RunForm {
     env: Object.entries(spec.env ?? {})
       .map(([k, v]) => `${k}=${v}`)
       .join("\n"),
+    sd: spec.sd ?? "",
     busy: String(spec.busy_timeout ?? 5),
   };
 }
@@ -149,6 +153,7 @@ function canonical(spec: RunSpec): string {
     input: spec.input || null,
     follow: spec.follow ? [spec.follow.log || null, spec.follow.sticks ?? "tank", spec.follow.curve?.map(Number) ?? null] : null,
     env: Object.entries(spec.env ?? {}).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
+    sd: spec.sd || null,
     busy_timeout: spec.busy_timeout ?? 5,
   });
 }

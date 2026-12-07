@@ -86,14 +86,18 @@ class UIServer:
         self.hub.publish(f"session:{session.id}", seq, message)
 
     def check(self, spec: RunSpec):
-        """``check`` the spec's files, which must be inside the workspace (raises RunError)."""
+        """``check`` the spec's files, which must be inside the workspace (raises RunError),
+        and the folder that stands in for its SD card, which must be a folder of its own there:
+        its code writes in it."""
         follow = spec.follow.log if spec.follow else None
-        for path in (spec.robot, spec.program, spec.route, spec.field, spec.input, follow):
+        for path in (spec.robot, spec.program, spec.route, spec.field, spec.input, follow, spec.sd):
             if path:
                 try:
                     self.workspace.path(path)
                 except ValueError as exc:
                     raise RunError(str(exc)) from None
+        if spec.sd and self.workspace.path(spec.sd) == self.workspace.root:
+            raise RunError("the SD card needs a folder of its own, not the workspace itself")
         return check(spec, self.workspace.root)
 
     def start_session(self, request: StartSession) -> Session:

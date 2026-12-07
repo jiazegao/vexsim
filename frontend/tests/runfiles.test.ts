@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { RunFile, RunRecord } from "../src/protocol";
 import type { RunFileActions } from "../src/runfiles";
 import { fileAbout, fileActions, fileSections, fileSize, filesNote, isRunFile, runFileLabel } from "../src/runfiles";
-import { emptyForm, reconcile } from "../src/runform";
+import { emptyForm, formToSpec, reconcile, sameRun, specToForm } from "../src/runform";
 
 const ID = "20261207-101500-ab12";
 
@@ -100,3 +100,32 @@ describe("a run's files", () => {
   });
 });
 
+describe("a folder for the SD card, in the run form", () => {
+  const form = { ...emptyForm(), robot: "bot.yaml", program: "pros/1239e", sd: " card/1239e " };
+  const spec = (f: typeof form) => {
+    const result = formToSpec(f);
+    if (!("spec" in result)) throw new Error(result.error);
+    return result.spec;
+  };
+
+  it("names the folder in the run, and none for a fresh card each run", () => {
+    expect(spec(form).sd).toBe("card/1239e");
+    expect("sd" in spec({ ...form, sd: "  " })).toBe(false); // as a run with no card folder has always been
+  });
+
+  it("keeps a saved run's folder when it's picked, run and saved again", () => {
+    const saved = { robot: "bot.yaml", program: "pros/1239e", sd: "card/1239e" };
+    const filled = specToForm(saved, "Left 40, its card kept");
+    expect(filled.sd).toBe("card/1239e");
+    expect(sameRun(filled, saved)).toBe(true);
+    expect(spec(filled)).toMatchObject(saved); // what runs, and what's saved again
+    expect(sameRun({ ...filled, sd: "" }, saved)).toBe(false); // changed: a fresh card
+    expect(sameRun({ ...filled, sd: "other" }, saved)).toBe(false);
+    expect(sameRun(specToForm({ robot: "bot.yaml" }), { robot: "bot.yaml", sd: null })).toBe(true);
+  });
+
+  it("keeps the folder as typed when the workspace changes: the run checks it", () => {
+    const items = [{ kind: "robot" as const, path: "bot.yaml", name: "bot", detail: "", problem: "" }];
+    expect(reconcile(form, items).sd).toBe(form.sd);
+  });
+});

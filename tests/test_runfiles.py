@@ -208,3 +208,47 @@ def test_what_a_runs_code_writes_to_its_card_is_listed_and_plays(logging_workspa
         tape = client.get("/api/robotlog", params={"path": log, "robot": "robot.yaml"}).json()
         assert tape["kind"] == "robot" and tape["path"] == log
         assert tape["summary"]["pose"] == "odom" and tape["summary"]["routine"] == "Left 40"
+
+
+# --- a folder of the workspace's for the card, kept from run to run -------------------------------
+
+
+def test_a_card_of_the_workspaces_is_kept_from_run_to_run(logging_workspace, monkeypatch, tmp_path):
+    """A run can take a folder of the workspace's for its SD card (``RunSpec.sd``, as ``vexsim
+    run --sd`` does): what its code wrote there is there for the next run (the logger numbers
+    its logs on, as on a robot), and the run's own folder has no card."""
+    workspace, executable = logging_workspace
+    monkeypatch.setenv("VEXSIM_RUNS_DIR", str(tmp_path / "recorded-runs"))
+    spec = RunSpec(robot="robot.yaml", program="project", sd="cards/left")
+    first = run_in_the_app(workspace, executable, spec)
+    second = run_in_the_app(workspace, executable, spec)
+    card = workspace / "cards" / "left"
+    assert sorted(p.name for p in card.iterdir()) == [
+        "c.txt", "stream.txt", "vexsim_0001_left_40.csv", "vexsim_0002_left_40.csv",
+        "vexsim_count.txt",
+    ]  # fmt: skip
+    assert (card / "vexsim_count.txt").read_text().strip() == "2"
+    root = runs.runs_root(workspace)
+    assert not (root / first["id"] / runs.SD_DIR).exists()
+    assert runs.list_files(root, second["id"]) == []  # (its card's files are the workspace's)
+    assert second["command"] == "vexsim run robot.yaml --program project --sd cards/left"
+
+
+def test_the_card_is_a_folder_of_the_workspaces_and_a_saved_run_keeps_it(tmp_path):
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    tour_workspace(workspace)
+    run = {"robot": "robot.yaml", "program": "tour.py"}
+    with serving(workspace) as client:
+        for sd, error in (
+            ("../card", "../card is outside the workspace"),
+            (".", "the SD card needs a folder of its own, not the workspace itself"),
+            ("tour.py", "the SD card is a folder, and tour.py is a file"),
+        ):
+            response = client.post("/api/sessions", json={"spec": {**run, "sd": sd}})
+            assert response.status_code == 422 and response.json()["error"] == error, sd
+        saved = [{"name": "Tour, its card kept", **run, "sd": "cards/tour"}]
+        answer = client.put("/api/configurations", json={"configurations": saved}).json()
+        assert answer["configurations"][0]["sd"] == "cards/tour"
+        assert "    sd: cards/tour\n" in (workspace / ".vexsim" / "launch.yaml").read_text()
+        assert client.get("/api/configurations").json()["configurations"][0]["sd"] == "cards/tour"

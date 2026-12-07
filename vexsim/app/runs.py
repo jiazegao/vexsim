@@ -13,7 +13,9 @@ A run's folder holds:
 - ``motions.json``: how its routine went (``vexsim.app.frames.routine_of``): each step (a
   route's, or the motions its code reported) against where the robot really was, and its
   competition periods; none for a run with no steps to tell of
-- ``sd/``: the robot's SD card (``VEXSIM_SD_DIR``), for programs that write logs to it
+- ``sd/``: the robot's SD card (``VEXSIM_SD_DIR``), for programs that write logs to it; a
+  fresh one for each run, but for a run whose card is a folder of the workspace's
+  (``RunSpec.sd``, kept from run to run), which has none here
 
 What a run left besides its record (its card's files) is listed by ``list_files``, each file
 found as the workspace's list finds it. Only the newest ``KEEP`` runs stay, plus the ones

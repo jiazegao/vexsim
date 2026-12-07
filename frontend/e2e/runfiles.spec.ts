@@ -1,5 +1,5 @@
 import { copyFileSync, readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { join, relative, resolve } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import { RUNS, TOKEN } from "../playwright.config";
 
@@ -93,4 +93,24 @@ test("lists what a run's code wrote to its card: each file downloads, and a log 
   await expect(menu).toHaveCount(0);
   await row(replay.id).getByTestId("list-run-files").click();
   await expect(menu.getByTestId("run-files-none")).toHaveText("No files");
+});
+
+test("takes a folder of the workspace's for the run's card, in the run and its command", async ({ page }, testInfo) => {
+  test.setTimeout(120_000);
+  await page.getByTestId("config").selectOption(TOUR);
+  await page.locator("details.more:not(.settings) summary").click();
+  const sd = page.getByTestId("sd");
+  await expect(sd).toHaveValue(""); // a fresh card each run, as the saved run has it
+  const card = relative(WORKSPACE, testInfo.outputPath("card")).split("\\").join("/"); // inside the workspace, cleaned each run
+  await sd.fill(card);
+  await expect(page.locator(".changed")).toHaveCount(1); // no longer the saved run as it is
+  await page.locator(".controls .speed select").selectOption("0");
+  await page.getByTestId("run").click();
+  await expect(page.getByTestId("command")).toHaveAttribute("data-command", `vexsim run examples/robots/full_omni_6m.yaml --program examples/programs/tour.py --sd ${card}`);
+  await expect(page.getByTestId("timeline")).toBeVisible({ timeout: 60_000 });
+  const run = (await (await page.request.get("/api/runs")).json())[0];
+  expect(run.spec.sd).toBe(card);
+  await page.getByTestId("run-files").click(); // its card was the folder, not its own
+  await expect(page.getByTestId("item-menu")).toContainText(`Its SD card was the folder ${card}`);
+  await expect(page.getByTestId("run-files-none")).toHaveText("No files");
 });

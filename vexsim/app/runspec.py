@@ -388,6 +388,8 @@ def check(
         raise RunError(f"input not found: {named.input}")
     if spec.follow is not None:
         prepared.follow = _path_to_follow(spec, named)
+    if spec.sd and Path(spec.sd).exists() and not Path(spec.sd).is_dir():
+        raise RunError(f"the SD card is a folder, and {named.sd} is a file")
     for where in start_blocked(robot.config, field_config, spec.start):
         message = (
             "the robot starts partly outside the walls; move its start in"

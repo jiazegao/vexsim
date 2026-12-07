@@ -230,9 +230,13 @@ class Worker:
             run_id = new_run_id()
             folder = self.runs / run_id
             try:
-                (folder / "sd").mkdir(parents=True, exist_ok=True)
-                if "VEXSIM_SD_DIR" not in self.spec_data.get("env", {}):
-                    os.environ["VEXSIM_SD_DIR"] = str(folder / "sd")  # the robot's SD card
+                folder.mkdir(parents=True, exist_ok=True)
+                # the robot's SD card: a fresh one in the run's folder, unless the run names
+                # its own (a folder of the workspace's, kept from run to run)
+                named = self.spec_data.get("sd") or "VEXSIM_SD_DIR" in self.spec_data.get("env", {})
+                if not named:
+                    (folder / "sd").mkdir(exist_ok=True)
+                    os.environ["VEXSIM_SD_DIR"] = str(folder / "sd")
             except OSError as exc:
                 self.console([f"warning: this run isn't recorded: {exc}"])
                 run_id = folder = None

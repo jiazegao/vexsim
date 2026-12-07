@@ -310,6 +310,13 @@ export function RunBar(props: {
               <span>Busy timeout (s){project ? "" : " · PROS"}</span>
               <input inputMode="decimal" value={form.busy} onChange={(e) => set("busy")(e.target.value)} aria-label="Busy timeout (s)" />
             </label>
+            <label
+              className="field"
+              title="PROS projects: a folder of the workspace's that stands in for the brain's SD card (/usd/), kept from run to run, as vexsim run --sd does (it's made if it isn't there). Left empty, each run has a card of its own, empty as it starts: what its code writes there is under the run's Files."
+            >
+              <span>SD card folder{project ? "" : " · PROS"}</span>
+              <input value={form.sd} onChange={(e) => set("sd")(e.target.value)} placeholder="none: a fresh card each run" aria-label="SD card folder" spellCheck={false} data-testid="sd" />
+            </label>
             <label className="field env">
               <span>Environment for the program (KEY=VALUE per line)</span>
               <textarea rows={3} value={form.env} onChange={(e) => set("env")(e.target.value)} placeholder="VEXSIM_AUTON=Left 40" spellCheck={false} data-testid="env" />
