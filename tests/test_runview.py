@@ -81,6 +81,36 @@ def test_the_server_says_where_a_log_to_follow_starts(tmp_path, monkeypatch):
         assert why("../out.csv") == "../out.csv: ../out.csv is outside the workspace"
 
 
+def test_the_folder_says_which_logs_a_run_can_follow(tmp_path):
+    """The run bar's Follow lists the logs a run can follow, as the folder's list marks them: MCL
+    logs, and robot logs with a pose their code logged (vexsim_log::pose), in a file of their
+    own or in a terminal's output. Not the others (the quick fit's routine, a calibration
+    test's), which a run could only say it can't follow."""
+    workspace = tmp_path / "ws"
+    (workspace / "card").mkdir(parents=True)
+    (workspace / "card" / "vexsim_0001_left_40.csv").write_text(POSED)
+    (workspace / "terminal.txt").write_text(
+        f"PROS terminal\n#vexsim-log begin\n{POSED}#vexsim-log end\ndone\n"
+    )
+    shutil.copy(MCL_LOG, workspace / "mcl_log1.1239e")
+    shutil.copy(ROBOT_LOG, workspace / "routine.csv")  # (the quick fit's routine: no pose)
+    (workspace / "push.csv").write_text(
+        "# vexsim-log: 2\n# program: vexsim calibration\n# test: push\n"
+        "time_ms,battery_mv,m1_deg\n0,12800,0\n10,12800,1\n"
+    )  # (a calibration test's: no pose)
+    with serving(workspace) as client:
+        items = client.get("/api/workspace").json()["items"]
+    logs = {i["path"]: i["followable"] for i in items if i["kind"] in ("robotlog", "mcllog")}
+    assert logs == {
+        "card/vexsim_0001_left_40.csv": True,
+        "terminal.txt": True,
+        "mcl_log1.1239e": True,
+        "routine.csv": False,
+        "push.csv": False,
+    }
+    assert not any(i["followable"] for i in items if i["kind"] not in ("robotlog", "mcllog"))
+
+
 def test_a_run_of_code_that_reports_no_motions_tells_how_its_autonomous_period_went(
     tmp_path, capsys
 ):

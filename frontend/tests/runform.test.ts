@@ -83,11 +83,13 @@ describe("the run form", () => {
   it("follows a robot log as it follows an MCL log, from where the log starts", () => {
     const items = [
       item("robot", "bot.yaml"),
-      { ...item("robotlog", "card/vexsim_0001_left_40.csv"), detail: "robot log: Left 40" },
-      { ...item("robotlog", "cal/push.csv"), detail: "calibration log: push, run 1" },
-      item("mcllog", "logs/mcl_log1.1239e"),
+      { ...item("robotlog", "card/vexsim_0001_left_40.csv"), detail: "robot log: Left 40", followable: true },
+      { ...item("robotlog", "cal/push.csv"), detail: "calibration log: push, run 1", followable: false },
+      { ...item("robotlog", "logs/routine.csv"), detail: "robot log" }, // (said by a server from before)
+      { ...item("mcllog", "logs/mcl_log1.1239e"), followable: true },
     ];
-    // the logs a run can follow: a calibration program's logs no pose of its code's
+    // the logs a run can follow: those with a pose their code logged, as the server says (a
+    // calibration program's logs none, nor does the quick fit's routine)
     const logs = logsToFollow(items);
     expect(logs.robot.map((i) => i.path)).toEqual(["card/vexsim_0001_left_40.csv"]);
     expect(logs.mcl.map((i) => i.path)).toEqual(["logs/mcl_log1.1239e"]);

@@ -227,12 +227,13 @@ export function reconcile(form: RunForm, items: WorkspaceItem[]): RunForm {
   return next;
 }
 
-/** The workspace's logs a run can follow: MCL logs, and robot logs of vexsim's logger but a
- * calibration program's (they log no pose of their code's to follow). */
+/** The workspace's logs a run can follow: MCL logs, and the robot logs of vexsim's logger that
+ * have a pose their code logged (vexsim_log::pose; the server says which: a calibration
+ * program's, or one of the quick fit's routine, has none). */
 export function logsToFollow(items: readonly WorkspaceItem[]): { mcl: WorkspaceItem[]; robot: WorkspaceItem[] } {
   return {
     mcl: items.filter((item) => item.kind === "mcllog"),
-    robot: items.filter((item) => item.kind === "robotlog" && !item.detail.startsWith("calibration log")),
+    robot: items.filter((item) => item.kind === "robotlog" && !!item.followable),
   };
 }
 

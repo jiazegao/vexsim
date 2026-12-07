@@ -25,6 +25,9 @@ class WorkspaceItem(_Message):
     name: str
     detail: str
     problem: str  # why it won't work as it is; empty if it will
+    # a log a run can follow (``--follow``): an MCL log, or a robot log with a pose its code
+    # logged (vexsim_log::pose)
+    followable: bool = False
 
 
 class WorkspaceInfo(_Message):

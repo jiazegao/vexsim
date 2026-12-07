@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { saveFile } from "../host";
 import { lemlibTheta } from "../pose";
 import type { ProgramSetting, ProjectRoutines, RunConfiguration, WorkspaceInfo } from "../protocol";
@@ -35,7 +35,8 @@ export function RunBar(props: {
   onRunOnSave: (on: boolean) => void;
   robotLog?: boolean; // each run logs its robot's sensors, as vexsim's logger does
   onRobotLog?: (on: boolean) => void;
-  onFollowLog?: (log: string) => Promise<string | null>; // set the run up to follow a log, from where it starts; why not, if it can't
+  // set the run up to follow a log, from where it starts, if it's still `wanted` then; why not, if it can't
+  onFollowLog?: (log: string, wanted: () => boolean) => Promise<string | null>;
 }) {
   const { workspace, form, onChange, configurations } = props;
   const items = workspace?.items ?? [];
@@ -66,6 +67,9 @@ export function RunBar(props: {
   const [confirming, setConfirming] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // what's been picked to follow, or instead (a saved run, recorded input): only the last pick counts
+  const picks = useRef(0);
+  const letGo = () => picks.current++; // (a log picked to follow before is let go)
   const act = async (work: () => Promise<string | null>) => {
     setBusy(true);
     const error = await work();
@@ -73,11 +77,16 @@ export function RunBar(props: {
     setMessage(error);
     return error;
   };
-  /** A log picked to follow: the run follows it from where it starts (None: no log). */
+  /** A log picked to follow: the run follows it from where it starts (None: no log). Where a
+   * log starts is the server's to say: by then something else may have been picked, and then
+   * what it says of this one is let go. */
   const pickLog = async (value: string) => {
     if (value === ANY_LOG) return;
+    const pick = ++picks.current;
+    const last = () => pick === picks.current;
     if (value && props.onFollowLog) {
-      setMessage(await props.onFollowLog(value));
+      const why = await props.onFollowLog(value, last);
+      if (last()) setMessage(why);
       return;
     }
     onChange({ ...form, follow: value, following: value !== "" });
@@ -133,7 +142,14 @@ export function RunBar(props: {
           <span>
             Saved run {changed && <em className="changed">changed</em>}
           </span>
-          <select value={chosen ? chosen.name : ""} onChange={(e) => props.onPick(e.target.value)} data-testid="config">
+          <select
+            value={chosen ? chosen.name : ""}
+            onChange={(e) => {
+              letGo();
+              props.onPick(e.target.value);
+            }}
+            data-testid="config"
+          >
             <option value="">{configurations.length ? "None (set it up below)" : "None saved yet"}</option>
             {configurations.map((c) => (
               <option key={c.name} value={c.name}>
@@ -284,7 +300,14 @@ export function RunBar(props: {
             </label>
             <label className="field">
               <span>Recorded controller input</span>
-              <select value={form.input} onChange={(e) => set("input")(e.target.value)} disabled={following}>
+              <select
+                value={form.input}
+                onChange={(e) => {
+                  letGo();
+                  set("input")(e.target.value);
+                }}
+                disabled={following}
+              >
                 <option value="">None</option>
                 {of("input").map((item) => (
                   <option key={item.path} value={item.path}>

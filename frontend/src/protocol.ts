@@ -59,6 +59,7 @@ export interface WorkspaceItem {
   name: string;
   detail: string;
   problem: string;
+  followable?: boolean;
 }
 
 export interface WorkspaceInfo {

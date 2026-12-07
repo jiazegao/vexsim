@@ -88,12 +88,14 @@ export function useRunForm(deps: { form: RunForm; setForm: Dispatch<SetStateActi
   const pickRoute = async (path: string) => setForm(await routeForm(path));
 
   /** A log to follow, picked in the run bar: the run set up to follow it, from where it starts
-   * (as `vexsim run --follow` starts it). Why not, if a run can't follow it; else null. */
-  const followLog = async (path: string): Promise<string | null> => {
+   * (as `vexsim run --follow` starts it), unless it's no longer `wanted` when the server says
+   * where that is (something else was picked meanwhile). Why not, if a run can't follow it;
+   * else null. */
+  const followLog = async (path: string, wanted: () => boolean = () => true): Promise<string | null> => {
     try {
       const found = await api.logStart(path);
       if ("problem" in found) return found.problem.error;
-      setForm((current) => following(current, path, found.ok.start));
+      if (wanted()) setForm((current) => following(current, path, found.ok.start));
       return null;
     } catch (error) {
       return `Couldn't read ${path}: ${(error as Error).message}`;

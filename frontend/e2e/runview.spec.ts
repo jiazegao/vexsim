@@ -53,17 +53,40 @@ function posedLog(): string {
 test("follows a robot log picked in the run bar, from where the log starts", async ({ page }, testInfo) => {
   test.setTimeout(90_000);
   const log = workspaceFile(testInfo.outputPath("vexsim_0001_up_the_field.csv"), posedLog());
+  const once = workspaceFile(testInfo.outputPath("vexsim_0002_once.csv"), `${posedLog().split("\n").slice(0, 4).join("\n")}\n`); // (a pose logged once)
   await page.getByRole("button", { name: "Refresh" }).click();
   await page.getByTestId("config").selectOption(REPLAY);
   await page.locator("details.more:not(.settings) summary").click();
   const follow = page.getByTestId("follow");
   await expect(follow.locator('optgroup[label="Robot logs (vexsim\'s logger)"] option', { hasText: "vexsim_0001_up_the_field.csv" })).toHaveCount(1);
+  // only robot logs with a pose of their code's: not the quick fit's routine's
+  await expect(page.getByTestId("item-examples/logs/full_omni_routine.csv")).toHaveCount(1);
+  await expect(follow.locator('option[value="examples/logs/full_omni_routine.csv"]')).toHaveCount(0);
 
-  // a robot log with no pose of its code's (the quick fit's routine) says why it can't be followed
-  await follow.selectOption("examples/logs/full_omni_routine.csv");
-  await expect(page.locator(".config-message")).toContainText("the robot log has no pose to follow");
+  // one a run can't follow all the same (a pose logged once) says why
+  await follow.selectOption(once);
+  await expect(page.locator(".config-message")).toContainText("the robot log's pose has fewer than two readings to follow");
   await expect(follow).toHaveValue("*"); // (still the saved run's: any log it's given)
   problems = problems.filter((problem) => !problem.includes("422")); // (the server's no, asked for)
+
+  // only the last pick counts: where a log picked before it starts, said after it, is let go
+  const x = page.getByLabel("Start x (in)");
+  const before = await x.inputValue();
+  let answer = () => {};
+  const held = new Promise<void>((resolve) => (answer = resolve));
+  await page.route("**/api/logstart?*", async (route) => {
+    await held;
+    await route.continue();
+  });
+  const answered = page.waitForResponse((response) => response.url().includes("/api/logstart"));
+  await follow.selectOption(log);
+  await follow.selectOption(""); // None, before the server has said where the log starts
+  answer();
+  await answered;
+  await page.waitForTimeout(300); // (time for the page to take the answer, were it to)
+  await expect(follow).toHaveValue("");
+  await expect(x).toHaveValue(before);
+  await page.unroute("**/api/logstart?*");
 
   // one with a pose: followed, and the start moved to where the log starts, as the command does
   await follow.selectOption(log);
