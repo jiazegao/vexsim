@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import gzip
 import math
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -20,6 +21,8 @@ if TYPE_CHECKING:
 # The periods in which the program runs the robot. Before them (initialize) robot code may
 # already report a pose, but not one it has been told: its odometry starts at (0, 0).
 ACTIVE_PHASES = ("autonomous", "opcontrol")
+
+_MOTOR = re.compile(r"^motor(\d+)_current_a$")  # a motor's first column, by its port
 
 BASE_COLUMNS = [
     "time_s",
@@ -157,7 +160,9 @@ class Log:
 
     @property
     def motor_ports(self) -> list[int]:
-        return sorted({int(c[5:].split("_")[0]) for c in self.columns if c.startswith("motor")})
+        """The ports of the motors the log has columns of (``motor<p>_current_a`` and the
+        rest): not a mechanism's angle, whatever its name (``motor_arm_deg``)."""
+        return sorted({int(m.group(1)) for c in self.columns if (m := _MOTOR.match(c))})
 
 
 def _open_text(path: Path, mode: str):

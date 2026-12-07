@@ -484,11 +484,9 @@ def replay_of(
     from vexsim.runtime.recorder import BASE_COLUMNS, Log
 
     log = Log.read(log_path)
-    logged = [
-        c[: -len("_deg")]
-        for c in log.columns
-        if c.endswith("_deg") and c not in BASE_COLUMNS and not c.startswith("motor")
-    ]  # (a mechanism's output angle: recorder.py)
+    logged = [  # (a mechanism's output angle: recorder.py; a motor's columns don't end so)
+        c[: -len("_deg")] for c in log.columns if c.endswith("_deg") and c not in BASE_COLUMNS
+    ]
     preview = preview_of(config, field, logged)
     robot = preview["robot"]
     ports = log.motor_ports

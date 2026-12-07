@@ -276,6 +276,30 @@ def test_a_telemetry_log_plays_and_plots_with_no_robot_picked(tmp_path):
         assert outside.status_code == 422
 
 
+def test_a_mechanism_whose_name_starts_with_motor_plays_and_plots(tmp_path):
+    """A mechanism's angle is a column of its own (``<name>_deg``), whatever its name, and a
+    motor's columns are ``motor<port>_...``: a mechanism called motor_arm is played and plotted
+    as any other, with no robot picked or with its robot, and ``vexsim plot`` draws it."""
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    (workspace / "still.py").write_text(STILL, encoding="utf-8")
+    six_bar = (ROOT / "examples" / "robots" / "1239e_six_bar.yaml").read_text(encoding="utf-8")
+    robot = workspace / "robot.yaml"
+    robot.write_text(six_bar.replace("\n  lift: {", "\n  motor_arm: {"), encoding="utf-8")
+    log = workspace / "arm.csv"
+    argv = ["run", str(robot), "--program", str(workspace / "still.py"), "--headless"]
+    assert main([*argv, "--seconds", "1", "--record", str(log)]) == 0
+    assert main(["plot", str(log), "--out", str(tmp_path / "arm.png")]) == 0
+    with serving(workspace) as client:
+        for picked in ({}, {"robot": "robot.yaml"}):
+            answer = client.post("/api/replay", json={"log": "arm.csv", **picked})
+            assert answer.status_code == 200, answer.text
+            replay = answer.json()
+            names = [m["name"] for m in replay["tape"]["scene"]["robot"]["mechanisms"]]
+            assert names == ["motor_arm", "claw", "claw_rollers", "front_intake"]
+            assert replay["telemetry"]["columns"]["motor_arm_deg"]
+
+
 CHANGING_FIELD = """\
 version: 1
 elements:
