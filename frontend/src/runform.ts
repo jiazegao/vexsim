@@ -33,6 +33,7 @@ export interface RunForm {
   env: string; // KEY=VALUE, one per line
   sd: string; // PROS projects: a folder of the workspace's that stands in for the SD card; "" = a fresh card each run
   busy: string; // PROS projects: seconds a task may run without blocking (0 = no limit)
+  battery: string; // the battery's charge as the run starts, in percent (100 = full)
   // the run's length (not the spec's: the session's): it stops at this simulated time, whatever
   // its program does; or gives up on its program after so long. "" = to its end; never
   seconds: string;
@@ -61,6 +62,7 @@ export function emptyForm(): RunForm {
     env: "",
     sd: "",
     busy: "5",
+    battery: "100",
     seconds: "",
     maxSeconds: "",
   };
@@ -88,6 +90,8 @@ export function formToSpec(form: RunForm): { spec: RunSpec } | { error: string }
     if (!Number.isInteger(seed)) throw new Error("Seed must be a whole number");
     const busy = number(form.busy, "Busy timeout");
     if (busy < 0) throw new Error("Busy timeout can't be negative");
+    const battery = form.battery.trim() === "" ? 100 : number(form.battery, "Battery charge");
+    if (battery < 0 || battery > 100) throw new Error("Battery charge is a percent: 0 to 100");
     let curve: [number, number, number] | null = null;
     if (form.curve.trim()) {
       const values = form.curve.split(",").map((v) => (v.trim() === "" ? NaN : Number(v)));
@@ -110,6 +114,7 @@ export function formToSpec(form: RunForm): { spec: RunSpec } | { error: string }
       env,
       ...(form.sd.trim() ? { sd: form.sd.trim() } : {}),
       busy_timeout: busy,
+      ...(battery !== 100 ? { battery_soc: battery / 100 } : {}),
     };
     return { spec };
   } catch (error) {
@@ -142,6 +147,7 @@ export function specToForm(spec: RunSpec, config = ""): RunForm {
       .join("\n"),
     sd: spec.sd ?? "",
     busy: String(spec.busy_timeout ?? 5),
+    battery: String(Number(((spec.battery_soc ?? 1) * 100).toFixed(6))),
     seconds: "",
     maxSeconds: "",
   };
@@ -181,6 +187,7 @@ function canonical(spec: RunSpec): string {
     env: Object.entries(spec.env ?? {}).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
     sd: spec.sd || null,
     busy_timeout: spec.busy_timeout ?? 5,
+    battery_soc: spec.battery_soc ?? 1,
   });
 }
 

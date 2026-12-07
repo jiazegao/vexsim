@@ -269,3 +269,21 @@ test("steps a paused run by one 1 ms tick: Shift+. and the Step menu", async ({ 
   await page.getByTestId("keys").click();
   await expect(page.getByTestId("keys-help")).toContainText("Shift+. (>)one 1 ms step while paused: a tick of the physics");
 });
+
+test("starts a run on a battery as charged as asked", async ({ page }) => {
+  await page.getByTestId("config").selectOption("Drive: full omni");
+  await page.locator("details.more:not(.settings) summary").click();
+  const battery = page.getByTestId("battery");
+  await expect(battery).toHaveValue("100"); // full, unless it's said
+  await battery.fill("60");
+  await expect(page.getByTestId("config").locator("..")).toContainText("changed"); // (a saved run keeps it)
+  await page.getByTestId("run").click();
+  await expect(page.getByTestId("status")).toHaveText("Running", { timeout: 60_000 });
+  await expect(page.getByTestId("command")).toHaveAttribute("data-command", /--battery 60$/);
+  await expect(page.getByTestId("readout")).toContainText(/V · 60%/);
+  await page.getByTestId("stop").click();
+  // what isn't a charge isn't run
+  await battery.fill("120");
+  await page.getByTestId("run").click();
+  await expect(page.getByTestId("problem")).toContainText("Battery charge is a percent: 0 to 100");
+});

@@ -293,3 +293,40 @@ def test_the_page_is_told_which_elements_the_code_takes_off_the_field(tmp_path):
     tour = run_to_the_end(workspace, RunSpec(robot="robot.yaml", program="still.py"))
     assert all("off_field" not in frame for frame in tour.of("frame"))
     assert "off_field" not in tour.of("scene")[0]["field"]
+
+
+def test_a_run_starts_on_a_battery_as_charged_as_asked(tmp_path, capsys):
+    """Under More, *Battery charge (%)*: a run spec's ``battery_soc``, as ``vexsim run
+    --battery PERCENT`` sets it, given to the simulation (a battery run down gives the motors
+    less voltage), kept with a saved run, and in the run's command. Full unless it's said."""
+    from vexsim.app.runspec import RunError, check, program_factory, simulation_factory
+
+    def parsed(*more: str) -> RunSpec:
+        return RunSpec.from_args(build_parser().parse_args(["run", "robot.yaml", *more]))
+
+    assert parsed().battery_soc == 1.0 and "--battery" not in RunSpec(robot="r").to_args()
+    spec = parsed("--battery", "60")
+    assert spec.battery_soc == 0.6 and spec.command_line() == "vexsim run robot.yaml --battery 60"
+    assert RunSpec.from_args(build_parser().parse_args(spec.to_args())) == spec
+    for wrong in ("120", "-5"):
+        with pytest.raises(RunError, match="--battery is a charge in percent, 0 to 100"):
+            parsed("--battery", wrong)
+
+    workspace = tour_workspace(tmp_path)
+    (workspace / "still.py").write_text(STILL, encoding="utf-8")
+    spec = RunSpec(robot="robot.yaml", program="still.py", battery_soc=0.6)
+    prepared = check(spec, workspace)
+    make, mode = program_factory(prepared)
+    sim = simulation_factory(prepared, make, mode, echo=None)()
+    full = simulation_factory(check(spec.model_copy(update={"battery_soc": 1.0}), workspace),
+                              make, mode, echo=None)()  # fmt: skip
+    assert sim.robot.power.battery.soc == 0.6
+    assert sim.robot.power.battery.open_circuit_voltage() < (
+        full.robot.power.battery.open_circuit_voltage()
+    )
+    # the app's run: its frames, its record and its command
+    heard = run_to_the_end(workspace, spec)
+    assert heard.of("frame")[0]["battery"][1] == pytest.approx(0.6, abs=1e-3)
+    record = heard.of("recorded")[0]["run"]
+    assert record["spec"]["battery_soc"] == 0.6
+    assert record["command"] == "vexsim run robot.yaml --program still.py --battery 60"

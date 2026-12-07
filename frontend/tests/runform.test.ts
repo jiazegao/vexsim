@@ -114,6 +114,25 @@ describe("the run form", () => {
     expect(specToForm(result.spec).seconds).toBe("");
   });
 
+  it("starts the battery as charged as asked, as vexsim run --battery does", () => {
+    const form = { ...emptyForm(), robot: "bot.yaml" };
+    const spec = (f: typeof form) => {
+      const result = formToSpec(f);
+      if (!("spec" in result)) throw new Error(result.error);
+      return result.spec;
+    };
+    expect(spec(form).battery_soc).toBeUndefined(); // full, as a run starts unless it's told
+    expect(spec({ ...form, battery: "" }).battery_soc).toBeUndefined();
+    const sixty = spec({ ...form, battery: "60" });
+    expect(sixty.battery_soc).toBe(0.6);
+    expect(specToForm(sixty).battery).toBe("60");
+    expect(sameRun({ ...form, battery: "60" }, sixty)).toBe(true);
+    expect(sameRun(form, sixty)).toBe(false); // a saved run keeps it: picked again, it's that run
+    expect(sameRun(form, { robot: "bot.yaml", battery_soc: 1 })).toBe(true);
+    expect(formToSpec({ ...form, battery: "120" })).toEqual({ error: "Battery charge is a percent: 0 to 100" });
+    expect(formToSpec({ ...form, battery: "full" })).toEqual({ error: "Battery charge must be a number" });
+  });
+
   it("says what's wrong with what was typed", () => {
     const form = { ...emptyForm(), robot: "bot.yaml" };
     expect(formToSpec({ ...form, x: "" })).toEqual({ error: "Start x must be a number" });

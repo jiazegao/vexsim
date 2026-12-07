@@ -35,6 +35,7 @@ export interface RunSpec {
   env?: Record<string, string>;
   sd?: string | null;
   busy_timeout?: number;
+  battery_soc?: number;
 }
 
 export interface Issue {
@@ -513,6 +514,7 @@ export interface RunConfiguration {
   env?: Record<string, string>;
   sd?: string | null;
   busy_timeout?: number;
+  battery_soc?: number;
   name: string;
 }
 

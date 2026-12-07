@@ -2,7 +2,7 @@
 
 ``RunSpec`` holds what decides what is simulated: the robot, program (and for a PROS
 project, the autonomous routine picked), field, start pose, mode, seed, noise, scripted
-input or a log to follow, and the program's environment. It
+input or a log to follow, the program's environment and the battery's charge. It
 converts to and from ``vexsim run``'s arguments, so the UI can show any run as a command.
 
 Getting a run ready takes three steps, which the CLI runs one after another and the UI
@@ -22,7 +22,7 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -89,6 +89,8 @@ class RunSpec(BaseModel):
     env: dict[str, str] = Field(default_factory=dict)
     sd: str | None = None  # PROS projects: a folder that stands in for the brain's SD card
     busy_timeout: float = DEFAULT_BUSY_TIMEOUT_S
+    # the battery's state of charge as the run starts, 0 to 1 (``--battery``, in percent)
+    battery_soc: Annotated[float, Field(ge=0.0, le=1.0, allow_inf_nan=False)] = 1.0
 
     @classmethod
     def from_args(cls, args: argparse.Namespace) -> RunSpec:
@@ -115,6 +117,9 @@ class RunSpec(BaseModel):
         robot = args.robot or given.get("robot")
         if not robot:
             raise RunError("pick the robot: vexsim run ROBOT (or --route FILE, whose robot it is)")
+        battery = getattr(args, "battery", None)
+        if battery is not None and not 0.0 <= battery <= 100.0:
+            raise RunError(f"--battery is a charge in percent, 0 to 100, not {battery:g}")
         return cls(
             robot=robot,
             program=args.program or given.get("program"),
@@ -130,6 +135,7 @@ class RunSpec(BaseModel):
             env=parse_env(args.env or ()),
             sd=getattr(args, "sd", None),
             busy_timeout=args.busy_timeout,
+            battery_soc=1.0 if battery is None else battery / 100.0,
         )
 
     def to_args(self) -> list[str]:
@@ -166,6 +172,8 @@ class RunSpec(BaseModel):
             args += ["--sd", self.sd]
         if self.busy_timeout != DEFAULT_BUSY_TIMEOUT_S:
             args += ["--busy-timeout", _number(self.busy_timeout)]
+        if self.battery_soc != 1.0:
+            args += ["--battery", _number(round(self.battery_soc * 100.0, 8))]
         return args
 
     def command_line(self) -> str:
@@ -726,6 +734,7 @@ def simulation_factory(
             seed=spec.seed,
             noise=spec.noise,
             start=Pose(*spec.start),
+            battery_soc=spec.battery_soc,
             input_source=source,
             echo=echo,
             drawings=drawings,

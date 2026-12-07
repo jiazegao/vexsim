@@ -271,6 +271,13 @@ export function RunBar(props: {
                 ))}
               </select>
             </label>
+            <label
+              className="field narrow-ish"
+              title="How charged the battery is as the run starts, as vexsim run --battery sets it: a battery that's run down gives the motors less voltage. Does the autonomous hold on a 60% battery? (100: full)"
+            >
+              <span>Battery charge (%)</span>
+              <input inputMode="decimal" value={form.battery} onChange={(e) => set("battery")(e.target.value)} placeholder="100" aria-label="Battery charge (%)" data-testid="battery" />
+            </label>
             <label className="field">
               <span>Recorded controller input</span>
               <select value={form.input} onChange={(e) => set("input")(e.target.value)} disabled={following}>
