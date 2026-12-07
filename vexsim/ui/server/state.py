@@ -267,9 +267,14 @@ class UIServer:
             params.update(scenario=str(scenario), root=root, results=str(store))
             return self.jobs.submit(kind, params, title=f"Bench: {info['name']}")
         if kind == "calibrate":
+            from vexsim.calibration.fit import check_parameters
+
             robot, log = self.robot_file(request.robot), ws.path(request.log, run_file=True)
             if not log.is_file():
                 raise ValueError(f"{request.log} doesn't exist")
+            if request.fit is not None:  # a typo fails now, not after the log is read
+                check_parameters(request.fit)
+                params["fit"] = list(dict.fromkeys(request.fit))
             store = results.results_root(ws.root, "calibrations")
             params.update(
                 robot=str(robot),

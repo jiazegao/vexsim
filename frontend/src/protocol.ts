@@ -1573,10 +1573,11 @@ export interface FitParameter {
   overridden: boolean;
 }
 
-/** What a fit adjusts unless told otherwise (`GET /api/calibrate/parameters?robot=`). */
+/** What a fit adjusts unless told otherwise (`GET /api/calibrate/parameters?robot=`), and every other parameter it can adjust (`--fit`). */
 export interface CalibrationSetup {
   robot: string;
   parameters: FitParameter[];
+  others: FitParameter[];
 }
 
 export interface RoutineRequest {

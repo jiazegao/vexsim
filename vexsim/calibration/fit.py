@@ -35,7 +35,7 @@ import numpy as np
 from vexsim.calibration.log import RobotLog
 from vexsim.calibration.replay import AGES_MS, LEADS_MS, at_age, commands_logged, simulate
 from vexsim.config.robot import RobotConfig
-from vexsim.physics.params import PARAM_GROUPS, check_overrides, resolve_params
+from vexsim.physics.params import PARAM_GROUPS, choice_fields, resolve_params, scalar_fields
 from vexsim.v5 import CARTRIDGE_FREE_RPM
 from vexsim.workers import clean_start, process_pool
 
@@ -64,6 +64,39 @@ def default_parameters(config: RobotConfig) -> list[str]:
 def current_value(config: RobotConfig, key: str) -> float:
     """A parameter's value for this robot: its override if it has one, else the default."""
     return resolve_params(config.overrides).value(key)
+
+
+def fittable_parameters() -> list[str]:
+    """Every parameter a fit can adjust: each physics group's numbers (not the sensors')."""
+    return [
+        f"{group}.{name}"
+        for group in PARAM_GROUPS
+        if not group.startswith("sensor.")
+        for name in scalar_fields(group)
+    ]
+
+
+def fits_from(value: float) -> bool:
+    """Whether a fit can start from a parameter's value: it scales it (in log space), so not
+    from 0 or from no limit at all."""
+    return math.isfinite(value) and value > 0
+
+
+def check_parameters(names: Sequence[str]) -> None:
+    """Raises ValueError for a name a fit can't adjust: a sensor's, a setting that's a word, or
+    one that isn't a parameter at all (a typo)."""
+    for name in names:
+        group, _, field = name.rpartition(".")
+        if group.startswith("sensor."):
+            raise ValueError(f"can't fit {name}: only physics parameters can be fitted")
+        if group not in PARAM_GROUPS:
+            groups = ", ".join(g for g in PARAM_GROUPS if not g.startswith("sensor."))
+            raise ValueError(f"can't fit {name}: unknown parameter group (known: {groups})")
+        if field in choice_fields(group):
+            raise ValueError(f"can't fit {name}: it's a setting, one of a few words")
+        if field not in scalar_fields(group):
+            known = ", ".join(scalar_fields(group))
+            raise ValueError(f"can't fit {name}: unknown {group} parameter; known: {known}")
 
 
 # --- residuals ---------------------------------------------------------------------------
@@ -271,12 +304,7 @@ def fit_logs(
     logs = list(logs)
     up = list(lifted) if lifted is not None else [False] * len(logs)
     names = list(default_parameters(config) if parameters is None else parameters)
-    problems = [f"{k}: {m}" for s, k, m in check_overrides({n: 1.0 for n in names}) if s == "error"]
-    if problems:
-        raise ValueError("can't fit " + "; ".join(problems))
-    for name in names:
-        if name.rpartition(".")[0] not in PARAM_GROUPS or name.startswith("sensor."):
-            raise ValueError(f"can't fit {name}: only physics parameters can be fitted")
+    check_parameters(names)
     say = progress or (lambda text: None)
     chans = [channels(config, log, motors) for log in logs]
     if not any(chans):
@@ -287,6 +315,12 @@ def fit_logs(
         direct["battery.internal_resistance_ohm"] = round(resistance, 4)
     base = {**config.overrides, **direct}
     config = config.model_copy(update={"overrides": base})
+    for name in names:
+        if not fits_from(current_value(config, name)):
+            raise ValueError(
+                f"can't fit {name}: a fit scales its value, which is "
+                f"{current_value(config, name):g} now (give it one in the robot's overrides)"
+            )
     start = np.log([current_value(config, n) for n in names])
     lower, upper = start - math.log(20.0), start + math.log(20.0)
     # a fit may run beside threads (a simulation's, the app's): forking those can deadlock

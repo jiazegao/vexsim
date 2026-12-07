@@ -98,3 +98,29 @@ test("checks the routine picked, with the program's environment", async ({ page 
   await expect(page.getByTestId("check-no-routines")).toContainText("calibration has no include/custom/auton.hpp");
   await expect(routine).toHaveValue("");
 });
+
+test("fits any of the simulator's parameters in the quick fit, not only the wheels'", async ({ page }) => {
+  await page.getByTestId("page-calibrate").click();
+  await page.getByTestId("calibrate-tab-quick").click();
+  await page.getByTestId("calibrate-robot").selectOption("examples/robots/full_omni_6m.yaml");
+  await page.getByTestId("calibrate-log").selectOption("examples/logs/full_omni_routine.csv");
+  const other = page.getByTestId("fit-other");
+  await expect(other.locator("optgroup")).not.toHaveCount(0);
+  await expect(other.locator('optgroup[label="motor"] option').first()).toHaveText("motor.reference_voltage_v (12.8)");
+  await other.selectOption("motor.free_current_a");
+  await expect(other).toHaveValue(""); // ready for another
+  const added = page.getByTestId("fit-added");
+  await expect(added).toHaveText(["motor.free_current_a 0.15"]);
+  await expect(other.locator('option[value="motor.free_current_a"]')).toHaveCount(0); // (added already)
+  await other.selectOption("wheel.traction.mu");
+  await added.filter({ hasText: "wheel.traction.mu" }).getByRole("checkbox").uncheck(); // not fitted after all
+  await expect(added).toHaveCount(2);
+  const fit = page.getByTestId("fit");
+  await fit.getByLabel(/longitudinal_mu/).uncheck();
+  await fit.getByLabel(/rolling_resistance/).uncheck();
+  await page.getByTestId("calibrate-run").click();
+  await expect(fit.getByTestId("job")).toBeVisible();
+  const jobs = await (await page.request.get("/api/jobs")).json();
+  const job = jobs.filter((j: { kind: string }) => j.kind === "calibrate").at(-1);
+  expect(job.params.fit).toEqual(["wheel.omni.lateral_mu", "motor.free_current_a"]);
+});

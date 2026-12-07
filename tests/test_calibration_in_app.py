@@ -180,3 +180,70 @@ def test_the_check_takes_only_a_routine_the_project_has():
         job = started.json()
         assert job["params"]["routine"] == "left40" and job["params"]["env"] == env
         client.delete(f"/api/jobs/{job['id']}")
+
+
+# --- the quick fit: any parameter -------------------------------------------------------------
+
+
+def test_the_quick_fit_lists_every_parameter_it_can_fit():
+    with serve(ROOT) as client:
+        setup = client.get(
+            "/api/calibrate/parameters", params={"robot": "examples/robots/full_omni_6m.yaml"}
+        ).json()
+    defaults = [p["name"] for p in setup["parameters"]]
+    others = {p["name"]: p for p in setup["others"]}
+    assert defaults == [
+        "wheel.omni.longitudinal_mu", "wheel.omni.lateral_mu", "wheel.omni.rolling_resistance",
+    ]  # fmt: skip
+    assert not set(defaults) & set(others)
+    assert others["motor.free_current_a"] == {
+        "name": "motor.free_current_a", "value": 0.15, "overridden": False,
+    }  # fmt: skip
+    assert "wheel.traction.mu" in others and "battery.internal_resistance_ohm" in others
+    assert not any(name.startswith("sensor.") for name in others)  # only physics is fitted
+    assert "motor.zero_voltage" not in others  # a word, not a number
+
+
+def test_the_quick_fit_refuses_a_parameter_it_cant_fit_when_it_starts():
+    request = {"kind": "calibrate", "robot": "examples/robots/full_omni_6m.yaml"}
+    request["log"] = "examples/logs/full_omni_routine.csv"
+    with serve(ROOT) as client:
+        for fit, says in (
+            (["motor.free_currant_a"], "can't fit motor.free_currant_a: unknown motor parameter"),
+            (["wheels.omni.mu"], "can't fit wheels.omni.mu: unknown parameter group"),
+            (["sensor.imu.scale_error"], "only physics parameters can be fitted"),
+            (["motor.zero_voltage"], "it's a setting, one of a few words"),
+        ):
+            refused = client.post("/api/jobs", json={**request, "fit": fit})
+            assert refused.status_code == 422 and says in refused.json()["detail"], refused.text
+        twice = ["motor.free_current_a", "wheel.omni.lateral_mu", "motor.free_current_a"]
+        started = client.post("/api/jobs", json={**request, "fit": twice})
+        assert started.status_code == 200, started.text
+        job = started.json()
+        assert job["params"]["fit"] == ["motor.free_current_a", "wheel.omni.lateral_mu"]
+        client.delete(f"/api/jobs/{job['id']}")
+
+
+def test_a_fit_takes_parameters_that_are_only_valid_apart():
+    from vexsim.calibration.fit import check_parameters
+
+    # (a free current of 1 A is a stall current of 1 A: no matter, both are only names here)
+    check_parameters(["motor.free_current_a", "motor.natural_stall_current_a"])
+    with pytest.raises(ValueError, match="can't fit motor.speed"):
+        check_parameters(["motor.speed"])
+
+
+def test_a_fit_says_why_it_cant_start_from_a_value(tmp_path):
+    from vexsim.calibration.fit import fit
+    from vexsim.calibration.log import RobotLog
+    from vexsim.config import load_robot
+
+    config = load_robot(ROOT / "examples/robots/full_omni_6m.yaml")
+    log = RobotLog.read(ROOT / "examples/logs/full_omni_routine.csv")
+    with pytest.raises(ValueError, match="can't fit motor.max_drive_v: a fit scales its value"):
+        fit(config, log, ["motor.max_drive_v"])
+    with serve(ROOT) as client:
+        setup = client.get(
+            "/api/calibrate/parameters", params={"robot": "examples/robots/full_omni_6m.yaml"}
+        ).json()
+    assert "motor.max_drive_v" not in {p["name"] for p in setup["others"]}  # (no limit)

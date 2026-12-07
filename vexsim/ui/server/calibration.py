@@ -195,14 +195,16 @@ def add_quick_fit(app: FastAPI, server: UIServer) -> None:
 
     @app.get("/api/calibrate/parameters", responses={422: {"model": RunProblem}})
     def calibration_setup(robot: str):
-        """The parameters a fit adjusts unless told otherwise, with their values now."""
-        from vexsim.app.calibrate import parameters
+        """The parameters a fit adjusts unless told otherwise, and every other one it can,
+        with their values now."""
+        from vexsim.app.calibrate import other_parameters, parameters
 
         try:
             config = robot_config(server, robot)
         except RunError as exc:
             return run_problem(exc)
-        return CalibrationSetup(robot=robot, parameters=parameters(config))
+        found = {"parameters": parameters(config), "others": other_parameters(config)}
+        return CalibrationSetup.model_validate({"robot": robot, **found})
 
     @app.post("/api/calibrate/routine", responses={422: {"model": RunProblem}})
     def calibration_routine(request: RoutineRequest):

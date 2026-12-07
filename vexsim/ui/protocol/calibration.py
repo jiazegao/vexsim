@@ -19,10 +19,12 @@ class FitParameter(_Message):
 
 
 class CalibrationSetup(_Message):
-    """What a fit adjusts unless told otherwise (``GET /api/calibrate/parameters?robot=``)."""
+    """What a fit adjusts unless told otherwise (``GET /api/calibrate/parameters?robot=``), and
+    every other parameter it can adjust (``--fit``)."""
 
     robot: str
     parameters: list[FitParameter]
+    others: list[FitParameter]
 
 
 class RoutineRequest(_Message):

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "../../api";
-import { calibrationCharts, uncertainty } from "../../calibration";
+import { calibrationCharts, fitList, parameterGroups, parameterValue, uncertainty } from "../../calibration";
 import { FileLink } from "../../components/FileLink";
 import { JobStatus, ProblemBox, ResultList } from "../../components/JobPanel";
 import { LineChart } from "../../components/LineChart";
@@ -44,7 +44,11 @@ export function QuickFit(props: {
   const [parameters, setParameters] = useState<FitParameter[]>([]);
   // the parameters not to fit: kept as the robot's list loads, so a box unticked meanwhile stays so
   const [skipped, setSkipped] = useState<string[]>([]);
-  const chosen = parameters.map((p) => p.name).filter((name) => !skipped.includes(name));
+  const [others, setOthers] = useState<FitParameter[]>([]); // every other one it can fit
+  const [added, setAdded] = useState<string[]>([]); // those of them listed, to fit too (unless unticked)
+  const fitting = fitList(parameters, skipped, added);
+  const count = fitting?.length ?? parameters.length;
+  const groups = useMemo(() => parameterGroups(others.filter((p) => !added.includes(p.name))), [others, added]);
   const [compareOnly, setCompareOnly] = useState(false);
   const [iterations, setIterations] = useState("12");
   const [problem, setProblem] = useState<RunProblem | null>(null);
@@ -105,6 +109,8 @@ export function QuickFit(props: {
       .then((found) => {
         if (!current || "problem" in found) return;
         setParameters(found.ok.parameters);
+        setOthers(found.ok.others);
+        setAdded((now) => now.filter((name) => found.ok.others.some((p) => p.name === name))); // (another robot's may not have them)
       })
       .catch(() => {});
     return () => {
@@ -121,7 +127,7 @@ export function QuickFit(props: {
         kind: "calibrate",
         robot,
         log,
-        fit: chosen.length === parameters.length ? null : chosen,
+        fit: fitting,
         compare_only: compareOnly,
         max_iterations: maxIterations >= 1 && maxIterations <= 100 ? maxIterations : 12,
       }),
@@ -241,13 +247,37 @@ export function QuickFit(props: {
             </div>
             <fieldset className="choices" disabled={compareOnly}>
               <legend>Parameters to fit (values now)</legend>
-              {parameters.map((p) => (
-                <label key={p.name}>
+              {[...parameters, ...others.filter((o) => added.includes(o.name))].map((p) => (
+                <label key={p.name} data-testid={added.includes(p.name) ? "fit-added" : undefined}>
                   <input type="checkbox" checked={!skipped.includes(p.name)} onChange={() => setSkipped(skipped.includes(p.name) ? skipped.filter((n) => n !== p.name) : [...skipped, p.name])} />{" "}
-                  <code>{p.name}</code> <span className="muted small">{+p.value.toPrecision(4)}{p.overridden ? ", from the config" : ""}</span>
+                  <code>{p.name}</code> <span className="muted small">{parameterValue(p)}</span>
                 </label>
               ))}
             </fieldset>
+            <div className="form-row">
+              {/* (a div, not a label: a label's name would take in every option's) */}
+              <div className="field wide" title="Any of the simulator's physics parameters, as vexsim calibrate --fit names them: it's fitted with those above">
+                <span id="fit-other-name">Fit another parameter too</span>
+                <select
+                  aria-labelledby="fit-other-name"
+                  value=""
+                  disabled={compareOnly || groups.length === 0}
+                  onChange={(e) => e.target.value && setAdded([...added, e.target.value])}
+                  data-testid="fit-other"
+                >
+                  <option value="">Pick one to add…</option>
+                  {groups.map(([group, list]) => (
+                    <optgroup key={group} label={group}>
+                      {list.map((p) => (
+                        <option key={p.name} value={p.name}>
+                          {p.name} ({parameterValue(p)})
+                        </option>
+                      ))}
+                    </optgroup>
+                  ))}
+                </select>
+              </div>
+            </div>
             <div className="form-row">
               <label className="check" title="Replay the log with the robot as configured, and fit nothing">
                 <input type="checkbox" checked={compareOnly} onChange={(e) => setCompareOnly(e.target.checked)} /> Only compare (fit nothing)
@@ -258,7 +288,7 @@ export function QuickFit(props: {
                   Cancel
                 </button>
               ) : (
-                <button type="button" className="primary" disabled={!robot || !log || (!compareOnly && chosen.length === 0)} onClick={run} data-testid="calibrate-run">
+                <button type="button" className="primary" disabled={!robot || !log || (!compareOnly && count === 0)} onClick={run} data-testid="calibrate-run">
                   {compareOnly ? "Compare" : "Fit"}
                 </button>
               )}
