@@ -76,8 +76,12 @@ export function RunBar(props: {
   /** A log picked to follow: the run follows it from where it starts (None: no log). */
   const pickLog = async (value: string) => {
     if (value === ANY_LOG) return;
-    if (!value || !props.onFollowLog) onChange({ ...form, follow: value, following: value !== "" });
-    else setMessage(await props.onFollowLog(value));
+    if (value && props.onFollowLog) {
+      setMessage(await props.onFollowLog(value));
+      return;
+    }
+    onChange({ ...form, follow: value, following: value !== "" });
+    if (!value) setMessage(null); // (why the log picked before couldn't be followed, say)
   };
 
   if (props.folded) {
