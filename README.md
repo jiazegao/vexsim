@@ -1811,7 +1811,8 @@ cd frontend
 npm ci          # once: the exact versions in package-lock.json
 npm test        # unit tests (Vitest)
 npm run build   # type-check, then build into vexsim/ui/static: commit the result with the source
-npm run e2e     # end-to-end, in Chromium (Playwright): starts its own `vexsim ui` on port 8653,
+npm run e2e     # end-to-end, in Chromium (Playwright): starts its own `vexsim ui` on port 8653
+                # (and the two after it; VEXSIM_E2E_PORT moves them, for a second checkout),
                 # with the Python named by VEXSIM_PYTHON (default `python`)
 npm run vscode-test   # the VS Code extension, installed in a VS Code it downloads (on Linux, run
                       # it under xvfb-run); also with VEXSIM_PYTHON

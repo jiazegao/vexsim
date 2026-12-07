@@ -15,18 +15,23 @@ import { defineConfig, devices } from "@playwright/test";
 // A third serves FBLib's folder (github.com/jiazegao/FBLib, another repository), where
 // VEXSIM_FBLIB_DIR names a checkout of it, for e2e/fblib.spec.ts, which is skipped elsewhere.
 // Its runs and results go to folders of their own too, not the checkout's .vexsim.
-export const PORT = 8653;
+//
+// The three servers listen on VEXSIM_E2E_PORT and the two ports after it (default 8653), and
+// with another port their folders are named for it, so two checkouts can run these tests at once.
+const BASE = Number(process.env.VEXSIM_E2E_PORT ?? 8653);
+const SUFFIX = BASE === 8653 ? "" : `-${BASE}`;
+export const PORT = BASE;
 export const TOKEN = "e2e-token";
-export const RUNS = join(tmpdir(), "vexsim-e2e-runs");
-export const RESULTS = join(tmpdir(), "vexsim-e2e-results");
-export const NEW_PORT = 8654;
-export const NEW = join(tmpdir(), "vexsim-e2e-new-folder");
+export const RUNS = join(tmpdir(), `vexsim-e2e-runs${SUFFIX}`);
+export const RESULTS = join(tmpdir(), `vexsim-e2e-results${SUFFIX}`);
+export const NEW_PORT = BASE + 1;
+export const NEW = join(tmpdir(), `vexsim-e2e-new-folder${SUFFIX}`);
 export const NEW_URL = `http://127.0.0.1:${NEW_PORT}`;
 export const FBLIB = process.env.VEXSIM_FBLIB_DIR ? resolve(process.env.VEXSIM_FBLIB_DIR) : "";
-export const FBLIB_PORT = 8655;
+export const FBLIB_PORT = BASE + 2;
 export const FBLIB_URL = `http://127.0.0.1:${FBLIB_PORT}`;
-export const FBLIB_RUNS = join(tmpdir(), "vexsim-e2e-fblib-runs");
-export const FBLIB_RESULTS = join(tmpdir(), "vexsim-e2e-fblib-results");
+export const FBLIB_RUNS = join(tmpdir(), `vexsim-e2e-fblib-runs${SUFFIX}`);
+export const FBLIB_RESULTS = join(tmpdir(), `vexsim-e2e-fblib-results${SUFFIX}`);
 const python = process.env.VEXSIM_PYTHON ?? "python";
 mkdirSync(NEW, { recursive: true }); // there for its server to open (e2e/setup.ts empties it)
 
