@@ -593,6 +593,23 @@ textarea {
   gap: 6px;
 }
 
+/* a button and the small one beside it that opens its menu (Step, and Step by…) */
+.split {
+  display: inline-flex;
+}
+
+.split > button:first-child {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.split > button + button {
+  margin-left: -1px;
+  padding: 5px 7px;
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+}
+
 .speed {
   display: flex;
   align-items: center;

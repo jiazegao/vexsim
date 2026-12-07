@@ -238,3 +238,34 @@ test("draws only the field's elements on it, as the robot code takes them off or
     await expect(canvas).toHaveAttribute("data-elements", drawn);
   }
 });
+
+test("steps a paused run by one 1 ms tick: Shift+. and the Step menu", async ({ page }) => {
+  await page.getByTestId("config").selectOption("Drive: full omni");
+  await page.getByTestId("run").click();
+  await expect(page.getByTestId("status")).toHaveText("Running", { timeout: 60_000 });
+  await page.getByTestId("pause").click();
+  await expect(page.getByTestId("status")).toHaveText("Paused");
+  const time = page.getByTestId("sim-time");
+  const now = async () => Number(await time.getAttribute("data-t"));
+  let t = await now();
+  const stepped = async (ms: number) => {
+    await expect.poll(now).toBeCloseTo(t + ms / 1000, 4);
+    t = await now();
+  };
+  await page.getByTestId("field").focus();
+  await page.keyboard.press(">"); // Shift+.
+  await stepped(1);
+  await page.keyboard.press(".");
+  await stepped(10);
+  // the Step menu: 10 ms, or one tick
+  await page.getByTestId("step-by").click();
+  await expect(page.getByTestId("item-menu").getByRole("menuitem")).toHaveText(["10 ms", "1 ms: one tick of the physics"]);
+  await page.getByTestId("step-1").click();
+  await stepped(1);
+  await expect(page.getByTestId("item-menu")).toHaveCount(0);
+  await page.getByTestId("step").click();
+  await stepped(10);
+  // the list of keys says so
+  await page.getByTestId("keys").click();
+  await expect(page.getByTestId("keys-help")).toContainText("Shift+. (>)one 1 ms step while paused: a tick of the physics");
+});

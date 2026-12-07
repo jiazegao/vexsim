@@ -3,6 +3,16 @@ import { formatTime } from "../pose";
 import type { SessionState } from "../protocol";
 import type { SessionStore } from "../session";
 import { isLive } from "../session";
+import type { MenuAction } from "./ItemMenu";
+import { ItemMenu } from "./ItemMenu";
+
+export const STEP_MS = 10; // Step, and .: simulated time at a time, while paused
+export const TICK_MS = 1; // Shift+. (>): one tick of the physics, as the pygame viewer's . steps
+
+/** How far a key steps a paused run (ms): . 10 ms, Shift+. (>) one tick; null for another key. */
+export function stepOf(key: string): number | null {
+  return key === "." ? STEP_MS : key === ">" ? TICK_MS : null;
+}
 
 export const SPEEDS = [0.1, 0.25, 0.5, 1, 2, 4, 8, 0]; // 0 = as fast as possible
 
@@ -35,6 +45,16 @@ export function Controls(props: {
   // a run that stopped, or never started (its build failed), starts again too: with its code as it is now
   const canRestart = state !== null && state !== "building" && state !== "starting";
   const frame = store?.frame ?? null;
+  const [stepping, setStepping] = useState<{ x: number; y: number } | null>(null); // the Step menu, where it's open
+  const steps: MenuAction[] = [
+    { label: `${STEP_MS} ms`, testid: "step-10", title: "Advance 10 ms of simulated time (.)", run: () => store?.send({ cmd: "step", ms: STEP_MS }) },
+    {
+      label: `${TICK_MS} ms: one tick of the physics`,
+      testid: "step-1",
+      title: "Advance one millisecond, one tick of the physics, as the pygame viewer's . does (Shift+.)",
+      run: () => store?.send({ cmd: "step", ms: TICK_MS }),
+    },
+  ];
 
   return (
     <div className="controls" role="toolbar" aria-label="Run controls">
@@ -47,9 +67,29 @@ export function Controls(props: {
         >
           {paused ? "Resume" : "Pause"}
         </button>
-        <button onClick={() => store?.send({ cmd: "step", ms: 10 })} disabled={!paused} title="Advance 10 ms (.)">
-          Step
-        </button>
+        <span className="split">
+          <button onClick={() => store?.send({ cmd: "step", ms: STEP_MS })} disabled={!paused} title="Advance 10 ms (.)" data-testid="step">
+            Step
+          </button>
+          <button
+            type="button"
+            className="more-steps"
+            onClick={(event) => {
+              const box = event.currentTarget.getBoundingClientRect();
+              setStepping(stepping ? null : { x: box.left, y: box.bottom + 2 });
+            }}
+            disabled={!paused}
+            aria-haspopup="menu"
+            aria-expanded={!!stepping}
+            aria-label="Step by…"
+            title="Step by 10 ms or by 1 ms, one tick of the physics (Shift+.)"
+            data-menu-trigger=""
+            data-testid="step-by"
+          >
+            <span aria-hidden="true">▾</span>
+          </button>
+        </span>
+        {stepping && paused && <ItemMenu label="Step by" at={stepping} actions={steps} onClose={() => setStepping(null)} />}
         <button onClick={props.onRestart} disabled={!canRestart} data-testid="restart" title="From the start again, same seed, with the code as it is now: built again if it changed (R)">
           Restart
         </button>
