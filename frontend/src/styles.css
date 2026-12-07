@@ -3131,6 +3131,24 @@ ol.steps {
   margin-top: 6px;
 }
 
+/* a PROS project's routines, under its row on the Build page */
+.project-routines > td {
+  padding: 6px 0 12px 16px;
+}
+
+.routines > p {
+  margin: 0 0 6px;
+}
+
+.routines code {
+  font: 12px var(--mono);
+}
+
+.routines-others {
+  margin: 0;
+  padding-left: 18px;
+}
+
 /* the functions a route's headers declare that can't be steps */
 .route-others p {
   margin: 8px 0 2px;

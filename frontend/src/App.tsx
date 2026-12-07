@@ -16,6 +16,7 @@ import { useWorkspace } from "./app/useWorkspace";
 import { FirstRun, firstSteps } from "./components/FirstRun";
 import { KeysHelp } from "./components/KeysHelp";
 import { NewRobotDialog } from "./components/NewRobotDialog";
+import { ExportDialog } from "./components/ExportDialog";
 import { NewRouteDialog } from "./components/NewRouteDialog";
 import { RunsList } from "./components/RunsList";
 import { Sidebar } from "./components/Sidebar";
@@ -73,6 +74,7 @@ export function App() {
     tab: arrival.tab ?? "session",
   });
   const [buildProject, setBuildProject] = useState<string | null>(null);
+  const [exportingProject, setExportingProject] = useState<string | null>(null); // its routes, in the Export dialog
   const [guide, setGuide] = useState<{ doc: string; at: string | null }>({ doc: arrival.doc ?? "", at: arrival.at ?? null }); // the Guide page's document and heading
   const [startHidden, setStartHidden] = useState(false); // "Start here" was put away, for this folder
   const [writingStarter, setWritingStarter] = useState(false);
@@ -408,6 +410,7 @@ export function App() {
           picked={picked}
           onPick={pick}
           onEdit={(item) => (item.kind === "route" ? openRoute(item.path) : openConfig(item.path))}
+          onExportRoutes={(item) => setExportingProject(item.path)}
           onDuplicate={editors.duplicateItem}
           onDelete={editors.deleteItem}
           unsaved={unsaved}
@@ -554,7 +557,7 @@ export function App() {
             )}
             {visited.includes("build") && (
               <div className="pagebox" hidden={page !== "build"}>
-                <BuildPage workspace={workspace} root={root} editor={editor} project={buildProject} onProject={setBuildProject} />
+                <BuildPage workspace={workspace} root={root} editor={editor} project={buildProject} onProject={setBuildProject} rescans={ws.rescans} onExported={() => info && scan(info, false)} />
               </div>
             )}
             {visited.includes("guide") && (
@@ -588,6 +591,7 @@ export function App() {
           onClose={() => editors.setNewRobot(false)}
         />
       )}
+      {exportingProject && <ExportDialog project={exportingProject} onClose={() => setExportingProject(null)} onExported={() => info && scan(info, false)} />}
     </div>
   );
 }

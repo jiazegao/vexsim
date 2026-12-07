@@ -311,7 +311,7 @@ test("exports the project's routes: the files it changes, shown first; then the 
     await expect(editor).toHaveAttribute("data-path", route);
     await editor.getByTestId("export").click();
     const dialog = page.getByTestId("export-dialog");
-    await expect(dialog.getByTestId("export-routines")).toHaveText("left_start() from routes/left_start.yaml");
+    await expect(dialog.getByTestId("export-routines")).toHaveText("left_start() from routes/left_start.yaml, starts at (60, 0, 90)");
     await expect(dialog.getByTestId("export-file-src/vexsim_autons.cpp")).toHaveAttribute("data-state", "new");
     await expect(dialog.getByTestId("export-file-include/custom/auton.hpp")).toHaveAttribute("data-state", "changed");
     expect(existsSync(generated)).toBe(false); // nothing's written yet
@@ -399,4 +399,63 @@ test("simulates a route with another seed and noise, and again on demand; shows 
   // what the route's headers declare that a step can't call, and why
   await editor.locator("details.route-headers > summary").click();
   await expect(editor.getByTestId("route-others")).toContainText("setEffector() is overloaded (lift_control.hpp, line 36)");
+});
+
+test("lists a project's routines on the Build page: where each is defined and starts, what isn't one, and a project with none", async ({ page }) => {
+  const project = "tests/cpp/routine_test";
+  await page.getByTestId("page-build").click();
+  const build = page.getByTestId("build-page");
+  const toggle = build.getByTestId(`routines-${project}`);
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  const listed = build.getByTestId(`routines-list-${project}`);
+  await expect(listed.getByTestId("routine-alpha").locator("td")).toHaveText(["alpha()", "src/auton.cpp", "(-60, 24.5) facing 0° (LemLib θ 90°)"]);
+  await expect(listed.getByTestId("routine-beta").locator("td").nth(2)).toHaveText("(12, -36) facing -90° (LemLib θ 180°)");
+  await expect(listed.getByTestId("routine-delta").locator("td")).toHaveText(["delta()", "src/main.cpp", "its code doesn't say"]);
+  await expect(listed.getByTestId("routine-ghost").locator("td").nth(1)).toHaveText("vexsim can't tell which file defines it, so a run can't pick it");
+  await expect(listed.getByTestId("routines-others").locator("li")).toHaveText(["drive_for() (line 13) takes arguments", "score() (line 14) returns a value"]);
+  // a project with no include/custom/auton.hpp has none
+  await build.getByTestId("routines-examples/pros_projects/minimal_pros4").click();
+  await expect(build.getByTestId("routines-list-examples/pros_projects/minimal_pros4")).toContainText("It has no include/custom/auton.hpp, so no routines to pick");
+  await toggle.click();
+  await expect(listed).toHaveCount(0);
+  // the run bar's list says where each starts before it's picked
+  await page.getByTestId("page-simulate").click();
+  await page.getByTestId("program").selectOption(project);
+  await expect(page.getByTestId("routine").locator('option[value="alpha"]')).toHaveAttribute("title", "src/auton.cpp: starts at (-60, 24.5) facing 0° (LemLib θ 90°)");
+});
+
+test("exports a project's routes from its row on the Build page and from its menu in the list", async ({ page }) => {
+  const header = resolve(WORKSPACE, PROJECT, "include/custom/auton.hpp");
+  const generated = resolve(WORKSPACE, PROJECT, "src/vexsim_autons.cpp");
+  const original = readFileSync(header, "utf-8");
+  try {
+    // its row on the Build page (a project with no routes has none to export)
+    await page.getByTestId("page-build").click();
+    const build = page.getByTestId("build-page");
+    await expect(build.getByTestId("build-export-examples/pros_projects/minimal_pros4")).toBeDisabled();
+    await build.getByTestId(`build-export-${PROJECT}`).click();
+    const dialog = page.getByTestId("export-dialog");
+    await expect(dialog.getByTestId("export-routines")).toHaveText("left_start() from routes/left_start.yaml, starts at (60, 0, 90)");
+    await dialog.getByTestId("export-close").click();
+    await expect(dialog).toHaveCount(0);
+    expect(existsSync(generated)).toBe(false); // nothing's written
+
+    // its menu in the list: written, and the dialog says what it wrote
+    await page.getByTestId(`menu-${PROJECT}`).click();
+    await page.getByTestId(`export-routes-${PROJECT}`).click();
+    await expect(dialog.getByTestId("export-file-src/vexsim_autons.cpp")).toHaveAttribute("data-state", "new");
+    await dialog.getByTestId("export-write").click();
+    await expect(dialog.getByTestId("export-done")).toHaveText(`Exported left_start() into ${PROJECT}: wrote src/vexsim_autons.cpp and include/custom/auton.hpp.`);
+    await expect(dialog.getByTestId("export-write")).toBeDisabled();
+    expect(readFileSync(generated, "utf-8")).toContain("void left_start() {");
+    await dialog.getByTestId("export-close").click();
+    await expect(dialog).toHaveCount(0);
+    // the project's routines have it now, starting where the route does
+    await build.getByTestId(`routines-${PROJECT}`).click();
+    await expect(build.getByTestId(`routines-list-${PROJECT}`).getByTestId("routine-left_start").locator("td").nth(2)).toHaveText("(60, 0) facing 0° (LemLib θ 90°)");
+  } finally {
+    writeFileSync(header, original);
+    if (existsSync(generated)) rmSync(generated);
+  }
 });

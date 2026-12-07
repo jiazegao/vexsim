@@ -1,20 +1,36 @@
-import { useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import { api } from "../api";
 import { JobStatus } from "../components/JobPanel";
 import { Lines, Problems } from "../components/ConsolePanel";
+import { ExportDialog } from "../components/ExportDialog";
+import { RoutinesView } from "../components/RoutinesView";
 import { isActive, latest, useJob } from "../jobs";
 import type { Editor } from "../problems";
 import { compilerProblems, shortPath } from "../problems";
 import type { WorkspaceInfo } from "../protocol";
+import { routeProject } from "../routines";
 
-/** `vexsim build` and `vexsim doctor`: the workspace's PROS projects, built (or built for a
- * debugger), with their errors as links; and a check of the compiler. */
-export function BuildPage(props: { workspace: WorkspaceInfo | null; root: string; editor: Editor; project: string | null; onProject: (path: string) => void }) {
+/** `vexsim build`, `vexsim doctor` and `vexsim routines`: the workspace's PROS projects, built
+ * (or built for a debugger), with their errors as links, each one's routines, and its routes
+ * exported as routines; and a check of the compiler. */
+export function BuildPage(props: {
+  workspace: WorkspaceInfo | null;
+  root: string;
+  editor: Editor;
+  project: string | null;
+  onProject: (path: string) => void;
+  rescans: number; // the folder was read again: so are the routines shown
+  onExported: () => void; // a project's routes were written into it as routines
+}) {
   const projects = useMemo(() => props.workspace?.items.filter((i) => i.kind === "project") ?? [], [props.workspace]);
+  const routed = useMemo(() => new Set(props.workspace?.items.filter((i) => i.kind === "route").map((i) => routeProject(i.path)) ?? []), [props.workspace]);
   const build = useJob();
   const doctor = useJob();
   const building = isActive(build.job?.state);
   const [problem, setProblem] = useState<string | null>(null);
+  const [shown, setShown] = useState<string[]>([]); // the projects whose routines are shown
+  const [exporting, setExporting] = useState<string | null>(null); // the project whose routes are being exported
+  const toggle = (project: string) => setShown((open) => (open.includes(project) ? open.filter((p) => p !== project) : [...open, project]));
   const { follow: followBuild } = build;
   const { follow: followDoctor } = doctor;
 
@@ -66,24 +82,56 @@ export function BuildPage(props: { workspace: WorkspaceInfo | null; root: string
               </tr>
             </thead>
             <tbody>
-              {projects.map((project) => (
-                <tr key={project.path} className={props.project === project.path ? "chosen" : undefined}>
-                  <td>
-                    <b>{project.name}</b> <span className="muted small">{project.detail}</span>
-                  </td>
-                  <td className="muted small">{project.path}</td>
-                  <td>
-                    <div className="row-actions">
-                      <button type="button" className="small" disabled={building} onClick={() => start(project.path, false)} data-testid={`build-${project.path}`}>
-                        Build
-                      </button>
-                      <button type="button" className="small" disabled={building} onClick={() => start(project.path, true)} title="Compile with -O0 -g, for a debugger">
-                        Debug build
-                      </button>
-                    </div>
-                  </td>
-                </tr>
-              ))}
+              {projects.map((project) => {
+                const open = shown.includes(project.path);
+                return (
+                  <Fragment key={project.path}>
+                    <tr className={props.project === project.path ? "chosen" : undefined}>
+                      <td>
+                        <b>{project.name}</b> <span className="muted small">{project.detail}</span>
+                      </td>
+                      <td className="muted small">{project.path}</td>
+                      <td>
+                        <div className="row-actions">
+                          <button type="button" className="small" disabled={building} onClick={() => start(project.path, false)} data-testid={`build-${project.path}`}>
+                            Build
+                          </button>
+                          <button type="button" className="small" disabled={building} onClick={() => start(project.path, true)} title="Compile with -O0 -g, for a debugger">
+                            Debug build
+                          </button>
+                          <button
+                            type="button"
+                            className="small"
+                            aria-expanded={open}
+                            onClick={() => toggle(project.path)}
+                            title="Its autonomous routines (include/custom/auton.hpp): where each is defined and starts, and what isn't one"
+                            data-testid={`routines-${project.path}`}
+                          >
+                            Routines
+                          </button>
+                          <button
+                            type="button"
+                            className="small"
+                            disabled={!routed.has(project.path)}
+                            onClick={() => setExporting(project.path)}
+                            title={routed.has(project.path) ? "Write its routes (routes/) into it as routines, for the robot: see what changes before it's written" : "It has no routes (routes/) to export"}
+                            data-testid={`build-export-${project.path}`}
+                          >
+                            Export routes…
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                    {open && (
+                      <tr className="project-routines">
+                        <td colSpan={3}>
+                          <RoutinesView project={project.path} root={props.root} editor={props.editor} rescans={props.rescans} />
+                        </td>
+                      </tr>
+                    )}
+                  </Fragment>
+                );
+              })}
             </tbody>
           </table>
         )}
@@ -143,6 +191,7 @@ export function BuildPage(props: { workspace: WorkspaceInfo | null; root: string
           </div>
         )}
       </section>
+      {exporting && <ExportDialog project={exporting} onClose={() => setExporting(null)} onExported={props.onExported} />}
     </div>
   );
 }

@@ -13,7 +13,7 @@ import { NOISE } from "../runform";
 import { useScrollFocus } from "../scrollfocus";
 import type { StepOption } from "../stepsearch";
 import { stepOptions } from "../stepsearch";
-import { ExportDialog } from "./ExportDialog";
+import { ExportDialog, exportedText } from "./ExportDialog";
 import { marksOf, RouteField } from "./RouteField";
 import { StepPicker } from "./StepPicker";
 import type { YamlEditorHandle } from "./YamlEditor";
@@ -325,9 +325,7 @@ export function RouteEditor(props: {
   };
   const exported = (done: RoutesExport) => {
     setExporting(false);
-    const written = done.files.filter((f) => f.state !== "unchanged").map((f) => f.path);
-    const routines = done.routines.map((r) => `${r.name}()`).join(", ");
-    setNotice({ bad: false, text: `Exported ${routines} into ${done.project}: ${written.length ? `wrote ${written.join(" and ")}` : "nothing changed"}.` });
+    setNotice({ bad: false, text: exportedText(done) });
     props.onSaved(path); // the routine list picks them up
   };
   const mirror = async (axis: "x" | "y") => {
