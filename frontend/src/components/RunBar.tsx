@@ -329,6 +329,20 @@ export function RunBar(props: {
                 </label>
               </>
             )}
+            <label
+              className="field narrow-ish"
+              title="End the run at this moment of simulated time, whatever its program does, as vexsim run --headless --seconds does: a driver run, or one with recorded input, never ends by itself. Empty: it runs to its end, or until Stop. Restart runs it as long again."
+            >
+              <span>Stop at (s)</span>
+              <input inputMode="decimal" value={form.seconds} onChange={(e) => set("seconds")(e.target.value)} placeholder="its end" aria-label="Stop at (s)" data-testid="stop-at" />
+            </label>
+            <label
+              className="field narrow-ish"
+              title="Give up on a program that is still running after this many seconds of simulated time, and say so, as vexsim run --headless --max-seconds does (the command gives up after 180 s). Empty: it runs until it ends, or until Stop."
+            >
+              <span>Give up after (s)</span>
+              <input inputMode="decimal" value={form.maxSeconds} onChange={(e) => set("maxSeconds")(e.target.value)} placeholder="never" aria-label="Give up after (s)" data-testid="give-up-after" />
+            </label>
             <label className="field narrow" title="PROS projects: stop the run if one task runs this many seconds of real time without waiting (0 = never)">
               <span>Busy timeout (s){project ? "" : " · PROS"}</span>
               <input inputMode="decimal" value={form.busy} onChange={(e) => set("busy")(e.target.value)} aria-label="Busy timeout (s)" />

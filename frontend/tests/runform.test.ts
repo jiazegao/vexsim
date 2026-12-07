@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ProgramSetting, WorkspaceItem } from "../src/protocol";
-import { emptyForm, envValue, flagWord, following as followingFrom, formToSpec, logsToFollow, reconcile, sameRun, settingGroups, settingsGiven, specToForm, withEnv } from "../src/runform";
+import { emptyForm, envValue, flagWord, following as followingFrom, formToSpec, logsToFollow, reconcile, runLength, sameRun, settingGroups, settingsGiven, specToForm, withEnv } from "../src/runform";
 
 function item(kind: WorkspaceItem["kind"], path: string, problem = ""): WorkspaceItem {
   return { kind, path, name: path, detail: "", problem };
@@ -98,6 +98,20 @@ describe("the run form", () => {
     // and kept when the workspace is listed again (as an MCL log is), not let go of
     expect(reconcile(next, items).follow).toBe("card/vexsim_0001_left_40.csv");
     expect(reconcile(next, [item("robot", "bot.yaml")]).follow).toBe("");
+  });
+
+  it("lasts as long as asked, or gives up on its program, as vexsim run --seconds and --max-seconds do", () => {
+    const form = { ...emptyForm(), robot: "bot.yaml" };
+    expect(runLength(form)).toEqual({ seconds: null, max_seconds: null }); // to its end; never
+    expect(runLength({ ...form, seconds: " 15 ", maxSeconds: "180" })).toEqual({ seconds: 15, max_seconds: 180 });
+    expect(runLength({ ...form, seconds: "0" })).toEqual({ error: "Stop at is a time after the start: more than 0 s" });
+    expect(runLength({ ...form, maxSeconds: "soon" })).toEqual({ error: "Give up after must be a number" });
+    // the session's, not the run's: no saved run keeps it, nor does a run's spec
+    const filled = { ...form, seconds: "15" };
+    const result = formToSpec(filled);
+    if (!("spec" in result)) throw new Error(result.error);
+    expect(sameRun(filled, result.spec)).toBe(true);
+    expect(specToForm(result.spec).seconds).toBe("");
   });
 
   it("says what's wrong with what was typed", () => {

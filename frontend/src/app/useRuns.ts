@@ -4,6 +4,7 @@
 
 import type { Dispatch, SetStateAction } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { RunLength } from "../api";
 import { api } from "../api";
 import type { Compared, FieldSource } from "../components/FieldView";
 import type { ControllerInput } from "../controller";
@@ -142,14 +143,15 @@ export function useRuns(deps: {
     [playhead, setProblem],
   );
 
-  /** Start a run of `spec` (replacing any other), called `name` in the run history. */
+  /** Start a run of `spec` (replacing any other), called `name` in the run history, as long as
+   * `length` says (null: to its end). */
   const startRun = useCallback(
-    async (spec: RunSpec, name: string | null) => {
+    async (spec: RunSpec, name: string | null, length: RunLength | null = null) => {
       setStarting(true);
       setProblem(null);
       video?.cancel();
       try {
-        const started = await api.startSession(spec, name, robotLog.current);
+        const started = await api.startSession(spec, name, robotLog.current, length);
         if ("problem" in started) setProblem(started.problem);
         else {
           attach(started.session.id, speed);

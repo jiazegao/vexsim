@@ -114,3 +114,32 @@ test("says what `vexsim run --headless` prints of a run: the autonomous period o
   const title = await page.locator(`[data-testid="recorded-run"][data-run="${run.id}"] [data-testid="open-run"]`).getAttribute("title");
   expect(title).toContain("Its code's pose was off by");
 });
+
+test("a run lasts as long as asked, or gives up on a program still running", async ({ page }) => {
+  test.setTimeout(90_000);
+  await page.getByTestId("config").selectOption("Drive: full omni"); // driven by hand: it never ends by itself
+  await page.locator("details.more:not(.settings) summary").click();
+  await page.getByTestId("stop-at").fill("1.5");
+  await page.locator(".controls .speed select").selectOption("0");
+  await page.getByTestId("run").click();
+  const status = page.getByTestId("status");
+  await expect(status).toHaveAttribute("title", "driver stopped at 1.50 s, as asked", { timeout: 60_000 });
+  await expect(status).toHaveText("Finished");
+  await expect(page.getByTestId("timeline")).toBeVisible();
+  let run = await newestRun(page);
+  expect([run.ended, run.duration]).toEqual(["finished", 1.5]);
+
+  // given up on: its program was still going, and the run says so
+  await page.getByTestId("stop-at").fill("");
+  await page.getByTestId("give-up-after").fill("1");
+  await page.getByTestId("run").click();
+  await expect(status).toHaveAttribute("title", "stopped after 1 s (the program was still running)", { timeout: 60_000 });
+  await expect(page.getByTestId("timeline")).toBeVisible();
+  run = await newestRun(page);
+  expect([run.ended, run.duration, run.message]).toEqual(["stopped", 1, "stopped after 1 s (the program was still running)"]);
+
+  // what isn't a time after the start isn't run
+  await page.getByTestId("give-up-after").fill("0");
+  await page.getByTestId("run").click();
+  await expect(page.getByTestId("problem")).toContainText("Give up after is a time after the start: more than 0 s");
+});

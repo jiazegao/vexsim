@@ -41,12 +41,16 @@ class Session:
         listener: Listener | None = None,
         name: str | None = None,
         robot_log: bool = False,
+        seconds: float | None = None,
+        max_seconds: float | None = None,
     ):
         self.id = session_id
         self.spec = spec
         self.base = None if base is None else str(base)  # the workspace; runs record there
         self.name = name  # what to call its recorded runs
         self.robot_log = robot_log  # its runs log the robot's sensors (robot_log.csv)
+        self.seconds = seconds  # each of its runs lasts this long (None: to its end)
+        self.max_seconds = max_seconds  # or gives up on its program after this long (None: never)
         self.listener = listener
         self.created = time.time()
         self.state = "starting"
@@ -229,6 +233,8 @@ class Session:
             "executable": None if executable is None else str(executable),
             "name": self.name,
             "robot_log": self.robot_log,
+            "seconds": self.seconds,
+            "max_seconds": self.max_seconds,
         }
         try:
             child = ChildProcess(

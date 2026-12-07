@@ -32,7 +32,7 @@ import type { RunProblem, WorkspaceItem } from "./protocol";
 import type { RunFileActions } from "./runfiles";
 import type { RunForm } from "./runform";
 import { useRoving } from "./roving";
-import { emptyForm, following, formToSpec, sameRun } from "./runform";
+import { emptyForm, following, formToSpec, runLength, sameRun } from "./runform";
 import type { Theme } from "./theme";
 import { applyTheme, loadTheme, nextTheme } from "./theme";
 
@@ -181,15 +181,16 @@ export function App() {
 
   const run = useCallback(async () => {
     const result = formToSpec(form);
-    if ("error" in result) {
+    const length = runLength(form);
+    if ("error" in result || "error" in length) {
       setRunbarOpen(true); // what's wrong is in the bar
-      setProblem({ error: result.error, issues: [] });
+      setProblem({ error: "error" in result ? result.error : "error" in length ? length.error : "", issues: [] });
       return;
     }
     setRunbarOpen(null); // set up and run: the bar folds again where there's little room
     const chosen = configurations.find((c) => c.name === form.config);
     const name = chosen && sameRun(form, chosen) ? chosen.name : null; // as saved: its name
-    await startRun(result.spec, name);
+    await startRun(result.spec, name, length);
   }, [configurations, form, startRun]);
 
   /** A route (just saved in the maker) run on the Simulate page, with its timeline and plots. */

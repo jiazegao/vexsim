@@ -56,6 +56,7 @@ import type {
   SessionCollected,
   SessionInfo,
   StartJob,
+  StartSession,
   Sweep,
   SweepsFile,
   Tape,
@@ -134,6 +135,9 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export type StartResult = { session: SessionInfo } | { problem: RunProblem };
+
+/** How long a run lasts, and when it gives up on its program (null: to its end; never). */
+export type RunLength = Pick<StartSession, "seconds" | "max_seconds">;
 
 /** A request whose 422 may carry a RunProblem (a config's issues): what it gave, or that. */
 async function orProblem<T>(path: string, init: RequestInit): Promise<{ ok: T } | { problem: RunProblem }> {
@@ -304,13 +308,15 @@ export const api = {
 
   /** Start a run (replacing any other), called `name` in the run history; a RunProblem
    * if it can't start. `robotLog`: its robot's sensors logged, as vexsim's logger does
-   * (robot_log.csv, among the run's files). */
-  async startSession(spec: RunSpec, name: string | null = null, robotLog = false): Promise<StartResult> {
+   * (robot_log.csv, among the run's files). `length`: how long it lasts, and when it gives up on
+   * its program (null: to its end; never). */
+  async startSession(spec: RunSpec, name: string | null = null, robotLog = false, length: RunLength | null = null): Promise<StartResult> {
+    const start: StartSession = { spec, replace: true, name, robot_log: robotLog, ...(length ?? {}) };
     const response = await fetch("/api/sessions", {
       method: "POST",
       credentials: "same-origin",
       headers: headers(),
-      body: JSON.stringify({ spec, replace: true, name, robot_log: robotLog }),
+      body: JSON.stringify(start),
     });
     const body = await response.json().catch(() => ({}));
     if (response.status === 422) {

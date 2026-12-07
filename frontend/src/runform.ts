@@ -33,6 +33,10 @@ export interface RunForm {
   env: string; // KEY=VALUE, one per line
   sd: string; // PROS projects: a folder of the workspace's that stands in for the SD card; "" = a fresh card each run
   busy: string; // PROS projects: seconds a task may run without blocking (0 = no limit)
+  // the run's length (not the spec's: the session's): it stops at this simulated time, whatever
+  // its program does; or gives up on its program after so long. "" = to its end; never
+  seconds: string;
+  maxSeconds: string;
 }
 
 export function emptyForm(): RunForm {
@@ -57,6 +61,8 @@ export function emptyForm(): RunForm {
     env: "",
     sd: "",
     busy: "5",
+    seconds: "",
+    maxSeconds: "",
   };
 }
 
@@ -136,7 +142,26 @@ export function specToForm(spec: RunSpec, config = ""): RunForm {
       .join("\n"),
     sd: spec.sd ?? "",
     busy: String(spec.busy_timeout ?? 5),
+    seconds: "",
+    maxSeconds: "",
   };
+}
+
+/** How long a run set up by the form lasts (`vexsim run --headless --seconds`), or when it gives
+ * up on its program (`--max-seconds`): null for either left empty (to its end; never); or why
+ * what was typed isn't a length. */
+export function runLength(form: RunForm): { seconds: number | null; max_seconds: number | null } | { error: string } {
+  const length = (text: string, name: string): number | null => {
+    if (text.trim() === "") return null;
+    const value = number(text, name);
+    if (value <= 0) throw new Error(`${name} is a time after the start: more than 0 s`);
+    return value;
+  };
+  try {
+    return { seconds: length(form.seconds, "Stop at"), max_seconds: length(form.maxSeconds, "Give up after") };
+  } catch (error) {
+    return { error: (error as Error).message };
+  }
 }
 
 /** A spec with its defaults filled in and its keys in order, to compare two. */

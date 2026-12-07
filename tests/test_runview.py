@@ -123,3 +123,65 @@ def test_a_run_of_code_that_reports_no_motions_tells_how_its_autonomous_period_w
     assert heard.of("motions") == []
     driven = heard.of("recorded")[0]["run"]["id"]
     assert runs.read_motions(runs.runs_root(workspace), driven) is None
+
+
+def test_a_run_lasts_as_long_as_asked_or_gives_up_on_its_program(tmp_path):
+    """Under the run bar's More, *Stop at* and *Give up after*: a session's runs last exactly
+    so long (``vexsim run --headless --seconds``), whatever the program does (a driver run, or
+    one with recorded input, never ends by itself; a program that has ended stays ended), or
+    give up on a program still running after so long (``--max-seconds``), and say so; each is
+    recorded then, its end pose and pose error over what ran."""
+    workspace = tour_workspace(tmp_path)
+    (workspace / "still.py").write_text(STILL, encoding="utf-8")  # (autonomous: 0.3 s)
+    driven = RunSpec(robot="robot.yaml")  # driven by hand: it never ends by itself
+
+    record = run_to_the_end(workspace, driven, seconds=1.25).of("recorded")[0]["run"]
+    assert (record["ended"], record["duration"]) == ("finished", 1.25)
+    assert record["message"] == "driver stopped at 1.25 s, as asked"
+    tape = runs.read_tape(runs.runs_root(workspace), record["id"])
+    assert tape["samples"][-1]["t"] == 1.25  # (where it ended)
+    # past its program's end, as the command runs it: exactly so long
+    program = RunSpec(robot="robot.yaml", program="still.py")
+    assert run_to_the_end(workspace, program, seconds=4).of("recorded")[0]["run"]["duration"] == 4
+
+    heard = run_to_the_end(workspace, driven, max_seconds=0.75)
+    record = heard.of("recorded")[0]["run"]
+    assert (record["ended"], record["duration"]) == ("stopped", 0.75)
+    said = "stopped after 0.75 s (the program was still running)"
+    finished = [m for m in heard.of("status") if m["state"] == "finished"]
+    assert record["message"] == said and finished[-1]["message"] == said
+    # a program that ends in time ends as it would
+    record = run_to_the_end(workspace, program, max_seconds=60).of("recorded")[0]["run"]
+    assert record["ended"] == "finished" and record["duration"] < 60
+
+
+def test_the_server_keeps_a_runs_length_when_it_runs_it_again(tmp_path, monkeypatch):
+    """A session started with a length (or a time limit) keeps it: Restart runs it so long again,
+    in its own worker or, its files changed, in a new session. A length that's no length is
+    refused."""
+    from tests.test_ui import Messages
+
+    workspace = tour_workspace(tmp_path)
+    monkeypatch.setenv("VEXSIM_RUNS_DIR", str(tmp_path / "recorded-runs"))
+    with serving(workspace) as client:
+        spec = {"robot": "robot.yaml"}
+        started = client.post("/api/sessions", json={"spec": spec, "seconds": 0.5}).json()
+        with client.websocket_connect(f"/api/sessions/{started['id']}/ws") as socket:
+            messages = Messages(socket)
+            socket.send_json({"cmd": "speed", "value": 0})
+            first = messages.until(lambda m: m["type"] == "recorded")["run"]
+            again = client.post(f"/api/sessions/{started['id']}/restart", json={}).json()
+            assert again["id"] == started["id"]
+            second = messages.until(lambda m: m["type"] == "recorded")["run"]
+        assert first["duration"] == second["duration"] == 0.5 and second["id"] != first["id"]
+        # its files changed: a new session in its place, as long
+        (workspace / "robot.yaml").write_text((workspace / "robot.yaml").read_text() + "\n")
+        moved = client.post(f"/api/sessions/{started['id']}/restart", json={}).json()
+        assert moved["id"] != started["id"]
+        with client.websocket_connect(f"/api/sessions/{moved['id']}/ws") as socket:
+            messages = Messages(socket)
+            socket.send_json({"cmd": "speed", "value": 0})
+            assert messages.until(lambda m: m["type"] == "recorded")["run"]["duration"] == 0.5
+        for wrong in ({"seconds": 0}, {"max_seconds": -1}, {"seconds": "soon"}):
+            refused = client.post("/api/sessions", json={"spec": spec, **wrong})
+            assert refused.status_code == 422

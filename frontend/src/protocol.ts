@@ -108,6 +108,8 @@ export interface StartSession {
   replace?: boolean;
   name?: string | null;
   robot_log?: boolean;
+  seconds?: number | null;
+  max_seconds?: number | null;
 }
 
 /** A session's run again (`POST /api/sessions/{id}/restart`): `robot_log`, whether its runs log the robot's sensors from now on (None: as they did). */

@@ -13,6 +13,8 @@ from vexsim.ui.protocol.base import Issue, SessionState, Shape, _Message
 from vexsim.ui.protocol.results import RunMotions
 from vexsim.ui.protocol.scene import FieldScene, RobotScene
 
+MAX_RUN_S = 86_400.0  # a run's length or its time limit, at most: a day of simulated time
+
 
 class SessionInfo(_Message):
     id: str
@@ -32,6 +34,12 @@ class StartSession(_Message):
     # log the robot's sensors, as vexsim's logger does (``vexsim run --robot-log``): each of
     # its runs leaves robot_log.csv in its folder
     robot_log: bool = False
+    # each of its runs lasts exactly this long (simulated seconds), whatever its program does,
+    # as ``vexsim run --headless --seconds`` runs it; None: to its end, or until stopped
+    seconds: Annotated[float, Field(gt=0, le=MAX_RUN_S, allow_inf_nan=False)] | None = None
+    # or gives up on a program still running after this long (``--max-seconds``), and says so;
+    # None: never
+    max_seconds: Annotated[float, Field(gt=0, le=MAX_RUN_S, allow_inf_nan=False)] | None = None
 
 
 class RestartSession(_Message):
