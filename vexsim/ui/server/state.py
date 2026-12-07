@@ -86,14 +86,16 @@ class UIServer:
         self.hub.publish(f"session:{session.id}", seq, message)
 
     def check(self, spec: RunSpec):
-        """``check`` the spec's files, which must be inside the workspace (raises RunError),
-        and the folder that stands in for its SD card, which must be a folder of its own there:
-        its code writes in it."""
+        """``check`` the spec's files, which must be inside the workspace (raises RunError;
+        the log to follow may be a run's file, which is only read), and the folder that stands
+        in for its SD card, which must be a folder of its own there: its code writes in it."""
         follow = spec.follow.log if spec.follow else None
-        for path in (spec.robot, spec.program, spec.route, spec.field, spec.input, follow, spec.sd):
+        named = [(p, False) for p in (spec.robot, spec.program, spec.route, spec.field)]
+        named += [(spec.input, False), (follow, True), (spec.sd, False)]
+        for path, read in named:
             if path:
                 try:
-                    self.workspace.path(path)
+                    self.workspace.path(path, run_file=read)
                 except ValueError as exc:
                     raise RunError(str(exc)) from None
         if spec.sd and self.workspace.path(spec.sd) == self.workspace.root:
@@ -238,7 +240,7 @@ class UIServer:
             params.update(scenario=str(scenario), root=root, results=str(store))
             return self.jobs.submit(kind, params, title=f"Bench: {info['name']}")
         if kind == "calibrate":
-            robot, log = self.robot_file(request.robot), ws.path(request.log)
+            robot, log = self.robot_file(request.robot), ws.path(request.log, run_file=True)
             if not log.is_file():
                 raise ValueError(f"{request.log} doesn't exist")
             store = results.results_root(ws.root, "calibrations")

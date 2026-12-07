@@ -94,26 +94,116 @@ def serving(workspace: Path):
         yield authorized(client)
 
 
+def link(path: Path, to: Path) -> None:
+    """A link at ``path`` to the folder ``to`` (the test is skipped where none can be made:
+    on Windows, unless links are allowed)."""
+    try:
+        path.symlink_to(to, target_is_directory=True)
+    except OSError as exc:
+        pytest.skip(f"can't make a link here: {exc}")
+
+
 def test_a_runs_files_are_named_in_the_workspace_wherever_the_runs_are(tmp_path, monkeypatch):
-    """The app names a run's files as the workspace's .vexsim/runs/<id>/..., and that name is a
-    workspace path the server takes: the folder itself by default, or the one VEXSIM_RUNS_DIR
-    names. Nothing outside either is reached by it."""
-    workspace = Workspace(tmp_path / "ws")
+    """The app names a run's files as the workspace's .vexsim/runs/<id>/..., and a log to read
+    (to play, follow or fit) is taken by that name: the folder's own file by default, or the
+    one in the run's folder where VEXSIM_RUNS_DIR keeps the runs. Any other path, and every
+    path to write, is the workspace's. Nothing outside the workspace or the run is reached."""
     (tmp_path / "ws").mkdir()
+    workspace = Workspace(tmp_path / "ws")
     name = f".vexsim/runs/{RUN}/sd/mcl_log1.1239e"
     monkeypatch.delenv("VEXSIM_RUNS_DIR", raising=False)
-    assert workspace.path(name) == workspace.root / name
+    assert workspace.path(name) == workspace.path(name, run_file=True) == workspace.root / name
     elsewhere = (tmp_path / "kept").resolve()
     monkeypatch.setenv("VEXSIM_RUNS_DIR", str(elsewhere))
-    assert workspace.path(name) == elsewhere / RUN / "sd" / "mcl_log1.1239e"
-    assert workspace.path(".vexsim/runs") == elsewhere
+    assert workspace.path(name, run_file=True) == elsewhere / RUN / "sd" / "mcl_log1.1239e"
+    assert workspace.path(name) == workspace.root / name  # (to write in: the workspace's)
+    for other in (".vexsim/runs", ".vexsim/runs/x.yaml", ".vexsim/runs/not-a-run/x.csv"):
+        assert workspace.path(other, run_file=True) == workspace.root / other  # (not a run's)
     assert workspace.path(".vexsim/runs/../launch.yaml") == workspace.root / ".vexsim/launch.yaml"
-    for outside in (".vexsim/runs/../../../x", f".vexsim/runs/{RUN}/../../../../x", "../x"):
+    (elsewhere / RUN / "sd").mkdir(parents=True)
+    (tmp_path / "secrets").mkdir()
+    link(elsewhere / RUN / "sd" / "out", tmp_path / "secrets")
+    for path in (".vexsim/runs/../../../x", f".vexsim/runs/{RUN}/../../../../x", "../x"):
+        for read in (False, True):
+            with pytest.raises(ValueError, match="outside the workspace"):
+                workspace.path(path, run_file=read)
+    with pytest.raises(ValueError, match="outside the workspace"):  # (out of its run's folder)
+        workspace.path(f".vexsim/runs/{RUN}/sd/out/x.yaml", run_file=True)
+    # a run takes it as its log to follow: its path, made absolute where the runs are; the
+    # run's other files are the workspace's
+    spec = RunSpec(robot="robot.yaml", follow={"log": name}, sd=f".vexsim/runs/{RUN}/sd")
+    resolved = spec.resolved(workspace.root)
+    assert resolved.follow.log == str(elsewhere / RUN / "sd/mcl_log1.1239e")
+    assert resolved.sd == str(workspace.root / ".vexsim/runs" / RUN / "sd")
+    assert spec.resolved(None).follow.log == resolved.follow.log  # (in a terminal too)
+
+
+def test_a_link_in_the_workspaces_runs_folder_leads_nowhere_outside_it(tmp_path, monkeypatch):
+    """With the runs in the workspace (no VEXSIM_RUNS_DIR), its .vexsim/runs is a folder of the
+    workspace like any other: a link there to a folder outside the workspace takes no path
+    the page sends out of it, to read or to write."""
+    monkeypatch.delenv("VEXSIM_RUNS_DIR", raising=False)
+    (tmp_path / "ws" / ".vexsim").mkdir(parents=True)
+    workspace = tour_workspace(tmp_path / "ws")
+    (tmp_path / "outside").mkdir()
+    shutil.copy(EXAMPLE_ROBOT, tmp_path / "outside" / "theirs.yaml")
+    shutil.copy(MCL_LOG, tmp_path / "outside" / "mcl_log1.1239e")
+    link(workspace / ".vexsim" / "runs", tmp_path)  # the folder the workspace is in
+    theirs = ".vexsim/runs/outside/theirs.yaml"
+    with serving(workspace) as client:
+        got = client.get("/api/config", params={"path": theirs})
+        assert got.status_code == 400 and "outside the workspace" in got.json()["detail"]
+        made = {"path": ".vexsim/runs/outside/made.yaml", "name": "Made"}
+        assert client.post("/api/config/new", json=made).status_code == 422
+        assert not (tmp_path / "outside" / "made.yaml").exists()
+        played = client.get("/api/mcllog", params={"path": ".vexsim/runs/outside/mcl_log1.1239e"})
+        assert played.status_code == 422 and "outside the workspace" in played.json()["error"]
+        assert client.get("/api/config", params={"path": "robot.yaml"}).status_code == 200
+    for read in (False, True):
         with pytest.raises(ValueError, match="outside the workspace"):
-            workspace.path(outside)
-    # a run takes it as its log to follow: its path, made absolute where the runs are
-    spec = RunSpec(robot="robot.yaml", follow={"log": name})
-    assert spec.resolved(workspace.root).follow.log == str(elsewhere / RUN / "sd/mcl_log1.1239e")
+            Workspace(workspace).path(theirs, run_file=read)
+
+
+def test_with_the_runs_elsewhere_nothing_is_written_where_they_are(tmp_path, monkeypatch):
+    """Where VEXSIM_RUNS_DIR keeps the runs, a run's files are only read by their names: a
+    config saved by such a name is the workspace's own file, not one in the run's folder."""
+    (tmp_path / "ws").mkdir()
+    workspace = tour_workspace(tmp_path / "ws")
+    elsewhere = tmp_path / "recorded-runs"
+    monkeypatch.setenv("VEXSIM_RUNS_DIR", str(elsewhere))
+    recorded(elsewhere)
+    made = {"path": f".vexsim/runs/{RUN}/sd/made.yaml", "name": "Made"}
+    with serving(workspace) as client:
+        assert client.post("/api/config/new", json=made).json()["path"] == made["path"]
+    assert (workspace / made["path"]).is_file()
+    assert not (elsewhere / RUN / "sd" / "made.yaml").exists()
+
+
+def test_a_runs_command_follows_a_runs_file_in_a_terminal_too(tmp_path, monkeypatch, capsys):
+    """The command a run shows, typed in the workspace, follows a run's file where the app did
+    (where VEXSIM_RUNS_DIR keeps the runs), from where it starts unless it says otherwise."""
+    from vexsim.cli import main
+
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    for path in ("examples/robots/traction_6m.yaml", "examples/programs/tank_drive.py"):
+        shutil.copy(ROOT / path, workspace / Path(path).name)
+    monkeypatch.setenv("VEXSIM_RUNS_DIR", str(tmp_path / "recorded-runs"))
+    shutil.copy(MCL_LOG, recorded(tmp_path / "recorded-runs") / runs.SD_DIR / "mcl_log1.1239e")
+    log = f".vexsim/runs/{RUN}/sd/mcl_log1.1239e"
+    spec = RunSpec(
+        robot="traction_6m.yaml", program="tank_drive.py", start=(59.87, 0.0, 0.0),
+        follow={"log": log},
+    )  # fmt: skip
+    assert check(spec, workspace).follow is not None  # (the app's run)
+    monkeypatch.chdir(workspace)
+    assert spec.command_line().endswith(f"--follow {log}")
+    for start in ((59.87, 0.0, 0.0), (0.0, 0.0, 0.0)):  # (none: where the log starts)
+        args = spec.model_copy(update={"start": start}).to_args()
+        assert main([*args, "--headless", "--seconds", "0.5"]) == 0, capsys.readouterr().out
+    gone = f".vexsim/runs/{RUN}/sd/gone.1239e"
+    assert main(["run", "traction_6m.yaml", "--follow", gone, "--headless"]) != 0
+    assert gone in capsys.readouterr().out
 
 
 def test_a_runs_card_is_listed_with_what_each_file_is_and_downloads(tmp_path, monkeypatch):
@@ -159,6 +249,31 @@ def test_a_runs_card_is_listed_with_what_each_file_is_and_downloads(tmp_path, mo
         for path in ("../secret.txt", ".vexsim/runs/../../../secret.txt"):
             outside = client.get("/api/mcllog", params={"path": path})
             assert outside.status_code == 422 and "outside the workspace" in outside.json()["error"]
+
+
+def test_a_card_that_is_a_link_lists_nothing_of_where_it_leads(tmp_path, monkeypatch):
+    """A run's files are the ones in its folder: a card that is a link to a folder outside
+    the run, or a folder on it that is one, lists (and reads) nothing of that folder."""
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    tour_workspace(workspace)
+    elsewhere = tmp_path / "recorded-runs"
+    monkeypatch.setenv("VEXSIM_RUNS_DIR", str(elsewhere))
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    shutil.copy(EXAMPLE_ROBOT, outside / "secret.yaml")
+    shutil.copy(MCL_LOG, outside / "mcl_log1.1239e")
+    card = recorded(elsewhere) / runs.SD_DIR
+    card.rmdir()
+    link(card, outside)
+    other = "20261207-101501-cd34"
+    card = recorded(elsewhere, other) / runs.SD_DIR
+    shutil.copy(MCL_LOG, card / "mcl_log1.1239e")
+    link(card / "theirs", outside)
+    with serving(workspace) as client:
+        assert client.get(f"/api/runs/{RUN}/files").json() == []
+        listed = client.get(f"/api/runs/{other}/files").json()
+        assert [f["name"] for f in listed] == ["sd/mcl_log1.1239e"]
 
 
 def test_a_run_follows_a_log_from_another_runs_card(tmp_path, monkeypatch):

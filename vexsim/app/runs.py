@@ -24,13 +24,14 @@ A run's folder holds:
 What a run left besides its record (its card's files, its robot log) is listed by
 ``list_files``, each file found as the workspace's list finds it. Only the newest ``KEEP``
 runs stay, plus the ones marked kept. ``VEXSIM_RUNS_DIR`` puts them somewhere else; the app
-names their files as the workspace's .vexsim/runs all the same
-(``vexsim.app.workspace.located``).
+names their files as the workspace's .vexsim/runs all the same, and a log of them is read by
+that name (``kept_elsewhere``).
 """
 
 from __future__ import annotations
 
 import gzip
+import itertools
 import json
 import math
 import os
@@ -38,6 +39,7 @@ import re
 import secrets
 import shutil
 import time
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, Literal
 
@@ -113,6 +115,21 @@ def runs_root(workspace: str | Path) -> Path:
     """Where a workspace's runs are recorded."""
     elsewhere = os.environ.get("VEXSIM_RUNS_DIR")
     return Path(elsewhere) if elsewhere else Path(workspace) / RUNS_DIR
+
+
+def kept_elsewhere(name: str) -> tuple[Path, Path] | None:
+    """Where a run's file is, by the name the app gives it (.vexsim/runs/<id>/...:
+    ``list_files``'s ``path``), when ``VEXSIM_RUNS_DIR`` keeps the runs out of the workspace:
+    its run's folder, which it must stay inside, and the file (neither resolved). None for
+    any other name, and with the runs in the workspace, where the name is the file."""
+    elsewhere = os.environ.get("VEXSIM_RUNS_DIR")
+    if not elsewhere or Path(name).is_absolute():
+        return None
+    parts = Path(os.path.normpath(name)).parts
+    if len(parts) < 4 or parts[:2] != tuple(RUNS_DIR.split("/")) or not _ID.match(parts[2]):
+        return None
+    folder = Path(elsewhere) / parts[2]
+    return folder, folder.joinpath(*parts[3:])
 
 
 def new_run_id() -> str:
@@ -356,14 +373,12 @@ def list_files(root: Path, run_id: str) -> list[dict[str, Any]]:
     folder = run_dir(root, run_id)
     if not (folder / "run.json").is_file():
         raise FileNotFoundError(run_id)
-    files: list[Path] = [folder / ROBOT_LOG_FILE]
-    for top, dirs, names in os.walk(folder / SD_DIR):
-        dirs.sort()
-        files += [Path(top) / name for name in sorted(names)]
+    inside, card = folder.resolve(), folder / SD_DIR
+    on_card = () if card.is_symlink() else _files_in(card)  # (a card that's a link isn't its own)
     reader = Workspace(folder)  # (what it lists is read as the workspace's files are)
     listed = []
-    for path in files:
-        if path.is_symlink() or not path.is_file():
+    for path in itertools.chain([folder / ROBOT_LOG_FILE], on_card):
+        if path.is_symlink() or not path.is_file() or inside not in path.resolve().parents:
             continue  # (the code's own files only: a link could lead out of the run)
         if len(listed) == MAX_FILES:
             break
@@ -380,6 +395,14 @@ def list_files(root: Path, run_id: str) -> list[dict[str, Any]]:
             }
         )
     return listed
+
+
+def _files_in(folder: Path) -> Iterator[Path]:
+    """The files in a folder and the folders in it, by name, its links to folders not
+    followed."""
+    for top, dirs, names in os.walk(folder):
+        dirs.sort()
+        yield from (Path(top) / name for name in sorted(names))
 
 
 def run_file(root: Path, run_id: str, name: str) -> Path:

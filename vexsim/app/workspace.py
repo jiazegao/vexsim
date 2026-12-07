@@ -109,12 +109,18 @@ class Workspace:
     def name(self) -> str:
         return self.root.name or str(self.root)
 
-    def path(self, relative: str) -> Path:
-        """The file a workspace path names; raises ValueError for anything outside it. A run's
-        files are named in the workspace's .vexsim/runs, wherever the runs are kept
-        (``located``)."""
-        folder, path = located(self.root, relative)
-        folder, path = folder.resolve(), path.resolve()
+    def path(self, relative: str, *, run_file: bool = False) -> Path:
+        """The file a workspace path names; raises ValueError for anything outside it.
+        ``run_file``: for a log to read, a run's file by the name the app gives it
+        (.vexsim/runs/<id>/...) is that file wherever the runs are kept, and must stay inside
+        its run's folder (``vexsim.app.runs.kept_elsewhere``); nothing is written there."""
+        from vexsim.app.runs import kept_elsewhere
+
+        found = kept_elsewhere(relative) if run_file else None
+        if found is None:
+            folder, path = self.root, (self.root / relative).resolve()
+        else:
+            folder, path = found[0].resolve(), found[1].resolve()
         if path != folder and folder not in path.parents:
             raise ValueError(f"{relative} is outside the workspace")
         return path
@@ -408,21 +414,6 @@ class Workspace:
         if count:
             detail += f", {count} element{'s' if count != 1 else ''}"
         return WorkspaceItem("field", relative, name, detail)
-
-
-def located(root: str | os.PathLike[str], relative: str) -> tuple[Path, Path]:
-    """Where a workspace path is (not resolved): the folder it must stay inside, and the file.
-    The runs are named as the workspace's .vexsim/runs (``vexsim.app.runs.RUNS_DIR``) wherever
-    they're kept: with ``VEXSIM_RUNS_DIR`` set, a path in there is in that folder, so a run's
-    files (its SD card, its robot log) have one name, whichever it is."""
-    from vexsim.app.runs import RUNS_DIR, runs_root
-
-    folder = Path(root)
-    named = Path(os.path.normpath(relative)).as_posix()
-    if named == RUNS_DIR or named.startswith(RUNS_DIR + "/"):
-        runs = runs_root(folder)
-        return runs, runs / named[len(RUNS_DIR) + 1 :]
-    return folder, folder / relative
 
 
 def _robot_log_detail(lines: list[str]) -> str:

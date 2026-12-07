@@ -106,7 +106,7 @@ class RunSpec(BaseModel):
         if args.start is not None:
             start = (args.start.x, args.start.y, args.start.heading)
         elif follow is not None:
-            start = log_start(follow.log)
+            start = log_start(followed(follow.log), follow.log)
         elif route:
             start = given.get("start", (0.0, 0.0, 0.0))
         else:
@@ -172,22 +172,22 @@ class RunSpec(BaseModel):
         return " ".join(["vexsim", *(quote_arg(a) for a in self.to_args())])
 
     def resolved(self, base: str | os.PathLike[str] | None) -> RunSpec:
-        """A copy with every relative path made absolute against ``base`` (None: as is): the
-        workspace, whose .vexsim/runs is wherever its runs are kept (a run's SD card can be
-        followed, say: ``vexsim.app.workspace.located``)."""
-        from vexsim.app.workspace import located
-
-        if base is None:
-            return self
+        """A copy with every relative path made absolute against ``base`` (None: as is). The
+        log to follow can be a run's file, by the name the app gives it: it's where the runs
+        are kept, in a terminal as in the app (``followed``)."""
+        root = None if base is None else Path(base)
 
         def absolute(path: str | None) -> str | None:
-            if path is None or Path(path).is_absolute():
+            if path is None or root is None or Path(path).is_absolute():
                 return path
-            return str(located(base, path)[1])
+            return str(root / path)
 
         follow = self.follow
         if follow is not None and follow.log:
-            follow = follow.model_copy(update={"log": absolute(follow.log)})
+            log = followed(follow.log)
+            follow = follow.model_copy(update={"log": absolute(log)})
+        if root is None:
+            return self.model_copy(update={"follow": follow})
         return self.model_copy(
             update={
                 "robot": absolute(self.robot),
@@ -283,21 +283,35 @@ def logged_path(
         raise RunError(f"{shown}: {exc}") from None
 
 
-def log_start(path: str | os.PathLike[str]) -> tuple[float, float, float]:
+def followed(log: str) -> str:
+    """Where a log to follow is: a run's file, by the name the app gives it
+    (.vexsim/runs/<id>/...), where the runs are kept (``vexsim.app.runs.kept_elsewhere``),
+    so a run's command works in a terminal too; any other log as it's named."""
+    from vexsim.app.runs import kept_elsewhere
+
+    found = kept_elsewhere(log)
+    return log if found is None else str(found[1])
+
+
+def log_start(
+    path: str | os.PathLike[str], shown: str | os.PathLike[str] | None = None
+) -> tuple[float, float, float]:
     """Where a log to follow starts: x, y (in) and heading (degrees counter-clockwise
-    from +x), rounded as a start pose is typed. Raises RunError if it doesn't read."""
+    from +x), rounded as a start pose is typed. Raises RunError, naming the log as ``shown``,
+    if it doesn't read."""
     from vexsim.calibration.log import RobotLog
     from vexsim.mcllog import MclLog, MclLogError
 
+    shown = path if shown is None else shown
     try:
         RobotLog.read(path)
     except (OSError, ValueError):
         try:
             x, y, heading = MclLog.read(path).start
         except MclLogError as exc:
-            raise RunError(f"{path}: {exc}") from None
+            raise RunError(f"{shown}: {exc}") from None
     else:
-        _, poses = logged_path(path)
+        _, poses = logged_path(path, shown)
         x, y, theta = poses[0]
         heading = math.degrees(theta)
     return (round(x, 2), round(y, 2), round(heading % 360, 2))

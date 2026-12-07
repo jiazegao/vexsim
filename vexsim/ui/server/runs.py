@@ -168,25 +168,27 @@ def add_runs(app: FastAPI, server: UIServer) -> None:
 
     @app.get("/api/mcllog", responses={422: {"model": RunProblem}})
     def mcl_log(path: str) -> Response:
-        """An MCL log from the workspace, to play on the field (``MclLogTape``)."""
+        """An MCL log from the workspace or a run's card, to play on the field
+        (``MclLogTape``)."""
         from vexsim.mcllog import MclLogError
 
         try:
-            tape = runs.mcl_tape(server.workspace.path(path), path)
+            tape = runs.mcl_tape(server.workspace.path(path, run_file=True), path)
         except (MclLogError, ValueError) as exc:
             return JSONResponse(RunProblem(error=f"{path}: {exc}", issues=[]).model_dump(), 422)
         return Response(dumps(tape), media_type="application/json")
 
     @app.get("/api/robotlog", responses={422: {"model": RunProblem}})
     def robot_log(path: str, robot: str | None = None) -> Response:
-        """A robot log from the workspace, to play on the field (``RobotLogTape``): its rays
-        drawn from where ``robot`` (a robot config) mounts the distance sensors. A log with no
-        path to play answers why (``NothingToPlay``): it isn't an error, but a log for a fit."""
+        """A robot log from the workspace or a run's files, to play on the field
+        (``RobotLogTape``): its rays drawn from where ``robot`` (a robot config) mounts the
+        distance sensors. A log with no path to play answers why (``NothingToPlay``): it isn't
+        an error, but a log for a fit."""
         from vexsim.app.logtape import LogTapeError, NothingToPlay, robot_log_tape
 
         try:
             config = robot_config(server, robot) if robot else None
-            tape = robot_log_tape(server.workspace.path(path), path, config)
+            tape = robot_log_tape(server.workspace.path(path, run_file=True), path, config)
         except RunError as exc:
             return run_problem(exc)
         except NothingToPlay as exc:
