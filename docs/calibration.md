@@ -87,7 +87,7 @@ overrides:
 | traction | `mu`, `rolling_resistance` |
 | mecanum | `grip_mu`, `roller_mu`, `rolling_resistance` |
 
-`--fit` takes any comma-separated list of physics parameters instead (`vexsim validate-config` lists them), e.g. `--fit motor.free_current_a,wheel.omni.rolling_resistance`. The battery's internal resistance is read straight off the log: it is the slope of the battery's voltage against its current.
+`--fit` takes any comma-separated list of physics parameters instead (the override keys of [the models' page](models.md); a misspelled one is an error that lists its group's keys), e.g. `--fit motor.free_current_a,wheel.omni.rolling_resistance`. The battery's internal resistance is read straight off the log: it is the slope of the battery's voltage against its current.
 
 **Reading the result.**
 - The uncertainty is statistical: how sharply the log pins each value down. A parameter marked "poorly determined by this log" hardly changed what the sensors read. For example, `lateral_mu` needs a horizontal tracking wheel or an IMU to show the drift.

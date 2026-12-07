@@ -6,7 +6,7 @@ Every parameter below is labeled by where it comes from:
 - **Community**: reported on the VEX Forum, not official.
 - **Estimate**: our assumption.
 
-Estimates are calibration targets for Phase 10. All of them can be changed per robot through `overrides:` in the robot YAML, e.g. `motor.free_current_a: 0.2`. Run `vexsim validate-config` to see the accepted keys.
+Estimates are calibration targets for Phase 10. All of them can be changed per robot through `overrides:` in the robot YAML, e.g. `motor.free_current_a: 0.2`. A key is a group and a parameter's name (`motor.`, `battery.`, `wheel.omni.` and so on, then the name in this page's tables); a key vexsim doesn't know is an error, and `vexsim validate-config` then lists the keys its group has.
 
 ## V5 Smart Motor (11W): `vexsim/physics/motor.py`
 
