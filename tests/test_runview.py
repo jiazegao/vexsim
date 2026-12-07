@@ -144,6 +144,18 @@ def test_a_run_of_code_that_reports_no_motions_tells_how_its_autonomous_period_w
     assert line.startswith("autonomous took 0.30 s; when it ended the robot was")
     assert f"  {line}\n" in printed
 
+    # an autonomous period still going when the run ends (its 3 s wait, at 3 s): nothing to
+    # tell, as the command prints nothing of it, until it ends or its time is up
+    (workspace / "slow.py").write_text(STILL.replace("300", "3000"), encoding="utf-8")
+    heard = run_to_the_end(workspace, RunSpec(robot="robot.yaml", program="slow.py"), seconds=3)
+    assert heard.of("motions") == []
+    unended = heard.of("recorded")[0]["run"]["id"]
+    assert runs.read_motions(runs.runs_root(workspace), unended) is None
+    argv = ["run", str(workspace / "robot.yaml"), "--program", str(workspace / "slow.py")]
+    assert main([*argv, "--headless", "--seconds", "3"]) == 0
+    assert "autonomous took" not in (printed := capsys.readouterr().out)
+    assert "still going" not in printed
+
     # driven by hand: no autonomous period, nothing to tell
     heard = Recorder()
     session = Session("s-driven", RunSpec(robot="robot.yaml"), base=workspace, listener=heard)

@@ -517,16 +517,20 @@ class Worker:
 
     def routine_now(self) -> dict | None:
         """How the run's routine has gone so far; None for a run with nothing to tell of: no
-        steps (it runs no route, and its code reports no motions) and no autonomous period,
-        whose line ``vexsim run --headless`` prints for code that reports no motions too."""
+        steps (it runs no route, and its code reports no motions), and no autonomous period
+        that has ended (or run out of time) with the robot somewhere, which is when
+        ``vexsim run --headless`` prints its line for code that reports no motions."""
         from vexsim.app.frames import routine_of
 
         sim = self.sim
         if sim is None:
             return None
         routine = routine_of(sim, self.route)
-        autonomous = any(period["name"] == "autonomous" for period in routine["periods"])
-        return routine if routine["steps"] or autonomous else None
+        ended = any(  # (as cli/running.py's _print_motions tells it)
+            period["name"] == "autonomous" and period["perimeter_gap_in"] is not None
+            for period in routine["periods"]
+        )
+        return routine if routine["steps"] or ended else None
 
     def send_settings(self) -> None:
         """Tell the viewers which settings the program says it reads, once it has said them

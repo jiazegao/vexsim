@@ -12,8 +12,9 @@ const NO_MOTIONS =
  * the robot really was from its target then, how far its code thought it was, and how fast
  * the robot still moved; and each period, the autonomous one even for code that reports no
  * motions (as `vexsim run --headless` prints it). In a recorded run (`playhead`) a row's number
- * takes the playhead to the moment its step ended, and the step the playhead is at is marked. */
-export function MotionsTable(props: { motions: RunMotions | null; playhead?: Playhead | null }) {
+ * takes the playhead to the moment its step ended, and the step the playhead is at is marked.
+ * `over`: the run has ended (what was still going then is told as it was). */
+export function MotionsTable(props: { motions: RunMotions | null; playhead?: Playhead | null; over?: boolean }) {
   const box = useScrollFocus<HTMLDivElement>();
   const { motions } = props;
   const playhead = props.playhead ?? null;
@@ -85,7 +86,7 @@ export function MotionsTable(props: { motions: RunMotions | null; playhead?: Pla
       )}
       {periods.map((period) => (
         <p key={period.name} className="small muted" data-testid={`period-${period.name}`}>
-          {periodText(period)}
+          {periodText(period, props.over ?? !!playhead)}
         </p>
       ))}
       {motions.steps.length === 0 && <p className="small muted">{NO_MOTIONS}</p>}

@@ -137,7 +137,7 @@ export function ConsolePanel(props: {
       ) : tab === "problems" ? (
         <Problems problems={problems} root={root} editor={editor} />
       ) : tab === "motions" ? (
-        <MotionsTable motions={props.motions} playhead={props.playhead ?? null} />
+        <MotionsTable motions={props.motions} playhead={props.playhead ?? null} over={!!props.playhead || state === "finished" || state === "stopped" || state === "error"} />
       ) : (
         <Lines
           lines={tab === "console" ? output : build}
