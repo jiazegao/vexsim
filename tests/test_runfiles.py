@@ -19,6 +19,23 @@ from vexsim.app.workspace import Workspace
 MCL_LOG = ROOT / "examples" / "logs" / "left40_simulated.1239e"  # a simulated 1239E run's
 ROBOT_LOG = ROOT / "examples" / "logs" / "full_omni_routine.csv"  # the quick fit's routine's
 RUN = "20261207-101500-ab12"
+POSED = """\
+# vexsim-log: 2
+# name: Left 40
+time_ms,battery_mv,pose_odom_x_in,pose_odom_y_in,pose_odom_theta_deg
+0,12800,-60,0,90
+10,12800,-60,0.5,90
+20,12800,-60,1,90
+"""  # a routine's log with the pose its code logged (vexsim_log::pose)
+SPOT = """\
+# vexsim-log: 2
+# program: vexsim calibration
+# test: push
+# spot: -60.00 0.00 90.0
+time_ms,battery_mv,m1_deg
+0,12800,0
+10,12800,1
+"""  # a calibration test's, from a spot of its plan's
 STILL = """\
 from vexsim.api import delay
 
@@ -253,6 +270,44 @@ def test_a_runs_card_is_listed_with_what_each_file_is_and_downloads(tmp_path, mo
             assert outside.status_code == 422 and "outside the workspace" in outside.json()["error"]
 
 
+def test_a_runs_logs_say_whether_they_play_and_a_run_can_follow_them(tmp_path, monkeypatch):
+    """A run's Files offer to play a log only if it has a path on the field, and to follow it
+    only if that's a pose (an MCL log's, or one its code logged), told by its opening lines:
+    the robot's own sensors' log (robot_log.csv) has no pose of its code's, so it's for a fit."""
+    from vexsim.calibration.log import BEGIN, END
+
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    tour_workspace(workspace)
+    elsewhere = tmp_path / "recorded-runs"
+    monkeypatch.setenv("VEXSIM_RUNS_DIR", str(elsewhere))
+    folder = recorded(elsewhere)
+    card = folder / runs.SD_DIR
+    shutil.copy(ROBOT_LOG, folder / runs.ROBOT_LOG_FILE)  # (as the app's: no pose)
+    shutil.copy(MCL_LOG, card / "mcl_log1.1239e")
+    (card / "vexsim_0001_left_40.csv").write_text(POSED, encoding="utf-8")
+    (card / "vexsim_0002_push.csv").write_text(SPOT, encoding="utf-8")
+    captured = f"hello\n{BEGIN}\n{POSED}{END}\n{BEGIN}\n{SPOT}{END}\n"  # (its last log is read)
+    (card / "terminal.txt").write_text(captured, encoding="utf-8")
+    (card / "notes.txt").write_text("not a log\n", encoding="utf-8")
+    with serving(workspace) as client:
+        listed = client.get(f"/api/runs/{RUN}/files").json()
+        assert {f["name"]: (f["kind"], f["plays"], f["followable"]) for f in listed} == {
+            "robot_log.csv": ("robotlog", False, False),
+            "sd/mcl_log1.1239e": ("mcllog", True, True),
+            "sd/notes.txt": ("other", False, False),
+            "sd/terminal.txt": ("robotlog", True, False),
+            "sd/vexsim_0001_left_40.csv": ("robotlog", True, True),
+            "sd/vexsim_0002_push.csv": ("robotlog", True, False),
+        }
+        # as the field plays them
+        log = {f["name"]: f["path"] for f in listed}
+        played = client.get("/api/robotlog", params={"path": log["robot_log.csv"]}).json()
+        assert played["kind"] == "none"
+        played = client.get("/api/robotlog", params={"path": log["sd/vexsim_0001_left_40.csv"]})
+        assert played.json()["kind"] == "robot" and played.json()["summary"]["pose"] == "odom"
+
+
 def test_a_card_that_is_a_link_lists_nothing_of_where_it_leads(tmp_path, monkeypatch):
     """A run's files are the ones in its folder: a card that is a link to a folder outside
     the run, or a folder on it that is one, lists (and reads) nothing of that folder."""
@@ -322,6 +377,7 @@ def test_what_a_runs_code_writes_to_its_card_is_listed_and_plays(logging_workspa
         ("sd/vexsim_0001_left_40.csv", "robotlog", "robot log: Left 40"),
         ("sd/vexsim_count.txt", "other", ""),
     ]
+    assert listed[2]["plays"] and listed[2]["followable"]  # (its code's pose)
     with serving(workspace) as client:
         assert client.get(f"/api/runs/{run['id']}/files").json() == listed
         got = client.get(f"/api/runs/{run['id']}/files/sd/c.txt")
@@ -439,6 +495,7 @@ def test_a_run_logs_its_robots_sensors_when_asked_and_the_log_fits(tmp_path, mon
         assert [(f["name"], f["kind"], f["detail"]) for f in listed] == [
             ("robot_log.csv", "robotlog", "robot log: tour in vexsim")
         ]
+        assert not listed[0]["plays"] and not listed[0]["followable"]  # (no pose: for a fit)
         # what `vexsim run --robot-log` writes of the same run
         ours = RobotLog.read(runs.runs_root(workspace) / run["id"] / runs.ROBOT_LOG_FILE)
         cli = tmp_path / "cli.csv"

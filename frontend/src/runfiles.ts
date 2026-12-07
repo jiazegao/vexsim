@@ -1,6 +1,6 @@
 // A recorded run's files (GET /api/runs/{id}/files): what its code wrote to its SD card. Each
-// is offered to download; a robot log or an MCL log also to play on the field beside the
-// simulator, to follow (the run form's Follow), and a robot log to fit (Calibrate's Quick fit).
+// is offered to download; a log with a path also to play on the field beside the simulator and
+// to follow (the run form's Follow), and a robot log to fit (Calibrate's Quick fit).
 
 import { api } from "./api";
 import type { MenuAction, MenuSection } from "./components/ItemMenu";
@@ -14,8 +14,8 @@ export const RUNS_DIR = ".vexsim/runs/";
 /** What the page does with a run's log, for the files' menu. A promise that fails says why,
  * in the menu. */
 export interface RunFileActions {
-  play: (file: RunFile) => unknown; // on the field, beside the simulator
-  follow: (file: RunFile) => Promise<void>; // the run form follows it, from where it starts
+  play: (file: RunFile, run: RunRecord) => unknown; // on the field, beside the simulator, its rays from the run's robot
+  follow: (file: RunFile, run: RunRecord) => Promise<void>; // the run form follows it, from where it starts
   fit: (file: RunFile, run: RunRecord) => unknown; // Calibrate's Quick fit, with it and the run's robot picked
 }
 
@@ -56,15 +56,16 @@ export function fileAbout(file: RunFile): string {
   return [what, fileSize(file.size)].filter(Boolean).join(", ");
 }
 
-/** What can be done with one of a run's files. */
+/** What can be done with one of a run's files: a log with a path plays and is followed (not the
+ * robot's own sensors' log: it has no pose of its code's), a robot log is fitted, any downloads. */
 export function fileActions(run: RunRecord, file: RunFile, act: RunFileActions): MenuAction[] {
   const id = (what: string) => `${what}-${file.name}`;
   const actions: MenuAction[] = [];
-  if (file.kind !== "other") {
-    actions.push(
-      { label: "Play on the field", testid: id("play"), title: "Play it on the field beside the simulator, as a real robot's log plays", run: () => act.play(file) },
-      { label: "Follow it", testid: id("follow"), title: "Set the run up to follow it: a virtual driver drives the robot along its path, from where it starts", run: () => act.follow(file) },
-    );
+  if (file.plays) {
+    actions.push({ label: "Play on the field", testid: id("play"), title: "Play it on the field beside the simulator, as a real robot's log plays", run: () => act.play(file, run) });
+  }
+  if (file.followable) {
+    actions.push({ label: "Follow it", testid: id("follow"), title: "Set the run up to follow it: a virtual driver drives the robot along its path, from where it starts", run: () => act.follow(file, run) });
   }
   if (file.kind === "robotlog") {
     actions.push({ label: "Quick fit", testid: id("fit"), title: "Fit the simulator's wheels to it on the Calibrate page, as a real robot's log is fitted", run: () => act.fit(file, run) });

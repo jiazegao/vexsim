@@ -6,8 +6,10 @@ import { emptyForm, formToSpec, reconcile, sameRun, settingsFile, settingsFileNa
 
 const ID = "20261207-101500-ab12";
 
-function file(name: string, kind: RunFile["kind"], detail = "", size = 1234): RunFile {
-  return { name, path: `.vexsim/runs/${ID}/${name}`, kind, detail, size };
+/** One of a run's files; a log plays and is followed unless `how` says otherwise. */
+function file(name: string, kind: RunFile["kind"], detail = "", size = 1234, how: { plays?: boolean; followable?: boolean } = {}): RunFile {
+  const log = kind !== "other";
+  return { name, path: `.vexsim/runs/${ID}/${name}`, kind, detail, size, plays: how.plays ?? log, followable: how.followable ?? log };
 }
 
 function record(sd: string | null = null): RunRecord {
@@ -32,8 +34,8 @@ function actions(): RunFileActions & { calls: string[] } {
   const calls: string[] = [];
   return {
     calls,
-    play: vi.fn((f: RunFile) => calls.push(`play ${f.path}`)),
-    follow: vi.fn(async (f: RunFile) => void calls.push(`follow ${f.path}`)),
+    play: vi.fn((f: RunFile, run: RunRecord) => calls.push(`play ${f.path} on ${run.spec.robot}`)),
+    follow: vi.fn(async (f: RunFile, run: RunRecord) => void calls.push(`follow ${f.path} on ${run.spec.robot}`)),
     fit: vi.fn((f: RunFile, run: RunRecord) => calls.push(`fit ${f.path} on ${run.spec.robot}`)),
   };
 }
@@ -72,19 +74,28 @@ describe("a run's files", () => {
       "fit-sd/vexsim_0001_left_40.csv",
       "download-sd/vexsim_0001_left_40.csv",
     ]);
-    // each does what the page does with that file, by its path in the workspace
+    // each does what the page does with that file, by its path in the workspace, with the run's robot
     for (const action of fileActions(run, robot, act).slice(0, 3)) void action.run?.();
-    expect(act.calls).toEqual([`play ${robot.path}`, `follow ${robot.path}`, `fit ${robot.path} on robot.yaml`]);
+    expect(act.calls).toEqual([`play ${robot.path} on robot.yaml`, `follow ${robot.path} on robot.yaml`, `fit ${robot.path} on robot.yaml`]);
+  });
+
+  it("offers a robot log with no path to play only to fit and download, and one from a spot not to follow", () => {
+    const run = record();
+    const act = actions();
+    const sensors = file("robot_log.csv", "robotlog", "robot log: tour in vexsim", 1234, { plays: false, followable: false });
+    const spot = file("sd/vexsim_0002_push.csv", "robotlog", "calibration log: push", 1234, { plays: true, followable: false });
+    expect(fileActions(run, sensors, act).map((a) => a.label)).toEqual(["Quick fit", "Download"]);
+    expect(fileActions(run, spot, act).map((a) => a.label)).toEqual(["Play on the field", "Quick fit", "Download"]);
   });
 
   it("lists each file under its name: what it is, and its size", () => {
-    const files = [file("sd/mcl_log1.1239e", "mcllog", "MCL log: 4 sensors, starts at (60.0, 0.0)", 120_000), file("sd/logs/notes.txt", "other", "", 12), file("robot_log.csv", "robotlog", "")];
+    const files = [file("sd/mcl_log1.1239e", "mcllog", "MCL log: 4 sensors, starts at (60.0, 0.0)", 120_000), file("sd/logs/notes.txt", "other", "", 12), file("robot_log.csv", "robotlog", "", 1234, { plays: false, followable: false })];
     expect(fileAbout(files[0])).toBe("MCL log: 4 sensors, starts at (60.0, 0.0), 120 KB");
     expect(fileAbout(files[1])).toBe("12 bytes");
     expect(fileAbout(files[2])).toBe("robot log, 1.2 KB"); // (what it is, when the list says nothing more)
     const sections = fileSections(record(), files, actions());
     expect(sections.map((s) => s.heading)).toEqual(["mcl_log1.1239e", "logs/notes.txt", "robot_log.csv"]);
-    expect(sections.map((s) => s.actions.length)).toEqual([3, 1, 4]);
+    expect(sections.map((s) => s.actions.length)).toEqual([3, 1, 2]);
   });
 
   it("says where a run's card was when it was a folder of the workspace's", () => {

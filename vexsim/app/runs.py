@@ -365,10 +365,12 @@ def read_reported(root: Path, run_id: str) -> dict | None:
 def list_files(root: Path, run_id: str) -> list[dict[str, Any]]:
     """What a recorded run left besides its record (``RunFile``): the robot log it recorded,
     and each file its code wrote to its SD card (``sd/``: what it opened under /usd/), each
-    found as the workspace's list finds a file (a robot log, an MCL log, or another), and named
+    found as the workspace's list finds a file (a robot log, an MCL log, or another), named
     both in the run's folder (``name``) and as the workspace names it (``path``, in
-    .vexsim/runs). Raises FileNotFoundError for a run that isn't recorded, ValueError for what
-    isn't a run id."""
+    .vexsim/runs), and for a log, whether it plays on the field and a run can follow it
+    (``vexsim.app.logtape.how_it_plays``). Raises FileNotFoundError for a run that isn't
+    recorded, ValueError for what isn't a run id."""
+    from vexsim.app.logtape import how_it_plays
     from vexsim.app.workspace import Workspace
 
     folder = run_dir(root, run_id)
@@ -385,6 +387,7 @@ def list_files(root: Path, run_id: str) -> list[dict[str, Any]]:
             break
         item = reader.classify(path)
         kind = item.kind if item is not None and item.kind in ("robotlog", "mcllog") else "other"
+        plays = "pose" if kind == "mcllog" else how_it_plays(path) if kind == "robotlog" else None
         name = path.relative_to(folder).as_posix()
         listed.append(
             {
@@ -393,6 +396,8 @@ def list_files(root: Path, run_id: str) -> list[dict[str, Any]]:
                 "kind": kind,
                 "detail": item.detail if item is not None and kind != "other" else "",
                 "size": path.stat().st_size,
+                "plays": plays is not None,
+                "followable": plays == "pose",
             }
         )
     return listed

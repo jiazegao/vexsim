@@ -829,6 +829,8 @@ export interface RunFile {
   kind: "robotlog" | "mcllog" | "other";
   detail: string;
   size: number;
+  plays: boolean;
+  followable: boolean;
 }
 
 /** Open a telemetry log (vexsim run --record) from the workspace, drawn with a robot. */

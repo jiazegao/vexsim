@@ -95,6 +95,38 @@ test("lists what a run's code wrote to its card: each file downloads, and a log 
   await expect(menu.getByTestId("run-files-none")).toHaveText("No files");
 });
 
+test("plays and follows a run's log with the run's robot, whichever the run bar has now", async ({ page }) => {
+  test.setTimeout(120_000);
+  const id = await runToTheEnd(page, TOUR); // on the full omni robot
+  // as robot code writes it on its card: a routine's log, with the pose its code logged
+  const rows = Array.from({ length: 50 }, (_, i) => `${i * 10},12800,-60,${(i * 0.5).toFixed(1)},90,${400 + i}`);
+  const log = ["# vexsim-log: 2", "# name: Left 40", "time_ms,battery_mv,pose_odom_x_in,pose_odom_y_in,pose_odom_theta_deg,d13_mm", ...rows].join("\n");
+  writeFileSync(join(RUNS, id, "sd", "vexsim_0001_left_40.csv"), `${log}\n`);
+  await page.getByTestId("robot").selectOption("examples/robots/traction_6m.yaml"); // another robot since
+  const robotOf = async (click: () => Promise<void>) => {
+    const asked = page.waitForRequest((request) => request.url().includes("/api/robotlog?"));
+    await click();
+    return new URL((await asked).url()).searchParams.get("robot");
+  };
+  const files = async () => {
+    await page.getByTestId("tab-runs").click();
+    await page.locator(`[data-testid="recorded-run"][data-run="${id}"]`).getByTestId("list-run-files").click();
+    await expect(page.getByTestId("item-menu").getByRole("group", { name: /^vexsim_0001_left_40\.csv: robot log: Left 40/ }).getByRole("menuitem")).toHaveText([
+      "Play on the field",
+      "Follow it",
+      "Quick fit",
+      "Download",
+    ]);
+  };
+  await files();
+  expect(await robotOf(() => page.getByTestId("play-sd/vexsim_0001_left_40.csv").click())).toBe("examples/robots/full_omni_6m.yaml");
+  await expect(page.getByTestId("logbar")).toBeVisible();
+  await files();
+  expect(await robotOf(() => page.getByTestId("follow-sd/vexsim_0001_left_40.csv").click())).toBe("examples/robots/full_omni_6m.yaml");
+  await page.locator("details.more:not(.settings) summary").click();
+  await expect(page.getByTestId("follow")).toHaveValue(`.vexsim/runs/${id}/sd/vexsim_0001_left_40.csv`);
+});
+
 test("takes a folder of the workspace's for the run's card, in the run and its command", async ({ page }, testInfo) => {
   test.setTimeout(120_000);
   await page.getByTestId("config").selectOption(TOUR);
@@ -126,13 +158,10 @@ test("logs the robot's sensors when asked: the log is among the run's files, and
   const log = page.getByTestId("item-menu").getByRole("group", { name: /^robot_log\.csv/ });
   await page.getByTestId("run-files").click();
   await expect(log).toContainText("robot log: tour in vexsim");
-  await expect(log.getByRole("menuitem")).toHaveText(["Play on the field", "Follow it", "Quick fit", "Download"]);
-  // what a real robot's logger writes, and no more: no pose of its code's to play
-  await page.getByTestId("play-robot_log.csv").click();
-  await expect(page.getByTestId("problem")).toContainText("there's nothing to play on the field");
+  // what a real robot's logger writes, and no more: no pose of its code's to play or follow
+  await expect(log.getByRole("menuitem")).toHaveText(["Quick fit", "Download"]);
 
   // the quick fit, with it and the run's robot picked: one parameter, briefly
-  await page.getByTestId("run-files").click();
   await page.getByTestId("fit-robot_log.csv").click();
   await expect(page.getByTestId("page-calibrate")).toHaveAttribute("aria-selected", "true");
   await expect(page.getByTestId("calibrate-log")).toHaveValue(`.vexsim/runs/${id}/robot_log.csv`);

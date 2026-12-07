@@ -201,14 +201,15 @@ export function App() {
   };
 
   /** What a recorded run's files' menu does with a log its code wrote to its SD card: plays it
-   * on the field, sets the run up to follow it (from where it starts), fits to it. */
+   * on the field, sets the run up to follow it (from where it starts), fits to it; its rays and
+   * its fit are the run's robot's, whichever the form has now. */
   const fileActions: RunFileActions = {
-    play: (file) => {
+    play: (file, run) => {
       if (narrow) setSidebarOpen(false);
-      return openRealLog(file.kind === "mcllog" ? "mcllog" : "robotlog", file.path);
+      return openRealLog(file.kind === "mcllog" ? "mcllog" : "robotlog", file.path, false, run.spec.robot);
     },
-    follow: async (file) => {
-      const found = file.kind === "mcllog" ? await api.mclLog(file.path) : await api.robotLog(file.path, form.robot);
+    follow: async (file, run) => {
+      const found = file.kind === "mcllog" ? await api.mclLog(file.path) : await api.robotLog(file.path, run.spec.robot);
       if ("problem" in found) throw new Error(found.problem.error);
       if ("why" in found.ok) throw new Error(found.ok.why);
       const [x, y, heading] = found.ok.summary.start;

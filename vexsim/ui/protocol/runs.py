@@ -68,6 +68,10 @@ class RunFile(_Message):
     kind: Literal["robotlog", "mcllog", "other"]  # as the workspace's list would find it
     detail: str  # what that list says it is ("MCL log: 4 sensors, starts at (60.0, 0.0)")
     size: int  # bytes
+    # it has a path to play on the field: an MCL log's, or a robot log's (a pose its code
+    # logged, or odometry from the spot it started on); not the app's own robot_log.csv
+    plays: bool
+    followable: bool  # a run can follow that path: an MCL log's, or a robot log's pose
 
 
 class ReplayRequest(_Message):
