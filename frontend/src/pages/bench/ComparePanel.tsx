@@ -121,7 +121,7 @@ export function ComparePanel(props: { saved: ResultAbout[]; folders: BenchFolder
         B's trials against A's, paired by seed, as <code>vexsim bench compare</code> does: each metric's change with its 95% interval, success with McNemar's p, and whether B makes anything worse.
       </p>
       {choices.length === 0 ? (
-        <p className="muted small">Run a benchmark, or keep one's folder in this folder, to compare it.</p>
+        <p className="muted small">Nothing to compare yet: run a benchmark here, or one at a terminal into this folder (vexsim bench --out).</p>
       ) : (
         <>
           <div className="form-row">
