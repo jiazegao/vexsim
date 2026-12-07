@@ -3,6 +3,7 @@
 
 import { api } from "./api";
 import { Playback } from "./playback";
+import { fixed } from "./pose";
 import type { RunMotions, RunRecord, Telemetry } from "./protocol";
 
 export interface Recording {
@@ -97,11 +98,21 @@ export function assumed(run: RunRecord): string | null {
   return `Assuming ${said.map(([key, value]) => `${key}: ${value}`).join(", ")} (not measured on a robot)`;
 }
 
-/** What hovering over a run in the history says: its command, what made it, what it
- * assumed, what a click does. */
+/** How far a run's code's pose was from the truth while its program ran the robot, as
+ * `vexsim run --headless` prints it: on average, at most (and when), at the end; its heading
+ * on average and at most. Null for a run whose code reported no pose. */
+export function poseErrorText(run: RunRecord): string | null {
+  const e = run.pose_error;
+  if (!e) return null;
+  const at = `${fixed(e.max_in, 2)} in at most (at ${fixed(e.max_at_s, 1)} s)`;
+  return `Its code's pose was off by ${fixed(e.mean_in, 2)} in on average, ${at}, ${fixed(e.final_in, 2)} in at the end; its heading by ${fixed(e.mean_deg, 2)}° on average, ${fixed(e.max_deg, 1)}° at most`;
+}
+
+/** What hovering over a run in the history says: its command, how far its code's pose was
+ * off, what made it, what it assumed, what a click does. */
 export function runTitle(run: RunRecord): string {
   const made = madeBy(run);
-  return [run.command, made && `Simulated with ${made}`, assumed(run), "Open this run to play it back"].filter(Boolean).join("\n\n");
+  return [run.command, poseErrorText(run), made && `Simulated with ${made}`, assumed(run), "Open this run to play it back"].filter(Boolean).join("\n\n");
 }
 
 /** A recording with a new name (and label). */

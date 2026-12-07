@@ -5,9 +5,34 @@ and in its recording; the battery's charge."""
 
 import shutil
 
-from tests.test_runfiles import MCL_LOG, POSED, ROBOT_LOG, RUN, recorded, serving
+import pytest
+
+from tests.test_runfiles import MCL_LOG, POSED, ROBOT_LOG, RUN, STILL, recorded, serving
+from tests.test_ui import Recorder, doing, tour_workspace, wait_for
+from vexsim.app import runs
 from vexsim.app.runspec import RunSpec, log_start
-from vexsim.cli import build_parser
+from vexsim.app.session import Session
+from vexsim.cli import build_parser, main
+
+
+@pytest.fixture(autouse=True)
+def told_where(monkeypatch):
+    """A worker or job process still going after 15 s prints where it is (test_ui.py's)."""
+    monkeypatch.setenv("VEXSIM_CHILD_DUMP_S", "15")
+
+
+def run_to_the_end(workspace, spec: RunSpec, timeout: float = 60, **options) -> Recorder:
+    """Run ``spec`` as the app does (a session's worker, recorded), as fast as it goes, to its
+    end: what its session said. ``options``: the session's own (``Session``'s)."""
+    heard = Recorder()
+    session = Session("s-runview", spec, base=workspace, listener=heard, **options)
+    session.start()
+    try:
+        session.command({"cmd": "speed", "value": 0})
+        wait_for(lambda: heard.of("recorded"), timeout=timeout, about=lambda: doing(session))
+    finally:
+        session.stop()
+    return heard
 
 
 def test_the_server_says_where_a_log_to_follow_starts(tmp_path, monkeypatch):
@@ -51,3 +76,50 @@ def test_the_server_says_where_a_log_to_follow_starts(tmp_path, monkeypatch):
         )
         assert why("missing.csv").startswith("missing.csv: can't read")
         assert why("../out.csv") == "../out.csv: ../out.csv is outside the workspace"
+
+
+def test_a_run_of_code_that_reports_no_motions_tells_how_its_autonomous_period_went(
+    tmp_path, capsys
+):
+    """``vexsim run --headless`` prints how long autonomous() took and where the robot was then
+    (clear of the perimeter or touching it) for code that reports no motions too (every one of
+    1239E's LemLib routines, a Python program without bot.chassis): the live run says it (a
+    ``motions`` message with no steps), and its record keeps it, for the Motions tab. A run with
+    no autonomous period (driven by hand) has nothing to tell."""
+    from vexsim.runtime.motions import period_line
+    from vexsim.ui.protocol import MotionsMessage, RunMotions
+
+    workspace = tour_workspace(tmp_path)
+    (workspace / "still.py").write_text(STILL, encoding="utf-8")
+    heard = run_to_the_end(workspace, RunSpec(robot="robot.yaml", program="still.py"))
+    told = [MotionsMessage.model_validate(m) for m in heard.of("motions")]
+    assert told and all(m.steps == [] and not m.route for m in told)
+    last = told[-1]
+    assert [period.name for period in last.periods] == ["initialize", "autonomous"]
+    autonomous = last.periods[1]
+    assert autonomous.seconds == pytest.approx(0.3, abs=0.02) and autonomous.perimeter_clear
+    record = heard.of("recorded")[0]["run"]
+    kept = runs.read_motions(runs.runs_root(workspace), record["id"])
+    assert RunMotions.model_validate(kept) == RunMotions(
+        steps=[], periods=last.periods, route=False
+    )
+    # the line the command prints (the Motions tab says it in the same words: motions.ts)
+    argv = ["run", str(workspace / "robot.yaml"), "--program", str(workspace / "still.py")]
+    assert main([*argv, "--headless"]) == 0
+    printed = capsys.readouterr().out
+    line = period_line(autonomous.model_dump())
+    assert line.startswith("autonomous took 0.30 s; when it ended the robot was")
+    assert f"  {line}\n" in printed
+
+    # driven by hand: no autonomous period, nothing to tell
+    heard = Recorder()
+    session = Session("s-driven", RunSpec(robot="robot.yaml"), base=workspace, listener=heard)
+    session.start()
+    try:
+        wait_for(lambda: session.frame is not None and session.frame["t"] > 0.3)
+    finally:
+        session.stop()
+    wait_for(lambda: heard.of("recorded"))
+    assert heard.of("motions") == []
+    driven = heard.of("recorded")[0]["run"]["id"]
+    assert runs.read_motions(runs.runs_root(workspace), driven) is None

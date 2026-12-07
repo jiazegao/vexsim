@@ -12,7 +12,8 @@ A run's folder holds:
 - ``console.txt``: what the program printed
 - ``motions.json``: how its routine went (``vexsim.app.frames.routine_of``): each step (a
   route's, or the motions its code reported) against where the robot really was, and its
-  competition periods; none for a run with no steps to tell of
+  competition periods; none for a run with nothing to tell of (no steps, and no autonomous
+  period)
 - ``reported.json``: the motions its code reported and how each period ended, as
   ``vexsim run --motions`` writes them (``read_reported``)
 - ``sd/``: the robot's SD card (``VEXSIM_SD_DIR``), for programs that write logs to it; a

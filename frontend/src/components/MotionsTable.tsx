@@ -5,23 +5,25 @@ import { fixed } from "../pose";
 import type { RunMotions } from "../protocol";
 import { useScrollFocus } from "../scrollfocus";
 
+const NO_MOTIONS =
+  "A run's motions are listed here as it makes them: a route's steps, or the motions the robot code reports (vexsim::motion_started and motion_ended, as FBLib does; a Python program's bot.chassis reports its own), each with how it ended and how far the robot really was from its target.";
+
 /** How a run's routine went (the Simulate page's Motions tab): each step as it ended, how far
  * the robot really was from its target then, how far its code thought it was, and how fast
- * the robot still moved; and each period. In a recorded run (`playhead`) a row's number takes
- * the playhead to the moment its step ended, and the step the playhead is at is marked. */
+ * the robot still moved; and each period, the autonomous one even for code that reports no
+ * motions (as `vexsim run --headless` prints it). In a recorded run (`playhead`) a row's number
+ * takes the playhead to the moment its step ended, and the step the playhead is at is marked. */
 export function MotionsTable(props: { motions: RunMotions | null; playhead?: Playhead | null }) {
   const box = useScrollFocus<HTMLDivElement>();
   const { motions } = props;
   const playhead = props.playhead ?? null;
   usePlayhead(playhead); // (re-read as it moves)
   const onSeek = playhead ? (t: number) => playhead.seek(t) : undefined;
-  if (!motions || motions.steps.length === 0) {
+  const periods = motions ? periodsToTell(motions) : [];
+  if (!motions || (motions.steps.length === 0 && periods.length === 0)) {
     return (
       <div className="lines motions">
-        <span className="muted">
-          A run's motions are listed here as it makes them: a route's steps, or the motions the robot code reports (vexsim::motion_started and motion_ended, as FBLib does; a Python program's bot.chassis reports its own), each with how it ended and how far the robot really was
-          from its target.
-        </span>
+        <span className="muted">{NO_MOTIONS}</span>
       </div>
     );
   }
@@ -81,11 +83,12 @@ export function MotionsTable(props: { motions: RunMotions | null; playhead?: Pla
           </tbody>
         </table>
       )}
-      {periodsToTell(motions).map((period) => (
+      {periods.map((period) => (
         <p key={period.name} className="small muted" data-testid={`period-${period.name}`}>
           {periodText(period)}
         </p>
       ))}
+      {motions.steps.length === 0 && <p className="small muted">{NO_MOTIONS}</p>}
     </div>
   );
 }

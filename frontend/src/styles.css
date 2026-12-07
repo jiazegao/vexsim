@@ -1470,6 +1470,11 @@ svg.line-swatch line {
   gap: 6px;
 }
 
+.timeline-row.facts {
+  flex-wrap: wrap;
+  gap: 2px 10px;
+}
+
 .timeline .play {
   min-width: 62px;
 }
@@ -3647,7 +3652,8 @@ section.console.folded .editor {
     flex: 0 1 auto;
   }
 
-  .timeline-row.secondary .muted {
+  .timeline-row.secondary .muted,
+  .timeline-row.facts {
     display: none;
   }
 

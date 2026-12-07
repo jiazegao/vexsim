@@ -55,4 +55,11 @@ describe("a run's motions, as the Motions tab says them", () => {
     expect(periodsToTell(motions).map((p) => p.name)).toEqual(["autonomous", "opcontrol"]);
     expect([stepAt(motions, 0), stepAt(motions, 3.6), stepAt(motions, 4.9), stepAt(motions, 99)]).toEqual([null, 1, 1, 2]);
   });
+
+  it("tells of the autonomous period of code that reports no motions, as vexsim run --headless prints it", () => {
+    const none: RunMotions = { steps: [], periods: [period({ name: "initialize", perimeter_gap_in: null }), period({ seconds: 2.5, at_s: 2.5 })], route: false };
+    expect(periodsToTell(none).map(periodText)).toEqual(["autonomous took 2.50 s; when it ended the robot was 13.80 in from the nearest wall (clear of the perimeter)"]);
+    const driven: RunMotions = { steps: [], periods: [period({ name: "opcontrol", seconds: null })], route: false };
+    expect(periodsToTell(driven)).toEqual([]); // (driver control alone: nothing to tell)
+  });
 });

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { RunRecord } from "../src/protocol";
-import { madeBy, runTitle } from "../src/recording";
+import { runFacts } from "../src/components/Timeline";
+import { madeBy, poseErrorText, runTitle } from "../src/recording";
 
 const RUN = {
   id: "20261125-120000-ab12",
@@ -24,5 +25,28 @@ describe("which physics step made a run", () => {
       "vexsim run robot.yaml --program tour.py\n\nSimulated with the compiled physics step\n\nOpen this run to play it back",
     );
     expect(runTitle(RUN)).toBe("vexsim run robot.yaml --program tour.py\n\nOpen this run to play it back");
+  });
+});
+
+describe("what a run's record says, as `vexsim run --headless` prints it", () => {
+  const error = { mean_in: 1.234, max_in: 3.456, max_at_s: 12.34, final_in: 0.8, mean_deg: 1.2, max_deg: 4.56 };
+
+  it("says how far its code's pose was off: on average, at most and when, at the end, and its heading", () => {
+    expect(poseErrorText({ ...RUN, pose_error: error })).toBe(
+      "Its code's pose was off by 1.23 in on average, 3.46 in at most (at 12.3 s), 0.80 in at the end; its heading by 1.20° on average, 4.6° at most",
+    );
+    expect(poseErrorText({ ...RUN, pose_error: null })).toBeNull(); // its code reported no pose
+  });
+
+  it("is under the timeline, with what the run assumed, and in what hovering over it says", () => {
+    const assumes = { "motor.zero_voltage": "brake", "motor.hold_target": "where it was told to hold" };
+    expect(runFacts({ ...RUN, pose_error: error, assumes })).toEqual([
+      `${poseErrorText({ ...RUN, pose_error: error })}.`,
+      "Assuming motor.zero_voltage: brake, motor.hold_target: where it was told to hold (not measured on a robot).",
+    ]);
+    expect(runFacts({ ...RUN, pose_error: null, assumes: null })).toEqual([]); // (recorded before vexsim said)
+    expect(runTitle({ ...RUN, pose_error: error, physics: "python" })).toBe(
+      `vexsim run robot.yaml --program tour.py\n\n${poseErrorText({ ...RUN, pose_error: error })}\n\nSimulated with the Python physics step\n\nOpen this run to play it back`,
+    );
   });
 });

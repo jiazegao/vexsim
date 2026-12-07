@@ -489,15 +489,17 @@ class Worker:
             self.send({"type": "following", "start": round(start, 4)})
 
     def routine_now(self) -> dict | None:
-        """How the run's routine has gone so far; None for a run with no steps to tell of (it
-        runs no route, and its code reports no motions)."""
+        """How the run's routine has gone so far; None for a run with nothing to tell of: no
+        steps (it runs no route, and its code reports no motions) and no autonomous period,
+        whose line ``vexsim run --headless`` prints for code that reports no motions too."""
         from vexsim.app.frames import routine_of
 
         sim = self.sim
         if sim is None:
             return None
         routine = routine_of(sim, self.route)
-        return routine if routine["steps"] else None
+        autonomous = any(period["name"] == "autonomous" for period in routine["periods"])
+        return routine if routine["steps"] or autonomous else None
 
     def send_settings(self) -> None:
         """Tell the viewers which settings the program says it reads, once it has said them

@@ -86,3 +86,31 @@ test("follows a robot log picked in the run bar, from where the log starts", asy
   expect(run.spec.start).toEqual([-60, 0, 90]);
   expect(run.ended).toBe("finished");
 });
+
+test("says what `vexsim run --headless` prints of a run: the autonomous period of code with no motions, the pose error, the assumptions", async ({ page }, testInfo) => {
+  test.setTimeout(90_000);
+  // code that reports no motions (as 1239E's LemLib routines): its autonomous takes 0.3 s
+  const still = workspaceFile(testInfo.outputPath("still.py"), "from vexsim.api import delay\n\n\ndef autonomous(bot):\n    yield delay(300)\n");
+  await page.getByRole("button", { name: "Refresh" }).click();
+  await page.getByTestId("robot").selectOption("examples/robots/full_omni_6m.yaml");
+  await page.getByTestId("program").selectOption(still);
+  await page.locator(".controls .speed select").selectOption("0");
+  await page.getByTestId("run").click();
+  await expect(page.getByTestId("timeline")).toBeVisible({ timeout: 60_000 });
+
+  // the Motions tab: how long autonomous() took, and how far the robot was from the walls
+  await page.getByTestId("motions-tab").click();
+  await expect(page.getByTestId("period-autonomous")).toHaveText(/^autonomous took 0\.30 s; when it ended the robot was \d+\.\d\d in from the nearest wall \(clear of the perimeter\)$/);
+  await expect(page.getByTestId("motions-table")).toHaveCount(0); // (no motions to list)
+  await expect(page.getByTestId("motions-json")).toBeVisible(); // as `vexsim run --motions` writes it
+
+  // under the timeline: the robot code's pose against the truth, all told, and what it assumed
+  const facts = page.getByTestId("run-facts");
+  await expect(facts).toContainText(/Its code's pose was off by \d+\.\d\d in on average, \d+\.\d\d in at most \(at \d+\.\d s\), \d+\.\d\d in at the end; its heading by \d+\.\d\d° on average, \d+\.\d° at most\./);
+  await expect(facts).toContainText(/Assuming motor\.zero_voltage: .*, motor\.hold_target: .* \(not measured on a robot\)\./);
+  // and hovering over the run in the list says it too
+  const run = await newestRun(page);
+  await page.getByTestId("tab-runs").click();
+  const title = await page.locator(`[data-testid="recorded-run"][data-run="${run.id}"] [data-testid="open-run"]`).getAttribute("title");
+  expect(title).toContain("Its code's pose was off by");
+});

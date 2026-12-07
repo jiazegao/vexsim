@@ -4,6 +4,7 @@ import type { Playhead } from "../playhead";
 import { usePlayhead } from "../playhead";
 import { fixed, formatTime } from "../pose";
 import type { RunRecord } from "../protocol";
+import { assumed, poseErrorText } from "../recording";
 import type { RunFiles } from "./RunFiles";
 import { FilesButton } from "./RunFiles";
 
@@ -21,6 +22,12 @@ export function runSummary(run: RunRecord): string {
   const parts = [ENDED[run.ended], formatTime(run.duration)];
   if (run.pose_error) parts.push(`off by ${fixed(run.pose_error.mean_in, 2)} in on average`);
   return parts.join(" · ");
+}
+
+/** What `vexsim run --headless` prints of a run that its summary leaves out: how far its code's
+ * pose was off, all told, and what it assumed of what nobody has measured. */
+export function runFacts(run: RunRecord): string[] {
+  return [poseErrorText(run), assumed(run)].filter((fact): fact is string => !!fact).map((fact) => `${fact}.`);
 }
 
 /** Play, pause and scrub a recorded run (or a robot's log); its phases under the scrubber,
@@ -135,6 +142,13 @@ export function Timeline(props: {
           Close
         </button>
       </div>
+      {props.run && runFacts(props.run).length > 0 && (
+        <div className="timeline-row facts small muted" data-testid="run-facts">
+          {runFacts(props.run).map((fact) => (
+            <span key={fact}>{fact}</span>
+          ))}
+        </div>
+      )}
     </section>
   );
 }
