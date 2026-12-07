@@ -16,7 +16,8 @@ if TYPE_CHECKING:
     from vexsim.app.jobs import Report
     from vexsim.config.robot import RobotConfig
 
-MAX_POINTS = 2000  # samples per series, at most
+MAX_POINTS = 2000  # samples per series, at most: the commands' CSVs have fewer, so the page's
+# CSVs (built from these results) have every sample, each to the digits the commands write
 
 
 def motor_curves(params: dict, report: Report) -> dict:
@@ -49,7 +50,8 @@ def motor_curves(params: dict, report: Report) -> dict:
 
 def drift(params: dict, report: Report) -> dict:
     """An arc at fixed side speeds, for each roller friction: the true path against what
-    drive-encoder odometry believes."""
+    drive-encoder odometry believes, every 10 ms (10 s at most: 1000 samples), to 0.01 in as
+    ``vexsim drift --csv`` writes them."""
     from vexsim.viz.drift import run_arc
 
     config = robot_config(params)
@@ -66,8 +68,8 @@ def drift(params: dict, report: Report) -> dict:
         runs.append(
             {
                 "lateral_mu": float(mu),
-                "true": rounded(run.true_xy[every(len(run.true_xy), MAX_POINTS)], 3),
-                "odometry": rounded(run.odom_xy[every(len(run.odom_xy), MAX_POINTS)], 3),
+                "true": rounded(run.true_xy[every(len(run.true_xy), MAX_POINTS)], 2),
+                "odometry": rounded(run.odom_xy[every(len(run.odom_xy), MAX_POINTS)], 2),
                 "final_error_in": round(run.final_error_in, 3),
             }
         )

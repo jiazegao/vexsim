@@ -1,6 +1,88 @@
 import { describe, expect, it } from "vitest";
-import { mclConfidenceRows, mclDelayRows, mclFilterRows, mclJson, mclJsonName, mclSensorRows, mclSummary, olderFormat, shown } from "../src/analysis";
-import type { MclStats } from "../src/protocol";
+import {
+  analysisFile,
+  csvText,
+  driftCsv,
+  driftTitle,
+  mclConfidenceRows,
+  mclDelayRows,
+  mclFilterRows,
+  mclJson,
+  mclJsonName,
+  mclSensorRows,
+  mclSummary,
+  motorCsv,
+  motorTitle,
+  odometryCsv,
+  odometryTitle,
+  olderFormat,
+  pyFixed,
+  pyFloat,
+  pyG,
+  shown,
+} from "../src/analysis";
+import type { Drift, MclStats, MotorCurves, Odometry } from "../src/protocol";
+import driftCsvText from "./fixtures/drift.csv?raw";
+import driftJson from "./fixtures/drift.json?raw";
+import motorCsvText from "./fixtures/motor_curves.csv?raw";
+import motorJson from "./fixtures/motor_curves.json?raw";
+import odometryCsvText from "./fixtures/odometry.csv?raw";
+import odometryJson from "./fixtures/odometry.json?raw";
+
+// The analyses' fixtures (tests/test_analysis_app.py writes them): each job's result as the page
+// gets it, and the command's CSV for the same run.
+const FIXTURES: Record<string, [string, string]> = {
+  motor_curves: [motorJson, motorCsvText],
+  drift: [driftJson, driftCsvText],
+  odometry: [odometryJson, odometryCsvText],
+};
+
+function fixture<T>(name: string): [T, string] {
+  const [json, csv] = FIXTURES[name];
+  return [JSON.parse(json) as T, csv];
+}
+
+describe("an analysis's CSV and picture, as its command writes them", () => {
+  it("writes numbers as Python does", () => {
+    expect([pyFixed(1.5, 2), pyFixed(-0.25, 2), pyFixed(-0, 2), pyFixed(0, 3), pyFixed(2087, 0)]).toEqual(["1.50", "-0.25", "-0.00", "0.000", "2087"]);
+    expect([pyFloat(0.4), pyFloat(1), pyFloat(2), pyFloat(0.0001), pyFloat(0.00001), pyFloat(1.5e-7), pyFloat(1e16), pyFloat(-0)]).toEqual([
+      "0.4",
+      "1.0",
+      "2.0",
+      "0.0001",
+      "1e-05",
+      "1.5e-07",
+      "1e+16",
+      "-0.0",
+    ]);
+    expect([pyG(1), pyG(0.4), pyG(12.8), pyG(-0.35), pyG(1 / 3)]).toEqual(["1", "0.4", "12.8", "-0.35", "0.333333"]);
+    expect(csvText([["a", "b, c", 'say "hi"'], ["1"]])).toBe('a,"b, c","say ""hi"""\n1\n');
+  });
+
+  it("builds each command's CSV from the result the page has: every sample, to the digit", () => {
+    const [motor, motorText] = fixture<MotorCurves>("motor_curves");
+    expect(motorCsv(motor)).toBe(motorText);
+    const [drift, driftText] = fixture<Drift>("drift");
+    expect(driftCsv(drift)).toBe(driftText);
+    expect(driftText).toContain(",-0.00,"); // as Python writes a hair under nothing
+    const [odometry, odometryText] = fixture<Odometry>("odometry");
+    expect(odometryCsv(odometry)).toBe(odometryText);
+  });
+
+  it("titles each picture as its command does, and names its files", () => {
+    const [motor] = fixture<MotorCurves>("motor_curves");
+    expect(motorTitle(motor)).toBe("V5 11W motor, blue cartridge, 12.8 V supply (simulated dynamometer)");
+    expect(motorTitle({ ...motor, cartridge: "5.5w", supply_voltage: 12 })).toBe("V5 5.5W motor, 12 V supply (simulated dynamometer)");
+    const [drift] = fixture<Drift>("drift");
+    expect(driftTitle(drift)).toBe("Arc at left 1 / right 0.4 of rated speed for 0.3 s: solid = true path, dashed = odometry");
+    const [odometry] = fixture<Odometry>("odometry");
+    expect(odometryTitle(odometry)).toBe("Odometry baselines: aggressive drive, configured sensor noise, seed 0");
+    expect(odometryTitle({ ...odometry, noise: "harsh", seed: 3 })).toBe("Odometry baselines: aggressive drive, harsh sensor noise, seed 3");
+    expect(analysisFile(["drift", "full_omni_6m.yaml"], "csv")).toBe("drift-full_omni_6m.csv");
+    expect(analysisFile(["motor-curves", "5.5w", "12.8V"], "png")).toBe("motor-curves-5.5w-12.8V.png");
+    expect(analysisFile(["odometry", "my robot.yml", "gentle", "seed0"], "png")).toBe("odometry-my_robot-gentle-seed0.png");
+  });
+});
 
 // What `vexsim mcl-stats --json` writes for two logs: one from before 11/29 (sensor lines of
 // four numbers: no confidence, sizes or filter stats) and one of the team's latest format.

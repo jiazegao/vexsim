@@ -82,6 +82,92 @@ export function parseFrictions(text: string): number[] | null {
   return values.every((v) => Number.isFinite(v) && v > 0 && v <= 2) ? values : null;
 }
 
+// --- what the commands write: their CSVs and their pictures' titles ----------------------------
+
+/** A number as Python's f"{value:.Nf}" writes it (the commands' CSVs), from one the job already
+ * rounded to that many digits: the same digits, and -0 as "-0.00". */
+export function pyFixed(value: number, digits: number): string {
+  return Object.is(value, -0) ? `-${(0).toFixed(digits)}` : value.toFixed(digits);
+}
+
+/** A float as Python's str() writes it (csv.writer does): "0.4", "1.0", "1e-05". */
+export function pyFloat(value: number): string {
+  if (Number.isNaN(value)) return "nan";
+  if (!Number.isFinite(value)) return value > 0 ? "inf" : "-inf";
+  if (value === 0) return Object.is(value, -0) ? "-0.0" : "0.0";
+  const [digits, exponent] = value.toExponential().split("e"); // the fewest digits that read back
+  const power = Number(exponent);
+  if (power < -4 || power >= 16) return `${digits}e${power < 0 ? "-" : "+"}${String(Math.abs(power)).padStart(2, "0")}`;
+  const text = String(value);
+  return text.includes(".") ? text : `${text}.0`;
+}
+
+/** A number as Python's f"{value:g}" writes it, for the values titles have (fractions,
+ * seconds, volts): six digits at most, no trailing zeros. */
+export function pyG(value: number): string {
+  return String(Number(value.toPrecision(6)));
+}
+
+/** Rows as Python's csv module writes them: a field quoted where it has a comma, a quote or a
+ * line break; a line each, "\n" after each. */
+export function csvText(rows: readonly (readonly string[])[]): string {
+  const field = (value: string) => (/[",\r\n]/.test(value) ? `"${value.replaceAll('"', '""')}"` : value);
+  return rows.map((row) => `${row.map(field).join(",")}\n`).join("");
+}
+
+/** `vexsim motor-curves --csv`: each command's samples, from stalled to free running. */
+export function motorCsv(result: MotorCurves): string {
+  const rows = result.curves.flatMap((c) =>
+    c.speed_rpm.map((speed, k) => [c.command, pyFixed(speed, 2), pyFixed(c.torque_nm[k], 4), pyFixed(c.current_a[k], 4), pyFixed(c.power_w[k], 3)]),
+  );
+  return csvText([["command", "speed_rpm", "torque_nm", "current_a", "power_out_w"], ...rows]);
+}
+
+/** `vexsim drift --csv`: each roller friction's path, a sample every 10 ms, true and as
+ * odometry has it. */
+export function driftCsv(result: Drift): string {
+  const rows = result.runs.flatMap((run) =>
+    run.true.map(([x, y], k) => {
+      const [ox, oy] = run.odometry[k];
+      return [pyFloat(run.lateral_mu), String(k), pyFixed(x, 2), pyFixed(y, 2), pyFixed(ox, 2), pyFixed(oy, 2)];
+    }),
+  );
+  return csvText([["lateral_mu", "sample", "true_x_in", "true_y_in", "odom_x_in", "odom_y_in"], ...rows]);
+}
+
+/** `vexsim odometry --csv`: at each sample, the truth and each localizer's estimate. */
+export function odometryCsv(result: Odometry): string {
+  const sources: [string, readonly (readonly number[])[]][] = [["truth", result.truth], ...result.estimates.map((e): [string, number[][]] => [e.name, e.path])];
+  const rows = result.time_s.flatMap((t, k) => sources.map(([name, path]) => [pyFixed(t, 3), name, ...path[k].slice(0, 3).map((v) => pyFixed(v, 3))]));
+  return csvText([["time_s", "source", "x_in", "y_in", "heading_deg"], ...rows]);
+}
+
+/** The title `vexsim motor-curves --out` gives its picture. */
+export function motorTitle(result: MotorCurves): string {
+  const motor = result.cartridge === "5.5w" ? "V5 5.5W motor" : `V5 11W motor, ${result.cartridge} cartridge`;
+  return `${motor}, ${pyG(result.supply_voltage)} V supply (simulated dynamometer)`;
+}
+
+/** The title `vexsim drift --out` gives its picture. */
+export function driftTitle(result: Drift): string {
+  return `Arc at left ${pyG(result.left)} / right ${pyG(result.right)} of rated speed for ${pyG(result.seconds)} s: solid = true path, dashed = odometry`;
+}
+
+/** The title `vexsim odometry --out` gives its picture. */
+export function odometryTitle(result: Odometry): string {
+  return `Odometry baselines: ${result.script} drive, ${result.noise ?? "configured"} sensor noise, seed ${result.seed}`;
+}
+
+/** A file's name for an analysis's CSV or picture: its words joined, nothing a file name can't
+ * have. */
+export function analysisFile(parts: readonly (string | number)[], extension: string): string {
+  const stem = parts
+    .map((part) => String(part).replace(/\.(ya?ml)$/i, ""))
+    .join("-")
+    .replace(/[^A-Za-z0-9._-]+/g, "_");
+  return `${stem}.${extension}`;
+}
+
 // --- MCL logs: `vexsim mcl-stats` -------------------------------------------------------------
 
 /** What a number the logs don't have shows as, as `vexsim mcl-stats` prints it. */

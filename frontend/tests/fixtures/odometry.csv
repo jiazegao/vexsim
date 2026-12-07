@@ -1,0 +1,101 @@
+time_s,source,x_in,y_in,heading_deg
+0.000,truth,0.000,0.000,0.000
+0.000,drive encoders,0.000,0.000,0.000
+0.000,drive encoders + IMU,0.000,0.000,0.000
+0.000,tracking wheels + IMU,0.000,0.000,0.000
+0.010,truth,0.017,0.000,0.000
+0.010,drive encoders,0.000,0.000,0.000
+0.010,drive encoders + IMU,0.000,0.000,0.002
+0.010,tracking wheels + IMU,0.000,0.001,0.002
+0.020,truth,0.067,-0.000,-0.000
+0.020,drive encoders,0.026,0.000,0.000
+0.020,drive encoders + IMU,0.026,0.000,0.002
+0.020,tracking wheels + IMU,0.017,0.001,0.002
+0.030,truth,0.152,-0.000,-0.000
+0.030,drive encoders,0.102,0.000,0.000
+0.030,drive encoders + IMU,0.102,-0.000,-0.007
+0.030,tracking wheels + IMU,0.068,0.000,-0.007
+0.040,truth,0.270,-0.000,-0.000
+0.040,drive encoders,0.204,0.000,0.000
+0.040,drive encoders + IMU,0.204,-0.000,-0.016
+0.040,tracking wheels + IMU,0.151,-0.001,-0.016
+0.050,truth,0.422,-0.000,-0.000
+0.050,drive encoders,0.357,0.000,0.000
+0.050,drive encoders + IMU,0.357,-0.000,-0.001
+0.050,tracking wheels + IMU,0.267,-0.002,-0.001
+0.060,truth,0.607,-0.000,-0.000
+0.060,drive encoders,0.536,0.000,0.000
+0.060,drive encoders + IMU,0.536,-0.000,-0.018
+0.060,tracking wheels + IMU,0.420,-0.002,-0.018
+0.070,truth,0.827,-0.000,-0.000
+0.070,drive encoders,0.740,0.000,0.000
+0.070,drive encoders + IMU,0.740,-0.000,-0.012
+0.070,tracking wheels + IMU,0.604,-0.002,-0.012
+0.080,truth,1.080,-0.000,-0.000
+0.080,drive encoders,0.970,0.000,0.000
+0.080,drive encoders + IMU,0.970,-0.000,0.008
+0.080,tracking wheels + IMU,0.822,-0.001,0.008
+0.090,truth,1.367,-0.000,-0.000
+0.090,drive encoders,1.251,0.000,0.000
+0.090,drive encoders + IMU,1.251,-0.000,-0.010
+0.090,tracking wheels + IMU,1.072,-0.001,-0.010
+0.100,truth,1.687,-0.000,-0.000
+0.100,drive encoders,1.557,0.000,0.000
+0.100,drive encoders + IMU,1.557,-0.000,0.018
+0.100,tracking wheels + IMU,1.357,-0.001,0.018
+0.110,truth,2.041,-0.000,-0.000
+0.110,drive encoders,1.889,0.000,0.000
+0.110,drive encoders + IMU,1.889,-0.000,-0.020
+0.110,tracking wheels + IMU,1.676,-0.002,-0.020
+0.120,truth,2.428,-0.000,-0.000
+0.120,drive encoders,2.272,0.000,0.000
+0.120,drive encoders + IMU,2.272,-0.000,-0.004
+0.120,tracking wheels + IMU,2.028,-0.002,-0.004
+0.130,truth,2.846,-0.000,-0.000
+0.130,drive encoders,2.680,0.000,0.000
+0.130,drive encoders + IMU,2.680,-0.000,0.008
+0.130,tracking wheels + IMU,2.411,-0.001,0.008
+0.140,truth,3.295,-0.000,-0.000
+0.140,drive encoders,3.114,0.000,0.000
+0.140,drive encoders + IMU,3.114,-0.000,-0.008
+0.140,tracking wheels + IMU,2.826,-0.002,-0.008
+0.150,truth,3.770,-0.000,-0.000
+0.150,drive encoders,3.574,0.000,0.000
+0.150,drive encoders + IMU,3.574,-0.000,-0.020
+0.150,tracking wheels + IMU,3.271,-0.003,-0.020
+0.160,truth,4.270,-0.000,-0.000
+0.160,drive encoders,4.059,0.000,0.000
+0.160,drive encoders + IMU,4.059,-0.000,-0.005
+0.160,tracking wheels + IMU,3.745,-0.003,-0.005
+0.170,truth,4.788,-0.000,-0.000
+0.170,drive encoders,4.544,0.000,0.000
+0.170,drive encoders + IMU,4.544,-0.000,0.005
+0.170,tracking wheels + IMU,4.239,-0.003,0.005
+0.180,truth,5.322,-0.000,-0.000
+0.180,drive encoders,5.080,0.000,0.000
+0.180,drive encoders + IMU,5.080,-0.001,-0.029
+0.180,tracking wheels + IMU,4.755,-0.001,-0.029
+0.190,truth,5.868,-0.000,-0.000
+0.190,drive encoders,5.616,0.000,0.000
+0.190,drive encoders + IMU,5.616,-0.001,-0.022
+0.190,tracking wheels + IMU,5.284,-0.003,-0.022
+0.200,truth,6.424,-0.000,-0.000
+0.200,drive encoders,6.177,0.000,0.000
+0.200,drive encoders + IMU,6.177,-0.001,0.002
+0.200,tracking wheels + IMU,5.827,0.001,0.002
+0.210,truth,6.988,-0.000,-0.000
+0.210,drive encoders,6.713,0.000,0.000
+0.210,drive encoders + IMU,6.713,-0.001,0.010
+0.210,tracking wheels + IMU,6.378,0.002,0.010
+0.220,truth,7.559,-0.000,-0.000
+0.220,drive encoders,7.300,0.000,0.000
+0.220,drive encoders + IMU,7.300,-0.001,-0.006
+0.220,tracking wheels + IMU,6.939,-0.001,-0.006
+0.230,truth,8.134,-0.000,-0.000
+0.230,drive encoders,7.862,0.000,0.000
+0.230,drive encoders + IMU,7.862,-0.001,0.010
+0.230,tracking wheels + IMU,7.506,0.004,0.010
+0.240,truth,8.714,-0.000,-0.000
+0.240,drive encoders,8.449,0.000,0.000
+0.240,drive encoders + IMU,8.449,-0.001,0.002
+0.240,tracking wheels + IMU,8.077,0.002,0.002

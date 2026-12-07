@@ -4,11 +4,14 @@ import { expect, type Page, test } from "@playwright/test";
 import { RUNS, TOKEN } from "../playwright.config";
 
 // Phase 27.6: the Analyze page as the commands are. `vexsim mcl-stats` as the MCL logs tool,
-// over the workspace's logs and those a recorded run's code wrote to its SD card.
+// over the workspace's logs and those a recorded run's code wrote to its SD card; each analysis's
+// picture and CSV, as its command's --out and --csv write them; motor curves' samples; and each
+// tool's last result, there again after a reload.
 
 const WORKSPACE = resolve(import.meta.dirname, "../.."); // what the test server opened
 const LOG = "examples/logs/left40_simulated.1239e"; // a simulated 1239E run's MCL log
 const TOUR = "Tour (Python)";
+const ROBOT = "examples/robots/full_omni_6m.yaml";
 
 let problems: string[] = []; // the page's errors, which fail the test
 
@@ -31,6 +34,23 @@ test.afterEach(async ({ page }) => {
     if (session.state !== "stopped") await page.request.delete(`/api/sessions/${session.id}`);
   }
 });
+
+/** What a button saves: the file's name and its bytes. */
+async function saved(page: Page, testid: string): Promise<{ name: string; bytes: Buffer }> {
+  const downloading = page.waitForEvent("download");
+  await page.getByTestId(testid).click();
+  const file = await downloading;
+  return { name: file.suggestedFilename(), bytes: readFileSync((await file.path())!) };
+}
+
+/** A PNG picture's width and height (its header's), or null for what isn't one. */
+function pngSize(bytes: Buffer): [number, number] | null {
+  const signature = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  return bytes.subarray(0, 8).equals(signature) ? [bytes.readUInt32BE(16), bytes.readUInt32BE(20)] : null;
+}
+
+/** A CSV's lines, its header first. */
+const lines = (bytes: Buffer) => bytes.toString("utf-8").trimEnd().split("\n");
 
 /** Run a saved run as fast as it goes, to its end: the id of its recording. */
 async function runToTheEnd(page: Page, saved: string): Promise<string> {
@@ -114,4 +134,66 @@ test("scores MCL logs as vexsim mcl-stats does: the workspace's and a recorded r
   await expect(page.getByTestId(`mcl-log-${LOG}`)).toBeChecked();
   await expect(page.getByTestId(`mcl-log-${runLog}`)).not.toBeChecked();
   await expect(face).toHaveValue("68");
+});
+
+test("saves each analysis as its command does: a picture, and every sample as CSV; each tool's last result stays", async ({ page }) => {
+  test.setTimeout(120_000);
+  await page.getByTestId("page-analyze").click();
+
+  // motor curves, at the speeds asked for (--points)
+  const points = page.getByTestId("motor-points");
+  await points.fill("3");
+  await expect(page.getByTestId("run-motors")).toBeDisabled();
+  await points.fill("11");
+  await page.getByTestId("cartridge").selectOption("red");
+  await page.getByTestId("run-motors").click();
+  await expect(page.getByTestId("motor-caption")).toContainText("A red cartridge at 12.8 V");
+  await expect(page.getByTestId("motor-caption")).toContainText("at 11 speeds");
+  let csv = await saved(page, "motor-csv");
+  expect(csv.name).toBe("motor-curves-red-12.8V.csv");
+  expect(lines(csv.bytes)[0]).toBe("command,speed_rpm,torque_nm,current_a,power_out_w");
+  expect(lines(csv.bytes)).toHaveLength(1 + 2 * 11); // each command's 11 speeds
+  expect(lines(csv.bytes)[1]).toMatch(/^velocity,0\.00,\d+\.\d{4},\d+\.\d{4},\d+\.\d{3}$/);
+  let picture = await saved(page, "motor-picture");
+  expect(picture.name).toBe("motor-curves-red-12.8V.png");
+  const [width, height] = pngSize(picture.bytes) ?? [0, 0];
+  expect(width).toBeGreaterThan(300);
+  expect(height).toBeGreaterThan(3 * 170); // its three charts, one above the other
+
+  // drift in an arc: each friction's path, a sample every 10 ms
+  await page.getByTestId("tool-drift").click();
+  await page.getByTestId("analyze-robot").first().selectOption(ROBOT);
+  await page.getByTestId("run-drift").click();
+  await expect(page.getByTestId("drift-table").locator("tbody tr")).toHaveCount(3);
+  await expect(page.getByTestId("drift-caption")).toContainText("full_omni_6m.yaml: an arc at left 100% and right 40% of top speed for 1.5 s");
+  csv = await saved(page, "drift-csv");
+  expect(csv.name).toBe("drift-full_omni_6m.csv");
+  expect(lines(csv.bytes)[0]).toBe("lateral_mu,sample,true_x_in,true_y_in,odom_x_in,odom_y_in");
+  expect(lines(csv.bytes)).toHaveLength(1 + 3 * 150);
+  expect(lines(csv.bytes).at(-1)).toMatch(/^0\.1,149,-?\d+\.\d\d,-?\d+\.\d\d,-?\d+\.\d\d,-?\d+\.\d\d$/);
+  picture = await saved(page, "drift-picture");
+  expect(picture.name).toBe("drift-full_omni_6m.png");
+  expect(pngSize(picture.bytes)?.[1]).toBeGreaterThan(360);
+
+  // odometry: the truth and each localizer, at every sample
+  await page.getByTestId("tool-odometry").click();
+  await page.getByTestId("run-odometry").click();
+  await expect(page.getByTestId("odometry-caption")).toHaveText("full_omni_6m.yaml: the aggressive drive, configured sensor noise, seed 0.");
+  csv = await saved(page, "odometry-csv");
+  expect(csv.name).toBe("odometry-full_omni_6m-aggressive-seed0.csv");
+  expect(lines(csv.bytes)[0]).toBe("time_s,source,x_in,y_in,heading_deg");
+  expect(lines(csv.bytes).slice(1, 5).map((line) => line.split(",")[1])).toEqual(["truth", "drive encoders", "drive encoders + IMU", "tracking wheels + IMU"]);
+  expect(lines(csv.bytes)).toHaveLength(1 + 4 * 420);
+  picture = await saved(page, "odometry-picture");
+  expect(picture.name).toBe("odometry-full_omni_6m-aggressive-seed0.png");
+  expect(pngSize(picture.bytes)?.[1]).toBeGreaterThan(360 + 2 * 150); // the path, and both errors
+
+  // after a reload, each tool shows its last result again, saying what it was run with
+  await page.reload();
+  await page.getByTestId("page-analyze").click();
+  await expect(page.getByTestId("motor-caption")).toContainText("A red cartridge at 12.8 V");
+  await page.getByTestId("tool-drift").click();
+  await expect(page.getByTestId("drift-caption")).toContainText("full_omni_6m.yaml: an arc");
+  await page.getByTestId("tool-odometry").click();
+  await expect(page.getByTestId("odometry-caption")).toContainText("the aggressive drive");
 });

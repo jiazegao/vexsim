@@ -1,8 +1,11 @@
 """Phase 27.6: the Analyze page as the commands are. ``vexsim mcl-stats`` as a job, over the
 workspace's MCL logs and those a recorded run's code wrote to its SD card, with the numbers the
-command writes."""
+command writes; and the results of the other analyses, from which the page builds the CSVs the
+commands print: every sample, to the digits they write."""
 
 import json
+import math
+import os
 import shutil
 
 import pytest
@@ -10,10 +13,18 @@ import pytest
 from tests.conftest import ROOT
 from tests.test_pages import finished
 from tests.test_runfiles import RUN, recorded, serving
+from vexsim.app import analyze
+from vexsim.app.jsonsafe import dumps, finite
 from vexsim.cli import main
 from vexsim.ui.protocol import MclStats
 
 MCL_LOG = "examples/logs/left40_simulated.1239e"  # a simulated 1239E run's, before 11/29
+ROBOT = "examples/robots/full_omni_6m.yaml"
+# what frontend/tests/analysis.test.ts reads: each analysis's result, as the page gets it, and
+# the command's CSV (VEXSIM_WRITE_FIXTURES=1 writes them again)
+FIXTURES = ROOT / "frontend" / "tests" / "fixtures"
+KEPT = 25  # samples of the odometry kept there (all of the others')
+HEADERS = ("command,", "lateral_mu,", "time_s,")  # how the commands' CSVs begin
 
 
 @pytest.fixture(autouse=True)
@@ -95,3 +106,126 @@ def test_a_recorded_runs_logs_are_scored_beside_the_workspaces(tmp_path, monkeyp
         for wrong in ({"logs": []}, {"logs": ["near_a_stack.1239e"], "stack_face": 80}):
             refused = client.post("/api/jobs", json={"kind": "mcl_stats", **wrong})
             assert refused.status_code == 422
+
+
+# --- the other analyses: what the page's CSVs are built from -------------------------------
+
+
+class Quiet:
+    """A job's report, for a job's function called here: nothing to say."""
+
+    def __call__(self, line: str) -> None:
+        pass
+
+    def progress(self, done: int, total: int) -> None:
+        pass
+
+
+def as_the_page_gets_it(result: dict) -> dict:
+    return json.loads(dumps(finite(result)))
+
+
+def printed_csv(argv: list[str], capsys) -> str:
+    """What a command prints from its CSV's header on (the lines before it say what it found)."""
+    assert main(argv) == 0
+    lines = capsys.readouterr().out.splitlines(keepends=True)
+    start = next(i for i, line in enumerate(lines) if line.startswith(HEADERS))
+    return "".join(lines[start:])
+
+
+def analyses(capsys) -> dict[str, tuple[dict, str]]:
+    """Each analysis's result, as the page gets it, and the command's CSV for the same run: a
+    blue motor at 7 speeds, a 0.3 s arc at two frictions, the aggressive drive's first samples."""
+    robot = str(ROOT / ROBOT)
+    motor = analyze.motor_curves({"cartridge": "blue", "points": 7}, Quiet())
+    argv = ["motor-curves", "--cartridge", "blue", "--points", "7", "--csv"]
+    motor_csv = printed_csv(argv, capsys)
+    drift = analyze.drift({"robot": robot, "seconds": 0.3, "lateral_mu": [0.4, 0.1]}, Quiet())
+    argv = ["drift", robot, "--seconds", "0.3", "--lateral-mu", "0.4,0.1", "--csv"]
+    drift_csv = printed_csv(argv, capsys)
+    odometry = analyze.odometry({"robot": robot, "script": "aggressive"}, Quiet())
+    odometry_csv = printed_csv(["odometry", robot, "--script", "aggressive", "--csv"], capsys)
+    sources = 1 + len(odometry["estimates"])  # the truth's rows, then each localizer's
+    keep = ("path", "position_error_in", "heading_error_deg")
+    odometry |= {
+        "time_s": odometry["time_s"][:KEPT],
+        "truth": odometry["truth"][:KEPT],
+        "estimates": [e | {k: e[k][:KEPT] for k in keep} for e in odometry["estimates"]],
+    }
+    odometry_csv = "".join(odometry_csv.splitlines(keepends=True)[: 1 + KEPT * sources])
+    return {
+        "motor_curves": (as_the_page_gets_it(motor), motor_csv),
+        "drift": (as_the_page_gets_it(drift), drift_csv),
+        "odometry": (as_the_page_gets_it(odometry), odometry_csv),
+    }
+
+
+def near(a, b) -> bool:
+    """Equal, but for a last digit a nanometre can flip: the compiled physics step and the Python
+    one agree to a nanometre over a run, not to the digit."""
+    if isinstance(a, dict):
+        return isinstance(b, dict) and a.keys() == b.keys() and all(near(a[k], b[k]) for k in a)
+    if isinstance(a, list):
+        return isinstance(b, list) and len(a) == len(b) and all(map(near, a, b))
+    if isinstance(a, float) and isinstance(b, (int, float)):
+        return math.isclose(a, b, abs_tol=0.0101)
+    return a == b
+
+
+def near_csv(a: str, b: str) -> bool:
+    """The same CSV, each number with the same digits, but for a last one a nanometre can flip."""
+    rows = [[line.split(",") for line in text.splitlines()] for text in (a, b)]
+    if len(rows[0]) != len(rows[1]):
+        return False
+    for x, y in zip(*rows, strict=True):
+        if len(x) != len(y):
+            return False
+        for u, v in zip(x, y, strict=True):
+            digits = len(u.partition(".")[2]), len(v.partition(".")[2])
+            try:
+                close = math.isclose(float(u), float(v), abs_tol=1.01 * 10 ** -digits[0])
+            except ValueError:
+                close = False
+            if u != v and (digits[0] != digits[1] or not close):
+                return False
+    return True
+
+
+def test_the_pages_csvs_are_built_from_what_the_commands_print(capsys):
+    """frontend/tests/analysis.test.ts builds each analysis's CSV from its result as the page gets
+    it (``FIXTURES``), and finds the command's: these are what vexsim makes now."""
+    for name, (result, text) in analyses(capsys).items():
+        written, csv_file = FIXTURES / f"{name}.json", FIXTURES / f"{name}.csv"
+        if os.environ.get("VEXSIM_WRITE_FIXTURES"):
+            FIXTURES.mkdir(exist_ok=True)
+            written.write_text(json.dumps(result, indent=1) + "\n", encoding="utf-8")
+            csv_file.write_text(text, encoding="utf-8", newline="")
+        again = "write them again: VEXSIM_WRITE_FIXTURES=1 pytest tests/test_analysis_app.py"
+        assert near(json.loads(written.read_text(encoding="utf-8")), result), f"{name}: {again}"
+        assert near_csv(csv_file.read_text(encoding="utf-8"), text), f"{name}: {again}"
+
+
+def test_the_results_hold_every_sample_the_commands_write_to_their_digits(capsys):
+    """Every sample of the longest arc and drive the page asks for (10 s; the gentle drive) is in
+    its result, each number rounded as the command's CSV writes it: the page's CSV is the
+    command's."""
+    robot = str(ROOT / ROBOT)
+    drift = analyze.drift({"robot": robot, "seconds": 10, "lateral_mu": [0.4]}, Quiet())
+    rows = printed_csv(["drift", robot, "--seconds", "10", "--lateral-mu", "0.4", "--csv"], capsys)
+    assert len(drift["runs"][0]["true"]) == len(rows.splitlines()) - 1 == 1000
+    odometry = analyze.odometry({"robot": robot, "script": "gentle"}, Quiet())
+    rows = printed_csv(["odometry", robot, "--script", "gentle", "--csv"], capsys)
+    sources = 1 + len(odometry["estimates"])
+    assert len(odometry["time_s"]) * sources == len(rows.splitlines()) - 1
+
+    def rounded_to(values, digits: int) -> bool:
+        flat = [v for row in values for v in (row if isinstance(row, list) else [row])]
+        return all(round(v, digits) == v for v in flat)
+
+    run = drift["runs"][0]
+    assert rounded_to(run["true"], 2) and rounded_to(run["odometry"], 2)
+    assert rounded_to(odometry["time_s"], 3) and rounded_to(odometry["truth"], 3)
+    assert all(rounded_to(e["path"], 3) for e in odometry["estimates"])
+    curve = analyze.motor_curves({"cartridge": "red"}, Quiet())["curves"][0]
+    digits = {"speed_rpm": 2, "torque_nm": 4, "current_a": 4, "power_w": 3}
+    assert all(rounded_to(curve[key], n) for key, n in digits.items())

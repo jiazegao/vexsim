@@ -2696,6 +2696,13 @@ table.data .row-actions {
   align-items: start;
 }
 
+/* an analysis's picture and CSV, as its command writes them */
+.downloads {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
 /* what MCL logs say (vexsim mcl-stats): the logs to score, and its tables, two abreast where
    there's room */
 .choice-list.mcl-choices {

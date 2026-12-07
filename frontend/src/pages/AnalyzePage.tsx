@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
 import {
+  analysisFile,
+  driftCsv,
   driftPaths,
+  driftTitle,
   isDifferential,
   mclConfidenceRows,
   mclDelayRows,
@@ -11,9 +14,13 @@ import {
   mclSensorRows,
   mclSummary,
   motorCharts,
+  motorCsv,
+  motorTitle,
   NOT_IN_LOGS,
   odometryCharts,
+  odometryCsv,
   odometryPaths,
+  odometryTitle,
   olderFormat,
   parseFrictions,
 } from "../analysis";
@@ -21,6 +28,7 @@ import type { StatRow } from "../analysis";
 import { JobStatus, ProblemBox } from "../components/JobPanel";
 import { LineChart } from "../components/LineChart";
 import { PathChart } from "../components/PathChart";
+import { saveFigures } from "../figures";
 import { saveFile } from "../host";
 import { isActive, latest, useJob } from "../jobs";
 import { fixed } from "../pose";
@@ -98,13 +106,13 @@ export function AnalyzePage(props: {
         ))}
       </div>
       <div hidden={tool !== "motors"}>
-        <MotorTool active={props.active && tool === "motors"} />
+        <MotorTool active={props.active && tool === "motors"} jobs={jobs} />
       </div>
       <div hidden={tool !== "drift"}>
-        <DriftTool robots={robots} robot={robot} onRobot={props.onRobot} />
+        <DriftTool robots={robots} robot={robot} onRobot={props.onRobot} jobs={jobs} />
       </div>
       <div hidden={tool !== "odometry"}>
-        <OdometryTool robots={robots} robot={robot} onRobot={props.onRobot} />
+        <OdometryTool robots={robots} robot={robot} onRobot={props.onRobot} jobs={jobs} />
       </div>
       <div hidden={tool !== "mcl"}>
         <MclTool active={props.active && tool === "mcl"} workspace={props.workspace} runs={props.runs} logs={props.mclLogs} onLogs={props.onMclLogs} score={props.score} jobs={jobs} />
@@ -135,19 +143,47 @@ function useToolJob(kind: string, jobs: JobInfo[] | null, onPicked?: (job: JobIn
   return { ...job, picked };
 }
 
-function MotorTool(props: { active: boolean }) {
+/** What an analysis saves, as its command writes it: its charts as one picture (--out) and its
+ * samples as CSV (--csv). */
+function Downloads(props: { command: string; onPicture: () => void; onCsv: () => void; testid: string }) {
+  return (
+    <span className="downloads">
+      <button type="button" className="small" onClick={props.onPicture} title={`Save the charts as one PNG picture, as ${props.command} --out does`} data-testid={`${props.testid}-picture`}>
+        Save picture
+      </button>
+      <button type="button" className="small" onClick={props.onCsv} title={`Save every sample as ${props.command} --csv prints them`} data-testid={`${props.testid}-csv`}>
+        Download CSV
+      </button>
+    </span>
+  );
+}
+
+const saveCsv = (text: string, filename: string) => saveFile(new Blob([text], { type: "text/csv" }), filename);
+
+/** A job's robot, as its params name it (the workspace's path), by its file's name. */
+function robotOf(job: { params: Record<string, unknown> } | null): string {
+  const named = job?.params.robot_name;
+  return typeof named === "string" ? (named.split("/").at(-1) ?? named) : "";
+}
+
+function MotorTool(props: { active: boolean; jobs: JobInfo[] | null }) {
   const [cartridge, setCartridge] = useState("green");
   const [volts, setVolts] = useState("12.8");
+  const [points, setPoints] = useState("61");
   const [problem, setProblem] = useState<RunProblem | null>(null);
-  const job = useJob();
-  const run = async () => setProblem(await job.start({ kind: "motor_curves", cartridge: cartridge as "green" | "5.5w", supply_voltage: Number(volts) }));
-  const { start } = job;
+  const job = useToolJob("motor_curves", props.jobs);
+  const samples = Number(points);
+  const valid = Number(volts) >= 6 && Number(volts) <= 14 && Number.isInteger(samples) && samples >= 5 && samples <= 401;
+  const run = async () => setProblem(await job.start({ kind: "motor_curves", cartridge: cartridge as "green" | "5.5w", supply_voltage: Number(volts), points: samples }));
+  const { start, picked } = job;
   const shown = job.job;
   useEffect(() => {
-    if (props.active && !shown) start({ kind: "motor_curves" }).then(setProblem); // something to look at
-  }, [props.active, shown, start]);
+    if (props.active && picked === false && !shown) start({ kind: "motor_curves" }).then(setProblem); // something to look at
+  }, [props.active, picked, shown, start]);
   const result = shown?.state === "succeeded" ? (shown.result as unknown as MotorCurves) : null;
   const charts = useMemo(() => (result ? motorCharts(result) : []), [result]);
+  const box = useRef<HTMLDivElement>(null);
+  const named = (extension: string) => (result ? analysisFile(["motor-curves", result.cartridge, `${result.supply_voltage}V`], extension) : "");
   return (
     <section className="card">
       <div className="form-row">
@@ -165,7 +201,20 @@ function MotorTool(props: { active: boolean }) {
           <span>Battery (V)</span>
           <input type="number" min={6} max={14} step={0.1} value={volts} onChange={(e) => setVolts(e.target.value)} />
         </label>
-        <button type="button" className="primary" onClick={run} disabled={isActive(shown?.state) || !(Number(volts) >= 6 && Number(volts) <= 14)} data-testid="run-motors">
+        <label className="field narrow-ish" title="How many speeds each command is measured at, from stalled to free running (--points)">
+          <span>Samples</span>
+          <input
+            type="number"
+            min={5}
+            max={401}
+            step={1}
+            value={points}
+            onChange={(e) => setPoints(e.target.value)}
+            aria-invalid={!(Number.isInteger(samples) && samples >= 5 && samples <= 401)}
+            data-testid="motor-points"
+          />
+        </label>
+        <button type="button" className="primary" onClick={run} disabled={isActive(shown?.state) || !valid} data-testid="run-motors">
           Show
         </button>
       </div>
@@ -173,11 +222,21 @@ function MotorTool(props: { active: boolean }) {
       {shown?.state !== "succeeded" && <JobStatus job={shown} onCancel={job.cancel} />}
       {result && (
         <>
-          <p className="muted small">
-            {result.cartridge === "5.5w" ? "The 5.5 W motor" : `A ${result.cartridge} cartridge`} at {result.supply_voltage} V: what <code>move_velocity</code> at full speed and{" "}
-            <code>move_voltage(12000)</code> give, from stalled to free running{result.cartridge === "5.5w" ? " (its drive is held to 8 V)" : ""}.
-          </p>
-          <div className="charts" data-testid="motor-charts">
+          <div className="result-head">
+            <p className="muted small" data-testid="motor-caption">
+              {result.cartridge === "5.5w" ? "The 5.5 W motor" : `A ${result.cartridge} cartridge`} at {result.supply_voltage} V: what <code>move_velocity</code> at full speed and{" "}
+              <code>move_voltage(12000)</code> give, from stalled to free running{result.cartridge === "5.5w" ? " (its drive is held to 8 V)" : ""}, at{" "}
+              {result.curves[0]?.speed_rpm.length ?? 0} speeds.
+            </p>
+            <span className="spacer" />
+            <Downloads
+              command="vexsim motor-curves"
+              onPicture={() => saveFigures(box.current, motorTitle(result), named("png"))}
+              onCsv={() => saveCsv(motorCsv(result), named("csv"))}
+              testid="motor"
+            />
+          </div>
+          <div className="charts" data-testid="motor-charts" ref={box}>
             {charts.map((c) => (
               <LineChart key={c.id} title={c.title} unit={c.unit} x={c.x} xUnit="rpm" series={c.series} digits={c.digits} refs={c.refs} sync="motor-curves" testid={`chart-${c.id}`} />
             ))}
@@ -207,13 +266,13 @@ function RobotSelect(props: { robots: { path: string; name: string; detail: stri
   );
 }
 
-function DriftTool(props: { robots: WorkspaceInfo["items"]; robot: string; onRobot: (path: string) => void }) {
+function DriftTool(props: { robots: WorkspaceInfo["items"]; robot: string; onRobot: (path: string) => void; jobs: JobInfo[] | null }) {
   const [left, setLeft] = useState("100");
   const [right, setRight] = useState("40");
   const [seconds, setSeconds] = useState("1.5");
   const [frictions, setFrictions] = useState("0.4, 0.2, 0.1");
   const [problem, setProblem] = useState<RunProblem | null>(null);
-  const job = useJob();
+  const job = useToolJob("drift", props.jobs);
   const differential = props.robots.filter(isDifferential);
   const robot = differential.some((r) => r.path === props.robot) ? props.robot : (differential[0]?.path ?? "");
   const mus = parseFrictions(frictions);
@@ -225,6 +284,9 @@ function DriftTool(props: { robots: WorkspaceInfo["items"]; robot: string; onRob
   const shown = job.job;
   const result = shown?.state === "succeeded" ? (shown.result as unknown as Drift) : null;
   const paths = useMemo(() => (result ? driftPaths(result) : []), [result]);
+  const box = useRef<HTMLDivElement>(null);
+  const ran = robotOf(shown);
+  const named = (extension: string) => analysisFile(["drift", ran || "robot"], extension);
   return (
     <section className="card">
       <div className="form-row">
@@ -252,49 +314,59 @@ function DriftTool(props: { robots: WorkspaceInfo["items"]; robot: string; onRob
       <ProblemBox problem={problem} />
       {shown?.state !== "succeeded" && <JobStatus job={shown} onCancel={job.cancel} />}
       {result && (
-        <div className="analysis">
-          <PathChart
-            title={`Left ${Math.round(result.left * 100)}%, right ${Math.round(result.right * 100)}% for ${result.seconds} s`}
-            paths={paths}
-            start={[0, 0]}
-            testid="drift-chart"
-            note={<p className="muted small">Solid: where the robot really went. Dashed: where its drive-encoder odometry thinks it went.</p>}
-          />
-          <table className="data" data-testid="drift-table">
-            <thead>
-              <tr>
-                <th>Roller friction</th>
-                <th className="num">Ends at (in)</th>
-                <th className="num">Odometry off by (in)</th>
-              </tr>
-            </thead>
-            <tbody>
-              {result.runs.map((run) => {
-                const end = run.true.at(-1) ?? [0, 0];
-                return (
-                  <tr key={run.lateral_mu}>
-                    <td>{run.lateral_mu}</td>
-                    <td className="num">
-                      {fixed(end[0], 1)}, {fixed(end[1], 1)}
-                    </td>
-                    <td className="num">{fixed(run.final_error_in, 1)}</td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+        <>
+          <div className="result-head">
+            <p className="muted small" data-testid="drift-caption">
+              {ran ? `${ran}: ` : ""}an arc at left {Math.round(result.left * 100)}% and right {Math.round(result.right * 100)}% of top speed for {result.seconds} s, at each roller
+              friction.
+            </p>
+            <span className="spacer" />
+            <Downloads command="vexsim drift" onPicture={() => saveFigures(box.current, driftTitle(result), named("png"))} onCsv={() => saveCsv(driftCsv(result), named("csv"))} testid="drift" />
+          </div>
+          <div className="analysis" ref={box}>
+            <PathChart
+              title={`Left ${Math.round(result.left * 100)}%, right ${Math.round(result.right * 100)}% for ${result.seconds} s`}
+              paths={paths}
+              start={[0, 0]}
+              testid="drift-chart"
+              note={<p className="muted small">Solid: where the robot really went. Dashed: where its drive-encoder odometry thinks it went.</p>}
+            />
+            <table className="data" data-testid="drift-table">
+              <thead>
+                <tr>
+                  <th>Roller friction</th>
+                  <th className="num">Ends at (in)</th>
+                  <th className="num">Odometry off by (in)</th>
+                </tr>
+              </thead>
+              <tbody>
+                {result.runs.map((run) => {
+                  const end = run.true.at(-1) ?? [0, 0];
+                  return (
+                    <tr key={run.lateral_mu}>
+                      <td>{run.lateral_mu}</td>
+                      <td className="num">
+                        {fixed(end[0], 1)}, {fixed(end[1], 1)}
+                      </td>
+                      <td className="num">{fixed(run.final_error_in, 1)}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </>
       )}
     </section>
   );
 }
 
-function OdometryTool(props: { robots: WorkspaceInfo["items"]; robot: string; onRobot: (path: string) => void }) {
+function OdometryTool(props: { robots: WorkspaceInfo["items"]; robot: string; onRobot: (path: string) => void; jobs: JobInfo[] | null }) {
   const [script, setScript] = useState<"gentle" | "aggressive">("aggressive");
   const [noise, setNoise] = useState("");
   const [seed, setSeed] = useState("0");
   const [problem, setProblem] = useState<RunProblem | null>(null);
-  const job = useJob();
+  const job = useToolJob("odometry", props.jobs);
   const robot = props.robot;
   const run = async () =>
     setProblem(await job.start({ kind: "odometry", robot, script, noise: (noise || null) as "ideal" | null, seed: Math.max(0, Math.floor(Number(seed) || 0)) }));
@@ -302,6 +374,9 @@ function OdometryTool(props: { robots: WorkspaceInfo["items"]; robot: string; on
   const result = shown?.state === "succeeded" ? (shown.result as unknown as Odometry) : null;
   const paths = useMemo(() => (result ? odometryPaths(result) : []), [result]);
   const charts = useMemo(() => (result ? odometryCharts(result) : []), [result]);
+  const box = useRef<HTMLDivElement>(null);
+  const ran = robotOf(shown);
+  const named = (extension: string) => (result ? analysisFile(["odometry", ran || "robot", result.script, `seed${result.seed}`], extension) : "");
   return (
     <section className="card">
       <div className="form-row">
@@ -334,7 +409,19 @@ function OdometryTool(props: { robots: WorkspaceInfo["items"]; robot: string; on
       {shown?.state !== "succeeded" && <JobStatus job={shown} onCancel={job.cancel} />}
       {result && (
         <>
-          <div className="analysis">
+          <div className="result-head">
+            <p className="muted small" data-testid="odometry-caption">
+              {ran ? `${ran}: ` : ""}the {result.script} drive, {result.noise ?? "configured"} sensor noise, seed {result.seed}.
+            </p>
+            <span className="spacer" />
+            <Downloads
+              command="vexsim odometry"
+              onPicture={() => saveFigures(box.current, odometryTitle(result), named("png"))}
+              onCsv={() => saveCsv(odometryCsv(result), named("csv"))}
+              testid="odometry"
+            />
+          </div>
+          <div className="analysis" ref={box}>
             <PathChart title="Where it went, and where each localizer thinks it went" paths={paths} start={[result.truth[0][0], result.truth[0][1]]} testid="odometry-chart" />
             <div className="charts one">
               {charts.map((c) => (
