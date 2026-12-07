@@ -509,15 +509,15 @@ function MclTool(props: {
   const toggle = (path: string) => onLogs(logs.includes(path) ? logs.filter((p) => p !== path) : [...logs, path]);
   const score = async (paths: string[], at: number) => setProblem(await start({ kind: "mcl_stats", logs: paths, stack_face: at }));
 
-  // the log bar's Statistics: its log, scored at once
+  // the log bar's Statistics: its log, scored at once (with the wall stacks' face set here)
   const handled = useRef(0);
   const request = props.score;
+  const usedFace = faceOk ? stackFace : Number(STACK_FACE);
   useEffect(() => {
     if (!request || request.id === handled.current) return;
     handled.current = request.id;
-    void start({ kind: "mcl_stats", logs: request.logs, stack_face: Number(STACK_FACE) }).then(setProblem);
-    setFace(STACK_FACE);
-  }, [request, start]);
+    void start({ kind: "mcl_stats", logs: request.logs, stack_face: usedFace }).then(setProblem);
+  }, [request, start, usedFace]);
 
   const box = useScrollFocus<HTMLDivElement>();
   const result = shown?.state === "succeeded" ? (shown.result as unknown as MclStats) : null;
