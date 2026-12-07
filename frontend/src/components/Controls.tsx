@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { formatTime } from "../pose";
 import type { SessionState } from "../protocol";
 import type { SessionStore } from "../session";
@@ -9,9 +9,11 @@ import { ItemMenu } from "./ItemMenu";
 export const STEP_MS = 10; // Step, and .: simulated time at a time, while paused
 export const TICK_MS = 1; // Shift+. (>): one tick of the physics, as the pygame viewer's . steps
 
-/** How far a key steps a paused run (ms): . 10 ms, Shift+. (>) one tick; null for another key. */
-export function stepOf(key: string): number | null {
-  return key === "." ? STEP_MS : key === ">" ? TICK_MS : null;
+/** How far a key steps a paused run (ms): . 10 ms, Shift+. one tick (> on most keyboards, : on
+ * some: the . key with Shift, whatever it types); null for another key. */
+export function stepOf(event: { key: string; code?: string; shiftKey?: boolean }): number | null {
+  if (event.key === ">" || (event.shiftKey && event.code === "Period")) return TICK_MS;
+  return event.key === "." ? STEP_MS : null;
 }
 
 export const SPEEDS = [0.1, 0.25, 0.5, 1, 2, 4, 8, 0]; // 0 = as fast as possible
@@ -46,6 +48,9 @@ export function Controls(props: {
   const canRestart = state !== null && state !== "building" && state !== "starting";
   const frame = store?.frame ?? null;
   const [stepping, setStepping] = useState<{ x: number; y: number } | null>(null); // the Step menu, where it's open
+  useEffect(() => {
+    if (!paused) setStepping(null); // (it steps a paused run: gone when the run goes on)
+  }, [paused]);
   const steps: MenuAction[] = [
     { label: `${STEP_MS} ms`, testid: "step-10", title: "Advance 10 ms of simulated time (.)", run: () => store?.send({ cmd: "step", ms: STEP_MS }) },
     {

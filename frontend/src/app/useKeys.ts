@@ -5,7 +5,7 @@
 
 import type { Dispatch, SetStateAction } from "react";
 import { useEffect } from "react";
-import { SPEEDS, STEP_MS, stepOf } from "../components/Controls";
+import { SPEEDS, stepOf } from "../components/Controls";
 import type { Layers } from "../draw";
 import type { Playhead } from "../playhead";
 import type { SessionState } from "../protocol";
@@ -60,9 +60,13 @@ export function useKeys(deps: {
           break;
         case ".":
         case ">": // (Shift+.: one tick of the physics, as the pygame viewer's . steps)
-          if (state === "paused") store?.send({ cmd: "step", ms: stepOf(event.key) ?? STEP_MS });
+        case ":": {
+          // (: is Shift+. on some keyboards, and Shift+; on others: stepOf tells them apart)
+          const ms = stepOf(event);
+          if (state === "paused" && ms !== null) store?.send({ cmd: "step", ms });
           else if (scrubbing && event.key === ".") seekBy(0.05);
           break;
+        }
         case ",":
           if (scrubbing) seekBy(-0.05);
           break;
