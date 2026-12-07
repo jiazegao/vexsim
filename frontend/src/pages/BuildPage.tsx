@@ -22,6 +22,7 @@ export function BuildPage(props: {
   project: string | null;
   onProject: (path: string) => void;
   rescans: number; // the folder was read again: so are the routines shown
+  unsavedRoutes: readonly string[]; // routes with changes not saved, in the maker
   onExported: () => void; // a project's routes were written into it as routines
 }) {
   const projects = useMemo(() => props.workspace?.items.filter((i) => i.kind === "project") ?? [], [props.workspace]);
@@ -208,7 +209,7 @@ export function BuildPage(props: {
         )}
       </section>
       <Toolchain preferences={preferences} />
-      {exporting && <ExportDialog project={exporting} onClose={() => setExporting(null)} onExported={props.onExported} />}
+      {exporting && <ExportDialog project={exporting} unsaved={props.unsavedRoutes} onClose={() => setExporting(null)} onExported={props.onExported} />}
     </div>
   );
 }

@@ -108,6 +108,8 @@ export function App() {
   const { realLog, openRealLog } = log;
   const editors = useEditors({ ws, setForm, setPage });
   const { openConfig, openRoute, openConfigs, unsaved } = editors;
+  // routes with changes not saved, in the maker: an export reads their files as last saved
+  const unsavedRoutes = useMemo(() => editors.openRoutes.filter((path) => unsaved[path]), [editors.openRoutes, unsaved]);
   const { setArrived, goRef, restoreRef } = useAddress({ page, setPage, calibration, setCalibration, guide, setGuide, workspace, configurations, setForm, runs, openConfig, openRoute });
 
   useEffect(() => {
@@ -499,6 +501,7 @@ export function App() {
                   onSaved={() => info && scan(info, false)}
                   onWatch={watchRoute}
                   onOpen={editors.routeCreated}
+                  unsavedRoutes={unsavedRoutes}
                 />
               ) : (
                 <ConfigEditor
@@ -557,7 +560,16 @@ export function App() {
             )}
             {visited.includes("build") && (
               <div className="pagebox" hidden={page !== "build"}>
-                <BuildPage workspace={workspace} root={root} editor={editor} project={buildProject} onProject={setBuildProject} rescans={ws.rescans} onExported={() => info && scan(info, false)} />
+                <BuildPage
+                  workspace={workspace}
+                  root={root}
+                  editor={editor}
+                  project={buildProject}
+                  onProject={setBuildProject}
+                  rescans={ws.rescans}
+                  unsavedRoutes={unsavedRoutes}
+                  onExported={() => info && scan(info, false)}
+                />
               </div>
             )}
             {visited.includes("guide") && (
@@ -591,7 +603,7 @@ export function App() {
           onClose={() => editors.setNewRobot(false)}
         />
       )}
-      {exportingProject && <ExportDialog project={exportingProject} onClose={() => setExportingProject(null)} onExported={() => info && scan(info, false)} />}
+      {exportingProject && <ExportDialog project={exportingProject} unsaved={unsavedRoutes} onClose={() => setExportingProject(null)} onExported={() => info && scan(info, false)} />}
     </div>
   );
 }

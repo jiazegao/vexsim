@@ -47,6 +47,7 @@ export function RouteEditor(props: {
   onSaved: (path: string) => void;
   onWatch: (path: string) => void; // run it on the Simulate page
   onOpen: (path: string) => void; // a route made from this one (a mirrored copy)
+  unsavedRoutes: readonly string[]; // routes with changes not saved, in their tabs (an export reads the files)
 }) {
   const { path } = props;
   const [file, setFile] = useState<RouteFile | null>(null);
@@ -667,7 +668,10 @@ export function RouteEditor(props: {
           onSave={() => simulated && saveRun(simulated)}
         />
       )}
-      {exporting && shown?.project && <ExportDialog project={shown.project} onClose={() => setExporting(false)} onExported={exported} />}
+      {exporting && shown?.project && (
+        // (this route was saved first: the list may not know it yet)
+        <ExportDialog project={shown.project} unsaved={props.unsavedRoutes.filter((other) => other !== path)} onClose={() => setExporting(false)} onExported={exported} />
+      )}
       <div className="editor-foot">
         <ul className="config-problems" data-testid="route-problems">
           {issues.length === 0 ? (

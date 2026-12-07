@@ -462,6 +462,45 @@ test("exports a project's routes from its row on the Build page and from its men
   }
 });
 
+test("says which routes an export takes as last saved: those with changes not saved in the maker", async ({ page }) => {
+  const route = `${PROJECT}/routes/left_start.yaml`;
+  const file = resolve(WORKSPACE, route);
+  const original = readFileSync(file, "utf-8");
+  const note = "routes/left_start.yaml has changes not saved: it's exported as it was last saved. Save it first to export them.";
+  try {
+    // a change in the maker, not saved
+    await page.getByTestId(`item-${route}`).click({ button: "right" });
+    await page.getByTestId(`edit-${route}`).click();
+    const editor = page.locator('[data-testid="route-editor"]:not([hidden])');
+    await expect(editor).toHaveAttribute("data-path", route);
+    await editor.getByTestId("route-name").fill("Left start, changed");
+    await editor.getByTestId("route-name").press("Enter");
+    await expect(editor.getByTestId("route-state")).toContainText("unsaved changes");
+
+    // the project's Export routes…, from its menu in the list and from its row on the Build page
+    const dialog = page.getByTestId("export-dialog");
+    await page.getByTestId(`menu-${PROJECT}`).click();
+    await page.getByTestId(`export-routes-${PROJECT}`).click();
+    await expect(dialog.getByTestId("export-unsaved")).toHaveText(note);
+    await dialog.getByTestId("export-close").click();
+    await page.getByTestId("page-build").click();
+    await page.getByTestId("build-page").getByTestId(`build-export-${PROJECT}`).click();
+    await expect(dialog.getByTestId("export-unsaved")).toHaveText(note);
+    await dialog.getByTestId("export-close").click();
+    expect(readFileSync(file, "utf-8")).toBe(original); // (nothing saved)
+
+    // the maker's own Export… saves it first: nothing to say
+    await page.getByTestId(`page-${route}`).click();
+    await editor.getByTestId("export").click();
+    await expect(dialog.getByTestId("export-routines")).toBeVisible();
+    await expect(dialog.getByTestId("export-unsaved")).toHaveCount(0);
+    expect(readFileSync(file, "utf-8")).toContain("Left start, changed");
+    await dialog.getByTestId("export-close").click();
+  } finally {
+    writeFileSync(file, original);
+  }
+});
+
 test("keeps this computer's toolchain: a compiler checked before it's saved, the physics step, and builds with parallel compiles", async ({ page }) => {
   test.setTimeout(300_000);
   await page.getByTestId("page-build").click();

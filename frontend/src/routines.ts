@@ -34,3 +34,19 @@ export function routineTitle(routine: RoutineInfo): string {
 export function routeProject(route: string): string {
   return route.split("/").slice(0, -2).join("/") || ".";
 }
+
+/** Of the routes with changes not saved (workspace paths), the project's, as it names them
+ * (routes/left.yaml). */
+export function unsavedRoutes(project: string, unsaved: readonly string[]): string[] {
+  const prefix = project === "." || project === "" ? "" : `${project}/`;
+  return unsaved.filter((path) => routeProject(path) === (project || ".")).map((path) => path.slice(prefix.length));
+}
+
+/** What an export of the project's routes does with those that have changes not saved: it
+ * reads their files, so it writes them as they were last saved. "" for none. */
+export function unsavedNote(routes: readonly string[]): string {
+  if (routes.length === 0) return "";
+  if (routes.length === 1) return `${routes[0]} has changes not saved: it's exported as it was last saved. Save it first to export them.`;
+  const names = `${routes.slice(0, -1).join(", ")} and ${routes.at(-1)}`;
+  return `${names} have changes not saved: they're exported as they were last saved. Save them first to export the changes.`;
+}

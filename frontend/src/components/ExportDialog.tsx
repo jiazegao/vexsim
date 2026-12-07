@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import type { RoutesExport } from "../protocol";
-import { plain } from "../routines";
+import { plain, unsavedNote, unsavedRoutes } from "../routines";
 
 const STATES: Record<string, string> = { new: "new", changed: "changes", unchanged: "as it is" };
 
@@ -14,8 +14,10 @@ export function exportedText(done: RoutesExport): string {
 
 /** "Export…": a project's routes written into it as routines. First what it would write (each
  * file new, changed or as it is, with the change), then, on Export, written: only the files
- * that change. Once written it says what it did, unless `onExported` closes it. */
-export function ExportDialog(props: { project: string; onClose: () => void; onExported: (done: RoutesExport) => void }) {
+ * that change. Once written it says what it did, unless `onExported` closes it. It reads the
+ * routes' files: of `unsaved` (routes with changes not saved, in their tabs), it names the
+ * project's. */
+export function ExportDialog(props: { project: string; unsaved: readonly string[]; onClose: () => void; onExported: (done: RoutesExport) => void }) {
   const [plan, setPlan] = useState<RoutesExport | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -33,6 +35,7 @@ export function ExportDialog(props: { project: string; onClose: () => void; onEx
     };
   }, [props.project]);
   const changes = plan?.files.some((f) => f.state !== "unchanged") ?? false;
+  const notSaved = unsavedNote(unsavedRoutes(props.project, props.unsaved));
   const write = async () => {
     setBusy(true);
     setError(null);
@@ -70,6 +73,11 @@ export function ExportDialog(props: { project: string; onClose: () => void; onEx
           Each of the project's routes becomes a routine, for the robot: in <code>src/vexsim_autons.cpp</code>, which vexsim writes whole, declared in <code>include/custom/auton.hpp</code>, where vexsim's routine list and the team's
           selector can call it. Each step is the call the route made, so the routine drives as the route did.
         </p>
+        {notSaved && (
+          <p className="small warning-text" data-testid="export-unsaved">
+            {notSaved}
+          </p>
+        )}
         {!plan && !error && <p className="muted small">Looking at the project…</p>}
         {plan && (
           <>
