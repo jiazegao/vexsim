@@ -164,6 +164,38 @@ def test_logs_framed_in_a_terminal_are_collected_over_usb(tmp_path):
     assert all((session.runs_dir / r.file).is_file() for r in added)
 
 
+def test_collecting_over_usb_runs_the_pros_cli_vexsim_pros_names(tmp_path, monkeypatch):
+    """Where `pros` isn't on PATH (an app started from a shortcut, say), VEXSIM_PROS names the
+    PROS CLI: one program, run as `<it> terminal`, with no shell. The app's Toolchain card sets
+    it; one that isn't there says how to name another."""
+    ran: list[list[str]] = []
+
+    class Terminal:  # a terminal with nothing to say
+        stdout = iter(())
+
+        def terminate(self) -> None:
+            pass
+
+    def popen(command, **kwargs):
+        ran.append(command)
+        return Terminal()
+
+    monkeypatch.setattr(sessions.subprocess, "Popen", popen)
+    session = Session.open(tmp_path / "session")
+    monkeypatch.setenv("VEXSIM_PROS", "/opt/pros cli/pros")
+    assert sessions.from_usb(session) == []
+    monkeypatch.delenv("VEXSIM_PROS")
+    sessions.from_usb(session)
+    assert ran == [["/opt/pros cli/pros", "terminal"], ["pros", "terminal"]]
+
+    def missing(command, **kwargs):
+        raise FileNotFoundError(2, "No such file or directory")
+
+    monkeypatch.setattr(sessions.subprocess, "Popen", missing)
+    with pytest.raises(OSError, match="couldn't run pros terminal: .* name it: VEXSIM_PROS"):
+        sessions.from_usb(session)
+
+
 def test_the_card_is_the_mounted_drive_with_vexsims_logs(tmp_path, monkeypatch):
     empty, with_logs = tmp_path / "USB", tmp_path / "V5 card"
     empty.mkdir()

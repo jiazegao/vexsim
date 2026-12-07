@@ -27,6 +27,16 @@ def robot_data():
     return copy.deepcopy(_EXAMPLE_DATA)
 
 
+@pytest.fixture(autouse=True, scope="session")
+def _user_dir(tmp_path_factory):
+    """vexsim's folder for this user (the preferences the app's server reads and saves,
+    vexsim.app.preferences) is one of the tests' own: no test reads or writes the real one."""
+    patch = pytest.MonkeyPatch()
+    patch.setenv("VEXSIM_USER_DIR", str(tmp_path_factory.mktemp("user")))
+    yield
+    patch.undo()
+
+
 @contextmanager
 def using_cache(path: Path):
     old = os.environ.get("VEXSIM_CACHE_DIR")

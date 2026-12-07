@@ -459,3 +459,51 @@ test("exports a project's routes from its row on the Build page and from its men
     if (existsSync(generated)) rmSync(generated);
   }
 });
+
+test("keeps this computer's toolchain: a compiler checked before it's saved, the physics step, and builds with parallel compiles", async ({ page }) => {
+  test.setTimeout(300_000);
+  await page.getByTestId("page-build").click();
+  const build = page.getByTestId("build-page");
+  const card = page.getByTestId("toolchain");
+  try {
+    // nothing set: vexsim as it is, each box saying what it does left empty, and its variable
+    await expect(card.getByTestId("pref-cxx")).toHaveValue("");
+    await expect(card.getByTestId("pref-cxx")).toHaveAttribute("placeholder", "g++ on PATH (on Windows, MSYS2's)");
+    await expect(card.getByTestId("pref-cxx-by")).toHaveText("VEXSIM_CXX");
+    await expect(card.getByTestId("pref-save")).toBeDisabled();
+
+    // a compiler that isn't there: the check says so before it's saved, and it isn't saved
+    await card.getByTestId("pref-cxx").fill("no-such-g++");
+    await expect(page.getByTestId("doctor-which")).toHaveText("no-such-g++, as Toolchain below has it (saved or not)");
+    await page.getByTestId("doctor").click();
+    await expect(page.getByTestId("doctor-lines")).toContainText("compiler not found: no-such-g++", { timeout: 60_000 });
+    await card.getByTestId("pref-save").click();
+    await expect(card.getByTestId("pref-notice")).toContainText("Not saved: Compiler: no-such-g++ isn't a program on PATH or a file");
+
+    // g++ itself, and the Python step: saved for the builds and runs from now on, and kept
+    await card.getByTestId("pref-cxx").fill("g++");
+    await card.getByTestId("pref-step").selectOption("python");
+    await card.getByTestId("pref-save").click();
+    await expect(card.getByTestId("pref-notice")).toHaveText("Saved: the builds, runs and jobs started from now on use them.");
+    await expect(card.getByTestId("pref-save")).toBeDisabled();
+    expect((await (await page.request.get("/api/preferences")).json()).saved).toMatchObject({ cxx: "g++", step: "python" });
+    await page.reload();
+    await page.getByTestId("page-build").click();
+    await expect(card.getByTestId("pref-cxx")).toHaveValue("g++");
+    await expect(card.getByTestId("pref-step")).toHaveValue("python");
+    await page.getByTestId("doctor").click(); // the check checks it, and finds it
+    await expect(page.getByTestId("doctor-lines").locator("li.ok").first()).toContainText("compiler", { timeout: 120_000 });
+
+    // a build with two parallel compiles (vexsim build --jobs 2); a number that isn't one says so
+    await build.getByTestId("build-jobs").fill("2");
+    const asked = nextJob(page);
+    await build.getByTestId("build-examples/pros_projects/minimal_pros4").click();
+    expect(await asked).toMatchObject({ kind: "build", project: "examples/pros_projects/minimal_pros4", workers: 2 });
+    await expect(build.getByTestId("build-result")).toBeVisible({ timeout: 120_000 });
+    await build.getByTestId("build-jobs").fill("0");
+    await build.getByTestId("build-examples/pros_projects/minimal_pros4").click();
+    await expect(build.getByRole("alert")).toContainText("Parallel compiles is a whole number from 1 to 64");
+  } finally {
+    await page.request.put("/api/preferences", { data: {} });
+  }
+});

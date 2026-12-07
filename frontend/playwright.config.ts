@@ -18,6 +18,8 @@ import { defineConfig, devices } from "@playwright/test";
 //
 // The three servers listen on VEXSIM_E2E_PORT and the two ports after it (default 8653), and
 // with another port their folders are named for it, so two checkouts can run these tests at once.
+// Their user's folder (the Build page's Toolchain settings) is USER, emptied before the tests,
+// not the real user's.
 const BASE = Number(process.env.VEXSIM_E2E_PORT ?? 8653);
 const SUFFIX = BASE === 8653 ? "" : `-${BASE}`;
 export const PORT = BASE;
@@ -32,6 +34,7 @@ export const FBLIB_PORT = BASE + 2;
 export const FBLIB_URL = `http://127.0.0.1:${FBLIB_PORT}`;
 export const FBLIB_RUNS = join(tmpdir(), `vexsim-e2e-fblib-runs${SUFFIX}`);
 export const FBLIB_RESULTS = join(tmpdir(), `vexsim-e2e-fblib-results${SUFFIX}`);
+export const USER = join(tmpdir(), `vexsim-e2e-user${SUFFIX}`);
 const python = process.env.VEXSIM_PYTHON ?? "python";
 mkdirSync(NEW, { recursive: true }); // there for its server to open (e2e/setup.ts empties it)
 
@@ -57,7 +60,7 @@ export default defineConfig({
       reuseExistingServer: false,
       timeout: 60_000,
       stdout: "pipe",
-      env: { VEXSIM_RUNS_DIR: RUNS, VEXSIM_RESULTS_DIR: RESULTS },
+      env: { VEXSIM_RUNS_DIR: RUNS, VEXSIM_RESULTS_DIR: RESULTS, VEXSIM_USER_DIR: USER },
     },
     {
       // its runs and results are its own (in the folder's .vexsim), as a team's are
@@ -66,6 +69,7 @@ export default defineConfig({
       reuseExistingServer: false,
       timeout: 60_000,
       stdout: "pipe",
+      env: { VEXSIM_USER_DIR: USER },
     },
     ...(FBLIB
       ? [
@@ -75,7 +79,7 @@ export default defineConfig({
             reuseExistingServer: false,
             timeout: 60_000,
             stdout: "pipe" as const,
-            env: { VEXSIM_RUNS_DIR: FBLIB_RUNS, VEXSIM_RESULTS_DIR: FBLIB_RESULTS },
+            env: { VEXSIM_RUNS_DIR: FBLIB_RUNS, VEXSIM_RESULTS_DIR: FBLIB_RESULTS, VEXSIM_USER_DIR: USER },
           },
         ]
       : []),

@@ -17,6 +17,7 @@ from vexsim.app import results
 from vexsim.app.benchmarks import describe_scenario
 from vexsim.app.jobs import JobManager
 from vexsim.app.launch import read_configurations
+from vexsim.app.preferences import Preferences, program
 from vexsim.app.runfiles import run_files
 from vexsim.app.runspec import (
     Prepared,
@@ -78,6 +79,9 @@ class UIServer:
         self._closing = threading.Event()
         self._watcher: threading.Thread | None = None  # looks at watched runs' files
         self.saving = threading.Lock()  # one config save at a time
+        # this computer's settings for builds and runs, set in this process's environment
+        # (where every job and run inherits them) before anything is built
+        self.preferences = Preferences()
         self.jobs.add_listener(self._on_job)
 
     def info(self) -> AppInfo:
@@ -206,16 +210,19 @@ class UIServer:
         debug: bool = False,
         route: list[str] | None = None,
         route_library: str = "lemlib",
+        workers: int | None = None,
     ):
         """Build a PROS project (or join its build already running); ``route``: a route
         build, with the team's functions from these headers, its runner ``route_library``'s
-        (``runspec.build_options``)."""
+        (``runspec.build_options``); ``workers``: parallel compiles (None: one per core)."""
         title, key = f"Build {project.name}" + (" (debug)" if debug else ""), f"build:{project}"
         params: dict = {"project": str(project), "debug": debug}
         if route is not None:
             title += " for a route"
             key += f":route:{route_library}:" + "|".join(route)
             params.update(route=route, route_library=route_library)
+        if workers:
+            params["workers"] = workers
         return self.jobs.submit("build", params, title=title, key=key)
 
     def submit_job(self, request):
@@ -228,9 +235,12 @@ class UIServer:
             project = ws.path(request.project)
             if not (project / "project.pros").is_file() and not (project / "src").is_dir():
                 raise ValueError(f"{request.project} isn't a PROS project")
-            return self.submit_build(project, request.debug)
-        if kind == "doctor":
-            return self.jobs.submit("doctor", {}, title="Check the compiler", key="doctor")
+            return self.submit_build(project, request.debug, workers=request.workers)
+        if kind == "doctor":  # (the g++ named is run, as vexsim doctor --cxx runs it: no shell)
+            cxx = program(request.cxx or "", "Compiler", found=False)
+            title = f"Check the compiler: {cxx}" if cxx else "Check the compiler"
+            key = f"doctor:{cxx}"  # (a check of the same g++ that's going is joined)
+            return self.jobs.submit("doctor", {"cxx": cxx or None}, title=title, key=key)
         params = request.model_dump(exclude={"kind"})
         if kind == "motor_curves":
             title = f"Motor curves: {request.cartridge} at {request.supply_voltage:g} V"

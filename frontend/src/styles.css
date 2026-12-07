@@ -3131,6 +3131,36 @@ ol.steps {
   margin-top: 6px;
 }
 
+/* the Build page's Toolchain card: a setting a row, its environment variable beside it */
+.toolchain {
+  display: grid;
+  gap: 6px;
+  margin: 8px 0 10px;
+}
+
+.toolchain-row {
+  display: grid;
+  grid-template-columns: 130px minmax(0, 1fr) minmax(0, 190px);
+  align-items: center;
+  gap: 4px 10px;
+}
+
+.toolchain-label {
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.toolchain-row input[readonly] {
+  color: var(--text-secondary);
+  background: var(--surface-1);
+}
+
+@media (max-width: 720px) {
+  .toolchain-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 /* a PROS project's routines, under its row on the Build page */
 .project-routines > td {
   padding: 6px 0 12px 16px;

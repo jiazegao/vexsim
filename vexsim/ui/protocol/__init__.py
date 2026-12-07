@@ -113,6 +113,7 @@ from vexsim.ui.protocol.jobs import (
     StartJob,
     SweepJob,
 )
+from vexsim.ui.protocol.preferences import Preferences, PreferencesInfo
 from vexsim.ui.protocol.registry import (
     ALIASES,
     MODELS,
@@ -461,6 +462,8 @@ __all__ = [
     "ExportedRoutine",
     "ExportedFile",
     "RoutesExport",
+    "Preferences",
+    "PreferencesInfo",
     "MODELS",
     "ALIASES",
     "RESPONSES",

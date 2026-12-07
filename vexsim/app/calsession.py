@@ -268,7 +268,8 @@ def collect_logs(folder: Path, source: Path | None) -> dict:
 def usb_job(params: dict, report: Report) -> dict:
     """Collect over USB (no card in the brain): ``pros terminal`` (or ``command``) until the
     job is stopped, each log the program prints added to the session as it ends. Params:
-    ``session`` (absolute), ``command``."""
+    ``session`` (absolute), ``command``. The app's requests name no command: its ``pros`` is
+    ``$VEXSIM_PROS`` where the user's settings (vexsim.app.preferences) name one."""
     from vexsim.calibration.session import Session, from_usb
 
     session = Session.open(params["session"])

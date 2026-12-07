@@ -114,11 +114,13 @@ export interface BuildJob {
   kind: "build";
   project: string;
   debug?: boolean;
+  workers?: number | null;
 }
 
 /** `vexsim doctor`: is there a compiler that builds and runs PROS projects? */
 export interface DoctorJob {
   kind: "doctor";
+  cxx?: string | null;
 }
 
 /** `vexsim motor-curves`; its result is a `MotorCurves`. */
@@ -1891,6 +1893,24 @@ export interface AutonCheckResult {
 export interface ConfigOverridesRequest {
   text: string;
   values: Record<string, number>;
+}
+
+/** The user's settings for builds and runs on this computer (`PUT /api/preferences`), each the value of an environment variable vexsim reads; "" leaves it to vexsim. */
+export interface Preferences {
+  cxx?: string;
+  lemlib_source?: string;
+  lemlib_version?: string;
+  step?: "" | "python" | "compiled";
+  pros?: string;
+}
+
+/** The settings (`GET /api/preferences`, and the answer to a save): as saved, and those an environment variable set before vexsim started, which win over what's saved. A setting that isn't right (a compiler that isn't there, say) is an answer too, not an error: the save says why it saved nothing (`problem`). */
+export interface PreferencesInfo {
+  saved: Preferences;
+  environment: Record<string, string>;
+  variables: Record<string, string>;
+  file: string;
+  problem?: string | null;
 }
 
 export interface ConsoleMessage {

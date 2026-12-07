@@ -4,11 +4,13 @@ import { JobStatus } from "../components/JobPanel";
 import { Lines, Problems } from "../components/ConsolePanel";
 import { ExportDialog } from "../components/ExportDialog";
 import { RoutinesView } from "../components/RoutinesView";
+import { Toolchain, usePreferences } from "../components/Toolchain";
 import { isActive, latest, useJob } from "../jobs";
 import type { Editor } from "../problems";
 import { compilerProblems, shortPath } from "../problems";
 import type { WorkspaceInfo } from "../protocol";
 import { routeProject } from "../routines";
+import { compilerToCheck, parallelCompiles } from "../toolchain";
 
 /** `vexsim build`, `vexsim doctor` and `vexsim routines`: the workspace's PROS projects, built
  * (or built for a debugger), with their errors as links, each one's routines, and its routes
@@ -28,6 +30,8 @@ export function BuildPage(props: {
   const doctor = useJob();
   const building = isActive(build.job?.state);
   const [problem, setProblem] = useState<string | null>(null);
+  const [parallel, setParallel] = useState(""); // parallel compiles, as typed ("": one per core)
+  const preferences = usePreferences();
   const [shown, setShown] = useState<string[]>([]); // the projects whose routines are shown
   const [exporting, setExporting] = useState<string | null>(null); // the project whose routes are being exported
   const toggle = (project: string) => setShown((open) => (open.includes(project) ? open.filter((p) => p !== project) : [...open, project]));
@@ -49,9 +53,12 @@ export function BuildPage(props: {
 
   const start = async (project: string, debug: boolean) => {
     props.onProject(project);
-    const failed = await build.start({ kind: "build", project, debug });
+    const compiles = parallelCompiles(parallel);
+    if ("error" in compiles) return setProblem(compiles.error);
+    const failed = await build.start({ kind: "build", project, debug, workers: compiles.workers });
     setProblem(failed?.error ?? null);
   };
+  const named = compilerToCheck(preferences.info, preferences.draft); // the g++ the check checks
 
   const job = build.job;
   const builtProject = typeof job?.params.project === "string" ? job.params.project : null;
@@ -70,6 +77,12 @@ export function BuildPage(props: {
       </header>
       <section className="card">
         <h2>PROS projects</h2>
+        <div className="form-row">
+          <label className="field narrow-ish" title="How many files compile at once (vexsim build --jobs): fewer leave the computer freer while it builds">
+            <span>Parallel compiles</span>
+            <input inputMode="numeric" value={parallel} placeholder="one per core" onChange={(e) => setParallel(e.target.value)} data-testid="build-jobs" />
+          </label>
+        </div>
         {projects.length === 0 ? (
           <p className="muted">No PROS projects (folders with a project.pros) in this workspace.</p>
         ) : (
@@ -167,10 +180,13 @@ export function BuildPage(props: {
         <p className="muted">
           Is there a g++ that builds PROS projects for vexsim, and do they run? It compiles and runs a small test program. It also says which physics step the simulator takes: its own, compiled with the same g++ (faster), or the Python one.
         </p>
-        <div className="actions">
-          <button type="button" onClick={() => doctor.start({ kind: "doctor" })} disabled={isActive(doctor.job?.state)} data-testid="doctor">
+        <div className="actions actions-row">
+          <button type="button" onClick={() => doctor.start({ kind: "doctor", cxx: named })} disabled={isActive(doctor.job?.state)} data-testid="doctor">
             Check the compiler
           </button>
+          <span className="muted small" data-testid="doctor-which">
+            {named ? `${named}, as Toolchain below has it (saved or not)` : "the one builds use"}
+          </span>
         </div>
         {doctor.job && (
           <div className="stack">
@@ -191,6 +207,7 @@ export function BuildPage(props: {
           </div>
         )}
       </section>
+      <Toolchain preferences={preferences} />
       {exporting && <ExportDialog project={exporting} onClose={() => setExporting(null)} onExported={props.onExported} />}
     </div>
   );

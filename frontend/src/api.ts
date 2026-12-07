@@ -26,6 +26,8 @@ import type {
   NewRouteRequest,
   NothingToPlay,
   PassMarks,
+  Preferences,
+  PreferencesInfo,
   Preview,
   ProgramSettings,
   ProjectRoutines,
@@ -176,6 +178,11 @@ export const api = {
   routine: (robot: string, project: string, write = false) => orProblem<RoutinePlan>("/api/calibrate/routine", post({ robot, project, write })),
   setOverrides: (text: string, values: Record<string, number>) => request<ConfigPatched>("/api/config/overrides", post({ text, values })),
   configurations: () => request<RunConfigurations>("/api/configurations"),
+  /** This computer's settings for builds and runs (the compiler, LemLib, the physics step, the
+   * PROS CLI): as saved, and those an environment variable set before vexsim started. */
+  preferences: () => request<PreferencesInfo>("/api/preferences"),
+  /** Save them: the builds, jobs and runs the server starts from now on use them. */
+  savePreferences: (values: Preferences) => request<PreferencesInfo>("/api/preferences", { method: "PUT", body: JSON.stringify(values) }),
   runs: () => request<RunRecord[]>("/api/runs"),
   run: (id: string) => request<RunDetails>(`/api/runs/${encodeURIComponent(id)}`),
   tape: (id: string) => request<Tape>(`/api/runs/${encodeURIComponent(id)}/tape`),
