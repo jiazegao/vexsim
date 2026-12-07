@@ -104,7 +104,9 @@ def add_calibration(sub) -> None:
             "did, and the code's pose through the run against theirs. It passes when the end "
             "is within the pass marks (2 in and 2 degrees, or the team's in "
             ".vexsim/calibration.yaml: max_distance_in, max_heading_deg) and the run is "
-            "within the distance mark (RMS). The report and its plots go in --out."
+            "within the distance mark (RMS). The report and its plots go in --out, and the "
+            "check is kept with the app's (this folder's .vexsim/checks/), listed on its "
+            "Autonomous check tab."
         ),
     )
     auton.add_argument("robot", help="robot YAML file (as calibrated)")
