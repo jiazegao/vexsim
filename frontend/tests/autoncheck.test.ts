@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { fileBadge, loggerSays, wroteSays } from "../src/autoncheck";
 import type { ProjectLogger, RoutineFile } from "../src/protocol";
+import { parseEnv } from "../src/runform";
 
 function logger(states: RoutineFile["state"][], starts: boolean, project = "examples/pros_projects/auton"): ProjectLogger {
   const paths = [`${project}/include/vexsim_log.hpp`, `${project}/src/vexsim_log.cpp`];
@@ -37,5 +38,17 @@ describe("vexsim's logger in the competition code", () => {
       ]),
     ).toBe("Added: src/vexsim_log.cpp (updated).");
     expect(wroteSays([{ path: "a/include/vexsim_log.hpp", state: "same" }])).toBe("It was there already: nothing to write.");
+  });
+});
+
+describe("the program's environment, as the check takes it", () => {
+  it("reads KEY=VALUE lines as the run bar does", () => {
+    expect(parseEnv("VEXSIM_TRACKING=odom\n\n  VEXSIM_AUTON=Left 40  \nEMPTY=")).toEqual({ VEXSIM_TRACKING: "odom", VEXSIM_AUTON: "Left 40", EMPTY: "" });
+    expect(parseEnv("")).toEqual({});
+  });
+
+  it("says which line isn't one", () => {
+    expect(() => parseEnv("VEXSIM_TRACKING=odom\nodom")).toThrow('environment lines are KEY=VALUE, not "odom"');
+    expect(() => parseEnv("=odom")).toThrow('not "=odom"');
   });
 });

@@ -381,6 +381,7 @@ class AutonCheckResult(_Message):
 
     about: ResultAbout
     routine: str
+    env: dict[str, str] = {}  # the program's environment (none in a check from before 27.4)
     robot: str | None
     field: str | None
     program: str | None

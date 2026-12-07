@@ -614,9 +614,9 @@ def check_job(params: dict, report: Report) -> dict:
     """``vexsim calibration check-auton``, kept with the results (``AutonCheckResult``).
     Params: ``robot``, ``field``, ``program`` and ``logs`` (absolute), their workspace names
     (``robot_name``, ``field_name``, ``program_name``, ``log_names``), ``ends`` (each log's tape
-    marks), ``routine``, ``seeds``, ``max_distance_in`` and ``max_heading_deg`` (None: the
-    team's, or vexsim's), ``root`` (the workspace's), ``results`` (where results go),
-    ``workers``."""
+    marks), ``routine``, ``env`` (the program's), ``seeds``, ``max_distance_in`` and
+    ``max_heading_deg`` (None: the team's, or vexsim's), ``root`` (the workspace's),
+    ``results`` (where results go), ``workers``."""
     import shutil
 
     from vexsim.app import results
@@ -640,6 +640,7 @@ def check_job(params: dict, report: Report) -> dict:
             marks=marks,
             routine=params.get("routine") or None,
             seeds=seeds,
+            env=params.get("env") or None,
             workers=min(worker_count(params.get("workers")), seeds),
             say=report,
         )
@@ -675,6 +676,7 @@ def check_data(check, params: dict, folder: Path) -> dict:
     names = params.get("log_names") or [Path(p).name for p in params["logs"]]
     return {
         "routine": check.routine,
+        "env": dict(params.get("env") or {}),
         "robot": params.get("robot_name"),
         "field": params.get("field_name"),
         "program": params.get("program_name"),

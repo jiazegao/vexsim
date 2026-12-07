@@ -253,6 +253,7 @@ export interface CalibrationCheckJob {
   logs: string[];
   ends: string[];
   routine?: string | null;
+  env?: Record<string, string>;
   seeds?: number;
   max_distance_in?: number | null;
   max_heading_deg?: number | null;
@@ -1914,6 +1915,7 @@ export interface CheckSim {
 export interface AutonCheckResult {
   about: ResultAbout;
   routine: string;
+  env?: Record<string, string>;
   robot: string | null;
   field: string | null;
   program: string | null;

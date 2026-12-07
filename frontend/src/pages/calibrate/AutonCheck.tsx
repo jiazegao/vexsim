@@ -2,8 +2,9 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "../../api";
 import { JobStatus, ProblemBox, ResultList } from "../../components/JobPanel";
 import { isActive, latest, useJob } from "../../jobs";
-import type { AutonCheckResult, EndFound, PassMarks, ResultAbout, RunProblem, WorkspaceInfo } from "../../protocol";
+import type { AutonCheckResult, EndFound, PassMarks, ProjectRoutines, ResultAbout, RunProblem, WorkspaceInfo } from "../../protocol";
 import { when } from "../../recording";
+import { parseEnv } from "../../runform";
 import { LoggerBox } from "./LoggerBox";
 import { figure, NeedsMatplotlib } from "./SessionPanel";
 
@@ -76,6 +77,9 @@ export function AutonCheck(props: { workspace: WorkspaceInfo | null; robot: stri
   const [project, setProject] = useState("");
   const fieldPath = field || fields[0]?.path || "";
   const projectPath = project || projects.find((p) => p.detail.includes("LemLib"))?.path || projects[0]?.path || "";
+  const [routines, setRoutines] = useState<ProjectRoutines | null>(null);
+  const [routine, setRoutine] = useState(""); // "": as the logs name it
+  const [env, setEnv] = useState(""); // KEY=VALUE, a line each
   const [chosen, setChosen] = useState<string[]>([]);
   const [ends, setEnds] = useState<Record<string, string>>({});
   const [seeds, setSeeds] = useState("3");
@@ -127,6 +131,20 @@ export function AutonCheck(props: { workspace: WorkspaceInfo | null; robot: stri
       .catch(() => {});
   }, [loadMarks, loadSaved, follow]);
 
+  useEffect(() => {
+    // the project's routines, to say which one the logs are of
+    setRoutine("");
+    if (!projectPath) return setRoutines(null);
+    let current = true;
+    api
+      .routines(projectPath)
+      .then((found) => current && setRoutines("ok" in found ? found.ok : null))
+      .catch(() => current && setRoutines(null));
+    return () => {
+      current = false;
+    };
+  }, [projectPath]);
+
   const saveMarks = async () => {
     const result = await api.savePassMarks(Number(distance), Number(heading)).catch((error) => ({ problem: problemOf(error) }));
     if ("ok" in result) {
@@ -139,6 +157,12 @@ export function AutonCheck(props: { workspace: WorkspaceInfo | null; robot: stri
   const running = isActive(job.job?.state);
   const run = async () => {
     setShown(null);
+    let environment: Record<string, string>;
+    try {
+      environment = parseEnv(env);
+    } catch (error) {
+      return setProblem(problemOf(error));
+    }
     const count = Math.floor(Number(seeds));
     setProblem(
       await job.start({
@@ -148,6 +172,8 @@ export function AutonCheck(props: { workspace: WorkspaceInfo | null; robot: stri
         program: projectPath,
         logs: chosen,
         ends: chosen.map((log) => ends[log] ?? ""),
+        routine: routine || null,
+        env: environment,
         seeds: count >= 1 && count <= 10 ? count : 3,
         max_distance_in: changedMarks ? Number(distance) : null,
         max_heading_deg: changedMarks ? Number(heading) : null,
@@ -205,7 +231,27 @@ export function AutonCheck(props: { workspace: WorkspaceInfo | null; robot: stri
                 ))}
               </select>
             </label>
+            <label className="field grow" title="Which of the project's routines the logs are of, when their name doesn't say (Left 40 is left40())">
+              <span>Its routine</span>
+              <select value={routine} onChange={(e) => setRoutine(e.target.value)} data-testid="check-routine">
+                <option value="">As the logs name it</option>
+                {routines?.routines.map((r) => (
+                  <option key={r.name} value={r.name}>
+                    {r.name}()
+                  </option>
+                ))}
+              </select>
+            </label>
           </div>
+          {routines && !routines.found && (
+            <p className="small warning-text" data-testid="check-no-routines">
+              ⚠ {projectPath.split("/").at(-1)} has no {routines.header}: the check runs one of the routines it declares.
+            </p>
+          )}
+          <label className="field" title="As vexsim calibration check-auton --env gives it: a switch the code reads, as the real robot ran it">
+            <span>Environment for the program (KEY=VALUE per line)</span>
+            <textarea rows={2} value={env} onChange={(e) => setEnv(e.target.value)} placeholder="VEXSIM_TRACKING=odom" spellCheck={false} data-testid="check-env" />
+          </label>
           <LoggerBox project={projectPath} />
         </section>
         <section className="card" data-testid="check-runs">
@@ -301,6 +347,7 @@ function CheckView(props: { result: AutonCheckResult; onPlayLog: (path: string) 
         <h2>{result.about.title}</h2>
         <span className="muted small">
           {when(result.about.created)} · {result.robot} · {result.program}
+          {Object.entries(result.env ?? {}).map(([key, value]) => ` · ${key}=${value}`)}
         </span>
       </header>
       <div className={`verdict ${result.passed ? "good" : "bad"}`} data-testid="check-verdict">

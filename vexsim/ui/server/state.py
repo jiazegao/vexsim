@@ -348,6 +348,8 @@ class UIServer:
                 raise ValueError("give where each run ended: two corners' tape marks per log")
             logs = [self.robot_file(log) for log in request.logs]
             program = folder(request.program)
+            if request.routine:  # one of the project's, or the check would build it for nothing
+                _check_routine(program, request.program, request.routine)
             params.update(
                 robot=str(self.robot_file(request.robot)),
                 robot_name=request.robot,
@@ -410,3 +412,15 @@ class UIServer:
         for session in list(self.sessions.values()):
             session.stop()
         self.jobs.shutdown()
+
+
+def _check_routine(project: Path, name: str, routine: str) -> None:
+    """Raises ValueError unless ``routine`` is one of the project's routines."""
+    from vexsim.bridge.routines import AUTON_HEADER, find_routines
+
+    found = find_routines(project)
+    if found is None:
+        raise ValueError(f"{name} has no {AUTON_HEADER}, so no routines to pick from")
+    if found.named(routine) is None:
+        names = ", ".join(r.name for r in found.routines) or "none"
+        raise ValueError(f"{name} has no routine {routine}() (its routines: {names})")

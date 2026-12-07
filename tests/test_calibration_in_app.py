@@ -118,3 +118,65 @@ def test_1239es_code_has_the_logger_and_starts_a_log():
         found = client.get("/api/logger", params={"project": PROJECT}).json()
     assert [f["state"] for f in found["files"]] == ["same", "same"]
     assert found["starts"] and found["lemlib"]
+
+
+# --- the check: its routine and the program's environment -------------------------------------
+
+
+def test_the_check_runs_the_routine_and_environment_given(monkeypatch, tmp_path):
+    from vexsim.app import calsession
+    from vexsim.calibration import auton
+
+    seen = {}
+
+    def check_auton(*args, **kwargs):
+        seen.update(kwargs)
+        raise auton.AutonError("seen")
+
+    monkeypatch.setattr(auton, "check_auton", check_auton)
+    params = {
+        "robot": str(ROOT / ROBOT),
+        "field": str(ROOT / FIELD),
+        "program": str(ROOT / PROJECT),
+        "logs": [str(ROOT / "examples/logs/full_omni_routine.csv")],
+        "ends": ["front-left: 27 from +x, 56.75 from +y; back-right: 19.5 from +x, 39.5 from +y"],
+        "routine": "left40",
+        "env": {"VEXSIM_TRACKING": "odom"},
+        "root": str(ROOT),
+        "results": str(tmp_path / "checks"),
+    }
+    with pytest.raises(ValueError, match="seen"):
+        calsession.check_job(params, lambda line: None)
+    assert seen["routine"] == "left40" and seen["env"] == {"VEXSIM_TRACKING": "odom"}
+    seen.clear()
+    with pytest.raises(ValueError, match="seen"):
+        calsession.check_job({**params, "routine": None, "env": {}}, lambda line: None)
+    assert seen["routine"] is None and not seen["env"]  # as the logs name it, as it is
+
+
+def test_the_check_takes_only_a_routine_the_project_has():
+    check = {
+        "kind": "calibration_check",
+        "robot": ROBOT,
+        "field": FIELD,
+        "program": PROJECT,
+        "logs": ["examples/logs/full_omni_routine.csv"],
+        "ends": ["front-left: 27 from +x, 56.75 from +y; back-right: 19.5 from +x, 39.5 from +y"],
+    }
+    with serve(ROOT) as client:
+        for routine, says in (
+            ("left41", "has no routine left41() (its routines: "),
+            ("autonomous", "has no routine autonomous()"),
+        ):
+            refused = client.post("/api/jobs", json={**check, "routine": routine})
+            assert refused.status_code == 422 and says in refused.json()["detail"], refused.text
+        bare = {**check, "program": "examples/pros_projects/calibration", "routine": "run"}
+        refused = client.post("/api/jobs", json=bare)
+        assert refused.status_code == 422
+        assert "has no include/custom/auton.hpp" in refused.json()["detail"], refused.text
+        env = {"VEXSIM_TRACKING": "odom"}
+        started = client.post("/api/jobs", json={**check, "routine": "left40", "env": env})
+        assert started.status_code == 200, started.text
+        job = started.json()
+        assert job["params"]["routine"] == "left40" and job["params"]["env"] == env
+        client.delete(f"/api/jobs/{job['id']}")

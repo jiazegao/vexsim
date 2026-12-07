@@ -68,3 +68,33 @@ test("adds vexsim's logger to the competition code, and says what its main.cpp a
   await expect(logger.getByTestId("logger-says")).toHaveText("vexsim's logger is in auton, and its code starts a log.");
   expect(existsSync(join("..", AUTON, "include", "vexsim_log.hpp"))).toBe(true);
 });
+
+test("checks the routine picked, with the program's environment", async ({ page }) => {
+  await autonCheck(page);
+  await page.getByTestId("check-robot").selectOption("examples/robots/1239e_2026-27.yaml");
+  await page.getByTestId("check-field").selectOption("examples/fields/1239e_2026-27.yaml");
+  await page.getByTestId("check-program").selectOption("examples/pros_projects/1239e_2026-27");
+  const routine = page.getByTestId("check-routine");
+  await expect(routine.locator("option").first()).toHaveText("As the logs name it");
+  await expect(routine.locator("option", { hasText: "left40()" })).toHaveCount(1);
+  await routine.selectOption("left40");
+  const env = page.getByTestId("check-env");
+  await env.fill("VEXSIM_TRACKING");
+  await page.getByTestId("check-runs").getByText("examples/logs/full_omni_routine.csv").click();
+  await page.getByTestId("check-end").fill("front-left: 27 from +x, 56.75 from +y; back-right: 19.5 from +x, 39.5 from +y");
+  await page.getByTestId("check-run").click();
+  const runs = page.getByTestId("check-runs");
+  await expect(runs.getByTestId("page-problem")).toContainText('environment lines are KEY=VALUE, not "VEXSIM_TRACKING"');
+  await env.fill("VEXSIM_TRACKING=odom");
+  await page.getByTestId("check-run").click();
+  await expect(runs.getByTestId("job")).toBeVisible();
+  await expect(runs.getByTestId("page-problem")).toHaveCount(0);
+  const jobs = await (await page.request.get("/api/jobs")).json();
+  const check = jobs.filter((j: { kind: string }) => j.kind === "calibration_check").at(-1);
+  expect(check.params.routine).toBe("left40");
+  expect(check.params.env).toEqual({ VEXSIM_TRACKING: "odom" });
+  // a project with no routines says so: the check runs one of them
+  await page.getByTestId("check-program").selectOption("examples/pros_projects/calibration");
+  await expect(page.getByTestId("check-no-routines")).toContainText("calibration has no include/custom/auton.hpp");
+  await expect(routine).toHaveValue("");
+});

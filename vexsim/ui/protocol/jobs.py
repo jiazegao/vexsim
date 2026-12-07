@@ -180,6 +180,7 @@ class CalibrationCheckJob(_Message):
     logs: Annotated[list[str], Field(min_length=1)]  # the real runs' robot logs
     ends: list[str]  # where each ended: two corners' tape marks, one for each log
     routine: str | None = None  # None: the routine the logs are named for
+    env: dict[str, str] = {}  # the program's environment (--env), e.g. VEXSIM_TRACKING
     seeds: Annotated[int, Field(ge=1, le=10)] = 3
     max_distance_in: Annotated[float, Field(gt=0)] | None = None  # None: the team's marks
     max_heading_deg: Annotated[float, Field(gt=0)] | None = None

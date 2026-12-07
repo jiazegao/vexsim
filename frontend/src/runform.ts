@@ -65,18 +65,25 @@ function number(text: string, name: string): number {
   return value;
 }
 
+/** A program's environment as typed: KEY=VALUE, a line each (blank lines skipped). Throws
+ * for a line that isn't one. */
+export function parseEnv(text: string): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const raw of text.split("\n")) {
+    const line = raw.trim();
+    if (!line) continue;
+    const at = line.indexOf("=");
+    if (at <= 0) throw new Error(`environment lines are KEY=VALUE, not "${line}"`);
+    env[line.slice(0, at).trim()] = line.slice(at + 1);
+  }
+  return env;
+}
+
 /** The spec the form describes, or why it doesn't describe one. */
 export function formToSpec(form: RunForm): { spec: RunSpec } | { error: string } {
   if (!form.robot) return { error: "Pick a robot" };
   try {
-    const env: Record<string, string> = {};
-    for (const raw of form.env.split("\n")) {
-      const line = raw.trim();
-      if (!line) continue;
-      const at = line.indexOf("=");
-      if (at <= 0) throw new Error(`environment lines are KEY=VALUE, not "${line}"`);
-      env[line.slice(0, at).trim()] = line.slice(at + 1);
-    }
+    const env = parseEnv(form.env);
     const seed = number(form.seed, "Seed");
     if (!Number.isInteger(seed)) throw new Error("Seed must be a whole number");
     const busy = number(form.busy, "Busy timeout");
