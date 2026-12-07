@@ -38,6 +38,12 @@ export function wroteSays(wrote: readonly WrittenFile[]): string {
   return `Added: ${changed.map((f) => `${f.path.split("/").slice(-2).join("/")} (${f.state})`).join(", ")}.`;
 }
 
+/** Whether a check names a log outside the workspace, by its full path (a check made at a
+ * terminal, of a log on the card say): the app can't play it. */
+export function outsideWorkspace(path: string): boolean {
+  return /^([A-Za-z]:)?[\\/]/.test(path) || path.startsWith("../");
+}
+
 /** A pose as the check's report gives it: x, y in, heading in degrees. */
 export function poseText(pose: readonly number[]): string {
   return `${pose[0].toFixed(2)}, ${pose[1].toFixed(2)} in, ${pose[2].toFixed(1)}°`;

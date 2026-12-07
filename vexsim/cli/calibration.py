@@ -219,6 +219,40 @@ def cmd_calibration_program(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _keep_check(args: argparse.Namespace, check, env: dict[str, str], written) -> None:
+    """The check kept with the app's too (this folder's .vexsim/checks/), as a sweep is: the
+    app's Autonomous check lists it. Its files named as the app names them, from this folder
+    (the one `vexsim ui` opens)."""
+    import os
+    from pathlib import Path
+
+    from vexsim.app import results
+    from vexsim.app.calsession import keep_check
+
+    root = Path.cwd().resolve()
+
+    def named(path: str) -> str:
+        found = Path(path).resolve()
+        inside = found == root or root in found.parents
+        return Path(os.path.relpath(found, root) if inside else found).as_posix()
+
+    params = {
+        "robot_name": named(args.robot),
+        "field_name": named(args.field),
+        "program_name": named(args.program),
+        "logs": list(args.logs),
+        "log_names": [named(log) for log in args.logs],
+        "ends": list(args.end),
+        "env": env,
+    }
+    try:
+        about = keep_check(check, params, results.results_root(root, "checks"), Path(written))
+    except OSError as exc:
+        print(f"(not kept with the app's checks: {exc})")
+        return
+    print(f"kept with the app's checks, as {about['title']} (Calibrate, Autonomous check)")
+
+
 def cmd_logger_add(args: argparse.Namespace) -> int:
     import textwrap
     from pathlib import Path
@@ -367,6 +401,7 @@ def cmd_calibration_check_auton(args: argparse.Namespace) -> int:
     )
     written = write_report(result, config, load_field(args.field), folder)
     print(f"\nwrote {written} (with its plots)")
+    _keep_check(args, result, env, folder)
     if result.passed:
         print(f"PASSED: the simulated {result.routine} matches the real one, within the marks.")
         return EXIT_OK

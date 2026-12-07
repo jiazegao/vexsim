@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { checkLines, fileBadge, loggerSays, poseText, wroteSays } from "../src/autoncheck";
+import { checkLines, fileBadge, loggerSays, outsideWorkspace, poseText, wroteSays } from "../src/autoncheck";
 import type { AutonCheckResult, ProjectLogger, RoutineFile } from "../src/protocol";
 import { parseEnv } from "../src/runform";
 
@@ -72,6 +72,12 @@ describe("a check's lines, as its report.md says them", () => {
       "The real end (the runs' mean) is 1.23 in and -0.5° from the simulated one.",
       "The simulated runs end within 0.31 in and 0.5° of their mean; the real ones within 0.80 in and 1.2° of theirs.",
     ]);
+  });
+
+  it("knows a log named by its full path, as a check made at a terminal may name it, as outside the workspace", () => {
+    expect(["logs/vexsim_0001_left_40.csv", "calibration/auton/vexsim_0002_left_40.csv"].map(outsideWorkspace)).toEqual([false, false]);
+    const outside = ["/media/team/VEX/vexsim_0001_left_40.csv", "E:/vexsim_0007_left_40.csv", "E:\\vexsim_0007_left_40.csv", "../card/vexsim_0001_left_40.csv"];
+    expect(outside.map(outsideWorkspace)).toEqual([true, true, true, true]);
   });
 
   it("leaves out what a check of one run doesn't have", () => {

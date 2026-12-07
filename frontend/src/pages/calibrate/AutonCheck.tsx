@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "../../api";
-import { checkLines, poseText } from "../../autoncheck";
+import { checkLines, outsideWorkspace, poseText } from "../../autoncheck";
 import { workersOf } from "../../calibration";
 import { FileLink } from "../../components/FileLink";
 import { JobStatus, ProblemBox, ResultList } from "../../components/JobPanel";
@@ -410,7 +410,14 @@ function CheckView(props: { result: AutonCheckResult; onPlayLog: (path: string) 
               <td className="num">{run.run_rms_in === null ? "—" : `${run.run_rms_in.toFixed(2)} in`}</td>
               <td className="num">{run.parted_s === null ? "never" : `${run.parted_s.toFixed(1)} s`}</td>
               <td>
-                <button type="button" className="ghost small" onClick={() => props.onPlayLog(run.log)} title="Play the log on the field, beside its routine run in the simulator" data-testid="check-play">
+                <button
+                  type="button"
+                  className="ghost small"
+                  disabled={outsideWorkspace(run.log)}
+                  onClick={() => props.onPlayLog(run.log)}
+                  title={outsideWorkspace(run.log) ? `${run.log} is outside this folder: copy it in to play it` : "Play the log on the field, beside its routine run in the simulator"}
+                  data-testid="check-play"
+                >
                   Play
                 </button>
               </td>

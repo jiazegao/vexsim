@@ -231,7 +231,8 @@ test("shows a check's seeds, where they started and how far they spread, and its
       passed: true,
       failures: [],
       warnings: [],
-      runs: [run("vexsim_0001_left_40.csv", [46.5, 21.9, 204.5]), run("vexsim_0002_left_40.csv", [46.9, 21.2, 205.1])],
+      // (the second as a check made at a terminal names a log outside the workspace: on the card)
+      runs: [run("vexsim_0001_left_40.csv", [46.5, 21.9, 204.5]), run("/media/team/VEX/vexsim_0002_left_40.csv", [46.9, 21.2, 205.1])],
       sims: [
         { seed: 0, end: [46.86, 21.52, 204.8] },
         { seed: 1, end: [46.58, 21.66, 204.9] },
@@ -248,6 +249,11 @@ test("shows a check's seeds, where they started and how far they spread, and its
   await page.getByTestId("results").getByRole("button", { name: /left40 against 2 real runs/ }).click();
   const shown = page.getByTestId("check-result");
   await expect(shown.locator(".result-head")).toContainText("VEXSIM_TRACKING=odom");
+  await expect(shown.getByTestId("check-table").locator("tbody td:first-child")).toHaveText(["vexsim_0001_left_40.csv", "vexsim_0002_left_40.csv"]);
+  await expect(shown.getByTestId("check-play").first()).toBeEnabled();
+  const away = shown.getByTestId("check-play").nth(1); // outside this folder: nothing to play
+  await expect(away).toBeDisabled();
+  await expect(away).toHaveAttribute("title", "/media/team/VEX/vexsim_0002_left_40.csv is outside this folder: copy it in to play it");
   const sims = shown.getByTestId("check-sims").locator("tbody tr");
   await expect(sims.locator("td:first-child")).toHaveText(["seed 0", "seed 1", "the seeds' mean"]);
   await expect(sims.locator("td.num")).toHaveText(["46.86, 21.52 in, 204.8°", "46.58, 21.66 in, 204.9°", "46.72, 21.59 in, 204.8°"]);

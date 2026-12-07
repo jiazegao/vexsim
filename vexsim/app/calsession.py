@@ -757,12 +757,8 @@ def check_job(params: dict, report: Report) -> dict:
     marks), ``routine``, ``env`` (the program's), ``seeds``, ``max_distance_in`` and
     ``max_heading_deg`` (None: the team's, or vexsim's), ``root`` (the workspace's),
     ``results`` (where results go), ``workers``."""
-    import shutil
-
-    from vexsim.app import results
-    from vexsim.calibration.auton import AutonError, check_auton, load_marks, write_report
+    from vexsim.calibration.auton import AutonError, check_auton, load_marks
     from vexsim.calibration.fit import worker_count
-    from vexsim.config import load_field, load_robot
 
     try:
         marks = load_marks(
@@ -786,24 +782,43 @@ def check_job(params: dict, report: Report) -> dict:
         )
     except AutonError as exc:
         raise ValueError(str(exc)) from None
-    store = Path(params["results"])
-    result_id, folder = results.new_result(store)
+    about = keep_check(check, params, Path(params["results"]))
+    return {"id": about["id"], "passed": check.passed}
+
+
+def keep_check(check, params: dict, store: Path, written: Path | None = None) -> dict:
+    """A check kept with the results (``store``: .vexsim/checks/), by the app's check and
+    ``vexsim calibration check-auton`` alike: its report.md and plots, and result.json
+    (``check_data``, what the page shows). ``written``: the folder the command wrote its
+    report in, copied rather than drawn again. Its ``about``."""
+    import shutil
+
+    from vexsim.app import results
+    from vexsim.calibration.auton import write_report
+    from vexsim.config import load_field, load_robot
+
+    _, folder = results.new_result(store)
     try:
-        write_report(check, load_robot(params["robot"]), load_field(params["field"]), folder)
-        verdict = "passes" if check.passed else "fails"
-        runs = len(check.runs)
+        if written is None:
+            write_report(check, load_robot(params["robot"]), load_field(params["field"]), folder)
+        else:
+            for name in ("report.md", *CHECK_PLOTS):
+                if (written / name).is_file():
+                    shutil.copyfile(written / name, folder / name)
+        m, runs = check.marks, len(check.runs)
         about = results.write_result(
             folder,
             "checks",
             f"{check.routine} against {runs} real run{'s' if runs != 1 else ''}",
-            f"{verdict} at {marks.max_distance_in:g} in, {marks.max_heading_deg:g} degrees",
+            f"{'passes' if check.passed else 'fails'} at {m.max_distance_in:g} in, "
+            f"{m.max_heading_deg:g} degrees",
             check_data(check, params, folder),
         )
     except BaseException:
         shutil.rmtree(folder, ignore_errors=True)
         raise
     results.prune(store)
-    return {"id": about["id"], "passed": check.passed}
+    return about
 
 
 def check_data(check, params: dict, folder: Path) -> dict:

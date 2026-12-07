@@ -1,5 +1,7 @@
 """Phase 27.4: calibration all in the app. vexsim's logger added to a project (``vexsim logger
-add``), through the server; each test's endpoints and jobs, on a workspace of its own."""
+add``), the check's routine and environment, any parameter for the quick fit, the plan alone and
+the program over another's main.cpp, logs from the card, and what the commands made (a session's
+fit, a check) seen in the app: each test's endpoints and jobs, on a workspace of its own."""
 
 import shutil
 from pathlib import Path
@@ -423,6 +425,47 @@ def test_a_session_fitted_with_the_command_shows_in_the_app_and_applies(
                 "/api/calibration/file", params={"path": f"{session}/report/{name}"}
             )
             assert served.status_code == 200 and says in served.text, name
+
+
+@pytest.mark.filterwarnings("ignore:No artists with labels")  # (made-up runs read nothing)
+def test_a_check_made_with_the_command_is_kept_with_the_apps(workspace, monkeypatch, capsys):
+    from tests.test_auton_check import drive, made_check
+    from vexsim.calibration import auton
+    from vexsim.cli import main
+
+    check = made_check(drive(), (110.3, 0.2, 0.5), [drive()] * 3, [(110.0, 0.0, 0.0)] * 3)
+    seen = {}
+
+    def check_auton(*args, **kwargs):
+        seen.update(kwargs)
+        return check
+
+    monkeypatch.setattr(auton, "check_auton", check_auton)
+    monkeypatch.chdir(workspace)
+    (workspace / "logs").mkdir()
+    card_log(workspace / "logs" / "vexsim_0001_left_40.csv", "Left 40")
+    end = "front-left: 27 from +x, 56.75 from +y; back-right: 19.5 from +x, 39.5 from +y"
+    args = ["calibration", "check-auton", ROBOT, "logs/vexsim_0001_left_40.csv"]
+    args += ["--program", "auton", "--field", FIELD, "--end", end]
+    assert main([*args, "--env", "VEXSIM_TRACKING=odom", "--out", "left40_check"]) == 0
+    said = capsys.readouterr().out
+    assert "kept with the app's checks, as left40 against 1 real run" in said
+    assert seen["env"] == {"VEXSIM_TRACKING": "odom"}
+    assert (workspace / "left40_check" / "report.md").is_file()  # where the command wrote it
+
+    with serve(workspace) as client:
+        (about,) = client.get("/api/results/checks").json()
+        assert about["title"] == "left40 against 1 real run"
+        shown = client.get(f"/api/results/checks/{about['id']}").json()
+        report = client.get(f"/api/results/checks/{about['id']}/files/report.md")
+    assert (shown["robot"], shown["field"], shown["program"]) == (ROBOT, FIELD, "auton")
+    assert shown["runs"][0]["log"] == "logs/vexsim_0001_left_40.csv"  # as the workspace names it
+    assert shown["runs"][0]["end"] == end and shown["env"] == {"VEXSIM_TRACKING": "odom"}
+    assert shown["passed"] and len(shown["sims"]) == 3
+    assert report.status_code == 200
+    assert report.text == (workspace / "left40_check" / "report.md").read_text(encoding="utf-8")
+    plots = {p.name for p in (workspace / "left40_check").glob("*.png")}
+    assert set(shown["plots"]) == plots  # (copied, with the report: none without matplotlib)
 
 
 def test_a_checks_report_downloads_from_its_result(client, workspace):
