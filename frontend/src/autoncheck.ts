@@ -1,8 +1,24 @@
 // The autonomous check's page logic (Calibrate > Autonomous check): what the page says of
-// vexsim's logger in the competition code, and of what adding it wrote; and a check's lines, as
-// its report.md says them.
+// vexsim's logger in the competition code, and of what adding it wrote; which logs are a
+// routine's; and a check's lines, as its report.md says them.
 
-import type { AutonCheckResult, ProjectLogger, RoutineFile, WrittenFile } from "./protocol";
+import type { AutonCheckResult, ProjectLogger, RoutineFile, WorkspaceItem, WrittenFile } from "./protocol";
+
+/** Whether a file of the workspace is a routine's log, for the check: a robot log the
+ * competition code saved, not one of the calibration program's tests. */
+export function isRoutineLog(item: WorkspaceItem): boolean {
+  return item.kind === "robotlog" && !item.detail.startsWith("calibration log");
+}
+
+/** Of the files copied in from the card, those the check can't use, each with what the
+ * workspace's list makes of it: a calibration program's test, or nothing vexsim reads. */
+export function notRoutineLogs(paths: readonly string[], items: readonly WorkspaceItem[]): string[] {
+  return paths.flatMap((path) => {
+    const item = items.find((i) => i.path === path);
+    if (item && isRoutineLog(item)) return [];
+    return [`${path.split("/").at(-1)} (${item ? item.detail || item.kind : "not a log vexsim reads"})`];
+  });
+}
 
 /** What adding a file does, as its badge says it. */
 export function fileBadge(state: RoutineFile["state"]): string {

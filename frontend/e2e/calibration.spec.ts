@@ -316,34 +316,74 @@ test("fits a recorded run's robot log, and looks for the brain's card", async ({
   }
 });
 
-test("copies the logs picked on the card into the workspace, for the check", async ({ page }) => {
-  // no card in a test's computer: the server's answers stand in for one (tests/test_calibration_in_app.py
-  // checks the server's own, from a folder standing in for the card)
+/** The brain's card, as the server would find one: its logs listed, and those asked for copied
+ * into the workspace (written as each is, from `logs`), with the answer the server gives. No card
+ * in a test's computer: tests/test_calibration_in_app.py checks the server's own, from a folder
+ * standing in for the card. */
+async function standInCard(page: Page, folder: string, logs: Record<string, { detail: string; lines: string[] }>): Promise<string> {
   const card = "/media/team/VEX";
-  const log = "vexsim_0001_left_40.csv";
-  const folder = `${HERE}/from-card`;
   await page.route("**/api/calibration/card", async (route) => {
     if (route.request().method() === "GET") {
-      await route.fulfill({ json: { card, logs: [{ name: log, detail: "robot log: Left 40", size: 2048, modified: Date.now() / 1000 }] } });
+      const listed = Object.entries(logs).map(([name, log]) => ({ name, detail: log.detail, size: 2048, modified: Date.now() / 1000 }));
+      await route.fulfill({ json: { card, logs: listed } });
       return;
     }
-    expect(route.request().postDataJSON()).toEqual({ names: [log], folder });
-    const rows = Array.from({ length: 20 }, (_, i) => `${i * 10},12800,${-60 + i * 0.5},0,90`);
-    write(`${folder}/${log}`, ["# vexsim-log: 2", "# name: Left 40", "time_ms,battery_mv,pose_lemlib_x_in,pose_lemlib_y_in,pose_lemlib_theta_deg", ...rows].join("\n") + "\n");
-    await route.fulfill({ json: { card, copied: [`${folder}/${log}`], there: [] } });
+    const asked = route.request().postDataJSON() as { names: string[]; folder: string };
+    expect(asked.folder).toBe(folder);
+    for (const name of asked.names) write(`${folder}/${name}`, logs[name].lines.join("\n") + "\n");
+    await route.fulfill({ json: { card, copied: asked.names.map((name) => `${folder}/${name}`), there: [] } });
   });
+  return card;
+}
+
+const ROWS = Array.from({ length: 20 }, (_, i) => `${i * 10},12800,${-60 + i * 0.5},0,90`);
+const ROUTINE_LOG = { detail: "robot log: Left 40", lines: ["# vexsim-log: 2", "# name: Left 40", "time_ms,battery_mv,pose_lemlib_x_in,pose_lemlib_y_in,pose_lemlib_theta_deg", ...ROWS] };
+
+test("copies the logs picked on the card into the workspace, for the check", async ({ page }) => {
+  const log = "vexsim_0001_left_40.csv";
+  const push = "vexsim_0002_push.csv"; // a calibration program's test: not a routine's log
+  const folder = `${HERE}/from-card`;
+  const calibration = ["# vexsim-log: 2", "# program: vexsim calibration", "# test: push", "# run: 2", "time_ms,battery_mv,m1_velocity_rpm", ...ROWS.map((r) => r.split(",").slice(0, 3).join(","))];
+  const card = await standInCard(page, folder, { [log]: ROUTINE_LOG, [push]: { detail: "calibration log: push, run 2", lines: calibration } });
   await autonCheck(page);
   const importer = page.getByTestId("check-card");
   await importer.locator("summary").click();
-  await expect(importer.getByTestId("card-says")).toHaveText(`The card at ${card}: 1 of vexsim's logs.`);
+  await expect(importer.getByTestId("card-says")).toHaveText(`The card at ${card}: 2 of vexsim's logs.`);
   await expect(importer.getByTestId("card-copy")).toBeDisabled();
   await importer.getByLabel(log).check();
+  await importer.getByLabel(push).check();
   await expect(importer.getByTestId("card-folder")).toHaveValue("calibration/auton");
   await importer.getByTestId("card-folder").fill(folder);
   await importer.getByTestId("card-copy").click();
-  await expect(importer.getByTestId("card-copied")).toHaveText(`Copied 1 log into ${folder}.`);
-  // listed with the workspace's logs, picked for the check
-  const picked = page.getByTestId("check-runs").locator(".check-log", { hasText: `${folder}/${log}` });
+  await expect(importer.getByTestId("card-copied")).toHaveText(`Copied 2 logs into ${folder}.`);
+  // the routine's listed with the workspace's logs, picked for the check; the test's said not to be one
+  const runs = page.getByTestId("check-runs");
+  const picked = runs.locator(".check-log", { hasText: `${folder}/${log}` });
   await expect(picked.getByTestId("check-log")).toBeChecked();
-  await expect(picked.getByTestId("check-end")).toBeVisible();
+  await expect(runs.getByTestId("check-not-routine")).toHaveText(`⚠ Not a routine's log, so not picked: ${push} (calibration log: push, run 2).`);
+  await expect(runs.locator(".check-log", { hasText: push })).toHaveCount(0);
+  // its end, and the check takes the routine's log alone
+  await expect(page.getByTestId("check-run")).toBeDisabled();
+  await picked.getByTestId("check-end").fill("front-left: 27 from +x, 56.75 from +y; back-right: 19.5 from +x, 39.5 from +y");
+  await expect(page.getByTestId("check-run")).toBeEnabled();
+  await page.getByTestId("check-run").click();
+  await expect(runs.getByTestId("job")).toBeVisible();
+  expect((await newest(page, "calibration_check")).params.log_names).toEqual([`${folder}/${log}`]);
+});
+
+test("copies the quick fit's log from the card, and picks it", async ({ page }) => {
+  const log = "vexsim_0003_calibration.csv";
+  const folder = `${HERE}/quick`;
+  await standInCard(page, folder, { [log]: { ...ROUTINE_LOG, detail: "robot log: calibration" } });
+  await page.getByTestId("page-calibrate").click();
+  await page.getByTestId("calibrate-tab-quick").click();
+  const importer = page.getByTestId("fit-card");
+  await importer.locator("summary").click();
+  await importer.getByLabel(log).check();
+  await expect(importer.getByTestId("card-folder")).toHaveValue("calibration/quick");
+  await importer.getByTestId("card-folder").fill(folder);
+  await importer.getByTestId("card-copy").click();
+  await expect(importer.getByTestId("card-copied")).toHaveText(`Copied 1 log into ${folder}.`);
+  await expect(page.getByTestId("calibrate-log")).toHaveValue(`${folder}/${log}`);
+  await expect(page.getByTestId("calibrate-log").locator("option:checked")).toHaveText(`${log} (${folder}/${log})`); // (listed, once read again)
 });

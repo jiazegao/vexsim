@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { checkLines, fileBadge, loggerSays, outsideWorkspace, poseText, wroteSays } from "../src/autoncheck";
-import type { AutonCheckResult, ProjectLogger, RoutineFile } from "../src/protocol";
+import { checkLines, fileBadge, isRoutineLog, loggerSays, notRoutineLogs, outsideWorkspace, poseText, wroteSays } from "../src/autoncheck";
+import type { AutonCheckResult, ProjectLogger, RoutineFile, WorkspaceItem } from "../src/protocol";
 import { parseEnv } from "../src/runform";
 
 function logger(states: RoutineFile["state"][], starts: boolean, project = "examples/pros_projects/auton"): ProjectLogger {
@@ -38,6 +38,30 @@ describe("vexsim's logger in the competition code", () => {
       ]),
     ).toBe("Added: src/vexsim_log.cpp (updated).");
     expect(wroteSays([{ path: "a/include/vexsim_log.hpp", state: "same" }])).toBe("It was there already: nothing to write.");
+  });
+});
+
+describe("a routine's logs, for the check", () => {
+  const item = (path: string, kind: WorkspaceItem["kind"], detail: string): WorkspaceItem => ({ kind, path, name: path.split("/").at(-1)!, detail, problem: "" });
+  const items = [
+    item("calibration/auton/vexsim_0001_left_40.csv", "robotlog", "robot log: Left 40"),
+    item("calibration/auton/vexsim_0002_push.csv", "robotlog", "calibration log: push, run 2"),
+    item("calibration/auton/vexsim_0003_x.csv", "log", "telemetry log"),
+    item("logs/run.txt", "robotlog", "robot log, in terminal output"),
+  ];
+
+  it("takes a robot log of the competition code's, not a calibration program's test", () => {
+    expect(items.map(isRoutineLog)).toEqual([true, false, false, true]);
+  });
+
+  it("names each file copied in from the card that isn't one, with what it is", () => {
+    const copied = [...items.slice(0, 3).map((i) => i.path), "calibration/auton/vexsim_0004_cut.csv"];
+    expect(notRoutineLogs(copied, items)).toEqual([
+      "vexsim_0002_push.csv (calibration log: push, run 2)",
+      "vexsim_0003_x.csv (telemetry log)",
+      "vexsim_0004_cut.csv (not a log vexsim reads)",
+    ]);
+    expect(notRoutineLogs([items[0].path], items)).toEqual([]);
   });
 });
 

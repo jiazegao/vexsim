@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "../../api";
-import { checkLines, outsideWorkspace, poseText } from "../../autoncheck";
+import { checkLines, isRoutineLog, notRoutineLogs, outsideWorkspace, poseText } from "../../autoncheck";
 import { workersOf } from "../../calibration";
 import { FileLink } from "../../components/FileLink";
 import { JobStatus, ProblemBox, ResultList } from "../../components/JobPanel";
@@ -71,12 +71,13 @@ function EndInput(props: { robot: string; field: string; log: string; value: str
 /** The autonomous check (`vexsim calibration check-auton`): a routine's real runs, their ends
  * measured with tape, against the same routine in the calibrated simulator, at the team's pass marks. */
 export function AutonCheck(props: { workspace: WorkspaceInfo | null; robot: string; onRobot: (path: string) => void; onPlayLog: (path: string) => void; onRescan: () => void }) {
-  const items = props.workspace?.items ?? [];
+  const { workspace } = props; // (a new one each time the folder is read again)
+  const items = workspace?.items ?? [];
   const robots = useMemo(() => items.filter((i) => i.kind === "robot" && !i.problem), [items]);
   const fields = useMemo(() => items.filter((i) => i.kind === "field" && !i.problem), [items]);
   const projects = useMemo(() => items.filter((i) => i.kind === "project"), [items]);
   // a routine's logs (the competition code's), not the calibration program's
-  const logs = useMemo(() => items.filter((i) => i.kind === "robotlog" && !i.detail.startsWith("calibration log")), [items]);
+  const logs = useMemo(() => items.filter(isRoutineLog), [items]);
   const robot = props.robot || robots[0]?.path || "";
   const [field, setField] = useState("");
   const [project, setProject] = useState("");
@@ -86,6 +87,9 @@ export function AutonCheck(props: { workspace: WorkspaceInfo | null; robot: stri
   const [routine, setRoutine] = useState(""); // "": as the logs name it
   const [env, setEnv] = useState(""); // KEY=VALUE, a line each
   const [chosen, setChosen] = useState<string[]>([]);
+  // the logs last copied in from the card, and the folder's listing they were copied into (once
+  // it's read again, those that aren't a routine's are named)
+  const [imported, setImported] = useState<{ paths: string[]; listing: WorkspaceInfo | null } | null>(null);
   const [ends, setEnds] = useState<Record<string, string>>({});
   const [seeds, setSeeds] = useState("3");
   const [workers, setWorkers] = useState(""); // "": vexsim's own number
@@ -159,7 +163,10 @@ export function AutonCheck(props: { workspace: WorkspaceInfo | null; robot: stri
     } else setMarksProblem(result.problem);
   };
   const changedMarks = marks !== null && (Number(distance) !== marks.max_distance_in || Number(heading) !== marks.max_heading_deg);
-  const ready = chosen.length > 0 && chosen.every((log) => (ends[log] ?? "").trim());
+  // the logs ticked that the list shows: a file copied in that isn't a routine's log has no box
+  const picked = chosen.filter((path) => logs.some((log) => log.path === path));
+  const ready = picked.length > 0 && picked.every((log) => (ends[log] ?? "").trim());
+  const skipped = imported && imported.listing !== workspace ? notRoutineLogs(imported.paths, items) : [];
   const running = isActive(job.job?.state);
   const run = async () => {
     setShown(null);
@@ -176,8 +183,8 @@ export function AutonCheck(props: { workspace: WorkspaceInfo | null; robot: stri
         robot,
         field: fieldPath,
         program: projectPath,
-        logs: chosen,
-        ends: chosen.map((log) => ends[log] ?? ""),
+        logs: picked,
+        ends: picked.map((log) => ends[log] ?? ""),
         routine: routine || null,
         env: environment,
         seeds: count >= 1 && count <= 10 ? count : 3,
@@ -309,9 +316,15 @@ export function AutonCheck(props: { workspace: WorkspaceInfo | null; robot: stri
             testid="check-card"
             onImported={(paths) => {
               setChosen(paths);
+              setImported({ paths, listing: workspace });
               props.onRescan();
             }}
           />
+          {skipped.length > 0 && (
+            <p className="small warning-text" data-testid="check-not-routine">
+              ⚠ Not a routine's log, so not picked: {skipped.join(", ")}.
+            </p>
+          )}
           <div className="form-row">
             <label className="field narrow-ish">
               <span>Simulated runs</span>
