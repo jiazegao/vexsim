@@ -501,10 +501,13 @@ test("says which routes an export takes as last saved: those with changes not sa
   }
 });
 
-test("keeps this computer's toolchain: a compiler checked before it's saved, the physics step, and builds with parallel compiles", async ({ page }) => {
+test("keeps this computer's toolchain: a compiler checked before it's saved, the physics step, LemLib and the PROS CLI", async ({ page }) => {
   test.setTimeout(300_000);
+  // a variable set where the tests run sets its setting: the card shows it, and can't change it
+  const preferences = await (await page.request.get("/api/preferences")).json();
+  const set: string[] = Object.keys(preferences.environment).map((key) => preferences.variables[key]);
+  test.skip(set.length > 0, `${set.join(", ")} set where the tests run, so the card can't change ${set.length === 1 ? "its setting" : "their settings"}`);
   await page.getByTestId("page-build").click();
-  const build = page.getByTestId("build-page");
   const card = page.getByTestId("toolchain");
   try {
     // nothing set: vexsim as it is, each box saying what it does left empty, and its variable
@@ -549,17 +552,22 @@ test("keeps this computer's toolchain: a compiler checked before it's saved, the
     await card.getByTestId("pref-save").click();
     await expect(card.getByTestId("pref-notice")).toHaveText("Saved: the builds, runs and jobs started from now on use them.");
     expect((await (await page.request.get("/api/preferences")).json()).saved).toMatchObject({ cxx: "g++", step: "python", lemlib_version: "0.5.6", pros: "" });
-
-    // a build with two parallel compiles (vexsim build --jobs 2); a number that isn't one says so
-    await build.getByTestId("build-jobs").fill("2");
-    const asked = nextJob(page);
-    await build.getByTestId("build-examples/pros_projects/minimal_pros4").click();
-    expect(await asked).toMatchObject({ kind: "build", project: "examples/pros_projects/minimal_pros4", workers: 2 });
-    await expect(build.getByTestId("build-result")).toBeVisible({ timeout: 120_000 });
-    await build.getByTestId("build-jobs").fill("0");
-    await build.getByTestId("build-examples/pros_projects/minimal_pros4").click();
-    await expect(build.getByRole("alert")).toContainText("Parallel compiles is a whole number from 1 to 64");
   } finally {
     await page.request.put("/api/preferences", { data: {} });
   }
+});
+
+test("builds with parallel compiles, and says when the number isn't one", async ({ page }) => {
+  test.setTimeout(180_000);
+  await page.getByTestId("page-build").click();
+  const build = page.getByTestId("build-page");
+  // a build with two parallel compiles (vexsim build --jobs 2); a number that isn't one says so
+  await build.getByTestId("build-jobs").fill("2");
+  const asked = nextJob(page);
+  await build.getByTestId("build-examples/pros_projects/minimal_pros4").click();
+  expect(await asked).toMatchObject({ kind: "build", project: "examples/pros_projects/minimal_pros4", workers: 2 });
+  await expect(build.getByTestId("build-result")).toBeVisible({ timeout: 120_000 });
+  await build.getByTestId("build-jobs").fill("0");
+  await build.getByTestId("build-examples/pros_projects/minimal_pros4").click();
+  await expect(build.getByRole("alert")).toContainText("Parallel compiles is a whole number from 1 to 64");
 });
