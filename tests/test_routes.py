@@ -793,6 +793,34 @@ def test_the_cli_runs_a_route(route_build, in_cache, capsys):
     assert "moveForward(inches=-10, timeout=800, minSpeed=1)" in out
 
 
+def test_the_makers_json_of_a_run_is_what_the_cli_prints_to_the_byte(route_build, in_cache, capsys):
+    """The maker's Copy JSON and Save JSON… give the run as `vexsim route run --json` prints
+    it: the route job's own text of it, as Python writes it (the page's JSON.stringify would
+    write 15.0 as 15), so a team's diff of the two files finds nothing."""
+    pytest.importorskip("fastapi")
+    from fastapi.testclient import TestClient
+
+    from tests.test_pages import TOKEN, finished
+    from vexsim.ui.server import create_app
+
+    route_build()
+    with in_cache():
+        assert main(["route", "run", str(LEFT_START), "--json"]) == 0
+    printed = capsys.readouterr().out
+    assert '\n  "period_s": 15.0,\n' in printed
+    app = create_app(
+        ROOT, token=TOKEN, port=8642, hosts={"testserver"}, origins={"http://testserver"}
+    )
+    with in_cache(), TestClient(app) as client:
+        client.headers["authorization"] = f"Bearer {TOKEN}"
+        route = "examples/pros_projects/1239e_2026-27/routes/left_start.yaml"
+        job = finished(client, {"kind": "route", "route": route})
+    assert job["state"] == "succeeded", job
+    result = dict(job["result"])
+    assert result.pop("json_text") == printed
+    assert result == json.loads(printed)  # (the run the maker shows)
+
+
 def test_the_server_lists_a_projects_routes_and_runs_one(route_build, in_cache):
     pytest.importorskip("fastapi")
     from fastapi.testclient import TestClient
@@ -1178,3 +1206,54 @@ def test_an_fblib_route_is_read_from_the_motions_its_library_reports():
     assert record.planned and record.plan_steps[1].seconds == 0.85
     assert record.plan_steps[2].result is None
     assert record.plan_path == [(0.0, 0.0), (6.0, 0.02), (12.5, 0.05), (23.9, 0.1)]
+
+
+def test_the_apps_run_of_a_route_builds_with_its_library_and_is_checked_as_vexsim_runs_is(
+    tmp_path, monkeypatch
+):
+    """A route run from the app (the run bar, the maker's Watch, Restart, a sweep trial's
+    Watch) builds as ``vexsim run --route`` does, with the runner of the route's library,
+    and once built it's refused as ``vexsim run`` refuses it (runspec.build_options and
+    build_refusal): a step calls a function no file defines; the routine picked can't be
+    switched to. Its build is a job: here one that has ended, with what a build says."""
+    from vexsim.app.jobs import Job
+    from vexsim.ui.protocol import StartSession
+    from vexsim.ui.server.state import UIServer
+
+    project = fblib_project(tmp_path)
+    route_file(project, FB_HEAD + "  - {call: robot::liftTo, args: {height: UP}}\n  - {wait: 9}\n")
+    asked: list[tuple[dict, str]] = []
+    built = {"executable": "robot_host", "routines": [], "functions_left_out": {}, "notes": []}
+
+    def submit(kind: str, params: dict, *, title: str = "", key: str | None = None) -> Job:
+        assert kind == "build"
+        asked.append((params, key))
+        return Job(f"job{len(asked)}", kind, title, params, key, state="succeeded", result=built)
+
+    def started(server: UIServer, spec: RunSpec):
+        session = server.start_session(StartSession(spec=spec))
+        assert session.state == "error", "it was started"
+        return session.message
+
+    server = UIServer(Workspace(tmp_path))
+    monkeypatch.setattr(server.jobs, "submit", submit)
+    spec = RunSpec(robot="robot.yaml", route="project/routes/test.yaml", field="field.yaml")
+    built["functions_left_out"] = {"robot::liftTo": "is declared, but nothing defines it"}
+    why = "step 1 calls robot::liftTo(), which is declared, but nothing defines it"
+    assert started(server, spec) == why
+    [(params, key)] = asked
+    assert params["route"] == ["include/robot/config.hpp"] and params["route_library"] == "fblib"
+    assert key.endswith(":route:fblib:include/robot/config.hpp")  # not a LemLib route's build
+    server.shutdown()
+
+    server = UIServer(Workspace(ROOT))
+    monkeypatch.setattr(server.jobs, "submit", submit)
+    routine = RunSpec(
+        robot="examples/robots/full_omni_6m.yaml", program="tests/cpp/routine_test", routine="beta"
+    )
+    built.update(functions_left_out={}, routines=["alpha"], notes=[])
+    assert started(server, routine) == "the build has no routine beta() to pick"
+    built["notes"] = ["beta() is defined in more than one place, so a run can't pick it"]
+    assert started(server, routine) == built["notes"][0]
+    assert "route" not in asked[-1][0]  # (a routine's build is the project's own)
+    server.shutdown()

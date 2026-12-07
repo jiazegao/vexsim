@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { expect, type Locator, test } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "@playwright/test";
 import { TOKEN } from "../playwright.config";
 
 const WORKSPACE = resolve(import.meta.dirname, "../..");
@@ -311,7 +311,7 @@ test("exports the project's routes: the files it changes, shown first; then the 
     await expect(editor).toHaveAttribute("data-path", route);
     await editor.getByTestId("export").click();
     const dialog = page.getByTestId("export-dialog");
-    await expect(dialog.getByTestId("export-routines")).toHaveText("left_start() from routes/left_start.yaml");
+    await expect(dialog.getByTestId("export-routines")).toHaveText("left_start() from routes/left_start.yaml, starts at (60, 0, 90)");
     await expect(dialog.getByTestId("export-file-src/vexsim_autons.cpp")).toHaveAttribute("data-state", "new");
     await expect(dialog.getByTestId("export-file-include/custom/auton.hpp")).toHaveAttribute("data-state", "changed");
     expect(existsSync(generated)).toBe(false); // nothing's written yet
@@ -336,4 +336,238 @@ test("exports the project's routes: the files it changes, shown first; then the 
     writeFileSync(header, original);
     if (existsSync(generated)) rmSync(generated);
   }
+});
+
+/** The next job the page starts: what it asked for. */
+async function nextJob(page: Page): Promise<Record<string, unknown>> {
+  const request = await page.waitForRequest((r) => r.url().endsWith("/api/jobs") && r.method() === "POST");
+  return request.postDataJSON() as Record<string, unknown>;
+}
+
+test("simulates a route with another seed and noise, and again on demand; shows the run step by step and as JSON, and what can't be a step", async ({ page, context }) => {
+  test.setTimeout(BUILD + 180_000);
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  const route = `${PROJECT}/routes/left_start.yaml`;
+  await page.getByTestId(`item-${route}`).click({ button: "right" });
+  await page.getByTestId(`edit-${route}`).click();
+  const editor = page.locator('[data-testid="route-editor"]:not([hidden])');
+  await expect(editor).toHaveAttribute("data-path", route);
+  const sim = editor.getByTestId("route-sim");
+  await expect(sim).toContainText("Simulated: done", { timeout: BUILD });
+
+  // step by step, as vexsim route run prints it
+  await editor.getByTestId("route-run").locator("summary").click();
+  const table = editor.getByTestId("route-run-table");
+  await expect(table.locator("thead th")).toHaveText(["#", "Step", "Started (s)", "Ended (s)", "Took (s)", "Robot (x, y, θ)", "LemLib (x, y, θ)", "How it ended"]);
+  const rows = table.locator("tbody tr");
+  await expect(rows).toHaveCount(6);
+  await expect(rows.first().locator("td").nth(1)).toHaveText("moveForward(inches=-10, timeout=800, minSpeed=1)");
+  await expect(rows.first().locator("td").nth(5)).toHaveText(/^-?\d+\.\d, -?\d+\.\d, \d+\.\d$/); // where it really was
+  await expect(rows.first().locator("td").nth(6)).toHaveText(/^-?\d+\.\d, -?\d+\.\d, \d+\.\d$/); // where LemLib put it
+  await expect(rows.nth(4).locator("td").nth(4)).toHaveText("0.100"); // the 100 ms wait
+
+  // as JSON, as vexsim route run --json prints it (15.0 and all): copied, and saved as a file
+  await editor.getByTestId("route-run-copy").click();
+  await expect(editor.getByTestId("route-notice")).toHaveText("Copied the simulated run as JSON.");
+  const printed = await page.evaluate(() => navigator.clipboard.readText());
+  expect(printed).toContain('\n  "period_s": 15.0,\n');
+  const copied = JSON.parse(printed);
+  expect(copied.name).toBe("Left start");
+  expect(copied.steps).toHaveLength(6);
+  const download = page.waitForEvent("download");
+  await editor.getByTestId("route-run-save").click();
+  const saved = await download;
+  expect(saved.suggestedFilename()).toBe("left_start-run.json");
+  expect(readFileSync(await saved.path(), "utf-8")).toBe(printed);
+
+  // another seed, then ideal sensors: each simulated at once, with them
+  let asked = nextJob(page);
+  await editor.getByTestId("route-seed").fill("3");
+  await editor.getByTestId("route-seed").press("Enter");
+  expect(await asked).toMatchObject({ kind: "route", route, seed: 3, noise: null });
+  await expect(sim).toContainText("Simulated: done", { timeout: 60_000 });
+  asked = nextJob(page);
+  await editor.getByTestId("route-noise").selectOption("ideal");
+  expect(await asked).toMatchObject({ kind: "route", route, seed: 3, noise: "ideal" });
+  await expect(sim).toContainText("Simulated: done", { timeout: 60_000 });
+  await expect(rows).toHaveCount(6);
+
+  // Simulate again: the route as it is, run afresh (after a change to the project's code, say)
+  asked = nextJob(page);
+  await editor.getByTestId("simulate-again").click();
+  expect(await asked).toMatchObject({ kind: "route", route, seed: 3, noise: "ideal" });
+  await expect(sim).toContainText("Simulated: done", { timeout: 60_000 });
+
+  // what the route's headers declare that a step can't call, and why
+  await editor.locator("details.route-headers > summary").click();
+  await expect(editor.getByTestId("route-others")).toContainText("setEffector() is overloaded (lift_control.hpp, line 36)");
+});
+
+test("lists a project's routines on the Build page: where each is defined and starts, what isn't one, and a project with none", async ({ page }) => {
+  const project = "tests/cpp/routine_test";
+  await page.getByTestId("page-build").click();
+  const build = page.getByTestId("build-page");
+  const toggle = build.getByTestId(`routines-${project}`);
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  const listed = build.getByTestId(`routines-list-${project}`);
+  await expect(listed.getByTestId("routine-alpha").locator("td")).toHaveText(["alpha()", "src/auton.cpp", "(-60, 24.5) facing 0° (LemLib θ 90°)"]);
+  await expect(listed.getByTestId("routine-beta").locator("td").nth(2)).toHaveText("(12, -36) facing -90° (LemLib θ 180°)");
+  await expect(listed.getByTestId("routine-delta").locator("td")).toHaveText(["delta()", "src/main.cpp", "its code doesn't say"]);
+  await expect(listed.getByTestId("routine-ghost").locator("td").nth(1)).toHaveText("vexsim can't tell which file defines it, so a run can't pick it");
+  await expect(listed.getByTestId("routines-others").locator("li")).toHaveText(["drive_for() (line 13) takes arguments", "score() (line 14) returns a value"]);
+  // a project with no include/custom/auton.hpp has none
+  await build.getByTestId("routines-examples/pros_projects/minimal_pros4").click();
+  await expect(build.getByTestId("routines-list-examples/pros_projects/minimal_pros4")).toContainText("It has no include/custom/auton.hpp, so no routines to pick");
+  await toggle.click();
+  await expect(listed).toHaveCount(0);
+  // the run bar's list says where each starts before it's picked
+  await page.getByTestId("page-simulate").click();
+  await page.getByTestId("program").selectOption(project);
+  await expect(page.getByTestId("routine").locator('option[value="alpha"]')).toHaveAttribute("title", "src/auton.cpp: starts at (-60, 24.5) facing 0° (LemLib θ 90°)");
+});
+
+test("exports a project's routes from its row on the Build page and from its menu in the list", async ({ page }) => {
+  const header = resolve(WORKSPACE, PROJECT, "include/custom/auton.hpp");
+  const generated = resolve(WORKSPACE, PROJECT, "src/vexsim_autons.cpp");
+  const original = readFileSync(header, "utf-8");
+  try {
+    // its row on the Build page (a project with no routes has none to export)
+    await page.getByTestId("page-build").click();
+    const build = page.getByTestId("build-page");
+    await expect(build.getByTestId("build-export-examples/pros_projects/minimal_pros4")).toBeDisabled();
+    await build.getByTestId(`build-export-${PROJECT}`).click();
+    const dialog = page.getByTestId("export-dialog");
+    await expect(dialog.getByTestId("export-routines")).toHaveText("left_start() from routes/left_start.yaml, starts at (60, 0, 90)");
+    await dialog.getByTestId("export-close").click();
+    await expect(dialog).toHaveCount(0);
+    expect(existsSync(generated)).toBe(false); // nothing's written
+
+    // its menu in the list: written, and the dialog says what it wrote
+    await page.getByTestId(`menu-${PROJECT}`).click();
+    await page.getByTestId(`export-routes-${PROJECT}`).click();
+    await expect(dialog.getByTestId("export-file-src/vexsim_autons.cpp")).toHaveAttribute("data-state", "new");
+    await dialog.getByTestId("export-write").click();
+    await expect(dialog.getByTestId("export-done")).toHaveText(`Exported left_start() into ${PROJECT}: wrote src/vexsim_autons.cpp and include/custom/auton.hpp.`);
+    await expect(dialog.getByTestId("export-write")).toBeDisabled();
+    expect(readFileSync(generated, "utf-8")).toContain("void left_start() {");
+    await dialog.getByTestId("export-close").click();
+    await expect(dialog).toHaveCount(0);
+    // the project's routines have it now, starting where the route does
+    await build.getByTestId(`routines-${PROJECT}`).click();
+    await expect(build.getByTestId(`routines-list-${PROJECT}`).getByTestId("routine-left_start").locator("td").nth(2)).toHaveText("(60, 0) facing 0° (LemLib θ 90°)");
+  } finally {
+    writeFileSync(header, original);
+    if (existsSync(generated)) rmSync(generated);
+  }
+});
+
+test("says which routes an export takes as last saved: those with changes not saved in the maker", async ({ page }) => {
+  const route = `${PROJECT}/routes/left_start.yaml`;
+  const file = resolve(WORKSPACE, route);
+  const original = readFileSync(file, "utf-8");
+  const note = "routes/left_start.yaml has changes not saved: it's exported as it was last saved. Save it first to export them.";
+  try {
+    // a change in the maker, not saved
+    await page.getByTestId(`item-${route}`).click({ button: "right" });
+    await page.getByTestId(`edit-${route}`).click();
+    const editor = page.locator('[data-testid="route-editor"]:not([hidden])');
+    await expect(editor).toHaveAttribute("data-path", route);
+    await editor.getByTestId("route-name").fill("Left start, changed");
+    await editor.getByTestId("route-name").press("Enter");
+    await expect(editor.getByTestId("route-state")).toContainText("unsaved changes");
+
+    // the project's Export routes…, from its menu in the list and from its row on the Build page
+    const dialog = page.getByTestId("export-dialog");
+    await page.getByTestId(`menu-${PROJECT}`).click();
+    await page.getByTestId(`export-routes-${PROJECT}`).click();
+    await expect(dialog.getByTestId("export-unsaved")).toHaveText(note);
+    await dialog.getByTestId("export-close").click();
+    await page.getByTestId("page-build").click();
+    await page.getByTestId("build-page").getByTestId(`build-export-${PROJECT}`).click();
+    await expect(dialog.getByTestId("export-unsaved")).toHaveText(note);
+    await dialog.getByTestId("export-close").click();
+    expect(readFileSync(file, "utf-8")).toBe(original); // (nothing saved)
+
+    // the maker's own Export… saves it first: nothing to say
+    await page.getByTestId(`page-${route}`).click();
+    await editor.getByTestId("export").click();
+    await expect(dialog.getByTestId("export-routines")).toBeVisible();
+    await expect(dialog.getByTestId("export-unsaved")).toHaveCount(0);
+    expect(readFileSync(file, "utf-8")).toContain("Left start, changed");
+    await dialog.getByTestId("export-close").click();
+  } finally {
+    writeFileSync(file, original);
+  }
+});
+
+test("keeps this computer's toolchain: a compiler checked before it's saved, the physics step, LemLib and the PROS CLI", async ({ page }) => {
+  test.setTimeout(300_000);
+  // a variable set where the tests run sets its setting: the card shows it, and can't change it
+  const preferences = await (await page.request.get("/api/preferences")).json();
+  const set: string[] = Object.keys(preferences.environment).map((key) => preferences.variables[key]);
+  test.skip(set.length > 0, `${set.join(", ")} set where the tests run, so the card can't change ${set.length === 1 ? "its setting" : "their settings"}`);
+  await page.getByTestId("page-build").click();
+  const card = page.getByTestId("toolchain");
+  try {
+    // nothing set: vexsim as it is, each box saying what it does left empty, and its variable
+    await expect(card.getByTestId("pref-cxx")).toHaveValue("");
+    await expect(card.getByTestId("pref-cxx")).toHaveAttribute("placeholder", "g++ on PATH (on Windows, MSYS2's)");
+    await expect(card.getByTestId("pref-cxx-by")).toHaveText("VEXSIM_CXX");
+    await expect(card.getByTestId("pref-save")).toBeDisabled();
+
+    // a compiler that isn't there: the check says so before it's saved, and it isn't saved
+    await card.getByTestId("pref-cxx").fill("no-such-g++");
+    await expect(page.getByTestId("doctor-which")).toHaveText("no-such-g++, as Toolchain below has it (saved or not)");
+    await page.getByTestId("doctor").click();
+    await expect(page.getByTestId("doctor-lines")).toContainText("compiler not found: no-such-g++", { timeout: 60_000 });
+    await card.getByTestId("pref-save").click();
+    await expect(card.getByTestId("pref-notice")).toContainText("Not saved: Compiler: no-such-g++ isn't a program on PATH or a file");
+
+    // g++ itself, and the Python step: saved for the builds and runs from now on, and kept
+    await card.getByTestId("pref-cxx").fill("g++");
+    await card.getByTestId("pref-step").selectOption("python");
+    await card.getByTestId("pref-save").click();
+    await expect(card.getByTestId("pref-notice")).toHaveText("Saved: the builds, runs and jobs started from now on use them.");
+    await expect(card.getByTestId("pref-save")).toBeDisabled();
+    expect((await (await page.request.get("/api/preferences")).json()).saved).toMatchObject({ cxx: "g++", step: "python" });
+    await page.reload();
+    await page.getByTestId("page-build").click();
+    await expect(card.getByTestId("pref-cxx")).toHaveValue("g++");
+    await expect(card.getByTestId("pref-step")).toHaveValue("python");
+    await page.getByTestId("doctor").click(); // the check checks it, and finds it
+    await expect(page.getByTestId("doctor-lines").locator("li.ok").first()).toContainText("compiler", { timeout: 120_000 });
+
+    // LemLib's source must be a LemLib checkout, the PROS CLI a program that's there
+    await card.getByTestId("pref-lemlib_source").fill(WORKSPACE);
+    await card.getByTestId("pref-save").click();
+    await expect(card.getByTestId("pref-notice")).toContainText("isn't a LemLib checkout");
+    await card.getByTestId("pref-lemlib_source").fill("");
+    await card.getByTestId("pref-pros").fill("no-such-pros");
+    await card.getByTestId("pref-save").click();
+    await expect(card.getByTestId("pref-notice")).toContainText("Not saved: PROS CLI: no-such-pros isn't a program on PATH or a file");
+    await card.getByRole("button", { name: "Revert" }).click(); // back to what's saved
+    await expect(card.getByTestId("pref-pros")).toHaveValue("");
+    await card.getByTestId("pref-lemlib_version").fill("0.5.6");
+    await card.getByTestId("pref-save").click();
+    await expect(card.getByTestId("pref-notice")).toHaveText("Saved: the builds, runs and jobs started from now on use them.");
+    expect((await (await page.request.get("/api/preferences")).json()).saved).toMatchObject({ cxx: "g++", step: "python", lemlib_version: "0.5.6", pros: "" });
+  } finally {
+    await page.request.put("/api/preferences", { data: {} });
+  }
+});
+
+test("builds with parallel compiles, and says when the number isn't one", async ({ page }) => {
+  test.setTimeout(180_000);
+  await page.getByTestId("page-build").click();
+  const build = page.getByTestId("build-page");
+  // a build with two parallel compiles (vexsim build --jobs 2); a number that isn't one says so
+  await build.getByTestId("build-jobs").fill("2");
+  const asked = nextJob(page);
+  await build.getByTestId("build-examples/pros_projects/minimal_pros4").click();
+  expect(await asked).toMatchObject({ kind: "build", project: "examples/pros_projects/minimal_pros4", workers: 2 });
+  await expect(build.getByTestId("build-result")).toBeVisible({ timeout: 120_000 });
+  await build.getByTestId("build-jobs").fill("0");
+  await build.getByTestId("build-examples/pros_projects/minimal_pros4").click();
+  await expect(build.getByRole("alert")).toContainText("Parallel compiles is a whole number from 1 to 64");
 });

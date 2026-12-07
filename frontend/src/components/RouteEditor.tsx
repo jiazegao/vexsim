@@ -2,13 +2,18 @@ import type { ReactNode } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
 import { spanRange } from "../configdoc";
+import { saveFile } from "../host";
 import { isActive, useJob } from "../jobs";
-import type { RouteCheck, RouteDriveInfo, RouteEdit, RouteFile, RouteFunctionInfo, RouteParamInfo, RouteRun, RoutesExport, RouteStepData, TextSpan, WorkspaceInfo } from "../protocol";
+import type { NotRouteFunctionInfo, RouteCheck, RouteDriveInfo, RouteEdit, RouteFile, RouteFunctionInfo, RouteParamInfo, RouteRun, RoutesExport, RouteStepData, TextSpan, WorkspaceInfo } from "../protocol";
 import type { Dragged, LemPose, Library, Motion, Planned, Point, StepValue } from "../route";
 import { ahead, bearing, copiedSteps, copySteps, describe, dropEdit, infoOf, isOwn, LIBRARY_TITLE, motionInfo, newStep, optionDefault, plan, pointsOf, relativePath, stepValue, withDrag } from "../route";
+import { GAVE_UP, planText, runFileName, runJson, runRows, runSummary } from "../routerun";
+import type { Noise } from "../runform";
+import { NOISE } from "../runform";
+import { useScrollFocus } from "../scrollfocus";
 import type { StepOption } from "../stepsearch";
 import { stepOptions } from "../stepsearch";
-import { ExportDialog } from "./ExportDialog";
+import { ExportDialog, exportedText } from "./ExportDialog";
 import { marksOf, RouteField } from "./RouteField";
 import { StepPicker } from "./StepPicker";
 import type { YamlEditorHandle } from "./YamlEditor";
@@ -42,6 +47,7 @@ export function RouteEditor(props: {
   onSaved: (path: string) => void;
   onWatch: (path: string) => void; // run it on the Simulate page
   onOpen: (path: string) => void; // a route made from this one (a mirrored copy)
+  unsavedRoutes: readonly string[]; // routes with changes not saved, in their tabs (an export reads the files)
 }) {
   const { path } = props;
   const [file, setFile] = useState<RouteFile | null>(null);
@@ -57,9 +63,14 @@ export function RouteEditor(props: {
   const [saving, setSaving] = useState(false);
   const [dragged, setDragged] = useState<Dragged | null>(null);
   const [tool, setTool] = useState<Motion | null>(null);
-  const [run, setRun] = useState<{ text: string; result: RouteRun } | null>(null);
+  // the simulated run: with this tab's seed and sensor noise; "Simulate again" counts `round` up
+  const [seed, setSeed] = useState(0);
+  const [noise, setNoise] = useState<"" | Noise>("");
+  const [round, setRound] = useState(0);
+  const [runOpen, setRunOpen] = useState(false); // its table, step by step
+  const [run, setRun] = useState<{ key: string; result: RouteRun } | null>(null);
   const [exporting, setExporting] = useState(false);
-  const [runError, setRunError] = useState<{ text: string; message: string } | null>(null);
+  const [runError, setRunError] = useState<{ key: string; message: string } | null>(null);
   const editor = useRef<YamlEditorHandle>(null);
   const textRef = useRef(text);
   textRef.current = text;
@@ -117,30 +128,37 @@ export function RouteEditor(props: {
   const stale = !current || !result?.route;
 
   // the simulated run: a moment after each change, the route as it is runs headless (a newer
-  // change cancels it), and each step's end in it is drawn beside the plan
+  // change cancels it), and each step's end in it is drawn beside the plan. A new seed or noise
+  // runs it at once, and so does "Simulate again" (after a change to the project's code, say).
   const job = useJob((ended) => {
-    const forText = runFor.current;
-    if (forText === null) return;
-    if (ended.state === "succeeded" && ended.result) setRun({ text: forText, result: ended.result as unknown as RouteRun });
-    else if (ended.state === "failed") setRunError({ text: forText, message: ended.error ?? "it failed" });
+    const forKey = runFor.current;
+    if (forKey === null) return;
+    if (ended.state === "succeeded" && ended.result) setRun({ key: forKey, result: ended.result as unknown as RouteRun });
+    else if (ended.state === "failed") setRunError({ key: forKey, message: ended.error ?? "it failed" });
   });
   const runnable = current && !!result?.route && errors === 0 && props.active;
   const { start: startJob, cancel: cancelJob } = job;
+  const want = JSON.stringify([text, seed, noise, round]); // the run that's wanted
+  const ranText = useRef<string | null>(null); // the text of the last run started
   useEffect(() => {
-    if (!runnable || run?.text === text || runFor.current === text) return;
-    const timer = setTimeout(() => {
-      cancelJob();
-      runFor.current = text;
-      setRunError(null);
-      startJob({ kind: "route", route: path, text, seed: 0 }).then((problem) => {
-        if (problem) setRunError({ text, message: problem.error });
-      });
-    }, RUN_DELAY_MS);
+    if (!runnable || run?.key === want || runFor.current === want) return;
+    const timer = setTimeout(
+      () => {
+        cancelJob();
+        runFor.current = want;
+        ranText.current = text;
+        setRunError(null);
+        startJob({ kind: "route", route: path, text, seed, noise: noise || null }).then((problem) => {
+          if (problem) setRunError({ key: want, message: problem.error });
+        });
+      },
+      ranText.current === text ? 0 : RUN_DELAY_MS,
+    );
     return () => clearTimeout(timer);
-  }, [runnable, text, run, path, startJob, cancelJob]);
+  }, [runnable, want, text, seed, noise, run, path, startJob, cancelJob]);
   useEffect(() => cancelJob, [cancelJob]); // the tab closed: its run is of no more use
-  const simulated = run?.text === text ? run.result : null;
-  const running = isActive(job.job?.state) && runFor.current === text;
+  const simulated = run?.key === want ? run.result : null;
+  const running = isActive(job.job?.state) && runFor.current === want;
 
   // the plan: each step's end as its library's targets say, following a drag as it goes. An
   // FBLib route's run brings FBLib's own plan of it (its dry run of the steps), which is the
@@ -308,9 +326,7 @@ export function RouteEditor(props: {
   };
   const exported = (done: RoutesExport) => {
     setExporting(false);
-    const written = done.files.filter((f) => f.state !== "unchanged").map((f) => f.path);
-    const routines = done.routines.map((r) => `${r.name}()`).join(", ");
-    setNotice({ bad: false, text: `Exported ${routines} into ${done.project}: ${written.length ? `wrote ${written.join(" and ")}` : "nothing changed"}.` });
+    setNotice({ bad: false, text: exportedText(done) });
     props.onSaved(path); // the routine list picks them up
   };
   const mirror = async (axis: "x" | "y") => {
@@ -384,7 +400,16 @@ export function RouteEditor(props: {
   const robots = props.workspace?.items.filter((i) => i.kind === "robot") ?? [];
   const fields = props.workspace?.items.filter((i) => i.kind === "field") ?? [];
   const stepIssues = (index: number) => issues.filter((i) => i.location === `steps[${index}]` || i.location.startsWith(`steps[${index}].`));
-  const ends = simulated?.ended_s;
+  /** The simulated run as `vexsim route run --json` prints it: copied, or saved as a file. */
+  const copyRun = async (ran: RouteRun) => {
+    try {
+      await navigator.clipboard.writeText(runJson(ran));
+      setNotice({ bad: false, text: "Copied the simulated run as JSON." });
+    } catch {
+      setNotice({ bad: true, text: "Couldn't copy it here: save it as a file instead." });
+    }
+  };
+  const saveRun = (ran: RouteRun) => saveFile(new Blob([runJson(ran)], { type: "application/json" }), runFileName(path, seed, noise));
   return (
     <section className="config-editor route-editor" hidden={!props.active} aria-label={`Editing ${path}`} data-testid="route-editor" data-path={path} onKeyDown={onKey}>
       <div className="editor-bar">
@@ -592,24 +617,61 @@ export function RouteEditor(props: {
             onDrop={dropped}
             onAdd={addAt}
           />
-          <p className="route-sim small" data-testid="route-sim">
-            {running
-              ? "Simulating… (a project's first run builds it first)"
-              : runError?.text === text
-                ? `Couldn't simulate it: ${runError.message}`
-                : simulated
-                  ? simulated.error
-                    ? `Simulated: ${simulated.error}`
-                    : simulated.finished && ends != null
-                      ? `Simulated: done ${ends.toFixed(2)} s into the ${simulated.period_s} s autonomous period${ends > simulated.period_s ? " (too long!)" : ""}${planNote(simulated, library)}`
-                      : "Simulated: some steps didn't end"
-                  : errors
-                    ? "It runs once its errors are fixed."
-                    : "It runs a moment after each change."}
-          </p>
+          <div className="route-sim-bar">
+            <p className="route-sim small" data-testid="route-sim">
+              {running
+                ? "Simulating… (a project's first run builds it first)"
+                : runError?.key === want
+                  ? `Couldn't simulate it: ${runError.message}`
+                  : simulated
+                    ? runSummary(simulated) + (simulated.finished && !simulated.error ? planNote(simulated, library) : "")
+                    : errors
+                      ? "It runs once its errors are fixed."
+                      : "It runs a moment after each change."}
+            </p>
+            <label className="small" title="The seed of the simulated run's random numbers (its sensor noise): another seed, another run">
+              Seed
+              <NumberBox value={seed} label="Seed of the simulated run" placeholder="0" whole onCommit={(v) => setSeed(v === null || v < 0 ? 0 : v)} testid="route-seed" />
+            </label>
+            <label className="small" title="How noisy the robot's sensors are in the simulated run: as the robot's config has them, or one of vexsim's presets">
+              Noise
+              <select value={noise} onChange={(e) => setNoise(e.target.value as "" | Noise)} aria-label="Sensor noise of the simulated run" data-testid="route-noise">
+                <option value="">as configured</option>
+                {NOISE.map((preset) => (
+                  <option key={preset} value={preset}>
+                    {preset}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <button
+              type="button"
+              className="small"
+              onClick={() => setRound((n) => n + 1)}
+              disabled={!runnable || running}
+              title="Simulate it again as it is: after a change to the project's code, say (what changed is built again first)"
+              data-testid="simulate-again"
+            >
+              Simulate again
+            </button>
+          </div>
         </div>
       </div>
-      {exporting && shown?.project && <ExportDialog project={shown.project} onClose={() => setExporting(false)} onExported={exported} />}
+      {route && (
+        <RunTable
+          run={simulated}
+          library={library}
+          open={runOpen}
+          onToggle={setRunOpen}
+          waiting={running ? "Simulating…" : "It shows here once the route has been simulated."}
+          onCopy={() => simulated && copyRun(simulated)}
+          onSave={() => simulated && saveRun(simulated)}
+        />
+      )}
+      {exporting && shown?.project && (
+        // (this route was saved first: the list may not know it yet)
+        <ExportDialog project={shown.project} unsaved={props.unsavedRoutes.filter((other) => other !== path)} onClose={() => setExporting(false)} onExported={exported} />
+      )}
       <div className="editor-foot">
         <ul className="config-problems" data-testid="route-problems">
           {issues.length === 0 ? (
@@ -777,8 +839,30 @@ function RouteHead(props: {
           </label>
         ))}
         {!props.check.headers.length && <p className="muted small">The project has no headers of its own under include/.</p>}
+        <CantBeSteps others={props.check.others} />
       </details>
     </section>
+  );
+}
+
+/** The functions the route's headers declare that a step can't call, and why (overloaded, it
+ * takes a pointer or a reference...): `vexsim route check --functions`'s "not callable". */
+function CantBeSteps(props: { others: readonly NotRouteFunctionInfo[] }) {
+  if (!props.others.length) return null;
+  return (
+    <div className="route-others" data-testid="route-others">
+      <p className="small">Can't be steps:</p>
+      <ul className="small">
+        {props.others.map((other) => (
+          <li key={`${other.header}:${other.line}:${other.name}`} data-testid={`route-other-${other.name}`}>
+            <code>{other.name}()</code> {other.why}{" "}
+            <span className="muted">
+              ({other.header.split("/").at(-1)}, line {other.line})
+            </span>
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 
@@ -808,8 +892,6 @@ function DriveModel(props: { route: Record<string, number>; drive: RouteDriveInf
   );
 }
 
-// How a motion's own word says it ended short of what it was asked (FBLib's)
-const GAVE_UP: readonly string[] = ["stopped", "stalled", "timeout", "cancelled"];
 // The turn a direction left out makes, as its option's own value in the form
 const SHORT_WAY = "";
 const LABELS: Record<string, string> = {
@@ -837,6 +919,74 @@ function planNote(run: RouteRun, library: Library): string {
   if (!plan) return "";
   if (plan.error) return ` · ${LIBRARY_TITLE[library]}'s own plan: ${plan.error}`;
   return plan.seconds != null ? ` · ${LIBRARY_TITLE[library]}'s own plan (dotted): ${plan.seconds.toFixed(2)} s of motion` : "";
+}
+
+/** The simulated run step by step, as `vexsim route run` prints it: when each step started and
+ * ended, how long it took, where the robot really was, where its library's odometry put it and
+ * (an FBLib route's) where the library's own plan ended it, and how it ended. And the run as
+ * JSON, as `vexsim route run --json` prints it, to copy or save. */
+function RunTable(props: { run: RouteRun | null; library: Library; open: boolean; onToggle: (open: boolean) => void; waiting: string; onCopy: () => void; onSave: () => void }) {
+  const box = useScrollFocus<HTMLDivElement>();
+  const { run } = props;
+  const title = LIBRARY_TITLE[props.library];
+  const rows = run ? runRows(run) : [];
+  const note = run ? planText(run, props.library) : "";
+  return (
+    <details className="route-run" open={props.open} onToggle={(e) => props.onToggle(e.currentTarget.open)} data-testid="route-run">
+      <summary className="small">The simulated run, step by step</summary>
+      {!run ? (
+        <p className="muted small">{props.waiting}</p>
+      ) : (
+        <>
+          <div className="table-scroll" ref={box} role="group" aria-label="The simulated run's steps">
+            <table className="data" data-testid="route-run-table">
+              <thead>
+                <tr>
+                  <th className="num">#</th>
+                  <th>Step</th>
+                  <th className="num" title="Seconds into the autonomous period">
+                    Started (s)
+                  </th>
+                  <th className="num" title="Seconds into the autonomous period">
+                    Ended (s)
+                  </th>
+                  <th className="num">Took (s)</th>
+                  <th title="Where the robot really was when it ended: x, y in inches, θ in degrees clockwise from +y">Robot (x, y, θ)</th>
+                  <th title={`Where ${title}'s odometry put the robot then`}>{title} (x, y, θ)</th>
+                  {run.plan && <th title={`Where ${title}'s own dry run of the steps ended it, on an ideal drive`}>{title}'s plan (x, y, θ)</th>}
+                  <th title={`${title}'s own word for how its motion ended, where it says`}>How it ended</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((row) => (
+                  <tr key={row.number} data-testid={`route-run-${row.number}`}>
+                    <td className="num">{row.number}</td>
+                    <td>{row.label}</td>
+                    <td className="num">{row.started}</td>
+                    <td className="num">{row.ended}</td>
+                    <td className="num">{row.took}</td>
+                    <td className="num">{row.robot}</td>
+                    <td className="num">{row.library}</td>
+                    {run.plan && <td className="num">{row.plan}</td>}
+                    <td className={row.short ? "bad" : undefined}>{row.how}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {note && <p className="muted small">{note}</p>}
+          <div className="route-run-actions">
+            <button type="button" className="small" onClick={props.onCopy} title="The run as vexsim route run --json prints it, to paste somewhere" data-testid="route-run-copy">
+              Copy JSON
+            </button>
+            <button type="button" className="small" onClick={props.onSave} title="The run as vexsim route run --json prints it, saved as a file" data-testid="route-run-save">
+              Save JSON…
+            </button>
+          </div>
+        </>
+      )}
+    </details>
+  );
 }
 
 /** The selected step's form: everything it says, each written in place as it changes. */

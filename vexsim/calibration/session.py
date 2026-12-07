@@ -32,6 +32,8 @@ import yaml
 
 from vexsim.calibration.log import BEGIN, END, RobotLog
 
+PROS_ENV = "VEXSIM_PROS"  # the PROS CLI collecting over USB runs (default: pros, on PATH)
+
 PROGRAM = "vexsim calibration"  # the program's logs say so (info "program")
 TURN_SLACK = 0.05  # an IMU turns run more than 5% from 10 turns wasn't 10 turns
 HEADER = (
@@ -302,18 +304,26 @@ def from_usb(
     *,
     say: Callable[[str], None] | None = None,
     stop: threading.Event | None = None,
+    name_it: str = PROS_ENV,
 ) -> list[Run]:
     """Run ``pros terminal`` (or ``command``) and add each log the program prints over USB
-    (with no card in the brain), until it ends, Ctrl+C or ``stop`` is set; the runs added."""
+    (with no card in the brain), until it ends, Ctrl+C or ``stop`` is set; the runs added.
+    ``$VEXSIM_PROS`` names the PROS CLI (one program, run without a shell), where ``pros``
+    isn't on PATH. If it can't be run, the error says how to name it where this was asked
+    from: ``name_it`` (a terminal's way, or the app's)."""
     say = say or (lambda text: None)
-    command = command or ["pros", "terminal"]
+    ours = not command  # (pros terminal, as vexsim runs it)
+    command = command or [os.environ.get(PROS_ENV) or "pros", "terminal"]
     added: list[Run] = []
     try:
         process = subprocess.Popen(
             command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace"
         )
     except OSError as exc:
-        raise OSError(f"couldn't run {' '.join(command)}: {exc}") from exc
+        why = f"couldn't run {' '.join(command)}: {exc}"
+        if ours:
+            why += f". Is the PROS CLI installed? Where `pros` isn't on PATH, name it: {name_it}"
+        raise OSError(why) from exc
     if stop is not None:  # stopping ends the terminal, and so the reading
         threading.Thread(target=lambda: stop.wait() and process.terminate(), daemon=True).start()
     say(f"listening to {' '.join(command)}: run the tests; Ctrl+C when done")

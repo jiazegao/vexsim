@@ -38,12 +38,15 @@ class BuildJob(_Message):
     kind: Literal["build"]
     project: str  # workspace path of a PROS project
     debug: bool = False  # -O0 -g, for a debugger
+    workers: Workers | None = None  # parallel compiles (--jobs); None: one per core
 
 
 class DoctorJob(_Message):
     """``vexsim doctor``: is there a compiler that builds and runs PROS projects?"""
 
     kind: Literal["doctor"]
+    # the g++ to check (--cxx): a name on PATH or its full path; None: the one builds use
+    cxx: str | None = None
 
 
 class MotorCurvesJob(_Message):

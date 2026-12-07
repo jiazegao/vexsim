@@ -59,6 +59,9 @@ class RouteRun(_Message):
     steps: list[RouteStepEnd]
     path: list[tuple[float, float, float, float]] = []  # where it drove: time, x, y, theta
     plan: RoutePlan | None = None  # its library's own plan of it, where it has one (FBLib)
+    # the run (all but this) as `vexsim route run --json` prints it, to copy or save as it is:
+    # the route job's (the command's JSON has none)
+    json_text: str = ""
 
 
 class RoutineInfo(_Message):

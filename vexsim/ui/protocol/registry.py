@@ -101,6 +101,7 @@ from vexsim.ui.protocol.jobs import (
     StartJob,
     SweepJob,
 )
+from vexsim.ui.protocol.preferences import Preferences, PreferencesInfo
 from vexsim.ui.protocol.results import (
     BenchResult,
     BenchSummary,
@@ -428,6 +429,8 @@ MODELS: list[type[BaseModel]] = [
     CheckSim,
     AutonCheckResult,
     ConfigOverridesRequest,
+    Preferences,
+    PreferencesInfo,
     ConsoleMessage,
     BuildMessage,
     ErrorMessage,
@@ -461,6 +464,8 @@ RESPONSES: dict[tuple[str, str], Any] = {
     ("POST", "/api/preview"): Preview,
     ("GET", "/api/configurations"): RunConfigurations,
     ("PUT", "/api/configurations"): RunConfigurations,
+    ("GET", "/api/preferences"): PreferencesInfo,
+    ("PUT", "/api/preferences"): PreferencesInfo,
     # configs and routes in their editors
     ("GET", "/api/config"): ConfigFile,
     ("PUT", "/api/config"): ConfigSaved,

@@ -207,3 +207,20 @@ test("lists a run's motions as it makes them, offers the program's settings as a
   await sweeps.getByTestId("sweep-step-details").locator("summary").click();
   await expect(sweeps.getByTestId("sweep-steps-full").locator("tbody tr")).toHaveCount(18);
 });
+
+test("runs FBLib's sample route live from the run bar's routes: built with FBLib's runner, each step to its end", async ({ page }) => {
+  test.setTimeout(BUILD + 180_000);
+  // the run bar: FBLib's project, then its route from the Routine list's routes
+  await page.getByTestId("program").selectOption(".");
+  await page.getByTestId("routine").selectOption("route:routes/left_2_pin.yaml");
+  await expect(page.getByTestId("robot")).toHaveValue("sim/robot.yaml");
+  await page.getByTestId("run").click();
+  await expect(page.getByTestId("status")).toHaveText("Running", { timeout: BUILD });
+  // each step as it ends: FBLib's motions in its own words, the team's functions done
+  await page.getByTestId("motions-tab").click();
+  const rows = page.getByTestId("motions-table").locator("tbody tr");
+  await expect(rows).toHaveCount(12, { timeout: 60_000 });
+  await expect(rows.first()).toContainText("robot::startLocalizationHere");
+  await expect(page.getByTestId("motion-12")).toHaveAttribute("data-result", /^(settled|stopped|passed|timeout|stalled)$/, { timeout: 120_000 });
+  for (const step of [1, 4, 6, 7, 8, 11]) await expect(page.getByTestId(`motion-${step}`)).toHaveAttribute("data-result", "done");
+});

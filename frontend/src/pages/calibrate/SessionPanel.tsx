@@ -326,7 +326,7 @@ export function SessionPanel(props: {
                 type="button"
                 disabled={busy}
                 onClick={listen}
-                title="No card in the brain: the program prints each log over the USB cable as it ends. Run this from the folder the PROS terminal works in, the brain plugged into this computer, and leave it listening for the whole session."
+                title="No card in the brain: the program prints each log over the USB cable as it ends. It runs pros terminal (where pros isn't on PATH, name the PROS CLI on the Build page, under Toolchain), the brain plugged into this computer: leave it listening for the whole session."
                 data-testid="usb-start"
               >
                 Over USB…

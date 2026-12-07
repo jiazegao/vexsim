@@ -20,6 +20,7 @@ from vexsim.ui.server.configs import add_configs, add_new
 from vexsim.ui.server.guard import Guard
 from vexsim.ui.server.guide import add_guide
 from vexsim.ui.server.jobs import add_jobs
+from vexsim.ui.server.preferences import add_preferences
 from vexsim.ui.server.routes import add_routes, add_routines
 from vexsim.ui.server.runs import add_runs
 from vexsim.ui.server.sessions import add_sessions
@@ -61,6 +62,7 @@ def create_app(
     add_session(app, server)
     add_guide(app, server)
     add_quick_fit(app, server)
+    add_preferences(app, server)
 
     if (STATIC / "index.html").is_file():
         app.mount("/", StaticFiles(directory=STATIC, html=True), name="app")

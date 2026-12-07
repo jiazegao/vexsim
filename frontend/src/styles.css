@@ -3083,6 +3083,117 @@ ol.steps {
   color: var(--text-secondary);
 }
 
+/* the simulated run's line, with its seed, its noise and "Simulate again" */
+.route-sim-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+}
+
+.route-sim-bar .route-sim {
+  flex: 1 1 240px;
+}
+
+.route-sim-bar label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--text-secondary);
+}
+
+.route-sim-bar input.num {
+  width: 5em;
+}
+
+.route-sim-bar select {
+  padding: 1px 4px;
+  font-size: 12px;
+}
+
+/* the simulated run, step by step, under the route and its field */
+.route-run summary {
+  cursor: pointer;
+  color: var(--text-secondary);
+}
+
+.route-run > p {
+  margin: 4px 0;
+}
+
+.route-run .table-scroll {
+  margin-top: 6px;
+}
+
+.route-run-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+/* the Build page's Toolchain card: a setting a row, its environment variable beside it */
+.toolchain {
+  display: grid;
+  gap: 6px;
+  margin: 8px 0 10px;
+}
+
+.toolchain-row {
+  display: grid;
+  grid-template-columns: 130px minmax(0, 1fr) minmax(0, 190px);
+  align-items: center;
+  gap: 4px 10px;
+}
+
+.toolchain-label {
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.toolchain-row input[readonly] {
+  color: var(--text-secondary);
+  background: var(--surface-1);
+}
+
+@media (max-width: 720px) {
+  .toolchain-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* a PROS project's routines, under its row on the Build page */
+.project-routines > td {
+  padding: 6px 0 12px 16px;
+}
+
+.routines > p {
+  margin: 0 0 6px;
+}
+
+.routines code {
+  font: 12px var(--mono);
+}
+
+.routines-others {
+  margin: 0;
+  padding-left: 18px;
+}
+
+/* the functions a route's headers declare that can't be steps */
+.route-others p {
+  margin: 8px 0 2px;
+  color: var(--text-secondary);
+}
+
+.route-others ul {
+  margin: 0;
+  padding-left: 18px;
+}
+
+.route-others code {
+  font: 12px var(--mono);
+}
+
 .route-editor .editor-state {
   white-space: nowrap;
 }

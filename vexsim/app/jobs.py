@@ -74,10 +74,19 @@ class Report:
 
 
 def build(params: dict, report: Report) -> dict:
+    """``vexsim build``, or a run's build: ``route`` (the headers of a route's functions) and
+    ``route_library`` make it a route build, as ``runspec.build_options`` has them; ``workers``
+    is ``--jobs``. What a run is checked against before it starts (``runspec.build_refusal``)
+    is in the result."""
     from vexsim.bridge.build import build_project
 
     result = build_project(
-        params["project"], debug=params.get("debug", False), log=report, route=params.get("route")
+        params["project"],
+        debug=params.get("debug", False),
+        log=report,
+        route=params.get("route"),
+        route_library=params.get("route_library", "lemlib"),
+        workers=params.get("workers"),
     )
     return {
         "executable": str(result.executable),
@@ -86,11 +95,15 @@ def build(params: dict, report: Report) -> dict:
         "total": result.total,
         "seconds": round(result.seconds, 3),
         "debug": params.get("debug", False),
+        "routines": list(result.routines),
+        "functions_left_out": dict(result.functions_left_out),
+        "notes": list(result.notes),
     }
 
 
 def doctor(params: dict, report: Report) -> dict:
-    """``vexsim doctor``: is there a compiler that builds and runs PROS projects?"""
+    """``vexsim doctor``: is there a compiler that builds and runs PROS projects? ``cxx``:
+    the one to check (``--cxx``), else the one builds use."""
     from vexsim.bridge.doctor import run_doctor
 
     return {"ok": run_doctor(params.get("cxx"), log=report)}

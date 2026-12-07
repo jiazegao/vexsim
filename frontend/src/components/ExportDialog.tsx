@@ -1,16 +1,27 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import type { RoutesExport } from "../protocol";
+import { plain, unsavedNote, unsavedRoutes } from "../routines";
 
 const STATES: Record<string, string> = { new: "new", changed: "changes", unchanged: "as it is" };
 
+/** What an export did, in a line. */
+export function exportedText(done: RoutesExport): string {
+  const written = done.files.filter((f) => f.state !== "unchanged").map((f) => f.path);
+  const routines = done.routines.map((r) => `${r.name}()`).join(", ");
+  return `Exported ${routines || "no routines"} into ${done.project}: ${written.length ? `wrote ${written.join(" and ")}` : "nothing changed"}.`;
+}
+
 /** "Export…": a project's routes written into it as routines. First what it would write (each
  * file new, changed or as it is, with the change), then, on Export, written: only the files
- * that change. */
-export function ExportDialog(props: { project: string; onClose: () => void; onExported: (done: RoutesExport) => void }) {
+ * that change. Once written it says what it did, unless `onExported` closes it. It reads the
+ * routes' files: of `unsaved` (routes with changes not saved, in their tabs), it names the
+ * project's. */
+export function ExportDialog(props: { project: string; unsaved: readonly string[]; onClose: () => void; onExported: (done: RoutesExport) => void }) {
   const [plan, setPlan] = useState<RoutesExport | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState<string | null>(null);
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => box.current?.focus(), []); // for Escape
   useEffect(() => {
@@ -24,11 +35,15 @@ export function ExportDialog(props: { project: string; onClose: () => void; onEx
     };
   }, [props.project]);
   const changes = plan?.files.some((f) => f.state !== "unchanged") ?? false;
+  const notSaved = unsavedNote(unsavedRoutes(props.project, props.unsaved));
   const write = async () => {
     setBusy(true);
     setError(null);
     try {
-      props.onExported(await api.exportRoutes(props.project));
+      const written = await api.exportRoutes(props.project);
+      setPlan(written);
+      setDone(exportedText(written));
+      props.onExported(written);
     } catch (problem) {
       setError((problem as Error).message);
     } finally {
@@ -58,6 +73,11 @@ export function ExportDialog(props: { project: string; onClose: () => void; onEx
           Each of the project's routes becomes a routine, for the robot: in <code>src/vexsim_autons.cpp</code>, which vexsim writes whole, declared in <code>include/custom/auton.hpp</code>, where vexsim's routine list and the team's
           selector can call it. Each step is the call the route made, so the routine drives as the route did.
         </p>
+        {notSaved && (
+          <p className="small warning-text" data-testid="export-unsaved">
+            {notSaved}
+          </p>
+        )}
         {!plan && !error && <p className="muted small">Looking at the project…</p>}
         {plan && (
           <>
@@ -65,7 +85,10 @@ export function ExportDialog(props: { project: string; onClose: () => void; onEx
             <ul className="export-list" data-testid="export-routines">
               {plan.routines.map((r) => (
                 <li key={r.name}>
-                  <code>{r.name}()</code> <span className="muted">from {r.route}</span>
+                  <code>{r.name}()</code>{" "}
+                  <span className="muted">
+                    from {r.route}, starts at ({r.start.map(plain).join(", ")})
+                  </span>
                 </li>
               ))}
             </ul>
@@ -112,12 +135,17 @@ export function ExportDialog(props: { project: string; onClose: () => void; onEx
             {error}
           </p>
         )}
+        {done && (
+          <p className="small" role="status" data-testid="export-done">
+            {done}
+          </p>
+        )}
         <div className="actions">
-          <button type="button" onClick={props.onClose}>
-            Cancel
+          <button type="button" onClick={props.onClose} data-testid="export-close">
+            {done ? "Close" : "Cancel"}
           </button>
-          <button type="button" className="primary" disabled={!plan || !changes || busy} onClick={write} data-testid="export-write">
-            {busy ? "Exporting…" : plan && !changes ? "Up to date" : "Export"}
+          <button type="button" className="primary" disabled={!plan || !changes || busy || !!done} onClick={write} data-testid="export-write">
+            {busy ? "Exporting…" : done ? "Exported" : plan && !changes ? "Up to date" : "Export"}
           </button>
         </div>
       </div>

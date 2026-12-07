@@ -13,12 +13,19 @@ import time
 from pathlib import Path
 
 from vexsim import __version__
-from vexsim.app import results
+from vexsim.app import preferences, results
 from vexsim.app.benchmarks import describe_scenario
 from vexsim.app.jobs import JobManager
 from vexsim.app.launch import read_configurations
 from vexsim.app.runfiles import run_files
-from vexsim.app.runspec import RunError, RunSpec, check
+from vexsim.app.runspec import (
+    Prepared,
+    RunError,
+    RunSpec,
+    build_options,
+    build_refusal,
+    check,
+)
 from vexsim.app.session import Session
 from vexsim.app.sweeps import expand
 from vexsim.app.workspace import Workspace
@@ -64,12 +71,16 @@ class UIServer:
         self.jobs = JobManager()
         self.hub = Hub()
         self.sessions: dict[str, Session] = {}
-        self._waiting: dict[str, list[Session]] = {}  # build job id -> sessions
+        # build job id -> the sessions waiting for it, each with its checked spec (Prepared)
+        self._waiting: dict[str, list[tuple[Session, Prepared]]] = {}
         self._ids = itertools.count(1)
         self._lock = threading.RLock()
         self._closing = threading.Event()
         self._watcher: threading.Thread | None = None  # looks at watched runs' files
         self.saving = threading.Lock()  # one config save at a time
+        # this computer's settings for builds and runs, set in this process's environment
+        # (where every job and run inherits them) before anything is built
+        self.preferences = preferences.Preferences()
         self.jobs.add_listener(self._on_job)
 
     def info(self) -> AppInfo:
@@ -117,12 +128,12 @@ class UIServer:
         if prepared.project is None:
             threading.Thread(target=session.start, daemon=True).start()
             return session
-        project = prepared.project.resolve()
-        route = list(prepared.route.route.functions) if prepared.route is not None else None
-        job = self.submit_build(project, route=route)
+        # built as `vexsim run` builds it (a route's with its library), and checked as it is
+        # once built (_job_done)
+        job = self.submit_build(prepared.project.resolve(), **build_options(prepared))
         session.building()
         with self._lock:
-            self._waiting.setdefault(job.id, []).append(session)
+            self._waiting.setdefault(job.id, []).append((session, prepared))
             session.sync_build_log(job.log)
             finished = not job.active
         if finished:
@@ -192,15 +203,25 @@ class UIServer:
                     with contextlib.suppress(Exception):
                         session.look()
 
-    def submit_build(self, project: Path, debug: bool = False, route: list[str] | None = None):
+    def submit_build(
+        self,
+        project: Path,
+        debug: bool = False,
+        route: list[str] | None = None,
+        route_library: str = "lemlib",
+        workers: int | None = None,
+    ):
         """Build a PROS project (or join its build already running); ``route``: a route
-        build, with the team's functions from these headers."""
+        build, with the team's functions from these headers, its runner ``route_library``'s
+        (``runspec.build_options``); ``workers``: parallel compiles (None: one per core)."""
         title, key = f"Build {project.name}" + (" (debug)" if debug else ""), f"build:{project}"
-        params = {"project": str(project), "debug": debug}
+        params: dict = {"project": str(project), "debug": debug}
         if route is not None:
             title += " for a route"
-            key += ":route:" + "|".join(route)
-            params["route"] = route
+            key += f":route:{route_library}:" + "|".join(route)
+            params.update(route=route, route_library=route_library)
+        if workers:
+            params["workers"] = workers
         return self.jobs.submit("build", params, title=title, key=key)
 
     def submit_job(self, request):
@@ -213,9 +234,12 @@ class UIServer:
             project = ws.path(request.project)
             if not (project / "project.pros").is_file() and not (project / "src").is_dir():
                 raise ValueError(f"{request.project} isn't a PROS project")
-            return self.submit_build(project, request.debug)
-        if kind == "doctor":
-            return self.jobs.submit("doctor", {}, title="Check the compiler", key="doctor")
+            return self.submit_build(project, request.debug, workers=request.workers)
+        if kind == "doctor":  # (the g++ named is run, as vexsim doctor --cxx runs it: no shell)
+            cxx = preferences.program(request.cxx or "", "Compiler", found=False)
+            title = f"Check the compiler: {cxx}" if cxx else "Check the compiler"
+            key = f"doctor:{cxx}"  # (a check of the same g++ that's going is joined)
+            return self.jobs.submit("doctor", {"cxx": cxx or None}, title=title, key=key)
         params = request.model_dump(exclude={"kind"})
         if kind == "motor_curves":
             title = f"Motor curves: {request.cartridge} at {request.supply_voltage:g} V"
@@ -339,21 +363,33 @@ class UIServer:
     def _on_job(self, event: str, job, line) -> None:
         if event == "log":
             with self._lock:
-                for session in self._waiting.get(job.id, ()):
+                for session, _ in self._waiting.get(job.id, ()):
                     session.sync_build_log(job.log)
         elif event == "state" and not job.active:
             self._job_done(job)
 
     def _job_done(self, job) -> None:
+        """A build that runs were waiting for has ended: each starts, or fails saying why
+        (the build's error, or why `vexsim run` wouldn't start it on this build)."""
         with self._lock:
-            sessions = self._waiting.pop(job.id, [])
-        for session in sessions:
+            waiting = self._waiting.pop(job.id, [])
+        for session, prepared in waiting:
             session.sync_build_log(job.log)
-            if job.state == "succeeded":
-                executable = job.result["executable"]
-                threading.Thread(target=session.start, args=(executable,), daemon=True).start()
-            else:
+            if job.state != "succeeded" or job.result is None:
                 session.fail(job.error or f"the build was {job.state}")
+                continue
+            built = job.result
+            why = build_refusal(
+                prepared,
+                built.get("functions_left_out", {}),
+                built.get("routines", []),
+                built.get("notes", []),
+            )
+            if why:
+                session.fail(why)
+                continue
+            executable = built["executable"]
+            threading.Thread(target=session.start, args=(executable,), daemon=True).start()
 
     def stop_session(self, session: Session) -> None:
         session.stop()

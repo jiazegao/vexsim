@@ -595,3 +595,40 @@ def test_the_route_commands_show_fblibs_plan_and_what_an_export_writes(in_cache,
     # (a dry run: FBLib's folder is as it was, with no route exported for its selector)
     assert "registerAuton" not in (FBLIB / GENERATED).read_text()
 
+
+def test_the_app_runs_its_sample_route_live(executable, in_cache, monkeypatch, tmp_path):
+    """A route of FBLib's motions run from the app (the run bar's Routes, the maker's Watch,
+    Restart): built with FBLib's runner, as `vexsim run --route` builds it, and run to its
+    end, each step reported as it ends."""
+    pytest.importorskip("fastapi")
+    from fastapi.testclient import TestClient
+
+    from tests.test_ui import TOKEN, Messages
+    from vexsim.ui.server import create_app
+
+    monkeypatch.setenv("VEXSIM_RUNS_DIR", str(tmp_path / "runs"))  # not FBLib's .vexsim
+    given = route_defaults(SAMPLE, FBLIB)
+    spec = {"robot": given["robot"], "route": SAMPLE, "field": given["field"]}
+    spec["start"] = list(given["start"])
+    app = create_app(
+        FBLIB, token=TOKEN, port=8642, hosts={"testserver"}, origins={"http://testserver"}
+    )
+    with in_cache(), TestClient(app) as client:
+        client.headers["authorization"] = f"Bearer {TOKEN}"
+        started = client.post("/api/sessions", json={"spec": spec})
+        assert started.status_code == 200, started.text
+        session = started.json()["id"]
+        [job] = [j for j in client.get("/api/jobs").json() if j["kind"] == "build"]
+        assert job["params"]["route_library"] == "fblib" and job["title"].endswith("for a route")
+        with client.websocket_connect(f"/api/sessions/{session}/ws") as socket:
+            messages = Messages(socket)
+            socket.send_json({"cmd": "speed", "value": 0})
+
+            def ended(m: dict) -> bool:
+                assert m["type"] != "error", m["message"]  # (its build failed, say)
+                steps = m.get("steps", []) if m["type"] == "motions" else []
+                return len(steps) == 12 and all(s["ended_s"] is not None for s in steps)
+
+            motions = messages.until(ended, 600)
+        assert motions["route"] and motions["steps"][-1]["label"].startswith("move_through")
+        client.delete(f"/api/sessions/{session}")

@@ -5,6 +5,7 @@ import { embedded, HOSTS, openInHost } from "../host";
 import type { ItemKind, WorkspaceInfo, WorkspaceItem } from "../protocol";
 import type { Editor } from "../problems";
 import { absolute, EDITORS, editorUrl } from "../problems";
+import { routeProject } from "../routines";
 import type { RunForm } from "../runform";
 import type { MenuAction } from "./ItemMenu";
 import { ItemMenu } from "./ItemMenu";
@@ -59,9 +60,11 @@ type Tab = "workspace" | "runs";
 const CONFIGS: readonly ItemKind[] = ["robot", "field", "invalid", "route"]; // edited in the app
 
 /** What an item's menu offers: Edit (a config in its editor here, a route in the autonomous
- * maker, any other file in your editor), Duplicate and Delete (files, not a project's folder). */
-function itemActions(item: WorkspaceItem, root: string, editor: Editor, unsaved: boolean, act: {
+ * maker, any other file in your editor), a project's Export routes… (where it has routes),
+ * Duplicate and Delete (files, not a project's folder). */
+function itemActions(item: WorkspaceItem, root: string, editor: Editor, unsaved: boolean, routes: boolean, act: {
   edit: () => void;
+  exportRoutes: () => void;
   duplicate: () => Promise<void>;
   remove: () => Promise<void>;
 }): MenuAction[] {
@@ -83,8 +86,21 @@ function itemActions(item: WorkspaceItem, root: string, editor: Editor, unsaved:
         : { label: "Edit", testid: `edit-${item.path}`, disabled: "Pick an editor under “Open files in”, below the field, to edit it from here" };
     }
   }
+  const exporting: MenuAction[] =
+    item.kind === "project"
+      ? [
+          {
+            label: "Export routes…",
+            testid: `export-routes-${item.path}`,
+            title: "Write its routes (routes/) into it as routines, for the robot: see what changes before it's written",
+            run: act.exportRoutes,
+            disabled: routes ? null : "It has no routes (routes/) to export",
+          },
+        ]
+      : [];
   return [
     edit,
+    ...exporting,
     { label: "Duplicate", testid: `duplicate-${item.path}`, title: "A copy beside it", run: act.duplicate, disabled: folder },
     {
       label: "Delete",
@@ -104,6 +120,7 @@ export function Sidebar(props: {
   picked: string[] | null; // what that page has picked (null: the run form's picks show)
   onPick: (item: WorkspaceItem) => void;
   onEdit: (item: WorkspaceItem) => void; // open a robot or field config in its editor, a route in the maker
+  onExportRoutes: (item: WorkspaceItem) => void; // a project's routes, written into it as routines
   onDuplicate: (item: WorkspaceItem) => Promise<string>; // a copy beside it: its path
   onDelete: (item: WorkspaceItem) => Promise<void>;
   unsaved: Record<string, boolean>; // configs with changes not saved, in their editors
@@ -121,6 +138,8 @@ export function Sidebar(props: {
 }) {
   const { workspace, form, onPick } = props;
   const projects = !!workspace?.items.some((item) => item.kind === "project");
+  /** Whether a project has routes (routes/) to export. */
+  const routed = (item: WorkspaceItem) => !!workspace?.items.some((other) => other.kind === "route" && routeProject(other.path) === item.path);
   const [tab, setTab] = useState<Tab>("workspace");
   const [menu, setMenu] = useState<{ item: WorkspaceItem; at: { x: number; y: number }; id: number } | null>(null);
   const [fresh, setFresh] = useState<string | null>(null); // just made: shown, and lit up a moment
@@ -216,7 +235,7 @@ export function Sidebar(props: {
                         <button
                           className={`item${selected ? " selected" : ""}${fresh === item.path ? " fresh" : ""}`}
                           data-testid={`item-${item.path}`}
-                          title={`${item.path}\n${hint}\nRight-click (or the Menu key) for Edit, Duplicate and Delete`}
+                          title={`${item.path}\n${hint}\nRight-click (or the Menu key) for Edit, ${item.kind === "project" ? "Export routes, " : ""}Duplicate and Delete`}
                           aria-pressed={selected}
                           onClick={() => onPick(item)}
                         >
@@ -257,8 +276,9 @@ export function Sidebar(props: {
           label={`${menu.item.name}: what to do with it`}
           at={menu.at}
           onClose={() => closeMenu(menu.id)}
-          actions={itemActions(menu.item, workspace?.root ?? "", props.editor, !!props.unsaved[menu.item.path], {
+          actions={itemActions(menu.item, workspace?.root ?? "", props.editor, !!props.unsaved[menu.item.path], routed(menu.item), {
             edit: () => props.onEdit(menu.item),
+            exportRoutes: () => props.onExportRoutes(menu.item),
             duplicate: async () => setFresh(await props.onDuplicate(menu.item)),
             remove: () => props.onDelete(menu.item),
           })}

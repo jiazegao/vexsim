@@ -1,0 +1,92 @@
+// A route's simulated run, as the autonomous maker shows it: each step's row (what `vexsim route
+// run` prints), the line that sums it up, and the run as JSON (what `vexsim route run --json`
+// prints), to copy or save.
+
+import type { RouteRun, RouteStepEnd } from "./protocol";
+import type { Library } from "./route";
+import { LIBRARY_TITLE } from "./route";
+
+// How a motion's own word says it ended short of what it was asked (FBLib's)
+export const GAVE_UP: readonly string[] = ["stopped", "stalled", "timeout", "cancelled"];
+
+/** A step of the run, as its row shows it. */
+export interface RunRow {
+  number: number;
+  label: string;
+  started: string; // seconds into the autonomous period ("—": it didn't)
+  ended: string;
+  took: string;
+  robot: string; // where the robot really was: x, y, θ
+  library: string; // where its library's odometry put it
+  plan: string; // where the library's own plan ended it (an FBLib route's); "" without a plan
+  how: string; // the library's word for it, "used up its timeout", "done", "didn't end"...
+  short: boolean; // it gave up, or the run ended before it did
+}
+
+const seconds = (value: number | null): string => (value === null ? "—" : value.toFixed(3));
+
+/** A pose as the table shows it: x, y, θ to a tenth. */
+export function poseText(pose: readonly number[] | null | undefined): string {
+  return pose ? pose.map((v) => (Math.abs(v) < 0.05 ? 0 : v).toFixed(1)).join(", ") : "—";
+}
+
+/** How a step ended, in words: the library's own, or that it used up its timeout. */
+function howItEnded(step: RouteStepEnd): string {
+  if (step.ended_s === null) return step.started_s === null ? "didn't start" : "didn't end";
+  if (step.timed_out) return "used up its timeout";
+  return step.result || "done";
+}
+
+/** Each step of a route's run, as its row in the maker's table. */
+export function runRows(run: RouteRun): RunRow[] {
+  const planned = new Map((run.plan?.steps ?? []).map((s) => [s.number, s.pose]));
+  return run.steps.map((step) => {
+    const how = howItEnded(step);
+    return {
+      number: step.number,
+      label: step.label,
+      started: seconds(step.started_s),
+      ended: seconds(step.ended_s),
+      took: seconds(step.duration_s),
+      robot: poseText(step.pose),
+      library: poseText(step.lemlib),
+      plan: run.plan ? poseText(planned.get(step.number)) : "",
+      how,
+      short: step.ended_s === null || !!step.timed_out || GAVE_UP.includes(step.result ?? ""),
+    };
+  });
+}
+
+/** The run in a line: when it was done, against the autonomous period; or what went wrong. */
+export function runSummary(run: RouteRun): string {
+  if (run.error) return `Simulated: ${run.error}`;
+  const ends = run.ended_s;
+  if (!run.finished || ends === null) {
+    const short = run.steps.filter((s) => s.ended_s === null).length;
+    return `Simulated: ${short} of ${run.steps.length} step${run.steps.length === 1 ? "" : "s"} didn't end`;
+  }
+  return `Simulated: done ${ends.toFixed(2)} s into the ${run.period_s} s autonomous period${ends > run.period_s ? " (too long!)" : ""}`;
+}
+
+/** What the library's own plan says, under the table (an FBLib route's: its dry run). */
+export function planText(run: RouteRun, library: Library): string {
+  const plan = run.plan;
+  if (!plan) return "";
+  const title = LIBRARY_TITLE[library];
+  if (plan.error) return `${title}'s plan: ${plan.error}`;
+  return plan.seconds === null ? "" : `${title}'s plan is its own dry run of the steps, on an ideal drive: ${plan.seconds.toFixed(2)} s of motion.`;
+}
+
+/** The run as `vexsim route run --json` prints it, to the byte: the route job's own text of it
+ * (Python's, where 15.0 stays 15.0; the page's JSON.stringify would write 15). */
+export function runJson(run: RouteRun): string {
+  if (run.json_text) return run.json_text;
+  const { json_text: _, ...rest } = run; // (a run no job wrote: as the page has it)
+  return `${JSON.stringify(rest, null, 2)}\n`;
+}
+
+/** A name for the run's JSON file: the route's file name, and the seed and noise it ran with. */
+export function runFileName(path: string, seed: number, noise: string): string {
+  const stem = (path.split("/").at(-1) ?? "route").replace(/\.ya?ml$/i, "");
+  return `${stem}-run${seed ? `-seed${seed}` : ""}${noise ? `-${noise}` : ""}.json`;
+}

@@ -2,6 +2,7 @@ import { useState } from "react";
 import { lemlibTheta } from "../pose";
 import type { ProgramSetting, ProjectRoutines, RunConfiguration, WorkspaceInfo } from "../protocol";
 import type { RunForm } from "../runform";
+import { routineTitle } from "../routines";
 import { MODES, NOISE, sameRun, settingsGiven, STICKS } from "../runform";
 import { SettingsForm } from "./SettingsForm";
 
@@ -184,7 +185,7 @@ export function RunBar(props: {
               <option value="">As the project picks</option>
               {routines && form.routine && !routines.routines.some((r) => r.name === form.routine) && <option value={form.routine}>{form.routine} (not in {routines.header})</option>}
               {routines?.routines.map((r) => (
-                <option key={r.name} value={r.name} disabled={!r.source} title={r.source ? `${r.source}` : "vexsim can't tell which file defines it"}>
+                <option key={r.name} value={r.name} disabled={!r.source} title={routineTitle(r)}>
                   {r.name}
                   {r.source ? "" : " (not found)"}
                 </option>
