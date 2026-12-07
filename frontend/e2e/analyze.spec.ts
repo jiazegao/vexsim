@@ -100,6 +100,8 @@ test("scores MCL logs as vexsim mcl-stats does: the workspace's and a recorded r
   await expect(each).toHaveCount(2);
   await expect(each.nth(0)).toContainText(LOG);
   await expect(each.nth(1)).toContainText(/^mcl_log1\.1239e \(the run at /);
+  const [table, result] = [await page.getByTestId("mcl-each").boundingBox(), await page.getByTestId("mcl-result").boundingBox()];
+  expect(table!.x + table!.width).toBeLessThanOrEqual(result!.x + result!.width); // its long names in the card
 
   // its numbers, as the command's --json writes them
   const downloading = page.waitForEvent("download");

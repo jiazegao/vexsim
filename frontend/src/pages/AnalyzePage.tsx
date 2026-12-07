@@ -607,6 +607,7 @@ function StatTable(props: { title: string; rows: StatRow[]; testid: string }) {
 function MclResult(props: { stats: MclStats; logs: string[]; face: number | null }) {
   const { stats, logs } = props;
   const box = useScrollFocus<HTMLDivElement>();
+  const eachBox = useScrollFocus<HTMLDivElement>(); // a row a log, the whole width: its names are long
   const save = () => saveFile(new Blob([mclJson(stats)], { type: "application/json" }), mclJsonName(logs));
   return (
     <div className="mcl-result" data-testid="mcl-result">
@@ -672,7 +673,9 @@ function MclResult(props: { stats: MclStats; logs: string[]; face: number | null
             ))}
           </tbody>
         </table>
-        {stats.each.length > 1 && (
+      </div>
+      {stats.each.length > 1 && (
+        <div className="table-scroll" ref={eachBox}>
           <table className="data" data-testid="mcl-each">
             <caption>Each log</caption>
             <thead>
@@ -696,8 +699,8 @@ function MclResult(props: { stats: MclStats; logs: string[]; face: number | null
               ))}
             </tbody>
           </table>
-        )}
-      </div>
+        </div>
+      )}
     </div>
   );
 }
