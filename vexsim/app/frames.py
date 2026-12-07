@@ -9,6 +9,7 @@ frame, except where a name says otherwise.
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 from typing import Any
 
 from vexsim.units import m_to_in
@@ -126,7 +127,7 @@ def stand_in_robot(mechanisms: list[str]) -> dict[str, Any]:
     }
 
 
-def preview_of(config, field, mechanisms: list[str] = ()) -> dict[str, Any]:
+def preview_of(config, field, mechanisms: Sequence[str] = ()) -> dict[str, Any]:
     """A robot and a field before any run: what the field view shows, and where the robot
     can be dragged to its start. Pieces are where the field config puts them. ``config``
     None: a stand-in robot (``stand_in_robot``, with ``mechanisms``)."""

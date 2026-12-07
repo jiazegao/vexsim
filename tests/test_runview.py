@@ -1,7 +1,7 @@
 """Phase 27.3: a run on the page as ``vexsim run --headless`` prints it. A robot log followed from
 the run bar, from where it starts; the autonomous period's line for code that reports no
-motions; a run's length and its time limit; the elements the code takes off the field, live
-and in its recording; the battery's charge."""
+motions; a run's length and its time limit; a telemetry log's plots with no robot to draw it;
+the elements the code takes off the field, live and in its recording; the battery's charge."""
 
 import shutil
 

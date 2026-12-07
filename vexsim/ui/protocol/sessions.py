@@ -112,7 +112,8 @@ class FrameState(_Message):
     period_left: float | None  # seconds left in a timed period (match, skills)
     # on a field whose elements the robot code changes (``changes: true``): the names of those
     # off the field now (taken off it, or not put on it yet: vexsim::set_element); the others
-    # are on it. Left out: the scene's obstacles are, and nothing else (recordings made before)
+    # are on it. None (left out: a field with none to change, or a recording made before): the
+    # scene's obstacles are on it, and nothing else
     off_field: list[str] | None = None
 
 
