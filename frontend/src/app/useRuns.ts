@@ -164,9 +164,10 @@ export function useRuns(deps: {
     [attach, speed, video, setProblem],
   );
 
-  /** The run from its start, with its code as it is now. None of its files changed since it
-   * started: its own session starts it again at once. Otherwise it's checked, built and started
-   * afresh, as Run would (a new session in its place); if it can't be, the run that's there stays. */
+  /** The run from its start, with its code as it is now, and the robot's sensors logged or not
+   * as the switch is now. None of its files changed since it started (nor the switch): its own
+   * session starts it again at once. Otherwise it's checked, built and started afresh, as Run
+   * would (a new session in its place); if it can't be, the run that's there stays. */
   const restarting = useRef(false);
   const restart = useCallback(async () => {
     const live = storeRef.current;
@@ -175,7 +176,7 @@ export function useRuns(deps: {
     setProblem(null);
     video?.cancel();
     try {
-      const again = await api.restartSession(live.id);
+      const again = await api.restartSession(live.id, robotLog.current); // (the switch as it is now)
       if ("problem" in again) setProblem(again.problem);
       else if (again.session.id !== live.id) attach(again.session.id, speed);
     } catch (error) {

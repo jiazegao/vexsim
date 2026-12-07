@@ -56,6 +56,7 @@ REPORTED_FILE = "reported.json"
 CONSOLE_FILE = "console.txt"
 SD_DIR = "sd"
 ROBOT_LOG_FILE = "robot_log.csv"
+ROBOT_LOG_LIMIT_S = 600.0  # a run's robot log keeps its first 10 minutes (a match is 2)
 MAX_FILES = 500  # a run's files listed, at most
 KEEP = 50
 TAPE_PERIOD_S = 0.05

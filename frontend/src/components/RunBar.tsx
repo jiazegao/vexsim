@@ -3,7 +3,7 @@ import { saveFile } from "../host";
 import { lemlibTheta } from "../pose";
 import type { ProgramSetting, ProjectRoutines, RunConfiguration, WorkspaceInfo } from "../protocol";
 import type { RunForm } from "../runform";
-import { MODES, NOISE, sameRun, settingsFile, settingsGiven, STICKS } from "../runform";
+import { MODES, NOISE, sameRun, settingsFile, settingsFileName, settingsGiven, STICKS } from "../runform";
 import { runFileLabel } from "../runfiles";
 import { SettingsForm } from "./SettingsForm";
 
@@ -362,7 +362,7 @@ export function RunBar(props: {
                 <button
                   type="button"
                   className="ghost small"
-                  onClick={() => saveFile(new Blob([settingsFile(settings)], { type: "application/json" }), `${(form.program.split("/").at(-1) ?? "program").replace(/\.py$/, "")}-settings.json`)}
+                  onClick={() => saveFile(new Blob([settingsFile(settings)], { type: "application/json" }), settingsFileName(form.program, items))}
                   title="These settings, each with its code's value, as vexsim run --settings writes them"
                   data-testid="settings-json"
                 >

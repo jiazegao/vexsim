@@ -208,10 +208,13 @@ class Worker:
         return True
 
     def log_sensors(self, sim) -> None:
-        """Log what the new run's robot's sensors read, as ``vexsim run --robot-log`` does."""
+        """Log what the new run's robot's sensors read, as ``vexsim run --robot-log`` does,
+        for its first ``ROBOT_LOG_LIMIT_S`` (a long session's log would fill the memory)."""
+        from vexsim.app.runs import ROBOT_LOG_LIMIT_S
         from vexsim.calibration.record import RobotLogger
 
-        self.logger = RobotLogger(sim.robot, sim.sensors).attach(sim.world)
+        logger = RobotLogger(sim.robot, sim.sensors, limit_s=ROBOT_LOG_LIMIT_S)
+        self.logger = logger.attach(sim.world)
 
     def send_sources(self, before: set[str]) -> None:
         """Tell the session which of the workspace's Python files the program imported:
@@ -304,19 +307,21 @@ class Worker:
 
     def finish_run(self, ended: str, message: str | None = None) -> None:
         """Write the current run's record (once), and tell the server."""
-        from vexsim.app.runs import prune
+        from vexsim.app.runs import ROBOT_LOG_LIMIT_S, prune
 
         tape, sim = self.tape, self.sim
         if tape is None or tape.finished or sim is None:
             return
         self.flush_console()
+        logger = self.logger
+        if logger is not None and logger.full:
+            kept = f"{ROBOT_LOG_LIMIT_S / 60:g} min"
+            self.console([f"robot_log.csv has the run's first {kept}, the most a run's log keeps"])
         try:
             if sim.world.time > tape.samples[-1]["t"]:
                 self.record_sample()  # where it ended
             self.send_routine()  # (how its last motion ended, for a viewer still watching)
-            logger = self.logger
-            program = self.spec_data.get("program")
-            robot_log = logger.named(program) if logger is not None and logger.rows else None
+            robot_log = logger.named(self.program) if logger is not None and logger.rows else None
             reported = {
                 "motions": sim.motions.rows(),
                 "periods": [period.row() for period in sim.motions.periods],

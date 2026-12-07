@@ -66,11 +66,13 @@ def logging_workspace(build, tmp_path_factory):
     return workspace, build(project).executable
 
 
-def run_in_the_app(workspace: Path, executable, spec: RunSpec, timeout: float = 60) -> dict:
+def run_in_the_app(
+    workspace: Path, executable, spec: RunSpec, timeout: float = 60, robot_log: bool = False
+) -> dict:
     """Run ``spec`` as the app does (a session's worker, recorded), as fast as it goes, to
-    its end: its record."""
+    its end: its record. ``robot_log``: its robot's sensors logged."""
     heard = Recorder()
-    session = Session("s-files", spec, base=workspace, listener=heard)
+    session = Session("s-files", spec, base=workspace, listener=heard, robot_log=robot_log)
     session.start(str(executable))
     try:
         session.command({"cmd": "speed", "value": 0})
@@ -470,6 +472,106 @@ def test_a_run_logs_its_robots_sensors_when_asked_and_the_log_fits(tmp_path, mon
         assert again["id"] != started["id"] and recorded(again) == ["robot_log.csv"]
         # a run not asked to logs nothing
         assert recorded(client.post("/api/sessions", json={"spec": spec}).json()) == []
+
+
+def test_restart_logs_the_robots_sensors_as_the_switch_is_now(tmp_path, monkeypatch):
+    """Restart (its button, R, Run on save) runs with the page's switch as it is now: turned on
+    or off since the run started, the run starts afresh, as a new session, logging or not; as
+    it was (or not said), the session runs again in place."""
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    tour_workspace(workspace)
+    monkeypatch.setenv("VEXSIM_RUNS_DIR", str(tmp_path / "recorded-runs"))
+    with serving(workspace) as client:
+
+        def files(run: str) -> list[str]:
+            return [f["name"] for f in client.get(f"/api/runs/{run}/files").json()]
+
+        def ran(session: dict) -> str:
+            """The session's run, as fast as it goes, to its end: its id."""
+            with client.websocket_connect(f"/api/sessions/{session['id']}/ws") as socket:
+                messages = Messages(socket)
+                socket.send_json({"cmd": "speed", "value": 0})
+                return messages.until(lambda m: m["type"] == "recorded")["run"]["id"]
+
+        def restart(session: dict, **said) -> dict:
+            again = client.post(f"/api/sessions/{session['id']}/restart", json=said or None)
+            assert again.status_code == 200, again.json()
+            return again.json()
+
+        def in_place(session: dict, **said) -> str:
+            """The session's run again in its own worker (as fast as it went), to its end."""
+            with client.websocket_connect(f"/api/sessions/{session['id']}/ws") as socket:
+                messages = Messages(socket)
+                assert restart(session, **said)["id"] == session["id"]
+                return messages.until(lambda m: m["type"] == "recorded")["run"]["id"]
+
+        spec = {"robot": "robot.yaml", "program": "tour.py"}
+        first = client.post("/api/sessions", json={"spec": spec}).json()
+        assert files(ran(first)) == []
+        on = restart(first, robot_log=True)  # ticked since it ran: afresh, logging
+        assert on["id"] != first["id"] and files(ran(on)) == ["robot_log.csv"]
+        assert files(in_place(on, robot_log=True)) == ["robot_log.csv"]  # as it was
+        off = restart(on, robot_log=False)  # unticked: afresh, not logging
+        assert off["id"] != on["id"] and files(ran(off)) == []
+        assert files(in_place(off)) == []  # not said: as it was
+
+
+def test_a_runs_robot_log_keeps_its_first_minutes(tmp_path, monkeypatch):
+    """A run's robot log stops at ``ROBOT_LOG_LIMIT_S`` (a long session's would fill the
+    worker's memory), as vexsim's logger on a robot stops at its limit; the console says so."""
+    import math
+
+    from vexsim.app import worker
+    from vexsim.calibration.log import RobotLog
+
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    tour_workspace(workspace)
+    monkeypatch.setenv("VEXSIM_RUNS_DIR", str(tmp_path / "recorded-runs"))
+    monkeypatch.setenv("VEXSIM_SD_DIR", "")  # (the worker sets it, here in this process)
+    monkeypatch.setattr(runs, "ROBOT_LOG_LIMIT_S", 0.5)
+
+    class Heard:
+        def __init__(self):
+            self.messages = []
+
+        def send(self, message):
+            self.messages.append(message)
+
+    heard = Heard()
+    spec = RunSpec(robot="robot.yaml", program="tour.py").model_dump(mode="json")
+    run = worker.Worker(heard, spec, str(workspace), None, robot_log=True)
+    assert run.prepare() and run.create()
+    run.speed, run.state = math.inf, "running"
+    for _ in range(200):  # 2 s
+        run.step(10)
+    run.finish_run("stopped")
+    run.close_sim()
+    record = next(m for m in heard.messages if m["type"] == "recorded")["run"]
+    folder = runs.runs_root(workspace) / record["id"]
+    log = RobotLog.read(folder / runs.ROBOT_LOG_FILE)
+    assert len(log) == 50 and log.time_ms[-1] == 490
+    said = "robot_log.csv has the run's first 0.00833333 min, the most a run's log keeps"
+    assert said in runs.read_console(runs.runs_root(workspace), record["id"])
+
+
+def test_a_project_opened_as_the_workspace_names_its_robot_log(logging_workspace, tmp_path):
+    """A PROS project opened as the workspace is the run's program "." : its robot log is
+    named for the project's folder, as ``vexsim run --robot-log`` names it there."""
+    workspace, executable = logging_workspace
+    project = tmp_path / "left_side"
+    shutil.copytree(workspace / "project", project)
+    shutil.copy(workspace / "robot.yaml", project / "robot.yaml")
+    spec = RunSpec(robot="robot.yaml", program=".")
+    run = run_in_the_app(project, executable, spec, robot_log=True)
+    listed = runs.list_files(runs.runs_root(project), run["id"])
+    assert listed[0]["name"] == "robot_log.csv"
+    assert listed[0]["detail"] == "robot log: left_side in vexsim"
+    from vexsim.calibration.record import program_name  # (what names it)
+
+    assert program_name(project / "project.pros") == "left_side"
+    assert program_name(workspace / "tour.py") == "tour" and program_name(None) == "no program"
 
 
 # --- the console and the motions as files ---------------------------------------------------------

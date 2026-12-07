@@ -108,7 +108,8 @@ def cmd_run(args: argparse.Namespace) -> int:
     if args.record and sim.recorder is not None:
         print(f"wrote {sim.recorder.write_csv(args.record)}")
     if args.robot_log and robot_logs:
-        print(f"wrote {robot_logs[-1].named(args.program).write(args.robot_log)}")
+        program = prepared.project or prepared.program_file
+        print(f"wrote {robot_logs[-1].named(program).write(args.robot_log)}")
     return EXIT_OK
 
 

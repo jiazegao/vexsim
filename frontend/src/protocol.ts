@@ -110,6 +110,11 @@ export interface StartSession {
   robot_log?: boolean;
 }
 
+/** A session's run again (`POST /api/sessions/{id}/restart`): `robot_log`, whether its runs log the robot's sensors from now on (None: as they did). */
+export interface RestartSession {
+  robot_log?: boolean | null;
+}
+
 /** `vexsim build`. */
 export interface BuildJob {
   kind: "build";

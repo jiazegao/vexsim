@@ -34,6 +34,13 @@ class StartSession(_Message):
     robot_log: bool = False
 
 
+class RestartSession(_Message):
+    """A session's run again (``POST /api/sessions/{id}/restart``): ``robot_log``, whether
+    its runs log the robot's sensors from now on (None: as they did)."""
+
+    robot_log: bool | None = None
+
+
 class SessionMessage(_Message):
     type: Literal["session"]
     session: SessionInfo

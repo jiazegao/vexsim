@@ -254,6 +254,14 @@ export function settingsFile(settings: readonly ProgramSetting[]): string {
   return `${JSON.stringify({ settings }, null, 1)}\n`;
 }
 
+/** What a program's settings file is called: the program's name as the workspace's list has it
+ * (a PROS project's folder's, the workspace's own for "."; a Python file's without .py). */
+export function settingsFileName(program: string, items: readonly WorkspaceItem[]): string {
+  const listed = items.find((item) => item.path === program && (item.kind === "program" || item.kind === "project"));
+  const name = listed?.name ?? program.split("/").filter((part) => part && part !== ".").at(-1) ?? "";
+  return `${name.replace(/\.py$/, "") || "program"}-settings.json`;
+}
+
 /** The settings the environment gives a value. */
 export function settingsGiven(settings: readonly ProgramSetting[], env: string): ProgramSetting[] {
   return settings.filter((setting) => envValue(env, setting.name) !== null);

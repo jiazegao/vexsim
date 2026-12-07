@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { RunFile, RunRecord } from "../src/protocol";
 import type { RunFileActions } from "../src/runfiles";
 import { fileAbout, fileActions, fileSections, fileSize, filesNote, isRunFile, runFileLabel } from "../src/runfiles";
-import { emptyForm, formToSpec, reconcile, sameRun, settingsFile, specToForm } from "../src/runform";
+import { emptyForm, formToSpec, reconcile, sameRun, settingsFile, settingsFileName, specToForm } from "../src/runform";
 
 const ID = "20261207-101500-ab12";
 
@@ -141,5 +141,14 @@ describe("a program's settings as a file", () => {
     expect(text.startsWith('{\n "settings": [\n  {\n   "name": "KP",')).toBe(true); // (laid out as the command does)
     expect(text.endsWith("}\n")).toBe(true);
     expect(settingsFile([])).toBe('{\n "settings": []\n}\n');
+  });
+
+  it("is named for the program as the workspace's list names it: a project opened as the workspace by its folder", () => {
+    const item = (kind: "program" | "project", path: string, name: string) => ({ kind, path, name, detail: "", problem: "" });
+    const items = [item("project", ".", "1239e_six_bar"), item("program", "examples/programs/tour.py", "tour.py")];
+    expect(settingsFileName(".", items)).toBe("1239e_six_bar-settings.json"); // (not ".-settings.json")
+    expect(settingsFileName("examples/programs/tour.py", items)).toBe("tour-settings.json");
+    expect(settingsFileName("pros/left_side", [])).toBe("left_side-settings.json"); // (not listed yet)
+    expect(settingsFileName(".", [])).toBe("program-settings.json");
   });
 });

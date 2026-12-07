@@ -152,6 +152,33 @@ test("logs the robot's sensors when asked: the log is among the run's files, and
   await expect(page.getByTestId("robot-log")).toBeChecked();
 });
 
+test("restarts with the robot-log switch as it is now: ticked since the run, the run again logs its robot's sensors", async ({ page }) => {
+  test.setTimeout(180_000);
+  const runs = async () => (await (await page.request.get("/api/runs")).json()) as { id: string }[];
+  const filesOf = async (id: string) => {
+    await page.getByTestId("tab-runs").click();
+    await page.locator(`[data-testid="recorded-run"][data-run="${id}"]`).getByTestId("list-run-files").click();
+    const menu = page.getByTestId("item-menu");
+    await expect(menu).toBeVisible();
+    const names = await menu.getByRole("group").evaluateAll((groups) => groups.map((g) => g.getAttribute("aria-label") ?? ""));
+    await page.keyboard.press("Escape");
+    return names;
+  };
+  const restarted = async (before: string) => {
+    await page.getByTestId("restart").click();
+    await expect.poll(async () => (await runs())[0].id, { timeout: 90_000 }).not.toBe(before);
+    return (await runs())[0].id;
+  };
+  const first = await runToTheEnd(page, TOUR); // the switch off, as a new browser has it
+  expect(await filesOf(first)).toEqual([]);
+  await page.locator("details.more:not(.settings) summary").click();
+  await page.getByTestId("robot-log").check();
+  const logged = await restarted(first);
+  expect(await filesOf(logged)).toEqual([expect.stringMatching(/^robot_log\.csv: robot log: tour in vexsim/)]);
+  await page.getByTestId("robot-log").uncheck(); // and unticked: not logged
+  expect(await filesOf(await restarted(logged))).toEqual([]);
+});
+
 test("saves a run's console, its motions and its program's settings as the command writes them", async ({ page }, testInfo) => {
   test.setTimeout(120_000);
   const id = await runToTheEnd(page, TOUR);

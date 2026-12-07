@@ -171,17 +171,20 @@ class UIServer:
             raise RunError(job.error or f"asking {program.name} for its settings was {job.state}")
         return job.result["settings"]
 
-    def restart_session(self, session: Session) -> Session:
+    def restart_session(self, session: Session, robot_log: bool | None = None) -> Session:
         """The session's run from the start, with its code as it is now; the session that
         runs it. If none of its files has changed since it started, that's the session
         itself, at once, in its own worker. Otherwise the run is checked, built and started
         afresh, as a new session in its place (raises RunError if it can't be: the old one
-        stays as it is)."""
-        if session.state in ("building", "starting") and not session.stopped:
-            return session  # on its way already
-        if session.fresh() and session.command({"cmd": "restart"}):
-            return session
-        again = StartSession(spec=session.spec, name=session.name, robot_log=session.robot_log)
+        stays as it is). ``robot_log``: whether its runs log the robot's sensors from now on
+        (None: as they did); a change starts it afresh too, its worker logging or not."""
+        logging = session.robot_log if robot_log is None else robot_log
+        if logging == session.robot_log:
+            if session.state in ("building", "starting") and not session.stopped:
+                return session  # on its way already
+            if session.fresh() and session.command({"cmd": "restart"}):
+                return session
+        again = StartSession(spec=session.spec, name=session.name, robot_log=logging)
         return self.start_session(again)
 
     def _watch(self) -> None:

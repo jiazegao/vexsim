@@ -12,7 +12,13 @@ from starlette.concurrency import run_in_threadpool
 from vexsim.app.jsonsafe import dumps
 from vexsim.app.runspec import RunError
 from vexsim.app.session import Session
-from vexsim.ui.protocol import ClientCommand, RunProblem, SessionInfo, StartSession
+from vexsim.ui.protocol import (
+    ClientCommand,
+    RestartSession,
+    RunProblem,
+    SessionInfo,
+    StartSession,
+)
 from vexsim.ui.server.common import run_problem
 from vexsim.ui.server.state import UIServer
 
@@ -31,14 +37,16 @@ def add_sessions(app: FastAPI, server: UIServer) -> None:
         return SessionInfo.model_validate(session.info())
 
     @app.post("/api/sessions/{session_id}/restart", responses={422: {"model": RunProblem}})
-    def restart_session(session_id: str):
+    def restart_session(session_id: str, request: RestartSession | None = None):
         """The session's run again, with its code as it is now: the session that runs it
-        (itself, if none of its files has changed since it started)."""
+        (itself, if none of its files has changed since it started, and it logs the robot's
+        sensors as it did)."""
         session = server.sessions.get(session_id)
         if session is None:
             return JSONResponse({"detail": f"no session {session_id}"}, status_code=404)
         try:
-            session = server.restart_session(session)
+            robot_log = request.robot_log if request is not None else None
+            session = server.restart_session(session, robot_log=robot_log)
         except RunError as exc:
             return run_problem(exc)
         return SessionInfo.model_validate(session.info())

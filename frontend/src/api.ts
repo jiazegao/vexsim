@@ -30,6 +30,7 @@ import type {
   ProgramSettings,
   ProjectRoutines,
   Replay,
+  RestartSession,
   ResultAbout,
   ResultKind,
   RobotLogTape,
@@ -310,9 +311,16 @@ export const api = {
   },
   /** A session's run again, with its code as it is now: the session that runs it (itself, at
    * once, if none of its files has changed since it started; else a new one in its place, checked
-   * and built), or why it can't start (the run that's there stays). */
-  async restartSession(id: string): Promise<StartResult> {
-    const response = await fetch(`/api/sessions/${encodeURIComponent(id)}/restart`, { method: "POST", credentials: "same-origin", headers: headers() });
+   * and built), or why it can't start (the run that's there stays). `robotLog`: whether it logs
+   * its robot's sensors from now on (a change starts it afresh). */
+  async restartSession(id: string, robotLog: boolean | null = null): Promise<StartResult> {
+    const restart: RestartSession = { robot_log: robotLog };
+    const response = await fetch(`/api/sessions/${encodeURIComponent(id)}/restart`, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: headers(),
+      body: JSON.stringify(restart),
+    });
     const body = await response.json().catch(() => ({}));
     if (response.status === 422) {
       if (typeof body.error === "string") return { problem: body as RunProblem };
