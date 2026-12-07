@@ -28,6 +28,8 @@ test.beforeAll(() => {
   write(`${AUTON}/project.pros`, "{}\n");
   write(`${AUTON}/src/main.cpp`, '#include "main.h"\n\nvoid autonomous() {}\n');
   write(`${HERE}/team/src/main.cpp`, "void opcontrol() { drive(); }\n"); // another program's
+  write(`${HERE}/competition/src/main.cpp`, "void opcontrol() { drive(); }\n"); // ...with code of its own
+  write(`${HERE}/competition/src/autons.cpp`, "void left40() {}\n");
   // a session with a run (its log isn't there: enough to start a fit)
   const run = "{file: vexsim_0001_device_check.csv, test: device_check, run: 1, name: device check, started_ms: 0, ended: finished, quality: good, use: true}";
   write(`${HERE}/session/session.yaml`, `robot: 1239E\nfield: null\nruns:\n- ${run}\n`);
@@ -188,6 +190,17 @@ test("plans the session alone, then writes its program over another's main.cpp w
   await expect(wrote.locator("li", { hasText: "src/main.cpp" })).toHaveText(`${HERE}/team/src/main.cpp updated`);
   await expect(page.getByTestId("program-plan")).toBeDisabled(); // its plan is the program's now
   expect(readFileSync(join("..", HERE, "team", "src", "main.cpp"), "utf-8")).toContain("vexsim's calibration program");
+});
+
+test("doesn't offer to write over a project with code of its own", async ({ page }) => {
+  await page.getByTestId("page-calibrate").click();
+  await page.getByTestId("session-robot").selectOption(ROBOT);
+  await page.getByTestId("session-field").selectOption(FIELD);
+  await page.getByTestId("program-folder").fill(`${HERE}/competition`);
+  await page.getByTestId("program-write").click();
+  const card = page.getByTestId("session-program");
+  await expect(card.getByTestId("job-error")).toContainText(`${HERE}/competition has code of its own (src/autons.cpp)`, { timeout: MINUTE });
+  await expect(page.getByTestId("program-force")).toHaveCount(0); // (writing over main.cpp wouldn't do)
 });
 
 test("fits a session with the workers asked for, and its report downloads", async ({ page }) => {

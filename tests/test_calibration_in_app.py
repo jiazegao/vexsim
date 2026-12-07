@@ -309,7 +309,7 @@ def test_the_program_is_written_over_another_programs_main_only_when_asked(clien
     (team / "src").mkdir(parents=True)
     (team / "src" / "main.cpp").write_text("void opcontrol() { drive(); }\n")
     program = client.get("/api/calibration/program", params={"folder": "calibration/team"}).json()
-    assert program["other_main"] and not program["written"]
+    assert program["other_main"] and not program["written"] and program["other_code"] == []
     write = {"kind": "calibration_program", "robot": ROBOT, "field": FIELD}
     write.update(folder="calibration/team", workers=2)
     job = finished(client, write)
@@ -320,6 +320,45 @@ def test_the_program_is_written_over_another_programs_main_only_when_asked(clien
     assert job["state"] == "succeeded", job["error"]
     program = client.get("/api/calibration/program", params={"folder": "calibration/team"}).json()
     assert program["written"] and not program["other_main"]
+
+
+def test_a_folder_with_code_of_its_own_is_never_written_over(client, workspace):
+    """A team's competition project: its main.cpp is another program's, but so is the rest of
+    its code, which writing over main.cpp wouldn't lift (the page offered to, all the same)."""
+    team = workspace / "calibration" / "competition"
+    (team / "src").mkdir(parents=True)
+    (team / "src" / "main.cpp").write_text("void opcontrol() { drive(); }\n")
+    (team / "src" / "autons.cpp").write_text("void left40() {}\n")
+    folder = {"folder": "calibration/competition"}
+    program = client.get("/api/calibration/program", params=folder).json()
+    assert program["other_main"] and program["other_code"] == ["src/autons.cpp"]
+    write = {"kind": "calibration_program", "robot": ROBOT, "field": FIELD, **folder}
+    job = finished(client, {**write, "force": True})
+    assert job["state"] == "failed"
+    assert job["error"].startswith("calibration/competition has code of its own (src/autons.cpp)")
+    assert (team / "src" / "main.cpp").read_text() == "void opcontrol() { drive(); }\n"
+
+
+def test_the_programs_refusals_name_the_folder_as_the_page_does(tmp_path):
+    """By its workspace path, / and all (on Windows, the folder's path replaced in the
+    message left calibration/team\\src\\main.cpp); the command's, by the folder it was given."""
+    from vexsim.calibration.program import ProgramError, check_folder
+
+    folder = tmp_path / "team"
+    (folder / "src").mkdir(parents=True)
+    (folder / "src" / "main.cpp").write_text("void opcontrol() {}\n")
+    with pytest.raises(ProgramError) as refused:
+        check_folder(folder, force_it="tick it", name="calibration/team")
+    said = str(refused.value)
+    assert said.startswith("calibration/team/src/main.cpp isn't the calibration program's")
+    assert said.endswith("or tick it") and str(tmp_path) not in said
+    with pytest.raises(ProgramError) as refused:
+        check_folder(folder)
+    assert str(refused.value).startswith(f"{folder / 'src' / 'main.cpp'} isn't")
+    assert str(refused.value).endswith("or --force writes over it")
+    (folder / "src" / "autons.cpp").write_text("void left40() {}\n")
+    with pytest.raises(ProgramError, match=r"^calibration/team has code of its own \(src/aut"):
+        check_folder(folder, force=True, name="calibration/team")
 
 
 # --- logs from the card -----------------------------------------------------------------------

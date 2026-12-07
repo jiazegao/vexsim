@@ -1724,6 +1724,7 @@ export interface CalibrationProgram {
   pros_project: boolean;
   written: boolean;
   other_main: boolean;
+  other_code: string[];
   plan: ProgramPlan | null;
   plan_files: string[];
 }

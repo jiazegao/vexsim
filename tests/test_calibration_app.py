@@ -320,6 +320,7 @@ def test_the_server_plays_robot_logs_and_reads_tape_marks(client):
         "pros_project": False,
         "written": False,
         "other_main": False,
+        "other_code": [],
         "plan": None,
         "plan_files": [],
     }

@@ -88,10 +88,10 @@ def program_job(params: dict, report: Report) -> dict:
 
     folder, root = Path(params["folder"]), Path(params["root"])
     force = bool(params.get("force"))
-    try:
-        check_folder(folder, force=force, force_it=FORCE_IT)
-    except ProgramError as exc:  # (named as the page names it)
-        raise ValueError(str(exc).replace(str(folder), _relative(root, folder))) from None
+    try:  # (the folder named as the page names it, / and all, on Windows too)
+        check_folder(folder, force=force, force_it=FORCE_IT, name=_relative(root, folder))
+    except ProgramError as exc:
+        raise ValueError(str(exc)) from None
     config, plan = _plan(params, report)
     wrote = [
         {"path": _relative(root, path), "state": state}
@@ -153,7 +153,7 @@ def program_info(root: Path, folder: Path) -> dict:
     """``CalibrationProgram``: what's in a program's folder: whether the program and a PROS
     project are there, and the plan it was written with (its tests, in the menu's order, each
     with how many runs it takes, where it goes and its map)."""
-    from vexsim.calibration.program import DRIVE_RUNS, MARK, PROS_TEMPLATE, RUNS
+    from vexsim.calibration.program import DRIVE_RUNS, MARK, PROS_TEMPLATE, RUNS, other_code
 
     main = folder / "src" / "main.cpp"
     text = main.read_text(encoding="utf-8", errors="replace") if main.is_file() else None
@@ -165,6 +165,8 @@ def program_info(root: Path, folder: Path) -> dict:
         "written": written,
         # another program's main.cpp, which the program is written over only when asked
         "other_main": text is not None and not written and PROS_TEMPLATE not in text,
+        # code of another program's beside it, which it's never written over
+        "other_code": other_code(folder),
         "plan": None,
         "plan_files": [
             _relative(root, folder / "plan" / name)

@@ -313,7 +313,8 @@ export function SessionPanel(props: {
           </div>
           <ProblemBox problem={programProblem} />
           {programJob.job && programJob.job.state !== "succeeded" && <JobStatus job={programJob.job} onCancel={programJob.cancel} />}
-          {program?.other_main && programJob.job?.kind === "calibration_program" && programJob.job.state === "failed" && !writing && (
+          {/* (only main.cpp in the way: code of its own beside it, the program never goes over) */}
+          {program?.other_main && program.other_code.length === 0 && programJob.job?.kind === "calibration_program" && programJob.job.state === "failed" && !writing && (
             <label className="check" title="The calibration program goes in a project of its own: this writes it over the program that's there" data-testid="program-force">
               <input type="checkbox" checked={force} onChange={(e) => setForce(e.target.checked)} /> Write over its src/main.cpp
             </label>

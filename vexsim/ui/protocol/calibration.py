@@ -169,6 +169,7 @@ class CalibrationProgram(_Message):
     pros_project: bool  # pros c n made it a project: it builds and uploads to the robot
     written: bool  # its src/main.cpp is the calibration program
     other_main: bool  # its src/main.cpp is another program's (written over only when asked)
+    other_code: list[str]  # another program's code beside it (src/autons.cpp): never written over
     plan: ProgramPlan | None
     plan_files: list[str]  # the plan's plan.txt and plan.yaml, in the workspace
 
