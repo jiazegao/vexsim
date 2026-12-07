@@ -586,6 +586,7 @@ export interface FieldScene {
   size: [number, number];
   obstacles: (CircleObstacle | PolygonObstacle)[];
   pieces: PieceStyle[];
+  off_field?: (CircleObstacle | PolygonObstacle)[];
 }
 
 export interface SessionMessage {
@@ -648,6 +649,7 @@ export interface FrameState {
   gps: Record<string, [number, number, number, number, boolean] | null>;
   mechanisms: number[];
   period_left: number | null;
+  off_field?: string[] | null;
 }
 
 /** Where everything is, about 60 times a second while running. */
@@ -668,6 +670,7 @@ export interface FrameMessage {
   gps: Record<string, [number, number, number, number, boolean] | null>;
   mechanisms: number[];
   period_left: number | null;
+  off_field?: string[] | null;
   type: "frame";
   state: SessionState;
   speed: number | null;

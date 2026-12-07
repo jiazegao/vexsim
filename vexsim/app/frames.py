@@ -65,35 +65,50 @@ def robot_scene(cfg) -> dict[str, Any]:
     return scene
 
 
+def _obstacle(shape) -> dict[str, Any]:
+    """A field element (``physics.arena.Shape``) as the UI draws it."""
+    item: dict[str, Any] = {"name": shape.name, "color": shape.color, "solid": bool(shape.solid)}
+    if shape.circle:
+        x, y = (m_to_in(v) for v in shape.center)
+        item.update(shape="circle", x=_r(x), y=_r(y), radius=_r(m_to_in(shape.half[0])))
+    else:
+        corners = [[_r(m_to_in(px)), _r(m_to_in(py))] for px, py in shape.corners()]
+        item.update(shape="polygon", points=corners)
+    return item
+
+
+def off_field(arena) -> list[str] | None:
+    """The names of the elements the robot code can change (``changes: true``) that are off the
+    field now (``Arena.set_present``); None for a field with none it can change."""
+    if arena is None or not arena.changeable:
+        return None
+    on = {id(shape) for shape in arena.obstacles}
+    return [name for name, shape in arena.changeable.items() if id(shape) not in on]
+
+
 def field_scene(field, arena) -> dict[str, Any]:
     """A field as the UI draws it: its size, obstacles and pieces (from ``arena``, the
-    physics' view of the elements, or None for a field without any)."""
-    obstacles, pieces = [], []
+    physics' view of the elements, or None for a field without any). The elements on the field
+    now are its obstacles; those the robot code can put on it, but which are off it, are
+    ``off_field``."""
+    obstacles, pieces, off = [], [], []
     if arena is not None:
-        for shape in arena.obstacles:
-            item: dict[str, Any] = {
-                "name": shape.name,
-                "color": shape.color,
-                "solid": bool(shape.solid),
-            }
-            if shape.circle:
-                x, y = (m_to_in(v) for v in shape.center)
-                item.update(shape="circle", x=_r(x), y=_r(y), radius=_r(m_to_in(shape.half[0])))
-            else:
-                corners = [[_r(m_to_in(px)), _r(m_to_in(py))] for px, py in shape.corners()]
-                item.update(shape="polygon", points=corners)
-            obstacles.append(item)
+        obstacles = [_obstacle(shape) for shape in arena.obstacles]
+        off = [_obstacle(arena.changeable[name]) for name in off_field(arena) or ()]
         p = arena.pieces
         pieces = [
             {"radius": _r(m_to_in(r)), "color": color}
             for r, color in zip(p.radius, p.colors, strict=True)
         ]
-    return {
+    scene = {
         "name": field.name or "field",
         "size": [_r(v) for v in field.size_in],
         "obstacles": obstacles,
         "pieces": pieces,
     }
+    if off:
+        scene["off_field"] = off
+    return scene
 
 
 STAND_IN_IN = 18.0  # a robot drawn without its config: the most a robot may be, square
@@ -204,7 +219,7 @@ def frame_of(sim, *, state: str, speed: float | None, rate: float) -> dict[str, 
     pieces = []
     if sim.arena is not None:
         pieces = [[_r(m_to_in(px)), _r(m_to_in(py))] for px, py in sim.arena.pieces.position]
-    return {
+    frame: dict[str, Any] = {
         "type": "frame",
         "t": _r(sim.world.time, 4),
         "phase": sim.phase,
@@ -236,6 +251,10 @@ def frame_of(sim, *, state: str, speed: float | None, rate: float) -> dict[str, 
         "mechanisms": [_r(m.position_deg, 1) for m in robot.mechanisms.values()],
         "period_left": None if left is None else _r(left, 2),
     }
+    off = off_field(sim.arena)
+    if off is not None:  # (a field whose elements the code can change: which are off it)
+        frame["off_field"] = off
+    return frame
 
 
 def overlay_of(sim) -> dict[str, Any]:

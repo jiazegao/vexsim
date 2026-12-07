@@ -30,7 +30,9 @@ def run_to_the_end(workspace, spec: RunSpec, timeout: float = 60, **options) -> 
     session.start()
     try:
         session.command({"cmd": "speed", "value": 0})
-        wait_for(lambda: heard.of("recorded"), timeout=timeout, about=lambda: doing(session))
+        ended = lambda: heard.of("recorded") or session.state == "error"  # noqa: E731
+        wait_for(ended, timeout=timeout, about=lambda: doing(session))
+        assert heard.of("recorded"), doing(session)
     finally:
         session.stop()
     return heard
@@ -230,3 +232,64 @@ def test_a_telemetry_log_plays_and_plots_with_no_robot_picked(tmp_path):
         )
         outside = client.post("/api/replay", json={"log": "six.csv", "field": "../f.yaml"})
         assert outside.status_code == 422
+
+
+CHANGING_FIELD = """\
+version: 1
+elements:
+  - {type: obstacle, name: pin, shape: circle, pos_in: [24, 24], diameter_in: 4, solid: false,
+     changes: true}
+  - {type: obstacle, name: base post, shape: circle, pos_in: [-24, 24], diameter_in: 1.5,
+     solid: false, changes: true, present: false}
+  - {type: obstacle, name: stack, shape: rect, pos_in: [0, 60], size_in: [10, 3]}
+"""  # (a pin the code picks up; a base it scores, its post put on it then)
+TAKES_THEM = """\
+from vexsim.api import delay
+
+
+def autonomous(bot):
+    yield delay(200)
+    bot._sim.arena.set_present("pin", False)  # (as vexsim::set_element("pin", false) does)
+    yield delay(200)
+    bot._sim.arena.set_present("base post", True)
+    yield delay(200)
+"""
+
+
+def test_the_page_is_told_which_elements_the_code_takes_off_the_field(tmp_path):
+    """Robot code takes an element off the field or puts one on it (vexsim::set_element, for a
+    field element marked ``changes: true``): the physics and the sensors go by it, and so does
+    the drawing now, live and in the recording. The scene has the elements off the field as the
+    run starts (``off_field``), and each frame says which are off it then; a field whose
+    elements don't change says nothing of it."""
+    from vexsim.ui.protocol import SceneMessage, Tape
+
+    workspace = tour_workspace(tmp_path)
+    (workspace / "field.yaml").write_text(CHANGING_FIELD, encoding="utf-8")
+    (workspace / "takes.py").write_text(TAKES_THEM, encoding="utf-8")
+    (workspace / "still.py").write_text(STILL, encoding="utf-8")
+    spec = RunSpec(robot="robot.yaml", program="takes.py", field="field.yaml", start=(0, -36, 90))
+    heard = run_to_the_end(workspace, spec)
+    scene = SceneMessage.model_validate(heard.of("scene")[0])
+    assert [o.name for o in scene.field.obstacles] == ["pin", "stack"]
+    assert [o.name for o in scene.field.off_field] == ["base post"]
+    frames = heard.of("frame")
+    assert frames[0]["off_field"] == ["base post"] and frames[-1]["off_field"] == ["pin"]
+    # the recording: when each changed (autonomous starts at 2 s, after initialize)
+    record = heard.of("recorded")[0]["run"]
+    tape = Tape.model_validate(runs.read_tape(runs.runs_root(workspace), record["id"]))
+    changes, last = [], None
+    for sample in tape.samples:
+        if sample.off_field != last:
+            changes.append((sample.t, sample.off_field))
+            last = sample.off_field
+    began = next(sample.t for sample in tape.samples if sample.phase == "autonomous")
+    assert [(round(t - began, 2), off) for t, off in changes[1:]] == [
+        (0.2, ["pin", "base post"]),
+        (0.4, ["pin"]),
+    ]
+    assert changes[0][1] == ["base post"]
+    # the tour's field changes nothing: its frames say nothing of it
+    tour = run_to_the_end(workspace, RunSpec(robot="robot.yaml", program="still.py"))
+    assert all("off_field" not in frame for frame in tour.of("frame"))
+    assert "off_field" not in tour.of("scene")[0]["field"]

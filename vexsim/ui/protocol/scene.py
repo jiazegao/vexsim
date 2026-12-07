@@ -67,8 +67,14 @@ class PieceStyle(_Message):
     color: str | None
 
 
+Obstacle = Annotated[CircleObstacle | PolygonObstacle, Field(discriminator="shape")]
+
+
 class FieldScene(_Message):
     name: str
     size: tuple[float, float]  # inside the walls, centered on the origin
-    obstacles: list[Annotated[CircleObstacle | PolygonObstacle, Field(discriminator="shape")]]
+    obstacles: list[Obstacle]  # the elements on the field as the run starts
     pieces: list[PieceStyle]  # game pieces, in the order frames give their positions
+    # the elements the robot code can put on the field (vexsim::set_element; the field config's
+    # ``changes: true``) that aren't on it as the run starts (``present: false``)
+    off_field: list[Obstacle] = []

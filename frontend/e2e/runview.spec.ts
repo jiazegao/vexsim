@@ -181,3 +181,60 @@ test("saves the plots as one picture under a title, and plots a log with no robo
     rmSync(log, { force: true }); // (the folder stays empty for the first run's tests)
   }
 });
+
+test("draws only the field's elements on it, as the robot code takes them off or puts them on", async ({ page }, testInfo) => {
+  test.setTimeout(90_000);
+  // a pin the code picks up at 0.2 s into autonomous, and a base it scores at 0.4 s, its post put on it then
+  const field = workspaceFile(
+    testInfo.outputPath("changing.yaml"),
+    [
+      "version: 1",
+      "name: changing",
+      "elements:",
+      "  - {type: obstacle, name: pin, shape: circle, pos_in: [24, 24], diameter_in: 4, solid: false, changes: true}",
+      "  - {type: obstacle, name: base post, shape: circle, pos_in: [-24, 24], diameter_in: 1.5, solid: false, changes: true, present: false}",
+      "  - {type: obstacle, name: stack, shape: rect, pos_in: [0, 60], size_in: [10, 3]}",
+      "",
+    ].join("\n"),
+  );
+  const program = workspaceFile(
+    testInfo.outputPath("takes.py"),
+    [
+      "from vexsim.api import delay",
+      "",
+      "",
+      "def autonomous(bot):",
+      "    yield delay(200)",
+      '    bot._sim.arena.set_present("pin", False)  # (as vexsim::set_element("pin", false) does)',
+      "    yield delay(200)",
+      '    bot._sim.arena.set_present("base post", True)',
+      "    yield delay(200)",
+      "",
+    ].join("\n"),
+  );
+  await page.getByRole("button", { name: "Refresh" }).click();
+  await page.getByTestId("robot").selectOption("examples/robots/full_omni_6m.yaml");
+  await page.getByTestId("field-select").selectOption(field);
+  await page.getByTestId("program").selectOption(program);
+  await page.getByLabel("Start y (in)").fill("-36");
+  const canvas = page.getByTestId("field");
+  await expect(canvas).toHaveAttribute("data-elements", "pin|stack"); // before the run: as it starts
+  await page.locator(".controls .speed select").selectOption("0");
+  await page.getByTestId("run").click();
+  await expect(page.getByTestId("timeline")).toBeVisible({ timeout: 60_000 });
+  await expect(canvas).toHaveAttribute("data-elements", "stack|base post"); // where it ended
+
+  // scrubbed through the recording: each as it was then
+  const run = await newestRun(page);
+  const tape = await (await page.request.get(`/api/runs/${run.id}/tape`)).json();
+  const began: number = tape.samples.find((sample: { phase: string }) => sample.phase === "autonomous").t;
+  const scrubber = page.getByTestId("scrubber");
+  for (const [at, drawn] of [
+    [began + 0.1, "pin|stack"],
+    [began + 0.3, "stack"],
+    [began + 0.5, "stack|base post"],
+  ] as const) {
+    await scrubber.fill(at.toFixed(2));
+    await expect(canvas).toHaveAttribute("data-elements", drawn);
+  }
+});

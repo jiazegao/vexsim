@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { useEffect, useRef, useState } from "react";
 import type { Drawings, Ghost, Layers, Picture, Shape, StartMarker } from "../draw";
-import { draw, HANDLE_GAP_PX, HANDLE_RADIUS_PX, shapeCount } from "../draw";
+import { draw, elementsOn, HANDLE_GAP_PX, HANDLE_RADIUS_PX, shapeCount } from "../draw";
 import type { Palette } from "../palette";
 import { saveFile } from "../host";
 import { usePanel } from "../layout";
@@ -235,8 +235,10 @@ export function FieldView(props: FieldViewProps) {
       if (stamp && t !== null) picture.stamp = `${stamp} · ${t.toFixed(2)} s`;
       draw(ctx, view!, colors, picture, layers);
       // for tests and the curious: frames received, the time shown, the view (px per inch,
-      // center), how many compared runs are drawn, and how many shapes the robot code drew
+      // center), how many compared runs are drawn, how many shapes the robot code drew, and
+      // which of the field's elements are on it
       element.dataset.frames = String(source.kind === "live" ? source.store.frames : 0);
+      element.dataset.elements = picture.scene ? elementsOn(picture.scene.field, picture.frame).map((e) => e.name).join("|") : "";
       element.dataset.time = t === null ? "" : t.toFixed(3);
       element.dataset.view = `${view!.scale.toFixed(4)},${view!.cx.toFixed(3)},${view!.cy.toFixed(3)}`;
       element.dataset.ghosts = String(ghosts.length);
