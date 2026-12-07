@@ -1,9 +1,10 @@
-import { logSummary } from "../mcllog";
+import { isRobotLog, logSummary } from "../mcllog";
 import type { RealLog } from "./useRealLog";
 
 /** The bar over the field while a real robot's log is open (useRealLog.ts): what it is, where it
- * starts against the run beside it, and what can be run with it: its routine, or a replay. */
-export function LogBar(props: { log: RealLog; starting: boolean }) {
+ * starts against the run beside it, and what can be run with it: its routine, or a replay. An
+ * MCL log's numbers are a click away (`onStatistics`: the Analyze page's MCL logs tool). */
+export function LogBar(props: { log: RealLog; starting: boolean; onStatistics?: (path: string) => void }) {
   const { realLog, logAlone, logAt, logShift, setLogShift, logRoutine, runLogRoutine, followable, replayChoice, setReplayWith, replayRuns, replayLog, closeRealLog } = props.log;
   const { starting } = props;
   if (!realLog) return null;
@@ -15,6 +16,17 @@ export function LogBar(props: { log: RealLog; starting: boolean }) {
         </span>
         <span className="muted small">{logSummary(realLog.tape)}</span>
         <span className="spacer" />
+        {props.onStatistics && !isRobotLog(realLog.tape) && (
+          <button
+            type="button"
+            className="ghost small"
+            onClick={() => props.onStatistics?.(realLog.tape.path)}
+            title="What it says of the distance sensors and the filter, with the MCL review's numbers, on the Analyze page (vexsim mcl-stats)"
+            data-testid="log-statistics"
+          >
+            Statistics
+          </button>
+        )}
         <button type="button" className="ghost small" onClick={closeRealLog} title="Put the log away" aria-label={`Close ${realLog.name}`} data-testid="close-log">
           ×
         </button>

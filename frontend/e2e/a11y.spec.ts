@@ -113,11 +113,15 @@ test("the other pages", async ({ page }) => {
     await audit(page, id);
   }
   await page.getByTestId("page-analyze").click();
-  for (const tool of ["drift", "odometry"]) {
+  for (const tool of ["drift", "odometry", "mcl"]) {
     await page.getByTestId(`tool-${tool}`).click();
     await page.waitForTimeout(300);
     await audit(page, `Analyze, ${tool}`);
   }
+  await page.getByTestId("mcl-log-examples/logs/left40_simulated.1239e").check();
+  await page.getByTestId("run-mcl").click();
+  await expect(page.getByTestId("mcl-result")).toBeVisible();
+  await audit(page, "Analyze, MCL logs scored");
   await page.getByTestId("page-calibrate").click();
   for (const tab of ["session", "check", "quick"]) {
     await page.getByTestId(`calibrate-tab-${tab}`).click();

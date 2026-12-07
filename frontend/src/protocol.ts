@@ -8,7 +8,7 @@ export type ConfigKind = "robot" | "field";
 export type ResultKind = "bench" | "sweeps" | "calibrations" | "checks";
 export type DrawColor = "violet" | "blue" | "orange" | "aqua" | "yellow" | "magenta" | "green" | "red" | "ink" | "muted";
 export type Shape = ["point", number, number, DrawColor, number] | ["points", DrawColor, number, number[]] | ["line", number, number, number, number, DrawColor] | ["circle", number, number, number, DrawColor] | ["ellipse", number, number, number, number, number, DrawColor] | ["pose", number, number, number, DrawColor] | ["text", number, number, string, DrawColor];
-export type StartJob = BuildJob | DoctorJob | MotorCurvesJob | DriftJob | OdometryJob | BenchJob | CalibrateJob | SweepJob | RouteJob | CalibrationProgramJob | CalibrationPracticeJob | CalibrationUsbJob | CalibrationFitJob | CalibrationCheckJob;
+export type StartJob = BuildJob | DoctorJob | MotorCurvesJob | DriftJob | OdometryJob | MclStatsJob | BenchJob | CalibrateJob | SweepJob | RouteJob | CalibrationProgramJob | CalibrationPracticeJob | CalibrationUsbJob | CalibrationFitJob | CalibrationCheckJob;
 export type ServerMessage = SessionMessage | StatusMessage | SceneMessage | FrameMessage | OverlayMessage | DrawingsMessage | FollowingMessage | MotionsMessage | SettingsMessage | ConsoleMessage | BuildMessage | ErrorMessage | RecordedMessage | ChangedMessage;
 export type ClientCommand = SimpleCommand | StepCommand | SpeedCommand | InputCommand;
 
@@ -154,6 +154,13 @@ export interface OdometryJob {
   script?: "gentle" | "aggressive";
   noise?: "ideal" | "default" | "harsh" | null;
   seed?: number;
+}
+
+/** `vexsim mcl-stats`; its result is an `MclStats`, as the command's --json writes it. */
+export interface MclStatsJob {
+  kind: "mcl_stats";
+  logs: string[];
+  stack_face?: number;
 }
 
 /** `vexsim bench`; its result is the id of a `BenchResult`. */
@@ -1294,6 +1301,98 @@ export interface Odometry {
   time_s: number[];
   truth: [number, number, number][];
   estimates: OdometryEstimate[];
+}
+
+/** The sensors: what nothing reads as, confidence close up, sizes, repeats, the period. */
+export interface MclSensorStats {
+  nothing_pct: number | null;
+  nothing_confidence_0_pct: number | null;
+  nothing_size_minus1_pct: number | null;
+  nothing_velocity_0_pct: number | null;
+  close_confidence_10_pct: number | null;
+  close_confidence_63_pct: number | null;
+  in_range_size_minus1_pct: number | null;
+  max_mm: number | null;
+  beyond_2000mm_pct: number | null;
+  repeats_while_moving_pct: number | null;
+  repeats_while_changing_pct: number | null;
+  sample_period_ms: number | null;
+}
+
+export interface MclLag {
+  median: number | null;
+  windows: number;
+}
+
+export interface MclCompute {
+  median: number | null;
+  max: number | null;
+}
+
+export interface MclPeriod {
+  median: number | null;
+  p90: number | null;
+  max: number | null;
+}
+
+/** The filter: readings used, used readings off the map, lag, jitter, the particles. */
+export interface MclFilterStats {
+  used_per_update: number | null;
+  used_off_map_pct: number | null;
+  used_wall_short_pct: number | null;
+  used_wall_long_pct: number | null;
+  lag_ms: MclLag;
+  jitter_rms_in: number | null;
+  jumps_over_1in_pct: number | null;
+  ess_median: number | null;
+  particles: number | null;
+  resamples_per_s: number | null;
+  collapses: number | null;
+  compute_ms: MclCompute;
+  period_ms: MclPeriod;
+}
+
+/** Readings over 200 mm with a confidence in a row's range (a parked robot's once), off the map: section 4.7 of the MCL review. */
+export interface MclConfidenceRow {
+  readings: number;
+  median_in: number | null;
+  within_1in_pct: number | null;
+  within_2in_pct: number | null;
+  over_3in_pct: number | null;
+}
+
+/** How far a sensor's readings trail the tracking wheel: the median of its runs' best delays, and that median's standard error (from 3 runs on). */
+export interface MclDelay {
+  ms: number | null;
+  error_ms: number | null;
+  runs: number;
+}
+
+export interface MclPooled {
+  formats: number[];
+  updates: number;
+  seconds: number;
+  readings: number;
+  sensor: MclSensorStats;
+  filter: MclFilterStats;
+  confidence: Record<string, MclConfidenceRow>;
+  delay: Record<string, MclDelay>;
+}
+
+/** One log's few numbers. */
+export interface MclLogStats {
+  log: string;
+  updates: number;
+  used_per_update: number | null;
+  used_off_map_pct: number | null;
+  lag_ms: number | null;
+}
+
+/** MCL logs scored with the MCL review's numbers (`vexsim mcl-stats --json`): pooled over every log, and each log's few. */
+export interface MclStats {
+  logs: number;
+  pooled: MclPooled;
+  each: MclLogStats[];
 }
 
 /** A saved result of a benchmark, a sweep or a calibration (`GET /api/results/{kind}`). */

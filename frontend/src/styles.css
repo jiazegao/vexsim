@@ -2696,6 +2696,40 @@ table.data .row-actions {
   align-items: start;
 }
 
+/* what MCL logs say (vexsim mcl-stats): the logs to score, and its tables, two abreast where
+   there's room */
+.choice-list.mcl-choices {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr));
+}
+
+.mcl-result {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.mcl-tables {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+  gap: 14px 24px;
+  align-items: start;
+}
+
+.mcl-result table.data caption {
+  caption-side: top;
+  text-align: left;
+  font-weight: 600;
+  padding: 0 0 4px;
+}
+
+.mcl-result table.data tbody th {
+  font-weight: 400;
+  font-size: 13px;
+  color: var(--text-primary);
+  border-bottom-color: var(--gridline);
+  white-space: normal;
+}
+
 .path-canvas {
   display: block;
   width: 100%;

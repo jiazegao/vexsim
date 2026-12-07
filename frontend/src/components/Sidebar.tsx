@@ -27,7 +27,7 @@ const GROUPS: { kinds: ItemKind[]; title: string; hint: string }[] = [
 
 // What a click does on pages that take the item themselves
 const PAGE_HINTS: Record<string, Partial<Record<ItemKind, string>>> = {
-  analyze: { robot: "Click to analyze this robot" },
+  analyze: { robot: "Click to analyze this robot", mcllog: "Click to tick this log to score on the MCL logs tool (again: to leave it out)" },
   calibrate: { robot: "Click to calibrate this robot", project: "Click to add the calibration routine to this project" },
   build: { project: "Click to pick this project" },
 };

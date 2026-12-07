@@ -1,18 +1,41 @@
-import { useEffect, useMemo, useState } from "react";
-import { driftPaths, isDifferential, motorCharts, odometryCharts, odometryPaths, parseFrictions } from "../analysis";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { api } from "../api";
+import {
+  driftPaths,
+  isDifferential,
+  mclConfidenceRows,
+  mclDelayRows,
+  mclFilterRows,
+  mclJson,
+  mclJsonName,
+  mclSensorRows,
+  mclSummary,
+  motorCharts,
+  NOT_IN_LOGS,
+  odometryCharts,
+  odometryPaths,
+  olderFormat,
+  parseFrictions,
+} from "../analysis";
+import type { StatRow } from "../analysis";
 import { JobStatus, ProblemBox } from "../components/JobPanel";
 import { LineChart } from "../components/LineChart";
 import { PathChart } from "../components/PathChart";
-import { isActive, useJob } from "../jobs";
+import { saveFile } from "../host";
+import { isActive, latest, useJob } from "../jobs";
 import { fixed } from "../pose";
-import type { Drift, MotorCurves, Odometry, RunProblem, WorkspaceInfo } from "../protocol";
+import type { Drift, JobInfo, MclStats, MotorCurves, Odometry, RunFile, RunProblem, RunRecord, WorkspaceInfo } from "../protocol";
+import { when } from "../recording";
 import { useRoving } from "../roving";
+import { runFileLabel } from "../runfiles";
+import { useScrollFocus } from "../scrollfocus";
 
-type Tool = "motors" | "drift" | "odometry";
-const TOOLS: [Tool, string][] = [
+export type AnalyzeTool = "motors" | "drift" | "odometry" | "mcl";
+const TOOLS: [AnalyzeTool, string][] = [
   ["motors", "Motor curves"],
   ["drift", "Drift in an arc"],
   ["odometry", "Odometry"],
+  ["mcl", "MCL logs"],
 ];
 const CARTRIDGES: [string, string][] = [
   ["red", "red (100 rpm)"],
@@ -20,28 +43,56 @@ const CARTRIDGES: [string, string][] = [
   ["blue", "blue (600 rpm)"],
   ["5.5w", "5.5 W motor (200 rpm)"],
 ];
+const STACK_FACE = "67.4"; // in: where the team's map puts the wall stacks' face (--stack-face)
 
-/** `vexsim motor-curves`, `drift` and `odometry` as charts: a motor on the dynamometer, a
- * differential robot's arc across roller frictions, and the baseline localizers against the
- * truth over a scripted drive. */
-export function AnalyzePage(props: { workspace: WorkspaceInfo | null; robot: string; onRobot: (path: string) => void; active: boolean }) {
-  const [tool, setTool] = useState<Tool>("motors");
+/** MCL logs to score at once (the log bar's Statistics), numbered so each is heard once. */
+export interface ScoreRequest {
+  logs: string[];
+  id: number;
+}
+
+/** `vexsim motor-curves`, `drift`, `odometry` and `mcl-stats`: a motor on the dynamometer, a
+ * differential robot's arc across roller frictions, the baseline localizers against the truth
+ * over a scripted drive, and what MCL logs say of the distance sensors and the filter. The
+ * tool on show and the MCL logs ticked are the app's (the workspace list and the log bar pick
+ * them too). */
+export function AnalyzePage(props: {
+  workspace: WorkspaceInfo | null;
+  robot: string;
+  onRobot: (path: string) => void;
+  active: boolean;
+  tool: AnalyzeTool;
+  onTool: (tool: AnalyzeTool) => void;
+  mclLogs: string[];
+  onMclLogs: (logs: string[]) => void;
+  score: ScoreRequest | null;
+  runs: RunRecord[]; // recorded runs: their SD cards may hold MCL logs
+}) {
+  const { tool, onTool } = props;
   const robots = useMemo(() => props.workspace?.items.filter((i) => i.kind === "robot" && !i.problem) ?? [], [props.workspace]);
   const robot = props.robot || robots[0]?.path || "";
   const tabs = useRoving<HTMLDivElement>('[role="tab"]');
+  // the server's jobs, asked once: each tool shows its kind's last, after a reload
+  const [jobs, setJobs] = useState<JobInfo[] | null>(null);
+  useEffect(() => {
+    api
+      .jobs()
+      .then(setJobs)
+      .catch(() => setJobs([]));
+  }, []);
 
   return (
     <div className="page" data-testid="analyze-page">
       <header className="page-head">
         <h1>Analyze</h1>
         <p className="muted">
-          A motor on the simulated dynamometer, how far a robot drifts in an arc, and how the baseline localizers track a scripted drive. Same
-          as <code>vexsim motor-curves</code>, <code>drift</code> and <code>odometry</code>.
+          A motor on the simulated dynamometer, how far a robot drifts in an arc, how the baseline localizers track a scripted drive, and what MCL logs say of
+          the distance sensors and the filter. Same as <code>vexsim motor-curves</code>, <code>drift</code>, <code>odometry</code> and <code>mcl-stats</code>.
         </p>
       </header>
       <div className="tabs subtabs" role="tablist" aria-label="Tools" {...tabs.props}>
         {TOOLS.map(([id, label]) => (
-          <button key={id} role="tab" aria-selected={tool === id} className={tool === id ? "on" : ""} onClick={() => setTool(id)} data-testid={`tool-${id}`}>
+          <button key={id} role="tab" aria-selected={tool === id} className={tool === id ? "on" : ""} onClick={() => onTool(id)} data-testid={`tool-${id}`}>
             {label}
           </button>
         ))}
@@ -55,8 +106,33 @@ export function AnalyzePage(props: { workspace: WorkspaceInfo | null; robot: str
       <div hidden={tool !== "odometry"}>
         <OdometryTool robots={robots} robot={robot} onRobot={props.onRobot} />
       </div>
+      <div hidden={tool !== "mcl"}>
+        <MclTool active={props.active && tool === "mcl"} workspace={props.workspace} runs={props.runs} logs={props.mclLogs} onLogs={props.onMclLogs} score={props.score} jobs={jobs} />
+      </div>
     </div>
   );
+}
+
+/** A tool's job: the one it starts, or once the server's `jobs` are known, the last of its
+ * kind the server still keeps (after a reload), unless one was started first. `onPicked` hears
+ * that one. `picked`: null until the tool has looked, then whether it found one. */
+function useToolJob(kind: string, jobs: JobInfo[] | null, onPicked?: (job: JobInfo) => void) {
+  const job = useJob();
+  const [picked, setPicked] = useState<boolean | null>(null);
+  const heard = useRef(onPicked);
+  heard.current = onPicked;
+  const { follow } = job;
+  const started = job.job !== null;
+  useEffect(() => {
+    if (jobs === null || picked !== null) return;
+    const last = started ? null : latest(jobs, kind);
+    if (last) {
+      follow(last.id);
+      heard.current?.(last);
+    }
+    setPicked(!!last);
+  }, [jobs, picked, kind, follow, started]);
+  return { ...job, picked };
 }
 
 function MotorTool(props: { active: boolean }) {
@@ -289,5 +365,250 @@ function OdometryTool(props: { robots: WorkspaceInfo["items"]; robot: string; on
         </>
       )}
     </section>
+  );
+}
+
+/** The MCL logs recorded runs' code wrote to their SD cards: each run's files, asked once,
+ * while `active`. */
+function useRunLogs(runs: RunRecord[], active: boolean): { run: RunRecord; file: RunFile }[] {
+  const [files, setFiles] = useState<Record<string, RunFile[]>>({});
+  const asked = useRef(new Set<string>());
+  useEffect(() => {
+    if (!active) return;
+    for (const run of runs) {
+      if (asked.current.has(run.id)) continue;
+      asked.current.add(run.id);
+      api.runFiles(run.id).then(
+        (found) => setFiles((known) => ({ ...known, [run.id]: found.filter((file) => file.kind === "mcllog") })),
+        () => asked.current.delete(run.id), // asked again next time
+      );
+    }
+  }, [runs, active]);
+  return runs.flatMap((run) => (files[run.id] ?? []).map((file) => ({ run, file })));
+}
+
+/** `vexsim mcl-stats`: MCL logs, a real robot's and a simulated one's alike, scored with the
+ * team's MCL review's numbers. The logs are the workspace's and those recorded runs' code
+ * wrote to their SD cards (FBLib's, 1239E's), ticked here, in the workspace list, or by the log
+ * bar's Statistics, which scores its log at once (`score`). */
+function MclTool(props: {
+  active: boolean;
+  workspace: WorkspaceInfo | null;
+  runs: RunRecord[];
+  logs: string[];
+  onLogs: (logs: string[]) => void;
+  score: ScoreRequest | null;
+  jobs: JobInfo[] | null;
+}) {
+  const { logs, onLogs } = props;
+  const [face, setFace] = useState(STACK_FACE);
+  const [problem, setProblem] = useState<RunProblem | null>(null);
+  // after a reload, its last scoring: the logs it scored ticked again (unless some are)
+  const job = useToolJob("mcl_stats", props.jobs, (last) => {
+    const names = last.params.log_names;
+    if (Array.isArray(names) && !logs.length) onLogs(names.map(String));
+    if (typeof last.params.stack_face === "number") setFace(String(last.params.stack_face));
+  });
+  const mine = props.workspace?.items.filter((item) => item.kind === "mcllog") ?? [];
+  const runLogs = useRunLogs(props.runs, props.active);
+  const listed = [...mine.map((item) => item.path), ...runLogs.map(({ file }) => file.path)];
+  const missing = logs.filter((path) => !listed.includes(path)); // gone, or not listed yet
+  const chosen = [...listed.filter((path) => logs.includes(path)), ...missing];
+  const stackFace = Number(face);
+  const faceOk = face.trim() !== "" && stackFace > 0 && stackFace <= 72;
+  const shown = job.job;
+  const running = isActive(shown?.state);
+  const { start } = job;
+  const toggle = (path: string) => onLogs(logs.includes(path) ? logs.filter((p) => p !== path) : [...logs, path]);
+  const score = async (paths: string[], at: number) => setProblem(await start({ kind: "mcl_stats", logs: paths, stack_face: at }));
+
+  // the log bar's Statistics: its log, scored at once
+  const handled = useRef(0);
+  const request = props.score;
+  useEffect(() => {
+    if (!request || request.id === handled.current) return;
+    handled.current = request.id;
+    void start({ kind: "mcl_stats", logs: request.logs, stack_face: Number(STACK_FACE) }).then(setProblem);
+    setFace(STACK_FACE);
+  }, [request, start]);
+
+  const box = useScrollFocus<HTMLDivElement>();
+  const result = shown?.state === "succeeded" ? (shown.result as unknown as MclStats) : null;
+  const scored = Array.isArray(shown?.params.log_names) ? (shown.params.log_names as unknown[]).map(String) : [];
+  const scoredFace = typeof shown?.params.stack_face === "number" ? shown.params.stack_face : null;
+  const folder = (path: string) => path.split("/").slice(0, -1).join("/");
+  return (
+    <section className="card">
+      <fieldset className="choices runs-choice" data-testid="mcl-logs">
+        <legend>
+          MCL logs{" "}
+          <span className="muted small">
+            ({chosen.length} of {listed.length + missing.length})
+          </span>
+        </legend>
+        <div className="choice-tools">
+          <button type="button" className="ghost small" onClick={() => onLogs([...new Set([...logs, ...listed])])} disabled={!listed.length} data-testid="mcl-all">
+            All
+          </button>
+          <button type="button" className="ghost small" onClick={() => onLogs([])} disabled={!logs.length} data-testid="mcl-none">
+            None
+          </button>
+          <span className="muted small">The workspace's, and those recorded runs' code wrote to their SD cards</span>
+        </div>
+        <div className="choice-list mcl-choices" ref={box}>
+          {!listed.length && !missing.length && <span className="muted">No MCL logs in this folder, nor on recorded runs' SD cards</span>}
+          {mine.map((item) => (
+            <label key={item.path} title={`${item.path}\n${item.detail}`}>
+              <input type="checkbox" checked={logs.includes(item.path)} onChange={() => toggle(item.path)} data-testid={`mcl-log-${item.path}`} /> {item.name}{" "}
+              <span className="muted small">{folder(item.path)}</span>
+            </label>
+          ))}
+          {runLogs.map(({ run, file }) => (
+            <label key={file.path} title={`${file.path}\n${file.detail}`}>
+              <input type="checkbox" checked={logs.includes(file.path)} onChange={() => toggle(file.path)} data-testid={`mcl-log-${file.path}`} /> {file.name.replace(/^sd\//, "")}{" "}
+              <span className="muted small">
+                {run.name}, {when(run.created)}
+              </span>
+            </label>
+          ))}
+          {missing.map((path) => (
+            <label key={path} className="missing" title={path}>
+              <input type="checkbox" checked onChange={() => toggle(path)} data-testid={`mcl-log-${path}`} /> {runFileLabel(path)}
+            </label>
+          ))}
+        </div>
+      </fieldset>
+      <div className="form-row">
+        <label className="field narrow-ish" title="Where the team's map puts the wall stacks' face, in inches from the middle of the field (--stack-face): 68.0 in the code of logs 99 to 110">
+          <span>Wall stacks' face (in)</span>
+          <input type="number" min={60} max={72} step={0.1} value={face} onChange={(e) => setFace(e.target.value)} aria-invalid={!faceOk} data-testid="stack-face" />
+        </label>
+        <span className="muted small">68.0 for logs 99–110</span>
+        <span className="spacer" />
+        <button type="button" className="primary" onClick={() => score(chosen, stackFace)} disabled={!chosen.length || !faceOk || running} data-testid="run-mcl">
+          Score
+        </button>
+      </div>
+      <ProblemBox problem={problem} />
+      {shown?.state !== "succeeded" && <JobStatus job={shown} onCancel={job.cancel} unit="logs" />}
+      {result && <MclResult stats={result} logs={scored} face={scoredFace} />}
+    </section>
+  );
+}
+
+/** A table of numbers, each in words, its name in the command's JSON on hover. */
+function StatTable(props: { title: string; rows: StatRow[]; testid: string }) {
+  return (
+    <table className="data" data-testid={props.testid}>
+      <caption>{props.title}</caption>
+      <tbody>
+        {props.rows.map((row) => (
+          <tr key={row.key} title={row.key}>
+            <th scope="row">{row.label}</th>
+            <td className="num">{row.value}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+/** What `vexsim mcl-stats` prints, as tables: the sensors, the filter, readings by confidence,
+ * each sensor's delay behind the tracking wheel, and each log's few numbers; and its --json. */
+function MclResult(props: { stats: MclStats; logs: string[]; face: number | null }) {
+  const { stats, logs } = props;
+  const box = useScrollFocus<HTMLDivElement>();
+  const save = () => saveFile(new Blob([mclJson(stats)], { type: "application/json" }), mclJsonName(logs));
+  return (
+    <div className="mcl-result" data-testid="mcl-result">
+      <div className="result-head">
+        <p data-testid="mcl-summary">
+          {mclSummary(stats)}
+          {props.face !== null ? `, the wall stacks' face at ${props.face} in` : ""}. <span className="muted">{NOT_IN_LOGS}: not in the logs.</span>
+        </p>
+        <span className="spacer" />
+        <button type="button" className="small" onClick={save} title="Save the numbers as vexsim mcl-stats --json writes them" data-testid="mcl-json">
+          Download JSON
+        </button>
+      </div>
+      {olderFormat(stats) && <p className="muted small">Logs from before 11/29 have no confidence, sizes or filter stats.</p>}
+      <div className="mcl-tables">
+        <StatTable title="The sensors" rows={mclSensorRows(stats)} testid="mcl-sensor" />
+        <StatTable title="The filter" rows={mclFilterRows(stats)} testid="mcl-filter" />
+      </div>
+      <div className="table-scroll" ref={box}>
+        <table className="data" data-testid="mcl-confidence">
+          <caption>Readings over 200 mm by confidence, a parked robot's once: how far off the map</caption>
+          <thead>
+            <tr>
+              <th>Confidence</th>
+              <th className="num">Readings</th>
+              <th className="num">Median off (in)</th>
+              <th className="num">Within 1 in (%)</th>
+              <th className="num">Within 2 in (%)</th>
+              <th className="num">Over 3 in (%)</th>
+            </tr>
+          </thead>
+          <tbody>
+            {mclConfidenceRows(stats).map((row) => (
+              <tr key={row.name}>
+                <td>{row.name}</td>
+                <td className="num">{row.readings}</td>
+                <td className="num">{row.median}</td>
+                <td className="num">{row.within1}</td>
+                <td className="num">{row.within2}</td>
+                <td className="num">{row.over3}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <div className="mcl-tables">
+        <table className="data" data-testid="mcl-delay">
+          <caption>How far each sensor's readings trail the tracking wheel</caption>
+          <thead>
+            <tr>
+              <th>Sensor</th>
+              <th className="num">Delay (ms)</th>
+              <th className="num">Runs</th>
+            </tr>
+          </thead>
+          <tbody>
+            {mclDelayRows(stats).map((row) => (
+              <tr key={row.name}>
+                <td>{row.name}</td>
+                <td className="num">{row.delay}</td>
+                <td className="num">{row.runs}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        {stats.each.length > 1 && (
+          <table className="data" data-testid="mcl-each">
+            <caption>Each log</caption>
+            <thead>
+              <tr>
+                <th>Log</th>
+                <th className="num">Updates</th>
+                <th className="num">Used each update</th>
+                <th className="num">Used off the map (%)</th>
+                <th className="num">Lag (ms)</th>
+              </tr>
+            </thead>
+            <tbody>
+              {stats.each.map((row, i) => (
+                <tr key={`${i}:${row.log}`}>
+                  <td title={logs[i] ?? row.log}>{logs[i] ? runFileLabel(logs[i]) : row.log}</td>
+                  <td className="num">{row.updates}</td>
+                  <td className="num">{row.used_per_update ?? NOT_IN_LOGS}</td>
+                  <td className="num">{row.used_off_map_pct ?? NOT_IN_LOGS}</td>
+                  <td className="num">{row.lag_ms ?? NOT_IN_LOGS}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+    </div>
   );
 }

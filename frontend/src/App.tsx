@@ -25,6 +25,7 @@ import { fileName } from "./configdoc";
 import type { Layers } from "./draw";
 import { hostTheme, onHostTheme } from "./host";
 import { NARROW, SHORT, useMedia, usePanel } from "./layout";
+import type { AnalyzeTool, ScoreRequest } from "./pages/AnalyzePage";
 import type { CalibrateTab } from "./pages/CalibratePage";
 import { Playhead, usePlayheadClock } from "./playhead";
 import type { Editor } from "./problems";
@@ -68,6 +69,9 @@ export function App() {
   const [page, setPage] = useState<string>(arrival.page === "edit" ? "simulate" : arrival.page); // a PageId, or an open config's path
   const [visited, setVisited] = useState<string[]>(["simulate"]); // pages made so far (they stay)
   const [analyzeRobot, setAnalyzeRobot] = useState("");
+  const [analyzeTool, setAnalyzeTool] = useState<AnalyzeTool>("motors");
+  const [mclLogs, setMclLogs] = useState<string[]>([]); // ticked on Analyze, to score
+  const [mclScore, setMclScore] = useState<ScoreRequest | null>(null); // a log bar's Statistics
   const [benchScenario, setBenchScenario] = useState("");
   const [calibration, setCalibration] = useState<Calibration>({
     robot: "",
@@ -230,6 +234,14 @@ export function App() {
   };
   const runFiles = useRunFiles(fileActions);
 
+  /** An MCL log's numbers (the log bar's Statistics): scored at once on the Analyze page. */
+  const mclStatistics = useCallback((path: string) => {
+    setMclLogs([path]);
+    setAnalyzeTool("mcl");
+    setMclScore((asked) => ({ logs: [path], id: (asked?.id ?? 0) + 1 }));
+    setPage("analyze");
+  }, []);
+
   const pickCalibrationRobot = useCallback((robot: string) => setCalibration((c) => ({ ...c, robot })), []);
   const pickCalibrationLog = useCallback((log: string) => setCalibration((c) => ({ ...c, log })), []);
   const pickCalibrationProject = useCallback((project: string) => setCalibration((c) => ({ ...c, project })), []);
@@ -252,6 +264,11 @@ export function App() {
     if (item.kind === "calsession") {
       setCalibration((c) => ({ ...c, session: item.path, tab: "session" }));
       setPage("calibrate");
+      return;
+    }
+    if (item.kind === "mcllog" && page === "analyze") {
+      setAnalyzeTool("mcl"); // ticked (or not) on the MCL logs tool
+      setMclLogs((logs) => (logs.includes(item.path) ? logs.filter((p) => p !== item.path) : [...logs, item.path]));
       return;
     }
     if (item.kind === "mcllog") {
@@ -284,7 +301,7 @@ export function App() {
   // what the page on show has picked from the sidebar, to mark there
   const picked: string[] | null =
     page === "analyze"
-      ? [analyzeRobot]
+      ? [analyzeRobot, ...mclLogs]
       : page === "bench"
         ? [benchScenario]
         : page === "calibrate"
@@ -490,6 +507,7 @@ export function App() {
             settings={settings}
             onRun={run}
             onNewRobot={() => editors.setNewRobot(true)}
+            onStatistics={mclStatistics}
             runbarFolded={runbarFolded}
             onRunbarFold={short && onShow ? (folded) => setRunbarOpen(!folded) : undefined}
             runOnSave={runOnSave}
@@ -596,7 +614,18 @@ export function App() {
             )}
             {visited.includes("analyze") && (
               <div className="pagebox" hidden={page !== "analyze"}>
-                <AnalyzePage workspace={workspace} robot={analyzeRobot || form.robot} onRobot={setAnalyzeRobot} active={page === "analyze"} />
+                <AnalyzePage
+                  workspace={workspace}
+                  robot={analyzeRobot || form.robot}
+                  onRobot={setAnalyzeRobot}
+                  active={page === "analyze"}
+                  tool={analyzeTool}
+                  onTool={setAnalyzeTool}
+                  mclLogs={mclLogs}
+                  onMclLogs={setMclLogs}
+                  score={mclScore}
+                  runs={runs.runs}
+                />
               </div>
             )}
             {visited.includes("build") && (

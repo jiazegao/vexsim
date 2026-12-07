@@ -1,7 +1,9 @@
-"""The Analyze page's jobs: ``vexsim motor-curves``, ``drift`` and ``odometry`` as data.
+"""The Analyze page's jobs: ``vexsim motor-curves``, ``drift``, ``odometry`` and ``mcl-stats``
+as data.
 
 Each runs in a job's process (see jobs.py) and returns what its charts draw, rounded,
-rather than the PNG and CSV the commands write.
+rather than the PNG and CSV the commands write: the page builds those from it. ``mcl_stats``
+returns the numbers as the command's --json writes them.
 """
 
 from __future__ import annotations
@@ -111,6 +113,31 @@ def odometry(params: dict, report: Report) -> dict:
         "truth": rounded(run.truth[keep], 3),
         "estimates": estimates,
     }
+
+
+def mcl_stats(params: dict, report: Report) -> dict:
+    """The MCL review's numbers over MCL logs, a real robot's and a simulated one's alike
+    (``vexsim.mclstats``), with the wall stacks' face at ``stack_face``: what ``vexsim
+    mcl-stats --json`` writes. ``logs``: the files; ``log_names``: what to call them."""
+    from vexsim.mcllog import MclLog, MclLogError
+    from vexsim.mclstats import TeamMap, stats
+
+    paths = params["logs"]
+    names = params.get("log_names") or paths
+    logs = []
+    for k, (path, name) in enumerate(zip(paths, names, strict=True)):
+        try:
+            logs.append(MclLog.read(path))
+        except MclLogError as exc:
+            raise MclLogError(f"{name}: {exc}") from None
+        report.progress(k + 1, len(paths))
+    found = stats(logs, team_map=TeamMap(stack_face=float(params.get("stack_face", 67.4))))
+    pooled = found["pooled"]
+    report(
+        f"{found['logs']} log(s), {pooled['updates']} updates over {pooled['seconds']} s, "
+        f"{pooled['readings']} readings"
+    )
+    return found
 
 
 def robot_config(params: dict) -> RobotConfig:
