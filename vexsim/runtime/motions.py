@@ -1,7 +1,9 @@
 """How a run's motions went, and how its autonomous period ended.
 
 Robot code says when a motion starts, with what it aims for, and how it ended
-(``vexsim::motion_started`` and ``motion_ended``, sim.hpp); a ``MotionLog`` notes where the
+(``vexsim::motion_started`` and ``motion_ended``, sim.hpp; a Python program's chassis says it
+of each of its motions, and ``bot.motion_started`` and ``motion_ended`` of the program's
+own); a ``MotionLog`` notes where the
 robot really was at both moments, where the code thought it was, and how fast it was still
 moving. So a run can say of each motion how far the robot really ended from its target, apart
 from how far the code believed it was: the first is what the routine got, the second what
@@ -72,6 +74,9 @@ class Target:
     facing: bool = False  # end facing (x, y), not there
     tolerance_in: float | None = None
     tolerance_deg: float | None = None
+    # the target as the code wrote it, where that isn't these numbers (a Python program's
+    # headings are counter-clockwise from +x; a drive's target is a distance)
+    shown: str | None = None
 
     @property
     def point(self) -> tuple[float, float] | None:
@@ -96,6 +101,8 @@ class Target:
 
     def label(self) -> str:
         """The target in a few characters: "(35, 14)", "240°", "to face (23.5, 23.5)"."""
+        if self.shown is not None:
+            return self.shown
         point = None if self.point is None else f"({self.x:g}, {self.y:g})"
         if self.facing:
             away = f", {self.theta:g}° off" if self.theta else ""
@@ -278,6 +285,7 @@ class MotionLog:
         self.periods: list[Period] = []
         self.version = 0  # goes up whenever a motion or a period starts or ends
         self._open: dict[int, Motion] = {}
+        self._made = 0  # the motions ``begin`` has numbered
         self._recent: deque[tuple[int, float, float, float]] = deque(maxlen=8)
         sim.world.every(SAMPLE_MS, self._sample, priority=PRIORITY_RECORD, name="motions")
 
@@ -334,6 +342,13 @@ class MotionLog:
         self._open[id] = motion
         self.version += 1
         return motion
+
+    def begin(self, name: str, target: Target | None = None) -> int:
+        """A motion starts, numbered here (a Python program's, which has no numbers of its
+        own): its id, for ``ended``."""
+        self._made += 1
+        self.started(self._made, name, target)
+        return self._made
 
     def ended(self, id: int, result: str, end: str = SETTLED) -> None:
         motion = self._open.pop(id, None)

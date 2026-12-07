@@ -19,7 +19,7 @@ export function MotionsTable(props: { motions: RunMotions | null; playhead?: Pla
     return (
       <div className="lines motions">
         <span className="muted">
-          A run's motions are listed here as it makes them: a route's steps, or the motions the robot code reports (vexsim::motion_started and motion_ended, as FBLib does), each with how it ended and how far the robot really was
+          A run's motions are listed here as it makes them: a route's steps, or the motions the robot code reports (vexsim::motion_started and motion_ended, as FBLib does; a Python program's bot.chassis reports its own), each with how it ended and how far the robot really was
           from its target.
         </span>
       </div>

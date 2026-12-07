@@ -596,8 +596,13 @@ def test_every_run_is_recorded(tmp_path):
         "tape.json.gz",
         "telemetry.csv.gz",
         "console.txt",
+        "motions.json",  # (a Python program's chassis motions are reported too: the tour's)
         "sd",
     }
+    told = runs.read_motions(root, first["id"])
+    assert [step["label"] for step in told["steps"]][:3] == [
+        "move_to_point (30, 0)", "turn_to_heading 90°", "drive 24 in",
+    ]  # fmt: skip
     tape = Tape.model_validate(runs.read_tape(root, first["id"]))
     times = [s.t for s in tape.samples]
     assert times[0] == 0 and times[-1] == record.duration and len(times) == record.samples

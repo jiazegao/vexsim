@@ -99,6 +99,26 @@ test("runs a program from the workspace and controls the run", async ({ page }) 
   await expect(page.getByTestId("status")).toHaveText("Stopped");
 });
 
+test("lists a Python program's chassis motions as the run makes them", async ({ page }) => {
+  test.setTimeout(120_000);
+  await page.getByTestId("robot").selectOption(ROBOT);
+  await page.getByTestId("program").selectOption(PROGRAM);
+  await page.getByTestId("run").click();
+  await expect(page.getByTestId("status")).toHaveText("Running");
+
+  // the tour's motions, each against where the robot really was, as bot.chassis reports them
+  await page.getByTestId("motions-tab").click();
+  const rows = page.getByTestId("motions-table").locator("tbody tr");
+  await expect(rows.first()).toContainText("move_to_point (30, 0)");
+  await expect(page.getByTestId("motion-1")).toHaveAttribute("data-result", "done");
+  await expect(rows.nth(1)).toContainText("turn_to_heading 90°");
+  await expect(page.getByTestId("period-autonomous")).toContainText("autonomous took", { timeout: 60_000 });
+  await expect(rows).toHaveCount(8);
+  await expect(rows).toContainText(["move_to_point (30, 0)", "turn_to_heading 90°", "drive 24 in", "move_to_pose (0, 40) at 180°", "follow (pure_pursuit) (-20, -20)", "turn_to_point to face (0, 0)", "follow (ramsete) (0, 0)", "turn_to_heading 0°"]);
+  await expect(rows.first().locator("td").nth(5)).toHaveText(/^\d+\.\d\d in$/); // really off
+  await expect(page.getByTestId("motions-tab")).toContainText("8");
+});
+
 test("says why a run can't start", async ({ page }) => {
   await expect(page.getByTestId(`item-${ROBOT}`)).toBeVisible();
   await page.getByLabel("Start x (in)").fill("left");

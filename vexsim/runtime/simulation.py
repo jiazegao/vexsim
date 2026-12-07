@@ -184,6 +184,45 @@ class Bot:
             return int(number) if whole else number
         return given
 
+    def motion_started(
+        self,
+        name: str,
+        *,
+        x: float | None = None,
+        y: float | None = None,
+        heading: float | None = None,
+        facing: bool = False,
+        tolerance_in: float | None = None,
+        tolerance_deg: float | None = None,
+    ) -> int:
+        """Say that a motion of the program's own starts, and what it aims for: a point (x, y,
+        inches), a heading to end at (degrees counter-clockwise from +x, as the chassis has
+        them), or with ``facing`` the point to end facing. The run then says how far the robot
+        really was from that when the motion ended, apart from how far the program thought
+        it was (``vexsim run --headless``, the app's Motions tab, a sweep's steps). The
+        chassis says this of its own motions; this is for one the program drives itself.
+        Returns the motion's number, for ``motion_ended``."""
+        from vexsim.runtime.motions import Target
+
+        shown = None
+        if heading is not None:  # (the log keeps headings as LemLib does: say it as written)
+            at = "" if x is None or y is None else f"({x:g}, {y:g}) at "
+            shown = None if facing else f"{at}{heading:g}°"
+        theta = None if heading is None else (heading if facing else (90.0 - heading) % 360.0)
+        target = Target(x, y, theta, facing, tolerance_in, tolerance_deg, shown)
+        return self._sim.motions.begin(name, target)
+
+    def motion_ended(self, number: int, result: str = "done", how: str = "settled") -> None:
+        """Say that the motion ``motion_started`` numbered has ended: ``result`` in the
+        program's own word ("done", "timeout"...), and ``how`` as the run sorts it: "settled"
+        (it stopped on its target), "passed" (it went through it, on to the next) or "gave up"
+        (a timeout, a stall)."""
+        from vexsim.runtime.motions import ENDS
+
+        if how not in ENDS:
+            raise ValueError(f"how a motion ended is one of {', '.join(ENDS)}, not {how!r}")
+        self._sim.motions.ended(number, result, how)
+
     @property
     def pose(self) -> Pose:
         return self._sim.estimated_pose

@@ -203,3 +203,64 @@ def test_a_program_says_which_settings_it_reads_and_takes_the_runs(monkeypatch):
     assert sim.settings.version == version
     bot.setting("not a name", 1)  # (isn't a variable's name: left out)
     assert len(sim.settings.rows()) == 6
+
+
+def test_a_python_programs_motions_are_told_to_the_run():
+    """The chassis says of each motion what it aims for and how it ended, and a program can say
+    it of a motion it drives itself (bot.motion_started): the run then lists them against
+    where the robot really was, as it lists the motions C++ code reports."""
+
+    def autonomous(bot):
+        chassis = bot.chassis
+        chassis.set_pose(0, 0, 0)
+        yield from chassis.move_to_point(24, 0)
+        yield from chassis.turn_to_heading(90)
+        yield from chassis.drive(12)
+        yield from chassis.turn_to_point(0, 0, timeout_ms=50)  # (not nearly long enough)
+        yield from chassis.turn_to_heading(180)
+        yield from chassis.move_to_pose(0, 12, 180)
+        yield from chassis.follow([(0, 12), (-12, 6), (-24, 12)])
+        # one of its own: creep forward for a quarter of a second
+        number = bot.motion_started("creep", x=6, y=0, heading=0, tolerance_in=30)
+        for _ in range(25):
+            chassis.tank(30, 30)
+            yield
+        chassis.stop()
+        bot.motion_ended(number, "ran out", "gave up")
+        turn = chassis.turn_to_heading(180)  # started, and dropped before it was done
+        for _ in range(3):
+            next(turn)
+        turn.close()
+
+    sim = sim_with(autonomous)
+    sim.start("autonomous")
+    assert sim.run_until_finished(40)
+    rows = sim.motions.rows()
+    assert [(r["label"], r["result"], r["end"]) for r in rows] == [
+        ("move_to_point (24, 0)", "done", "settled"),
+        ("turn_to_heading 90°", "done", "settled"),  # (as the program wrote it: from +x)
+        ("drive 12 in", "done", "settled"),
+        ("turn_to_point to face (0, 0)", "timeout", "gave up"),
+        ("turn_to_heading 180°", "done", "settled"),
+        ("move_to_pose (0, 12) at 180°", "done", "settled"),
+        ("follow (pure_pursuit) (-24, 12)", "done", "settled"),
+        ("creep (6, 0) at 0°", "ran out", "gave up"),
+        ("turn_to_heading 180°", "cancelled", "gave up"),
+    ]
+    # targets are kept as every run's are: a heading clockwise from +y
+    assert rows[1]["target"]["theta"] == 0.0 and rows[1]["target"]["tolerance_deg"] == 1.0
+    assert rows[5]["target"]["theta"] == 270.0
+    # the drive aims 12 in along the heading it started with: straight up the field from (24, 0)
+    assert rows[2]["target"]["x"] == pytest.approx(24, abs=0.5)
+    assert rows[2]["target"]["y"] == pytest.approx(12, abs=0.5)
+    # with ideal sensors each motion that settled ended where it thought, and by its target
+    for row in rows[:3]:
+        far, turned = row["error_in"], row["error_deg"]
+        assert (far if far is not None else turned) < 1.5, row
+        assert row["duration_s"] > 0.2 and row["started_s"] < row["ended_s"]
+    assert rows[3]["duration_s"] == pytest.approx(0.05, abs=0.011) and rows[3]["error_deg"] > 30
+    assert rows[7]["duration_s"] == pytest.approx(0.25, abs=0.011)
+    assert rows[8]["duration_s"] < 0.05
+    assert not sim.motions.going
+    with pytest.raises(ValueError, match="how a motion ended"):
+        sim.bot.motion_ended(99, "done", "finished")
