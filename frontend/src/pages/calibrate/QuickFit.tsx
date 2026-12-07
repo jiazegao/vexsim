@@ -145,7 +145,8 @@ export function QuickFit(props: {
     <div className="page-split" data-testid="quick-fit">
         <div className="page-main">
           <p className="muted">
-            A quicker fit than a session's, from one run of a short drive routine on open floor: it fits the wheels' grip and rolling only. Same as{" "}
+            A quicker fit than a session's, from one run of a short drive routine on open floor: it fits the wheels' grip and rolling, and any other
+            parameter you add. Same as{" "}
             <code>vexsim calibration-routine</code> and <code>vexsim calibrate ROBOT LOG</code>; results are kept in <code>.vexsim/calibrations/</code>.
           </p>
           <section className="card" data-testid="routine">

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { api } from "../../api";
 import { fileBadge, loggerSays, wroteSays } from "../../autoncheck";
 import type { ProjectLogger } from "../../protocol";
@@ -13,21 +13,27 @@ export function LoggerBox(props: { project: string }) {
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
 
-  const load = useCallback(async () => {
-    if (!project) return setLogger(null);
-    const found = await api.logger(project).catch((error: Error) => ({ problem: { error: error.message, issues: [] } }));
-    if ("ok" in found) {
-      setLogger(found.ok);
-      setProblem(null);
-    } else {
-      setLogger(null);
-      setProblem(found.problem.error);
-    }
-  }, [project]);
   useEffect(() => {
     setWrote(null);
-    load();
-  }, [load]);
+    if (!project) return setLogger(null);
+    let current = true; // (another project picked meanwhile: its answer, not this one's)
+    api
+      .logger(project)
+      .catch((error: Error) => ({ problem: { error: error.message, issues: [] } }))
+      .then((found) => {
+        if (!current) return;
+        if ("ok" in found) {
+          setLogger(found.ok);
+          setProblem(null);
+        } else {
+          setLogger(null);
+          setProblem(found.problem.error);
+        }
+      });
+    return () => {
+      current = false;
+    };
+  }, [project]);
 
   const add = async () => {
     setBusy(true);
