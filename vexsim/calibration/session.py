@@ -304,12 +304,15 @@ def from_usb(
     *,
     say: Callable[[str], None] | None = None,
     stop: threading.Event | None = None,
+    name_it: str = PROS_ENV,
 ) -> list[Run]:
     """Run ``pros terminal`` (or ``command``) and add each log the program prints over USB
     (with no card in the brain), until it ends, Ctrl+C or ``stop`` is set; the runs added.
     ``$VEXSIM_PROS`` names the PROS CLI (one program, run without a shell), where ``pros``
-    isn't on PATH."""
+    isn't on PATH. If it can't be run, the error says how to name it where this was asked
+    from: ``name_it`` (a terminal's way, or the app's)."""
     say = say or (lambda text: None)
+    ours = not command  # (pros terminal, as vexsim runs it)
     command = command or [os.environ.get(PROS_ENV) or "pros", "terminal"]
     added: list[Run] = []
     try:
@@ -317,11 +320,10 @@ def from_usb(
             command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace"
         )
     except OSError as exc:
-        raise OSError(
-            f"couldn't run {' '.join(command)}: {exc}. Is the PROS CLI installed? Where `pros` "
-            f"isn't on PATH, name it: {PROS_ENV}, or PROS CLI under Toolchain on the app's "
-            "Build page"
-        ) from exc
+        why = f"couldn't run {' '.join(command)}: {exc}"
+        if ours:
+            why += f". Is the PROS CLI installed? Where `pros` isn't on PATH, name it: {name_it}"
+        raise OSError(why) from exc
     if stop is not None:  # stopping ends the terminal, and so the reading
         threading.Thread(target=lambda: stop.wait() and process.terminate(), daemon=True).start()
     say(f"listening to {' '.join(command)}: run the tests; Ctrl+C when done")

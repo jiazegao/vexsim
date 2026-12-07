@@ -89,8 +89,8 @@ def add_calibration(sub) -> None:
     )
     collect.add_argument(
         "--command",
-        default="pros terminal",
-        help="what prints the brain's terminal, for --usb (default: pros terminal)",
+        help="what prints the brain's terminal, for --usb (default: pros terminal, with "
+        "$VEXSIM_PROS for pros where it's set)",
     )
     collect.set_defaults(func=cmd_calibration_collect)
     auton = actions.add_parser(
@@ -251,13 +251,22 @@ def cmd_calibration_collect(args: argparse.Namespace) -> int:
     import shlex
     from pathlib import Path
 
-    from vexsim.calibration.session import Session, card_logs, collect, find_card, from_usb
+    from vexsim.calibration.session import (
+        PROS_ENV,
+        Session,
+        card_logs,
+        collect,
+        find_card,
+        from_usb,
+    )
 
     session = Session.open(args.session)
     before = len(session.runs)
     if args.usb:
+        # no --command: pros terminal, with the PROS CLI $VEXSIM_PROS names, if it names one
+        command = shlex.split(args.command) if args.command else None
         try:
-            added = from_usb(session, shlex.split(args.command), say=print)
+            added = from_usb(session, command, say=print, name_it=f"{PROS_ENV}, or --command")
         except OSError as exc:
             print(f"error: {exc}")
             return EXIT_INVALID

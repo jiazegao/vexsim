@@ -269,14 +269,16 @@ def usb_job(params: dict, report: Report) -> dict:
     """Collect over USB (no card in the brain): ``pros terminal`` (or ``command``) until the
     job is stopped, each log the program prints added to the session as it ends. Params:
     ``session`` (absolute), ``command``. The app's requests name no command: its ``pros`` is
-    ``$VEXSIM_PROS`` where the user's settings (vexsim.app.preferences) name one."""
+    ``$VEXSIM_PROS`` where the user's settings (vexsim.app.preferences) name one, and where
+    it can't be run, the error says to name it there."""
     from vexsim.calibration.session import Session, from_usb
 
     session = Session.open(params["session"])
     if session.practice:
         raise ValueError(f"{session.folder.name} is a practice session: use one of its own")
     command = params.get("command") or None
-    added = from_usb(session, command, say=report, stop=report.stopping)
+    where = "PROS CLI under Toolchain on the Build page"  # (the app's way to name it)
+    added = from_usb(session, command, say=report, stop=report.stopping, name_it=where)
     return {"added": len(added), "session": session.folder.name}
 
 

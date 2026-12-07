@@ -196,6 +196,60 @@ def test_collecting_over_usb_runs_the_pros_cli_vexsim_pros_names(tmp_path, monke
         sessions.from_usb(session)
 
 
+def test_the_terminal_and_the_app_each_say_how_to_name_the_pros_cli_their_own_way(
+    tmp_path, monkeypatch, capsys
+):
+    """`vexsim calibration collect --usb` runs the PROS CLI VEXSIM_PROS names too, unless
+    --command says what to run; one it can't run says to name it so. The app's Over USB… says
+    to name it on the Build page's Toolchain card instead, which the terminal's vexsim doesn't
+    read; and a command the user named themselves gets no advice on naming pros."""
+    from vexsim.app import calsession
+
+    ran: list[list[str]] = []
+
+    class Terminal:  # a terminal with nothing to say
+        stdout = iter(())
+
+        def terminate(self) -> None:
+            pass
+
+    def popen(command, **kwargs):
+        ran.append(command)
+        return Terminal()
+
+    def missing(command, **kwargs):
+        raise FileNotFoundError(2, "No such file or directory")
+
+    folder = str(tmp_path / "session")
+    monkeypatch.setattr(sessions.subprocess, "Popen", popen)
+    monkeypatch.setenv("VEXSIM_PROS", "/opt/pros cli/pros")
+    assert main(["calibration", "collect", folder, "--usb"]) == 0
+    assert main(["calibration", "collect", folder, "--usb", "--command", "my-pros terminal"]) == 0
+    assert ran == [["/opt/pros cli/pros", "terminal"], ["my-pros", "terminal"]]
+
+    monkeypatch.setattr(sessions.subprocess, "Popen", missing)
+    monkeypatch.delenv("VEXSIM_PROS")
+    capsys.readouterr()
+    assert main(["calibration", "collect", folder, "--usb"]) == 1
+    said = capsys.readouterr().out
+    assert said.startswith("error: couldn't run pros terminal: [Errno 2] No such file")
+    assert said.endswith("Where `pros` isn't on PATH, name it: VEXSIM_PROS, or --command\n")
+    assert main(["calibration", "collect", folder, "--usb", "--command", "my-pros terminal"]) == 1
+    said = capsys.readouterr().out
+    assert said == "error: couldn't run my-pros terminal: [Errno 2] No such file or directory\n"
+
+    class Report:  # the job's: what it says, and its stop
+        stopping = None
+
+        def __call__(self, line: str) -> None:
+            pass
+
+    with pytest.raises(OSError) as raised:
+        calsession.usb_job({"session": folder}, Report())
+    assert str(raised.value).startswith("couldn't run pros terminal: [Errno 2] No such file")
+    assert str(raised.value).endswith("name it: PROS CLI under Toolchain on the Build page")
+
+
 def test_the_card_is_the_mounted_drive_with_vexsims_logs(tmp_path, monkeypatch):
     empty, with_logs = tmp_path / "USB", tmp_path / "V5 card"
     empty.mkdir()
