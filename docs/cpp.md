@@ -190,7 +190,7 @@ const char* kp = std::getenv("LATERAL_KP");  // the run's value, if it gives one
 - **`label`** is what the form calls it (its variable's name, if left out), **`group`** the heading it goes under, **`about`** a line of help.
 - Say each one by the end of `initialize()`. One said again replaces what was said (a selector that knows its routines only once they are registered says its routine twice). Saying one reads nothing and costs no simulated time.
 
-The run bar's *Settings* then has them, each box showing the code's value; what is filled in becomes the run's `NAME=value` lines. vexsim keeps what a program said the last time it ran. `vexsim run --headless --settings FILE` writes them as JSON, and the Sweeps page offers them as the variables to vary. `VEXSIM_SETTINGS` is defined when the header has `vexsim::setting`, for code that builds with older ones too.
+The run bar's *Settings* then has them, each box showing the code's value; what is filled in becomes the run's `NAME=value` lines. vexsim keeps what a program said the last time it ran, and asks a program that hasn't run here yet: the app builds it and runs it until its `initialize()` is over, so the form is there before a first run. `vexsim run --headless --settings FILE` writes them as JSON, and the Sweeps page offers them as the variables to vary. `VEXSIM_SETTINGS` is defined when the header has `vexsim::setting`, for code that builds with older ones too.
 
 ## Differences from the robot
 - **Compute time is free.** A long calculation takes no simulated time. On the robot it delays everything at its priority and below.

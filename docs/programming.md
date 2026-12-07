@@ -121,6 +121,24 @@ The chassis is built from the robot's `left` and `right` gear groups, so it exis
 
 Every motion is also a plain controller (`vexsim/algorithms/control/`) with `step(pose, frame, dt) -> DriveCommand` and `done()`. You can write your own and run it with `yield from chassis.run(my_controller, timeout_ms)`.
 
+**Each motion is reported to the run.** `vexsim run --headless` prints a row for each, and the app's *Motions* tab lists them as the run goes: the motion with its target as you wrote it, how it ended (`done`, `timeout`, or `cancelled` when its period ended first), how far the robot really was from the target, how far the chassis thought it was, and how fast the robot still moved.
+```
+$ vexsim run examples/robots/full_omni_6m.yaml --program examples/programs/tour.py --headless
+  the motions the robot code reported (8), each against its own target:
+      #    ended    took  motion                            how it ended  really off        it thought        still moving
+      1     0.85    0.85  move_to_point (30, 0)             done          0.06 in           0.17 in           2.7 in/s, 0°/s  (called settled while moving)
+      2     1.35    0.50  turn_to_heading 90°               done          0.3°              0.5°              0.0 in/s, 1°/s
+      3     2.75    1.40  drive 24 in                       done          0.49 in           0.28 in           1.2 in/s, 0°/s
+      4     4.47    1.72  move_to_pose (0, 40) at 180°      done          0.80 in, 1.3°     0.81 in, 0.9°     0.3 in/s, 1°/s
+     ...
+      7    11.91    2.79  follow (ramsete) (0, 0)           done          4.20 in           4.21 in           0.0 in/s, 0°/s
+      8    12.49    0.58  turn_to_heading 0°                done          1.1°              0.4°              0.0 in/s, 0°/s  (outside its tolerance)
+  autonomous took 12.69 s; when it ended the robot was 61.17 in from the nearest wall (clear of the perimeter)
+```
+- A `drive(d)` aims for the point that far along the heading it started on. `follow` aims for its last waypoint.
+- `chassis.run(my_controller, timeout_ms, name="my motion", target=...)` lists your own controller under that name (its class's, if none), against a `vexsim.runtime.motions.Target` if you give one.
+- A program that drives the motors itself says so: `number = bot.motion_started("my turn", heading=90, tolerance_deg=2)` (or `x=`, `y=` for a point, with `facing=True` to end facing it), then `bot.motion_ended(number, "done")`, or `bot.motion_ended(number, "timeout", "gave up")`.
+
 ### Why the defaults are what they are (full-omni lessons)
 These were measured on the example 6-motor full-omni robot, with the tests in `tests/test_control.py`.
 
