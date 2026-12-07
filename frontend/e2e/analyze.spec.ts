@@ -53,6 +53,12 @@ function pngSize(bytes: Buffer): [number, number] | null {
 /** A CSV's lines, its header first. */
 const lines = (bytes: Buffer) => bytes.toString("utf-8").trimEnd().split("\n");
 
+/** The server's MCL statistics jobs, and what each was asked. */
+async function mclJobs(page: Page): Promise<{ id: string; params: Record<string, unknown> }[]> {
+  const jobs = (await (await page.request.get("/api/jobs")).json()) as { id: string; kind: string; params: Record<string, unknown> }[];
+  return jobs.filter((job) => job.kind === "mcl_stats");
+}
+
 /** Run a saved run as fast as it goes, to its end: the id of its recording. */
 async function runToTheEnd(page: Page, saved: string): Promise<string> {
   await page.getByTestId("config").selectOption(saved);
@@ -134,6 +140,16 @@ test("scores MCL logs as vexsim mcl-stats does: the workspace's and a recorded r
   await expect(summary).toContainText("the wall stacks' face at 68 in.");
   await expect(page.getByTestId(`mcl-log-${LOG}`)).toBeChecked();
   await expect(page.getByTestId(`mcl-log-${runLog}`)).not.toBeChecked();
+  await expect(face).toHaveValue("68");
+
+  // the log bar's Statistics before Analyze is shown after a reload: scored with that face too
+  await page.getByTestId("page-simulate").click();
+  await page.reload();
+  const before = new Set((await mclJobs(page)).map((job) => job.id));
+  await page.getByTestId(`item-${LOG}`).click();
+  await page.getByTestId("log-statistics").click();
+  await expect.poll(async () => (await mclJobs(page)).filter((job) => !before.has(job.id)).map((job) => job.params.stack_face)).toEqual([68]);
+  await expect(summary).toContainText("1 log, 502 updates over 15 s, 2510 readings, the wall stacks' face at 68 in.");
   await expect(face).toHaveValue("68");
 });
 
