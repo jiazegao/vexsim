@@ -9,9 +9,12 @@ from fastapi import FastAPI
 from fastapi.responses import JSONResponse, Response
 
 from vexsim.app import configs, yamledit
+from vexsim.app.runspec import RunError
 from vexsim.ui.protocol import (
     ExportedFile,
     ExportedRoutine,
+    FindSettings,
+    FoundSettings,
     MirroredRoute,
     MirrorRouteRequest,
     NewRoute,
@@ -188,6 +191,21 @@ def add_routines(app: FastAPI, server: UIServer) -> None:
             path = path.parent
         rows = recall(path)
         return ProgramSettings(program=program, known=rows is not None, settings=rows or [])
+
+    @app.post("/api/settings/find")
+    def find_settings(request: FindSettings):
+        """The settings the program of the run ``request`` describes says it reads
+        (``FoundSettings``), found by running it for a moment: for a program that hasn't
+        run here yet, so that the run bar has its form before a first run. It answers once
+        the program is built and its ``initialize()`` has returned. A program that can't be
+        asked (it doesn't build, it stops before then) is an answer too, not an error: the
+        page asked on its own, and says why beside the form's place (``problem``)."""
+        program = request.spec.program or ""
+        try:
+            rows = server.find_settings(request.spec)
+        except RunError as exc:
+            return FoundSettings(program=program, known=False, settings=[], problem=exc.message)
+        return FoundSettings(program=program, known=True, settings=rows)
 
     @app.get("/api/routines", responses={422: {"model": RunProblem}})
     def project_routines(project: str) -> Response:

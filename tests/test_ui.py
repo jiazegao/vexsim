@@ -353,6 +353,119 @@ def test_a_run_says_its_programs_settings_and_the_app_keeps_them(tmp_path, monke
         assert client.get("/api/settings", params={"program": "../x.py"}).status_code == 422
 
 
+STOPS_PROGRAM = """\
+def initialize(bot):
+    bot.setting("DEMO_KP", 2.5)
+    raise RuntimeError("no gyro on port 9")
+    yield
+"""
+
+STOPS_LATER_PROGRAM = """\
+def initialize(bot):
+    bot.setting("DEMO_KP", 2.5)
+    yield
+
+
+def autonomous(bot):
+    yield
+    spin_the_wheels()
+"""
+
+
+def test_the_app_asks_a_program_for_its_settings_before_its_first_run(tmp_path, monkeypatch):
+    """The run bar's Settings form used to wait for a program's first run. Now the app asks
+    the program itself (``POST /api/settings/find``): the server runs it for a moment, on
+    the robot the form has, until its ``initialize()`` is over, and keeps what it said as a
+    run's would be kept. Nothing else of the run it describes matters (a route, a routine, a
+    mode), nothing of it is recorded, and a program that can't be asked says why."""
+    pytest.importorskip("fastapi")
+    from fastapi.testclient import TestClient
+
+    from vexsim.ui.protocol import FoundSettings, ProgramSettings
+    from vexsim.ui.server import create_app
+
+    monkeypatch.setenv("VEXSIM_CACHE_DIR", str(tmp_path / "cache"))  # (the job's too)
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    shutil.copy(ROOT / ROBOT, workspace / "robot.yaml")
+    (workspace / "demo.py").write_text(SETTINGS_PROGRAM)
+    (workspace / "quiet.py").write_text("def opcontrol(bot):\n    yield\n")
+    (workspace / "stops.py").write_text(STOPS_PROGRAM)
+    (workspace / "stops_later.py").write_text(STOPS_LATER_PROGRAM)
+    app = create_app(
+        workspace, token=TOKEN, port=8642, hosts={"testserver"}, origins={"http://testserver"}
+    )
+
+    def ask(client, **spec):
+        return client.post("/api/settings/find", json={"spec": {"robot": "robot.yaml", **spec}})
+
+    with TestClient(app) as client:
+        client.headers["authorization"] = f"Bearer {TOKEN}"
+        before = client.get("/api/settings", params={"program": "demo.py"}).json()
+        assert before == {"program": "demo.py", "known": False, "settings": []}
+
+        asked = ask(
+            client, program="demo.py", env={"DEMO_KP": "4"},
+            route="no-such-route.yaml", routine="nothing", mode="skills",
+        )  # fmt: skip
+        assert asked.status_code == 200, asked.text
+        found = FoundSettings.model_validate(asked.json())
+        assert found.program == "demo.py" and found.known and found.problem is None
+        # the code's own values, whatever the run gives
+        assert [(s.name, s.kind, s.value, s.group) for s in found.settings] == [
+            ("DEMO_KP", "number", "2.5", "Drive"), ("DEMO_SIDE", "choice", "left", ""),
+        ]  # fmt: skip
+        kept = client.get("/api/settings", params={"program": "demo.py"})
+        assert ProgramSettings.model_validate(kept.json()).settings == found.settings
+        assert client.get("/api/runs").json() == []  # (it was no run of anyone's)
+
+        # a program that says none is known to say none, so it isn't asked again
+        quiet = {"program": "quiet.py", "known": True, "settings": []}
+        assert ask(client, program="quiet.py").json() == quiet | {"problem": None}
+        assert client.get("/api/settings", params={"program": "quiet.py"}).json() == quiet
+
+        # one that can't be asked isn't an error (the page asked on its own): the answer says
+        # why, and nothing is kept of it
+        stopped = ask(client, program="stops.py").json()
+        assert (stopped["known"], stopped["settings"]) == (False, [])
+        assert "no gyro on port 9" in stopped["problem"]
+        assert client.get("/api/settings", params={"program": "stops.py"}).json()["known"] is False
+        assert "missing.py" in ask(client, program="missing.py").json()["problem"]
+        assert ask(client).json()["problem"] == "the run has no program to ask"
+        outside = ask(client, program="../demo.py").json()  # (not the workspace's)
+        assert outside["known"] is False and outside["problem"]
+        # what stops a program once its initialize() is over is its run's business
+        later = ask(client, program="stops_later.py").json()
+        assert later["known"] is True and [s["name"] for s in later["settings"]] == ["DEMO_KP"]
+        jobs = [(job["title"], job["state"]) for job in client.get("/api/jobs").json()]
+        assert jobs == [
+            ("Settings of demo.py", "succeeded"),
+            ("Settings of quiet.py", "succeeded"),
+            ("Settings of stops.py", "failed"),
+            ("Settings of stops_later.py", "succeeded"),
+        ]
+
+
+def test_the_app_asks_a_pros_project_for_its_settings(client, in_cache, build):
+    """A project is built first, by the build a run of it would share, and then asked: what
+    its globals' constructors and its ``initialize()`` say."""
+    from tests.test_bridge import TEST_PROJECT
+
+    authorized(client)
+    program = TEST_PROJECT.relative_to(ROOT).as_posix()
+    spec = {"robot": ROBOT, "program": program, "env": {"VEXSIM_TEST": "settings"}}
+    with in_cache():
+        asked = client.post("/api/settings/find", json={"spec": spec})
+        assert asked.status_code == 200, asked.text
+        kept = client.get("/api/settings", params={"program": program}).json()
+    assert asked.json() == kept | {"problem": None} and kept["known"] is True
+    assert [row["name"] for row in kept["settings"]] == [
+        "TEST_KP", "TEST_PARTICLES", "TEST_MCL", "TEST_AUTON", "TEST_NOTE", "TEST_KD",
+    ]  # fmt: skip
+    jobs = [(job["title"], job["state"]) for job in client.get("/api/jobs").json()]
+    assert jobs == [("Build bridge_test", "succeeded"), ("Settings of bridge_test", "succeeded")]
+
+
 def test_a_runs_record_measures_its_pose_while_the_program_ran_the_robot(tmp_path):
     """Robot code may report a pose before it has been told where it is: a library whose
     odometry starts with its chassis says (0, 0) all through initialize. The record's error

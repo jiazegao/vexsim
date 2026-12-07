@@ -26,6 +26,7 @@ from vexsim.ui.protocol import AppInfo, StartSession
 from vexsim.ui.server.hub import Hub
 
 WATCH_S = 0.5  # how often a run's files are looked at, while a page shows it
+ASK_S = 120.0  # how long a program has to say its settings, once it is built (real time)
 
 
 class Pages:
@@ -127,6 +128,41 @@ class UIServer:
         if finished:
             self._job_done(job)
         return session
+
+    def find_settings(self, spec) -> list[dict]:
+        """The settings the program of the run ``spec`` says it reads from its environment,
+        found by running it for a moment (``app.settings``: the program as it starts, with no
+        route, routine or log of the run), in a job of its own. It waits for a project's
+        build, which it shares with a run of the project. Raises RunError if the program
+        can't start, doesn't build, or stops before its ``initialize()`` is over."""
+        from vexsim.app.settings import asking
+
+        spec = asking(spec)
+        prepared = self.check(spec)
+        program = prepared.project or prepared.program_file
+        if program is None:
+            raise RunError("the run has no program to ask")
+        program = Path(program).resolve()
+        executable = None
+        if prepared.project is not None:
+            build = self.submit_build(program)
+            self.jobs.wait(build)
+            if build.state != "succeeded":
+                raise RunError(build.error or f"the build was {build.state}")
+            executable = build.result["executable"]
+        params = {
+            "spec": spec.model_dump(mode="json"),
+            "root": str(self.workspace.root),
+            "executable": executable,
+        }
+        title = f"Settings of {program.name}"
+        job = self.jobs.submit("settings", params, title=title, key=f"settings:{program}")
+        if not self.jobs.wait(job, ASK_S):  # (a Python program that never waits, say)
+            self.jobs.cancel(job)
+            raise RunError(f"{program.name} didn't get through its initialize() in {ASK_S:g} s")
+        if job.state != "succeeded" or job.result is None:
+            raise RunError(job.error or f"asking {program.name} for its settings was {job.state}")
+        return job.result["settings"]
 
     def restart_session(self, session: Session) -> Session:
         """The session's run from the start, with its code as it is now; the session that

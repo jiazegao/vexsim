@@ -101,7 +101,7 @@ export function App() {
   const runForm = useRunForm({ form, setForm, ws, setProblem });
   const runs = useRuns({ root, playhead, form, setForm, setProblem, setPage, configurations, runOnSave });
   const { store, busy, spec, source, recording, startRun, loadRuns, attach } = runs;
-  const settings = useSettings({ ready: !!info, program: form.program, rescans: ws.rescans, store });
+  const settings = useSettings({ ready: !!info, program: form.program, robot: form.robot, field: form.field, rescans: ws.rescans, store });
   const log = useRealLog({ runs, playhead, form, setForm, workspace, configurations, routines: runForm.routines, setProblem, setPage, setCalibration });
   const { realLog, openRealLog } = log;
   const editors = useEditors({ ws, setForm, setPage });

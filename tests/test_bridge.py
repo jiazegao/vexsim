@@ -9,13 +9,16 @@ import math
 import os
 import re
 import shutil
+import subprocess
+import sys
+import threading
 import time
 from pathlib import Path
 
 import pytest
 
 from vexsim.algorithms.localization.base import Pose
-from vexsim.bridge.build import BuildError, build_project
+from vexsim.bridge.build import BuildError, _out, build_project, building
 from vexsim.bridge.host import HostError, RobotHost
 from vexsim.bridge.program import CppProgram
 from vexsim.config import RobotConfig, load_robot
@@ -88,6 +91,53 @@ def test_build_is_incremental(build, tmp_path):
     assert build(project).compiled == 1
     os.utime(project / "include" / "drive.hpp", (later + 10, later + 10))
     assert build(project).compiled == 2  # both sources include it
+
+
+HOLD_THE_LOCK = """\
+import sys
+from pathlib import Path
+
+from vexsim.bridge.build import building
+
+with building(Path(sys.argv[1])):
+    print("held", flush=True)
+    sys.stdin.read()  # until the test lets go
+"""
+
+
+def test_a_second_build_of_a_project_waits_for_the_first(build, in_cache, tmp_path):
+    """Two builds of one project at once would write the same files, and they are separate
+    processes (a run's build and a route's; the app asking a program for its settings as a
+    run of it starts): the second waits for the first, says so, and then finds the work
+    done."""
+    project = tmp_path / "proj"
+    shutil.copytree(EXAMPLE, project)
+    assert build(project).compiled > 0
+    with in_cache():
+        folder = _out(project.resolve())
+    holder = subprocess.Popen(
+        [sys.executable, "-c", HOLD_THE_LOCK, str(folder)],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, cwd=ROOT,
+    )  # fmt: skip
+    said: list[str] = []
+    done: list = []
+    second = threading.Thread(target=lambda: done.append(build(project, log=said.append)))
+    try:
+        assert holder.stdout.readline().strip() == "held"
+        second.start()
+        deadline = time.monotonic() + 30
+        while not said and time.monotonic() < deadline:
+            time.sleep(0.02)
+        assert said == ["waiting for another build of proj to end"]
+        second.join(0.5)
+        assert second.is_alive() and not done  # (it builds nothing while the other does)
+    finally:
+        holder.stdin.close()  # the first build ends
+        holder.wait(30)
+        second.join(60)
+    assert not second.is_alive() and done[0].compiled == 0 and done[0].executable.exists()
+    with building(folder):  # and the lock is nobody's again
+        pass
 
 
 def test_compile_errors_point_at_the_project(build, tmp_path):

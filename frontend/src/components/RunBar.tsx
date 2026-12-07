@@ -14,6 +14,8 @@ export function RunBar(props: {
   form: RunForm;
   routines: ProjectRoutines | null; // the program's, when it's a PROS project
   settings?: readonly ProgramSetting[]; // what the program says it reads from its environment
+  asking?: boolean; // the program hasn't run here, and is being asked which settings it reads
+  settingsProblem?: string | null; // why it couldn't be asked
   onChange: (form: RunForm) => void;
   onRun: () => void;
   starting: boolean;
@@ -38,6 +40,7 @@ export function RunBar(props: {
   const project = of("project").some((item) => item.path === form.program);
   const following = !!form.follow || form.following;
   const settings = form.program ? (props.settings ?? []) : [];
+  const couldnt = (props.settingsProblem ?? "").split("\n")[0].slice(0, 200); // (a build's error goes on)
   const given = settingsGiven(settings, form.env).length;
   const listed = project ? props.routines : null;
   const routines = listed?.found ? listed : null;
@@ -309,14 +312,27 @@ export function RunBar(props: {
               <span>Environment for the program (KEY=VALUE per line)</span>
               <textarea rows={3} value={form.env} onChange={(e) => set("env")(e.target.value)} placeholder="VEXSIM_AUTON=Left 40" spellCheck={false} data-testid="env" />
               {form.program && settings.length === 0 && (
-                <span className="muted small">A program can say which of these it reads (vexsim::setting, bot.setting in Python): they're then a form here, beside More, once it has run.</span>
+                <span className="muted small" data-testid="settings-hint">
+                  A program can say which of these it reads (vexsim::setting, bot.setting in Python): they're then a form here, beside More.
+                  {props.asking ? " vexsim is asking this one now." : couldnt ? ` vexsim couldn't ask this one (${couldnt}): its form is here once it has run.` : ""}
+                </span>
               )}
             </label>
           </div>
         </details>
+        {props.asking && form.program && settings.length === 0 && (
+          <span
+            className="muted small asking"
+            role="status"
+            data-testid="settings-asking"
+            title="This program hasn't run here yet, so vexsim is asking it which settings it reads: it is built (a project's first build takes a while; a run started meanwhile shares it) and run until its initialize() is over."
+          >
+            Settings: asking the program…
+          </span>
+        )}
         {settings.length > 0 && (
           <details className="more settings" data-testid="settings">
-            <summary title="What the program says it reads from its environment, the last time it ran: each with the value its own code has for it">
+            <summary title="What the program says it reads from its environment (the last time it ran, or when vexsim asked it): each with the value its own code has for it">
               Settings{given ? ` · ${given} set` : ""}
             </summary>
             <div className="more-body">

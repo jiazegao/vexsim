@@ -262,6 +262,42 @@ test("lists where a program failed, as a link to the line", async ({ page }, tes
   await expect(page.getByTestId("problems")).toContainText("NameError: name 'spin_the_wheels' is not defined");
 });
 
+test("offers a program's settings as a form before its first run", async ({ page }, testInfo) => {
+  // a program nobody has run: a new file (what a program said is kept by its path)
+  const program = testInfo.outputPath(`asked-${Date.now()}.py`);
+  mkdirSync(dirname(program), { recursive: true });
+  const says = '    bot.setting("ASKED_KP", 2.5, group="Drive", about="volts per inch")\n    bot.setting("ASKED_SIDE", "left", label="Side", choices=["left", "right"])\n';
+  writeFileSync(program, `from vexsim.api import delay\n\n\ndef initialize(bot):\n${says}    yield delay(10)\n\n\ndef autonomous(bot):\n    yield delay(50)\n`);
+  const path = relative(WORKSPACE, program).split("\\").join("/");
+  const runs = async () => ((await (await page.request.get("/api/runs")).json()) as unknown[]).length;
+  const before = await runs();
+  await page.getByRole("button", { name: "Refresh" }).click();
+  await page.getByTestId("robot").selectOption(ROBOT);
+  await page.getByTestId("program").selectOption(path);
+
+  // the server asks the program (it runs it until its initialize() is over), and the form is there
+  const settings = page.getByTestId("settings");
+  await expect(settings.locator("summary")).toHaveText("Settings");
+  await expect(page.getByTestId("settings-asking")).toHaveCount(0);
+  await settings.locator("summary").click();
+  await expect(settings.locator("legend")).toHaveText(["Drive"]);
+  const kp = settings.getByTestId("setting-ASKED_KP");
+  await expect(kp).toHaveAttribute("placeholder", "2.5"); // the code's own value
+  await expect(settings.getByTestId("setting-ASKED_SIDE").locator("option")).toContainText(["as the code has it (left)", "left", "right"]);
+  await kp.fill("4");
+  await expect(settings.locator("summary")).toHaveText("Settings · 1 set");
+  // asking is no run: nobody pressed Run, nothing is live and nothing was recorded
+  const live = ((await (await page.request.get("/api/sessions")).json()) as { state: string }[]).filter((session) => session.state !== "stopped");
+  expect(live).toEqual([]);
+  expect(await runs()).toBe(before);
+
+  // a program that says none: no form, and the environment box says so
+  await page.getByTestId("program").selectOption(PROGRAM);
+  await expect(settings).toHaveCount(0);
+  await page.locator("details.more:not(.settings) summary").click();
+  await expect(page.getByTestId("settings-hint")).not.toContainText("asking");
+});
+
 test("lists every key", async ({ page }) => {
   await expect(page.getByTestId(`item-${ROBOT}`)).toBeVisible();
   await page.keyboard.press("?");

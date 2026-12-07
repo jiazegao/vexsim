@@ -138,6 +138,10 @@ test("lists a run's motions as it makes them, offers the program's settings as a
   test.setTimeout(BUILD + 420_000);
   // the template's left route, from its saved run
   await page.getByTestId("config").selectOption(LEFT);
+  // its settings are a form before anything has run here: vexsim asks the program itself (it
+  // builds the project and runs it until initialize() is over; the run below shares the build)
+  const settings = page.getByTestId("settings");
+  await expect(settings.locator("summary")).toContainText("Settings", { timeout: BUILD });
   await page.getByTestId("run").click();
   await expect(page.getByTestId("status")).toHaveText("Running", { timeout: BUILD });
 
@@ -153,7 +157,6 @@ test("lists a run's motions as it makes them, offers the program's settings as a
   await expect(page.getByTestId("motion-18")).not.toHaveAttribute("data-result", "still going", { timeout: 60_000 });
 
   // Settings: what FBLib says it reads from the run, as a form, each with the code's own value
-  const settings = page.getByTestId("settings");
   await settings.locator("summary").click();
   const form = settings.getByTestId("settings-form");
   await expect(form.locator("legend")).toHaveText(["Routine", "Lateral PID", "Angular PID", "Exits", "MCL"]);

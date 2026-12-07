@@ -7,10 +7,15 @@ staging directory without the PROS SDK headers (``include/api.h``,
 including file's own directory first, so leaving the SDK in place would win
 over any ``-I`` path. Objects are rebuilt only when a source, a header it
 includes, or the compiler flags change.
+
+One build of a thing at a time (``building``): a second build of the same project, in another
+process, waits for the first and then finds its work done.
 """
 
 from __future__ import annotations
 
+import contextlib
+import errno
 import hashlib
 import json
 import os
@@ -393,6 +398,67 @@ def _cpp_linkage_notes(tc: Toolchain, objs: list[Path], stage: Path, project: Pa
     return notes
 
 
+LOCK_FILE = ".building"  # in each folder something is built in: held while it is
+LOCK_LOOK_S = 0.2  # how often a build that waits for another looks again
+
+
+def _lock(handle) -> bool | None:
+    """Take the lock on an open lock file, without waiting: True if this build has it now,
+    False if another has it, None where files can't be locked at all."""
+    try:
+        if sys.platform == "win32":
+            import msvcrt
+
+            handle.seek(0)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError as exc:
+        return False if exc.errno in (errno.EACCES, errno.EAGAIN, errno.EDEADLK) else None
+    return True
+
+
+def _unlock(handle) -> None:
+    with contextlib.suppress(OSError):  # (closing the file lets go of it anyway)
+        if sys.platform == "win32":
+            import msvcrt
+
+            handle.seek(0)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+
+
+@contextlib.contextmanager
+def building(folder: Path, log: Callable[[str], None] | None = None, what: str = ""):
+    """Hold ``folder``'s build lock while something is built in it.
+
+    Two builds of one thing at once would write the same files: a run's build of a project
+    and a route's, the app asking a program for its settings as a run of it starts, the app
+    and a terminal. They are separate processes, so the lock is a file's: the second build
+    waits here until the first is done (and says so, once, in its ``log``: it waits for
+    ``what``), then finds that work there. The lock goes with its holder, so a build that is
+    killed leaves nothing to clear. Where files can't be locked, builds go ahead as before.
+    """
+    folder.mkdir(parents=True, exist_ok=True)
+    with open(folder / LOCK_FILE, "a+b", buffering=0) as handle:
+        held = _lock(handle)
+        if held is False and log:
+            log(f"waiting for {what or 'another build'} to end")
+        while held is False:
+            time.sleep(LOCK_LOOK_S)
+            held = _lock(handle)
+        try:
+            yield
+        finally:
+            if held:
+                _unlock(handle)
+
+
 def build_runtime(tc: Toolchain, *, workers: int | None = None) -> tuple[list[Path], Path]:
     """Compile the shim runtime once per compiler and vexsim version (shared by all projects)."""
     core = sorted(RUNTIME_DIR.glob("*.cpp"))
@@ -411,13 +477,15 @@ def build_runtime(tc: Toolchain, *, workers: int | None = None) -> tuple[list[Pa
     objs = [out / f"{p.stem}.o" for p in core]
     if lib.exists() and all(o.exists() for o in objs):
         return objs, lib
-    out.mkdir(parents=True, exist_ok=True)
-    jobs = []
-    for src in core + defaults:
-        obj = out / ("defaults" if src in defaults else "") / f"{src.stem}.o"
-        jobs.append((src, obj, _compile_cmd(tc, src, obj, [SHIM_INCLUDE, RUNTIME_DIR], opt)))
-    _compile_all(tc, jobs, workers or os.cpu_count() or 2, lambda s: s)
-    _archive(tc, lib, [out / "defaults" / f"{p.stem}.o" for p in defaults])
+    with building(out):
+        if lib.exists() and all(o.exists() for o in objs):  # another build made it meanwhile
+            return objs, lib
+        jobs = []
+        for src in core + defaults:
+            obj = out / ("defaults" if src in defaults else "") / f"{src.stem}.o"
+            jobs.append((src, obj, _compile_cmd(tc, src, obj, [SHIM_INCLUDE, RUNTIME_DIR], opt)))
+        _compile_all(tc, jobs, workers or os.cpu_count() or 2, lambda s: s)
+        _archive(tc, lib, [out / "defaults" / f"{p.stem}.o" for p in defaults])
     return objs, lib
 
 
@@ -509,11 +577,36 @@ def build_project(
     (relative to the project), its runner the one for ``route_library``'s motions. It shares
     the project's objects with its other builds, and has an executable of its own.
     ``motions``: with vexsim's own motions (vexsim/motions.hpp) compiled in, as a route build
-    has them, unless the project has its own copy."""
-    start = time.perf_counter()
+    has them, unless the project has its own copy.
+
+    One build of a project at a time: while another process builds it (any of its builds),
+    this one waits, then builds what is still out of date."""
     project = Path(project).resolve()
     if not is_pros_project(project):
         raise BuildError(f"{project} is not a PROS project (no src/ folder or project.pros)")
+    with building(_out(project), log, f"another build of {project.name}"):
+        return _build_project(
+            project, toolchain, workers, debug, log, route, motions, route_library
+        )  # fmt: skip
+
+
+def _out(project: Path) -> Path:
+    """Where a project's builds are kept (its staged copy, objects and executables)."""
+    return cache_root() / f"{project.name}-{_digest(str(project))}"
+
+
+def _build_project(
+    project: Path,
+    toolchain: Toolchain | None,
+    workers: int | None,
+    debug: bool,
+    log: Callable[[str], None] | None,
+    route: Sequence[str] | None,
+    motions: bool,
+    route_library: str,
+) -> BuildResult:
+    """``build_project``, with the project's build lock held."""
+    start = time.perf_counter()
     tc = toolchain or find_toolchain()
     problems = tc.problems()
     if problems:
@@ -548,7 +641,7 @@ def build_project(
         if not lemlib.tested(lemlib_version):
             notes.append(f"LemLib {lemlib_version} is untested in vexsim (tested: 0.5.x)")
 
-    out = cache_root() / f"{project.name}-{_digest(str(project))}"
+    out = _out(project)
     stage = out / "stage"
     sources = _stage(project, stage, exclude)
     if not sources:

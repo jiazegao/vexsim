@@ -14,6 +14,7 @@ import type {
   ConfigKind,
   ConfigPatched,
   EndFound,
+  FoundSettings,
   GuideIndex,
   GuideText,
   JobInfo,
@@ -213,6 +214,10 @@ export const api = {
   imageUrl: (path: string, version = "") => withToken(`/api/image?path=${encodeURIComponent(path)}${version ? `&v=${encodeURIComponent(version)}` : ""}`),
   /** The settings a program said it reads from its run's environment, the last time it ran. */
   settings: (program: string) => request<ProgramSettings>(`/api/settings?program=${encodeURIComponent(program)}`),
+  /** The same for a program that hasn't run here: the server builds it and runs it until its
+   * initialize() is over, on the robot of `spec` (which may take a first build's time). One
+   * that couldn't be asked isn't `known`, and says why (`problem`). */
+  findSettings: (spec: RunSpec) => request<FoundSettings>("/api/settings/find", post({ spec })),
   /** A PROS project's autonomous routines (include/custom/auton.hpp), to pick one to run. */
   routines: (project: string) => orProblem<ProjectRoutines>(`/api/routines?project=${encodeURIComponent(project)}`, { method: "GET" }),
   saveConfigurations: (configurations: RunConfiguration[]) =>

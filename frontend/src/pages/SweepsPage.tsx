@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
 import { FileLink } from "../components/FileLink";
 import { JobStatus, ProblemBox, ResultList } from "../components/JobPanel";
@@ -8,7 +8,7 @@ import { fixed } from "../pose";
 import type { ProgramSetting, ResultAbout, RunConfiguration, RunProblem, StepSummary, Sweep, SweepRank, SweepResult, SweepSummary, SweepTrial, SweepVariation, SweepsFile } from "../protocol";
 import { when } from "../recording";
 import type { SweepForm } from "../sweeps";
-import { emptyForm, endedWell, formToSweep, missingRuns, programsOf, valuesHint, rankColumn, resultsText, runsWithSteps, seedsOf, spreadText, stepBelieved, stepNotes, stepOff, stepRows, sweepTable, sweepToForm, traceCharts, trialCount, trialName, variationsOf } from "../sweeps";
+import { emptyForm, endedWell, formToSweep, missingRuns, programRuns, valuesHint, rankColumn, resultsText, runsWithSteps, seedsOf, spreadText, stepBelieved, stepNotes, stepOff, stepRows, sweepTable, sweepToForm, traceCharts, trialCount, trialName, variationsOf } from "../sweeps";
 
 const NEW = ""; // the picker's value for a sweep not saved yet
 
@@ -139,13 +139,22 @@ export function SweepsPage(props: { configurations: RunConfiguration[]; onWatch:
     setProblem(await job.start({ kind: "sweep", sweep: draft, workers: workers ? Math.max(1, Math.floor(Number(workers))) : null }));
   };
 
-  // the settings the chosen runs' programs say they read (the last time each ran), to offer
-  // as the variables to vary
-  const programs = useMemo(() => programsOf(form.runs, props.configurations), [form.runs, props.configurations]);
+  // the settings the chosen runs' programs say they read, to offer as the variables to vary:
+  // what each said the last time it ran, or, for one that hasn't run here, what it says when
+  // the server asks it (once: one that can't be asked isn't asked again)
+  const programs = useMemo(() => programRuns(form.runs, props.configurations), [form.runs, props.configurations]);
   const [known, setKnown] = useState<ProgramSetting[]>([]);
+  const refused = useRef(new Set<string>());
   useEffect(() => {
     let current = true;
-    Promise.all(programs.map((program) => api.settings(program).then((found) => found.settings, () => [] as ProgramSetting[]))).then((found) => {
+    const said = async ({ program, robot, field }: (typeof programs)[number]): Promise<ProgramSetting[]> => {
+      const last = await api.settings(program);
+      if (last.known || !robot || refused.current.has(program)) return last.settings;
+      const found = await api.findSettings({ robot, program, field });
+      if (!found.known) refused.current.add(program);
+      return found.settings;
+    };
+    Promise.all(programs.map((run) => said(run).catch(() => [] as ProgramSetting[]))).then((found) => {
       const byName = new Map<string, ProgramSetting>();
       for (const setting of found.flat()) if (!byName.has(setting.name)) byName.set(setting.name, setting);
       if (current) setKnown([...byName.values()]);

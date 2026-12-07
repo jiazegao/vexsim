@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { RunConfiguration, Spread, StepSummary, Sweep, SweepSummary, SweepTrial } from "../src/protocol";
-import { emptyForm, endedWell, formToSweep, missingRuns, programsOf, rankColumn, valuesHint, resultsText, runsWithSteps, seedsOf, spreadText, stepBelieved, stepNotes, stepOff, stepRows, sweepTable, sweepToForm, traceCharts, trialCount, trialName, variationLabel, variationsOf } from "../src/sweeps";
+import { emptyForm, endedWell, formToSweep, missingRuns, programRuns, rankColumn, valuesHint, resultsText, runsWithSteps, seedsOf, spreadText, stepBelieved, stepNotes, stepOff, stepRows, sweepTable, sweepToForm, traceCharts, trialCount, trialName, variationLabel, variationsOf } from "../src/sweeps";
 
 const SWEEP: Sweep = {
   name: "1239E: localization",
@@ -176,8 +176,15 @@ describe("the variables a sweep can vary", () => {
       { name: "Tour", robot: "r.yaml", program: "tour.py" },
       { name: "By hand", robot: "r.yaml" },
     ];
-    expect(programsOf(["Tour", "Left", "Right", "By hand", "Gone"], saved)).toEqual(["tour.py", "."]);
-    expect(programsOf([], saved)).toEqual([]);
+    // each program once, in the runs' order, with the robot and field of the first chosen run
+    // of it (what asking a program that hasn't run yet takes)
+    expect(programRuns(["Tour", "Left", "Right", "By hand", "Gone"], saved).map((run) => run.program)).toEqual(["tour.py", "."]);
+    expect(programRuns([], saved)).toEqual([]);
+    const fielded = saved.map((run) => (run.name === "Right" ? run : { ...run, field: "f.yaml" }));
+    expect(programRuns(["Right", "Tour", "Left", "By hand", "Gone"], fielded)).toEqual([
+      { program: ".", robot: "r.yaml", field: null },
+      { program: "tour.py", robot: "r.yaml", field: "f.yaml" },
+    ]);
   });
 
   it("say what a setting's own value is where its values go", () => {

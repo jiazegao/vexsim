@@ -10,7 +10,7 @@ import { Timeline } from "../components/Timeline";
 import type { Layers } from "../draw";
 import type { Playhead } from "../playhead";
 import type { Editor } from "../problems";
-import type { ProgramSetting, RunProblem } from "../protocol";
+import type { RunProblem } from "../protocol";
 import { COMPARE_DASHES } from "../recording";
 import type { RunForm } from "../runform";
 import { canRecordVideo } from "../video";
@@ -19,6 +19,7 @@ import { STARTABLE } from "./shared";
 import type { RealLog } from "./useRealLog";
 import type { useRunForm } from "./useRunForm";
 import type { Runs } from "./useRuns";
+import type { Settings } from "./useSettings";
 import type { Workspace } from "./useWorkspace";
 
 /** The Simulate page (App.tsx): the run bar and the run's controls, the field (with a real
@@ -33,7 +34,7 @@ export function SimulatePage(props: {
   form: RunForm;
   onForm: Dispatch<SetStateAction<RunForm>>;
   runForm: ReturnType<typeof useRunForm>;
-  settings: readonly ProgramSetting[]; // what the run form's program says it reads from its environment
+  settings: Settings; // what the run form's program says it reads from its environment
   onRun: () => void;
   onNewRobot: () => void;
   runbarFolded: boolean;
@@ -71,7 +72,9 @@ export function SimulatePage(props: {
         workspace={workspace}
         form={form}
         routines={routines}
-        settings={props.settings}
+        settings={props.settings.settings}
+        asking={props.settings.finding}
+        settingsProblem={props.settings.problem}
         onChange={props.onForm}
         onRun={props.onRun}
         starting={starting}

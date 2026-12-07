@@ -156,11 +156,26 @@ class ProgramSetting(_Message):
 
 class ProgramSettings(_Message):
     """What a program said of its settings the last time it ran
-    (``GET /api/settings?program=``). ``known`` is false for one that hasn't run yet."""
+    (``GET /api/settings?program=``); ``known`` is false for one that hasn't run yet."""
 
     program: str
     known: bool
     settings: list[ProgramSetting]
+
+
+class FindSettings(_Message):
+    """``POST /api/settings/find``: the run whose program is asked which settings it reads,
+    as the run bar has it."""
+
+    spec: RunSpec
+
+
+class FoundSettings(ProgramSettings):
+    """What a program says of its settings now, having been run for a moment to ask it
+    (``POST /api/settings/find``): ``known`` is false only if it couldn't be asked, and
+    ``problem`` then says why."""
+
+    problem: str | None = None  # why the program couldn't be asked (it didn't build, say)
 
 
 class SettingsMessage(_Message):

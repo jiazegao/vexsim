@@ -113,14 +113,16 @@ export function missingRuns(sweep: Sweep, configurations: RunConfiguration[]): s
   return sweep.runs.filter((run) => !names.has(run));
 }
 
-/** The programs the named saved runs run, each once, in the runs' order. */
-export function programsOf(runs: readonly string[], configurations: readonly RunConfiguration[]): string[] {
-  const programs: string[] = [];
+/** The programs the named saved runs run, each once, in the runs' order, each with the robot
+ * and field of the first of those runs that runs it: what the server needs to ask a program
+ * that hasn't run yet which settings it reads. */
+export function programRuns(runs: readonly string[], configurations: readonly RunConfiguration[]): { program: string; robot: string; field: string | null }[] {
+  const found: { program: string; robot: string; field: string | null }[] = [];
   for (const name of runs) {
-    const program = configurations.find((c) => c.name === name)?.program;
-    if (program && !programs.includes(program)) programs.push(program);
+    const run = configurations.find((c) => c.name === name);
+    if (run?.program && !found.some((f) => f.program === run.program)) found.push({ program: run.program, robot: run.robot, field: run.field ?? null });
   }
-  return programs;
+  return found;
 }
 
 /** What a variable's box of values says while it's empty: for a setting its program told of,

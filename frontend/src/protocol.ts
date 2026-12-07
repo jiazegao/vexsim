@@ -709,11 +709,24 @@ export interface ProgramSetting {
   choices?: string[];
 }
 
-/** What a program said of its settings the last time it ran (`GET /api/settings?program=`). `known` is false for one that hasn't run yet. */
+/** What a program said of its settings the last time it ran (`GET /api/settings?program=`); `known` is false for one that hasn't run yet. */
 export interface ProgramSettings {
   program: string;
   known: boolean;
   settings: ProgramSetting[];
+}
+
+/** `POST /api/settings/find`: the run whose program is asked which settings it reads, as the run bar has it. */
+export interface FindSettings {
+  spec: RunSpec;
+}
+
+/** What a program says of its settings now, having been run for a moment to ask it (`POST /api/settings/find`): `known` is false only if it couldn't be asked, and `problem` then says why. */
+export interface FoundSettings {
+  program: string;
+  known: boolean;
+  settings: ProgramSetting[];
+  problem?: string | null;
 }
 
 /** The settings the run's program says it reads: sent when it has said them (as it starts), and again if it says more. */

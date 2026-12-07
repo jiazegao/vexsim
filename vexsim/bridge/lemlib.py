@@ -27,6 +27,7 @@ from vexsim.bridge.build import (
     _compile_all,
     _compile_cmd,
     _digest,
+    building,
     cache_root,
 )
 
@@ -156,17 +157,20 @@ def build_library(
     include = src / "include"
     if lib.exists():
         return include, lib
-    if log:
-        log(f"compiling LemLib {version} ({len(sources)} files, once per version)")
-    jobs = []
-    for source in sources:
-        rel = source.relative_to(src / "src")
-        obj = out / rel.with_suffix(".o")
-        quote = [include / rel.parent]  # as PROS's makefile does
-        cmd = _compile_cmd(tc, source, obj, [SHIM_INCLUDE, include], opt, quote)
-        jobs.append((source, obj, cmd))
-    _compile_all(tc, jobs, workers or os.cpu_count() or 2, lambda s: s)
-    _archive(tc, lib, [obj for _, obj, _ in jobs])
+    with building(out, log, f"another build of LemLib {version}"):
+        if lib.exists():  # another build made it meanwhile
+            return include, lib
+        if log:
+            log(f"compiling LemLib {version} ({len(sources)} files, once per version)")
+        jobs = []
+        for source in sources:
+            rel = source.relative_to(src / "src")
+            obj = out / rel.with_suffix(".o")
+            quote = [include / rel.parent]  # as PROS's makefile does
+            cmd = _compile_cmd(tc, source, obj, [SHIM_INCLUDE, include], opt, quote)
+            jobs.append((source, obj, cmd))
+        _compile_all(tc, jobs, workers or os.cpu_count() or 2, lambda s: s)
+        _archive(tc, lib, [obj for _, obj, _ in jobs])
     return include, lib
 
 
