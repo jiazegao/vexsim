@@ -108,7 +108,7 @@ export function SimulatePage(props: {
       <LogBar log={props.log} starting={starting} />
       {props.firstRun}
       <div className={`stage${realLog ? " paired" : ""}${readoutOpen ? "" : " no-readout"}`}>
-        <div className={`fieldcol${realLog ? " paired" : ""}`}>
+        <div className={`fieldcol${realLog ? " paired" : ""}${recording || (realLog && logAlone) ? " timed" : ""}`}>
           <div className={realLog ? "fieldpair" : "fieldsingle"}>
             {realLog && (
               <div className="fieldhalf">

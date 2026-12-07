@@ -725,6 +725,12 @@ textarea {
   min-height: 270px;
 }
 
+/* a timeline under the field (a recorded run's, whose line about the whole run can take three
+   lines): where the stage is at its least, the field gives up the room, not the timeline */
+.fieldcol.timed .fieldview {
+  min-height: 200px;
+}
+
 .fieldcol.paired .fieldkey {
   position: static;
   flex-direction: row;
@@ -1477,6 +1483,7 @@ svg.line-swatch line {
 }
 
 .timeline {
+  position: relative; /* (over the field, should a field at its least still reach down to it) */
   display: flex;
   flex-direction: column;
   gap: 4px;

@@ -109,6 +109,15 @@ test("says what `vexsim run --headless` prints of a run: the autonomous period o
   await expect(facts).toBeVisible();
   await expect(facts).toContainText(/Its code's pose was off by \d+\.\d\d in on average, \d+\.\d\d in at most \(at \d+\.\d s\), \d+\.\d\d in at the end; its heading by \d+\.\d\d° on average, \d+\.\d° at most\./);
   await expect(facts).toContainText(/Assuming motor\.zero_voltage: .*, motor\.hold_target: .* \(not measured on a robot\)\./);
+  // it takes its room from the field, never the timeline's: with the run bar's More open (the
+  // field at its least) the field still ends above the timeline, whose Files button is clicked
+  await page.locator("details.more:not(.settings) summary").click();
+  const field = (await page.locator(".fieldsingle .fieldview").boundingBox())!;
+  expect(field.y + field.height).toBeLessThanOrEqual((await page.getByTestId("timeline").boundingBox())!.y);
+  await page.getByTestId("run-files").click();
+  await expect(page.getByTestId("item-menu")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.locator("details.more:not(.settings) summary").click();
   const whole = page.getByTestId("readout-run");
   await expect(whole).toBeHidden(); // (said once: under the timeline)
   // a window too short for that line under the timeline: the Readings say it instead
