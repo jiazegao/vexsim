@@ -6,7 +6,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from fastapi import FastAPI
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 
 from vexsim.app import configs
 from vexsim.app.runspec import RunError, RunSpec
@@ -31,8 +31,17 @@ from vexsim.ui.protocol import (
     SessionUseRequest,
 )
 from vexsim.ui.server.checks import _checked
-from vexsim.ui.server.common import robot_config, run_problem
+from vexsim.ui.server.common import FILE_TYPES, robot_config, run_problem
 from vexsim.ui.server.state import UIServer
+
+# The text files calibration writes beside its maps and plots, by their folder: a plan's (its
+# program's plan/, or the plan's own) and a session's report's
+TEXT_FILES = {
+    ("plan", "plan.txt"),
+    ("plan", "plan.yaml"),
+    ("report", "report.md"),
+    ("report", "changes.yaml"),
+}
 
 
 def add_session(app: FastAPI, server: UIServer) -> None:
@@ -68,6 +77,21 @@ def add_session(app: FastAPI, server: UIServer) -> None:
         except ValueError as exc:
             return _detail(exc)
         return CalibrationProgram.model_validate(program_info(server.workspace.root, path))
+
+    @app.get("/api/calibration/file", responses={404: {}})
+    def calibration_file(path: str) -> Response:
+        """A text file a plan or a session's fit wrote (``TEXT_FILES``), to download."""
+        try:
+            file = server.workspace.path(path)
+        except ValueError:
+            file = None
+        if file is None or (file.parent.name, file.name) not in TEXT_FILES or not file.is_file():
+            return JSONResponse({"detail": f"no plan or report file {path}"}, status_code=404)
+        headers = {
+            "Content-Disposition": f'attachment; filename="{file.name}"',
+            "Cache-Control": "no-cache",
+        }
+        return FileResponse(file, media_type=FILE_TYPES[file.suffix.lower()], headers=headers)
 
     @app.get("/api/calibration/session", responses={422: {"model": RunProblem}})
     def calibration_session(path: str, robot: str | None = None):

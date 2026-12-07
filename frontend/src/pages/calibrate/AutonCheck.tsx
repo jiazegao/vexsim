@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "../../api";
+import { workersOf } from "../../calibration";
 import { JobStatus, ProblemBox, ResultList } from "../../components/JobPanel";
 import { isActive, latest, useJob } from "../../jobs";
 import type { AutonCheckResult, EndFound, PassMarks, ProjectRoutines, ResultAbout, RunProblem, WorkspaceInfo } from "../../protocol";
@@ -7,6 +8,7 @@ import { when } from "../../recording";
 import { parseEnv } from "../../runform";
 import { LoggerBox } from "./LoggerBox";
 import { figure, NeedsMatplotlib } from "./SessionPanel";
+import { WorkersField } from "./WorkersField";
 
 const EXAMPLE_END = "front-left: 23.5 from -x, 40 from +y; back-right: 35.25 from -x, 52 from +y";
 const PLOTS: Record<string, string> = {
@@ -83,6 +85,7 @@ export function AutonCheck(props: { workspace: WorkspaceInfo | null; robot: stri
   const [chosen, setChosen] = useState<string[]>([]);
   const [ends, setEnds] = useState<Record<string, string>>({});
   const [seeds, setSeeds] = useState("3");
+  const [workers, setWorkers] = useState(""); // "": vexsim's own number
   const [marks, setMarks] = useState<PassMarks | null>(null);
   const [distance, setDistance] = useState("");
   const [heading, setHeading] = useState("");
@@ -175,6 +178,7 @@ export function AutonCheck(props: { workspace: WorkspaceInfo | null; robot: stri
         routine: routine || null,
         env: environment,
         seeds: count >= 1 && count <= 10 ? count : 3,
+        workers: workersOf(workers),
         max_distance_in: changedMarks ? Number(distance) : null,
         max_heading_deg: changedMarks ? Number(heading) : null,
       }),
@@ -302,6 +306,7 @@ export function AutonCheck(props: { workspace: WorkspaceInfo | null; robot: stri
               <span>Simulated runs</span>
               <input type="number" min={1} max={10} value={seeds} onChange={(e) => setSeeds(e.target.value)} />
             </label>
+            <WorkersField value={workers} onChange={setWorkers} testid="check-workers" />
             <span className="spacer" />
             {running ? (
               <button type="button" onClick={job.cancel}>

@@ -247,3 +247,74 @@ def test_a_fit_says_why_it_cant_start_from_a_value(tmp_path):
             "/api/calibrate/parameters", params={"robot": "examples/robots/full_omni_6m.yaml"}
         ).json()
     assert "motor.max_drive_v" not in {p["name"] for p in setup["others"]}  # (no limit)
+
+
+# --- the session's plan and program -----------------------------------------------------------
+
+
+def finished(client, request: dict, timeout: float = 300) -> dict:
+    import time
+
+    started = client.post("/api/jobs", json=request)
+    assert started.status_code == 200, started.text
+    job = started.json()
+    deadline = time.monotonic() + timeout
+    while job["state"] in ("queued", "running"):
+        assert time.monotonic() < deadline, f"{request['kind']} took too long"
+        time.sleep(0.3)
+        job = client.get(f"/api/jobs/{job['id']}").json()
+    return job
+
+
+def test_the_plan_alone_goes_in_the_folders_plan_and_its_files_download(client, workspace):
+    plan = {"robot": ROBOT, "field": FIELD, "folder": "calibration/try", "workers": 2}
+    job = finished(client, {"kind": "calibration_plan", **plan})
+    assert job["state"] == "succeeded", job["error"]
+    wrote = [f["path"] for f in job["result"]["wrote"]]
+    assert wrote[:3] == [f"calibration/try/plan/plan.{x}" for x in ("txt", "yaml", "json")]
+    assert not (workspace / "calibration" / "try" / "src").exists()  # no program
+    program = client.get("/api/calibration/program", params={"folder": "calibration/try"}).json()
+    assert not program["written"] and not program["other_main"]
+    assert program["plan_files"] == [
+        "calibration/try/plan/plan.txt",
+        "calibration/try/plan/plan.yaml",
+    ]
+    placed = [t for t in program["plan"]["tests"] if t["place"]]
+    assert placed and all(t["clearance_in"] > 0 for t in placed)  # each spot's room to spare
+
+    text = client.get("/api/calibration/file", params={"path": "calibration/try/plan/plan.txt"})
+    assert text.status_code == 200 and text.headers["content-type"].startswith("text/plain")
+    assert 'filename="plan.txt"' in text.headers["content-disposition"]
+    assert "Room to spare: " in text.text
+    data = client.get("/api/calibration/file", params={"path": "calibration/try/plan/plan.yaml"})
+    assert data.status_code == 200 and data.headers["content-type"].startswith("text/yaml")
+    for path in (ROBOT, "calibration/try/plan/plan.json", "../outside/plan/plan.txt", "plan.txt"):
+        missing = client.get("/api/calibration/file", params={"path": path})
+        assert missing.status_code == 404, path
+
+    # the program, written: what it wrote, file by file; then its plan is the program's
+    job = finished(client, {"kind": "calibration_program", **plan})
+    assert job["state"] == "succeeded", job["error"]
+    states = {f["path"]: f["state"] for f in job["result"]["wrote"]}
+    assert states["calibration/try/src/main.cpp"] == "new"
+    assert states["calibration/try/plan/plan.txt"] == "written"
+    refused = client.post("/api/jobs", json={"kind": "calibration_plan", **plan})
+    assert refused.status_code == 422 and "has the calibration program" in refused.text
+
+
+def test_the_program_is_written_over_another_programs_main_only_when_asked(client, workspace):
+    team = workspace / "calibration" / "team"
+    (team / "src").mkdir(parents=True)
+    (team / "src" / "main.cpp").write_text("void opcontrol() { drive(); }\n")
+    program = client.get("/api/calibration/program", params={"folder": "calibration/team"}).json()
+    assert program["other_main"] and not program["written"]
+    write = {"kind": "calibration_program", "robot": ROBOT, "field": FIELD}
+    write.update(folder="calibration/team", workers=2)
+    job = finished(client, write)
+    assert job["state"] == "failed"
+    assert job["error"].startswith("calibration/team/src/main.cpp isn't the calibration program's")
+    assert job["error"].endswith("or tick Write over its src/main.cpp to write over it")
+    job = finished(client, {**write, "force": True})
+    assert job["state"] == "succeeded", job["error"]
+    program = client.get("/api/calibration/program", params={"folder": "calibration/team"}).json()
+    assert program["written"] and not program["other_main"]

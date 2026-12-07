@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "../../api";
-import { calibrationCharts, fitList, parameterGroups, parameterValue, uncertainty } from "../../calibration";
+import { calibrationCharts, fitList, parameterGroups, parameterValue, uncertainty, workersOf } from "../../calibration";
 import { FileLink } from "../../components/FileLink";
 import { JobStatus, ProblemBox, ResultList } from "../../components/JobPanel";
 import { LineChart } from "../../components/LineChart";
@@ -9,6 +9,7 @@ import { fixed } from "../../pose";
 import type { CalibrationResult, FitParameter, FittedDrive, ResultAbout, RoutinePlan, RunProblem, WorkspaceInfo } from "../../protocol";
 import { when } from "../../recording";
 import { runFileLabel } from "../../runfiles";
+import { WorkersField } from "./WorkersField";
 
 /** The quick fit, from one run (`vexsim calibration-routine` and `vexsim calibrate ROBOT LOG`):
  * put the routine in a PROS project for the real robot to drive on open floor and log; then fit
@@ -51,6 +52,7 @@ export function QuickFit(props: {
   const groups = useMemo(() => parameterGroups(others.filter((p) => !added.includes(p.name))), [others, added]);
   const [compareOnly, setCompareOnly] = useState(false);
   const [iterations, setIterations] = useState("12");
+  const [workers, setWorkers] = useState(""); // "": vexsim's own number
   const [problem, setProblem] = useState<RunProblem | null>(null);
   const [saved, setSaved] = useState<ResultAbout[]>([]);
   const [shown, setShown] = useState<CalibrationResult | null>(null);
@@ -130,6 +132,7 @@ export function QuickFit(props: {
         fit: fitting,
         compare_only: compareOnly,
         max_iterations: maxIterations >= 1 && maxIterations <= 100 ? maxIterations : 12,
+        workers: workersOf(workers),
       }),
     );
   };
@@ -244,6 +247,7 @@ export function QuickFit(props: {
                 <span>Iterations, at most</span>
                 <input type="number" min={1} max={100} value={iterations} onChange={(e) => setIterations(e.target.value)} disabled={compareOnly} />
               </label>
+              <WorkersField value={workers} onChange={setWorkers} testid="calibrate-workers" />
             </div>
             <fieldset className="choices" disabled={compareOnly}>
               <legend>Parameters to fit (values now)</legend>

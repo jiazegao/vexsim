@@ -319,7 +319,9 @@ def test_the_server_plays_robot_logs_and_reads_tape_marks(client):
         "exists": False,
         "pros_project": False,
         "written": False,
+        "other_main": False,
         "plan": None,
+        "plan_files": [],
     }
     image = client.get("/api/image", params={"path": "docs/img/guide/map_push.png"})
     assert image.status_code == 200 and image.headers["content-type"] == "image/png"

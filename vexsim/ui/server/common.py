@@ -20,7 +20,10 @@ FILE_TYPES = {
     ".csv": "text/csv; charset=utf-8",
     ".yaml": "text/yaml; charset=utf-8",
     ".json": JSON,
+    ".md": "text/markdown; charset=utf-8",
+    ".txt": "text/plain; charset=utf-8",
 }
+DOWNLOADS = (".csv", ".yaml", ".md", ".txt")  # text files a browser saves, not shows
 
 
 def run_problem(exc: RunError) -> JSONResponse:

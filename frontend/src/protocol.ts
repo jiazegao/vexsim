@@ -8,7 +8,7 @@ export type ConfigKind = "robot" | "field";
 export type ResultKind = "bench" | "sweeps" | "calibrations" | "checks";
 export type DrawColor = "violet" | "blue" | "orange" | "aqua" | "yellow" | "magenta" | "green" | "red" | "ink" | "muted";
 export type Shape = ["point", number, number, DrawColor, number] | ["points", DrawColor, number, number[]] | ["line", number, number, number, number, DrawColor] | ["circle", number, number, number, DrawColor] | ["ellipse", number, number, number, number, number, DrawColor] | ["pose", number, number, number, DrawColor] | ["text", number, number, string, DrawColor];
-export type StartJob = BuildJob | DoctorJob | MotorCurvesJob | DriftJob | OdometryJob | BenchJob | CalibrateJob | SweepJob | RouteJob | CalibrationProgramJob | CalibrationPracticeJob | CalibrationUsbJob | CalibrationFitJob | CalibrationCheckJob;
+export type StartJob = BuildJob | DoctorJob | MotorCurvesJob | DriftJob | OdometryJob | BenchJob | CalibrateJob | SweepJob | RouteJob | CalibrationProgramJob | CalibrationPracticeJob | CalibrationUsbJob | CalibrationFitJob | CalibrationCheckJob | CalibrationPlanJob;
 export type ServerMessage = SessionMessage | StatusMessage | SceneMessage | FrameMessage | OverlayMessage | DrawingsMessage | FollowingMessage | MotionsMessage | SettingsMessage | ConsoleMessage | BuildMessage | ErrorMessage | RecordedMessage | ChangedMessage;
 export type ClientCommand = SimpleCommand | StepCommand | SpeedCommand | InputCommand;
 
@@ -257,6 +257,16 @@ export interface CalibrationCheckJob {
   seeds?: number;
   max_distance_in?: number | null;
   max_heading_deg?: number | null;
+  workers?: number | null;
+}
+
+/** Plan a calibration session on the field, without its program (`vexsim calibration plan`): the plan and its maps in the folder's plan/, as the program's would be. */
+export interface CalibrationPlanJob {
+  kind: "calibration_plan";
+  robot: string;
+  field: string;
+  folder: string;
+  margin?: number;
   workers?: number | null;
 }
 
@@ -1713,7 +1723,9 @@ export interface CalibrationProgram {
   exists: boolean;
   pros_project: boolean;
   written: boolean;
+  other_main: boolean;
   plan: ProgramPlan | null;
+  plan_files: string[];
 }
 
 /** One of a session's runs: its log, what collecting made of it, and what it measured. */

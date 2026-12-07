@@ -232,6 +232,8 @@ export const api = {
   logger: (project: string) => orProblem<ProjectLogger>(`/api/logger?project=${encodeURIComponent(project)}`, { method: "GET" }),
   /** Add vexsim's logger to a PROS project (`vexsim logger add`). */
   addLogger: (project: string) => orProblem<ProjectLogger>("/api/logger", post({ project })),
+  /** A text file a plan or a session's fit wrote (plan.txt, plan.yaml, report.md, changes.yaml), to download. */
+  calibrationFileUrl: (path: string) => withToken(`/api/calibration/file?path=${encodeURIComponent(path)}`),
   /** A picture in the workspace (a plan's map, a report's plot), for an <img>. */
   imageUrl: (path: string, version = "") => withToken(`/api/image?path=${encodeURIComponent(path)}${version ? `&v=${encodeURIComponent(version)}` : ""}`),
   /** The settings a program said it reads from its run's environment, the last time it ran. */

@@ -313,7 +313,7 @@ class UIServer:
                 raise ValueError(f"{relative} isn't a folder of its own")
             return path
 
-        if kind == "calibration_program":
+        if kind in ("calibration_program", "calibration_plan"):
             target = folder(request.folder)
             params.update(
                 robot=str(self.robot_file(request.robot)),
@@ -321,8 +321,19 @@ class UIServer:
                 folder=str(target),
                 root=root,
             )
-            title = f"Plan and write the calibration program: {target.name}"
-            return self.jobs.submit(kind, params, title=title, key=f"{kind}:{target}")
+            if kind == "calibration_plan":
+                from vexsim.app.calsession import program_info
+
+                if program_info(ws.root, target)["written"]:  # (its plan is the program's)
+                    raise ValueError(
+                        f"{request.folder} has the calibration program, written with its plan: "
+                        "plan and write it again, or plan in another folder"
+                    )
+                title = f"Plan the calibration session: {target.name}"
+            else:
+                title = f"Plan and write the calibration program: {target.name}"
+            # (one plan of a folder at a time, the program's or its own)
+            return self.jobs.submit(kind, params, title=title, key=f"calibration_plan:{target}")
         if kind == "calibration_practice":
             session = folder(request.session)
             params.update(

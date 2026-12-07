@@ -378,9 +378,12 @@ def program_files(config: RobotConfig, plan: Plan, project: str | Path) -> list[
     return out
 
 
-def check_folder(project: str | Path, *, force: bool = False) -> None:
+def check_folder(
+    project: str | Path, *, force: bool = False, force_it: str = "--force writes over it"
+) -> None:
     """Raises ProgramError unless the folder is free for the program: empty, a new PROS
-    project, or the program's own (``force``: a main.cpp of someone else's is written over)."""
+    project, or the program's own (``force``: a main.cpp of someone else's is written over;
+    ``force_it`` says how to ask for that)."""
     project = Path(project)
     ours = {"main.cpp", "vexsim_log.cpp"}
     src = project / "src"
@@ -401,7 +404,7 @@ def check_folder(project: str | Path, *, force: bool = False) -> None:
             raise ProgramError(
                 f"{main} isn't the calibration program's, nor a new PROS project's: the "
                 "program goes in a project of its own (pros c n vexsim_calibration), or "
-                "--force writes over it"
+                f"{force_it}"
             )
 
 

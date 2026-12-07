@@ -92,6 +92,7 @@ from vexsim.ui.protocol.jobs import (
     CalibrateJob,
     CalibrationCheckJob,
     CalibrationFitJob,
+    CalibrationPlanJob,
     CalibrationPracticeJob,
     CalibrationProgramJob,
     CalibrationUsbJob,
@@ -269,6 +270,7 @@ MODELS: list[type[BaseModel]] = [
     CalibrationUsbJob,
     CalibrationFitJob,
     CalibrationCheckJob,
+    CalibrationPlanJob,
     RouteStepEnd,
     RoutePlanStep,
     RoutePlan,
@@ -542,6 +544,7 @@ RESPONSES: dict[tuple[str, str], Any] = {
     ("GET", "/api/calibrate/parameters"): CalibrationSetup,
     ("POST", "/api/calibrate/routine"): RoutinePlan,
     ("GET", "/api/calibration/program"): CalibrationProgram,
+    ("GET", "/api/calibration/file"): None,  # a file
     ("GET", "/api/calibration/session"): CalibrationSessionState,
     ("POST", "/api/calibration/collect"): SessionCollected,
     ("POST", "/api/calibration/use"): CalibrationSessionState,

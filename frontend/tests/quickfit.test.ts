@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fitList, parameterGroups, parameterValue } from "../src/calibration";
+import { defaultWorkers, fitList, parameterGroups, parameterValue, workersOf } from "../src/calibration";
 import type { FitParameter } from "../src/protocol";
 
 const p = (name: string, value = 1, overridden = false): FitParameter => ({ name, value, overridden });
@@ -35,5 +35,15 @@ describe("the quick fit's parameters", () => {
   it("says each one's value now, and where it comes from", () => {
     expect(parameterValue(p("motor.free_current_a", 0.15))).toBe("0.15");
     expect(parameterValue(p("wheel.omni.lateral_mu", 0.123456, true))).toBe("0.1235, from the config");
+  });
+});
+
+describe("the workers a calibration job runs", () => {
+  it("takes a whole number from 1, and nothing for vexsim's own", () => {
+    expect(["", " ", "0", "-2", "abc", "1", "2.7", "100"].map(workersOf)).toEqual([null, null, null, null, null, 1, 2, 64]);
+  });
+
+  it("says vexsim's own number: the cores, up to 8", () => {
+    expect([0, 1, 4, 16].map((cores) => defaultWorkers(cores))).toEqual([1, 1, 4, 8]); // (0: the browser doesn't say)
   });
 });

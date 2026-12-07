@@ -1,15 +1,19 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "../../api";
+import { workersOf } from "../../calibration";
+import { FileLink } from "../../components/FileLink";
 import { JobStatus, ProblemBox } from "../../components/JobPanel";
 import type { Step } from "../../components/Steps";
 import { Steps } from "../../components/Steps";
 import { isActive, latest, useJob } from "../../jobs";
 import type { CalibrationProgram, CalibrationSessionState, ProgramPlan, RunProblem, SessionReport, SessionRun, WorkspaceInfo } from "../../protocol";
 import { GUIDE, SESSION_STEPS, sessionSteps } from "./steps";
+import { WorkersField } from "./WorkersField";
 
 const PROGRAM = "calibration/vexsim_calibration"; // where the guide puts the program
 const PRACTICE = "calibration/practice";
 const PLAYS = new Set(["drive", "push", "spin"]); // tests that start on a spot: played by odometry
+const REPORT_FILES = ["report.md", "changes.yaml"]; // a fit's, in the session's report/
 
 function pad(n: number): string {
   return String(n).padStart(2, "0");
@@ -62,6 +66,9 @@ export function SessionPanel(props: {
   const [field, setField] = useState("");
   const [folder, setFolder] = useState(PROGRAM);
   const [margin, setMargin] = useState("6");
+  const [workers, setWorkers] = useState(""); // "": vexsim's own number
+  const [force, setForce] = useState(false); // write over another program's src/main.cpp
+  const [confirming, setConfirming] = useState(false); // ...once asked if that's meant
   const [program, setProgram] = useState<CalibrationProgram | null>(null);
   const [programProblem, setProgramProblem] = useState<RunProblem | null>(null);
   const [state, setState] = useState<CalibrationSessionState | null>(null);
@@ -73,12 +80,15 @@ export function SessionPanel(props: {
   const [practicePath, setPracticePath] = useState(PRACTICE);
   const [version, setVersion] = useState(0); // the plan's maps and the report's plots, drawn again
   const [busy, setBusy] = useState(false);
+  const [fitWorkers, setFitWorkers] = useState(""); // "": vexsim's own number
 
   // the session's field: the one its logs name, else the first
   const named = state?.field ? fields.find((f) => f.name === state.field)?.path : undefined;
   const fieldPath = field || named || fields[0]?.path || "";
 
   const loadProgram = useCallback(async () => {
+    setForce(false);
+    setConfirming(false);
     if (!folder.trim()) return setProgram(null);
     const found = await api.calibrationProgram(folder.trim()).catch((error) => ({ problem: problemOf(error) }));
     if ("ok" in found) setProgram(found.ok);
@@ -135,6 +145,7 @@ export function SessionPanel(props: {
       .then((jobs) => {
         for (const [kind, follow] of [
           ["calibration_program", followProgram],
+          ["calibration_plan", followProgram],
           ["calibration_practice", followPractice],
           ["calibration_usb", followUsb],
           ["calibration_fit", followFit],
@@ -151,10 +162,14 @@ export function SessionPanel(props: {
     if (usbLines > 1) loadSession();
   }, [usbLines, loadSession]);
 
+  const planned = { robot, field: fieldPath, folder: folder.trim(), margin: Number(margin) > 0 ? Number(margin) : 6, workers: workersOf(workers) };
   const writeProgram = async () => {
-    setProgramProblem(
-      await programJob.start({ kind: "calibration_program", robot, field: fieldPath, folder: folder.trim(), margin: Number(margin) > 0 ? Number(margin) : 6 }),
-    );
+    if (force && !confirming) return setConfirming(true); // (asked first: that main.cpp is lost)
+    setConfirming(false);
+    setProgramProblem(await programJob.start({ kind: "calibration_program", ...planned, force }));
+  };
+  const planOnly = async () => {
+    setProgramProblem(await programJob.start({ kind: "calibration_plan", ...planned }));
   };
   const practice = async () => {
     const tests = practiceTests ?? program?.plan?.tests.map((t) => t.key) ?? null;
@@ -187,7 +202,7 @@ export function SessionPanel(props: {
     if (!props.session) onSession(session);
   };
   const fit = async () => {
-    setSessionProblem(await fitJob.start({ kind: "calibration_fit", robot, session, field: fieldPath || null }));
+    setSessionProblem(await fitJob.start({ kind: "calibration_fit", robot, session, field: fieldPath || null, workers: workersOf(fitWorkers) }));
   };
   const setUse = async (run: SessionRun, use: boolean) => {
     const found = await api.setRunUse(session, run.file, use, robot).catch((error) => ({ problem: problemOf(error) }));
@@ -207,6 +222,8 @@ export function SessionPanel(props: {
     onPick: () => document.querySelector(`[data-testid="${step.card}"]`)?.scrollIntoView({ behavior: "smooth", block: "start" }),
   }));
   const writing = isActive(programJob.job?.state);
+  const lastPlan = programJob.job;
+  const wrote = lastPlan?.state === "succeeded" && Array.isArray(lastPlan.result?.wrote) ? (lastPlan.result.wrote as { path: string; state: string }[]) : [];
   const listening = isActive(usbJob.job?.state);
   const practicing = isActive(practiceJob.job?.state);
   const fitting = isActive(fitJob.job?.state);
@@ -259,7 +276,8 @@ export function SessionPanel(props: {
           <p className="muted small">
             vexsim simulates each driving test many times, as the robot might really be, and finds a spot on the field where every run stays clear
             of the walls and the elements. Then it writes the program for the robot and that plan into a PROS project of its own, for a spare slot
-            on the brain. Same as <code>vexsim calibration program</code>.
+            on the brain. Same as <code>vexsim calibration program</code>; <i>Plan only</i> writes the plan alone, into the folder's{" "}
+            <code>plan/</code>, to try a field's config or the room first (<code>vexsim calibration plan</code>).
           </p>
           <div className="form-row">
             <label className="field grow">
@@ -270,21 +288,61 @@ export function SessionPanel(props: {
               <span>Room (in)</span>
               <input type="number" min={1} max={24} step={0.5} value={margin} onChange={(e) => setMargin(e.target.value)} />
             </label>
+            <WorkersField value={workers} onChange={setWorkers} testid="program-workers" />
             <span className="spacer" />
             {writing ? (
               <button type="button" onClick={programJob.cancel}>
                 Cancel
               </button>
             ) : (
-              <button type="button" className="primary" disabled={!robot || !fieldPath || !folder.trim()} onClick={writeProgram} data-testid="program-write">
-                {program?.written ? "Plan and write it again" : "Plan and write the program"}
-              </button>
+              <>
+                <button
+                  type="button"
+                  disabled={!robot || !fieldPath || !folder.trim() || !!program?.written}
+                  onClick={planOnly}
+                  title={program?.written ? "The program here was written with its plan: plan and write it again, or plan in another folder" : "The plan and its maps, without the program"}
+                  data-testid="program-plan"
+                >
+                  Plan only
+                </button>
+                <button type="button" className="primary" disabled={!robot || !fieldPath || !folder.trim()} onClick={writeProgram} data-testid="program-write">
+                  {program?.written ? "Plan and write it again" : "Plan and write the program"}
+                </button>
+              </>
             )}
           </div>
           <ProblemBox problem={programProblem} />
           {programJob.job && programJob.job.state !== "succeeded" && <JobStatus job={programJob.job} onCancel={programJob.cancel} />}
+          {program?.other_main && programJob.job?.kind === "calibration_program" && programJob.job.state === "failed" && !writing && (
+            <label className="check" title="The calibration program goes in a project of its own: this writes it over the program that's there" data-testid="program-force">
+              <input type="checkbox" checked={force} onChange={(e) => setForce(e.target.checked)} /> Write over its src/main.cpp
+            </label>
+          )}
+          {confirming && (
+            <div className="editor-ask bad" role="alertdialog" aria-label="Write over its src/main.cpp" data-testid="program-confirm">
+              Write the calibration program over {program?.folder ?? folder}/src/main.cpp? The code in it now is lost.
+              <button type="button" className="small danger" onClick={writeProgram} data-testid="program-confirm-write">
+                Write over it
+              </button>
+              <button type="button" className="small" onClick={() => setConfirming(false)}>
+                Cancel
+              </button>
+            </div>
+          )}
+          {wrote.length > 0 && (
+            <details className="small" data-testid="program-wrote">
+              <summary>What it wrote ({wrote.length} files)</summary>
+              <ul className="files">
+                {wrote.map((f) => (
+                  <li key={f.path}>
+                    <code>{f.path}</code> <span className="badge">{f.state}</span>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
           {program?.written && <ProgramSteps program={program} />}
-          {plan && program && <PlanView plan={plan} version={version} />}
+          {plan && program && <PlanView plan={plan} files={program.plan_files} version={version} />}
         </section>
 
         <section className="card" data-testid="session-collect">
@@ -421,6 +479,7 @@ export function SessionPanel(props: {
             minutes. Same as <code>vexsim calibrate ROBOT SESSION</code>.
           </p>
           <div className="form-row">
+            <WorkersField value={fitWorkers} onChange={setFitWorkers} testid="session-fit-workers" />
             {fitting ? (
               <button type="button" onClick={fitJob.cancel}>
                 Cancel
@@ -488,13 +547,26 @@ function ProgramSteps(props: { program: CalibrationProgram }) {
 }
 
 /** The session's tests as the program's menu has them: what each takes, where it goes, its map. */
-function PlanView(props: { plan: ProgramPlan; version: number }) {
+function PlanView(props: { plan: ProgramPlan; files: string[]; version: number }) {
   const { plan } = props;
   return (
     <div className="plan" data-testid="plan">
       <p className="muted small">
         {plan.robot} on {plan.field}, {plan.margin_in} in of room around each test. Clear the game pieces off the field: the plan leaves them out.
       </p>
+      {props.files.length > 0 && (
+        <div className="form-row file-links" data-testid="plan-files">
+          <span className="muted small">The plan, to print or keep:</span>
+          {props.files.map((path) => {
+            const name = path.split("/").at(-1) ?? path;
+            return (
+              <FileLink key={path} className="button small" href={api.calibrationFileUrl(path)} name={name} title={`Save ${path}`}>
+                {name}
+              </FileLink>
+            );
+          })}
+        </div>
+      )}
       <table className="data compact" data-testid="plan-tests">
         <thead>
           <tr>
@@ -502,6 +574,9 @@ function PlanView(props: { plan: ProgramPlan; version: number }) {
             <th>Test</th>
             <th className="num">Runs</th>
             <th>Where</th>
+            <th className="num" title="The least room between what the test covers, on every run, and a wall or an element">
+              Room to spare
+            </th>
             <th>Map</th>
           </tr>
         </thead>
@@ -517,6 +592,7 @@ function PlanView(props: { plan: ProgramPlan; version: number }) {
               <td className="small">
                 {t.place.length ? t.place.map((line, i) => <div key={i}>{line}</div>) : <span className="muted">{t.kind === "on_hand" ? "anywhere: on its side, or by hand" : ""}</span>}
               </td>
+              <td className="num small">{t.clearance_in === null ? "" : `${t.clearance_in.toFixed(1)} in`}</td>
               <td>
                 {t.map && (
                   <a href={api.imageUrl(t.map, String(props.version))} target="_blank" rel="noreferrer" title="The map, to print">
@@ -621,6 +697,14 @@ function ReportView(props: { report: SessionReport; session: string; version: nu
   const image = (file: string) => api.imageUrl(`${props.session}/report/${file}`, `${report.fitted}-${props.version}`);
   return (
     <div className="report" data-testid="session-report">
+      <div className="form-row file-links" data-testid="session-report-files">
+        <span className="muted small">The report, to keep or share (what Apply writes is in changes.yaml):</span>
+        {REPORT_FILES.map((name) => (
+          <FileLink key={name} className="button small" href={api.calibrationFileUrl(`${props.session}/report/${name}`)} name={name} title={`Save ${props.session}/report/${name}`}>
+            {name}
+          </FileLink>
+        ))}
+      </div>
       {held ? (
         <div className={`verdict ${held.matches ? "good" : "bad"}`} data-testid="held-out">
           <strong>

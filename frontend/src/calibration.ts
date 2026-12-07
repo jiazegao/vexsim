@@ -54,3 +54,15 @@ export function fitList(defaults: readonly FitParameter[], skipped: readonly str
 export function parameterValue(parameter: FitParameter): string {
   return `${+parameter.value.toPrecision(4)}${parameter.overridden ? ", from the config" : ""}`;
 }
+
+/** How many simulations a calibration job runs at once, as typed (`--workers`); null: vexsim's
+ * own number (this computer's cores, up to 8). */
+export function workersOf(text: string): number | null {
+  const value = Math.floor(Number(text));
+  return text.trim() && Number.isFinite(value) && value >= 1 ? Math.min(64, value) : null;
+}
+
+/** The number vexsim takes when no number is typed: this computer's cores, up to 8. */
+export function defaultWorkers(cores: number | undefined = typeof navigator === "undefined" ? undefined : navigator.hardwareConcurrency): number {
+  return Math.min(8, Math.max(1, cores || 1));
+}

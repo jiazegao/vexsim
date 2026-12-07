@@ -137,6 +137,18 @@ class CalibrationProgramJob(_Message):
     workers: Workers | None = None
 
 
+class CalibrationPlanJob(_Message):
+    """Plan a calibration session on the field, without its program (``vexsim calibration
+    plan``): the plan and its maps in the folder's plan/, as the program's would be."""
+
+    kind: Literal["calibration_plan"]
+    robot: str
+    field: str
+    folder: str  # the plan goes in its plan/ (made if it isn't there)
+    margin: Annotated[float, Field(gt=0, le=24)] = 6.0  # room to keep around each test (in)
+    workers: Workers | None = None
+
+
 class CalibrationPracticeJob(_Message):
     """A practice session: the simulated student runs the program in vexsim, its logs
     collected into ``session`` (marked as practice)."""
@@ -191,7 +203,7 @@ StartJob = Annotated[
     Union[  # noqa: UP007 - a named union, for the TypeScript generator
         BuildJob, DoctorJob, MotorCurvesJob, DriftJob, OdometryJob, BenchJob, CalibrateJob,
         SweepJob, RouteJob, CalibrationProgramJob, CalibrationPracticeJob, CalibrationUsbJob,
-        CalibrationFitJob, CalibrationCheckJob,
+        CalibrationFitJob, CalibrationCheckJob, CalibrationPlanJob,
     ],
     Field(discriminator="kind"),
 ]  # fmt: skip
