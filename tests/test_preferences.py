@@ -175,7 +175,11 @@ def test_what_a_setting_its_variable_sets_names_may_have_gone_and_the_rest_still
 
     from vexsim.ui.server import create_app
 
-    gone = {"cxx": "no-such-g++", "lemlib_source": str(tmp_path / "LemLib"), "pros": "/gone/pros"}
+    gone = {
+        "cxx": "no-such-g++",
+        "lemlib_source": str(tmp_path / "LemLib"),
+        "pros": str(tmp_path / "gone" / "pros"),  # (a full path on this computer: C:\... on Windows)
+    }
     preferences.write(gone)
     gxx = shutil.which("g++") or sys.executable
     monkeypatch.setenv("VEXSIM_CXX", gxx)

@@ -663,7 +663,8 @@ def test_a_runs_console_and_motions_download_as_the_command_writes_them(tmp_path
         assert console.headers["content-type"] == "text/plain; charset=utf-8"
         lines = client.get(f"/api/runs/{run}").json()["console"]
         assert "autonomous start" in console.text
-        assert console.text == "".join(f"{line}\n" for line in lines)
+        # (the file has the computer's own line ends, as the command's output saved to a file has)
+        assert console.text.replace("\r\n", "\n") == "".join(f"{line}\n" for line in lines)
 
         got = client.get(f"/api/runs/{run}/motions.json")
         assert got.headers["content-disposition"] == f'attachment; filename="{run}-motions.json"'

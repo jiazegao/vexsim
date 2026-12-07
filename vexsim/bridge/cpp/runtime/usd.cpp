@@ -46,12 +46,29 @@ std::string usd_path(const char* path) {
 extern "C" std::FILE* __real_fopen(const char* path, const char* mode);
 extern "C" std::FILE* __real_fopen64(const char* path, const char* mode);
 
+namespace {
+
+// A file on the brain's card holds the bytes the code wrote: the brain's C library doesn't turn
+// "\n" into "\r\n" as Windows' does in text mode. So a card file opens in binary mode here.
+std::string card_mode(const char* path, const char* mode) {
+	std::string out = mode == nullptr ? "" : mode;
+	if (vexsim::usd_folder() == nullptr || path == nullptr || std::strncmp(path, "/usd/", 5) != 0)
+		return out;
+	std::string binary;
+	for (char c : out)
+		if (c != 't') binary += c;
+	if (binary.find('b') == std::string::npos) binary += 'b';
+	return binary;
+}
+
+}  // namespace
+
 extern "C" std::FILE* __wrap_fopen(const char* path, const char* mode) {
-	return __real_fopen(vexsim::usd_path(path).c_str(), mode);
+	return __real_fopen(vexsim::usd_path(path).c_str(), card_mode(path, mode).c_str());
 }
 
 extern "C" std::FILE* __wrap_fopen64(const char* path, const char* mode) {
-	return __real_fopen64(vexsim::usd_path(path).c_str(), mode);
+	return __real_fopen64(vexsim::usd_path(path).c_str(), card_mode(path, mode).c_str());
 }
 
 #else
