@@ -432,6 +432,10 @@ def session_state(root: Path, folder: Path, config: RobotConfig | None) -> dict:
         report = json.loads((folder / "report" / "report.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         pass
+    else:  # a fit made with the command names its robot's config by its full path
+        named = Path(str(report.get("robot_file", "")))
+        if named.is_absolute() and Path(root).resolve() in named.resolve().parents:
+            report["robot_file"] = _relative(root, named)
     return {
         "path": _relative(root, folder),
         "name": folder.name,
@@ -586,7 +590,6 @@ def fit_job(params: dict, report: Report) -> dict:
     and ``robot_name`` (the workspace's), ``session``, ``field`` (absolute; None: none, the
     distance sweeps skipped), ``workers``."""
     from vexsim.calibration.fit import worker_count
-    from vexsim.calibration.report import write_report
     from vexsim.calibration.session import Session
     from vexsim.calibration.session_fit import SessionError, calibrate
     from vexsim.config import load_field, load_robot
@@ -604,22 +607,42 @@ def fit_job(params: dict, report: Report) -> dict:
         )
     except SessionError as exc:
         raise ValueError(str(exc)) from None
-    when = datetime.date.today().isoformat()
-    folder = session.folder / "report"
-    _, writes = write_report(config, found, folder, when=when)
-    data = report_data(found, writes, when, params.get("robot_name") or robot.name, digest(text))
-    data["plots"] = [
-        {"title": title, "file": name}
-        for name, title in REPORT_PLOTS.items()
-        if (folder / name).is_file()
-    ]
-    (folder / "report.json").write_text(json.dumps(finite(data), indent=1) + "\n", encoding="utf-8")
+    robot_file = params.get("robot_name") or robot.name
+    _, writes = write_session_report(config, found, session.folder, robot_file, text)
     held = found.held_out
     return {
         "session": session.folder.name,
         "changes": len(writes),
         "matches": None if held is None else held.matches,
     }
+
+
+def write_session_report(
+    config: RobotConfig,
+    found,
+    folder: Path,
+    robot_file: str,
+    config_text: str,
+    when: str | None = None,
+) -> tuple[Path, list]:
+    """A session's fit written into its report/, by the app's fit and ``vexsim calibrate ROBOT
+    SESSION`` alike: report.md, changes.yaml and the plots, and report.json (``SessionReport``:
+    what the page shows, and what its Apply writes). ``robot_file``: the config as the page
+    names it (a workspace path; the command's, its full path), ``config_text``: its text as it
+    was fitted. report.md's path, and the changes."""
+    from vexsim.calibration.report import write_report
+
+    when = when or datetime.date.today().isoformat()
+    report = Path(folder) / "report"
+    path, writes = write_report(config, found, report, when=when)
+    data = report_data(found, writes, when, robot_file, digest(config_text))
+    data["plots"] = [
+        {"title": title, "file": name}
+        for name, title in REPORT_PLOTS.items()
+        if (report / name).is_file()
+    ]
+    (report / "report.json").write_text(json.dumps(finite(data), indent=1) + "\n", encoding="utf-8")
+    return path, writes
 
 
 def report_data(found, writes, when: str, robot_file: str, config_digest: str) -> dict:

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { fileBadge, loggerSays, wroteSays } from "../src/autoncheck";
-import type { ProjectLogger, RoutineFile } from "../src/protocol";
+import { checkLines, fileBadge, loggerSays, poseText, wroteSays } from "../src/autoncheck";
+import type { AutonCheckResult, ProjectLogger, RoutineFile } from "../src/protocol";
 import { parseEnv } from "../src/runform";
 
 function logger(states: RoutineFile["state"][], starts: boolean, project = "examples/pros_projects/auton"): ProjectLogger {
@@ -50,5 +50,33 @@ describe("the program's environment, as the check takes it", () => {
   it("says which line isn't one", () => {
     expect(() => parseEnv("VEXSIM_TRACKING=odom\nodom")).toThrow('environment lines are KEY=VALUE, not "odom"');
     expect(() => parseEnv("=odom")).toThrow('not "=odom"');
+  });
+});
+
+describe("a check's lines, as its report.md says them", () => {
+  const result = {
+    start: [60, 0, 0],
+    sims: [
+      { seed: 0, end: [46.86, 21.52, 204.8] },
+      { seed: 1, end: [46.58, 21.66, 204.9] },
+    ],
+    runs: [{}, {}],
+    end_off: [1.234, -0.46],
+    sim_spread: [0.31, 0.45],
+    real_spread: [0.8, 1.2],
+  } as unknown as AutonCheckResult;
+
+  it("says where the simulated runs started, how far the real end is, and each set's spread", () => {
+    expect(checkLines(result)).toEqual([
+      "Simulated from 60.00, 0.00 in, 0.0° (the routine's setPose), 2 times, each until the robot was still after the period ended.",
+      "The real end (the runs' mean) is 1.23 in and -0.5° from the simulated one.",
+      "The simulated runs end within 0.31 in and 0.5° of their mean; the real ones within 0.80 in and 1.2° of theirs.",
+    ]);
+  });
+
+  it("leaves out what a check of one run doesn't have", () => {
+    const one = { ...result, runs: [{}], end_off: [0.5, 2], real_spread: null, start: null } as unknown as AutonCheckResult;
+    expect(checkLines(one)).toEqual(["The real end is 0.50 in and +2.0° from the simulated one.", "The simulated runs end within 0.31 in and 0.5° of their mean."]);
+    expect(poseText([46.858, 21.5, 204.84])).toBe("46.86, 21.50 in, 204.8°");
   });
 });

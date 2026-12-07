@@ -1,12 +1,13 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
-import { TOKEN } from "../playwright.config";
+import { RESULTS, TOKEN } from "../playwright.config";
 
 // Phase 27.4: calibration all in the app. vexsim's logger added to the competition code from
 // the Autonomous check tab, as `vexsim logger add` adds it; the check's routine, environment and
 // workers; any parameter in the quick fit; the session's plan alone, its files, and the program
-// written over another's main.cpp when asked.
+// written over another's main.cpp when asked; logs from the card and from a recorded run; the
+// check's and the session's reports.
 
 const HERE = "calibration-27-e2e"; // in the repository, made by the tests and taken away after
 const AUTON = `${HERE}/auton`; // a PROS project with no logger yet
@@ -30,6 +31,11 @@ test.beforeAll(() => {
   // a session with a run (its log isn't there: enough to start a fit)
   const run = "{file: vexsim_0001_device_check.csv, test: device_check, run: 1, name: device check, started_ms: 0, ended: finished, quality: good, use: true}";
   write(`${HERE}/session/session.yaml`, `robot: 1239E\nfield: null\nruns:\n- ${run}\n`);
+  // ...fitted at a terminal (vexsim calibrate ROBOT SESSION): its report, as the command writes it
+  const report = { robot: "1239E", robot_file: ROBOT, config_digest: "", fitted: "2026-11-07", session: "session", steps: [], held_out: null, drive: null, drive_section: null };
+  write(`${HERE}/session/report/report.json`, JSON.stringify({ ...report, changes: [], warnings: [], plots: [] }));
+  write(`${HERE}/session/report/report.md`, "# Calibration of 1239E\n");
+  write(`${HERE}/session/report/changes.yaml`, "changes: {}\n");
 });
 test.afterAll(() => rmSync(join("..", HERE), { recursive: true, force: true }));
 
@@ -184,14 +190,77 @@ test("plans the session alone, then writes its program over another's main.cpp w
   expect(readFileSync(join("..", HERE, "team", "src", "main.cpp"), "utf-8")).toContain("vexsim's calibration program");
 });
 
-test("fits a session with the workers asked for", async ({ page }) => {
+test("fits a session with the workers asked for, and its report downloads", async ({ page }) => {
   await page.getByTestId("page-calibrate").click();
   await page.getByTestId("session-robot").selectOption(ROBOT);
   await page.getByTestId("session-path").fill(`${HERE}/session`);
   await expect(page.getByTestId("session-run")).toHaveCount(1);
+  // its report: report.md and changes.yaml, to keep
+  const files = page.getByTestId("session-report-files");
+  await expect(files.getByRole("link")).toHaveText(["report.md", "changes.yaml"]);
+  const downloading = page.waitForEvent("download");
+  await files.getByRole("link", { name: "report.md" }).click();
+  const download = await downloading;
+  expect(download.suggestedFilename()).toBe("report.md");
+  expect(readFileSync((await download.path())!, "utf-8")).toBe("# Calibration of 1239E\n");
+
   await page.getByTestId("session-fit-workers").fill("2");
   await page.getByTestId("session-fit-run").click();
   await expect.poll(async () => (await newest(page, "calibration_fit"))?.params.workers).toBe(2);
+});
+
+test("shows a check's seeds, where they started and how far they spread, and its report.md", async ({ page }) => {
+  // a check's result, as the check keeps it (with the logs of a terminal's, its report.md)
+  const id = "20261207-101500-ab12";
+  const folder = join(RESULTS, "checks", id);
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(join(folder, "report.md"), "# Autonomous check: left40\n");
+  const about = { id, kind: "checks", title: "left40 against 2 real runs", created: Date.now() / 1000, summary: "passes at 2 in, 2 degrees" };
+  const run = (log: string, end: number[]) => ({ log, end: "", measured: end, end_off: [0.4, 0.3], run_rms_in: 0.8, parted_s: null });
+  writeFileSync(
+    join(folder, "result.json"),
+    JSON.stringify({
+      about,
+      routine: "left40",
+      env: { VEXSIM_TRACKING: "odom" },
+      robot: ROBOT,
+      field: FIELD,
+      program: "examples/pros_projects/1239e_2026-27",
+      start: [60, 0, 0],
+      marks: { max_distance_in: 2, max_heading_deg: 2, source: "vexsim's defaults" },
+      passed: true,
+      failures: [],
+      warnings: [],
+      runs: [run("vexsim_0001_left_40.csv", [46.5, 21.9, 204.5]), run("vexsim_0002_left_40.csv", [46.9, 21.2, 205.1])],
+      sims: [
+        { seed: 0, end: [46.86, 21.52, 204.8] },
+        { seed: 1, end: [46.58, 21.66, 204.9] },
+      ],
+      sim_end: [46.72, 21.59, 204.85],
+      end_off: [0.12, -0.05],
+      run_rms_in: 0.8,
+      sim_spread: [0.16, 0.05],
+      real_spread: [0.41, 0.3],
+      plots: [],
+    }),
+  );
+  await autonCheck(page);
+  await page.getByTestId("results").getByRole("button", { name: /left40 against 2 real runs/ }).click();
+  const shown = page.getByTestId("check-result");
+  await expect(shown.locator(".result-head")).toContainText("VEXSIM_TRACKING=odom");
+  const sims = shown.getByTestId("check-sims").locator("tbody tr");
+  await expect(sims.locator("td:first-child")).toHaveText(["seed 0", "seed 1", "the seeds' mean"]);
+  await expect(sims.locator("td.num")).toHaveText(["46.86, 21.52 in, 204.8°", "46.58, 21.66 in, 204.9°", "46.72, 21.59 in, 204.8°"]);
+  await expect(shown.getByTestId("check-line")).toHaveText([
+    "Simulated from 60.00, 0.00 in, 0.0° (the routine's setPose), 2 times, each until the robot was still after the period ended.",
+    "The real end (the runs' mean) is 0.12 in and -0.1° from the simulated one.",
+    "The simulated runs end within 0.16 in and 0.1° of their mean; the real ones within 0.41 in and 0.3° of theirs.",
+  ]);
+  const downloading = page.waitForEvent("download");
+  await shown.getByTestId("check-report").click();
+  const download = await downloading;
+  expect(download.suggestedFilename()).toBe("report.md");
+  expect(readFileSync((await download.path())!, "utf-8")).toBe("# Autonomous check: left40\n");
 });
 
 test("fits a recorded run's robot log, and looks for the brain's card", async ({ page }) => {

@@ -1,7 +1,8 @@
 // The autonomous check's page logic (Calibrate > Autonomous check): what the page says of
-// vexsim's logger in the competition code, and of what adding it wrote.
+// vexsim's logger in the competition code, and of what adding it wrote; and a check's lines, as
+// its report.md says them.
 
-import type { ProjectLogger, RoutineFile, WrittenFile } from "./protocol";
+import type { AutonCheckResult, ProjectLogger, RoutineFile, WrittenFile } from "./protocol";
 
 /** What adding a file does, as its badge says it. */
 export function fileBadge(state: RoutineFile["state"]): string {
@@ -35,4 +36,29 @@ export function wroteSays(wrote: readonly WrittenFile[]): string {
   const changed = wrote.filter((f) => f.state !== "same");
   if (changed.length === 0) return "It was there already: nothing to write.";
   return `Added: ${changed.map((f) => `${f.path.split("/").slice(-2).join("/")} (${f.state})`).join(", ")}.`;
+}
+
+/** A pose as the check's report gives it: x, y in, heading in degrees. */
+export function poseText(pose: readonly number[]): string {
+  return `${pose[0].toFixed(2)}, ${pose[1].toFixed(2)} in, ${pose[2].toFixed(1)}°`;
+}
+
+/** What the check's report.md says beside its tables: where the simulated runs started, how far
+ * the real end (their mean) is from theirs, and how far each set spread. */
+export function checkLines(result: AutonCheckResult): string[] {
+  const lines: string[] = [];
+  const times = result.sims.length;
+  if (result.start) {
+    lines.push(`Simulated from ${poseText(result.start)} (the routine's setPose), ${times} time${times === 1 ? "" : "s"}, each until the robot was still after the period ended.`);
+  }
+  if (result.end_off) {
+    const signed = `${result.end_off[1] >= 0 ? "+" : ""}${result.end_off[1].toFixed(1)}`;
+    lines.push(`The real end${result.runs.length > 1 ? " (the runs' mean)" : ""} is ${result.end_off[0].toFixed(2)} in and ${signed}° from the simulated one.`);
+  }
+  if (result.sim_spread) {
+    let spread = `The simulated runs end within ${result.sim_spread[0].toFixed(2)} in and ${result.sim_spread[1].toFixed(1)}° of their mean`;
+    if (result.real_spread) spread += `; the real ones within ${result.real_spread[0].toFixed(2)} in and ${result.real_spread[1].toFixed(1)}° of theirs`;
+    lines.push(`${spread}.`);
+  }
+  return lines;
 }

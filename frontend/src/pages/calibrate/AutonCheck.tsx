@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "../../api";
+import { checkLines, poseText } from "../../autoncheck";
 import { workersOf } from "../../calibration";
+import { FileLink } from "../../components/FileLink";
 import { JobStatus, ProblemBox, ResultList } from "../../components/JobPanel";
 import { isActive, latest, useJob } from "../../jobs";
 import type { AutonCheckResult, EndFound, PassMarks, ProjectRoutines, ResultAbout, RunProblem, WorkspaceInfo } from "../../protocol";
@@ -363,6 +365,10 @@ function CheckView(props: { result: AutonCheckResult; onPlayLog: (path: string) 
           {when(result.about.created)} · {result.robot} · {result.program}
           {Object.entries(result.env ?? {}).map(([key, value]) => ` · ${key}=${value}`)}
         </span>
+        <span className="spacer" />
+        <FileLink className="button" href={file("report.md")} name="report.md" title="The check's report, as vexsim calibration check-auton writes it" testid="check-report">
+          report.md
+        </FileLink>
       </header>
       <div className={`verdict ${result.passed ? "good" : "bad"}`} data-testid="check-verdict">
         <strong>
@@ -412,12 +418,37 @@ function CheckView(props: { result: AutonCheckResult; onPlayLog: (path: string) 
           ))}
         </tbody>
       </table>
-      {result.sim_end && (
-        <p className="muted small">
-          The simulated runs ended at {figure(result.sim_end[0])}, {figure(result.sim_end[1])} in, {figure(result.sim_end[2])}° (their mean
-          {result.sim_spread ? `; up to ${result.sim_spread[0].toFixed(1)} in and ${result.sim_spread[1].toFixed(1)}° apart` : ""}).
-        </p>
+      {result.sims.length > 0 && (
+        <table className="data compact" data-testid="check-sims">
+          <thead>
+            <tr>
+              <th>Simulated run</th>
+              <th className="num">Ended at</th>
+            </tr>
+          </thead>
+          <tbody>
+            {result.sims.map((sim) => (
+              <tr key={sim.seed}>
+                <td>seed {sim.seed}</td>
+                <td className="num">{poseText(sim.end)}</td>
+              </tr>
+            ))}
+            {result.sim_end && (
+              <tr>
+                <td>
+                  <i>the seeds' mean</i>
+                </td>
+                <td className="num">{poseText(result.sim_end)}</td>
+              </tr>
+            )}
+          </tbody>
+        </table>
       )}
+      {checkLines(result).map((line, i) => (
+        <p key={i} className="muted small" data-testid="check-line">
+          {line}
+        </p>
+      ))}
       {result.plots.length === 0 && <NeedsMatplotlib what="The plots" then="check it again" />}
       <div className="report-plots">
         {result.plots.map((name) => (

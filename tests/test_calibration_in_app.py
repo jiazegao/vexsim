@@ -380,3 +380,59 @@ def test_the_cards_logs_are_listed_and_copied_in(client, workspace, tmp_path, mo
         refused = client.post("/api/calibration/card", json=request)
         assert refused.status_code == 422 and says in refused.json()["error"], refused.text
     assert not (tmp_path / "outside").exists()
+
+
+# --- a session fitted with the command, seen in the app -------------------------------------
+
+
+def test_a_session_fitted_with_the_command_shows_in_the_app_and_applies(
+    workspace, monkeypatch, capsys
+):
+    from vexsim.calibration import session_fit
+    from vexsim.calibration.session import Run, Session
+    from vexsim.cli import main
+    from vexsim.config import load_robot
+
+    robot = workspace / ROBOT
+    config = load_robot(robot)
+    folder = workspace / "calibration" / "2026-11-07"
+    run = Run("vexsim_0001_push.csv", "push", 1, "push", 0, "finished", "good", True)
+    Session(folder, config.name, [run]).save()
+    value = session_fit.Value("wheel.omni.rolling_resistance", 0.004, 0.006, 0.0001, 0.0005)
+    step = session_fit.Step("Push: the wheels' rolling", [value], runs=[run.file])
+    found = session_fit.Calibration(config.name, folder, [step], config, {}, {}, {}, {})
+    monkeypatch.setattr(session_fit, "calibrate", lambda *args, **kwargs: found)
+    assert main(["calibrate", str(robot), str(folder)]) == 0  # (a terminal's fit: no --apply)
+    assert "1 change(s) to write" in capsys.readouterr().out
+    assert {"report.md", "changes.yaml", "report.json"} <= {
+        p.name for p in (folder / "report").iterdir()
+    }
+    with serve(workspace) as client:
+        session = "calibration/2026-11-07"
+        state = client.get("/api/calibration/session", params={"path": session, "robot": ROBOT})
+        report = state.json()["report"]
+        assert report["robot_file"] == ROBOT  # (the command's full path, as the workspace names it)
+        location = 'overrides["wheel.omni.rolling_resistance"]'
+        assert [(c["location"], c["value"]) for c in report["changes"]] == [(location, 0.006)]
+        text = robot.read_text(encoding="utf-8")
+        applied = client.post("/api/calibration/apply", json={"session": session, "text": text})
+        assert applied.status_code == 200 and applied.json()["changes"] == 1
+        assert "wheel.omni.rolling_resistance: 0.006" in applied.json()["text"]
+        for name, says in (("report.md", "# "), ("changes.yaml", location)):
+            served = client.get(
+                "/api/calibration/file", params={"path": f"{session}/report/{name}"}
+            )
+            assert served.status_code == 200 and says in served.text, name
+
+
+def test_a_checks_report_downloads_from_its_result(client, workspace):
+    from vexsim.app import results
+
+    store = results.results_root(workspace, "checks")
+    result_id, folder = results.new_result(store)
+    (folder / "report.md").write_text("# Autonomous check: left40\n", encoding="utf-8")
+    results.write_result(folder, "checks", "left40 against 1 real run", "passes", {})
+    served = client.get(f"/api/results/checks/{result_id}/files/report.md")
+    assert served.status_code == 200 and served.text == "# Autonomous check: left40\n"
+    assert served.headers["content-type"].startswith("text/markdown")
+    assert 'attachment; filename="report.md"' in served.headers["content-disposition"]
