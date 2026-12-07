@@ -251,10 +251,11 @@ export function useRuns(deps: {
     }
   };
 
-  /** A benchmark's worst case on the field, with its scenario's robot and field. */
-  const watchWorstCase = async (result: string, file: string, robot: string, field: string) => {
+  /** A benchmark's worst case on the field, with its scenario's robot and field (`folder`: a
+   * benchmark run at a terminal, `result` being its folder). */
+  const watchWorstCase = async (result: string, file: string, robot: string, field: string, folder = false) => {
     try {
-      const next = await openWorstCase(result, file, robot, field);
+      const next = await openWorstCase(result, file, robot, field, folder);
       video?.cancel();
       if (await leaveSession()) loadRuns();
       setForm((current) => ({ ...current, config: "", robot, field }));

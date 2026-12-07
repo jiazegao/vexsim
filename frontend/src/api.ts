@@ -5,6 +5,10 @@
 
 import type {
   AppInfo,
+  BenchCompareRequest,
+  BenchComparison,
+  BenchFolder,
+  BenchResult,
   CalibrationProgram,
   CalibrationSessionState,
   CalibrationSetup,
@@ -177,6 +181,21 @@ export const api = {
   resultFileUrl: (kind: ResultKind, id: string, name: string) => withToken(`/api/results/${kind}/${path(id)}/files/${path(name)}`),
   benchReplay: (id: string, file: string) => request<Replay>(`/api/results/bench/${path(id)}/replay`, post({ file })),
   scenario: (scenario: string) => orProblem<ScenarioInfo>(`/api/bench/scenario?path=${encodeURIComponent(scenario)}`, { method: "GET" }),
+  /** The folder's benchmarks run at a terminal (vexsim bench --out), newest first. */
+  benchFolders: () => request<BenchFolder[]>("/api/bench/folders"),
+  /** One of them, as the page shows a saved one. */
+  benchFolder: (folder: string) => request<BenchResult>(`/api/bench/folder?path=${encodeURIComponent(folder)}`),
+  /** A file of a benchmark's folder (its report, a CSV), to open or download. */
+  benchFileUrl: (file: string) => withToken(`/api/bench/file?path=${encodeURIComponent(file)}`),
+  /** A worst case of a benchmark in a folder, drawn with its scenario's robot (an Error that
+   * says why it can't be: no robot to draw it with, say). */
+  async benchFolderReplay(folder: string, file: string): Promise<Replay> {
+    const found = await orProblem<Replay>("/api/bench/replay", post({ folder, file }));
+    if ("problem" in found) throw new Error(found.problem.error);
+    return found.ok;
+  },
+  /** Two benchmarks compared, paired by seed, as vexsim bench compare does. */
+  compareBench: (compare: BenchCompareRequest) => request<BenchComparison[]>("/api/bench/compare", post(compare)),
   sweeps: () => request<SweepsFile>("/api/sweeps"),
   saveSweeps: (sweeps: Sweep[]) => request<SweepsFile>("/api/sweeps", { method: "PUT", body: JSON.stringify({ sweeps }) }),
   calibrationSetup: (robot: string) => orProblem<CalibrationSetup>(`/api/calibrate/parameters?robot=${encodeURIComponent(robot)}`, { method: "GET" }),

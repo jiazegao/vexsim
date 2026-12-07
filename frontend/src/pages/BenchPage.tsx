@@ -1,24 +1,23 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "../api";
-import { comboLabel, ecdfCharts, finalError, meanP95, percent, summaryOf, xUnitOf } from "../bench";
+import { comboLabel, ecdfCharts, endingNotes, finalError, meanP95, percent, summaryOf, xUnitOf } from "../bench";
 import { FileLink } from "../components/FileLink";
-import { JobStatus, ProblemBox, ResultList } from "../components/JobPanel";
+import { JobLog, JobStatus, ProblemBox, ResultList } from "../components/JobPanel";
 import { LineChart } from "../components/LineChart";
 import { openInBrowser } from "../host";
 import { isActive, latest, useJob } from "../jobs";
 import { fixed } from "../pose";
-import type { BenchResult, ResultAbout, RunProblem, ScenarioInfo, WorkspaceInfo } from "../protocol";
-import { when } from "../recording";
+import type { BenchFolder, BenchResult, ResultAbout, RunProblem, ScenarioInfo, WorkspaceInfo } from "../protocol";
+import { assumed, when } from "../recording";
+import { ComparePanel } from "./bench/ComparePanel";
+
+type WatchWorstCase = (result: string, file: string, robot: string, field: string, folder?: boolean) => Promise<void>;
 
 /** `vexsim bench`: a scenario run for many seeds with each localizer and controller it
- * compares; how often each combination succeeds and how well, and each one's worst trial
- * to watch on the field. */
-export function BenchPage(props: {
-  workspace: WorkspaceInfo | null;
-  scenario: string;
-  onScenario: (path: string) => void;
-  onWorstCase: (result: string, file: string, robot: string, field: string) => Promise<void>;
-}) {
+ * compares; how often each combination succeeds and how well, how its trials ended, and each
+ * one's worst trial to watch on the field. The benchmarks run here are kept (and those run at a
+ * terminal into the folder are listed); `vexsim bench compare` compares two of them. */
+export function BenchPage(props: { workspace: WorkspaceInfo | null; scenario: string; onScenario: (path: string) => void; onWorstCase: WatchWorstCase }) {
   const scenarios = useMemo(() => props.workspace?.items.filter((i) => i.kind === "scenario") ?? [], [props.workspace]);
   const path = props.scenario || scenarios[0]?.path || "";
   const { onScenario } = props;
@@ -35,6 +34,7 @@ export function BenchPage(props: {
   const [worst, setWorst] = useState(true);
   const [problem, setProblem] = useState<RunProblem | null>(null);
   const [saved, setSaved] = useState<ResultAbout[]>([]);
+  const [folders, setFolders] = useState<BenchFolder[]>([]);
   const [shown, setShown] = useState<BenchResult | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -44,14 +44,29 @@ export function BenchPage(props: {
       .then(setSaved)
       .catch(() => {});
   }, []);
-  const open = useCallback(async (id: string) => {
+  const open = useCallback(async (id: string, folder = false) => {
     try {
-      setShown(await api.result<BenchResult>("bench", id));
+      setShown(folder ? await api.benchFolder(id) : await api.result<BenchResult>("bench", id));
       setLoadError(null);
     } catch (error) {
       setLoadError(`Couldn't open that benchmark: ${(error as Error).message}`);
     }
   }, []);
+  // the benchmarks run at a terminal into the folder: looked for again as the folder changes
+  useEffect(() => {
+    api
+      .benchFolders()
+      .then(setFolders)
+      .catch(() => {});
+  }, [props.workspace]);
+  const keep = async (about: ResultAbout, kept: boolean) => {
+    try {
+      const changed = await api.keepResult("bench", about.id, kept);
+      setSaved((list) => list.map((a) => (a.id === changed.id ? changed : a)));
+    } catch (error) {
+      setLoadError(`Couldn't keep that benchmark: ${(error as Error).message}`);
+    }
+  };
   const job = useJob((ended) => {
     loadSaved();
     if (ended.state === "succeeded" && typeof ended.result?.id === "string") open(ended.result.id);
@@ -125,7 +140,7 @@ export function BenchPage(props: {
         <h1>Bench</h1>
         <p className="muted">
           Run a scenario for many seeds with each localizer and controller it compares. Same as <code>vexsim bench</code>; results are kept in{" "}
-          <code>.vexsim/bench/</code>.
+          <code>.vexsim/bench/</code>. Compare two, paired by seed, as <code>vexsim bench compare</code> does.
         </p>
       </header>
       <div className="page-split">
@@ -221,23 +236,33 @@ export function BenchPage(props: {
               </div>
             )}
             {problem && <ProblemBox problem={problem} />}
-            {job.job && job.job.state !== "succeeded" && <JobStatus job={job.job} onCancel={job.cancel} unit="trials" />}
+            {job.job && (job.job.state !== "succeeded" ? <JobStatus job={job.job} onCancel={job.cancel} unit="trials" /> : <JobLog job={job.job} />)}
           </section>
           {loadError && <ProblemBox problem={{ error: loadError, issues: [] }} />}
           {shown && <BenchView result={shown} onWorstCase={props.onWorstCase} />}
+          <ComparePanel saved={saved} folders={folders} shown={shown} />
         </div>
         <aside className="page-side card">
           <h2>Benchmarks</h2>
           <ResultList
             results={saved}
-            shown={shown?.about.id ?? null}
+            shown={shown && !shown.folder ? shown.about.id : null}
             onOpen={(about) => open(about.id)}
+            onKeep={keep}
             onDelete={async (about) => {
               await api.deleteResult("bench", about.id).catch(() => {});
-              if (shown?.about.id === about.id) setShown(null);
+              if (shown?.about.id === about.id && !shown.folder) setShown(null);
               loadSaved();
             }}
-            empty="Benchmarks you run are kept here."
+            empty="Benchmarks you run are kept here: the newest 20, and any you keep."
+          />
+          <h3>In the folder</h3>
+          <ResultList
+            results={folders.map((f) => ({ id: f.path, kind: "bench", title: f.title, created: f.created, summary: `${f.path} · ${f.summary}` }))}
+            shown={shown?.folder ?? null}
+            onOpen={(about) => open(about.id, true)}
+            empty="A benchmark run at a terminal into this folder (vexsim bench --out) is listed here."
+            testid="bench-folders"
           />
         </aside>
       </div>
@@ -245,19 +270,25 @@ export function BenchPage(props: {
   );
 }
 
-function BenchView(props: { result: BenchResult; onWorstCase: (result: string, file: string, robot: string, field: string) => Promise<void> }) {
+function BenchView(props: { result: BenchResult; onWorstCase: WatchWorstCase }) {
   const { result } = props;
   const charts = useMemo(() => ecdfCharts(result), [result]);
   const final = finalError(result); // a turn's is its heading
+  const notes = useMemo(() => endingNotes(result.summary), [result]);
   const [watching, setWatching] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
-  const file = (name: string) => api.resultFileUrl("bench", result.about.id, name);
+  // a benchmark run at a terminal: its files are its folder's
+  const { folder } = result;
+  const file = (name: string) => (folder ? api.benchFileUrl(`${folder}/${name}`) : api.resultFileUrl("bench", result.about.id, name));
+  const robot = result.scenario.robot;
+  const assumptions = assumed(result);
   return (
     <section className="card" data-testid="bench-result">
       <header className="result-head">
         <h2>{result.about.title}</h2>
         <span className="muted small">
-          {when(result.about.created)} · {result.about.summary}
+          {when(result.about.created)} · {folder ? `${folder} · ` : ""}
+          {result.about.summary}
         </span>
         <span className="spacer" />
         {result.report && (
@@ -275,13 +306,23 @@ function BenchView(props: { result: BenchResult; onWorstCase: (result: string, f
           </a>
         )}
         {result.files
-          .filter((name) => name.endsWith(".csv") && !name.startsWith("worst_"))
+          .filter((name) => (name.endsWith(".csv") && !name.startsWith("worst_")) || name.endsWith(".json"))
           .map((name) => (
-            <FileLink key={name} className="button" href={file(name)} name={name}>
+            <FileLink key={name} className="button" href={file(name)} name={name} title={name === "bench.json" ? "How its trials were run, for vexsim bench compare" : undefined}>
               {name}
             </FileLink>
           ))}
       </header>
+      {assumptions && (
+        <p className="muted small" data-testid="bench-assumes">
+          {assumptions}
+        </p>
+      )}
+      {!result.report && (
+        <p className="muted small" data-testid="needs-matplotlib">
+          No report: its charts need matplotlib, <code>python -m pip install -e ".[viz]"</code> in the vexsim folder, then run the benchmark again.
+        </p>
+      )}
       <table className="data" data-testid="bench-summary">
         <thead>
           <tr>
@@ -319,6 +360,16 @@ function BenchView(props: { result: BenchResult; onWorstCase: (result: string, f
           })}
         </tbody>
       </table>
+      {notes.length > 0 && (
+        <div className="small bench-endings" data-testid="bench-endings">
+          How the trials ended:
+          <ul>
+            {notes.map((note) => (
+              <li key={note}>{note}</li>
+            ))}
+          </ul>
+        </div>
+      )}
       <p className="muted small">
         Errors are the mean / the 95th percentile over {result.seeds} seeds. The charts show, for each value, the share of trials that did at
         least that well: further left and higher is better.
@@ -342,11 +393,12 @@ function BenchView(props: { result: BenchResult; onWorstCase: (result: string, f
                   <button
                     type="button"
                     className="small"
-                    disabled={watching !== null}
+                    disabled={watching !== null || !robot}
+                    title={robot ? undefined : `Its scenario (${result.scenario.path || "not named"}) isn't in this folder: there's no robot to draw it with`}
                     onClick={async () => {
                       setWatching(key);
                       try {
-                        await props.onWorstCase(result.about.id, w.file, result.scenario.robot, result.scenario.field ?? "");
+                        await props.onWorstCase(folder ?? result.about.id, w.file, robot, result.scenario.field ?? "", !!folder);
                       } finally {
                         setWatching(null);
                       }
