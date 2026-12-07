@@ -9,6 +9,8 @@ import { fixed } from "../../pose";
 import type { CalibrationResult, FitParameter, FittedDrive, ResultAbout, RoutinePlan, RunProblem, WorkspaceInfo } from "../../protocol";
 import { when } from "../../recording";
 import { runFileLabel } from "../../runfiles";
+import { CardImport } from "./CardImport";
+import { RunLogPicker } from "./RunLogPicker";
 import { WorkersField } from "./WorkersField";
 
 /** The quick fit, from one run (`vexsim calibration-routine` and `vexsim calibrate ROBOT LOG`):
@@ -23,6 +25,7 @@ export function QuickFit(props: {
   project: string;
   onProject: (path: string) => void;
   onApply: (robot: string, values: Record<string, number>) => Promise<void>;
+  onRescan: () => void;
 }) {
   const items = props.workspace?.items ?? [];
   const robots = useMemo(() => items.filter((i) => i.kind === "robot" && !i.problem), [items]);
@@ -221,8 +224,9 @@ export function QuickFit(props: {
                     and upload the project, and run autonomous with the robot on open floor.
                   </li>
                   <li>
-                    Copy <code>/usd/vexsim_log.csv</code> from the SD card into this workspace, or save the terminal's output to a <code>.txt</code>{" "}
-                    file here (the log is printed there too). Then fit it below.
+                    Its log is on the SD card as <code>/usd/vexsim_0001_calibration.csv</code>, numbered up from there, a run each: bring it in below
+                    with <i>Import from the card</i>. Without a card, save the terminal's output to a <code>.txt</code> file here (the log is printed
+                    there). Then fit it below.
                   </li>
                 </ol>
               </>
@@ -249,6 +253,15 @@ export function QuickFit(props: {
               </label>
               <WorkersField value={workers} onChange={setWorkers} testid="calibrate-workers" />
             </div>
+            <CardImport
+              folder="calibration/quick"
+              testid="fit-card"
+              onImported={(paths) => {
+                if (paths[0]) props.onLog(paths[0]);
+                props.onRescan();
+              }}
+            />
+            <RunLogPicker onPick={props.onLog} />
             <fieldset className="choices" disabled={compareOnly}>
               <legend>Parameters to fit (values now)</legend>
               {[...parameters, ...others.filter((o) => added.includes(o.name))].map((p) => (

@@ -1837,6 +1837,31 @@ export interface SessionCollected {
   state: CalibrationSessionState;
 }
 
+export interface CardLog {
+  name: string;
+  detail: string;
+  size: number;
+  modified: number;
+}
+
+/** The brain's SD card in this computer, and vexsim's logs on it (`GET /api/calibration/card`). */
+export interface CardLogs {
+  card: string | null;
+  logs: CardLog[];
+}
+
+export interface CardImportRequest {
+  names: string[];
+  folder: string;
+}
+
+/** The card's logs copied into the workspace (`POST /api/calibration/card`). */
+export interface CardImported {
+  card: string;
+  copied: string[];
+  there: string[];
+}
+
 export interface SessionUseRequest {
   session: string;
   file: string;

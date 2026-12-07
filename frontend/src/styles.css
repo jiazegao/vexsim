@@ -3444,6 +3444,26 @@ details.practice summary {
   font-weight: 600;
 }
 
+details.card-import {
+  border: 1px dashed var(--border);
+  border-radius: 6px;
+  padding: 6px 10px;
+}
+
+details.card-import[open] {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+details.card-import summary {
+  cursor: pointer;
+}
+
+details.card-import p {
+  margin: 0;
+}
+
 fieldset.choices.stack {
   flex-direction: column;
   flex-wrap: nowrap;

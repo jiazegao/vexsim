@@ -71,7 +71,7 @@ export function CalibratePage(props: {
         />
       </div>
       <div hidden={tab !== "check"}>
-        <AutonCheck workspace={props.workspace} robot={props.robot} onRobot={props.onRobot} onPlayLog={props.onPlayLog} />
+        <AutonCheck workspace={props.workspace} robot={props.robot} onRobot={props.onRobot} onPlayLog={props.onPlayLog} onRescan={props.onRescan} />
       </div>
       <div hidden={tab !== "quick"}>
         <QuickFit
@@ -83,6 +83,7 @@ export function CalibratePage(props: {
           project={props.project}
           onProject={props.onProject}
           onApply={props.onApply}
+          onRescan={props.onRescan}
         />
       </div>
     </div>

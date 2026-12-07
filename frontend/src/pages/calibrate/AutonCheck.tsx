@@ -6,6 +6,7 @@ import { isActive, latest, useJob } from "../../jobs";
 import type { AutonCheckResult, EndFound, PassMarks, ProjectRoutines, ResultAbout, RunProblem, WorkspaceInfo } from "../../protocol";
 import { when } from "../../recording";
 import { parseEnv } from "../../runform";
+import { CardImport } from "./CardImport";
 import { LoggerBox } from "./LoggerBox";
 import { figure, NeedsMatplotlib } from "./SessionPanel";
 import { WorkersField } from "./WorkersField";
@@ -67,7 +68,7 @@ function EndInput(props: { robot: string; field: string; log: string; value: str
 
 /** The autonomous check (`vexsim calibration check-auton`): a routine's real runs, their ends
  * measured with tape, against the same routine in the calibrated simulator, at the team's pass marks. */
-export function AutonCheck(props: { workspace: WorkspaceInfo | null; robot: string; onRobot: (path: string) => void; onPlayLog: (path: string) => void }) {
+export function AutonCheck(props: { workspace: WorkspaceInfo | null; robot: string; onRobot: (path: string) => void; onPlayLog: (path: string) => void; onRescan: () => void }) {
   const items = props.workspace?.items ?? [];
   const robots = useMemo(() => items.filter((i) => i.kind === "robot" && !i.problem), [items]);
   const fields = useMemo(() => items.filter((i) => i.kind === "field" && !i.problem), [items]);
@@ -283,7 +284,7 @@ export function AutonCheck(props: { workspace: WorkspaceInfo | null; robot: stri
             </label>
           </div>
           {logs.length === 0 ? (
-            <p className="muted">No routine's robot logs in this workspace yet: copy them from the brain's card into it (they're listed under Robot logs).</p>
+            <p className="muted">No routine's robot logs in this workspace yet: import them from the brain's card, below (they're listed under Robot logs).</p>
           ) : (
             <fieldset className="choices stack">
               <legend>Its logs (one routine's)</legend>
@@ -301,6 +302,14 @@ export function AutonCheck(props: { workspace: WorkspaceInfo | null; robot: stri
               })}
             </fieldset>
           )}
+          <CardImport
+            folder="calibration/auton"
+            testid="check-card"
+            onImported={(paths) => {
+              setChosen(paths);
+              props.onRescan();
+            }}
+          />
           <div className="form-row">
             <label className="field narrow-ish">
               <span>Simulated runs</span>

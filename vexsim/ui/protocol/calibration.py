@@ -288,6 +288,34 @@ class SessionCollected(_Message):
     state: CalibrationSessionState
 
 
+class CardLog(_Message):
+    name: str  # vexsim_0001_left_40.csv
+    detail: str  # what it is ("robot log: Left 40", "calibration log: push, run 2")
+    size: int  # bytes
+    modified: float  # when it was written (s since 1970)
+
+
+class CardLogs(_Message):
+    """The brain's SD card in this computer, and vexsim's logs on it
+    (``GET /api/calibration/card``)."""
+
+    card: str | None  # where it is (E:\, /Volumes/NO NAME); None: none with vexsim's logs found
+    logs: list[CardLog]
+
+
+class CardImportRequest(_Message):
+    names: Annotated[list[str], Field(min_length=1)]  # logs on the card, by name
+    folder: str  # where they go, in the workspace (made if it isn't there)
+
+
+class CardImported(_Message):
+    """The card's logs copied into the workspace (``POST /api/calibration/card``)."""
+
+    card: str
+    copied: list[str]  # each, as the workspace names it
+    there: list[str]  # those in the folder already, the same
+
+
 class SessionUseRequest(_Message):
     session: str
     file: str

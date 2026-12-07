@@ -318,3 +318,65 @@ def test_the_program_is_written_over_another_programs_main_only_when_asked(clien
     assert job["state"] == "succeeded", job["error"]
     program = client.get("/api/calibration/program", params={"folder": "calibration/team"}).json()
     assert program["written"] and not program["other_main"]
+
+
+# --- logs from the card -----------------------------------------------------------------------
+
+
+def card_log(path: Path, name: str, rows: int = 20) -> Path:
+    """A routine's log as vexsim's logger saves it on the card."""
+    lines = ["# vexsim-log: 2", f"# name: {name}", "time_ms,battery_mv,pose_odom_x_in"]
+    lines += [f"{10 * k},12800,{k * 0.5}" for k in range(rows)]
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path
+
+
+def test_the_cards_logs_are_listed_and_copied_in(client, workspace, tmp_path, monkeypatch):
+    from vexsim.calibration import session
+
+    monkeypatch.setattr(session, "find_card", lambda: None)
+    assert client.get("/api/calibration/card").json() == {"card": None, "logs": []}
+    refused = client.post("/api/calibration/card", json={"names": ["x.csv"], "folder": "auton"})
+    assert refused.status_code == 422 and "no SD card" in refused.json()["error"]
+
+    card = tmp_path / "card"
+    card.mkdir()
+    card_log(card / "vexsim_0001_left_40.csv", "Left 40")
+    card_log(card / "vexsim_0002_left_40.csv", "Left 40", rows=30)
+    (card / "notes.txt").write_text("not a log\n")
+    monkeypatch.setattr(session, "find_card", lambda: card)
+    found = client.get("/api/calibration/card").json()
+    assert found["card"] == str(card)
+    assert [(log["name"], log["detail"]) for log in found["logs"]] == [
+        ("vexsim_0001_left_40.csv", "robot log: Left 40"),
+        ("vexsim_0002_left_40.csv", "robot log: Left 40"),
+    ]
+    names = ["vexsim_0001_left_40.csv", "vexsim_0002_left_40.csv"]
+    copied = client.post(
+        "/api/calibration/card", json={"names": names, "folder": "calibration/auton"}
+    ).json()
+    assert copied["copied"] == [f"calibration/auton/{n}" for n in names] and not copied["there"]
+    assert (workspace / "calibration/auton/vexsim_0002_left_40.csv").read_bytes() == (
+        card / "vexsim_0002_left_40.csv"
+    ).read_bytes()
+    # again: there already; another card's log of the same name goes beside it
+    card_log(card / "vexsim_0001_left_40.csv", "Left 40", rows=40)
+    again = client.post(
+        "/api/calibration/card", json={"names": names, "folder": "calibration/auton"}
+    ).json()
+    assert again["copied"] == ["calibration/auton/vexsim_0001_left_40-2.csv"]
+    assert again["there"] == ["calibration/auton/vexsim_0002_left_40.csv"]
+    items = {
+        i["path"] for i in client.get("/api/workspace", params={"fresh": True}).json()["items"]
+    }
+    assert "calibration/auton/vexsim_0001_left_40-2.csv" in items  # a robot log, to pick
+
+    for request, says in (
+        ({"names": ["notes.txt"], "folder": "auton"}, "isn't one of the card's logs"),
+        ({"names": ["../../etc/passwd"], "folder": "auton"}, "isn't one of the card's logs"),
+        ({"names": names, "folder": "../outside"}, "outside the workspace"),
+        ({"names": names, "folder": "."}, "isn't a folder of its own"),
+    ):
+        refused = client.post("/api/calibration/card", json=request)
+        assert refused.status_code == 422 and says in refused.json()["error"], refused.text
+    assert not (tmp_path / "outside").exists()

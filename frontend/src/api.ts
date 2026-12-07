@@ -8,6 +8,8 @@ import type {
   CalibrationProgram,
   CalibrationSessionState,
   CalibrationSetup,
+  CardImported,
+  CardLogs,
   ConfigCheck,
   ConfigEdit,
   ConfigFile,
@@ -217,6 +219,10 @@ export const api = {
   /** The calibration logs on the brain's card (folder null) or in a folder, into the session. */
   collectSession: (session: string, folder: string | null, robot: string) =>
     orProblem<SessionCollected>(`/api/calibration/collect${robot ? `?robot=${encodeURIComponent(robot)}` : ""}`, post({ session, folder })),
+  /** The brain's SD card in this computer, and vexsim's logs on it. */
+  card: () => request<CardLogs>("/api/calibration/card"),
+  /** Copy the card's logs named into a folder of the workspace. */
+  importFromCard: (names: string[], folder: string) => orProblem<CardImported>("/api/calibration/card", post({ names, folder })),
   /** Leave a run out of the fit, or put it back. */
   setRunUse: (session: string, file: string, use: boolean, robot: string) =>
     orProblem<CalibrationSessionState>(`/api/calibration/use${robot ? `?robot=${encodeURIComponent(robot)}` : ""}`, post({ session, file, use })),

@@ -15,6 +15,9 @@ from vexsim.ui.protocol import (
     CalibrationProgram,
     CalibrationSessionState,
     CalibrationSetup,
+    CardImported,
+    CardImportRequest,
+    CardLogs,
     EndFound,
     EndRequest,
     LoggerRequest,
@@ -119,6 +122,29 @@ def add_session(app: FastAPI, server: UIServer) -> None:
         except (OSError, ValueError) as exc:
             return _detail(exc)
         return SessionCollected(**found, state=state)
+
+    @app.get("/api/calibration/card")
+    def calibration_card() -> CardLogs:
+        """The brain's SD card in this computer, and vexsim's logs on it: a routine's for the
+        autonomous check, the quick fit's routine's."""
+        from vexsim.app.calsession import card_state
+
+        return CardLogs.model_validate(card_state(server.workspace.root))
+
+    @app.post("/api/calibration/card", responses={422: {"model": RunProblem}})
+    def import_from_card(request: CardImportRequest):
+        """The card's logs named, copied into a folder of the workspace (by name: the browser
+        names no file outside it)."""
+        from vexsim.app.calsession import import_card_logs
+
+        try:
+            folder = server.workspace.path(request.folder)
+            if folder == server.workspace.root or folder.is_file():
+                raise ValueError(f"{request.folder or '.'} isn't a folder of its own")
+            found = import_card_logs(server.workspace.root, folder, request.names)
+        except (OSError, ValueError) as exc:
+            return _detail(exc)
+        return CardImported.model_validate(found)
 
     @app.post("/api/calibration/use", responses={422: {"model": RunProblem}})
     def calibration_use(request: SessionUseRequest, robot: str | None = None):

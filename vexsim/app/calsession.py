@@ -9,7 +9,9 @@ tools (``vexsim calibration program``, ``collect``, ``check-auton`` and ``vexsim
                                vexsim, on the robot as a real one is (``student.unlike``), its
                                logs collected into a session marked as practice
     collecting                 ``collect_logs`` (from the card, or a folder), ``usb_job`` (over
-                               USB, until stopped), ``set_use`` (a run left out, or back in)
+                               USB, until stopped), ``set_use`` (a run left out, or back in);
+                               ``card_state`` and ``import_card_logs``: a routine's logs from
+                               the card, for the check and the quick fit
     each run's result          ``session_state``: the session's runs, each with a line of what
                                it measured (as the brain's screen said), and its latest fit
     the fit                    ``fit_job``: the session fitted, its report written, and
@@ -322,6 +324,64 @@ def collect_logs(folder: Path, source: Path | None) -> dict:
     said: list[str] = []
     added = collect(session, logs, say=said.append)
     return {"card": str(card), "added": len(added), "messages": said}
+
+
+def card_state(root: Path) -> dict:
+    """``CardLogs``: the brain's SD card in this computer (as collecting finds it) and vexsim's
+    logs on it, each with what it is, as the workspace's list would say (a routine's log by its
+    name, a calibration program's test, the quick fit's routine)."""
+    from vexsim.app.workspace import Workspace
+    from vexsim.calibration.session import card_logs, find_card
+
+    card = find_card()
+    if card is None:
+        return {"card": None, "logs": []}
+    workspace = Workspace(root)
+    logs = []
+    for path in card_logs(card):
+        item = workspace.classify(path)
+        stat = path.stat()
+        logs.append(
+            {
+                "name": path.name,
+                "detail": item.detail if item is not None else "",
+                "size": stat.st_size,
+                "modified": stat.st_mtime,
+            }
+        )
+    return {"card": str(card), "logs": logs}
+
+
+def import_card_logs(root: Path, folder: Path, names: list[str]) -> dict:
+    """``CardImported``: the card's logs named copied into ``folder`` of the workspace (made if
+    it isn't there), each by its own name; one there already, the same, isn't copied again,
+    and one of the same name that's another log is kept, the new one beside it (-2, -3...:
+    each card numbers its logs from 1)."""
+    from vexsim.calibration.session import card_logs, find_card
+
+    card = find_card()
+    if card is None:
+        raise ValueError(
+            "no SD card with vexsim's logs found: put the brain's card in this computer"
+        )
+    on_card = {path.name: path for path in card_logs(card)}
+    for name in names:
+        if name not in on_card:
+            raise ValueError(f"{name} isn't one of the card's logs")
+    folder.mkdir(parents=True, exist_ok=True)
+    copied, there = [], []
+    for name in dict.fromkeys(names):
+        source = on_card[name]
+        data = source.read_bytes()
+        target, n = folder / name, 2
+        while target.is_file() and target.read_bytes() != data:
+            target, n = folder / f"{source.stem}-{n}{source.suffix}", n + 1
+        if target.is_file():
+            there.append(_relative(root, target))
+            continue
+        target.write_bytes(data)
+        copied.append(_relative(root, target))
+    return {"card": str(card), "copied": copied, "there": there}
 
 
 def usb_job(params: dict, report: Report) -> dict:

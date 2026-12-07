@@ -193,3 +193,68 @@ test("fits a session with the workers asked for", async ({ page }) => {
   await page.getByTestId("session-fit-run").click();
   await expect.poll(async () => (await newest(page, "calibration_fit"))?.params.workers).toBe(2);
 });
+
+test("fits a recorded run's robot log, and looks for the brain's card", async ({ page }) => {
+  test.setTimeout(3 * MINUTE);
+  // a run of the tour that logs its robot's sensors, as a real robot's logger does
+  await page.getByTestId("config").selectOption("Tour (Python)");
+  await page.locator("details.more:not(.settings) summary").click();
+  await page.getByTestId("robot-log").check();
+  await page.locator(".controls .speed select").selectOption("0");
+  await page.getByTestId("run").click();
+  await expect(page.getByTestId("shown-run")).toHaveText("Tour (Python)", { timeout: 2 * MINUTE });
+  const id = ((await (await page.request.get("/api/runs")).json()) as { id: string }[])[0].id;
+
+  // the quick fit picks it from the runs
+  await page.getByTestId("page-calibrate").click();
+  await page.getByTestId("calibrate-tab-quick").click();
+  const picker = page.getByTestId("run-logs");
+  await picker.locator("summary").click();
+  await picker.getByTestId("run-logs-run").selectOption(id);
+  await expect(picker.getByTestId("run-logs-log")).toHaveValue(`.vexsim/runs/${id}/robot_log.csv`);
+  await picker.getByTestId("run-logs-use").click();
+  await expect(page.getByTestId("calibrate-log")).toHaveValue(`.vexsim/runs/${id}/robot_log.csv`);
+
+  // the card, from the quick fit and the check: none in this computer, or one with vexsim's logs
+  for (const [tab, testid] of [
+    ["quick", "fit-card"],
+    ["check", "check-card"],
+  ]) {
+    await page.getByTestId(`calibrate-tab-${tab}`).click();
+    const card = page.getByTestId(testid);
+    await card.locator("summary").click();
+    await expect(card.getByTestId("card-says")).toHaveText(/^(No SD card with vexsim's logs found: put the brain's card in this computer|The card at )/);
+  }
+});
+
+test("copies the logs picked on the card into the workspace, for the check", async ({ page }) => {
+  // no card in a test's computer: the server's answers stand in for one (tests/test_calibration_in_app.py
+  // checks the server's own, from a folder standing in for the card)
+  const card = "/media/team/VEX";
+  const log = "vexsim_0001_left_40.csv";
+  const folder = `${HERE}/from-card`;
+  await page.route("**/api/calibration/card", async (route) => {
+    if (route.request().method() === "GET") {
+      await route.fulfill({ json: { card, logs: [{ name: log, detail: "robot log: Left 40", size: 2048, modified: Date.now() / 1000 }] } });
+      return;
+    }
+    expect(route.request().postDataJSON()).toEqual({ names: [log], folder });
+    const rows = Array.from({ length: 20 }, (_, i) => `${i * 10},12800,${-60 + i * 0.5},0,90`);
+    write(`${folder}/${log}`, ["# vexsim-log: 2", "# name: Left 40", "time_ms,battery_mv,pose_lemlib_x_in,pose_lemlib_y_in,pose_lemlib_theta_deg", ...rows].join("\n") + "\n");
+    await route.fulfill({ json: { card, copied: [`${folder}/${log}`], there: [] } });
+  });
+  await autonCheck(page);
+  const importer = page.getByTestId("check-card");
+  await importer.locator("summary").click();
+  await expect(importer.getByTestId("card-says")).toHaveText(`The card at ${card}: 1 of vexsim's logs.`);
+  await expect(importer.getByTestId("card-copy")).toBeDisabled();
+  await importer.getByLabel(log).check();
+  await expect(importer.getByTestId("card-folder")).toHaveValue("calibration/auton");
+  await importer.getByTestId("card-folder").fill(folder);
+  await importer.getByTestId("card-copy").click();
+  await expect(importer.getByTestId("card-copied")).toHaveText(`Copied 1 log into ${folder}.`);
+  // listed with the workspace's logs, picked for the check
+  const picked = page.getByTestId("check-runs").locator(".check-log", { hasText: `${folder}/${log}` });
+  await expect(picked.getByTestId("check-log")).toBeChecked();
+  await expect(picked.getByTestId("check-end")).toBeVisible();
+});
