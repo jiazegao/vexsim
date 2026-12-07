@@ -294,6 +294,7 @@ export interface RouteRun {
   steps: RouteStepEnd[];
   path?: [number, number, number, number][];
   plan?: RoutePlan | null;
+  json_text?: string;
 }
 
 export interface RouteParamInfo {

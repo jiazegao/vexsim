@@ -60,7 +60,7 @@ def cmd_routines(args: argparse.Namespace) -> int:
 
 def cmd_route(args: argparse.Namespace) -> int:
     """``vexsim route check|run FILE``: a route read and checked, or run headless."""
-    from vexsim.app.routes import label, load_route, run_route
+    from vexsim.app.routes import label, load_route, run_json, run_route
     from vexsim.app.runspec import RunError
 
     checked = load_route(args.file)
@@ -111,10 +111,8 @@ def cmd_route(args: argparse.Namespace) -> int:
     except RunError as exc:
         _print_run_error(exc)
         return EXIT_INVALID
-    if args.json:
-        import json
-
-        print(json.dumps(result, indent=2))
+    if args.json:  # (as the app's maker copies or saves it)
+        sys.stdout.write(run_json(result))
         return EXIT_OK if result["error"] is None else EXIT_INVALID
     if result["error"]:
         print(f"error: {result['error']}")

@@ -793,6 +793,34 @@ def test_the_cli_runs_a_route(route_build, in_cache, capsys):
     assert "moveForward(inches=-10, timeout=800, minSpeed=1)" in out
 
 
+def test_the_makers_json_of_a_run_is_what_the_cli_prints_to_the_byte(route_build, in_cache, capsys):
+    """The maker's Copy JSON and Save JSON… give the run as `vexsim route run --json` prints
+    it: the route job's own text of it, as Python writes it (the page's JSON.stringify would
+    write 15.0 as 15), so a team's diff of the two files finds nothing."""
+    pytest.importorskip("fastapi")
+    from fastapi.testclient import TestClient
+
+    from tests.test_pages import TOKEN, finished
+    from vexsim.ui.server import create_app
+
+    route_build()
+    with in_cache():
+        assert main(["route", "run", str(LEFT_START), "--json"]) == 0
+    printed = capsys.readouterr().out
+    assert '\n  "period_s": 15.0,\n' in printed
+    app = create_app(
+        ROOT, token=TOKEN, port=8642, hosts={"testserver"}, origins={"http://testserver"}
+    )
+    with in_cache(), TestClient(app) as client:
+        client.headers["authorization"] = f"Bearer {TOKEN}"
+        route = "examples/pros_projects/1239e_2026-27/routes/left_start.yaml"
+        job = finished(client, {"kind": "route", "route": route})
+    assert job["state"] == "succeeded", job
+    result = dict(job["result"])
+    assert result.pop("json_text") == printed
+    assert result == json.loads(printed)  # (the run the maker shows)
+
+
 def test_the_server_lists_a_projects_routes_and_runs_one(route_build, in_cache):
     pytest.importorskip("fastapi")
     from fastapi.testclient import TestClient

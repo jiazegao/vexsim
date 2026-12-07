@@ -73,9 +73,14 @@ describe("a route's simulated run", () => {
   });
 
   it("is the JSON vexsim route run --json prints, in a file named for the route", () => {
+    // the route job's own text of the run, as Python wrote it: 15.0 stays 15.0
+    const printed = '{\n  "name": "Test",\n  "period_s": 15.0,\n  "label": "turn_to_heading (90\\u00b0)"\n}\n';
+    expect(runJson(run([end(1)], { json_text: printed }))).toBe(printed);
+    // a run no job wrote: as the page has it
     const ran = run([end(1)]);
     expect(JSON.parse(runJson(ran))).toEqual(ran);
     expect(runJson(ran)).toMatch(/^\{\n {2}"name": "Test",\n/);
+    expect(runJson({ ...ran, json_text: "" })).toBe(runJson(ran));
     expect(runFileName("examples/project/routes/left_start.yaml", 0, "")).toBe("left_start-run.json");
     expect(runFileName("routes/left.yaml", 3, "harsh")).toBe("left-run-seed3-harsh.json");
     expect(poseText([-0.04, 12.345, 359.99])).toBe("0.0, 12.3, 360.0");

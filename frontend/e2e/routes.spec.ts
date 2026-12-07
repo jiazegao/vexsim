@@ -366,17 +366,19 @@ test("simulates a route with another seed and noise, and again on demand; shows 
   await expect(rows.first().locator("td").nth(6)).toHaveText(/^-?\d+\.\d, -?\d+\.\d, \d+\.\d$/); // where LemLib put it
   await expect(rows.nth(4).locator("td").nth(4)).toHaveText("0.100"); // the 100 ms wait
 
-  // as JSON, as vexsim route run --json prints it: copied, and saved as a file
+  // as JSON, as vexsim route run --json prints it (15.0 and all): copied, and saved as a file
   await editor.getByTestId("route-run-copy").click();
   await expect(editor.getByTestId("route-notice")).toHaveText("Copied the simulated run as JSON.");
-  const copied = JSON.parse(await page.evaluate(() => navigator.clipboard.readText()));
+  const printed = await page.evaluate(() => navigator.clipboard.readText());
+  expect(printed).toContain('\n  "period_s": 15.0,\n');
+  const copied = JSON.parse(printed);
   expect(copied.name).toBe("Left start");
   expect(copied.steps).toHaveLength(6);
   const download = page.waitForEvent("download");
   await editor.getByTestId("route-run-save").click();
   const saved = await download;
   expect(saved.suggestedFilename()).toBe("left_start-run.json");
-  expect(JSON.parse(readFileSync(await saved.path(), "utf-8"))).toEqual(copied);
+  expect(readFileSync(await saved.path(), "utf-8")).toBe(printed);
 
   // another seed, then ideal sensors: each simulated at once, with them
   let asked = nextJob(page);

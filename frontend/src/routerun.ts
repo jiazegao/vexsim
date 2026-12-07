@@ -77,9 +77,12 @@ export function planText(run: RouteRun, library: Library): string {
   return plan.seconds === null ? "" : `${title}'s plan is its own dry run of the steps, on an ideal drive: ${plan.seconds.toFixed(2)} s of motion.`;
 }
 
-/** The run as `vexsim route run --json` prints it. */
+/** The run as `vexsim route run --json` prints it, to the byte: the route job's own text of it
+ * (Python's, where 15.0 stays 15.0; the page's JSON.stringify would write 15). */
 export function runJson(run: RouteRun): string {
-  return `${JSON.stringify(run, null, 2)}\n`;
+  if (run.json_text) return run.json_text;
+  const { json_text: _, ...rest } = run; // (a run no job wrote: as the page has it)
+  return `${JSON.stringify(rest, null, 2)}\n`;
 }
 
 /** A name for the run's JSON file: the route's file name, and the seed and noise it ran with. */

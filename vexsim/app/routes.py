@@ -63,6 +63,7 @@ from __future__ import annotations
 
 import dataclasses
 import difflib
+import json
 import math
 import os
 import re
@@ -1296,13 +1297,21 @@ def _unstarted(number: int, step: Step, target) -> dict:
     }  # fmt: skip
 
 
+def run_json(result: dict) -> str:
+    """A route's run (``run_route``'s) as ``vexsim route run --json`` prints it: Python's JSON
+    of it (15.0, not 15), which the maker copies or saves as it is."""
+    return json.dumps(result, indent=2) + "\n"
+
+
 def route_job(params: dict, report) -> dict:
     """A ``route`` job: ``run_route`` on ``params["route"]`` (relative to ``params["root"]``),
-    or on ``params["text"]`` as that file, when the editor's text isn't saved."""
-    return run_route(
+    or on ``params["text"]`` as that file, when the editor's text isn't saved; and that run as
+    ``vexsim route run --json`` prints it (``json_text``)."""
+    result = run_route(
         params["route"], params.get("root"), seed=params.get("seed", 0),
         noise=params.get("noise"), log=report, text=params.get("text"),
     )  # fmt: skip
+    return {**result, "json_text": run_json(result)}
 
 
 # --- for the editor ------------------------------------------------------------------------------
