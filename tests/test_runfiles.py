@@ -19,6 +19,13 @@ from vexsim.app.workspace import Workspace
 MCL_LOG = ROOT / "examples" / "logs" / "left40_simulated.1239e"  # a simulated 1239E run's
 ROBOT_LOG = ROOT / "examples" / "logs" / "full_omni_routine.csv"  # the quick fit's routine's
 RUN = "20261207-101500-ab12"
+STILL = """\
+from vexsim.api import delay
+
+
+def autonomous(bot):
+    yield delay(300)
+"""
 
 
 @pytest.fixture(autouse=True)
@@ -315,3 +322,64 @@ def test_a_run_logs_its_robots_sensors_when_asked_and_the_log_fits(tmp_path, mon
         assert again["id"] != started["id"] and recorded(again) == ["robot_log.csv"]
         # a run not asked to logs nothing
         assert recorded(client.post("/api/sessions", json={"spec": spec}).json()) == []
+
+
+# --- the console and the motions as files ---------------------------------------------------------
+
+
+def test_a_runs_console_and_motions_download_as_the_command_writes_them(tmp_path, monkeypatch):
+    """A recorded run's console downloads as a text file (as ``vexsim run --headless > FILE``
+    saves it), and its motions as ``vexsim run --motions`` writes them: every run keeps them,
+    a run with no motions its periods; a run recorded before has them from its motions.json."""
+    import json
+
+    from vexsim.cli import main
+
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    tour_workspace(workspace)
+    (workspace / "still.py").write_text(STILL, encoding="utf-8")
+    monkeypatch.setenv("VEXSIM_RUNS_DIR", str(tmp_path / "recorded-runs"))
+    with serving(workspace) as client:
+
+        def recorded(program: str) -> str:  # a run of it, to its end: its id
+            spec = {"robot": "robot.yaml", "program": program}
+            started = client.post("/api/sessions", json={"spec": spec}).json()
+            with client.websocket_connect(f"/api/sessions/{started['id']}/ws") as socket:
+                messages = Messages(socket)
+                socket.send_json({"cmd": "speed", "value": 0})
+                return messages.until(lambda m: m["type"] == "recorded")["run"]["id"]
+
+        run = recorded("tour.py")
+        console = client.get(f"/api/runs/{run}/console.txt")
+        assert console.headers["content-disposition"] == f'attachment; filename="{run}-console.txt"'
+        assert console.headers["content-type"] == "text/plain; charset=utf-8"
+        lines = client.get(f"/api/runs/{run}").json()["console"]
+        assert "autonomous start" in console.text
+        assert console.text == "".join(f"{line}\n" for line in lines)
+
+        got = client.get(f"/api/runs/{run}/motions.json")
+        assert got.headers["content-disposition"] == f'attachment; filename="{run}-motions.json"'
+        report = got.json()
+        assert got.text == json.dumps(report, indent=1) + "\n"  # (laid out as the command does)
+        written = tmp_path / "motions.json"
+        argv = ["run", str(workspace / "robot.yaml"), "--program", str(workspace / "tour.py")]
+        assert main([*argv, "--headless", "--motions", str(written)]) == 0
+        theirs = json.loads(written.read_text(encoding="utf-8"))
+        assert len(report["motions"]) == 8 and report["motions"] == theirs["motions"]
+        assert [p["name"] for p in report["periods"]] == [p["name"] for p in theirs["periods"]]
+
+        # recorded before runs kept them: from its motions.json, whose steps were the code's
+        folder = runs.runs_root(workspace) / run
+        (folder / runs.REPORTED_FILE).unlink()
+        assert client.get(f"/api/runs/{run}/motions.json").json() == report
+        (folder / runs.MOTIONS_FILE).unlink()  # (nor that: nothing to tell)
+        assert client.get(f"/api/runs/{run}/motions.json").status_code == 404
+        # code that reports no motions: how its periods went, all the same
+        still = client.get(f"/api/runs/{recorded('still.py')}/motions.json").json()
+        assert still["motions"] == [] and [p["name"] for p in still["periods"]] == [
+            "initialize", "autonomous",
+        ]  # fmt: skip
+        for missing in ("console.txt", "motions.json"):
+            assert client.get(f"/api/runs/20200101-000000-0000/{missing}").status_code == 404
+            assert client.get(f"/api/runs/..%2Fescape/{missing}").status_code == 404

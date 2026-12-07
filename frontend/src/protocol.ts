@@ -806,6 +806,12 @@ export interface RunDetails {
   motions?: RunMotions | null;
 }
 
+/** What `vexsim run --motions FILE` writes, and a recorded run's `GET /api/runs/{id}/motions.json`: each motion the robot code reported, against where the robot really was, and how each period ended. */
+export interface MotionsReport {
+  motions: MotionRow[];
+  periods: PeriodRow[];
+}
+
 export interface RunUpdate {
   kept?: boolean | null;
   name?: string | null;

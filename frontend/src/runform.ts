@@ -249,6 +249,11 @@ export function settingGroups(settings: readonly ProgramSetting[]): { group: str
   return groups;
 }
 
+/** A program's settings as `vexsim run --settings` writes them: each with its code's value. */
+export function settingsFile(settings: readonly ProgramSetting[]): string {
+  return `${JSON.stringify({ settings }, null, 1)}\n`;
+}
+
 /** The settings the environment gives a value. */
 export function settingsGiven(settings: readonly ProgramSetting[], env: string): ProgramSetting[] {
   return settings.filter((setting) => envValue(env, setting.name) !== null);

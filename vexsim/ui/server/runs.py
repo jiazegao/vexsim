@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response
 
 from vexsim.app import runs
-from vexsim.app.jsonsafe import dumps
+from vexsim.app.jsonsafe import dumps, finite
 from vexsim.app.runspec import RunError, RunSpec
 from vexsim.config.field import FieldConfig
 from vexsim.ui.protocol import (
@@ -97,6 +98,36 @@ def add_runs(app: FastAPI, server: UIServer) -> None:
         return PlainTextResponse(
             text,
             media_type="text/csv",
+            headers={"content-disposition": f'attachment; filename="{name}"'},
+        )
+
+    @app.get("/api/runs/{run_id}/console.txt", responses={404: {}})
+    def run_console(run_id: str) -> Response:
+        """What the run's program printed, as a text file (as ``vexsim run --headless > FILE``
+        saves it, for the quick fit to read the robot logs in it, say)."""
+        try:
+            path = runs.console_path(_runs_root(), run_id)
+            if not path.is_file():
+                raise FileNotFoundError(path)
+        except (OSError, ValueError):
+            return _missing(run_id)
+        name = f"{run_id}-console.txt"
+        return FileResponse(path, media_type="text/plain; charset=utf-8", filename=name)
+
+    @app.get("/api/runs/{run_id}/motions.json", responses={404: {}})
+    def run_motions(run_id: str) -> Response:
+        """The motions the run's code reported and how each period ended, as a file in the
+        form ``vexsim run --motions`` writes (``MotionsReport``)."""
+        try:
+            reported = runs.read_reported(_runs_root(), run_id)
+        except (OSError, ValueError):
+            return _missing(run_id)
+        if reported is None:
+            return JSONResponse({"detail": f"run {run_id} kept no motions"}, status_code=404)
+        name = f"{run_id}-motions.json"
+        return Response(
+            json.dumps(finite(reported), indent=1) + "\n",
+            media_type="application/json",
             headers={"content-disposition": f'attachment; filename="{name}"'},
         )
 

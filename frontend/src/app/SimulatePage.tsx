@@ -231,6 +231,8 @@ export function SimulatePage(props: {
         onEditor={props.onEditor}
         open={props.bottomOpen}
         onOpen={props.onBottomOpen}
+        consoleFile={recording?.run ? api.consoleUrl(recording.run.id) : null}
+        motionsFile={recording?.run && recording.motions?.steps.length ? api.motionsUrl(recording.run.id) : null}
       />
     </div>
   );

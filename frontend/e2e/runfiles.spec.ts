@@ -1,5 +1,5 @@
-import { copyFileSync, readFileSync } from "node:fs";
-import { join, relative, resolve } from "node:path";
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join, relative, resolve } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import { RUNS, TOKEN } from "../playwright.config";
 
@@ -150,4 +150,40 @@ test("logs the robot's sensors when asked: the log is among the run's files, and
   await page.getByTestId("page-simulate").click();
   await page.locator("details.more:not(.settings) summary").click();
   await expect(page.getByTestId("robot-log")).toBeChecked();
+});
+
+test("saves a run's console, its motions and its program's settings as the command writes them", async ({ page }, testInfo) => {
+  test.setTimeout(120_000);
+  const id = await runToTheEnd(page, TOUR);
+  const saved = async (testid: string) => {
+    const downloading = page.waitForEvent("download");
+    await page.getByTestId(testid).click();
+    const download = await downloading;
+    return { name: download.suggestedFilename(), text: readFileSync((await download.path())!, "utf-8") };
+  };
+  // the console, as `vexsim run --headless > run.txt` saves it
+  const console = await saved("save-console");
+  expect(console.name).toBe(`${id}-console.txt`);
+  expect(console.text).toContain("autonomous start");
+  // the motions, as `vexsim run --motions` writes them
+  await page.getByTestId("motions-tab").click();
+  await expect(page.getByTestId("save-console")).toHaveCount(0); // (each tab its own)
+  const motions = await saved("motions-json");
+  expect(motions.name).toBe(`${id}-motions.json`);
+  const report = JSON.parse(motions.text);
+  expect(report.motions).toHaveLength(8);
+  expect(report.periods.map((p: { name: string }) => p.name)).toEqual(["initialize", "autonomous"]);
+
+  // a program's settings, as `vexsim run --settings` writes them: each with its code's value
+  const program = testInfo.outputPath(`says-${Date.now()}.py`); // inside the workspace, cleaned each run
+  mkdirSync(dirname(program), { recursive: true });
+  writeFileSync(program, `from vexsim.api import delay\n\n\ndef initialize(bot):\n    bot.setting("SAID_KP", 2.5, group="Drive")\n    yield delay(10)\n\n\ndef autonomous(bot):\n    yield delay(50)\n`);
+  await page.getByRole("button", { name: "Refresh" }).click();
+  await page.getByTestId("program").selectOption(relative(WORKSPACE, program).split("\\").join("/"));
+  const settings = page.getByTestId("settings");
+  await expect(settings.locator("summary")).toHaveText("Settings", { timeout: 60_000 });
+  await settings.locator("summary").click();
+  const file = await saved("settings-json");
+  expect(file.name).toMatch(/^says-\d+-settings\.json$/);
+  expect(JSON.parse(file.text)).toEqual({ settings: [{ name: "SAID_KP", kind: "number", value: "2.5", label: "", group: "Drive", about: "", choices: [] }] });
 });

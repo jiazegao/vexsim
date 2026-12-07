@@ -8,7 +8,7 @@ from pydantic import Field
 
 from vexsim.app.runs import RunRecord
 from vexsim.ui.protocol.base import DrawColor, Shape, _Message
-from vexsim.ui.protocol.results import RunMotions
+from vexsim.ui.protocol.results import MotionRow, PeriodRow, RunMotions
 from vexsim.ui.protocol.sessions import FrameState, Overlay, Scene
 
 
@@ -42,6 +42,15 @@ class RunDetails(_Message):
     run: RunRecord
     console: list[str]
     motions: RunMotions | None = None  # how its routine went, if it had one to tell of
+
+
+class MotionsReport(_Message):
+    """What ``vexsim run --motions FILE`` writes, and a recorded run's
+    ``GET /api/runs/{id}/motions.json``: each motion the robot code reported, against where
+    the robot really was, and how each period ended."""
+
+    motions: list[MotionRow]
+    periods: list[PeriodRow]
 
 
 class RunUpdate(_Message):

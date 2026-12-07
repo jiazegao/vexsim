@@ -185,6 +185,10 @@ export const api = {
     request<RunRecord>(`/api/runs/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(update) }),
   deleteRun: (id: string) => request<void>(`/api/runs/${encodeURIComponent(id)}`, { method: "DELETE" }),
   csvUrl: (id: string) => withToken(`/api/runs/${encodeURIComponent(id)}/telemetry.csv`),
+  /** A recorded run's console, as a text file. */
+  consoleUrl: (id: string) => withToken(`/api/runs/${encodeURIComponent(id)}/console.txt`),
+  /** A recorded run's motions and periods, as `vexsim run --motions` writes them. */
+  motionsUrl: (id: string) => withToken(`/api/runs/${encodeURIComponent(id)}/motions.json`),
   /** What a recorded run's code wrote to its SD card. */
   runFiles: (id: string) => request<RunFile[]>(`/api/runs/${encodeURIComponent(id)}/files`),
   /** One of a run's files (`name` in its folder: sd/mcl_log1.1239e), to download. */

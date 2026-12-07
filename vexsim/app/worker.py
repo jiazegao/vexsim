@@ -317,11 +317,16 @@ class Worker:
             logger = self.logger
             program = self.spec_data.get("program")
             robot_log = logger.named(program) if logger is not None and logger.rows else None
+            reported = {
+                "motions": sim.motions.rows(),
+                "periods": [period.row() for period in sim.motions.periods],
+            }  # (as `vexsim run --motions` writes them)
             record = tape.finish(
                 ended,
                 message,
                 duration=sim.world.time,
                 routine=self.routine_now(),
+                reported=reported,
                 recorder=sim.recorder,
                 console=self.console_log,
                 follow_start=getattr(sim.input_source, "start_s", None),

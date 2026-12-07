@@ -13,6 +13,8 @@ A run's folder holds:
 - ``motions.json``: how its routine went (``vexsim.app.frames.routine_of``): each step (a
   route's, or the motions its code reported) against where the robot really was, and its
   competition periods; none for a run with no steps to tell of
+- ``reported.json``: the motions its code reported and how each period ended, as
+  ``vexsim run --motions`` writes them (``read_reported``)
 - ``sd/``: the robot's SD card (``VEXSIM_SD_DIR``), for programs that write logs to it; a
   fresh one for each run, but for a run whose card is a folder of the workspace's
   (``RunSpec.sd``, kept from run to run), which has none here
@@ -48,6 +50,7 @@ from vexsim.runtime.recorder import ACTIVE_PHASES
 
 RUNS_DIR = ".vexsim/runs"
 MOTIONS_FILE = "motions.json"
+REPORTED_FILE = "reported.json"
 CONSOLE_FILE = "console.txt"
 SD_DIR = "sd"
 ROBOT_LOG_FILE = "robot_log.csv"
@@ -215,10 +218,13 @@ class TapeRecorder:
         physics: str | None = None,
         assumes: dict[str, str] | None = None,
         routine: dict[str, Any] | None = None,
+        reported: dict[str, Any] | None = None,
         robot_log=None,
     ) -> RunRecord:
-        """Write the run's folder (once) and return its record. ``robot_log``: what its
-        sensors read (a ``vexsim.calibration.log.RobotLog``), for a run asked to log them."""
+        """Write the run's folder (once) and return its record. ``reported``: the motions its
+        code reported and its periods, as ``vexsim run --motions`` writes them; ``robot_log``:
+        what its sensors read (a ``vexsim.calibration.log.RobotLog``), for a run asked to log
+        them."""
         self.finished = True
         self.folder.mkdir(parents=True, exist_ok=True)
         # while the program ran the robot, as a sweep measures it and `vexsim run` prints it:
@@ -247,6 +253,8 @@ class TapeRecorder:
         )
         if routine is not None:
             (self.folder / MOTIONS_FILE).write_text(json.dumps(finite(routine)), encoding="utf-8")
+        if reported is not None:
+            (self.folder / REPORTED_FILE).write_text(json.dumps(finite(reported)), encoding="utf-8")
         if robot_log is not None:
             robot_log.write(self.folder / ROBOT_LOG_FILE)
         _write_record(self.folder, record)  # last: a run with a record has all of its files
@@ -313,6 +321,27 @@ def delete_run(root: Path, run_id: str) -> None:
 def read_console(root: Path, run_id: str) -> list[str]:
     path = run_dir(root, run_id) / CONSOLE_FILE
     return path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
+
+
+def console_path(root: Path, run_id: str) -> Path:
+    """Where a run's console is kept (raises ValueError for what isn't a run id)."""
+    return run_dir(root, run_id) / CONSOLE_FILE
+
+
+def read_reported(root: Path, run_id: str) -> dict | None:
+    """The motions a recorded run's code reported and how each of its periods ended, as
+    ``vexsim run --motions`` writes them (``MotionsReport``). A run recorded before runs kept
+    them has them from its motions.json, if its steps were those motions (not a route's);
+    None if it has neither."""
+    folder = run_dir(root, run_id)
+    try:
+        return json.loads((folder / REPORTED_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        pass
+    routine = read_motions(root, run_id)
+    if routine is None or routine.get("route"):
+        return None
+    return {"motions": routine.get("steps", []), "periods": routine.get("periods", [])}
 
 
 def list_files(root: Path, run_id: str) -> list[dict[str, Any]]:

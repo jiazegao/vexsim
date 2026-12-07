@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { RunFile, RunRecord } from "../src/protocol";
 import type { RunFileActions } from "../src/runfiles";
 import { fileAbout, fileActions, fileSections, fileSize, filesNote, isRunFile, runFileLabel } from "../src/runfiles";
-import { emptyForm, formToSpec, reconcile, sameRun, specToForm } from "../src/runform";
+import { emptyForm, formToSpec, reconcile, sameRun, settingsFile, specToForm } from "../src/runform";
 
 const ID = "20261207-101500-ab12";
 
@@ -127,5 +127,19 @@ describe("a folder for the SD card, in the run form", () => {
   it("keeps the folder as typed when the workspace changes: the run checks it", () => {
     const items = [{ kind: "robot" as const, path: "bot.yaml", name: "bot", detail: "", problem: "" }];
     expect(reconcile(form, items).sd).toBe(form.sd);
+  });
+});
+
+describe("a program's settings as a file", () => {
+  it("is what `vexsim run --settings` writes: each setting with its code's value", () => {
+    const settings = [
+      { name: "KP", kind: "number" as const, value: "2.5", label: "", group: "Drive", about: "volts per inch", choices: [] },
+      { name: "SIDE", kind: "choice" as const, value: "left", label: "Side", group: "", about: "", choices: ["left", "right"] },
+    ];
+    const text = settingsFile(settings);
+    expect(JSON.parse(text)).toEqual({ settings });
+    expect(text.startsWith('{\n "settings": [\n  {\n   "name": "KP",')).toBe(true); // (laid out as the command does)
+    expect(text.endsWith("}\n")).toBe(true);
+    expect(settingsFile([])).toBe('{\n "settings": []\n}\n');
   });
 });

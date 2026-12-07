@@ -1,8 +1,9 @@
 import { useState } from "react";
+import { saveFile } from "../host";
 import { lemlibTheta } from "../pose";
 import type { ProgramSetting, ProjectRoutines, RunConfiguration, WorkspaceInfo } from "../protocol";
 import type { RunForm } from "../runform";
-import { MODES, NOISE, sameRun, settingsGiven, STICKS } from "../runform";
+import { MODES, NOISE, sameRun, settingsFile, settingsGiven, STICKS } from "../runform";
 import { runFileLabel } from "../runfiles";
 import { SettingsForm } from "./SettingsForm";
 
@@ -357,7 +358,16 @@ export function RunBar(props: {
             </summary>
             <div className="more-body">
               <p className="muted small">
-                What the program says it reads from its run. A box left empty keeps the code's own value (shown in it); what you give is this run's, and is kept with a saved run (as its environment: More).
+                What the program says it reads from its run. A box left empty keeps the code's own value (shown in it); what you give is this run's, and is kept with a saved run (as its environment: More).{" "}
+                <button
+                  type="button"
+                  className="ghost small"
+                  onClick={() => saveFile(new Blob([settingsFile(settings)], { type: "application/json" }), `${(form.program.split("/").at(-1) ?? "program").replace(/\.py$/, "")}-settings.json`)}
+                  title="These settings, each with its code's value, as vexsim run --settings writes them"
+                  data-testid="settings-json"
+                >
+                  JSON
+                </button>
               </p>
               <SettingsForm settings={settings} env={form.env} onEnv={set("env")} />
             </div>
