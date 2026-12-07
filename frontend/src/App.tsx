@@ -32,8 +32,7 @@ import type { RunProblem, WorkspaceItem } from "./protocol";
 import type { RunFileActions } from "./runfiles";
 import type { RunForm } from "./runform";
 import { useRoving } from "./roving";
-import { emptyForm, formToSpec, sameRun } from "./runform";
-import { formatStart } from "./startpose";
+import { emptyForm, following, formToSpec, sameRun } from "./runform";
 import type { Theme } from "./theme";
 import { applyTheme, loadTheme, nextTheme } from "./theme";
 
@@ -216,8 +215,8 @@ export function App() {
       const found = file.kind === "mcllog" ? await api.mclLog(file.path) : await api.robotLog(file.path, run.spec.robot);
       if ("problem" in found) throw new Error(found.problem.error);
       if ("why" in found.ok) throw new Error(found.ok.why);
-      const [x, y, heading] = found.ok.summary.start;
-      setForm((f) => ({ ...f, input: "", follow: file.path, following: true, x: formatStart(x), y: formatStart(y), heading: formatStart(heading) }));
+      const start = found.ok.summary.start;
+      setForm((f) => following(f, file.path, start));
       setProblem(null);
       if (narrow) setSidebarOpen(false);
       setPage("simulate");

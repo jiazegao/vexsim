@@ -4,7 +4,7 @@ import { lemlibTheta } from "../pose";
 import type { ProgramSetting, ProjectRoutines, RunConfiguration, WorkspaceInfo } from "../protocol";
 import type { RunForm } from "../runform";
 import { routineTitle } from "../routines";
-import { MODES, NOISE, sameRun, settingsFile, settingsFileName, settingsGiven, STICKS } from "../runform";
+import { logsToFollow, MODES, NOISE, sameRun, settingsFile, settingsFileName, settingsGiven, STICKS } from "../runform";
 import { runFileLabel } from "../runfiles";
 import { SettingsForm } from "./SettingsForm";
 
@@ -35,6 +35,7 @@ export function RunBar(props: {
   onRunOnSave: (on: boolean) => void;
   robotLog?: boolean; // each run logs its robot's sensors, as vexsim's logger does
   onRobotLog?: (on: boolean) => void;
+  onFollowLog?: (log: string) => Promise<string | null>; // set the run up to follow a log, from where it starts; why not, if it can't
 }) {
   const { workspace, form, onChange, configurations } = props;
   const items = workspace?.items ?? [];
@@ -44,6 +45,7 @@ export function RunBar(props: {
   const theta = Number.isFinite(heading) ? lemlibTheta(heading) : null;
   const project = of("project").some((item) => item.path === form.program);
   const following = !!form.follow || form.following;
+  const logs = logsToFollow(items);
   const settings = form.program ? (props.settings ?? []) : [];
   const couldnt = (props.settingsProblem ?? "").split("\n")[0].slice(0, 200); // (a build's error goes on)
   const given = settingsGiven(settings, form.env).length;
@@ -70,6 +72,12 @@ export function RunBar(props: {
     setBusy(false);
     setMessage(error);
     return error;
+  };
+  /** A log picked to follow: the run follows it from where it starts (None: no log). */
+  const pickLog = async (value: string) => {
+    if (value === ANY_LOG) return;
+    if (!value || !props.onFollowLog) onChange({ ...form, follow: value, following: value !== "" });
+    else setMessage(await props.onFollowLog(value));
   };
 
   if (props.folded) {
@@ -274,22 +282,33 @@ export function RunBar(props: {
                 ))}
               </select>
             </label>
-            <label className="field" title="A virtual driver drives the robot along a real robot's path, from its MCL log, with the program's driver control; the run ends with the log">
+            <label
+              className="field"
+              title="A virtual driver drives the robot along a real robot's path, with the program's driver control: from its robot log (the first pose its code logged with vexsim_log::pose) or its MCL log. Picking one starts the robot where the log does; the run ends with the log."
+            >
               <span>Follow a robot's log</span>
-              <select
-                value={form.follow || (following ? ANY_LOG : "")}
-                onChange={(e) => props.onChange({ ...form, follow: e.target.value === ANY_LOG ? "" : e.target.value, following: e.target.value !== "" })}
-                disabled={!!form.input}
-                data-testid="follow"
-              >
+              <select value={form.follow || (following ? ANY_LOG : "")} onChange={(e) => void pickLog(e.target.value)} disabled={!!form.input} data-testid="follow">
                 <option value="">None</option>
                 {following && !form.follow && <option value={ANY_LOG}>The one it replays (pick it on its log)</option>}
-                {form.follow && !of("mcllog").some((item) => item.path === form.follow) && <option value={form.follow}>{runFileLabel(form.follow)}</option>}
-                {of("mcllog").map((item) => (
-                  <option key={item.path} value={item.path}>
-                    {item.name}
-                  </option>
-                ))}
+                {form.follow && ![...logs.mcl, ...logs.robot].some((item) => item.path === form.follow) && <option value={form.follow}>{runFileLabel(form.follow)}</option>}
+                {logs.robot.length > 0 && (
+                  <optgroup label="Robot logs (vexsim's logger)">
+                    {logs.robot.map((item) => (
+                      <option key={item.path} value={item.path} title={item.detail}>
+                        {item.name}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+                {logs.mcl.length > 0 && (
+                  <optgroup label="MCL logs">
+                    {logs.mcl.map((item) => (
+                      <option key={item.path} value={item.path} title={item.detail}>
+                        {item.name}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
               </select>
             </label>
             {following && (

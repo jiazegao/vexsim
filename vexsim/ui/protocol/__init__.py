@@ -184,6 +184,7 @@ from vexsim.ui.protocol.routes import (
 )
 from vexsim.ui.protocol.runs import (
     LogPath,
+    LogStart,
     MclLogSummary,
     MclLogTape,
     MotionsReport,
@@ -355,6 +356,7 @@ __all__ = [
     "LogPath",
     "RobotLogTape",
     "NothingToPlay",
+    "LogStart",
     "TextSpan",
     "PlacedIssue",
     "ConfigCheck",

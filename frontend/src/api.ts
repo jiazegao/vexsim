@@ -18,6 +18,7 @@ import type {
   GuideIndex,
   GuideText,
   JobInfo,
+  LogStart,
   MclLogTape,
   MirroredRoute,
   NewRobot,
@@ -205,6 +206,9 @@ export const api = {
     request<Replay>("/api/replay", { method: "POST", body: JSON.stringify({ log, robot, field }) }),
   /** An MCL log from the workspace, to play on the field; a RunProblem if it doesn't read. */
   mclLog: (log: string) => orProblem<MclLogTape>(`/api/mcllog?path=${encodeURIComponent(log)}`, { method: "GET" }),
+  /** Where a log a run can follow starts (an MCL log, or a robot log with its code's pose), as
+   * `vexsim run --follow` starts the robot; a RunProblem if a run can't follow it. */
+  logStart: (log: string) => orProblem<LogStart>(`/api/logstart?path=${encodeURIComponent(log)}`, { method: "GET" }),
   /** A robot log (vexsim's logger), to play on the field: its rays drawn from where `robot` mounts the sensors. */
   robotLog: (log: string, robot: string) =>
     orProblem<RobotLogTape | NothingToPlay>(`/api/robotlog?path=${encodeURIComponent(log)}${robot ? `&robot=${encodeURIComponent(robot)}` : ""}`, { method: "GET" }),

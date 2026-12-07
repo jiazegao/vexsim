@@ -1,0 +1,88 @@
+import { mkdirSync, writeFileSync } from "node:fs";
+import { dirname, relative, resolve } from "node:path";
+import { expect, type Page, test } from "@playwright/test";
+import { TOKEN } from "../playwright.config";
+
+// Phase 27.3: a run on the page as `vexsim run --headless` prints it: a robot log followed from
+// where it starts; the autonomous period's line and the perimeter for code that reports no
+// motions; the full pose error; the assumptions; a run's length and its time limit; the
+// elements the code takes off the field; the plots as a picture; a 1 ms step; the battery.
+
+const WORKSPACE = resolve(import.meta.dirname, "../.."); // what the test server opened
+const REPLAY = "Replay an MCL log (Python tank drive)";
+
+let problems: string[] = []; // the page's errors, which fail the test
+
+test.beforeEach(async ({ page }) => {
+  problems = [];
+  page.on("pageerror", (error) => problems.push(String(error)));
+  page.on("console", (message) => {
+    if (message.type() === "error") problems.push(message.text());
+  });
+  await page.goto(`/?token=${TOKEN}`);
+});
+
+test.afterEach(async ({ page }) => {
+  expect(problems).toEqual([]);
+  for (const session of await (await page.request.get("/api/sessions")).json()) {
+    if (session.state !== "stopped") await page.request.delete(`/api/sessions/${session.id}`);
+  }
+});
+
+/** A file in the workspace, for the test (in its output folder, cleaned each run): its path as
+ * the workspace names it. */
+function workspaceFile(path: string, text: string): string {
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, text);
+  return relative(WORKSPACE, path).split("\\").join("/");
+}
+
+/** The newest recorded run. */
+async function newestRun(page: Page) {
+  return (await (await page.request.get("/api/runs")).json())[0];
+}
+
+/** A routine's robot log with the pose its code logged (vexsim_log::pose): 2 s up the field
+ * from (-60, 0), facing +y (LemLib's theta 0). */
+function posedLog(): string {
+  const rows = ["# vexsim-log: 2", "# name: Up the field", "time_ms,battery_mv,pose_odom_x_in,pose_odom_y_in,pose_odom_theta_deg"];
+  for (let ms = 0; ms <= 2000; ms += 10) rows.push(`${ms},12800,-60,${(ms / 100).toFixed(2)},0`);
+  return `${rows.join("\n")}\n`;
+}
+
+test("follows a robot log picked in the run bar, from where the log starts", async ({ page }, testInfo) => {
+  test.setTimeout(90_000);
+  const log = workspaceFile(testInfo.outputPath("vexsim_0001_up_the_field.csv"), posedLog());
+  await page.getByRole("button", { name: "Refresh" }).click();
+  await page.getByTestId("config").selectOption(REPLAY);
+  await page.locator("details.more:not(.settings) summary").click();
+  const follow = page.getByTestId("follow");
+  await expect(follow.locator('optgroup[label="Robot logs (vexsim\'s logger)"] option', { hasText: "vexsim_0001_up_the_field.csv" })).toHaveCount(1);
+
+  // a robot log with no pose of its code's (the quick fit's routine) says why it can't be followed
+  await follow.selectOption("examples/logs/full_omni_routine.csv");
+  await expect(page.locator(".config-message")).toContainText("the robot log has no pose to follow");
+  await expect(follow).toHaveValue("*"); // (still the saved run's: any log it's given)
+  problems = problems.filter((problem) => !problem.includes("422")); // (the server's no, asked for)
+
+  // one with a pose: followed, and the start moved to where the log starts, as the command does
+  await follow.selectOption(log);
+  await expect(follow).toHaveValue(log);
+  await expect(page.locator(".config-message")).toHaveCount(0);
+  await expect(page.getByLabel("Start x (in)")).toHaveValue("-60");
+  await expect(page.getByLabel("Start y (in)")).toHaveValue("0");
+  await expect(page.getByLabel("Start heading (degrees)")).toHaveValue("90");
+  // kept when the folder is listed again
+  await page.getByRole("button", { name: "Refresh" }).click();
+  await expect(page.getByTestId("item-" + log)).toHaveCount(1);
+  await expect(follow).toHaveValue(log);
+
+  // run: a virtual driver drives the robot along it, and the run ends with it
+  await page.locator(".controls .speed select").selectOption("0");
+  await page.getByTestId("run").click();
+  await expect(page.getByTestId("timeline")).toBeVisible({ timeout: 60_000 });
+  const run = await newestRun(page);
+  expect(run.spec.follow.log).toBe(log);
+  expect(run.spec.start).toEqual([-60, 0, 90]);
+  expect(run.ended).toBe("finished");
+});

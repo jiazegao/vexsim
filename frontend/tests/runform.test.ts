@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ProgramSetting, WorkspaceItem } from "../src/protocol";
-import { emptyForm, envValue, flagWord, formToSpec, reconcile, sameRun, settingGroups, settingsGiven, specToForm, withEnv } from "../src/runform";
+import { emptyForm, envValue, flagWord, following as followingFrom, formToSpec, logsToFollow, reconcile, sameRun, settingGroups, settingsGiven, specToForm, withEnv } from "../src/runform";
 
 function item(kind: WorkspaceItem["kind"], path: string, problem = ""): WorkspaceItem {
   return { kind, path, name: path, detail: "", problem };
@@ -78,6 +78,26 @@ describe("the run form", () => {
     // a log that's gone from the workspace is let go of
     expect(reconcile(following, [item("robot", "bot.yaml"), item("program", "tank.py")]).follow).toBe("");
     expect(reconcile(following, [item("robot", "bot.yaml"), item("mcllog", "logs/mcl_log1.1239e")]).follow).toBe("logs/mcl_log1.1239e");
+  });
+
+  it("follows a robot log as it follows an MCL log, from where the log starts", () => {
+    const items = [
+      item("robot", "bot.yaml"),
+      { ...item("robotlog", "card/vexsim_0001_left_40.csv"), detail: "robot log: Left 40" },
+      { ...item("robotlog", "cal/push.csv"), detail: "calibration log: push, run 1" },
+      item("mcllog", "logs/mcl_log1.1239e"),
+    ];
+    // the logs a run can follow: a calibration program's logs no pose of its code's
+    const logs = logsToFollow(items);
+    expect(logs.robot.map((i) => i.path)).toEqual(["card/vexsim_0001_left_40.csv"]);
+    expect(logs.mcl.map((i) => i.path)).toEqual(["logs/mcl_log1.1239e"]);
+    // picked: the run follows it from its start, with no scripted input (it can't take both)
+    const form = { ...emptyForm(), robot: "bot.yaml", program: "tank.py", input: "in.csv", x: "12" };
+    const next = followingFrom(form, "card/vexsim_0001_left_40.csv", [-60, 0.004, 359.999]);
+    expect(next).toEqual({ ...form, input: "", follow: "card/vexsim_0001_left_40.csv", following: true, x: "-60", y: "0", heading: "360" });
+    // and kept when the workspace is listed again (as an MCL log is), not let go of
+    expect(reconcile(next, items).follow).toBe("card/vexsim_0001_left_40.csv");
+    expect(reconcile(next, [item("robot", "bot.yaml")]).follow).toBe("");
   });
 
   it("says what's wrong with what was typed", () => {

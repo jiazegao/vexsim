@@ -3,6 +3,7 @@
 
 import type { ProgramSetting, RunSpec, WorkspaceItem } from "./protocol";
 import { isRunFile } from "./runfiles";
+import { formatStart } from "./startpose";
 
 export const MODES = ["autonomous", "driver", "match", "skills"] as const;
 export const NOISE = ["ideal", "default", "harsh"] as const;
@@ -175,12 +176,27 @@ export function reconcile(form: RunForm, items: WorkspaceItem[]): RunForm {
   if (next.program && !has(["program", "project"], next.program)) next.program = "";
   if (next.route && !has(["route"], next.route)) next.route = "";
   if (next.input && !has(["input"], next.input)) next.input = "";
-  if (next.follow && !has(["mcllog"], next.follow) && !isRunFile(next.follow)) next.follow = "";
+  if (next.follow && !has(["mcllog", "robotlog"], next.follow) && !isRunFile(next.follow)) next.follow = "";
   if (!next.robot) {
     const robot = items.find((item) => item.kind === "robot" && !item.problem);
     if (robot) next.robot = robot.path;
   }
   return next;
+}
+
+/** The workspace's logs a run can follow: MCL logs, and robot logs of vexsim's logger but a
+ * calibration program's (they log no pose of their code's to follow). */
+export function logsToFollow(items: readonly WorkspaceItem[]): { mcl: WorkspaceItem[]; robot: WorkspaceItem[] } {
+  return {
+    mcl: items.filter((item) => item.kind === "mcllog"),
+    robot: items.filter((item) => item.kind === "robotlog" && !item.detail.startsWith("calibration log")),
+  };
+}
+
+/** The form set up to follow `log`, from `start`, where the log starts (as `vexsim run --follow`
+ * starts it): with no scripted input, which a run that follows a log can't take. */
+export function following(form: RunForm, log: string, start: readonly [number, number, number]): RunForm {
+  return { ...form, input: "", follow: log, following: true, x: formatStart(start[0]), y: formatStart(start[1]), heading: formatStart(start[2]) };
 }
 
 const KEY = "vexsim.runForm:";

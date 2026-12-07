@@ -10,9 +10,10 @@ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Res
 
 from vexsim.app import runs
 from vexsim.app.jsonsafe import dumps, finite
-from vexsim.app.runspec import RunError, RunSpec
+from vexsim.app.runspec import RunError, RunSpec, log_start
 from vexsim.config.field import FieldConfig
 from vexsim.ui.protocol import (
+    LogStart,
     ReplayRequest,
     RunDetails,
     RunFile,
@@ -196,3 +197,16 @@ def add_runs(app: FastAPI, server: UIServer) -> None:
         except (LogTapeError, ValueError) as exc:
             return JSONResponse(RunProblem(error=f"{path}: {exc}", issues=[]).model_dump(), 422)
         return Response(dumps(tape), media_type="application/json")
+
+    @app.get("/api/logstart", responses={422: {"model": RunProblem}})
+    def where_a_log_starts(path: str):
+        """Where a log from the workspace or a run's files starts (``LogStart``), for a run that
+        follows it: as ``vexsim run --follow LOG`` starts it without --start. A log a run can't
+        follow (no pose of its code's, or not a log) answers why."""
+        try:
+            start = log_start(server.workspace.path(path, run_file=True), path)
+        except RunError as exc:
+            return run_problem(exc)
+        except (OSError, ValueError) as exc:
+            return JSONResponse(RunProblem(error=f"{path}: {exc}", issues=[]).model_dump(), 422)
+        return LogStart(path=path, start=start)

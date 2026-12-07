@@ -166,6 +166,7 @@ from vexsim.ui.protocol.routes import (
 )
 from vexsim.ui.protocol.runs import (
     LogPath,
+    LogStart,
     MclLogSummary,
     MclLogTape,
     MotionsReport,
@@ -341,6 +342,7 @@ MODELS: list[type[BaseModel]] = [
     LogPath,
     RobotLogTape,
     NothingToPlay,
+    LogStart,
     RoutineInfo,
     NotRoutineInfo,
     RouteInfo,
@@ -506,6 +508,7 @@ RESPONSES: dict[tuple[str, str], Any] = {
     ("POST", "/api/replay"): Replay,
     ("GET", "/api/mcllog"): MclLogTape,
     ("GET", "/api/robotlog"): RobotLogTape | NothingToPlay,
+    ("GET", "/api/logstart"): LogStart,
     # live runs
     ("POST", "/api/sessions"): SessionInfo,
     ("GET", "/api/sessions"): list[SessionInfo],

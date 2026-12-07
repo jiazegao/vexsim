@@ -166,3 +166,12 @@ class NothingToPlay(_Message):
     kind: Literal["none"] = "none"
     path: str
     why: str
+
+
+class LogStart(_Message):
+    """Where a log a run can follow starts (``GET /api/logstart?path=``): an MCL log's first
+    estimate, or the first pose a robot log's code logged (vexsim_log::pose). A run that
+    follows it starts the robot there, as ``vexsim run --follow LOG`` does without --start."""
+
+    path: str
+    start: tuple[float, float, float]  # x, y, heading

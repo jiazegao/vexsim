@@ -95,6 +95,7 @@ export function SimulatePage(props: {
         onRunOnSave={props.onRunOnSave}
         robotLog={props.robotLog}
         onRobotLog={props.onRobotLog}
+        onFollowLog={props.runForm.followLog}
       />
       <Controls
         store={store}
