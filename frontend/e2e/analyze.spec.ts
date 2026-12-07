@@ -1,12 +1,12 @@
-import { copyFileSync, readFileSync } from "node:fs";
+import { copyFileSync, existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
-import { RUNS, TOKEN } from "../playwright.config";
+import { NEW, NEW_URL, RUNS, TOKEN } from "../playwright.config";
 
 // Phase 27.6: the Analyze page as the commands are. `vexsim mcl-stats` as the MCL logs tool,
 // over the workspace's logs and those a recorded run's code wrote to its SD card; each analysis's
-// picture and CSV, as its command's --out and --csv write them; motor curves' samples; and each
-// tool's last result, there again after a reload.
+// picture and CSV, as its command's --out and --csv write them; motor curves' samples; each
+// tool's last result, there again after a reload; and New field, in a folder with none.
 
 const WORKSPACE = resolve(import.meta.dirname, "../.."); // what the test server opened
 const LOG = "examples/logs/left40_simulated.1239e"; // a simulated 1239E run's MCL log
@@ -196,4 +196,50 @@ test("saves each analysis as its command does: a picture, and every sample as CS
   await expect(page.getByTestId("drift-caption")).toContainText("full_omni_6m.yaml: an arc");
   await page.getByTestId("tool-odometry").click();
   await expect(page.getByTestId("odometry-caption")).toContainText("the aggressive drive");
+});
+
+test("makes a field in a folder with none, from the workspace list and the run bar's fields", async ({ page }) => {
+  const made = ["fields/home_field.yaml", "fields/practice.yaml"];
+  try {
+    await page.goto(`${NEW_URL}/?token=${TOKEN}`);
+    await expect(page.getByTestId("workspace")).toContainText("No robot configs, programs or PROS projects in this folder yet.");
+
+    // an empty one: its walls only, written beside where fields go, open in its editor
+    await page.getByTestId("new-field").click();
+    await expect(page.getByTestId("new-field-dialog")).toBeVisible();
+    await page.getByTestId("new-field-name").fill("Home field");
+    await expect(page.getByTestId("new-field-path")).toHaveValue(made[0]);
+    await page.getByTestId("new-field-create").click();
+    await expect(page.locator('[data-testid="config-editor"]:not([hidden])')).toHaveAttribute("data-path", made[0]);
+    await expect(page.getByTestId("config-state")).toContainText("no problems");
+    await expect(page.getByTestId(`item-${made[0]}`)).toContainText("144 x 144 in");
+    expect(readFileSync(join(NEW, made[0]), "utf-8")).toContain("name: Home field\n");
+
+    // picked for the run; from the run bar's fields, a copy of one of vexsim's examples
+    await page.getByTestId("page-simulate").click();
+    await expect(page.getByTestId("field-select")).toHaveValue(made[0]);
+    await page.getByTestId("field-select").selectOption({ label: "New field…" });
+    await page.getByTestId("new-field-name").fill("Practice");
+    await page.getByTestId("new-field-start").selectOption("practice_elements.yaml");
+    await expect(page.getByTestId("new-field-path")).toHaveValue(made[1]); // beside the other
+    await page.getByTestId("new-field-create").click();
+    await expect(page.getByTestId(`item-${made[1]}`)).toContainText("144 x 144 in, 9 elements");
+    await page.getByTestId("page-simulate").click();
+    await expect(page.getByTestId("field-select")).toHaveValue(made[1]);
+
+    // never over a file: it says so, and writes nothing
+    await page.getByTestId("new-field").click();
+    await page.getByTestId("new-field-path").fill(made[0]);
+    await page.getByTestId("new-field-create").click();
+    await expect(page.getByTestId("new-field-error")).toContainText("home_field.yaml is already there: pick another name");
+    problems = problems.filter((problem) => !problem.includes("status of 422")); // (the refusal, as the browser notes it)
+    await page.getByTestId("new-field-dialog").getByRole("button", { name: "Cancel" }).click();
+    await expect(page.getByTestId("new-field-dialog")).toHaveCount(0);
+    expect(readFileSync(join(NEW, made[0]), "utf-8")).toContain("name: Home field\n");
+  } finally {
+    // the folder left with nothing in it, for start.spec.ts
+    for (const path of made) {
+      if (existsSync(join(NEW, path))) await page.request.delete(`${NEW_URL}/api/files?path=${encodeURIComponent(path)}`);
+    }
+  }
 });

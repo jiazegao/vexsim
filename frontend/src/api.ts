@@ -14,12 +14,14 @@ import type {
   ConfigKind,
   ConfigPatched,
   EndFound,
+  FieldExample,
   FoundSettings,
   GuideIndex,
   GuideText,
   JobInfo,
   MclLogTape,
   MirroredRoute,
+  NewFieldRequest,
   NewRobot,
   NewRobotRequest,
   NewRoute,
@@ -249,6 +251,9 @@ export const api = {
     request<ConfigPatched>("/api/config/drive", { method: "POST", body: JSON.stringify({ text, preset }) }),
   /** A new robot config in the workspace: on a drive preset, or a copy of `source`. */
   newRobot: (robot: NewRobotRequest) => request<NewRobot>("/api/config/new", { method: "POST", body: JSON.stringify(robot) }),
+  /** vexsim's example fields, that a new field can start from; a new field (never over a file). */
+  fieldExamples: () => request<FieldExample[]>("/api/fields/examples"),
+  newField: (field: NewFieldRequest) => request<WorkspaceFile>("/api/fields/new", post(field)),
   /** A route to edit (in a PROS project's routes/ folder), checked. */
   route: (path: string) => request<RouteFile>(`/api/route?path=${encodeURIComponent(path)}`),
   checkRoute: (path: string, text: string) => request<RouteCheck>("/api/route/check", post({ path, text })),

@@ -117,6 +117,24 @@ class NewRobot(_Message):
     path: str  # in the workspace
 
 
+class FieldExample(_Message):
+    """One of vexsim's example fields a new field can start from (``GET /api/fields/examples``)."""
+
+    file: str  # its file's name in examples/fields
+    name: str
+    detail: str  # its size and elements: "144 x 144 in, 9 elements"
+
+
+class NewFieldRequest(_Message):
+    """Make a field config at `path` (in the workspace; never over a file), named `name`: an
+    empty field, its walls only (144 x 144 in), or a copy of the example field `example` (its
+    file's name, as ``GET /api/fields/examples`` lists it). The answer is a WorkspaceFile."""
+
+    path: str
+    name: str
+    example: str | None = None
+
+
 class ConfigDriveRequest(_Message):
     """Put a drivetrain preset on a robot config's text: its wheels in the robot's box, its
     motors on free ports. The answer is a ConfigPatched."""

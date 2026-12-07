@@ -104,6 +104,10 @@ test("the Simulate page: set up, with a run on show, its plots, its dialogs", as
   await expect(page.getByTestId("new-route-dialog")).toBeVisible();
   await audit(page, "New route");
   await page.keyboard.press("Escape");
+  await page.getByTestId("new-field").click();
+  await expect(page.getByTestId("new-field-dialog")).toBeVisible();
+  await audit(page, "New field");
+  await page.keyboard.press("Escape");
 });
 
 test("the other pages", async ({ page }) => {

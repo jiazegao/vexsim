@@ -6,7 +6,7 @@ from __future__ import annotations
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 
-from vexsim.app import configs, newrobot, starter, yamledit
+from vexsim.app import configs, newfield, newrobot, starter, yamledit
 from vexsim.ui.protocol import (
     ConfigCheck,
     ConfigCheckRequest,
@@ -17,6 +17,8 @@ from vexsim.ui.protocol import (
     ConfigPatchRequest,
     ConfigSave,
     ConfigSaved,
+    FieldExample,
+    NewFieldRequest,
     NewRobot,
     NewRobotRequest,
     WorkspaceFile,
@@ -113,7 +115,8 @@ def add_configs(app: FastAPI, server: UIServer) -> None:
 
 
 def add_new(app: FastAPI, server: UIServer) -> None:
-    """Endpoints: what the app makes: a robot, a first program, a drive from a preset."""
+    """Endpoints: what the app makes: a robot, a field, a first program, a drive from a
+    preset."""
 
     @app.post("/api/config/new", responses={422: {}})
     def new_robot(request: NewRobotRequest):
@@ -126,6 +129,24 @@ def add_new(app: FastAPI, server: UIServer) -> None:
         except (configs.PatchError, ValueError, OSError) as exc:
             return JSONResponse({"detail": str(exc)}, status_code=422)
         return NewRobot(path=server.workspace.relative(file))
+
+    @app.get("/api/fields/examples")
+    def field_examples() -> list[FieldExample]:
+        """vexsim's example fields, that a new field can start from (none, installed without
+        them)."""
+        found = newfield.examples()
+        return [FieldExample(file=e.file, name=e.name, detail=e.detail) for e in found]
+
+    @app.post("/api/fields/new", responses={422: {}})
+    def new_field(request: NewFieldRequest):
+        """A new field config in the workspace (never over a file): an empty field, or a copy
+        of one of vexsim's example fields."""
+        try:
+            file = config_file(server, request.path)
+            newfield.create(file, request.name.strip() or "New field", request.example)
+        except (configs.PatchError, ValueError, OSError) as exc:
+            return JSONResponse({"detail": str(exc)}, status_code=422)
+        return WorkspaceFile(path=server.workspace.relative(file))
 
     @app.post("/api/programs/starter", responses={422: {}})
     def starter_program():

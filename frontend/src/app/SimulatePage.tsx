@@ -38,6 +38,7 @@ export function SimulatePage(props: {
   settings: Settings; // what the run form's program says it reads from its environment
   onRun: () => void;
   onNewRobot: () => void;
+  onNewField: () => void;
   onStatistics: (path: string) => void; // an MCL log's numbers, on the Analyze page
   runbarFolded: boolean;
   onRunbarFold?: (folded: boolean) => void; // given while the bar may fold
@@ -90,6 +91,7 @@ export function SimulatePage(props: {
         onSave={saveConfiguration}
         onDelete={deleteConfiguration}
         onNewRobot={props.onNewRobot}
+        onNewField={props.onNewField}
         folded={props.runbarFolded}
         onFold={props.onRunbarFold}
         runOnSave={props.runOnSave}

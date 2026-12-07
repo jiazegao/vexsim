@@ -1240,6 +1240,20 @@ export interface NewRobot {
   path: string;
 }
 
+/** One of vexsim's example fields a new field can start from (`GET /api/fields/examples`). */
+export interface FieldExample {
+  file: string;
+  name: string;
+  detail: string;
+}
+
+/** Make a field config at `path` (in the workspace; never over a file), named `name`: an empty field, its walls only (144 x 144 in), or a copy of the example field `example` (its file's name, as `GET /api/fields/examples` lists it). The answer is a WorkspaceFile. */
+export interface NewFieldRequest {
+  path: string;
+  name: string;
+  example?: string | null;
+}
+
 /** Put a drivetrain preset on a robot config's text: its wheels in the robot's box, its motors on free ports. The answer is a ConfigPatched. */
 export interface ConfigDriveRequest {
   text: string;

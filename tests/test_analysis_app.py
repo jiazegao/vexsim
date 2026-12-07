@@ -229,3 +229,45 @@ def test_the_results_hold_every_sample_the_commands_write_to_their_digits(capsys
     curve = analyze.motor_curves({"cartridge": "red"}, Quiet())["curves"][0]
     digits = {"speed_rpm": 2, "torque_nm": 4, "current_a": 4, "power_w": 3}
     assert all(rounded_to(curve[key], n) for key, n in digits.items())
+
+
+# --- a new field ----------------------------------------------------------------------------
+
+
+def test_a_new_field_is_made_never_over_a_file(tmp_path):
+    """New field: an empty field (its walls only) or a copy of one of vexsim's example fields,
+    named as asked, written where asked in the workspace and never over a file; it's listed, and
+    opens in its editor with nothing to fix."""
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    with serving(workspace) as client:
+        examples = {e["file"]: e for e in client.get("/api/fields/examples").json()}
+        assert examples["practice_elements.yaml"]["detail"] == "144 x 144 in, 9 elements"
+        assert examples["v5rc_empty.yaml"]["name"] == "V5RC field (empty)"
+        made = client.post("/api/fields/new", json={"path": "fields/home.yaml", "name": "Home"})
+        assert made.status_code == 200 and made.json() == {"path": "fields/home.yaml"}
+        text = (workspace / "fields" / "home.yaml").read_text(encoding="utf-8")
+        assert "name: Home\n" in text and "size_in: [144, 144]\n" in text
+        request = {"path": "fields/practice.yaml", "name": "Our practice field"}
+        request["example"] = "practice_elements.yaml"
+        assert client.post("/api/fields/new", json=request).status_code == 200
+        items = {i["path"]: i for i in client.get("/api/workspace").json()["items"]}
+        assert items["fields/home.yaml"] | {"problem": ""} == {
+            "kind": "field", "path": "fields/home.yaml", "name": "Home",
+            "detail": "144 x 144 in", "problem": "",
+        }  # fmt: skip
+        assert items["fields/practice.yaml"]["name"] == "Our practice field"
+        assert items["fields/practice.yaml"]["detail"] == "144 x 144 in, 9 elements"
+        opened = client.get("/api/config", params={"path": "fields/home.yaml"}).json()
+        assert opened["kind"] == "field" and opened["check"]["issues"] == []
+
+        for wrong, why in (
+            ({"path": "fields/home.yaml", "name": "Again"}, "home.yaml is already there"),
+            ({"path": "../away.yaml", "name": "Away"}, "outside the workspace"),
+            ({"path": "fields/notes.txt", "name": "Notes"}, "isn't a YAML file"),
+            ({"path": "x.yaml", "name": "X", "example": "../robots/a.yaml"}, "no example field"),
+        ):
+            refused = client.post("/api/fields/new", json=wrong)
+            assert refused.status_code == 422 and why in refused.json()["detail"]
+    assert "Again" not in (workspace / "fields" / "home.yaml").read_text(encoding="utf-8")
+    assert not (tmp_path / "away.yaml").exists() and not (workspace / "x.yaml").exists()

@@ -14,6 +14,7 @@ import {
   mirroredPart,
   movedPart,
   nameProblem,
+  newFieldPath,
   newGroup,
   newMechanism,
   newRobotPath,
@@ -79,6 +80,10 @@ describe("a new robot's file", () => {
     expect(robotFolder([])).toBe("robots");
     expect(newRobotPath("examples/robots", "Test bot", ["examples/robots/test_bot.yaml"])).toBe("examples/robots/test_bot_2.yaml");
     expect(newRobotPath("", "Bot", [])).toBe("bot.yaml");
+    // a field's: beside the fields, or in fields/ in a folder with none
+    expect(newFieldPath(["examples/fields/a.yaml", "examples/fields/b.yaml"], "Home field", [])).toBe("examples/fields/home_field.yaml");
+    expect(newFieldPath([], "Home field", ["fields/home_field.yaml"])).toBe("fields/home_field_2.yaml");
+    expect(newFieldPath([], " ", [])).toBe("fields/field.yaml");
   });
 });
 

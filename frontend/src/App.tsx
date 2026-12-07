@@ -15,6 +15,7 @@ import { useRuns } from "./app/useRuns";
 import { useWorkspace } from "./app/useWorkspace";
 import { FirstRun, firstSteps } from "./components/FirstRun";
 import { KeysHelp } from "./components/KeysHelp";
+import { NewFieldDialog } from "./components/NewFieldDialog";
 import { NewRobotDialog } from "./components/NewRobotDialog";
 import { ExportDialog } from "./components/ExportDialog";
 import { NewRouteDialog } from "./components/NewRouteDialog";
@@ -473,6 +474,7 @@ export function App() {
           editor={editor}
           onNewRobot={() => editors.setNewRobot(true)}
           onNewRoute={() => editors.setNewRoute(true)}
+          onNewField={() => editors.setNewField(true)}
           loading={ws.scanning}
           onRefresh={() => info && scan(info, false, "fresh")}
           shownLog={recording?.key.startsWith("log:") ? recording.key.slice(4) : null}
@@ -507,6 +509,7 @@ export function App() {
             settings={settings}
             onRun={run}
             onNewRobot={() => editors.setNewRobot(true)}
+            onNewField={() => editors.setNewField(true)}
             onStatistics={mclStatistics}
             runbarFolded={runbarFolded}
             onRunbarFold={short && onShow ? (folded) => setRunbarOpen(!folded) : undefined}
@@ -672,6 +675,14 @@ export function App() {
           taken={workspace?.items.map((item) => item.path) ?? []}
           onCreated={editors.robotCreated}
           onClose={() => editors.setNewRobot(false)}
+        />
+      )}
+      {editors.newField && (
+        <NewFieldDialog
+          fields={workspace?.items.filter((item) => item.kind === "field") ?? []}
+          taken={workspace?.items.map((item) => item.path) ?? []}
+          onCreated={editors.fieldCreated}
+          onClose={() => editors.setNewField(false)}
         />
       )}
       {exportingProject && <ExportDialog project={exportingProject} unsaved={unsavedRoutes} onClose={() => setExportingProject(null)} onExported={() => info && scan(info, false)} />}
