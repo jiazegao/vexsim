@@ -1,20 +1,39 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "../../api";
 import { fileBadge, loggerSays, wroteSays } from "../../autoncheck";
 import type { ProjectLogger } from "../../protocol";
 
 /** vexsim's logger in the competition code (`vexsim logger add`): whether it's there as vexsim
- * has it, and whether the code starts a log; a button to add it; what src/main.cpp adds. */
+ * has it, and whether the code starts a log; a button to add it; what src/main.cpp adds. Read
+ * again whenever the window gets the focus back, as the workspace's list is: the code edited in
+ * your editor meanwhile. */
 export function LoggerBox(props: { project: string }) {
   const { project } = props;
+  const shown = useRef(project); // the project picked now (an answer for another is dropped)
+  shown.current = project;
   const [logger, setLogger] = useState<ProjectLogger | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [wrote, setWrote] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [looks, setLooks] = useState(0); // the window got the focus back: look again
 
   useEffect(() => {
-    setWrote(null);
+    let last = -Infinity;
+    const look = () => {
+      if (document.visibilityState !== "visible" || performance.now() - last < 1000) return;
+      last = performance.now();
+      setLooks((n) => n + 1);
+    };
+    window.addEventListener("focus", look);
+    document.addEventListener("visibilitychange", look);
+    return () => {
+      window.removeEventListener("focus", look);
+      document.removeEventListener("visibilitychange", look);
+    };
+  }, []);
+  useEffect(() => setWrote(null), [project]);
+  useEffect(() => {
     if (!project) return setLogger(null);
     let current = true; // (another project picked meanwhile: its answer, not this one's)
     api
@@ -33,12 +52,13 @@ export function LoggerBox(props: { project: string }) {
     return () => {
       current = false;
     };
-  }, [project]);
+  }, [project, looks]);
 
   const add = async () => {
     setBusy(true);
     try {
       const found = await api.addLogger(project).catch((error: Error) => ({ problem: { error: error.message, issues: [] } }));
+      if (shown.current !== project) return; // (another project picked meanwhile: its card stands)
       if ("ok" in found) {
         setLogger(found.ok);
         setProblem(null);

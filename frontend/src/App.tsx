@@ -590,6 +590,7 @@ export function App() {
                   onEdit={openConfig}
                   onPlayLog={log.playLog}
                   onRescan={() => info && scan(info, false)}
+                  runs={runs.runs}
                   guide={guideLink}
                 />
               </div>

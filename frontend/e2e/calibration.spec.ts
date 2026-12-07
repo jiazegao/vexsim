@@ -81,14 +81,18 @@ test("adds vexsim's logger to the competition code, and says what its main.cpp a
   await expect(logger.getByTestId("logger-files").locator(".badge")).toHaveText(["already there", "already there"]);
   await expect(logger.getByTestId("logger-add")).toBeDisabled();
   expect(readFileSync(join("..", AUTON, "src", "vexsim_log.cpp"), "utf-8")).toBe(readFileSync("../vexsim/bridge/cpp/logger/src/vexsim_log.cpp", "utf-8"));
-  // the code doesn't start a log yet: it says so, until it does
+  // the code doesn't start a log yet: it says so, until it does (read again when the window gets
+  // the focus back from the editor it was changed in)
   await expect(logger.getByTestId("logger-says")).toContainText("its code never starts a log");
   write(`${AUTON}/src/main.cpp`, '#include "vexsim_log.hpp"\n\nvoid autonomous() { vexsim_log::start("Left 40"); }\n');
+  await expect(async () => {
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await expect(logger.getByTestId("logger-says")).toHaveText("vexsim's logger is in auton, and its code starts a log.", { timeout: 2000 });
+  }).toPass({ timeout: 30_000 });
+  await expect(logger.getByTestId("logger-wrote")).toBeVisible(); // (what adding it wrote, still)
   await page.getByTestId("check-program").selectOption(`examples/pros_projects/1239e_2026-27`);
   await expect(logger.getByTestId("logger-says")).toHaveText("vexsim's logger is in 1239e_2026-27, and its code starts a log.");
   await expect(logger.getByTestId("logger-main")).toContainText("lemlib::Pose p = chassis.getPose();"); // a LemLib project's
-  await page.getByTestId("check-program").selectOption(AUTON);
-  await expect(logger.getByTestId("logger-says")).toHaveText("vexsim's logger is in auton, and its code starts a log.");
   expect(existsSync(join("..", AUTON, "include", "vexsim_log.hpp"))).toBe(true);
 });
 
@@ -122,6 +126,17 @@ test("checks the routine picked, with the program's environment", async ({ page 
   await page.getByTestId("check-program").selectOption("examples/pros_projects/calibration");
   await expect(page.getByTestId("check-no-routines")).toContainText("calibration has no include/custom/auton.hpp");
   await expect(routine).toHaveValue("");
+  // a routine declared in the editor meanwhile is there once the folder is read again
+  const read = page.waitForResponse((r) => r.url().includes(`/api/routines?project=${encodeURIComponent(AUTON)}`));
+  await page.getByTestId("check-program").selectOption(AUTON);
+  await read; // (none yet)
+  await expect(page.getByTestId("check-no-routines")).toContainText("auton has no include/custom/auton.hpp");
+  write(`${AUTON}/include/custom/auton.hpp`, "void right20();\n");
+  await expect(async () => {
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await expect(routine.locator("option", { hasText: "right20()" })).toHaveCount(1, { timeout: 2000 });
+  }).toPass({ timeout: 30_000 });
+  await expect(page.getByTestId("check-no-routines")).toHaveCount(0);
 });
 
 test("fits any of the simulator's parameters in the quick fit, not only the wheels'", async ({ page }) => {
@@ -285,6 +300,13 @@ test("shows a check's seeds, where they started and how far they spread, and its
 
 test("fits a recorded run's robot log, and looks for the brain's card", async ({ page }) => {
   test.setTimeout(3 * MINUTE);
+  // the quick fit's recorded runs, open before the run is made: it's there after
+  await page.getByTestId("page-calibrate").click();
+  await page.getByTestId("calibrate-tab-quick").click();
+  const picker = page.getByTestId("run-logs");
+  await picker.locator("summary").click();
+  await expect(picker.getByTestId("run-logs-run").locator("option").first()).toHaveText(/^(No recorded runs yet|Pick a run…)$/);
+  await page.getByTestId("page-simulate").click();
   // a run of the tour that logs its robot's sensors, as a real robot's logger does
   await page.getByTestId("config").selectOption("Tour (Python)");
   await page.locator("details.more:not(.settings) summary").click();
@@ -294,11 +316,9 @@ test("fits a recorded run's robot log, and looks for the brain's card", async ({
   await expect(page.getByTestId("shown-run")).toHaveText("Tour (Python)", { timeout: 2 * MINUTE });
   const id = ((await (await page.request.get("/api/runs")).json()) as { id: string }[])[0].id;
 
-  // the quick fit picks it from the runs
+  // the quick fit picks it from the runs (the list it had open, not read again)
   await page.getByTestId("page-calibrate").click();
-  await page.getByTestId("calibrate-tab-quick").click();
-  const picker = page.getByTestId("run-logs");
-  await picker.locator("summary").click();
+  await expect(picker).toHaveAttribute("open", "");
   await picker.getByTestId("run-logs-run").selectOption(id);
   await expect(picker.getByTestId("run-logs-log")).toHaveValue(`.vexsim/runs/${id}/robot_log.csv`);
   await picker.getByTestId("run-logs-use").click();

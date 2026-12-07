@@ -6,7 +6,7 @@ import { JobStatus, ProblemBox, ResultList } from "../../components/JobPanel";
 import { LineChart } from "../../components/LineChart";
 import { isActive, latest, useJob } from "../../jobs";
 import { fixed } from "../../pose";
-import type { CalibrationResult, FitParameter, FittedDrive, ResultAbout, RoutinePlan, RunProblem, WorkspaceInfo } from "../../protocol";
+import type { CalibrationResult, FitParameter, FittedDrive, ResultAbout, RoutinePlan, RunProblem, RunRecord, WorkspaceInfo } from "../../protocol";
 import { when } from "../../recording";
 import { runFileLabel } from "../../runfiles";
 import { CardImport } from "./CardImport";
@@ -26,6 +26,7 @@ export function QuickFit(props: {
   onProject: (path: string) => void;
   onApply: (robot: string, values: Record<string, number>) => Promise<void>;
   onRescan: () => void;
+  runs: RunRecord[]; // the recorded runs, as the app lists them
 }) {
   const items = props.workspace?.items ?? [];
   const robots = useMemo(() => items.filter((i) => i.kind === "robot" && !i.problem), [items]);
@@ -262,7 +263,7 @@ export function QuickFit(props: {
                 props.onRescan();
               }}
             />
-            <RunLogPicker onPick={props.onLog} />
+            <RunLogPicker runs={props.runs} onPick={props.onLog} />
             <fieldset className="choices" disabled={compareOnly}>
               <legend>Parameters to fit (values now)</legend>
               {[...parameters, ...others.filter((o) => added.includes(o.name))].map((p) => (

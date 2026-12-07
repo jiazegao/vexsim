@@ -141,19 +141,25 @@ export function AutonCheck(props: { workspace: WorkspaceInfo | null; robot: stri
       .catch(() => {});
   }, [loadMarks, loadSaved, follow]);
 
+  useEffect(() => setRoutine(""), [projectPath]); // another project's: as the logs name it
   useEffect(() => {
-    // the project's routines, to say which one the logs are of
-    setRoutine("");
+    // the project's routines, to say which one the logs are of: read again with the folder (its
+    // include/custom/auton.hpp changed meanwhile), keeping the one picked while it's there
     if (!projectPath) return setRoutines(null);
     let current = true;
     api
       .routines(projectPath)
-      .then((found) => current && setRoutines("ok" in found ? found.ok : null))
+      .then((found) => {
+        if (!current) return;
+        const listed = "ok" in found ? found.ok : null;
+        setRoutines(listed);
+        setRoutine((now) => (listed?.routines.some((r) => r.name === now) ? now : ""));
+      })
       .catch(() => current && setRoutines(null));
     return () => {
       current = false;
     };
-  }, [projectPath]);
+  }, [projectPath, workspace]);
 
   const saveMarks = async () => {
     const result = await api.savePassMarks(Number(distance), Number(heading)).catch((error) => ({ problem: problemOf(error) }));
