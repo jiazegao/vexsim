@@ -13,8 +13,11 @@ app from ``static/`` and an API under ``/api``:
   (``ClientCommand``) in
 - ``POST /api/jobs`` (``StartJob``: a build, a benchmark, a sweep, ...),
   ``GET /api/jobs[/{id}?since=n&items_since=k]``, ``DELETE /api/jobs/{id}`` (cancel)
-- ``GET /api/results/{kind}[/{id}[/files/{path}]]``, ``DELETE /api/results/{kind}/{id}``:
-  what benchmarks, sweeps and calibrations found
+- ``GET /api/results/{kind}[/{id}[/files/{path}]]``, ``PATCH`` (keep it) and ``DELETE
+  /api/results/{kind}/{id}``: what benchmarks, sweeps and calibrations found
+- ``GET /api/bench/folders``, ``/api/bench/folder?path=``, ``/api/bench/file?path=``: the
+  benchmarks run at a terminal that the folder holds; ``POST /api/bench/compare``
+  (``BenchCompareRequest``): two benchmarks compared, as ``vexsim bench compare`` does
 - ``GET``/``PUT /api/configurations`` and ``/api/sweeps``: the saved runs and sweeps
 - ``GET``/``PUT /api/config``, ``POST /api/config/{check,patch,overrides}``: the editors
 - ``GET /api/guide[/doc?id=|/file?path=]``: vexsim's own documents, for the Guide page;
@@ -29,8 +32,8 @@ Host header must be this server, and WebSockets must come from its own pages.
 The package: ``state`` (the server's state, ``UIServer``), ``hub`` (a run's messages fanned
 out to the pages watching it), ``guard`` (who may talk to it), then a module of endpoints a
 feature (``workspace``, ``configs``, ``routes``, ``runs``, ``sessions``, ``jobs``,
-``calibration``, ``guide``), each a function that adds its endpoints to the app; ``app`` adds
-them all in order (``create_app``), and ``serving`` runs it (``serve``).
+``bench``, ``calibration``, ``guide``), each a function that adds its endpoints to the app;
+``app`` adds them all in order (``create_app``), and ``serving`` runs it (``serve``).
 """
 
 from __future__ import annotations

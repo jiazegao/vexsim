@@ -14,6 +14,7 @@ from starlette.concurrency import run_in_threadpool
 
 from vexsim import __version__
 from vexsim.app.workspace import Workspace
+from vexsim.ui.server.bench import add_bench
 from vexsim.ui.server.calibration import add_quick_fit, add_session
 from vexsim.ui.server.common import STATIC
 from vexsim.ui.server.configs import add_configs, add_new
@@ -59,6 +60,7 @@ def create_app(
     add_routines(app, server)
     add_sessions(app, server)
     add_jobs(app, server)
+    add_bench(app, server)
     add_session(app, server)
     add_guide(app, server)
     add_quick_fit(app, server)

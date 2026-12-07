@@ -1,8 +1,11 @@
-"""What the long jobs find: motor curves, drift, odometry, benchmarks, sweeps."""
+"""What the long jobs find: motor curves, drift, odometry, benchmarks (and two compared),
+sweeps."""
 
 from __future__ import annotations
 
 from typing import Any, Literal
+
+from pydantic import model_validator
 
 from vexsim.app.runspec import RunSpec
 from vexsim.app.sweeps import Sweep
@@ -73,6 +76,13 @@ class ResultAbout(_Message):
     title: str
     created: float
     summary: str
+    kept: bool = False  # kept from pruning: it stays, however many results come after it
+
+
+class ResultUpdate(_Message):
+    """A saved result kept from pruning, or not (``PATCH /api/results/{kind}/{id}``)."""
+
+    kept: bool
 
 
 class ScenarioController(_Message):
@@ -156,10 +166,129 @@ class BenchResult(_Message):
     report: str | None  # report.html, when matplotlib is there to draw its charts
     files: list[str]
     command: str  # the vexsim bench command that runs the same benchmark
+    # what its trials assumed of what nobody has measured on a robot (motor.zero_voltage,
+    # motor.hold_target), and the motors' surroundings (results kept before have neither)
+    assumes: dict[str, str] = {}
+    ambient_c: float | None = None
+    # the workspace folder it was read from (a benchmark run at a terminal, ``vexsim bench
+    # --out``: ``about.id`` is the same); None: a result the app keeps
+    folder: str | None = None
 
 
 class ResultReplayRequest(_Message):
     file: str  # a telemetry log in the result's folder (a benchmark's worst case)
+
+
+class BenchReplayRequest(_Message):
+    """A worst case of a benchmark run at a terminal, to watch (``POST /api/bench/replay``)."""
+
+    folder: str  # the benchmark's folder, in the workspace
+    file: str  # its telemetry log there (``WorstCase.file``)
+
+
+class BenchFolder(_Message):
+    """A folder of the workspace's that holds a benchmark run at a terminal (``vexsim bench
+    --out``: its trials.csv and bench.json), to open and compare (``GET /api/bench/folders``)."""
+
+    path: str
+    title: str  # its scenario's name
+    created: float  # when its trials were written
+    summary: str
+
+
+class BenchSource(_Message):
+    """A benchmark to compare: a result the app keeps (``result``: its id), or a folder of the
+    workspace's that holds one (``folder``)."""
+
+    result: str | None = None
+    folder: str | None = None
+
+    @model_validator(mode="after")
+    def _one(self) -> BenchSource:
+        if (self.result is None) == (self.folder is None):
+            raise ValueError("name a result or a folder")
+        return self
+
+
+class BenchCompareRequest(_Message):
+    """``vexsim bench compare`` (``POST /api/bench/compare``): B's trials against A's, paired by
+    seed. With no ``b``, two combinations of A's benchmark. A combination is "localizer /
+    controller", or a name only one has; with neither named, each one the two share."""
+
+    a: BenchSource
+    b: BenchSource | None = None
+    a_combination: str | None = None
+    b_combination: str | None = None
+    trades_time: bool = False  # B trades completion time for accuracy: its time isn't judged
+
+
+class ComparedMetric(_Message):
+    """A metric, B against A, over the seeds both have a number for (NaN: null)."""
+
+    metric: str
+    label: str
+    unit: str
+    n: int
+    mean_a: float | None
+    mean_b: float | None
+    diff: float | None  # the pairs' mean difference, B - A
+    low: float | None  # its 95% interval
+    high: float | None
+    p95_a: float | None
+    p95_b: float | None
+    p95_change: float | None
+
+
+class ComparedSuccess(_Message):
+    """Success, B against A, over the paired seeds: each side's rate with its Wilson 95%
+    interval, and the seeds B gained and lost, with McNemar's exact p."""
+
+    n: int
+    a: int
+    b: int
+    gained: int
+    lost: int
+    rate_a: float | None
+    rate_b: float | None
+    interval_a: tuple[float | None, float | None]
+    interval_b: tuple[float | None, float | None]
+    mcnemar_p: float
+
+
+class ComparedTimeouts(_Message):
+    a: int
+    b: int
+    new: int  # B's on seeds A didn't time out on
+
+
+class CompareRule(_Message):
+    name: str
+    holds: bool
+    detail: str
+
+
+class ComparedAssumptions(_Message):
+    a: dict[str, str]
+    b: dict[str, str]
+
+
+class BenchComparison(_Message):
+    """Two combinations compared (``vexsim.bench.compare.Comparison.as_dict``, what ``vexsim
+    bench compare --json`` writes): each metric, success and timeouts, each rule B must keep
+    to, and the verdict."""
+
+    a: str  # what each side is: its combination, and its benchmark's folder
+    b: str
+    seeds: list[int]  # the paired ones
+    only_a: list[int]  # seeds one side has and the other doesn't (left out)
+    only_b: list[int]
+    metrics: list[ComparedMetric]
+    success: ComparedSuccess
+    timeouts: ComparedTimeouts
+    rules: list[CompareRule]
+    trades_time: bool
+    assumes: ComparedAssumptions
+    verdict: Literal["regression", "improvement", "no regression"]
 
 
 class SweepsFile(_Message):

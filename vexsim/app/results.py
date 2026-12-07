@@ -2,9 +2,10 @@
 .vexsim/sweeps/, calibrations in .vexsim/calibrations/, a folder each.
 
 A result's folder holds ``result.json`` (``about``: its id, kind, title, when it was made
-and a one-line summary; then whatever its page shows) and the files the job wrote beside
-it (a benchmark's report.html, its CSVs, ...). Only the newest ``KEEP`` of each kind stay.
-``VEXSIM_RESULTS_DIR`` puts them somewhere else.
+and a one-line summary, and whether it's kept; then whatever its page shows) and the files
+the job wrote beside it (a benchmark's report.html, its CSVs, ...). Only the newest ``KEEP``
+of each kind stay, and the ones marked kept (``keep_result``). ``VEXSIM_RESULTS_DIR`` puts
+them somewhere else.
 """
 
 from __future__ import annotations
@@ -64,12 +65,23 @@ def write_result(folder: Path, kind: str, title: str, summary: str, data: dict) 
         "created": time.time(),
         "summary": summary,
     }
-    temporary = folder / (RESULT_FILE + ".tmp")
-    temporary.write_text(
-        json.dumps(finite({"about": about, **data}), separators=(",", ":")), encoding="utf-8"
-    )
-    temporary.replace(folder / RESULT_FILE)
+    _write(folder, {"about": about, **data})
     return about
+
+
+def _write(folder: Path, data: dict) -> None:
+    temporary = folder / (RESULT_FILE + ".tmp")
+    temporary.write_text(json.dumps(finite(data), separators=(",", ":")), encoding="utf-8")
+    temporary.replace(folder / RESULT_FILE)
+
+
+def keep_result(root: Path, result_id: str, kept: bool) -> dict:
+    """Keep a result from pruning (``kept``), or let it go with the others again; returns its
+    ``about``. Raises ValueError (or OSError) for one that isn't there."""
+    data = read_result(root, result_id)
+    data["about"]["kept"] = kept
+    _write(result_dir(root, result_id), data)
+    return data["about"]
 
 
 def list_results(root: Path) -> list[dict]:
@@ -111,9 +123,9 @@ def delete_result(root: Path, result_id: str) -> None:
 
 
 def prune(root: Path, keep: int = KEEP) -> list[str]:
-    """Delete all but the newest ``keep`` results, and abandoned folders (a job that was
-    cancelled or failed partway); returns the ids gone."""
-    gone = [about["id"] for about in list_results(root)[keep:]]
+    """Delete all but the newest ``keep`` results (and the kept ones), and abandoned folders
+    (a job that was cancelled or failed partway); returns the ids gone."""
+    gone = [about["id"] for about in list_results(root)[keep:] if not about.get("kept")]
     if root.is_dir():
         now = time.time()
         for folder in root.iterdir():

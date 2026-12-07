@@ -91,36 +91,17 @@ def cmd_bench_compare(args: argparse.Namespace) -> int:
     import json
     from pathlib import Path
 
-    from vexsim.bench.compare import compare, describe, read_run
+    from vexsim.bench.compare import compare_runs, describe, read_run, shared_combinations
 
     try:
         run_a = read_run(args.run_a)
         run_b = read_run(args.run_b) if args.run_b else run_a
-        if args.a or args.b or args.run_b is None:
-            if args.run_b is None and not (args.a and args.b):
-                raise ValueError("two combinations of one run: say which with --a and --b")
-            sides = [(run_a.pick(args.a), run_b.pick(args.b))]
-        else:  # two runs: each combination they share, against itself
-            shared = [c for c in run_a.combinations() if c in run_b.combinations()]
-            if not shared:
-                raise ValueError(
-                    "the runs share no combination: say which to compare with --a and --b"
-                )
-            names = [f"{loc} / {ctrl}" for loc, ctrl in shared]
-            sides = [(run_a.pick(name), run_b.pick(name)) for name in names]
-        comparisons = []
-        for (combo_a, rows_a), (combo_b, rows_b) in sides:
-            comparisons.append(
-                compare(
-                    rows_a,
-                    rows_b,
-                    a=f"{combo_a[0]} / {combo_a[1]} ({run_a.path})",
-                    b=f"{combo_b[0]} / {combo_b[1]} ({run_b.path})",
-                    trades_time=args.trades_time,
-                    ambient=(run_a.ambient_c, run_b.ambient_c),
-                    assumes=(run_a.assumes, run_b.assumes),
-                )
-            )
+        if args.run_b is None and not (args.a and args.b):
+            raise ValueError("two combinations of one run: say which with --a and --b")
+        if not (args.a or args.b) and not shared_combinations(run_a, run_b):
+            raise ValueError("the runs share no combination: say which to compare with --a and --b")
+        # (two runs, no combination named: each one they share, against itself)
+        comparisons = compare_runs(run_a, run_b, args.a, args.b, trades_time=args.trades_time)
     except (OSError, ValueError, KeyError) as exc:
         print(f"error: {exc}")
         return EXIT_INVALID
