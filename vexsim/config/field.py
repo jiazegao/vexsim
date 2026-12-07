@@ -9,6 +9,7 @@ counter-clockwise from +x (docs/conventions.md).
 from __future__ import annotations
 
 import math
+from collections import Counter
 from typing import Annotated, Literal
 
 from pydantic import (
@@ -127,7 +128,8 @@ FIELD_MODELS: tuple[type[BaseModel], ...] = (FieldConfig, ObstacleConfig, PieceC
 
 
 def check_field(cfg: FieldConfig) -> list[ConfigIssue]:
-    """Elements must be inside the walls; pieces shouldn't start inside anything."""
+    """Elements must be inside the walls; pieces shouldn't start inside anything; an obstacle
+    the robot code changes has a name of its own."""
     issues = []
     half_x, half_y = cfg.size_in[0] / 2, cfg.size_in[1] / 2
     for i, element in enumerate(cfg.elements):
@@ -136,6 +138,21 @@ def check_field(cfg: FieldConfig) -> list[ConfigIssue]:
             issues.append(
                 ConfigIssue(
                     "error", f"elements[{i}].pos_in", f"({x:g}, {y:g}) is outside the walls"
+                )
+            )
+    # vexsim::set_element finds an element by its name (and the app draws it so): a name two
+    # obstacles share would change one and leave the other. An unnamed one is "obstacle <n>",
+    # its place among the obstacles, as the physics names it (physics/arena.py).
+    obstacles = [(i, e) for i, e in enumerate(cfg.elements) if e.type == "obstacle"]
+    names = Counter(e.name or f"obstacle {n}" for n, (_, e) in enumerate(obstacles))
+    for i, element in obstacles:
+        if element.changes and names[element.name] > 1:
+            issues.append(
+                ConfigIssue(
+                    "error",
+                    f"elements[{i}].name",
+                    f"another obstacle is called {element.name!r} too: one the robot code "
+                    "changes (changes: true) needs a name of its own",
                 )
             )
     pieces = [(i, e) for i, e in enumerate(cfg.elements) if e.type == "piece"]
