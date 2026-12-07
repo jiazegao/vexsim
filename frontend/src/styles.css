@@ -192,6 +192,11 @@ button:disabled {
   cursor: default;
 }
 
+button[aria-busy="true"] {
+  opacity: 0.45;
+  cursor: progress;
+}
+
 button.primary {
   background: var(--primary);
   border-color: transparent;

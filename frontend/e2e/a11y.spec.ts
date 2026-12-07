@@ -268,6 +268,10 @@ test("each row of tabs and each list is one stop: the arrow keys move within it"
   await page.getByTestId("tab-runs").click();
   const run = page.getByTestId("open-run").first();
   await expect(run).toBeVisible();
+  // (the run it made is opened a moment after it ends, which disables its Compare: wait for
+  // that, so the keys below always meet the same row. The test after this one is about a
+  // control that is disabled while the keyboard is on it.)
+  await expect(run).toHaveClass(/selected/);
   await page.keyboard.press("Tab");
   await expect(run).toBeFocused();
   await page.keyboard.press("ArrowRight");
@@ -344,4 +348,42 @@ test.describe("in a narrow window", () => {
     await expect(page.getByTestId("workspace")).toBeVisible();
     await audit(page, "narrow, the workspace list open");
   });
+});
+
+// A run's Compare is disabled the moment that run is the one on the field, and a control that
+// is disabled under the keyboard leaves it nowhere: its keys reach nothing. (It made the test
+// above fail now and then: the run it had just made was still being opened as it pressed its
+// keys.) The list takes the keyboard back, to that run's own button.
+test("a control disabled under the keyboard hands it to its row", async ({ page }) => {
+  // two runs: the second is the one on the field once it ends, the first can be compared
+  await page.getByTestId("tab-runs").click();
+  await page.getByTestId("config").selectOption("Tour (Python)");
+  const newest = async () => (await (await page.request.get("/api/runs")).json())[0]?.id ?? "";
+  for (let i = 0; i < 2; i++) {
+    const before = await newest();
+    await page.locator(".controls .speed select").selectOption("0");
+    await page.getByTestId("run").click();
+    await expect.poll(newest, { timeout: 60_000 }).not.toBe(before); // this run's record, once it ends
+    await expect(page.getByTestId("open-run").first()).toHaveClass(/selected/); // (it is on the field)
+  }
+  await page.getByTestId("tab-runs").click(); // (the keyboard starts from the tab)
+  const older = page.getByTestId("recorded-run").nth(1);
+  const run = older.getByTestId("open-run");
+  const compare = older.getByTestId("compare-run");
+  await expect(compare).toBeEnabled();
+  await page.keyboard.press("Tab");
+  await expect(page.getByTestId("open-run").first()).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(run).toBeFocused();
+  await page.keyboard.press("ArrowRight");
+  await expect(compare).toBeFocused();
+  // that run is opened without the keyboard moving (as the app opens a run that has just ended)
+  await run.evaluate((button: HTMLButtonElement) => button.click());
+  await expect(run).toHaveClass(/selected/);
+  await expect(compare).toBeDisabled();
+  await expect(run).toBeFocused(); // not nowhere
+  await page.keyboard.press("ArrowRight"); // and its keys work: on past Compare, to Keep
+  expect(await page.evaluate(() => document.activeElement?.textContent)).toBe("Keep");
+  await page.keyboard.press("ArrowLeft");
+  await expect(run).toBeFocused();
 });

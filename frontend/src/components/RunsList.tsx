@@ -58,8 +58,10 @@ export function RunsList(props: {
               <button
                 type="button"
                 className={`item${shown ? " selected" : ""}`}
-                onClick={() => props.onOpen(run)}
-                disabled={props.opening === run.id}
+                // (busy while it's fetched, not disabled: a disabled button drops the keyboard,
+                // and the arrow keys along its row would have nowhere to come back to)
+                onClick={() => props.opening !== run.id && props.onOpen(run)}
+                aria-busy={props.opening === run.id || undefined}
                 title={runTitle(run)}
                 data-testid="open-run"
               >

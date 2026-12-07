@@ -13,6 +13,10 @@
 // The arrow keys are a group's only while the keyboard was brought to it with Tab. After a
 // click on one of its controls they stay what they are everywhere else on the page: the
 // robot's (they drive it) and a recorded run's (they move through it).
+//
+// A control can stop being usable while the keyboard is on it: a run's Compare is disabled the
+// moment that run is the one on the field. The browser then leaves the keyboard nowhere (its
+// keys reach nothing). So the group takes it back: to that control's row, or to its stop.
 
 import type { FocusEvent, KeyboardEvent, RefObject } from "react";
 import { useCallback, useRef } from "react";
@@ -40,6 +44,7 @@ if (typeof window !== "undefined") {
 
 const enabled = (el: HTMLElement) => !(el as HTMLButtonElement).disabled;
 const shown = (el: HTMLElement) => el.getClientRects().length > 0;
+const usable = (el: HTMLElement) => el.isConnected && enabled(el) && shown(el);
 
 /** Whether a key is one a group takes: the arrows that move in it (in a list, all four),
  * Home and End. */
@@ -85,7 +90,18 @@ export function useRoving<T extends HTMLElement>(
 } {
   const group = useRef<T | null>(null);
   const observer = useRef<MutationObserver | null>(null);
+  const held = useRef<HTMLElement | null>(null); // the control of the group the keyboard is on
   const { down, row, beside } = options;
+
+  /** The group's own control a control stands for: itself, or (one beside it) its row's. */
+  const memberOf = useCallback(
+    (target: HTMLElement): HTMLElement | null => {
+      if (target.matches(selector)) return target;
+      if (!row || !beside || !target.matches(beside)) return null;
+      return target.closest(row)?.querySelector<HTMLElement>(selector) ?? null;
+    },
+    [selector, row, beside],
+  );
 
   // the element comes (or goes): its controls are watched, as they come, go and are picked
   const ref = useCallback(
@@ -94,21 +110,27 @@ export function useRoving<T extends HTMLElement>(
       observer.current = null;
       group.current = element;
       if (!element) return;
-      const set = () => apply(element, selector, { beside });
+      const set = () => {
+        apply(element, selector, { beside });
+        // the control the keyboard was on can't hold it any more (see above): its row's own
+        // takes it, or the group's stop
+        const lost = held.current;
+        if (!lost || usable(lost)) return;
+        const active = document.activeElement;
+        if (active && active !== lost && active !== document.body) return; // it has gone elsewhere by itself
+        const own = lost.isConnected ? memberOf(lost) : null;
+        const stop = [...element.querySelectorAll<HTMLElement>(selector)].find((el) => el.tabIndex === 0);
+        const next = own && own !== lost && usable(own) ? own : stop;
+        held.current = null;
+        if (next && usable(next)) next.focus();
+      };
       set();
       if (typeof MutationObserver === "undefined") return;
       observer.current = new MutationObserver(set);
       observer.current.observe(element, WATCHED);
     },
-    [selector, beside],
+    [selector, beside, memberOf],
   );
-
-  /** The group's own control a control stands for: itself, or (one beside it) its row's. */
-  const memberOf = (target: HTMLElement): HTMLElement | null => {
-    if (target.matches(selector)) return target;
-    if (!row || !beside || !target.matches(beside)) return null;
-    return target.closest(row)?.querySelector<HTMLElement>(selector) ?? null;
-  };
 
   return {
     group,
@@ -118,13 +140,19 @@ export function useRoving<T extends HTMLElement>(
         const element = group.current;
         const member = element && memberOf(event.target as HTMLElement);
         if (!element || !member) return;
+        held.current = event.target as HTMLElement;
         for (const el of element.querySelectorAll<HTMLElement>("[data-roving-stop]")) delete el.dataset.rovingStop;
         member.dataset.rovingStop = "1"; // Tab comes back to where it left
         apply(element, selector, { beside });
       },
       onBlur: (event) => {
         const element = group.current;
-        if (element && !element.contains(event.relatedTarget as Node | null)) apply(element, selector, { beside }); // left: the stop is the picked one again
+        if (!element || element.contains(event.relatedTarget as Node | null)) return;
+        // left for somewhere else: the stop is the picked one again. (A control that was just
+        // disabled under the keyboard also "blurs", to nowhere: it stays the one held, for the
+        // group to take the keyboard back.)
+        if (event.relatedTarget || usable(event.target as HTMLElement)) held.current = null;
+        apply(element, selector, { beside });
       },
       onKeyDown: (event) => {
         const element = group.current;
@@ -133,7 +161,6 @@ export function useRoving<T extends HTMLElement>(
         const member = memberOf(target);
         if (!member || !rovingKey(event.key, down)) return; // a key typed in a field inside the group; a key that isn't the group's
         event.preventDefault(); // the group's key, whether or not there's anywhere to go: not the robot's, nor the page's to scroll with
-        const usable = (el: HTMLElement) => enabled(el) && shown(el);
         if (down && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
           // along the row: its own control, and what's beside it
           const line = row && beside ? [...(target.closest(row)?.querySelectorAll<HTMLElement>(`${selector}, ${beside}`) ?? [])].filter(usable) : [];
