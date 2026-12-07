@@ -37,8 +37,8 @@ export function RunLogPicker(props: { onPick: (path: string) => void }) {
     <details className="card-import" data-testid="run-logs" onToggle={(e) => (e.currentTarget.open && runs === null ? loadRuns() : undefined)}>
       <summary>From a recorded run</summary>
       <p className="muted small">
-        A run in vexsim makes a log as the robot's does: its code's logger writes to the run's card, or ask for one with <i>Log the robot's sensors</i> in the
-        run bar. To try the fit on the simulator, as the calibration guide does.
+        A run in vexsim logs as a robot does: its code's logger writes to the run's card, or the run bar's <i>Log the robot's sensors</i> records one.
+        Fit one to try the fit on the simulator first.
       </p>
       <div className="form-row">
         <label className="field grow">
