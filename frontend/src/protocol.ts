@@ -35,6 +35,7 @@ export interface RunSpec {
   env?: Record<string, string>;
   sd?: string | null;
   busy_timeout?: number;
+  battery_soc?: number;
 }
 
 export interface Issue {
@@ -58,6 +59,7 @@ export interface WorkspaceItem {
   name: string;
   detail: string;
   problem: string;
+  followable?: boolean;
 }
 
 export interface WorkspaceInfo {
@@ -108,6 +110,8 @@ export interface StartSession {
   replace?: boolean;
   name?: string | null;
   robot_log?: boolean;
+  seconds?: number | null;
+  max_seconds?: number | null;
 }
 
 /** A session's run again (`POST /api/sessions/{id}/restart`): `robot_log`, whether its runs log the robot's sensors from now on (None: as they did). */
@@ -511,6 +515,7 @@ export interface RunConfiguration {
   env?: Record<string, string>;
   sd?: string | null;
   busy_timeout?: number;
+  battery_soc?: number;
   name: string;
 }
 
@@ -584,6 +589,7 @@ export interface FieldScene {
   size: [number, number];
   obstacles: (CircleObstacle | PolygonObstacle)[];
   pieces: PieceStyle[];
+  off_field?: (CircleObstacle | PolygonObstacle)[];
 }
 
 export interface SessionMessage {
@@ -646,6 +652,7 @@ export interface FrameState {
   gps: Record<string, [number, number, number, number, boolean] | null>;
   mechanisms: number[];
   period_left: number | null;
+  off_field?: string[] | null;
 }
 
 /** Where everything is, about 60 times a second while running. */
@@ -666,6 +673,7 @@ export interface FrameMessage {
   gps: Record<string, [number, number, number, number, boolean] | null>;
   mechanisms: number[];
   period_left: number | null;
+  off_field?: string[] | null;
   type: "frame";
   state: SessionState;
   speed: number | null;
@@ -836,10 +844,10 @@ export interface RunFile {
   followable: boolean;
 }
 
-/** Open a telemetry log (vexsim run --record) from the workspace, drawn with a robot. */
+/** Open a telemetry log (vexsim run --record) from the workspace, drawn with a robot: with none, a stand-in, an 18-inch square (its plots need no robot). */
 export interface ReplayRequest {
   log: string;
-  robot: string;
+  robot?: string | null;
   field?: string | null;
 }
 
@@ -914,6 +922,12 @@ export interface NothingToPlay {
   kind?: "none";
   path: string;
   why: string;
+}
+
+/** Where a log a run can follow starts (`GET /api/logstart?path=`): an MCL log's first estimate, or the first pose a robot log's code logged (vexsim_log::pose). A run that follows it starts the robot there, as `vexsim run --follow LOG` does without --start. */
+export interface LogStart {
+  path: string;
+  start: [number, number, number];
 }
 
 /** A PROS project's routine (`vexsim.bridge.routines`): a function its include/custom/auton.hpp declares that takes no arguments. */

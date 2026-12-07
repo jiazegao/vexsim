@@ -238,7 +238,8 @@ def test_a_run_tells_how_its_motions_went_as_it_makes_them_and_its_record_keeps_
     """The Simulate page's Motions tab: a live run says how its routine goes whenever a motion
     or a period starts or ends (a ``motions`` message, which a viewer who joins late gets
     too), and its record keeps the last of it (motions.json) for when the run is opened
-    again. A run with no steps to tell of says and keeps nothing."""
+    again. A run with nothing to tell of (no steps, and no autonomous period) says and keeps
+    nothing (test_runview.py)."""
     from tests.test_bridge import TEST_PROJECT
     from vexsim.ui.protocol import MotionsMessage, RunMotions
 

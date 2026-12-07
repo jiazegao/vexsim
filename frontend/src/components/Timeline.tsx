@@ -4,6 +4,7 @@ import type { Playhead } from "../playhead";
 import { usePlayhead } from "../playhead";
 import { fixed, formatTime } from "../pose";
 import type { RunRecord } from "../protocol";
+import { runFacts } from "../recording";
 import type { RunFiles } from "./RunFiles";
 import { FilesButton } from "./RunFiles";
 
@@ -135,6 +136,13 @@ export function Timeline(props: {
           Close
         </button>
       </div>
+      {props.run && runFacts(props.run).length > 0 && (
+        <div className="timeline-row facts small muted" data-testid="run-facts">
+          {runFacts(props.run).map((fact) => (
+            <span key={fact}>{fact}</span>
+          ))}
+        </div>
+      )}
     </section>
   );
 }

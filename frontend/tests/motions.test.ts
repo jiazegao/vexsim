@@ -43,7 +43,10 @@ describe("a run's motions, as the Motions tab says them", () => {
     );
     expect(periodText(period({ limit_s: 15, seconds: 15, cut: true, at_s: 15, perimeter_gap_in: null, perimeter_clear: null }))).toBe("autonomous took 15.00 s (field control ended it)");
     expect(periodText(period({ seconds: 15.42, overran: true, at_s: 15 }))).toBe("autonomous took 15.42 s, 0.42 s past its time; when its time was up the robot was 13.80 in from the nearest wall (clear of the perimeter)");
-    expect(periodText(period({ seconds: null, at_s: null, perimeter_gap_in: null, perimeter_clear: null }))).toBe("autonomous is still going");
+    const going = period({ seconds: null, at_s: null, perimeter_gap_in: null, perimeter_clear: null });
+    expect(periodText(going)).toBe("autonomous is still going");
+    // once the run is over (a recording), as vexsim run says it
+    expect(periodText(going, true)).toBe("autonomous was still going when the run stopped");
   });
 
   it("tells of the periods a routine runs in, and finds the step a recording is at", () => {
@@ -54,5 +57,19 @@ describe("a run's motions, as the Motions tab says them", () => {
     };
     expect(periodsToTell(motions).map((p) => p.name)).toEqual(["autonomous", "opcontrol"]);
     expect([stepAt(motions, 0), stepAt(motions, 3.6), stepAt(motions, 4.9), stepAt(motions, 99)]).toEqual([null, 1, 1, 2]);
+  });
+
+  it("tells of the autonomous period of code that reports no motions, as vexsim run --headless prints it", () => {
+    const none: RunMotions = { steps: [], periods: [period({ name: "initialize", perimeter_gap_in: null }), period({ seconds: 2.5, at_s: 2.5 })], route: false };
+    expect(periodsToTell(none).map((p) => periodText(p))).toEqual(["autonomous took 2.50 s; when it ended the robot was 13.80 in from the nearest wall (clear of the perimeter)"]);
+    const driven: RunMotions = { steps: [], periods: [period({ name: "opcontrol", seconds: null })], route: false };
+    expect(periodsToTell(driven)).toEqual([]); // (driver control alone: nothing to tell)
+    // until it has ended (or run out of time), with the robot somewhere, there's nothing to tell
+    const going = period({ seconds: null, at_s: null, perimeter_gap_in: null, perimeter_clear: null });
+    expect(periodsToTell({ steps: [], periods: [going], route: false })).toEqual([]);
+    const timeUp = period({ seconds: null, overran: true, at_s: 15 }); // (its code still going at 15 s)
+    expect(periodsToTell({ steps: [], periods: [timeUp], route: false })).toEqual([timeUp]);
+    // with motions it's told all the same, as the command prints it
+    expect(periodsToTell({ steps: [row(1)], periods: [going], route: false })).toEqual([going]);
   });
 });

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Drawings } from "../src/draw";
-import { drawShapes, shapeCount } from "../src/draw";
+import { draw, drawElements, drawShapes, elementsOn, shapeCount } from "../src/draw";
+import type { FieldScene, FrameMessage, RobotScene } from "../src/protocol";
 import type { Palette } from "../src/palette";
 import type { View } from "../src/view";
 
@@ -65,5 +66,49 @@ describe("what the robot code draws", () => {
         rays: [["line", 0, 0, 1, 1, "yellow"], ["point", 1, 1, "yellow", 5]],
       }),
     ).toBe(5);
+  });
+});
+
+describe("the field's elements the robot code takes off it or puts on it", () => {
+  const circle = (name: string, x: number) => ({ shape: "circle" as const, name, x, y: 0, radius: 2, color: "#d4a017", solid: false });
+  const field: FieldScene = { name: "f", size: [144, 144], obstacles: [circle("pin", 10), circle("stack", 20)], pieces: [], off_field: [circle("base post", 30)] };
+  const names = (frame: Parameters<typeof elementsOn>[1]) => elementsOn(field, frame).map((e) => e.name);
+
+  it("draws those on the field as the run starts, before any frame says otherwise", () => {
+    expect(names(null)).toEqual(["pin", "stack"]); // (the post isn't on it yet)
+    expect(names({})).toEqual(["pin", "stack"]); // a recording made before frames said
+    expect(names({ off_field: null })).toEqual(["pin", "stack"]);
+    const old: FieldScene = { name: "f", size: [144, 144], obstacles: [circle("pin", 10)], pieces: [] }; // (a scene made before, too)
+    expect(elementsOn(old, null).map((e) => e.name)).toEqual(["pin"]);
+  });
+
+  it("leaves out the ones a frame says are off it, and draws the ones put on it", () => {
+    expect(names({ off_field: ["base post"] })).toEqual(["pin", "stack"]);
+    expect(names({ off_field: ["pin", "base post"] })).toEqual(["stack"]); // the pin, picked up
+    expect(names({ off_field: ["pin"] })).toEqual(["stack", "base post"]); // the base, scored: its post
+    expect(names({ off_field: [] })).toEqual(["pin", "stack", "base post"]);
+  });
+
+  it("draws nothing of an element that's off the field", () => {
+    const { context, calls } = canvas();
+    drawElements(context, VIEW, { ...COLORS, obstacle: "#999" } as Palette, { robot: {} as never, field }, [], { off_field: ["pin", "base post"] });
+    expect(calls.filter((c) => c.startsWith("arc("))).toEqual(["arc(240,200,4,0,6.28)"]); // the stack's, alone
+  });
+
+  it("draws the field of a run as the frame on show has it, live or recorded", () => {
+    const grey = "#888888";
+    const colors = new Proxy({}, { get: (_, name) => (name === "hues" ? new Proxy({}, { get: () => grey }) : grey) }) as Palette;
+    const robot: RobotScene = { name: "robot", footprint: [18, 18], wheels: [], sensors: [], mechanisms: [] };
+    const frame = (off: string[]) => ({ pose: [-50, -50, 0], estimate: null, wheels: [], contacts: [], pieces: [], off_field: off }) as unknown as FrameMessage;
+    const none = { xs: [], ys: [], length: 0 };
+    const drawn = (off: string[]) => {
+      const { context, calls } = canvas();
+      const layers = { trails: false, estimate: false, beams: false, forces: false, drawings: false };
+      draw(context, VIEW, colors, { scene: { robot, field }, frame: frame(off), overlay: null, truth: none, estimate: none }, layers);
+      const at: Record<string, string> = { "arc(220,200,4,0,6.28)": "pin", "arc(240,200,4,0,6.28)": "stack", "arc(260,200,4,0,6.28)": "base post" };
+      return calls.filter((c) => c in at).map((c) => at[c]);
+    };
+    expect(drawn(["pin"])).toEqual(["stack", "base post"]); // the pin, picked up; the base, scored
+    expect(drawn(["base post"])).toEqual(["pin", "stack"]);
   });
 });

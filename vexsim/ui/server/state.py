@@ -127,6 +127,8 @@ class UIServer:
             listener=self._publish,
             name=request.name,
             robot_log=request.robot_log,
+            seconds=request.seconds,
+            max_seconds=request.max_seconds,
         )
         session.watching(run_files(prepared))  # as they are before the program is read
         with self._lock:
@@ -195,7 +197,13 @@ class UIServer:
                 return session  # on its way already
             if session.fresh() and session.command({"cmd": "restart"}):
                 return session
-        again = StartSession(spec=session.spec, name=session.name, robot_log=logging)
+        again = StartSession(
+            spec=session.spec,
+            name=session.name,
+            robot_log=logging,
+            seconds=session.seconds,  # (as long as it was)
+            max_seconds=session.max_seconds,
+        )
         return self.start_session(again)
 
     def _watch(self) -> None:

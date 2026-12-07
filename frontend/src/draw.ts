@@ -4,7 +4,7 @@
 import { frontOf, outlineOf } from "./body";
 import type { Palette } from "./palette";
 import { mix, withAlpha } from "./palette";
-import type { DrawColor, Shape as DrawnShape, FieldScene, FrameMessage, OverlayMessage, RobotScene } from "./protocol";
+import type { DrawColor, Shape as DrawnShape, FieldScene, FrameMessage, FrameState, OverlayMessage, RobotScene } from "./protocol";
 import { handlePoint } from "./startpose";
 import type { View } from "./view";
 import { toScreen } from "./view";
@@ -86,7 +86,7 @@ export function draw(ctx: CanvasRenderingContext2D, view: View, colors: Palette,
   ctx.fillRect(0, 0, view.width, view.height);
   const size = scene?.field.size ?? DEFAULT_FIELD;
   drawField(ctx, view, colors, size);
-  if (scene) drawElements(ctx, view, colors, scene, frame?.pieces ?? picture.pieces ?? []);
+  if (scene) drawElements(ctx, view, colors, scene, frame?.pieces ?? picture.pieces ?? [], frame);
   if (layers.trails) {
     drawTrail(ctx, view, picture.truth, colors.truth);
     if (layers.estimate) for (const path of picture.paths ?? []) drawTrail(ctx, view, path.trail, colors.hues[path.color], 1.5);
@@ -151,8 +151,18 @@ export function drawField(ctx: CanvasRenderingContext2D, view: View, colors: Pal
   ctx.fillText("y", ox - 3, oy - length - 5);
 }
 
-export function drawElements(ctx: CanvasRenderingContext2D, view: View, colors: Palette, scene: Shape, pieces: [number, number][]): void {
-  for (const element of scene.field.obstacles) {
+/** The field's elements on it at a moment: those on it as the run started and those the robot
+ * code can put on it, but the ones `frame` says are off it (vexsim::set_element). With no word
+ * from a frame (none, or a recording made before frames said), those on it as the run started. */
+export function elementsOn(field: FieldScene, frame: Pick<FrameState, "off_field"> | null): FieldScene["obstacles"] {
+  const off = frame?.off_field;
+  if (off === undefined || off === null) return field.obstacles;
+  const gone = new Set(off);
+  return [...field.obstacles, ...(field.off_field ?? [])].filter((element) => !gone.has(element.name));
+}
+
+export function drawElements(ctx: CanvasRenderingContext2D, view: View, colors: Palette, scene: Shape, pieces: [number, number][], frame: Pick<FrameState, "off_field"> | null = null): void {
+  for (const element of elementsOn(scene.field, frame)) {
     const color = element.color ?? colors.obstacle;
     ctx.beginPath();
     if (element.shape === "circle") {

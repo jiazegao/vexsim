@@ -1,10 +1,10 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { saveFile } from "../host";
 import { lemlibTheta } from "../pose";
 import type { ProgramSetting, ProjectRoutines, RunConfiguration, WorkspaceInfo } from "../protocol";
 import type { RunForm } from "../runform";
 import { routineTitle } from "../routines";
-import { MODES, NOISE, sameRun, settingsFile, settingsFileName, settingsGiven, STICKS } from "../runform";
+import { logsToFollow, MODES, NOISE, sameRun, settingsFile, settingsFileName, settingsGiven, STICKS } from "../runform";
 import { runFileLabel } from "../runfiles";
 import { SettingsForm } from "./SettingsForm";
 
@@ -35,6 +35,8 @@ export function RunBar(props: {
   onRunOnSave: (on: boolean) => void;
   robotLog?: boolean; // each run logs its robot's sensors, as vexsim's logger does
   onRobotLog?: (on: boolean) => void;
+  // set the run up to follow a log, from where it starts, if it's still `wanted` then; why not, if it can't
+  onFollowLog?: (log: string, wanted: () => boolean) => Promise<string | null>;
 }) {
   const { workspace, form, onChange, configurations } = props;
   const items = workspace?.items ?? [];
@@ -44,6 +46,7 @@ export function RunBar(props: {
   const theta = Number.isFinite(heading) ? lemlibTheta(heading) : null;
   const project = of("project").some((item) => item.path === form.program);
   const following = !!form.follow || form.following;
+  const logs = logsToFollow(items);
   const settings = form.program ? (props.settings ?? []) : [];
   const couldnt = (props.settingsProblem ?? "").split("\n")[0].slice(0, 200); // (a build's error goes on)
   const given = settingsGiven(settings, form.env).length;
@@ -64,12 +67,30 @@ export function RunBar(props: {
   const [confirming, setConfirming] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // what's been picked to follow, or instead (a saved run, recorded input): only the last pick counts
+  const picks = useRef(0);
+  const letGo = () => picks.current++; // (a log picked to follow before is let go)
   const act = async (work: () => Promise<string | null>) => {
     setBusy(true);
     const error = await work();
     setBusy(false);
     setMessage(error);
     return error;
+  };
+  /** A log picked to follow: the run follows it from where it starts (None: no log). Where a
+   * log starts is the server's to say: by then something else may have been picked, and then
+   * what it says of this one is let go. */
+  const pickLog = async (value: string) => {
+    if (value === ANY_LOG) return;
+    const pick = ++picks.current;
+    const last = () => pick === picks.current;
+    if (value && props.onFollowLog) {
+      const why = await props.onFollowLog(value, last);
+      if (last()) setMessage(why);
+      return;
+    }
+    onChange({ ...form, follow: value, following: value !== "" });
+    if (!value) setMessage(null); // (why the log picked before couldn't be followed, say)
   };
 
   if (props.folded) {
@@ -121,7 +142,14 @@ export function RunBar(props: {
           <span>
             Saved run {changed && <em className="changed">changed</em>}
           </span>
-          <select value={chosen ? chosen.name : ""} onChange={(e) => props.onPick(e.target.value)} data-testid="config">
+          <select
+            value={chosen ? chosen.name : ""}
+            onChange={(e) => {
+              letGo();
+              props.onPick(e.target.value);
+            }}
+            data-testid="config"
+          >
             <option value="">{configurations.length ? "None (set it up below)" : "None saved yet"}</option>
             {configurations.map((c) => (
               <option key={c.name} value={c.name}>
@@ -263,9 +291,23 @@ export function RunBar(props: {
                 ))}
               </select>
             </label>
+            <label
+              className="field narrow-ish"
+              title="How charged the battery is as the run starts, as vexsim run --battery sets it: a battery that's run down gives the motors less voltage. Does the autonomous hold on a 60% battery? (100: full)"
+            >
+              <span>Battery charge (%)</span>
+              <input inputMode="decimal" value={form.battery} onChange={(e) => set("battery")(e.target.value)} placeholder="100" aria-label="Battery charge (%)" data-testid="battery" />
+            </label>
             <label className="field">
               <span>Recorded controller input</span>
-              <select value={form.input} onChange={(e) => set("input")(e.target.value)} disabled={following}>
+              <select
+                value={form.input}
+                onChange={(e) => {
+                  letGo();
+                  set("input")(e.target.value);
+                }}
+                disabled={following}
+              >
                 <option value="">None</option>
                 {of("input").map((item) => (
                   <option key={item.path} value={item.path}>
@@ -274,22 +316,33 @@ export function RunBar(props: {
                 ))}
               </select>
             </label>
-            <label className="field" title="A virtual driver drives the robot along a real robot's path, from its MCL log, with the program's driver control; the run ends with the log">
+            <label
+              className="field"
+              title="A virtual driver drives the robot along a real robot's path, with the program's driver control: from its robot log (the first pose its code logged with vexsim_log::pose) or its MCL log. Picking one starts the robot where the log does; the run ends with the log."
+            >
               <span>Follow a robot's log</span>
-              <select
-                value={form.follow || (following ? ANY_LOG : "")}
-                onChange={(e) => props.onChange({ ...form, follow: e.target.value === ANY_LOG ? "" : e.target.value, following: e.target.value !== "" })}
-                disabled={!!form.input}
-                data-testid="follow"
-              >
+              <select value={form.follow || (following ? ANY_LOG : "")} onChange={(e) => void pickLog(e.target.value)} disabled={!!form.input} data-testid="follow">
                 <option value="">None</option>
                 {following && !form.follow && <option value={ANY_LOG}>The one it replays (pick it on its log)</option>}
-                {form.follow && !of("mcllog").some((item) => item.path === form.follow) && <option value={form.follow}>{runFileLabel(form.follow)}</option>}
-                {of("mcllog").map((item) => (
-                  <option key={item.path} value={item.path}>
-                    {item.name}
-                  </option>
-                ))}
+                {form.follow && ![...logs.mcl, ...logs.robot].some((item) => item.path === form.follow) && <option value={form.follow}>{runFileLabel(form.follow)}</option>}
+                {logs.robot.length > 0 && (
+                  <optgroup label="Robot logs (vexsim's logger)">
+                    {logs.robot.map((item) => (
+                      <option key={item.path} value={item.path} title={item.detail}>
+                        {item.name}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+                {logs.mcl.length > 0 && (
+                  <optgroup label="MCL logs">
+                    {logs.mcl.map((item) => (
+                      <option key={item.path} value={item.path} title={item.detail}>
+                        {item.name}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
               </select>
             </label>
             {following && (
@@ -310,6 +363,20 @@ export function RunBar(props: {
                 </label>
               </>
             )}
+            <label
+              className="field narrow-ish"
+              title="End the run at this moment of simulated time, whatever its program does, as vexsim run --headless --seconds does: a driver run, or one with recorded input, never ends by itself. Empty: it runs to its end, or until Stop. Restart runs it as long again."
+            >
+              <span>Stop at (s)</span>
+              <input inputMode="decimal" value={form.seconds} onChange={(e) => set("seconds")(e.target.value)} placeholder="its end" aria-label="Stop at (s)" data-testid="stop-at" />
+            </label>
+            <label
+              className="field narrow-ish"
+              title="Give up on a program that is still running after this many seconds of simulated time, and say so, as vexsim run --headless --max-seconds does (the command gives up after 180 s). Empty: it runs until it ends, or until Stop."
+            >
+              <span>Give up after (s)</span>
+              <input inputMode="decimal" value={form.maxSeconds} onChange={(e) => set("maxSeconds")(e.target.value)} placeholder="never" aria-label="Give up after (s)" data-testid="give-up-after" />
+            </label>
             <label className="field narrow" title="PROS projects: stop the run if one task runs this many seconds of real time without waiting (0 = never)">
               <span>Busy timeout (s){project ? "" : " · PROS"}</span>
               <input inputMode="decimal" value={form.busy} onChange={(e) => set("busy")(e.target.value)} aria-label="Busy timeout (s)" />

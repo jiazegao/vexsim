@@ -84,6 +84,9 @@ class WorkspaceItem:
     name: str  # what to call it
     detail: str = ""  # a short description, e.g. "differential, 4 motors"
     problem: str = ""  # why it won't work as it is, if it won't
+    # a log a run can follow (``--follow``): an MCL log, or a robot log with a pose its code
+    # logged (vexsim_log::pose)
+    followable: bool = False
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -333,12 +336,11 @@ class Workspace:
             if header.startswith(_TELEMETRY_HEADER):
                 return WorkspaceItem("log", self.relative(path), path.name, "telemetry log")
             if header.startswith(_ROBOT_LOG_HEADER):
-                return WorkspaceItem("robotlog", self.relative(path), path.name, "robot log")
+                return self._robot_log(path, "robot log")
             if header.startswith("#"):  # format 2: its "# key: value" lines, then the header
                 columns = next((line for line in lines if not line.startswith("#")), "")
                 if header.startswith(_ROBOT_LOG_INFO) or columns.startswith(_ROBOT_LOG_HEADER):
-                    detail = _robot_log_detail(lines)
-                    return WorkspaceItem("robotlog", self.relative(path), path.name, detail)
+                    return self._robot_log(path, _robot_log_detail(lines))
             columns = {c.strip() for c in header.split(",")}
             if "time_s" in columns and columns & _INPUT_COLUMNS:
                 return WorkspaceItem("input", self.relative(path), path.name, "controller input")
@@ -347,8 +349,7 @@ class Workspace:
             and _size(path) <= MAX_CAPTURE
             and _ROBOT_LOG_BEGIN in (_read(path) or "")
         ):
-            detail = "robot log, in terminal output"
-            return WorkspaceItem("robotlog", self.relative(path), path.name, detail)
+            return self._robot_log(path, "robot log, in terminal output")
         if suffix not in _NOT_LOGS and suffix != ".py":
             return self._mcl_log(path)
         return None
@@ -365,7 +366,15 @@ class Workspace:
             return None
         x, y, _ = first.estimate
         detail = f"MCL log: {len(first.sensors)} sensors, starts at ({x:.1f}, {y:.1f})"
-        return WorkspaceItem("mcllog", self.relative(path), path.name, detail)
+        return WorkspaceItem("mcllog", self.relative(path), path.name, detail, followable=True)
+
+    def _robot_log(self, path: Path, detail: str) -> WorkspaceItem:
+        """A robot log (vexsim's logger), and whether a run can follow it: by a pose its code
+        logged, which its opening lines show (``logtape.how_it_plays``)."""
+        from vexsim.app.logtape import how_it_plays
+
+        pose = how_it_plays(path) == "pose"
+        return WorkspaceItem("robotlog", self.relative(path), path.name, detail, followable=pose)
 
     def _config(self, path: Path) -> WorkspaceItem | None:
         from vexsim.config.issues import ConfigError

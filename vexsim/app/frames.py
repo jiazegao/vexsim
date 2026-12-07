@@ -9,6 +9,7 @@ frame, except where a name says otherwise.
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 from typing import Any
 
 from vexsim.units import m_to_in
@@ -65,45 +66,78 @@ def robot_scene(cfg) -> dict[str, Any]:
     return scene
 
 
+def _obstacle(shape) -> dict[str, Any]:
+    """A field element (``physics.arena.Shape``) as the UI draws it."""
+    item: dict[str, Any] = {"name": shape.name, "color": shape.color, "solid": bool(shape.solid)}
+    if shape.circle:
+        x, y = (m_to_in(v) for v in shape.center)
+        item.update(shape="circle", x=_r(x), y=_r(y), radius=_r(m_to_in(shape.half[0])))
+    else:
+        corners = [[_r(m_to_in(px)), _r(m_to_in(py))] for px, py in shape.corners()]
+        item.update(shape="polygon", points=corners)
+    return item
+
+
+def off_field(arena) -> list[str] | None:
+    """The names of the elements the robot code can change (``changes: true``) that are off the
+    field now (``Arena.set_present``); None for a field with none it can change."""
+    if arena is None or not arena.changeable:
+        return None
+    on = {id(shape) for shape in arena.obstacles}
+    return [name for name, shape in arena.changeable.items() if id(shape) not in on]
+
+
 def field_scene(field, arena) -> dict[str, Any]:
     """A field as the UI draws it: its size, obstacles and pieces (from ``arena``, the
-    physics' view of the elements, or None for a field without any)."""
-    obstacles, pieces = [], []
+    physics' view of the elements, or None for a field without any). The elements on the field
+    now are its obstacles; those the robot code can put on it, but which are off it, are
+    ``off_field``."""
+    obstacles, pieces, off = [], [], []
     if arena is not None:
-        for shape in arena.obstacles:
-            item: dict[str, Any] = {
-                "name": shape.name,
-                "color": shape.color,
-                "solid": bool(shape.solid),
-            }
-            if shape.circle:
-                x, y = (m_to_in(v) for v in shape.center)
-                item.update(shape="circle", x=_r(x), y=_r(y), radius=_r(m_to_in(shape.half[0])))
-            else:
-                corners = [[_r(m_to_in(px)), _r(m_to_in(py))] for px, py in shape.corners()]
-                item.update(shape="polygon", points=corners)
-            obstacles.append(item)
+        obstacles = [_obstacle(shape) for shape in arena.obstacles]
+        off = [_obstacle(arena.changeable[name]) for name in off_field(arena) or ()]
         p = arena.pieces
         pieces = [
             {"radius": _r(m_to_in(r)), "color": color}
             for r, color in zip(p.radius, p.colors, strict=True)
         ]
-    return {
+    scene = {
         "name": field.name or "field",
         "size": [_r(v) for v in field.size_in],
         "obstacles": obstacles,
         "pieces": pieces,
     }
+    if off:
+        scene["off_field"] = off
+    return scene
 
 
-def preview_of(config, field) -> dict[str, Any]:
+STAND_IN_IN = 18.0  # a robot drawn without its config: the most a robot may be, square
+
+
+def stand_in_robot(mechanisms: list[str]) -> dict[str, Any]:
+    """A robot as the UI draws it with no config to draw it by (a telemetry log played back
+    with no robot picked): an 18-inch square, with no wheels or sensors, and ``mechanisms``."""
+    return {
+        "name": "robot",
+        "footprint": [STAND_IN_IN, STAND_IN_IN],
+        "wheels": [],
+        "sensors": [],
+        "mechanisms": [{"name": name, "range": None} for name in mechanisms],
+    }
+
+
+def preview_of(config, field, mechanisms: Sequence[str] = ()) -> dict[str, Any]:
     """A robot and a field before any run: what the field view shows, and where the robot
-    can be dragged to its start. Pieces are where the field config puts them."""
+    can be dragged to its start. Pieces are where the field config puts them. ``config``
+    None: a stand-in robot (``stand_in_robot``, with ``mechanisms``)."""
     from vexsim.physics.arena import Arena
     from vexsim.physics.params import resolve_params
 
-    arena = Arena.of(field, resolve_params(config.overrides).field) if field.elements else None
-    scene = {"robot": robot_scene(config), "field": field_scene(field, arena)}
+    overrides = None if config is None else config.overrides
+    arena = Arena.of(field, resolve_params(overrides).field) if field.elements else None
+    robot = stand_in_robot(list(mechanisms)) if config is None else robot_scene(config)
+    scene = {"robot": robot, "field": field_scene(field, arena)}
     positions = [] if arena is None else arena.pieces.position
     scene["pieces"] = [[_r(m_to_in(px)), _r(m_to_in(py))] for px, py in positions]
     return scene
@@ -186,7 +220,7 @@ def frame_of(sim, *, state: str, speed: float | None, rate: float) -> dict[str, 
     pieces = []
     if sim.arena is not None:
         pieces = [[_r(m_to_in(px)), _r(m_to_in(py))] for px, py in sim.arena.pieces.position]
-    return {
+    frame: dict[str, Any] = {
         "type": "frame",
         "t": _r(sim.world.time, 4),
         "phase": sim.phase,
@@ -218,6 +252,10 @@ def frame_of(sim, *, state: str, speed: float | None, rate: float) -> dict[str, 
         "mechanisms": [_r(m.position_deg, 1) for m in robot.mechanisms.values()],
         "period_left": None if left is None else _r(left, 2),
     }
+    off = off_field(sim.arena)
+    if off is not None:  # (a field whose elements the code can change: which are off it)
+        frame["off_field"] = off
+    return frame
 
 
 def overlay_of(sim) -> dict[str, Any]:

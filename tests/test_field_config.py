@@ -44,3 +44,36 @@ def test_other_robots_shove_yours():
         with pytest.raises(ValueError):
             FieldConfig(pushes=bad)
     assert math.isfinite(sideways)
+
+
+def test_an_obstacle_the_code_changes_has_a_name_of_its_own():
+    """vexsim::set_element finds an element by its name, and the app draws the field so: two
+    obstacles of one name, one of which the code changes, would have it change one and the
+    drawing take both away. A name shared by fixed obstacles alone is fine."""
+
+    def cup(x: float, **more) -> dict:
+        return {"type": "obstacle", "name": "cup", "shape": "circle", "pos_in": [x, 24],
+                "diameter_in": 4, "solid": False, **more}  # fmt: skip
+
+    def errors(*elements: dict) -> list[tuple[str, str]]:
+        report = validate_field({"elements": list(elements)})
+        return [(issue.location, issue.message) for issue in report.errors]
+
+    said = "another obstacle is called 'cup' too: one the robot code changes (changes: true) " + (
+        "needs a name of its own"
+    )
+    assert errors(cup(24, changes=True), cup(-24, changes=True)) == [
+        ("elements[0].name", said),
+        ("elements[1].name", said),
+    ]
+    assert errors(cup(24), cup(-24, changes=True)) == [("elements[1].name", said)]
+    assert errors(cup(24), cup(-24)) == []  # (fixed: nothing finds them by name)
+    piece = {"type": "piece", "name": "cup", "pos_in": [0, 0], "diameter_in": 3, "mass_kg": 0.1}
+    assert errors(piece, cup(-24, changes=True)) == []  # (a piece isn't an obstacle)
+    # an unnamed obstacle is "obstacle <n>" (its place among the obstacles), as the physics has it
+    unnamed = {"type": "obstacle", "shape": "circle", "pos_in": [0, 48], "diameter_in": 4}
+    named = {**cup(24, changes=True), "name": "obstacle 0"}
+    assert errors(unnamed, named) == [
+        ("elements[1].name", said.replace("'cup'", "'obstacle 0'")),
+    ]
+    assert load_field({"elements": [unnamed, {**named, "name": "obstacle 1"}]})  # (its own)

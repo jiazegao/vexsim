@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { chartData, chartsFor, MAX_SERIES, motorPorts, valueAt } from "../src/plots";
+import type { PictureChart } from "../src/plots";
+import { chartData, chartsFor, drawPlotsPicture, MAX_SERIES, motorPorts, PICTURE_FONTS, plotsPicture, valueAt } from "../src/plots";
 import type { Telemetry } from "../src/protocol";
 
 /** A telemetry log of `rows` rows, 10 ms apart, with `motors` motors. */
@@ -103,5 +104,74 @@ describe("the plots of a run", () => {
     expect(valueAt(xs, ys, 0.015)).toBe(1); // skips the run's missing sample
     expect(valueAt(xs, ys, 0.03)).toBeNull(); // a gap in the log
     expect(valueAt(xs, ys, 9)).toBe(3);
+  });
+});
+
+describe("the charts as one picture (Save picture)", () => {
+  const image = {} as CanvasImageSource; // (a chart as drawn: uPlot's canvas)
+  const chart = (title: string, keys: string[] = []): PictureChart => ({
+    title,
+    keys: keys.map((label, i) => ({ label, color: `#00${i}`, dash: i ? [8, 5] : null })),
+    image,
+    width: 400,
+    height: 150,
+  });
+  const measure = (text: string) => text.length * 6;
+
+  it("lays them out as the tab shows them: the title over them, each chart's title and key over it", () => {
+    const charts = [chart("Pose error (in)"), chart("x position (in)", ["True", "Its code's estimate"]), chart("Speed (in/s)")];
+    const picture = plotsPicture(charts, "  Tour (Python)  ", 2, measure);
+    expect(picture.width).toBe(16 + 400 + 14 + 400 + 16); // two to a row, as the tab had them
+    const texts = picture.items.filter((item) => item.kind === "text").map((item) => item.kind === "text" && [item.text, item.x, item.y]);
+    expect(texts).toEqual([
+      ["Tour (Python)", 16, 33], // the title, trimmed
+      ["Pose error (in)", 16, 60],
+      ["x position (in)", 430, 60],
+      ["Speed (in/s)", 16, 46 + (20 + 17 + 150) + 14 + 14], // the next row: under the taller chart, with its key
+    ]);
+    const keys = picture.items.filter((item) => item.kind === "key");
+    expect(keys.map((key) => key.kind === "key" && [key.label, key.x])).toEqual([
+      ["True", 430],
+      ["Its code's estimate", 430 + 18 + 5 + 24 + 12],
+    ]);
+    const placed = picture.items.filter((item) => item.kind === "chart").map((item) => item.kind === "chart" && [item.x, item.y]);
+    expect(placed).toEqual([
+      [16, 66],
+      [430, 83], // under its key
+      [16, 46 + 187 + 14 + 20],
+    ]);
+    expect(picture.height).toBe(46 + 187 + 14 + 20 + 150 + 16);
+  });
+
+  it("takes no title line for no title, and wraps a key that's wider than its chart", () => {
+    const wide = chart("Motor current (A)", ["port 1", "port 2", "port 3", "port 4", "port 5", "port 6", "port 7", "port 8", "port 9", "port 10", "port 11"]);
+    const picture = plotsPicture([wide], "", 3, measure);
+    expect(picture.width).toBe(16 + 400 + 16); // (one chart: one to a row)
+    expect(picture.items[0]).toMatchObject({ kind: "text", text: "Motor current (A)", y: 30 });
+    const rows = picture.items.filter((item) => item.kind === "key").map((item) => item.y);
+    expect(rows).toEqual([...Array(5).fill(44.5), ...Array(5).fill(61.5), 78.5]); // five to a row: 71 px each in 400
+    expect(picture.items.at(-1)).toMatchObject({ kind: "chart", y: 16 + 20 + 3 * 17 });
+  });
+
+  it("draws it on the page's surface, keys in their charts' colors and dashes", () => {
+    const calls: string[] = [];
+    const context = new Proxy(
+      {},
+      {
+        get: (_, name: string) => (...values: unknown[]) => void calls.push(`${name}(${values.map((v) => (Array.isArray(v) ? `[${v}]` : v === image ? "chart" : v)).join(",")})`),
+        set: (_, name: string, value) => {
+          if (["fillStyle", "strokeStyle", "font"].includes(name)) calls.push(`${name}=${value}`);
+          return true;
+        },
+      },
+    ) as unknown as CanvasRenderingContext2D;
+    const picture = plotsPicture([chart("x position (in)", ["True", "Its code's estimate"])], "Tour", 1, measure);
+    drawPlotsPicture(context, picture, { background: "#fff", text: "#000", muted: "#555" }, 2);
+    expect(calls.slice(0, 5)).toEqual(["save()", "scale(2,2)", "fillStyle=#fff", `fillRect(0,0,${picture.width},${picture.height})`, `font=${PICTURE_FONTS.title}`]);
+    expect(calls).toContain("fillText(Tour,16,33)");
+    expect(calls).toContain("strokeStyle=#001");
+    expect(calls).toContain("setLineDash([8,5])");
+    expect(calls).toContain("drawImage(chart,16,83,400,150)");
+    expect(calls.at(-1)).toBe("restore()");
   });
 });

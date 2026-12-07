@@ -1,10 +1,11 @@
-// The app's keys (App.tsx), as in the pygame viewer: Space pause, . step, R restart, +/- speed;
-// 1-5 what the field shows; ? the list of keys. Driving keys are useController's. A recorded
-// run: Space play, arrows (Shift: farther), Home/End and , . move through it.
+// The app's keys (App.tsx), as in the pygame viewer: Space pause, . step (Shift+.: one 1 ms tick),
+// R restart, +/- speed; 1-5 what the field shows; ? the list of keys. Driving keys are
+// useController's. A recorded run: Space play, arrows (Shift: farther), Home/End and , . move
+// through it.
 
 import type { Dispatch, SetStateAction } from "react";
 import { useEffect } from "react";
-import { SPEEDS } from "../components/Controls";
+import { SPEEDS, stepOf } from "../components/Controls";
 import type { Layers } from "../draw";
 import type { Playhead } from "../playhead";
 import type { SessionState } from "../protocol";
@@ -47,6 +48,15 @@ export function useKeys(deps: {
         event.preventDefault();
         playhead.seek(playhead.t + seconds);
       };
+      // a paused run steps by the . key: 10 ms, and with Shift one tick of the physics, as the
+      // pygame viewer's . steps, whatever that types (> on most keyboards, : on a German one, /
+      // on a French one: stepOf goes by the key as well as by what it types)
+      const step = state === "paused" ? stepOf(event) : null;
+      if (step !== null) {
+        event.preventDefault(); // (/ would open a browser's quick find)
+        store?.send({ cmd: "step", ms: step });
+        return;
+      }
       switch (event.key) {
         case " ":
           if (store && state && isLive(state)) {
@@ -58,8 +68,7 @@ export function useKeys(deps: {
           }
           break;
         case ".":
-          if (state === "paused") store?.send({ cmd: "step", ms: 10 });
-          else if (scrubbing) seekBy(0.05);
+          if (scrubbing) seekBy(0.05);
           break;
         case ",":
           if (scrubbing) seekBy(-0.05);

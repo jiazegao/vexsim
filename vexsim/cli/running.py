@@ -245,6 +245,12 @@ def add_run(sub) -> None:
     )
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--noise", choices=["ideal", "default", "harsh"], help="sensor noise preset")
+    p.add_argument(
+        "--battery",
+        type=float,
+        metavar="PERCENT",
+        help="the battery's charge as the run starts, in percent (default 100: full)",
+    )
     p.add_argument("--speed", type=float, default=1.0, help="viewer speed (0.1 to 8; 0 = max)")
     p.add_argument("--input", help="scripted controller input CSV (time_s, LEFT_Y, ..., buttons)")
     p.add_argument(

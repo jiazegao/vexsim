@@ -7,7 +7,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "../api";
 import type { Preview, ProjectRoutines, RunConfiguration, RunProblem } from "../protocol";
 import type { RunForm } from "../runform";
-import { formToSpec, saveForm, specToForm } from "../runform";
+import { following, formToSpec, saveForm, specToForm } from "../runform";
 import type { Pose } from "../startpose";
 import { formatStart } from "../startpose";
 import { startOf } from "./shared";
@@ -87,6 +87,21 @@ export function useRunForm(deps: { form: RunForm; setForm: Dispatch<SetStateActi
   /** A route to run: picked in the run bar. */
   const pickRoute = async (path: string) => setForm(await routeForm(path));
 
+  /** A log to follow, picked in the run bar: the run set up to follow it, from where it starts
+   * (as `vexsim run --follow` starts it), unless it's no longer `wanted` when the server says
+   * where that is (something else was picked meanwhile). Why not, if a run can't follow it;
+   * else null. */
+  const followLog = async (path: string, wanted: () => boolean = () => true): Promise<string | null> => {
+    try {
+      const found = await api.logStart(path);
+      if ("problem" in found) return found.problem.error;
+      if (wanted()) setForm((current) => following(current, path, found.ok.start));
+      return null;
+    } catch (error) {
+      return `Couldn't read ${path}: ${(error as Error).message}`;
+    }
+  };
+
   const pickConfiguration = (name: string) => {
     const chosen = configurations.find((c) => c.name === name);
     setForm(chosen ? specToForm(chosen, chosen.name) : { ...form, config: "" });
@@ -108,5 +123,5 @@ export function useRunForm(deps: { form: RunForm; setForm: Dispatch<SetStateActi
     return error;
   };
 
-  return { routines, preview, startPose, moveStart, routeForm, pickRoute, pickConfiguration, saveConfiguration, deleteConfiguration };
+  return { routines, preview, startPose, moveStart, routeForm, pickRoute, followLog, pickConfiguration, saveConfiguration, deleteConfiguration };
 }

@@ -3,6 +3,7 @@
 
 import type { ProgramSetting, RunSpec, WorkspaceItem } from "./protocol";
 import { isRunFile } from "./runfiles";
+import { formatStart } from "./startpose";
 
 export const MODES = ["autonomous", "driver", "match", "skills"] as const;
 export const NOISE = ["ideal", "default", "harsh"] as const;
@@ -32,6 +33,11 @@ export interface RunForm {
   env: string; // KEY=VALUE, one per line
   sd: string; // PROS projects: a folder of the workspace's that stands in for the SD card; "" = a fresh card each run
   busy: string; // PROS projects: seconds a task may run without blocking (0 = no limit)
+  battery: string; // the battery's charge as the run starts, in percent (100 = full)
+  // the run's length (not the spec's: the session's): it stops at this simulated time, whatever
+  // its program does; or gives up on its program after so long. "" = to its end; never
+  seconds: string;
+  maxSeconds: string;
 }
 
 export function emptyForm(): RunForm {
@@ -56,6 +62,9 @@ export function emptyForm(): RunForm {
     env: "",
     sd: "",
     busy: "5",
+    battery: "100",
+    seconds: "",
+    maxSeconds: "",
   };
 }
 
@@ -81,6 +90,8 @@ export function formToSpec(form: RunForm): { spec: RunSpec } | { error: string }
     if (!Number.isInteger(seed)) throw new Error("Seed must be a whole number");
     const busy = number(form.busy, "Busy timeout");
     if (busy < 0) throw new Error("Busy timeout can't be negative");
+    const battery = form.battery.trim() === "" ? 100 : number(form.battery, "Battery charge");
+    if (battery < 0 || battery > 100) throw new Error("Battery charge is a percent: 0 to 100");
     let curve: [number, number, number] | null = null;
     if (form.curve.trim()) {
       const values = form.curve.split(",").map((v) => (v.trim() === "" ? NaN : Number(v)));
@@ -103,6 +114,7 @@ export function formToSpec(form: RunForm): { spec: RunSpec } | { error: string }
       env,
       ...(form.sd.trim() ? { sd: form.sd.trim() } : {}),
       busy_timeout: busy,
+      ...(battery !== 100 ? { battery_soc: battery / 100 } : {}),
     };
     return { spec };
   } catch (error) {
@@ -135,7 +147,38 @@ export function specToForm(spec: RunSpec, config = ""): RunForm {
       .join("\n"),
     sd: spec.sd ?? "",
     busy: String(spec.busy_timeout ?? 5),
+    battery: String(Number(((spec.battery_soc ?? 1) * 100).toFixed(6))),
+    seconds: "",
+    maxSeconds: "",
   };
+}
+
+/** How long a run set up by the form lasts (`vexsim run --headless --seconds`), or when it gives
+ * up on its program (`--max-seconds`): null for either left empty (to its end; never); or why
+ * what was typed isn't a length. */
+export function runLength(form: RunForm): { seconds: number | null; max_seconds: number | null } | { error: string } {
+  const length = (text: string, name: string): number | null => {
+    if (text.trim() === "") return null;
+    const value = number(text, name);
+    if (value <= 0) throw new Error(`${name} is a time after the start: more than 0 s`);
+    return value;
+  };
+  try {
+    return { seconds: length(form.seconds, "Stop at"), max_seconds: length(form.maxSeconds, "Give up after") };
+  } catch (error) {
+    return { error: (error as Error).message };
+  }
+}
+
+/** What Run starts from the form: the run's spec and its length, as the bar has them; or what's
+ * wrong with either. Every way to start a run from the form (Run, the route maker's, the first
+ * run's steps, a routine beside its log) starts it so. */
+export function formToRun(form: RunForm): { spec: RunSpec; length: { seconds: number | null; max_seconds: number | null } } | { error: string } {
+  const result = formToSpec(form);
+  if ("error" in result) return result;
+  const length = runLength(form);
+  if ("error" in length) return length;
+  return { spec: result.spec, length };
 }
 
 /** A spec with its defaults filled in and its keys in order, to compare two. */
@@ -155,6 +198,7 @@ function canonical(spec: RunSpec): string {
     env: Object.entries(spec.env ?? {}).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
     sd: spec.sd || null,
     busy_timeout: spec.busy_timeout ?? 5,
+    battery_soc: spec.battery_soc ?? 1,
   });
 }
 
@@ -175,12 +219,28 @@ export function reconcile(form: RunForm, items: WorkspaceItem[]): RunForm {
   if (next.program && !has(["program", "project"], next.program)) next.program = "";
   if (next.route && !has(["route"], next.route)) next.route = "";
   if (next.input && !has(["input"], next.input)) next.input = "";
-  if (next.follow && !has(["mcllog"], next.follow) && !isRunFile(next.follow)) next.follow = "";
+  if (next.follow && !has(["mcllog", "robotlog"], next.follow) && !isRunFile(next.follow)) next.follow = "";
   if (!next.robot) {
     const robot = items.find((item) => item.kind === "robot" && !item.problem);
     if (robot) next.robot = robot.path;
   }
   return next;
+}
+
+/** The workspace's logs a run can follow: MCL logs, and the robot logs of vexsim's logger that
+ * have a pose their code logged (vexsim_log::pose; the server says which: a calibration
+ * program's, or one of the quick fit's routine, has none). */
+export function logsToFollow(items: readonly WorkspaceItem[]): { mcl: WorkspaceItem[]; robot: WorkspaceItem[] } {
+  return {
+    mcl: items.filter((item) => item.kind === "mcllog"),
+    robot: items.filter((item) => item.kind === "robotlog" && !!item.followable),
+  };
+}
+
+/** The form set up to follow `log`, from `start`, where the log starts (as `vexsim run --follow`
+ * starts it): with no scripted input, which a run that follows a log can't take. */
+export function following(form: RunForm, log: string, start: readonly [number, number, number]): RunForm {
+  return { ...form, input: "", follow: log, following: true, x: formatStart(start[0]), y: formatStart(start[1]), heading: formatStart(start[2]) };
 }
 
 const KEY = "vexsim.runForm:";

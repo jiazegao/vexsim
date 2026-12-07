@@ -51,14 +51,15 @@ export function doubts(row: MotionRow): string[] {
 }
 
 /** A competition period as a line: how long its code took, and for autonomous where the robot
- * was when it counted (the autonomous win point wants it off the perimeter). */
-export function periodText(period: PeriodRow): string {
+ * was when it counted (the autonomous win point wants it off the perimeter). `over`: the run
+ * has ended (a recording), so a period that hadn't was still going when it stopped. */
+export function periodText(period: PeriodRow, over = false): string {
   const limit = period.limit_s || AUTONOMOUS_S;
   // under field control the period lasts its time: the robot is judged when it is up
   const waited = !!period.held && period.at_s != null && period.at_s >= limit - 1e-3;
   let text: string;
   if (period.seconds === null) {
-    text = `${period.name} is still going`;
+    text = over ? `${period.name} was still going when the run stopped` : `${period.name} is still going`;
   } else {
     text = `${period.name} took ${period.seconds.toFixed(2)} s`;
     if (period.cut) text += " (field control ended it)";
@@ -72,9 +73,12 @@ export function periodText(period: PeriodRow): string {
   return text;
 }
 
-/** The periods worth a line: the ones a routine runs in (not initialize, nor a disabled wait). */
+/** The periods worth a line: the ones a routine runs in (not initialize, nor a disabled wait).
+ * For code that reports no motions, autonomous once it has ended (or run out of time) with the
+ * robot somewhere, as `vexsim run --headless` prints it. */
 export function periodsToTell(motions: RunMotions): PeriodRow[] {
-  return motions.periods.filter((p) => p.name === "autonomous" || motions.steps.some((s) => s.phase === p.name));
+  const stepped = motions.steps.length > 0;
+  return motions.periods.filter((p) => (p.name === "autonomous" ? stepped || p.perimeter_gap_in !== null : motions.steps.some((s) => s.phase === p.name)));
 }
 
 /** The step the run is at when its clock says `t`: the last one that ended by then (null

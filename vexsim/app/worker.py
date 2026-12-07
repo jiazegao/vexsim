@@ -19,7 +19,10 @@ dicts with a ``type``:
 - ``error``: ``message``, config ``issues``, ``traceback``
 - ``recorded``: a run ended and was written to the workspace's .vexsim/runs (``run``, its
   ``RunRecord``); every (re)start begins a new one (see ``vexsim.app.runs``). Asked to
-  (``robot_log``), each also logs the robot's sensors, as ``vexsim run --robot-log`` does
+  (``robot_log``), each also logs the robot's sensors, as ``vexsim run --robot-log`` does.
+  A run ends with its program (and what that left going), or at ``seconds`` of simulated
+  time whatever its program does, or at ``max_seconds`` with its program still going, as
+  ``vexsim run --headless --seconds`` and ``--max-seconds`` end it
 - ``sources``: the Python ``files`` in the workspace that the program imported, for the
   session to watch with the run's other files (``vexsim.app.runfiles``)
 
@@ -93,6 +96,8 @@ class Worker:
         executable: str | None,
         name: str | None = None,
         robot_log: bool = False,
+        seconds: float | None = None,
+        max_seconds: float | None = None,
     ):
         from vexsim.app.runs import runs_root
 
@@ -102,6 +107,8 @@ class Worker:
         self.executable = executable
         self.name = name  # what to call the runs (a saved run's name)
         self.robot_log = robot_log  # each run logs the robot's sensors, as vexsim's logger does
+        self.seconds = seconds  # each run lasts exactly this long, whatever its program does
+        self.max_seconds = max_seconds  # or gives up on its program after this long
         self.logger = None  # the current run's (vexsim.calibration.record.RobotLogger), if so
         self.runs = runs_root(base) if base else None  # where runs are recorded; None: not
         self.tape = None  # the current run's TapeRecorder
@@ -418,12 +425,14 @@ class Worker:
         if sim is None:
             return
         tape = self.tape
+        end = None
         try:
             for _ in range(ms):
                 sim.world.step()
                 if tape is not None and tape.due(sim.world.time):
                     self.record_sample()
-                if self.over(sim):
+                end = self.end_of(sim)
+                if end is not None:
                     break
         except HostError as exc:
             self.flush_console()
@@ -433,11 +442,29 @@ class Worker:
             self.flush_console()
             self.error(f"{type(exc).__name__}: {exc}", trace=traceback.format_exc())
             return
-        if self.over(sim) and self.state in ("running", "paused"):
+        if end is not None and self.state in ("running", "paused"):
             self.flush_console()
-            message = f"{sim.mode} finished at {sim.world.time:.2f} s"
+            ended, message = end
             self.status("finished", message)
-            self.finish_run("finished", message)
+            self.finish_run(ended, message)
+
+    def end_of(self, sim) -> tuple[str, str] | None:
+        """How the run ends now, if it does (how its record says it ended, and in words): at
+        ``seconds``, whatever its program does; with its program (``over``); or at
+        ``max_seconds``, given up on with its program still going. As ``vexsim run --headless``
+        ends it, with ``--seconds`` or ``--max-seconds``."""
+        t = sim.world.time
+        if self.seconds is not None:
+            done = t >= self.seconds - 1e-9
+            return ("finished", f"{sim.mode} stopped at {t:.2f} s, as asked") if done else None
+        if self.over(sim):
+            return "finished", f"{sim.mode} finished at {t:.2f} s"
+        if self.max_seconds is not None and t >= self.max_seconds - 1e-9:
+            if sim.finished:  # (only what its program left going was: no more waiting for it)
+                return "finished", f"{sim.mode} finished at {t:.2f} s"
+            still = "the program was still running"
+            return "stopped", f"stopped after {self.max_seconds:g} s ({still})"
+        return None
 
     def over(self, sim) -> bool:
         """Whether the run is over: its program has finished, and so has what it left going (a
@@ -489,15 +516,21 @@ class Worker:
             self.send({"type": "following", "start": round(start, 4)})
 
     def routine_now(self) -> dict | None:
-        """How the run's routine has gone so far; None for a run with no steps to tell of (it
-        runs no route, and its code reports no motions)."""
+        """How the run's routine has gone so far; None for a run with nothing to tell of: no
+        steps (it runs no route, and its code reports no motions), and no autonomous period
+        that has ended (or run out of time) with the robot somewhere, which is when
+        ``vexsim run --headless`` prints its line for code that reports no motions."""
         from vexsim.app.frames import routine_of
 
         sim = self.sim
         if sim is None:
             return None
         routine = routine_of(sim, self.route)
-        return routine if routine["steps"] else None
+        ended = any(  # (as cli/running.py's _print_motions tells it)
+            period["name"] == "autonomous" and period["perimeter_gap_in"] is not None
+            for period in routine["periods"]
+        )
+        return routine if routine["steps"] or ended else None
 
     def send_settings(self) -> None:
         """Tell the viewers which settings the program says it reads, once it has said them
@@ -559,11 +592,14 @@ def run_worker(
     executable: str | None = None,
     name: str | None = None,
     robot_log: bool = False,
+    seconds: float | None = None,
+    max_seconds: float | None = None,
 ) -> None:
     """Run one live simulation until told to stop (see the module docstring); its runs are
     recorded under ``base`` (the workspace), called ``name``, logging the robot's sensors if
-    ``robot_log``."""
-    worker = Worker(conn, spec, base, executable, name, robot_log)
+    ``robot_log``, each ``seconds`` long (None: to its end), or given up on after
+    ``max_seconds`` (None: never)."""
+    worker = Worker(conn, spec, base, executable, name, robot_log, seconds, max_seconds)
     stream = _ConsoleStream(worker.console)
     sys.stdout = sys.stderr = stream  # a Python program's print() goes to the console
     try:

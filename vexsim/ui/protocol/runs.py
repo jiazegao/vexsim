@@ -75,10 +75,11 @@ class RunFile(_Message):
 
 
 class ReplayRequest(_Message):
-    """Open a telemetry log (vexsim run --record) from the workspace, drawn with a robot."""
+    """Open a telemetry log (vexsim run --record) from the workspace, drawn with a robot: with
+    none, a stand-in, an 18-inch square (its plots need no robot)."""
 
     log: str
-    robot: str
+    robot: str | None = None
     field: str | None = None
 
 
@@ -166,3 +167,12 @@ class NothingToPlay(_Message):
     kind: Literal["none"] = "none"
     path: str
     why: str
+
+
+class LogStart(_Message):
+    """Where a log a run can follow starts (``GET /api/logstart?path=``): an MCL log's first
+    estimate, or the first pose a robot log's code logged (vexsim_log::pose). A run that
+    follows it starts the robot there, as ``vexsim run --follow LOG`` does without --start."""
+
+    path: str
+    start: tuple[float, float, float]  # x, y, heading

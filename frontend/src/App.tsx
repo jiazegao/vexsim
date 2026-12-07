@@ -32,8 +32,7 @@ import type { RunProblem, WorkspaceItem } from "./protocol";
 import type { RunFileActions } from "./runfiles";
 import type { RunForm } from "./runform";
 import { useRoving } from "./roving";
-import { emptyForm, formToSpec, sameRun } from "./runform";
-import { formatStart } from "./startpose";
+import { emptyForm, following, formToRun, sameRun } from "./runform";
 import type { Theme } from "./theme";
 import { applyTheme, loadTheme, nextTheme } from "./theme";
 
@@ -181,7 +180,7 @@ export function App() {
   const runbarFolded = !(runbarOpen ?? !(short && onShow));
 
   const run = useCallback(async () => {
-    const result = formToSpec(form);
+    const result = formToRun(form);
     if ("error" in result) {
       setRunbarOpen(true); // what's wrong is in the bar
       setProblem({ error: result.error, issues: [] });
@@ -190,7 +189,7 @@ export function App() {
     setRunbarOpen(null); // set up and run: the bar folds again where there's little room
     const chosen = configurations.find((c) => c.name === form.config);
     const name = chosen && sameRun(form, chosen) ? chosen.name : null; // as saved: its name
-    await startRun(result.spec, name);
+    await startRun(result.spec, name, result.length);
   }, [configurations, form, startRun]);
 
   /** A route (just saved in the maker) run on the Simulate page, with its timeline and plots. */
@@ -199,9 +198,9 @@ export function App() {
     setForm(next);
     runs.setShown(null);
     setPage("simulate");
-    const result = formToSpec(next);
+    const result = formToRun(next); // (as long as the bar says, as Run would)
     if ("error" in result) setProblem({ error: result.error, issues: [] });
-    else await startRun(result.spec, null);
+    else await startRun(result.spec, null, result.length);
   };
 
   /** What a recorded run's files' menu does with a log its code wrote to its SD card: plays it
@@ -216,8 +215,8 @@ export function App() {
       const found = file.kind === "mcllog" ? await api.mclLog(file.path) : await api.robotLog(file.path, run.spec.robot);
       if ("problem" in found) throw new Error(found.problem.error);
       if ("why" in found.ok) throw new Error(found.ok.why);
-      const [x, y, heading] = found.ok.summary.start;
-      setForm((f) => ({ ...f, input: "", follow: file.path, following: true, x: formatStart(x), y: formatStart(y), heading: formatStart(heading) }));
+      const start = found.ok.summary.start;
+      setForm((f) => following(f, file.path, start));
       setProblem(null);
       if (narrow) setSidebarOpen(false);
       setPage("simulate");
@@ -317,9 +316,9 @@ export function App() {
   const runWith = async (change: Partial<RunForm>) => {
     const next: RunForm = { ...form, config: "", routine: "", route: "", input: "", follow: "", following: false, ...change };
     setForm(next);
-    const result = formToSpec(next);
+    const result = formToRun(next);
     if ("error" in result) setProblem({ error: result.error, issues: [] });
-    else await startRun(result.spec, null);
+    else await startRun(result.spec, null, result.length);
   };
   /** The starter program, written into the folder and picked. */
   const addStarter = async () => {

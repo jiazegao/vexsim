@@ -593,6 +593,23 @@ textarea {
   gap: 6px;
 }
 
+/* a button and the small one beside it that opens its menu (Step, and Step by…) */
+.split {
+  display: inline-flex;
+}
+
+.split > button:first-child {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.split > button + button {
+  margin-left: -1px;
+  padding: 5px 7px;
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+}
+
 .speed {
   display: flex;
   align-items: center;
@@ -706,6 +723,12 @@ textarea {
 
 .fieldcol.paired .fieldview {
   min-height: 270px;
+}
+
+/* a timeline under the field (a recorded run's, whose line about the whole run can take three
+   lines): where the stage is at its least, the field gives up the room, not the timeline */
+.fieldcol.timed .fieldview {
+  min-height: 200px;
 }
 
 .fieldcol.paired .fieldkey {
@@ -935,6 +958,16 @@ label.keyrow {
 .readout dd {
   margin: 0;
   text-align: right;
+}
+
+/* what the line under a recorded run's timeline says of the whole run: here only where the
+   window is too short for that line (max-height: 800px, below) */
+.readout .whole-run {
+  display: none;
+}
+
+.readout .whole-run p {
+  margin: 0 0 4px;
 }
 
 .motors {
@@ -1450,6 +1483,7 @@ svg.line-swatch line {
 }
 
 .timeline {
+  position: relative; /* (over the field, should a field at its least still reach down to it) */
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -1468,6 +1502,11 @@ svg.line-swatch line {
 
 .timeline-row.secondary {
   gap: 6px;
+}
+
+.timeline-row.facts {
+  flex-wrap: wrap;
+  gap: 2px 10px;
 }
 
 .timeline .play {
@@ -1573,6 +1612,26 @@ a.button:hover {
   padding: 8px 12px;
   min-height: 80px;
   color: var(--text-muted);
+}
+
+.plots-tools {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.plots-tools label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 0 1 360px;
+}
+
+.plots-tools input {
+  flex: 1;
+  min-width: 0;
 }
 
 .plot {
@@ -3647,8 +3706,13 @@ section.console.folded .editor {
     flex: 0 1 auto;
   }
 
-  .timeline-row.secondary .muted {
+  .timeline-row.secondary .muted,
+  .timeline-row.facts {
     display: none;
+  }
+
+  .readout .whole-run {
+    display: block; /* (the line under the timeline, left out above) */
   }
 
   .lines {

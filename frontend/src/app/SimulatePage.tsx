@@ -95,6 +95,7 @@ export function SimulatePage(props: {
         onRunOnSave={props.onRunOnSave}
         robotLog={props.robotLog}
         onRobotLog={props.onRobotLog}
+        onFollowLog={props.runForm.followLog}
       />
       <Controls
         store={store}
@@ -107,7 +108,7 @@ export function SimulatePage(props: {
       <LogBar log={props.log} starting={starting} />
       {props.firstRun}
       <div className={`stage${realLog ? " paired" : ""}${readoutOpen ? "" : " no-readout"}`}>
-        <div className={`fieldcol${realLog ? " paired" : ""}`}>
+        <div className={`fieldcol${realLog ? " paired" : ""}${recording || (realLog && logAlone) ? " timed" : ""}`}>
           <div className={realLog ? "fieldpair" : "fieldsingle"}>
             {realLog && (
               <div className="fieldhalf">
@@ -216,7 +217,7 @@ export function SimulatePage(props: {
           )}
         </div>
         <div className="readout-slot" hidden={!readoutOpen}>
-          <Readout source={source} driving={driving} scripted={scripted} gamepad={gamepad} onScreen={onScreen} onInput={setOnScreen} />
+          <Readout source={source} run={recording?.run ?? null} driving={driving} scripted={scripted} gamepad={gamepad} onScreen={onScreen} onInput={setOnScreen} />
         </div>
       </div>
       <ConsolePanel
@@ -232,7 +233,7 @@ export function SimulatePage(props: {
         open={props.bottomOpen}
         onOpen={props.onBottomOpen}
         consoleFile={recording?.run ? api.consoleUrl(recording.run.id) : null}
-        motionsFile={recording?.run && recording.motions?.steps.length ? api.motionsUrl(recording.run.id) : null}
+        motionsFile={recording?.run && recording.motions ? api.motionsUrl(recording.run.id) : null}
       />
     </div>
   );

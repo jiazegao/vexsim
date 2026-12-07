@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ProgramSetting, WorkspaceItem } from "../src/protocol";
-import { emptyForm, envValue, flagWord, formToSpec, reconcile, sameRun, settingGroups, settingsGiven, specToForm, withEnv } from "../src/runform";
+import { emptyForm, envValue, flagWord, following as followingFrom, formToRun, formToSpec, logsToFollow, reconcile, runLength, sameRun, settingGroups, settingsGiven, specToForm, withEnv } from "../src/runform";
 
 function item(kind: WorkspaceItem["kind"], path: string, problem = ""): WorkspaceItem {
   return { kind, path, name: path, detail: "", problem };
@@ -78,6 +78,73 @@ describe("the run form", () => {
     // a log that's gone from the workspace is let go of
     expect(reconcile(following, [item("robot", "bot.yaml"), item("program", "tank.py")]).follow).toBe("");
     expect(reconcile(following, [item("robot", "bot.yaml"), item("mcllog", "logs/mcl_log1.1239e")]).follow).toBe("logs/mcl_log1.1239e");
+  });
+
+  it("follows a robot log as it follows an MCL log, from where the log starts", () => {
+    const items = [
+      item("robot", "bot.yaml"),
+      { ...item("robotlog", "card/vexsim_0001_left_40.csv"), detail: "robot log: Left 40", followable: true },
+      { ...item("robotlog", "cal/push.csv"), detail: "calibration log: push, run 1", followable: false },
+      { ...item("robotlog", "logs/routine.csv"), detail: "robot log" }, // (said by a server from before)
+      { ...item("mcllog", "logs/mcl_log1.1239e"), followable: true },
+    ];
+    // the logs a run can follow: those with a pose their code logged, as the server says (a
+    // calibration program's logs none, nor does the quick fit's routine)
+    const logs = logsToFollow(items);
+    expect(logs.robot.map((i) => i.path)).toEqual(["card/vexsim_0001_left_40.csv"]);
+    expect(logs.mcl.map((i) => i.path)).toEqual(["logs/mcl_log1.1239e"]);
+    // picked: the run follows it from its start, with no scripted input (it can't take both)
+    const form = { ...emptyForm(), robot: "bot.yaml", program: "tank.py", input: "in.csv", x: "12" };
+    const next = followingFrom(form, "card/vexsim_0001_left_40.csv", [-60, 0.004, 359.999]);
+    expect(next).toEqual({ ...form, input: "", follow: "card/vexsim_0001_left_40.csv", following: true, x: "-60", y: "0", heading: "360" });
+    // and kept when the workspace is listed again (as an MCL log is), not let go of
+    expect(reconcile(next, items).follow).toBe("card/vexsim_0001_left_40.csv");
+    expect(reconcile(next, [item("robot", "bot.yaml")]).follow).toBe("");
+  });
+
+  it("lasts as long as asked, or gives up on its program, as vexsim run --seconds and --max-seconds do", () => {
+    const form = { ...emptyForm(), robot: "bot.yaml" };
+    expect(runLength(form)).toEqual({ seconds: null, max_seconds: null }); // to its end; never
+    expect(runLength({ ...form, seconds: " 15 ", maxSeconds: "180" })).toEqual({ seconds: 15, max_seconds: 180 });
+    expect(runLength({ ...form, seconds: "0" })).toEqual({ error: "Stop at is a time after the start: more than 0 s" });
+    expect(runLength({ ...form, maxSeconds: "soon" })).toEqual({ error: "Give up after must be a number" });
+    // the session's, not the run's: no saved run keeps it, nor does a run's spec
+    const filled = { ...form, seconds: "15" };
+    const result = formToSpec(filled);
+    if (!("spec" in result)) throw new Error(result.error);
+    expect(sameRun(filled, result.spec)).toBe(true);
+    expect(specToForm(result.spec).seconds).toBe("");
+  });
+
+  it("starts a run with its length, whichever way it's started from the form", () => {
+    const form = { ...emptyForm(), robot: "bot.yaml", seconds: "1.5", maxSeconds: "30" };
+    const spec = formToSpec(form);
+    if (!("spec" in spec)) throw new Error(spec.error);
+    expect(formToRun(form)).toEqual({ spec: spec.spec, length: { seconds: 1.5, max_seconds: 30 } });
+    expect(formToRun({ ...form, seconds: "", maxSeconds: "" })).toEqual({ spec: spec.spec, length: { seconds: null, max_seconds: null } });
+    // what's wrong with either, the spec's first
+    expect(formToRun({ ...form, maxSeconds: "-1" })).toEqual({ error: "Give up after is a time after the start: more than 0 s" });
+    expect(formToRun({ ...form, x: "", seconds: "0" })).toEqual({ error: "Start x must be a number" });
+    expect(formToRun({ ...form, robot: "" })).toEqual({ error: "Pick a robot" });
+  });
+
+  it("starts the battery as charged as asked, as vexsim run --battery does", () => {
+    const form = { ...emptyForm(), robot: "bot.yaml" };
+    const spec = (f: typeof form) => {
+      const result = formToSpec(f);
+      if (!("spec" in result)) throw new Error(result.error);
+      return result.spec;
+    };
+    expect(spec(form).battery_soc).toBeUndefined(); // full, as a run starts unless it's told
+    expect(spec({ ...form, battery: "" }).battery_soc).toBeUndefined();
+    const sixty = spec({ ...form, battery: "60" });
+    expect(sixty.battery_soc).toBe(0.6);
+    expect(specToForm(sixty).battery).toBe("60");
+    expect(sameRun({ ...form, battery: "60" }, sixty)).toBe(true);
+    expect(sameRun(form, sixty)).toBe(false); // a saved run keeps it: picked again, it's that run
+    expect(sameRun(form, { robot: "bot.yaml", battery_soc: 1 })).toBe(true);
+    expect(formToSpec({ ...form, battery: "120" })).toEqual({ error: "Battery charge is a percent: 0 to 100" });
+    expect(formToSpec({ ...form, battery: "full" })).toEqual({ error: "Battery charge must be a number" });
   });
 
   it("says what's wrong with what was typed", () => {
