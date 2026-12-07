@@ -73,7 +73,7 @@ def add_bench(app: FastAPI, server: UIServer) -> None:
             data = benchmarks.read_bench_folder(_folder(path), server.workspace.root)
         except _NoBench as exc:
             return JSONResponse({"detail": str(exc)}, status_code=404)
-        except (OSError, ValueError, KeyError) as exc:
+        except (OSError, ValueError, KeyError, TypeError) as exc:  # (a trials.csv mangled)
             return JSONResponse({"detail": f"can't read {path}: {exc}"}, status_code=422)
         return Response(dumps(data), media_type=JSON)
 
@@ -102,7 +102,7 @@ def add_bench(app: FastAPI, server: UIServer) -> None:
             data = benchmarks.read_bench_folder(_folder(request.folder), ws.root)
         except _NoBench as exc:
             return JSONResponse({"detail": str(exc)}, status_code=404)
-        except (OSError, ValueError, KeyError) as exc:
+        except (OSError, ValueError, KeyError, TypeError) as exc:
             return JSONResponse(RunProblem(error=str(exc), issues=[]).model_dump(), 422)
         worst = next((w for w in data["worst"] if w["file"] == request.file), None)
         if worst is None:

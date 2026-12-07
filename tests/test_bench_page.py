@@ -323,3 +323,11 @@ def test_benchmark_folders_are_found_where_the_workspace_keeps_its_files(tmp_pat
         assert [c["verdict"] for c in compared] == ["no regression"] * 6
     with pytest.raises(ValueError, match="isn't a benchmark's folder"):
         read_bench_folder(tmp_path / "sweep", tmp_path)
+    # a trials.csv mangled by hand says so
+    mangled = tmp_path / "bench_s_curve" / "trials.csv"
+    lines = mangled.read_text(encoding="utf-8").splitlines()
+    lines[1] = "seven," + lines[1].split(",", 1)[1] + ",an extra cell"
+    mangled.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    with serve(tmp_path) as client:
+        answer = client.get("/api/bench/folder?path=bench_s_curve")
+        assert answer.status_code == 422 and "can't read bench_s_curve" in answer.json()["detail"]

@@ -326,7 +326,10 @@ def read_bench_folder(folder: Path, root: Path) -> dict:
     if not is_bench_folder(folder):
         raise ValueError(f"{where} isn't a benchmark's folder: it has no trials.csv and bench.json")
     run = read_run(folder, where)
-    rows = [{column: _cell(column, text) for column, text in row.items()} for row in run.rows]
+    rows = [  # (a row longer than the header has its extra cells under None: left out)
+        {column: _cell(column, text) for column, text in row.items() if column is not None}
+        for row in run.rows
+    ]
     if not all("localizer" in row and "controller" in row for row in rows):
         raise ValueError(f"{where}/trials.csv isn't a benchmark's: it has no localizer column")
     for row in rows:  # (trials.csv from before a metric was measured)
