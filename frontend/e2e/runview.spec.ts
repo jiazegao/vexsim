@@ -251,7 +251,7 @@ test("saves the plots as one picture under a title, and plots a log with no robo
 
 test("draws only the field's elements on it, as the robot code takes them off or puts them on", async ({ page }, testInfo) => {
   test.setTimeout(90_000);
-  // a pin the code picks up at 0.2 s into autonomous, and a base it scores at 0.4 s, its post put on it then
+  // a pin the code picks up at 0.2 s into autonomous, and a base it scores at 1.7 s, its post put on it then
   const field = workspaceFile(
     testInfo.outputPath("changing.yaml"),
     [
@@ -273,9 +273,9 @@ test("draws only the field's elements on it, as the robot code takes them off or
       "def autonomous(bot):",
       "    yield delay(200)",
       '    bot._sim.arena.set_present("pin", False)  # (as vexsim::set_element("pin", false) does)',
-      "    yield delay(200)",
+      "    yield delay(1500)",
       '    bot._sim.arena.set_present("base post", True)',
-      "    yield delay(200)",
+      "    yield delay(1500)",
       "",
     ].join("\n"),
   );
@@ -286,8 +286,12 @@ test("draws only the field's elements on it, as the robot code takes them off or
   await page.getByLabel("Start y (in)").fill("-36");
   const canvas = page.getByTestId("field");
   await expect(canvas).toHaveAttribute("data-elements", "pin|stack"); // before the run: as it starts
-  await page.locator(".controls .speed select").selectOption("0");
   await page.getByTestId("run").click();
+  // live, at its own pace: the pin picked up, the post not yet on the field
+  await expect(canvas).toHaveAttribute("data-elements", "stack", { timeout: 60_000 });
+  await expect(page.getByTestId("status")).toHaveText("Running");
+  await expect(page.getByTestId("timeline")).toHaveCount(0); // (the run's own frames, not its recording)
+  await expect(canvas).toHaveAttribute("data-elements", "stack|base post");
   await expect(page.getByTestId("timeline")).toBeVisible({ timeout: 60_000 });
   await expect(canvas).toHaveAttribute("data-elements", "stack|base post"); // where it ended
 
@@ -298,8 +302,8 @@ test("draws only the field's elements on it, as the robot code takes them off or
   const scrubber = page.getByTestId("scrubber");
   for (const [at, drawn] of [
     [began + 0.1, "pin|stack"],
-    [began + 0.3, "stack"],
-    [began + 0.5, "stack|base post"],
+    [began + 1.0, "stack"],
+    [began + 2.0, "stack|base post"],
   ] as const) {
     await scrubber.fill(at.toFixed(2));
     await expect(canvas).toHaveAttribute("data-elements", drawn);

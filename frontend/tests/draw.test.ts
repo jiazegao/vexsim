@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Drawings } from "../src/draw";
-import { drawElements, drawShapes, elementsOn, shapeCount } from "../src/draw";
-import type { FieldScene } from "../src/protocol";
+import { draw, drawElements, drawShapes, elementsOn, shapeCount } from "../src/draw";
+import type { FieldScene, FrameMessage, RobotScene } from "../src/protocol";
 import type { Palette } from "../src/palette";
 import type { View } from "../src/view";
 
@@ -93,5 +93,22 @@ describe("the field's elements the robot code takes off it or puts on it", () =>
     const { context, calls } = canvas();
     drawElements(context, VIEW, { ...COLORS, obstacle: "#999" } as Palette, { robot: {} as never, field }, [], { off_field: ["pin", "base post"] });
     expect(calls.filter((c) => c.startsWith("arc("))).toEqual(["arc(240,200,4,0,6.28)"]); // the stack's, alone
+  });
+
+  it("draws the field of a run as the frame on show has it, live or recorded", () => {
+    const grey = "#888888";
+    const colors = new Proxy({}, { get: (_, name) => (name === "hues" ? new Proxy({}, { get: () => grey }) : grey) }) as Palette;
+    const robot: RobotScene = { name: "robot", footprint: [18, 18], wheels: [], sensors: [], mechanisms: [] };
+    const frame = (off: string[]) => ({ pose: [-50, -50, 0], estimate: null, wheels: [], contacts: [], pieces: [], off_field: off }) as unknown as FrameMessage;
+    const none = { xs: [], ys: [], length: 0 };
+    const drawn = (off: string[]) => {
+      const { context, calls } = canvas();
+      const layers = { trails: false, estimate: false, beams: false, forces: false, drawings: false };
+      draw(context, VIEW, colors, { scene: { robot, field }, frame: frame(off), overlay: null, truth: none, estimate: none }, layers);
+      const at: Record<string, string> = { "arc(220,200,4,0,6.28)": "pin", "arc(240,200,4,0,6.28)": "stack", "arc(260,200,4,0,6.28)": "base post" };
+      return calls.filter((c) => c in at).map((c) => at[c]);
+    };
+    expect(drawn(["pin"])).toEqual(["stack", "base post"]); // the pin, picked up; the base, scored
+    expect(drawn(["base post"])).toEqual(["pin", "stack"]);
   });
 });
