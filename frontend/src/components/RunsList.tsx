@@ -3,6 +3,8 @@ import { fixed, formatTime } from "../pose";
 import type { RunRecord } from "../protocol";
 import { COMPARE_DASHES, MAX_COMPARED, runTitle, when } from "../recording";
 import { DashSwatch } from "./FieldView";
+import type { RunFiles } from "./RunFiles";
+import { FilesButton } from "./RunFiles";
 
 const ENDED: Record<RunRecord["ended"], string> = {
   finished: "finished",
@@ -12,7 +14,7 @@ const ENDED: Record<RunRecord["ended"], string> = {
 };
 
 /** Every recorded run, newest first: open one to scrub it, compare it with the shown one,
- * keep it from being pruned, rename or delete it. */
+ * keep it from being pruned, see what its code wrote to its SD card, rename or delete it. */
 export function RunsList(props: {
   runs: RunRecord[];
   shown: string | null; // the shown run's id
@@ -24,6 +26,7 @@ export function RunsList(props: {
   onKeep: (run: RunRecord, kept: boolean) => void;
   onRename: (run: RunRecord, name: string) => void;
   onDelete: (run: RunRecord) => void;
+  files: RunFiles; // a run's files, in a menu
 }) {
   const [renaming, setRenaming] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
@@ -103,6 +106,7 @@ export function RunsList(props: {
               >
                 Keep
               </button>
+              <FilesButton run={run} files={props.files} from="list" testid="list-run-files" />
               <button
                 type="button"
                 className="ghost small"

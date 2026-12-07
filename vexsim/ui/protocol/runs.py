@@ -8,7 +8,7 @@ from pydantic import Field
 
 from vexsim.app.runs import RunRecord
 from vexsim.ui.protocol.base import DrawColor, Shape, _Message
-from vexsim.ui.protocol.results import RunMotions
+from vexsim.ui.protocol.results import MotionRow, PeriodRow, RunMotions
 from vexsim.ui.protocol.sessions import FrameState, Overlay, Scene
 
 
@@ -44,9 +44,34 @@ class RunDetails(_Message):
     motions: RunMotions | None = None  # how its routine went, if it had one to tell of
 
 
+class MotionsReport(_Message):
+    """What ``vexsim run --motions FILE`` writes, and a recorded run's
+    ``GET /api/runs/{id}/motions.json``: each motion the robot code reported, against where
+    the robot really was, and how each period ended."""
+
+    motions: list[MotionRow]
+    periods: list[PeriodRow]
+
+
 class RunUpdate(_Message):
     kept: bool | None = None  # keep it when old runs are cleared out
     name: str | None = None
+
+
+class RunFile(_Message):
+    """A file a recorded run left besides its record (``GET /api/runs/{id}/files``): one its
+    code wrote to its SD card (what it opened under /usd/), or the robot log it recorded
+    (``robot_log.csv``: ``StartSession.robot_log``)."""
+
+    name: str  # in the run's folder (sd/mcl_log1.1239e): GET /api/runs/{id}/files/{name}
+    path: str  # as the workspace names it (.vexsim/runs/{id}/sd/...): to play, follow or fit it
+    kind: Literal["robotlog", "mcllog", "other"]  # as the workspace's list would find it
+    detail: str  # what that list says it is ("MCL log: 4 sensors, starts at (60.0, 0.0)")
+    size: int  # bytes
+    # it has a path to play on the field: an MCL log's, or a robot log's (a pose its code
+    # logged, or odometry from the spot it started on); not the app's own robot_log.csv
+    plays: bool
+    followable: bool  # a run can follow that path: an MCL log's, or a robot log's pose
 
 
 class ReplayRequest(_Message):

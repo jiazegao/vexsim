@@ -8,6 +8,7 @@ import type { RunMotions, RunProblem } from "../protocol";
 import { useRoving } from "../roving";
 import { useScrollFocus } from "../scrollfocus";
 import type { Line, SessionStore } from "../session";
+import { FileLink } from "./FileLink";
 import { MotionsTable } from "./MotionsTable";
 
 type Tab = "console" | "build" | "problems" | "motions" | "plots";
@@ -24,6 +25,8 @@ export function ConsolePanel(props: {
   onEditor: (editor: Editor) => void;
   open?: boolean; // false: folded to its row of tabs (a short window), until one is picked
   onOpen?: (open: boolean) => void;
+  consoleFile?: string | null; // a recorded run's console, to save as a text file
+  motionsFile?: string | null; // its motions, to save as `vexsim run --motions` writes them
 }) {
   const { store, history, problem, root, editor } = props;
   const [tab, setTab] = useState<Tab>("console");
@@ -94,6 +97,16 @@ export function ConsolePanel(props: {
           {tabButton("motions", "Motions", props.motions?.steps.length ?? 0, "motions-tab")}
         </div>
         <span className="spacer" />
+        {open && tab === "console" && props.consoleFile && (
+          <FileLink className="button ghost small" href={props.consoleFile} name="console.txt" title="The run's console as a text file, as vexsim run --headless > run.txt saves it" testid="save-console">
+            Save
+          </FileLink>
+        )}
+        {open && tab === "motions" && props.motionsFile && (
+          <FileLink className="button ghost small" href={props.motionsFile} name="motions.json" title="The run's motions and how each period ended, as vexsim run --motions writes them" testid="motions-json">
+            JSON
+          </FileLink>
+        )}
         {!embedded && (
           <label className="editor" title="Where file:line links open">
             Open files in

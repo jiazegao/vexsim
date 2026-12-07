@@ -2,17 +2,25 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 from fastapi import FastAPI
-from fastapi.responses import JSONResponse, PlainTextResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response
 
 from vexsim.app import runs
-from vexsim.app.jsonsafe import dumps
+from vexsim.app.jsonsafe import dumps, finite
 from vexsim.app.runspec import RunError, RunSpec
 from vexsim.config.field import FieldConfig
-from vexsim.ui.protocol import ReplayRequest, RunDetails, RunProblem, RunRecord, RunUpdate
-from vexsim.ui.server.common import robot_config, run_problem
+from vexsim.ui.protocol import (
+    ReplayRequest,
+    RunDetails,
+    RunFile,
+    RunProblem,
+    RunRecord,
+    RunUpdate,
+)
+from vexsim.ui.server.common import FILE_TYPES, robot_config, run_problem
 from vexsim.ui.server.state import UIServer
 
 
@@ -93,6 +101,56 @@ def add_runs(app: FastAPI, server: UIServer) -> None:
             headers={"content-disposition": f'attachment; filename="{name}"'},
         )
 
+    @app.get("/api/runs/{run_id}/console.txt", responses={404: {}})
+    def run_console(run_id: str) -> Response:
+        """What the run's program printed, as a text file (as ``vexsim run --headless > FILE``
+        saves it, for the quick fit to read the robot logs in it, say)."""
+        try:
+            path = runs.console_path(_runs_root(), run_id)
+            if not path.is_file():
+                raise FileNotFoundError(path)
+        except (OSError, ValueError):
+            return _missing(run_id)
+        name = f"{run_id}-console.txt"
+        return FileResponse(path, media_type="text/plain; charset=utf-8", filename=name)
+
+    @app.get("/api/runs/{run_id}/motions.json", responses={404: {}})
+    def run_motions(run_id: str) -> Response:
+        """The motions the run's code reported and how each period ended, as a file in the
+        form ``vexsim run --motions`` writes (``MotionsReport``)."""
+        try:
+            reported = runs.read_reported(_runs_root(), run_id)
+        except (OSError, ValueError):
+            return _missing(run_id)
+        if reported is None:
+            return JSONResponse({"detail": f"run {run_id} kept no motions"}, status_code=404)
+        name = f"{run_id}-motions.json"
+        return Response(
+            json.dumps(finite(reported), indent=1) + "\n",
+            media_type="application/json",
+            headers={"content-disposition": f'attachment; filename="{name}"'},
+        )
+
+    @app.get("/api/runs/{run_id}/files", responses={404: {}})
+    def run_files(run_id: str):
+        """What the run left besides its record (``RunFile``): what its code wrote to its SD
+        card, each file found as the workspace's list finds it."""
+        try:
+            return [RunFile(**found) for found in runs.list_files(_runs_root(), run_id)]
+        except (OSError, ValueError):
+            return _missing(run_id)
+
+    @app.get("/api/runs/{run_id}/files/{name:path}", responses={404: {}})
+    def run_file(run_id: str, name: str) -> Response:
+        """One of the run's files, to download: nothing outside its folder."""
+        try:
+            path = runs.run_file(_runs_root(), run_id, name)
+        except (OSError, ValueError):
+            return JSONResponse({"detail": f"no file {name} in run {run_id}"}, status_code=404)
+        media = FILE_TYPES.get(path.suffix.lower(), "application/octet-stream")
+        headers = {"Content-Security-Policy": "sandbox"}  # (whatever the code wrote in it)
+        return FileResponse(path, media_type=media, filename=path.name, headers=headers)
+
     @app.post("/api/replay", responses={422: {"model": RunProblem}})
     def replay(request: ReplayRequest) -> Response:
         """A telemetry log from the workspace as a tape (``Replay``), drawn with a robot."""
@@ -110,25 +168,27 @@ def add_runs(app: FastAPI, server: UIServer) -> None:
 
     @app.get("/api/mcllog", responses={422: {"model": RunProblem}})
     def mcl_log(path: str) -> Response:
-        """An MCL log from the workspace, to play on the field (``MclLogTape``)."""
+        """An MCL log from the workspace or a run's card, to play on the field
+        (``MclLogTape``)."""
         from vexsim.mcllog import MclLogError
 
         try:
-            tape = runs.mcl_tape(server.workspace.path(path), path)
+            tape = runs.mcl_tape(server.workspace.path(path, run_file=True), path)
         except (MclLogError, ValueError) as exc:
             return JSONResponse(RunProblem(error=f"{path}: {exc}", issues=[]).model_dump(), 422)
         return Response(dumps(tape), media_type="application/json")
 
     @app.get("/api/robotlog", responses={422: {"model": RunProblem}})
     def robot_log(path: str, robot: str | None = None) -> Response:
-        """A robot log from the workspace, to play on the field (``RobotLogTape``): its rays
-        drawn from where ``robot`` (a robot config) mounts the distance sensors. A log with no
-        path to play answers why (``NothingToPlay``): it isn't an error, but a log for a fit."""
+        """A robot log from the workspace or a run's files, to play on the field
+        (``RobotLogTape``): its rays drawn from where ``robot`` (a robot config) mounts the
+        distance sensors. A log with no path to play answers why (``NothingToPlay``): it isn't
+        an error, but a log for a fit."""
         from vexsim.app.logtape import LogTapeError, NothingToPlay, robot_log_tape
 
         try:
             config = robot_config(server, robot) if robot else None
-            tape = robot_log_tape(server.workspace.path(path), path, config)
+            tape = robot_log_tape(server.workspace.path(path, run_file=True), path, config)
         except RunError as exc:
             return run_problem(exc)
         except NothingToPlay as exc:

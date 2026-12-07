@@ -2,6 +2,7 @@
 // and remembered per workspace in this browser.
 
 import type { ProgramSetting, RunSpec, WorkspaceItem } from "./protocol";
+import { isRunFile } from "./runfiles";
 
 export const MODES = ["autonomous", "driver", "match", "skills"] as const;
 export const NOISE = ["ideal", "default", "harsh"] as const;
@@ -29,6 +30,7 @@ export interface RunForm {
   curve: string; // its LemLib drive curve "deadband, min output, curve"; "" = none
   following: boolean; // a saved run that follows any log it's given (follow, sticks, curve)
   env: string; // KEY=VALUE, one per line
+  sd: string; // PROS projects: a folder of the workspace's that stands in for the SD card; "" = a fresh card each run
   busy: string; // PROS projects: seconds a task may run without blocking (0 = no limit)
 }
 
@@ -52,6 +54,7 @@ export function emptyForm(): RunForm {
     curve: "",
     following: false,
     env: "",
+    sd: "",
     busy: "5",
   };
 }
@@ -98,6 +101,7 @@ export function formToSpec(form: RunForm): { spec: RunSpec } | { error: string }
       input: form.input || null,
       follow: following ? { log: form.follow || null, sticks: form.sticks, curve } : null,
       env,
+      ...(form.sd.trim() ? { sd: form.sd.trim() } : {}),
       busy_timeout: busy,
     };
     return { spec };
@@ -129,6 +133,7 @@ export function specToForm(spec: RunSpec, config = ""): RunForm {
     env: Object.entries(spec.env ?? {})
       .map(([k, v]) => `${k}=${v}`)
       .join("\n"),
+    sd: spec.sd ?? "",
     busy: String(spec.busy_timeout ?? 5),
   };
 }
@@ -148,6 +153,7 @@ function canonical(spec: RunSpec): string {
     input: spec.input || null,
     follow: spec.follow ? [spec.follow.log || null, spec.follow.sticks ?? "tank", spec.follow.curve?.map(Number) ?? null] : null,
     env: Object.entries(spec.env ?? {}).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
+    sd: spec.sd || null,
     busy_timeout: spec.busy_timeout ?? 5,
   });
 }
@@ -158,7 +164,8 @@ export function sameRun(form: RunForm, spec: RunSpec): boolean {
   return "spec" in result && canonical(result.spec) === canonical(spec);
 }
 
-/** The form with picks that no longer exist in the workspace cleared, and a robot picked. */
+/** The form with picks that no longer exist in the workspace cleared, and a robot picked. (A
+ * run's file isn't in the workspace's list: the run checks it's still there.) */
 export function reconcile(form: RunForm, items: WorkspaceItem[]): RunForm {
   const has = (kinds: string[], path: string) =>
     items.some((item) => kinds.includes(item.kind) && item.path === path);
@@ -168,7 +175,7 @@ export function reconcile(form: RunForm, items: WorkspaceItem[]): RunForm {
   if (next.program && !has(["program", "project"], next.program)) next.program = "";
   if (next.route && !has(["route"], next.route)) next.route = "";
   if (next.input && !has(["input"], next.input)) next.input = "";
-  if (next.follow && !has(["mcllog"], next.follow)) next.follow = "";
+  if (next.follow && !has(["mcllog"], next.follow) && !isRunFile(next.follow)) next.follow = "";
   if (!next.robot) {
     const robot = items.find((item) => item.kind === "robot" && !item.problem);
     if (robot) next.robot = robot.path;
@@ -240,6 +247,19 @@ export function settingGroups(settings: readonly ProgramSetting[]): { group: str
     found.settings.push(setting);
   }
   return groups;
+}
+
+/** A program's settings as `vexsim run --settings` writes them: each with its code's value. */
+export function settingsFile(settings: readonly ProgramSetting[]): string {
+  return `${JSON.stringify({ settings }, null, 1)}\n`;
+}
+
+/** What a program's settings file is called: the program's name as the workspace's list has it
+ * (a PROS project's folder's, the workspace's own for "."; a Python file's without .py). */
+export function settingsFileName(program: string, items: readonly WorkspaceItem[]): string {
+  const listed = items.find((item) => item.path === program && (item.kind === "program" || item.kind === "project"));
+  const name = listed?.name ?? program.split("/").filter((part) => part && part !== ".").at(-1) ?? "";
+  return `${name.replace(/\.py$/, "") || "program"}-settings.json`;
 }
 
 /** The settings the environment gives a value. */

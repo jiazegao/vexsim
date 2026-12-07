@@ -108,13 +108,8 @@ def cmd_run(args: argparse.Namespace) -> int:
     if args.record and sim.recorder is not None:
         print(f"wrote {sim.recorder.write_csv(args.record)}")
     if args.robot_log and robot_logs:
-        from pathlib import Path
-
-        log = robot_logs[-1].log()
-        name = Path(args.program).stem if args.program else "no program"
-        devices = robot_logs[-1].devices()
-        log.info = {"vexsim-log": "2", "name": f"{name} in vexsim", "devices": devices}
-        print(f"wrote {log.write(args.robot_log)}")
+        program = prepared.project or prepared.program_file
+        print(f"wrote {robot_logs[-1].named(program).write(args.robot_log)}")
     return EXIT_OK
 
 

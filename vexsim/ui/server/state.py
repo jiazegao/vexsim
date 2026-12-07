@@ -97,14 +97,20 @@ class UIServer:
         self.hub.publish(f"session:{session.id}", seq, message)
 
     def check(self, spec: RunSpec):
-        """``check`` the spec's files, which must be inside the workspace (raises RunError)."""
+        """``check`` the spec's files, which must be inside the workspace (raises RunError;
+        the log to follow may be a run's file, which is only read), and the folder that stands
+        in for its SD card, which must be a folder of its own there: its code writes in it."""
         follow = spec.follow.log if spec.follow else None
-        for path in (spec.robot, spec.program, spec.route, spec.field, spec.input, follow):
+        named = [(p, False) for p in (spec.robot, spec.program, spec.route, spec.field)]
+        named += [(spec.input, False), (follow, True), (spec.sd, False)]
+        for path, read in named:
             if path:
                 try:
-                    self.workspace.path(path)
+                    self.workspace.path(path, run_file=read)
                 except ValueError as exc:
                     raise RunError(str(exc)) from None
+        if spec.sd and self.workspace.path(spec.sd) == self.workspace.root:
+            raise RunError("the SD card needs a folder of its own, not the workspace itself")
         return check(spec, self.workspace.root)
 
     def start_session(self, request: StartSession) -> Session:
@@ -120,6 +126,7 @@ class UIServer:
             base=self.workspace.root,
             listener=self._publish,
             name=request.name,
+            robot_log=request.robot_log,
         )
         session.watching(run_files(prepared))  # as they are before the program is read
         with self._lock:
@@ -175,17 +182,21 @@ class UIServer:
             raise RunError(job.error or f"asking {program.name} for its settings was {job.state}")
         return job.result["settings"]
 
-    def restart_session(self, session: Session) -> Session:
+    def restart_session(self, session: Session, robot_log: bool | None = None) -> Session:
         """The session's run from the start, with its code as it is now; the session that
         runs it. If none of its files has changed since it started, that's the session
         itself, at once, in its own worker. Otherwise the run is checked, built and started
         afresh, as a new session in its place (raises RunError if it can't be: the old one
-        stays as it is)."""
-        if session.state in ("building", "starting") and not session.stopped:
-            return session  # on its way already
-        if session.fresh() and session.command({"cmd": "restart"}):
-            return session
-        return self.start_session(StartSession(spec=session.spec, name=session.name))
+        stays as it is). ``robot_log``: whether its runs log the robot's sensors from now on
+        (None: as they did); a change starts it afresh too, its worker logging or not."""
+        logging = session.robot_log if robot_log is None else robot_log
+        if logging == session.robot_log:
+            if session.state in ("building", "starting") and not session.stopped:
+                return session  # on its way already
+            if session.fresh() and session.command({"cmd": "restart"}):
+                return session
+        again = StartSession(spec=session.spec, name=session.name, robot_log=logging)
+        return self.start_session(again)
 
     def _watch(self) -> None:
         """Start looking at the files of the runs on show, now and then (once)."""
@@ -256,7 +267,7 @@ class UIServer:
             params.update(scenario=str(scenario), root=root, results=str(store))
             return self.jobs.submit(kind, params, title=f"Bench: {info['name']}")
         if kind == "calibrate":
-            robot, log = self.robot_file(request.robot), ws.path(request.log)
+            robot, log = self.robot_file(request.robot), ws.path(request.log, run_file=True)
             if not log.is_file():
                 raise ValueError(f"{request.log} doesn't exist")
             store = results.results_root(ws.root, "calibrations")

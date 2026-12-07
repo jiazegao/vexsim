@@ -7,7 +7,8 @@ app from ``static/`` and an API under ``/api``:
   the folder (nothing is read again while the folder is as it was)
 - ``POST /api/sessions`` (``StartSession``): start a run; 422 with a ``RunProblem`` if it
   can't. ``GET /api/sessions[/{id}]``, ``DELETE /api/sessions/{id}`` (stop),
-  ``POST /api/sessions/{id}/restart``: its run again, with its code as it is now
+  ``POST /api/sessions/{id}/restart`` (``RestartSession``): its run again, with its code as
+  it is now
 - ``WS /api/sessions/{id}/ws``: the session's messages (``ServerMessage``) out, commands
   (``ClientCommand``) in
 - ``POST /api/jobs`` (``StartJob``: a build, a benchmark, a sweep, ...),

@@ -6,6 +6,7 @@ import { FieldKey, FieldView } from "../components/FieldView";
 import { Plots } from "../components/Plots";
 import { Readout } from "../components/Readout";
 import { RunBar } from "../components/RunBar";
+import type { RunFiles } from "../components/RunFiles";
 import { Timeline } from "../components/Timeline";
 import type { Layers } from "../draw";
 import type { Playhead } from "../playhead";
@@ -41,6 +42,8 @@ export function SimulatePage(props: {
   onRunbarFold?: (folded: boolean) => void; // given while the bar may fold
   runOnSave: boolean;
   onRunOnSave: (on: boolean) => void;
+  robotLog: boolean; // each run logs its robot's sensors
+  onRobotLog: (on: boolean) => void;
   firstRun: ReactNode; // "Start here", while it shows
   playhead: Playhead;
   layers: Layers;
@@ -57,6 +60,7 @@ export function SimulatePage(props: {
   root: string;
   editor: Editor;
   onEditor: (editor: Editor) => void;
+  runFiles: RunFiles; // a recorded run's files, in a menu
 }) {
   const { form, playhead, layers, hiddenDrawings, follow, readoutOpen, problem, root, editor } = props;
   const { workspace, configurations, configFile, configError } = props.ws;
@@ -89,6 +93,8 @@ export function SimulatePage(props: {
         onFold={props.onRunbarFold}
         runOnSave={props.runOnSave}
         onRunOnSave={props.onRunOnSave}
+        robotLog={props.robotLog}
+        onRobotLog={props.onRobotLog}
       />
       <Controls
         store={store}
@@ -188,6 +194,7 @@ export function SimulatePage(props: {
               name={recording.name}
               run={recording.run}
               csv={recording.run ? api.csvUrl(recording.run.id) : null}
+              files={props.runFiles}
               video={video ? "recording" : canRecordVideo() ? "off" : "unsupported"}
               onVideo={toggleVideo}
               onClose={closeRecording}
@@ -224,6 +231,8 @@ export function SimulatePage(props: {
         onEditor={props.onEditor}
         open={props.bottomOpen}
         onOpen={props.onBottomOpen}
+        consoleFile={recording?.run ? api.consoleUrl(recording.run.id) : null}
+        motionsFile={recording?.run && recording.motions?.steps.length ? api.motionsUrl(recording.run.id) : null}
       />
     </div>
   );

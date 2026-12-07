@@ -109,10 +109,19 @@ class Workspace:
     def name(self) -> str:
         return self.root.name or str(self.root)
 
-    def path(self, relative: str) -> Path:
-        """The file a workspace path names; raises ValueError for anything outside it."""
-        path = (self.root / relative).resolve()
-        if path != self.root and self.root not in path.parents:
+    def path(self, relative: str, *, run_file: bool = False) -> Path:
+        """The file a workspace path names; raises ValueError for anything outside it.
+        ``run_file``: for a log to read, a run's file by the name the app gives it
+        (.vexsim/runs/<id>/...) is that file wherever the runs are kept, and must stay inside
+        its run's folder (``vexsim.app.runs.kept_elsewhere``); nothing is written there."""
+        from vexsim.app.runs import kept_elsewhere
+
+        found = kept_elsewhere(relative) if run_file else None
+        if found is None:
+            folder, path = self.root, (self.root / relative).resolve()
+        else:
+            folder, path = found[0].resolve(), found[1].resolve()
+        if path != folder and folder not in path.parents:
             raise ValueError(f"{relative} is outside the workspace")
         return path
 
@@ -241,6 +250,11 @@ class Workspace:
         return sorted(items, key=lambda i: (order[i.kind], i.path.lower()))
 
     # --- classifying files -----------------------------------------------------------------
+
+    def classify(self, path: str | os.PathLike[str]) -> WorkspaceItem | None:
+        """What a file is, as a scan finds it (by reading it, never running it); None for one
+        vexsim has no use for. A run's SD card is read this way too."""
+        return self._classify(Path(path))
 
     def _project(self, folder: Path) -> WorkspaceItem:
         lemlib = (folder / "include" / "lemlib").is_dir()

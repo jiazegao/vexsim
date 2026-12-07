@@ -107,6 +107,12 @@ export interface StartSession {
   spec: RunSpec;
   replace?: boolean;
   name?: string | null;
+  robot_log?: boolean;
+}
+
+/** A session's run again (`POST /api/sessions/{id}/restart`): `robot_log`, whether its runs log the robot's sensors from now on (None: as they did). */
+export interface RestartSession {
+  robot_log?: boolean | null;
 }
 
 /** `vexsim build`. */
@@ -808,9 +814,26 @@ export interface RunDetails {
   motions?: RunMotions | null;
 }
 
+/** What `vexsim run --motions FILE` writes, and a recorded run's `GET /api/runs/{id}/motions.json`: each motion the robot code reported, against where the robot really was, and how each period ended. */
+export interface MotionsReport {
+  motions: MotionRow[];
+  periods: PeriodRow[];
+}
+
 export interface RunUpdate {
   kept?: boolean | null;
   name?: string | null;
+}
+
+/** A file a recorded run left besides its record (`GET /api/runs/{id}/files`): one its code wrote to its SD card (what it opened under /usd/), or the robot log it recorded (`robot_log.csv`: `StartSession.robot_log`). */
+export interface RunFile {
+  name: string;
+  path: string;
+  kind: "robotlog" | "mcllog" | "other";
+  detail: string;
+  size: number;
+  plays: boolean;
+  followable: boolean;
 }
 
 /** Open a telemetry log (vexsim run --record) from the workspace, drawn with a robot. */

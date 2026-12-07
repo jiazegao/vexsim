@@ -60,14 +60,15 @@ export function useRealLog(deps: {
   }, [realLog, logAlone, playhead]);
 
   /** A real robot's log beside the simulator: an MCL log, or a robot log of vexsim's logger, its
-   * rays drawn from where the robot it names (a calibration log does), else the run form's, mounts
-   * its distance sensors. With `orFit`, a robot log with nothing to play on the field (no pose of
-   * its code's, no spot to start from: the calibration routine's log, say) opens on the Calibrate
-   * page's quick fit instead, which fits any run's log. */
-  const openRealLog = async (kind: "mcllog" | "robotlog", path: string, orFit = false) => {
+   * rays drawn from where the robot it names (a calibration log does), else `runRobot` (a run's,
+   * for one of its files), else the run form's, mounts its distance sensors. With `orFit`, a robot
+   * log with nothing to play on the field (no pose of its code's, no spot to start from: the
+   * calibration routine's log, say) opens on the Calibrate page's quick fit instead, which fits
+   * any run's log. */
+  const openRealLog = async (kind: "mcllog" | "robotlog", path: string, orFit = false, runRobot: string | null = null) => {
     setOpening(`log:${path}`);
     try {
-      let result: { ok: LogTape | NothingToPlay } | { problem: RunProblem } = kind === "mcllog" ? await api.mclLog(path) : await api.robotLog(path, form.robot);
+      let result: { ok: LogTape | NothingToPlay } | { problem: RunProblem } = kind === "mcllog" ? await api.mclLog(path) : await api.robotLog(path, runRobot ?? form.robot);
       if ("ok" in result && isRobotLog(result.ok)) {
         // the robot and field it names (a calibration log does): drawn, and run beside it
         const { robot: robotName, field: fieldName } = result.ok.summary;

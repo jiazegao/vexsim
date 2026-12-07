@@ -40,11 +40,13 @@ class Session:
         base: str | Path | None = None,
         listener: Listener | None = None,
         name: str | None = None,
+        robot_log: bool = False,
     ):
         self.id = session_id
         self.spec = spec
         self.base = None if base is None else str(base)  # the workspace; runs record there
         self.name = name  # what to call its recorded runs
+        self.robot_log = robot_log  # its runs log the robot's sensors (robot_log.csv)
         self.listener = listener
         self.created = time.time()
         self.state = "starting"
@@ -226,6 +228,7 @@ class Session:
             "base": self.base,
             "executable": None if executable is None else str(executable),
             "name": self.name,
+            "robot_log": self.robot_log,
         }
         try:
             child = ChildProcess(

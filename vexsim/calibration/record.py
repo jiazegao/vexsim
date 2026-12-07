@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import math
+import os
+from pathlib import Path
 
 from vexsim.calibration.log import RobotLog, columns_for, motor_ports
 from vexsim.devices.suite import SensorSuite
@@ -20,14 +22,18 @@ class RobotLogger:
     """Every 10 ms, after the robot code has run, records its readings and motor commands.
 
     Readings are the robot code's view (sampled, delayed, noisy, raw direction);
-    commands are what the code set for the next step.
+    commands are what the code set for the next step. ``limit_s``: it stops after this long
+    (``full``), as vexsim's logger on a robot stops after 3 minutes; None: it goes on.
     """
 
-    def __init__(self, robot: Robot, sensors: SensorSuite):
+    def __init__(self, robot: Robot, sensors: SensorSuite, limit_s: float | None = None):
         self.robot, self.sensors = robot, sensors
         self.names = columns_for(robot.config)
         self.rows: list[list[float]] = []
+        self.limit = None if limit_s is None else max(1, round(limit_s * 1000 / PERIOD_MS))
+        self.full = False  # it stopped at its limit
         self._t0_us: int | None = None
+        self._every = None  # its turn every 10 ms, once attached
         config = robot.config
         self._motor_ports = motor_ports(config)
         # (type, port) in column order, as columns_for lists them
@@ -36,13 +42,19 @@ class RobotLogger:
         ]
 
     def attach(self, world: World) -> RobotLogger:
-        world.every(PERIOD_MS, self.capture, priority=PRIORITY_RECORD, name="robot log")
+        self._every = world.every(
+            PERIOD_MS, self.capture, priority=PRIORITY_RECORD, name="robot log"
+        )
         return self
 
     def capture(self, world: World) -> None:
         if self._t0_us is None:
             self._t0_us = world.clock.us
         self.rows.append(self.row((world.clock.us - self._t0_us) / 1000.0))
+        if self.limit is not None and len(self.rows) >= self.limit:
+            self.full = True
+            if self._every is not None:
+                self._every.cancel()
 
     def row(self, time_ms: float) -> list[float]:
         robot, devices = self.robot, self.sensors.devices
@@ -78,11 +90,31 @@ class RobotLogger:
     def log(self) -> RobotLog:
         return RobotLog.from_rows(self.names, self.rows)
 
+    def named(self, program: str | os.PathLike[str] | None) -> RobotLog:
+        """The log as ``vexsim run --robot-log`` writes it: vexsim's logger's format 2, named
+        for the run's program (``program_name``) and listing its devices."""
+        log = self.log()
+        name = f"{program_name(program)} in vexsim"
+        log.info = {"vexsim-log": "2", "name": name, "devices": self.devices()}
+        return log
+
     def devices(self) -> str:
         """What is on each port, as vexsim's logger lists it ("1 motor, 10 imu")."""
         found = [(p, "motor") for p in self._motor_ports]
         found += [(port, kind) for kind, port in self._sensor_ports]
         return ", ".join(f"{port} {kind}" for port, kind in sorted(found))
+
+
+def program_name(program: str | os.PathLike[str] | None) -> str:
+    """What a run's program is called, by its path: a Python program's file name without .py,
+    a PROS project's folder name (by its folder or its project.pros, "." too); "no program"
+    for None."""
+    if program is None:
+        return "no program"
+    path = Path(program).resolve()
+    if path.name == "project.pros":
+        path = path.parent
+    return (path.name if path.is_dir() else path.stem) or str(path)
 
 
 def _sensor_values(kind: str, device) -> list[float]:

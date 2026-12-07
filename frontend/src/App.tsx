@@ -4,7 +4,7 @@ import { formatPlace, HOME, parsePlace } from "./address";
 import { api } from "./api";
 import { SimulatePage } from "./app/SimulatePage";
 import type { Calibration } from "./app/shared";
-import { BUSY, EDITOR_KEY, FIRST_RUN_KEY, loadEditor, loadRunOnSave, ON_SAVE_KEY, PAGE_IDS, PAGES, THEME_LABEL } from "./app/shared";
+import { BUSY, EDITOR_KEY, FIRST_RUN_KEY, loadEditor, loadRobotLog, loadRunOnSave, ON_SAVE_KEY, PAGE_IDS, PAGES, ROBOT_LOG_KEY, THEME_LABEL } from "./app/shared";
 import { useAddress } from "./app/useAddress";
 import { useEditors } from "./app/useEditors";
 import { useKeys } from "./app/useKeys";
@@ -18,6 +18,7 @@ import { KeysHelp } from "./components/KeysHelp";
 import { NewRobotDialog } from "./components/NewRobotDialog";
 import { ExportDialog } from "./components/ExportDialog";
 import { NewRouteDialog } from "./components/NewRouteDialog";
+import { useRunFiles } from "./components/RunFiles";
 import { RunsList } from "./components/RunsList";
 import { Sidebar } from "./components/Sidebar";
 import { fileName } from "./configdoc";
@@ -28,9 +29,11 @@ import type { CalibrateTab } from "./pages/CalibratePage";
 import { Playhead, usePlayheadClock } from "./playhead";
 import type { Editor } from "./problems";
 import type { RunProblem, WorkspaceItem } from "./protocol";
+import type { RunFileActions } from "./runfiles";
 import type { RunForm } from "./runform";
 import { useRoving } from "./roving";
 import { emptyForm, formToSpec, sameRun } from "./runform";
+import { formatStart } from "./startpose";
 import type { Theme } from "./theme";
 import { applyTheme, loadTheme, nextTheme } from "./theme";
 
@@ -86,6 +89,7 @@ export function App() {
   const [bottomOpen, setBottomOpen] = usePanel("bottom", short);
   const [runbarOpen, setRunbarOpen] = useState<boolean | null>(null); // by hand; null: as the window asks
   const [runOnSave, setRunOnSave] = useState(loadRunOnSave); // a save of the run's code runs it again
+  const [robotLog, setRobotLog] = useState(loadRobotLog); // each run logs its robot's sensors, as vexsim's logger does
   // each of these is one stop for Tab, the arrow keys moving within it (roving.ts)
   const pageTabs = useRoving<HTMLDivElement>('[role="tab"]');
   const fileTabs = useRoving<HTMLDivElement>("button");
@@ -101,7 +105,7 @@ export function App() {
   const { info, workspace, scan, configurations } = ws;
   const root = info?.workspace ?? "";
   const runForm = useRunForm({ form, setForm, ws, setProblem });
-  const runs = useRuns({ root, playhead, form, setForm, setProblem, setPage, configurations, runOnSave });
+  const runs = useRuns({ root, playhead, form, setForm, setProblem, setPage, configurations, runOnSave, robotLog });
   const { store, busy, spec, source, recording, startRun, loadRuns, attach } = runs;
   const settings = useSettings({ ready: !!info, program: form.program, robot: form.robot, field: form.field, rescans: ws.rescans, store });
   const log = useRealLog({ runs, playhead, form, setForm, workspace, configurations, routines: runForm.routines, setProblem, setPage, setCalibration });
@@ -131,6 +135,13 @@ export function App() {
       // storage off: not remembered
     }
   }, [runOnSave]);
+  useEffect(() => {
+    try {
+      localStorage.setItem(ROBOT_LOG_KEY, robotLog ? "on" : "off");
+    } catch {
+      // storage off: not remembered
+    }
+  }, [robotLog]);
 
   const { setInfo } = ws;
   useEffect(() => {
@@ -192,6 +203,32 @@ export function App() {
     if ("error" in result) setProblem({ error: result.error, issues: [] });
     else await startRun(result.spec, null);
   };
+
+  /** What a recorded run's files' menu does with a log its code wrote to its SD card: plays it
+   * on the field, sets the run up to follow it (from where it starts), fits to it; its rays and
+   * its fit are the run's robot's, whichever the form has now. */
+  const fileActions: RunFileActions = {
+    play: (file, run) => {
+      if (narrow) setSidebarOpen(false);
+      return openRealLog(file.kind === "mcllog" ? "mcllog" : "robotlog", file.path, false, run.spec.robot);
+    },
+    follow: async (file, run) => {
+      const found = file.kind === "mcllog" ? await api.mclLog(file.path) : await api.robotLog(file.path, run.spec.robot);
+      if ("problem" in found) throw new Error(found.problem.error);
+      if ("why" in found.ok) throw new Error(found.ok.why);
+      const [x, y, heading] = found.ok.summary.start;
+      setForm((f) => ({ ...f, input: "", follow: file.path, following: true, x: formatStart(x), y: formatStart(y), heading: formatStart(heading) }));
+      setProblem(null);
+      if (narrow) setSidebarOpen(false);
+      setPage("simulate");
+    },
+    fit: (file, run) => {
+      setCalibration((c) => ({ ...c, robot: run.spec.robot, log: file.path, tab: "quick" }));
+      if (narrow) setSidebarOpen(false);
+      setPage("calibrate");
+    },
+  };
+  const runFiles = useRunFiles(fileActions);
 
   const pickCalibrationRobot = useCallback((robot: string) => setCalibration((c) => ({ ...c, robot })), []);
   const pickCalibrationLog = useCallback((log: string) => setCalibration((c) => ({ ...c, log })), []);
@@ -437,6 +474,7 @@ export function App() {
               onKeep={(record, kept) => runs.changeRun(record, { kept })}
               onRename={(record, name) => runs.changeRun(record, { name })}
               onDelete={runs.deleteRun}
+              files={runFiles}
             />
           }
         />
@@ -456,6 +494,8 @@ export function App() {
             onRunbarFold={short && onShow ? (folded) => setRunbarOpen(!folded) : undefined}
             runOnSave={runOnSave}
             onRunOnSave={setRunOnSave}
+            robotLog={robotLog}
+            onRobotLog={setRobotLog}
             firstRun={
               startShown && (
                 <FirstRun
@@ -485,6 +525,7 @@ export function App() {
             root={root}
             editor={editor}
             onEditor={setEditor}
+            runFiles={runFiles}
           />
           <Suspense fallback={<p className="muted pad">Opening the editor…</p>}>
             {openConfigs.map((path) =>
@@ -580,6 +621,7 @@ export function App() {
           </Suspense>
         </main>
       </div>
+      {runFiles.menu}
       {help && <KeysHelp onClose={() => setHelp(false)} />}
       {editors.newRoute && (
         <NewRouteDialog

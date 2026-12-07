@@ -13,10 +13,18 @@ export interface MenuAction {
   confirm?: string;
 }
 
+/** Actions for one thing of several (a run's file, say), under its name. */
+export interface MenuSection {
+  heading: string;
+  detail?: string; // what it is, under its name
+  actions: MenuAction[];
+}
+
 /** A small menu at `at` (the pointer, or below the button that opened it), kept inside the
  * window: the arrow keys move through it, Escape or a click elsewhere closes it, and so does
- * an action once it's done. An action that fails leaves it open, saying why. */
-export function ItemMenu(props: { label: string; at: { x: number; y: number }; actions: MenuAction[]; onClose: () => void }) {
+ * an action once it's done. An action that fails leaves it open, saying why. Its actions can
+ * come in `sections` (each under a heading), after a `note` that says something first. */
+export function ItemMenu(props: { label: string; at: { x: number; y: number }; actions: MenuAction[]; sections?: MenuSection[]; note?: string | null; onClose: () => void }) {
   const box = useRef<HTMLDivElement>(null);
   const [asking, setAsking] = useState<MenuAction | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -109,6 +117,28 @@ export function ItemMenu(props: { label: string; at: { x: number; y: number }; a
     items[(next + items.length) % items.length]?.focus();
   };
 
+  const item = (action: MenuAction) =>
+    action.href && !action.disabled ? (
+      // left in place until its link is followed: a link taken out of the page goes nowhere
+      <a key={action.testid} role="menuitem" href={action.href} title={action.title} onClick={() => setTimeout(() => close.current())} data-testid={action.testid}>
+        {action.label}
+      </a>
+    ) : (
+      <button
+        key={action.testid}
+        type="button"
+        role="menuitem"
+        aria-disabled={action.disabled ? true : undefined}
+        disabled={busy}
+        title={action.disabled ?? action.title}
+        onClick={() => !action.disabled && act(action)}
+        data-testid={action.testid}
+      >
+        {action.label}
+        {action.confirm ? "…" : ""}
+      </button>
+    );
+
   return (
     <div
       className="item-menu"
@@ -131,28 +161,19 @@ export function ItemMenu(props: { label: string; at: { x: number; y: number }; a
           </button>
         </>
       ) : (
-        props.actions.map((action) =>
-          action.href && !action.disabled ? (
-            // left in place until its link is followed: a link taken out of the page goes nowhere
-            <a key={action.testid} role="menuitem" href={action.href} title={action.title} onClick={() => setTimeout(() => close.current())} data-testid={action.testid}>
-              {action.label}
-            </a>
-          ) : (
-            <button
-              key={action.testid}
-              type="button"
-              role="menuitem"
-              aria-disabled={action.disabled ? true : undefined}
-              disabled={busy}
-              title={action.disabled ?? action.title}
-              onClick={() => !action.disabled && act(action)}
-              data-testid={action.testid}
-            >
-              {action.label}
-              {action.confirm ? "…" : ""}
-            </button>
-          ),
-        )
+        <>
+          {props.note && <p className="item-menu-ask">{props.note}</p>}
+          {props.actions.map(item)}
+          {props.sections?.map((section, i) => (
+            <div key={i} className="item-menu-section" role="group" aria-label={section.detail ? `${section.heading}: ${section.detail}` : section.heading}>
+              <p className="item-menu-heading" aria-hidden="true">
+                <span className="item-menu-name">{section.heading}</span>
+                {section.detail && <span className="item-menu-detail">{section.detail}</span>}
+              </p>
+              {section.actions.map(item)}
+            </div>
+          ))}
+        </>
       )}
       {error && (
         <p className="item-menu-error" role="alert">

@@ -1,9 +1,11 @@
 import { useState } from "react";
+import { saveFile } from "../host";
 import { lemlibTheta } from "../pose";
 import type { ProgramSetting, ProjectRoutines, RunConfiguration, WorkspaceInfo } from "../protocol";
 import type { RunForm } from "../runform";
 import { routineTitle } from "../routines";
-import { MODES, NOISE, sameRun, settingsGiven, STICKS } from "../runform";
+import { MODES, NOISE, sameRun, settingsFile, settingsFileName, settingsGiven, STICKS } from "../runform";
+import { runFileLabel } from "../runfiles";
 import { SettingsForm } from "./SettingsForm";
 
 const ANY_LOG = "*"; // a saved run that follows whichever log it's given
@@ -31,6 +33,8 @@ export function RunBar(props: {
   onFold?: (folded: boolean) => void; // given while the bar may fold: Edit and Fold
   runOnSave: boolean; // a save of the run's code or configs runs it again
   onRunOnSave: (on: boolean) => void;
+  robotLog?: boolean; // each run logs its robot's sensors, as vexsim's logger does
+  onRobotLog?: (on: boolean) => void;
 }) {
   const { workspace, form, onChange, configurations } = props;
   const items = workspace?.items ?? [];
@@ -280,6 +284,7 @@ export function RunBar(props: {
               >
                 <option value="">None</option>
                 {following && !form.follow && <option value={ANY_LOG}>The one it replays (pick it on its log)</option>}
+                {form.follow && !of("mcllog").some((item) => item.path === form.follow) && <option value={form.follow}>{runFileLabel(form.follow)}</option>}
                 {of("mcllog").map((item) => (
                   <option key={item.path} value={item.path}>
                     {item.name}
@@ -309,6 +314,22 @@ export function RunBar(props: {
               <span>Busy timeout (s){project ? "" : " · PROS"}</span>
               <input inputMode="decimal" value={form.busy} onChange={(e) => set("busy")(e.target.value)} aria-label="Busy timeout (s)" />
             </label>
+            <label
+              className="field"
+              title="PROS projects: a folder of the workspace's that stands in for the brain's SD card (/usd/), kept from run to run, as vexsim run --sd does (it's made if it isn't there). Left empty, each run has a card of its own, empty as it starts: what its code writes there is under the run's Files."
+            >
+              <span>SD card folder{project ? "" : " · PROS"}</span>
+              <input value={form.sd} onChange={(e) => set("sd")(e.target.value)} placeholder="none: a fresh card each run" aria-label="SD card folder" spellCheck={false} data-testid="sd" />
+            </label>
+            {props.onRobotLog && (
+              <label
+                className="check"
+                title="Each run writes robot_log.csv in its folder, as vexsim run --robot-log does: what the robot's own sensors read and what its code told its motors, every 10 ms, as a real robot's log. It's among the run's Files, to fit or compare with a real robot's."
+              >
+                <input type="checkbox" checked={!!props.robotLog} onChange={(e) => props.onRobotLog?.(e.target.checked)} data-testid="robot-log" />
+                Log the robot's sensors (as vexsim's logger does)
+              </label>
+            )}
             <label className="field env">
               <span>Environment for the program (KEY=VALUE per line)</span>
               <textarea rows={3} value={form.env} onChange={(e) => set("env")(e.target.value)} placeholder="VEXSIM_AUTON=Left 40" spellCheck={false} data-testid="env" />
@@ -338,7 +359,16 @@ export function RunBar(props: {
             </summary>
             <div className="more-body">
               <p className="muted small">
-                What the program says it reads from its run. A box left empty keeps the code's own value (shown in it); what you give is this run's, and is kept with a saved run (as its environment: More).
+                What the program says it reads from its run. A box left empty keeps the code's own value (shown in it); what you give is this run's, and is kept with a saved run (as its environment: More).{" "}
+                <button
+                  type="button"
+                  className="ghost small"
+                  onClick={() => saveFile(new Blob([settingsFile(settings)], { type: "application/json" }), settingsFileName(form.program, items))}
+                  title="These settings, each with its code's value, as vexsim run --settings writes them"
+                  data-testid="settings-json"
+                >
+                  JSON
+                </button>
               </p>
               <SettingsForm settings={settings} env={form.env} onEnv={set("env")} />
             </div>

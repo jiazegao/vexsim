@@ -8,6 +8,7 @@ import { isActive, latest, useJob } from "../../jobs";
 import { fixed } from "../../pose";
 import type { CalibrationResult, FitParameter, FittedDrive, ResultAbout, RoutinePlan, RunProblem, WorkspaceInfo } from "../../protocol";
 import { when } from "../../recording";
+import { runFileLabel } from "../../runfiles";
 
 /** The quick fit, from one run (`vexsim calibration-routine` and `vexsim calibrate ROBOT LOG`):
  * put the routine in a PROS project for the real robot to drive on open floor and log; then fit
@@ -225,6 +226,7 @@ export function QuickFit(props: {
                 <span>Robot log</span>
                 <select value={log} onChange={(e) => props.onLog(e.target.value)} data-testid="calibrate-log">
                   {logs.length === 0 && <option value="">No robot logs in this workspace yet</option>}
+                  {log && !logs.some((l) => l.path === log) && <option value={log}>{runFileLabel(log)}</option>}
                   {logs.map((l) => (
                     <option key={l.path} value={l.path}>
                       {l.name} ({l.path})

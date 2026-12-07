@@ -23,6 +23,7 @@ export const PAGE_IDS: readonly string[] = PAGES.map(([id]) => id);
 export const THEME_LABEL: Record<Theme, string> = { system: "Theme: system", light: "Theme: light", dark: "Theme: dark" };
 export const EDITOR_KEY = "vexsim.editor";
 export const ON_SAVE_KEY = "vexsim.runOnSave";
+export const ROBOT_LOG_KEY = "vexsim.robotLog"; // each run logs its robot's sensors
 export const FIRST_RUN_KEY = "vexsim.firstRun:"; // and the folder: its "Start here" was put away
 export const STARTABLE: readonly string[] = ["running", "paused", "finished", "error", "stopped"]; // Restart can start it again
 export const EDITED: readonly string[] = ["robot", "field", "invalid"]; // what opens in the config editor
@@ -42,6 +43,14 @@ export function loadEditor(): Editor {
 export function loadRunOnSave(): boolean {
   try {
     return localStorage.getItem(ON_SAVE_KEY) === "on";
+  } catch {
+    return false; // storage off: not remembered
+  }
+}
+
+export function loadRobotLog(): boolean {
+  try {
+    return localStorage.getItem(ROBOT_LOG_KEY) === "on";
   } catch {
     return false; // storage off: not remembered
   }

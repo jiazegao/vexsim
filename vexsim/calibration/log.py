@@ -201,6 +201,36 @@ class RobotLog:
         return path
 
 
+HEAD_BYTES = 64 * 1024  # read for a log's opening lines (its rows can be megabytes)
+
+
+def read_head(path: str | Path) -> tuple[dict[str, str], list[str]]:
+    """A robot log's "# key: value" lines and its columns, from its opening lines, without
+    reading its rows; in a terminal capture, the last log's (as ``RobotLog.read`` takes it).
+    Raises OSError if it can't be read, ValueError if it has no header."""
+    with open(path, "rb") as f:
+        head = _decoded(f.read(HEAD_BYTES))
+    if BEGIN in head:  # a capture: its last log is the one read
+        head = _decoded(Path(path).read_bytes())
+    info: dict[str, str] = {}
+    for line in _bodies(head)[-1]:
+        if not line:
+            continue
+        if line.startswith("#"):
+            if match := _INFO.match(line):
+                info[match.group(1)] = match.group(2).strip()
+            continue
+        if line.startswith("time_ms"):
+            return info, line.split(",")
+        break
+    raise ValueError("no robot log found (expected a CSV header starting with time_ms)")
+
+
+def has_poses(columns: list[str]) -> bool:
+    """Whether a log's columns have a pose its code logged (vexsim_log::pose)."""
+    return any(_POSE.match(name) for name in columns)
+
+
 def _decoded(data: bytes) -> str:
     # Windows PowerShell's `>` writes UTF-16 with a byte-order mark.
     if data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):

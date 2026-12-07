@@ -29,6 +29,16 @@ class StartSession(_Message):
     spec: RunSpec
     replace: bool = True  # stop the other sessions first
     name: str | None = None  # what to call its recorded runs (a saved run's name)
+    # log the robot's sensors, as vexsim's logger does (``vexsim run --robot-log``): each of
+    # its runs leaves robot_log.csv in its folder
+    robot_log: bool = False
+
+
+class RestartSession(_Message):
+    """A session's run again (``POST /api/sessions/{id}/restart``): ``robot_log``, whether
+    its runs log the robot's sensors from now on (None: as they did)."""
+
+    robot_log: bool | None = None
 
 
 class SessionMessage(_Message):

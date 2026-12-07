@@ -4,6 +4,8 @@ import type { Playhead } from "../playhead";
 import { usePlayhead } from "../playhead";
 import { fixed, formatTime } from "../pose";
 import type { RunRecord } from "../protocol";
+import type { RunFiles } from "./RunFiles";
+import { FilesButton } from "./RunFiles";
 
 export const PLAY_SPEEDS = [0.25, 0.5, 1, 2, 4];
 
@@ -22,7 +24,7 @@ export function runSummary(run: RunRecord): string {
 }
 
 /** Play, pause and scrub a recorded run (or a robot's log); its phases under the scrubber,
- * its exports beside. */
+ * its exports and its files beside. */
 export function Timeline(props: {
   phases: Phase[];
   playhead: Playhead;
@@ -30,6 +32,7 @@ export function Timeline(props: {
   run: RunRecord | null;
   summary?: string; // about it, when it isn't a run
   csv: string | null; // the telemetry as CSV, to download
+  files?: RunFiles; // what a run's code wrote to its SD card, in a menu
   video: "off" | "recording" | "unsupported" | null; // null: no video of it
   onVideo: () => void; // start recording a video, or cancel it
   onClose: () => void;
@@ -109,6 +112,7 @@ export function Timeline(props: {
             CSV
           </FileLink>
         )}
+        {props.run && props.files && <FilesButton run={props.run} files={props.files} from="timeline" testid="run-files" />}
         {props.video !== null && (
           <button
             type="button"

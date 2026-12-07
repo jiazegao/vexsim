@@ -710,6 +710,7 @@ def test_every_run_is_recorded(tmp_path):
         "telemetry.csv.gz",
         "console.txt",
         "motions.json",  # (a Python program's chassis motions are reported too: the tour's)
+        "reported.json",  # (as `vexsim run --motions` writes them)
         "sd",
     }
     told = runs.read_motions(root, first["id"])

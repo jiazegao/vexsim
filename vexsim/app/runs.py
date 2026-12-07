@@ -13,15 +13,25 @@ A run's folder holds:
 - ``motions.json``: how its routine went (``vexsim.app.frames.routine_of``): each step (a
   route's, or the motions its code reported) against where the robot really was, and its
   competition periods; none for a run with no steps to tell of
-- ``sd/``: the robot's SD card (``VEXSIM_SD_DIR``), for programs that write logs to it
+- ``reported.json``: the motions its code reported and how each period ended, as
+  ``vexsim run --motions`` writes them (``read_reported``)
+- ``sd/``: the robot's SD card (``VEXSIM_SD_DIR``), for programs that write logs to it; a
+  fresh one for each run, but for a run whose card is a folder of the workspace's
+  (``RunSpec.sd``, kept from run to run), which has none here
+- ``robot_log.csv``: what the robot's own sensors read and what its code told its motors, as
+  ``vexsim run --robot-log`` writes it, for a run asked to log them
 
-Only the newest ``KEEP`` runs stay, plus the ones marked kept. ``VEXSIM_RUNS_DIR`` puts
-them somewhere else.
+What a run left besides its record (its card's files, its robot log) is listed by
+``list_files``, each file found as the workspace's list finds it. Only the newest ``KEEP``
+runs stay, plus the ones marked kept. ``VEXSIM_RUNS_DIR`` puts them somewhere else; the app
+names their files as the workspace's .vexsim/runs all the same, and a log of them is read by
+that name (``kept_elsewhere``).
 """
 
 from __future__ import annotations
 
 import gzip
+import itertools
 import json
 import math
 import os
@@ -29,6 +39,7 @@ import re
 import secrets
 import shutil
 import time
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, Literal
 
@@ -41,6 +52,12 @@ from vexsim.runtime.recorder import ACTIVE_PHASES
 
 RUNS_DIR = ".vexsim/runs"
 MOTIONS_FILE = "motions.json"
+REPORTED_FILE = "reported.json"
+CONSOLE_FILE = "console.txt"
+SD_DIR = "sd"
+ROBOT_LOG_FILE = "robot_log.csv"
+ROBOT_LOG_LIMIT_S = 600.0  # a run's robot log keeps its first 10 minutes (a match is 2)
+MAX_FILES = 500  # a run's files listed, at most
 KEEP = 50
 TAPE_PERIOD_S = 0.05
 MAX_SAMPLES = 36_000  # 30 min at TAPE_PERIOD_S; past that, every other sample goes
@@ -99,6 +116,21 @@ def runs_root(workspace: str | Path) -> Path:
     """Where a workspace's runs are recorded."""
     elsewhere = os.environ.get("VEXSIM_RUNS_DIR")
     return Path(elsewhere) if elsewhere else Path(workspace) / RUNS_DIR
+
+
+def kept_elsewhere(name: str) -> tuple[Path, Path] | None:
+    """Where a run's file is, by the name the app gives it (.vexsim/runs/<id>/...:
+    ``list_files``'s ``path``), when ``VEXSIM_RUNS_DIR`` keeps the runs out of the workspace:
+    its run's folder, which it must stay inside, and the file (neither resolved). None for
+    any other name, and with the runs in the workspace, where the name is the file."""
+    elsewhere = os.environ.get("VEXSIM_RUNS_DIR")
+    if not elsewhere or Path(name).is_absolute():
+        return None
+    parts = Path(os.path.normpath(name)).parts
+    if len(parts) < 4 or parts[:2] != tuple(RUNS_DIR.split("/")) or not _ID.match(parts[2]):
+        return None
+    folder = Path(elsewhere) / parts[2]
+    return folder, folder.joinpath(*parts[3:])
 
 
 def new_run_id() -> str:
@@ -204,8 +236,13 @@ class TapeRecorder:
         physics: str | None = None,
         assumes: dict[str, str] | None = None,
         routine: dict[str, Any] | None = None,
+        reported: dict[str, Any] | None = None,
+        robot_log=None,
     ) -> RunRecord:
-        """Write the run's folder (once) and return its record."""
+        """Write the run's folder (once) and return its record. ``reported``: the motions its
+        code reported and its periods, as ``vexsim run --motions`` writes them; ``robot_log``:
+        what its sensors read (a ``vexsim.calibration.log.RobotLog``), for a run asked to log
+        them."""
         self.finished = True
         self.folder.mkdir(parents=True, exist_ok=True)
         # while the program ran the robot, as a sweep measures it and `vexsim run` prints it:
@@ -229,12 +266,16 @@ class TapeRecorder:
             json.dump(finite(tape), f, separators=(",", ":"))
         if recorder is not None and recorder.rows:
             recorder.write_csv(self.folder / "telemetry.csv.gz")
-        (self.folder / "console.txt").write_text(
+        (self.folder / CONSOLE_FILE).write_text(
             "".join(f"{line}\n" for line in console), encoding="utf-8"
         )
         if routine is not None:
             (self.folder / MOTIONS_FILE).write_text(json.dumps(finite(routine)), encoding="utf-8")
-        _write_record(self.folder, record)
+        if reported is not None:
+            (self.folder / REPORTED_FILE).write_text(json.dumps(finite(reported)), encoding="utf-8")
+        if robot_log is not None:
+            robot_log.write(self.folder / ROBOT_LOG_FILE)
+        _write_record(self.folder, record)  # last: a run with a record has all of its files
         return record
 
 
@@ -296,8 +337,90 @@ def delete_run(root: Path, run_id: str) -> None:
 
 
 def read_console(root: Path, run_id: str) -> list[str]:
-    path = run_dir(root, run_id) / "console.txt"
+    path = run_dir(root, run_id) / CONSOLE_FILE
     return path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
+
+
+def console_path(root: Path, run_id: str) -> Path:
+    """Where a run's console is kept (raises ValueError for what isn't a run id)."""
+    return run_dir(root, run_id) / CONSOLE_FILE
+
+
+def read_reported(root: Path, run_id: str) -> dict | None:
+    """The motions a recorded run's code reported and how each of its periods ended, as
+    ``vexsim run --motions`` writes them (``MotionsReport``). A run recorded before runs kept
+    them has them from its motions.json, if its steps were those motions (not a route's);
+    None if it has neither."""
+    folder = run_dir(root, run_id)
+    try:
+        return json.loads((folder / REPORTED_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        pass
+    routine = read_motions(root, run_id)
+    if routine is None or routine.get("route"):
+        return None
+    return {"motions": routine.get("steps", []), "periods": routine.get("periods", [])}
+
+
+def list_files(root: Path, run_id: str) -> list[dict[str, Any]]:
+    """What a recorded run left besides its record (``RunFile``): the robot log it recorded,
+    and each file its code wrote to its SD card (``sd/``: what it opened under /usd/), each
+    found as the workspace's list finds a file (a robot log, an MCL log, or another), named
+    both in the run's folder (``name``) and as the workspace names it (``path``, in
+    .vexsim/runs), and for a log, whether it plays on the field and a run can follow it
+    (``vexsim.app.logtape.how_it_plays``). Raises FileNotFoundError for a run that isn't
+    recorded, ValueError for what isn't a run id."""
+    from vexsim.app.logtape import how_it_plays
+    from vexsim.app.workspace import Workspace
+
+    folder = run_dir(root, run_id)
+    if not (folder / "run.json").is_file():
+        raise FileNotFoundError(run_id)
+    inside, card = folder.resolve(), folder / SD_DIR
+    on_card = () if card.is_symlink() else _files_in(card)  # (a card that's a link isn't its own)
+    reader = Workspace(folder)  # (what it lists is read as the workspace's files are)
+    listed = []
+    for path in itertools.chain([folder / ROBOT_LOG_FILE], on_card):
+        if path.is_symlink() or not path.is_file() or inside not in path.resolve().parents:
+            continue  # (the code's own files only: a link could lead out of the run)
+        if len(listed) == MAX_FILES:
+            break
+        item = reader.classify(path)
+        kind = item.kind if item is not None and item.kind in ("robotlog", "mcllog") else "other"
+        plays = "pose" if kind == "mcllog" else how_it_plays(path) if kind == "robotlog" else None
+        name = path.relative_to(folder).as_posix()
+        listed.append(
+            {
+                "name": name,
+                "path": f"{RUNS_DIR}/{run_id}/{name}",
+                "kind": kind,
+                "detail": item.detail if item is not None and kind != "other" else "",
+                "size": path.stat().st_size,
+                "plays": plays is not None,
+                "followable": plays == "pose",
+            }
+        )
+    return listed
+
+
+def _files_in(folder: Path) -> Iterator[Path]:
+    """The files in a folder and the folders in it, by name, its links to folders not
+    followed."""
+    for top, dirs, names in os.walk(folder):
+        dirs.sort()
+        yield from (Path(top) / name for name in sorted(names))
+
+
+def run_file(root: Path, run_id: str, name: str) -> Path:
+    """A file in a run's folder, by its name there (``sd/mcl_log1.1239e``): raises ValueError
+    for a name that leads out of the folder, FileNotFoundError if there's no such file."""
+    folder = run_dir(root, run_id).resolve()
+    path = (folder / name).resolve()
+    if folder not in path.parents:
+        raise ValueError(f"{name} isn't in run {run_id}")
+    if not path.is_file():
+        raise FileNotFoundError(name)
+    return path
 
 
 def read_motions(root: Path, run_id: str) -> dict | None:

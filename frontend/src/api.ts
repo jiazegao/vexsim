@@ -32,6 +32,7 @@ import type {
   ProgramSettings,
   ProjectRoutines,
   Replay,
+  RestartSession,
   ResultAbout,
   ResultKind,
   RobotLogTape,
@@ -44,6 +45,7 @@ import type {
   RunConfiguration,
   RunConfigurations,
   RunDetails,
+  RunFile,
   RunProblem,
   RunRecord,
   RunSpec,
@@ -191,6 +193,14 @@ export const api = {
     request<RunRecord>(`/api/runs/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(update) }),
   deleteRun: (id: string) => request<void>(`/api/runs/${encodeURIComponent(id)}`, { method: "DELETE" }),
   csvUrl: (id: string) => withToken(`/api/runs/${encodeURIComponent(id)}/telemetry.csv`),
+  /** A recorded run's console, as a text file. */
+  consoleUrl: (id: string) => withToken(`/api/runs/${encodeURIComponent(id)}/console.txt`),
+  /** A recorded run's motions and periods, as `vexsim run --motions` writes them. */
+  motionsUrl: (id: string) => withToken(`/api/runs/${encodeURIComponent(id)}/motions.json`),
+  /** What a recorded run's code wrote to its SD card. */
+  runFiles: (id: string) => request<RunFile[]>(`/api/runs/${encodeURIComponent(id)}/files`),
+  /** One of a run's files (`name` in its folder: sd/mcl_log1.1239e), to download. */
+  runFileUrl: (id: string, name: string) => withToken(`/api/runs/${encodeURIComponent(id)}/files/${path(...name.split("/"))}`),
   replay: (log: string, robot: string, field: string | null) =>
     request<Replay>("/api/replay", { method: "POST", body: JSON.stringify({ log, robot, field }) }),
   /** An MCL log from the workspace, to play on the field; a RunProblem if it doesn't read. */
@@ -289,13 +299,14 @@ export const api = {
   },
 
   /** Start a run (replacing any other), called `name` in the run history; a RunProblem
-   * if it can't start. */
-  async startSession(spec: RunSpec, name: string | null = null): Promise<StartResult> {
+   * if it can't start. `robotLog`: its robot's sensors logged, as vexsim's logger does
+   * (robot_log.csv, among the run's files). */
+  async startSession(spec: RunSpec, name: string | null = null, robotLog = false): Promise<StartResult> {
     const response = await fetch("/api/sessions", {
       method: "POST",
       credentials: "same-origin",
       headers: headers(),
-      body: JSON.stringify({ spec, replace: true, name }),
+      body: JSON.stringify({ spec, replace: true, name, robot_log: robotLog }),
     });
     const body = await response.json().catch(() => ({}));
     if (response.status === 422) {
@@ -307,9 +318,16 @@ export const api = {
   },
   /** A session's run again, with its code as it is now: the session that runs it (itself, at
    * once, if none of its files has changed since it started; else a new one in its place, checked
-   * and built), or why it can't start (the run that's there stays). */
-  async restartSession(id: string): Promise<StartResult> {
-    const response = await fetch(`/api/sessions/${encodeURIComponent(id)}/restart`, { method: "POST", credentials: "same-origin", headers: headers() });
+   * and built), or why it can't start (the run that's there stays). `robotLog`: whether it logs
+   * its robot's sensors from now on (a change starts it afresh). */
+  async restartSession(id: string, robotLog: boolean | null = null): Promise<StartResult> {
+    const restart: RestartSession = { robot_log: robotLog };
+    const response = await fetch(`/api/sessions/${encodeURIComponent(id)}/restart`, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: headers(),
+      body: JSON.stringify(restart),
+    });
     const body = await response.json().catch(() => ({}));
     if (response.status === 422) {
       if (typeof body.error === "string") return { problem: body as RunProblem };

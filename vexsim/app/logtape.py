@@ -38,6 +38,22 @@ class NothingToPlay(LogTapeError):
     (the quick fit's routine, a calibration test done by hand)."""
 
 
+def how_it_plays(path: Path) -> str | None:
+    """How a robot log plays on the field (``robot_log_tape``), told by its opening lines alone
+    (its "# key: value" lines and its header), not its rows: "pose", by a pose its code logged,
+    which a run can follow too; "spot", by odometry from the spot it started on; None: it
+    doesn't (``NothingToPlay``), nor one that doesn't read."""
+    from vexsim.calibration.log import has_poses, read_head
+
+    try:
+        info, columns = read_head(path)
+    except (OSError, ValueError):
+        return None
+    if has_poses(columns):
+        return "pose"
+    return "spot" if "spot" in info else None
+
+
 def robot_log_tape(path: Path, shown: str, config: RobotConfig | None) -> dict:
     """``RobotLogTape``: the log at ``path`` (``shown``: its path as the user names it), its
     rays drawn from where ``config`` mounts the distance sensors (none without one). Raises
