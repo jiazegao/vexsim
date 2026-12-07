@@ -69,7 +69,6 @@ def kept_result(*sides: list[dict], assumes: dict | None = None) -> str:
     settings = {"vexsim-bench": 1, "assumes": assumes or ASSUMED, "ambient_c": 25.0}
     (folder / "bench.json").write_text(json.dumps(settings), encoding="utf-8")
     results.write_result(folder, "bench", "Made up", f"{len(sides)} combinations", {})
-    time.sleep(0.01)  # (each one newer than the last)
     return result_id
 
 
@@ -78,6 +77,17 @@ def command_json(tmp_path: Path, *args: str) -> list[dict]:
     out = tmp_path / "compared.json"
     assert main(["bench", "compare", *args, "--json", str(out)]) == 0
     return finite(json.loads(out.read_text(encoding="utf-8")))
+
+
+def as_the_page_names(compared: list[dict], folder: str) -> list[dict]:
+    """The command's comparisons with ``folder`` named as the page names it. The command names
+    a folder as it was given it, with the computer's own separators (docs\\benchmarks\\... on
+    Windows); the page names it by its workspace path, always with "/"."""
+    given = str(Path(folder))
+    return [
+        {**c, "a": c["a"].replace(given, folder), "b": c["b"].replace(given, folder)}
+        for c in compared
+    ]
 
 
 # --- vexsim bench compare --------------------------------------------------------------------
@@ -98,7 +108,7 @@ def test_the_page_compares_two_combinations_of_a_benchmark_as_the_command_does(
         }
         answer = client.post("/api/bench/compare", json=request)
         assert answer.status_code == 200, answer.text
-        assert answer.json() == said
+        assert answer.json() == as_the_page_names(said, S_CURVE)
     # (docs/benchmarking.md: RAMSETE is 0.53 in closer, but slower and hungrier)
     (compared,) = [BenchComparison.model_validate(c) for c in answer.json()]
     assert compared.a == f"{PURE_PURSUIT} ({S_CURVE})" and compared.verdict == "regression"
@@ -155,11 +165,12 @@ def test_the_page_compares_two_kept_results_as_the_command_does(client, tmp_path
 def test_a_kept_result_stays_when_the_others_are_pruned(tmp_path):
     root = tmp_path / "bench"
     made = []
-    for title in ("first", "second", "third"):
+    for i, title in enumerate(("first", "second", "third")):
         result_id, folder = results.new_result(root)
-        results.write_result(folder, "bench", title, "", {})
+        about = results.write_result(folder, "bench", title, "", {})
+        # each a second after the last (Python 3.11's time.time() ticks every 16 ms on Windows)
+        results._write(folder, {"about": {**about, "created": 1000.0 + i}})
         made.append(result_id)
-        time.sleep(0.01)
     first, second, third = made
     about = results.keep_result(root, first, True)
     assert about["kept"] is True and results.read_result(root, first)["about"]["kept"] is True
