@@ -322,6 +322,11 @@ test("steps a paused run by one 1 ms tick: Shift+. and the Step menu", async ({ 
   await page.getByTestId("field").focus();
   await page.keyboard.press(">"); // Shift+.
   await stepped(1);
+  // the same key on a French keyboard, where Shift+. types /, and a German one, where it types :
+  for (const key of ["/", ":"]) {
+    await page.getByTestId("field").dispatchEvent("keydown", { key, code: "Period", shiftKey: true });
+    await stepped(1);
+  }
   await page.keyboard.press(".");
   await stepped(10);
   // the Step menu: 10 ms, or one tick

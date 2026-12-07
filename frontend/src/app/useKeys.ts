@@ -48,6 +48,15 @@ export function useKeys(deps: {
         event.preventDefault();
         playhead.seek(playhead.t + seconds);
       };
+      // a paused run steps by the . key: 10 ms, and with Shift one tick of the physics, as the
+      // pygame viewer's . steps, whatever that types (> on most keyboards, : on a German one, /
+      // on a French one: stepOf goes by the key as well as by what it types)
+      const step = state === "paused" ? stepOf(event) : null;
+      if (step !== null) {
+        event.preventDefault(); // (/ would open a browser's quick find)
+        store?.send({ cmd: "step", ms: step });
+        return;
+      }
       switch (event.key) {
         case " ":
           if (store && state && isLive(state)) {
@@ -59,14 +68,8 @@ export function useKeys(deps: {
           }
           break;
         case ".":
-        case ">": // (Shift+.: one tick of the physics, as the pygame viewer's . steps)
-        case ":": {
-          // (: is Shift+. on some keyboards, and Shift+; on others: stepOf tells them apart)
-          const ms = stepOf(event);
-          if (state === "paused" && ms !== null) store?.send({ cmd: "step", ms });
-          else if (scrubbing && event.key === ".") seekBy(0.05);
+          if (scrubbing) seekBy(0.05);
           break;
-        }
         case ",":
           if (scrubbing) seekBy(-0.05);
           break;
