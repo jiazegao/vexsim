@@ -111,6 +111,7 @@ test("benchmarks a scenario: what it assumed, how its trials ended, its log; kee
   await page.getByTestId("page-bench").click();
   await page.getByTestId("bench-scenario").selectOption("examples/scenarios/s_curve.yaml");
   const scenario = page.getByTestId("scenario-info");
+  await expect(page.getByTestId("controller-options")).toHaveText("RAMSETE on drive encoders: odometry = drive"); // (the others have none)
   await scenario.getByLabel("drive encoders + IMU").uncheck();
   for (const name of ["RAMSETE", "RAMSETE on drive encoders", "textbook RAMSETE (Python)"]) await scenario.getByLabel(name, { exact: true }).uncheck();
   await page.getByTestId("bench-seeds").fill("2");

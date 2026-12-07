@@ -1316,6 +1316,7 @@ export interface ScenarioController {
   kind: string;
   project: string | null;
   native?: boolean;
+  options?: Record<string, unknown>;
 }
 
 /** A benchmark scenario, described (`GET /api/bench/scenario?path=`). */

@@ -77,6 +77,7 @@ def describe_scenario(path: Path, root: Path) -> dict:
                 "kind": c.kind or default_kind,
                 "project": c.project,
                 "native": (c.kind or default_kind) in NATIVE_KINDS,
+                "options": dict(c.options),
             }
             for c in loaded.controllers
         ],

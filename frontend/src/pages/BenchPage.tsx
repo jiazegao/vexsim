@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "../api";
-import { comboLabel, ecdfCharts, endingNotes, finalError, meanP95, percent, summaryOf, xUnitOf } from "../bench";
+import { comboLabel, ecdfCharts, endingNotes, finalError, meanP95, optionsText, percent, summaryOf, xUnitOf } from "../bench";
 import { FileLink } from "../components/FileLink";
 import { JobLog, JobStatus, ProblemBox, ResultList } from "../components/JobPanel";
 import { LineChart } from "../components/LineChart";
@@ -184,6 +184,20 @@ export function BenchPage(props: { workspace: WorkspaceInfo | null; scenario: st
                     <>
                       <dt>Each seed varies</dt>
                       <dd>{info.randomized.join("; ")}</dd>
+                    </>
+                  )}
+                  {info.controllers.some((c) => optionsText(c.options)) && (
+                    <>
+                      <dt>Controllers' options</dt>
+                      <dd data-testid="controller-options">
+                        {info.controllers
+                          .filter((c) => optionsText(c.options))
+                          .map((c) => (
+                            <div key={c.name}>
+                              {c.name}: {optionsText(c.options)}
+                            </div>
+                          ))}
+                      </dd>
                     </>
                   )}
                 </dl>

@@ -8,6 +8,7 @@ import {
   endingNotes,
   intervalText,
   metricName,
+  optionsText,
   p95Text,
   pText,
   resultKey,
@@ -41,6 +42,15 @@ describe("how a benchmark's trials ended", () => {
 
   it("says nothing when nothing stands out, or the result was kept before it was measured", () => {
     expect(endingNotes([entry("a", "b"), entry("a", "c", { moving: 0, reported: {} })])).toEqual([]);
+  });
+});
+
+describe("a scenario's controllers", () => {
+  it("say their options as the scenario gives them", () => {
+    expect(optionsText({ angular_kp: 120, angular_kd: 8 })).toBe("angular_kp = 120, angular_kd = 8");
+    expect(optionsText({ odometry: "drive", path: [1, 2] })).toBe('odometry = drive, path = [1,2]');
+    expect(optionsText({})).toBe("");
+    expect(optionsText(undefined)).toBe("");
   });
 });
 

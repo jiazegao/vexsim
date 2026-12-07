@@ -90,6 +90,7 @@ class ScenarioController(_Message):
     kind: str
     project: str | None
     native: bool = False  # robot code (a PROS project) that localizes itself: one combination
+    options: dict[str, Any] = {}  # as the scenario gives them (an FBLib project's gains, say)
 
 
 class ScenarioInfo(_Message):

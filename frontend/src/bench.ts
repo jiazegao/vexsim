@@ -76,6 +76,13 @@ export function percent(share: number | null | undefined): string {
   return share === null || share === undefined || !Number.isFinite(share) ? "—" : `${Math.round(share * 100)}%`;
 }
 
+/** A controller's options, as its scenario gives them: "angular_kp = 120, angular_kd = 8". */
+export function optionsText(options: Record<string, unknown> | undefined): string {
+  return Object.entries(options ?? {})
+    .map(([key, value]) => `${key} = ${typeof value === "object" && value !== null ? JSON.stringify(value) : String(value)}`)
+    .join(", ");
+}
+
 /** The summary entry of a combination. */
 export function summaryOf(result: BenchResult, c: Combination): BenchSummary | undefined {
   return result.summary.find((s) => s.localizer === c.localizer && s.controller === c.controller);

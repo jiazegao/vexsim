@@ -229,6 +229,14 @@ def test_a_benchmark_keeps_what_it_assumed_and_its_bench_json_without_matplotlib
 # --- benchmarks run at a terminal ------------------------------------------------------------
 
 
+def test_a_scenarios_controllers_say_their_options(client):
+    path = "examples/scenarios/s_curve.yaml"
+    info = client.get(f"/api/bench/scenario?path={path}").json()
+    options = {c["name"]: c["options"] for c in info["controllers"]}
+    assert options["RAMSETE on drive encoders"] == {"odometry": "drive"}
+    assert options["pure pursuit"] == {}
+
+
 def test_the_server_opens_a_benchmark_run_at_a_terminal(client):
     listed = client.get("/api/bench/folders").json()
     (s_curve,) = [f for f in listed if f["path"] == S_CURVE]
