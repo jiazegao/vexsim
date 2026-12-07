@@ -16,11 +16,14 @@ A run's folder holds:
 - ``sd/``: the robot's SD card (``VEXSIM_SD_DIR``), for programs that write logs to it; a
   fresh one for each run, but for a run whose card is a folder of the workspace's
   (``RunSpec.sd``, kept from run to run), which has none here
+- ``robot_log.csv``: what the robot's own sensors read and what its code told its motors, as
+  ``vexsim run --robot-log`` writes it, for a run asked to log them
 
-What a run left besides its record (its card's files) is listed by ``list_files``, each file
-found as the workspace's list finds it. Only the newest ``KEEP`` runs stay, plus the ones
-marked kept. ``VEXSIM_RUNS_DIR`` puts them somewhere else; the app names their files as the
-workspace's .vexsim/runs all the same (``vexsim.app.workspace.located``).
+What a run left besides its record (its card's files, its robot log) is listed by
+``list_files``, each file found as the workspace's list finds it. Only the newest ``KEEP``
+runs stay, plus the ones marked kept. ``VEXSIM_RUNS_DIR`` puts them somewhere else; the app
+names their files as the workspace's .vexsim/runs all the same
+(``vexsim.app.workspace.located``).
 """
 
 from __future__ import annotations
@@ -47,6 +50,7 @@ RUNS_DIR = ".vexsim/runs"
 MOTIONS_FILE = "motions.json"
 CONSOLE_FILE = "console.txt"
 SD_DIR = "sd"
+ROBOT_LOG_FILE = "robot_log.csv"
 MAX_FILES = 500  # a run's files listed, at most
 KEEP = 50
 TAPE_PERIOD_S = 0.05
@@ -211,8 +215,10 @@ class TapeRecorder:
         physics: str | None = None,
         assumes: dict[str, str] | None = None,
         routine: dict[str, Any] | None = None,
+        robot_log=None,
     ) -> RunRecord:
-        """Write the run's folder (once) and return its record."""
+        """Write the run's folder (once) and return its record. ``robot_log``: what its
+        sensors read (a ``vexsim.calibration.log.RobotLog``), for a run asked to log them."""
         self.finished = True
         self.folder.mkdir(parents=True, exist_ok=True)
         # while the program ran the robot, as a sweep measures it and `vexsim run` prints it:
@@ -241,6 +247,8 @@ class TapeRecorder:
         )
         if routine is not None:
             (self.folder / MOTIONS_FILE).write_text(json.dumps(finite(routine)), encoding="utf-8")
+        if robot_log is not None:
+            robot_log.write(self.folder / ROBOT_LOG_FILE)
         _write_record(self.folder, record)  # last: a run with a record has all of its files
         return record
 
@@ -308,17 +316,18 @@ def read_console(root: Path, run_id: str) -> list[str]:
 
 
 def list_files(root: Path, run_id: str) -> list[dict[str, Any]]:
-    """What a recorded run left besides its record (``RunFile``): each file its code wrote to
-    its SD card (``sd/``: what it opened under /usd/), found as the workspace's list finds a
-    file (a robot log, an MCL log, or another), and named both in the run's folder (``name``)
-    and as the workspace names it (``path``, in .vexsim/runs). Raises FileNotFoundError for a
-    run that isn't recorded, ValueError for what isn't a run id."""
+    """What a recorded run left besides its record (``RunFile``): the robot log it recorded,
+    and each file its code wrote to its SD card (``sd/``: what it opened under /usd/), each
+    found as the workspace's list finds a file (a robot log, an MCL log, or another), and named
+    both in the run's folder (``name``) and as the workspace names it (``path``, in
+    .vexsim/runs). Raises FileNotFoundError for a run that isn't recorded, ValueError for what
+    isn't a run id."""
     from vexsim.app.workspace import Workspace
 
     folder = run_dir(root, run_id)
     if not (folder / "run.json").is_file():
         raise FileNotFoundError(run_id)
-    files: list[Path] = []
+    files: list[Path] = [folder / ROBOT_LOG_FILE]
     for top, dirs, names in os.walk(folder / SD_DIR):
         dirs.sort()
         files += [Path(top) / name for name in sorted(names)]

@@ -31,6 +31,8 @@ export function RunBar(props: {
   onFold?: (folded: boolean) => void; // given while the bar may fold: Edit and Fold
   runOnSave: boolean; // a save of the run's code or configs runs it again
   onRunOnSave: (on: boolean) => void;
+  robotLog?: boolean; // each run logs its robot's sensors, as vexsim's logger does
+  onRobotLog?: (on: boolean) => void;
 }) {
   const { workspace, form, onChange, configurations } = props;
   const items = workspace?.items ?? [];
@@ -317,6 +319,15 @@ export function RunBar(props: {
               <span>SD card folder{project ? "" : " · PROS"}</span>
               <input value={form.sd} onChange={(e) => set("sd")(e.target.value)} placeholder="none: a fresh card each run" aria-label="SD card folder" spellCheck={false} data-testid="sd" />
             </label>
+            {props.onRobotLog && (
+              <label
+                className="check"
+                title="Each run writes robot_log.csv in its folder, as vexsim run --robot-log does: what the robot's own sensors read and what its code told its motors, every 10 ms, as a real robot's log. It's among the run's Files, to fit or compare with a real robot's."
+              >
+                <input type="checkbox" checked={!!props.robotLog} onChange={(e) => props.onRobotLog?.(e.target.checked)} data-testid="robot-log" />
+                Log the robot's sensors (as vexsim's logger does)
+              </label>
+            )}
             <label className="field env">
               <span>Environment for the program (KEY=VALUE per line)</span>
               <textarea rows={3} value={form.env} onChange={(e) => set("env")(e.target.value)} placeholder="VEXSIM_AUTON=Left 40" spellCheck={false} data-testid="env" />

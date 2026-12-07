@@ -34,7 +34,7 @@ function actions(): RunFileActions & { calls: string[] } {
     calls,
     play: vi.fn((f: RunFile) => calls.push(`play ${f.path}`)),
     follow: vi.fn(async (f: RunFile) => void calls.push(`follow ${f.path}`)),
-    fit: vi.fn((f: RunFile) => calls.push(`fit ${f.path}`)),
+    fit: vi.fn((f: RunFile, run: RunRecord) => calls.push(`fit ${f.path} on ${run.spec.robot}`)),
   };
 }
 
@@ -74,7 +74,7 @@ describe("a run's files", () => {
     ]);
     // each does what the page does with that file, by its path in the workspace
     for (const action of fileActions(run, robot, act).slice(0, 3)) void action.run?.();
-    expect(act.calls).toEqual([`play ${robot.path}`, `follow ${robot.path}`, `fit ${robot.path}`]);
+    expect(act.calls).toEqual([`play ${robot.path}`, `follow ${robot.path}`, `fit ${robot.path} on robot.yaml`]);
   });
 
   it("lists each file under its name: what it is, and its size", () => {

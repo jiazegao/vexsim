@@ -287,13 +287,14 @@ export const api = {
   },
 
   /** Start a run (replacing any other), called `name` in the run history; a RunProblem
-   * if it can't start. */
-  async startSession(spec: RunSpec, name: string | null = null): Promise<StartResult> {
+   * if it can't start. `robotLog`: its robot's sensors logged, as vexsim's logger does
+   * (robot_log.csv, among the run's files). */
+  async startSession(spec: RunSpec, name: string | null = null, robotLog = false): Promise<StartResult> {
     const response = await fetch("/api/sessions", {
       method: "POST",
       credentials: "same-origin",
       headers: headers(),
-      body: JSON.stringify({ spec, replace: true, name }),
+      body: JSON.stringify({ spec, replace: true, name, robot_log: robotLog }),
     });
     const body = await response.json().catch(() => ({}));
     if (response.status === 422) {

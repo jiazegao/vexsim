@@ -42,6 +42,8 @@ export function SimulatePage(props: {
   onRunbarFold?: (folded: boolean) => void; // given while the bar may fold
   runOnSave: boolean;
   onRunOnSave: (on: boolean) => void;
+  robotLog: boolean; // each run logs its robot's sensors
+  onRobotLog: (on: boolean) => void;
   firstRun: ReactNode; // "Start here", while it shows
   playhead: Playhead;
   layers: Layers;
@@ -91,6 +93,8 @@ export function SimulatePage(props: {
         onFold={props.onRunbarFold}
         runOnSave={props.runOnSave}
         onRunOnSave={props.onRunOnSave}
+        robotLog={props.robotLog}
+        onRobotLog={props.onRobotLog}
       />
       <Controls
         store={store}

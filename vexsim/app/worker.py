@@ -18,7 +18,8 @@ dicts with a ``type``:
 - ``console``: new lines of program output
 - ``error``: ``message``, config ``issues``, ``traceback``
 - ``recorded``: a run ended and was written to the workspace's .vexsim/runs (``run``, its
-  ``RunRecord``); every (re)start begins a new one (see ``vexsim.app.runs``)
+  ``RunRecord``); every (re)start begins a new one (see ``vexsim.app.runs``). Asked to
+  (``robot_log``), each also logs the robot's sensors, as ``vexsim run --robot-log`` does
 - ``sources``: the Python ``files`` in the workspace that the program imported, for the
   session to watch with the run's other files (``vexsim.app.runfiles``)
 
@@ -91,6 +92,7 @@ class Worker:
         base: str | None,
         executable: str | None,
         name: str | None = None,
+        robot_log: bool = False,
     ):
         from vexsim.app.runs import runs_root
 
@@ -99,6 +101,8 @@ class Worker:
         self.base = base
         self.executable = executable
         self.name = name  # what to call the runs (a saved run's name)
+        self.robot_log = robot_log  # each run logs the robot's sensors, as vexsim's logger does
+        self.logger = None  # the current run's (vexsim.calibration.record.RobotLogger), if so
         self.runs = runs_root(base) if base else None  # where runs are recorded; None: not
         self.tape = None  # the current run's TapeRecorder
         self.console_log: list[str] = []  # the current run's console, for its record
@@ -184,7 +188,12 @@ class Worker:
             else:
                 self.input = RemoteInput()
             self.factory = simulation_factory(
-                prepared, make_program, self.mode, input_source=self.input, echo=None
+                prepared,
+                make_program,
+                self.mode,
+                input_source=self.input,
+                echo=None,
+                on_create=self.log_sensors if self.robot_log else None,
             )
         except RunError as exc:
             self.error(exc.message, issues=exc.issues)
@@ -197,6 +206,12 @@ class Worker:
             f"warning: {w.message}" for w in prepared.warnings if w.location == "start"
         ]
         return True
+
+    def log_sensors(self, sim) -> None:
+        """Log what the new run's robot's sensors read, as ``vexsim run --robot-log`` does."""
+        from vexsim.calibration.record import RobotLogger
+
+        self.logger = RobotLogger(sim.robot, sim.sensors).attach(sim.world)
 
     def send_sources(self, before: set[str]) -> None:
         """Tell the session which of the workspace's Python files the program imported:
@@ -225,6 +240,7 @@ class Worker:
         self.debt = 0.0
         self.rate_samples.clear()
         self.console_log = []
+        self.logger = None
         run_id = folder = None
         if self.runs is not None:
             run_id = new_run_id()
@@ -298,6 +314,9 @@ class Worker:
             if sim.world.time > tape.samples[-1]["t"]:
                 self.record_sample()  # where it ended
             self.send_routine()  # (how its last motion ended, for a viewer still watching)
+            logger = self.logger
+            program = self.spec_data.get("program")
+            robot_log = logger.named(program) if logger is not None and logger.rows else None
             record = tape.finish(
                 ended,
                 message,
@@ -308,6 +327,7 @@ class Worker:
                 follow_start=getattr(sim.input_source, "start_s", None),
                 physics=sim.robot.step_name,  # the step its robot took ("" if it took none)
                 assumes=sim.assumptions,
+                robot_log=robot_log,
             )
             prune(self.runs)
         except (OSError, ValueError) as exc:
@@ -528,10 +548,12 @@ def run_worker(
     base: str | None = None,
     executable: str | None = None,
     name: str | None = None,
+    robot_log: bool = False,
 ) -> None:
     """Run one live simulation until told to stop (see the module docstring); its runs are
-    recorded under ``base`` (the workspace), called ``name``."""
-    worker = Worker(conn, spec, base, executable, name)
+    recorded under ``base`` (the workspace), called ``name``, logging the robot's sensors if
+    ``robot_log``."""
+    worker = Worker(conn, spec, base, executable, name, robot_log)
     stream = _ConsoleStream(worker.console)
     sys.stdout = sys.stderr = stream  # a Python program's print() goes to the console
     try:

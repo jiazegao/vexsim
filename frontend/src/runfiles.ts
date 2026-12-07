@@ -16,7 +16,7 @@ export const RUNS_DIR = ".vexsim/runs/";
 export interface RunFileActions {
   play: (file: RunFile) => unknown; // on the field, beside the simulator
   follow: (file: RunFile) => Promise<void>; // the run form follows it, from where it starts
-  fit: (file: RunFile) => unknown; // Calibrate's Quick fit, with it picked
+  fit: (file: RunFile, run: RunRecord) => unknown; // Calibrate's Quick fit, with it and the run's robot picked
 }
 
 /** Whether a workspace path is one of a recorded run's files (its SD card's). */
@@ -67,7 +67,7 @@ export function fileActions(run: RunRecord, file: RunFile, act: RunFileActions):
     );
   }
   if (file.kind === "robotlog") {
-    actions.push({ label: "Quick fit", testid: id("fit"), title: "Fit the simulator's wheels to it on the Calibrate page, as a real robot's log is fitted", run: () => act.fit(file) });
+    actions.push({ label: "Quick fit", testid: id("fit"), title: "Fit the simulator's wheels to it on the Calibrate page, as a real robot's log is fitted", run: () => act.fit(file, run) });
   }
   const name = file.name.split("/").at(-1) ?? file.name;
   actions.push({ label: "Download", testid: id("download"), title: `Save ${name}`, run: () => saveServerFile(api.runFileUrl(run.id, file.name), name) });

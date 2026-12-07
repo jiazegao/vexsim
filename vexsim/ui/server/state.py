@@ -113,6 +113,7 @@ class UIServer:
             base=self.workspace.root,
             listener=self._publish,
             name=request.name,
+            robot_log=request.robot_log,
         )
         session.watching(run_files(prepared))  # as they are before the program is read
         with self._lock:
@@ -178,7 +179,8 @@ class UIServer:
             return session  # on its way already
         if session.fresh() and session.command({"cmd": "restart"}):
             return session
-        return self.start_session(StartSession(spec=session.spec, name=session.name))
+        again = StartSession(spec=session.spec, name=session.name, robot_log=session.robot_log)
+        return self.start_session(again)
 
     def _watch(self) -> None:
         """Start looking at the files of the runs on show, now and then (once)."""

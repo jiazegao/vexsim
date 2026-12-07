@@ -51,7 +51,8 @@ class RunUpdate(_Message):
 
 class RunFile(_Message):
     """A file a recorded run left besides its record (``GET /api/runs/{id}/files``): one its
-    code wrote to its SD card (what it opened under /usd/)."""
+    code wrote to its SD card (what it opened under /usd/), or the robot log it recorded
+    (``robot_log.csv``: ``StartSession.robot_log``)."""
 
     name: str  # in the run's folder (sd/mcl_log1.1239e): GET /api/runs/{id}/files/{name}
     path: str  # as the workspace names it (.vexsim/runs/{id}/sd/...): to play, follow or fit it

@@ -114,3 +114,40 @@ test("takes a folder of the workspace's for the run's card, in the run and its c
   await expect(page.getByTestId("item-menu")).toContainText(`Its SD card was the folder ${card}`);
   await expect(page.getByTestId("run-files-none")).toHaveText("No files");
 });
+
+test("logs the robot's sensors when asked: the log is among the run's files, and quick-fits as a real robot's does", async ({ page }) => {
+  test.setTimeout(300_000);
+  await page.getByTestId("config").selectOption(TOUR);
+  await page.locator("details.more:not(.settings) summary").click();
+  const box = page.getByTestId("robot-log");
+  await expect(box).not.toBeChecked();
+  await box.check();
+  const id = await runToTheEnd(page, TOUR);
+  const log = page.getByTestId("item-menu").getByRole("group", { name: /^robot_log\.csv/ });
+  await page.getByTestId("run-files").click();
+  await expect(log).toContainText("robot log: tour in vexsim");
+  await expect(log.getByRole("menuitem")).toHaveText(["Play on the field", "Follow it", "Quick fit", "Download"]);
+  // what a real robot's logger writes, and no more: no pose of its code's to play
+  await page.getByTestId("play-robot_log.csv").click();
+  await expect(page.getByTestId("problem")).toContainText("there's nothing to play on the field");
+
+  // the quick fit, with it and the run's robot picked: one parameter, briefly
+  await page.getByTestId("run-files").click();
+  await page.getByTestId("fit-robot_log.csv").click();
+  await expect(page.getByTestId("page-calibrate")).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByTestId("calibrate-log")).toHaveValue(`.vexsim/runs/${id}/robot_log.csv`);
+  await expect(page.getByTestId("calibrate-robot")).toHaveValue("examples/robots/full_omni_6m.yaml");
+  const fit = page.getByTestId("fit");
+  await fit.getByLabel(/longitudinal_mu/).uncheck();
+  await fit.getByLabel(/rolling_resistance/).uncheck();
+  await fit.getByLabel("Iterations, at most").fill("2");
+  await page.getByTestId("calibrate-run").click();
+  await expect(page.getByTestId("calibration-result")).toBeVisible({ timeout: 240_000 });
+  await expect(page.getByTestId("fitted")).toContainText("wheel.omni.lateral_mu");
+
+  // the switch stays as it was set, for the next run
+  await page.reload();
+  await page.getByTestId("page-simulate").click();
+  await page.locator("details.more:not(.settings) summary").click();
+  await expect(page.getByTestId("robot-log")).toBeChecked();
+});

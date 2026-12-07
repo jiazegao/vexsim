@@ -78,6 +78,16 @@ class RobotLogger:
     def log(self) -> RobotLog:
         return RobotLog.from_rows(self.names, self.rows)
 
+    def named(self, program: str | None) -> RobotLog:
+        """The log as ``vexsim run --robot-log`` writes it: vexsim's logger's format 2, named
+        for the run's program (its path; None: there's none) and listing its devices."""
+        from pathlib import Path
+
+        log = self.log()
+        name = Path(program).stem if program else "no program"
+        log.info = {"vexsim-log": "2", "name": f"{name} in vexsim", "devices": self.devices()}
+        return log
+
     def devices(self) -> str:
         """What is on each port, as vexsim's logger lists it ("1 motor, 10 imu")."""
         found = [(p, "motor") for p in self._motor_ports]

@@ -107,6 +107,7 @@ export interface StartSession {
   spec: RunSpec;
   replace?: boolean;
   name?: string | null;
+  robot_log?: boolean;
 }
 
 /** `vexsim build`. */
@@ -810,7 +811,7 @@ export interface RunUpdate {
   name?: string | null;
 }
 
-/** A file a recorded run left besides its record (`GET /api/runs/{id}/files`): one its code wrote to its SD card (what it opened under /usd/). */
+/** A file a recorded run left besides its record (`GET /api/runs/{id}/files`): one its code wrote to its SD card (what it opened under /usd/), or the robot log it recorded (`robot_log.csv`: `StartSession.robot_log`). */
 export interface RunFile {
   name: string;
   path: string;

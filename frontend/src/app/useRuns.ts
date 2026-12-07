@@ -29,8 +29,11 @@ export function useRuns(deps: {
   setPage: (page: string) => void;
   configurations: RunConfiguration[];
   runOnSave: boolean; // a save of the run's code runs it again
+  robotLog: boolean; // each run logs its robot's sensors, as vexsim's logger does
 }) {
   const { root, playhead, form, setForm, setProblem, setPage, configurations, runOnSave } = deps;
+  const robotLog = useRef(deps.robotLog);
+  robotLog.current = deps.robotLog;
   const [store, setStore] = useState<SessionStore | null>(null);
   const [starting, setStarting] = useState(false);
   const [speed, setSpeed] = useState(1);
@@ -146,7 +149,7 @@ export function useRuns(deps: {
       setProblem(null);
       video?.cancel();
       try {
-        const started = await api.startSession(spec, name);
+        const started = await api.startSession(spec, name, robotLog.current);
         if ("problem" in started) setProblem(started.problem);
         else {
           attach(started.session.id, speed);

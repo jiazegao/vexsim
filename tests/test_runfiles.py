@@ -252,3 +252,66 @@ def test_the_card_is_a_folder_of_the_workspaces_and_a_saved_run_keeps_it(tmp_pat
         assert answer["configurations"][0]["sd"] == "cards/tour"
         assert "    sd: cards/tour\n" in (workspace / ".vexsim" / "launch.yaml").read_text()
         assert client.get("/api/configurations").json()["configurations"][0]["sd"] == "cards/tour"
+
+
+# --- the robot's sensors, logged as vexsim's logger does ---------------------------------------
+
+
+def test_a_run_logs_its_robots_sensors_when_asked_and_the_log_fits(tmp_path, monkeypatch):
+    """A run asked to (``StartSession.robot_log``: the run bar's *Log the robot's sensors*)
+    logs what its robot's sensors read as ``vexsim run --robot-log`` does: robot_log.csv, first
+    among its files, a robot log the quick fit fits to as it does a real robot's."""
+    import numpy as np
+
+    from tests.test_pages import finished
+    from vexsim.calibration.log import RobotLog
+    from vexsim.cli import main
+
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    tour_workspace(workspace)
+    monkeypatch.setenv("VEXSIM_RUNS_DIR", str(tmp_path / "recorded-runs"))
+    spec = {"robot": "robot.yaml", "program": "tour.py"}
+    with serving(workspace) as client:
+        started = client.post("/api/sessions", json={"spec": spec, "robot_log": True}).json()
+        with client.websocket_connect(f"/api/sessions/{started['id']}/ws") as socket:
+            messages = Messages(socket)
+            socket.send_json({"cmd": "speed", "value": 0})
+            run = messages.until(lambda m: m["type"] == "recorded")["run"]
+        listed = client.get(f"/api/runs/{run['id']}/files").json()
+        assert [(f["name"], f["kind"], f["detail"]) for f in listed] == [
+            ("robot_log.csv", "robotlog", "robot log: tour in vexsim")
+        ]
+        # what `vexsim run --robot-log` writes of the same run
+        ours = RobotLog.read(runs.runs_root(workspace) / run["id"] / runs.ROBOT_LOG_FILE)
+        cli = tmp_path / "cli.csv"
+        argv = ["run", str(workspace / "robot.yaml"), "--program", str(workspace / "tour.py")]
+        assert main([*argv, "--headless", "--robot-log", str(cli)]) == 0
+        theirs = RobotLog.read(cli)
+        assert ours.info == theirs.info and list(ours.columns) == list(theirs.columns)
+        assert abs(len(ours) - len(theirs)) < 10 and len(ours) > 1000
+        rows = slice(0, 1000)
+        for column in ours.columns:
+            np.testing.assert_array_equal(ours[column][rows], theirs[column][rows], err_msg=column)
+
+        # the quick fit takes it by its name, as any robot log of the workspace's
+        request = {"kind": "calibrate", "robot": "robot.yaml", "log": listed[0]["path"]}
+        request |= {"fit": ["wheel.omni.lateral_mu"], "max_iterations": 2}
+        fitted = finished(client, request)["result"]["id"]
+        result = client.get(f"/api/results/calibrations/{fitted}").json()
+        assert result["log"] == listed[0]["path"] and result["log_facts"]["rows"] == len(ours)
+        assert [p["name"] for p in result["parameters"]] == ["wheel.omni.lateral_mu"]
+
+        def recorded(session: dict) -> list[str]:  # its run, to its end: the files it left
+            with client.websocket_connect(f"/api/sessions/{session['id']}/ws") as socket:
+                messages = Messages(socket)
+                socket.send_json({"cmd": "speed", "value": 0})
+                run = messages.until(lambda m: m["type"] == "recorded")["run"]
+            return [f["name"] for f in client.get(f"/api/runs/{run['id']}/files").json()]
+
+        # run again with its code changed (a new session, checked afresh), it still logs them
+        (workspace / "tour.py").write_text((workspace / "tour.py").read_text() + "\n")
+        again = client.post(f"/api/sessions/{started['id']}/restart").json()
+        assert again["id"] != started["id"] and recorded(again) == ["robot_log.csv"]
+        # a run not asked to logs nothing
+        assert recorded(client.post("/api/sessions", json={"spec": spec}).json()) == []
