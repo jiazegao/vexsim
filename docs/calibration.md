@@ -108,6 +108,8 @@ vexsim run ROBOT.yaml --program MY_PROS_PROJECT --headless --sd sim_card
 ```
 or have the simulator record what the robot's sensors read, whatever the program does: `--robot-log sim_run.csv`.
 
+In the app (`vexsim ui`), every run has an SD card of its own, so its logger writes there as on the robot, and *Log the robot's sensors*, under the run bar's *More*, is `--robot-log`. The run's *Files* list both: each to download, a log with a pose of its code's to play on the field or follow, and a robot log to fit with *Quick fit*. *SD card folder*, under *More* too, is `--sd`: a folder of the workspace's that the runs share as their card ([README, section 7](../README.md#7-the-browser-app-vexsim-ui)).
+
 ## Trying it in the simulator
 `examples/pros_projects/calibration` is the routine for `examples/robots/full_omni_6m.yaml`:
 ```
@@ -115,6 +117,8 @@ vexsim run examples/robots/full_omni_6m.yaml --program examples/pros_projects/ca
 vexsim calibrate examples/robots/full_omni_6m.yaml run.txt
 ```
 Here the "robot" is the simulator with its default parameters, so the fit leaves them about where they are. To see it find different values, add overrides to a copy of the robot config before `vexsim run`, then calibrate with the original.
+
+In the app, run the same program on the same robot. The run has an SD card of its own, so the routine saves its log there instead of printing it: the run's *Files* list `vexsim_0001_calibration.csv`, and its *Quick fit* opens it on the *Calibrate* page with the run's robot picked, for *Fit*.
 
 ## The log format
 CSV, one row every 10 ms, written the same way by the robot (vexsim's logger, `vexsim_log.cpp`) and by the simulator (`--robot-log`). Readings are raw, as PROS reports them for a positive port: a motor on a negative config port reads backwards, and a rotation sensor reads as if it weren't reversed.
@@ -279,7 +283,7 @@ vexsim calibrate ROBOT.yaml SESSION --field FIELD.yaml --apply
 `collect` copies the program's logs that the session doesn't have yet into `SESSION/runs/` (the same log twice is copied once; two different logs with one name are both kept, the second as `vexsim_0007_spin.2.csv`), and lists each run in `SESSION/session.yaml`: its file, test, run, when it started, how it ended, its quality, whether the fit uses it (`use`), and its warnings. Where the logs come from:
 - `--from-card` finds the brain's card in this computer: the drive (`D:` to `Z:`) on Windows, under `/Volumes` on macOS, `/media` or `/run/media` on Linux, with `vexsim_NNNN_*.csv` logs at its root; with several, the one written last.
 - `--from FOLDER` takes them from a folder (a copy of the card).
-- `--usb` runs `pros terminal` (`--command` for another) and saves each log the program prints with no card in the brain, between `#vexsim-log begin` and `#vexsim-log end`, as it arrives, until Ctrl+C.
+- `--usb` runs `pros terminal` (`$VEXSIM_PROS terminal` where `VEXSIM_PROS` names the PROS CLI; `--command` for another command) and saves each log the program prints with no card in the brain, between `#vexsim-log begin` and `#vexsim-log end`, as it arrives, until Ctrl+C. If it can't run the PROS CLI, it says how to name it (`VEXSIM_PROS`, or `--command`). The app's *Over USB…* takes the PROS CLI from *PROS CLI*, under *Toolchain* on the *Build* page.
 
 Each run is checked: it must be the calibration program's (`program: vexsim calibration`) and the session's robot's (the first log names it). A run that was stopped or didn't finish, a device check that failed, IMU turns more than 5% from 10 turns, and a run that "slowed suddenly" (did it hit something?) get `use: false`, their quality saying why. `use: false` is the students' to set too, to leave a run out.
 

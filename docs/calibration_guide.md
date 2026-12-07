@@ -125,6 +125,7 @@ The last line shows the compiler's name, such as `g++-15`. Tell vexsim to use it
 ```bash
 echo 'export VEXSIM_CXX=g++-15' >> ~/.zprofile
 ```
+The app gets it too when you open it from a terminal. Opened from a shortcut (`vexsim shortcut`), it doesn't: there, name the compiler once on the app's *Build* page, under *Toolchain* (type it in *Compiler*, click *Check the compiler*, then *Save*). The commands you type in a terminal still need the line above.
 
 Then, on both:
 ```
@@ -450,14 +451,14 @@ vexsim_0018_sweep_2.csv: sweep_2, run 1: good
   ```bash
   vexsim calibration collect calibration/2026-11-07 --from "/Volumes/NO NAME"
   ```
-- **No card?** The logs can come over the USB cable instead, as the program sends them: plug the brain into the laptop, run this before the first test, and press Ctrl+C when the session is done. It runs `pros terminal` (so run it in the PROS terminal, [section 2](#pros)) and saves each log as it arrives. The cable has to stay in the brain all session, wherever the robot drives (the controller's wireless link is too slow for logs), so a card is much easier.
+- **No card?** The logs can come over the USB cable instead, as the program sends them: plug the brain into the laptop, run this before the first test, and press Ctrl+C when the session is done. It runs `pros terminal` (so run it in the PROS terminal, [section 2](#pros)) and saves each log as it arrives. If it says it couldn't run `pros terminal`, set `VEXSIM_PROS` to the PROS CLI's full path, or give the whole command with `--command`. The cable has to stay in the brain all session, wherever the robot drives (the controller's wireless link is too slow for logs), so a card is much easier.
   ```
   vexsim calibration collect calibration/2026-11-07 --usb
   ```
 - **Another visit, the same session?** Collect into the same folder again: it adds only the logs it doesn't have.
 - **Leaving a run out.** A run that was stopped, a failed device check, IMU turns that weren't 10, and a run that slowed suddenly are left out by themselves: `use: false` in `session.yaml`, its `quality` saying why. If you know a run went wrong (someone bumped the robot), open `session.yaml` and change that run's `use: true` to `use: false`.
 
-*In the app:* in step 3, type the session's folder (`calibration/2026-11-07`), then click *Collect from the card*. Without a card reader, use *Collect* for a folder, or *Over USB…*. Step 4 lists each run with what it measured; untick *Use* to leave a run out.
+*In the app:* in step 3, type the session's folder (`calibration/2026-11-07`), then click *Collect from the card*. Without a card reader, use *Collect* for a folder, or *Over USB…*, which runs `pros terminal` too: if the app can't find `pros`, type the PROS CLI's full path in *PROS CLI*, under *Toolchain* on the *Build* page, and *Save*. Step 4 lists each run with what it measured; untick *Use* to leave a run out.
 
 ### 6.2 Fit them
 ```
@@ -667,13 +668,14 @@ For a robot like 1239E's next one (about the same outline, with two tracking whe
 |---|---|
 | `vexsim` or `python` isn't found | Activate vexsim's environment ([section 2](#every-time-you-open-a-terminal)): the prompt must start with `(.venv)`. |
 | `pros` isn't found | Use the PROS extension's *Integrated Terminal* in VS Code ([section 2](#pros)). |
-| `vexsim doctor` says the compiler is missing | Install it ([section 2](#a-c-compiler)). On macOS, check the `VEXSIM_CXX` line, and open a new terminal. |
+| `vexsim doctor` says the compiler is missing | Install it ([section 2](#a-c-compiler)). On macOS, check the `VEXSIM_CXX` line, and open a new terminal. In the app, check *Compiler* under *Toolchain* on the *Build* page, and click *Check the compiler*. |
 | `vexsim calibration program` says the folder has code of its own | It goes in a project of its own: make a new one with `pros c n`. |
 | The brain's status line says *no card* | Put the card in, or check it's FAT32. The logs can come over USB instead ([section 6.1](#61-collect-the-logs)). |
 | The status line's count of saved logs doesn't go up | The card is full, locked or missing: copy the logs off and delete them from the card. |
 | The robot ends a driving test far from where the map shows | Check the spot's measurements, and the walls' names. |
 | `collect` says *not the calibration program's log; left out* | A log from your competition code: that's fine, it's left out. |
 | `collect` says a log is another robot's, and leaves it out | A session holds one robot's logs: collect each robot's into a session of its own. |
+| `collect --usb` (or *Over USB…*) says it couldn't run `pros terminal` | Run it in the PROS terminal ([section 2](#pros)), or name the PROS CLI: `VEXSIM_PROS` set to its full path, or the whole command with `--command`. In the app, *PROS CLI* under *Toolchain* on the *Build* page. |
 | `calibrate` says the session has no device check, free spin, push or driving runs | Run that test and collect its logs: the fit needs each of them. |
 | `calibrate` says the session is one robot's and the config another's | Give the config of the robot the session ran on. |
 | `calibrate` stops at the device check | Fix what it says ([section 5.1](#51-device-check)), run the device check again, and collect. |

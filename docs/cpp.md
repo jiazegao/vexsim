@@ -19,6 +19,8 @@ LemLib projects work too: vexsim builds LemLib from source (see [LemLib](#lemlib
 
 **Linux:** g++ 11 or newer (`sudo apt install g++`). **macOS:** Homebrew's g++, with `VEXSIM_CXX=g++-14` (or whatever version you install).
 
+**In the app** (`vexsim ui`), the *Build* page's *Toolchain* sets these for it: *Compiler* is `VEXSIM_CXX`, *LemLib source* is `VEXSIM_LEMLIB_SOURCE` ([below](#lemlib)), and *LemLib version* is `VEXSIM_LEMLIB_VERSION`, for a project whose `project.pros` doesn't say which. Saved once, they're the app's for every folder, however it's opened; a variable set before vexsim started wins, and the commands at a terminal read only the variables. *Check the compiler*, on the same page, is `vexsim doctor`.
+
 Then check everything works:
 ```
 vexsim doctor
@@ -89,7 +91,7 @@ vexsim run examples/robots/lemlib_example.yaml --program examples/pros_projects/
 
 `examples/pros_projects/lemlib_template` is LemLib's own example program, unchanged except for one `moveToPoint` back to the start. Its autonomous runs `moveToPose`, `turnToPoint`, `turnToHeading` and `follow` along `static/example.txt`. `examples/robots/lemlib_example.yaml` describes the robot that program configures.
 
-- **LemLib is built from source.** The LemLib template installs LemLib precompiled for the V5's ARM CPU, which can't run on a PC. `vexsim build` reads LemLib's version from `project.pros` and fetches that release's source from GitHub (with git, or as a zip). It then compiles it once per version and compiler, with LemLib's own headers replacing the template's copies. Offline, point `VEXSIM_LEMLIB_SOURCE` at a LemLib checkout. LemLib 0.5.x (for PROS 4) is tested.
+- **LemLib is built from source.** The LemLib template installs LemLib precompiled for the V5's ARM CPU, which can't run on a PC. `vexsim build` reads LemLib's version from `project.pros` and fetches that release's source from GitHub (with git, or as a zip). It then compiles it once per version and compiler, with LemLib's own headers replacing the template's copies. Offline, point `VEXSIM_LEMLIB_SOURCE` at a LemLib checkout (in the app, *LemLib source* under *Toolchain* on the *Build* page). LemLib 0.5.x (for PROS 4) is tested.
 - **`ASSET()` paths work.** Every file in `static/` is embedded under the name LemLib's `ASSET()` expects: `static/example.txt` is `ASSET(example_txt)`.
 - **LemLib's pose shows up on its own.** Once `chassis.calibrate()` starts LemLib's odometry, the viewer's blue estimate and telemetry's `est_*` columns show LemLib's pose, with no `report_pose` call needed.
 - **Start pose:** LemLib's (0, 0, 0) faces +y, so start the simulated robot with `--start 0,0,90`. Otherwise LemLib thinks it faces 90° away from where it really does. In general, `chassis.setPose(x, y, theta)` is `--start x,y,(90 - theta)`. Start the simulated robot there: code that resets its pose from sensors (wall resets, a particle filter) corrects LemLib to wherever the simulated robot really is, so a wrong `--start` looks like `setPose` being ignored.
@@ -129,7 +131,7 @@ The robot code runs in its own process, in **lockstep** with the physics:
 | `pros::adi::*` (pneumatics, encoders, ...) | Not simulated yet. Outputs remember what was written, so a `Pneumatics` reads back as extended. Inputs and encoders read 0. The first use logs a note. |
 | `pros::Optical`, `Vision`, `Link`, `Serial` | Not simulated yet. Calls fail with `errno = ENODEV`, and the first one logs a note. |
 | LVGL 9 (`liblvgl`) | A stand-in: screens, objects, labels (`set_text`, `set_text_fmt`), buttons, images (including `lv_image_dsc_t` files from LVGL's image converter), event callbacks, timers, the common style setters, the Montserrat fonts PROS's liblvgl has (10 to 48), and canvases with what is drawn on them (`lv_canvas_*`, `lv_draw_line`, `_rect`, `_triangle`, `_arc`, `_label`: a selector's path preview) compile and run. Nothing is drawn, and no event or timer ever fires, since nobody touches the screen; `lv_tick_get()` reads simulated time. Other LVGL functions won't compile: add them to `include/liblvgl/lvgl.h` and `runtime/lvgl.cpp`. |
-| SD card | Not inserted: `pros::usd::is_installed()` reads 0, and files under `/usd/` don't open, as on a brain without a card. With `vexsim run --sd FOLDER` (or `VEXSIM_SD_DIR`), the folder stands in for a card: `is_installed()` reads 1, and a file the code opens under `/usd/`, with `fopen` or a C++ file stream, opens in the folder (`runtime/usd.cpp`). |
+| SD card | Not inserted: `pros::usd::is_installed()` reads 0, and files under `/usd/` don't open, as on a brain without a card. With `vexsim run --sd FOLDER` (or `VEXSIM_SD_DIR`), the folder stands in for a card: `is_installed()` reads 1, and a file the code opens under `/usd/`, with `fopen` or a C++ file stream, opens in the folder (`runtime/usd.cpp`). In the app every run has a card of its own, kept with its recording, unless the run bar's *SD card folder* (under *More*) names one. |
 | AI Vision | Not available. Code using its headers won't compile. |
 
 **PROS 4 behaviors that are reproduced, so they can bite in the simulator too**
@@ -173,7 +175,7 @@ vexsim::motion_ended(id, "settled", vexsim::MotionEnd::settled);
      18    15.42    1.29  moveToPoint (47.5, -23.5)                    settled       0.59 in           0.70 in           1.7 in/s, 0°/s
   autonomous took 14.94 s; when it ended the robot was 13.80 in from the nearest wall (clear of the perimeter)
 ```
-The browser app lists them as the run goes, in the *Motions* tab under the field.
+The browser app lists them as the run goes, in the *Motions* tab under the field, and its *JSON* saves a recorded run's as `--motions` writes them.
 
 "Really off" is the true distance to the target when the motion ended; "it thought" is the same from the pose the code reports, which is what its exit conditions saw. A row is marked when the code called a motion settled while the robot still moved (over 2 in/s or 10°/s, over 30 ms), or settled or passed outside the tolerance it gave. [FBLib](fblib.md) reports every motion this way from one place in its motion task.
 
@@ -190,7 +192,7 @@ const char* kp = std::getenv("LATERAL_KP");  // the run's value, if it gives one
 - **`label`** is what the form calls it (its variable's name, if left out), **`group`** the heading it goes under, **`about`** a line of help.
 - Say each one by the end of `initialize()`. One said again replaces what was said (a selector that knows its routines only once they are registered says its routine twice). Saying one reads nothing and costs no simulated time.
 
-The run bar's *Settings* then has them, each box showing the code's value; what is filled in becomes the run's `NAME=value` lines. vexsim keeps what a program said the last time it ran, and asks a program that hasn't run here yet: the app builds it and runs it until its `initialize()` is over, so the form is there before a first run. `vexsim run --headless --settings FILE` writes them as JSON, and the Sweeps page offers them as the variables to vary. `VEXSIM_SETTINGS` is defined when the header has `vexsim::setting`, for code that builds with older ones too.
+The run bar's *Settings* then has them, each box showing the code's value; what is filled in becomes the run's `NAME=value` lines. vexsim keeps what a program said the last time it ran, and asks a program that hasn't run here yet: the app builds it and runs it until its `initialize()` is over, so the form is there before a first run. `vexsim run --headless --settings FILE` writes them as JSON (so does the form's *JSON*), and the Sweeps page offers them as the variables to vary. `VEXSIM_SETTINGS` is defined when the header has `vexsim::setting`, for code that builds with older ones too.
 
 ## Differences from the robot
 - **Compute time is free.** A long calculation takes no simulated time. On the robot it delays everything at its priority and below.
@@ -204,7 +206,7 @@ The run bar's *Settings* then has them, each box showing the code's value; what 
 | Message | What to do |
 |---|---|
 | `no C++ compiler (g++) found` | Install it (see Setup) and run `vexsim doctor`. |
-| `couldn't get LemLib 0.5.6's source` | vexsim needs the internet once per LemLib version. Offline, set `VEXSIM_LEMLIB_SOURCE` to a LemLib checkout of that version. |
+| `couldn't get LemLib 0.5.6's source` | vexsim needs the internet once per LemLib version. Offline, set `VEXSIM_LEMLIB_SOURCE` to a LemLib checkout of that version (in the app, *LemLib source* under *Toolchain* on the *Build* page). |
 | `ASSET(name) needs a file static/...` | Put the path file in the project's `static/` folder, named so its `.` becomes `_` (`static/skills.txt` is `ASSET(skills_txt)`). |
 | `... defines autonomous() with C++ linkage, so it is never called` | Include `main.h` in that file. It declares the competition functions `extern "C"`. The V5 would silently skip yours too. |
 | `robot code hung: task '...' ran for 5.0 s of real time without calling pros::delay()` | A loop has no `pros::delay`. On the robot it would starve every other task. |

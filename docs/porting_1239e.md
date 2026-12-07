@@ -36,7 +36,7 @@ List every device, library and system call, and check each against [what vexsim 
 | `std::chrono` timers (`Timer`) | Wall-clock time, not simulated time | Edit the code (step 3) |
 | Auton choice on the brain screen | Nobody can tap it | Edit the code (step 3) |
 | `std::random_device` in MCL | Different every run | Edit the code (step 3) |
-| SD card logs | No card unless `--sd FOLDER` names a folder to stand in for one | None: without a card the routine isn't logged |
+| SD card logs | No card unless `--sd FOLDER` names a folder to stand in for one; in the app, every run has one | None: without a card the routine isn't logged |
 | Optical sensor (port 3) | Not simulated | None: only a debug display reads it. Note that the right distance sensor is also on port 3 in the code; one of them is on the wrong port. |
 
 ## 2. Copy the code and build it
@@ -238,6 +238,8 @@ vexsim run examples/robots/1239e_2026-27.yaml --program examples/pros_projects/1
     --headless --sd card
 ```
 `vexsim run --follow card/vexsim_0001_left_40.csv` drives the simulated robot along the path a log's code believed it took (its first pose, LemLib's here), from where its routine's `setPose` put it; `vexsim ui` follows MCL logs the same way, beside the robot replaying them ([README, section 7](../README.md#7-the-browser-app-vexsim-ui)). Two `#ifdef VEXSIM` hooks make following possible (`VEXSIM_AUTON=startMcl` starts MCL alone, and `VEXSIM_BRAKE` sets driver control's brake mode), and a third draws MCL's rays, particles and spread on the field (the port's [README](../examples/pros_projects/1239e_2026-27/README.md)).
+
+In the app, each run of the port has an SD card of its own. The run's *Files*, under the timeline and in each row of *Runs*, list what the code wrote there: the routine's log, and for [the six-bar port](#12-the-teams-six-bar-robot) the team's MCL log too (`mcl_log1.1239e`), each to play on the field, follow or download, and a robot log to fit (*Quick fit*). *SD card folder*, under the run bar's *More*, is `--sd`: a folder of the workspace's that stands in for the card from run to run, so what the code keeps there carries over as on the robot: the logger's count (`vexsim_count.txt`), the six-bar port's MCL log count (`DATA.1239e`) and the PID tuner's `PIDValues.1239e`. A saved run keeps it (`sd:` in `.vexsim/launch.yaml`).
 
 [1239e_real_vs_sim.md](1239e_real_vs_sim.md) compared five of the real robot's MCL logs with the simulated robot driving the same paths. That needed the code's own MCL log, which phase 14.2 removed with the script that did it; the page stays as the record of what it found, and the script is in the history (`examples/scripts/replay_1239e_mcl_log.py`, last in commit `f8225cb`).
 
