@@ -66,7 +66,7 @@ def logging_workspace(build, tmp_path_factory):
     return workspace, build(project).executable
 
 
-def run_in_the_app(workspace: Path, executable, spec: RunSpec) -> dict:
+def run_in_the_app(workspace: Path, executable, spec: RunSpec, timeout: float = 60) -> dict:
     """Run ``spec`` as the app does (a session's worker, recorded), as fast as it goes, to
     its end: its record."""
     heard = Recorder()
@@ -74,7 +74,7 @@ def run_in_the_app(workspace: Path, executable, spec: RunSpec) -> dict:
     session.start(str(executable))
     try:
         session.command({"cmd": "speed", "value": 0})
-        wait_for(lambda: heard.of("recorded"), timeout=60, about=lambda: doing(session))
+        wait_for(lambda: heard.of("recorded"), timeout=timeout, about=lambda: doing(session))
     finally:
         session.stop()
     return heard.of("recorded")[0]["run"]
@@ -215,6 +215,39 @@ def test_what_a_runs_code_writes_to_its_card_is_listed_and_plays(logging_workspa
         tape = client.get("/api/robotlog", params={"path": log, "robot": "robot.yaml"}).json()
         assert tape["kind"] == "robot" and tape["path"] == log
         assert tape["summary"]["pose"] == "odom" and tape["summary"]["routine"] == "Left 40"
+
+
+def test_a_simulated_1239e_runs_mcl_log_plays_on_the_field_and_replays_from_its_run(
+    lemlib_build, monkeypatch, tmp_path
+):
+    """Phase 27.2's mark: the six-bar port's code, run in the app, writes the team's MCL log to
+    its run's card (initLog(), as on the robot); the log is listed as one, plays on the field,
+    and a run follows its path."""
+    project = "examples/pros_projects/1239e_six_bar"
+    executable = lemlib_build(ROOT / project).executable
+    monkeypatch.setenv("VEXSIM_RUNS_DIR", str(tmp_path / "recorded-runs"))
+    spec = RunSpec(
+        robot="examples/robots/1239e_six_bar.yaml", program=project, routine="left5pin",
+        field="examples/fields/1239e_six_bar.yaml", start=(62, 6.5, 0),
+    )  # fmt: skip
+    run = run_in_the_app(ROOT, executable, spec, timeout=180)
+    listed = runs.list_files(runs.runs_root(ROOT), run["id"])
+    mcl = next(f for f in listed if f["name"] == "sd/mcl_log1.1239e")
+    assert mcl["kind"] == "mcllog" and mcl["detail"].startswith("MCL log: 6 sensors")
+    with serving(ROOT) as client:
+        tape = client.get("/api/mcllog", params={"path": mcl["path"]}).json()
+        assert tape["path"] == mcl["path"] and tape["summary"]["updates"] > 300
+        # replayed: the Python tank drive's run follows its path, from where it starts
+        replay = RunSpec(
+            robot="examples/robots/traction_6m.yaml", program="examples/programs/tank_drive.py",
+            start=tape["summary"]["start"], follow={"log": mcl["path"]},
+        )  # fmt: skip
+        started = client.post("/api/sessions", json={"spec": replay.model_dump(mode="json")})
+        assert started.status_code == 200, started.json()
+        with client.websocket_connect(f"/api/sessions/{started.json()['id']}/ws") as socket:
+            messages = Messages(socket)
+            socket.send_json({"cmd": "speed", "value": 0})
+            assert messages.until(lambda m: m["type"] == "following")["start"] >= 0
 
 
 # --- a folder of the workspace's for the card, kept from run to run -------------------------------
