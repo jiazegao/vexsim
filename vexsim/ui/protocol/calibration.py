@@ -316,6 +316,27 @@ class SavePassMarks(_Message):
     max_heading_deg: Annotated[float, Field(gt=0)]
 
 
+class LoggerRequest(_Message):
+    project: str  # a PROS project in the workspace
+
+
+class WrittenFile(_Message):
+    path: str
+    state: Literal["new", "updated", "same"]
+
+
+class ProjectLogger(_Message):
+    """vexsim's logger in a PROS project (``GET /api/logger?project=``; ``POST /api/logger``
+    adds it, as ``vexsim logger add`` does)."""
+
+    project: str
+    files: list[RoutineFile]  # its two files: new, the same as vexsim's, or different
+    starts: bool  # the project's src/ calls vexsim_log::start
+    lemlib: bool
+    main_cpp: str  # what to add to src/main.cpp (with LemLib's pose, for a LemLib project)
+    wrote: list[WrittenFile]  # what adding it wrote (none, before)
+
+
 class EndRequest(_Message):
     """Where two corners' tape marks put the robot (``parse_end``'s words)."""
 

@@ -1854,6 +1854,25 @@ export interface SavePassMarks {
   max_heading_deg: number;
 }
 
+export interface LoggerRequest {
+  project: string;
+}
+
+export interface WrittenFile {
+  path: string;
+  state: "new" | "updated" | "same";
+}
+
+/** vexsim's logger in a PROS project (`GET /api/logger?project=`; `POST /api/logger` adds it, as `vexsim logger add` does). */
+export interface ProjectLogger {
+  project: string;
+  files: RoutineFile[];
+  starts: boolean;
+  lemlib: boolean;
+  main_cpp: string;
+  wrote: WrittenFile[];
+}
+
 /** Where two corners' tape marks put the robot (`parse_end`'s words). */
 export interface EndRequest {
   robot: string;

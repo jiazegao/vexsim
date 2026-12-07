@@ -43,11 +43,13 @@ from vexsim.ui.protocol.calibration import (
     HeldOutGroup,
     HeldOutRun,
     LogFacts,
+    LoggerRequest,
     MissingTest,
     PanelSeries,
     PassMarks,
     ProgramPlan,
     ProgramTest,
+    ProjectLogger,
     RmsGroup,
     RoutineFile,
     RoutinePlan,
@@ -66,6 +68,7 @@ from vexsim.ui.protocol.calibration import (
     SessionStep,
     SessionUseRequest,
     SessionValue,
+    WrittenFile,
 )
 from vexsim.ui.protocol.configs import (
     ConfigCheck,
@@ -428,6 +431,9 @@ MODELS: list[type[BaseModel]] = [
     SessionApplied,
     PassMarks,
     SavePassMarks,
+    LoggerRequest,
+    WrittenFile,
+    ProjectLogger,
     EndRequest,
     EndFound,
     CheckMarks,
@@ -543,6 +549,8 @@ RESPONSES: dict[tuple[str, str], Any] = {
     ("GET", "/api/calibration/marks"): PassMarks,
     ("PUT", "/api/calibration/marks"): PassMarks,
     ("POST", "/api/calibration/end"): EndFound,
+    ("GET", "/api/logger"): ProjectLogger,
+    ("POST", "/api/logger"): ProjectLogger,
     # pictures and vexsim's own documents
     ("GET", "/api/image"): None,  # a file
     ("GET", "/api/guide"): GuideIndex,

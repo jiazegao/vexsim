@@ -16,7 +16,9 @@ tools (``vexsim calibration program``, ``collect``, ``check-auton`` and ``vexsim
                                writes its changes into a robot config's text
     the autonomous check       ``check_job``, kept with the results (.vexsim/checks/);
                                ``pass_marks`` and ``save_marks`` (.vexsim/calibration.yaml),
-                               ``end_found`` (two corners' tape marks, read as the student types)
+                               ``end_found`` (two corners' tape marks, read as the student types),
+                               ``logger_state`` and ``add_project_logger`` (``vexsim logger
+                               add``: vexsim's logger in the competition code)
 
 The jobs' params name files as absolute paths, beside the workspace's names for them
 (``*_name``) for what the page shows.
@@ -704,6 +706,42 @@ def check_data(check, params: dict, folder: Path) -> dict:
         "real_spread": pose(check.real_spread),
         "plots": [name for name in CHECK_PLOTS if (folder / name).is_file()],
     }
+
+
+def logger_state(root: Path, project: Path) -> dict:
+    """``ProjectLogger``: vexsim's logger in a PROS project, as ``vexsim logger add`` would
+    write it: each of its two files new, the same as vexsim's or different; whether the
+    project's code starts a log; and what to add to src/main.cpp (for a LemLib project, with
+    LemLib's pose, which the check needs)."""
+    from vexsim.bridge.logger import (
+        MAIN_CPP,
+        MAIN_CPP_LEMLIB,
+        file_state,
+        logger_files,
+        starts_a_log,
+    )
+
+    lemlib = (project / "include" / "lemlib").is_dir()
+    return {
+        "project": _relative(root, project),
+        "files": [
+            {"path": _relative(root, path), "state": file_state(path, text)}
+            for path, text in logger_files(project)
+        ],
+        "starts": starts_a_log(project),
+        "lemlib": lemlib,
+        "main_cpp": MAIN_CPP_LEMLIB if lemlib else MAIN_CPP,
+        "wrote": [],
+    }
+
+
+def add_project_logger(root: Path, project: Path) -> dict:
+    """``vexsim logger add``: the logger's files copied into the project; its state now, with
+    what was written (each file "new", "updated" or already the "same")."""
+    from vexsim.bridge.logger import add_logger
+
+    wrote = [{"path": _relative(root, p), "state": state} for p, state in add_logger(project)]
+    return {**logger_state(root, project), "wrote": wrote}
 
 
 def pass_marks(root: Path) -> dict:

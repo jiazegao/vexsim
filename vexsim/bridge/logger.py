@@ -5,6 +5,7 @@ logs they write."""
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 LOGGER_DIR = Path(__file__).parent / "cpp" / "logger"
@@ -13,6 +14,35 @@ FILES = (
     ("include/vexsim_log.hpp", LOGGER_DIR / "include" / "vexsim_log.hpp"),
     ("src/vexsim_log.cpp", LOGGER_DIR / "src" / "vexsim_log.cpp"),
 )
+# What a project's src/main.cpp adds to log, as `vexsim logger add` prints it; and for a
+# LemLib project, with LemLib's pose (the autonomous check needs a pose of the code's), as
+# the calibration guide's section 8.1 has it
+MAIN_CPP = """\
+#include "vexsim_log.hpp"
+void autonomous() {
+    vexsim_log::start("my routine");  // finds every device, logs it every 10 ms
+    ...
+    vexsim_log::stop();  // or it saves itself when autonomous ends
+}
+"""
+MAIN_CPP_LEMLIB = """\
+#include "vexsim_log.hpp"
+
+void initialize() {
+    // ... your code, then: LemLib's pose, logged with everything else
+    vexsim_log::pose("lemlib", [] {
+        lemlib::Pose p = chassis.getPose();
+        return vexsim_log::Pose{p.x, p.y, p.theta};
+    });
+}
+
+void autonomous() {
+    vexsim_log::start("Left 40");  // the routine's name: vexsim runs left40()
+    left40();
+}
+"""
+_CODE = (".c", ".cc", ".cpp", ".h", ".hpp")
+_STARTS = re.compile(r"\bvexsim_log::start\s*\(")
 
 
 def logger_files(project: str | Path) -> list[tuple[Path, str]]:
@@ -25,6 +55,22 @@ def file_state(path: Path, text: str) -> str:
     if not path.is_file():
         return "new"
     return "same" if path.read_text(encoding="utf-8", errors="replace") == text else "different"
+
+
+def starts_a_log(project: str | Path) -> bool:
+    """Whether the project's code (its src/, but the logger's own file) calls
+    ``vexsim_log::start``: without that, the logger logs nothing."""
+    src = Path(project) / "src"
+    for path in sorted(src.rglob("*")) if src.is_dir() else []:
+        if path.suffix not in _CODE or path.name == "vexsim_log.cpp" or not path.is_file():
+            continue
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        if _STARTS.search(text):
+            return True
+    return False
 
 
 def add_logger(project: str | Path) -> list[tuple[Path, str]]:

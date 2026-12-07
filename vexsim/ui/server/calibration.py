@@ -1,5 +1,5 @@
-"""Endpoints for calibration: a session (/api/calibration/...) and the quick fit
-(/api/calibrate/...)."""
+"""Endpoints for calibration: a session (/api/calibration/...), vexsim's logger in a project
+(/api/logger) and the quick fit (/api/calibrate/...)."""
 
 from __future__ import annotations
 
@@ -17,7 +17,9 @@ from vexsim.ui.protocol import (
     CalibrationSetup,
     EndFound,
     EndRequest,
+    LoggerRequest,
     PassMarks,
+    ProjectLogger,
     RoutinePlan,
     RoutineRequest,
     RunProblem,
@@ -153,6 +155,39 @@ def add_session(app: FastAPI, server: UIServer) -> None:
         except ValueError as exc:
             return _detail(exc)
         return EndFound.model_validate(found)
+
+    # --- vexsim's logger in the competition code (the autonomous check's) ---------------------
+
+    def _project(relative: str) -> Path:
+        from vexsim.bridge.build import is_pros_project
+
+        path = server.workspace.path(relative)
+        if not is_pros_project(path):
+            raise ValueError(f"{relative} isn't a PROS project")
+        return path
+
+    @app.get("/api/logger", responses={422: {"model": RunProblem}})
+    def project_logger(project: str):
+        """vexsim's logger in a PROS project (``ProjectLogger``): each of its files as
+        ``vexsim logger add`` would find it, and whether the project's code starts a log."""
+        from vexsim.app.calsession import logger_state
+
+        try:
+            found = logger_state(server.workspace.root, _project(project))
+        except (OSError, ValueError) as exc:
+            return _detail(exc)
+        return ProjectLogger.model_validate(found)
+
+    @app.post("/api/logger", responses={422: {"model": RunProblem}})
+    def add_project_logger(request: LoggerRequest):
+        """``vexsim logger add``: the logger's two files copied into the project."""
+        from vexsim.app.calsession import add_project_logger
+
+        try:
+            found = add_project_logger(server.workspace.root, _project(request.project))
+        except (OSError, ValueError) as exc:
+            return _detail(exc)
+        return ProjectLogger.model_validate(found)
 
 
 def add_quick_fit(app: FastAPI, server: UIServer) -> None:

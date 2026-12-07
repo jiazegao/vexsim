@@ -220,10 +220,11 @@ def cmd_calibration_program(args: argparse.Namespace) -> int:
 
 
 def cmd_logger_add(args: argparse.Namespace) -> int:
+    import textwrap
     from pathlib import Path
 
     from vexsim.bridge.build import is_pros_project
-    from vexsim.bridge.logger import add_logger
+    from vexsim.bridge.logger import MAIN_CPP, add_logger
 
     project = Path(args.project)
     if not is_pros_project(project):
@@ -233,13 +234,8 @@ def cmd_logger_add(args: argparse.Namespace) -> int:
         print(f"{path}: {state}")
     print(
         "\nTo log, in src/main.cpp:\n"
-        '  #include "vexsim_log.hpp"\n'
-        "  void autonomous() {\n"
-        '      vexsim_log::start("my routine");  // finds every device, logs it every 10 ms\n'
-        "      ...\n"
-        "      vexsim_log::stop();  // or it saves itself when autonomous ends\n"
-        "  }\n"
-        "vexsim_log::pose() and value() add what only your code knows (include/vexsim_log.hpp "
+        + textwrap.indent(MAIN_CPP, "  ")
+        + "vexsim_log::pose() and value() add what only your code knows (include/vexsim_log.hpp "
         "says how).\nLogs go to the SD card (vexsim_0001_my_routine.csv, numbered up from "
         "there), or to the terminal without a card (pros terminal > log.txt). In vexsim, "
         "vexsim run --sd FOLDER stands in for the card."

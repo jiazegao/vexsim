@@ -3450,6 +3450,16 @@ fieldset.choices.stack {
   margin-left: 22px;
 }
 
+.logger-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.logger-box p {
+  margin: 0;
+}
+
 /* --- the shell fits its window (phase 15.2; layout.ts) ---------------------------------
    One header row: the name, the pages' tabs, the keys and the theme. The workspace list,
    the readout and the bottom panel fold away; in a narrow window the first two open over

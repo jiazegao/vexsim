@@ -4,6 +4,7 @@ import { JobStatus, ProblemBox, ResultList } from "../../components/JobPanel";
 import { isActive, latest, useJob } from "../../jobs";
 import type { AutonCheckResult, EndFound, PassMarks, ResultAbout, RunProblem, WorkspaceInfo } from "../../protocol";
 import { when } from "../../recording";
+import { LoggerBox } from "./LoggerBox";
 import { figure, NeedsMatplotlib } from "./SessionPanel";
 
 const EXAMPLE_END = "front-left: 23.5 from -x, 40 from +y; back-right: 35.25 from -x, 52 from +y";
@@ -190,6 +191,23 @@ export function AutonCheck(props: { workspace: WorkspaceInfo | null; robot: stri
           </p>
           <ProblemBox problem={marksProblem} />
         </section>
+        <section className="card" data-testid="check-code">
+          <h2>The code the robot ran</h2>
+          <div className="form-row">
+            <label className="field grow">
+              <span>The PROS project the robot ran</span>
+              <select value={projectPath} onChange={(e) => setProject(e.target.value)} data-testid="check-program">
+                {projects.length === 0 && <option value="">No PROS projects in this workspace</option>}
+                {projects.map((p) => (
+                  <option key={p.path} value={p.path}>
+                    {p.name} ({p.path})
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          <LoggerBox project={projectPath} />
+        </section>
         <section className="card" data-testid="check-runs">
           <h2>The real runs</h2>
           <div className="form-row">
@@ -209,17 +227,6 @@ export function AutonCheck(props: { workspace: WorkspaceInfo | null; robot: stri
                 {fields.map((f) => (
                   <option key={f.path} value={f.path}>
                     {f.name} ({f.path})
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="field grow">
-              <span>The PROS project the robot ran</span>
-              <select value={projectPath} onChange={(e) => setProject(e.target.value)} data-testid="check-program">
-                {projects.length === 0 && <option value="">No PROS projects in this workspace</option>}
-                {projects.map((p) => (
-                  <option key={p.path} value={p.path}>
-                    {p.name} ({p.path})
                   </option>
                 ))}
               </select>
