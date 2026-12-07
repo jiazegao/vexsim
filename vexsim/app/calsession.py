@@ -326,7 +326,7 @@ def collect_logs(folder: Path, source: Path | None) -> dict:
     return {"card": str(card), "added": len(added), "messages": said}
 
 
-def card_state(root: Path) -> dict:
+def card_state() -> dict:
     """``CardLogs``: the brain's SD card in this computer (as collecting finds it) and vexsim's
     logs on it, each with what it is, as the workspace's list would say (a routine's log by its
     name, a calibration program's test, the quick fit's routine)."""
@@ -336,10 +336,12 @@ def card_state(root: Path) -> dict:
     card = find_card()
     if card is None:
         return {"card": None, "logs": []}
-    workspace = Workspace(root)
+    # read as the workspace's files are, from the card's own folder: on Windows the card is
+    # another drive, with no path to it from the workspace's
+    reader = Workspace(card)
     logs = []
     for path in card_logs(card):
-        item = workspace.classify(path)
+        item = reader.classify(path)
         stat = path.stat()
         logs.append(
             {

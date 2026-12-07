@@ -129,7 +129,7 @@ def add_session(app: FastAPI, server: UIServer) -> None:
         autonomous check, the quick fit's routine's."""
         from vexsim.app.calsession import card_state
 
-        return CardLogs.model_validate(card_state(server.workspace.root))
+        return CardLogs.model_validate(card_state())
 
     @app.post("/api/calibration/card", responses={422: {"model": RunProblem}})
     def import_from_card(request: CardImportRequest):
