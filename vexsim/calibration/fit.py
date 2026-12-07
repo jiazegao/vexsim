@@ -27,15 +27,22 @@ from __future__ import annotations
 
 import math
 import os
-from collections.abc import Callable, Collection, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
+from typing import Any
 
 import numpy as np
 
 from vexsim.calibration.log import RobotLog
 from vexsim.calibration.replay import AGES_MS, LEADS_MS, at_age, commands_logged, simulate
 from vexsim.config.robot import RobotConfig
-from vexsim.physics.params import PARAM_GROUPS, choice_fields, resolve_params, scalar_fields
+from vexsim.physics.params import (
+    PARAM_GROUPS,
+    check_overrides,
+    choice_fields,
+    resolve_params,
+    scalar_fields,
+)
 from vexsim.v5 import CARTRIDGE_FREE_RPM
 from vexsim.workers import clean_start, process_pool
 
@@ -66,20 +73,71 @@ def current_value(config: RobotConfig, key: str) -> float:
     return resolve_params(config.overrides).value(key)
 
 
-def fittable_parameters() -> list[str]:
-    """Every parameter a fit can adjust: each physics group's numbers (not the sensors')."""
+def fittable_parameters(config: RobotConfig | None = None) -> list[str]:
+    """Every parameter a fit can adjust: each physics group's numbers (not the sensors'); for a
+    robot, those of the groups a replay of its log uses (``replayed_groups``)."""
+    groups = PARAM_GROUPS if config is None else replayed_groups(config)
     return [
         f"{group}.{name}"
-        for group in PARAM_GROUPS
+        for group in groups
         if not group.startswith("sensor.")
         for name in scalar_fields(group)
     ]
+
+
+def replayed_groups(config: RobotConfig) -> list[str]:
+    """The parameter groups a replay of the robot's log uses: its motors' (motor and thermal
+    for the 11W motor, motor_5_5w and thermal_5_5w for the 5.5W one), its wheels', the
+    chassis's and the battery's. Not the field's: a replay has no walls. A parameter of another
+    group changes nothing a fit compares."""
+    sets = [*config.drivetrain.gearing.values(), *config.mechanisms.values()]
+    cartridges = {s.motor_cartridge(port) for s in sets for port in s.motors}
+    used = {"chassis", "battery", *(f"wheel.{w.type}" for w in config.drivetrain.wheels)}
+    if cartridges - {"5.5w"}:
+        used |= {"motor", "thermal"}
+    if "5.5w" in cartridges:
+        used |= {"motor_5_5w", "thermal_5_5w"}
+    return [group for group in PARAM_GROUPS if group in used]
 
 
 def fits_from(value: float) -> bool:
     """Whether a fit can start from a parameter's value: it scales it (in log space), so not
     from 0 or from no limit at all."""
     return math.isfinite(value) and value > 0
+
+
+def makes_a_robot(overrides: Mapping[str, Any]) -> bool:
+    """Whether a robot config's overrides make a robot (``check_overrides`` finds no error)."""
+    return not any(severity == "error" for severity, _, _ in check_overrides(overrides))
+
+
+def search_range(
+    valid: Callable[[np.ndarray], bool],
+    start: np.ndarray,
+    now: np.ndarray | None = None,
+    factor: float = 20.0,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Where a fit looks for each parameter, in log space: from ``factor`` times smaller than
+    its ``start`` to ``factor`` times larger, but only as far as it stays ``valid``, the others
+    as they are ``now`` (as they start, unless given): a fraction up to 1, a current limit up to
+    the stall current, a wall's restitution up to 1..."""
+    now = start if now is None else now
+    lower, upper = start - math.log(factor), start + math.log(factor)
+    for i in range(len(start)):
+        for bound in (lower, upper):
+            probe = now.copy()
+            probe[i] = bound[i]
+            if valid(probe):
+                continue
+            inside, outside = now[i], bound[i]  # (valid, and not: halved till they meet)
+            for _ in range(40):
+                probe[i] = (inside + outside) / 2
+                if valid(probe):
+                    inside = probe[i]
+                else:
+                    outside = probe[i]
+            bound[i] = inside
+    return lower, upper
 
 
 def check_parameters(names: Sequence[str]) -> None:
@@ -322,15 +380,20 @@ def fit_logs(
                 f"{current_value(config, name):g} now (give it one in the robot's overrides)"
             )
     start = np.log([current_value(config, n) for n in names])
-    lower, upper = start - math.log(20.0), start + math.log(20.0)
+
+    def values(theta: np.ndarray) -> dict[str, float]:
+        return dict(zip(names, np.exp(theta).tolist(), strict=True))
+
+    def valid(theta: np.ndarray) -> bool:
+        """Whether the values make a robot: a fraction no more than 1, a current limit no more
+        than the stall current... A step that leaves them isn't taken."""
+        return makes_a_robot({**base, **values(theta)})
+
     # a fit may run beside threads (a simulation's, the app's): forking those can deadlock
     pool = process_pool(workers, clean_start()) if workers > 1 and names else None
     count = 0
     ages = [10] * len(logs)
     leads = [0] * len(logs)
-
-    def values(theta: np.ndarray) -> dict[str, float]:
-        return dict(zip(names, np.exp(theta).tolist(), strict=True))
 
     def states_at(thetas: list[np.ndarray]) -> list[list[RobotLog]]:
         """Each theta's replay of every log."""
@@ -380,14 +443,23 @@ def fit_logs(
         for iterations in range(1, max_iterations + 1):
             if not names:
                 break
-            probes = [theta + STEP * np.eye(len(names))[i] for i in range(len(names))]
-            for i, probe in enumerate(states_at(probes)):
-                jac[:, i] = (resid(probe) - r) / STEP
+            # each parameter's probe a step up, or down where up isn't valid (at its limit)
+            unit = np.eye(len(names))
+            steps = [next((s for s in (STEP, -STEP) if valid(theta + s * u)), 0.0) for u in unit]
+            moved = [i for i, s in enumerate(steps) if s]
+            jac[:] = 0.0  # (one that can't move either way tells nothing)
+            probes = states_at([theta + steps[i] * unit[i] for i in moved])
+            for i, probe in zip(moved, probes, strict=True):
+                jac[:, i] = (resid(probe) - r) / steps[i]
             jtj, jtr = jac.T @ jac, jac.T @ r
+            lower, upper = search_range(valid, start, theta)
             improved = False
             for _ in range(8):
                 a = jtj + damping * np.diag(np.maximum(np.diag(jtj), 1e-12))
                 candidate = np.clip(theta - np.linalg.solve(a, jtr), lower, upper)
+                if not valid(candidate):  # (two that limit each other, past each other)
+                    damping *= 4
+                    continue
                 trial_states = states_at([candidate])[0]
                 trial_r = resid(trial_states)
                 trial_cost = float(trial_r @ trial_r)
@@ -424,15 +496,23 @@ def fit_logs(
 
     dof = max(len(r) - len(names), 1)
     sigma2 = cost / dof
-    try:
-        cov = np.linalg.inv(jac.T @ jac) * sigma2 if names else np.zeros((0, 0))
-        spread = np.sqrt(np.maximum(np.diag(cov), 0.0))
-    except np.linalg.LinAlgError:
-        spread = np.full(len(names), math.inf)
+    # Each one's spread from the Jacobian, of those the logs moved at all: one they didn't (a
+    # traction wheel's on an omni drive) is unknown, and leaves the others' known
+    spread = np.full(len(names), math.inf)
+    told = [i for i in range(len(names)) if np.any(jac[:, i])]
+    if told:
+        try:
+            cov = np.linalg.inv(jac[:, told].T @ jac[:, told]) * sigma2
+            spread[told] = np.sqrt(np.maximum(np.diag(cov), 0.0))
+        except np.linalg.LinAlgError:
+            pass
+    after = {n: float(f"{v:.4g}") for n, v in zip(names, np.exp(theta), strict=True)}
+    if not makes_a_robot({**base, **after}):  # (rounded past a limit: as found, then)
+        after = values(theta)
     return FitResult(
         parameters=names,
         before=dict(zip(names, np.exp(start).tolist(), strict=True)),
-        after={n: float(f"{v:.4g}") for n, v in zip(names, np.exp(theta), strict=True)},
+        after=after,
         uncertainty=dict(zip(names, spread.tolist(), strict=True)),
         rms_before=rms_over(logs, sims_before, chans),
         rms_after=rms_over(logs, sims, chans),

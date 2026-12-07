@@ -137,8 +137,9 @@ test("fits any of the simulator's parameters in the quick fit, not only the whee
   const added = page.getByTestId("fit-added");
   await expect(added).toHaveText(["motor.free_current_a 0.15"]);
   await expect(other.locator('option[value="motor.free_current_a"]')).toHaveCount(0); // (added already)
-  await other.selectOption("wheel.traction.mu");
-  await added.filter({ hasText: "wheel.traction.mu" }).getByRole("checkbox").uncheck(); // not fitted after all
+  await expect(other.locator('option[value="wheel.traction.mu"]')).toHaveCount(0); // (no traction wheels: it changes nothing)
+  await other.selectOption("chassis.wheel_stiffness_n_per_m");
+  await added.filter({ hasText: "chassis.wheel_stiffness_n_per_m" }).getByRole("checkbox").uncheck(); // not fitted after all
   await expect(added).toHaveCount(2);
   const fit = page.getByTestId("fit");
   await fit.getByLabel(/longitudinal_mu/).uncheck();

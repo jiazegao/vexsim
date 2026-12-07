@@ -201,9 +201,18 @@ def test_the_quick_fit_lists_every_parameter_it_can_fit():
     assert others["motor.free_current_a"] == {
         "name": "motor.free_current_a", "value": 0.15, "overridden": False,
     }  # fmt: skip
-    assert "wheel.traction.mu" in others and "battery.internal_resistance_ohm" in others
+    assert "battery.internal_resistance_ohm" in others and "chassis.gravity_m_s2" in others
     assert not any(name.startswith("sensor.") for name in others)  # only physics is fitted
     assert "motor.zero_voltage" not in others  # a word, not a number
+    # only what a replay of its log uses: no other wheel's, no 5.5W motor's (it has none), no
+    # field's (a replay has no walls)
+    unused = ("wheel.traction.", "wheel.mecanum.", "motor_5_5w.", "thermal_5_5w.", "field.")
+    assert not [name for name in others if name.startswith(unused)]
+    assert "wheel.omni.mass_kg" in others  # (its own wheels' others)
+    with serve(ROOT) as client:
+        setup = client.get("/api/calibrate/parameters", params={"robot": ROBOT}).json()
+    others = {p["name"] for p in setup["others"]}  # (1239E's: 5.5W motors beside 11W ones)
+    assert {"motor.free_current_a", "motor_5_5w.free_current_a", "thermal_5_5w.ambient_c"} <= others
 
 
 def test_the_quick_fit_refuses_a_parameter_it_cant_fit_when_it_starts():
@@ -233,6 +242,55 @@ def test_a_fit_takes_parameters_that_are_only_valid_apart():
     check_parameters(["motor.free_current_a", "motor.natural_stall_current_a"])
     with pytest.raises(ValueError, match="can't fit motor.speed"):
         check_parameters(["motor.speed"])
+
+
+def test_a_fit_keeps_each_parameter_where_it_makes_a_robot():
+    """A fraction up to 1, a current limit up to the stall current...: the fit looks only
+    there, and a step past one isn't taken (motor.coulomb_fraction, from 0.3, failed on its
+    first step: 'invalid overrides: motor.coulomb_fraction must be in [0, 1]')."""
+    import numpy as np
+
+    from vexsim.calibration.fit import fit
+    from vexsim.calibration.log import RobotLog
+    from vexsim.config import load_robot
+
+    config = load_robot(ROOT / "examples/robots/full_omni_6m.yaml")
+    log = RobotLog.read(ROOT / "examples/logs/full_omni_routine.csv")
+    found = fit(config, log, ["motor.coulomb_fraction"], max_iterations=1)
+    assert 0.3 < found.after["motor.coulomb_fraction"] <= 1.0
+
+    from vexsim.calibration.fit import makes_a_robot, search_range
+
+    names = ["motor.coulomb_fraction", "motor.current_limit_a", "motor.natural_stall_current_a"]
+    names += ["field.wall_restitution", "thermal.ambient_c", "wheel.omni.lateral_mu"]
+
+    def valid(theta) -> bool:
+        return makes_a_robot(dict(zip(names, np.exp(theta).tolist(), strict=True)))
+
+    start = np.log([0.3, 2.5, 4.69, 0.2, 25.0, 0.2])
+    lower, upper = (np.exp(bound) for bound in search_range(valid, start))
+    # each 20 times smaller to 20 times larger, but where it's valid, the others as they are
+    assert upper == pytest.approx([1.0, 4.69, 4.69 * 20, 1.0, 55.0, 0.2 * 20])
+    assert lower == pytest.approx([0.3 / 20, 2.5 / 20, 2.5, 0.2 / 20, 25 / 20, 0.2 / 20])
+    now = start.copy()
+    now[1] = np.log(1.0)  # the current limit fitted down: the stall current can follow it
+    lower, upper = (np.exp(bound) for bound in search_range(valid, start, now))
+    assert lower[2] == pytest.approx(1.0) and upper[1] == pytest.approx(4.69)
+
+
+def test_a_parameter_the_log_cant_tell_leaves_the_others_known():
+    """A traction wheel's grip on an omni drive changes nothing: its spread is unknown, and
+    the omni wheels' isn't (both were, and the wheels' good fit read 'poorly determined')."""
+    from vexsim.calibration.fit import fit
+    from vexsim.calibration.log import RobotLog
+    from vexsim.config import load_robot
+
+    config = load_robot(ROOT / "examples/robots/full_omni_6m.yaml")
+    log = RobotLog.read(ROOT / "examples/logs/full_omni_routine.csv")
+    found = fit(config, log, ["wheel.omni.lateral_mu", "wheel.traction.mu"], max_iterations=1)
+    assert found.uncertainty["wheel.traction.mu"] == float("inf")
+    assert found.uncertainty["wheel.omni.lateral_mu"] < 0.05
+    assert found.after["wheel.traction.mu"] == 1.1  # (as it was)
 
 
 def test_a_fit_says_why_it_cant_start_from_a_value(tmp_path):
