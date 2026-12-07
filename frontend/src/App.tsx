@@ -17,6 +17,7 @@ import { FirstRun, firstSteps } from "./components/FirstRun";
 import { KeysHelp } from "./components/KeysHelp";
 import { NewRobotDialog } from "./components/NewRobotDialog";
 import { NewRouteDialog } from "./components/NewRouteDialog";
+import { useRunFiles } from "./components/RunFiles";
 import { RunsList } from "./components/RunsList";
 import { Sidebar } from "./components/Sidebar";
 import { fileName } from "./configdoc";
@@ -27,9 +28,11 @@ import type { CalibrateTab } from "./pages/CalibratePage";
 import { Playhead, usePlayheadClock } from "./playhead";
 import type { Editor } from "./problems";
 import type { RunProblem, WorkspaceItem } from "./protocol";
+import type { RunFileActions } from "./runfiles";
 import type { RunForm } from "./runform";
 import { useRoving } from "./roving";
 import { emptyForm, formToSpec, sameRun } from "./runform";
+import { formatStart } from "./startpose";
 import type { Theme } from "./theme";
 import { applyTheme, loadTheme, nextTheme } from "./theme";
 
@@ -188,6 +191,31 @@ export function App() {
     if ("error" in result) setProblem({ error: result.error, issues: [] });
     else await startRun(result.spec, null);
   };
+
+  /** What a recorded run's files' menu does with a log its code wrote to its SD card: plays it
+   * on the field, sets the run up to follow it (from where it starts), fits to it. */
+  const fileActions: RunFileActions = {
+    play: (file) => {
+      if (narrow) setSidebarOpen(false);
+      return openRealLog(file.kind === "mcllog" ? "mcllog" : "robotlog", file.path);
+    },
+    follow: async (file) => {
+      const found = file.kind === "mcllog" ? await api.mclLog(file.path) : await api.robotLog(file.path, form.robot);
+      if ("problem" in found) throw new Error(found.problem.error);
+      if ("why" in found.ok) throw new Error(found.ok.why);
+      const [x, y, heading] = found.ok.summary.start;
+      setForm((f) => ({ ...f, input: "", follow: file.path, following: true, x: formatStart(x), y: formatStart(y), heading: formatStart(heading) }));
+      setProblem(null);
+      if (narrow) setSidebarOpen(false);
+      setPage("simulate");
+    },
+    fit: (file) => {
+      setCalibration((c) => ({ ...c, log: file.path, tab: "quick" }));
+      if (narrow) setSidebarOpen(false);
+      setPage("calibrate");
+    },
+  };
+  const runFiles = useRunFiles(fileActions);
 
   const pickCalibrationRobot = useCallback((robot: string) => setCalibration((c) => ({ ...c, robot })), []);
   const pickCalibrationLog = useCallback((log: string) => setCalibration((c) => ({ ...c, log })), []);
@@ -432,6 +460,7 @@ export function App() {
               onKeep={(record, kept) => runs.changeRun(record, { kept })}
               onRename={(record, name) => runs.changeRun(record, { name })}
               onDelete={runs.deleteRun}
+              files={runFiles}
             />
           }
         />
@@ -480,6 +509,7 @@ export function App() {
             root={root}
             editor={editor}
             onEditor={setEditor}
+            runFiles={runFiles}
           />
           <Suspense fallback={<p className="muted pad">Opening the editor…</p>}>
             {openConfigs.map((path) =>
@@ -565,6 +595,7 @@ export function App() {
           </Suspense>
         </main>
       </div>
+      {runFiles.menu}
       {help && <KeysHelp onClose={() => setHelp(false)} />}
       {editors.newRoute && (
         <NewRouteDialog

@@ -2,6 +2,7 @@
 // and remembered per workspace in this browser.
 
 import type { ProgramSetting, RunSpec, WorkspaceItem } from "./protocol";
+import { isRunFile } from "./runfiles";
 
 export const MODES = ["autonomous", "driver", "match", "skills"] as const;
 export const NOISE = ["ideal", "default", "harsh"] as const;
@@ -158,7 +159,8 @@ export function sameRun(form: RunForm, spec: RunSpec): boolean {
   return "spec" in result && canonical(result.spec) === canonical(spec);
 }
 
-/** The form with picks that no longer exist in the workspace cleared, and a robot picked. */
+/** The form with picks that no longer exist in the workspace cleared, and a robot picked. (A
+ * run's file isn't in the workspace's list: the run checks it's still there.) */
 export function reconcile(form: RunForm, items: WorkspaceItem[]): RunForm {
   const has = (kinds: string[], path: string) =>
     items.some((item) => kinds.includes(item.kind) && item.path === path);
@@ -168,7 +170,7 @@ export function reconcile(form: RunForm, items: WorkspaceItem[]): RunForm {
   if (next.program && !has(["program", "project"], next.program)) next.program = "";
   if (next.route && !has(["route"], next.route)) next.route = "";
   if (next.input && !has(["input"], next.input)) next.input = "";
-  if (next.follow && !has(["mcllog"], next.follow)) next.follow = "";
+  if (next.follow && !has(["mcllog"], next.follow) && !isRunFile(next.follow)) next.follow = "";
   if (!next.robot) {
     const robot = items.find((item) => item.kind === "robot" && !item.problem);
     if (robot) next.robot = robot.path;

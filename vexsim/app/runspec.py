@@ -172,15 +172,18 @@ class RunSpec(BaseModel):
         return " ".join(["vexsim", *(quote_arg(a) for a in self.to_args())])
 
     def resolved(self, base: str | os.PathLike[str] | None) -> RunSpec:
-        """A copy with every relative path made absolute against ``base`` (None: as is)."""
+        """A copy with every relative path made absolute against ``base`` (None: as is): the
+        workspace, whose .vexsim/runs is wherever its runs are kept (a run's SD card can be
+        followed, say: ``vexsim.app.workspace.located``)."""
+        from vexsim.app.workspace import located
+
         if base is None:
             return self
-        root = Path(base)
 
         def absolute(path: str | None) -> str | None:
             if path is None or Path(path).is_absolute():
                 return path
-            return str(root / path)
+            return str(located(base, path)[1])
 
         follow = self.follow
         if follow is not None and follow.log:

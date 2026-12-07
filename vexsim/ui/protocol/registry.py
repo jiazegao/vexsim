@@ -173,6 +173,7 @@ from vexsim.ui.protocol.runs import (
     RobotLogSummary,
     RobotLogTape,
     RunDetails,
+    RunFile,
     RunUpdate,
     Tape,
     TapeEvents,
@@ -326,6 +327,7 @@ MODELS: list[type[BaseModel]] = [
     Telemetry,
     RunDetails,
     RunUpdate,
+    RunFile,
     ReplayRequest,
     Replay,
     MclLogSummary,
@@ -488,6 +490,8 @@ RESPONSES: dict[tuple[str, str], Any] = {
     ("GET", "/api/runs/{run_id}/tape"): Tape,
     ("GET", "/api/runs/{run_id}/telemetry"): Telemetry,
     ("GET", "/api/runs/{run_id}/telemetry.csv"): None,  # a file
+    ("GET", "/api/runs/{run_id}/files"): list[RunFile],
+    ("GET", "/api/runs/{run_id}/files/{name:path}"): None,  # a file
     ("POST", "/api/replay"): Replay,
     ("GET", "/api/mcllog"): MclLogTape,
     ("GET", "/api/robotlog"): RobotLogTape | NothingToPlay,

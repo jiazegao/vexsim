@@ -1,0 +1,210 @@
+"""Phase 27.2: a run's files in the app. What a run's code wrote to its SD card (its folder's
+sd/, what it opened under /usd/) is listed, each file found as the workspace's list finds it,
+and downloaded; a log of it plays on the field, is followed and fitted by the name the app
+gives it (.vexsim/runs/<id>/...), wherever the runs are kept."""
+
+import shutil
+from contextlib import contextmanager
+from pathlib import Path
+
+import pytest
+
+from tests.conftest import EXAMPLE_ROBOT, ROOT
+from tests.test_ui import TOKEN, Messages, Recorder, authorized, doing, tour_workspace, wait_for
+from vexsim.app import runs
+from vexsim.app.runspec import Follow, RunSpec, check
+from vexsim.app.session import Session
+from vexsim.app.workspace import Workspace
+
+MCL_LOG = ROOT / "examples" / "logs" / "left40_simulated.1239e"  # a simulated 1239E run's
+ROBOT_LOG = ROOT / "examples" / "logs" / "full_omni_routine.csv"  # the quick fit's routine's
+RUN = "20261207-101500-ab12"
+
+
+@pytest.fixture(autouse=True)
+def told_where(monkeypatch):
+    """A worker or job process still going after 15 s prints where it is (test_ui.py's)."""
+    monkeypatch.setenv("VEXSIM_CHILD_DUMP_S", "15")
+
+
+def recorded(root: Path, run_id: str = RUN, **spec) -> Path:
+    """A recorded run's folder in ``root``, as the app leaves it: its record, and its card."""
+    record = runs.RunRecord(
+        id=run_id, name="Left 40", created=1000.0, spec=RunSpec(robot="robot.yaml", **spec),
+        command="vexsim run robot.yaml", mode="autonomous", robot="r", field="f",
+        duration=15.0, ended="finished", message=None, pose_error=None, samples=300,
+    )  # fmt: skip
+    folder = root / run_id
+    (folder / runs.SD_DIR).mkdir(parents=True)
+    runs._write_record(folder, record)
+    return folder
+
+
+@pytest.fixture(scope="module")
+def logging_workspace(build, tmp_path_factory):
+    """A workspace with a robot and a PROS project whose autonomous logs itself with vexsim's
+    logger (test_logger.py's: to the card when there is one), built: the workspace, and the
+    project's executable."""
+    from tests.test_logger import MAIN_H, PROGRAM
+    from vexsim.bridge.logger import add_logger
+
+    workspace = tmp_path_factory.mktemp("logging")
+    project = workspace / "project"
+    (project / "include").mkdir(parents=True)
+    (project / "src").mkdir()
+    (project / "include" / "main.h").write_text(MAIN_H.read_text())
+    (project / "src" / "main.cpp").write_text(PROGRAM)
+    add_logger(project)
+    shutil.copy(EXAMPLE_ROBOT, workspace / "robot.yaml")
+    return workspace, build(project).executable
+
+
+def run_in_the_app(workspace: Path, executable, spec: RunSpec) -> dict:
+    """Run ``spec`` as the app does (a session's worker, recorded), as fast as it goes, to
+    its end: its record."""
+    heard = Recorder()
+    session = Session("s-files", spec, base=workspace, listener=heard)
+    session.start(str(executable))
+    try:
+        session.command({"cmd": "speed", "value": 0})
+        wait_for(lambda: heard.of("recorded"), timeout=60, about=lambda: doing(session))
+    finally:
+        session.stop()
+    return heard.of("recorded")[0]["run"]
+
+
+@contextmanager
+def serving(workspace: Path):
+    pytest.importorskip("fastapi")
+    from fastapi.testclient import TestClient
+
+    from vexsim.ui.server import create_app
+
+    app = create_app(
+        workspace, token=TOKEN, port=8642, hosts={"testserver"}, origins={"http://testserver"}
+    )
+    with TestClient(app) as client:
+        yield authorized(client)
+
+
+def test_a_runs_files_are_named_in_the_workspace_wherever_the_runs_are(tmp_path, monkeypatch):
+    """The app names a run's files as the workspace's .vexsim/runs/<id>/..., and that name is a
+    workspace path the server takes: the folder itself by default, or the one VEXSIM_RUNS_DIR
+    names. Nothing outside either is reached by it."""
+    workspace = Workspace(tmp_path / "ws")
+    (tmp_path / "ws").mkdir()
+    name = f".vexsim/runs/{RUN}/sd/mcl_log1.1239e"
+    monkeypatch.delenv("VEXSIM_RUNS_DIR", raising=False)
+    assert workspace.path(name) == workspace.root / name
+    elsewhere = (tmp_path / "kept").resolve()
+    monkeypatch.setenv("VEXSIM_RUNS_DIR", str(elsewhere))
+    assert workspace.path(name) == elsewhere / RUN / "sd" / "mcl_log1.1239e"
+    assert workspace.path(".vexsim/runs") == elsewhere
+    assert workspace.path(".vexsim/runs/../launch.yaml") == workspace.root / ".vexsim/launch.yaml"
+    for outside in (".vexsim/runs/../../../x", f".vexsim/runs/{RUN}/../../../../x", "../x"):
+        with pytest.raises(ValueError, match="outside the workspace"):
+            workspace.path(outside)
+    # a run takes it as its log to follow: its path, made absolute where the runs are
+    spec = RunSpec(robot="robot.yaml", follow={"log": name})
+    assert spec.resolved(workspace.root).follow.log == str(elsewhere / RUN / "sd/mcl_log1.1239e")
+
+
+def test_a_runs_card_is_listed_with_what_each_file_is_and_downloads(tmp_path, monkeypatch):
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    tour_workspace(workspace)
+    elsewhere = tmp_path / "recorded-runs"
+    monkeypatch.setenv("VEXSIM_RUNS_DIR", str(elsewhere))
+    card = recorded(elsewhere) / runs.SD_DIR
+    shutil.copy(MCL_LOG, card / "mcl_log1.1239e")
+    (card / "logs").mkdir()
+    shutil.copy(ROBOT_LOG, card / "logs" / "vexsim_0001_routine.csv")
+    (card / "PIDValues.1239e").write_text("1.5 0 3\n", encoding="utf-8")
+    (elsewhere / "secret.txt").write_text("not the run's", encoding="utf-8")
+    (tmp_path / "secret.txt").write_text("neither the runs' nor the workspace's", encoding="utf-8")
+    with serving(workspace) as client:
+        listed = client.get(f"/api/runs/{RUN}/files").json()
+        assert [(f["name"], f["kind"], f["detail"]) for f in listed] == [
+            ("sd/PIDValues.1239e", "other", ""),
+            ("sd/mcl_log1.1239e", "mcllog", "MCL log: 5 sensors, starts at (59.9, 0.0)"),
+            ("sd/logs/vexsim_0001_routine.csv", "robotlog", "robot log"),
+        ]
+        assert listed[1]["path"] == f".vexsim/runs/{RUN}/sd/mcl_log1.1239e"
+        assert listed[1]["size"] == MCL_LOG.stat().st_size
+        # each downloads, as itself
+        got = client.get(f"/api/runs/{RUN}/files/sd/mcl_log1.1239e")
+        assert got.status_code == 200 and got.content == MCL_LOG.read_bytes()
+        assert got.headers["content-disposition"] == 'attachment; filename="mcl_log1.1239e"'
+        assert got.headers["content-type"] == "application/octet-stream"
+        robot_log = client.get(f"/api/runs/{RUN}/files/sd/logs/vexsim_0001_routine.csv")
+        assert robot_log.headers["content-type"].startswith("text/csv")
+        # nothing outside the run's folder, and no folder
+        for name in ("sd/..%2F..%2Fsecret.txt", "..%2Fsecret.txt", "sd", "sd/missing.txt"):
+            response = client.get(f"/api/runs/{RUN}/files/{name}")
+            assert response.status_code == 404, name
+        assert client.get("/api/runs/..%2Fescape/files").status_code == 404
+        assert client.get("/api/runs/20200101-000000-0000/files").status_code == 404
+        # a log of it plays on the field by the name the list gives it
+        tape = client.get("/api/mcllog", params={"path": listed[1]["path"]}).json()
+        assert tape["path"] == listed[1]["path"] and tape["summary"]["updates"] == 502
+        fit = client.get("/api/robotlog", params={"path": listed[2]["path"], "robot": "robot.yaml"})
+        assert fit.json()["kind"] == "none"  # the routine's log is for a fit: nothing to play
+        for path in ("../secret.txt", ".vexsim/runs/../../../secret.txt"):
+            outside = client.get("/api/mcllog", params={"path": path})
+            assert outside.status_code == 422 and "outside the workspace" in outside.json()["error"]
+
+
+def test_a_run_follows_a_log_from_another_runs_card(tmp_path, monkeypatch):
+    """A log on a run's card replays as any log does: a virtual driver follows its path, from
+    where it starts. The server checks it, and the run's worker finds it, where the runs are."""
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    for path in ("examples/robots/traction_6m.yaml", "examples/programs/tank_drive.py"):
+        shutil.copy(ROOT / path, workspace / Path(path).name)
+    elsewhere = tmp_path / "recorded-runs"
+    monkeypatch.setenv("VEXSIM_RUNS_DIR", str(elsewhere))
+    shutil.copy(MCL_LOG, recorded(elsewhere) / runs.SD_DIR / "mcl_log1.1239e")
+    log = f".vexsim/runs/{RUN}/sd/mcl_log1.1239e"
+    spec = RunSpec(
+        robot="traction_6m.yaml", program="tank_drive.py", start=(59.87, 0.0, 0.0),
+        follow={"log": log},
+    )  # fmt: skip
+    assert check(spec, workspace).follow is not None
+    with serving(workspace) as client:
+        started = client.post("/api/sessions", json={"spec": spec.model_dump(mode="json")})
+        assert started.status_code == 200, started.json()
+        with client.websocket_connect(f"/api/sessions/{started.json()['id']}/ws") as socket:
+            messages = Messages(socket)
+            socket.send_json({"cmd": "speed", "value": 0})
+            assert messages.until(lambda m: m["type"] == "following")["start"] >= 0
+        client.delete(f"/api/sessions/{started.json()['id']}")
+        gone = spec.model_copy(update={"follow": Follow(log=f".vexsim/runs/{RUN}/sd/gone.1239e")})
+        refused = client.post("/api/sessions", json={"spec": gone.model_dump(mode="json")})
+        assert refused.status_code == 422
+        assert refused.json()["error"] == f"log not found: .vexsim/runs/{RUN}/sd/gone.1239e"
+
+
+def test_what_a_runs_code_writes_to_its_card_is_listed_and_plays(logging_workspace, monkeypatch):
+    """Each run in the app has a card of its own, in its folder: what its code writes under
+    /usd/ (here vexsim's logger's log of its routine, and files of its own) is listed with
+    what each is, and its routine's log plays on the field."""
+    workspace, executable = logging_workspace
+    monkeypatch.delenv("VEXSIM_RUNS_DIR", raising=False)  # the workspace's own .vexsim/runs
+    run = run_in_the_app(workspace, executable, RunSpec(robot="robot.yaml", program="project"))
+    listed = runs.list_files(runs.runs_root(workspace), run["id"])
+    assert [(f["name"], f["kind"], f["detail"]) for f in listed] == [
+        ("sd/c.txt", "other", ""),
+        ("sd/stream.txt", "other", ""),
+        ("sd/vexsim_0001_left_40.csv", "robotlog", "robot log: Left 40"),
+        ("sd/vexsim_count.txt", "other", ""),
+    ]
+    with serving(workspace) as client:
+        assert client.get(f"/api/runs/{run['id']}/files").json() == listed
+        got = client.get(f"/api/runs/{run['id']}/files/sd/c.txt")
+        assert got.text == "from fopen\n"
+        log = listed[2]["path"]
+        assert log == f".vexsim/runs/{run['id']}/sd/vexsim_0001_left_40.csv"
+        assert (workspace / log).is_file()  # (the folder's own runs: the name is the file)
+        tape = client.get("/api/robotlog", params={"path": log, "robot": "robot.yaml"}).json()
+        assert tape["kind"] == "robot" and tape["path"] == log
+        assert tape["summary"]["pose"] == "odom" and tape["summary"]["routine"] == "Left 40"

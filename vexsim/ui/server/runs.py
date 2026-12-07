@@ -5,14 +5,21 @@ from __future__ import annotations
 from pathlib import Path
 
 from fastapi import FastAPI
-from fastapi.responses import JSONResponse, PlainTextResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response
 
 from vexsim.app import runs
 from vexsim.app.jsonsafe import dumps
 from vexsim.app.runspec import RunError, RunSpec
 from vexsim.config.field import FieldConfig
-from vexsim.ui.protocol import ReplayRequest, RunDetails, RunProblem, RunRecord, RunUpdate
-from vexsim.ui.server.common import robot_config, run_problem
+from vexsim.ui.protocol import (
+    ReplayRequest,
+    RunDetails,
+    RunFile,
+    RunProblem,
+    RunRecord,
+    RunUpdate,
+)
+from vexsim.ui.server.common import FILE_TYPES, robot_config, run_problem
 from vexsim.ui.server.state import UIServer
 
 
@@ -92,6 +99,26 @@ def add_runs(app: FastAPI, server: UIServer) -> None:
             media_type="text/csv",
             headers={"content-disposition": f'attachment; filename="{name}"'},
         )
+
+    @app.get("/api/runs/{run_id}/files", responses={404: {}})
+    def run_files(run_id: str):
+        """What the run left besides its record (``RunFile``): what its code wrote to its SD
+        card, each file found as the workspace's list finds it."""
+        try:
+            return [RunFile(**found) for found in runs.list_files(_runs_root(), run_id)]
+        except (OSError, ValueError):
+            return _missing(run_id)
+
+    @app.get("/api/runs/{run_id}/files/{name:path}", responses={404: {}})
+    def run_file(run_id: str, name: str) -> Response:
+        """One of the run's files, to download: nothing outside its folder."""
+        try:
+            path = runs.run_file(_runs_root(), run_id, name)
+        except (OSError, ValueError):
+            return JSONResponse({"detail": f"no file {name} in run {run_id}"}, status_code=404)
+        media = FILE_TYPES.get(path.suffix.lower(), "application/octet-stream")
+        headers = {"Content-Security-Policy": "sandbox"}  # (whatever the code wrote in it)
+        return FileResponse(path, media_type=media, filename=path.name, headers=headers)
 
     @app.post("/api/replay", responses={422: {"model": RunProblem}})
     def replay(request: ReplayRequest) -> Response:

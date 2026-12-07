@@ -810,6 +810,15 @@ export interface RunUpdate {
   name?: string | null;
 }
 
+/** A file a recorded run left besides its record (`GET /api/runs/{id}/files`): one its code wrote to its SD card (what it opened under /usd/). */
+export interface RunFile {
+  name: string;
+  path: string;
+  kind: "robotlog" | "mcllog" | "other";
+  detail: string;
+  size: number;
+}
+
 /** Open a telemetry log (vexsim run --record) from the workspace, drawn with a robot. */
 export interface ReplayRequest {
   log: string;

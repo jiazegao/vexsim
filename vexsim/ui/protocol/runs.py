@@ -49,6 +49,17 @@ class RunUpdate(_Message):
     name: str | None = None
 
 
+class RunFile(_Message):
+    """A file a recorded run left besides its record (``GET /api/runs/{id}/files``): one its
+    code wrote to its SD card (what it opened under /usd/)."""
+
+    name: str  # in the run's folder (sd/mcl_log1.1239e): GET /api/runs/{id}/files/{name}
+    path: str  # as the workspace names it (.vexsim/runs/{id}/sd/...): to play, follow or fit it
+    kind: Literal["robotlog", "mcllog", "other"]  # as the workspace's list would find it
+    detail: str  # what that list says it is ("MCL log: 4 sensors, starts at (60.0, 0.0)")
+    size: int  # bytes
+
+
 class ReplayRequest(_Message):
     """Open a telemetry log (vexsim run --record) from the workspace, drawn with a robot."""
 

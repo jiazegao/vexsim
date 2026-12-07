@@ -1,0 +1,102 @@
+import { describe, expect, it, vi } from "vitest";
+import type { RunFile, RunRecord } from "../src/protocol";
+import type { RunFileActions } from "../src/runfiles";
+import { fileAbout, fileActions, fileSections, fileSize, filesNote, isRunFile, runFileLabel } from "../src/runfiles";
+import { emptyForm, reconcile } from "../src/runform";
+
+const ID = "20261207-101500-ab12";
+
+function file(name: string, kind: RunFile["kind"], detail = "", size = 1234): RunFile {
+  return { name, path: `.vexsim/runs/${ID}/${name}`, kind, detail, size };
+}
+
+function record(sd: string | null = null): RunRecord {
+  return {
+    id: ID,
+    name: "1239E: Left 40",
+    created: 0,
+    spec: { robot: "robot.yaml", sd },
+    command: "vexsim run robot.yaml",
+    mode: "autonomous",
+    robot: "1239E",
+    field: "field",
+    duration: 15,
+    ended: "finished",
+    message: null,
+    pose_error: null,
+    samples: 300,
+  };
+}
+
+function actions(): RunFileActions & { calls: string[] } {
+  const calls: string[] = [];
+  return {
+    calls,
+    play: vi.fn((f: RunFile) => calls.push(`play ${f.path}`)),
+    follow: vi.fn(async (f: RunFile) => void calls.push(`follow ${f.path}`)),
+    fit: vi.fn((f: RunFile) => calls.push(`fit ${f.path}`)),
+  };
+}
+
+describe("a run's files", () => {
+  it("knows a run's file by its path, and names it with the run it's from", () => {
+    const path = `.vexsim/runs/${ID}/sd/mcl_log1.1239e`;
+    expect(isRunFile(path)).toBe(true);
+    expect(isRunFile("logs/mcl_log1.1239e")).toBe(false);
+    const sameDay = new Date(2026, 11, 7, 18, 0, 0).getTime();
+    expect(runFileLabel(path, sameDay)).toMatch(/^mcl_log1\.1239e \(the run at 10:15:00( AM)?\)$/);
+    expect(runFileLabel("logs/mcl_log1.1239e")).toBe("logs/mcl_log1.1239e"); // any other path as it is
+    expect(runFileLabel(".vexsim/runs/not-a-run/x.csv")).toBe(".vexsim/runs/not-a-run/x.csv");
+  });
+
+  it("says a file's size as people do", () => {
+    expect(fileSize(0)).toBe("0 bytes");
+    expect(fileSize(999)).toBe("999 bytes");
+    expect(fileSize(1234)).toBe("1.2 KB");
+    expect(fileSize(45_678)).toBe("46 KB");
+    expect(fileSize(2_500_000)).toBe("2.5 MB");
+  });
+
+  it("offers a log to play, follow and download, a robot log to fit too, any other file to download", () => {
+    const run = record();
+    const act = actions();
+    const mcl = file("sd/mcl_log1.1239e", "mcllog", "MCL log: 4 sensors, starts at (60.0, 0.0)");
+    const robot = file("sd/vexsim_0001_left_40.csv", "robotlog", "robot log: Left 40");
+    const other = file("sd/PIDValues.1239e", "other");
+    expect(fileActions(run, mcl, act).map((a) => a.label)).toEqual(["Play on the field", "Follow it", "Download"]);
+    expect(fileActions(run, robot, act).map((a) => a.label)).toEqual(["Play on the field", "Follow it", "Quick fit", "Download"]);
+    expect(fileActions(run, other, act).map((a) => a.label)).toEqual(["Download"]);
+    expect(fileActions(run, robot, act).map((a) => a.testid)).toEqual([
+      "play-sd/vexsim_0001_left_40.csv",
+      "follow-sd/vexsim_0001_left_40.csv",
+      "fit-sd/vexsim_0001_left_40.csv",
+      "download-sd/vexsim_0001_left_40.csv",
+    ]);
+    // each does what the page does with that file, by its path in the workspace
+    for (const action of fileActions(run, robot, act).slice(0, 3)) void action.run?.();
+    expect(act.calls).toEqual([`play ${robot.path}`, `follow ${robot.path}`, `fit ${robot.path}`]);
+  });
+
+  it("lists each file under its name: what it is, and its size", () => {
+    const files = [file("sd/mcl_log1.1239e", "mcllog", "MCL log: 4 sensors, starts at (60.0, 0.0)", 120_000), file("sd/logs/notes.txt", "other", "", 12), file("robot_log.csv", "robotlog", "")];
+    expect(fileAbout(files[0])).toBe("MCL log: 4 sensors, starts at (60.0, 0.0), 120 KB");
+    expect(fileAbout(files[1])).toBe("12 bytes");
+    expect(fileAbout(files[2])).toBe("robot log, 1.2 KB"); // (what it is, when the list says nothing more)
+    const sections = fileSections(record(), files, actions());
+    expect(sections.map((s) => s.heading)).toEqual(["mcl_log1.1239e", "logs/notes.txt", "robot_log.csv"]);
+    expect(sections.map((s) => s.actions.length)).toEqual([3, 1, 4]);
+  });
+
+  it("says where a run's card was when it was a folder of the workspace's", () => {
+    expect(filesNote(record())).toBeNull();
+    expect(filesNote(record("card"))).toBe("Its SD card was the folder card: what its code wrote is there, in the workspace.");
+  });
+
+  it("keeps a run's file as the log to follow, which the workspace's list doesn't have", () => {
+    const form = { ...emptyForm(), robot: "bot.yaml", follow: `.vexsim/runs/${ID}/sd/mcl_log1.1239e`, following: true };
+    const items = [{ kind: "robot" as const, path: "bot.yaml", name: "bot", detail: "", problem: "" }];
+    expect(reconcile(form, items).follow).toBe(form.follow);
+    expect(reconcile({ ...form, follow: "logs/gone.1239e" }, items).follow).toBe("");
+  });
+});
+

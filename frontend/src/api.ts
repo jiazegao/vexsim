@@ -42,6 +42,7 @@ import type {
   RunConfiguration,
   RunConfigurations,
   RunDetails,
+  RunFile,
   RunProblem,
   RunRecord,
   RunSpec,
@@ -184,6 +185,10 @@ export const api = {
     request<RunRecord>(`/api/runs/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(update) }),
   deleteRun: (id: string) => request<void>(`/api/runs/${encodeURIComponent(id)}`, { method: "DELETE" }),
   csvUrl: (id: string) => withToken(`/api/runs/${encodeURIComponent(id)}/telemetry.csv`),
+  /** What a recorded run's code wrote to its SD card. */
+  runFiles: (id: string) => request<RunFile[]>(`/api/runs/${encodeURIComponent(id)}/files`),
+  /** One of a run's files (`name` in its folder: sd/mcl_log1.1239e), to download. */
+  runFileUrl: (id: string, name: string) => withToken(`/api/runs/${encodeURIComponent(id)}/files/${path(...name.split("/"))}`),
   replay: (log: string, robot: string, field: string | null) =>
     request<Replay>("/api/replay", { method: "POST", body: JSON.stringify({ log, robot, field }) }),
   /** An MCL log from the workspace, to play on the field; a RunProblem if it doesn't read. */

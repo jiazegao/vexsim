@@ -6,6 +6,7 @@ import { FieldKey, FieldView } from "../components/FieldView";
 import { Plots } from "../components/Plots";
 import { Readout } from "../components/Readout";
 import { RunBar } from "../components/RunBar";
+import type { RunFiles } from "../components/RunFiles";
 import { Timeline } from "../components/Timeline";
 import type { Layers } from "../draw";
 import type { Playhead } from "../playhead";
@@ -57,6 +58,7 @@ export function SimulatePage(props: {
   root: string;
   editor: Editor;
   onEditor: (editor: Editor) => void;
+  runFiles: RunFiles; // a recorded run's files, in a menu
 }) {
   const { form, playhead, layers, hiddenDrawings, follow, readoutOpen, problem, root, editor } = props;
   const { workspace, configurations, configFile, configError } = props.ws;
@@ -188,6 +190,7 @@ export function SimulatePage(props: {
               name={recording.name}
               run={recording.run}
               csv={recording.run ? api.csvUrl(recording.run.id) : null}
+              files={props.runFiles}
               video={video ? "recording" : canRecordVideo() ? "off" : "unsupported"}
               onVideo={toggleVideo}
               onClose={closeRecording}

@@ -1,0 +1,96 @@
+import { copyFileSync, readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { expect, type Page, test } from "@playwright/test";
+import { RUNS, TOKEN } from "../playwright.config";
+
+// Phase 27.2: a run's files. What a run's code wrote to its SD card, listed with what each file
+// is (from the timeline and from the Runs list): each to download, a log to play on the field,
+// follow and fit.
+
+const WORKSPACE = resolve(import.meta.dirname, "../.."); // what the test server opened
+const MCL_LOG = join(WORKSPACE, "examples/logs/left40_simulated.1239e"); // a simulated 1239E run's
+const TOUR = "Tour (Python)";
+const REPLAY = "Replay an MCL log (Python tank drive)";
+
+let problems: string[] = []; // the page's errors, which fail the test
+
+test.beforeEach(async ({ page }) => {
+  problems = [];
+  page.on("pageerror", (error) => problems.push(String(error)));
+  page.on("console", (message) => {
+    if (message.type() === "error") problems.push(message.text());
+  });
+  await page.goto(`/?token=${TOKEN}`);
+});
+
+test.afterEach(async ({ page }) => {
+  expect(problems).toEqual([]);
+  for (const session of await (await page.request.get("/api/sessions")).json()) {
+    if (session.state !== "stopped") await page.request.delete(`/api/sessions/${session.id}`);
+  }
+});
+
+/** Run a saved run as fast as it goes, to its end: the id of its recording. */
+async function runToTheEnd(page: Page, saved: string): Promise<string> {
+  await page.getByTestId("config").selectOption(saved);
+  await page.locator(".controls .speed select").selectOption("0");
+  await page.getByTestId("run").click();
+  await expect(page.getByTestId("shown-run")).toHaveText(saved, { timeout: 60_000 });
+  const runs = (await (await page.request.get("/api/runs")).json()) as { id: string; name: string }[];
+  expect(runs[0].name).toBe(saved);
+  return runs[0].id;
+}
+
+test("lists what a run's code wrote to its card: each file downloads, and a log plays, is followed and replays", async ({ page }) => {
+  test.setTimeout(180_000);
+  const id = await runToTheEnd(page, TOUR);
+  // as robot code writes them under /usd/ (1239E's MCL log, a file of its own)
+  copyFileSync(MCL_LOG, join(RUNS, id, "sd", "mcl_log1.1239e"));
+  copyFileSync(join(WORKSPACE, "examples/programs/tour.py"), join(RUNS, id, "sd", "notes.txt"));
+  const log = `.vexsim/runs/${id}/sd/mcl_log1.1239e`;
+
+  // the timeline's Files: each file, what it is, and what can be done with it
+  const files = page.getByTestId("run-files");
+  await files.click();
+  const menu = page.getByTestId("item-menu");
+  await expect(menu.getByRole("group")).toHaveCount(2);
+  const mcl = menu.getByRole("group", { name: /^mcl_log1\.1239e/ });
+  await expect(mcl).toContainText("MCL log: 5 sensors, starts at (59.9, 0.0)");
+  await expect(mcl.getByRole("menuitem")).toHaveText(["Play on the field", "Follow it", "Download"]);
+  await expect(menu.getByRole("group", { name: /^notes\.txt/ }).getByRole("menuitem")).toHaveText(["Download"]);
+  const downloading = page.waitForEvent("download");
+  await page.getByTestId("download-sd/mcl_log1.1239e").click();
+  const download = await downloading;
+  expect(download.suggestedFilename()).toBe("mcl_log1.1239e");
+  expect(readFileSync((await download.path())!, "utf-8")).toBe(readFileSync(MCL_LOG, "utf-8"));
+  await expect(menu).toHaveCount(0); // done: the menu goes
+
+  // followed: the run set up to follow it, from where it starts
+  await files.click();
+  await page.getByTestId("follow-sd/mcl_log1.1239e").click();
+  await page.locator("details.more:not(.settings) summary").click();
+  await expect(page.getByTestId("follow")).toHaveValue(log);
+  await expect(page.getByTestId("follow").locator("option:checked")).toHaveText(/^mcl_log1\.1239e \(the run at /);
+  expect(Number(await page.getByLabel("Start x (in)").inputValue())).toBeCloseTo(59.87, 2);
+
+  // played on the field, then replayed beside it: a run that follows it, from where it starts
+  await files.click();
+  await page.getByTestId("play-sd/mcl_log1.1239e").click();
+  await expect(page.getByTestId("logbar")).toContainText("502 updates over 15.0 s");
+  await page.getByTestId("replay-with").selectOption(REPLAY);
+  await page.getByTestId("replay-log").click();
+  await expect(page.getByTestId("shown-run")).toHaveText(`${REPLAY} · mcl_log1.1239e`, { timeout: 90_000 });
+  const replay = (await (await page.request.get("/api/runs")).json())[0];
+  expect(replay.spec.follow.log).toBe(log);
+  expect(replay.follow_start).toBeGreaterThanOrEqual(0);
+
+  // the same files from the Runs list; a run whose code wrote nothing says so
+  await page.getByTestId("tab-runs").click();
+  const row = (run: string) => page.locator(`[data-testid="recorded-run"][data-run="${run}"]`);
+  await row(id).getByTestId("list-run-files").click();
+  await expect(menu.getByRole("group")).toHaveCount(2);
+  await page.keyboard.press("Escape");
+  await expect(menu).toHaveCount(0);
+  await row(replay.id).getByTestId("list-run-files").click();
+  await expect(menu.getByTestId("run-files-none")).toHaveText("No files");
+});

@@ -3,6 +3,7 @@ import { lemlibTheta } from "../pose";
 import type { ProgramSetting, ProjectRoutines, RunConfiguration, WorkspaceInfo } from "../protocol";
 import type { RunForm } from "../runform";
 import { MODES, NOISE, sameRun, settingsGiven, STICKS } from "../runform";
+import { runFileLabel } from "../runfiles";
 import { SettingsForm } from "./SettingsForm";
 
 const ANY_LOG = "*"; // a saved run that follows whichever log it's given
@@ -279,6 +280,7 @@ export function RunBar(props: {
               >
                 <option value="">None</option>
                 {following && !form.follow && <option value={ANY_LOG}>The one it replays (pick it on its log)</option>}
+                {form.follow && !of("mcllog").some((item) => item.path === form.follow) && <option value={form.follow}>{runFileLabel(form.follow)}</option>}
                 {of("mcllog").map((item) => (
                   <option key={item.path} value={item.path}>
                     {item.name}
