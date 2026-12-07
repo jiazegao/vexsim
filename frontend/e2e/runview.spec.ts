@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import { NEW, NEW_URL, TOKEN } from "../playwright.config";
@@ -160,6 +160,32 @@ test("a run lasts as long as asked, or gives up on a program still running", asy
   await page.getByTestId("give-up-after").fill("0");
   await page.getByTestId("run").click();
   await expect(page.getByTestId("problem")).toContainText("Give up after is a time after the start: more than 0 s");
+});
+
+test("a run started another way than Run lasts as long as the run bar says too: the first run's Drive it", async ({ page }) => {
+  test.setTimeout(90_000);
+  // a folder new to vexsim, with a robot in it: Start here offers to drive it
+  const robot = join(NEW, "robot.yaml");
+  copyFileSync(join(WORKSPACE, "examples/robots/full_omni_6m.yaml"), robot);
+  try {
+    await page.goto(`${NEW_URL}/?token=${TOKEN}`);
+    const drive = page.getByTestId("first-steps-driven-do");
+    await expect(drive).toBeEnabled();
+    await page.locator("details.more:not(.settings) summary").click();
+    await page.getByTestId("stop-at").fill("1.5");
+    await page.locator(".controls .speed select").selectOption("0");
+    await drive.click(); // driven by hand: it never ends by itself
+    const status = page.getByTestId("status");
+    await expect(status).toHaveAttribute("title", "driver stopped at 1.50 s, as asked", { timeout: 60_000 });
+    const run = (await (await page.request.get(`${NEW_URL}/api/runs`)).json())[0];
+    expect([run.ended, run.duration]).toEqual(["finished", 1.5]);
+  } finally {
+    for (const session of await (await page.request.get(`${NEW_URL}/api/sessions`)).json()) {
+      if (session.state !== "stopped") await page.request.delete(`${NEW_URL}/api/sessions/${session.id}`);
+    }
+    rmSync(robot, { force: true }); // (the folder stays empty for the first run's tests)
+    rmSync(join(NEW, ".vexsim"), { recursive: true, force: true });
+  }
 });
 
 test("saves the plots as one picture under a title, and plots a log with no robot to draw it", async ({ page }) => {

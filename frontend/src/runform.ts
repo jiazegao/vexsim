@@ -170,6 +170,17 @@ export function runLength(form: RunForm): { seconds: number | null; max_seconds:
   }
 }
 
+/** What Run starts from the form: the run's spec and its length, as the bar has them; or what's
+ * wrong with either. Every way to start a run from the form (Run, the route maker's, the first
+ * run's steps, a routine beside its log) starts it so. */
+export function formToRun(form: RunForm): { spec: RunSpec; length: { seconds: number | null; max_seconds: number | null } } | { error: string } {
+  const result = formToSpec(form);
+  if ("error" in result) return result;
+  const length = runLength(form);
+  if ("error" in length) return length;
+  return { spec: result.spec, length };
+}
+
 /** A spec with its defaults filled in and its keys in order, to compare two. */
 function canonical(spec: RunSpec): string {
   return JSON.stringify({

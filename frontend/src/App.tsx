@@ -32,7 +32,7 @@ import type { RunProblem, WorkspaceItem } from "./protocol";
 import type { RunFileActions } from "./runfiles";
 import type { RunForm } from "./runform";
 import { useRoving } from "./roving";
-import { emptyForm, following, formToSpec, runLength, sameRun } from "./runform";
+import { emptyForm, following, formToRun, sameRun } from "./runform";
 import type { Theme } from "./theme";
 import { applyTheme, loadTheme, nextTheme } from "./theme";
 
@@ -180,17 +180,16 @@ export function App() {
   const runbarFolded = !(runbarOpen ?? !(short && onShow));
 
   const run = useCallback(async () => {
-    const result = formToSpec(form);
-    const length = runLength(form);
-    if ("error" in result || "error" in length) {
+    const result = formToRun(form);
+    if ("error" in result) {
       setRunbarOpen(true); // what's wrong is in the bar
-      setProblem({ error: "error" in result ? result.error : "error" in length ? length.error : "", issues: [] });
+      setProblem({ error: result.error, issues: [] });
       return;
     }
     setRunbarOpen(null); // set up and run: the bar folds again where there's little room
     const chosen = configurations.find((c) => c.name === form.config);
     const name = chosen && sameRun(form, chosen) ? chosen.name : null; // as saved: its name
-    await startRun(result.spec, name, length);
+    await startRun(result.spec, name, result.length);
   }, [configurations, form, startRun]);
 
   /** A route (just saved in the maker) run on the Simulate page, with its timeline and plots. */
@@ -199,9 +198,9 @@ export function App() {
     setForm(next);
     runs.setShown(null);
     setPage("simulate");
-    const result = formToSpec(next);
+    const result = formToRun(next); // (as long as the bar says, as Run would)
     if ("error" in result) setProblem({ error: result.error, issues: [] });
-    else await startRun(result.spec, null);
+    else await startRun(result.spec, null, result.length);
   };
 
   /** What a recorded run's files' menu does with a log its code wrote to its SD card: plays it
@@ -317,9 +316,9 @@ export function App() {
   const runWith = async (change: Partial<RunForm>) => {
     const next: RunForm = { ...form, config: "", routine: "", route: "", input: "", follow: "", following: false, ...change };
     setForm(next);
-    const result = formToSpec(next);
+    const result = formToRun(next);
     if ("error" in result) setProblem({ error: result.error, issues: [] });
-    else await startRun(result.spec, null);
+    else await startRun(result.spec, null, result.length);
   };
   /** The starter program, written into the folder and picked. */
   const addStarter = async () => {

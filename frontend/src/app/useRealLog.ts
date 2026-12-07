@@ -10,7 +10,7 @@ import { isRobotLog, LogPlayback } from "../mcllog";
 import type { Playhead } from "../playhead";
 import type { NothingToPlay, ProjectRoutines, RunConfiguration, RunProblem, RunSpec, WorkspaceInfo } from "../protocol";
 import type { RunForm } from "../runform";
-import { formToSpec, specToForm } from "../runform";
+import { formToRun, formToSpec, specToForm } from "../runform";
 import type { Calibration } from "./shared";
 import type { Runs } from "./useRuns";
 
@@ -156,7 +156,7 @@ export function useRealLog(deps: {
     if (!realLog || !logRoutine) return;
     const at = logRoutine.start ? { x: String(logRoutine.start[0]), y: String(logRoutine.start[1]), heading: String(logRoutine.start[2]) } : {};
     const next: RunForm = { ...form, config: "", routine: logRoutine.name, route: "", mode: "autonomous", input: "", follow: "", following: false, ...at };
-    const result = formToSpec(next);
+    const result = formToRun(next); // (as long as the bar says, as Run would)
     if ("error" in result) {
       setProblem({ error: result.error, issues: [] });
       return;
@@ -164,7 +164,7 @@ export function useRealLog(deps: {
     setShown(null);
     setLogShift(0);
     setForm(next);
-    await startRun(result.spec, `${logRoutine.name} · beside ${realLog.name}`);
+    await startRun(result.spec, `${logRoutine.name} · beside ${realLog.name}`, result.length);
   };
 
   /** A robot log on the field, beside the simulator (from the Calibrate page). */

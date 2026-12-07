@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ProgramSetting, WorkspaceItem } from "../src/protocol";
-import { emptyForm, envValue, flagWord, following as followingFrom, formToSpec, logsToFollow, reconcile, runLength, sameRun, settingGroups, settingsGiven, specToForm, withEnv } from "../src/runform";
+import { emptyForm, envValue, flagWord, following as followingFrom, formToRun, formToSpec, logsToFollow, reconcile, runLength, sameRun, settingGroups, settingsGiven, specToForm, withEnv } from "../src/runform";
 
 function item(kind: WorkspaceItem["kind"], path: string, problem = ""): WorkspaceItem {
   return { kind, path, name: path, detail: "", problem };
@@ -112,6 +112,18 @@ describe("the run form", () => {
     if (!("spec" in result)) throw new Error(result.error);
     expect(sameRun(filled, result.spec)).toBe(true);
     expect(specToForm(result.spec).seconds).toBe("");
+  });
+
+  it("starts a run with its length, whichever way it's started from the form", () => {
+    const form = { ...emptyForm(), robot: "bot.yaml", seconds: "1.5", maxSeconds: "30" };
+    const spec = formToSpec(form);
+    if (!("spec" in spec)) throw new Error(spec.error);
+    expect(formToRun(form)).toEqual({ spec: spec.spec, length: { seconds: 1.5, max_seconds: 30 } });
+    expect(formToRun({ ...form, seconds: "", maxSeconds: "" })).toEqual({ spec: spec.spec, length: { seconds: null, max_seconds: null } });
+    // what's wrong with either, the spec's first
+    expect(formToRun({ ...form, maxSeconds: "-1" })).toEqual({ error: "Give up after is a time after the start: more than 0 s" });
+    expect(formToRun({ ...form, x: "", seconds: "0" })).toEqual({ error: "Start x must be a number" });
+    expect(formToRun({ ...form, robot: "" })).toEqual({ error: "Pick a robot" });
   });
 
   it("starts the battery as charged as asked, as vexsim run --battery does", () => {
