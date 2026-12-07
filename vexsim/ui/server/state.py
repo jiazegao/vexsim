@@ -13,11 +13,10 @@ import time
 from pathlib import Path
 
 from vexsim import __version__
-from vexsim.app import results
+from vexsim.app import preferences, results
 from vexsim.app.benchmarks import describe_scenario
 from vexsim.app.jobs import JobManager
 from vexsim.app.launch import read_configurations
-from vexsim.app.preferences import Preferences, program
 from vexsim.app.runfiles import run_files
 from vexsim.app.runspec import (
     Prepared,
@@ -81,7 +80,7 @@ class UIServer:
         self.saving = threading.Lock()  # one config save at a time
         # this computer's settings for builds and runs, set in this process's environment
         # (where every job and run inherits them) before anything is built
-        self.preferences = Preferences()
+        self.preferences = preferences.Preferences()
         self.jobs.add_listener(self._on_job)
 
     def info(self) -> AppInfo:
@@ -237,7 +236,7 @@ class UIServer:
                 raise ValueError(f"{request.project} isn't a PROS project")
             return self.submit_build(project, request.debug, workers=request.workers)
         if kind == "doctor":  # (the g++ named is run, as vexsim doctor --cxx runs it: no shell)
-            cxx = program(request.cxx or "", "Compiler", found=False)
+            cxx = preferences.program(request.cxx or "", "Compiler", found=False)
             title = f"Check the compiler: {cxx}" if cxx else "Check the compiler"
             key = f"doctor:{cxx}"  # (a check of the same g++ that's going is joined)
             return self.jobs.submit("doctor", {"cxx": cxx or None}, title=title, key=key)
