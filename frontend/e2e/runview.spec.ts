@@ -1,7 +1,7 @@
-import { mkdirSync, writeFileSync } from "node:fs";
-import { dirname, relative, resolve } from "node:path";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join, relative, resolve } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
-import { TOKEN } from "../playwright.config";
+import { NEW, NEW_URL, TOKEN } from "../playwright.config";
 
 // Phase 27.3: a run on the page as `vexsim run --headless` prints it: a robot log followed from
 // where it starts; the autonomous period's line and the perimeter for code that reports no
@@ -142,4 +142,42 @@ test("a run lasts as long as asked, or gives up on a program still running", asy
   await page.getByTestId("give-up-after").fill("0");
   await page.getByTestId("run").click();
   await expect(page.getByTestId("problem")).toContainText("Give up after is a time after the start: more than 0 s");
+});
+
+test("saves the plots as one picture under a title, and plots a log with no robot to draw it", async ({ page }) => {
+  test.setTimeout(120_000);
+  await page.getByTestId("config").selectOption("Tour (Python)");
+  await page.locator(".controls .speed select").selectOption("0");
+  await page.getByTestId("run").click();
+  await expect(page.getByTestId("shown-run")).toHaveText("Tour (Python)", { timeout: 60_000 });
+  await page.getByTestId("plots-tab").click();
+  await expect(page.getByTestId("plot-speed")).toBeVisible();
+  const title = page.getByTestId("plots-title");
+  await expect(title).toHaveValue("Tour (Python)"); // the run's name, to start with
+  await title.fill("Tour, 4 Dec");
+  const saving = page.waitForEvent("download");
+  await page.getByTestId("plots-picture").click();
+  const download = await saving;
+  expect(download.suggestedFilename()).toBe("vexsim-plots-Tour_ 4 Dec.png");
+  const png = readFileSync((await download.path())!);
+  expect(png.subarray(1, 4).toString("latin1")).toBe("PNG");
+  const [width, height] = [png.readUInt32BE(16), png.readUInt32BE(20)];
+  expect(width).toBeGreaterThan(600); // (the charts as the tab has them, two or more to a row)
+  expect(height).toBeGreaterThan(width); // (every chart: a tall picture)
+
+  // its telemetry, as a log in a folder that has no robot to draw it with
+  const run = await newestRun(page);
+  const csv = await (await page.request.get(`/api/runs/${run.id}/telemetry.csv`)).text();
+  const log = join(NEW, "tour.csv");
+  writeFileSync(log, csv);
+  try {
+    await page.goto(`${NEW_URL}/?token=${TOKEN}`);
+    await page.getByTestId("item-tour.csv").click();
+    await expect(page.getByTestId("shown-run")).toHaveText("tour.csv (replay)");
+    await expect(page.getByTestId("problem")).toHaveCount(0);
+    await page.getByTestId("plots-tab").click();
+    await expect(page.getByTestId("plot-speed")).toBeVisible();
+  } finally {
+    rmSync(log, { force: true }); // (the folder stays empty for the first run's tests)
+  }
 });

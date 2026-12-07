@@ -7,6 +7,7 @@ import shutil
 
 import pytest
 
+from tests.conftest import ROOT
 from tests.test_runfiles import MCL_LOG, POSED, ROBOT_LOG, RUN, STILL, recorded, serving
 from tests.test_ui import Recorder, doing, tour_workspace, wait_for
 from vexsim.app import runs
@@ -185,3 +186,47 @@ def test_the_server_keeps_a_runs_length_when_it_runs_it_again(tmp_path, monkeypa
         for wrong in ({"seconds": 0}, {"max_seconds": -1}, {"seconds": "soon"}):
             refused = client.post("/api/sessions", json={"spec": spec, **wrong})
             assert refused.status_code == 422
+
+
+def test_a_telemetry_log_plays_and_plots_with_no_robot_picked(tmp_path):
+    """``vexsim plot LOG`` needs no robot, and nor does the app: a telemetry log of the
+    workspace's opens with no robot picked (a folder of logs alone), drawn with a stand-in, an
+    18-inch square, with the mechanisms the log has; its plots are the log's all the same."""
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    (workspace / "still.py").write_text(STILL, encoding="utf-8")
+    six_bar = ROOT / "examples" / "robots" / "1239e_six_bar.yaml"
+    log = workspace / "six.csv"
+    argv = ["run", str(six_bar), "--program", str(workspace / "still.py"), "--headless"]
+    assert main([*argv, "--seconds", "1", "--record", str(log)]) == 0
+    shutil.copy(ROOT / "examples" / "fields" / "practice_elements.yaml", workspace / "field.yaml")
+    with serving(workspace) as client:
+        alone = client.post("/api/replay", json={"log": "six.csv"})
+        assert alone.status_code == 200, alone.text
+        replay = alone.json()
+        robot = replay["tape"]["scene"]["robot"]
+        assert robot["footprint"] == [18.0, 18.0] and robot["wheels"] == robot["sensors"] == []
+        mechanisms = [m["name"] for m in robot["mechanisms"]]
+        assert mechanisms == ["lift", "claw", "claw_rollers", "front_intake"]
+        assert replay["tape"]["scene"]["command"] == "vexsim plot six.csv --out six.png"
+        assert len(replay["tape"]["samples"]) == 20 and replay["telemetry"]["columns"]["lift_deg"]
+        on_field = client.post("/api/replay", json={"log": "six.csv", "field": "field.yaml"})
+        assert {o["name"] for o in on_field.json()["tape"]["scene"]["field"]["obstacles"]} == {
+            "barrier", "red goal", "blue goal",
+        }  # fmt: skip
+        # drawn with its robot: the same plots, the same path
+        shutil.copy(six_bar, workspace / "robot.yaml")
+        drawn = client.post("/api/replay", json={"log": "six.csv", "robot": "robot.yaml"}).json()
+        assert drawn["telemetry"] == replay["telemetry"]
+        assert [s["pose"] for s in drawn["tape"]["samples"]] == [
+            s["pose"] for s in replay["tape"]["samples"]
+        ]
+        assert drawn["tape"]["scene"]["command"] == "vexsim replay robot.yaml six.csv"
+        # a field that isn't one, or isn't the workspace's, says why
+        (workspace / "bad.yaml").write_text("version: 1\nsize_in: oops\n", encoding="utf-8")
+        refused = client.post("/api/replay", json={"log": "six.csv", "field": "bad.yaml"})
+        assert refused.status_code == 422 and refused.json()["error"] == (
+            "bad.yaml: invalid field config"
+        )
+        outside = client.post("/api/replay", json={"log": "six.csv", "field": "../f.yaml"})
+        assert outside.status_code == 422

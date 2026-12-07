@@ -471,16 +471,25 @@ def _column(values) -> list:
 # --- a telemetry log as a tape ---------------------------------------------------------------
 
 
-def replay_of(log_path: Path, config, field, robot_path: str, log_name: str | None = None) -> dict:
+def replay_of(
+    log_path: Path, config, field, robot_path: str | None, log_name: str | None = None
+) -> dict:
     """A telemetry log (``vexsim run --record``) as a tape and plot columns, drawn with
     ``config`` on ``field``: the poses, estimate, speed, battery, motors and mechanisms
     move; wheels show no slip, and pieces stay where the field config puts them.
-    ``log_name``: the log as the user names it (in the command), if not its file name."""
+    ``log_name``: the log as the user names it (in the command), if not its file name.
+    ``config`` None (and ``robot_path``): no robot to draw it with, only its plots need none;
+    a stand-in is drawn (``frames.stand_in_robot``), with the mechanisms the log has."""
     from vexsim.app.frames import preview_of
-    from vexsim.runtime.recorder import Log
+    from vexsim.runtime.recorder import BASE_COLUMNS, Log
 
     log = Log.read(log_path)
-    preview = preview_of(config, field)
+    logged = [
+        c[: -len("_deg")]
+        for c in log.columns
+        if c.endswith("_deg") and c not in BASE_COLUMNS and not c.startswith("motor")
+    ]  # (a mechanism's output angle: recorder.py)
+    preview = preview_of(config, field, logged)
     robot = preview["robot"]
     ports = log.motor_ports
     names = [m["name"] for m in robot["mechanisms"]]
@@ -532,14 +541,18 @@ def replay_of(log_path: Path, config, field, robot_path: str, log_name: str | No
             }
         )
     first = samples[0]["pose"] if samples else [0.0, 0.0, 0.0]
+    shown = log_name or log_path.name
     scene = {
         "robot": robot,
         "field": preview["field"],
         "mode": "replay",
         "start": first,
         "seed": 0,
-        "spec": RunSpec(robot=robot_path).model_dump(mode="json"),
-        "command": f"vexsim replay {robot_path} {log_name or log_path.name}",
+        "spec": RunSpec(robot=robot_path or "").model_dump(mode="json"),
+        # (plotted alone: `vexsim plot` draws its charts, which need no robot)
+        "command": f"vexsim replay {robot_path} {shown}"
+        if robot_path
+        else f"vexsim plot {shown} --out {Path(shown).stem.removesuffix('.csv')}.png",
         "run_id": None,
     }
     events = {"overlay": [], "lcd": [], "controller_screen": []}

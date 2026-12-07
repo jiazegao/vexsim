@@ -75,10 +75,11 @@ class RunFile(_Message):
 
 
 class ReplayRequest(_Message):
-    """Open a telemetry log (vexsim run --record) from the workspace, drawn with a robot."""
+    """Open a telemetry log (vexsim run --record) from the workspace, drawn with a robot: with
+    none, a stand-in, an 18-inch square (its plots need no robot)."""
 
     log: str
-    robot: str
+    robot: str | None = None
     field: str | None = None
 
 

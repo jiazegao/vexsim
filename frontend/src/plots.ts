@@ -143,3 +143,108 @@ export function valueAt(xs: readonly number[], ys: readonly (number | null | und
   }
   return null;
 }
+
+// --- the charts as one picture (the Plots tab's Save picture) -----------------------------------
+
+/** A chart as the picture takes it: its title (with its unit), the key of its lines (for more
+ * than one), and the chart as drawn (uPlot's canvas, `width` by `height` CSS pixels). */
+export interface PictureChart {
+  title: string;
+  keys: { label: string; color: string; dash: readonly number[] | null }[];
+  image: CanvasImageSource;
+  width: number;
+  height: number;
+}
+
+/** What goes where in the picture, in CSS pixels (a text's `y` is its baseline). */
+export type PictureItem =
+  | { kind: "text"; text: string; x: number; y: number; font: string; color: "text" | "muted" }
+  | { kind: "key"; label: string; color: string; dash: readonly number[] | null; x: number; y: number }
+  | { kind: "chart"; image: CanvasImageSource; x: number; y: number; width: number; height: number };
+
+export interface PlotsPicture {
+  width: number;
+  height: number;
+  items: PictureItem[];
+}
+
+const FONT_FACE = "system-ui, -apple-system, 'Segoe UI', sans-serif";
+export const PICTURE_FONTS = { title: `600 16px ${FONT_FACE}`, caption: `600 12.5px ${FONT_FACE}`, key: `12px ${FONT_FACE}` };
+const PAD = 16; // around the picture
+const GAP = 14; // between charts
+const TITLE_PX = 30;
+const CAPTION_PX = 20;
+const KEY_PX = 17;
+const SWATCH_PX = 18;
+
+/** The charts laid out as one picture, as the tab shows them: `title` over them (none if it's
+ * empty), then `columns` charts to a row, each with its title and key. `measure`: a text's width
+ * in a font. */
+export function plotsPicture(charts: readonly PictureChart[], title: string, columns: number, measure: (text: string, font: string) => number): PlotsPicture {
+  const cell = Math.max(160, ...charts.map((chart) => chart.width));
+  const across = Math.max(1, Math.min(Math.floor(columns), charts.length));
+  const width = 2 * PAD + across * cell + (across - 1) * GAP;
+  const items: PictureItem[] = [];
+  let y = PAD;
+  if (title.trim()) {
+    items.push({ kind: "text", text: title.trim(), x: PAD, y: y + 17, font: PICTURE_FONTS.title, color: "text" });
+    y += TITLE_PX;
+  }
+  for (let first = 0; first < charts.length; first += across) {
+    let tallest = 0;
+    charts.slice(first, first + across).forEach((chart, i) => {
+      const left = PAD + i * (cell + GAP);
+      let at = y;
+      items.push({ kind: "text", text: chart.title, x: left, y: at + 14, font: PICTURE_FONTS.caption, color: "text" });
+      at += CAPTION_PX;
+      if (chart.keys.length > 1) {
+        let x = left;
+        for (const key of chart.keys) {
+          const wide = SWATCH_PX + 5 + measure(key.label, PICTURE_FONTS.key);
+          if (x > left && x + wide > left + cell) {
+            x = left;
+            at += KEY_PX;
+          }
+          items.push({ kind: "key", ...key, x, y: at + KEY_PX / 2 });
+          x += wide + 12;
+        }
+        at += KEY_PX;
+      }
+      items.push({ kind: "chart", image: chart.image, x: left, y: at, width: chart.width, height: chart.height });
+      tallest = Math.max(tallest, at + chart.height - y);
+    });
+    y += tallest + GAP;
+  }
+  return { width, height: y - GAP + PAD, items };
+}
+
+/** Draw the picture on a canvas `scale` times its size in CSS pixels (the screen's pixel ratio):
+ * on the page's surface, in its text colors, each line of a key in its chart's color. */
+export function drawPlotsPicture(ctx: CanvasRenderingContext2D, picture: PlotsPicture, colors: { background: string; text: string; muted: string }, scale = 1): void {
+  ctx.save();
+  ctx.scale(scale, scale);
+  ctx.fillStyle = colors.background;
+  ctx.fillRect(0, 0, picture.width, picture.height);
+  for (const item of picture.items) {
+    if (item.kind === "text") {
+      ctx.font = item.font;
+      ctx.fillStyle = colors[item.color];
+      ctx.fillText(item.text, item.x, item.y);
+    } else if (item.kind === "key") {
+      ctx.beginPath();
+      ctx.moveTo(item.x, item.y);
+      ctx.lineTo(item.x + SWATCH_PX, item.y);
+      ctx.setLineDash(item.dash ? [...item.dash] : []);
+      ctx.strokeStyle = item.color;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.font = PICTURE_FONTS.key;
+      ctx.fillStyle = colors.muted;
+      ctx.fillText(item.label, item.x + SWATCH_PX + 5, item.y + 4);
+    } else {
+      ctx.drawImage(item.image, item.x, item.y, item.width, item.height);
+    }
+  }
+  ctx.restore();
+}

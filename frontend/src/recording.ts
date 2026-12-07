@@ -37,9 +37,10 @@ export async function openRun(id: string, own = false): Promise<Recording> {
   };
 }
 
-/** A telemetry log (vexsim run --record) from the workspace, drawn with `robot` on `field`. */
+/** A telemetry log (vexsim run --record) from the workspace, drawn with `robot` on `field` (no
+ * robot: a stand-in, an 18-inch square; its plots need none). */
 export async function openLog(log: string, robot: string, field: string): Promise<Recording> {
-  const replay = await api.replay(log, robot, field || null);
+  const replay = await api.replay(log, robot || null, field || null);
   return {
     key: `log:${log}`,
     name: replay.name,

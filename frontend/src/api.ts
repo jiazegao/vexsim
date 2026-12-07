@@ -206,7 +206,8 @@ export const api = {
   runFiles: (id: string) => request<RunFile[]>(`/api/runs/${encodeURIComponent(id)}/files`),
   /** One of a run's files (`name` in its folder: sd/mcl_log1.1239e), to download. */
   runFileUrl: (id: string, name: string) => withToken(`/api/runs/${encodeURIComponent(id)}/files/${path(...name.split("/"))}`),
-  replay: (log: string, robot: string, field: string | null) =>
+  /** A telemetry log from the workspace, drawn with `robot` (null: a stand-in) on `field`. */
+  replay: (log: string, robot: string | null, field: string | null) =>
     request<Replay>("/api/replay", { method: "POST", body: JSON.stringify({ log, robot, field }) }),
   /** An MCL log from the workspace, to play on the field; a RunProblem if it doesn't read. */
   mclLog: (log: string) => orProblem<MclLogTape>(`/api/mcllog?path=${encodeURIComponent(log)}`, { method: "GET" }),

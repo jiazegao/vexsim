@@ -234,12 +234,9 @@ export function useRuns(deps: {
     }
   };
 
-  /** A telemetry log from the workspace, played back with the robot and field the form names. */
+  /** A telemetry log from the workspace, played back with the robot and field the form names
+   * (with no robot named, a stand-in: its plots need none). */
   const openTelemetryLog = async (path: string) => {
-    if (!form.robot) {
-      setProblem({ error: "Pick the robot this log was recorded with, then click the log again.", issues: [] });
-      return;
-    }
     setOpening(`log:${path}`);
     try {
       const next = await openLog(path, form.robot, form.field);

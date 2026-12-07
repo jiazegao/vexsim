@@ -1580,6 +1580,26 @@ a.button:hover {
   color: var(--text-muted);
 }
 
+.plots-tools {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.plots-tools label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 0 1 360px;
+}
+
+.plots-tools input {
+  flex: 1;
+  min-width: 0;
+}
+
 .plot {
   margin: 0;
   min-width: 0;

@@ -154,18 +154,32 @@ def add_runs(app: FastAPI, server: UIServer) -> None:
 
     @app.post("/api/replay", responses={422: {"model": RunProblem}})
     def replay(request: ReplayRequest) -> Response:
-        """A telemetry log from the workspace as a tape (``Replay``), drawn with a robot."""
+        """A telemetry log from the workspace as a tape (``Replay``), drawn with a robot, or
+        with none picked a stand-in (its plots, which need none, are the log's all the same)."""
         try:
-            prepared = server.check(RunSpec(robot=request.robot, field=request.field))
+            if request.robot:
+                prepared = server.check(RunSpec(robot=request.robot, field=request.field))
+                config, field = prepared.config, prepared.field
+            else:
+                config, field = None, _field(request.field)
             log = server.workspace.path(request.log)
-            result = runs.replay_of(
-                log, prepared.config, prepared.field or FieldConfig(), request.robot, request.log
-            )
+            result = runs.replay_of(log, config, field or FieldConfig(), request.robot, request.log)
         except RunError as exc:
             return run_problem(exc)
         except (OSError, ValueError) as exc:
             return JSONResponse(RunProblem(error=str(exc), issues=[]).model_dump(), 422)
         return Response(dumps(result), media_type="application/json")
+
+    def _field(path: str | None) -> FieldConfig | None:
+        """A field config of the workspace's, checked (raises RunError on its issues)."""
+        from vexsim.config.loader import validate_field
+
+        if not path:
+            return None
+        report = validate_field(server.workspace.path(path))
+        if not report.ok:
+            raise RunError(f"{path}: invalid field config", report.issues, source=path)
+        return report.config
 
     @app.get("/api/mcllog", responses={422: {"model": RunProblem}})
     def mcl_log(path: str) -> Response:

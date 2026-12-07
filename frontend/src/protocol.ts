@@ -838,10 +838,10 @@ export interface RunFile {
   followable: boolean;
 }
 
-/** Open a telemetry log (vexsim run --record) from the workspace, drawn with a robot. */
+/** Open a telemetry log (vexsim run --record) from the workspace, drawn with a robot: with none, a stand-in, an 18-inch square (its plots need no robot). */
 export interface ReplayRequest {
   log: string;
-  robot: string;
+  robot?: string | null;
   field?: string | null;
 }
 
