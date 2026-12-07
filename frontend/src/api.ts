@@ -170,6 +170,9 @@ export const api = {
   results: (kind: ResultKind) => request<ResultAbout[]>(`/api/results/${kind}`),
   result: <T>(kind: ResultKind, id: string) => request<T>(`/api/results/${kind}/${path(id)}`),
   deleteResult: (kind: ResultKind, id: string) => request<void>(`/api/results/${kind}/${path(id)}`, { method: "DELETE" }),
+  /** Keep a result from pruning (it stays, however many come after it), or not. */
+  keepResult: (kind: ResultKind, id: string, kept: boolean) =>
+    request<ResultAbout>(`/api/results/${kind}/${path(id)}`, { method: "PATCH", body: JSON.stringify({ kept }) }),
   /** A file a job wrote in its result's folder (a report, a CSV), to open or download. */
   resultFileUrl: (kind: ResultKind, id: string, name: string) => withToken(`/api/results/${kind}/${path(id)}/files/${path(name)}`),
   benchReplay: (id: string, file: string) => request<Replay>(`/api/results/bench/${path(id)}/replay`, post({ file })),
