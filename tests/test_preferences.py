@@ -160,6 +160,51 @@ def test_a_variable_set_before_the_server_started_wins_and_the_page_is_told(
     assert os.environ["VEXSIM_CXX"] == "g++-14"
 
 
+def test_what_a_setting_its_variable_sets_names_may_have_gone_and_the_rest_still_save(
+    environment, unsaved, monkeypatch, tmp_path
+):
+    """A Mac's g++-14 saved, then Homebrew's g++-15 named by VEXSIM_CXX (the saved one gone);
+    a LemLib checkout saved, then deleted; a PROS CLI saved, then moved. Their variables set
+    them now, so the card shows those, and sends what's saved, unseen, with every save: that
+    mustn't stop the user saving the others. Without its variable, a setting is used, so what
+    it names must be there (the card shows it, to put right)."""
+    pytest.importorskip("fastapi")
+    import os
+
+    from fastapi.testclient import TestClient
+
+    from vexsim.ui.server import create_app
+
+    gone = {"cxx": "no-such-g++", "lemlib_source": str(tmp_path / "LemLib"), "pros": "/gone/pros"}
+    preferences.write(gone)
+    gxx = shutil.which("g++") or sys.executable
+    monkeypatch.setenv("VEXSIM_CXX", gxx)
+    monkeypatch.setenv("VEXSIM_LEMLIB_SOURCE", str(lemlib_checkout(tmp_path / "LemLib-2")))
+    monkeypatch.setenv("VEXSIM_PROS", "pros")
+    app = create_app(
+        ROOT, token=TOKEN, port=8642, hosts={"testserver"}, origins={"http://testserver"}
+    )
+    with TestClient(app) as client:
+        client.headers["authorization"] = f"Bearer {TOKEN}"
+        shown = client.get("/api/preferences").json()
+        assert shown["saved"] == {**shown["saved"], **gone}
+        assert set(shown["environment"]) == set(gone)
+        # the page's draft: what's saved, with LemLib's version typed in
+        draft = {**shown["saved"], "lemlib_version": "0.5.6"}
+        saved = client.put("/api/preferences", json=draft).json()
+        assert saved["problem"] is None
+        assert saved["saved"] == draft  # (those three kept as they were)
+        assert os.environ["VEXSIM_LEMLIB_VERSION"] == "0.5.6" and os.environ["VEXSIM_CXX"] == gxx
+        # what they name needn't be there, but each must still read as one
+        relative = client.put("/api/preferences", json={**draft, "cxx": "bin/g++"}).json()
+        assert relative["problem"] == (
+            "Compiler: bin/g++ isn't a full path (a name on PATH has no / in it)"
+        )
+        client.put("/api/preferences", json={})
+    with pytest.raises(PreferenceError, match="Compiler: no-such-g\\+\\+ isn't a program on PATH"):
+        Preferences({}).save(gone)
+
+
 def test_the_compilers_check_takes_the_g_plus_plus_named(client):
     """`vexsim doctor --cxx` from the Build page: the g++ in its Compiler box, checked before
     it's saved, run as the command runs it (no shell)."""

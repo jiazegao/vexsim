@@ -10,6 +10,8 @@ what's saved, and the page says so.
 
 Every value is checked before it's saved (``check``): a program is one program, a name on PATH
 or its full path, run without a shell; a folder is a LemLib checkout; a version reads as one.
+But a setting its variable sets isn't used, and the page can't change it: it need only read as
+one, so a program or folder it names that has gone since stops no save.
 """
 
 from __future__ import annotations
@@ -18,7 +20,7 @@ import json
 import os
 import re
 import shutil
-from collections.abc import Mapping, MutableMapping
+from collections.abc import Collection, Mapping, MutableMapping
 from pathlib import Path
 
 USER_DIR = "VEXSIM_USER_DIR"  # moves the folder the preferences are kept in
@@ -106,22 +108,25 @@ def program(value: str, what: str, *, found: bool = True) -> str:
     return text
 
 
-def check(values: Mapping[str, str]) -> dict[str, str]:
+def check(values: Mapping[str, str], unused: Collection[str] = ()) -> dict[str, str]:
     """``values`` as they'd be saved, each checked (raises PreferenceError for the first that
-    can't be): every setting, "" for those not given."""
+    can't be): every setting, "" for those not given. Those in ``unused`` (their variables set
+    them) need only read as settings: the program or folder one names needn't be there."""
     unknown = set(values) - set(VARIABLES)
     if unknown:
         raise PreferenceError(f"there's no setting {', '.join(sorted(unknown))}")
     given = {key: str(values.get(key) or "").strip() for key in VARIABLES}
     out = dict(given)
-    out["cxx"] = program(given["cxx"], "Compiler")
-    out["pros"] = program(given["pros"], "PROS CLI")
+    out["cxx"] = program(given["cxx"], "Compiler", found="cxx" not in unused)
+    out["pros"] = program(given["pros"], "PROS CLI", found="pros" not in unused)
     source = given["lemlib_source"]
+    there = "lemlib_source" not in unused  # (else it needn't be)
     if source:
         folder = Path(source)
-        if not folder.is_absolute() or not folder.is_dir():
+        if not folder.is_absolute() or (there and not folder.is_dir()):
             raise PreferenceError(f"LemLib source: {source} isn't a folder's full path")
-        if not (folder / "src" / "lemlib").is_dir() or not (folder / "include" / "lemlib").is_dir():
+        checkout = (folder / "src" / "lemlib").is_dir() and (folder / "include" / "lemlib").is_dir()
+        if there and not checkout:
             raise PreferenceError(
                 f"LemLib source: {source} isn't a LemLib checkout (it has no src/lemlib and "
                 "include/lemlib)"
@@ -175,8 +180,10 @@ class Preferences:
 
     def save(self, values: Mapping[str, str]) -> None:
         """Check, keep and apply the user's settings (raises PreferenceError, saving none,
-        if one can't be)."""
-        checked = check(values)
+        if one can't be). Those the environment set aren't used, and the page sends them as
+        they're saved, unseen: what one names may have gone, and that saves the rest all the
+        same."""
+        checked = check(values, unused=self.fixed)
         write(checked)
         self.saved = checked
         self.apply()
