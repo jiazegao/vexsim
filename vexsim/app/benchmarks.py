@@ -339,7 +339,7 @@ def read_bench_folder(folder: Path, root: Path) -> dict:
     seeds = sorted({row["seed"] for row in rows})
     first, count = (seeds[0] if seeds else 0), len(seeds)
     settings = run.settings
-    scenario = _scenario_of(settings, workspace, combos)
+    scenario = _scenario_of(settings, workspace)
     worst = []
     for loc, ctrl in combos:
         name = worst_case_name(loc, ctrl)
@@ -394,7 +394,7 @@ def read_bench_folder(folder: Path, root: Path) -> dict:
     }
 
 
-def _scenario_of(settings: dict, workspace: Workspace, combos: list[tuple[str, str]]) -> dict:
+def _scenario_of(settings: dict, workspace: Workspace) -> dict:
     """The scenario a benchmark ran, described (``describe_scenario``), where bench.json
     names one the workspace has (its path as the command was given it, from the folder
     the command ran in: the workspace's, mostly); else what bench.json and the trials say."""
