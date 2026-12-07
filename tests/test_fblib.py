@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 
+from vexsim.algorithms.control.trajectory import path_poses
 from vexsim.algorithms.localization.base import Pose
 from vexsim.app.autons import FBLIB_HEADER, GENERATED, export
 from vexsim.app.launch import read_configurations
@@ -374,7 +375,7 @@ def test_its_sample_route_runs_step_by_step(sample):
     assert checked.ok and not checked.issues, checked.issues
     route = checked.route
     assert route.library == "fblib" and len(route.steps) == 12
-    assert route.steps[-1].kind == "move_ramsete" and len(checked.paths[11]) > 20
+    assert route.steps[-1].kind == "move_through" and route.steps[-1].points == [(40, 29), (38, 38)]
     assert sample["error"] is None and sample["started"] and sample["finished"]
     steps = sample["steps"]
     # every step ended, in order, well inside the autonomous period
@@ -396,7 +397,7 @@ def test_its_sample_route_runs_step_by_step(sample):
     # it scores on the alliance base at (47, 23.5), and ends where its path does, (38, 38)
     base = steps[9]["pose"]
     assert steps[9]["kind"] == "move_to_point" and math.hypot(base[0] - 47, base[1] - 23.5) < 3
-    assert steps[-1]["kind"] == "move_ramsete" and math.hypot(last[0] - 38, last[1] - 38) < 3
+    assert steps[-1]["kind"] == "move_through" and math.hypot(last[0] - 38, last[1] - 38) < 3
     assert len(sample["path"]) > 200 and sample["path"][0][1:3] == [57.0, 6.75]
 
 
@@ -489,8 +490,8 @@ def test_a_route_exports_as_a_routine_its_selector_runs(tmp_path, in_cache, samp
         assert row["ended_s"] == pytest.approx(step["ended_s"], abs=0.05)
 
 
-# A path for FBLib's RAMSETE, with what the simulated robot needs to settle on its end: a
-# gentler stop than FBLib's 100 in/s^2, harder steering, and tolerances it can meet
+# A path through two points, steered harder than FBLib's default for this robot's reluctant
+# turns, and with a tolerance it meets where it comes off a bend
 A_PATH = """\
 version: 1
 name: A path
@@ -499,21 +500,21 @@ robot: ../sim/robot.yaml
 field: ../sim/field.yaml
 start: [48, -40, 270]
 steps:
-  - {move_ramsete: [[24, -28], [0, -44]], timeout: 5000, max_speed: 90, max_accel: 50, b_bar: 4,
-     tolerance: 2, heading_tolerance: 5}
+  - {move_through: [[24, -28], [0, -44]], timeout: 5000, max_speed: 90, b_bar: 4, tolerance: 2}
   - {turn_to_heading: 0, timeout: 1000}
 """
 PATH_CALL = (
-    "::robot::chassis.moveRAMSETE(a_path_path_1, 5000, {.bBar = 4, .maxSpeed = 90, "
-    ".targetTolerance = 2, .headingTolerance = 5, .maxAccel = 50});"
+    "::robot::chassis.moveThrough({{24, -28}, {0, -44}}, 5000, {.bBar = 4, .maxSpeed = 90, "
+    ".targetTolerance = 2});"
 )
 
 
-def test_a_path_is_written_out_and_fblibs_ramsete_follows_it(tmp_path, in_cache):
-    """FBLib's moveRAMSETE takes the poses of a path. A route's move_ramsete step names the
-    points its path goes through: vexsim writes the path out (app/routeplan.py), the route's
-    run follows those poses, FBLib's dry run of them is the plan, and the export writes the
-    same poses above the routine, which follows them from the selector."""
+def test_fblib_makes_a_steps_path_where_the_robot_is_and_follows_it(tmp_path, in_cache):
+    """A route's move_through step names the points its path goes through. FBLib makes the
+    path when the motion starts, from where the robot is then (Chassis::moveThrough), and
+    follows it with RAMSETE: the route's run, FBLib's dry run of it (the plan) and the
+    exported routine all make that one call. The path is the curve the maker draws
+    (trajectory.path_poses, which FBLib's own tests hold its pathThrough to)."""
     project = tmp_path / "FBLib"
     skip = shutil.ignore_patterns(".git", "bin", ".d", "firmware", "tests", "build")
     shutil.copytree(FBLIB, project, ignore=skip)
@@ -521,8 +522,11 @@ def test_a_path_is_written_out_and_fblibs_ramsete_follows_it(tmp_path, in_cache)
     route.write_text(A_PATH)
     checked = load_route(route)
     assert checked.ok and not checked.issues, checked.issues
-    poses = checked.paths[0]
-    assert poses[0] == (48.0, -40.0, 3.1416) and poses[-1][:2] == (0.0, -44.0)
+    # the curve from the start, facing 270 (-x), through the points
+    poses = path_poses(48.0, -40.0, math.radians(90 - 270), [(24.0, -28.0), (0.0, -44.0)])
+    end_heading = (90 - math.degrees(poses[-1][2])) % 360
+    assert poses[-1][:2] == pytest.approx((0.0, -44.0))
+    assert end_heading == pytest.approx(236.31, abs=0.01)
 
     def off_the_path(x: float, y: float) -> float:
         return min(math.hypot(x - px, y - py) for px, py, _ in poses)
@@ -531,13 +535,13 @@ def test_a_path_is_written_out_and_fblibs_ramsete_follows_it(tmp_path, in_cache)
         ran = run_route(route, noise="ideal", log=None)
         assert ran["error"] is None and ran["finished"], ran["error"]
         step, plan = ran["steps"][0], ran["plan"]["steps"][0]
-        # FBLib's own dry run of the poses settles on the path's end, the way it goes there
+        # FBLib's own dry run settles on the path's end, the way it goes there, along the curve
         assert plan["result"] == "settled"
         assert math.hypot(plan["pose"][0], plan["pose"][1] + 44) < 2.05
-        assert abs(plan["pose"][2] - 236.31) < 5.05
+        assert abs(plan["pose"][2] - 236.31) < 2.05
         assert max(off_the_path(x, y) for x, y in ran["plan"]["path"][:-40]) < 1.5
         # the simulated robot follows it (wide of it in its tightest bend) to its end
-        assert step["result"] in ("settled", "stopped", "stalled", "timeout")
+        assert step["result"] == "settled"
         assert math.hypot(step["pose"][0], step["pose"][1] + 44) < 4
         driven = [(x, y) for t, x, y, _ in ran["path"] if t <= step["ended_s"]]
         assert max(off_the_path(x, y) for x, y in driven) < 4
@@ -545,9 +549,8 @@ def test_a_path_is_written_out_and_fblibs_ramsete_follows_it(tmp_path, in_cache)
         done = export(project)
         assert ("a_path", "routes/a_path.yaml") in [(r.name, r.route) for r in done.routines]
         source = (project / GENERATED).read_text()
-        assert "static const std::vector<FBLIB::Pose> a_path_path_1 = {" in source
-        assert "    {48.00f, -40.00f, 3.1416f}, {" in source
         assert "    " + PATH_CALL in source.splitlines()
+        assert "std::vector" not in source  # (no poses written out: the points are the call's)
 
         given = route_defaults(str(route))
         spec = RunSpec(
@@ -562,16 +565,15 @@ def test_a_path_is_written_out_and_fblibs_ramsete_follows_it(tmp_path, in_cache)
         finally:
             sim.close()
     rows = sim.motions.rows()
-    assert [row["name"] for row in rows] == ["moveRAMSETE", "turnToHeading"]
-    # FBLib aims a path at its last pose, the way it goes there: the route's step, as written out
+    assert [row["name"] for row in rows] == ["moveThrough", "turnToHeading"]
+    # FBLib aims at the path's last pose, the way the path goes there: made on the robot,
+    # from the pose the routine set, it is the curve above
     target = rows[0]["target"]
-    assert (target["x"], target["y"]) == (0.0, -44.0)
-    assert target["theta"] == pytest.approx(236.31, abs=0.01)
-    assert (target["tolerance_in"], target["tolerance_deg"]) == (2.0, 5.0)
-    # and the routine drives the route's path: the two runs are within an inch of each other
-    # all the way (how the motion ends, once it is by the path's end, is another matter: a
-    # few ms decide between "settled", "stopped" and "stalled")
-    assert rows[0]["error_in"] < 4
+    assert (target["x"], target["y"]) == pytest.approx((0.0, -44.0), abs=0.01)
+    assert target["theta"] == pytest.approx(236.31, abs=0.05)
+    assert (target["tolerance_in"], target["tolerance_deg"]) == (2.0, 2.0)
+    # and the routine drives as the route did: both settle on the path's end
+    assert rows[0]["result"] == "settled" and rows[0]["error_in"] < 4
     x, y = rows[0]["pose"][:2]
     assert math.hypot(x - step["pose"][0], y - step["pose"][1]) < 2
 

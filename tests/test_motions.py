@@ -17,7 +17,7 @@ import pytest
 from tests.conftest import ROOT
 from tests.test_autons import where_it_drove
 from tests.test_routes import HEAD, route_file, team_project
-from vexsim.algorithms.control.trajectory import Limits, plan_arc, plan_path
+from vexsim.algorithms.control.trajectory import Limits, path_poses, plan_arc, plan_path
 from vexsim.app.autons import GENERATED, LIBRARY, export, plan_export
 from vexsim.app.routes import (
     label,
@@ -51,6 +51,29 @@ PATHS = [  # x, y, heading, points, forwards, end heading, speed
     (-48.0, -24.0, 0.3, [(0.0, -24.0), (24.0, 0.0), (24.0, 24.0)], True, math.pi, 40.0),
     (0.0, 0.0, 0.0, [(0.0, 0.0), (36.0, 0.0), (36.0, 0.0)], True, None, 64.1),  # repeats
 ]
+
+
+def test_a_path_as_poses_is_the_one_fblib_makes():
+    """``path_poses``: the path the maker draws through an FBLib route's ``move_through``
+    points, as poses half an inch apart. FBLib's ``pathThrough`` is its port to C++, and
+    FBLib's own tests hold it to these same numbers (tests/test_ramsete.cpp,
+    ``PathThrough_IsTheCurveVexsimDraws``): the path a route drives is the one its plan
+    shows only while both sides keep them."""
+    poses = path_poses(0.0, 0.0, 0.0, [(24.0, 12.0), (48.0, 0.0)])
+    assert len(poses) == 110
+    for index, expected in {
+        0: (0.0, 0.0, 0.0), 1: (0.4995, 0.0125, 0.04956), 20: (9.1502, 3.6106, 0.61016),
+        50: (21.686, 11.6798, 0.26279), 80: (35.7166, 7.6761, -0.55417),
+        109: (48.0, 0.0, -0.46365),
+    }.items():  # fmt: skip
+        assert poses[index] == pytest.approx(expected, abs=5e-4), index
+    # ending at a heading (straight down the field), and from a pose facing -x
+    bent = path_poses(0.0, 0.0, 0.0, [(24.0, 12.0), (48.0, 0.0)], end_heading=-math.pi / 2)
+    assert len(bent) == 114 and bent[60][:2] == pytest.approx((26.6508, 11.9031), abs=5e-4)
+    assert bent[-1][2] == pytest.approx(-math.pi / 2, abs=5e-4)
+    left = path_poses(47.0, 23.5, math.pi, [(40.0, 29.0), (38.0, 38.0)])
+    assert len(left) == 38 and left[10][:2] == pytest.approx((42.6145, 25.6588), abs=5e-4)
+    assert math.remainder(left[10][2] + 3.9138, math.tau) == pytest.approx(0.0, abs=5e-4)
 
 
 def test_the_cpp_plans_as_the_python_does(cache_dir, tmp_path):

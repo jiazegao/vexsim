@@ -34,7 +34,7 @@ export function stepOptions(listed: readonly RouteFunctionInfo[], more: readonly
   const options: StepOption[] = motionsOf(library).map((kind) => {
     const info = motionInfo(kind, library)!;
     const group = info.own ? "vexsim" : LIBRARY_TITLE[library];
-    return { id: kind, kind, title: info.title, detail: info.call, group, words: [info.title, kind, info.call, group] };
+    return { id: kind, kind, title: info.title, detail: info.call, group, words: [info.title, kind, info.call, group, ...(info.words ?? [])] };
   });
   for (const [kind, title, lemlib, fblib] of PAUSES) {
     const call = library === "fblib" ? fblib : lemlib;

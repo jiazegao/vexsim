@@ -49,6 +49,8 @@ FBLIB_NEEDS = (
     ("include/FBLib/Simulator.hpp", "runRoute"),
     ("include/FBLib/Chassis.hpp", "lastMotionId"),
 )
+# A step that a newer FBLib alone can make: where its call is declared, and its name
+FBLIB_STEP_NEEDS = {"move_through": ("include/FBLib/Chassis.hpp", "moveThrough")}
 HEADER_SUFFIXES = (".h", ".hpp", ".hh", ".hxx")
 _NAME = re.compile(r"[A-Za-z_]\w*")
 
@@ -71,6 +73,22 @@ def project_library(project: str | Path) -> str | None:
     except BuildError:
         pass
     return "fblib" if uses_fblib(project) else None
+
+
+def step_missing(project: str | Path, library: str, kind: str) -> str | None:
+    """Why ``project``'s library can't make a step of ``kind``; None if it can."""
+    need = FBLIB_STEP_NEEDS.get(kind) if library == "fblib" else None
+    if need is None:
+        return None
+    header, name = need
+    path = Path(project) / header
+    text = path.read_text(encoding="utf-8", errors="replace") if path.is_file() else ""
+    if name in text:
+        return None
+    return (
+        f"{Path(project).name}'s FBLib is from before it had {name}() (its {header} has none): "
+        "this step needs a newer FBLib"
+    )
 
 
 def library_missing(project: str | Path, library: str) -> str | None:

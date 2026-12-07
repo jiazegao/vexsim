@@ -19,7 +19,7 @@ const RUN_DELAY_MS = 600; // after the last edit: then the route runs headless
 // The motions a click on the field adds a step of, there: LemLib's (and vexsim's own), FBLib's
 const FIELD_TOOLS: Record<Library, readonly Motion[]> = {
   lemlib: ["move_to_point", "move_to_pose", "turn_to_point", "swing_to_point", "ramsete"],
-  fblib: ["move_to_point", "move_boomerang", "move_arc", "move_ramsete", "turn_to_point"],
+  fblib: ["move_to_point", "move_boomerang", "move_arc", "move_through", "turn_to_point"],
 };
 
 interface Checked {
@@ -826,8 +826,10 @@ const LABELS: Record<string, string> = {
   zeta: "Damping ζ",
   lookahead: "Lookahead",
   max_accel: "Max accel",
+  settle_push: "Push at rest",
+  approach: "Approach",
 };
-const UNITS: Record<string, string> = { heading_tolerance: "°", offset: "° clockwise", early_exit: "in", lookahead: "in", max_accel: "in/s²" };
+const UNITS: Record<string, string> = { heading_tolerance: "°", offset: "° clockwise", early_exit: "in", lookahead: "in", max_accel: "in/s²", settle_push: "a second", approach: "in" };
 
 /** What an FBLib route's run says of FBLib's own plan of it, for the line under the field. */
 function planNote(run: RouteRun, library: Library): string {

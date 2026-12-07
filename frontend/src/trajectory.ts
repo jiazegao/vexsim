@@ -150,8 +150,8 @@ export function planPath(x: number, y: number, heading: number, points: readonly
 
 /** The same path (driven forwards) as the points it goes through, about a quarter inch
  * apart, each with the way the path goes there (radians counter-clockwise from +x): what a
- * path that's followed as it's drawn is, whatever speed it's driven at (FBLib's moveRAMSETE
- * takes poses along it: vexsim/app/routeplan.py). */
+ * path that's followed as it's drawn is, whatever speed it's driven at (the curve FBLib's
+ * pathThrough makes for moveThrough). */
 export function pathPoints(x: number, y: number, heading: number, points: readonly (readonly [number, number])[], endHeading: number | null): { x: number; y: number; heading: number; s: number }[] {
   return pathSamples(x, y, heading, points, true, endHeading).map(({ x, y, heading, s }) => ({ x, y, heading, s }));
 }

@@ -102,13 +102,13 @@ const char* run_step(const Step& s, FBLIB::Chassis& c, bool plan) {
 		set(s, "lead", p.lead);
 		set(s, "lead_decay", p.leadDecay);
 		c.moveBoomerang(number(0), number(1), number(2), number(3), p, go_on);
-	} else if (s.kind == "move_ramsete") {
-		// the path written out (app/routeplan.py): x y theta for each pose, then the timeout;
-		// read as the floats an export's literals are
-		if (s.words.size() < 4 || s.words.size() % 3 != 1) return "its path isn't written out as poses";
-		std::vector<FBLIB::Pose> path;
-		auto word = [&s](std::size_t i) { return std::strtof(s.words[i].c_str(), nullptr); };
-		for (std::size_t k = 0; k + 3 < s.words.size(); k += 3) path.push_back({word(k), word(k + 1), word(k + 2)});
+	} else if (s.kind == "move_through") {
+#ifdef FBLIB_MOVE_THROUGH
+		// x1 y1 x2 y2... timeout: the points its path goes through, which FBLib makes from where
+		// the robot is when the motion starts
+		if (s.words.size() < 3 || s.words.size() % 2 != 1) return "its points aren't pairs of numbers";
+		std::vector<FBLIB::Pose> points;
+		for (std::size_t k = 0; k + 2 < s.words.size(); k += 2) points.push_back({number(k), number(k + 1), 0.0f});
 		FBLIB::RAMSETEParams p;
 		set(s, "b_bar", p.bBar);
 		set(s, "zeta", p.zeta);
@@ -117,7 +117,18 @@ const char* run_step(const Step& s, FBLIB::Chassis& c, bool plan) {
 		set(s, "lookahead", p.lookaheadDist);
 		set(s, "velocity_profile", p.useVelocityProfile);
 		set(s, "max_accel", p.maxAccel);
-		c.moveRAMSETE(path, number(s.words.size() - 1), p, go_on);
+		set(s, "settle_push", p.settlePush);
+#ifdef FBLIB_RAMSETE_APPROACH
+		set(s, "approach", p.approachDist);
+#else
+		if (s.option("approach")) return "this project's FBLib is from before a path had an approach";
+#endif
+		FBLIB::PathParams path;
+		set(s, "end_heading", path.endHeading);
+		c.moveThrough(points, number(s.words.size() - 1), p, path, go_on);
+#else
+		return "this project's FBLib is from before it had Chassis::moveThrough()";
+#endif
 	} else {
 		return "this runner doesn't know that kind of step";
 	}

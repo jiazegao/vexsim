@@ -534,7 +534,7 @@ export function RouteField(props: {
     <div className="diagram route-field" ref={box} data-testid="route-field">
       <canvas ref={canvas} tabIndex={0} aria-label="The route on its field: drag the start, and the selected step's target, heading or points" data-testid="route-canvas" />
       <div className="readout-tip" ref={readout} hidden aria-live="polite" data-testid="route-drag-readout" />
-      {p.tool && <div className="hint">Click the field to add {p.tool === "ramsete" || p.tool === "move_ramsete" ? "a RAMSETE path to" : (p.toolTitle ?? p.tool).toLowerCase()} there (Esc: done)</div>}
+      {p.tool && <div className="hint">Click the field to add {p.tool === "ramsete" ? "a RAMSETE path to" : p.tool === "move_through" ? "a path to" : (p.toolTitle ?? p.tool).toLowerCase()} there (Esc: done)</div>}
       {!p.preview && <div className="hint">The robot or field doesn't read: fix the route's robot and field</div>}
     </div>
   );

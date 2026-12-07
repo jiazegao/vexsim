@@ -5,7 +5,7 @@ import { FBLIB, FBLIB_URL, TOKEN } from "../playwright.config";
 
 // FBLib (github.com/jiazegao/FBLib, a PROS library with its own motions, localization and
 // selector: docs/fblib.md) in the app, on FBLib's own folder: the autonomous maker with
-// FBLib's motions and a RAMSETE path, a run's motions and its program's settings, a sweep's
+// FBLib's motions and a path through points, a run's motions and its program's settings, a sweep's
 // ranking and steps. FBLib is another repository, so these run where VEXSIM_FBLIB_DIR names
 // a checkout of it (examples/scripts/fetch_fblib.py gets the commit vexsim is kept in step
 // with; CI's Browser app job does that), and are skipped elsewhere.
@@ -46,7 +46,7 @@ test.afterEach(async ({ page }) => {
   }
 });
 
-test("draws a route of FBLib's motions with a RAMSETE path, runs it against FBLib's own plan, and says what its export writes", async ({ page }) => {
+test("draws a route of FBLib's motions with a path through points, runs it against FBLib's own plan, and says what its export writes", async ({ page }) => {
   test.setTimeout(BUILD + 240_000);
   try {
     // New route…: in FBLib's project (the folder itself), where a route's motions are FBLib's
@@ -66,24 +66,24 @@ test("draws a route of FBLib's motions with a RAMSETE path, runs it against FBLi
     await expect(editor.getByTestId("route-start-theta")).toHaveValue("270");
 
     // the field's tools are FBLib's: a path where the field is clicked, from where the robot is
-    await expect(editor.locator("[data-testid^='tool-']")).toHaveText(["Select", "Move to a point", "Boomerang to a pose", "Arc to a point", "RAMSETE path", "Turn to face a point"]);
-    await editor.getByTestId("tool-move_ramsete").click();
+    await expect(editor.locator("[data-testid^='tool-']")).toHaveText(["Select", "Move to a point", "Boomerang to a pose", "Arc to a point", "Path through points", "Turn to face a point"]);
+    await editor.getByTestId("tool-move_through").click();
     const canvas = editor.getByTestId("route-canvas");
     await page.mouse.click(...(await onField(canvas, 24, -28)));
     await expect(steps).toHaveCount(1);
     await editor.getByTestId("tool-select").click();
-    await expect(steps.locator(".step-label")).toHaveText(["RAMSETE path through (24, -28)"]);
+    await expect(steps.locator(".step-label")).toHaveText(["Path through (24, -28)"]);
     // another point, and where it goes; then the first one dragged
     await editor.getByTestId("step-0-add-point").click();
     await setBox(editor, "step-0-point-1-x", "0");
     await setBox(editor, "step-0-point-1-y", "-44");
-    await expect(steps.locator(".step-label")).toHaveText(["RAMSETE path through (24, -28), (0, -44)"]);
+    await expect(steps.locator(".step-label")).toHaveText(["Path through (24, -28), (0, -44)"]);
     await page.mouse.move(...(await onField(canvas, 24, -28)));
     await page.mouse.down();
     await page.mouse.move(...(await onField(canvas, 24, -30)), { steps: 6 });
     await expect(editor.getByTestId("route-drag-readout")).toHaveText("step 1, point 1: (24, -30)");
     await page.mouse.up();
-    await expect(steps.locator(".step-label")).toHaveText(["RAMSETE path through (24, -30), (0, -44)"]);
+    await expect(steps.locator(".step-label")).toHaveText(["Path through (24, -30), (0, -44)"]);
     // its plan ends where the path does, the way its last stretch goes
     await expect(steps.nth(0)).toHaveAttribute("data-planned", /^0\.00,-44\.00,239\.7/);
 
@@ -111,18 +111,19 @@ test("draws a route of FBLib's motions with a RAMSETE path, runs it against FBLi
     await expect(editor.getByTestId("route-notice")).toHaveText("Saved.");
     const text = readFileSync(resolve(FBLIB, ROUTE), "utf-8");
     expect(text).toContain("library: fblib");
-    expect(text).toContain("  - {move_ramsete: [[24, -30], [0, -44]], timeout: ");
+    expect(text).toContain("  - {move_through: [[24, -30], [0, -44]], timeout: ");
     expect(text).toContain("max_speed: 90, max_accel: 50, b_bar: 4, tolerance: 2, heading_tolerance: 5}"); // in the order set
 
-    // Export…: what it would write (and nothing written): the routine, its path as poses
+    // Export…: what it would write (and nothing written): the routine, its path as FBLib's
+    // call through its points (FBLib makes the path where the robot is when it gets there)
     await editor.getByTestId("export").click();
     const exported = page.getByTestId("export-dialog");
     await expect(exported.getByTestId("export-routines")).toContainText("e2e_path()");
     const source = exported.getByTestId("export-file-src/vexsim_autons.cpp");
     await expect(source).toHaveAttribute("data-state", "changed");
     await source.locator("summary").click();
-    await expect(source).toContainText("static const std::vector<FBLIB::Pose> e2e_path_path_1 = {");
-    await expect(source).toContainText("::robot::chassis.moveRAMSETE(e2e_path_path_1, ");
+    await expect(source).toContainText("::robot::chassis.moveThrough({{24, -30}, {0, -44}}, ");
+    await expect(source).toContainText("{.bBar = 4, .maxSpeed = 90, .targetTolerance = 2, .headingTolerance = 5, .maxAccel = 50});");
     await expect(source).toContainText('selector.registerAuton("E2E path", e2e_path);');
     await expect(exported.getByTestId("export-file-include/vexsim_autons.hpp")).toHaveAttribute("data-state", "changed");
     await exported.getByRole("button", { name: "Cancel" }).click();
