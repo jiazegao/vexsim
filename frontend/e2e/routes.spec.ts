@@ -494,6 +494,21 @@ test("keeps this computer's toolchain: a compiler checked before it's saved, the
     await page.getByTestId("doctor").click(); // the check checks it, and finds it
     await expect(page.getByTestId("doctor-lines").locator("li.ok").first()).toContainText("compiler", { timeout: 120_000 });
 
+    // LemLib's source must be a LemLib checkout, the PROS CLI a program that's there
+    await card.getByTestId("pref-lemlib_source").fill(WORKSPACE);
+    await card.getByTestId("pref-save").click();
+    await expect(card.getByTestId("pref-notice")).toContainText("isn't a LemLib checkout");
+    await card.getByTestId("pref-lemlib_source").fill("");
+    await card.getByTestId("pref-pros").fill("no-such-pros");
+    await card.getByTestId("pref-save").click();
+    await expect(card.getByTestId("pref-notice")).toContainText("Not saved: PROS CLI: no-such-pros isn't a program on PATH or a file");
+    await card.getByRole("button", { name: "Revert" }).click(); // back to what's saved
+    await expect(card.getByTestId("pref-pros")).toHaveValue("");
+    await card.getByTestId("pref-lemlib_version").fill("0.5.6");
+    await card.getByTestId("pref-save").click();
+    await expect(card.getByTestId("pref-notice")).toHaveText("Saved: the builds, runs and jobs started from now on use them.");
+    expect((await (await page.request.get("/api/preferences")).json()).saved).toMatchObject({ cxx: "g++", step: "python", lemlib_version: "0.5.6", pros: "" });
+
     // a build with two parallel compiles (vexsim build --jobs 2); a number that isn't one says so
     await build.getByTestId("build-jobs").fill("2");
     const asked = nextJob(page);
