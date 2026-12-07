@@ -332,8 +332,17 @@ class UIServer:
                 title = f"Plan the calibration session: {target.name}"
             else:
                 title = f"Plan and write the calibration program: {target.name}"
-            # (one plan of a folder at a time, the program's or its own)
-            return self.jobs.submit(kind, params, title=title, key=f"calibration_plan:{target}")
+            # One plan of a folder at a time, the program's or its own: the same job asked for
+            # again is joined, and the other kind waits for it
+            job = self.jobs.submit(kind, params, title=title, key=f"calibration_plan:{target}")
+            if job.kind != kind:
+                raise ValueError(
+                    f"a plan of {request.folder} is being made (Plan only): wait for it to end"
+                    if job.kind == "calibration_plan"
+                    else f"the calibration program is being written into {request.folder}: "
+                    "wait for it to end"
+                )
+            return job
         if kind == "calibration_practice":
             session = folder(request.session)
             params.update(

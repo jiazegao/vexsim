@@ -361,6 +361,30 @@ def test_the_programs_refusals_name_the_folder_as_the_page_does(tmp_path):
         check_folder(folder, force=True, name="calibration/team")
 
 
+def test_a_folders_plan_and_its_program_wait_for_each_other(client, workspace):
+    """One plan of a folder at a time: the program asked for while its plan alone is being
+    made is refused, not answered with the plan's job (which writes no program); and the plan
+    asked for while the program is being written."""
+    jobs = []
+    try:
+        for kind, other, says in (
+            ("calibration_plan", "calibration_program", "a plan of calibration/a is being made"),
+            ("calibration_program", "calibration_plan", "being written into calibration/b"),
+        ):
+            request = {"robot": ROBOT, "field": FIELD, "workers": 1}
+            request["folder"] = "calibration/a" if kind == "calibration_plan" else "calibration/b"
+            started = client.post("/api/jobs", json={"kind": kind, **request})
+            assert started.status_code == 200, started.text
+            jobs.append(started.json()["id"])
+            refused = client.post("/api/jobs", json={"kind": other, **request})
+            assert refused.status_code == 422 and says in refused.json()["detail"], refused.text
+            again = client.post("/api/jobs", json={"kind": kind, **request})
+            assert again.json()["id"] == jobs[-1]  # (the same, asked again: joined)
+    finally:
+        for job in jobs:
+            client.delete(f"/api/jobs/{job}")
+
+
 # --- logs from the card -----------------------------------------------------------------------
 
 
