@@ -109,6 +109,13 @@ export function poseErrorText(run: RunRecord): string | null {
   return `Its code's pose was off by ${fixed(e.mean_in, 2)} in on average, ${at}, ${fixed(e.final_in, 2)} in at the end; its heading by ${fixed(e.mean_deg, 2)}° on average, ${fixed(e.max_deg, 1)}° at most`;
 }
 
+/** What `vexsim run --headless` prints of a run that the line under its timeline leaves out:
+ * how far its code's pose was off, all told, and what it assumed of what nobody has measured.
+ * Under the timeline, and in the Readings where the window is too short for it there. */
+export function runFacts(run: RunRecord): string[] {
+  return [poseErrorText(run), assumed(run)].filter((fact): fact is string => !!fact).map((fact) => `${fact}.`);
+}
+
 /** What hovering over a run in the history says: its command, how far its code's pose was
  * off, what made it, what it assumed, what a click does. */
 export function runTitle(run: RunRecord): string {

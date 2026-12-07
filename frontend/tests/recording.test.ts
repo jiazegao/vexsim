@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { RunRecord } from "../src/protocol";
-import { runFacts } from "../src/components/Timeline";
-import { madeBy, poseErrorText, runTitle } from "../src/recording";
+import { madeBy, poseErrorText, runFacts, runTitle } from "../src/recording";
 
 const RUN = {
   id: "20261125-120000-ab12",
@@ -38,7 +37,7 @@ describe("what a run's record says, as `vexsim run --headless` prints it", () =>
     expect(poseErrorText({ ...RUN, pose_error: null })).toBeNull(); // its code reported no pose
   });
 
-  it("is under the timeline, with what the run assumed, and in what hovering over it says", () => {
+  it("is under the timeline (or in the Readings), with what the run assumed, and in what hovering over it says", () => {
     const assumes = { "motor.zero_voltage": "brake", "motor.hold_target": "where it was told to hold" };
     expect(runFacts({ ...RUN, pose_error: error, assumes })).toEqual([
       `${poseErrorText({ ...RUN, pose_error: error })}.`,

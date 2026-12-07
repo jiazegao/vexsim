@@ -954,6 +954,16 @@ label.keyrow {
   text-align: right;
 }
 
+/* what the line under a recorded run's timeline says of the whole run: here only where the
+   window is too short for that line (max-height: 800px, below) */
+.readout .whole-run {
+  display: none;
+}
+
+.readout .whole-run p {
+  margin: 0 0 4px;
+}
+
 .motors {
   width: 100%;
   border-collapse: collapse;
@@ -3692,6 +3702,10 @@ section.console.folded .editor {
   .timeline-row.secondary .muted,
   .timeline-row.facts {
     display: none;
+  }
+
+  .readout .whole-run {
+    display: block; /* (the line under the timeline, left out above) */
   }
 
   .lines {

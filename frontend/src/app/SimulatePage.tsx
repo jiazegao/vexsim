@@ -217,7 +217,7 @@ export function SimulatePage(props: {
           )}
         </div>
         <div className="readout-slot" hidden={!readoutOpen}>
-          <Readout source={source} driving={driving} scripted={scripted} gamepad={gamepad} onScreen={onScreen} onInput={setOnScreen} />
+          <Readout source={source} run={recording?.run ?? null} driving={driving} scripted={scripted} gamepad={gamepad} onScreen={onScreen} onInput={setOnScreen} />
         </div>
       </div>
       <ConsolePanel

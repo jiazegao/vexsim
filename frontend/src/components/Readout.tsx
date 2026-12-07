@@ -1,6 +1,8 @@
 import type { ControllerInput } from "../controller";
 import { usePlayhead } from "../playhead";
 import { fixed, lemlibTheta, poseError } from "../pose";
+import type { RunRecord } from "../protocol";
+import { runFacts } from "../recording";
 import { ControllerPad } from "./ControllerPad";
 import type { FieldSource } from "./FieldView";
 
@@ -23,9 +25,11 @@ function PoseRows(props: { pose: readonly [number, number, number] }) {
 }
 
 /** The readings of what the field shows: the live run's latest, or a recorded run's at the
- * playhead. */
+ * playhead (and in a window too short for the line under its timeline, what that says of the
+ * whole run). */
 export function Readout(props: {
   source: FieldSource;
+  run?: RunRecord | null; // the recorded run on the field, if it's one
   driving: boolean; // the controller takes your input now
   scripted: boolean; // a recorded input file drives instead
   gamepad: string | null;
@@ -33,6 +37,7 @@ export function Readout(props: {
   onInput: (input: ControllerInput) => void;
 }) {
   const { source } = props;
+  const facts = source.kind === "recording" && props.run ? runFacts(props.run) : [];
   usePlayhead(source.kind === "recording" ? source.playhead : null);
   const frame =
     source.kind === "live" ? source.store.frame : source.kind === "recording" ? source.playback.frameAt(source.playhead.t) : null;
@@ -95,6 +100,17 @@ export function Readout(props: {
           <p className="muted small">No estimate yet: the code hasn't reported a pose.</p>
         )}
       </section>
+      {facts.length > 0 && (
+        // (under the timeline where the window has room for it: here where it hasn't)
+        <section className="whole-run" data-testid="readout-run">
+          <h3>The whole run</h3>
+          {facts.map((fact) => (
+            <p key={fact} className="small">
+              {fact}
+            </p>
+          ))}
+        </section>
+      )}
       {driverMode && controller}
       {frame.motors.length > 0 && (
         <section>

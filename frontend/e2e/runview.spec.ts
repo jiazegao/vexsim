@@ -106,8 +106,17 @@ test("says what `vexsim run --headless` prints of a run: the autonomous period o
 
   // under the timeline: the robot code's pose against the truth, all told, and what it assumed
   const facts = page.getByTestId("run-facts");
+  await expect(facts).toBeVisible();
   await expect(facts).toContainText(/Its code's pose was off by \d+\.\d\d in on average, \d+\.\d\d in at most \(at \d+\.\d s\), \d+\.\d\d in at the end; its heading by \d+\.\d\d° on average, \d+\.\d° at most\./);
   await expect(facts).toContainText(/Assuming motor\.zero_voltage: .*, motor\.hold_target: .* \(not measured on a robot\)\./);
+  const whole = page.getByTestId("readout-run");
+  await expect(whole).toBeHidden(); // (said once: under the timeline)
+  // a window too short for that line under the timeline: the Readings say it instead
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await expect(facts).toBeHidden();
+  await expect(whole).toBeVisible();
+  await expect(whole.locator("p")).toHaveText([(await facts.locator("span").first().textContent())!, (await facts.locator("span").last().textContent())!]);
+  await page.setViewportSize({ width: 1280, height: 860 });
   // and hovering over the run in the list says it too
   const run = await newestRun(page);
   await page.getByTestId("tab-runs").click();
