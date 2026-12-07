@@ -1178,3 +1178,54 @@ def test_an_fblib_route_is_read_from_the_motions_its_library_reports():
     assert record.planned and record.plan_steps[1].seconds == 0.85
     assert record.plan_steps[2].result is None
     assert record.plan_path == [(0.0, 0.0), (6.0, 0.02), (12.5, 0.05), (23.9, 0.1)]
+
+
+def test_the_apps_run_of_a_route_builds_with_its_library_and_is_checked_as_vexsim_runs_is(
+    tmp_path, monkeypatch
+):
+    """A route run from the app (the run bar, the maker's Watch, Restart, a sweep trial's
+    Watch) builds as ``vexsim run --route`` does, with the runner of the route's library,
+    and once built it's refused as ``vexsim run`` refuses it (runspec.build_options and
+    build_refusal): a step calls a function no file defines; the routine picked can't be
+    switched to. Its build is a job: here one that has ended, with what a build says."""
+    from vexsim.app.jobs import Job
+    from vexsim.ui.protocol import StartSession
+    from vexsim.ui.server.state import UIServer
+
+    project = fblib_project(tmp_path)
+    route_file(project, FB_HEAD + "  - {call: robot::liftTo, args: {height: UP}}\n  - {wait: 9}\n")
+    asked: list[tuple[dict, str]] = []
+    built = {"executable": "robot_host", "routines": [], "functions_left_out": {}, "notes": []}
+
+    def submit(kind: str, params: dict, *, title: str = "", key: str | None = None) -> Job:
+        assert kind == "build"
+        asked.append((params, key))
+        return Job(f"job{len(asked)}", kind, title, params, key, state="succeeded", result=built)
+
+    def started(server: UIServer, spec: RunSpec):
+        session = server.start_session(StartSession(spec=spec))
+        assert session.state == "error", "it was started"
+        return session.message
+
+    server = UIServer(Workspace(tmp_path))
+    monkeypatch.setattr(server.jobs, "submit", submit)
+    spec = RunSpec(robot="robot.yaml", route="project/routes/test.yaml", field="field.yaml")
+    built["functions_left_out"] = {"robot::liftTo": "is declared, but nothing defines it"}
+    why = "step 1 calls robot::liftTo(), which is declared, but nothing defines it"
+    assert started(server, spec) == why
+    [(params, key)] = asked
+    assert params["route"] == ["include/robot/config.hpp"] and params["route_library"] == "fblib"
+    assert key.endswith(":route:fblib:include/robot/config.hpp")  # not a LemLib route's build
+    server.shutdown()
+
+    server = UIServer(Workspace(ROOT))
+    monkeypatch.setattr(server.jobs, "submit", submit)
+    routine = RunSpec(
+        robot="examples/robots/full_omni_6m.yaml", program="tests/cpp/routine_test", routine="beta"
+    )
+    built.update(functions_left_out={}, routines=["alpha"], notes=[])
+    assert started(server, routine) == "the build has no routine beta() to pick"
+    built["notes"] = ["beta() is defined in more than one place, so a run can't pick it"]
+    assert started(server, routine) == built["notes"][0]
+    assert "route" not in asked[-1][0]  # (a routine's build is the project's own)
+    server.shutdown()

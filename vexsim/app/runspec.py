@@ -8,7 +8,8 @@ converts to and from ``vexsim run``'s arguments, so the UI can show any run as a
 Getting a run ready takes three steps, which the CLI runs one after another and the UI
 spreads over its server, a build job and a worker process:
 1. ``check`` loads and validates the configs and finds the program (no user code runs);
-2. ``build`` compiles a PROS project (a ``Job`` in the UI);
+2. ``build`` compiles a PROS project (a ``Job`` in the UI, given the same ``build_options``,
+   its result checked by the same ``build_refusal``);
 3. ``program_factory`` and ``simulation_factory`` make the program and the simulation.
 """
 
@@ -559,30 +560,50 @@ def _overlaps(corners, box, shape, tolerance: float = 1e-4) -> bool:
     return True
 
 
+def build_options(prepared: Prepared) -> dict[str, Any]:
+    """What ``build_project`` takes for the run, besides its project: for a route, the
+    headers of the team's functions and whose motions its runner makes (the route's
+    library). The CLI's build and the app's build job both take these."""
+    route = prepared.route.route if prepared.route is not None else None
+    if route is None:
+        return {}
+    return {"route": list(route.functions), "route_library": route.library}
+
+
+def build_refusal(
+    prepared: Prepared,
+    functions_left_out: dict[str, str],
+    routines: list[str],
+    notes: list[str],
+) -> str | None:
+    """Why the run can't start on its project's build (``BuildResult``'s functions left out
+    of a route's runner, the routines it can switch to, its notes), or None if it can: a
+    step calls a function no file defines, or the routine picked can't be switched to."""
+    route = prepared.route.route if prepared.route is not None else None
+    for number, step in enumerate(route.steps if route else (), 1):
+        why = functions_left_out.get(step.function or "")
+        if why:
+            return f"step {number} calls {step.function}(), which {why}"
+    routine = prepared.spec.routine
+    if routine and routine not in routines:
+        why = next((n for n in notes if n.startswith(f"{routine}() ")), None)
+        return why or f"the build has no routine {routine}() to pick"
+    return None
+
+
 def build(prepared: Prepared, log: Callable[[str], None] | None = print) -> Path:
     """Compile the PROS project (incrementally); returns the robot host executable."""
     from vexsim.bridge.build import BuildError, build_project
 
     if prepared.project is None:
         raise ValueError("this run's program isn't a PROS project")
-    route = prepared.route.route if prepared.route is not None else None
     try:
-        result = build_project(
-            prepared.project,
-            log=log,
-            route=list(route.functions) if route else None,
-            route_library=route.library if route else "lemlib",
-        )
+        result = build_project(prepared.project, log=log, **build_options(prepared))
     except BuildError as exc:
         raise RunError(str(exc)) from None
-    for number, step in enumerate(route.steps if route else (), 1):
-        why = result.functions_left_out.get(step.function or "")
-        if why:
-            raise RunError(f"step {number} calls {step.function}(), which {why}")
-    routine = prepared.spec.routine
-    if routine and routine not in result.routines:
-        why = next((n for n in result.notes if n.startswith(f"{routine}() ")), None)
-        raise RunError(why or f"the build has no routine {routine}() to pick")
+    why = build_refusal(prepared, result.functions_left_out, result.routines, result.notes)
+    if why:
+        raise RunError(why)
     return result.executable
 
 
