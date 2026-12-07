@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { expect, type Locator, test } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "@playwright/test";
 import { TOKEN } from "../playwright.config";
 
 const WORKSPACE = resolve(import.meta.dirname, "../..");
@@ -336,4 +336,67 @@ test("exports the project's routes: the files it changes, shown first; then the 
     writeFileSync(header, original);
     if (existsSync(generated)) rmSync(generated);
   }
+});
+
+/** The next job the page starts: what it asked for. */
+async function nextJob(page: Page): Promise<Record<string, unknown>> {
+  const request = await page.waitForRequest((r) => r.url().endsWith("/api/jobs") && r.method() === "POST");
+  return request.postDataJSON() as Record<string, unknown>;
+}
+
+test("simulates a route with another seed and noise, and again on demand; shows the run step by step and as JSON, and what can't be a step", async ({ page, context }) => {
+  test.setTimeout(BUILD + 180_000);
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  const route = `${PROJECT}/routes/left_start.yaml`;
+  await page.getByTestId(`item-${route}`).click({ button: "right" });
+  await page.getByTestId(`edit-${route}`).click();
+  const editor = page.locator('[data-testid="route-editor"]:not([hidden])');
+  await expect(editor).toHaveAttribute("data-path", route);
+  const sim = editor.getByTestId("route-sim");
+  await expect(sim).toContainText("Simulated: done", { timeout: BUILD });
+
+  // step by step, as vexsim route run prints it
+  await editor.getByTestId("route-run").locator("summary").click();
+  const table = editor.getByTestId("route-run-table");
+  await expect(table.locator("thead th")).toHaveText(["#", "Step", "Started (s)", "Ended (s)", "Took (s)", "Robot (x, y, θ)", "LemLib (x, y, θ)", "How it ended"]);
+  const rows = table.locator("tbody tr");
+  await expect(rows).toHaveCount(6);
+  await expect(rows.first().locator("td").nth(1)).toHaveText("moveForward(inches=-10, timeout=800, minSpeed=1)");
+  await expect(rows.first().locator("td").nth(5)).toHaveText(/^-?\d+\.\d, -?\d+\.\d, \d+\.\d$/); // where it really was
+  await expect(rows.first().locator("td").nth(6)).toHaveText(/^-?\d+\.\d, -?\d+\.\d, \d+\.\d$/); // where LemLib put it
+  await expect(rows.nth(4).locator("td").nth(4)).toHaveText("0.100"); // the 100 ms wait
+
+  // as JSON, as vexsim route run --json prints it: copied, and saved as a file
+  await editor.getByTestId("route-run-copy").click();
+  await expect(editor.getByTestId("route-notice")).toHaveText("Copied the simulated run as JSON.");
+  const copied = JSON.parse(await page.evaluate(() => navigator.clipboard.readText()));
+  expect(copied.name).toBe("Left start");
+  expect(copied.steps).toHaveLength(6);
+  const download = page.waitForEvent("download");
+  await editor.getByTestId("route-run-save").click();
+  const saved = await download;
+  expect(saved.suggestedFilename()).toBe("left_start-run.json");
+  expect(JSON.parse(readFileSync(await saved.path(), "utf-8"))).toEqual(copied);
+
+  // another seed, then ideal sensors: each simulated at once, with them
+  let asked = nextJob(page);
+  await editor.getByTestId("route-seed").fill("3");
+  await editor.getByTestId("route-seed").press("Enter");
+  expect(await asked).toMatchObject({ kind: "route", route, seed: 3, noise: null });
+  await expect(sim).toContainText("Simulated: done", { timeout: 60_000 });
+  asked = nextJob(page);
+  await editor.getByTestId("route-noise").selectOption("ideal");
+  expect(await asked).toMatchObject({ kind: "route", route, seed: 3, noise: "ideal" });
+  await expect(sim).toContainText("Simulated: done", { timeout: 60_000 });
+  await expect(rows).toHaveCount(6);
+
+  // Simulate again: the route as it is, run afresh (after a change to the project's code, say)
+  asked = nextJob(page);
+  await editor.getByTestId("simulate-again").click();
+  expect(await asked).toMatchObject({ kind: "route", route, seed: 3, noise: "ideal" });
+  await expect(sim).toContainText("Simulated: done", { timeout: 60_000 });
+
+  // what the route's headers declare that a step can't call, and why
+  await editor.locator("details.route-headers > summary").click();
+  await expect(editor.getByTestId("route-others")).toContainText("setEffector() is overloaded (lift_control.hpp, line 36)");
 });
