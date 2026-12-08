@@ -6,3 +6,6 @@ frontend/src/protocol.ts linguist-generated=true eol=lf
 vexsim/ui/static/icons/*.png binary
 vexsim/ui/static/icons/*.ico binary
 vexsim/ui/static/icons/*.icns binary
+# What frontend/tests/analysis.test.ts compares the page's CSVs with, byte for byte: LF, as
+# tests/test_analysis_app.py writes them, on Windows too
+frontend/tests/fixtures/** text eol=lf

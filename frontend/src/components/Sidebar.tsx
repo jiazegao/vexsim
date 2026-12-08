@@ -27,7 +27,7 @@ const GROUPS: { kinds: ItemKind[]; title: string; hint: string }[] = [
 
 // What a click does on pages that take the item themselves
 const PAGE_HINTS: Record<string, Partial<Record<ItemKind, string>>> = {
-  analyze: { robot: "Click to analyze this robot" },
+  analyze: { robot: "Click to analyze this robot", mcllog: "Click to tick this log to score on the MCL logs tool (again: to leave it out)" },
   calibrate: { robot: "Click to calibrate this robot", project: "Click to add the calibration routine to this project" },
   build: { project: "Click to pick this project" },
 };
@@ -127,6 +127,7 @@ export function Sidebar(props: {
   editor: Editor; // where files that aren't configs are edited
   onNewRobot: () => void;
   onNewRoute: () => void;
+  onNewField: () => void;
   onRefresh: () => void;
   loading: boolean;
   hidden?: boolean; // folded away (the page keeps what it has loaded)
@@ -210,7 +211,8 @@ export function Sidebar(props: {
           {GROUPS.map((group) => {
             const items = workspace?.items.filter((item) => group.kinds.includes(item.kind)) ?? [];
             const routes = group.kinds[0] === "route" && projects; // routes can be made, in the projects
-            if (!items.length && !routes) return null;
+            const fields = group.kinds[0] === "field" && !!workspace; // a field can be made in any folder
+            if (!items.length && !routes && !fields) return null;
             const hint = PAGE_HINTS[props.page]?.[group.kinds[0]] ?? group.hint;
             return (
               <section key={group.title} className="group">
@@ -218,6 +220,11 @@ export function Sidebar(props: {
                   {group.title} {items.length > 0 && <span className="count">{items.length}</span>}
                   {group.kinds[0] === "robot" && (
                     <button type="button" className="ghost small group-action" onClick={props.onNewRobot} title="Make a robot: draw it, pick its drive and sensors" data-testid="new-robot">
+                      New…
+                    </button>
+                  )}
+                  {fields && (
+                    <button type="button" className="ghost small group-action" onClick={props.onNewField} title="Make a field: its walls, then its obstacles and pieces" data-testid="new-field">
                       New…
                     </button>
                   )}

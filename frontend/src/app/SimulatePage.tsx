@@ -38,6 +38,8 @@ export function SimulatePage(props: {
   settings: Settings; // what the run form's program says it reads from its environment
   onRun: () => void;
   onNewRobot: () => void;
+  onNewField: () => void;
+  onStatistics: (path: string) => void; // an MCL log's numbers, on the Analyze page
   runbarFolded: boolean;
   onRunbarFold?: (folded: boolean) => void; // given while the bar may fold
   runOnSave: boolean;
@@ -89,6 +91,7 @@ export function SimulatePage(props: {
         onSave={saveConfiguration}
         onDelete={deleteConfiguration}
         onNewRobot={props.onNewRobot}
+        onNewField={props.onNewField}
         folded={props.runbarFolded}
         onFold={props.onRunbarFold}
         runOnSave={props.runOnSave}
@@ -105,7 +108,7 @@ export function SimulatePage(props: {
         onRestart={restart}
         command={store?.info?.command ?? store?.scene?.command ?? recording?.run?.command ?? null}
       />
-      <LogBar log={props.log} starting={starting} />
+      <LogBar log={props.log} starting={starting} onStatistics={props.onStatistics} />
       {props.firstRun}
       <div className={`stage${realLog ? " paired" : ""}${readoutOpen ? "" : " no-readout"}`}>
         <div className={`fieldcol${realLog ? " paired" : ""}${recording || (realLog && logAlone) ? " timed" : ""}`}>

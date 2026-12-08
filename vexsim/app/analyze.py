@@ -1,7 +1,9 @@
-"""The Analyze page's jobs: ``vexsim motor-curves``, ``drift`` and ``odometry`` as data.
+"""The Analyze page's jobs: ``vexsim motor-curves``, ``drift``, ``odometry`` and ``mcl-stats``
+as data.
 
 Each runs in a job's process (see jobs.py) and returns what its charts draw, rounded,
-rather than the PNG and CSV the commands write.
+rather than the PNG and CSV the commands write: the page builds those from it. ``mcl_stats``
+returns the numbers as the command's --json writes them.
 """
 
 from __future__ import annotations
@@ -14,7 +16,8 @@ if TYPE_CHECKING:
     from vexsim.app.jobs import Report
     from vexsim.config.robot import RobotConfig
 
-MAX_POINTS = 2000  # samples per series, at most
+MAX_POINTS = 2000  # samples per series, at most: the commands' CSVs have fewer, so the page's
+# CSVs (built from these results) have every sample, each to the digits the commands write
 
 
 def motor_curves(params: dict, report: Report) -> dict:
@@ -47,7 +50,8 @@ def motor_curves(params: dict, report: Report) -> dict:
 
 def drift(params: dict, report: Report) -> dict:
     """An arc at fixed side speeds, for each roller friction: the true path against what
-    drive-encoder odometry believes."""
+    drive-encoder odometry believes, every 10 ms (10 s at most: 1000 samples), to 0.01 in as
+    ``vexsim drift --csv`` writes them."""
     from vexsim.viz.drift import run_arc
 
     config = robot_config(params)
@@ -64,9 +68,12 @@ def drift(params: dict, report: Report) -> dict:
         runs.append(
             {
                 "lateral_mu": float(mu),
-                "true": rounded(run.true_xy[every(len(run.true_xy), MAX_POINTS)], 3),
-                "odometry": rounded(run.odom_xy[every(len(run.odom_xy), MAX_POINTS)], 3),
-                "final_error_in": round(run.final_error_in, 3),
+                "true": rounded(run.true_xy[every(len(run.true_xy), MAX_POINTS)], 2),
+                "odometry": rounded(run.odom_xy[every(len(run.odom_xy), MAX_POINTS)], 2),
+                # where it ends, and odometry's error then, to 0.1 in as the command prints
+                # them: rounded once (the path's end, to 0.01 in, can round the other way)
+                "end_in": rounded(run.true_xy[-1], 1),
+                "final_error_in": round(run.final_error_in, 1),
             }
         )
         report(
@@ -98,9 +105,10 @@ def odometry(params: dict, report: Report) -> dict:
                 "path": rounded(path[keep], 3),
                 "position_error_in": rounded(position[keep], 3),
                 "heading_error_deg": rounded(heading[keep], 3),
-                "final_in": round(float(position[-1]), 3),
-                "final_deg": round(float(heading[-1]), 3),
-                "worst_in": round(float(position.max()), 3),
+                # the final and worst errors to 0.01, as the command prints them: rounded once
+                "final_in": round(float(position[-1]), 2),
+                "final_deg": round(float(heading[-1]), 2),
+                "worst_in": round(float(position.max()), 2),
             }
         )
     return {
@@ -111,6 +119,31 @@ def odometry(params: dict, report: Report) -> dict:
         "truth": rounded(run.truth[keep], 3),
         "estimates": estimates,
     }
+
+
+def mcl_stats(params: dict, report: Report) -> dict:
+    """The MCL review's numbers over MCL logs, a real robot's and a simulated one's alike
+    (``vexsim.mclstats``), with the wall stacks' face at ``stack_face``: what ``vexsim
+    mcl-stats --json`` writes. ``logs``: the files; ``log_names``: what to call them."""
+    from vexsim.mcllog import MclLog, MclLogError
+    from vexsim.mclstats import TeamMap, stats
+
+    paths = params["logs"]
+    names = params.get("log_names") or paths
+    logs = []
+    for k, (path, name) in enumerate(zip(paths, names, strict=True)):
+        try:
+            logs.append(MclLog.read(path))
+        except MclLogError as exc:
+            raise MclLogError(f"{name}: {exc}") from None
+        report.progress(k + 1, len(paths))
+    found = stats(logs, team_map=TeamMap(stack_face=float(params.get("stack_face", 67.4))))
+    pooled = found["pooled"]
+    report(
+        f"{found['logs']} log(s), {pooled['updates']} updates over {pooled['seconds']} s, "
+        f"{pooled['readings']} readings"
+    )
+    return found
 
 
 def robot_config(params: dict) -> RobotConfig:

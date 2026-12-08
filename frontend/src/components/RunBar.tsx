@@ -11,6 +11,7 @@ import { SettingsForm } from "./SettingsForm";
 const ANY_LOG = "*"; // a saved run that follows whichever log it's given
 const ROUTE = "route:"; // the routine list's routes: no routine is called that
 const NEW_ROBOT = "\u0000new"; // the robot list's "New robot…": no file is called that
+const NEW_FIELD = "\u0000new field"; // the field list's "New field…"
 
 export function RunBar(props: {
   workspace: WorkspaceInfo | null;
@@ -29,6 +30,7 @@ export function RunBar(props: {
   onSave: (name: string) => Promise<string | null>; // an error, or null when saved
   onDelete: (name: string) => Promise<string | null>;
   onNewRobot: () => void; // "New robot…" picked from the robots
+  onNewField?: () => void; // "New field…" picked from the fields
   folded?: boolean; // a short window with a run on show: one line saying what's set up
   onFold?: (folded: boolean) => void; // given while the bar may fold: Edit and Fold
   runOnSave: boolean; // a save of the run's code or configs runs it again
@@ -173,13 +175,14 @@ export function RunBar(props: {
         </label>
         <label className="field">
           <span>Field</span>
-          <select value={form.field} onChange={(e) => set("field")(e.target.value)} data-testid="field-select">
+          <select value={form.field} onChange={(e) => (e.target.value === NEW_FIELD ? props.onNewField?.() : set("field")(e.target.value))} data-testid="field-select">
             <option value="">Empty field (walls only)</option>
             {of("field").map((item) => (
               <option key={item.path} value={item.path} disabled={!!item.problem}>
                 {item.name}
               </option>
             ))}
+            {props.onNewField && <option value={NEW_FIELD}>New field…</option>}
           </select>
         </label>
         <label className="field wide">

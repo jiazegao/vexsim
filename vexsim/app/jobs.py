@@ -38,6 +38,7 @@ JOB_KINDS: dict[str, str] = {
     "motor_curves": "vexsim.app.analyze:motor_curves",
     "drift": "vexsim.app.analyze:drift",
     "odometry": "vexsim.app.analyze:odometry",
+    "mcl_stats": "vexsim.app.analyze:mcl_stats",
     "bench": "vexsim.app.benchmarks:run_benchmark",
     "calibrate": "vexsim.app.calibrate:calibrate",
     "sweep": "vexsim.app.sweeps:run_sweep",

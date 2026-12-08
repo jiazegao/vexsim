@@ -17,6 +17,7 @@ export function useEditors(deps: { ws: Workspace; setForm: Dispatch<SetStateActi
   const [openRoutes, setOpenRoutes] = useState<string[]>([]); // those that are routes, in the autonomous maker
   const [designing, setDesigning] = useState<string[]>([]); // opened in their Design view
   const [newRobot, setNewRobot] = useState(false); // the "New robot…" dialog is open
+  const [newField, setNewField] = useState(false); // the "New field…" dialog is open
   const [newRoute, setNewRoute] = useState(false); // the "New route…" dialog is open
   const [overrideRequests, setOverrideRequests] = useState<Record<string, ConfigRequest>>({});
   const [unsaved, setUnsaved] = useState<Record<string, boolean>>({});
@@ -45,6 +46,13 @@ export function useEditors(deps: { ws: Workspace; setForm: Dispatch<SetStateActi
     if (info) await scan(info, false);
     setForm((current) => ({ ...current, config: "", robot: path }));
     openConfig(path, true);
+  };
+  /** A field "New field…" made: picked for the next run, and open in its editor. */
+  const fieldCreated = async (path: string) => {
+    setNewField(false);
+    if (info) await scan(info, false);
+    setForm((current) => ({ ...current, config: "", field: path }));
+    openConfig(path);
   };
   /** A workspace file copied beside itself (the list shows it): the copy's path. */
   const duplicateItem = async (item: WorkspaceItem): Promise<string> => {
@@ -100,6 +108,8 @@ export function useEditors(deps: { ws: Workspace; setForm: Dispatch<SetStateActi
     designing,
     newRobot,
     setNewRobot,
+    newField,
+    setNewField,
     newRoute,
     setNewRoute,
     overrideRequests,
@@ -110,6 +120,7 @@ export function useEditors(deps: { ws: Workspace; setForm: Dispatch<SetStateActi
     openRoute,
     routeCreated,
     robotCreated,
+    fieldCreated,
     duplicateItem,
     deleteItem,
     closeConfig,

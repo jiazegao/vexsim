@@ -31,9 +31,14 @@ class MotorCurves(_Message):
 
 
 class DriftRun(_Message):
+    """One roller friction's arc: the paths every 10 ms, to 0.01 in as ``vexsim drift --csv``
+    writes them; where the robot ends and how far off odometry is then, to 0.1 in as the
+    command prints them."""
+
     lateral_mu: float
     true: list[tuple[float, float]]
     odometry: list[tuple[float, float]]
+    end_in: tuple[float, float]
     final_error_in: float
 
 
@@ -48,6 +53,9 @@ class Drift(_Message):
 
 
 class OdometryEstimate(_Message):
+    """A localizer's estimate and its errors; the final and worst errors to 0.01, as ``vexsim
+    odometry`` prints them."""
+
     name: str
     path: list[tuple[float, float, float]]
     position_error_in: list[float]
@@ -66,6 +74,115 @@ class Odometry(_Message):
     time_s: list[float]
     truth: list[tuple[float, float, float]]
     estimates: list[OdometryEstimate]
+
+
+# What MCL logs say of the distance sensors and the filter (``vexsim.mclstats``), as ``vexsim
+# mcl-stats --json`` writes it: None where the logs don't have it (logs before 11/29 have no
+# confidence, sizes or filter stats).
+
+
+class MclSensorStats(_Message):
+    """The sensors: what nothing reads as, confidence close up, sizes, repeats, the period."""
+
+    nothing_pct: float | None  # of the readings, nothing (9999 mm)
+    nothing_confidence_0_pct: float | None  # of those, with confidence 0
+    nothing_size_minus1_pct: float | None  # with size -1
+    nothing_velocity_0_pct: float | None  # with velocity 0
+    close_confidence_10_pct: float | None  # of the readings 20-200 mm, with confidence 10
+    close_confidence_63_pct: float | None  # with confidence 63
+    in_range_size_minus1_pct: float | None  # of the readings in range, with size -1
+    max_mm: float | None  # the longest reading
+    beyond_2000mm_pct: float | None  # of the readings, over 2000 mm
+    repeats_while_moving_pct: float | None  # the reading before, again, while the robot moved
+    repeats_while_changing_pct: float | None  # again, while what the sensor saw changed
+    sample_period_ms: float | None  # the sensors' sample period those repeats imply
+
+
+class MclLag(_Message):
+    median: float | None  # the estimate's lag behind odometry (ms)
+    windows: int  # of 0.3 s the robot drove in, each measured
+
+
+class MclCompute(_Message):
+    median: float | None  # each update's compute time (ms)
+    max: float | None
+
+
+class MclPeriod(_Message):
+    median: float | None  # between updates (ms)
+    p90: float | None
+    max: float | None
+
+
+class MclFilterStats(_Message):
+    """The filter: readings used, used readings off the map, lag, jitter, the particles."""
+
+    used_per_update: float | None  # readings MCL used, each update
+    used_off_map_pct: float | None  # of those, more than 3 in from what the team's map says
+    used_wall_short_pct: float | None  # of the used readings of a wall, over 3 in short of it
+    used_wall_long_pct: float | None  # over 3 in past it
+    lag_ms: MclLag
+    jitter_rms_in: float | None  # how far MCL moved its estimate beyond odometry (RMS)
+    jumps_over_1in_pct: float | None  # of the updates, by more than an inch
+    ess_median: float | None  # the particles' effective sample size
+    particles: int | None
+    resamples_per_s: float | None
+    collapses: int | None
+    compute_ms: MclCompute
+    period_ms: MclPeriod
+
+
+class MclConfidenceRow(_Message):
+    """Readings over 200 mm with a confidence in a row's range (a parked robot's once), off the
+    map: section 4.7 of the MCL review."""
+
+    readings: int
+    median_in: float | None  # how far off the map (in): + long, - short
+    within_1in_pct: float | None
+    within_2in_pct: float | None
+    over_3in_pct: float | None
+
+
+class MclDelay(_Message):
+    """How far a sensor's readings trail the tracking wheel: the median of its runs' best
+    delays, and that median's standard error (from 3 runs on)."""
+
+    ms: float | None
+    error_ms: float | None
+    runs: int
+
+
+class MclPooled(_Message):
+    formats: list[int]  # the sensor lines' widths seen: 4, 5 or 8 numbers
+    updates: int
+    seconds: float
+    readings: int
+    sensor: MclSensorStats
+    filter: MclFilterStats
+    # by confidence: 63, 63 bare wall, 40-62, 20-39, under 20
+    confidence: dict[str, MclConfidenceRow]
+    # by sensor (front, back, ... for the six-bar's six; sensor 0, 1, ... else), and all but
+    # the left and right together
+    delay: dict[str, MclDelay]
+
+
+class MclLogStats(_Message):
+    """One log's few numbers."""
+
+    log: str  # its file's name
+    updates: int
+    used_per_update: float | None
+    used_off_map_pct: float | None
+    lag_ms: float | None
+
+
+class MclStats(_Message):
+    """MCL logs scored with the MCL review's numbers (``vexsim mcl-stats --json``): pooled over
+    every log, and each log's few."""
+
+    logs: int
+    pooled: MclPooled
+    each: list[MclLogStats]
 
 
 class ResultAbout(_Message):

@@ -1,4 +1,4 @@
-// The Design view's logic: where a new robot's file goes, the drive presets, and the edits
+// The Design view's logic: where a new robot's (or field's) file goes, the drive presets, and the edits
 // its drawing tools and forms make to a robot config. Everything is in the robot's frame,
 // inches and degrees; edits go through the server, which writes them into the YAML in
 // place (vexsim/app/yamledit.py), so the text and its comments stay the source of truth.
@@ -18,13 +18,14 @@ export const DRIVE_PRESETS: readonly (readonly [string, string])[] = [
 
 // --- a new robot's file ----------------------------------------------------------------------
 
-/** A robot's file name from its name, as the server makes it: `Test bot #2` -> `test_bot_2`. */
-export function fileStem(name: string): string {
+/** A robot's file name from its name, as the server makes it: `Test bot #2` -> `test_bot_2`;
+ * `fallback` for a name with no letters or digits. */
+export function fileStem(name: string, fallback = "robot"): string {
   return (
     name
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, "_")
-      .replace(/^_+|_+$/g, "") || "robot"
+      .replace(/^_+|_+$/g, "") || fallback
   );
 }
 
@@ -40,15 +41,22 @@ export function robotFolder(robots: readonly string[]): string {
   return ranked.length ? ranked[0][0] : "robots";
 }
 
-/** A path for a new robot named `name`, in `folder`, that no file in `taken` has. */
-export function newRobotPath(folder: string, name: string, taken: readonly string[]): string {
-  const stem = fileStem(name);
+/** A path for a new robot named `name`, in `folder`, that no file in `taken` has (`fallback`
+ * for a name with no letters or digits). */
+export function newRobotPath(folder: string, name: string, taken: readonly string[], fallback = "robot"): string {
+  const stem = fileStem(name, fallback);
   const prefix = folder ? `${folder}/` : "";
   const used = new Set(taken);
   for (let n = 1; ; n++) {
     const path = `${prefix}${stem}${n === 1 ? "" : `_${n}`}.yaml`;
     if (!used.has(path)) return path;
   }
+}
+
+/** A path for a new field named `name` that no file in `taken` has: beside the workspace's
+ * `fields` (where most of them are), or in fields/ when it has none. */
+export function newFieldPath(fields: readonly string[], name: string, taken: readonly string[]): string {
+  return newRobotPath(fields.length ? robotFolder(fields) : "fields", name, taken, "field");
 }
 
 // --- the robot's shape -----------------------------------------------------------------------

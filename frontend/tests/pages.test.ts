@@ -27,7 +27,7 @@ describe("the Analyze page", () => {
   });
 
   it("draws each friction's true path solid and its odometry dashed, in one color", () => {
-    const drift: Drift = { left: 1, right: 0.4, seconds: 1.5, runs: [{ lateral_mu: 0.4, true: [[0, 0], [1, 1]], odometry: [[0, 0], [1, 2]], final_error_in: 1 }] };
+    const drift: Drift = { left: 1, right: 0.4, seconds: 1.5, runs: [{ lateral_mu: 0.4, true: [[0, 0], [1, 1]], odometry: [[0, 0], [1, 2]], end_in: [1, 1], final_error_in: 1 }] };
     const [truth, odometry] = driftPaths(drift);
     expect([truth.slot, truth.dash, truth.key]).toEqual([1, undefined, undefined]);
     expect([odometry.slot, odometry.dash, odometry.key]).toEqual([1, [6, 4], false]); // not in the legend twice

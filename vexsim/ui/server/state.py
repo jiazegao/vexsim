@@ -268,6 +268,12 @@ class UIServer:
             params.update(robot=str(robot), robot_name=request.robot)
             title = f"{'Drift' if kind == 'drift' else 'Odometry'}: {robot.name}"
             return self.jobs.submit(kind, params, title=title)
+        if kind == "mcl_stats":  # the workspace's logs, or a recorded run's (only read)
+            logs = [self.log_file(log) for log in request.logs]
+            params.update(logs=[str(log) for log in logs], log_names=list(request.logs))
+            named = ", ".join(log.name for log in logs[:3])
+            more = f" and {len(logs) - 3} more" if len(logs) > 3 else ""
+            return self.jobs.submit(kind, params, title=f"MCL statistics: {named}{more}")
         if kind == "bench":
             scenario = ws.path(request.scenario)
             info = describe_scenario(scenario, ws.root)  # fails early on a broken one
@@ -402,6 +408,15 @@ class UIServer:
     def robot_file(self, relative: str) -> Path:
         """A robot config in the workspace (raises ValueError if it isn't one)."""
         path = self.workspace.path(relative)
+        if not path.is_file():
+            raise ValueError(f"{relative} doesn't exist")
+        return path
+
+    def log_file(self, relative: str) -> Path:
+        """A log to read: a file of the workspace, or a recorded run's by the name the app
+        gives it (.vexsim/runs/<id>/..., wherever the runs are kept); raises ValueError for
+        anything else."""
+        path = self.workspace.path(relative, run_file=True)
         if not path.is_file():
             raise ValueError(f"{relative} doesn't exist")
         return path

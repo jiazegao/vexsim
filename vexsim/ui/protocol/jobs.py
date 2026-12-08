@@ -81,6 +81,17 @@ class OdometryJob(_Message):
     seed: Annotated[int, Field(ge=0)] = 0
 
 
+class MclStatsJob(_Message):
+    """``vexsim mcl-stats``; its result is an ``MclStats``, as the command's --json writes it."""
+
+    kind: Literal["mcl_stats"]
+    # MCL logs: the workspace's, or ones a recorded run's code wrote (.vexsim/runs/<id>/sd/...)
+    logs: Annotated[list[str], Field(min_length=1)]
+    # where the team's map puts the wall stacks' face (in from the middle, the walls at 72): 68.0
+    # for logs 99-110; 60 to 72, as the page's field takes it
+    stack_face: Annotated[float, Field(ge=60, le=72)] = 67.4
+
+
 class BenchJob(_Message):
     """``vexsim bench``; its result is the id of a ``BenchResult``."""
 
@@ -201,9 +212,9 @@ class CalibrationCheckJob(_Message):
 
 StartJob = Annotated[
     Union[  # noqa: UP007 - a named union, for the TypeScript generator
-        BuildJob, DoctorJob, MotorCurvesJob, DriftJob, OdometryJob, BenchJob, CalibrateJob,
-        SweepJob, RouteJob, CalibrationProgramJob, CalibrationPracticeJob, CalibrationUsbJob,
-        CalibrationFitJob, CalibrationCheckJob, CalibrationPlanJob,
+        BuildJob, DoctorJob, MotorCurvesJob, DriftJob, OdometryJob, MclStatsJob, BenchJob,
+        CalibrateJob, SweepJob, RouteJob, CalibrationProgramJob, CalibrationPracticeJob,
+        CalibrationUsbJob, CalibrationFitJob, CalibrationCheckJob, CalibrationPlanJob,
     ],
     Field(discriminator="kind"),
 ]  # fmt: skip
