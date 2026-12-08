@@ -47,6 +47,12 @@ describe("a calibration session's steps", () => {
     expect(sessionSteps("robot.yaml", "field.yaml", plan, session(some, false, true))[2].detail).toBe("3 runs collected (practice)");
   });
 
+  it("leave the program to do when only its plan is written (Plan only)", () => {
+    const found = sessionSteps("robot.yaml", "field.yaml", plan, session([]), false);
+    expect(found[1]).toMatchObject({ key: "program", state: "next", detail: "2 tests planned, the program not written yet" });
+    expect(sessionSteps("robot.yaml", "field.yaml", plan, session([]), true)[1]).toMatchObject({ state: "done", detail: "2 tests planned, the program written" });
+  });
+
   it("go by the session's own tests when its program isn't in the folder", () => {
     // logs collected from a card, their program written elsewhere: the steps before stay to do
     expect(states("robot.yaml", "field.yaml", null, session([run("drive")], true))).toEqual(["done", "next", "done", "done", "done"]);

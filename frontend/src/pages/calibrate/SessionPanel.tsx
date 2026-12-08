@@ -212,7 +212,7 @@ export function SessionPanel(props: {
 
   const plan = program?.plan ?? null;
   // the five steps, each done, next or to do, with a way to its card and to its section of the guide
-  const states = sessionSteps(robot, fieldPath, plan, state);
+  const states = sessionSteps(robot, fieldPath, plan, state, program?.written ?? false);
   const steps: Step[] = SESSION_STEPS.map((step, i) => ({
     key: step.key,
     title: step.title,

@@ -612,7 +612,8 @@ def test_a_check_made_with_the_command_is_kept_with_the_apps(workspace, monkeypa
     assert shown["runs"][0]["end"] == end and shown["env"] == {"VEXSIM_TRACKING": "odom"}
     assert shown["passed"] and len(shown["sims"]) == 3
     assert report.status_code == 200
-    assert report.text == (workspace / "left40_check" / "report.md").read_text(encoding="utf-8")
+    written = (workspace / "left40_check" / "report.md").read_text(encoding="utf-8")
+    assert report.text.replace("\r\n", "\n") == written  # (the computer's own line ends)
     plots = {p.name for p in (workspace / "left40_check").glob("*.png")}
     assert set(shown["plots"]) == plots  # (copied, with the report: none without matplotlib)
 
@@ -622,7 +623,7 @@ def test_a_checks_report_downloads_from_its_result(client, workspace):
 
     store = results.results_root(workspace, "checks")
     result_id, folder = results.new_result(store)
-    (folder / "report.md").write_text("# Autonomous check: left40\n", encoding="utf-8")
+    (folder / "report.md").write_bytes(b"# Autonomous check: left40\n")  # (as is, on Windows too)
     results.write_result(folder, "checks", "left40 against 1 real run", "passes", {})
     served = client.get(f"/api/results/checks/{result_id}/files/report.md")
     assert served.status_code == 200 and served.text == "# Autonomous check: left40\n"
