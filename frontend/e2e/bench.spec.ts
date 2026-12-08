@@ -49,7 +49,8 @@ test("opens a benchmark run at a terminal, and compares two of its combinations 
   const reads: string[] = [];
   page.on("request", (request) => {
     const { pathname, search } = new URL(request.url());
-    if (pathname === "/api/bench/folder" || /^\/api\/results\/bench\/[^/]+$/.test(pathname)) reads.push(`${pathname}${search}`);
+    const whole = pathname === "/api/bench/folder" || /^\/api\/results\/bench\/[^/]+$/.test(pathname);
+    if (whole && request.method() === "GET") reads.push(`${pathname}${search}`);
   });
   await page.getByTestId("page-bench").click();
   const folder = page.getByTestId("bench-folders").getByTestId("result").filter({ hasText: S_CURVE });
