@@ -229,9 +229,9 @@ test("shows the drift and odometry tables' numbers as vexsim drift and odometry 
   // at (0.5, 1.2), 0.4 in off (both ends' y is a little over 1.15: rounded to 0.01 first, it read 1.1)
   await page.getByTestId("tool-drift").click();
   await page.getByTestId("analyze-robot").first().selectOption(ROBOT);
-  await page.getByLabel("Left (% of top speed)").fill("44");
-  await page.getByLabel("Right (% of top speed)").fill("-54");
-  await page.getByLabel("For (s)").fill("3.8");
+  await page.getByLabel("Left (% of top speed)", { exact: true }).fill("44");
+  await page.getByLabel("Right (% of top speed)", { exact: true }).fill("-54");
+  await page.getByLabel("For (s)", { exact: true }).fill("3.8");
   await page.getByLabel("Roller friction", { exact: true }).fill("0.4, 0.2");
   await page.getByTestId("run-drift").click();
   const arcs = page.getByTestId("drift-table").locator("tbody tr");
