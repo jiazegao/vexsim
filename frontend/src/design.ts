@@ -391,6 +391,54 @@ export function removeWheelEdits(robot: RobotConfig, index: number): ConfigEdit[
   return edits;
 }
 
+/** A distance sensor's occluder that is there while a mechanism is in its range: which sensor
+ * (its place in the list, and its port) and which of its occluders. */
+export interface OccluderOf {
+  sensor: number;
+  port: number;
+  occluder: number;
+}
+
+/** The occluders whose `when` names a mechanism: what renaming or taking it away touches. */
+export function occludersOf(robot: RobotConfig, mechanism: string): OccluderOf[] {
+  const found: OccluderOf[] = [];
+  (robot.sensors ?? []).forEach((sensor, k) => {
+    if (sensor.type !== "distance") return;
+    (sensor.occluders ?? []).forEach((occluder, j) => {
+      if (Object.hasOwn(occluder.when ?? {}, mechanism)) found.push({ sensor: k, port: sensor.port, occluder: j });
+    });
+  });
+  return found;
+}
+
+/** Renaming a mechanism: its key, and its name in every occluder's `when` that names it. */
+export function renameMechanismEdits(robot: RobotConfig, name: string, to: string): ConfigEdit[] {
+  const edits: ConfigEdit[] = [{ location: `mechanisms.${name}`, op: "rename", value: to }];
+  for (const { sensor, occluder } of occludersOf(robot, name)) {
+    edits.push({ location: `sensors[${sensor}].occluders[${occluder}].when.${name}`, op: "rename", value: to });
+  }
+  return edits;
+}
+
+/** Taking a mechanism away. An occluder there only while it's in its range would be left
+ * naming none (an error), so while one does, this refuses (throws), saying which. */
+export function removeMechanismEdits(robot: RobotConfig, name: string): ConfigEdit[] {
+  const users = occludersOf(robot, name);
+  if (users.length) {
+    const and = (items: string[]) => (items.length > 1 ? `${items.slice(0, -1).join(", ")} and ${items.at(-1)}` : items[0]);
+    const sensors = [...new Set(users.map((u) => u.sensor))].map((k) => {
+      const mine = users.filter((u) => u.sensor === k);
+      const port = mine[0].port;
+      return `the distance sensor on port ${port}'s occluder${mine.length > 1 ? "s" : ""} ${and(mine.map((u) => String(u.occluder + 1)))}`;
+    });
+    const many = users.length > 1;
+    throw new Error(
+      `Mechanism ${name} can't go yet: ${and(sensors)} ${many ? "are" : "is"} there while ${name} is in ${many ? "their" : "its"} range. Take ${many ? "those occluders" : "that occluder"} out, or give ${many ? "them" : "it"} another mechanism, first.`,
+    );
+  }
+  return [{ location: `mechanisms.${name}`, op: "remove" }];
+}
+
 /** Motor ports as typed: "1, 2, -3" (negative: reversed). Null if they don't read. */
 export function readPorts(text: string): number[] | null {
   const parts = text.split(/[\s,]+/).filter(Boolean);

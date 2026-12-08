@@ -155,6 +155,29 @@ test("gives a robot 5.5 W motors from its Design view: one a side among the driv
   }
 });
 
+test("renaming a mechanism renames it in the occluders that wait for it; one they wait for isn't taken away", async ({ page }) => {
+  const path = "examples/robots/1239e_six_bar_as_logged.yaml"; // its lift comes in front of the front sensor
+  const original = readFileSync(resolve(WORKSPACE, path), "utf-8");
+  await page.getByTestId(`item-${path}`).click({ button: "right" }); // its menu
+  await page.getByTestId(`edit-${path}`).click();
+  await page.getByTestId("view-design").click();
+  const name = page.getByTestId("mechanism-lift").getByLabel("Mechanism name");
+  await name.fill("arm");
+  await name.press("Enter");
+  await expect(page.getByTestId("mechanism-arm")).toBeVisible();
+  await expect(page.getByTestId("config-state")).toHaveText("no problems · unsaved changes"); // not "no mechanism named 'lift'"
+  await page.getByTestId("mechanism-arm").getByRole("button", { name: "Remove mechanism arm" }).click();
+  await expect(page.getByTestId("config-notice")).toHaveText(
+    "Mechanism arm can't go yet: the distance sensor on port 2's occluder 1 is there while arm is in its range. Take that occluder out, or give it another mechanism, first.",
+  );
+  await expect(page.getByTestId("mechanism-arm")).toBeVisible();
+  await page.getByTestId("view-yaml").click();
+  await page.locator(".cm-content").click();
+  await page.keyboard.press("Control+End"); // the sensors are near the end: drawn once in view
+  await expect(page.locator(".cm-line", { hasText: "occluders: [{when: {arm: [180, 714]}" })).toHaveCount(1);
+  expect(readFileSync(resolve(WORKSPACE, path), "utf-8")).toBe(original); // never saved
+});
+
 test("a robot's Design view writes its forms into the YAML, which an undo takes back", async ({ page }) => {
   const path = "examples/robots/full_omni_6m.yaml";
   const original = readFileSync(resolve(WORKSPACE, path), "utf-8");

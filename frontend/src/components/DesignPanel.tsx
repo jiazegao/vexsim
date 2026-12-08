@@ -22,7 +22,9 @@ import {
   readPorts,
   readRatio,
   readSmallMotors,
+  removeMechanismEdits,
   removeWheelEdits,
+  renameMechanismEdits,
   renameWheelEdits,
   sensorName,
   shapeOf,
@@ -402,14 +404,14 @@ export function DesignPanel(props: {
                       act(() => {
                         const problem = nameProblem(text, Object.keys(robot.mechanisms ?? {}).filter((n) => n !== name));
                         if (problem) throw new Error(`Mechanism ${name}: ${problem}`);
-                        return [{ location: path, op: "rename", value: text }];
+                        return renameMechanismEdits(robot, name, text); // and the occluders that name it
                       })
                     }
                   />
                   <span className="muted small">
                     {mechanism.motors.length} motor{mechanism.motors.length === 1 ? "" : "s"}, output at {Math.round(CARTRIDGE_RPM[mechanism.cartridge] * ratioValue(mechanism.ratio))} rpm
                   </span>
-                  <button type="button" className="ghost small" aria-label={`Remove mechanism ${name}`} title="Take this mechanism away" onClick={() => run(() => [remove(path)])}>
+                  <button type="button" className="ghost small" aria-label={`Remove mechanism ${name}`} title="Take this mechanism away" onClick={() => run(() => removeMechanismEdits(robot, name))}>
                     ×
                   </button>
                 </div>

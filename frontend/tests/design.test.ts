@@ -31,7 +31,10 @@ import {
   readRatio,
   readSmallMotors,
   rectBetween,
+  occludersOf,
+  removeMechanismEdits,
   removeWheelEdits,
+  renameMechanismEdits,
   renameWheelEdits,
   reshaped,
   robotFolder,
@@ -184,6 +187,38 @@ describe("motors and sensors", () => {
     // a forward tracking wheel is there: the next one rolls sideways
     expect(newSensor(TANK, "rotation")).toEqual({ type: "rotation", port: 7, tracking_wheel: { pos_in: [-2, 0], heading_deg: 90, diameter_in: 2 } });
     expect(newSensor({ ...TANK, sensors: [] }, "rotation").tracking_wheel).toEqual({ pos_in: [0, -1.5], heading_deg: 0, diameter_in: 2 });
+  });
+
+  it("keep the occluders' mechanisms as a mechanism is renamed, and keep one they wait for", () => {
+    // a lift in front of the front sensor while it's up, and a claw with it in front of the back one
+    const lifted: RobotConfig = {
+      ...TANK,
+      mechanisms: { lift: { motors: [9], cartridge: "red" }, claw: { motors: [10], cartridge: "green" }, intake: { motors: [5], cartridge: "green" } },
+      sensors: [
+        { type: "imu", port: 6 },
+        { type: "distance", port: 2, pos_in: [7, 0], occluders: [{ when: { lift: [180, 714] }, mm: 140 }] },
+        { type: "distance", port: 4, pos_in: [-7, 0], heading_deg: 180, occluders: [{ when: { claw: [0, 30] }, mm: 60 }, { when: { claw: [30, 90], lift: [0, 90] }, mm: 90 }] },
+      ],
+    };
+    expect(occludersOf(lifted, "lift")).toEqual([
+      { sensor: 1, port: 2, occluder: 0 },
+      { sensor: 2, port: 4, occluder: 1 },
+    ]);
+    expect(renameMechanismEdits(lifted, "lift", "arm")).toEqual([
+      { location: "mechanisms.lift", op: "rename", value: "arm" },
+      { location: "sensors[1].occluders[0].when.lift", op: "rename", value: "arm" },
+      { location: "sensors[2].occluders[1].when.lift", op: "rename", value: "arm" },
+    ]);
+    expect(renameMechanismEdits(lifted, "intake", "rollers")).toEqual([{ location: "mechanisms.intake", op: "rename", value: "rollers" }]);
+    // one nothing waits for goes; one an occluder waits for stays, and the message says which
+    expect(removeMechanismEdits(lifted, "intake")).toEqual([{ location: "mechanisms.intake", op: "remove" }]);
+    expect(() => removeMechanismEdits(lifted, "claw")).toThrow(
+      "Mechanism claw can't go yet: the distance sensor on port 4's occluders 1 and 2 are there while claw is in their range. Take those occluders out, or give them another mechanism, first.",
+    );
+    expect(() => removeMechanismEdits({ ...lifted, sensors: lifted.sensors!.slice(0, 2) }, "lift")).toThrow(
+      "Mechanism lift can't go yet: the distance sensor on port 2's occluder 1 is there while lift is in its range. Take that occluder out, or give it another mechanism, first.",
+    );
+    expect(() => removeMechanismEdits(lifted, "lift")).toThrow("the distance sensor on port 2's occluder 1 and the distance sensor on port 4's occluder 2 are there while lift is in their range");
   });
 
   it("keep the motor groups' wheels as the wheels are renamed and taken away", () => {
