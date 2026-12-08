@@ -14,7 +14,7 @@ export const PAGES: [PageId, string, string][] = [
   ["sweeps", "Sweeps", "Run saved runs many times over, and measure them"],
   ["bench", "Bench", "Benchmark scenarios: localizers and controllers over many seeds"],
   ["calibrate", "Calibrate", "Fit the simulator to a real robot's log"],
-  ["analyze", "Analyze", "Motor curves, drift and odometry"],
+  ["analyze", "Analyze", "Motor curves, drift, odometry and MCL logs"],
   ["build", "Build", "Build PROS projects; check the compiler"],
   ["guide", "Guide", "vexsim's guides: using it, calibrating to your robot step by step, programming"],
 ];
