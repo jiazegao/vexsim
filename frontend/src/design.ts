@@ -432,9 +432,16 @@ export function removeMechanismEdits(robot: RobotConfig, name: string): ConfigEd
       return `the distance sensor on port ${port}'s occluder${mine.length > 1 ? "s" : ""} ${and(mine.map((u) => String(u.occluder + 1)))}`;
     });
     const many = users.length > 1;
-    throw new Error(
-      `Mechanism ${name} can't go yet: ${and(sensors)} ${many ? "are" : "is"} there while ${name} is in ${many ? "their" : "its"} range. Take ${many ? "those occluders" : "that occluder"} out, or give ${many ? "them" : "it"} another mechanism, first.`,
-    );
+    // an occluder that waits for another mechanism too stays, without this one
+    const waits = (u: OccluderOf) => Object.keys(((robot.sensors ?? [])[u.sensor] as { occluders?: { when?: object }[] }).occluders?.[u.occluder]?.when ?? {}).length;
+    const alone = users.filter((u) => waits(u) === 1).length;
+    const others = users.length - alone;
+    const remedy = !others
+      ? `Take ${many ? "those occluders" : "that occluder"} out, or give ${many ? "them" : "it"} another mechanism, first.`
+      : !alone
+        ? `First take ${name} out of what ${many ? "they wait" : "it waits"} for (× beside ${name} in the sensor's form).`
+        : `First take out the ones that wait for ${name} alone (or give them another mechanism), and ${name} out of what the others wait for (× beside it).`;
+    throw new Error(`Mechanism ${name} can't go yet: ${and(sensors)} ${many ? "are" : "is"} there while ${name} is in ${many ? "their" : "its"} range. ${remedy}`);
   }
   return [{ location: `mechanisms.${name}`, op: "remove" }];
 }

@@ -79,6 +79,9 @@ export function useEditors(deps: { ws: Workspace; setForm: Dispatch<SetStateActi
     setOpenConfigs((open) => open.filter((p) => p !== path));
     setOpenRoutes((open) => open.filter((p) => p !== path));
     setUnsaved(({ [path]: _, ...rest }) => rest);
+    // what a page asked it to write in goes with it: opened again, it isn't written in again
+    setOverrideRequests(({ [path]: _, ...rest }) => rest);
+    setDriveRequests(({ [path]: _, ...rest }) => rest);
     setClosing(null);
     setPage((current) => (current === path ? "simulate" : current));
   };

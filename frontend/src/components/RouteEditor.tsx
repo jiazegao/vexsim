@@ -228,7 +228,7 @@ export function RouteEditor(props: {
   const switchLibrary = (to: Library) => {
     if (to === library) return;
     const edits: RouteEdit[] = to === "lemlib" ? [{ op: "remove", location: "library" }] : [{ op: "set", location: "library", value: to }];
-    change(edits, (before, after) => librarySwitched(before?.issues ?? [], after.issues, library, to)).catch(() => {});
+    change(edits, (before, after) => librarySwitched(before ? before.issues : null, after.issues, library, to)).catch(() => {});
   };
   /** An option back to its library's default: taken out (if it's written). */
   const unset = (index: number, key: string) => {

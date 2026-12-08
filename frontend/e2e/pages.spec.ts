@@ -157,6 +157,13 @@ test("calibrates the simulated robot with a robot log, into its config", async (
   await page.getByRole("button", { name: `Close ${ROBOT}` }).click();
   await page.getByRole("button", { name: "Don't save" }).click();
   await expect(page.getByTestId(`page-${ROBOT}`)).toHaveCount(0);
+  // opened again, it's as its file is: the fitted values aren't added a second time
+  await page.getByTestId(`item-${ROBOT}`).click({ button: "right" });
+  await page.getByTestId(`edit-${ROBOT}`).click();
+  await expect(page.getByTestId("config-state")).toHaveText("no problems");
+  await page.waitForTimeout(1500); // (as long as a request takes to be written in)
+  await expect(page.getByTestId("config-state")).toHaveText("no problems");
+  await expect(page.getByTestId("config-notice")).toHaveCount(0);
 });
 
 test("analyzes a motor, a robot's drift and its odometry", async ({ page }) => {

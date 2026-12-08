@@ -285,6 +285,18 @@ test("writes a session's fitted drive model into a route, in the maker, to look 
   await expect(editor.getByTestId("route-drive-kS")).toHaveValue("1.2");
   await expect(editor.getByTestId("route-drive-kA")).toHaveValue("0.02");
   expect(readFileSync(join("..", route), "utf-8")).toBe(original); // written in the maker, not saved
+  // closed without saving and opened again: as its file is, the fit not written in again
+  await page.getByRole("button", { name: `Close ${route}` }).click();
+  await page.getByRole("button", { name: "Don't save" }).click();
+  await expect(page.getByTestId(`page-${route}`)).toHaveCount(0);
+  await page.getByTestId(`item-${route}`).click({ button: "right" });
+  await page.getByTestId(`edit-${route}`).click();
+  await expect(editor).toHaveAttribute("data-path", route);
+  await expect(editor.getByTestId("route-drive")).toBeVisible(); // read and checked: a request would be written in now
+  await page.waitForTimeout(1500); // (as long as one takes to be written)
+  await expect(editor.getByTestId("route-state")).not.toContainText("unsaved");
+  await expect(editor.getByTestId("route-drive-kS")).toHaveValue("");
+  await expect(editor.getByTestId("route-notice")).toHaveCount(0);
 });
 
 test("shows a check's seeds, where they started and how far they spread, and its report.md", async ({ page }) => {

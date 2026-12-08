@@ -575,12 +575,13 @@ function Overrides(props: {
   const shownGroup = groups.includes(group) ? group : (groups[0] ?? "");
   const offered = params.filter((p) => p.group === shownGroup && !Object.hasOwn(props.overrides, p.key));
   const picked = offered.find((p) => p.key === key) ?? offered[0] ?? null;
+  // a word setting's word: the one picked, if it's one of this parameter's (else its first)
+  const word = picked?.choices?.length ? (picked.choices.includes(value) ? value : picked.choices[0]) : null;
   const written = Object.entries(props.overrides);
   const add = () =>
     props.act(() => {
       if (!picked) throw new Error("Pick a parameter to override.");
-      const typed = value || (picked.choices?.length ? picked.choices[0] : "");
-      return [set(overrideLocation(picked.key), overrideValue(picked, typed))];
+      return [set(overrideLocation(picked.key), overrideValue(picked, word ?? value))];
     }).then(() => setValue(""), () => {});
   return (
     <section className={props.className || undefined} data-testid="overrides">
@@ -625,14 +626,31 @@ function Overrides(props: {
         </ul>
       )}
       <div className="design-add design-override-add">
-        <select value={shownGroup} onChange={(e) => setGroup(e.target.value)} aria-label="Override: the group" data-testid="override-group">
+        <select
+          value={shownGroup}
+          onChange={(e) => {
+            setGroup(e.target.value);
+            setKey("");
+            setValue(""); // what was typed for another parameter isn't this one's
+          }}
+          aria-label="Override: the group"
+          data-testid="override-group"
+        >
           {groups.map((g) => (
             <option key={g} value={g}>
               {g}
             </option>
           ))}
         </select>
-        <select value={picked?.key ?? ""} onChange={(e) => setKey(e.target.value)} aria-label="Override: the parameter" data-testid="override-param">
+        <select
+          value={picked?.key ?? ""}
+          onChange={(e) => {
+            setKey(e.target.value);
+            setValue("");
+          }}
+          aria-label="Override: the parameter"
+          data-testid="override-param"
+        >
           {offered.length === 0 && <option value="">{params.length ? "each is overridden already" : "loading…"}</option>}
           {offered.map((p) => (
             <option key={p.key} value={p.key} title={p.about}>
@@ -641,7 +659,7 @@ function Overrides(props: {
           ))}
         </select>
         {picked?.choices?.length ? (
-          <select value={value || picked.choices[0]} onChange={(e) => setValue(e.target.value)} aria-label="Override: its value" data-testid="override-value">
+          <select value={word ?? picked.choices[0]} onChange={(e) => setValue(e.target.value)} aria-label="Override: its value" data-testid="override-value">
             {picked.choices.map((word) => (
               <option key={word} value={word}>
                 {word}
@@ -1153,7 +1171,7 @@ function DistanceModel(props: { sensor: Distance; path: string; robot: RobotConf
           </Row>
         </>
       )}
-      <h5>Occluders</h5>
+      <h4>Occluders</h4>
       {occluders.length === 0 && <p className="muted small">The robot's own parts in front of it: a lift, a claw, while a mechanism is in a range of angles.</p>}
       {occluders.map((occluder, j) => {
         const at = `${path}.occluders[${j}]`;

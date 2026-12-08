@@ -220,7 +220,15 @@ describe("motors and sensors", () => {
     // one nothing waits for goes; one an occluder waits for stays, and the message says which
     expect(removeMechanismEdits(lifted, "intake")).toEqual([{ location: "mechanisms.intake", op: "remove" }]);
     expect(() => removeMechanismEdits(lifted, "claw")).toThrow(
-      "Mechanism claw can't go yet: the distance sensor on port 4's occluders 1 and 2 are there while claw is in their range. Take those occluders out, or give them another mechanism, first.",
+      "Mechanism claw can't go yet: the distance sensor on port 4's occluders 1 and 2 are there while claw is in their range. First take out the ones that wait for claw alone (or give them another mechanism), and claw out of what the others wait for (× beside it).",
+    );
+    // one that waits for another mechanism too: this one taken out of what it waits for
+    const both: RobotConfig = {
+      ...lifted,
+      sensors: [{ type: "distance", port: 4, pos_in: [-7, 0], heading_deg: 180, occluders: [{ when: { claw: [30, 90], lift: [0, 90] }, mm: 90 }] }],
+    };
+    expect(() => removeMechanismEdits(both, "lift")).toThrow(
+      "Mechanism lift can't go yet: the distance sensor on port 4's occluder 1 is there while lift is in its range. First take lift out of what it waits for (× beside lift in the sensor's form).",
     );
     expect(() => removeMechanismEdits({ ...lifted, sensors: lifted.sensors!.slice(0, 2) }, "lift")).toThrow(
       "Mechanism lift can't go yet: the distance sensor on port 2's occluder 1 is there while lift is in its range. Take that occluder out, or give it another mechanism, first.",
