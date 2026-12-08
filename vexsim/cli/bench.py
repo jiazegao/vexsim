@@ -12,6 +12,7 @@ def cmd_bench(args: argparse.Namespace) -> int:
 
     from vexsim.bench.runner import run_bench
     from vexsim.bench.scenario import validate_scenario
+    from vexsim.config.issues import ConfigError
 
     report = validate_scenario(args.scenario)
     if not report.ok:
@@ -40,6 +41,10 @@ def cmd_bench(args: argparse.Namespace) -> int:
             workers=args.workers,
             progress=progress,
         )
+    except ConfigError as exc:  # its robot or its field
+        print(f"error: {exc.source} doesn't load")
+        _print_issues(exc.issues)
+        return EXIT_INVALID
     except ValueError as exc:
         print(f"error: {exc}")
         return EXIT_INVALID

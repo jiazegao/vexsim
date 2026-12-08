@@ -29,7 +29,8 @@ class ScenarioProblem(ValueError):
 
 
 def describe_scenario(path: Path, root: Path) -> dict:
-    """What the page shows about a scenario before it runs (raises ScenarioProblem)."""
+    """What the page shows about a scenario before it runs (raises ScenarioProblem when it,
+    its robot or its field doesn't load)."""
     from vexsim.bench.report import describe_disturbance, describe_task
     from vexsim.bench.scenario import (
         CONTROLLER_KINDS,
@@ -38,7 +39,7 @@ def describe_scenario(path: Path, root: Path) -> dict:
         validate_scenario,
     )
     from vexsim.bench.trial import available_localizers
-    from vexsim.config.loader import validate_robot
+    from vexsim.config.loader import validate_field, validate_robot
 
     workspace = Workspace(root)
     checked = validate_scenario(path)
@@ -50,6 +51,10 @@ def describe_scenario(path: Path, root: Path) -> dict:
     if not robot.ok or robot.config is None:
         message = f"{workspace.relative(loaded.path(s.robot))}: invalid robot config"
         raise ScenarioProblem(message, robot.issues)
+    field = validate_field(loaded.path(s.field)) if s.field else None
+    if field is not None and not field.ok:  # each trial loads it: none would run
+        message = f"{workspace.relative(loaded.path(s.field))}: invalid field config"
+        raise ScenarioProblem(message, field.issues)
     default_kind = CONTROLLER_KINDS[s.task.type][0]
     return {
         "name": s.name,

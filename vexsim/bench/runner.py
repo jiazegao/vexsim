@@ -19,7 +19,7 @@ from vexsim.bench.motions import PROJECT as MOTIONS_PROJECT
 from vexsim.bench.motions import why_not
 from vexsim.bench.scenario import LoadedScenario, load_scenario
 from vexsim.bench.trial import ROBOT_CODE, available_localizers, run_trial
-from vexsim.config.loader import load_robot
+from vexsim.config.loader import load_field, load_robot
 from vexsim.physics.params import config_assumptions, resolve_params
 from vexsim.workers import default_workers, process_pool
 
@@ -163,10 +163,13 @@ def run_bench(
     workers: int | None = None,
     progress: Callable[[int, int], None] | None = None,
 ) -> BenchResult:
-    """Run every seed x localizer x controller. ``workers=1`` runs in this process."""
+    """Run every seed x localizer x controller. ``workers=1`` runs in this process. Raises
+    ConfigError when the robot or the field doesn't load (before any trial runs)."""
     path = str(Path(scenario_path).resolve())
     loaded = _loaded(path)
     config = load_robot(loaded.path(loaded.scenario.robot))
+    if loaded.scenario.field:  # each trial loads it: its errors here, not in a worker
+        load_field(loaded.path(loaded.scenario.field))
     all_locs = available_localizers(loaded, config)
     locs = list(localizers) if localizers else all_locs
     unknown = set(locs) - set(all_locs)

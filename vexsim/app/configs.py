@@ -217,9 +217,13 @@ def kind_of(text: str) -> ConfigKind | None:
     return None
 
 
-def check_text(text: str, kind: ConfigKind) -> CheckedConfig:
+def check_text(
+    text: str, kind: ConfigKind, folder: Path | None = None, workspace: Path | None = None
+) -> CheckedConfig:
     """Validate a config's text as ``vexsim validate-config`` would (a scenario as ``vexsim
-    bench`` loads it), with each issue at its place in the text."""
+    bench`` loads it), with each issue at its place in the text. ``folder``: the file's, which
+    a scenario's robot and field are found from (none: they aren't looked for); only those in
+    ``workspace`` are looked at."""
     from vexsim.config.loader import validate_field, validate_robot
     from vexsim.config.summary import field_summary, robot_summary
     from vexsim.config.yaml_io import parse_yaml
@@ -244,7 +248,7 @@ def check_text(text: str, kind: ConfigKind) -> CheckedConfig:
         message = "the top level of the file must be a mapping of keys"
         return CheckedConfig([LocatedIssue("error", "", message, None)], None)
     if kind == "scenario":
-        return _scenario_checked(data, root, text)
+        return _scenario_checked(data, root, text, folder, workspace)
 
     report = validate_robot(data) if kind == "robot" else validate_field(data)
     issues = [_located(issue, root, text) for issue in report.issues]
@@ -273,19 +277,54 @@ def _located(issue: ConfigIssue, root: Node | None, text: str) -> LocatedIssue:
 # --- benchmark scenarios -----------------------------------------------------------------------
 
 
-def _scenario_checked(data: Mapping, root: Node | None, text: str) -> CheckedConfig:
-    """A scenario checked as ``vexsim bench`` loads it (``bench.scenario.validate_scenario``),
-    each issue where it's written."""
+def _scenario_checked(
+    data: Mapping, root: Node | None, text: str, folder: Path | None, workspace: Path | None
+) -> CheckedConfig:
+    """A scenario checked as ``vexsim bench`` loads it (``bench.scenario.validate_scenario``,
+    and its robot and field, found from ``folder``), each issue where it's written."""
     from vexsim.bench.scenario import validate_scenario
 
     report = validate_scenario(data)
+    found = list(report.issues)
+    if folder is not None:
+        found += _scenario_files(data, folder, workspace)
     issues = [
         _located(ConfigIssue(i.severity, _untagged(i.location), i.message), root, text)
-        for i in report.issues
+        for i in found
     ]
     if report.config is None:
         return CheckedConfig(issues, None)
     return CheckedConfig(issues, report.config, scenario_summary(report.config))
+
+
+def _scenario_files(data: Mapping, folder: Path, workspace: Path | None) -> list[ConfigIssue]:
+    """A scenario's robot and field, found from its ``folder`` as ``vexsim bench`` finds them
+    (``LoadedScenario.path``): an error for one that isn't there, or doesn't load as what it's
+    named for. One outside ``workspace`` isn't looked at (a warning says so)."""
+    from vexsim.config.loader import validate_field, validate_robot
+
+    inside = None if workspace is None else workspace.resolve()
+    issues = []
+    for key, validate in (("robot", validate_robot), ("field", validate_field)):
+        written = data.get(key)
+        if not isinstance(written, str):
+            continue  # none, or not a path: the scenario's own check says so
+        try:
+            path = (folder / written).resolve()
+        except (OSError, ValueError):  # a name no file can have
+            path = None
+        if path is not None and inside is not None and inside not in (path, *path.parents):
+            message = f"{written} is outside the workspace: not checked here"
+            issues.append(ConfigIssue("warning", key, message))
+        elif path is None or not path.is_file():
+            message = f"{written} isn't there (paths are from the scenario's folder)"
+            issues.append(ConfigIssue("error", key, message))
+        elif errors := validate(path).errors:
+            where = f"{errors[0].location}: " if errors[0].location else ""
+            more = f" (and {len(errors) - 1} more)" if len(errors) > 1 else ""
+            message = f"{written} isn't a {key} config that loads: {where}{errors[0].message}"
+            issues.append(ConfigIssue("error", key, message + more))
+    return issues
 
 
 def _tags() -> set[str]:

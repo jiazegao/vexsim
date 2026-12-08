@@ -263,8 +263,10 @@ export const api = {
   saveConfigurations: (configurations: RunConfiguration[]) =>
     request<RunConfigurations>("/api/configurations", { method: "PUT", body: JSON.stringify({ configurations }) }),
   config: (path: string) => request<ConfigFile>(`/api/config?path=${encodeURIComponent(path)}`),
-  checkConfig: (kind: ConfigKind, text: string) =>
-    request<ConfigCheck>("/api/config/check", { method: "POST", body: JSON.stringify({ kind, text }) }),
+  /** A config's text checked as it's typed; with its file's `path`, a scenario's robot and field
+   * are looked for too, from its folder. */
+  checkConfig: (kind: ConfigKind, text: string, path: string | null = null) =>
+    request<ConfigCheck>("/api/config/check", { method: "POST", body: JSON.stringify({ kind, text, path }) }),
   patchConfig: (kind: ConfigKind, text: string, edits: ConfigEdit[]) =>
     request<ConfigPatched>("/api/config/patch", { method: "POST", body: JSON.stringify({ kind, text, edits }) }),
   /** A drivetrain preset (tank4, tank6, xdrive, mecanum, hdrive) put on a robot's text. */

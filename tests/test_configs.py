@@ -223,6 +223,55 @@ def test_a_scenario_is_checked_as_bench_loads_it_each_issue_at_its_line():
     assert check_text("robot: r.yaml\ntask: [", "scenario").issues[0].span.line == 2
 
 
+def test_a_scenario_s_robot_and_field_are_found_as_bench_finds_them(tmp_path):
+    """Checked in its folder (as the editor checks it), a scenario's robot and field are found
+    from there, as `vexsim bench` finds them: one that isn't there, or doesn't load as what it's
+    named for, is an error at its line. One outside the workspace isn't looked at."""
+    (tmp_path / "robots").mkdir()
+    (tmp_path / "robots" / "bot.yaml").write_text(ROBOT, encoding="utf-8")
+    field = "size_in: [144, 144]\nelements: []\n"
+    (tmp_path / "robots" / "empty.yaml").write_text(field, encoding="utf-8")
+    folder = tmp_path / "scenarios"
+    folder.mkdir()
+    text = (
+        "name: Drive\nrobot: ../robots/bot.yaml\nfield: ../robots/empty.yaml\n"
+        "task: {type: drive, distance_in: 24}\n"
+    )
+    assert check_text(text, "scenario", folder, tmp_path).issues == []
+
+    def issues(old: str, new: str) -> list[tuple[str, str, int, str]]:
+        checked = check_text(text.replace(old, new), "scenario", folder, tmp_path)
+        assert checked.config is not None  # (it still loads: the issues are its files')
+        return [(i.severity, i.location, i.span.line, i.message) for i in checked.issues]
+
+    gone = "../robots/gone.yaml isn't there (paths are from the scenario's folder)"
+    assert issues("bot.yaml", "gone.yaml") == [("error", "robot", 2, gone)]
+    assert issues("empty.yaml", "gone.yaml") == [("error", "field", 3, gone)]
+    ((severity, where, line, message),) = issues("robots/bot.yaml", "robots/empty.yaml")
+    assert (severity, where, line) == ("error", "robot", 2)
+    assert message.startswith("../robots/empty.yaml isn't a robot config that loads: ")
+    ((_, where, line, message),) = issues("robots/empty.yaml", "robots/bot.yaml")
+    assert (where, line) == ("field", 3)
+    assert message.startswith("../robots/bot.yaml isn't a field config that loads: ")
+    assert issues("robots/bot.yaml", "scenarios") == [  # a folder
+        ("error", "robot", 2, "../scenarios isn't there (paths are from the scenario's folder)")
+    ]
+    # beside the scenario's own mistakes, which leave it unread
+    typo = text.replace("bot.yaml", "gone.yaml").replace("distance_in: 24", "distance_in: far")
+    checked = check_text(typo, "scenario", folder, tmp_path)
+    assert checked.config is None
+    placed = [(i.location, i.span.line) for i in checked.issues]
+    assert placed == [("task.distance_in", 4), ("robot", 2)]
+    # outside the workspace (the scenarios folder, here): not looked at, and it says so
+    outside = check_text(text, "scenario", folder, folder).issues
+    assert [(i.severity, i.location, i.message) for i in outside] == [
+        ("warning", "robot", "../robots/bot.yaml is outside the workspace: not checked here"),
+        ("warning", "field", "../robots/empty.yaml is outside the workspace: not checked here"),
+    ]
+    # with no folder, nothing to look for them from (as before)
+    assert check_text(text.replace("bot.yaml", "gone.yaml"), "scenario").issues == []
+
+
 def test_a_new_scenario_starts_from_a_task_for_a_robot(tmp_path):
     from vexsim.app.configs import TASK_STARTS, new_scenario
     from vexsim.bench.scenario import CONTROLLER_KINDS, load_scenario
@@ -369,3 +418,53 @@ def test_the_server_opens_scenarios_in_their_editor_and_makes_new_ones(tmp_path)
         bad_task = client.post("/api/scenarios/new", json={**new, "task": "spin"})
         assert bad_task.status_code == 422
         assert not (tmp_path / "scenarios" / "b.yaml").exists()
+
+
+def test_the_server_finds_a_scenario_s_robot_and_field_from_its_folder(tmp_path):
+    """The editor's check of a scenario (sent with its path) looks for its robot and field as
+    `vexsim bench` does, from the scenario's folder, so a missing one is an error at its line,
+    not "no problems"; so does the check of a scenario as it's opened, and the Bench page."""
+    pytest.importorskip("fastapi")
+    import shutil
+
+    from fastapi.testclient import TestClient
+
+    from tests.test_ui import TOKEN, authorized
+    from vexsim.ui.server import create_app
+
+    (tmp_path / "robots").mkdir()
+    shutil.copy(ROOT / "examples" / "robots" / "full_omni_6m.yaml", tmp_path / "robots")
+    (tmp_path / "scenarios").mkdir()
+    text = (
+        "name: Drive\nrobot: ../robots/full_omni_6m.yaml\nfield: ../fields/gone.yaml\n"
+        "task: {type: drive, distance_in: 24}\n"
+    )
+    (tmp_path / "scenarios" / "drive.yaml").write_text(text, encoding="utf-8")
+    app = create_app(
+        tmp_path, token=TOKEN, port=8642, hosts={"testserver"}, origins={"http://testserver"}
+    )
+    with TestClient(app) as client:
+        authorized(client)
+        why = "../fields/gone.yaml isn't there (paths are from the scenario's folder)"
+        gone = [("field", 3, why)]
+
+        def placed(check: dict) -> list[tuple[str, int, str]]:
+            return [(i["location"], i["span"]["line"], i["message"]) for i in check["issues"]]
+
+        opened = client.get("/api/config", params={"path": "scenarios/drive.yaml"}).json()
+        assert placed(opened["check"]) == gone
+        request = {"kind": "scenario", "text": text, "path": "scenarios/drive.yaml"}
+        assert placed(client.post("/api/config/check", json=request).json()) == gone
+        fixed = {**request, "text": text.replace("field: ../fields/gone.yaml\n", "")}
+        assert client.post("/api/config/check", json=fixed).json()["issues"] == []
+        unplaced = client.post("/api/config/check", json={"kind": "scenario", "text": text})
+        assert unplaced.json()["issues"] == []  # no path: nothing to look for them from
+        outside = client.post("/api/config/check", json={**request, "path": "../drive.yaml"})
+        assert outside.status_code == 400 and "outside the workspace" in outside.json()["detail"]
+        # the Bench page says so too, before anything runs
+        info = client.get("/api/bench/scenario", params={"path": "scenarios/drive.yaml"})
+        assert info.status_code == 422
+        assert info.json()["error"] == "fields/gone.yaml: invalid field config"
+        bench = {"kind": "bench", "scenario": "scenarios/drive.yaml", "seeds": 1, "workers": 1}
+        started = client.post("/api/jobs", json=bench)
+        assert started.status_code == 422 and "invalid field config" in started.json()["error"]

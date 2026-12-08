@@ -54,8 +54,13 @@ class ConfigFile(_Message):
 
 
 class ConfigCheckRequest(_Message):
+    """Check a config's text as it's typed. `path`: the file's, in the workspace: a scenario's
+    robot and field are looked for from its folder, as `vexsim bench` looks for them (none:
+    they aren't)."""
+
     kind: ConfigKind
     text: str
+    path: str | None = None
 
 
 class ConfigEdit(_Message):

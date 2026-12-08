@@ -89,13 +89,13 @@ export function ConfigEditor(props: {
     load();
   }, [load]);
 
-  // checked as it's typed
+  // checked as it's typed (a scenario's robot and field looked for from its folder)
   useEffect(() => {
     if (!file || checked?.text === text) return;
     let current = true;
     const timer = setTimeout(() => {
       api
-        .checkConfig(file.kind, text)
+        .checkConfig(file.kind, text, file.path)
         .then((result) => current && textRef.current === text && take(text, result))
         .catch(() => {});
     }, CHECK_DELAY_MS);

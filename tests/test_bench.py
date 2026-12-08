@@ -386,6 +386,28 @@ def test_cli_rejects_bad_scenarios(tmp_path, capsys):
     assert "task" in capsys.readouterr().out
 
 
+def test_cli_says_why_a_scenario_s_robot_or_field_doesn_t_load(tmp_path, capsys):
+    """What's wrong with them, and exit 1: not a traceback, or from the trials' processes a
+    broken pool (the field is loaded before any trial runs)."""
+    import yaml
+
+    data = load_yaml_file(S_CURVE)
+    gone = tmp_path / "gone_robot.yaml"
+    gone.write_text(yaml.safe_dump({**data, "robot": "robots/gone.yaml"}), encoding="utf-8")
+    assert main(["bench", str(gone), "--seeds", "1", "--workers", "1"]) == 1
+    printed = capsys.readouterr().out
+    assert "gone.yaml doesn't load" in printed and "(document): file not found" in printed
+    robot = (ROOT / "examples" / "robots" / "full_omni_6m.yaml").as_posix()
+    fielded = tmp_path / "gone_field.yaml"
+    changed = {**data, "robot": robot, "field": "fields/gone.yaml"}
+    fielded.write_text(yaml.safe_dump(changed), encoding="utf-8")
+    args = ["--seeds", "2", "--workers", "2", "--controllers", "pure pursuit"]
+    assert main(["bench", str(fielded), *args]) == 1
+    printed = capsys.readouterr().out
+    assert "gone.yaml doesn't load" in printed and "(document): file not found" in printed
+    assert "trials" not in printed  # none ran
+
+
 # --- vexsim's own motions, benchmarked as an export runs them (19.1) ----
 
 

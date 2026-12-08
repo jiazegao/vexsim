@@ -1191,9 +1191,11 @@ export interface ConfigFile {
   check: ConfigCheck;
 }
 
+/** Check a config's text as it's typed. `path`: the file's, in the workspace: a scenario's robot and field are looked for from its folder, as `vexsim bench` looks for them (none: they aren't). */
 export interface ConfigCheckRequest {
   kind: ConfigKind;
   text: string;
+  path?: string | null;
 }
 
 /** Write `value` where `location` is: one number, or a list of them (`pos_in`), as a drag on the diagram does. With an `op` (the Design view's forms and tools): `set` any value there (a word, a number, a list, a mapping; a missing key is added), `add` it to the end of the list there, `remove` the item or key there, or `rename` the key there to `value`. */

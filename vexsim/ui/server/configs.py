@@ -8,7 +8,6 @@ from fastapi.responses import JSONResponse
 
 from vexsim.app import configs, newrobot, starter, yamledit
 from vexsim.ui.protocol import (
-    ConfigCheck,
     ConfigCheckRequest,
     ConfigDriveRequest,
     ConfigFile,
@@ -47,18 +46,27 @@ def add_configs(app: FastAPI, server: UIServer) -> None:
         if kind is None:
             detail = f"{path} isn't a robot or field config, or a benchmark scenario"
             return JSONResponse({"detail": detail}, status_code=422)
+        root = server.workspace.root
         return ConfigFile(
             path=server.workspace.relative(file),
             kind=kind,
             text=read.text,
             version=read.version,
-            check=_checked(configs.check_text(read.text, kind)),
+            check=_checked(configs.check_text(read.text, kind, file.parent, root)),
         )
 
-    @app.post("/api/config/check")
-    def check_config(request: ConfigCheckRequest) -> ConfigCheck:
-        """A config's text as it's being typed, checked."""
-        return _checked(configs.check_text(request.text, request.kind))
+    @app.post("/api/config/check", responses={400: {}})
+    def check_config(request: ConfigCheckRequest):
+        """A config's text as it's being typed, checked (``ConfigCheck``): with its ``path``,
+        a scenario's robot and field too, found from its folder."""
+        folder = None
+        if request.path is not None:
+            try:
+                folder = config_file(server, request.path).parent
+            except ValueError as exc:
+                return JSONResponse({"detail": str(exc)}, status_code=400)
+        root = server.workspace.root
+        return _checked(configs.check_text(request.text, request.kind, folder, root))
 
     @app.post("/api/config/patch", responses={422: {}})
     def patch_config(request: ConfigPatchRequest):
