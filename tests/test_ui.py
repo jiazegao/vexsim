@@ -816,6 +816,9 @@ def test_the_server_needs_its_token(client):
         ("POST", "/api/jobs", '{"kind": "doctor", "cxx": "anything"}'),
         ("POST", "/api/sessions", '{"spec": {"robot": "examples/robots/full_omni_6m.yaml"}}'),
         ("PUT", "/api/configurations", "{}"),
+        ("POST", "/api/quit", None),  # it would stop vexsim
+        ("POST", "/api/shortcut", None),  # it would make shortcuts on the desktop
+        ("POST", "/api/jobs", '{"kind": "vscode", "editor": "code"}'),  # an install
         ("GET", "/api/info", None),
     ):
         refused = client.request(method, path, content=body, headers=other_port)
