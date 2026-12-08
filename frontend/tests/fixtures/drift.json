@@ -249,7 +249,11 @@
      -1.23
     ]
    ],
-   "final_error_in": 0.41
+   "end_in": [
+    9.4,
+    -0.9
+   ],
+   "final_error_in": 0.4
   },
   {
    "lateral_mu": 0.1,
@@ -497,7 +501,11 @@
      -1.75
     ]
    ],
-   "final_error_in": 1.083
+   "end_in": [
+    9.8,
+    -0.7
+   ],
+   "final_error_in": 1.1
   }
  ]
 }

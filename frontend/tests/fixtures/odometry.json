@@ -340,9 +340,9 @@
     0.0,
     0.0
    ],
-   "final_in": 76.925,
-   "final_deg": 3.369,
-   "worst_in": 76.925
+   "final_in": 76.92,
+   "final_deg": 3.37,
+   "worst_in": 76.92
   },
   {
    "name": "drive encoders + IMU",
@@ -527,9 +527,9 @@
     0.01,
     0.002
    ],
-   "final_in": 77.123,
-   "final_deg": 0.345,
-   "worst_in": 77.123
+   "final_in": 77.12,
+   "final_deg": 0.34,
+   "worst_in": 77.12
   },
   {
    "name": "tracking wheels + IMU",
@@ -714,9 +714,9 @@
     0.01,
     0.002
    ],
-   "final_in": 1.608,
-   "final_deg": 0.345,
-   "worst_in": 1.608
+   "final_in": 1.61,
+   "final_deg": 0.34,
+   "worst_in": 1.61
   }
  ]
 }

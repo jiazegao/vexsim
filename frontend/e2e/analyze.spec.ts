@@ -217,6 +217,32 @@ test("saves each analysis as its command does: a picture, and every sample as CS
   await expect(page.getByTestId("odometry-caption")).toContainText("the aggressive drive");
 });
 
+test("shows the drift and odometry tables' numbers as vexsim drift and odometry print them", async ({ page }) => {
+  await page.getByTestId("page-analyze").click();
+
+  // `vexsim drift full_omni_6m.yaml --left 0.44 --right -0.54 --seconds 3.8 --lateral-mu 0.4,0.2`:
+  // "roller friction 0.4: ends at (0.4, 1.2) in, drive-encoder odometry off by 0.3 in", and 0.2's
+  // at (0.5, 1.2), 0.4 in off (both ends' y is a little over 1.15: rounded to 0.01 first, it read 1.1)
+  await page.getByTestId("tool-drift").click();
+  await page.getByTestId("analyze-robot").first().selectOption(ROBOT);
+  await page.getByLabel("Left (% of top speed)").fill("44");
+  await page.getByLabel("Right (% of top speed)").fill("-54");
+  await page.getByLabel("For (s)").fill("3.8");
+  await page.getByLabel("Roller friction", { exact: true }).fill("0.4, 0.2");
+  await page.getByTestId("run-drift").click();
+  const arcs = page.getByTestId("drift-table").locator("tbody tr");
+  await expect(arcs.nth(0).locator("td")).toHaveText(["0.4", "0.4, 1.2", "0.3"]);
+  await expect(arcs.nth(1).locator("td")).toHaveText(["0.2", "0.5, 1.2", "0.4"]);
+
+  // `vexsim odometry full_omni_6m.yaml --script gentle`: "drive encoders  final error 4.15 in
+  // 4.87 deg  worst 6.03 in" (the final error is 4.1455 in: rounded to 0.001 first, it read 4.14)
+  await page.getByTestId("tool-odometry").click();
+  await page.getByTestId("odometry-script").selectOption("gentle");
+  await page.getByTestId("run-odometry").click();
+  await expect(page.getByTestId("odometry-caption")).toContainText("the gentle drive");
+  await expect(page.getByTestId("odometry-table").locator("tbody tr").first().locator("td")).toHaveText(["drive encoders", "4.15", "4.87", "6.03"]);
+});
+
 test("makes a field in a folder with none, from the workspace list and the run bar's fields", async ({ page }) => {
   const made = ["fields/home_field.yaml", "fields/practice.yaml"];
   try {

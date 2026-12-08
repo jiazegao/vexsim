@@ -247,6 +247,12 @@ def csv_number(value: float, digits: int) -> str:
     return f"-{to_fixed(0, digits)}" if negative_zero else to_fixed(value, digits)
 
 
+def table_number(value: float, digits: int) -> str:
+    """A number in the page's tables (pose.ts fixed): no minus on a zero."""
+    text = to_fixed(value, digits)
+    return to_fixed(0, digits) if text == f"-{to_fixed(0, digits)}" else text
+
+
 def page_csv(command: str, result: dict) -> str:
     """The CSV the page saves from an analysis's result (analysis.ts motorCsv, driftCsv,
     odometryCsv): each number to the digits the command's CSV has."""
@@ -287,6 +293,38 @@ def test_the_pages_csvs_are_the_commands_byte_for_byte(capsys):
         job = getattr(analyze, command.replace("-", "_"))
         result = as_the_page_gets_it(job(params, Quiet()))
         assert page_csv(command, result) == printed_csv([command, *argv, "--csv"], capsys), command
+
+
+def test_the_tables_show_the_numbers_the_commands_print(capsys):
+    """The drift table's ends and errors and the odometry table's errors are what `vexsim drift`
+    and `vexsim odometry` print, each rounded once from the run. (Shown from the path's end,
+    already rounded to 0.01 in, an arc's end at y = 1.1534 in showed as 1.1, where the command
+    prints 1.2; an error of 4.1455 in, rounded to 0.001 first, showed as 4.14 for 4.15.)"""
+    robot = str(ROOT / ROBOT)
+    arc = {"left": 0.44, "right": -0.54, "seconds": 3.8, "lateral_mu": [0.4, 0.2]}
+    drift = as_the_page_gets_it(analyze.drift({"robot": robot, **arc}, Quiet()))
+    argv = ["--left", "0.44", "--right", "-0.54", "--seconds", "3.8", "--lateral-mu", "0.4,0.2"]
+    assert main(["drift", robot, *argv]) == 0
+    shown = [
+        f"roller friction {run['lateral_mu']:g}: ends at ({table_number(run['end_in'][0], 1)}, "
+        f"{table_number(run['end_in'][1], 1)}) in, drive-encoder odometry off by "
+        f"{table_number(run['final_error_in'], 1)} in"
+        for run in drift["runs"]
+    ]
+    assert shown == capsys.readouterr().out.splitlines()
+    assert shown[0].startswith("roller friction 0.4: ends at (0.4, 1.2) in")
+
+    odometry = analyze.odometry({"robot": robot, "script": "gentle"}, Quiet())
+    odometry = as_the_page_gets_it(odometry)
+    assert main(["odometry", robot, "--script", "gentle"]) == 0
+    width = max(len(e["name"]) for e in odometry["estimates"])
+    shown = [
+        f"  {e['name']:<{width}}  final error {table_number(e['final_in'], 2):>6} in "
+        f"{table_number(e['final_deg'], 2):>6} deg   worst {table_number(e['worst_in'], 2):>6} in"
+        for e in odometry["estimates"]
+    ]
+    assert shown == capsys.readouterr().out.splitlines()[1:]
+    assert shown[0].startswith("  drive encoders         final error   4.15 in")
 
 
 # --- a new field ----------------------------------------------------------------------------

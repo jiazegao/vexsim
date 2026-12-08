@@ -28,9 +28,14 @@ class MotorCurves(_Message):
 
 
 class DriftRun(_Message):
+    """One roller friction's arc: the paths every 10 ms, to 0.01 in as ``vexsim drift --csv``
+    writes them; where the robot ends and how far off odometry is then, to 0.1 in as the
+    command prints them."""
+
     lateral_mu: float
     true: list[tuple[float, float]]
     odometry: list[tuple[float, float]]
+    end_in: tuple[float, float]
     final_error_in: float
 
 
@@ -45,6 +50,9 @@ class Drift(_Message):
 
 
 class OdometryEstimate(_Message):
+    """A localizer's estimate and its errors; the final and worst errors to 0.01, as ``vexsim
+    odometry`` prints them."""
+
     name: str
     path: list[tuple[float, float, float]]
     position_error_in: list[float]

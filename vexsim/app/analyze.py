@@ -70,7 +70,10 @@ def drift(params: dict, report: Report) -> dict:
                 "lateral_mu": float(mu),
                 "true": rounded(run.true_xy[every(len(run.true_xy), MAX_POINTS)], 2),
                 "odometry": rounded(run.odom_xy[every(len(run.odom_xy), MAX_POINTS)], 2),
-                "final_error_in": round(run.final_error_in, 3),
+                # where it ends, and odometry's error then, to 0.1 in as the command prints
+                # them: rounded once (the path's end, to 0.01 in, can round the other way)
+                "end_in": rounded(run.true_xy[-1], 1),
+                "final_error_in": round(run.final_error_in, 1),
             }
         )
         report(
@@ -102,9 +105,10 @@ def odometry(params: dict, report: Report) -> dict:
                 "path": rounded(path[keep], 3),
                 "position_error_in": rounded(position[keep], 3),
                 "heading_error_deg": rounded(heading[keep], 3),
-                "final_in": round(float(position[-1]), 3),
-                "final_deg": round(float(heading[-1]), 3),
-                "worst_in": round(float(position.max()), 3),
+                # the final and worst errors to 0.01, as the command prints them: rounded once
+                "final_in": round(float(position[-1]), 2),
+                "final_deg": round(float(heading[-1]), 2),
+                "worst_in": round(float(position.max()), 2),
             }
         )
     return {

@@ -1282,10 +1282,12 @@ export interface MotorCurves {
   curves: MotorCurve[];
 }
 
+/** One roller friction's arc: the paths every 10 ms, to 0.01 in as `vexsim drift --csv` writes them; where the robot ends and how far off odometry is then, to 0.1 in as the command prints them. */
 export interface DriftRun {
   lateral_mu: number;
   true: [number, number][];
   odometry: [number, number][];
+  end_in: [number, number];
   final_error_in: number;
 }
 
@@ -1297,6 +1299,7 @@ export interface Drift {
   runs: DriftRun[];
 }
 
+/** A localizer's estimate and its errors; the final and worst errors to 0.01, as `vexsim odometry` prints them. */
 export interface OdometryEstimate {
   name: string;
   path: [number, number, number][];

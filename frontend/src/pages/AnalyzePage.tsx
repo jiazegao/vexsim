@@ -340,18 +340,15 @@ function DriftTool(props: { robots: WorkspaceInfo["items"]; robot: string; onRob
                 </tr>
               </thead>
               <tbody>
-                {result.runs.map((run) => {
-                  const end = run.true.at(-1) ?? [0, 0];
-                  return (
-                    <tr key={run.lateral_mu}>
-                      <td>{run.lateral_mu}</td>
-                      <td className="num">
-                        {fixed(end[0], 1)}, {fixed(end[1], 1)}
-                      </td>
-                      <td className="num">{fixed(run.final_error_in, 1)}</td>
-                    </tr>
-                  );
-                })}
+                {result.runs.map((run) => (
+                  <tr key={run.lateral_mu}>
+                    <td>{run.lateral_mu}</td>
+                    <td className="num">
+                      {fixed(run.end_in[0], 1)}, {fixed(run.end_in[1], 1)}
+                    </td>
+                    <td className="num">{fixed(run.final_error_in, 1)}</td>
+                  </tr>
+                ))}
               </tbody>
             </table>
           </div>
@@ -383,7 +380,7 @@ function OdometryTool(props: { robots: WorkspaceInfo["items"]; robot: string; on
         <RobotSelect robots={props.robots} robot={robot} onRobot={props.onRobot} />
         <label className="field">
           <span>Drive</span>
-          <select value={script} onChange={(e) => setScript(e.target.value as "gentle")}>
+          <select value={script} onChange={(e) => setScript(e.target.value as "gentle")} data-testid="odometry-script">
             <option value="aggressive">aggressive: fast turns</option>
             <option value="gentle">gentle</option>
           </select>
