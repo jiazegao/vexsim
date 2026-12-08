@@ -42,10 +42,18 @@ async function rules(page: Page): Promise<string[]> {
 }
 
 test("opens a benchmark run at a terminal, and compares two of its combinations as vexsim bench compare does", async ({ page }) => {
+  // the benchmarks the page reads whole: each once, when it's opened (or picked to compare)
+  const reads: string[] = [];
+  page.on("request", (request) => {
+    const { pathname, search } = new URL(request.url());
+    if (pathname === "/api/bench/folder" || /^\/api\/results\/bench\/[^/]+$/.test(pathname)) reads.push(`${pathname}${search}`);
+  });
   await page.getByTestId("page-bench").click();
   const folder = page.getByTestId("bench-folders").getByTestId("result").filter({ hasText: S_CURVE });
   await expect(folder).toContainText("S-curve under a mid-path shove");
   await expect(folder).toContainText("6 combinations x 100 seeds in 28 s");
+  await expect(page.getByTestId("compare-a")).toHaveValue(""); // nothing open: nothing picked, nothing read
+  await expect(page.getByTestId("bench-compare")).toContainText("Pick a benchmark to compare.");
   await folder.click();
   await expect(folder).toHaveAttribute("aria-pressed", "true");
 
@@ -83,6 +91,7 @@ test("opens a benchmark run at a terminal, and compares two of its combinations 
     "Success: A 48% [38%, 58%], B 73% [64%, 81%] (Wilson 95%); 43 gained, 18 lost, McNemar p = 0.0019. Timeouts: A 0, B 0.",
   );
   expect((await rules(page)).filter((rule) => rule.startsWith("FAILS"))).toEqual(["FAILS completion time up 0.10 s at most", "FAILS energy 10% worse at most"]);
+  expect(reads).toEqual([`/api/bench/folder?path=${encodeURIComponent(S_CURVE)}`]); // (Compare took its combinations from the page)
 
   // B trades time for accuracy: its time isn't judged, but its energy still is
   await page.getByTestId("compare-trades-time").check();
@@ -99,6 +108,27 @@ test("opens a benchmark run at a terminal, and compares two of its combinations 
   expect(download.suggestedFilename()).toBe("comparison.json");
   const [written] = JSON.parse(readFileSync((await download.path())!, "utf-8"));
   expect([written.verdict, written.trades_time, written.success.gained, written.b]).toEqual(["regression", true, 43, `${RAMSETE} (${S_CURVE})`]);
+
+  // an answer that comes once the form has changed is for the form as it was: it isn't shown
+  let answer = () => {};
+  const held = new Promise<void>((resolve) => {
+    answer = () => resolve();
+  });
+  await page.route("**/api/bench/compare", async (route) => {
+    await held;
+    await route.continue();
+  });
+  await page.getByTestId("compare-run").click();
+  await expect(page.getByTestId("compare-run")).toHaveText("Comparing…");
+  await page.getByTestId("compare-trades-time").uncheck();
+  answer();
+  await expect(page.getByTestId("compare-run")).toHaveText("Compare");
+  await expect(compared).toHaveCount(0);
+  await expect(page.getByTestId("compare-json")).toHaveCount(0);
+  await page.unroute("**/api/bench/compare");
+  await page.getByTestId("compare-run").click(); // and the form's own, asked for, is
+  await expect(compared.getByTestId("compare-verdict")).toHaveText("Regression");
+  expect(await rules(page)).toContain("FAILS completion time up 0.10 s at most");
 
   // its worst case plays on the field, with its scenario's robot
   await page.getByTestId("watch-worst").first().click();

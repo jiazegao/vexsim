@@ -21,30 +21,39 @@ const VERDICTS: Record<BenchComparison["verdict"], { label: string; chip: string
 export function ComparePanel(props: { saved: ResultAbout[]; folders: BenchFolder[]; shown: BenchResult | null }) {
   const [form, setForm] = useState<CompareForm>({ a: "", aCombo: "", b: SAME, bCombo: "", tradesTime: false });
   const [combos, setCombos] = useState<Record<string, Combination[]>>({});
-  const [comparisons, setComparisons] = useState<BenchComparison[] | null>(null);
-  const [problem, setProblem] = useState<string | null>(null);
+  // the last answer, with the request it answers: shown only while the form asks the same (an
+  // answer that comes after the form has changed is for the form as it was)
+  const [answer, setAnswer] = useState<{ asked: string; comparisons: BenchComparison[] | null; problem: string | null } | null>(null);
   const [busy, setBusy] = useState(false);
-  const asked = useRef(new Set<string>());
+  const asked = useRef(new Set<string>()); // the benchmarks whose combinations are read, or being read
 
   const choices = [
     ...props.saved.map((about) => ({ key: `result:${about.id}`, label: `${about.title}, ${when(about.created)}`, here: true })),
     ...props.folders.map((folder) => ({ key: `folder:${folder.path}`, label: `${folder.title} (${folder.path})`, here: false })),
   ];
   const known = new Set(choices.map((c) => c.key));
-  // A: as picked while it's there; else the benchmark on show; else the newest
+  // A: as picked while it's there; else the benchmark on show; else none yet (a benchmark is
+  // read only once it's picked, or opened)
   const shownKey = props.shown ? resultKey(props.shown) : "";
-  const a = known.has(form.a) ? form.a : known.has(shownKey) ? shownKey : (choices[0]?.key ?? "");
+  const a = known.has(form.a) ? form.a : known.has(shownKey) ? shownKey : "";
   const b = form.b !== SAME && known.has(form.b) ? form.b : SAME;
   const aCombos = combos[a] ?? [];
   const bCombos = combos[b === SAME ? a : b] ?? [];
   const picked = (name: string, among: Combination[]) => (among.some((c) => comboName(c) === name) ? name : "");
   const current: CompareForm = { ...form, a, b, aCombo: picked(form.aCombo, aCombos), bCombo: picked(form.bCombo, bCombos) };
   const checked = compareRequest(current, (key) => combos[key]);
+  const asking = "request" in checked ? JSON.stringify(checked.request) : "";
+  const answered = answer && answer.asked === asking ? answer : null;
+  const comparisons = answered?.comparisons ?? null;
+  const problem = answered?.problem ?? null;
   const one = b === SAME || b === a; // two combinations of one benchmark
 
   const { shown } = props;
   useEffect(() => {
-    if (shown) setCombos((had) => ({ ...had, [resultKey(shown)]: shown.combos }));
+    if (!shown) return;
+    const key = resultKey(shown);
+    asked.current.add(key); // (read already: the page shows it)
+    setCombos((had) => ({ ...had, [key]: shown.combos }));
   }, [shown]);
   useEffect(() => {
     for (const key of [a, b]) {
@@ -59,20 +68,15 @@ export function ComparePanel(props: { saved: ResultAbout[]; folders: BenchFolder
     }
   }, [a, b]);
 
-  const change = (patch: Partial<CompareForm>) => {
-    setForm({ ...current, ...patch });
-    setComparisons(null);
-    setProblem(null);
-  };
+  const change = (patch: Partial<CompareForm>) => setForm({ ...current, ...patch });
   const compare = async () => {
     if (!("request" in checked)) return;
+    const { request } = checked;
     setBusy(true);
-    setProblem(null);
     try {
-      setComparisons(await api.compareBench(checked.request));
+      setAnswer({ asked: asking, comparisons: await api.compareBench(request), problem: null });
     } catch (error) {
-      setComparisons(null);
-      setProblem(`Couldn't compare them: ${(error as Error).message}`);
+      setAnswer({ asked: asking, comparisons: null, problem: `Couldn't compare them: ${(error as Error).message}` });
     } finally {
       setBusy(false);
     }
@@ -128,6 +132,7 @@ export function ComparePanel(props: { saved: ResultAbout[]; folders: BenchFolder
             <label className="field wide">
               <span>A</span>
               <select value={a} onChange={(e) => change({ a: e.target.value })} data-testid="compare-a">
+                {a === "" && <option value="">Pick one</option>}
                 {groups}
               </select>
             </label>
