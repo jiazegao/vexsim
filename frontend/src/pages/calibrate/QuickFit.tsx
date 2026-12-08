@@ -11,7 +11,7 @@ import { when } from "../../recording";
 import { runFileLabel } from "../../runfiles";
 import { CardImport } from "./CardImport";
 import { DriveToRoute } from "./DriveToRoute";
-import { RunLogPicker } from "./RunLogPicker";
+import { RunLogPicker } from "../../components/RunLogPicker";
 import { WorkersField } from "./WorkersField";
 
 /** The quick fit, from one run (`vexsim calibration-routine` and `vexsim calibrate ROBOT LOG`):
