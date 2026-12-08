@@ -40,6 +40,11 @@ type Act = (make: () => ConfigEdit[]) => Promise<void>;
 
 const set = (location: string, value: unknown): ConfigEdit => ({ location, op: "set", value });
 const remove = (location: string): ConfigEdit => ({ location, op: "remove" });
+/** A number with a default, as the forms write it: the default (or a blank box) is the key left
+ * out, taken away if it says something else; any other value is written. (The robot the
+ * forms show has its defaults filled in, so one that says the default may be written or not.) */
+const orDefault = (location: string, value: number | null, now: number | null | undefined, fallback: number): ConfigEdit[] =>
+  value === null || value === fallback ? ((now ?? fallback) === fallback ? [] : [remove(location)]) : [set(location, value)];
 
 const DRIVE_TYPES: readonly (readonly [RobotConfig["drivetrain"]["type"], string])[] = [
   ["differential", "Tank (differential)"],
@@ -212,6 +217,7 @@ export function DesignPanel(props: {
                 <th title="the way it rolls, degrees counter-clockwise from forward">Heading</th>
                 <th>Type</th>
                 <th title="diameter, inches">⌀</th>
+                <th title="how far it's lowered below the others, inches (a drop-center wheel: 0 to 0.5; blank: not lowered)">Drop</th>
                 {mecanum && <th title="the angle of its rollers on the floor, degrees">Rollers</th>}
                 <th aria-label="Remove" />
               </tr>
@@ -253,6 +259,18 @@ export function DesignPanel(props: {
                     </td>
                     <td>
                       <Num label={`${wheel.name} diameter (in)`} value={wheel.diameter_in} positive act={act} onSet={(v) => [set(`${path}.diameter_in`, v)]} />
+                    </td>
+                    <td>
+                      <Num
+                        label={`${wheel.name} drop (in)`}
+                        value={wheel.drop_in ?? 0}
+                        act={act}
+                        onClear={() => orDefault(`${path}.drop_in`, null, wheel.drop_in, 0)}
+                        onSet={(v) => {
+                          if (v < 0 || v > 0.5) throw new Error(`${wheel.name} drop: a wheel is lowered 0 to 0.5 in.`);
+                          return orDefault(`${path}.drop_in`, v, wheel.drop_in, 0);
+                        }}
+                      />
                     </td>
                     {mecanum && (
                       <td>

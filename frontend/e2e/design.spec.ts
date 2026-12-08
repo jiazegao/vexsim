@@ -178,6 +178,31 @@ test("renaming a mechanism renames it in the occluders that wait for it; one the
   expect(readFileSync(resolve(WORKSPACE, path), "utf-8")).toBe(original); // never saved
 });
 
+test("lowers a drop-center wheel from the wheels' table, and blank takes the key away", async ({ page }) => {
+  const path = "examples/robots/full_omni_6m.yaml";
+  const original = readFileSync(resolve(WORKSPACE, path), "utf-8");
+  await page.getByTestId(`item-${path}`).click({ button: "right" }); // its menu
+  await page.getByTestId(`edit-${path}`).click();
+  await page.getByTestId("view-design").click();
+  const drop = page.getByLabel("rf drop (in)");
+  await expect(drop).toHaveValue("0"); // not lowered: no drop_in
+  await drop.fill("0.6");
+  await drop.press("Enter");
+  await expect(page.getByTestId("config-notice")).toHaveText("rf drop: a wheel is lowered 0 to 0.5 in.");
+  await drop.fill("0.04");
+  await drop.press("Enter");
+  await expect(drop).toHaveValue("0.04");
+  await expect(page.getByTestId("config-state")).toHaveText("no problems · unsaved changes");
+  await page.getByTestId("view-yaml").click();
+  await expect(page.locator(".cm-line", { hasText: "{name: rf, pos_in: [ 5.5, -6.0], heading_deg: 0, type: omni, diameter_in: 3.25, drop_in: 0.04}" })).toHaveCount(1);
+  await page.getByTestId("view-design").click();
+  await drop.fill("");
+  await drop.press("Enter");
+  await expect(drop).toHaveValue("0");
+  await expect(page.getByTestId("config-state")).toHaveText("no problems"); // the text as it was, drop_in gone
+  expect(readFileSync(resolve(WORKSPACE, path), "utf-8")).toBe(original); // never saved
+});
+
 test("a robot's Design view writes its forms into the YAML, which an undo takes back", async ({ page }) => {
   const path = "examples/robots/full_omni_6m.yaml";
   const original = readFileSync(resolve(WORKSPACE, path), "utf-8");

@@ -690,7 +690,7 @@ The logs [vexsim's logger](#vexsims-logger) writes play on the field too. They'r
 - **Its parts:** the panel beside the diagram has a form for each part of the config:
   - its name;
   - the body: mass, inertia and center of gravity;
-  - the drive: its type, and every wheel's name, place, heading, type and diameter;
+  - the drive: its type, and every wheel's name, place, heading, type, diameter and drop (how far a drop-center wheel is lowered, up to 0.5 in; blank or 0 leaves `drop_in` out);
   - the motor groups: their ports (a negative port runs reversed), cartridge, gear ratio and the wheels each turns, with the wheel speed that gives. A tank drive's groups are `left` and `right`; an H-drive adds strafe groups. The cartridge list ends with the 5.5 W motor (a group of them), and a group of 11 W motors has a *5.5 W* box for the ports among them that are 5.5 W motors ([section 4](#drivetrain)), geared to its speed.
   - the mechanisms. Renaming one renames it in the distance sensors' occluders that wait for it too; one an occluder waits for isn't taken away (the panel says which occluder) until that occluder is, or waits for another mechanism;
   - the sensors: each one's port and noise, an IMU's place, the way it faces and its scale error, a rotation sensor's direction and tracking wheel, a GPS's place and the way it faces, and a distance sensor's place, the way it faces and its height. A distance sensor's other fields (its occlusion, occluders, glancing walls, size gain, scale and offset) are written in the YAML.
