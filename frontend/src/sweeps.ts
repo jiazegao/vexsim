@@ -4,7 +4,8 @@
 
 import type { ChartData } from "./analysis";
 import { MAX_SERIES } from "./plots";
-import type { ProgramSetting, RunConfiguration, Spread, StepSummary, Sweep, SweepSummary, SweepTrial, SweepVariation } from "./protocol";
+import type { ProgramSetting, RunConfiguration, Spread, StepSummary, Sweep, SweepSummary, SweepTrial, SweepVariation, WorkspaceItem } from "./protocol";
+import { isRunFile, runFileLabel } from "./runfiles";
 
 export const MAX_TRIALS = 5000;
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -136,6 +137,15 @@ export function missingRuns(sweep: Sweep, configurations: RunConfiguration[]): s
 /** A log's file name, which each replay of it is named for (`Replay: mcl_log1.1239e`). */
 export function logName(path: string): string {
   return path.split("/").at(-1) ?? path;
+}
+
+/** A log a sweep replays that the list of logs to replay doesn't offer, as the list shows it: a
+ * recorded run's (from its card) by the run it's from; any other by its path, with why it isn't
+ * offered: the workspace has no such file, or a run can't follow it (`items`: the workspace's). */
+export function otherLog(path: string, items: readonly WorkspaceItem[], now = Date.now()): { label: string; problem: string | null } {
+  if (isRunFile(path)) return { label: runFileLabel(path, now), problem: null };
+  const there = items.some((item) => item.path === path);
+  return { label: path, problem: there ? "can't be followed" : "not found" };
 }
 
 /** The named saved runs that follow a log (their `follow`): a sweep of them can replay logs. */

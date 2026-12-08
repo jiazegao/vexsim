@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import type { RunConfiguration, Spread, StepSummary, Sweep, SweepSummary, SweepTrial } from "../src/protocol";
-import { countText, emptyForm, endedWell, followers, formToSweep, logName, missingRuns, programRuns, rankColumn, valuesHint, resultsText, runsWithSteps, seedsOf, spreadText, stepBelieved, stepNotes, stepOff, stepRows, sweepTable, sweepToForm, traceCharts, trialCount, trialName, variationLabel, variationsOf, waitingForLogs, waitingText } from "../src/sweeps";
+import type { RunConfiguration, Spread, StepSummary, Sweep, SweepSummary, SweepTrial, WorkspaceItem } from "../src/protocol";
+import { runFileLabel } from "../src/runfiles";
+import { countText, emptyForm, endedWell, followers, formToSweep, logName, missingRuns, otherLog, programRuns, rankColumn, valuesHint, resultsText, runsWithSteps, seedsOf, spreadText, stepBelieved, stepNotes, stepOff, stepRows, sweepTable, sweepToForm, traceCharts, trialCount, trialName, variationLabel, variationsOf, waitingForLogs, waitingText } from "../src/sweeps";
 
 const SWEEP: Sweep = {
   name: "1239E: localization",
@@ -111,6 +112,20 @@ describe("a sweep that replays logs", () => {
     expect(waitingForLogs({ ...sweep, runs: ["Auton"] }, saved)).toEqual([]);
     expect(waitingText(["Replay"])).toBe("Replay replays whichever log it's given: pick the logs to replay.");
     expect(waitingText(["A", "B"])).toBe("A, B replay whichever log they're given: pick the logs to replay.");
+  });
+
+  it("shows a log it keeps that the list doesn't offer: a recorded run's by its run, any other by why", () => {
+    const items = [
+      { kind: "robotlog", path: "logs/routine.csv", name: "routine.csv", detail: "robot log", followable: false }, // its code logged no pose
+      { kind: "robot", path: "robots/r.yaml", name: "r.yaml", detail: "" },
+    ] as WorkspaceItem[];
+    const now = new Date(2026, 11, 7, 18, 0, 0).getTime();
+    expect(otherLog(LOGS[1], items, now)).toEqual({ label: runFileLabel(LOGS[1], now), problem: null }); // its run's card's (the list doesn't scan runs)
+    expect(otherLog(LOGS[1], items, now).label).toMatch(/^mcl_log2\.1239e \(the run at /);
+    expect(otherLog("logs/routine.csv", items)).toEqual({ label: "logs/routine.csv", problem: "can't be followed" });
+    expect(otherLog("robots/r.yaml", items)).toEqual({ label: "robots/r.yaml", problem: "can't be followed" });
+    expect(otherLog("logs/gone.1239e", items)).toEqual({ label: "logs/gone.1239e", problem: "not found" });
+    expect(otherLog(".vexsim/runs/not-a-run.csv", items)).toEqual({ label: ".vexsim/runs/not-a-run.csv", problem: null }); // a run's, by the path it has
   });
 });
 

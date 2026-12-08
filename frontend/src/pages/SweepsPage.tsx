@@ -8,9 +8,8 @@ import { fixed } from "../pose";
 import type { ProgramSetting, ResultAbout, RunConfiguration, RunProblem, StepSummary, Sweep, SweepRank, SweepResult, SweepSummary, SweepTrial, SweepVariation, SweepsFile, WorkspaceInfo } from "../protocol";
 import { when } from "../recording";
 import { logsToFollow } from "../runform";
-import { isRunFile, runFileLabel } from "../runfiles";
 import type { SweepForm } from "../sweeps";
-import { countText, emptyForm, endedWell, followers, formToSweep, missingRuns, programRuns, valuesHint, rankColumn, resultsText, runsWithSteps, seedsOf, spreadText, stepBelieved, stepNotes, stepOff, stepRows, sweepTable, sweepToForm, traceCharts, trialCount, trialName, variationsOf, waitingForLogs, waitingText } from "../sweeps";
+import { countText, emptyForm, endedWell, followers, formToSweep, missingRuns, otherLog, programRuns, valuesHint, rankColumn, resultsText, runsWithSteps, seedsOf, spreadText, stepBelieved, stepNotes, stepOff, stepRows, sweepTable, sweepToForm, traceCharts, trialCount, trialName, variationsOf, waitingForLogs, waitingText } from "../sweeps";
 
 const NEW = ""; // the picker's value for a sweep not saved yet
 
@@ -205,11 +204,6 @@ export function SweepsPage(props: { workspace: WorkspaceInfo | null; configurati
   const logOrder = [...logs.map((item) => item.path), ...otherLogs];
   const replaying = form.runs.some((name) => replayers.has(name)) || form.follow.length > 0;
   const toggleLog = (path: string) => set({ follow: form.follow.includes(path) ? form.follow.filter((p) => p !== path) : logOrder.filter((p) => p === path || form.follow.includes(p)) });
-  const otherLog = (path: string) => {
-    if (isRunFile(path)) return { label: runFileLabel(path), problem: null };
-    const there = props.workspace?.items.some((item) => item.path === path);
-    return { label: path, problem: there ? "can't be followed" : "not found" };
-  };
 
   return (
     <div className="page" data-testid="sweeps-page">
@@ -314,7 +308,7 @@ export function SweepsPage(props: { workspace: WorkspaceInfo | null; configurati
                         );
                       })}
                       {otherLogs.map((path) => {
-                        const { label, problem } = otherLog(path);
+                        const { label, problem } = otherLog(path, props.workspace?.items ?? []);
                         return (
                           <label key={path} className={problem ? "missing" : undefined} title={path}>
                             <input type="checkbox" checked onChange={() => toggleLog(path)} /> {label} {problem && <span className="badge warning">{problem}</span>}
