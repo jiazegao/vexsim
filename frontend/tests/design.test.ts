@@ -33,6 +33,9 @@ import {
   rectBetween,
   newOccluder,
   occluderMechanismEdits,
+  overrideDefault,
+  overrideLocation,
+  overrideValue,
   occludersOf,
   pairEdits,
   readPair,
@@ -241,6 +244,20 @@ describe("motors and sensors", () => {
     // none by default (glancing walls never read short): blank takes it away, if it's there
     expect(pairEdits("g", "", null, null, "Glancing", fractions)).toEqual([]);
     expect(pairEdits("g", "", [0, 0.23], null, "Glancing", fractions)).toEqual([{ location: "g", op: "remove" }]);
+  });
+
+  it("write an override where its dotted key is, a number or one of its words", () => {
+    expect(overrideLocation("motor.free_current_a")).toBe('overrides["motor.free_current_a"]');
+    const current = { key: "motor.free_current_a", choices: [] };
+    const zero = { key: "motor.zero_voltage", choices: ["brake_mode", "no_hold", "short", "coast"] };
+    expect(overrideValue(current, " 0.2 ")).toBe(0.2);
+    expect(() => overrideValue(current, "fast")).toThrow('motor.free_current_a is a number: "fast" isn\'t one.');
+    expect(() => overrideValue(current, "")).toThrow("is a number");
+    expect(overrideValue(zero, "no_hold")).toBe("no_hold");
+    expect(() => overrideValue(zero, "off")).toThrow("motor.zero_voltage is one of brake_mode, no_hold, short, coast.");
+    expect(overrideDefault({ default: 0.15 })).toBe("0.15");
+    expect(overrideDefault({ default: "brake_mode" })).toBe("brake_mode");
+    expect(overrideDefault({ default: null })).toBe("none (no limit)");
   });
 
   it("give a new occluder the robot's first mechanism, and another one in its place", () => {

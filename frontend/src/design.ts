@@ -3,7 +3,7 @@
 // inches and degrees; edits go through the server, which writes them into the YAML in
 // place (vexsim/app/yamledit.py), so the text and its comments stay the source of truth.
 
-import type { BodyConfig, CirclePart, ConfigEdit, OutlinePart, RectPart, RobotConfig, WheelConfig } from "./protocol";
+import type { BodyConfig, CirclePart, ConfigEdit, OutlinePart, OverrideParam, RectPart, RobotConfig, WheelConfig } from "./protocol";
 
 export type ShapePart = RectPart | CirclePart | OutlinePart;
 
@@ -473,6 +473,29 @@ export function occluderMechanismEdits(at: string, when: Record<string, readonly
   if (to === from) return [];
   if (Object.hasOwn(when, to)) throw new Error(`That occluder waits for ${to} already.`);
   return [{ location: `${at}.when.${from}`, op: "rename", value: to }];
+}
+
+/** Where an override is written: `overrides["motor.free_current_a"]` (its key has dots). */
+export function overrideLocation(key: string): string {
+  return `overrides["${key}"]`;
+}
+
+/** An override's value as typed: a number, or for a setting that's a word, one of its words.
+ * Throws what's wrong. */
+export function overrideValue(param: Pick<OverrideParam, "key" | "choices">, text: string): number | string {
+  const typed = text.trim();
+  if (param.choices?.length) {
+    if (!param.choices.includes(typed)) throw new Error(`${param.key} is one of ${param.choices.join(", ")}.`);
+    return typed;
+  }
+  const value = Number(typed);
+  if (!typed || !Number.isFinite(value)) throw new Error(`${param.key} is a number: "${text}" isn't one.`);
+  return value;
+}
+
+/** An override's default as the form shows it: "none" for no limit. */
+export function overrideDefault(param: Pick<OverrideParam, "default">): string {
+  return param.default === null ? "none (no limit)" : typeof param.default === "number" ? shown(param.default) : param.default;
 }
 
 /** Motor ports as typed: "1, 2, -3" (negative: reversed). Null if they don't read. */

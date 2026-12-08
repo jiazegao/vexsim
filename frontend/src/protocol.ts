@@ -2234,6 +2234,16 @@ export interface ConfigOverridesRequest {
   values: Record<string, number>;
 }
 
+/** A key a robot config's `overrides` takes (`GET /api/overrides`): what it is when it isn't overridden (its spec's default; a sensor's, its default noise preset's; None: no limit), the words it can be for a setting that's one (`motor.zero_voltage`), and what the spec says of it. */
+export interface OverrideParam {
+  key: string;
+  group: string;
+  name: string;
+  default: number | string | null;
+  choices?: string[];
+  about?: string;
+}
+
 /** The user's settings for builds and runs on this computer (`PUT /api/preferences`), each the value of an environment variable vexsim reads; "" leaves it to vexsim. */
 export interface Preferences {
   cxx?: string;

@@ -125,6 +125,20 @@ class NewRobot(_Message):
     path: str  # in the workspace
 
 
+class OverrideParam(_Message):
+    """A key a robot config's ``overrides`` takes (``GET /api/overrides``): what it is when it
+    isn't overridden (its spec's default; a sensor's, its default noise preset's; None: no
+    limit), the words it can be for a setting that's one (``motor.zero_voltage``), and what the
+    spec says of it."""
+
+    key: str  # group.name, as overrides writes it: motor.free_current_a
+    group: str
+    name: str
+    default: float | str | None
+    choices: list[str] = []
+    about: str = ""
+
+
 class FieldExample(_Message):
     """One of vexsim's example fields a new field can start from (``GET /api/fields/examples``)."""
 

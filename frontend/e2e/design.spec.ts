@@ -236,6 +236,43 @@ test("a distance sensor's readings besides the field: its bias, glancing walls, 
   expect(readFileSync(resolve(WORKSPACE, path), "utf-8")).toBe(original); // never saved
 });
 
+test("overrides the model's numbers and words from the Design view, and says what doesn't make a motor", async ({ page }) => {
+  const path = "examples/robots/full_omni_6m.yaml"; // no overrides yet
+  const original = readFileSync(resolve(WORKSPACE, path), "utf-8");
+  await page.getByTestId(`item-${path}`).click({ button: "right" }); // its menu
+  await page.getByTestId(`edit-${path}`).click();
+  await page.getByTestId("view-design").click();
+  const overrides = page.getByTestId("overrides");
+  await expect(overrides).toContainText("None: every number is vexsim's.");
+  // a word: what 0 V does
+  await overrides.getByTestId("override-group").selectOption("motor");
+  await overrides.getByTestId("override-param").selectOption("motor.zero_voltage");
+  await expect(overrides.getByTestId("override-about")).toContainText("motor.zero_voltage: vexsim's is brake_mode");
+  await overrides.getByTestId("override-value").selectOption("no_hold");
+  await overrides.getByTestId("override-add").click();
+  await expect(overrides.getByTestId("override-motor.zero_voltage").getByRole("combobox")).toHaveValue("no_hold");
+  // a number, one that doesn't make a motor: the check says so here, and it can be taken out
+  await overrides.getByTestId("override-param").selectOption("motor.free_current_a");
+  await expect(overrides.getByTestId("override-value")).toHaveAttribute("placeholder", "0.15");
+  await overrides.getByTestId("override-value").fill("9");
+  await overrides.getByTestId("override-add").click();
+  await expect(overrides.getByTestId("override-issues")).toHaveText("motor.*: motor.free_current_a must be below natural_stall_current_a");
+  const current = overrides.getByLabel("motor.free_current_a (override)");
+  await current.fill("0.2");
+  await current.press("Enter");
+  await expect(overrides.getByTestId("override-issues")).toHaveCount(0);
+  await expect(page.getByTestId("config-state")).toHaveText("no problems · unsaved changes");
+  await page.getByTestId("view-yaml").click();
+  await page.locator(".cm-content").click();
+  await page.keyboard.press("Control+End");
+  // in the file's own style (its body and drive are flow mappings), before its comments
+  await expect(page.locator(".cm-line", { hasText: /^overrides: \{motor\.zero_voltage: no_hold, motor\.free_current_a: 0\.2\}$/ })).toHaveCount(1);
+  await page.getByTestId("view-design").click();
+  await overrides.getByRole("button", { name: "Remove override motor.zero_voltage" }).click();
+  await expect(overrides.getByTestId("override-motor.zero_voltage")).toHaveCount(0);
+  expect(readFileSync(resolve(WORKSPACE, path), "utf-8")).toBe(original); // never saved
+});
+
 test("lowers a drop-center wheel from the wheels' table, and blank takes the key away", async ({ page }) => {
   const path = "examples/robots/full_omni_6m.yaml";
   const original = readFileSync(resolve(WORKSPACE, path), "utf-8");

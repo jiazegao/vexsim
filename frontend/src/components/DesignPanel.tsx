@@ -17,6 +17,9 @@ import {
   newWheel,
   occluderMechanismEdits,
   outlineProblem,
+  overrideDefault,
+  overrideLocation,
+  overrideValue,
   pairEdits,
   PORTS,
   partEdits,
@@ -34,7 +37,8 @@ import {
   shown,
   wheelTypeEdits,
 } from "../design";
-import type { ConfigEdit, PlacedIssue, RobotConfig, WheelConfig } from "../protocol";
+import { api } from "../api";
+import type { ConfigEdit, OverrideParam, PlacedIssue, RobotConfig, WheelConfig } from "../protocol";
 
 type Sensor = NonNullable<RobotConfig["sensors"]>[number];
 type SensorType = Sensor["type"];
@@ -510,6 +514,8 @@ export function DesignPanel(props: {
           </div>
         </section>
 
+        <Overrides overrides={robot.overrides ?? {}} issues={props.issues.filter((i) => i.location === "overrides" || i.location.startsWith("overrides."))} className={flag("overrides").trim()} act={act} run={run} />
+
         <section>
           <h3>Ports</h3>
           <ol className="port-map" data-testid="port-map">
@@ -532,6 +538,144 @@ export function DesignPanel(props: {
         </section>
       </fieldset>
     </div>
+  );
+}
+
+let catalog: Promise<OverrideParam[]> | null = null; // the keys overrides takes: asked for once
+
+/** The robot's overrides: the model's own numbers (and its few word settings) changed for this
+ * robot. Each is written in place under overrides (a calibration's fit writes them too); a key
+ * is picked from those vexsim has, each with its default and what its spec says of it. What
+ * the robot's check finds wrong with them (one alone, or a few together that don't make a
+ * motor) is said here. */
+function Overrides(props: {
+  overrides: Record<string, boolean | number | string>;
+  issues: PlacedIssue[];
+  className: string;
+  act: Act;
+  run: (make: () => ConfigEdit[]) => void;
+}) {
+  const [params, setParams] = useState<OverrideParam[]>([]);
+  const [group, setGroup] = useState("");
+  const [key, setKey] = useState("");
+  const [value, setValue] = useState("");
+  useEffect(() => {
+    let current = true;
+    catalog ??= api.overrideParams().catch((error) => {
+      catalog = null; // asked again next time
+      throw error;
+    });
+    catalog.then((found) => current && setParams(found)).catch(() => {});
+    return () => {
+      current = false;
+    };
+  }, []);
+  const byKey = new Map(params.map((p) => [p.key, p]));
+  const groups = [...new Set(params.map((p) => p.group))];
+  const shownGroup = groups.includes(group) ? group : (groups[0] ?? "");
+  const offered = params.filter((p) => p.group === shownGroup && !Object.hasOwn(props.overrides, p.key));
+  const picked = offered.find((p) => p.key === key) ?? offered[0] ?? null;
+  const written = Object.entries(props.overrides);
+  const add = () =>
+    props.act(() => {
+      if (!picked) throw new Error("Pick a parameter to override.");
+      const typed = value || (picked.choices?.length ? picked.choices[0] : "");
+      return [set(overrideLocation(picked.key), overrideValue(picked, typed))];
+    }).then(() => setValue(""), () => {});
+  return (
+    <section className={props.className || undefined} data-testid="overrides">
+      <h3>Overrides</h3>
+      <p className="muted small">The model's own numbers changed for this robot: what a calibration fits, or what you've measured. A sensor's apply over each sensor's noise preset.</p>
+      {written.length === 0 && <p className="muted small">None: every number is vexsim's.</p>}
+      {written.map(([name, now]) => {
+        const param = byKey.get(name);
+        const location = overrideLocation(name);
+        return (
+          <div key={name} className="design-row design-override" title={param?.about || undefined} data-testid={`override-${name}`}>
+            <code className="design-label" title={name}>
+              {name}
+            </code>
+            <span className="design-values">
+              {param?.choices?.length ? (
+                <select value={String(now)} onChange={(e) => props.run(() => [set(location, e.target.value)])} aria-label={`${name} (override)`}>
+                  {[...new Set([String(now), ...param.choices])].map((word) => (
+                    <option key={word} value={word}>
+                      {word}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <Entry value={String(now)} label={`${name} (override)`} numeric onCommit={(text) => props.act(() => [set(location, param ? overrideValue(param, text) : Number.isFinite(Number(text)) && text.trim() ? Number(text) : text)])} />
+              )}
+              {param && <span className="muted small">vexsim's: {overrideDefault(param)}</span>}
+            </span>
+            <button type="button" className="ghost small" aria-label={`Remove override ${name}`} title="Take this override out: vexsim's value again" onClick={() => props.run(() => [remove(location)])}>
+              ×
+            </button>
+          </div>
+        );
+      })}
+      {props.issues.length > 0 && (
+        <ul className="design-issues small" data-testid="override-issues">
+          {props.issues.map((issue, i) => (
+            <li key={i} className={issue.severity === "error" ? "bad" : "warning-text"}>
+              {issue.location.replace(/^overrides\.?/, "") || "overrides"}: {issue.message}
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="design-add design-override-add">
+        <select value={shownGroup} onChange={(e) => setGroup(e.target.value)} aria-label="Override: the group" data-testid="override-group">
+          {groups.map((g) => (
+            <option key={g} value={g}>
+              {g}
+            </option>
+          ))}
+        </select>
+        <select value={picked?.key ?? ""} onChange={(e) => setKey(e.target.value)} aria-label="Override: the parameter" data-testid="override-param">
+          {offered.length === 0 && <option value="">{params.length ? "each is overridden already" : "loading…"}</option>}
+          {offered.map((p) => (
+            <option key={p.key} value={p.key} title={p.about}>
+              {p.name}
+            </option>
+          ))}
+        </select>
+        {picked?.choices?.length ? (
+          <select value={value || picked.choices[0]} onChange={(e) => setValue(e.target.value)} aria-label="Override: its value" data-testid="override-value">
+            {picked.choices.map((word) => (
+              <option key={word} value={word}>
+                {word}
+              </option>
+            ))}
+          </select>
+        ) : (
+          <input
+            className="num"
+            value={value}
+            onChange={(e) => setValue(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                add();
+              }
+            }}
+            placeholder={picked ? overrideDefault(picked) : ""}
+            inputMode="decimal"
+            aria-label="Override: its value"
+            data-testid="override-value"
+          />
+        )}
+        <button type="button" className="small" disabled={!picked} onClick={add} data-testid="override-add">
+          Override
+        </button>
+      </div>
+      {picked && (
+        <p className="muted small" data-testid="override-about">
+          {picked.key}: vexsim's is {overrideDefault(picked)}
+          {picked.about ? `. ${picked.about}` : ""}
+        </p>
+      )}
+    </section>
   );
 }
 

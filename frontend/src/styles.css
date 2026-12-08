@@ -4518,3 +4518,29 @@ button.step-head:hover .step-title {
   border: 1px solid var(--border);
   border-radius: 5px;
 }
+
+/* The robot's overrides (Design view): each key, its value and vexsim's, and the form to add one */
+.design-row.design-override {
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr) 24px;
+}
+
+.design-override .design-label {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 11.5px;
+}
+
+.design-override .design-values {
+  flex-wrap: wrap;
+}
+
+.design-override-add select {
+  max-width: 190px;
+}
+
+.design-issues {
+  margin: 4px 0;
+  padding-left: 18px;
+}

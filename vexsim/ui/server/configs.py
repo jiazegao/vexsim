@@ -21,6 +21,7 @@ from vexsim.ui.protocol import (
     NewRobot,
     NewRobotRequest,
     NewScenarioRequest,
+    OverrideParam,
     WorkspaceFile,
 )
 from vexsim.ui.server.checks import _checked
@@ -139,6 +140,24 @@ def add_new(app: FastAPI, server: UIServer) -> None:
         except (configs.PatchError, ValueError, OSError) as exc:
             return JSONResponse({"detail": str(exc)}, status_code=422)
         return NewRobot(path=server.workspace.relative(file))
+
+    @app.get("/api/overrides")
+    def override_params() -> list[OverrideParam]:
+        """Every key a robot config's overrides takes, with its default and its words (the
+        Design view's Overrides form)."""
+        from vexsim.physics.params import override_catalog
+
+        return [
+            OverrideParam(
+                key=p.key,
+                group=p.group,
+                name=p.name,
+                default=p.default,
+                choices=list(p.choices),
+                about=p.about,
+            )  # fmt: skip
+            for p in override_catalog()
+        ]
 
     @app.get("/api/fields/examples")
     def field_examples() -> list[FieldExample]:
