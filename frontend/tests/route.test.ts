@@ -401,5 +401,7 @@ group("switching a route's library", () => {
       "Its steps are LemLib's motions now. Step 1 is an error: FBLib's, with no such motion or option in LemLib. Change it, or Undo.",
     );
     expect(librarySwitched([], [], "lemlib", "fblib")).toBe("Its steps are FBLib's motions now.");
+    // the check from before the switch not back yet: the errors now, not blamed on it
+    expect(librarySwitched(null, after, "lemlib", "fblib")).toBe("Its steps are FBLib's motions now. Steps 2, 3 and 5 have errors now (each says why): Undo switches back.");
   });
 });

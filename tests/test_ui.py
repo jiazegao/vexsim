@@ -233,6 +233,12 @@ def test_a_project_opened_as_the_workspace_lists_what_it_keeps_beside_its_code(t
     shutil.copytree(tmp_path, outer / "bot")
     assert {(i.kind, i.path) for i in Workspace(outer).scan()} == {("project", "bot")}
 
+    # a project.pros of another shape is a project with no templates, not a list that fails
+    for odd in ("[]", '{"py/state": {"templates": []}}', '{"templates": [1, 2]}', "7"):
+        (tmp_path / "project.pros").write_text(odd)
+        listed = [i for i in Workspace(tmp_path).scan(fresh=True) if i.kind == "project"]
+        assert [(i.path, i.libraries) for i in listed] == [(".", ())], odd
+
 
 def test_a_run_tells_how_its_motions_went_as_it_makes_them_and_its_record_keeps_them(build):
     """The Simulate page's Motions tab: a live run says how its routine goes whenever a motion
