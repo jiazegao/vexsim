@@ -2357,6 +2357,61 @@ button.pagetab,
   color: var(--link);
 }
 
+/* a field's elements: a row each, the one selected open on its form */
+.field-elements {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.field-elements > li {
+  margin: 1px 0;
+  padding: 0 6px;
+  border: 1px solid transparent;
+  border-left-width: 3px;
+  border-radius: 6px;
+}
+
+.field-elements > li.on {
+  margin: 6px 0;
+  padding-bottom: 6px;
+  border-color: var(--series-1);
+  background: var(--accent-wash);
+}
+
+.field-elements > li.warning {
+  border-left-color: var(--warning);
+}
+
+.field-elements > li.error {
+  border-left-color: var(--critical);
+}
+
+.field-elements .element-pick {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: left;
+}
+
+.field-elements .element-pick strong {
+  margin-right: 4px;
+}
+
+.color-entry {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.design-panel input[type="color"] {
+  width: 40px;
+  height: 24px;
+  padding: 1px 2px;
+}
+
 .checks {
   display: flex;
   flex-wrap: wrap;

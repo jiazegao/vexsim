@@ -43,7 +43,7 @@ import type { ConfigEdit, OverrideParam, PlacedIssue, RobotConfig, WheelConfig }
 type Sensor = NonNullable<RobotConfig["sensors"]>[number];
 type SensorType = Sensor["type"];
 /** Makes a change: the edits `make` returns, or the reason it throws, said in the editor. */
-type Act = (make: () => ConfigEdit[]) => Promise<void>;
+export type Act = (make: () => ConfigEdit[]) => Promise<void>;
 
 const set = (location: string, value: unknown): ConfigEdit => ({ location, op: "set", value });
 const remove = (location: string): ConfigEdit => ({ location, op: "remove" });
@@ -1257,7 +1257,7 @@ function DistanceModel(props: { sensor: Distance; path: string; robot: RobotConf
 
 // --- fields ------------------------------------------------------------------------------------
 
-function Row(props: { label: string; unit?: string; title?: string; children: ReactNode }) {
+export function Row(props: { label: string; unit?: string; title?: string; children: ReactNode }) {
   return (
     <div className="design-row" title={props.title}>
       <span className="design-label">{props.label}</span>
@@ -1269,7 +1269,7 @@ function Row(props: { label: string; unit?: string; title?: string; children: Re
 
 /** A value typed in a box: written when you leave it or press Enter, put back as it is with
  * Escape. Until it's written the box shows what you typed. */
-function Entry(props: {
+export function Entry(props: {
   value: string;
   onCommit: (text: string) => Promise<void>;
   label: string;
@@ -1323,7 +1323,7 @@ function Entry(props: {
 }
 
 /** A number in a box. Blank means none, where it can be (`onClear`). */
-function Num(props: {
+export function Num(props: {
   label: string;
   value: number | null | undefined;
   onSet: (value: number) => ConfigEdit[];

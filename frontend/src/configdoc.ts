@@ -2,7 +2,7 @@
 // what a drag writes into the YAML, and where the server's issues and places are in the
 // text. The text stays the source of truth: the server rewrites numbers in place.
 
-import type { ConfigEdit, FieldConfig, PlacedIssue, RobotConfig, TextSpan } from "./protocol";
+import type { ConfigCheck, ConfigEdit, ConfigKind, FieldConfig, PlacedIssue, RobotConfig, TextSpan } from "./protocol";
 
 export type PartKind = "wheel" | "tracking" | "distance" | "imu" | "gps" | "cg" | "obstacle" | "piece";
 
@@ -171,6 +171,14 @@ export function moveEdits(part: Part, x: number, y: number): ConfigEdit[] {
 /** What turning a part to `heading` writes. */
 export function turnEdits(part: Part, heading: number): ConfigEdit[] {
   return part.headingKey ? [{ location: `${part.path}.${part.headingKey}`, value: heading }] : [];
+}
+
+/** Why the Design view doesn't make a change: the text it leaves (checked, `check`) no longer
+ * reads as a robot's or a field's config (the first error says why). Null if it reads. */
+export function unreadable(kind: ConfigKind, check: ConfigCheck): string | null {
+  if (kind === "scenario" || (kind === "robot" ? check.robot : check.field)) return null;
+  const why = check.issues.find((i) => i.severity === "error");
+  return `That would leave the ${kind}'s YAML unreadable${why ? ` (${why.location ? `${why.location}: ` : ""}${why.message})` : ""}, so it wasn't made.`;
 }
 
 /** The issues about a part (at it, or anywhere inside it). */

@@ -367,7 +367,7 @@ The `sensor.*` values shown are the `default` preset's; an override applies on t
 ---
 
 ## 5. Describing a field
-A field YAML gives the inside-wall size and the game elements (in the browser app, *New…* beside *Fields* writes one to start from: [section 7](#7-the-browser-app-vexsim-ui)):
+A field YAML gives the inside-wall size and the game elements (in the browser app, *New…* beside *Fields* writes one to start from, and a field's Design view has a form for each of these: [section 7](#7-the-browser-app-vexsim-ui)):
 
 ```yaml
 version: 1
@@ -706,9 +706,16 @@ The logs [vexsim's logger](#vexsims-logger) writes play on the field too. They'r
 
   So every comment and blank line stays. A change that would leave the YAML unreadable (a motor on port 30, say) isn't made, and the bar above the editor says why. One that reads but is wrong (two things on a port) is made, and listed under the diagram as in the YAML view. *Undo* and *Redo* (Ctrl+Z and Ctrl+Shift+Z on the diagram) step through every change, and *YAML* shows the text, which shares their undo history. Nothing is written to the file until *Save*.
 
-**Making a field**
+**Making a field: *New field…* and its Design view**
 
-*New…*, beside *Fields* in the workspace list (there even in a folder with no field), or *New field…* at the end of the run bar's field list, makes a field config. Give it a name and say what it starts from: an empty field, 144 × 144 in with its walls only, or a copy of one of vexsim's example fields (those in `examples/fields` that load, where vexsim is a clone), under the new name. Its file goes beside your other fields, or in `fields/` in a folder with none (never over a file). The next run uses it, and it opens in its editor, the YAML beside the field: add its elements there ([section 5](#5-describing-a-field)), then drag them where they go.
+*New…*, beside *Fields* in the workspace list (there even in a folder with no field), or *New field…* at the end of the run bar's field list, makes a field config. Give it a name and say what it starts from: an empty field, 144 × 144 in with its walls only, or a copy of one of vexsim's example fields (those in `examples/fields` that load, where vexsim is a clone), under the new name. Its file goes beside your other fields, or in `fields/` in a folder with none (never over a file). The next run uses it, and it opens in its editor's **Design view**: forms beside the field. Any field's editor switches between *Design* and *YAML* in its bar, as a robot's does.
+- **The field:** its name, and its size inside the walls (written even when it's 144 × 144 in).
+- **Its elements:** a line each, saying what it is and where (`red goal circle ⌀ 10 in at -48, 48`). Click one, or click it on the diagram, and its form opens under its line, in view; Tab comes to the list once, and the arrow keys go along it, opening each in turn. An obstacle's form has its name, shape (a rectangle or a circle), center, a rectangle's length, width and turn or a circle's diameter, its height (blank: taller than any sensor), *Solid*, color, *Seen within* (blank: from anywhere), *At start*, *Changes* and reflectivity; a piece's has its name, center, diameter, mass, friction, restitution and color ([section 5](#5-describing-a-field) says what each does). A color is picked in a color box and written `"#rrggbb"`; the × beside it takes it away (the viewer draws the element in its own color then).
+- **Adding and taking away:** *Add* puts a rectangle (a 6 in square), a circle (4 in across) or a piece (like the field's last piece, and named after it, or else a 4 in disc of 0.1 kg) where there's room nearest the middle, inside the walls and an inch clear of every element, and opens its form: drag it where it goes. The × on an element's line takes it away. *Add pushes* gives the field other robots' shoves, one a run with the rest at its defaults, and *Take the pushes away* takes `pushes:` out again.
+- **What it keeps to:** a new shape gets the size it needs where the old shape's was (a circle as wide as the rectangle's narrower side, a square around the circle), and a circle loses a rectangle's turn. An obstacle that isn't there at the start is one the robot code puts there, so it `changes`, and one the robot code changes needs a name of its own (`vexsim::set_element` finds it by its name). Unticking *At start* before ticking *Changes*, unticking *Changes* while it's away, or a name that leaves such an obstacle with none or shares it, isn't made, and the bar above says why. So is a number the field can't hold (a restitution over 1, say).
+- **Defaults are left out:** a box left blank, or a value typed at its default (a reflectivity of 1, a friction of 0.4, a turn of 0, a push's 4 in, 3 s and 12 s), takes its key out of the YAML, as does ticking a box back to its default (*Solid*, *At start*, *Changes*).
+
+  As in a robot's Design view, it all goes into the YAML in place, every comment kept: a change that would leave the YAML unreadable isn't made, a value that comes from a YAML anchor or alias is changed in the text (the bar says so), *Undo* and *Redo* step through every change, sharing the YAML view's history, and nothing is written to the file until *Save*.
 
 **Making a benchmark scenario**
 

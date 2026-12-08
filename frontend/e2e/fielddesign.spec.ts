@@ -1,0 +1,281 @@
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { expect, type Page, test } from "@playwright/test";
+import { NEW, NEW_URL, TOKEN } from "../playwright.config";
+
+// A field config's Design view: forms beside the field, written into its YAML in place, with
+// Undo shared with the YAML view.
+
+const WORKSPACE = resolve(import.meta.dirname, "../..");
+const PRACTICE = "examples/fields/practice_elements.yaml"; // three obstacles and six balls
+
+/** A point on the field (inches) as a point on the page, on the editor's diagram. */
+async function onDiagram(page: Page, x: number, y: number): Promise<[number, number]> {
+  const diagram = page.getByTestId("diagram");
+  const box = (await diagram.boundingBox())!;
+  const [scale, cx, cy] = ((await diagram.getAttribute("data-view")) ?? "1,0,0").split(",").map(Number);
+  return [box.x + box.width / 2 + (x - cx) * scale, box.y + box.height / 2 - (y - cy) * scale];
+}
+
+/** A field config opened in its editor's Design view. */
+async function design(page: Page, path: string) {
+  await page.getByTestId(`item-${path}`).click({ button: "right" }); // its menu
+  await page.getByTestId(`edit-${path}`).click();
+  await page.getByTestId("view-design").click();
+  await expect(page.getByTestId("field-design")).toBeVisible();
+  await expect(page.getByTestId("config-state")).toHaveText("no problems");
+}
+
+/** A number typed in a box and written (Enter). */
+async function type(page: Page, label: string, value: string) {
+  const box = page.getByLabel(label, { exact: true });
+  await box.fill(value);
+  await box.press("Enter");
+}
+
+/** The YAML view's line that has `text` (CodeMirror draws the lines in view: the end of the
+ * file is brought into view first, where `end`). */
+async function yamlLine(page: Page, text: string, end = false) {
+  await page.getByTestId("view-yaml").click();
+  if (end) {
+    await page.locator(".cm-content").click();
+    await page.keyboard.press("Control+End");
+  }
+  return page.locator(".cm-line", { hasText: text });
+}
+
+let problems: string[] = []; // the page's errors, which fail the test
+
+test.beforeEach(async ({ page }) => {
+  problems = [];
+  page.on("pageerror", (error) => problems.push(String(error)));
+  page.on("console", (message) => {
+    if (message.type() === "error") problems.push(message.text());
+  });
+  await page.goto(`/?token=${TOKEN}`);
+});
+
+test.afterEach(() => {
+  expect(problems).toEqual([]);
+});
+
+test("a field's Design view writes its forms into the YAML, which Undo takes back", async ({ page }) => {
+  const original = readFileSync(resolve(WORKSPACE, PRACTICE), "utf-8");
+  await design(page, PRACTICE);
+
+  // the elements are one stop for Tab; the arrow keys go along them, each picked as it's reached
+  await page.getByLabel("Field width (y) (in)").focus();
+  await page.keyboard.press("Tab");
+  await expect(page.getByTestId("element-0-pick")).toBeFocused();
+  await expect(page.getByTestId("element-0-form")).toBeVisible();
+  await page.keyboard.press("ArrowDown");
+  await expect(page.getByTestId("element-1-pick")).toBeFocused();
+  await expect(page.getByTestId("element-1-form")).toBeVisible();
+  await expect(page.getByTestId("element-0-form")).toHaveCount(0);
+  await page.keyboard.press("Tab"); // on into its form, not along the list
+  await expect(page.getByLabel("red goal name", { exact: true })).toBeFocused();
+
+  // an element picked on the diagram is picked here, its form open and in view
+  await page.mouse.click(...(await onDiagram(page, 0, -36))); // ball 6, at the end of the list
+  await expect(page.getByTestId("element-8-pick")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByTestId("element-8-form")).toBeInViewport();
+  // and one whose form has the keyboard is the one picked on the diagram: the arrow keys move it
+  await page.getByTestId("element-1-pick").focus();
+  await expect(page.getByTestId("element-1-form")).toBeVisible();
+  await expect(page.getByTestId("element-8-form")).toHaveCount(0);
+  await page.getByTestId("diagram").focus();
+  await page.keyboard.press("ArrowUp");
+  await expect(page.getByLabel("red goal y (in)")).toHaveValue("48.5");
+
+  // the goal: a rectangle now, turned, low, and one the robot code puts there later
+  const goal = page.getByTestId("element-1-form");
+  await goal.getByLabel("red goal shape").selectOption("rect");
+  await expect(goal.getByLabel("red goal length (in)")).toHaveValue("10"); // the circle's size
+  await expect(goal.getByLabel("red goal diameter (in)")).toHaveCount(0);
+  await type(page, "red goal heading (degrees)", "30");
+  await type(page, "red goal height (in)", "6");
+  await goal.getByLabel("red goal solid").click();
+  await expect(goal.getByLabel("red goal solid")).not.toBeChecked();
+  await goal.getByLabel("red goal color", { exact: true }).fill("#00aa55");
+  await expect(goal.getByText("#00aa55")).toBeVisible();
+  await type(page, "red goal seen within (in)", "18");
+  // away at the start only once the robot code may change it, and changing while it's away
+  await goal.getByLabel("red goal there at the start").click();
+  await expect(page.getByTestId("config-notice")).toHaveText("red goal can be away at the start only if the robot code puts it there: tick Changes first.");
+  await expect(goal.getByLabel("red goal there at the start")).toBeChecked();
+  await goal.getByLabel("red goal changes").click();
+  await expect(goal.getByLabel("red goal changes")).toBeChecked();
+  await goal.getByLabel("red goal there at the start").click();
+  await expect(goal.getByLabel("red goal there at the start")).not.toBeChecked();
+  await goal.getByLabel("red goal changes").click();
+  await expect(page.getByTestId("config-notice")).toHaveText('red goal isn\'t there at the start, so the robot code must put it there: tick "At start" before unticking Changes.');
+  await expect(goal.getByLabel("red goal changes")).toBeChecked();
+  await type(page, "red goal reflectivity", "0.5");
+  await expect(page.getByTestId("element-1-pick")).toContainText("rectangle 10 × 10 in at -48, 48.5, turned 30°, away at the start");
+
+  // a ball: its size, mass, friction and bounce, and its color taken away
+  await page.getByTestId("element-3-pick").click();
+  const ball = page.getByTestId("element-3-form");
+  await type(page, "ball 1 diameter (in)", "6");
+  await type(page, "ball 1 mass (kg)", "0.3");
+  await type(page, "ball 1 friction", "0.5");
+  await type(page, "ball 1 restitution", "1.5"); // more than it can be: said, not written
+  await expect(page.getByTestId("config-notice")).toHaveText("ball 1's restitution is 1 or less.");
+  await type(page, "ball 1 restitution", "0.6");
+  await ball.getByRole("button", { name: "Clear ball 1 color" }).click();
+  await expect(ball.getByText("none")).toBeVisible();
+
+  // the field: its name and its walls
+  await type(page, "Field name", "Home practice field");
+  await type(page, "Field width (y) (in)", "140");
+  await expect(page.getByTestId("config-state")).toHaveText("no problems · unsaved changes");
+
+  // all of it in the YAML, in place, every comment as it was
+  await expect(await yamlLine(page, "name: Home practice field")).toHaveCount(1);
+  await expect(page.locator(".cm-line", { hasText: "size_in: [144, 140]" })).toHaveCount(1);
+  await expect(page.locator(".cm-line", { hasText: "# Fixed obstacles: rect (size_in = length x width" })).toHaveCount(1);
+  await expect(
+    page.locator(".cm-line", {
+      hasText:
+        '- {type: obstacle, name: red goal, shape: rect, pos_in: [-48, 48.5], size_in: [10, 10], color: "#00aa55", heading_deg: 30, height_in: 6, solid: false, seen_within_in: 18, changes: true, present: false, reflectivity: 0.5}',
+    }),
+  ).toHaveCount(1);
+  await expect(page.locator(".cm-line", { hasText: "- {type: piece, name: ball 1, pos_in: [-24, 24], diameter_in: 6, mass_kg: 0.3, friction: 0.5, restitution: 0.6}" })).toHaveCount(1);
+
+  // Undo, a change at a time (the YAML view's history): back to the file as it was
+  await page.getByTestId("view-design").click();
+  await page.getByTestId("undo").click(); // the walls
+  await expect(page.getByLabel("Field width (y) (in)")).toHaveValue("144");
+  await expect(page.getByTestId("element-3-form")).toBeVisible(); // the ball still picked: the text's cursor is on it
+  for (let i = 0; i < 16; i++) await page.getByTestId("undo").click(); // the name, the ball's 5, the goal's 9 and its move
+  await expect(page.getByTestId("config-state")).toHaveText("no problems"); // the text it was saved as
+  await expect(page.getByLabel("Field name")).toHaveValue("Practice field with game elements");
+  await page.getByTestId("redo").click(); // the first change again: the goal moved
+  await expect(page.getByTestId("element-1-pick")).toContainText("circle ⌀ 10 in at -48, 48.5");
+  expect(readFileSync(resolve(WORKSPACE, PRACTICE), "utf-8")).toBe(original); // never saved
+});
+
+test("New field opens in the Design view: elements and pushes added and taken away", async ({ page }) => {
+  const made = "examples/fields/shoving_field.yaml"; // beside the other fields; taken away after
+  const file = resolve(WORKSPACE, made);
+  try {
+    await page.getByTestId("new-field").click();
+    await page.getByTestId("new-field-name").fill("Shoving field");
+    await expect(page.getByTestId("new-field-path")).toHaveValue(made);
+    await page.getByTestId("new-field-create").click();
+    await expect(page.getByTestId("field-design")).toBeVisible();
+    await expect(page.getByTestId("yaml-editor")).toBeHidden();
+    await expect(page.getByTestId("elements")).toContainText("None yet.");
+
+    // a square in the middle, a circle and a piece beside it, each where there's room
+    await page.getByTestId("add-rect").click();
+    await expect(page.getByTestId("element-0-pick")).toHaveText("obstacle 1 rectangle 6 × 6 in at 0, 0");
+    await expect(page.getByTestId("element-0-form")).toBeVisible(); // picked as it lands
+    await page.getByTestId("add-circle").click();
+    await expect(page.getByTestId("element-1-pick")).toHaveText("obstacle 2 circle ⌀ 4 in at 6, 0");
+    await page.getByTestId("add-piece").click();
+    await expect(page.getByTestId("element-2-pick")).toHaveText("piece 1 piece ⌀ 4 in, 0.1 kg at 0, 6");
+    await expect(page.getByTestId("element-2-form")).toBeVisible();
+    await expect(page.getByTestId("element-1-form")).toHaveCount(0);
+    // and the square taken away
+    await page.getByRole("button", { name: "Remove obstacle 1" }).click();
+    await expect(page.getByTestId("elements").locator("li")).toHaveCount(2);
+    await expect(page.getByTestId("element-0-pick")).toContainText("obstacle 2");
+
+    // other robots' pushes: three, sooner and in a shorter window; a distance back to its default
+    await expect(page.getByTestId("pushes")).toContainText("None: nothing shoves the robot");
+    await page.getByTestId("add-pushes").click();
+    await expect(page.getByTestId("pushes-count")).toHaveValue("1");
+    // nothing picked since the square went, and a change doesn't pick what's on the line the
+    // text's cursor was left on
+    await expect(page.getByTestId("elements").locator(".element-form")).toHaveCount(0);
+    await expect(page.getByTestId("pushes-distance")).toHaveValue("4"); // the defaults, not written
+    await type(page, "Pushes count", "3");
+    await type(page, "Pushes distance (in)", "6");
+    await type(page, "Pushes after (s)", "2");
+    await type(page, "Pushes within (s)", "10");
+    await expect(page.getByTestId("pushes-summary")).toContainText("3 shoves of 6 in, at random from 2 s to 12 s into the run");
+    await type(page, "Pushes distance (in)", ""); // blank: its default
+    await expect(page.getByTestId("pushes-summary")).toContainText("3 shoves of 4 in");
+    await expect(page.getByTestId("pushes-distance")).toHaveValue("4");
+    await type(page, "Pushes count", "0");
+    await expect(page.getByTestId("config-notice")).toHaveText("The pushes' count is 1 or more.");
+    await expect(page.getByTestId("config-state")).toHaveText("no problems · unsaved changes");
+    await page.getByTestId("save-config").click();
+    await expect(page.getByTestId("config-notice")).toHaveText("Saved.");
+    let saved = readFileSync(file, "utf-8");
+    expect(saved).toContain(
+      [
+        "#   - {type: piece, name: ball, pos_in: [-24, 24], diameter_in: 7, mass_kg: 0.25}", // the template's comments stay
+        "elements:",
+        "  - {type: obstacle, name: obstacle 2, shape: circle, pos_in: [6, 0], diameter_in: 4}",
+        "  - {type: piece, name: piece 1, pos_in: [0, 6], diameter_in: 4, mass_kg: 0.1}",
+        "pushes: {count: 3, after_s: 2, within_s: 10}\n",
+      ].join("\n"),
+    );
+
+    // the pushes and the elements taken away: an empty list, as it began
+    await page.getByTestId("remove-pushes").click();
+    await expect(page.getByTestId("add-pushes")).toBeVisible();
+    await page.getByRole("button", { name: "Remove piece 1" }).click();
+    await page.getByRole("button", { name: "Remove obstacle 2" }).click();
+    await expect(page.getByTestId("elements")).toContainText("None yet.");
+    await page.getByTestId("save-config").click();
+    await expect(page.getByTestId("config-notice")).toHaveText("Saved.");
+    saved = readFileSync(file, "utf-8");
+    expect(saved).toContain("#   - {type: piece, name: ball, pos_in: [-24, 24], diameter_in: 7, mass_kg: 0.25}\nelements: []\n");
+    expect(saved).not.toContain("pushes:");
+  } finally {
+    rmSync(file, { force: true });
+  }
+});
+
+test("what the field's YAML can't take isn't written: an anchor's values, and a change that wouldn't read", async ({ page }) => {
+  // a field of the team's own, in a folder of its own: a goal written once and used twice
+  const path = "anchored_goals.yaml";
+  writeFileSync(
+    join(NEW, path),
+    [
+      "version: 1",
+      "name: Anchored goals",
+      "size_in: [144, 144]",
+      "elements:",
+      '  - &goal {type: obstacle, name: red goal, shape: circle, pos_in: [-48, 48], diameter_in: 10, color: "#d33f49"}',
+      '  - {<<: *goal, name: blue goal, pos_in: [48, -48], color: "#2a78d6"}',
+      "  - {type: piece, name: ball, pos_in: [0, 24], diameter_in: 7, mass_kg: 0.25}",
+      "",
+    ].join("\n"),
+  );
+  try {
+    await page.goto(`${NEW_URL}/?token=${TOKEN}`);
+    await design(page, path);
+
+    // its size comes from the anchor: changed in the text, where it's written, as the notice says
+    await page.getByTestId("element-1-pick").click();
+    await type(page, "blue goal diameter (in)", "12");
+    await expect(page.getByTestId("config-notice")).toHaveText("elements[1].diameter_in comes from an anchor, an alias or a merge (<<): change it in the text, where it's written");
+    await expect(page.getByLabel("blue goal diameter (in)")).toHaveValue("10");
+    problems = problems.filter((problem) => !problem.includes("status of 422")); // (the refusal, as the browser notes it)
+    // what's its own is changed
+    await type(page, "blue goal name", "far goal");
+    await expect(page.getByTestId("element-1-pick")).toContainText("far goal");
+
+    // a change that would leave the YAML unreadable isn't made, whatever sends it (here the
+    // request is changed on its way, as a form that let it through would send it)
+    await page.route("**/api/config/patch", async (route) => {
+      const body = route.request().postDataJSON();
+      body.edits = body.edits.map((edit: { location: string }) => (edit.location.endsWith(".restitution") ? { ...edit, value: 1.5 } : edit));
+      await route.continue({ postData: JSON.stringify(body) });
+    });
+    await page.getByTestId("element-2-pick").click();
+    await type(page, "ball restitution", "0.5");
+    await expect(page.getByTestId("config-notice")).toHaveText(
+      "That would leave the field's YAML unreadable (elements[2].piece.restitution: Input should be less than or equal to 1), so it wasn't made.",
+    );
+    await expect(page.getByLabel("ball restitution")).toHaveValue("0.3");
+    await expect(page.getByTestId("config-state")).toHaveText("no problems · unsaved changes"); // the rename, and nothing else
+    await expect(page.getByTestId("field-design").getByRole("status")).toHaveCount(0); // it reads: the forms aren't stale
+  } finally {
+    rmSync(join(NEW, path), { force: true });
+  }
+});

@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
 import type { Part } from "../configdoc";
-import { fieldParts, partAtLine, robotParts, spanRange, textChange } from "../configdoc";
+import { fieldParts, partAtLine, robotParts, spanRange, textChange, unreadable } from "../configdoc";
 import { copiedPart, copyOf, copyPart, DRIVE_PRESETS, pasteEdits, shapeOf } from "../design";
 import type { ConfigCheck, ConfigEdit, ConfigFile, ConfigPatched, FieldConfig, PlacedIssue, RobotConfig, TextSpan } from "../protocol";
 import type { DesignTools, Tool } from "./ConfigDiagram";
 import { ConfigDiagram } from "./ConfigDiagram";
 import { DesignPanel } from "./DesignPanel";
+import { FieldDesignPanel } from "./FieldDesignPanel";
 import { ScrollPre } from "./ScrollPre";
 import type { YamlEditorHandle } from "./YamlEditor";
 import { YamlEditor } from "./YamlEditor";
@@ -25,9 +26,9 @@ interface Drawn {
 
 /** A robot or field config: its YAML beside a diagram drawn from it. Typing is checked as it
  * goes, with the issues at their lines; dragging on the diagram rewrites just the numbers
- * it changes; nothing is written to the file until Save (Ctrl+S). A robot has a Design view
- * too: forms and drawing tools in place of the text, whose changes are written into it. A
- * benchmark scenario is its YAML alone, checked as `vexsim bench` loads it. */
+ * it changes; nothing is written to the file until Save (Ctrl+S). A robot and a field have a
+ * Design view too: forms (and a robot's drawing tools) in place of the text, whose changes are
+ * written into it. A benchmark scenario is its YAML alone, checked as `vexsim bench` loads it. */
 /** What a page asks an open config's editor to write in: a fit's values under overrides, or a
  * calibration session's changes (its report's), each a new request (by id). */
 export type ConfigRequest = { id: number; overrides: Record<string, number> } | { id: number; session: string };
@@ -64,8 +65,11 @@ export function ConfigEditor(props: {
   textRef.current = text;
   const queue = useRef<Promise<unknown>>(Promise.resolve()); // changes, one after another
   const robotNow = useRef<RobotConfig | null>(null); // the latest robot read, for queued changes
+  const latest = useRef<Checked | null>(null); // the latest check, for what's picked after a change
+  const quiet = useRef(false); // the text's cursor is being moved by the app: it picks nothing
 
   const take = useCallback((forText: string, result: ConfigCheck) => {
+    latest.current = { text: forText, result };
     setChecked({ text: forText, result });
     if (result.robot || result.field) setDrawn({ robot: result.robot ?? null, field: result.field ?? null });
     if (result.robot) robotNow.current = result.robot;
@@ -151,10 +155,26 @@ export function ConfigEditor(props: {
     editor.current?.select(from, to);
     if (focus) editor.current?.focus();
   };
+  /** An element picked in a field's Design view: picked on the diagram too, and its text
+   * selected (in the YAML view, hidden), as a click on the diagram does, so an Undo, which puts
+   * the cursor back where it was, keeps it picked. Made after a change too: by the latest check. */
+  const pickElement = (path: string | null) => {
+    setSelected(path);
+    const now = latest.current;
+    const span = path && now?.text === textRef.current ? now.result.places?.[path] : undefined;
+    if (!span) return;
+    const { from, to } = spanRange(textRef.current, span);
+    quiet.current = true;
+    try {
+      editor.current?.select(from, to);
+    } finally {
+      quiet.current = false;
+    }
+  };
 
   /** A change the server writes into the text: made after the ones before it, on the text
-   * they left. `strict` (the Design view): one that would leave a robot's YAML unreadable
-   * isn't made. Rejects, having said why, if it can't be made. */
+   * they left. `strict` (the Design view): one that would leave a robot's or a field's YAML
+   * unreadable isn't made. Rejects, having said why, if it can't be made. */
   const change = (write: (base: string) => Promise<ConfigPatched>, strict: boolean, done: string | null | (() => string) = null): Promise<void> => {
     const made = queue.current.then(async () => {
       if (!file) throw new Error("not loaded");
@@ -162,12 +182,17 @@ export function ConfigEditor(props: {
         const base = textRef.current;
         const patched = await write(base);
         if (textRef.current !== base) throw new Error("The text changed while that was being written: make the change again.");
-        if (strict && file.kind === "robot" && !patched.check.robot) {
-          const why = patched.check.issues.find((i) => i.severity === "error");
-          throw new Error(`That would leave the robot's YAML unreadable${why ? ` (${why.location ? `${why.location}: ` : ""}${why.message})` : ""}, so it wasn't made.`);
-        }
+        const refused = strict ? unreadable(file.kind, patched.check) : null;
+        if (refused) throw new Error(refused);
         textRef.current = patched.text;
-        editor.current?.replace(patched.text);
+        // what's picked stays picked: the line the cursor is left on (where it was before the
+        // change, or a line the change moved) isn't a pick
+        quiet.current = true;
+        try {
+          editor.current?.replace(patched.text);
+        } finally {
+          quiet.current = false;
+        }
         setText(patched.text);
         take(patched.text, patched.check);
         const said = typeof done === "function" ? done() : done;
@@ -255,27 +280,29 @@ export function ConfigEditor(props: {
   const kindName = file?.kind === "scenario" ? "benchmark scenario" : file?.kind === "field" ? "field config" : "robot config";
   const textOnly = file?.kind === "scenario"; // nothing to draw: its text takes the room
 
-  // the Design view (a robot's): its tools and which part of its shape is selected
-  const designView = view === "design" && file?.kind !== "field" && !textOnly;
+  // the Design view (a robot's or a field's); a robot's drawing tools and which part of its
+  // shape is selected
+  const designView = view === "design" && !textOnly;
   const shapeCount = drawn.robot ? shapeOf(drawn.robot.body).length : 0;
   useEffect(() => {
     if (shapePart !== null && shapePart >= shapeCount) setShapePart(null);
   }, [shapePart, shapeCount]);
-  const design: DesignTools | null = designView
-    ? {
-        tool,
-        step,
-        mirror,
-        part: shapePart,
-        onPart: (index) => {
-          setShapePart(index);
-          if (index !== null) setSelected(null);
-        },
-        onTool: setTool,
-        onStep: setStep,
-        onMirror: setMirror,
-      }
-    : null;
+  const design: DesignTools | null =
+    designView && file?.kind === "robot"
+      ? {
+          tool,
+          step,
+          mirror,
+          part: shapePart,
+          onPart: (index) => {
+            setShapePart(index);
+            if (index !== null) setSelected(null);
+          },
+          onTool: setTool,
+          onStep: setStep,
+          onMirror: setMirror,
+        }
+      : null;
   // Ctrl+C and Ctrl+V on a robot's diagram: the selected part copied, and copies of it pasted
   // (into this robot or another one open beside it), each one selected as it lands
   const copySelected = () => {
@@ -340,9 +367,16 @@ export function ConfigEditor(props: {
           {path}
         </span>
         <span className="muted small">{file ? kindName : "opening…"}</span>
-        {file?.kind === "robot" && (
+        {(file?.kind === "robot" || file?.kind === "field") && (
           <span className="view-switch" role="group" aria-label="Show">
-            <button type="button" className={`small${designView ? " on" : ""}`} aria-pressed={designView} onClick={() => setView("design")} title="Forms and drawing tools: what you change is written into the YAML" data-testid="view-design">
+            <button
+              type="button"
+              className={`small${designView ? " on" : ""}`}
+              aria-pressed={designView}
+              onClick={() => setView("design")}
+              title={file.kind === "robot" ? "Forms and drawing tools: what you change is written into the YAML" : "Forms beside the field: what you change is written into the YAML"}
+              data-testid="view-design"
+            >
               Design
             </button>
             <button type="button" className={`small${designView ? "" : " on"}`} aria-pressed={!designView} onClick={() => setView("yaml")} title="The config's text" data-testid="view-yaml">
@@ -411,6 +445,7 @@ export function ConfigEditor(props: {
               issues={checked ? { text: checked.text, issues: checked.result.issues } : null}
               onChange={setText}
               onCursor={(line) => {
+                if (quiet.current) return;
                 const part = result && current ? partAtLine(parts, result.places ?? {}, line) : null;
                 if (part) setSelected(part.path);
               }}
@@ -420,7 +455,18 @@ export function ConfigEditor(props: {
           )}
         </div>
         {designView &&
-          (drawn.robot ? (
+          (file?.kind === "field" && drawn.field ? (
+            <FieldDesignPanel
+              field={drawn.field}
+              stale={stale}
+              issues={current ? issues : []}
+              sizeWritten={!!result?.places?.size_in}
+              selected={selected}
+              onSelect={pickElement}
+              onEdits={(edits) => edit(edits, true)}
+              onProblem={(message) => setNotice({ bad: true, text: message })}
+            />
+          ) : file?.kind === "robot" && drawn.robot ? (
             <DesignPanel
               robot={drawn.robot}
               stale={stale}
@@ -444,7 +490,7 @@ export function ConfigEditor(props: {
               <p className="muted small">
                 {file ? (
                   <>
-                    This robot's YAML doesn't read, so there's nothing to show here yet:{" "}
+                    This {file.kind}'s YAML doesn't read, so there's nothing to show here yet:{" "}
                     <button type="button" className="ghost small" onClick={() => setView("yaml")}>
                       fix it in the YAML view
                     </button>

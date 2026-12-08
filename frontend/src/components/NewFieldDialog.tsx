@@ -5,7 +5,7 @@ import type { FieldExample, WorkspaceItem } from "../protocol";
 
 /** "New field…": a name, what to start from (an empty field, its walls only, or a copy of one
  * of vexsim's example fields), and where its file goes. The server writes the file, never over
- * one, and the field opens in its editor, the YAML beside its diagram. */
+ * one, and the field opens in its editor's Design view, its forms beside its diagram. */
 export function NewFieldDialog(props: {
   fields: WorkspaceItem[];
   taken: string[]; // every path in the workspace
@@ -66,7 +66,7 @@ export function NewFieldDialog(props: {
           <h2 id="new-field-title">New field</h2>
         </header>
         <p className="muted small">
-          It opens in its editor, the YAML beside the field: add its obstacles and pieces there (README, section 5), then drag them where they go.
+          It opens in its editor's Design view, beside the field: add its obstacles and pieces there, then drag them where they go (README, section 5).
         </p>
         <label className="field">
           <span>Name</span>

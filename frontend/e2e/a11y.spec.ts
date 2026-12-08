@@ -157,7 +157,7 @@ test("the Bench page: a benchmark run here, what it assumed and how its trials e
   await audit(page, "Bench, a benchmark run here and compared");
 });
 
-test("the editors: a robot's YAML and its Design view, a route in the maker", async ({ page }) => {
+test("the editors: a robot's YAML and its Design view, a field's, a route in the maker", async ({ page }) => {
   await edit(page, ROBOT);
   await expect(page.getByTestId("config-state")).toContainText("no problems");
   await audit(page, "a robot's YAML");
@@ -165,9 +165,14 @@ test("the editors: a robot's YAML and its Design view, a route in the maker", as
   await page.waitForTimeout(300);
   await audit(page, "a robot's Design view");
   await edit(page, FIELD);
-  await expect(page.locator('[data-testid="config-editor"]:not([hidden])')).toHaveAttribute("data-path", FIELD);
+  const field = page.locator('[data-testid="config-editor"]:not([hidden])');
+  await expect(field).toHaveAttribute("data-path", FIELD);
   await page.waitForTimeout(500);
   await audit(page, "a field's editor");
+  await field.getByTestId("view-design").click();
+  await page.getByTestId("element-1-pick").click(); // the goal, its form open
+  await expect(page.getByTestId("element-1-form")).toBeVisible();
+  await audit(page, "a field's Design view");
   await edit(page, ROUTE);
   await expect(page.getByTestId("route-state")).toBeVisible();
   await page.getByTestId("step-2").click();
