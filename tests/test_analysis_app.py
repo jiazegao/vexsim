@@ -3,10 +3,13 @@ workspace's MCL logs and those a recorded run's code wrote to its SD card, with 
 command writes; and the results of the other analyses, from which the page builds the CSVs the
 commands print: every sample, to the digits they write."""
 
+import csv
+import io
 import json
 import math
 import os
 import shutil
+from decimal import ROUND_HALF_UP, Decimal
 
 import pytest
 
@@ -229,6 +232,61 @@ def test_the_results_hold_every_sample_the_commands_write_to_their_digits(capsys
     curve = analyze.motor_curves({"cartridge": "red"}, Quiet())["curves"][0]
     digits = {"speed_rpm": 2, "torque_nm": 4, "current_a": 4, "power_w": 3}
     assert all(rounded_to(curve[key], n) for key, n in digits.items())
+
+
+def to_fixed(value: float, digits: int) -> str:
+    """JavaScript's ``value.toFixed(digits)``: the nearest number with that many digits to the
+    value exactly as it's stored, a tie away from zero."""
+    nearest = Decimal(abs(value)).quantize(Decimal(1).scaleb(-digits), rounding=ROUND_HALF_UP)
+    return f"{'-' if value < 0 else ''}{nearest:.{digits}f}"
+
+
+def csv_number(value: float, digits: int) -> str:
+    """A number in the page's CSVs (analysis.ts pyFixed): -0 as "-0.00", as Python writes it."""
+    negative_zero = value == 0 and math.copysign(1, value) < 0
+    return f"-{to_fixed(0, digits)}" if negative_zero else to_fixed(value, digits)
+
+
+def page_csv(command: str, result: dict) -> str:
+    """The CSV the page saves from an analysis's result (analysis.ts motorCsv, driftCsv,
+    odometryCsv): each number to the digits the command's CSV has."""
+    if command == "motor-curves":
+        rows = [["command", "speed_rpm", "torque_nm", "current_a", "power_out_w"]]
+        for c in result["curves"]:
+            numbers = zip(c["speed_rpm"], c["torque_nm"], c["current_a"], c["power_w"], strict=True)
+            rows += [[c["command"], *map(csv_number, row, (2, 4, 4, 3))] for row in numbers]
+    elif command == "drift":
+        rows = [["lateral_mu", "sample", "true_x_in", "true_y_in", "odom_x_in", "odom_y_in"]]
+        for run in result["runs"]:
+            for k, (true, odometry) in enumerate(zip(run["true"], run["odometry"], strict=True)):
+                rows.append([run["lateral_mu"], k, *(csv_number(v, 2) for v in true + odometry)])
+    else:
+        rows = [["time_s", "source", "x_in", "y_in", "heading_deg"]]
+        sources = [("truth", result["truth"])]
+        sources += [(e["name"], e["path"]) for e in result["estimates"]]
+        for k, t in enumerate(result["time_s"]):
+            for name, path in sources:
+                rows.append([csv_number(t, 3), name, *(csv_number(v, 3) for v in path[k])])
+    out = io.StringIO()
+    csv.writer(out, lineterminator="\n").writerows(rows)
+    return out.getvalue()
+
+
+def test_the_pages_csvs_are_the_commands_byte_for_byte(capsys):
+    """Each analysis's result, written as the page writes its CSV, is the command's CSV to the
+    last byte: the job rounds each number as the CSV's format does. (Rounded with np.round, the
+    5.5 W motor's current 2.28394999.. A was 2.2840 on the page, where the command writes
+    2.2839; the odometry's -66.7874999.. was -66.788.)"""
+    robot = str(ROOT / ROBOT)
+    motor = ["--cartridge", "5.5w", "--points", "61"]
+    for command, params, argv in (
+        ("motor-curves", {"cartridge": "5.5w", "points": 61}, motor),
+        ("drift", {"robot": robot}, [robot]),  # 1.0 and 0.4 of top speed for 1.5 s; 0.4, 0.2, 0.1
+        ("odometry", {"robot": robot}, [robot]),  # the aggressive drive, as configured, seed 0
+    ):
+        job = getattr(analyze, command.replace("-", "_"))
+        result = as_the_page_gets_it(job(params, Quiet()))
+        assert page_csv(command, result) == printed_csv([command, *argv, "--csv"], capsys), command
 
 
 # --- a new field ----------------------------------------------------------------------------
