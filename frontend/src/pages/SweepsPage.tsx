@@ -9,7 +9,7 @@ import type { ProgramSetting, ResultAbout, RunConfiguration, RunProblem, StepSum
 import { when } from "../recording";
 import { logsToFollow } from "../runform";
 import type { SweepForm } from "../sweeps";
-import { countText, emptyForm, endedWell, followers, formToSweep, missingRuns, otherLog, programRuns, valuesHint, rankColumn, resultsText, runsWithSteps, seedsOf, spreadText, stepBelieved, stepNotes, stepOff, stepRows, sweepTable, sweepToForm, traceCharts, trialCount, trialName, variationsOf, waitingForLogs, waitingText } from "../sweeps";
+import { countText, emptyForm, endedWell, endRows, followers, formToSweep, missingRuns, otherLog, programRuns, rankColumn, resultsText, runsWithSteps, seedsOf, spreadText, stepBelieved, stepNotes, stepOff, stepRows, sweepTable, sweepToForm, traceCharts, trialCount, trialName, valuesHint, variationsOf, waitingForLogs, waitingText } from "../sweeps";
 
 const NEW = ""; // the picker's value for a sweep not saved yet
 
@@ -540,6 +540,7 @@ function SweepView(props: { shown: Shown; live: boolean; onWatch: (trial: SweepT
           </tbody>
         </table>
       </div>
+      <EndTable summary={summary} runs={runs} labels={labels} />
       {failed.length > 0 && (
         <div className="problem" role="alert">
           <strong>
@@ -677,6 +678,44 @@ function unitText(unit: "in" | "°"): string {
 /** How the routine went over a sweep's trials: its autonomous period, and each step (a
  * route's, or the motions the robot code reported) against where the robot really was. One
  * saved run at a time, a column for each variation; one variation's steps in full below. */
+/** Where the robot code thought the robot was at the end, over the trials: mean / p95 / max, as
+ * `vexsim sweep` prints it for each run and variation (the table above has the means). */
+function EndTable(props: { summary: SweepSummary[]; runs: string[]; labels: string[] }) {
+  const rows = useMemo(() => endRows(props.summary, props.runs, props.labels), [props.summary, props.runs, props.labels]);
+  if (!rows.length) return null;
+  return (
+    <>
+      <p className="muted small">At the end: how far the robot code's position was from the truth (inches), mean / p95 / max over the trials, and the trials it was lost in.</p>
+      <div className="table-scroll">
+        <table className="data sweep-table" data-testid="sweep-end">
+          <thead>
+            <tr>
+              <th>Saved run</th>
+              {props.labels.map((label) => (
+                <th key={label} className="num">
+                  {label}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((row) => (
+              <tr key={row.run}>
+                <td>{row.run}</td>
+                {row.cells.map((cell, i) => (
+                  <td key={props.labels[i]} className="num">
+                    {cell}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </>
+  );
+}
+
 function RoutineSteps(props: { sweep: Sweep; runs: string[]; labels: string[]; summary: SweepSummary[] }) {
   const { sweep, labels, summary } = props;
   const runs = useMemo(() => runsWithSteps(summary, props.runs), [summary, props.runs]);

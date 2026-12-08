@@ -70,6 +70,9 @@ test("keeps the 1239E evaluation as a sweep, and runs a sweep to watch one of it
   const row = page.getByTestId("sweep-table").locator("tbody tr");
   await expect(row).toHaveCount(1);
   await expect(row.locator("td")).toHaveText([/^Tour \(Python\)$/, /\d/, /^\d+\.\d \/ \d+\.\d \/ \d+\.\d/, /^\d+\.\d \/ \d+\.\d \/ \d+\.\d/]);
+  // where the code thought the robot was at the end, as vexsim sweep prints it: mean / p95 / max
+  const end = /^\d+\.\d\d \/ \d+\.\d\d \/ \d+\.\d\d/;
+  await expect(page.getByTestId("sweep-end").locator("tbody tr td")).toHaveText([/^Tour \(Python\)$/, end, end]);
   await expect(page.getByTestId("sweep-charts").locator(".plot")).toHaveCount(1);
   await expect(page.getByTestId("results").getByTestId("result").first()).toContainText("Tour, twice");
 

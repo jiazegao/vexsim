@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { RunConfiguration, Spread, StepSummary, Sweep, SweepSummary, SweepTrial, WorkspaceItem } from "../src/protocol";
 import { runFileLabel } from "../src/runfiles";
-import { countText, emptyForm, endedWell, followers, formToSweep, logName, missingRuns, otherLog, programRuns, rankColumn, valuesHint, resultsText, runsWithSteps, seedsOf, spreadText, stepBelieved, stepNotes, stepOff, stepRows, sweepTable, sweepToForm, traceCharts, trialCount, trialName, variationLabel, variationsOf, waitingForLogs, waitingText } from "../src/sweeps";
+import { countText, emptyForm, endedWell, endRows, followers, formToSweep, logName, missingRuns, otherLog, programRuns, rankColumn, valuesHint, resultsText, runsWithSteps, seedsOf, spreadText, stepBelieved, stepNotes, stepOff, stepRows, sweepTable, sweepToForm, traceCharts, trialCount, trialName, variationLabel, variationsOf, waitingForLogs, waitingText } from "../src/sweeps";
 
 const SWEEP: Sweep = {
   name: "1239E: localization",
@@ -195,6 +195,19 @@ describe("how a sweep's routine went, step by step", () => {
     expect(rows[2].cells[0]).toBeNull(); // (the first variation has no third step)
     expect(stepRows(SUMMARY, "Left", ["120"])[0].best).toBeNull(); // one variation: nothing to mark
     expect(runsWithSteps(SUMMARY, ["Driver", "Left", "Gone"])).toEqual(["Left"]);
+  });
+
+  it("says where the code thought the robot was at the end, mean / p95 / max, as vexsim sweep prints it", () => {
+    const summary = [
+      group("Left", "120", [], { final_in: { n: 3, mean: 1.234, p95: 2.5, min: 0.5, max: 2.75 } }),
+      group("Left", "240", [], { final_in: spread(0.8, 1.6), lost: 1 }),
+      group("Driver", "120", [], { estimated: 0, final_in: null }), // keeps no pose: no row
+    ];
+    expect(endRows(summary, ["Left", "Driver"], ["120", "240"])).toEqual([
+      { run: "Left", cells: ["1.23 / 2.50 / 2.75", "0.80 / 1.60 / 1.60; lost in 1 of 3"] },
+    ]);
+    expect(endRows(summary, ["Left"], ["120", "999"])[0].cells[1]).toBe("–"); // a variation it didn't run
+    expect(endRows([], ["Left"], ["120"])).toEqual([]); // a live sweep: nothing summed up yet
   });
 
   it("says how far off a step ended, in inches or (a turn) degrees, and what its code believed", () => {

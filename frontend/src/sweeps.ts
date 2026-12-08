@@ -344,6 +344,19 @@ export function rankColumn(sweep: Sweep): string {
   return varied.length === 1 ? varied[0] : "Variation";
 }
 
+/** Per saved run and variation, from a finished sweep's summary: where the robot code thought
+ * the robot was at the end, against the truth (inches), mean / p95 / max over the trials, and
+ * how many of them it was lost in, as `vexsim sweep` prints it. Rows with no estimate at all
+ * (a program that keeps no pose) are left out. */
+export function endRows(summary: readonly SweepSummary[], runs: readonly string[], variations: readonly string[]): { run: string; cells: string[] }[] {
+  return runs.flatMap((run) => {
+    const groups = variations.map((variation) => summary.find((g) => g.run === run && g.variation === variation) ?? null);
+    if (!groups.some((g) => g && g.estimated > 0 && g.final_in)) return [];
+    const cells = groups.map((g) => (g && g.estimated > 0 && g.final_in ? `${spreadText(g.final_in)}${g.lost ? `; lost in ${g.lost} of ${g.estimated}` : ""}` : "–"));
+    return [{ run, cells }];
+  });
+}
+
 /** A spread as `mean / p95 / max`. */
 export function spreadText(spread: Spread | null | undefined, digits = 2): string {
   return spread ? `${spread.mean.toFixed(digits)} / ${spread.p95.toFixed(digits)} / ${spread.max.toFixed(digits)}` : "–";
