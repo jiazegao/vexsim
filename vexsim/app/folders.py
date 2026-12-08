@@ -7,8 +7,8 @@ beside the preferences: ``vexsim.app.preferences.user_dir``); ``recent`` reads i
 finds the folders inside one that the workspace's list can't show whole: a PROS project with
 its own robots, fields, scenarios or saved runs (the list has it as one item), or a folder with
 vexsim's files of its own (``.vexsim``: its saved runs, sweeps and results). ``openable`` is the
-rule: the browser names no folder of its own, it opens one of those, so it still reaches only
-folders opened from outside it and the folders inside them.
+rule: the browser names no folder of its own, it opens one of those, by the path it was given,
+so it still reaches only folders opened from outside it and those of their own inside them.
 """
 
 from __future__ import annotations
@@ -179,21 +179,33 @@ def _listing(words: list[str]) -> str:
 
 
 def openable(folder: str, root: Path, started_on: Path) -> Path:
-    """The folder the page asks to open, resolved, if the app may open it: one vexsim was
-    started on from outside the browser (``recent``, or ``started_on``, this server's own),
-    one inside the folder open now (``root``), or that one. Raises ValueError for any other:
-    the page has no way to name one."""
+    """The folder the page asks to open, resolved, if the app may open it: one the page is
+    offered (``GET /api/folders``), by the path it was given there. That's one vexsim was
+    started on from outside the browser (``recent``, or ``started_on``, this server's own), one
+    inside the folder open now (``root``) that vexsim opens as a folder of its own
+    (``inside``), or the one open. Raises ValueError for any other: the page has no way to
+    name one.
+
+    The path is compared as the page sends it before anything on disk is looked at, so one
+    the page made up is never looked at: on Windows, looking at a network share's
+    (\\\\computer\\share) connects to that computer, with the user's credentials."""
     wanted = Path(folder)
     if not folder or not wanted.is_absolute():
         raise ValueError(f"{folder!r} isn't a folder's full path")
-    resolved = wanted.resolve()
-    known = {root, started_on.resolve(), *(f.resolve() for f in recent())}
-    if resolved not in known and root not in resolved.parents:
-        raise ValueError(
-            f"{folder} isn't a folder vexsim was started on, nor one inside {root.name or root}: "
-            "start vexsim on it once (vexsim ui FOLDER, a shortcut, or VS Code), and it's offered "
-            "from then on"
-        )
-    if not resolved.is_dir():
+    started = [root, started_on, *_stored()]  # (those gone too: they're said to be gone)
+    within = ".." not in wanted.parts and root in wanted.parents
+    if wanted not in started and not within:
+        raise ValueError(_not_offered(folder, root))
+    if not wanted.is_dir():
         raise ValueError(f"{folder} isn't there any more")
-    return resolved
+    if wanted not in started and wanted not in {item.path for item in inside(root)}:
+        raise ValueError(_not_offered(folder, root))
+    return wanted.resolve()
+
+
+def _not_offered(folder: str, root: Path) -> str:
+    return (
+        f"{folder} isn't a folder vexsim was started on, nor one inside {root.name or root} "
+        "that it opens as a folder of its own: start vexsim on it once (vexsim ui FOLDER, a "
+        "shortcut, or VS Code), and it's offered from then on"
+    )

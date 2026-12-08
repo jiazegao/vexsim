@@ -33,8 +33,9 @@ test.afterEach(async ({ page }) => {
       if (session.state !== "stopped") await page.request.delete(`${base}/api/sessions/${session.id}`, AUTH);
     }
   }
-  // the new folder's server back on its folder, as start.spec.ts has it, with nothing in it
-  await page.request.post(`${NEW_URL}/api/folders/open`, { ...AUTH, data: { path: NEW } });
+  // the new folder's server back on its folder, as start.spec.ts has it, with nothing in it (by
+  // its real path, as the server offers it)
+  await page.request.post(`${NEW_URL}/api/folders/open`, { ...AUTH, data: { path: realpathSync.native(NEW) } });
   rmSync(PROJECT, { recursive: true, force: true });
 });
 

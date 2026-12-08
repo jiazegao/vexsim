@@ -1,8 +1,9 @@
 """The app itself (phase 27, vexsim/app/folders.py, vexsim/ui/server/desktop.py): the folders it
 can open, which are those vexsim was started on from outside the browser and the folders inside
-the one open, never one the browser names; another folder opened in place of the one open, on
-the same server and key, while no run or job is going; a page loaded on the folder left does
-nothing to the new one; Stop vexsim; and where vexsim keeps its files.
+the one open that vexsim opens as their own, never one the browser names; another folder opened
+in place of the one open, on the same server and key, while no run or job is going; a page
+loaded on the folder left does nothing to the new one; Stop vexsim; and where vexsim keeps its
+files.
 
 Each test keeps its own list of folders (VEXSIM_USER_DIR), never the real user's."""
 
@@ -157,14 +158,15 @@ def test_the_folders_inside_one_that_vexsim_opens_as_their_own(team):
 
 def test_only_those_folders_can_be_opened(team, tmp_path):
     root, other = team.resolve(), tmp_path / "other"
-    elsewhere = tmp_path / "elsewhere"
-    other.mkdir()
-    elsewhere.mkdir()
+    elsewhere, was = tmp_path / "elsewhere", tmp_path / "was"
+    for folder in (other, elsewhere, was):
+        folder.mkdir()
+    folders.record(was)
     folders.record(other)
+    was.rmdir()
     started = root
     assert folders.openable(str(other), root, started) == other.resolve()  # started on before
     assert folders.openable(str(team / "fblib"), root, started) == (team / "fblib").resolve()
-    assert folders.openable(str(team / "plain"), root, started) == (team / "plain").resolve()
     assert folders.openable(str(root), root, started) == root  # (the one open)
     # once a folder inside is open, the one vexsim was started on can be opened again
     assert folders.openable(str(team), (team / "fblib").resolve(), started) == root
@@ -172,22 +174,58 @@ def test_only_those_folders_can_be_opened(team, tmp_path):
         str(elsewhere),  # never opened from outside the browser, nor inside this one
         str(tmp_path),  # the folder above
         str(team / ".." / "elsewhere"),
+        str(team / "fblib" / ".." / "fblib"),  # (offered, but not by this path)
+        # inside, but not folders vexsim opens as their own: the dialog doesn't offer them
+        str(team / "plain"),
+        str(team / "robots"),
+        str(team / ".hidden" / "fblib"),
         "team/fblib",  # (not a full path)
         "",
         str(team / "robots" / "bot.yaml"),  # inside, but not a folder
         str(team / "gone"),
+        str(was),
     ]
     for wanted in refused:
         with pytest.raises(ValueError):
             folders.openable(wanted, root, started)
     with pytest.raises(ValueError, match="start vexsim on it once"):
         folders.openable(str(elsewhere), root, started)
-    with pytest.raises(ValueError, match="isn't there any more"):
-        folders.openable(str(team / "gone"), root, started)
+    with pytest.raises(ValueError, match="nor one inside team that it opens as a folder of its"):
+        folders.openable(str(team / "plain"), root, started)
+    for gone in (team / "gone", was):  # (offered once, say: the dialog was open meanwhile)
+        with pytest.raises(ValueError, match="isn't there any more"):
+            folders.openable(str(gone), root, started)
     if sys.platform != "win32":  # (a link inside that leads outside is outside)
         (team / "link").symlink_to(elsewhere, target_is_directory=True)
         with pytest.raises(ValueError, match="isn't a folder vexsim was started on"):
             folders.openable(str(team / "link"), root, started)
+
+
+def test_a_folder_the_page_made_up_is_refused_without_a_look(team, tmp_path, monkeypatch):
+    """The path the page sends is compared with those it was offered before anything on disk
+    is looked at: on Windows, looking at a network share's folder (\\\\computer\\share) would
+    connect to that computer, with the user's credentials, before it was refused."""
+    root = team.resolve()
+    made_up = [tmp_path / "share" / "folder", team / ".." / "share" / "folder"]
+    if sys.platform == "win32":
+        made_up += [Path(r"\\computer\share\folder"), Path(rf"\\?\{root / 'fblib'}")]
+    looked: list[Path] = []
+
+    def spying(real):
+        def spy(self, *args, **kwargs):
+            if any(self == path or path in self.parents for path in made_up):
+                looked.append(self)
+            return real(self, *args, **kwargs)
+
+        return spy
+
+    for name in ("resolve", "is_dir", "exists", "stat"):
+        monkeypatch.setattr(Path, name, spying(getattr(Path, name)))
+    for wanted in made_up:
+        with pytest.raises(ValueError, match="isn't a folder vexsim was started on"):
+            folders.openable(str(wanted), root, root)
+    assert looked == []
+    assert folders.openable(str(team / "fblib"), root, root) == root / "fblib"  # (offered)
 
 
 # --- opening one: the same server, on another folder ------------------------------------------
@@ -247,9 +285,13 @@ def items(client) -> list[dict]:
 def test_the_page_opens_no_folder_of_its_own(client, team, tmp_path):
     elsewhere = tmp_path / "elsewhere"
     elsewhere.mkdir()
+    offered = {f["path"] for f in client.get("/api/folders").json()["inside"]}
+    assert str(team / "plain") not in offered  # (a PROS project with nothing of vexsim's)
     for wanted in (str(elsewhere), str(tmp_path), str(team / ".." / "elsewhere"), "fblib", "/"):
         refused = client.post("/api/folders/open", json={"path": wanted})
         assert refused.status_code == 422, wanted
+    refused = client.post("/api/folders/open", json={"path": str(team / "plain")})
+    assert refused.status_code == 422 and "start vexsim on it once" in refused.json()["detail"]
     assert client.get("/api/info").json()["workspace"] == str(team.resolve())
 
 

@@ -19,9 +19,10 @@ class FolderChoice(_Message):
 class Folders(_Message):
     """``GET /api/folders``: the folders the app can open. ``recent``: those vexsim was started
     on from outside the browser (a terminal, a shortcut, VS Code), the latest first, the one
-    open now among them; ``inside``: those inside the one open now that vexsim opens as folders
-    of their own. ``busy``: why it can't open another just now (a run or a job is going), or
-    None."""
+    this vexsim was started on among them; ``inside``: those inside the one open now that vexsim
+    opens as folders of their own. The one open now (``folder``) is in neither if it was opened
+    from inside another. ``busy``: why it can't open another just now (a run or a job is
+    going), or None."""
 
     folder: str  # the one open now
     recent: list[FolderChoice]
@@ -30,9 +31,9 @@ class Folders(_Message):
 
 
 class OpenFolder(_Message):
-    """``POST /api/folders/open``: open one of the folders ``GET /api/folders`` offers, by its
-    path (no other: 422); refused (409) while a run or a job is going. The answer is the
-    server's ``AppInfo``, on the folder opened."""
+    """``POST /api/folders/open``: open one of the folders ``GET /api/folders`` offers, by the
+    path it gave (no other: 422; the one open stays open as it is); refused (409) while a run or
+    a job is going. The answer is the server's ``AppInfo``, on the folder opened."""
 
     path: str
 
