@@ -196,7 +196,9 @@ def near_csv(a: str, b: str) -> bool:
 
 def test_the_pages_csvs_are_built_from_what_the_commands_print(capsys):
     """frontend/tests/analysis.test.ts builds each analysis's CSV from its result as the page gets
-    it (``FIXTURES``), and finds the command's: these are what vexsim makes now."""
+    it (``FIXTURES``), and finds the command's: these are what vexsim makes now. It compares the
+    CSVs byte for byte, so their lines end in LF wherever they're checked out: .gitattributes
+    keeps Git for Windows from giving them CRLF."""
     for name, (result, text) in analyses(capsys).items():
         written, csv_file = FIXTURES / f"{name}.json", FIXTURES / f"{name}.csv"
         if os.environ.get("VEXSIM_WRITE_FIXTURES"):
@@ -206,6 +208,7 @@ def test_the_pages_csvs_are_built_from_what_the_commands_print(capsys):
         again = "write them again: VEXSIM_WRITE_FIXTURES=1 pytest tests/test_analysis_app.py"
         assert near(json.loads(written.read_text(encoding="utf-8")), result), f"{name}: {again}"
         assert near_csv(csv_file.read_text(encoding="utf-8"), text), f"{name}: {again}"
+        assert b"\r" not in csv_file.read_bytes(), f"{csv_file.name} has CRLF: see .gitattributes"
 
 
 def test_the_results_hold_every_sample_the_commands_write_to_their_digits(capsys):
