@@ -25,8 +25,13 @@ PUBLIC = ("/assets/", "/icons/")
 
 class Guard:
     """ASGI middleware: the right Host, a valid token (URL, cookie or bearer header) but for
-    the app's own files, and, for WebSockets, an Origin of our own. A token in the URL is
-    traded for a cookie."""
+    the app's own files, and an Origin of our own whenever a request has one. A token in the
+    URL is traded for a cookie.
+
+    The Origin matters because the cookie is SameSite=Strict, and a page served on another
+    port of this computer is the same site: its browser sends our cookie with the POSTs that
+    page makes (no-cors ones too), and every POST has an Origin. Our own pages' requests carry
+    ours, or none (a GET)."""
 
     def __init__(self, app, *, token: str, cookie: str, hosts: set[str], origins: set[str]):
         self.app = app
@@ -46,10 +51,9 @@ class Guard:
             return await self._deny(scope, receive, send, 403, "wrong host")
         if scope["type"] == "http" and scope["path"].startswith(PUBLIC):
             return await self.app(scope, receive, send)
-        if scope["type"] == "websocket":
-            origin = headers.get("origin")
-            if origin is not None and origin not in self.origins:
-                return await self._deny(scope, receive, send, 403, "wrong origin")
+        origin = headers.get("origin")
+        if origin is not None and origin not in self.origins:
+            return await self._deny(scope, receive, send, 403, "wrong origin")
         raw = scope.get("query_string", b"").decode("latin-1")
         query = parse_qs(raw)
         if "token" not in query:  # a link VS Code opened can come as ?token%3D...

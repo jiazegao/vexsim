@@ -809,6 +809,20 @@ def test_the_server_needs_its_token(client):
         with client.websocket_connect("/api/sessions/s1/ws", headers=evil):
             pass
     assert refused.value.code == 4403
+    # A page on another port of this computer is the same site, so its browser sends our
+    # cookie with the POSTs it makes, no-cors ones too: each has its Origin, which isn't ours.
+    other_port = {"origin": "http://127.0.0.1:1", "content-type": "text/plain"}
+    for method, path, body in (
+        ("POST", "/api/jobs", '{"kind": "doctor", "cxx": "anything"}'),
+        ("POST", "/api/sessions", '{"spec": {"robot": "examples/robots/full_omni_6m.yaml"}}'),
+        ("PUT", "/api/configurations", "{}"),
+        ("GET", "/api/info", None),
+    ):
+        refused = client.request(method, path, content=body, headers=other_port)
+        assert (refused.status_code, refused.json()) == (403, {"detail": "wrong origin"}), path
+    ours = {"origin": "http://testserver"}  # our own page's: as before
+    assert client.get("/api/info", headers=ours).status_code == 200
+    assert client.get("/api/jobs").status_code == 200  # a GET of our own page's has none
 
 
 def test_the_server_lists_the_workspace_and_serves_the_app(client):

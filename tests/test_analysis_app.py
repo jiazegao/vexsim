@@ -355,7 +355,7 @@ def test_a_new_field_is_made_never_over_a_file(tmp_path):
         items = {i["path"]: i for i in client.get("/api/workspace").json()["items"]}
         assert items["fields/home.yaml"] | {"problem": ""} == {
             "kind": "field", "path": "fields/home.yaml", "name": "Home",
-            "detail": "144 x 144 in", "problem": "",
+            "detail": "144 x 144 in", "problem": "", "followable": False,
         }  # fmt: skip
         assert items["fields/practice.yaml"]["name"] == "Our practice field"
         assert items["fields/practice.yaml"]["detail"] == "144 x 144 in, 9 elements"
