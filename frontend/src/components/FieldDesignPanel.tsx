@@ -113,7 +113,7 @@ export function FieldDesignPanel(props: {
             {elements.map((element, i) => {
               const path = `elements[${i}]`;
               const open = selected === path;
-              const label = elementLabel(element, i);
+              const label = elementLabel(field, i);
               return (
                 <li key={i} className={`${flag(path)}${open ? " on" : ""}`.trim() || undefined} data-path={path} onFocus={() => pick(path)} data-testid={`element-${i}`}>
                   <div className="design-item-head">
@@ -234,8 +234,8 @@ interface FormProps<E> {
 
 /** Where an element is: x and y from the field's center (each its own number, in place). */
 function Center(props: FormProps<ObstacleConfig | PieceConfig>) {
-  const { index, element, act } = props;
-  const label = elementLabel(element, index);
+  const { field, index, element, act } = props;
+  const label = elementLabel(field, index);
   return (
     <Row label="Center" unit="in" title="x and y from the field's center (or drag it on the diagram)">
       {[0, 1].map((k) => (
@@ -254,7 +254,7 @@ function Center(props: FormProps<ObstacleConfig | PieceConfig>) {
 function ObstacleForm(props: FormProps<ObstacleConfig>) {
   const { field, index, element, act, run } = props;
   const at = `elements[${index}]`;
-  const label = elementLabel(element, index);
+  const label = elementLabel(field, index);
   const number = (key: keyof ObstacleConfig, what: string, rule: NumberRule) => {
     const current = element[key] as number | null | undefined;
     return {
@@ -329,7 +329,7 @@ function ObstacleForm(props: FormProps<ObstacleConfig>) {
 function PieceForm(props: FormProps<PieceConfig>) {
   const { field, index, element, act, run } = props;
   const at = `elements[${index}]`;
-  const label = elementLabel(element, index);
+  const label = elementLabel(field, index);
   const number = (key: keyof PieceConfig, what: string, rule: NumberRule) => {
     const current = element[key] as number | null | undefined;
     return {

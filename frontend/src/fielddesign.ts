@@ -5,6 +5,7 @@
 // default, which is written by leaving its key out. As a robot's do (design.ts), the edits go
 // through the server, which writes them into the YAML in place (vexsim/app/yamledit.py).
 
+import { elementName } from "./configdoc";
 import { shown } from "./design";
 import type { ConfigEdit, FieldConfig, ObstacleConfig, PieceConfig, PushesConfig } from "./protocol";
 
@@ -114,9 +115,10 @@ export function fieldSizeEdits(field: FieldConfig, written: boolean, axis: numbe
 
 // --- elements ----------------------------------------------------------------------------------
 
-/** An element as the list and the diagram name it: its name, or its kind and place. */
-export function elementLabel(element: Element, index: number): string {
-  return element.name || `${element.type} ${index + 1}`;
+/** An element as the list and the diagram name it: its name, or the physics' (configdoc's
+ * elementName: its kind and place among its kind's, from 0). */
+export function elementLabel(field: FieldConfig, index: number): string {
+  return elementName(field, index);
 }
 
 /** An element in a few words: "rectangle 48 × 3 in at 0, 0", "piece ⌀ 7 in, 0.25 kg at -24, 24". */
@@ -241,7 +243,7 @@ export function nameEdits(field: FieldConfig, index: number, text: string): Conf
   const at = `elements[${index}].name`;
   const name = text.trim();
   if (element.type === "obstacle") {
-    const label = elementLabel(element, index);
+    const label = elementLabel(field, index);
     if (element.changes && !name) throw new Error(`The robot code changes ${label}, which it finds by its name: it needs one.`);
     const after = obstacleNames(elements.map((e, i) => (i === index ? { ...e, name: name || null } : e)));
     const mine = after.get(index);
@@ -260,7 +262,7 @@ export function nameEdits(field: FieldConfig, index: number, text: string): Conf
 export function presentEdits(field: FieldConfig, index: number, present: boolean): ConfigEdit[] {
   const element = (field.elements ?? [])[index] as ObstacleConfig;
   if (!present && !element.changes) {
-    throw new Error(`${elementLabel(element, index)} can be away at the start only if the robot code puts it there: tick Changes first.`);
+    throw new Error(`${elementLabel(field, index)} can be away at the start only if the robot code puts it there: tick Changes first.`);
   }
   return defaultedEdits(`elements[${index}].present`, present, element.present ?? DEFAULTS.present, DEFAULTS.present);
 }
@@ -271,7 +273,7 @@ export function presentEdits(field: FieldConfig, index: number, present: boolean
 export function changesEdits(field: FieldConfig, index: number, changes: boolean): ConfigEdit[] {
   const elements = field.elements ?? [];
   const element = elements[index] as ObstacleConfig;
-  const label = elementLabel(element, index);
+  const label = elementLabel(field, index);
   if (changes) {
     if (!element.name) throw new Error(`Give ${label} a name first: the robot code changes it by its name (vexsim::set_element).`);
     const names = obstacleNames(elements);

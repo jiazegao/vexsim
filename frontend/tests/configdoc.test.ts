@@ -61,9 +61,9 @@ describe("the parts of a config", () => {
     };
     const parts = fieldParts(field);
     expect(parts.map((p) => [p.label, p.headingKey, p.size])).toEqual([
-      ["obstacle 1", "heading_deg", 48],
+      ["obstacle 0", "heading_deg", 48], // as the physics names one with none
       ["goal", null, 10],
-      ["piece 3", null, 7],
+      ["piece 0", null, 7],
     ]);
   });
 });

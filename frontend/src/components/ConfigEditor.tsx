@@ -1,6 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api";
-import type { Part } from "../configdoc";
 import { fieldParts, partAtLine, robotParts, spanRange, textChange, unreadable } from "../configdoc";
 import { copiedPart, copyOf, copyPart, DRIVE_PRESETS, pasteEdits, shapeOf } from "../design";
 import type { ConfigCheck, ConfigEdit, ConfigFile, ConfigPatched, FieldConfig, PlacedIssue, RobotConfig, TextSpan } from "../protocol";
@@ -142,7 +141,6 @@ export function ConfigEditor(props: {
   const { onDirty } = props;
   useEffect(() => onDirty(path, dirty), [onDirty, dirty, path]);
 
-  const parts: Part[] = useMemo(() => (drawn.robot ? robotParts(drawn.robot) : drawn.field ? fieldParts(drawn.field) : []), [drawn]);
   const result = checked?.result ?? null;
   const issues: PlacedIssue[] = result?.issues ?? [];
   const current = checked?.text === text;
@@ -205,7 +203,20 @@ export function ConfigEditor(props: {
     queue.current = made.catch(() => {});
     return made;
   };
-  const edit = (edits: ConfigEdit[], strict = false, done: string | null = null) => change((base) => api.patchConfig(file!.kind, base, edits), strict, done);
+  const edit = (edits: ConfigEdit[], strict = false, done: string | null = null) => {
+    // taking a list's item away names its place (elements[2]) in the text the forms were read
+    // from: one made before the change ahead of it is written (a second click on x at once)
+    // would take away whatever has moved into that place, so it isn't made
+    const seen = edits.some((e) => e.op === "remove" && /\[\d+\]$/.test(e.location)) ? (latest.current?.text ?? null) : null;
+    return change(
+      (base) => {
+        if (seen !== null && base !== seen) throw new Error("That was to take something away from the config as it was before the last change, so nothing was taken away: do it again if you still mean to.");
+        return api.patchConfig(file!.kind, base, edits);
+      },
+      strict,
+      done,
+    );
+  };
   const putDrive = (preset: string) => {
     const label = DRIVE_PRESETS.find(([id]) => id === preset)?.[1] ?? preset;
     const done = `It has a ${label} now: new wheels and motor groups, on free ports (Undo takes them back).`;
@@ -443,10 +454,18 @@ export function ConfigEditor(props: {
               ref={editor}
               initial={file.text}
               issues={checked ? { text: checked.text, issues: checked.result.issues } : null}
-              onChange={setText}
+              onChange={(changed) => {
+                textRef.current = changed; // (before onCursor, which is told by it that the check is behind)
+                setText(changed);
+              }}
               onCursor={(line) => {
                 if (quiet.current) return;
-                const part = result && current ? partAtLine(parts, result.places ?? {}, line) : null;
+                // a line is a part of the text as last checked: not of a text since changed (an
+                // Undo puts the cursor back on a line whose part may since have moved)
+                const now = latest.current;
+                if (!now || now.text !== textRef.current) return;
+                const found = now.result.robot ? robotParts(now.result.robot) : now.result.field ? fieldParts(now.result.field) : [];
+                const part = partAtLine(found, now.result.places ?? {}, line);
                 if (part) setSelected(part.path);
               }}
               onSave={() => dirty && save()}
