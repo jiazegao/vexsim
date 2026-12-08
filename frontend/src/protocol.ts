@@ -2235,7 +2235,7 @@ export interface Preferences {
   cxx?: string;
   lemlib_source?: string;
   lemlib_version?: string;
-  step?: "" | "python" | "compiled";
+  step?: "" | "python" | "compiled" | "check";
   pros?: string;
 }
 

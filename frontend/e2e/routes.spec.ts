@@ -559,6 +559,13 @@ test("keeps this computer's toolchain: a compiler checked before it's saved, the
     await card.getByTestId("pref-save").click();
     await expect(card.getByTestId("pref-notice")).toHaveText("Saved: the builds, runs and jobs started from now on use them.");
     expect((await (await page.request.get("/api/preferences")).json()).saved).toMatchObject({ cxx: "g++", step: "python", lemlib_version: "0.5.6", pros: "" });
+
+    // both steps, compared at every step: offered, and said to be slow (VEXSIM_STEP=check)
+    await card.getByTestId("pref-step").selectOption("check");
+    await expect(card.getByTestId("pref-step").locator("option:checked")).toHaveText("check: both, compared at every step (slow; to find where they differ)");
+    await card.getByTestId("pref-save").click();
+    await expect(card.getByTestId("pref-notice")).toHaveText("Saved: the builds, runs and jobs started from now on use them.");
+    expect((await (await page.request.get("/api/preferences")).json()).saved).toMatchObject({ step: "check" });
   } finally {
     await page.request.put("/api/preferences", { data: {} });
   }
