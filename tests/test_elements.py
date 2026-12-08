@@ -52,6 +52,20 @@ def test_example_field_is_clean():
     assert len(cfg.obstacles) == 3 and len(cfg.pieces) == 6
 
 
+def test_an_elements_error_is_at_its_key_as_the_file_has_it():
+    """pydantic puts a tagged union's tag in an error's path (elements.1.piece.mass_kg); the
+    report gives the key as the file has it, as for a sensor, so the editor finds its line."""
+    circle = {"type": "obstacle", "shape": "circle", "pos_in": [0, 0], "diameter_in": 4}
+    report = validate_field(
+        {"elements": [{**circle, "height_in": -1}, {"type": "piece", "pos_in": [30, 30]}]}
+    )
+    assert {i.location for i in report.issues if i.severity == "error"} == {
+        "elements[0].height_in",
+        "elements[1].diameter_in",
+        "elements[1].mass_kg",
+    }
+
+
 def test_element_errors_and_warnings():
     bad = validate_field({"elements": [{"type": "obstacle", "shape": "rect", "pos_in": [0, 0]}]})
     assert not bad.ok and "needs size_in" in str(bad.issues)

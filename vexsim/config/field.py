@@ -93,6 +93,7 @@ class PieceConfig(_Model):
 
 
 ElementConfig = Annotated[ObstacleConfig | PieceConfig, Field(discriminator="type")]
+ELEMENT_TYPES = ("obstacle", "piece")
 
 
 class PushesConfig(_Model):
