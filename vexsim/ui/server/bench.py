@@ -113,8 +113,8 @@ def add_bench(app: FastAPI, server: UIServer) -> None:
             why = f"its scenario isn't in this folder ({scenario['path'] or 'not named'})"
             problem = RunProblem(error=f"No robot to draw {request.file} with: {why}", issues=[])
             return JSONResponse(problem.model_dump(), 422)
-        log = ws.path(f"{request.folder}/{worst['file']}")
-        try:
+        try:  # (its own file: a link to one outside is refused, and isn't listed anyway)
+            log = ws.path(f"{request.folder}/{worst['file']}")
             prepared = server.check(RunSpec(robot=scenario["robot"], field=scenario["field"]))
             field, robot = prepared.field or FieldConfig(), scenario["robot"]
             result = runs.replay_of(log, prepared.config, field, robot, ws.relative(log))

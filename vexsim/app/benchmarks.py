@@ -206,11 +206,19 @@ def _summary(summary: list[dict]) -> list[dict]:
 
 def _files(folder: Path) -> list[str]:
     """A benchmark's files to offer: its CSVs, report.html and bench.json."""
+    offered = (".csv", ".html", ".json")
     return sorted(
         p.name
         for p in folder.iterdir()
-        if p.suffix in (".csv", ".html", ".json") and p.name != "result.json" and p.is_file()
+        if p.suffix in offered and p.name != "result.json" and _own(folder, p.name)
     )
+
+
+def _own(folder: Path, name: str) -> bool:
+    """Whether a folder holds a file of that name itself, not a link to a file elsewhere: a
+    benchmark's files are its folder's, and the page reads nothing outside the workspace."""
+    path = folder / name
+    return path.is_file() and path.resolve().parent == folder.resolve()
 
 
 def _command(scenario: str, first: int, count: int, params: dict) -> str:
@@ -243,8 +251,9 @@ _WHOLE = re.compile(r"^-?\d+$")
 
 def is_bench_folder(folder: Path) -> bool:
     """Whether a folder holds a benchmark that ``vexsim bench`` wrote: its trials.csv and
-    bench.json (a result of the app's holds its result.json too)."""
-    return (folder / TRIALS_FILE).is_file() and (folder / BENCH_FILE).is_file()
+    bench.json, its own, not links to files elsewhere (a result of the app's holds its
+    result.json too)."""
+    return _own(folder, TRIALS_FILE) and _own(folder, BENCH_FILE)
 
 
 def _settings(folder: Path) -> dict | None:
@@ -274,7 +283,7 @@ def bench_folders(root: Path) -> list[dict]:
         )
         if TRIALS_FILE not in files or BENCH_FILE not in files or "result.json" in files:
             continue
-        settings = _settings(here)
+        settings = _settings(here) if is_bench_folder(here) else None
         if settings is None or "vexsim-bench" not in settings:
             continue
         counted = [  # (as vexsim bench lists them: one edited by hand may not, and says less)
@@ -349,7 +358,7 @@ def read_bench_folder(folder: Path, root: Path) -> dict:
     worst = []
     for loc, ctrl in combos:
         name = worst_case_name(loc, ctrl)
-        if (folder / name).is_file():
+        if _own(folder, name):
             mine = [r for r in rows if r["localizer"] == loc and r["controller"] == ctrl]
             worst.append(
                 {"localizer": loc, "controller": ctrl, "seed": worst_of(mine)["seed"], "file": name}
@@ -391,7 +400,7 @@ def read_bench_folder(folder: Path, root: Path) -> dict:
         "summary": _summary(summarize(rows, combos)),
         "rows": rows,
         "worst": worst,
-        "report": "report.html" if (folder / "report.html").is_file() else None,
+        "report": "report.html" if _own(folder, "report.html") else None,
         "files": _files(folder),
         "command": _command(scenario["path"] or "SCENARIO", first, count, params),
         "assumes": run.assumes,

@@ -376,6 +376,44 @@ def test_benchmark_folders_edited_by_hand_are_listed_and_say_why_they_cant_compa
         }
 
 
+def link(path: Path, to: Path) -> None:
+    """A link at ``path`` to the file ``to`` (the test is skipped where none can be made: on
+    Windows, unless links are allowed)."""
+    try:
+        path.symlink_to(to)
+    except OSError as exc:
+        pytest.skip(f"can't make a link here: {exc}")
+
+
+def test_a_benchmark_folders_files_that_link_elsewhere_arent_read(tmp_path):
+    """A benchmark's files are its folder's own: a trials.csv, bench.json, worst case or other
+    file that links to a file outside the workspace isn't read, listed or played, as the
+    workspace's paths aren't; and the server says so rather than failing."""
+    workspace, elsewhere = tmp_path / "workspace", tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    for name in ("trials.csv", "bench.json", WORST, "summary.csv"):
+        shutil.copy(ROOT / S_CURVE / name, elsewhere / name)
+    for folder, linked in (("trials", "trials.csv"), ("settings", "bench.json"), ("worst", WORST)):
+        (workspace / folder).mkdir(parents=True)
+        for name in ("trials.csv", "bench.json", WORST):
+            if name == linked:
+                link(workspace / folder / name, elsewhere / name)
+            else:
+                shutil.copy(ROOT / S_CURVE / name, workspace / folder / name)
+    link(workspace / "worst" / "summary.csv", elsewhere / "summary.csv")
+
+    with serve(workspace) as client:
+        assert [f["path"] for f in client.get("/api/bench/folders").json()] == ["worst"]
+        for folder in ("trials", "settings"):
+            assert client.get(f"/api/bench/folder?path={folder}").status_code == 404
+            both = {"a": {"folder": folder}, "b": {"folder": "worst"}}
+            assert client.post("/api/bench/compare", json=both).status_code == 404
+        result = BenchResult.model_validate(client.get("/api/bench/folder?path=worst").json())
+        assert result.worst == [] and result.files == ["bench.json", "trials.csv"]
+        request = {"folder": "worst", "file": WORST}
+        assert client.post("/api/bench/replay", json=request).status_code == 404
+
+
 def test_a_benchmark_says_its_task_for_a_folder_without_its_scenario(tmp_path):
     """bench.json says what the trials were told to do, so a benchmark run at a terminal whose
     scenario isn't in the workspace still says what its final error measures: the page takes a
