@@ -4495,3 +4495,26 @@ button.step-head:hover .step-title {
 .usb-port {
   width: 11em;
 }
+
+/* A distance sensor's readings besides the field, and each occluder in them (Design view) */
+.design-more {
+  margin-top: 4px;
+}
+
+.design-more > summary {
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.design-more h5 {
+  margin: 8px 0 2px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.design-occluder {
+  margin: 4px 0;
+  padding: 2px 6px 4px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+}

@@ -178,6 +178,64 @@ test("renaming a mechanism renames it in the occluders that wait for it; one the
   expect(readFileSync(resolve(WORKSPACE, path), "utf-8")).toBe(original); // never saved
 });
 
+test("a distance sensor's readings besides the field: its bias, glancing walls, occlusion and occluders, each written in place", async ({ page }) => {
+  const path = "examples/robots/1239e_six_bar_as_logged.yaml";
+  const original = readFileSync(resolve(WORKSPACE, path), "utf-8");
+  await page.getByTestId(`item-${path}`).click({ button: "right" }); // its menu
+  await page.getByTestId(`edit-${path}`).click();
+  await page.getByTestId("view-design").click();
+  const front = page.getByTestId("sensor-2"); // port 2: the lift comes in front of it
+  const model = front.getByTestId("distance-model");
+  await expect(model).toHaveAttribute("open", "");
+  // as the YAML has them
+  await expect(model.getByLabel("Distance sensor scale")).toHaveValue("0.026");
+  await expect(model.getByLabel("Distance sensor offset (in)")).toHaveValue("-0.65");
+  await expect(model.getByLabel("Distance sensor size gain")).toHaveValue("1.15");
+  await expect(model.getByLabel("Distance sensor glancing walls read short (two chances, 0 to 1)")).toHaveValue("0, 0.23");
+  await expect(model.getByLabel("Distance sensor occlusion share")).toHaveValue("0.12");
+  await expect(model.getByLabel("Occlusion episode length (samples)")).toHaveValue("30"); // the default, not written
+  const occluder = model.getByTestId("occluder-0");
+  await expect(occluder.getByLabel("Occluder 1 waits for (mechanism)")).toHaveValue("lift");
+  await expect(occluder.getByLabel("Occluder 1 lift range (degrees, lowest, highest)")).toHaveValue("180, 714");
+  await expect(occluder.getByLabel("Occluder 1 reads (mm)")).toHaveValue("140");
+  await expect(occluder.getByLabel("Occluder 1 object size (smallest, largest)")).toHaveValue("10, 12");
+  await expect(occluder.getByLabel("Occluder 1 confidence")).toHaveValue("11");
+
+  const commit = async (label: string, text: string) => {
+    const box = model.getByLabel(label, { exact: true });
+    await box.fill(text);
+    await box.press("Enter");
+  };
+  // what isn't right says why, and writes nothing
+  await commit("Distance sensor scale", "0.6");
+  await expect(page.getByTestId("config-notice")).toHaveText("A distance sensor's scale is between -0.5 and 0.5.");
+  await commit("Occlusion reads this fraction of the distance (lowest, highest)", "0.9, 0.2");
+  await expect(page.getByTestId("config-notice")).toHaveText("An occlusion's fractions: the lowest first.");
+  // its offset gone (0: none), glancing walls never short (blank), a longer episode, the claw too
+  await commit("Distance sensor offset (in)", "0");
+  await expect(model.getByLabel("Distance sensor offset (in)")).toHaveValue("0");
+  await commit("Distance sensor glancing walls read short (two chances, 0 to 1)", "");
+  await expect(model.getByLabel("Distance sensor glancing walls read short (two chances, 0 to 1)")).toHaveValue("");
+  await commit("Occlusion episode length (samples)", "40");
+  await occluder.getByTestId("occluder-0-and").click(); // and while the claw's in a range
+  await expect(occluder.getByLabel("Occluder 1 claw range (degrees, lowest, highest)")).toHaveValue("0, 90");
+  await commit("Occluder 1 confidence", "");
+  await expect(occluder.getByLabel("Occluder 1 confidence")).toHaveValue("");
+  // another occluder, then taken out
+  await model.getByTestId("add-occluder").click();
+  await expect(model.getByTestId("occluder-1")).toBeVisible();
+  await model.getByRole("button", { name: "Remove occluder 2" }).click();
+  await expect(model.getByTestId("occluder-1")).toHaveCount(0);
+  await expect(page.getByTestId("config-state")).toHaveText("no problems · unsaved changes");
+
+  await page.getByTestId("view-yaml").click();
+  await page.locator(".cm-content").click();
+  await page.keyboard.press("Control+End"); // the sensors are near the end: drawn once in view
+  await expect(page.locator(".cm-line", { hasText: "occlusion: {share: 0.12, samples: 40}, size_gain: 1.15, scale: 0.026," })).toHaveCount(1);
+  await expect(page.locator(".cm-line", { hasText: "occluders: [{when: {lift: [180, 714], claw: [0, 90]}, mm: 140, size: [10, 12]}]}" })).toHaveCount(1);
+  expect(readFileSync(resolve(WORKSPACE, path), "utf-8")).toBe(original); // never saved
+});
+
 test("lowers a drop-center wheel from the wheels' table, and blank takes the key away", async ({ page }) => {
   const path = "examples/robots/full_omni_6m.yaml";
   const original = readFileSync(resolve(WORKSPACE, path), "utf-8");

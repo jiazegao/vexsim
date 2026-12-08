@@ -31,7 +31,11 @@ import {
   readRatio,
   readSmallMotors,
   rectBetween,
+  newOccluder,
+  occluderMechanismEdits,
   occludersOf,
+  pairEdits,
+  readPair,
   removeMechanismEdits,
   removeWheelEdits,
   renameMechanismEdits,
@@ -219,6 +223,33 @@ describe("motors and sensors", () => {
       "Mechanism lift can't go yet: the distance sensor on port 2's occluder 1 is there while lift is in its range. Take that occluder out, or give it another mechanism, first.",
     );
     expect(() => removeMechanismEdits(lifted, "lift")).toThrow("the distance sensor on port 2's occluder 1 and the distance sensor on port 4's occluder 2 are there while lift is in their range");
+  });
+
+  it("write a distance sensor's pairs as typed, and leave a default out", () => {
+    expect(readPair("0.1, 0.25")).toEqual([0.1, 0.25]);
+    expect(readPair("-1 400")).toEqual([-1, 400]);
+    expect(readPair("0.1")).toBeNull();
+    expect(readPair("a, b")).toBeNull();
+    const fractions = (a: number, b: number) => (a < 0 || b > 1 || a > b ? "two fractions, the lower first" : null);
+    const at = "sensors[1].occlusion.fraction";
+    expect(pairEdits(at, "0.2, 0.8", [0.15, 0.95], [0.15, 0.95], "Reads", fractions)).toEqual([{ location: at, op: "set", value: [0.2, 0.8] }]);
+    expect(pairEdits(at, "0.15, 0.95", [0.15, 0.95], [0.15, 0.95], "Reads", fractions)).toEqual([]); // the default: left out
+    expect(pairEdits(at, "0.15, 0.95", [0.2, 0.8], [0.15, 0.95], "Reads", fractions)).toEqual([{ location: at, op: "remove" }]);
+    expect(pairEdits(at, "", [0.2, 0.8], [0.15, 0.95], "Reads", fractions)).toEqual([{ location: at, op: "remove" }]);
+    expect(() => pairEdits(at, "0.8, 0.2", null, [0.15, 0.95], "Reads", fractions)).toThrow("Reads: two fractions, the lower first.");
+    expect(() => pairEdits(at, "0.8", null, [0.15, 0.95], "Reads", fractions)).toThrow('Reads: "0.8" isn\'t two numbers.');
+    // none by default (glancing walls never read short): blank takes it away, if it's there
+    expect(pairEdits("g", "", null, null, "Glancing", fractions)).toEqual([]);
+    expect(pairEdits("g", "", [0, 0.23], null, "Glancing", fractions)).toEqual([{ location: "g", op: "remove" }]);
+  });
+
+  it("give a new occluder the robot's first mechanism, and another one in its place", () => {
+    expect(newOccluder(TANK)).toEqual({ when: { intake: [0, 90] }, mm: 100 });
+    expect(newOccluder({ ...TANK, mechanisms: {} })).toBeNull();
+    const when = { lift: [180, 714], claw: [0, 30] };
+    expect(occluderMechanismEdits("sensors[1].occluders[0]", when, "lift", "arm")).toEqual([{ location: "sensors[1].occluders[0].when.lift", op: "rename", value: "arm" }]);
+    expect(occluderMechanismEdits("sensors[1].occluders[0]", when, "lift", "lift")).toEqual([]);
+    expect(() => occluderMechanismEdits("sensors[1].occluders[0]", when, "lift", "claw")).toThrow("That occluder waits for claw already.");
   });
 
   it("keep the motor groups' wheels as the wheels are renamed and taken away", () => {

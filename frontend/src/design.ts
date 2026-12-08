@@ -439,6 +439,42 @@ export function removeMechanismEdits(robot: RobotConfig, name: string): ConfigEd
   return [{ location: `mechanisms.${name}`, op: "remove" }];
 }
 
+/** Two numbers typed as one ("0.1, 0.25" or "0.1 0.25"); null if they aren't two numbers. */
+export function readPair(text: string): [number, number] | null {
+  const numbers = text.split(/[\s,]+/).filter(Boolean).map(Number);
+  return numbers.length === 2 && numbers.every(Number.isFinite) ? [numbers[0], numbers[1]] : null;
+}
+
+/** A pair of numbers ([low, high]) typed in one box, where the key can be left out: a blank box,
+ * or the pair that leaving it out means (`fallback`; null where it means none), takes the key
+ * away if it says something else (the robot the forms show has its defaults filled in). Throws
+ * what's wrong: not two numbers, or what `problem` finds. */
+export function pairEdits(location: string, text: string, now: readonly number[] | null | undefined, fallback: readonly [number, number] | null, what: string, problem: (a: number, b: number) => string | null): ConfigEdit[] {
+  const same = (p: readonly number[] | null | undefined, q: readonly number[] | null) => !!p && !!q && p[0] === q[0] && p[1] === q[1];
+  const leftOut = now == null || same(now, fallback); // as if it weren't written
+  const away: ConfigEdit[] = leftOut ? [] : [{ location, op: "remove" }];
+  if (!text.trim()) return away;
+  const pair = readPair(text);
+  if (!pair) throw new Error(`${what}: "${text}" isn't two numbers.`);
+  const why = problem(pair[0], pair[1]);
+  if (why) throw new Error(`${what}: ${why}.`);
+  return same(pair, fallback) ? away : [{ location, op: "set", value: pair }];
+}
+
+/** A new occluder for a distance sensor: while the robot's first mechanism is in its first
+ * quarter turn, it reads 100 mm. Null if the robot has no mechanism for it to wait for. */
+export function newOccluder(robot: RobotConfig): Record<string, unknown> | null {
+  const name = Object.keys(robot.mechanisms ?? {})[0];
+  return name ? { when: { [name]: [0, 90] }, mm: 100 } : null;
+}
+
+/** An occluder made to wait for another mechanism in place of `from`, over the same range. */
+export function occluderMechanismEdits(at: string, when: Record<string, readonly number[]>, from: string, to: string): ConfigEdit[] {
+  if (to === from) return [];
+  if (Object.hasOwn(when, to)) throw new Error(`That occluder waits for ${to} already.`);
+  return [{ location: `${at}.when.${from}`, op: "rename", value: to }];
+}
+
 /** Motor ports as typed: "1, 2, -3" (negative: reversed). Null if they don't read. */
 export function readPorts(text: string): number[] | null {
   const parts = text.split(/[\s,]+/).filter(Boolean);
