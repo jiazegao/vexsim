@@ -22,7 +22,9 @@ export function firstSteps(items: WorkspaceItem[], runs: RunRecord[], running: {
 
 /** Where to start, in a folder that's new to vexsim (phase 15.4): make a robot, drive it, add
  * a program, run it. Each step says whether it's done; the next one has its button. It shows
- * while there's a step left and nothing is on the field, until it's put away. */
+ * while there's a step left and nothing is on the field, until it's put away. A team with a
+ * PROS project opens its folder instead (`onOpenFolder`: the app menu's Open folder…; inside
+ * VS Code, a folder opens in a panel of its own, from the Explorer). */
 export function FirstRun(props: {
   done: FirstSteps;
   busy: boolean; // a run is starting, or a program being written
@@ -32,6 +34,7 @@ export function FirstRun(props: {
   onRunProgram: () => void; // run the program picked (or the first there is)
   guide: { href: string; go: () => void };
   onHide: () => void;
+  onOpenFolder?: () => void;
 }) {
   const { done } = props;
   const order: [keyof typeof done, Omit<Step, "key" | "state">][] = [
@@ -68,8 +71,15 @@ export function FirstRun(props: {
       <header>
         <h2>Start here</h2>
         <span className="muted small">
-          Have a PROS project? Open vexsim on the folder that holds it (<code>vexsim ui path/to/folder</code>): it's built and run as it is.
+          {props.onOpenFolder
+            ? "Have a PROS project? Open its folder in vexsim: it's built and run as it is."
+            : "Have a PROS project? Open vexsim on its folder, from VS Code's Explorer (Open in vexsim): it's built and run as it is."}
         </span>
+        {props.onOpenFolder && (
+          <button type="button" className="small" onClick={props.onOpenFolder} title="A folder vexsim was started on, or one inside this one" data-testid="first-run-open-folder">
+            Open folder…
+          </button>
+        )}
         <span className="spacer" />
         <a
           className="small"

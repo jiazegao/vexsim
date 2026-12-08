@@ -2,8 +2,13 @@
 // token: the page was opened with it in its link (?token=...), and the server traded it for a
 // cookie. A page shown inside another app (the VS Code panel) gets no cookies, so the page
 // keeps the token for this tab as well, and sends it with each request.
+//
+// Each request also says which folder the page was loaded on (its /api/info). Another can be
+// opened in its place, from another page (Open folder…): what this page shows, and would save,
+// is then the other folder's, so the server refuses it, and the page says so (onFolderMoved).
 
 import type {
+  About,
   AppInfo,
   CalibrationProgram,
   CalibrationSessionState,
@@ -16,6 +21,7 @@ import type {
   ConfigKind,
   ConfigPatched,
   EndFound,
+  Folders,
   FoundSettings,
   GuideIndex,
   GuideText,
@@ -58,6 +64,7 @@ import type {
   SessionApplied,
   SessionCollected,
   SessionInfo,
+  Shortcuts,
   StartJob,
   StartSession,
   Sweep,
@@ -84,10 +91,40 @@ function keepToken(): string | null {
 }
 
 const token = keepToken();
+const FOLDER_HEADER = "x-vexsim-folder";
+let folder: string | null = null; // the folder the page was loaded on, once /api/info has said
+const folderMoved = new Set<(folder: string) => void>();
 
-/** A request's headers: JSON, and the token. */
+/** A request's headers: JSON, the token, and the folder the page was loaded on. */
 function headers(): Record<string, string> {
-  return token ? { "content-type": "application/json", authorization: `Bearer ${token}` } : { "content-type": "application/json" };
+  const all: Record<string, string> = { "content-type": "application/json" };
+  if (token) all.authorization = `Bearer ${token}`;
+  if (folder !== null) all[FOLDER_HEADER] = encodeURIComponent(folder);
+  return all;
+}
+
+/** A request to the server. One refused because another folder is open now than the one the
+ * page was loaded on tells `onFolderMoved`'s listeners which it is. */
+async function send(path: string, init?: RequestInit): Promise<Response> {
+  const response = await fetch(path, { credentials: "same-origin", headers: headers(), ...init });
+  const moved = response.status === 409 ? response.headers.get(FOLDER_HEADER) : null;
+  if (moved !== null) folderMoved.forEach((listener) => listener(decodeURIComponent(moved)));
+  return response;
+}
+
+/** Call `listener` with the folder open now when the server says another than the page's was
+ * opened since it was loaded. */
+export function onFolderMoved(listener: (folder: string) => void): () => void {
+  folderMoved.add(listener);
+  return () => {
+    folderMoved.delete(listener);
+  };
+}
+
+/** Load the page again, on the folder the server has open now: from its first place (the
+ * address's place was the last folder's). */
+export function reloadHome(): void {
+  location.replace(location.pathname + location.search);
 }
 
 /** One of the server's addresses with the token in it, for what can't send headers:
@@ -128,7 +165,7 @@ function describe(detail: unknown): string {
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(path, { credentials: "same-origin", headers: headers(), ...init });
+  const response = await send(path, init);
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
     throw new ApiError(response.status, describe(body.detail ?? response.statusText));
@@ -144,7 +181,7 @@ export type RunLength = Pick<StartSession, "seconds" | "max_seconds">;
 
 /** A request whose 422 may carry a RunProblem (a config's issues): what it gave, or that. */
 async function orProblem<T>(path: string, init: RequestInit): Promise<{ ok: T } | { problem: RunProblem }> {
-  const response = await fetch(path, { credentials: "same-origin", headers: headers(), ...init });
+  const response = await send(path, init);
   const body = await response.json().catch(() => ({}));
   if (response.status === 422) {
     if (typeof body.error === "string") return { problem: body as RunProblem };
@@ -158,7 +195,12 @@ const post = (body: unknown): RequestInit => ({ method: "POST", body: JSON.strin
 const path = (...parts: string[]) => parts.map(encodeURIComponent).join("/");
 
 export const api = {
-  info: () => request<AppInfo>("/api/info"),
+  /** About the server, and the folder it has open: the page's requests say they're for it. */
+  async info(): Promise<AppInfo> {
+    const about = await request<AppInfo>("/api/info");
+    folder = about.workspace;
+    return about;
+  },
   /** What's in the folder. `unless`: the stamp of the answer the page has; null if the folder
    * is as it was then (nothing was read to say so). `fresh`: read everything, whatever the
    * stamps say (Refresh). */
@@ -290,16 +332,28 @@ export const api = {
   guideDocument: (id: string) => request<GuideText>(`/api/guide/doc?id=${encodeURIComponent(id)}`),
   guidePictureUrl: (file: string) => withToken(`/api/guide/file?path=${encodeURIComponent(file)}`),
   deleteFile: (path: string) => request<void>(`/api/files?path=${encodeURIComponent(path)}`, { method: "DELETE" }),
+  /** The folders the page can open: those vexsim was started on (a terminal, a shortcut, VS
+   * Code), and those inside this one that vexsim opens as folders of their own. */
+  folders: () => request<Folders>("/api/folders"),
+  /** Open one of them in place of this one: the same server and address, on that folder. */
+  openFolder: (path: string) => request<AppInfo>("/api/folders/open", post({ path })),
+  /** Stop vexsim, as Ctrl+C in its terminal does: its runs and jobs too. */
+  quit: () => request<void>("/api/quit", { method: "POST" }),
+  /** The folder's shortcuts (vexsim shortcut): where this computer keeps them, and which are
+   * there; made; removed. */
+  shortcuts: () => request<Shortcuts>("/api/shortcut"),
+  makeShortcuts: () => request<Shortcuts>("/api/shortcut", { method: "POST" }),
+  removeShortcuts: () => request<Shortcuts>("/api/shortcut", { method: "DELETE" }),
+  /** Where vexsim keeps the folder's runs and results, its builds and this computer's
+   * settings, and what it runs on. */
+  about: () => request<About>("/api/about"),
+  /** vexsim's VS Code extension as a .vsix, to download. */
+  vsixUrl: () => withToken("/api/vscode/vexsim.vsix"),
 
   /** Write a config opened at `version` (null: whatever is on disk); a conflict if the
    * file changed on disk since. */
   async saveConfig(path: string, text: string, version: string | null): Promise<{ version: string } | { conflict: string; version: string }> {
-    const response = await fetch("/api/config", {
-      method: "PUT",
-      credentials: "same-origin",
-      headers: headers(),
-      body: JSON.stringify({ path, text, version }),
-    });
+    const response = await send("/api/config", { method: "PUT", body: JSON.stringify({ path, text, version }) });
     const body = await response.json().catch(() => ({}));
     if (response.status === 409) return { conflict: String(body.detail), version: String(body.version) };
     if (!response.ok) throw new ApiError(response.status, describe(body.detail ?? response.statusText));
@@ -308,12 +362,7 @@ export const api = {
 
   /** The robot and field before a run; a RunProblem if their configs don't load. */
   async preview(robot: string, field: string | null): Promise<{ preview: Preview } | { problem: RunProblem }> {
-    const response = await fetch("/api/preview", {
-      method: "POST",
-      credentials: "same-origin",
-      headers: headers(),
-      body: JSON.stringify({ robot, field }),
-    });
+    const response = await send("/api/preview", { method: "POST", body: JSON.stringify({ robot, field }) });
     const body = await response.json().catch(() => ({}));
     if (response.status === 422 && typeof body.error === "string") return { problem: body as RunProblem };
     if (!response.ok) throw new ApiError(response.status, describe(body.detail ?? response.statusText));
@@ -326,12 +375,7 @@ export const api = {
    * its program (null: to its end; never). */
   async startSession(spec: RunSpec, name: string | null = null, robotLog = false, length: RunLength | null = null): Promise<StartResult> {
     const start: StartSession = { spec, replace: true, name, robot_log: robotLog, ...(length ?? {}) };
-    const response = await fetch("/api/sessions", {
-      method: "POST",
-      credentials: "same-origin",
-      headers: headers(),
-      body: JSON.stringify(start),
-    });
+    const response = await send("/api/sessions", { method: "POST", body: JSON.stringify(start) });
     const body = await response.json().catch(() => ({}));
     if (response.status === 422) {
       if (typeof body.error === "string") return { problem: body as RunProblem };
@@ -346,12 +390,7 @@ export const api = {
    * its robot's sensors from now on (a change starts it afresh). */
   async restartSession(id: string, robotLog: boolean | null = null): Promise<StartResult> {
     const restart: RestartSession = { robot_log: robotLog };
-    const response = await fetch(`/api/sessions/${encodeURIComponent(id)}/restart`, {
-      method: "POST",
-      credentials: "same-origin",
-      headers: headers(),
-      body: JSON.stringify(restart),
-    });
+    const response = await send(`/api/sessions/${encodeURIComponent(id)}/restart`, { method: "POST", body: JSON.stringify(restart) });
     const body = await response.json().catch(() => ({}));
     if (response.status === 422) {
       if (typeof body.error === "string") return { problem: body as RunProblem };
