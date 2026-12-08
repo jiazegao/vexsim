@@ -84,6 +84,50 @@ def test_a_controller_with_no_kind_is_its_tasks_first_built_in():
     assert type(made).__name__ == "Boomerang"
 
 
+def test_a_scenario_checks_a_built_in_controllers_options():
+    """A name a built-in controller doesn't take, or a value that isn't a number, checked clean
+    and then failed every trial (its constructor's TypeError): the check says so at the option."""
+
+    def errors(kind, **options):
+        data = copy.deepcopy(load_yaml_file(S_CURVE))
+        data["controllers"] = [{"name": "it", "kind": kind, "options": options}]
+        return {i.location: i.message for i in validate_scenario(data).errors}
+
+    assert errors("pure_pursuit", lookahead_in=10, max_speed_fraction=0.5) == {}
+    assert errors("ramsete", b=2, zeta=0.7, max_lateral_accel_in_s2=30) == {}
+    assert errors("pure_pursuit", lookahed_in=10) == {
+        "controllers[0].options.lookahed_in": "pure_pursuit has no option 'lookahed_in' (its "
+        "options: lookahead_in, max_speed_fraction, max_accel_in_s2, turn_slowdown, "
+        "end_tolerance_in)"
+    }
+    assert errors("ramsete", zeta="soft", b=True) == {
+        "controllers[0].options.zeta": "zeta must be a number, got 'soft'",
+        "controllers[0].options.b": "b must be a number, got True",
+    }
+
+
+def test_a_built_in_controller_takes_every_option_the_check_names():
+    from vexsim.algorithms.control.base import ChassisGeometry
+    from vexsim.bench.scenario import CONTROLLER_KINDS, DriveTask, TurnTask
+    from vexsim.bench.trial import builtin_options, make_controller
+
+    geometry = ChassisGeometry(track_width_in=12, wheel_diameter_in=3.25, max_speed_in_s=60)
+    tasks = {
+        "move_to_point": MoveToPointTask(type="move_to_point", x=24, y=0),
+        "move_to_pose": MoveToPoseTask(type="move_to_pose", x=24, y=0, heading=0),
+        "turn_to_heading": TurnTask(type="turn_to_heading", heading=90),
+        "drive": DriveTask(type="drive", distance_in=24),
+        "follow": FollowTask(type="follow", waypoints=[(0, 0), (24, 0), (48, 24)]),
+    }
+    for task_type, kinds in CONTROLLER_KINDS.items():
+        for kind in kinds:
+            if kind == "vexsim_motions":
+                continue
+            options = {name: 1.0 for name in builtin_options(kind)}
+            spec = ControllerSpec(name=kind, kind=kind, options=options)
+            assert make_controller(spec, tasks[task_type], geometry, SCENARIO_DIR) is not None
+
+
 # --- metrics ----
 
 

@@ -252,6 +252,13 @@ def _check_scenario(s: Scenario) -> list:
                 ConfigIssue("error", f"controllers[{i}].options", problem)
                 for problem in check_options(c.options)
             ]
+        elif kind in kinds:
+            from vexsim.bench.trial import check_builtin_options
+
+            issues += [
+                ConfigIssue("error", f"controllers[{i}].options.{key}", problem)
+                for key, problem in check_builtin_options(kind, c.options)
+            ]
         if ":" not in kind and kind not in kinds:
             issues.append(
                 ConfigIssue(

@@ -267,6 +267,11 @@ test("adds and takes away a disturbance, a localizer, a controller and an option
   await expect(line(editor, "options: {max_volts: 11}}")).toHaveCount(1);
   await put(editor.getByLabel("boomerang 10V option max_volts: its name"), "lead_in");
   await expect(line(editor, "- {name: boomerang 10V, kind: boomerang, options: {lead_in: 11}}")).toHaveCount(1);
+  // a name the controller doesn't take is said at once (every trial would fail on it)
+  await expect(editor.getByTestId("controller-2")).toContainText("boomerang has no option 'lead_in' (its options: lead, max_volts, ");
+  await put(editor.getByLabel("boomerang 10V option lead_in: its name"), "lead");
+  await expect(line(editor, "- {name: boomerang 10V, kind: boomerang, options: {lead: 11}}")).toHaveCount(1);
+  await expect(editor.getByTestId("controller-2")).not.toContainText("has no option");
   await editor.getByTestId("remove-controller-1-option-max_volts").click();
   await expect(line(editor, /^ {2}- \{name: boomerang 12V, kind: boomerang\}$/)).toHaveCount(1);
   // its kind: a PROS project's code (the workspace's projects, from the scenario's folder), your own, the task's default
