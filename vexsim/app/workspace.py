@@ -88,10 +88,13 @@ class WorkspaceItem:
     # logged (vexsim_log::pose)
     followable: bool = False
     # a PROS project's motion libraries (lemlib, fblib): those its routes can drive with
-    libraries: tuple[str, ...] = ()
+    libraries: tuple[str, ...] | None = None  # (None: it isn't a project)
 
     def to_dict(self) -> dict:
-        return asdict(self)
+        found = asdict(self)
+        if found["libraries"] is None:
+            del found["libraries"]
+        return found
 
 
 @dataclass(frozen=True)

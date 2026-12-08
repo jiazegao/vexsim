@@ -61,7 +61,7 @@ export interface WorkspaceItem {
   detail: string;
   problem: string;
   followable?: boolean;
-  libraries?: ("lemlib" | "fblib")[];
+  libraries?: ("lemlib" | "fblib")[] | null;
 }
 
 export interface WorkspaceInfo {
