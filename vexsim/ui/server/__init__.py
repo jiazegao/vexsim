@@ -16,7 +16,8 @@ app from ``static/`` and an API under ``/api``:
 - ``GET /api/results/{kind}[/{id}[/files/{path}]]``, ``PATCH`` (keep it) and ``DELETE
   /api/results/{kind}/{id}``: what benchmarks, sweeps and calibrations found
 - ``GET /api/bench/folders``, ``/api/bench/folder?path=``, ``/api/bench/file?path=``: the
-  benchmarks run at a terminal that the folder holds; ``POST /api/bench/compare``
+  benchmarks run at a terminal that the folder holds, and ``POST /api/bench/replay``
+  (``BenchReplayRequest``): a worst case of one on the field; ``POST /api/bench/compare``
   (``BenchCompareRequest``): two benchmarks compared, as ``vexsim bench compare`` does
 - ``GET``/``PUT /api/configurations`` and ``/api/sweeps``: the saved runs and sweeps
 - ``GET``/``PUT /api/config``, ``POST /api/config/{check,patch,overrides}``: the editors

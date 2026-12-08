@@ -141,6 +141,6 @@ def add_bench(app: FastAPI, server: UIServer) -> None:
             found = benchmarks.compare_benchmarks(
                 a, b, request.a_combination, request.b_combination, request.trades_time
             )
-        except (OSError, ValueError, KeyError) as exc:
+        except (OSError, ValueError, KeyError, TypeError) as exc:  # (a trials.csv mangled)
             return JSONResponse({"detail": str(exc)}, status_code=422)
         return Response(dumps(found), media_type=JSON)

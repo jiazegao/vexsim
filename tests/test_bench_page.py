@@ -346,6 +346,36 @@ def test_benchmark_folders_are_found_where_the_workspace_keeps_its_files(tmp_pat
         assert answer.status_code == 422 and "can't read bench_s_curve" in answer.json()["detail"]
 
 
+def test_benchmark_folders_edited_by_hand_are_listed_and_say_why_they_cant_compare(tmp_path):
+    """A trials.csv with a row short of cells can't be compared, and says so; a bench.json
+    whose seeds or combinations aren't lists says less of itself in the list, and the list
+    is still there."""
+    for name in ("short", "seeds", "neither"):
+        (tmp_path / name).mkdir()
+        for file in ("trials.csv", "bench.json"):
+            shutil.copy(ROOT / S_CURVE / file, tmp_path / name / file)
+    trials = tmp_path / "short" / "trials.csv"
+    lines = trials.read_text(encoding="utf-8").splitlines()
+    lines[1] = ",".join(lines[1].split(",")[:10])  # (pure pursuit's seed 0: no temperature)
+    trials.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    settings = json.loads((ROOT / S_CURVE / "bench.json").read_text(encoding="utf-8"))
+    edits = {"seeds": {"seeds": 100}, "neither": {"seeds": None, "combinations": 6}}
+    for name, edited in edits.items():
+        said = json.dumps({**settings, **edited})
+        (tmp_path / name / "bench.json").write_text(said, encoding="utf-8")
+
+    with serve(tmp_path) as client:
+        request = {"a": {"folder": "short"}, "a_combination": PURE_PURSUIT}
+        answer = client.post("/api/bench/compare", json={**request, "b_combination": RAMSETE})
+        assert answer.status_code == 422 and answer.json()["detail"]
+        listed = {f["path"]: f["summary"] for f in client.get("/api/bench/folders").json()}
+        assert listed == {
+            "short": "6 combinations x 100 seeds in 28 s",
+            "seeds": "6 combinations in 28 s",
+            "neither": "a benchmark in 28 s",
+        }
+
+
 def test_a_benchmark_says_its_task_for_a_folder_without_its_scenario(tmp_path):
     """bench.json says what the trials were told to do, so a benchmark run at a terminal whose
     scenario isn't in the workspace still says what its final error measures: the page takes a

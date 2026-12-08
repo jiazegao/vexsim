@@ -277,10 +277,16 @@ def bench_folders(root: Path) -> list[dict]:
         settings = _settings(here)
         if settings is None or "vexsim-bench" not in settings:
             continue
-        combos = settings.get("combinations") or []
-        seeds = settings.get("seeds") or []
+        counted = [  # (as vexsim bench lists them: one edited by hand may not, and says less)
+            _count(len(value), noun)
+            for value, noun in (
+                (settings.get("combinations"), "combination"),
+                (settings.get("seeds"), "seed"),
+            )
+            if isinstance(value, list)
+        ]
+        summary = " x ".join(counted) or "a benchmark"
         wall = settings.get("wall_time_s")
-        summary = f"{_count(len(combos), 'combination')} x {_count(len(seeds), 'seed')}"
         if isinstance(wall, int | float) and math.isfinite(wall):
             summary += f" in {wall:.0f} s"
         found.append(
