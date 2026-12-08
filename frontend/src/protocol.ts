@@ -4,7 +4,7 @@
 export type ItemKind = "robot" | "field" | "scenario" | "program" | "project" | "route" | "input" | "log" | "calsession" | "robotlog" | "mcllog" | "invalid";
 export type SessionState = "building" | "starting" | "running" | "paused" | "finished" | "error" | "stopped";
 export type JobState = "queued" | "running" | "succeeded" | "failed" | "cancelled";
-export type ConfigKind = "robot" | "field";
+export type ConfigKind = "robot" | "field" | "scenario";
 export type ResultKind = "bench" | "sweeps" | "calibrations" | "checks";
 export type DrawColor = "violet" | "blue" | "orange" | "aqua" | "yellow" | "magenta" | "green" | "red" | "ink" | "muted";
 export type Shape = ["point", number, number, DrawColor, number] | ["points", DrawColor, number, number[]] | ["line", number, number, number, number, DrawColor] | ["circle", number, number, number, DrawColor] | ["ellipse", number, number, number, number, number, DrawColor] | ["pose", number, number, number, DrawColor] | ["text", number, number, string, DrawColor];
@@ -1173,7 +1173,7 @@ export interface PlacedIssue {
   span: TextSpan | null;
 }
 
-/** A config's text, checked as `vexsim validate-config` would: its issues where they're written, and when it parses, the config itself (`robot` or `field`), its summary, and where each part the editor's diagram draws is written (`sensors[1]`, `elements[3]`). */
+/** A config's text, checked as `vexsim validate-config` would (a scenario as `vexsim bench` loads it): its issues where they're written, and when it parses, the config itself (`robot` or `field`; a scenario has neither), its summary, and where each part the editor's diagram draws is written (`sensors[1]`, `elements[3]`). */
 export interface ConfigCheck {
   issues: PlacedIssue[];
   robot?: RobotConfig | null;
@@ -1182,7 +1182,7 @@ export interface ConfigCheck {
   places?: Record<string, TextSpan>;
 }
 
-/** A robot or field config, opened for editing. `version` is of the bytes on disk. */
+/** A robot or field config, or a benchmark scenario, opened for editing. `version` is of the bytes on disk. */
 export interface ConfigFile {
   path: string;
   kind: ConfigKind;
@@ -1257,6 +1257,15 @@ export interface NewRobotRequest {
 
 export interface NewRobot {
   path: string;
+}
+
+/** Make a benchmark scenario at `path` (in the workspace; never over a file) to start from: a `task` of that type for the robot config `robot` on the field `field` (None: no field), with the task's built-in controllers, and what a scenario can hold written in it as comments. The answer is a WorkspaceFile. */
+export interface NewScenarioRequest {
+  path: string;
+  name: string;
+  robot: string;
+  field?: string | null;
+  task: "move_to_point" | "move_to_pose" | "turn_to_heading" | "drive" | "follow";
 }
 
 /** Put a drivetrain preset on a robot config's text: its wheels in the robot's box, its motors on free ports. The answer is a ConfigPatched. */

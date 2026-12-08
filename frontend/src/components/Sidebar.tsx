@@ -57,11 +57,11 @@ function inUse(item: WorkspaceItem, form: RunForm, shownLog: string | null, real
 
 type Tab = "workspace" | "runs";
 
-const CONFIGS: readonly ItemKind[] = ["robot", "field", "invalid", "route"]; // edited in the app
+const CONFIGS: readonly ItemKind[] = ["robot", "field", "scenario", "invalid", "route"]; // edited in the app
 
-/** What an item's menu offers: Edit (a config in its editor here, a route in the autonomous
- * maker, any other file in your editor), a project's Export routes… (where it has routes),
- * Duplicate and Delete (files, not a project's folder). */
+/** What an item's menu offers: Edit (a config or a scenario in its editor here, a route in the
+ * autonomous maker, any other file in your editor), a project's Export routes… (where it has
+ * routes), Duplicate and Delete (files, not a project's folder). */
 function itemActions(item: WorkspaceItem, root: string, editor: Editor, unsaved: boolean, routes: boolean, act: {
   edit: () => void;
   exportRoutes: () => void;
@@ -72,6 +72,8 @@ function itemActions(item: WorkspaceItem, root: string, editor: Editor, unsaved:
   let edit: MenuAction;
   if (item.kind === "route") {
     edit = { label: "Edit", testid: `edit-${item.path}`, title: "Open it in the autonomous maker: its steps beside its field, each step's end drawn", run: act.edit };
+  } else if (item.kind === "scenario") {
+    edit = { label: "Edit", testid: `edit-${item.path}`, title: "Open it in its editor: its YAML, checked as you type", run: act.edit };
   } else if (CONFIGS.includes(item.kind)) {
     edit = { label: "Edit", testid: `edit-${item.path}`, title: "Open it in its editor: its YAML beside a diagram you can drag", run: act.edit };
   } else {
@@ -119,7 +121,7 @@ export function Sidebar(props: {
   page: string; // the page on show: some take what's clicked themselves
   picked: string[] | null; // what that page has picked (null: the run form's picks show)
   onPick: (item: WorkspaceItem) => void;
-  onEdit: (item: WorkspaceItem) => void; // open a robot or field config in its editor, a route in the maker
+  onEdit: (item: WorkspaceItem) => void; // open a robot or field config or a scenario in its editor, a route in the maker
   onExportRoutes: (item: WorkspaceItem) => void; // a project's routes, written into it as routines
   onDuplicate: (item: WorkspaceItem) => Promise<string>; // a copy beside it: its path
   onDelete: (item: WorkspaceItem) => Promise<void>;
@@ -127,6 +129,7 @@ export function Sidebar(props: {
   editor: Editor; // where files that aren't configs are edited
   onNewRobot: () => void;
   onNewRoute: () => void;
+  onNewScenario: () => void;
   onRefresh: () => void;
   loading: boolean;
   hidden?: boolean; // folded away (the page keeps what it has loaded)
@@ -138,6 +141,7 @@ export function Sidebar(props: {
 }) {
   const { workspace, form, onPick } = props;
   const projects = !!workspace?.items.some((item) => item.kind === "project");
+  const robots = !!workspace?.items.some((item) => item.kind === "robot");
   /** Whether a project has routes (routes/) to export. */
   const routed = (item: WorkspaceItem) => !!workspace?.items.some((other) => other.kind === "route" && routeProject(other.path) === item.path);
   const [tab, setTab] = useState<Tab>("workspace");
@@ -210,7 +214,8 @@ export function Sidebar(props: {
           {GROUPS.map((group) => {
             const items = workspace?.items.filter((item) => group.kinds.includes(item.kind)) ?? [];
             const routes = group.kinds[0] === "route" && projects; // routes can be made, in the projects
-            if (!items.length && !routes) return null;
+            const scenarios = group.kinds[0] === "scenario" && robots; // scenarios can be made, for a robot
+            if (!items.length && !routes && !scenarios) return null;
             const hint = PAGE_HINTS[props.page]?.[group.kinds[0]] ?? group.hint;
             return (
               <section key={group.title} className="group">
@@ -218,6 +223,17 @@ export function Sidebar(props: {
                   {group.title} {items.length > 0 && <span className="count">{items.length}</span>}
                   {group.kinds[0] === "robot" && (
                     <button type="button" className="ghost small group-action" onClick={props.onNewRobot} title="Make a robot: draw it, pick its drive and sensors" data-testid="new-robot">
+                      New…
+                    </button>
+                  )}
+                  {scenarios && (
+                    <button
+                      type="button"
+                      className="ghost small group-action"
+                      onClick={props.onNewScenario}
+                      title="Make a benchmark scenario: a task for a robot to do many times over on the Bench page, each localizer with each controller"
+                      data-testid="new-scenario"
+                    >
                       New…
                     </button>
                   )}

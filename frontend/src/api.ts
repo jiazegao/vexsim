@@ -25,6 +25,7 @@ import type {
   MirroredRoute,
   NewRobot,
   NewRobotRequest,
+  NewScenarioRequest,
   NewRoute,
   NewRouteRequest,
   NothingToPlay,
@@ -271,6 +272,8 @@ export const api = {
     request<ConfigPatched>("/api/config/drive", { method: "POST", body: JSON.stringify({ text, preset }) }),
   /** A new robot config in the workspace: on a drive preset, or a copy of `source`. */
   newRobot: (robot: NewRobotRequest) => request<NewRobot>("/api/config/new", { method: "POST", body: JSON.stringify(robot) }),
+  /** A new benchmark scenario in the workspace, to start from: a task for a robot on a field. */
+  newScenario: (scenario: NewScenarioRequest) => request<WorkspaceFile>("/api/scenarios/new", post(scenario)),
   /** A route to edit (in a PROS project's routes/ folder), checked. */
   route: (path: string) => request<RouteFile>(`/api/route?path=${encodeURIComponent(path)}`),
   checkRoute: (path: string, text: string) => request<RouteCheck>("/api/route/check", post({ path, text })),

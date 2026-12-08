@@ -1,5 +1,5 @@
 """Endpoints for the config editors (/api/config...), and for what the app makes new: a robot,
-a first program, a drive from a preset."""
+a benchmark scenario, a first program, a drive from a preset."""
 
 from __future__ import annotations
 
@@ -19,6 +19,7 @@ from vexsim.ui.protocol import (
     ConfigSaved,
     NewRobot,
     NewRobotRequest,
+    NewScenarioRequest,
     WorkspaceFile,
 )
 from vexsim.ui.server.checks import _checked
@@ -31,7 +32,8 @@ def add_configs(app: FastAPI, server: UIServer) -> None:
 
     @app.get("/api/config", responses={400: {}, 404: {}, 422: {}})
     def open_config(path: str):
-        """A robot or field config to edit (``ConfigFile``), checked."""
+        """A robot or field config, or a benchmark scenario, to edit (``ConfigFile``),
+        checked."""
         try:
             file = config_file(server, path)
             read = configs.read_config(file)
@@ -43,7 +45,7 @@ def add_configs(app: FastAPI, server: UIServer) -> None:
             return JSONResponse({"detail": str(exc)}, status_code=400)
         kind = configs.kind_of(read.text)
         if kind is None:
-            detail = f"{path} isn't a robot or field config"
+            detail = f"{path} isn't a robot or field config, or a benchmark scenario"
             return JSONResponse({"detail": detail}, status_code=422)
         return ConfigFile(
             path=server.workspace.relative(file),
@@ -113,7 +115,8 @@ def add_configs(app: FastAPI, server: UIServer) -> None:
 
 
 def add_new(app: FastAPI, server: UIServer) -> None:
-    """Endpoints: what the app makes: a robot, a first program, a drive from a preset."""
+    """Endpoints: what the app makes: a robot, a scenario, a first program, a drive from a
+    preset."""
 
     @app.post("/api/config/new", responses={422: {}})
     def new_robot(request: NewRobotRequest):
@@ -126,6 +129,22 @@ def add_new(app: FastAPI, server: UIServer) -> None:
         except (configs.PatchError, ValueError, OSError) as exc:
             return JSONResponse({"detail": str(exc)}, status_code=422)
         return NewRobot(path=server.workspace.relative(file))
+
+    @app.post("/api/scenarios/new", responses={422: {}})
+    def new_scenario(request: NewScenarioRequest):
+        """A benchmark scenario to start from, in the workspace (never over a file): a task for
+        a robot on a field, with the task's built-in controllers, and what else a scenario can
+        hold written in it, to open in its editor."""
+        ws = server.workspace
+        try:
+            file = config_file(server, request.path)
+            robot = server.robot_file(request.robot)
+            field = server.robot_file(request.field) if request.field else None
+            name = request.name.strip() or "New scenario"
+            configs.new_scenario(file, name, robot, field, request.task, ws.relative(file))
+        except (configs.PatchError, ValueError, OSError) as exc:
+            return JSONResponse({"detail": str(exc)}, status_code=422)
+        return WorkspaceFile(path=ws.relative(file))
 
     @app.post("/api/programs/starter", responses={422: {}})
     def starter_program():

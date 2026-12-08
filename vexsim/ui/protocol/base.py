@@ -23,7 +23,7 @@ ItemKind = Literal[
 ]
 SessionState = Literal["building", "starting", "running", "paused", "finished", "error", "stopped"]
 JobState = Literal["queued", "running", "succeeded", "failed", "cancelled"]
-ConfigKind = Literal["robot", "field"]
+ConfigKind = Literal["robot", "field", "scenario"]
 ResultKind = Literal["bench", "sweeps", "calibrations", "checks"]
 Workers = Annotated[int, Field(ge=1, le=64)]
 # What robot code draws on the field (vexsim.runtime.drawing), by layer: colors from the

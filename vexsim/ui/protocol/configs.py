@@ -1,4 +1,5 @@
-"""Robot and field configs in their editors: opened, checked as typed, patched, saved, made new."""
+"""Robot and field configs, and benchmark scenarios, in their editors: opened, checked as typed,
+patched, saved, made new."""
 
 from __future__ import annotations
 
@@ -29,9 +30,10 @@ class PlacedIssue(_Message):
 
 
 class ConfigCheck(_Message):
-    """A config's text, checked as `vexsim validate-config` would: its issues where they're
-    written, and when it parses, the config itself (`robot` or `field`), its summary, and
-    where each part the editor's diagram draws is written (`sensors[1]`, `elements[3]`)."""
+    """A config's text, checked as `vexsim validate-config` would (a scenario as `vexsim bench`
+    loads it): its issues where they're written, and when it parses, the config itself (`robot`
+    or `field`; a scenario has neither), its summary, and where each part the editor's diagram
+    draws is written (`sensors[1]`, `elements[3]`)."""
 
     issues: list[PlacedIssue]
     robot: RobotConfig | None = None
@@ -41,7 +43,8 @@ class ConfigCheck(_Message):
 
 
 class ConfigFile(_Message):
-    """A robot or field config, opened for editing. `version` is of the bytes on disk."""
+    """A robot or field config, or a benchmark scenario, opened for editing. `version` is of
+    the bytes on disk."""
 
     path: str
     kind: ConfigKind
@@ -115,6 +118,19 @@ class NewRobotRequest(_Message):
 
 class NewRobot(_Message):
     path: str  # in the workspace
+
+
+class NewScenarioRequest(_Message):
+    """Make a benchmark scenario at `path` (in the workspace; never over a file) to start
+    from: a `task` of that type for the robot config `robot` on the field `field` (None: no
+    field), with the task's built-in controllers, and what a scenario can hold written in it as
+    comments. The answer is a WorkspaceFile."""
+
+    path: str
+    name: str
+    robot: str
+    field: str | None = None
+    task: Literal["move_to_point", "move_to_pose", "turn_to_heading", "drive", "follow"]
 
 
 class ConfigDriveRequest(_Message):

@@ -18,31 +18,33 @@ export const DRIVE_PRESETS: readonly (readonly [string, string])[] = [
 
 // --- a new robot's file ----------------------------------------------------------------------
 
-/** A robot's file name from its name, as the server makes it: `Test bot #2` -> `test_bot_2`. */
-export function fileStem(name: string): string {
+/** A robot's file name from its name, as the server makes it: `Test bot #2` -> `test_bot_2`
+ * (`otherwise` for a name with nothing to make one from). */
+export function fileStem(name: string, otherwise = "robot"): string {
   return (
     name
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, "_")
-      .replace(/^_+|_+$/g, "") || "robot"
+      .replace(/^_+|_+$/g, "") || otherwise
   );
 }
 
 /** Where new robots go: the folder that has the most robot configs already (the nearer the
- * top, the better, then by name), or `robots` in a workspace that has none. */
-export function robotFolder(robots: readonly string[]): string {
+ * top, the better, then by name), or `robots` (`otherwise`) in a workspace that has none. */
+export function robotFolder(robots: readonly string[], otherwise = "robots"): string {
   const counts = new Map<string, number>();
   for (const path of robots) {
     const folder = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
     counts.set(folder, (counts.get(folder) ?? 0) + 1);
   }
   const ranked = [...counts].sort(([a, n], [b, m]) => m - n || a.split("/").length - b.split("/").length || a.localeCompare(b));
-  return ranked.length ? ranked[0][0] : "robots";
+  return ranked.length ? ranked[0][0] : otherwise;
 }
 
-/** A path for a new robot named `name`, in `folder`, that no file in `taken` has. */
-export function newRobotPath(folder: string, name: string, taken: readonly string[]): string {
-  const stem = fileStem(name);
+/** A path for a new robot named `name`, in `folder`, that no file in `taken` has (`otherwise`:
+ * its file's name when its name has nothing to make one from). */
+export function newRobotPath(folder: string, name: string, taken: readonly string[], otherwise = "robot"): string {
+  const stem = fileStem(name, otherwise);
   const prefix = folder ? `${folder}/` : "";
   const used = new Set(taken);
   for (let n = 1; ; n++) {

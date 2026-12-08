@@ -1,6 +1,6 @@
-// The editors open beside the pages (App.tsx): robot and field configs, and routes in the
-// autonomous maker. Which are open, which have changes not saved, what's being made new, and
-// what a calibration asks an editor to write in.
+// The editors open beside the pages (App.tsx): robot and field configs, benchmark scenarios,
+// and routes in the autonomous maker. Which are open, which have changes not saved, what's being
+// made new, and what a calibration asks an editor to write in.
 
 import type { Dispatch, SetStateAction } from "react";
 import { useCallback, useEffect, useState } from "react";
@@ -18,6 +18,7 @@ export function useEditors(deps: { ws: Workspace; setForm: Dispatch<SetStateActi
   const [designing, setDesigning] = useState<string[]>([]); // opened in their Design view
   const [newRobot, setNewRobot] = useState(false); // the "New robot…" dialog is open
   const [newRoute, setNewRoute] = useState(false); // the "New route…" dialog is open
+  const [newScenario, setNewScenario] = useState(false); // the "New scenario…" dialog is open
   const [overrideRequests, setOverrideRequests] = useState<Record<string, ConfigRequest>>({});
   const [unsaved, setUnsaved] = useState<Record<string, boolean>>({});
   const [closing, setClosing] = useState<string | null>(null); // asking before closing it
@@ -38,6 +39,12 @@ export function useEditors(deps: { ws: Workspace; setForm: Dispatch<SetStateActi
     setNewRoute(false);
     if (info) await scan(info, false);
     openRoute(path);
+  };
+  /** A scenario "New scenario…" made: listed, and open in its editor. */
+  const scenarioCreated = async (path: string) => {
+    setNewScenario(false);
+    if (info) await scan(info, false);
+    openConfig(path);
   };
   /** A robot "New robot…" made: picked for the next run, and open in its Design view. */
   const robotCreated = async (path: string) => {
@@ -102,6 +109,8 @@ export function useEditors(deps: { ws: Workspace; setForm: Dispatch<SetStateActi
     setNewRobot,
     newRoute,
     setNewRoute,
+    newScenario,
+    setNewScenario,
     overrideRequests,
     unsaved,
     closing,
@@ -110,6 +119,7 @@ export function useEditors(deps: { ws: Workspace; setForm: Dispatch<SetStateActi
     openRoute,
     routeCreated,
     robotCreated,
+    scenarioCreated,
     duplicateItem,
     deleteItem,
     closeConfig,

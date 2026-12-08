@@ -173,11 +173,91 @@ def test_the_1239e_robot_keeps_its_comments_when_a_sensor_moves():
     assert checked.issues == [] and checked.config.sensors[1].pos_in == (5.25, 5.6937585)
 
 
-def test_robots_and_fields_are_told_apart_even_when_broken():
+def test_robots_fields_and_scenarios_are_told_apart_even_when_broken():
     assert kind_of(ROBOT) == "robot"
     assert kind_of("size_in: [144, 144]\nelements: []\n") == "field"
     assert kind_of("drivetrain:\n  wheels: [\n") == "robot"  # unreadable, still a robot
-    assert kind_of("task: {type: follow}\nrobot: r.yaml\n") is None
+    assert kind_of("task: {type: follow}\nrobot: r.yaml\n") == "scenario"  # a benchmark's
+    assert kind_of("robot: r.yaml\ntask: {type: [\n") == "scenario"  # unreadable, still one
+    assert kind_of("task: {type: follow}\n") is None  # (a scenario has its robot)
+
+
+SCENARIO = """\
+version: 1
+name: Turn under a bias step
+robot: ../robots/full_omni_6m.yaml
+task:
+  type: turn_to_heading
+  heading: ninety            # not a number
+disturbances:
+  - {type: push, at_s: -1, duration_s: 0.3, force_n: [0, 25]}
+controllers:
+  - {name: boomerang, kind: boomerang}
+"""
+
+
+def test_a_scenario_is_checked_as_bench_loads_it_each_issue_at_its_line():
+    checked = check_text(SCENARIO, "scenario")
+    assert checked.config is None  # it doesn't load
+    issues = {i.location: i for i in checked.issues}
+    # the checker's path has the task's and the disturbance's type in it: the file doesn't
+    assert set(issues) == {"task.heading", "disturbances[0].at_s"}
+    assert issues["task.heading"].span.line == 6 and issues["task.heading"].span.column == 12
+    assert issues["disturbances[0].at_s"].span.line == 8
+    fixed = SCENARIO.replace("ninety ", "90").replace("at_s: -1", "at_s: 1")
+    checked = check_text(fixed, "scenario")
+    (issue,) = checked.issues  # it loads now, but a boomerang can't turn in place
+    assert issue.location == "controllers[0].kind" and issue.span.line == 10
+    assert "can't do a turn_to_heading task" in issue.message
+    turn = check_text(fixed.replace("boomerang}", "turn_pid}"), "scenario")
+    assert turn.issues == [] and turn.config.task.heading == 90
+    assert turn.summary == [
+        "Turn under a bias step",
+        "task: turn to 90°, tolerance 2°",
+        "robot: ../robots/full_omni_6m.yaml",
+        "start: (0, 0) facing 0°; 15 s a trial",
+        "disturbance: push (0, 25) N for 0.3 s at 1 s",
+        "localizers: all",
+        "controllers: boomerang (turn_pid)",
+    ]
+    assert check_text("robot: r.yaml\ntask: [", "scenario").issues[0].span.line == 2
+
+
+def test_a_new_scenario_starts_from_a_task_for_a_robot(tmp_path):
+    from vexsim.app.configs import TASK_STARTS, new_scenario
+    from vexsim.bench.scenario import CONTROLLER_KINDS, load_scenario
+
+    robot = tmp_path / "robots" / "bot.yaml"
+    robot.parent.mkdir()
+    robot.write_text(ROBOT, encoding="utf-8")
+    field = tmp_path / "fields" / "empty.yaml"
+    field.parent.mkdir()
+    field.write_text("size_in: [144, 144]\nelements: []\n", encoding="utf-8")
+    for task in TASK_STARTS:  # each loads as `vexsim bench` loads it, with the task's controllers
+        path = tmp_path / "scenarios" / f"{task}.yaml"
+        text = new_scenario(path, f"Try a {task}", robot, field, task, f"scenarios/{task}.yaml")
+        assert path.read_text(encoding="utf-8") == text
+        assert f"vexsim bench scenarios/{task}.yaml" in text
+        checked = check_text(text, "scenario")
+        assert checked.issues == [], task
+        loaded = load_scenario(path)
+        assert loaded.path(loaded.scenario.robot) == robot.resolve()
+        assert loaded.path(loaded.scenario.field) == field.resolve()
+        assert loaded.scenario.task.type == task and loaded.scenario.name == f"Try a {task}"
+        assert {c.kind for c in loaded.controllers} <= set(CONTROLLER_KINDS[task])
+    beside = new_scenario(tmp_path / "s.yaml", 'A "quoted": name', robot, None, "drive")
+    assert "robot: robots/bot.yaml\nstart:" in beside and "field:" not in beside
+    assert check_text(beside, "scenario").config.name == 'A "quoted": name'
+
+    with pytest.raises(PatchError, match="already there"):
+        new_scenario(tmp_path / "s.yaml", "Again", robot, None, "drive")  # never over a file
+    with pytest.raises(PatchError, match="isn't a YAML file name"):
+        new_scenario(tmp_path / "s.txt", "S", robot, None, "drive")
+    with pytest.raises(PatchError, match="empty.yaml isn't a robot config"):
+        new_scenario(tmp_path / "t.yaml", "S", field, None, "drive")
+    with pytest.raises(PatchError, match="no task 'spin'"):
+        new_scenario(tmp_path / "t.yaml", "S", robot, None, "spin")
+    assert not (tmp_path / "t.yaml").exists()
 
 
 def test_files_are_written_back_in_their_own_line_endings(tmp_path):
@@ -215,3 +295,77 @@ def test_fitted_values_go_under_overrides():
         set_overrides("overrides: &o\n  a.b: 1\n", {"a.b": 2})
     with pytest.raises(PatchError, match="isn't a mapping"):
         set_overrides("overrides: [1]\n", {"a.b": 2})
+
+
+def test_the_server_opens_scenarios_in_their_editor_and_makes_new_ones(tmp_path):
+    """A benchmark scenario opens in the config editor, checked as it's typed and changed in
+    place as a robot is; "New scenario…" writes one to start from (never over a file) that the
+    workspace lists and the Bench page describes."""
+    pytest.importorskip("fastapi")
+    import shutil
+
+    from fastapi.testclient import TestClient
+
+    from tests.test_ui import TOKEN, authorized
+    from vexsim.ui.server import create_app
+
+    examples = ROOT / "examples"
+    for folder, name in (("robots", "full_omni_6m.yaml"), ("fields", "v5rc_empty.yaml")):
+        (tmp_path / folder).mkdir()
+        shutil.copy(examples / folder / name, tmp_path / folder / name)
+    (tmp_path / "scenarios").mkdir()
+    shutil.copy(examples / "scenarios" / "s_curve.yaml", tmp_path / "scenarios")
+    app = create_app(
+        tmp_path, token=TOKEN, port=8642, hosts={"testserver"}, origins={"http://testserver"}
+    )
+    with TestClient(app) as client:
+        authorized(client)
+        opened = client.get("/api/config", params={"path": "scenarios/s_curve.yaml"}).json()
+        assert opened["kind"] == "scenario" and opened["check"]["issues"] == []
+        assert opened["check"]["summary"][0] == "S-curve under a mid-path shove"
+        assert opened["check"].get("robot") is None  # nothing for the diagram to draw
+        text = opened["text"]
+        typed = text.replace("time_limit_s: 10", "time_limit_s: -1")
+        checked = client.post("/api/config/check", json={"kind": "scenario", "text": typed})
+        (issue,) = checked.json()["issues"]
+        assert issue["location"] == "time_limit_s" and issue["span"]["line"] == 13
+        # a controller's options, set in place (the rest of the file as it was) and checked
+        edit = {"location": "controllers[2].options.odometry", "op": "set", "value": "tracking"}
+        request = {"kind": "scenario", "text": text, "edits": [edit]}
+        patched = client.post("/api/config/patch", json=request).json()
+        (issue,) = patched["check"]["issues"]
+        assert issue["location"] == "controllers[2].options" and issue["span"]["line"] == 32
+        assert "odometry must be one of tracking_wheels, drive" in issue["message"]
+        edit["value"] = "tracking_wheels"
+        patched = client.post("/api/config/patch", json=request).json()
+        assert patched["check"]["issues"] == []
+        assert "options: {odometry: tracking_wheels}" in patched["text"]
+        assert patched["text"].count("\n") == text.count("\n")
+
+        new = {"path": "scenarios/turn.yaml", "name": "Turn", "robot": "robots/full_omni_6m.yaml"}
+        new.update(field="fields/v5rc_empty.yaml", task="turn_to_heading")
+        made = client.post("/api/scenarios/new", json=new)
+        assert made.status_code == 200 and made.json() == {"path": "scenarios/turn.yaml"}
+        written = (tmp_path / "scenarios" / "turn.yaml").read_text(encoding="utf-8")
+        assert "robot: ../robots/full_omni_6m.yaml\nfield: ../fields/v5rc_empty.yaml\n" in written
+        opened = client.get("/api/config", params={"path": "scenarios/turn.yaml"}).json()
+        assert opened["kind"] == "scenario" and opened["check"]["issues"] == []
+        items = client.get("/api/workspace").json()["items"]
+        assert {"kind": "scenario", "path": "scenarios/turn.yaml"}.items() <= next(
+            item for item in items if item["path"] == "scenarios/turn.yaml"
+        ).items()
+        info = client.get("/api/bench/scenario", params={"path": "scenarios/turn.yaml"}).json()
+        assert info["name"] == "Turn" and [c["kind"] for c in info["controllers"]] == ["turn_pid"]
+
+        def refused(**change) -> str:
+            answer = client.post("/api/scenarios/new", json={**new, **change})
+            assert answer.status_code == 422
+            return answer.json()["detail"]
+
+        assert "already there" in refused()  # never over a file
+        assert "outside the workspace" in refused(path="../turn.yaml")
+        assert "doesn't exist" in refused(path="scenarios/b.yaml", robot="robots/gone.yaml")
+        assert "isn't a robot config" in refused(path="scenarios/b.yaml", robot=new["field"])
+        bad_task = client.post("/api/scenarios/new", json={**new, "task": "spin"})
+        assert bad_task.status_code == 422
+        assert not (tmp_path / "scenarios" / "b.yaml").exists()

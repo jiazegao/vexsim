@@ -18,6 +18,7 @@ import { KeysHelp } from "./components/KeysHelp";
 import { NewRobotDialog } from "./components/NewRobotDialog";
 import { ExportDialog } from "./components/ExportDialog";
 import { NewRouteDialog } from "./components/NewRouteDialog";
+import { NewScenarioDialog } from "./components/NewScenarioDialog";
 import { useRunFiles } from "./components/RunFiles";
 import { RunsList } from "./components/RunsList";
 import { Sidebar } from "./components/Sidebar";
@@ -455,6 +456,7 @@ export function App() {
           editor={editor}
           onNewRobot={() => editors.setNewRobot(true)}
           onNewRoute={() => editors.setNewRoute(true)}
+          onNewScenario={() => editors.setNewScenario(true)}
           loading={ws.scanning}
           onRefresh={() => info && scan(info, false, "fresh")}
           shownLog={recording?.key.startsWith("log:") ? recording.key.slice(4) : null}
@@ -635,6 +637,21 @@ export function App() {
           taken={workspace?.items.map((item) => item.path) ?? []}
           onCreated={editors.routeCreated}
           onClose={() => editors.setNewRoute(false)}
+        />
+      )}
+      {editors.newScenario && (
+        <NewScenarioDialog
+          scenarios={workspace?.items.filter((item) => item.kind === "scenario") ?? []}
+          robots={workspace?.items.filter((item) => item.kind === "robot") ?? []}
+          fields={workspace?.items.filter((item) => item.kind === "field") ?? []}
+          robot={form.robot}
+          field={form.field}
+          taken={workspace?.items.map((item) => item.path) ?? []}
+          onCreated={(path) => {
+            setBenchScenario(path); // the one the Bench page runs, once it's ready
+            void editors.scenarioCreated(path);
+          }}
+          onClose={() => editors.setNewScenario(false)}
         />
       )}
       {editors.newRobot && (

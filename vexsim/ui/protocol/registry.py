@@ -87,6 +87,7 @@ from vexsim.ui.protocol.configs import (
     ConfigSaved,
     NewRobot,
     NewRobotRequest,
+    NewScenarioRequest,
     PlacedIssue,
     TextSpan,
 )
@@ -373,6 +374,7 @@ MODELS: list[type[BaseModel]] = [
     GuideText,
     NewRobotRequest,
     NewRobot,
+    NewScenarioRequest,
     ConfigDriveRequest,
     WorkspaceFile,
     MotorCurve,
@@ -498,6 +500,7 @@ RESPONSES: dict[tuple[str, str], Any] = {
     ("POST", "/api/config/overrides"): ConfigPatched,
     ("POST", "/api/config/drive"): ConfigPatched,
     ("POST", "/api/config/new"): NewRobot,
+    ("POST", "/api/scenarios/new"): WorkspaceFile,
     ("POST", "/api/programs/starter"): WorkspaceFile,
     ("GET", "/api/route"): RouteFile,
     ("POST", "/api/route/check"): RouteCheck,
