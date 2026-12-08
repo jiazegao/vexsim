@@ -18,6 +18,8 @@ from vexsim.app import results
 from vexsim.app.benchmarks import read_bench_folder, run_benchmark
 from vexsim.app.jsonsafe import finite
 from vexsim.bench.compare import read_run
+from vexsim.bench.report import write_csv, write_settings
+from vexsim.bench.runner import run_bench
 from vexsim.cli import main
 from vexsim.ui.protocol import BenchComparison, BenchResult, ResultAbout
 
@@ -342,3 +344,34 @@ def test_benchmark_folders_are_found_where_the_workspace_keeps_its_files(tmp_pat
     with serve(tmp_path) as client:
         answer = client.get("/api/bench/folder?path=bench_s_curve")
         assert answer.status_code == 422 and "can't read bench_s_curve" in answer.json()["detail"]
+
+
+def test_a_benchmark_says_its_task_for_a_folder_without_its_scenario(tmp_path):
+    """bench.json says what the trials were told to do, so a benchmark run at a terminal whose
+    scenario isn't in the workspace still says what its final error measures: the page takes a
+    task with no position to reach for a turn, and shows its heading error, and else the
+    position's (a pose's heading error isn't its final error)."""
+    scenario = ROOT / "examples" / "scenarios" / "pose_approach.yaml"
+    bench = run_bench(scenario, [0], controllers=["boomerang 9V"], workers=1)
+    folder = tmp_path / "bench_pose"
+    folder.mkdir()
+    write_csv(folder / "trials.csv", bench.rows)
+    write_settings(folder / "bench.json", bench)
+    settings = json.loads((folder / "bench.json").read_text(encoding="utf-8"))
+    pose = {"type": "move_to_pose", "x": 30.0, "y": 30.0, "heading": 90.0}
+    assert settings["task"] == {**pose, "tolerance_in": 2.0, "heading_tolerance_deg": 3.0}
+
+    def task(said: dict) -> tuple[str, float | None]:
+        (folder / "bench.json").write_text(json.dumps(said), encoding="utf-8")
+        answer = client.get("/api/bench/folder?path=bench_pose")
+        scenario = BenchResult.model_validate(answer.json()).scenario
+        assert scenario.robot == ""  # (its scenario isn't in this folder)
+        return scenario.task, scenario.tolerance_in
+
+    with serve(tmp_path) as client:
+        assert task(settings) == ("move to (30, 30) facing 90°, tolerance 2 in / 3°", 2.0)
+        turn = {**settings, "task": {"type": "turn_to_heading", "heading": 90}}
+        assert task(turn) == ("turn to 90°, tolerance 2°", None)
+        # a bench.json from before it said, or one edited by hand: no task known
+        assert task({k: v for k, v in settings.items() if k != "task"}) == ("", None)
+        assert task({**settings, "task": {"type": "fly"}}) == ("", None)

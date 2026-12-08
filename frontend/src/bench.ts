@@ -31,9 +31,13 @@ export const ECDF_METRICS: Metric[] = [
 ];
 
 /** What a benchmark's final error is measured in: a turn on the spot has no position to
- * reach (its scenario has no position tolerance), so its heading error; else the position's. */
+ * reach (its task has no position tolerance), so its heading error; else the position's. A
+ * benchmark run at a terminal whose task isn't known (its scenario isn't in the folder, and
+ * its bench.json doesn't say) shows the position's: a drive's or a pose's heading error isn't
+ * its final error. */
 export function finalError(result: BenchResult): Metric {
-  const turn = result.scenario.tolerance_in === null && result.rows.some((r) => typeof r[HEADING.key] === "number");
+  const { task, tolerance_in } = result.scenario;
+  const turn = task !== "" && tolerance_in === null && result.rows.some((r) => typeof r[HEADING.key] === "number");
   return turn ? HEADING : POSITION;
 }
 

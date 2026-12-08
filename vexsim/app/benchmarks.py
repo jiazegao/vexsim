@@ -398,6 +398,8 @@ def _scenario_of(settings: dict, workspace: Workspace) -> dict:
     """The scenario a benchmark ran, described (``describe_scenario``), where bench.json
     names one the workspace has (its path as the command was given it, from the folder
     the command ran in: the workspace's, mostly); else what bench.json and the trials say."""
+    from vexsim.bench.report import describe_task
+
     named = settings.get("scenario_path")
     if isinstance(named, str) and named:
         try:
@@ -406,14 +408,16 @@ def _scenario_of(settings: dict, workspace: Workspace) -> dict:
                 return describe_scenario(path, workspace.root)
         except (ValueError, OSError):  # (a ScenarioProblem too: as it is now, it doesn't load)
             pass
+    task = _task_of(settings)
     return {
         "name": str(settings.get("scenario") or ""),
         "description": "",
         "path": named if isinstance(named, str) else "",
         "robot": "",
         "field": None,
-        "task": "",
-        "tolerance_in": None,
+        # "": bench.json doesn't say (the page shows the final error of a position, then)
+        "task": html.unescape(describe_task(task)) if task else "",
+        "tolerance_in": getattr(task, "tolerance_in", None),
         "time_limit_s": 0.0,
         "noise": None,
         "disturbances": [],
@@ -421,6 +425,19 @@ def _scenario_of(settings: dict, workspace: Workspace) -> dict:
         "localizers": [],
         "controllers": [],
     }
+
+
+def _task_of(settings: dict):
+    """The task bench.json says the trials ran (``BenchResult.settings``), or None where it
+    doesn't say: one written before it did, or edited by hand."""
+    from pydantic import TypeAdapter, ValidationError
+
+    from vexsim.bench.scenario import Task
+
+    try:
+        return TypeAdapter(Task).validate_python(settings.get("task"))
+    except ValidationError:
+        return None
 
 
 def compare_benchmarks(

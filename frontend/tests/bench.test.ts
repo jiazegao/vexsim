@@ -6,6 +6,7 @@ import {
   compareRequest,
   comparisonsJson,
   endingNotes,
+  finalError,
   intervalText,
   metricName,
   optionsText,
@@ -42,6 +43,22 @@ describe("how a benchmark's trials ended", () => {
 
   it("says nothing when nothing stands out, or the result was kept before it was measured", () => {
     expect(endingNotes([entry("a", "b"), entry("a", "c", { moving: 0, reported: {} })])).toEqual([]);
+  });
+});
+
+describe("a benchmark's final error", () => {
+  // trials with a heading error, as a turn's, a drive's and a pose's have
+  const result = (task: string, tolerance_in: number | null) =>
+    ({ scenario: { task, tolerance_in }, rows: [{ final_error_in: 1.25, final_heading_error_deg: 2.08 }] }) as unknown as BenchResult;
+
+  it("is a turn's heading error, and the position's of a task with a position to reach", () => {
+    expect(finalError(result("turn to 90°, tolerance 2°", null)).key).toBe("final_heading_error_deg");
+    expect(finalError(result("move to (30, 30) facing 90°, tolerance 2 in / 3°", 2)).key).toBe("final_error_in");
+    expect(finalError(result("drive 24 in, tolerance 1 in", 1)).key).toBe("final_error_in");
+  });
+
+  it("is the position's where the task isn't known: a folder's benchmark, its scenario elsewhere", () => {
+    expect(finalError(result("", null)).key).toBe("final_error_in");
   });
 });
 

@@ -98,6 +98,9 @@ class BenchResult:
             "vexsim-bench": 1,
             "scenario": s.name,
             "scenario_path": str(self.scenario_path),
+            # what the robot was told to do, and how close is done: what the trials measured,
+            # for a reader without the scenario (the app, where the folder doesn't have it)
+            "task": s.task.model_dump(mode="json"),
             "seeds": self.seeds,
             "combinations": [list(c) for c in self.combos()],
             "assumes": self.assumes,
