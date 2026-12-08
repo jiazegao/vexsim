@@ -14,6 +14,13 @@ import { countText, emptyForm, endedWell, followers, formToSweep, missingRuns, p
 
 const NEW = ""; // the picker's value for a sweep not saved yet
 
+/** What a result's files are, beside their links. */
+const FILE_TITLES: Record<string, string> = {
+  "trials.csv": "A row per trial: its run, variation and seed, and how it went",
+  "steps.csv": "A row per step of every trial",
+  "result.json": "Everything: the summary and the ranking (what vexsim sweep --json prints), and every trial",
+};
+
 /** What's on show: a saved result, or the trials of the running sweep so far. */
 interface Shown {
   sweep: Sweep;
@@ -26,6 +33,7 @@ interface Shown {
   // ranked (a sweep still running has neither yet)
   summary: SweepSummary[];
   ranking: SweepRank[];
+  files: string[]; // the files it wrote beside its result.json (trials.csv, steps.csv)
 }
 
 /** Sweeps: saved runs run many times over (each variation of their environment
@@ -60,6 +68,7 @@ export function SweepsPage(props: { workspace: WorkspaceInfo | null; configurati
         about: result.about,
         summary: result.summary ?? [],
         ranking: result.ranking ?? [],
+        files: result.files,
       });
     } catch (error) {
       setMessage({ text: `Couldn't open that sweep's result: ${(error as Error).message}`, bad: true });
@@ -116,7 +125,7 @@ export function SweepsPage(props: { workspace: WorkspaceInfo | null; configurati
   const liveTrials = live ? (live.items as unknown as SweepTrial[]) : null; // the same until more come
   const liveVariations = useMemo(() => (liveSweep ? variationsOf(liveSweep) : []), [liveSweep]);
   const view: Shown | null = useMemo(() => {
-    if (liveTrials && liveSweep && liveRuns) return { sweep: liveSweep, runs: liveRuns, variations: liveVariations, trials: liveTrials, step: 0.1, about: null, summary: [], ranking: [] };
+    if (liveTrials && liveSweep && liveRuns) return { sweep: liveSweep, runs: liveRuns, variations: liveVariations, trials: liveTrials, step: 0.1, about: null, summary: [], ranking: [], files: [] };
     return shown;
   }, [liveTrials, liveSweep, liveRuns, liveVariations, shown]);
 
@@ -454,7 +463,7 @@ function formToSweepOf(sweep: Sweep): Sweep | null {
 }
 
 function SweepView(props: { shown: Shown; live: boolean; onWatch: (trial: SweepTrial, name: string) => Promise<void> }) {
-  const { sweep, runs, variations, trials, step, about, summary, ranking } = props.shown;
+  const { sweep, runs, variations, trials, step, about, summary, ranking, files } = props.shown;
   const labels = useMemo(() => variations.map((v) => v.label), [variations]);
   const table = useMemo(() => sweepTable(trials, runs, labels), [trials, runs, labels]);
   const seeds = useMemo(() => seedsOf(trials), [trials]);
@@ -482,11 +491,12 @@ function SweepView(props: { shown: Shown; live: boolean; onWatch: (trial: SweepT
         <h2>{sweep.name}</h2>
         <span className="muted small">{about ? `${when(about.created)} · ${about.summary}` : props.live ? `running: ${trials.length} of ${trialCount(sweep)} trials done` : ""}</span>
         <span className="spacer" />
-        {about && (
-          <FileLink className="button" href={api.resultFileUrl("sweeps", about.id, "trials.csv")} name="trials.csv">
-            trials.csv
-          </FileLink>
-        )}
+        {about &&
+          [...files, "result.json"].map((name) => (
+            <FileLink key={name} className="button" href={api.resultFileUrl("sweeps", about.id, name)} name={name} title={FILE_TITLES[name]}>
+              {name}
+            </FileLink>
+          ))}
       </header>
       <p className="muted small">
         Position error between the robot code's pose and the truth (inches): mean / max / at the end, averaged over the seeds
