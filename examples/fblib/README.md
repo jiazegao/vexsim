@@ -16,6 +16,8 @@ vexsim route run routes/left_2_pin.yaml         # a route of the autonomous make
 vexsim ui                                       # the same, in a browser: a run's motions, its settings as a form, a route's Edit opens the maker
 ```
 
+With the app already open on the folder the checkout is in (this repository, here), there's no need for `cd` or a second `vexsim ui`: *Open folder…*, in the app's menu (⋯), offers the `fblib` checkout under *Inside this folder*, and opens it in place of that folder, with its saved runs, sweeps and robot.
+
 Its `sim/README.md` has the rest: the settings a run can give, the saved runs and sweeps, the four benchmarks, replaying a real robot's MCL logs through its filter, routes drawn in the autonomous maker and exported as routines, and what the first runs showed. The script needs git and the network.
 
 ## What FBLib has for vexsim

@@ -125,7 +125,7 @@ The last line shows the compiler's name, such as `g++-15`. Tell vexsim to use it
 ```bash
 echo 'export VEXSIM_CXX=g++-15' >> ~/.zprofile
 ```
-The app gets it too when you open it from a terminal. Opened from a shortcut (`vexsim shortcut`), it doesn't: there, name the compiler once on the app's *Build* page, under *Toolchain* (type it in *Compiler*, click *Check the compiler*, then *Save*). The commands you type in a terminal still need the line above.
+The app gets it too when you open it from a terminal, and so does a shortcut made after that line (`vexsim shortcut` in a new terminal, or *Shortcuts to this folder…* in the menu, ⋯, of an app opened from one): it carries `VEXSIM_CXX` as it was set where it was made. A shortcut made before doesn't: make it again, or name the compiler once on the app's *Build* page, under *Toolchain* (type it in *Compiler*, click *Check the compiler*, then *Save*), which the app uses however it's opened. The commands you type in a terminal still need the line above.
 
 Then, on both:
 ```

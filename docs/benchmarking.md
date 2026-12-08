@@ -10,13 +10,15 @@ vexsim bench examples/scenarios/s_curve.yaml --seeds 100
 | `report.html` | settings, summary table, distribution charts, worst cases; opens in any browser, no internet needed |
 | `trials.csv` | one row per trial: every metric, plus what was randomized (true start, battery charge, physics parameters) |
 | `summary.csv` | per combination: success rate, timeouts, and mean / median / p95 / max of every metric |
-| `bench.json` | how the trials were run: the scenario, the seeds, the combinations, and what they assumed of what nobody has measured (`motor.zero_voltage`, `motor.hold_target`: [models.md](models.md#firmware-behavior-modeled)) |
+| `bench.json` | how the trials were run: the scenario, the task, the seeds, the combinations, and what they assumed of what nobody has measured (`motor.zero_voltage`, `motor.hold_target`: [models.md](models.md#firmware-behavior-modeled)) |
 | `charts/*.png` | the report's charts as images |
 | `worst_<localizer>__<controller>.csv` | full telemetry of each combination's worst seed; watch it with `vexsim replay ROBOT.yaml worst_....csv` |
 
 **Determinism.** Trials are deterministic: the same seed gives the same result in one process or many, on any run. Any row of `trials.csv` can be reproduced exactly from its seed.
 
 **Options:** `--seeds N` and `--first-seed S` pick the seeds. `--workers` defaults to CPU cores - 1. `--localizers` and `--controllers` take comma-separated subsets of the scenario's lists. `--no-worst` skips the worst-case re-runs.
+
+**The scenario's robot and field** are loaded before any trial runs: one that doesn't load is named, with why, and `vexsim bench` exits with 1.
 
 **Speed:** about 0.15 s of CPU per trial for the example, with the compiled physics step ([models.md](models.md)). Its 600 trials take about 30 s on 4 cores.
 
@@ -204,7 +206,7 @@ A controller that says "done" while the robot still rolls, or 3 in from where it
 | `perimeter_gap_in`, `perimeter_clear` | on a field with walls: from the robot's outline to the nearest wall at the end, and whether it was clear of it |
 | `reported` | robot code that [reports its motions](cpp.md): its own word for how the trial's motion ended (`settled`, `timeout`, ...) |
 
-`vexsim bench` prints a note for each that happened ("reported done while the robot still moved … in 30 of 30 trials"), and `summary.csv` and the report count them per combination.
+`vexsim bench` prints a note for each that happened ("reported done while the robot still moved … in 30 of 30 trials"), and `summary.csv` and the report count them per combination. The app's *Bench* page lists the same notes under its table.
 
 ## Comparing two runs: `vexsim bench compare`
 ```
@@ -225,6 +227,8 @@ vexsim bench compare docs/benchmarks/s_curve_100 --a "tracking wheels + IMU / pu
 7. energy is 10% worse at most, and the motors' heat (their peak above the surroundings) 10% and 1 °C worse at most.
 
 It claims an improvement when, besides, final error's interval is wholly below 0, and McNemar's p is under 0.05 (more gained than lost) or success is up 5 points. `--json FILE` writes the comparisons out; `--fail-on-regression` exits with 1 when B regresses, for scripts and CI. Runs that assumed differently (`bench.json`) are compared all the same, and the output says so.
+
+**In the app.** The *Bench* page's *Compare* (`vexsim ui`, [README section 7](../README.md#7-the-browser-app-vexsim-ui)) does the same for a benchmark run there or one in the folder (a `vexsim bench --out` folder, or `docs/benchmarks/s_curve_100`): A and B, each with its combination (B left as *A's benchmark*: two of A's; two benchmarks with no combination picked: each one they share), and *B trades time for accuracy* for `--trades-time`. It shows the same comparisons, rules and verdict, and *Download JSON* saves what `--json` writes.
 
 **How many seeds.** 100 seeds for development and 300 for a release; tune on seeds from 1000 up (`--first-seed 1000`) and check on 0–99. To judge a controller change, compare its control error, apart from localization error: with realistic localization, 100 seeds couldn't resolve a 0.22 in control improvement in the true final error (its interval ±0.25 in). [PLAN.md section 20](../PLAN.md#20-motion-control-the-way-the-research-measures-it-phases-1824) has where these rules come from.
 
