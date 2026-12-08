@@ -20,7 +20,7 @@ from pathlib import Path
 
 REPO = "https://github.com/jiazegao/FBLib"
 BRANCH = "claude/vexsim-integration"
-COMMIT = "a11e77078452d328f0fb0dab1591d759c010d585"  # that branch, 2026-12-07
+COMMIT = "70ed0b738c8b28bc9c6d5f0592421b70d1054b05"  # that branch, 2026-12-08
 
 
 def git(folder: Path, *args: str) -> None:
