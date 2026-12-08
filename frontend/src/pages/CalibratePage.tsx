@@ -67,6 +67,10 @@ export function CalibratePage(props: {
           onSession={props.onSession}
           onApplySession={props.onApplySession}
           onDriveToRoute={props.onDriveToRoute}
+          onQuickFit={(log) => {
+            props.onLog(log); // with the session's robot, which the page shares
+            props.onTab("quick");
+          }}
           onEdit={props.onEdit}
           onPlayLog={props.onPlayLog}
           onRescan={props.onRescan}

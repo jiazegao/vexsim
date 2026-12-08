@@ -39,7 +39,8 @@ test.beforeAll(() => {
   write(`${HERE}/session/report/report.md`, "# Calibration of 1239E\n");
   write(`${HERE}/session/report/changes.yaml`, "changes: {}\n");
   // ...and one whose fit found the drive's model (a two-sided drive): the line a route takes
-  write(`${HERE}/drive_session/session.yaml`, `robot: 1239E\nfield: null\nruns:\n- ${run}\n`);
+  const straight = "{file: vexsim_0002_straight.csv, test: straight, run: 1, name: straight, started_ms: 0, ended: finished, quality: good, use: true}";
+  write(`${HERE}/drive_session/session.yaml`, `robot: 1239E\nfield: null\nruns:\n- ${run}\n- ${straight}\n`);
   const drive = { drive: "kS 1.2 V, kV 0.11 V per in/s, kA 0.02 V per in/s²", drive_section: "drive: {kS: 1.2, kV: 0.11, kA: 0.02}" };
   write(`${HERE}/drive_session/report/report.json`, JSON.stringify({ ...report, session: "drive_session", ...drive, changes: [], warnings: [], plots: [] }));
   write(`${HERE}/drive_session/report/report.md`, "# Calibration of 1239E\n");
@@ -256,6 +257,17 @@ test("listens over USB on the serial port named, and says what isn't one", async
   await expect(page.getByTestId("usb-port-problem")).toHaveCount(0);
   await page.getByTestId("usb-start").click(); // pros terminal /dev/ttyACM1 (no PROS here: it stops at once)
   await expect.poll(async () => (await newest(page, "calibration_usb"))?.params.port).toBe("/dev/ttyACM1");
+});
+
+test("quick-fits a session's driving run, its log picked on the Quick fit tab", async ({ page }) => {
+  await page.getByTestId("page-calibrate").click();
+  await page.getByTestId("session-robot").selectOption(ROBOT);
+  await page.getByTestId("session-path").fill(`${HERE}/drive_session`);
+  await expect(page.getByTestId("session-run")).toHaveCount(2);
+  await expect(page.getByTestId("session-run-fit")).toHaveCount(1); // the drive's, not the device check's
+  await page.getByTestId("session-run-fit").click();
+  await expect(page.getByTestId("calibrate-tab-quick")).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByTestId("calibrate-log")).toHaveValue(`${HERE}/drive_session/runs/vexsim_0002_straight.csv`);
 });
 
 test("writes a session's fitted drive model into a route, in the maker, to look over and save", async ({ page }) => {

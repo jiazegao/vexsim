@@ -48,6 +48,7 @@ export function SessionPanel(props: {
   onSession: (path: string) => void;
   onApplySession: (robot: string, session: string) => void;
   onDriveToRoute: (route: string, values: Record<string, number>) => void; // the fitted drive model, into a route
+  onQuickFit: (log: string) => void; // a run's log, on the Quick fit tab
   onEdit: (path: string) => void;
   onPlayLog: (path: string) => void;
   onRescan: () => void;
@@ -489,7 +490,7 @@ export function SessionPanel(props: {
               </span>
             )}
           </h2>
-          <RunsTable state={state} plan={plan} onUse={setUse} onPlay={props.onPlayLog} />
+          <RunsTable state={state} plan={plan} onUse={setUse} onPlay={props.onPlayLog} onQuickFit={props.onQuickFit} />
         </section>
 
         <section className="card" data-testid="session-fit">
@@ -647,7 +648,13 @@ function PlanView(props: { plan: ProgramPlan; files: string[]; version: number }
 }
 
 /** Each test's runs: how each ended, what it measured, whether the fit uses it; tests not run yet. */
-function RunsTable(props: { state: CalibrationSessionState | null; plan: ProgramPlan | null; onUse: (run: SessionRun, use: boolean) => void; onPlay: (path: string) => void }) {
+function RunsTable(props: {
+  state: CalibrationSessionState | null;
+  plan: ProgramPlan | null;
+  onUse: (run: SessionRun, use: boolean) => void;
+  onPlay: (path: string) => void;
+  onQuickFit: (log: string) => void; // the quick fit, with the run's log picked
+}) {
   const { state, plan } = props;
   const tests = plan?.tests ?? [];
   const runs = state?.runs ?? [];
@@ -706,9 +713,21 @@ function RunsTable(props: { state: CalibrationSessionState | null; plan: Program
               </td>
               <td>
                 {PLAYS.has(kind(key)) && state && (
-                  <button type="button" className="ghost small" onClick={() => props.onPlay(`${state.path}/runs/${run.file}`)} title="Play it on the field, from its spot, by odometry">
-                    Play
-                  </button>
+                  <>
+                    <button type="button" className="ghost small" onClick={() => props.onPlay(`${state.path}/runs/${run.file}`)} title="Play it on the field, from its spot, by odometry">
+                      Play
+                    </button>
+                    <button
+                      type="button"
+                      className="ghost small"
+                      onClick={() => props.onQuickFit(`${state.path}/runs/${run.file}`)}
+                      title="Fit the simulator to this run's log alone, on the Quick fit tab (vexsim calibrate ROBOT SESSION/runs/LOG)"
+                      aria-label={`Quick fit ${run.file}`}
+                      data-testid="session-run-fit"
+                    >
+                      Quick fit
+                    </button>
+                  </>
                 )}
               </td>
             </tr>
