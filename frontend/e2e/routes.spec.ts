@@ -305,6 +305,49 @@ test("a route's drive model is offered before its first arc, and a drive: writte
   }
 });
 
+test("puts a point between two of a path's, and moves a point sooner or later", async ({ page }) => {
+  const route = `${PROJECT}/routes/e2e_points.yaml`; // made, then deleted
+  const file = resolve(WORKSPACE, route);
+  writeFileSync(
+    file,
+    [
+      "version: 1",
+      "name: E2E points",
+      "robot: ../../../robots/1239e_2026-27.yaml",
+      "field: e2e_no_field.yaml   # (none: an error, so it isn't simulated here)",
+      "start: [-48, -24, 90]",
+      "functions: []",
+      "steps:",
+      "  - {ramsete: [[-24, -24], [0, -24]], timeout: 3000}",
+      "",
+    ].join("\n"),
+  );
+  const point = (editor: Locator, k: number) => Promise.all([editor.getByTestId(`step-0-point-${k}-x`).inputValue(), editor.getByTestId(`step-0-point-${k}-y`).inputValue()]);
+  try {
+    await expect(page.getByTestId(`item-${route}`)).toHaveCount(1, { timeout: 15_000 });
+    await page.getByTestId(`item-${route}`).click({ button: "right" });
+    await page.getByTestId(`edit-${route}`).click();
+    const editor = page.locator('[data-testid="route-editor"]:not([hidden])');
+    await expect(editor).toHaveAttribute("data-path", route);
+    await editor.getByTestId("step-0").click(); // its form
+    await editor.getByTestId("step-0-point-1-insert").click(); // halfway between the two
+    await expect(editor.getByTestId("step-0-point-2-x")).toHaveValue("0");
+    expect(await point(editor, 1)).toEqual(["-12", "-24"]);
+    await editor.getByTestId("step-0-point-0-insert").click(); // halfway from where it starts
+    await expect(editor.getByTestId("step-0-point-3-x")).toHaveValue("0");
+    expect(await point(editor, 0)).toEqual(["-36", "-24"]);
+    await expect(editor.getByTestId("step-0-point-0-up")).toBeDisabled();
+    await editor.getByTestId("step-0-point-0-down").click(); // one later
+    await expect(editor.getByTestId("step-0-point-1-x")).toHaveValue("-36");
+    expect(await point(editor, 0)).toEqual(["-24", "-24"]);
+    await expect(editor.getByTestId("step-0-point-3-down")).toBeDisabled();
+    await editor.getByTestId("view-yaml").click();
+    await expect(editor.locator(".cm-line", { hasText: "{ramsete: [[-24, -24], [-36, -24], [-12, -24], [0, -24]], timeout: 3000}" })).toHaveCount(1);
+  } finally {
+    rmSync(file, { force: true });
+  }
+});
+
 test("lists a header the route names that isn't one the project offers, to untick; and adds any header by its path", async ({ page }) => {
   const route = `${PROJECT}/routes/e2e_headers.yaml`; // made, then deleted
   const file = resolve(WORKSPACE, route);

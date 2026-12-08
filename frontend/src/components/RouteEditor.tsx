@@ -595,6 +595,8 @@ export function RouteEditor(props: {
                               onSet={(key, value) => set(`steps[${i}].${key}`, value)}
                               onAdd={(key, value) => change([{ op: "add", location: `steps[${i}].${key}`, value }]).catch(() => {})}
                               onTakeOut={(key) => change([{ op: "remove", location: `steps[${i}].${key}` }]).catch(() => {})}
+                              onInsert={(key, value) => change([{ op: "insert", location: `steps[${i}].${key}`, value }]).catch(() => {})}
+                              onMove={(key, to) => change([{ op: "move", location: `steps[${i}].${key}`, value: to }]).catch(() => {})}
                               onUnset={(key) => unset(i, key)}
                               onReplace={(value) => set(`steps[${i}]`, value)}
                               onDuplicate={() => duplicate(i)}
@@ -1126,6 +1128,8 @@ function StepForm(props: {
   onSet: (key: string, value: unknown) => void;
   onAdd: (key: string, value: unknown) => void; // to the end of the list there
   onTakeOut: (key: string) => void; // a list's item
+  onInsert: (key: string, value: unknown) => void; // a list's item, put before the one there
+  onMove: (key: string, to: number) => void; // a list's item, to another place in it
   onUnset: (key: string) => void;
   onReplace: (value: StepValue) => void;
   onDuplicate: () => void;
@@ -1177,6 +1181,11 @@ function StepForm(props: {
       const [dx, dy] = length > 1 ? [(last[0] - before[0]) / length, (last[1] - before[1]) / length] : ahead(props.from[2]);
       return [Math.round((last[0] + dx * 24) * 10) / 10, Math.round((last[1] + dy * 24) * 10) / 10];
     };
+    /** A point halfway between point `k` and the one before it (where the step starts, for the first). */
+    const pointBetween = (k: number): number[] => {
+      const before = k === 0 ? [props.from[0], props.from[1]] : points[k - 1];
+      return [Math.round(((before[0] + points[k][0]) / 2) * 10) / 10, Math.round(((before[1] + points[k][1]) / 2) * 10) / 10];
+    };
     const seconds = props.planned?.seconds;
     const short = seconds != null && step.timeout != null && step.timeout < seconds * 1000;
     body = (
@@ -1193,6 +1202,22 @@ function StepForm(props: {
               <Row key={k} label={`Point ${k + 1}`} unit="in">
                 <NumberBox value={x} label={`Point ${k + 1}: x (in)`} onCommit={(v) => v !== null && props.onSet(`${step.kind}[${k}][0]`, v)} testid={id(`point-${k}-x`)} />
                 <NumberBox value={y} label={`Point ${k + 1}: y (in)`} onCommit={(v) => v !== null && props.onSet(`${step.kind}[${k}][1]`, v)} testid={id(`point-${k}-y`)} />
+                <button
+                  type="button"
+                  className="ghost small"
+                  onClick={() => props.onInsert(`${step.kind}[${k}]`, pointBetween(k))}
+                  title={k === 0 ? "Put a point before this one, halfway from where the step starts" : `Put a point between ${k} and ${k + 1}, halfway`}
+                  aria-label={`Put a point before point ${k + 1}`}
+                  data-testid={id(`point-${k}-insert`)}
+                >
+                  +
+                </button>
+                <button type="button" className="ghost small" disabled={k === 0} onClick={() => props.onMove(`${step.kind}[${k}]`, k - 1)} title="Go through this point one sooner" aria-label={`Move point ${k + 1} up`} data-testid={id(`point-${k}-up`)}>
+                  ↑
+                </button>
+                <button type="button" className="ghost small" disabled={k === points.length - 1} onClick={() => props.onMove(`${step.kind}[${k}]`, k + 1)} title="Go through this point one later" aria-label={`Move point ${k + 1} down`} data-testid={id(`point-${k}-down`)}>
+                  ↓
+                </button>
                 {points.length > 1 && (
                   <button type="button" className="ghost small" onClick={() => props.onTakeOut(`${step.kind}[${k}]`)} title="Take this point out" aria-label={`Take point ${k + 1} out`} data-testid={id(`point-${k}-remove`)}>
                     ×
