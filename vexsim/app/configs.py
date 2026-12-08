@@ -11,6 +11,7 @@ to start from.
 from __future__ import annotations
 
 import codecs
+import functools
 import hashlib
 import math
 import os
@@ -67,6 +68,10 @@ class CheckedConfig:
     config: RobotConfig | FieldConfig | Scenario | None  # None: it doesn't parse into the schema
     summary: list[str] = field(default_factory=list)  # as `vexsim validate-config` prints it
     places: dict[str, Span] = field(default_factory=dict)  # where each drawn item is written
+    # a scenario's: its keys and values as its YAML has them (as JSON has them), and what its
+    # forms offer (``scenario_choices``)
+    written: dict[str, Any] | None = None
+    choices: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -288,30 +293,45 @@ def _scenario_checked(
     data: Mapping, root: Node | None, text: str, folder: Path | None, workspace: Path | None
 ) -> CheckedConfig:
     """A scenario checked as ``vexsim bench`` loads it (``bench.scenario.validate_scenario``,
-    and its robot and field, found from ``folder``), each issue where it's written."""
+    and its robot and field, found from ``folder``), each issue where it's written, with what
+    a trial would fail on: a parameter to vary that no robot has, and (its robot loaded) a
+    localizer or a sensor its robot hasn't. With what it says, and what its forms offer."""
     from vexsim.bench.scenario import validate_scenario
 
     report = validate_scenario(data)
-    found = list(report.issues)
-    if folder is not None:
-        found += _scenario_files(data, folder, workspace)
+    found = list(report.issues) + _unknown_params(data)
+    files = _ScenarioFiles() if folder is None else _scenario_files(data, folder, workspace)
+    found += files.issues
     issues = [
         _located(ConfigIssue(i.severity, _untagged(i.location), i.message), root, text)
         for i in found
     ]
+    written, choices = _jsonable(data), scenario_choices(files)
     if report.config is None:
-        return CheckedConfig(issues, None)
-    return CheckedConfig(issues, report.config, scenario_summary(report.config))
+        return CheckedConfig(issues, None, written=written, choices=choices)
+    summary = scenario_summary(report.config)
+    return CheckedConfig(issues, report.config, summary, written=written, choices=choices)
 
 
-def _scenario_files(data: Mapping, folder: Path, workspace: Path | None) -> list[ConfigIssue]:
+@dataclass
+class _ScenarioFiles:
+    """A scenario's robot and field, as they were found from its folder."""
+
+    issues: list[ConfigIssue] = field(default_factory=list)
+    robot: RobotConfig | None = None  # its robot, when it loads
+    paths: dict[str, str] = field(default_factory=dict)  # "robot", "field": workspace paths
+
+
+def _scenario_files(data: Mapping, folder: Path, workspace: Path | None) -> _ScenarioFiles:
     """A scenario's robot and field, found from its ``folder`` as ``vexsim bench`` finds them
     (``LoadedScenario.path``): an error for one that isn't there, or doesn't load as what it's
-    named for. One outside ``workspace`` isn't looked at (a warning says so)."""
+    named for. One outside ``workspace`` isn't looked at (a warning says so). A robot that
+    loads is checked against what the scenario asks of it."""
     from vexsim.config.loader import validate_field, validate_robot
 
     inside = None if workspace is None else workspace.resolve()
-    issues = []
+    found = _ScenarioFiles()
+    issues = found.issues
     for key, validate in (("robot", validate_robot), ("field", validate_field)):
         written = data.get(key)
         if not isinstance(written, str):
@@ -323,15 +343,141 @@ def _scenario_files(data: Mapping, folder: Path, workspace: Path | None) -> list
         if path is not None and inside is not None and inside not in (path, *path.parents):
             message = f"{written} is outside the workspace: not checked here"
             issues.append(ConfigIssue("warning", key, message))
-        elif path is None or not path.is_file():
+            continue
+        if path is None or not path.is_file():
             message = f"{written} isn't there (paths are from the scenario's folder)"
             issues.append(ConfigIssue("error", key, message))
-        elif errors := validate(path).errors:
+            continue
+        if inside is not None:
+            found.paths[key] = Path(os.path.relpath(path, inside)).as_posix()
+        report = validate(path)
+        if errors := report.errors:
             where = f"{errors[0].location}: " if errors[0].location else ""
             more = f" (and {len(errors) - 1} more)" if len(errors) > 1 else ""
             message = f"{written} isn't a {key} config that loads: {where}{errors[0].message}"
             issues.append(ConfigIssue("error", key, message + more))
+        elif key == "robot":
+            found.robot = report.config
+    if found.robot is not None:
+        issues += _robot_problems(data, found.robot)
+    return found
+
+
+def _robot_problems(data: Mapping, robot: RobotConfig) -> list[ConfigIssue]:
+    """What a scenario asks of its robot that the robot hasn't: a baseline localizer its
+    sensors don't allow, a tracking wheel liftoff on a port with no rotation sensor (a trial
+    fails on either), an IMU bias step on a port with no IMU (it changes nothing)."""
+    from vexsim.algorithms.localization.baselines import baseline_localizers
+
+    issues = []
+    names = [loc.name for loc in baseline_localizers(robot)]
+    localizers = data.get("localizers")
+    for i, ref in enumerate(localizers if isinstance(localizers, list) else []):
+        if isinstance(ref, str) and ref != "all" and ":" not in ref and ref not in names:
+            has = f"its baselines: {', '.join(names)}" if names else "it has none"
+            message = f"the robot has no {ref!r} localizer ({has})"
+            issues.append(ConfigIssue("error", f"localizers[{i}]", message))
+    ports = {kind: _ports(robot, kind) for kind in ("imu", "rotation")}
+    disturbances = data.get("disturbances")
+    for i, d in enumerate(disturbances if isinstance(disturbances, list) else []):
+        port = d.get("port") if isinstance(d, Mapping) else None
+        if not isinstance(port, int) or isinstance(port, bool):
+            continue  # every IMU, or the scenario's own check says what's wrong
+        kind = {"tracking_wheel_liftoff": "rotation", "imu_bias_step": "imu"}.get(d.get("type"))
+        if kind is None or port in ports[kind]:
+            continue
+        has = ", ".join(str(p) for p in ports[kind]) or "none"
+        if kind == "rotation":
+            message = f"port {port} isn't one of the robot's rotation sensors ({has})"
+            issues.append(ConfigIssue("error", f"disturbances[{i}].port", message))
+        else:
+            message = f"the robot has no IMU on port {port}, so nothing changes (its IMUs: {has})"
+            issues.append(ConfigIssue("warning", f"disturbances[{i}].port", message))
     return issues
+
+
+def _ports(robot: RobotConfig, kind: str) -> list[int]:
+    return sorted(s.port for s in robot.sensors if s.type == kind)
+
+
+_OVERRIDE_KEY = re.compile(r"^[a-z][a-z0-9_]*(\.[a-z0-9_]+)+$")  # as config.robot.OverrideKey
+
+
+def _unknown_params(data: Mapping) -> list[ConfigIssue]:
+    """``randomize.params`` keys that aren't numbers a robot's ``overrides`` can set: a trial
+    with one fails."""
+    from vexsim.physics.params import PARAM_GROUPS, choice_fields, scalar_fields
+
+    randomize = data.get("randomize")
+    params = randomize.get("params") if isinstance(randomize, Mapping) else None
+    issues = []
+    for key in params if isinstance(params, Mapping) else ():
+        if not isinstance(key, str) or not _OVERRIDE_KEY.match(key):
+            continue  # the scenario's own check says so
+        group, _, name = key.rpartition(".")
+        if group not in PARAM_GROUPS:
+            message = f"there's no {group!r} to vary (groups: {', '.join(PARAM_GROUPS)})"
+        elif name in choice_fields(group):
+            words = ", ".join(choice_fields(group)[name])
+            message = f"{key} is a word ({words}), not a number to vary"
+        elif name not in scalar_fields(group):
+            message = f"{group} has no {name!r} (it has {', '.join(scalar_fields(group))})"
+        else:
+            continue
+        issues.append(ConfigIssue("error", f"randomize.params.{key}", message))
+    return issues
+
+
+def scenario_choices(files: _ScenarioFiles) -> dict[str, Any]:
+    """What a scenario's forms offer (``ScenarioChoices``): each task type's built-in
+    controller kinds (the first, its default), every number ``randomize.params`` can vary
+    with the models' own value, its robot and field as workspace paths, and, when its robot
+    loads, the robot's baseline localizers and its IMUs' and rotation sensors' ports."""
+    from vexsim.algorithms.localization.baselines import baseline_localizers
+    from vexsim.bench.scenario import CONTROLLER_KINDS
+
+    robot = files.robot
+    return {
+        "controller_kinds": {task: list(kinds) for task, kinds in CONTROLLER_KINDS.items()},
+        "params": dict(override_values()),
+        "robot_path": files.paths.get("robot"),
+        "field_path": files.paths.get("field"),
+        "robot": None
+        if robot is None
+        else {
+            "localizers": [loc.name for loc in baseline_localizers(robot)],
+            "imu_ports": _ports(robot, "imu"),
+            "rotation_ports": _ports(robot, "rotation"),
+        },
+    }
+
+
+@functools.cache
+def override_values() -> dict[str, float | None]:
+    """Every number a robot's ``overrides`` can set, by its key, with the models' own value
+    (None: one that isn't a finite number, such as no limit): the overrides' catalog's
+    numbers (``physics.params.override_catalog``)."""
+    from vexsim.physics.params import override_catalog
+
+    return {
+        p.key: None if p.default is None else float(p.default)
+        for p in override_catalog()
+        if not p.choices
+    }
+
+
+def _jsonable(value: Any) -> Any:
+    """What YAML read, as JSON has it: a mapping's keys as text; a number that isn't finite,
+    and anything that isn't text, a number, true, false or null (a date), as its text."""
+    if isinstance(value, Mapping):
+        return {str(k): _jsonable(v) for k, v in value.items()}
+    if isinstance(value, list | tuple):
+        return [_jsonable(v) for v in value]
+    if value is None or isinstance(value, bool | int | str):
+        return value
+    if isinstance(value, float) and math.isfinite(value):
+        return value
+    return str(value)
 
 
 def _tags() -> set[str]:
@@ -687,11 +833,27 @@ def _line_end(text: str, index: int) -> int:
 
 def _text_end(node: Node) -> int:
     """Just past the last character a node's own text takes (a block collection's end mark
-    is where the next token starts, which can be lines later)."""
-    if isinstance(node, ScalarNode) or getattr(node, "flow_style", False) or not node.value:
+    is where the next token starts, which can be lines later; a block scalar's, ``>`` or
+    ``|``, is past its line breaks)."""
+    if isinstance(node, ScalarNode):
+        return _scalar_end(node)
+    if getattr(node, "flow_style", False) or not node.value:
         return node.end_mark.index
     last = node.value[-1]
     return _text_end(last[1] if isinstance(node, MappingNode) else last)
+
+
+def _scalar_end(node: ScalarNode) -> int:
+    """Where a scalar's text ends: a block scalar's at the end of its last line."""
+    end = node.end_mark.index
+    text = node.end_mark.buffer  # the document, when it was read from a string
+    if node.style not in ("|", ">") or not isinstance(text, str):
+        return end
+    while end > node.start_mark.index and text[end - 1] in " \t\r\n":
+        end -= 1
+    while end < len(text) and text[end] not in "\r\n\0":  # its line's own end
+        end += 1
+    return end
 
 
 # --- files -----------------------------------------------------------------------------------

@@ -1176,6 +1176,105 @@ export interface PushesConfig {
   within_s?: number;
 }
 
+export interface Scenario {
+  version?: 1;
+  name: string;
+  description?: string;
+  robot: string;
+  field?: string | null;
+  start?: StartPose;
+  noise?: "ideal" | "default" | "harsh" | null;
+  battery_soc?: number;
+  time_limit_s?: number;
+  settle_window_s?: number;
+  task: MoveToPointTask | MoveToPoseTask | TurnTask | DriveTask | FollowTask;
+  disturbances?: (PushDisturbance | ImuBiasStep | TrackingWheelLiftoff)[];
+  randomize?: Randomize;
+  localizers?: string[];
+  controllers?: ControllerSpec[];
+}
+
+export interface StartPose {
+  x?: number;
+  y?: number;
+  heading?: number;
+}
+
+export interface MoveToPointTask {
+  type: "move_to_point";
+  x: number;
+  y: number;
+  forwards?: boolean;
+  tolerance_in?: number;
+}
+
+export interface MoveToPoseTask {
+  type: "move_to_pose";
+  x: number;
+  y: number;
+  heading: number;
+  tolerance_in?: number;
+  heading_tolerance_deg?: number;
+}
+
+export interface TurnTask {
+  type: "turn_to_heading";
+  heading: number;
+  heading_tolerance_deg?: number;
+}
+
+export interface DriveTask {
+  type: "drive";
+  distance_in: number;
+  tolerance_in?: number;
+}
+
+export interface FollowTask {
+  type: "follow";
+  waypoints: [number, number][];
+  tolerance_in?: number;
+}
+
+/** An external force on the robot (field frame, newtons), like another robot shoving it. */
+export interface PushDisturbance {
+  type: "push";
+  at_s: number;
+  duration_s: number;
+  force_n: [number, number];
+}
+
+/** The IMU's gyro bias jumps (e.g. after an impact); calibration doesn't see it. */
+export interface ImuBiasStep {
+  type: "imu_bias_step";
+  at_s: number;
+  deg_per_s: number;
+  port?: number | null;
+}
+
+/** A tracking wheel loses contact (e.g. over a field element) and stops counting. */
+export interface TrackingWheelLiftoff {
+  type: "tracking_wheel_liftoff";
+  at_s: number;
+  duration_s: number;
+  port: number;
+}
+
+/** Per-seed variation. Standard deviations for the start, uniform ranges otherwise. */
+export interface Randomize {
+  start_xy_in?: number;
+  start_heading_deg?: number;
+  battery_soc?: [number, number] | null;
+  params?: Record<string, [number, number]>;
+}
+
+/** A controller to compare: a built-in kind with options, `file.py:factory`, or `pros` with a PROS project. A factory is called as `factory(task, geometry, **options)` and returns a controller with `step(pose, frame, dt)` and `done()`. A PROS project's autonomous() reads the task with `vexsim::benchmark_task()` and does its own localization; `options` reach it as `task.option(name, fallback)`. */
+export interface ControllerSpec {
+  name: string;
+  kind?: string | null;
+  project?: string | null;
+  options?: Record<string, unknown>;
+}
+
 /** Where something is written in a config: 1-based lines and columns, the end just past its last character. */
 export interface TextSpan {
   line: number;
@@ -1191,13 +1290,32 @@ export interface PlacedIssue {
   span: TextSpan | null;
 }
 
-/** A config's text, checked as `vexsim validate-config` would (a scenario as `vexsim bench` loads it): its issues where they're written, and when it parses, the config itself (`robot` or `field`; a scenario has neither), its summary, and where each part the editor's diagram draws is written (`sensors[1]`, `elements[3]`). */
+/** A scenario's robot, as its forms offer it: the names of the baseline localizers its sensors allow, and its IMUs' and rotation sensors' ports. */
+export interface ScenarioRobotInfo {
+  localizers: string[];
+  imu_ports: number[];
+  rotation_ports: number[];
+}
+
+/** What a benchmark scenario's forms (its Design view) offer: each task type's built-in controller kinds (the first is its default), every number `randomize.params` can vary (a robot's override key) with the models' own value (None: not a finite number), the scenario's robot and field as workspace paths (None: none, or not a file in the workspace), and its robot, when that loads. */
+export interface ScenarioChoices {
+  controller_kinds: Record<string, string[]>;
+  params: Record<string, number | null>;
+  robot_path?: string | null;
+  field_path?: string | null;
+  robot?: ScenarioRobotInfo | null;
+}
+
+/** A config's text, checked as `vexsim validate-config` would (a scenario as `vexsim bench` loads it): its issues where they're written, and when it parses, the config itself (`robot`, `field` or `scenario`), its summary, and where each part the editor's diagram draws is written (`sensors[1]`, `elements[3]`). A scenario's YAML, when it reads as a mapping (whether or not it's a scenario), comes `written` as it is (JSON's values), with what its forms offer. */
 export interface ConfigCheck {
   issues: PlacedIssue[];
   robot?: RobotConfig | null;
   field?: FieldConfig | null;
+  scenario?: Scenario | null;
   summary?: string[];
   places?: Record<string, TextSpan>;
+  written?: Record<string, unknown> | null;
+  choices?: ScenarioChoices | null;
 }
 
 /** A robot or field config, or a benchmark scenario, opened for editing. `version` is of the bytes on disk. */
@@ -1223,10 +1341,12 @@ export interface ConfigEdit {
   op?: "set" | "add" | "remove" | "rename" | null;
 }
 
+/** Make `edits` in a config's text. `path`: the file's, as for a check (a scenario's robot and field are looked for from its folder). */
 export interface ConfigPatchRequest {
   kind: ConfigKind;
   text: string;
   edits: ConfigEdit[];
+  path?: string | null;
 }
 
 /** The text with the edits made in place (nothing else in it changed), checked. */

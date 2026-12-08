@@ -7,6 +7,7 @@ import re
 from pathlib import Path
 
 import pytest
+import yaml
 
 from tests.test_configs import ROBOT
 from vexsim.app.configs import Edit, PatchError, check_text
@@ -209,6 +210,46 @@ def test_a_key_is_renamed_where_it_is_written():
     ]
     with pytest.raises(PatchError, match="already a 'right'"):
         apply(ROBOT, [Change("rename", "drivetrain.gearing.left", "right")])
+
+
+def test_a_paragraph_is_changed_as_it_is_written_and_removed_with_its_lines():
+    """A block scalar (a scenario's `description: >`) ends where its last line does, not past
+    its line breaks: a new value takes its style (a folded one's paragraph wrapped again), it
+    goes with all its lines, and a key added after it goes after them."""
+    s_curve = (ROOT / "examples" / "scenarios" / "s_curve.yaml").read_text(encoding="utf-8")
+    words = (
+        "Follow an S through four waypoints at the controllers' default speeds. Halfway "
+        "through, another robot shoves ours sideways for 0.4 s."
+    )
+    changed = apply(s_curve, [Change("set", "description", words)])
+    was = s_curve.splitlines()[5:9]  # its four lines
+    assert diff(s_curve, changed) == [f"-{line}" for line in was] + [
+        "+  Follow an S through four waypoints at the controllers' default speeds. Halfway",
+        "+  through, another robot shoves ours sideways for 0.4 s.",
+    ]
+    assert yaml.safe_load(changed)["description"] == words + "\n"
+    assert check_text(changed, "scenario").issues == []
+    paragraphs = apply(s_curve, [Change("set", "description", "One.\nTwo.")])
+    assert "description: >\n  One.\n\n  Two.\nrobot: " in paragraphs
+    assert yaml.safe_load(paragraphs)["description"] == "One.\nTwo.\n"
+    gone = apply(s_curve, [Change("remove", "description")])
+    assert diff(s_curve, gone) == ["-description: >"] + [f"-{line}" for line in was]
+
+    literal = "notes: |-  # kept\n  one\n  two\nname: x\n"
+    kept = apply(literal, [Change("set", "notes", "a\n\nb")])
+    assert kept == "notes: |-  # kept\n  a\n\n  b\nname: x\n"
+    # an indentation indicator, or what a block can't say: one line, quoted as need be
+    indicated = "notes: >2\n   one\nname: x\n"
+    assert apply(indicated, [Change("set", "notes", "z")]) == "notes: z\nname: x\n"
+    assert apply(literal, [Change("set", "notes", "\ttab")]) == 'notes: "\\ttab"\nname: x\n'
+    # a key added after a block goes after its last line, in its mapping
+    nested = "a:\n  b: >\n    x y\n\n  c: 1\nd: 2\n"
+    after = apply(nested, [Change("set", "a.e", 3)])
+    assert after == "a:\n  b: >\n    x y\n\n  c: 1\n  e: 3\nd: 2\n"
+    last = "a:\n  b: >\n    x y\nd: 2\n"
+    assert apply(last, [Change("set", "a.e", 3)]) == "a:\n  b: >\n    x y\n  e: 3\nd: 2\n"
+    crlf = "notes: >\r\n  x\r\n  y\r\nname: x\r\n"
+    assert apply(crlf, [Change("set", "notes", "z")]) == "notes: >\r\n  z\r\nname: x\r\n"
 
 
 def test_what_cant_be_changed_says_why():

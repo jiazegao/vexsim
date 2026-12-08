@@ -174,6 +174,22 @@ class Scenario(_Model):
     controllers: tuple[ControllerSpec, ...] = ()
 
 
+SCENARIO_MODELS: tuple[type[BaseModel], ...] = (
+    Scenario,
+    StartPose,
+    MoveToPointTask,
+    MoveToPoseTask,
+    TurnTask,
+    DriveTask,
+    FollowTask,
+    PushDisturbance,
+    ImuBiasStep,
+    TrackingWheelLiftoff,
+    Randomize,
+    ControllerSpec,
+)
+
+
 class LoadedScenario:
     """A validated scenario plus the directory its relative paths resolve against."""
 

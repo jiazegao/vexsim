@@ -2091,6 +2091,7 @@ button.pagetab,
 
 .view-switch {
   display: inline-flex;
+  flex: none; /* a crowded bar doesn't squeeze it */
   border: 1px solid var(--border);
   border-radius: 6px;
   overflow: hidden;
@@ -2115,6 +2116,11 @@ button.pagetab,
 
 .editor-split.designing {
   grid-template-columns: minmax(320px, 420px) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+}
+
+.editor-split.scenario-design {
+  grid-template-columns: minmax(340px, 460px) minmax(0, 1fr); /* a scenario's forms, beside its text */
   grid-template-rows: minmax(0, 1fr);
 }
 
@@ -2232,6 +2238,72 @@ button.pagetab,
 
 .design-panel input[type="checkbox"] {
   margin: 0;
+}
+
+.design-panel select.wide {
+  flex: 1 1 120px;
+  min-width: 0;
+}
+
+.design-panel input.option-name {
+  width: 104px;
+}
+
+.design-table input.option-name {
+  font-weight: 600;
+}
+
+.design-panel textarea {
+  flex: 1 1 120px;
+  min-width: 0;
+  padding: 3px 6px;
+  font: inherit;
+  font-size: 12.5px;
+  resize: vertical;
+}
+
+.design-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.design-list li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 26px;
+}
+
+.design-list li > :first-child {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.design-problems {
+  margin: 4px 0 0;
+  padding-left: 16px;
+}
+
+.design-table.params {
+  table-layout: fixed; /* a parameter's list is as wide as its longest key: it takes what's left */
+}
+
+.design-table.params select {
+  width: 100%;
+}
+
+.design-table.params col.num {
+  width: 62px;
+}
+
+.design-table.params col.remove {
+  width: 28px;
+}
+
+.design-add select {
+  max-width: 100%;
 }
 
 .design-item {

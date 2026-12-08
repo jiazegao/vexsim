@@ -3,11 +3,13 @@ import { api } from "../api";
 import type { Part } from "../configdoc";
 import { fieldParts, partAtLine, robotParts, spanRange, textChange, unreadable } from "../configdoc";
 import { copiedPart, copyOf, copyPart, DRIVE_PRESETS, pasteEdits, shapeOf } from "../design";
-import type { ConfigCheck, ConfigEdit, ConfigFile, ConfigPatched, FieldConfig, PlacedIssue, RobotConfig, TextSpan } from "../protocol";
+import type { ConfigCheck, ConfigEdit, ConfigFile, ConfigPatched, FieldConfig, PlacedIssue, RobotConfig, Scenario, ScenarioChoices, TextSpan, WorkspaceInfo } from "../protocol";
+import type { Written } from "../scenariodesign";
 import type { DesignTools, Tool } from "./ConfigDiagram";
 import { ConfigDiagram } from "./ConfigDiagram";
 import { DesignPanel } from "./DesignPanel";
 import { FieldDesignPanel } from "./FieldDesignPanel";
+import { ScenarioPanel } from "./ScenarioPanel";
 import { ScrollPre } from "./ScrollPre";
 import type { YamlEditorHandle } from "./YamlEditor";
 import { YamlEditor } from "./YamlEditor";
@@ -24,11 +26,20 @@ interface Drawn {
   field: FieldConfig | null;
 }
 
+/** A scenario as its forms show it: as its YAML last read, what they offer, and as it last
+ * loaded (what isn't written stands for its default). */
+interface Shown {
+  written: Written | null;
+  choices: ScenarioChoices | null;
+  loaded: Scenario | null;
+}
+
 /** A robot or field config: its YAML beside a diagram drawn from it. Typing is checked as it
  * goes, with the issues at their lines; dragging on the diagram rewrites just the numbers
  * it changes; nothing is written to the file until Save (Ctrl+S). A robot and a field have a
  * Design view too: forms (and a robot's drawing tools) in place of the text, whose changes are
- * written into it. A benchmark scenario is its YAML alone, checked as `vexsim bench` loads it. */
+ * written into it. A benchmark scenario is its YAML, checked as `vexsim bench` loads it, with a
+ * Design view of forms beside its text. */
 /** What a page asks an open config's editor to write in: a fit's values under overrides, or a
  * calibration session's changes (its report's), each a new request (by id). */
 export type ConfigRequest = { id: number; overrides: Record<string, number> } | { id: number; session: string };
@@ -43,6 +54,7 @@ export function ConfigEditor(props: {
   onSaved: (path: string) => void;
   request?: ConfigRequest | null; // fitted values to add, or a calibration session's changes
   design?: boolean; // open in the Design view (a robot just made)
+  workspace?: WorkspaceInfo | null; // its robots, fields and projects: what a scenario's forms offer
 }) {
   const { path } = props;
   const [file, setFile] = useState<ConfigFile | null>(null);
@@ -51,6 +63,7 @@ export function ConfigEditor(props: {
   const [saved, setSaved] = useState<{ text: string; version: string } | null>(null);
   const [checked, setChecked] = useState<Checked | null>(null);
   const [drawn, setDrawn] = useState<Drawn>({ robot: null, field: null });
+  const [shown, setShown] = useState<Shown>({ written: null, choices: null, loaded: null });
   const [selected, setSelected] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ bad: boolean; text: string } | null>(null);
   const [conflict, setConflict] = useState(false);
@@ -65,7 +78,8 @@ export function ConfigEditor(props: {
   textRef.current = text;
   const queue = useRef<Promise<unknown>>(Promise.resolve()); // changes, one after another
   const robotNow = useRef<RobotConfig | null>(null); // the latest robot read, for queued changes
-  const latest = useRef<Checked | null>(null); // the latest check, for what's picked after a change
+  // the latest check: for what's picked after a change, and a queued change's strict check
+  const latest = useRef<Checked | null>(null);
   const quiet = useRef(false); // the text's cursor is being moved by the app: it picks nothing
 
   const take = useCallback((forText: string, result: ConfigCheck) => {
@@ -73,6 +87,7 @@ export function ConfigEditor(props: {
     setChecked({ text: forText, result });
     if (result.robot || result.field) setDrawn({ robot: result.robot ?? null, field: result.field ?? null });
     if (result.robot) robotNow.current = result.robot;
+    if (result.written) setShown((was) => ({ written: result.written!, choices: result.choices ?? null, loaded: result.scenario ?? was.loaded }));
   }, []);
 
   const load = useCallback(async () => {
@@ -174,7 +189,8 @@ export function ConfigEditor(props: {
 
   /** A change the server writes into the text: made after the ones before it, on the text
    * they left. `strict` (the Design view): one that would leave a robot's or a field's YAML
-   * unreadable isn't made. Rejects, having said why, if it can't be made. */
+   * unreadable isn't made, nor one that would leave a scenario that loads not loading. Rejects,
+   * having said why, if it can't be made. */
   const change = (write: (base: string) => Promise<ConfigPatched>, strict: boolean, done: string | null | (() => string) = null): Promise<void> => {
     const made = queue.current.then(async () => {
       if (!file) throw new Error("not loaded");
@@ -184,6 +200,12 @@ export function ConfigEditor(props: {
         if (textRef.current !== base) throw new Error("The text changed while that was being written: make the change again.");
         const refused = strict ? unreadable(file.kind, patched.check) : null;
         if (refused) throw new Error(refused);
+        const loaded = latest.current?.text === base && !!latest.current.result.scenario;
+        if (strict && file.kind === "scenario" && loaded && !patched.check.scenario) {
+          const why = patched.check.issues.find((i) => i.severity === "error");
+          const because = why ? ` (${why.location ? `${why.location}: ` : ""}${why.message})` : "";
+          throw new Error(`That would leave a scenario vexsim bench can't load${because}, so it wasn't made.`);
+        }
         textRef.current = patched.text;
         // what's picked stays picked: the line the cursor is left on (where it was before the
         // change, or a line the change moved) isn't a pick
@@ -205,7 +227,7 @@ export function ConfigEditor(props: {
     queue.current = made.catch(() => {});
     return made;
   };
-  const edit = (edits: ConfigEdit[], strict = false, done: string | null = null) => change((base) => api.patchConfig(file!.kind, base, edits), strict, done);
+  const edit = (edits: ConfigEdit[], strict = false, done: string | null = null) => change((base) => api.patchConfig(file!.kind, base, edits, file!.path), strict, done);
   const putDrive = (preset: string) => {
     const label = DRIVE_PRESETS.find(([id]) => id === preset)?.[1] ?? preset;
     const done = `It has a ${label} now: new wheels and motor groups, on free ports (Undo takes them back).`;
@@ -278,11 +300,13 @@ export function ConfigEditor(props: {
   const errors = issues.filter((i) => i.severity === "error").length;
   const warnings = issues.length - errors;
   const kindName = file?.kind === "scenario" ? "benchmark scenario" : file?.kind === "field" ? "field config" : "robot config";
-  const textOnly = file?.kind === "scenario"; // nothing to draw: its text takes the room
+  const scenario = file?.kind === "scenario"; // nothing to draw: its text takes the room, or shares it with its forms
+  const scenarioDesign = scenario && view === "design";
+  const textOnly = scenario && !scenarioDesign;
 
-  // the Design view (a robot's or a field's); a robot's drawing tools and which part of its
-  // shape is selected
-  const designView = view === "design" && !textOnly;
+  // the Design view of a robot or a field (a scenario's is beside its text: scenarioDesign); a
+  // robot's drawing tools and which part of its shape is selected
+  const designView = view === "design" && !scenario;
   const shapeCount = drawn.robot ? shapeOf(drawn.robot.body).length : 0;
   useEffect(() => {
     if (shapePart !== null && shapePart >= shapeCount) setShapePart(null);
@@ -343,7 +367,7 @@ export function ConfigEditor(props: {
       editor.current?.select(from, to);
       editor.current?.focus();
     };
-    if (!designView) return select();
+    if (!designView) return select(); // (a scenario's text is beside its forms)
     setView("yaml");
     requestAnimationFrame(select);
   };
@@ -367,19 +391,25 @@ export function ConfigEditor(props: {
           {path}
         </span>
         <span className="muted small">{file ? kindName : "opening…"}</span>
-        {(file?.kind === "robot" || file?.kind === "field") && (
+        {file && (
           <span className="view-switch" role="group" aria-label="Show">
             <button
               type="button"
-              className={`small${designView ? " on" : ""}`}
-              aria-pressed={designView}
+              className={`small${designView || scenarioDesign ? " on" : ""}`}
+              aria-pressed={designView || scenarioDesign}
               onClick={() => setView("design")}
-              title={file.kind === "robot" ? "Forms and drawing tools: what you change is written into the YAML" : "Forms beside the field: what you change is written into the YAML"}
+              title={
+                scenario
+                  ? "Forms beside the text: what you change is written into the YAML"
+                  : file.kind === "robot"
+                    ? "Forms and drawing tools: what you change is written into the YAML"
+                    : "Forms beside the field: what you change is written into the YAML"
+              }
               data-testid="view-design"
             >
               Design
             </button>
-            <button type="button" className={`small${designView ? "" : " on"}`} aria-pressed={!designView} onClick={() => setView("yaml")} title="The config's text" data-testid="view-yaml">
+            <button type="button" className={`small${designView || scenarioDesign ? "" : " on"}`} aria-pressed={!(designView || scenarioDesign)} onClick={() => setView("yaml")} title="The config's text" data-testid="view-yaml">
               YAML
             </button>
           </span>
@@ -389,12 +419,12 @@ export function ConfigEditor(props: {
           {!current ? "checking…" : errors || warnings ? `${errors} error${errors === 1 ? "" : "s"}, ${warnings} warning${warnings === 1 ? "" : "s"}` : "no problems"}
           {dirty ? " · unsaved changes" : ""}
         </span>
-        {designView && (
+        {(designView || scenarioDesign) && (
           <>
-            <button type="button" onClick={() => editor.current?.undo()} title="Undo the last change (Ctrl+Z on the diagram)" data-testid="undo">
+            <button type="button" onClick={() => editor.current?.undo()} title={scenario ? "Undo the last change (Ctrl+Z in the text)" : "Undo the last change (Ctrl+Z on the diagram)"} data-testid="undo">
               Undo
             </button>
-            <button type="button" onClick={() => editor.current?.redo()} title="Redo it (Ctrl+Shift+Z on the diagram)" data-testid="redo">
+            <button type="button" onClick={() => editor.current?.redo()} title={scenario ? "Redo it (Ctrl+Shift+Z in the text)" : "Redo it (Ctrl+Shift+Z on the diagram)"} data-testid="redo">
               Redo
             </button>
           </>
@@ -436,7 +466,25 @@ export function ConfigEditor(props: {
           {notice.text}
         </div>
       )}
-      <div className={`editor-split${designView ? " designing" : ""}${textOnly ? " text-only" : ""}`}>
+      <div className={`editor-split${designView ? " designing" : ""}${textOnly ? " text-only" : ""}${scenarioDesign ? " scenario-design" : ""}`}>
+        {scenarioDesign &&
+          (shown.written ? (
+            <ScenarioPanel
+              path={path}
+              written={shown.written}
+              defaults={shown.loaded}
+              choices={shown.choices}
+              stale={!result?.written}
+              issues={result?.written ? issues : []}
+              workspace={props.workspace ?? null}
+              onEdits={(edits, done) => edit(edits, true, done)}
+              onProblem={(message) => setNotice({ bad: true, text: message })}
+            />
+          ) : (
+            <div className="design-panel">
+              <p className="muted small">{file ? "This scenario's YAML doesn't read, so there's nothing to show here yet: fix it in the text." : "Opening…"}</p>
+            </div>
+          ))}
         <div className="editor-text" hidden={designView}>
           {file && (
             <YamlEditor
@@ -501,7 +549,7 @@ export function ConfigEditor(props: {
               </p>
             </div>
           ))}
-        {!textOnly && (
+        {!scenario && (
           <ConfigDiagram
             robot={drawn.robot}
             field={drawn.robot ? null : drawn.field}
@@ -526,7 +574,7 @@ export function ConfigEditor(props: {
           {issues.length === 0 ? (
             <li className="muted">
               {current ? (
-                textOnly ? (
+                scenario ? (
                   <>
                     No problems: <code>vexsim bench</code> would load it.
                   </>
