@@ -68,7 +68,8 @@ class OverrideParam:
 
 def _notes(cls: type) -> dict[str, str]:
     """What the spec's source says of each field (its own class's, or a base's): the comment
-    on its line, or else the comment lines above it (which go on for the fields just after)."""
+    on its line; or else the comment lines just above it; or else the nearest comment above
+    that names it (one comment on a few fields, ``beam_rays`` in the beam's)."""
     import inspect
     import re
 
@@ -78,20 +79,22 @@ def _notes(cls: type) -> dict[str, str]:
             lines = inspect.getsource(spec).splitlines()
         except (OSError, TypeError):
             continue
-        above: list[str] = []
-        after_field = False
+        blocks: list[str] = []  # each comment so far, its lines joined
+        above: list[str] = []  # the comment just above this line
         for line in lines:
             text = line.strip()
-            if not text:
-                above, after_field = [], False
-            elif text.startswith("#"):
-                above = [*([] if after_field else above), text.lstrip("# ").strip()]
-                after_field = False
-            else:
-                found = re.match(r"(\w+)\s*:\s*[\w.\[\], ]+=\s*[^#]*?(?:#\s*(.*))?$", text)
-                if found:
-                    notes[found.group(1)] = (found.group(2) or " ".join(above)).strip()
-                    after_field = True
+            if text.startswith("#"):
+                above.append(text.lstrip("# ").strip())
+                continue
+            if above:
+                blocks.append(" ".join(above))
+            found = re.match(r"(\w+)\s*:\s*[\w.\[\], ]+=\s*[^#]*?(?:#\s*(.*))?$", text)
+            if found:
+                name, inline = found.group(1), found.group(2)
+                naming = re.compile(rf"\b{re.escape(name)}\b", re.IGNORECASE)
+                named = next((block for block in reversed(blocks) if naming.search(block)), "")
+                notes[name] = (inline or " ".join(above) or named).strip()
+            above = []
     return notes
 
 

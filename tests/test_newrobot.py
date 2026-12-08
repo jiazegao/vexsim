@@ -206,6 +206,10 @@ def test_the_server_makes_robots_and_changes_them_as_the_design_view_does(tmp_pa
         assert params["motor.zero_voltage"]["choices"] == words
         assert params["motor.max_drive_v"]["default"] is None  # no limit
         assert params["sensor.distance.beam"]["about"].startswith("The beam (phase 25.5)")
+        # a comment above a few fields is theirs where it names them, and no one else's
+        assert params["sensor.distance.beam_rays"]["about"].startswith("The beam (phase 25.5)")
+        assert "HOLD_TARGET" in params["motor.hold_target"]["about"]
+        assert params["thermal.ambient_c"]["about"] == ""
         overrides = [
             {"location": 'overrides["motor.zero_voltage"]', "op": "set", "value": "no_hold"},
             {"location": 'overrides["motor.free_current_a"]', "op": "set", "value": 9},

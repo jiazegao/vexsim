@@ -99,7 +99,8 @@ describe("the field itself", () => {
 describe("elements", () => {
   it("are named and described as the list shows them", () => {
     const elements = FIELD.elements!;
-    expect(elements.map((e, i) => elementLabel(e, i))).toEqual(["barrier", "red goal", "pin", "scored", "obstacle 5", "ball 1", "ball 2"]);
+    // an unnamed one as the physics names it: its kind and place among its kind's, from 0
+    expect(elements.map((_, i) => elementLabel(FIELD, i))).toEqual(["barrier", "red goal", "pin", "scored", "obstacle 4", "ball 1", "ball 2"]);
     expect(elements.map(describeElement)).toEqual([
       "rectangle 48 × 3 in at 0, 0",
       "circle ⌀ 10 in at -48, 48",
@@ -223,7 +224,7 @@ describe("the rules an obstacle keeps", () => {
     expect(() => changesEdits(FIELD, 3, false)).toThrow('scored isn\'t there at the start, so the robot code must put it there: tick "At start" before unticking Changes.');
     expect(changesEdits(FIELD, 2, false)).toEqual([remove("elements[2].changes")]);
     expect(changesEdits(FIELD, 1, true)).toEqual([set("elements[1].changes", true)]);
-    expect(() => changesEdits(FIELD, 4, true)).toThrow("Give obstacle 5 a name first: the robot code changes it by its name (vexsim::set_element).");
+    expect(() => changesEdits(FIELD, 4, true)).toThrow("Give obstacle 4 a name first: the robot code changes it by its name (vexsim::set_element).");
     const twins: FieldConfig = { elements: [FIELD.elements![1], { ...FIELD.elements![1], pos_in: [48, -48] } as ObstacleConfig] };
     expect(() => changesEdits(twins, 0, true)).toThrow('Another obstacle is called "red goal" too: one the robot code changes needs a name of its own.');
   });

@@ -155,6 +155,30 @@ test("a field's Design view writes its forms into the YAML, which Undo takes bac
   expect(readFileSync(resolve(WORKSPACE, PRACTICE), "utf-8")).toBe(original); // never saved
 });
 
+test("a pick stays through an Undo that moves the lines, and a double click on x takes one element away", async ({ page }) => {
+  const original = readFileSync(resolve(WORKSPACE, PRACTICE), "utf-8");
+  await design(page, PRACTICE);
+  await page.getByTestId("element-3-pick").click(); // ball 1
+  await expect(page.getByTestId("element-3-form")).toBeVisible();
+  const name = page.getByTestId("field-name");
+  await name.fill(""); // the field's name taken out: a line less above the balls
+  await name.press("Enter");
+  await expect(page.getByTestId("config-state")).toHaveText("no problems · unsaved changes");
+  await page.getByTestId("undo").click();
+  await expect(name).toHaveValue("Practice field with game elements");
+  await expect(page.getByTestId("config-state")).toHaveText("no problems");
+  await page.waitForTimeout(500); // (as long as a pick from the cursor would take)
+  await expect(page.getByTestId("element-3-form")).toBeVisible(); // ball 1's still, not ball 2's
+  await expect(page.getByTestId("element-4-form")).toHaveCount(0);
+
+  // two clicks at once on x: ball 1 taken away; the second, made on the field before it, isn't
+  await page.getByRole("button", { name: "Remove ball 1" }).dblclick();
+  await expect(page.getByTestId("config-notice")).toContainText("so nothing was taken away");
+  await expect(page.locator('[data-testid$="-pick"][data-testid^="element-"]')).toHaveCount(8);
+  await expect(page.getByTestId("element-3-pick")).toContainText("ball 2"); // the next one, still there
+  expect(readFileSync(resolve(WORKSPACE, PRACTICE), "utf-8")).toBe(original); // never saved
+});
+
 test("New field opens in the Design view: elements and pushes added and taken away", async ({ page }) => {
   const made = "examples/fields/shoving_field.yaml"; // beside the other fields; taken away after
   const file = resolve(WORKSPACE, made);

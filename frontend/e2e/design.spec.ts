@@ -248,6 +248,11 @@ test("overrides the model's numbers and words from the Design view, and says wha
   await overrides.getByTestId("override-group").selectOption("motor");
   await overrides.getByTestId("override-param").selectOption("motor.zero_voltage");
   await expect(overrides.getByTestId("override-about")).toContainText("motor.zero_voltage: vexsim's is brake_mode");
+  await overrides.getByTestId("override-value").selectOption("coast");
+  // another parameter picked: the word picked for the first isn't its
+  await overrides.getByTestId("override-param").selectOption("motor.hold_target");
+  await expect(overrides.getByTestId("override-value")).toHaveValue("command");
+  await overrides.getByTestId("override-param").selectOption("motor.zero_voltage");
   await overrides.getByTestId("override-value").selectOption("no_hold");
   await overrides.getByTestId("override-add").click();
   await expect(overrides.getByTestId("override-motor.zero_voltage").getByRole("combobox")).toHaveValue("no_hold");

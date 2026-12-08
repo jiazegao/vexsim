@@ -408,7 +408,7 @@ export function SessionPanel(props: {
               data-testid="usb-port"
             />
             {portProblem && (
-              <span className="bad small" role="alert" data-testid="usb-port-problem">
+              <span className="bad small" role="status" data-testid="usb-port-problem">
                 {portProblem}
               </span>
             )}

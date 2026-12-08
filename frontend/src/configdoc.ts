@@ -90,11 +90,21 @@ export function robotParts(robot: RobotConfig): Part[] {
   return parts;
 }
 
+/** What a field's element is called: its name, or for one with none what the physics calls it,
+ * its kind and its place among its kind's from 0 ("obstacle 4"), as `check_field` and the
+ * robot code's `vexsim::set_element` go by. */
+export function elementName(field: FieldConfig, index: number): string {
+  const elements = field.elements ?? [];
+  const element = elements[index];
+  if (element.name) return element.name;
+  return `${element.type} ${elements.slice(0, index).filter((e) => e.type === element.type).length}`;
+}
+
 /** The elements of a field: obstacles (rects turn) and pieces. */
 export function fieldParts(field: FieldConfig): Part[] {
   return (field.elements ?? []).map((element, i) => {
     const path = `elements[${i}]`;
-    const name = element.name ?? `${element.type} ${i + 1}`;
+    const name = elementName(field, i);
     if (element.type === "piece") {
       return {
         path,

@@ -208,8 +208,10 @@ def project_templates(project: Path) -> dict[str, Template]:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
-    state = data.get("py/state", data)
+    state = data.get("py/state", data) if isinstance(data, dict) else None
     entries = state.get("templates", {}) if isinstance(state, dict) else {}
+    if not isinstance(entries, dict):  # (a project.pros of another shape: none)
+        entries = {}
     templates = {}
     for name, info in entries.items():
         if not isinstance(info, dict):
