@@ -188,6 +188,7 @@ export interface Sweep {
   name: string;
   description?: string;
   runs: string[];
+  follow?: string[];
   vary?: Record<string, string[]>;
   seeds?: number;
   first_seed?: number;

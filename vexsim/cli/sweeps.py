@@ -54,8 +54,10 @@ def cmd_sweep(args: argparse.Namespace) -> int:
         SweepError,
         ranking_lines,
         read_sweeps,
+        replay_seconds,
         run_sweep,
         summary_lines,
+        trial_count,
     )
 
     root = Path(args.root).resolve()
@@ -63,11 +65,10 @@ def cmd_sweep(args: argparse.Namespace) -> int:
         saved = read_sweeps(root)
         if args.list:
             for sweep in saved:
-                trials = len(sweep.runs) * sweep.seeds
-                for values in sweep.vary.values():
-                    trials *= len(values)
+                logs = len(sweep.follow)
+                replays = f", replaying {logs} log{'' if logs == 1 else 's'}" if logs else ""
                 about = f"  {sweep.description}" if sweep.description else ""
-                print(f"{sweep.name}: {trials} trials{about}")
+                print(f"{sweep.name}: {trial_count(sweep)} trials{replays}{about}")
             if not saved:
                 print(f"{root} has no sweeps (.vexsim/sweeps.yaml)")
             return EXIT_OK
@@ -91,15 +92,18 @@ def cmd_sweep(args: argparse.Namespace) -> int:
         ):  # fmt: skip
             if value is not None:
                 data[key] = value
-        # logs to replay: as given, from this folder (the saved runs' paths are the root's)
-        follow = [str(Path(log).resolve()) for log in args.follow or []]
-        if follow and args.max_seconds is None:
-            data["max_seconds"] = replay_seconds(follow, data.get("max_seconds", 60.0))
+        # logs to replay: --follow's, as given from this folder, in place of a saved sweep's
+        # own (which are the workspace's, as the saved runs' paths are)
+        if args.follow:
+            data["follow"] = [str(Path(log).resolve()) for log in args.follow]
+        follow = data.get("follow") or []
+        if follow and args.max_seconds is None:  # each replay to its log's end
+            data["max_seconds"] = replay_seconds(follow, data.get("max_seconds", 60.0), root)
         sweep = Sweep.model_validate(data)
         store = Path(args.out).resolve() if args.out else results.results_root(root, "sweeps")
         done = run_sweep(
             {"sweep": sweep.model_dump(), "root": str(root), "results": str(store),
-             "workers": args.workers, "follow": follow},
+             "workers": args.workers},
             _Console(args.json),
         )  # fmt: skip
     except (SweepError, LaunchFileError, ValueError, ValidationError) as exc:
@@ -118,24 +122,6 @@ def cmd_sweep(args: argparse.Namespace) -> int:
         print(f"wrote {folder} (result.json, trials.csv, steps.csv)")
     failed = sum(bool(trial["error"]) for trial in result["trials"])
     return EXIT_INVALID if failed else EXIT_OK
-
-
-def replay_seconds(logs: list[str], at_least: float = 60.0) -> float:
-    """A trial's time limit for replays of ``logs``: whole seconds, enough for the longest of
-    them and what comes before it (initialize), and ``at_least``. A log that doesn't read
-    counts for nothing here (the sweep says so itself)."""
-    import math
-
-    from vexsim.app.runspec import RunError, logged_path
-
-    longest = 0.0
-    for log in logs:
-        try:
-            times, _ = logged_path(log)
-        except (RunError, OSError, ValueError):
-            continue
-        longest = max(longest, times[-1] - times[0] if len(times) else 0.0)
-    return float(min(max(at_least, math.ceil(longest + 10.0)), 3600))
 
 
 def _placement(text: str) -> tuple[float, float, float]:
@@ -186,7 +172,7 @@ def add_sweeps(sub) -> None:
         help="replay these logs (a real robot's MCL logs, or vexsim's robot logs): each run "
         "once per log, following it through the program's driver control from where the log "
         "starts, as `vexsim run --follow` does; the runs say how the program drives from "
-        "the sticks (their `follow`)",
+        "the sticks (their `follow`). In place of a saved sweep's own logs",
     )
     p.add_argument("--seeds", type=int, help="how many seeds (a saved sweep's own, else 3)")
     p.add_argument("--first-seed", type=int, help="the first seed (default 0)")

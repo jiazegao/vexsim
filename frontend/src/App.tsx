@@ -562,7 +562,7 @@ export function App() {
           <Suspense fallback={<p className="muted pad">Opening the page…</p>}>
             {visited.includes("sweeps") && (
               <div className="pagebox" hidden={page !== "sweeps"}>
-                <SweepsPage configurations={configurations} onWatch={runs.watchTrial} />
+                <SweepsPage workspace={workspace} configurations={configurations} onWatch={runs.watchTrial} />
               </div>
             )}
             {visited.includes("bench") && (
