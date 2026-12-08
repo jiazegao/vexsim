@@ -9,7 +9,8 @@ import { TOKEN } from "../playwright.config";
 // robot's logs (here two copies of the example MCL log) through a saved run that follows
 // whichever log it's given, each run once per log, and keeps them; its result links every file
 // it wrote. A benchmark scenario is made from a robot, a field and a task, changed in its YAML
-// editor (its mistakes at their lines, a controller's options), and benched.
+// editor (its mistakes at their lines, its robot looked for as `vexsim bench` looks for it, a
+// controller's options), and benched as it's saved; its editor stays in the address.
 
 const HERE = "sweeps-27-e2e"; // in the repository, made by the tests and taken away after
 const LOG = "examples/logs/left40_simulated.1239e";
@@ -198,6 +199,16 @@ test("makes a scenario from a robot, a field and a task, changes it in its YAML 
   expect(written).toContain("robot: ../examples/robots/full_omni_6m.yaml\nfield: ../examples/fields/v5rc_empty.yaml\n");
   expect(written).toContain("# what goes wrong, at a time in the trial"); // what else it can hold
 
+  // the Bench page has it as it's made (two localizers left out there); Back is its editor again
+  await page.getByTestId("page-bench").click();
+  await expect(page.getByTestId("bench-scenario")).toHaveValue(SCENARIO);
+  const info = page.getByTestId("scenario-info");
+  await expect(info).toContainText("turn to 90°, tolerance 2°, within 6 s");
+  await expect(info.getByLabel("turn PID", { exact: true })).toBeChecked();
+  for (const name of ["drive encoders", "drive encoders + IMU"]) await info.getByLabel(name, { exact: true }).uncheck();
+  await page.goBack();
+  await expect(editor).toHaveAttribute("data-path", SCENARIO);
+
   // a mistake, at its line
   const replaceLine = async (has: string, text: string) => {
     await editor.locator(".cm-line", { hasText: has }).click();
@@ -209,10 +220,9 @@ test("makes a scenario from a robot, a field and a task, changes it in its YAML 
   await expect(editor.getByTestId("config-state")).toHaveText("1 error, 0 warnings · unsaved changes");
   await expect(editor.getByTestId("config-problems")).toContainText(/task\.heading \(line \d+\)/);
   await expect(editor.locator(".cm-lint-marker-error")).toHaveCount(1);
-  // fixed, a controller's options, and one localizer
+  // fixed, and a controller's options
   await replaceLine("task: {type: turn_to_heading", "task: {type: turn_to_heading, heading: 120}");
   await replaceLine("kind: turn_pid}", "- {name: turn PID at 9 V, kind: turn_pid, options: {max_volts: 9}}");
-  await replaceLine("localizers: [all]", "localizers: [tracking wheels + IMU]");
   await expect(editor.getByTestId("config-state")).toHaveText("no problems · unsaved changes");
   await editor.locator("details.config-summary summary").click();
   await expect(editor.locator("details.config-summary")).toContainText("controllers: turn PID at 9 V (turn_pid)");
@@ -221,10 +231,17 @@ test("makes a scenario from a robot, a field and a task, changes it in its YAML 
   await expect(editor.getByTestId("config-state")).toHaveText("no problems");
   expect(readFileSync(join("..", SCENARIO), "utf-8")).toContain("  - {name: turn PID at 9 V, kind: turn_pid, options: {max_volts: 9}}\n");
 
-  // benched as it's saved
+  // the Bench page has it as it's saved, read again; what was left out there stays out
+  await page.getByTestId("page-bench").click();
+  await expect(info).toContainText("turn to 120°, tolerance 2°, within 6 s");
+  await expect(info.getByLabel("turn PID at 9 V")).toBeChecked();
+  await expect(info.getByLabel("turn PID", { exact: true })).toHaveCount(0);
+  await expect(info.getByLabel("tracking wheels + IMU")).toBeChecked();
+  await expect(info.getByLabel("drive encoders + IMU")).not.toBeChecked();
+
+  // benched as it's saved (picked in the list, as it is)
   await page.getByTestId(`item-${SCENARIO}`).click();
   await expect(page.getByTestId("bench-scenario")).toHaveValue(SCENARIO);
-  const info = page.getByTestId("scenario-info");
   await expect(info).toContainText("turn to 120°");
   await expect(info.getByLabel("turn PID at 9 V")).toBeChecked();
   await page.getByTestId("bench-seeds").fill("2");
@@ -257,8 +274,79 @@ test("opens a scenario from the list in its YAML editor, its mistakes at their l
   await page.keyboard.press("Shift+End");
   await page.keyboard.type("time_limit_s: -1");
   await expect(editor.getByTestId("config-problems")).toContainText("time_limit_s (line 13)");
+  // its robot, looked for as vexsim bench looks for it: from the scenario's folder
+  await editor.locator(".cm-line", { hasText: "robot: ../robots/full_omni_6m.yaml" }).click();
+  await page.keyboard.press("Home");
+  await page.keyboard.press("Shift+End");
+  await page.keyboard.type("robot: ../robots/gone.yaml");
+  await expect(editor.getByTestId("config-state")).toHaveText("2 errors, 0 warnings · unsaved changes");
+  await expect(editor.getByTestId("config-problems")).toContainText("robot (line 10) ../robots/gone.yaml isn't there (paths are from the scenario's folder)");
   await editor.getByRole("button", { name: "Revert" }).click();
   await expect(editor.getByTestId("config-state")).toHaveText("no problems");
   await page.getByRole("button", { name: `Close ${path}` }).click();
   await expect(page.getByTestId("config-editor")).toHaveCount(0);
+});
+
+test("keeps a scenario's editor in the address: over a reload, and Back and Forward", async ({ page }) => {
+  const path = "examples/scenarios/pose_approach.yaml";
+  const editor = page.locator('[data-testid="config-editor"]:not([hidden])');
+  const hash = () => new URL(page.url()).hash;
+  await page.getByTestId(`item-${path}`).click({ button: "right" });
+  await page.getByTestId(`edit-${path}`).click();
+  await expect(editor).toHaveAttribute("data-path", path);
+  await expect.poll(hash).toBe(`#/edit?file=${path}`);
+  await page.reload();
+  await expect(editor).toHaveAttribute("data-path", path); // open again, its tab on show
+  await expect(page.getByTestId(`page-${path}`)).toHaveAttribute("aria-current", "page");
+  expect(hash()).toBe(`#/edit?file=${path}`);
+  await page.getByTestId("page-sweeps").click();
+  await expect.poll(hash).toBe("#/sweeps");
+  await page.goBack();
+  await expect(editor).toHaveAttribute("data-path", path);
+  expect(hash()).toBe(`#/edit?file=${path}`);
+  await page.goForward();
+  await expect(page.getByTestId("page-sweeps")).toHaveAttribute("aria-selected", "true");
+  await page.goBack();
+  await expect(editor).toHaveAttribute("data-path", path);
+  await page.getByRole("button", { name: `Close ${path}` }).click();
+  await expect(page.getByTestId("config-editor")).toHaveCount(0);
+});
+
+test("shows a saved sweep's logs that the list doesn't offer, and marks the runs that replay logs", async ({ page }) => {
+  const card = ".vexsim/runs/20261207-101500-ab12/sd/mcl_log1.1239e"; // a recorded run's, from its card
+  const gone = `${HERE}/logs/gone.1239e`;
+  const unfollowed = "examples/logs/full_omni_routine.csv"; // a robot log whose code logged no pose
+  const sweep = { name: "E2E: logs not on the list", runs: [REPLAY], follow: [card, gone, unfollowed], seeds: 1 };
+  const saved = (await (await page.request.get("/api/sweeps")).json()).sweeps;
+  expect((await page.request.put("/api/sweeps", { data: { sweeps: [...saved, sweep] } })).status()).toBe(200);
+  await page.getByTestId("page-sweeps").click();
+  const sweeps = page.getByTestId("sweeps-page");
+  await sweeps.getByTestId("sweep-pick").selectOption(sweep.name);
+
+  // the runs that replay a log are marked as such
+  const runs = sweeps.getByTestId("sweep-editor").locator(".runs-choice").first();
+  for (const name of [REPLAY, "1239E: replay an MCL log"]) await expect(runs.locator("label", { hasText: name })).toContainText("replays logs");
+  await expect(runs.locator("label", { hasText: "Tour (Python)" })).not.toContainText("replays logs");
+
+  // its logs: a recorded run's by the run it's from; the others by their paths, with why the list
+  // doesn't offer them
+  const logs = sweeps.getByTestId("sweep-logs");
+  const row = (text: string | RegExp) => logs.locator("label", { hasText: text });
+  const fromCard = row(/mcl_log1\.1239e \(the run at .+\)/);
+  await expect(fromCard).toHaveCount(1);
+  await expect(fromCard.getByRole("checkbox")).toBeChecked();
+  await expect(fromCard.locator(".badge")).toHaveCount(0);
+  await expect(row(gone)).toHaveText(`${gone} not found`);
+  await expect(row(unfollowed)).toHaveText(`${unfollowed} can't be followed`);
+  await expect(logs.locator(".badge")).toHaveCount(2);
+  await expect(sweeps.getByTestId("sweep-count")).toHaveText("1 run × 3 logs × 1 variation × 1 seed = 3 trials");
+  expect(await audit(page)).toEqual([]);
+  // taken out, they're gone from the list
+  for (const path of [gone, unfollowed]) {
+    await row(path).getByRole("checkbox").click();
+    await expect(row(path)).toHaveCount(0);
+  }
+  await expect(logs.locator(".badge")).toHaveCount(0);
+  await expect(sweeps.getByTestId("sweep-count")).toHaveText("1 run × 1 log × 1 variation × 1 seed = 1 trial");
+  expect((await page.request.put("/api/sweeps", { data: { sweeps: saved } })).status()).toBe(200);
 });
