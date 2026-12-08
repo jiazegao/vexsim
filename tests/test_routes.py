@@ -513,6 +513,11 @@ def test_the_server_opens_checks_and_changes_a_route_in_place(tmp_path):
             "move_to_point (-24, -24)", "wait 100 ms",
         ]  # fmt: skip
         assert checked["places"]["steps[1]"]["line"] == 9  # to show a step in the YAML
+        assert "drive" not in checked["places"]  # none written; written, even empty, it's found
+        for drive in ("drive: {kS: 1.2}\n", "drive: {}\n"):
+            with_drive = text.replace("steps:\n", drive + "steps:\n")
+            found = client.post("/api/route/check", json={"path": path, "text": with_drive})
+            assert found.json()["places"]["drive"]["line"] == 7  # (after functions:)
         assert (checked["project"], checked["robot_path"], checked["field_path"]) == (
             "project", "robot.yaml", "field.yaml",
         )  # fmt: skip

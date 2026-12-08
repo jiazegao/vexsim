@@ -6,7 +6,8 @@ import { JobStatus, ProblemBox } from "../../components/JobPanel";
 import type { Step } from "../../components/Steps";
 import { Steps } from "../../components/Steps";
 import { isActive, latest, useJob } from "../../jobs";
-import type { CalibrationProgram, CalibrationSessionState, ProgramPlan, RunProblem, SessionReport, SessionRun, WorkspaceInfo } from "../../protocol";
+import type { CalibrationProgram, CalibrationSessionState, ProgramPlan, RunProblem, SessionReport, SessionRun, WorkspaceInfo, WorkspaceItem } from "../../protocol";
+import { DriveToRoute } from "./DriveToRoute";
 import { GUIDE, SESSION_STEPS, sessionSteps } from "./steps";
 import { WorkersField } from "./WorkersField";
 
@@ -46,6 +47,7 @@ export function SessionPanel(props: {
   session: string;
   onSession: (path: string) => void;
   onApplySession: (robot: string, session: string) => void;
+  onDriveToRoute: (route: string, values: Record<string, number>) => void; // the fitted drive model, into a route
   onEdit: (path: string) => void;
   onPlayLog: (path: string) => void;
   onRescan: () => void;
@@ -493,7 +495,16 @@ export function SessionPanel(props: {
             {state?.report && <span className="muted small">Fitted {state.report.fitted}, to {state.report.robot_file}.</span>}
           </div>
           {fitJob.job && fitJob.job.state !== "succeeded" && <JobStatus job={fitJob.job} onCancel={fitJob.cancel} />}
-          {state?.report && <ReportView report={state.report} session={state.path} version={version} onApply={() => props.onApplySession(state.report!.robot_file, state.path)} />}
+          {state?.report && (
+            <ReportView
+              report={state.report}
+              session={state.path}
+              version={version}
+              onApply={() => props.onApplySession(state.report!.robot_file, state.path)}
+              routes={items.filter((i) => i.kind === "route")}
+              onDriveToRoute={props.onDriveToRoute}
+            />
+          )}
         </section>
       </div>
       <aside className="page-side card">
@@ -691,7 +702,14 @@ function RunsTable(props: { state: CalibrationSessionState | null; plan: Program
 }
 
 /** A session's fit, as its report says it: does the held-out run match, what Apply writes, each step. */
-function ReportView(props: { report: SessionReport; session: string; version: number; onApply: () => void }) {
+function ReportView(props: {
+  report: SessionReport;
+  session: string;
+  version: number;
+  onApply: () => void;
+  routes: WorkspaceItem[];
+  onDriveToRoute: (route: string, values: Record<string, number>) => void;
+}) {
   const { report } = props;
   const [copied, setCopied] = useState(false);
   const held = report.held_out;
@@ -771,6 +789,7 @@ function ReportView(props: { report: SessionReport; session: string; version: nu
               {copied ? "Copied" : "Copy"}
             </button>
           </div>
+          <DriveToRoute section={report.drive_section} routes={props.routes} onWrite={props.onDriveToRoute} />
         </div>
       )}
       {report.steps.map((step, n) => (

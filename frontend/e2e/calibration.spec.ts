@@ -38,6 +38,12 @@ test.beforeAll(() => {
   write(`${HERE}/session/report/report.json`, JSON.stringify({ ...report, changes: [], warnings: [], plots: [] }));
   write(`${HERE}/session/report/report.md`, "# Calibration of 1239E\n");
   write(`${HERE}/session/report/changes.yaml`, "changes: {}\n");
+  // ...and one whose fit found the drive's model (a two-sided drive): the line a route takes
+  write(`${HERE}/drive_session/session.yaml`, `robot: 1239E\nfield: null\nruns:\n- ${run}\n`);
+  const drive = { drive: "kS 1.2 V, kV 0.11 V per in/s, kA 0.02 V per in/s²", drive_section: "drive: {kS: 1.2, kV: 0.11, kA: 0.02}" };
+  write(`${HERE}/drive_session/report/report.json`, JSON.stringify({ ...report, session: "drive_session", ...drive, changes: [], warnings: [], plots: [] }));
+  write(`${HERE}/drive_session/report/report.md`, "# Calibration of 1239E\n");
+  write(`${HERE}/drive_session/report/changes.yaml`, "changes: {}\n");
 });
 test.afterAll(() => rmSync(join("..", HERE), { recursive: true, force: true }));
 
@@ -236,6 +242,23 @@ test("fits a session with the workers asked for, and its report downloads", asyn
   await page.getByTestId("session-fit-workers").fill("2");
   await page.getByTestId("session-fit-run").click();
   await expect.poll(async () => (await newest(page, "calibration_fit"))?.params.workers).toBe(2);
+});
+
+test("writes a session's fitted drive model into a route, in the maker, to look over and save", async ({ page }) => {
+  const route = "examples/pros_projects/1239e_2026-27/routes/left_start.yaml";
+  const original = readFileSync(join("..", route), "utf-8");
+  await page.getByTestId("page-calibrate").click();
+  await page.getByTestId("session-robot").selectOption(ROBOT);
+  await page.getByTestId("session-path").fill(`${HERE}/drive_session`);
+  await expect(page.getByTestId("session-report")).toBeVisible();
+  await page.getByTestId("drive-route").selectOption(route);
+  await page.getByTestId("drive-write").click();
+  const editor = page.locator('[data-testid="route-editor"]:not([hidden])');
+  await expect(editor).toHaveAttribute("data-path", route);
+  await expect(editor.getByTestId("route-notice")).toHaveText("Wrote the fitted drive model into its drive: section (kS, kV, kA): look it over, then save (Undo takes it out).");
+  await expect(editor.getByTestId("route-drive-kS")).toHaveValue("1.2");
+  await expect(editor.getByTestId("route-drive-kA")).toHaveValue("0.02");
+  expect(readFileSync(join("..", route), "utf-8")).toBe(original); // written in the maker, not saved
 });
 
 test("shows a check's seeds, where they started and how far they spread, and its report.md", async ({ page }) => {

@@ -139,7 +139,8 @@ def _route_checked(ws: Workspace, file: Path, text: str) -> RouteCheck:
             root, _ = configs._compose(text)
         except Exception:  # it read a moment ago
             root = None
-        for where in ["start", *(f"steps[{k}]" for k in range(len(route.steps)))]:
+        # (drive: where it's written, even empty: the editor offers to take it out)
+        for where in ["start", "drive", *(f"steps[{k}]" for k in range(len(route.steps)))]:
             place = _span(configs.locate(root, where, text, exact=True))
             if place is not None:
                 places[where] = place

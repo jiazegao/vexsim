@@ -29,6 +29,7 @@ export function CalibratePage(props: {
   onTab: (tab: CalibrateTab) => void;
   onApply: (robot: string, values: Record<string, number>) => Promise<void>;
   onApplySession: (robot: string, session: string) => void;
+  onDriveToRoute: (route: string, values: Record<string, number>) => void; // a fitted drive model, into a route in the maker
   onEdit: (path: string) => void;
   onPlayLog: (path: string) => void;
   onRescan: () => void;
@@ -65,6 +66,7 @@ export function CalibratePage(props: {
           session={props.session}
           onSession={props.onSession}
           onApplySession={props.onApplySession}
+          onDriveToRoute={props.onDriveToRoute}
           onEdit={props.onEdit}
           onPlayLog={props.onPlayLog}
           onRescan={props.onRescan}
@@ -86,6 +88,7 @@ export function CalibratePage(props: {
           onApply={props.onApply}
           onRescan={props.onRescan}
           runs={props.runs}
+          onDriveToRoute={props.onDriveToRoute}
         />
       </div>
     </div>

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { defaultWorkers, fitList, parameterGroups, parameterValue, workersOf } from "../src/calibration";
+import { defaultWorkers, driveValues, fitList, parameterGroups, parameterValue, workersOf } from "../src/calibration";
 import type { FitParameter } from "../src/protocol";
 
 const p = (name: string, value = 1, overridden = false): FitParameter => ({ name, value, overridden });
@@ -45,5 +45,15 @@ describe("the workers a calibration job runs", () => {
 
   it("says vexsim's own number: the cores, up to 8", () => {
     expect([0, 1, 4, 16].map((cores) => defaultWorkers(cores))).toEqual([1, 1, 4, 8]); // (0: the browser doesn't say)
+  });
+});
+
+describe("a fitted drive model, to write into a route", () => {
+  it("reads the numbers of the drive: line a fit writes", () => {
+    expect(driveValues("drive: {kS: 1.2, kV: 0.11, kA: 0.021}")).toEqual({ kS: 1.2, kV: 0.11, kA: 0.021 });
+    expect(driveValues("drive: {kS: 0.95, kV: 0.1072, kA: 1.5e-05, kT: 0.4}")).toEqual({ kS: 0.95, kV: 0.1072, kA: 1.5e-5, kT: 0.4 });
+    expect(driveValues("drive: {}")).toBeNull();
+    expect(driveValues("drive: {kS: 1, rm: 2}")).toBeNull(); // only a drive model's keys
+    expect(driveValues("steps: []")).toBeNull();
   });
 });

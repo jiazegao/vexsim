@@ -587,6 +587,7 @@ export function App() {
                   onWatch={watchRoute}
                   onOpen={editors.routeCreated}
                   unsavedRoutes={unsavedRoutes}
+                  request={editors.driveRequests[path] ?? null}
                 />
               ) : (
                 <ConfigEditor
@@ -631,6 +632,7 @@ export function App() {
                   onTab={pickCalibrationTab}
                   onApply={editors.applyOverrides}
                   onApplySession={editors.applySession}
+                  onDriveToRoute={editors.applyDrive}
                   onEdit={openConfig}
                   onPlayLog={log.playLog}
                   onRescan={() => info && scan(info, false)}

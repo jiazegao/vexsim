@@ -36,6 +36,10 @@ interface Checked {
  * changes and as simulated a moment later. The YAML stays the route: every change here is
  * written into it in place (comments and all), it has a YAML view, and Undo covers both;
  * nothing is written to the file until Save (Ctrl+S). */
+/** What a page asks a route's maker to write in: a fitted drive model's numbers, into its
+ * drive: section (each a new request, by id). */
+export type RouteRequest = { id: number; drive: Record<string, number> };
+
 export function RouteEditor(props: {
   path: string;
   active: boolean;
@@ -48,6 +52,7 @@ export function RouteEditor(props: {
   onWatch: (path: string) => void; // run it on the Simulate page
   onOpen: (path: string) => void; // a route made from this one (a mirrored copy)
   unsavedRoutes: readonly string[]; // routes with changes not saved, in their tabs (an export reads the files)
+  request?: RouteRequest | null; // a fitted drive model to write in
 }) {
   const { path } = props;
   const [file, setFile] = useState<RouteFile | null>(null);
@@ -205,6 +210,19 @@ export function RouteEditor(props: {
     return made;
   };
   const set = (location: string, value: unknown, done: string | null = null) => change([{ op: "set", location, value }], done).catch(() => {});
+  // a fitted drive model asked to be written in (Calibrate's "Write into the route"): once the
+  // route reads, set in its drive: section as an edit, to look over and save (Undo takes it out)
+  const handled = useRef(0);
+  const request = props.request ?? null;
+  const ready = !!file && !!route;
+  useEffect(() => {
+    if (!request || request.id === handled.current || !ready) return;
+    handled.current = request.id;
+    const edits: RouteEdit[] = Object.entries(request.drive).map(([key, value]) => ({ op: "set", location: `drive.${key}`, value }));
+    const keys = Object.keys(request.drive).join(", ");
+    change(edits, `Wrote the fitted drive model into its drive: section (${keys}): look it over, then save (Undo takes it out).`).catch(() => {});
+  });
+
   /** Its steps made another library's: the key written for FBLib, left out for LemLib (the
    * default). The notice says which steps that read before are errors now. */
   const switchLibrary = (to: Library) => {
@@ -779,6 +797,7 @@ function RouteHead(props: {
   const route = props.check.route!;
   const library: Library = route.library ?? "lemlib";
   const held = props.check.libraries ?? [];
+  const written = Object.hasOwn(props.check.places ?? {}, "drive"); // its drive: section, even empty
   // offered where the project holds both, or the route's isn't the project's
   const libraries: Library[] = held.includes(library) ? held : [...held, library];
   const [name, setName] = useState<string | null>(null);
@@ -858,7 +877,17 @@ function RouteHead(props: {
           ))}
         </select>
       </Row>
-      {props.check.drive && route.steps.some((step) => isOwn(step.kind, step.library ?? "lemlib")) && <DriveModel route={route.drive ?? {}} drive={props.check.drive} onSet={props.onSet} onRemove={props.onRemove} />}
+      {(written || props.check.drive) && (
+        <DriveModel
+          route={route.drive ?? {}}
+          drive={props.check.drive ?? null}
+          written={written}
+          used={route.steps.some((step) => isOwn(step.kind, step.library ?? "lemlib"))}
+          library={library}
+          onSet={props.onSet}
+          onRemove={props.onRemove}
+        />
+      )}
       <details className="route-headers" open={route.functions.length === 0 && props.check.headers.length > 0}>
         <summary className="small">
           The team's functions: {route.functions.length ? route.functions.map((h) => h.split("/").at(-1)).join(", ") : "none yet"}
@@ -904,22 +933,48 @@ function CantBeSteps(props: { others: readonly NotRouteFunctionInfo[] }) {
 
 /** The model of the drive its arcs and RAMSETE paths drive with: each number the route's
  * drive: section gives, or (empty) vexsim's. */
-function DriveModel(props: { route: Record<string, number>; drive: RouteDriveInfo; onSet: (location: string, value: unknown) => void; onRemove: (location: string) => void }) {
+/** The drive model its arcs and RAMSETE paths drive with (`drive:`): its own numbers, vexsim's
+ * (`drive`, from the robot) for the rest. Offered wherever they'd drive with it (a LemLib route,
+ * a differential drive or an H-drive), before the first arc too; and wherever `drive:` is
+ * written (a leftover, in an FBLib route say), to change or take out. */
+function DriveModel(props: {
+  route: Record<string, number>;
+  drive: RouteDriveInfo | null; // vexsim's, where its motions could drive with it
+  written: boolean; // drive: is in the text
+  used: boolean; // one of its steps drives with it
+  library: Library;
+  onSet: (location: string, value: unknown) => void;
+  onRemove: (location: string) => void;
+}) {
   const given = Object.keys(props.route).length;
+  const said = !props.drive
+    ? `unused: ${props.library === "fblib" ? "an FBLib route's motions are FBLib's, which don't drive with it" : "vexsim's arcs and RAMSETE paths drive a differential drive or an H-drive's sides, and this robot has neither"}`
+    : given
+      ? "its own numbers, and vexsim's for the rest"
+      : props.used
+        ? "vexsim's, from the robot"
+        : "vexsim's, from the robot (for an arc or a RAMSETE path, when it has one)";
   return (
-    <details className="route-drive" open={given > 0} data-testid="route-drive">
-      <summary className="small">Drive model for its arcs and RAMSETE paths: {given ? "its own numbers, and vexsim's for the rest" : "vexsim's, from the robot"}</summary>
+    <details className="route-drive" open={given > 0 || (props.written && !props.drive)} data-testid="route-drive">
+      <summary className="small">Drive model for its arcs and RAMSETE paths: {said}</summary>
       {DRIVE_FIELDS.map(([key, label, unit]) => (
         <Row key={key} label={label} unit={unit}>
           <NumberBox
             value={props.route[key] ?? null}
-            label={`${label} (empty: vexsim's, ${props.drive[key]})`}
-            placeholder={String(props.drive[key])}
+            label={props.drive ? `${label} (empty: vexsim's, ${props.drive[key]})` : `${label} (empty: none)`}
+            placeholder={props.drive ? String(props.drive[key]) : ""}
             onCommit={(v) => (v === null ? key in props.route && props.onRemove(`drive.${key}`) : props.onSet(`drive.${key}`, v))}
             testid={`route-drive-${key}`}
           />
         </Row>
       ))}
+      {props.written && (
+        <Row label="">
+          <button type="button" className="small" onClick={() => props.onRemove("drive")} title="Take its drive: section out of the route (Undo puts it back)" data-testid="route-drive-remove">
+            Take drive: out
+          </button>
+        </Row>
+      )}
       <p className="muted small">
         How the drive answers voltage: each side gets kS + kV × its speed + kA × its acceleration, kT more on the outside of a turn (against the wheels' scrub), and kP more for each in/s its wheels are behind. And the limits its arcs and paths are planned within. vexsim works them out
         by driving the robot's config; for the real robot, fit them to its log on the Calibrate page and write them here.

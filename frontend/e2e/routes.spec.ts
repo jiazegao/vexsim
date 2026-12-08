@@ -261,6 +261,50 @@ test("plans a RAMSETE path and an arc whole, shaded by speed: a point dragged, l
   }
 });
 
+test("a route's drive model is offered before its first arc, and a drive: written is shown and taken out", async ({ page }) => {
+  const route = `${PROJECT}/routes/e2e_drive.yaml`; // made, then deleted
+  const file = resolve(WORKSPACE, route);
+  writeFileSync(
+    file,
+    [
+      "version: 1",
+      "name: E2E drive",
+      "robot: ../../../robots/1239e_2026-27.yaml",
+      "field: e2e_no_field.yaml   # (none: an error, so it isn't simulated here)",
+      "start: [-48, -24, 90]",
+      "functions: []",
+      "drive: {kS: 1.2}   # no arc or RAMSETE path uses it",
+      "steps:",
+      "  - {move_to_point: [-24, -24], timeout: 2000}",
+      "",
+    ].join("\n"),
+  );
+  try {
+    await expect(page.getByTestId(`item-${route}`)).toHaveCount(1, { timeout: 15_000 });
+    await page.getByTestId(`item-${route}`).click({ button: "right" });
+    await page.getByTestId(`edit-${route}`).click();
+    const editor = page.locator('[data-testid="route-editor"]:not([hidden])');
+    await expect(editor).toHaveAttribute("data-path", route);
+    const panel = editor.getByTestId("route-drive");
+    await expect(panel.locator("summary")).toHaveText("Drive model for its arcs and RAMSETE paths: its own numbers, and vexsim's for the rest");
+    await expect(editor.getByTestId("route-drive-kS")).toHaveValue("1.2");
+    await editor.getByTestId("route-drive-remove").click(); // the drive: line goes
+    await expect(panel.locator("summary")).toHaveText("Drive model for its arcs and RAMSETE paths: vexsim's, from the robot (for an arc or a RAMSETE path, when it has one)");
+    await expect(editor.getByTestId("route-drive-remove")).toHaveCount(0);
+    await expect(editor.getByTestId("route-drive-kS")).toHaveValue("");
+    // a number before any arc: the section is written, ready for one
+    await panel.locator("summary").click();
+    await editor.getByTestId("route-drive-kS").fill("1.5");
+    await editor.getByTestId("route-drive-kS").press("Enter");
+    await expect(editor.getByTestId("route-drive-remove")).toBeVisible();
+    await editor.getByTestId("view-yaml").click();
+    await expect(editor.locator(".cm-line", { hasText: "drive:" })).toHaveCount(1);
+    await expect(editor.locator(".cm-line", { hasText: "kS: 1.5" })).toHaveCount(1);
+  } finally {
+    rmSync(file, { force: true });
+  }
+});
+
 test("asks a project with both libraries whose motions a new route's are, and switches a route's library", async ({ page }) => {
   // a copy of LemLib's template that holds FBLib too (its header): made, then deleted
   const project = "examples/pros_projects/e2e_both_libraries";
