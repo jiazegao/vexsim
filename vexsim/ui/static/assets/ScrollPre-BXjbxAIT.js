@@ -1,1 +1,0 @@
-import{n as e,t}from"./jsx-runtime-Dzx4LKOW.js";var n=t();function r(t){let{label:r,...i}=t,a=e();return(0,n.jsx)(`pre`,{...i,ref:a,role:`group`,"aria-label":r})}export{r as t};
