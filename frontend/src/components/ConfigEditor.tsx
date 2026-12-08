@@ -7,6 +7,7 @@ import type { ConfigCheck, ConfigEdit, ConfigFile, ConfigPatched, FieldConfig, P
 import type { DesignTools, Tool } from "./ConfigDiagram";
 import { ConfigDiagram } from "./ConfigDiagram";
 import { DesignPanel } from "./DesignPanel";
+import { ScrollPre } from "./ScrollPre";
 import type { YamlEditorHandle } from "./YamlEditor";
 import { YamlEditor } from "./YamlEditor";
 
@@ -25,7 +26,8 @@ interface Drawn {
 /** A robot or field config: its YAML beside a diagram drawn from it. Typing is checked as it
  * goes, with the issues at their lines; dragging on the diagram rewrites just the numbers
  * it changes; nothing is written to the file until Save (Ctrl+S). A robot has a Design view
- * too: forms and drawing tools in place of the text, whose changes are written into it. */
+ * too: forms and drawing tools in place of the text, whose changes are written into it. A
+ * benchmark scenario is its YAML alone, checked as `vexsim bench` loads it. */
 /** What a page asks an open config's editor to write in: a fit's values under overrides, or a
  * calibration session's changes (its report's), each a new request (by id). */
 export type ConfigRequest = { id: number; overrides: Record<string, number> } | { id: number; session: string };
@@ -87,13 +89,13 @@ export function ConfigEditor(props: {
     load();
   }, [load]);
 
-  // checked as it's typed
+  // checked as it's typed (a scenario's robot and field looked for from its folder)
   useEffect(() => {
     if (!file || checked?.text === text) return;
     let current = true;
     const timer = setTimeout(() => {
       api
-        .checkConfig(file.kind, text)
+        .checkConfig(file.kind, text, file.path)
         .then((result) => current && textRef.current === text && take(text, result))
         .catch(() => {});
     }, CHECK_DELAY_MS);
@@ -250,10 +252,11 @@ export function ConfigEditor(props: {
 
   const errors = issues.filter((i) => i.severity === "error").length;
   const warnings = issues.length - errors;
-  const kindName = file?.kind === "field" ? "field" : "robot";
+  const kindName = file?.kind === "scenario" ? "benchmark scenario" : file?.kind === "field" ? "field config" : "robot config";
+  const textOnly = file?.kind === "scenario"; // nothing to draw: its text takes the room
 
   // the Design view (a robot's): its tools and which part of its shape is selected
-  const designView = view === "design" && file?.kind !== "field";
+  const designView = view === "design" && file?.kind !== "field" && !textOnly;
   const shapeCount = drawn.robot ? shapeOf(drawn.robot.body).length : 0;
   useEffect(() => {
     if (shapePart !== null && shapePart >= shapeCount) setShapePart(null);
@@ -336,7 +339,7 @@ export function ConfigEditor(props: {
         <span className="editor-path" title={path}>
           {path}
         </span>
-        <span className="muted small">{file ? `${kindName} config` : "opening…"}</span>
+        <span className="muted small">{file ? kindName : "opening…"}</span>
         {file?.kind === "robot" && (
           <span className="view-switch" role="group" aria-label="Show">
             <button type="button" className={`small${designView ? " on" : ""}`} aria-pressed={designView} onClick={() => setView("design")} title="Forms and drawing tools: what you change is written into the YAML" data-testid="view-design">
@@ -399,7 +402,7 @@ export function ConfigEditor(props: {
           {notice.text}
         </div>
       )}
-      <div className={`editor-split${designView ? " designing" : ""}`}>
+      <div className={`editor-split${designView ? " designing" : ""}${textOnly ? " text-only" : ""}`}>
         <div className="editor-text" hidden={designView}>
           {file && (
             <YamlEditor
@@ -452,32 +455,40 @@ export function ConfigEditor(props: {
               </p>
             </div>
           ))}
-        <ConfigDiagram
-          robot={drawn.robot}
-          field={drawn.robot ? null : drawn.field}
-          stale={stale}
-          issues={current ? issues : []}
-          selected={selected}
-          onSelect={(part) => {
-            setSelected(part?.path ?? null);
-            if (part) showPlace(part.place);
-          }}
-          onEdits={(edits) => edit(edits, designView)}
-          onUndo={() => editor.current?.undo()}
-          onRedo={() => editor.current?.redo()}
-          design={design}
-          onCopy={copySelected}
-          onPaste={pasteCopied}
-        />
+        {!textOnly && (
+          <ConfigDiagram
+            robot={drawn.robot}
+            field={drawn.robot ? null : drawn.field}
+            stale={stale}
+            issues={current ? issues : []}
+            selected={selected}
+            onSelect={(part) => {
+              setSelected(part?.path ?? null);
+              if (part) showPlace(part.place);
+            }}
+            onEdits={(edits) => edit(edits, designView)}
+            onUndo={() => editor.current?.undo()}
+            onRedo={() => editor.current?.redo()}
+            design={design}
+            onCopy={copySelected}
+            onPaste={pasteCopied}
+          />
+        )}
       </div>
       <div className="editor-foot">
         <ul className="config-problems" data-testid="config-problems">
           {issues.length === 0 ? (
             <li className="muted">
               {current ? (
-                <>
-                  No problems: <code>vexsim validate-config</code> would say OK.
-                </>
+                textOnly ? (
+                  <>
+                    No problems: <code>vexsim bench</code> would load it.
+                  </>
+                ) : (
+                  <>
+                    No problems: <code>vexsim validate-config</code> would say OK.
+                  </>
+                )
               ) : (
                 "Checking…"
               )}
@@ -503,7 +514,7 @@ export function ConfigEditor(props: {
         {result?.summary?.length ? (
           <details className="config-summary">
             <summary>Summary</summary>
-            <pre>{result.summary.join("\n")}</pre>
+            <ScrollPre label="Its summary">{result.summary.join("\n")}</ScrollPre>
           </details>
         ) : null}
       </div>

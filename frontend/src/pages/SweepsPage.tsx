@@ -5,16 +5,25 @@ import { JobLog, JobStatus, ProblemBox, ResultList } from "../components/JobPane
 import { LineChart } from "../components/LineChart";
 import { isActive, latest, useJob } from "../jobs";
 import { fixed } from "../pose";
-import type { ProgramSetting, ResultAbout, RunConfiguration, RunProblem, StepSummary, Sweep, SweepRank, SweepResult, SweepSummary, SweepTrial, SweepVariation, SweepsFile } from "../protocol";
+import type { ProgramSetting, ResultAbout, RunConfiguration, RunProblem, StepSummary, Sweep, SweepRank, SweepResult, SweepSummary, SweepTrial, SweepVariation, SweepsFile, WorkspaceInfo } from "../protocol";
 import { when } from "../recording";
+import { logsToFollow } from "../runform";
 import type { SweepForm } from "../sweeps";
-import { emptyForm, endedWell, formToSweep, missingRuns, programRuns, valuesHint, rankColumn, resultsText, runsWithSteps, seedsOf, spreadText, stepBelieved, stepNotes, stepOff, stepRows, sweepTable, sweepToForm, traceCharts, trialCount, trialName, variationsOf } from "../sweeps";
+import { countText, emptyForm, endedWell, followers, formToSweep, missingRuns, otherLog, programRuns, valuesHint, rankColumn, resultsText, runsWithSteps, seedsOf, spreadText, stepBelieved, stepNotes, stepOff, stepRows, sweepTable, sweepToForm, traceCharts, trialCount, trialName, variationsOf, waitingForLogs, waitingText } from "../sweeps";
 
 const NEW = ""; // the picker's value for a sweep not saved yet
+
+/** What a result's files are, beside their links. */
+const FILE_TITLES: Record<string, string> = {
+  "trials.csv": "A row per trial: its run, variation and seed, and how it went",
+  "steps.csv": "A row per step of every trial",
+  "result.json": "Everything: the summary and the ranking (what vexsim sweep --json prints), and every trial",
+};
 
 /** What's on show: a saved result, or the trials of the running sweep so far. */
 interface Shown {
   sweep: Sweep;
+  runs: string[]; // as they run: a run that replays logs once per log ("Replay: mcl_log1.1239e")
   variations: SweepVariation[];
   trials: SweepTrial[];
   step: number;
@@ -23,11 +32,12 @@ interface Shown {
   // ranked (a sweep still running has neither yet)
   summary: SweepSummary[];
   ranking: SweepRank[];
+  files: string[]; // the files it wrote beside its result.json (trials.csv, steps.csv)
 }
 
 /** Sweeps: saved runs run many times over (each variation of their environment
  * variables, each seed, the robot put down a little off its start), and measured. */
-export function SweepsPage(props: { configurations: RunConfiguration[]; onWatch: (trial: SweepTrial, name: string) => Promise<void> }) {
+export function SweepsPage(props: { workspace: WorkspaceInfo | null; configurations: RunConfiguration[]; onWatch: (trial: SweepTrial, name: string) => Promise<void> }) {
   const [file, setFile] = useState<SweepsFile | null>(null);
   const [picked, setPicked] = useState<string>(NEW);
   const [form, setForm] = useState<SweepForm>(emptyForm);
@@ -48,7 +58,17 @@ export function SweepsPage(props: { configurations: RunConfiguration[]; onWatch:
   const open = useCallback(async (id: string) => {
     try {
       const result = await api.result<SweepResult>("sweeps", id);
-      setShown({ sweep: result.sweep, variations: result.variations, trials: result.trials, step: result.trace_step_s, about: result.about, summary: result.summary ?? [], ranking: result.ranking ?? [] });
+      setShown({
+        sweep: result.sweep,
+        runs: result.sweep.runs,
+        variations: result.variations,
+        trials: result.trials,
+        step: result.trace_step_s,
+        about: result.about,
+        summary: result.summary ?? [],
+        ranking: result.ranking ?? [],
+        files: result.files,
+      });
     } catch (error) {
       setMessage({ text: `Couldn't open that sweep's result: ${(error as Error).message}`, bad: true });
     }
@@ -91,18 +111,22 @@ export function SweepsPage(props: { configurations: RunConfiguration[]; onWatch:
   const savedSweep = sweeps.find((s) => s.name === picked) ?? null;
   const dirty = picked === NEW ? form.name.trim() !== "" || form.runs.length > 0 : JSON.stringify(draft) !== JSON.stringify(savedSweep && formToSweepOf(savedSweep));
   const missing = draft ? missingRuns(draft, props.configurations) : [];
+  // runs that replay whichever log they're given, in a sweep with no logs: they couldn't start
+  const waiting = draft ? waitingForLogs(draft, props.configurations) : [];
   const running = isActive(job.job?.state);
 
   // a saved result on show, else the trials of the sweep run here so far (as they come,
-  // and what a cancelled or failed one got through)
+  // and what a cancelled or failed one got through), named as the runs it runs: the server
+  // says so of a sweep that replays logs (each run once per log)
   const live = !shown && job.job && job.job.state !== "succeeded" && job.job.items.length > 0 ? job.job : null;
   const liveSweep = live ? (live.params.sweep as Sweep) : null;
+  const liveRuns = live ? ((live.params.runs as string[] | undefined) ?? liveSweep?.runs ?? null) : null;
   const liveTrials = live ? (live.items as unknown as SweepTrial[]) : null; // the same until more come
   const liveVariations = useMemo(() => (liveSweep ? variationsOf(liveSweep) : []), [liveSweep]);
   const view: Shown | null = useMemo(() => {
-    if (liveTrials && liveSweep) return { sweep: liveSweep, variations: liveVariations, trials: liveTrials, step: 0.1, about: null, summary: [], ranking: [] };
+    if (liveTrials && liveSweep && liveRuns) return { sweep: liveSweep, runs: liveRuns, variations: liveVariations, trials: liveTrials, step: 0.1, about: null, summary: [], ranking: [], files: [] };
     return shown;
-  }, [liveTrials, liveSweep, liveVariations, shown]);
+  }, [liveTrials, liveSweep, liveRuns, liveVariations, shown]);
 
   const save = async () => {
     if (!draft) return;
@@ -168,6 +192,19 @@ export function SweepsPage(props: { configurations: RunConfiguration[]; onWatch:
   const listed = runs.filter((name) => name.toLowerCase().includes(filter.trim().toLowerCase()));
   const set = (patch: Partial<SweepForm>) => setForm((f) => ({ ...f, ...patch }));
 
+  // logs to replay: offered once a chosen run follows a log; the workspace's that a run can
+  // follow (an MCL log, a robot log with its code's pose), and the sweep's own that aren't
+  // among them (a recorded run's, or one that's gone), to take out
+  const replayers = useMemo(() => new Set(followers(props.configurations.map((c) => c.name), props.configurations)), [props.configurations]);
+  const logs = useMemo(() => {
+    const found = logsToFollow(props.workspace?.items ?? []);
+    return [...found.mcl, ...found.robot];
+  }, [props.workspace]);
+  const otherLogs = form.follow.filter((path) => !logs.some((item) => item.path === path));
+  const logOrder = [...logs.map((item) => item.path), ...otherLogs];
+  const replaying = form.runs.some((name) => replayers.has(name)) || form.follow.length > 0;
+  const toggleLog = (path: string) => set({ follow: form.follow.includes(path) ? form.follow.filter((p) => p !== path) : logOrder.filter((p) => p === path || form.follow.includes(p)) });
+
   return (
     <div className="page" data-testid="sweeps-page">
       <header className="page-head">
@@ -218,13 +255,14 @@ export function SweepsPage(props: { configurations: RunConfiguration[]; onWatch:
               </div>
               <div className="choice-list">
                 {listed.map((name) => (
-                  <label key={name}>
+                  <label key={name} title={replayers.has(name) ? "It replays a log: pick the logs below" : undefined}>
                     <input
                       type="checkbox"
                       checked={form.runs.includes(name)}
                       onChange={() => set({ runs: form.runs.includes(name) ? form.runs.filter((r) => r !== name) : runs.filter((r) => r === name || form.runs.includes(r)) })}
                     />{" "}
                     {name}
+                    {replayers.has(name) && <span className="muted small"> replays logs</span>}
                   </label>
                 ))}
                 {missing.map((name) => (
@@ -234,6 +272,54 @@ export function SweepsPage(props: { configurations: RunConfiguration[]; onWatch:
                 ))}
               </div>
             </fieldset>
+            {replaying && (
+              <fieldset className="choices runs-choice" data-testid="sweep-logs">
+                <legend>
+                  Replay these logs{" "}
+                  <span className="muted small">
+                    ({form.follow.length} of {logOrder.length})
+                  </span>
+                </legend>
+                <p className="muted small">
+                  Each chosen run replays each log: a virtual driver drives the path the log records, through the program's driver control, from where the log starts until it
+                  ends. A time limit shorter than the longest log is raised to cover it.
+                </p>
+                {logOrder.length === 0 ? (
+                  <p className="muted small">This workspace has no logs to replay: an MCL log, or a robot log whose code logged its pose (vexsim_log::pose).</p>
+                ) : (
+                  <>
+                    <div className="choice-tools">
+                      <button type="button" className="ghost small" onClick={() => set({ follow: [...logOrder] })}>
+                        All
+                      </button>
+                      <button type="button" className="ghost small" onClick={() => set({ follow: [] })}>
+                        None
+                      </button>
+                    </div>
+                    <div className="choice-list">
+                      {logs.map((item) => {
+                        const folder = item.path.slice(0, Math.max(0, item.path.length - item.name.length - 1));
+                        const repeated = logs.some((other) => other !== item && other.name === item.name);
+                        return (
+                          <label key={item.path} title={`${item.path}\n${item.detail}`}>
+                            <input type="checkbox" checked={form.follow.includes(item.path)} onChange={() => toggleLog(item.path)} /> {item.name}
+                            {repeated && <span className="muted small"> in {folder || "the workspace"}</span>}
+                          </label>
+                        );
+                      })}
+                      {otherLogs.map((path) => {
+                        const { label, problem } = otherLog(path, props.workspace?.items ?? []);
+                        return (
+                          <label key={path} className={problem ? "missing" : undefined} title={path}>
+                            <input type="checkbox" checked onChange={() => toggleLog(path)} /> {label} {problem && <span className="badge warning">{problem}</span>}
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </>
+                )}
+              </fieldset>
+            )}
             <fieldset className="vary">
               <legend>Vary environment variables</legend>
               {form.vary.map((row, i) => (
@@ -300,8 +386,8 @@ export function SweepsPage(props: { configurations: RunConfiguration[]; onWatch:
               </label>
             </div>
             <div className="form-row actions-row">
-              <span className={`small${draft ? " muted" : " bad"}`} data-testid="sweep-count">
-                {"error" in checked ? checked.error : countText(draft!)}
+              <span className={`small${draft && !waiting.length ? " muted" : " bad"}`} data-testid="sweep-count">
+                {"error" in checked ? checked.error : waiting.length ? waitingText(waiting) : countText(draft!)}
               </span>
               <span className="spacer" />
               {picked !== NEW &&
@@ -330,7 +416,7 @@ export function SweepsPage(props: { configurations: RunConfiguration[]; onWatch:
                   Cancel
                 </button>
               ) : (
-                <button type="button" className="primary" disabled={!draft || missing.length > 0} onClick={run} data-testid="sweep-run">
+                <button type="button" className="primary" disabled={!draft || missing.length > 0 || waiting.length > 0} onClick={run} data-testid="sweep-run">
                   Run
                 </button>
               )}
@@ -372,16 +458,6 @@ export function SweepsPage(props: { configurations: RunConfiguration[]; onWatch:
   );
 }
 
-function plural(n: number, noun: string): string {
-  return `${n} ${noun}${n === 1 ? "" : "s"}`;
-}
-
-/** How many trials a sweep makes: runs × variations × seeds. */
-export function countText(sweep: Sweep): string {
-  const variations = variationsOf(sweep).length;
-  return `${plural(sweep.runs.length, "run")} × ${plural(variations, "variation")} × ${plural(sweep.seeds ?? 3, "seed")} = ${plural(trialCount(sweep), "trial")}`;
-}
-
 /** A saved sweep as the form would give it back (for telling whether the form changed). */
 function formToSweepOf(sweep: Sweep): Sweep | null {
   const checked = formToSweep(sweepToForm(sweep));
@@ -389,13 +465,13 @@ function formToSweepOf(sweep: Sweep): Sweep | null {
 }
 
 function SweepView(props: { shown: Shown; live: boolean; onWatch: (trial: SweepTrial, name: string) => Promise<void> }) {
-  const { sweep, variations, trials, step, about, summary, ranking } = props.shown;
+  const { sweep, runs, variations, trials, step, about, summary, ranking, files } = props.shown;
   const labels = useMemo(() => variations.map((v) => v.label), [variations]);
-  const table = useMemo(() => sweepTable(trials, sweep.runs, labels), [trials, sweep.runs, labels]);
+  const table = useMemo(() => sweepTable(trials, runs, labels), [trials, runs, labels]);
   const seeds = useMemo(() => seedsOf(trials), [trials]);
   const [seed, setSeed] = useState<number | null>(null);
   const shownSeed = seed !== null && seeds.includes(seed) ? seed : (seeds[0] ?? sweep.first_seed ?? 0);
-  const { charts, top } = useMemo(() => traceCharts(trials, sweep.runs, labels, shownSeed, step), [trials, sweep.runs, labels, shownSeed, step]);
+  const { charts, top } = useMemo(() => traceCharts(trials, runs, labels, shownSeed, step), [trials, runs, labels, shownSeed, step]);
   const yRange = useMemo((): [number, number] => [0, top], [top]);
   const [watching, setWatching] = useState<number | null>(null);
   const varied = labels.length > 1;
@@ -417,11 +493,12 @@ function SweepView(props: { shown: Shown; live: boolean; onWatch: (trial: SweepT
         <h2>{sweep.name}</h2>
         <span className="muted small">{about ? `${when(about.created)} · ${about.summary}` : props.live ? `running: ${trials.length} of ${trialCount(sweep)} trials done` : ""}</span>
         <span className="spacer" />
-        {about && (
-          <FileLink className="button" href={api.resultFileUrl("sweeps", about.id, "trials.csv")} name="trials.csv">
-            trials.csv
-          </FileLink>
-        )}
+        {about &&
+          [...files, "result.json"].map((name) => (
+            <FileLink key={name} className="button" href={api.resultFileUrl("sweeps", about.id, name)} name={name} title={FILE_TITLES[name]}>
+              {name}
+            </FileLink>
+          ))}
       </header>
       <p className="muted small">
         Position error between the robot code's pose and the truth (inches): mean / max / at the end, averaged over the seeds
@@ -471,7 +548,7 @@ function SweepView(props: { shown: Shown; live: boolean; onWatch: (trial: SweepT
         </div>
       )}
       {ranking.length > 1 && <Ranking sweep={sweep} ranking={ranking} />}
-      <RoutineSteps sweep={sweep} labels={labels} summary={summary} />
+      <RoutineSteps sweep={sweep} runs={runs} labels={labels} summary={summary} />
       <div className="form-row">
         <h3>Error over time</h3>
         <label className="field narrow-ish inline">
@@ -600,9 +677,9 @@ function unitText(unit: "in" | "°"): string {
 /** How the routine went over a sweep's trials: its autonomous period, and each step (a
  * route's, or the motions the robot code reported) against where the robot really was. One
  * saved run at a time, a column for each variation; one variation's steps in full below. */
-function RoutineSteps(props: { sweep: Sweep; labels: string[]; summary: SweepSummary[] }) {
+function RoutineSteps(props: { sweep: Sweep; runs: string[]; labels: string[]; summary: SweepSummary[] }) {
   const { sweep, labels, summary } = props;
-  const runs = useMemo(() => runsWithSteps(summary, sweep.runs), [summary, sweep.runs]);
+  const runs = useMemo(() => runsWithSteps(summary, props.runs), [summary, props.runs]);
   const [picked, setPicked] = useState<string | null>(null);
   const [detailed, setDetailed] = useState<string | null>(null);
   const run = picked !== null && runs.includes(picked) ? picked : runs[0];

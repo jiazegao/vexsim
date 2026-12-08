@@ -31,6 +31,7 @@ import type {
   NewFieldRequest,
   NewRobot,
   NewRobotRequest,
+  NewScenarioRequest,
   NewRoute,
   NewRouteRequest,
   NothingToPlay,
@@ -286,8 +287,10 @@ export const api = {
   saveConfigurations: (configurations: RunConfiguration[]) =>
     request<RunConfigurations>("/api/configurations", { method: "PUT", body: JSON.stringify({ configurations }) }),
   config: (path: string) => request<ConfigFile>(`/api/config?path=${encodeURIComponent(path)}`),
-  checkConfig: (kind: ConfigKind, text: string) =>
-    request<ConfigCheck>("/api/config/check", { method: "POST", body: JSON.stringify({ kind, text }) }),
+  /** A config's text checked as it's typed; with its file's `path`, a scenario's robot and field
+   * are looked for too, from its folder. */
+  checkConfig: (kind: ConfigKind, text: string, path: string | null = null) =>
+    request<ConfigCheck>("/api/config/check", { method: "POST", body: JSON.stringify({ kind, text, path }) }),
   patchConfig: (kind: ConfigKind, text: string, edits: ConfigEdit[]) =>
     request<ConfigPatched>("/api/config/patch", { method: "POST", body: JSON.stringify({ kind, text, edits }) }),
   /** A drivetrain preset (tank4, tank6, xdrive, mecanum, hdrive) put on a robot's text. */
@@ -298,6 +301,8 @@ export const api = {
   /** vexsim's example fields, that a new field can start from; a new field (never over a file). */
   fieldExamples: () => request<FieldExample[]>("/api/fields/examples"),
   newField: (field: NewFieldRequest) => request<WorkspaceFile>("/api/fields/new", post(field)),
+  /** A new benchmark scenario in the workspace, to start from: a task for a robot on a field. */
+  newScenario: (scenario: NewScenarioRequest) => request<WorkspaceFile>("/api/scenarios/new", post(scenario)),
   /** A route to edit (in a PROS project's routes/ folder), checked. */
   route: (path: string) => request<RouteFile>(`/api/route?path=${encodeURIComponent(path)}`),
   checkRoute: (path: string, text: string) => request<RouteCheck>("/api/route/check", post({ path, text })),

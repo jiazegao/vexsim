@@ -25,6 +25,15 @@ Placement errors are drawn as that script draws them (numpy's ``default_rng([see
 the two agree. A sweep's result goes to the workspace's .vexsim/sweeps/<id>/ (see
 results.py): every trial's numbers, its steps and its error over time in result.json, with
 the summary; and trials.csv and steps.csv.
+
+A sweep can replay logs (``follow``: a real robot's MCL logs, or vexsim's robot logs, by their
+paths in the workspace): then each of its runs runs once per log, following it (``replays``),
+named for both::
+
+      - name: "Sensor lag on the left logs"
+        runs: ["Replay an MCL log"]
+        follow: [logs/mcl_log1.1239e, logs/mcl_log2.1239e]
+        vary: {FBLIB_MCL_SENSOR_LAG_MS: [0, 20, 40]}
 """
 
 from __future__ import annotations
@@ -90,6 +99,8 @@ class Sweep(BaseModel):
     name: Annotated[str, Field(min_length=1, max_length=80)]
     description: str = ""
     runs: Annotated[list[str], Field(min_length=1)]  # saved runs' names
+    # logs to replay, each run once per log (``replays``): their paths, from the workspace
+    follow: list[Annotated[str, Field(min_length=1)]] = Field(default_factory=list)
     vary: dict[EnvName, Annotated[list[EnvValue], Field(min_length=1)]] = Field(
         default_factory=dict
     )
@@ -146,6 +157,8 @@ def write_sweeps(root: Path, sweeps: list[Sweep]) -> Path:
         if sweep.description:
             entry["description"] = sweep.description
         entry["runs"] = list(sweep.runs)
+        if sweep.follow:
+            entry["follow"] = list(sweep.follow)
         if sweep.vary:
             entry["vary"] = {key: Inline(values) for key, values in sweep.vary.items()}
         entry["seeds"] = sweep.seeds
@@ -216,13 +229,39 @@ def placement(
     return (start[0] + float(dx), start[1] + float(dy), start[2] + float(dh))
 
 
+def log_file(log: str, root: Path | None = None) -> Path:
+    """Where a log to replay is: a run's file by the name the app gives it, wherever the runs
+    are kept (``runspec.followed``); any other relative path from ``root``."""
+    from vexsim.app.runspec import followed
+
+    path = Path(followed(log))
+    return path if root is None or path.is_absolute() else Path(root) / path
+
+
+def replay_seconds(logs: list[str], at_least: float = 60.0, root: Path | None = None) -> float:
+    """A trial's time limit for replays of ``logs`` (paths from ``root``): whole seconds,
+    enough for the longest of them and what comes before it (initialize), and ``at_least``.
+    A log that doesn't read counts for nothing here (the sweep says so itself)."""
+    from vexsim.app.runspec import RunError, logged_path
+
+    longest = 0.0
+    for log in logs:
+        try:
+            times, _ = logged_path(log_file(log, root))
+        except (RunError, OSError, ValueError):
+            continue
+        longest = max(longest, times[-1] - times[0] if len(times) else 0.0)
+    return float(min(max(at_least, math.ceil(longest + 10.0)), 3600))
+
+
 def replays(
     sweep: Sweep, configurations: list[RunConfiguration], logs: list[str], root: Path
 ) -> tuple[Sweep, list[RunConfiguration]]:
-    """``sweep`` with each of its runs once per log to follow (``vexsim sweep --follow``): a
-    run named for both, which follows the log, with the saved run's own sticks and drive
-    curve, from where the log starts. So a real robot's logs are replayed through the code,
-    each once per variation and seed. Raises SweepError."""
+    """``sweep`` with each of its runs once per log to follow (``vexsim sweep --follow``, a
+    sweep's ``follow``): a run named for both, which follows the log, with the saved run's own
+    sticks and drive curve, from where the log starts. So a real robot's logs are replayed
+    through the code, each once per variation and seed. The sweep it returns runs those runs
+    (it has no logs of its own left to replay). Raises SweepError."""
     from vexsim.app.runspec import Follow, RunError, log_start
 
     saved = {c.name: c for c in configurations}
@@ -233,14 +272,16 @@ def replays(
     shown = [Path(log).name for log in logs]
     if len(set(shown)) != len(shown):
         raise SweepError("two logs to follow have the same file name")
+    starts = []  # each log's, read once
+    for log in logs:
+        try:
+            starts.append(log_start(log_file(log, root), log))
+        except RunError as exc:
+            raise SweepError(exc.message) from None
     derived, names = [], []
     for name in sweep.runs:
         base = saved[name]
-        for log, file in zip(logs, shown, strict=True):
-            try:
-                start = log_start(root / log)
-            except RunError as exc:
-                raise SweepError(exc.message) from None
+        for log, file, start in zip(logs, shown, starts, strict=True):
             title = f"{name}: {file}"
             if len(title) > 80:  # a saved run's name is 80 characters at most
                 title = f"{name[: max(1, 77 - len(file))]}…: {file}"[:80]
@@ -249,7 +290,45 @@ def replays(
                 base.model_copy(update={"name": title, "follow": follow, "start": start})
             )
             names.append(title)
-    return sweep.model_copy(update={"runs": names}), derived
+    return sweep.model_copy(update={"runs": names, "follow": []}), derived
+
+
+def waiting_for_logs(sweep: Sweep, configurations: list[RunConfiguration]) -> list[str]:
+    """The sweep's saved runs that replay whichever log they're given (their ``follow`` names
+    none), while the sweep has no logs to give them: they couldn't start."""
+    if sweep.follow:
+        return []
+    saved = {c.name: c for c in configurations}
+    return [
+        name
+        for name in sweep.runs
+        if name in saved and saved[name].follow is not None and not saved[name].follow.log
+    ]
+
+
+def as_run(
+    sweep: Sweep, configurations: list[RunConfiguration], root: Path
+) -> tuple[Sweep, list[RunConfiguration]]:
+    """The sweep as it runs, and the saved runs it runs: with logs to replay, each of its runs
+    once per log (``replays``); without, as they're saved. Raises SweepError, for one thing
+    when a run replays whichever log it's given and the sweep has none to give it."""
+    if sweep.follow:
+        return replays(sweep, configurations, list(sweep.follow), root)
+    waiting = waiting_for_logs(sweep, configurations)
+    if waiting:
+        names = ", ".join(repr(name) for name in waiting)
+        what = "replays whichever log it's" if len(waiting) == 1 else "replay whichever log they're"
+        raise SweepError(f"{names} {what} given: give the sweep logs to replay")
+    return sweep, configurations
+
+
+def trial_count(sweep: Sweep) -> int:
+    """How many trials a sweep makes: each run, once per log if it replays logs, per
+    variation and seed."""
+    count = len(sweep.runs) * max(1, len(sweep.follow)) * sweep.seeds
+    for values in sweep.vary.values():
+        count *= len(values)
+    return count
 
 
 def expand(sweep: Sweep, configurations: list[RunConfiguration]) -> list[Trial]:
@@ -374,17 +453,15 @@ def _run_trial(args: tuple) -> dict:
 
 def run_sweep(params: dict, report: Report) -> dict:
     """A sweep as a job: each trial's row as an item once it's done, then the result.
-    Params: ``sweep`` (a Sweep's data), ``root`` (the workspace), ``results`` (where results
-    go), ``workers``, and ``follow``: logs to replay with each of its runs (``replays``)."""
+    Params: ``sweep`` (a Sweep's data: with logs to replay, each of its runs once per log,
+    ``replays``), ``root`` (the workspace), ``results`` (where results go), ``workers``."""
     from vexsim.app import results
     from vexsim.app.runspec import RunError, build, check
     from vexsim.workers import default_workers, process_pool
 
     root = Path(params["root"])
     sweep = Sweep.model_validate(params["sweep"])
-    configurations = read_configurations(root)
-    if params.get("follow"):
-        sweep, configurations = replays(sweep, configurations, list(params["follow"]), root)
+    sweep, configurations = as_run(sweep, read_configurations(root), root)
     trials = expand(sweep, configurations)
     runs, combos = len(sweep.runs), len(variations(sweep))
     report(

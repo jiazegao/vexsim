@@ -4,7 +4,8 @@
 
 import type { ChartData } from "./analysis";
 import { MAX_SERIES } from "./plots";
-import type { ProgramSetting, RunConfiguration, Spread, StepSummary, Sweep, SweepSummary, SweepTrial, SweepVariation } from "./protocol";
+import type { ProgramSetting, RunConfiguration, Spread, StepSummary, Sweep, SweepSummary, SweepTrial, SweepVariation, WorkspaceItem } from "./protocol";
+import { isRunFile, runFileLabel } from "./runfiles";
 
 export const MAX_TRIALS = 5000;
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -13,6 +14,7 @@ export interface SweepForm {
   name: string;
   description: string;
   runs: string[];
+  follow: string[]; // logs to replay: each run once per log
   vary: { key: string; values: string }[]; // values separated by commas
   seeds: string;
   firstSeed: string;
@@ -21,7 +23,7 @@ export interface SweepForm {
 }
 
 export function emptyForm(): SweepForm {
-  return { name: "", description: "", runs: [], vary: [], seeds: "3", firstSeed: "0", placement: ["0.5", "0.5", "1"], maxSeconds: "60" };
+  return { name: "", description: "", runs: [], follow: [], vary: [], seeds: "3", firstSeed: "0", placement: ["0.5", "0.5", "1"], maxSeconds: "60" };
 }
 
 export function sweepToForm(sweep: Sweep): SweepForm {
@@ -29,6 +31,7 @@ export function sweepToForm(sweep: Sweep): SweepForm {
     name: sweep.name,
     description: sweep.description ?? "",
     runs: [...sweep.runs],
+    follow: [...(sweep.follow ?? [])],
     vary: Object.entries(sweep.vary ?? {}).map(([key, values]) => ({ key, values: values.join(", ") })),
     seeds: String(sweep.seeds ?? 3),
     firstSeed: String(sweep.first_seed ?? 0),
@@ -48,6 +51,9 @@ export function formToSweep(form: SweepForm): { sweep: Sweep } | { error: string
   if (!name) return { error: "Give the sweep a name." };
   if (name.length > 80) return { error: "The name is too long (80 characters at most)." };
   if (form.runs.length === 0) return { error: "Pick at least one saved run." };
+  const files = form.follow.map(logName);
+  const twice = files.find((file, i) => files.indexOf(file) !== i);
+  if (twice !== undefined) return { error: `Two logs to replay are called ${twice}: each replay is named for its log's file, so pick one of them.` };
   const vary: Record<string, string[]> = {};
   for (const row of form.vary) {
     const key = row.key.trim();
@@ -75,6 +81,7 @@ export function formToSweep(form: SweepForm): { sweep: Sweep } | { error: string
     name,
     description: form.description.trim(),
     runs: [...form.runs],
+    ...(form.follow.length ? { follow: [...form.follow] } : {}),
     vary,
     seeds,
     first_seed: firstSeed,
@@ -103,14 +110,63 @@ export function variationsOf(sweep: Sweep): SweepVariation[] {
   return combos.map((env) => ({ label: variationLabel(env), env }));
 }
 
+/** How many trials a sweep makes: each run (once per log, when it replays logs), each
+ * variation, each seed. */
 export function trialCount(sweep: Sweep): number {
-  return sweep.runs.length * variationsOf(sweep).length * (sweep.seeds ?? 3);
+  return sweep.runs.length * Math.max(1, sweep.follow?.length ?? 0) * variationsOf(sweep).length * (sweep.seeds ?? 3);
+}
+
+function plural(n: number, noun: string): string {
+  return `${n} ${noun}${n === 1 ? "" : "s"}`;
+}
+
+/** How many trials a sweep makes, said: runs × logs (when it replays some) × variations × seeds. */
+export function countText(sweep: Sweep): string {
+  const variations = variationsOf(sweep).length;
+  const logs = sweep.follow?.length ?? 0;
+  const replays = logs ? ` × ${plural(logs, "log")}` : "";
+  return `${plural(sweep.runs.length, "run")}${replays} × ${plural(variations, "variation")} × ${plural(sweep.seeds ?? 3, "seed")} = ${plural(trialCount(sweep), "trial")}`;
 }
 
 /** The saved runs a sweep names that aren't saved (any more). */
 export function missingRuns(sweep: Sweep, configurations: RunConfiguration[]): string[] {
   const names = new Set(configurations.map((c) => c.name));
   return sweep.runs.filter((run) => !names.has(run));
+}
+
+/** A log's file name, which each replay of it is named for (`Replay: mcl_log1.1239e`). */
+export function logName(path: string): string {
+  return path.split("/").at(-1) ?? path;
+}
+
+/** A log a sweep replays that the list of logs to replay doesn't offer, as the list shows it: a
+ * recorded run's (from its card) by the run it's from; any other by its path, with why it isn't
+ * offered: the workspace has no such file, or a run can't follow it (`items`: the workspace's). */
+export function otherLog(path: string, items: readonly WorkspaceItem[], now = Date.now()): { label: string; problem: string | null } {
+  if (isRunFile(path)) return { label: runFileLabel(path, now), problem: null };
+  const there = items.some((item) => item.path === path);
+  return { label: path, problem: there ? "can't be followed" : "not found" };
+}
+
+/** The named saved runs that follow a log (their `follow`): a sweep of them can replay logs. */
+export function followers(runs: readonly string[], configurations: readonly RunConfiguration[]): string[] {
+  return runs.filter((name) => configurations.find((c) => c.name === name)?.follow);
+}
+
+/** The sweep's saved runs that replay whichever log they're given (their `follow` names none),
+ * while the sweep has no logs to give them: they couldn't start (vexsim's `waiting_for_logs`). */
+export function waitingForLogs(sweep: Sweep, configurations: readonly RunConfiguration[]): string[] {
+  if (sweep.follow?.length) return [];
+  return sweep.runs.filter((name) => {
+    const follow = configurations.find((c) => c.name === name)?.follow;
+    return !!follow && !follow.log;
+  });
+}
+
+/** What the page says of those runs, in place of the trial count. */
+export function waitingText(runs: readonly string[]): string {
+  const what = runs.length === 1 ? "replays whichever log it's given" : "replay whichever log they're given";
+  return `${runs.join(", ")} ${what}: pick the logs to replay.`;
 }
 
 /** The programs the named saved runs run, each once, in the runs' order, each with the robot

@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
-import { comboLabel, ecdfCharts, endingNotes, finalError, meanP95, optionsText, percent, summaryOf, xUnitOf } from "../bench";
+import { comboLabel, ecdfCharts, endingNotes, finalError, meanP95, optionsText, percent, stillPicked, summaryOf, xUnitOf } from "../bench";
 import { FileLink } from "../components/FileLink";
 import { JobLog, JobStatus, ProblemBox, ResultList } from "../components/JobPanel";
 import { LineChart } from "../components/LineChart";
@@ -17,7 +17,13 @@ type WatchWorstCase = (result: string, file: string, robot: string, field: strin
  * compares; how often each combination succeeds and how well, how its trials ended, and each
  * one's worst trial to watch on the field. The benchmarks run here are kept (and those run at a
  * terminal into the folder are listed); `vexsim bench compare` compares two of them. */
-export function BenchPage(props: { workspace: WorkspaceInfo | null; scenario: string; onScenario: (path: string) => void; onWorstCase: WatchWorstCase }) {
+export function BenchPage(props: {
+  workspace: WorkspaceInfo | null;
+  scenario: string;
+  rescans: number; // the folder was read again: so is the scenario
+  onScenario: (path: string) => void;
+  onWorstCase: WatchWorstCase;
+}) {
   const scenarios = useMemo(() => props.workspace?.items.filter((i) => i.kind === "scenario") ?? [], [props.workspace]);
   const path = props.scenario || scenarios[0]?.path || "";
   const { onScenario } = props;
@@ -84,27 +90,37 @@ export function BenchPage(props: { workspace: WorkspaceInfo | null; scenario: st
       .catch(() => {});
   }, [loadSaved, follow]);
 
+  // the scenario, read as it's picked, and again whenever the folder is (it, or its robot, may
+  // have been changed and saved, here or in another editor): what's on show stays meanwhile, and
+  // so does what's picked of it
+  const read = useRef<{ path: string; info: ScenarioInfo | null }>({ path: "", info: null });
+  const { rescans } = props;
   useEffect(() => {
     if (!path) return;
     let current = true;
-    setInfo(null);
-    setScenarioProblem(null);
+    const again = read.current.path === path;
+    if (!again) {
+      setInfo(null);
+      setScenarioProblem(null);
+    }
+    const show = (found: ScenarioInfo | null, problem: RunProblem | null) => {
+      const before = again ? read.current.info : null;
+      read.current = { path, info: found };
+      setInfo(found);
+      setScenarioProblem(problem);
+      if (!found) return;
+      setLocalizers((picked) => stillPicked(picked, before?.localizers ?? [], found.localizers));
+      const names = (of: ScenarioInfo | null) => of?.controllers.map((c) => c.name) ?? [];
+      setControllers((picked) => stillPicked(picked, names(before), names(found)));
+    };
     api
       .scenario(path)
-      .then((found) => {
-        if (!current) return;
-        if ("problem" in found) setScenarioProblem(found.problem);
-        else {
-          setInfo(found.ok);
-          setLocalizers(found.ok.localizers);
-          setControllers(found.ok.controllers.map((c) => c.name));
-        }
-      })
-      .catch((error: Error) => current && setScenarioProblem({ error: error.message, issues: [] }));
+      .then((found) => current && ("problem" in found ? show(null, found.problem) : show(found.ok, null)))
+      .catch((error: Error) => current && show(null, { error: error.message, issues: [] }));
     return () => {
       current = false;
     };
-  }, [path]);
+  }, [path, rescans]);
 
   const running = isActive(job.job?.state);
   const count = Math.floor(Number(seeds));

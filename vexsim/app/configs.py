@@ -1,10 +1,11 @@
-"""Robot and field configs as the browser's editors see them.
+"""Robot and field configs, and benchmark scenarios, as the browser's editors see them.
 
 The YAML text stays the source of truth. ``check_text`` validates it as it's typed and
 places each issue at its line; ``patch_text`` changes numbers in place, so a drag on the
 editor's diagram rewrites one number (or adds one missing key) and leaves the rest of the
 file, comments and layout included, exactly as it was. Both find their way through the
-document with PyYAML's node positions (``yaml.compose``).
+document with PyYAML's node positions (``yaml.compose``). ``new_scenario`` writes a scenario
+to start from.
 """
 
 from __future__ import annotations
@@ -12,6 +13,7 @@ from __future__ import annotations
 import codecs
 import hashlib
 import math
+import os
 import re
 import shutil
 from collections.abc import Callable, Mapping
@@ -22,11 +24,12 @@ from typing import Any, Literal
 import yaml
 from yaml.nodes import MappingNode, Node, ScalarNode, SequenceNode
 
+from vexsim.bench.scenario import Scenario
 from vexsim.config.field import FieldConfig
 from vexsim.config.issues import ConfigIssue
 from vexsim.config.robot import RobotConfig
 
-ConfigKind = Literal["robot", "field"]
+ConfigKind = Literal["robot", "field", "scenario"]
 Path_ = list[str | int]  # "drivetrain.wheels[2].pos_in" as ["drivetrain", "wheels", 2, "pos_in"]
 
 # a key, a list index, or a key with dots in it, quoted: overrides["wheel.omni.lateral_mu"]
@@ -61,7 +64,7 @@ class LocatedIssue:
 @dataclass
 class CheckedConfig:
     issues: list[LocatedIssue]
-    config: RobotConfig | FieldConfig | None  # None: it doesn't parse into the schema
+    config: RobotConfig | FieldConfig | Scenario | None  # None: it doesn't parse into the schema
     summary: list[str] = field(default_factory=list)  # as `vexsim validate-config` prints it
     places: dict[str, Span] = field(default_factory=dict)  # where each drawn item is written
 
@@ -190,7 +193,8 @@ def locate(root: Node | None, location: str, text: str, exact: bool = False) -> 
 
 
 def kind_of(text: str) -> ConfigKind | None:
-    """Robot or field, by its keys (as the workspace tells them apart); None if neither."""
+    """Robot, field or benchmark scenario, by its keys (as the workspace tells them apart);
+    None if none of them."""
     try:
         data = yaml.load(text, Loader=yaml.SafeLoader)
     except yaml.YAMLError:
@@ -200,24 +204,33 @@ def kind_of(text: str) -> ConfigKind | None:
     # unreadable: guess from its top-level keys, so it can be opened and fixed
     if re.search(r"^(drivetrain|body)\s*:", text, re.MULTILINE):
         return "robot"
+    if all(re.search(rf"^{key}\s*:", text, re.MULTILINE) for key in ("task", "robot")):
+        return "scenario"
     if re.search(r"^(size_in|elements)\s*:", text, re.MULTILINE):
         return "field"
     return None
 
 
 def kind_of_keys(data: Mapping) -> ConfigKind | None:
-    """Robot or field, by a config's top-level keys: a drivetrain or a body makes it a robot
-    (one whose drivetrain is misspelled is still one, to fix), a size or elements a field."""
+    """Robot, field or benchmark scenario, by a config's top-level keys: a drivetrain or a body
+    makes it a robot (one whose drivetrain is misspelled is still one, to fix), a task and a
+    robot a scenario, a size or elements a field."""
     if "drivetrain" in data or "body" in data:
         return "robot"
+    if "task" in data and "robot" in data:
+        return "scenario"
     if "size_in" in data or "elements" in data:
         return "field"
     return None
 
 
-def check_text(text: str, kind: ConfigKind) -> CheckedConfig:
-    """Validate a config's text as ``vexsim validate-config`` would, with each issue at its
-    place in the text."""
+def check_text(
+    text: str, kind: ConfigKind, folder: Path | None = None, workspace: Path | None = None
+) -> CheckedConfig:
+    """Validate a config's text as ``vexsim validate-config`` would (a scenario as ``vexsim
+    bench`` loads it), with each issue at its place in the text. ``folder``: the file's, which
+    a scenario's robot and field are found from (none: they aren't looked for); only those in
+    ``workspace`` are looked at."""
     from vexsim.config.loader import validate_field, validate_robot
     from vexsim.config.summary import field_summary, robot_summary
     from vexsim.config.yaml_io import parse_yaml
@@ -241,6 +254,8 @@ def check_text(text: str, kind: ConfigKind) -> CheckedConfig:
     if not isinstance(data, Mapping):
         message = "the top level of the file must be a mapping of keys"
         return CheckedConfig([LocatedIssue("error", "", message, None)], None)
+    if kind == "scenario":
+        return _scenario_checked(data, root, text, folder, workspace)
 
     report = validate_robot(data) if kind == "robot" else validate_field(data)
     issues = [_located(issue, root, text) for issue in report.issues]
@@ -264,6 +279,233 @@ def _located(issue: ConfigIssue, root: Node | None, text: str) -> LocatedIssue:
     return LocatedIssue(
         issue.severity, issue.location, issue.message, locate(root, issue.location, text)
     )
+
+
+# --- benchmark scenarios -----------------------------------------------------------------------
+
+
+def _scenario_checked(
+    data: Mapping, root: Node | None, text: str, folder: Path | None, workspace: Path | None
+) -> CheckedConfig:
+    """A scenario checked as ``vexsim bench`` loads it (``bench.scenario.validate_scenario``,
+    and its robot and field, found from ``folder``), each issue where it's written."""
+    from vexsim.bench.scenario import validate_scenario
+
+    report = validate_scenario(data)
+    found = list(report.issues)
+    if folder is not None:
+        found += _scenario_files(data, folder, workspace)
+    issues = [
+        _located(ConfigIssue(i.severity, _untagged(i.location), i.message), root, text)
+        for i in found
+    ]
+    if report.config is None:
+        return CheckedConfig(issues, None)
+    return CheckedConfig(issues, report.config, scenario_summary(report.config))
+
+
+def _scenario_files(data: Mapping, folder: Path, workspace: Path | None) -> list[ConfigIssue]:
+    """A scenario's robot and field, found from its ``folder`` as ``vexsim bench`` finds them
+    (``LoadedScenario.path``): an error for one that isn't there, or doesn't load as what it's
+    named for. One outside ``workspace`` isn't looked at (a warning says so)."""
+    from vexsim.config.loader import validate_field, validate_robot
+
+    inside = None if workspace is None else workspace.resolve()
+    issues = []
+    for key, validate in (("robot", validate_robot), ("field", validate_field)):
+        written = data.get(key)
+        if not isinstance(written, str):
+            continue  # none, or not a path: the scenario's own check says so
+        try:
+            path = (folder / written).resolve()
+        except (OSError, ValueError):  # a name no file can have
+            path = None
+        if path is not None and inside is not None and inside not in (path, *path.parents):
+            message = f"{written} is outside the workspace: not checked here"
+            issues.append(ConfigIssue("warning", key, message))
+        elif path is None or not path.is_file():
+            message = f"{written} isn't there (paths are from the scenario's folder)"
+            issues.append(ConfigIssue("error", key, message))
+        elif errors := validate(path).errors:
+            where = f"{errors[0].location}: " if errors[0].location else ""
+            more = f" (and {len(errors) - 1} more)" if len(errors) > 1 else ""
+            message = f"{written} isn't a {key} config that loads: {where}{errors[0].message}"
+            issues.append(ConfigIssue("error", key, message + more))
+    return issues
+
+
+def _tags() -> set[str]:
+    """The words a scenario's task and disturbances are told apart by (their ``type``)."""
+    from typing import get_args
+
+    from vexsim.bench.scenario import Disturbance, Task
+
+    members = [m for union in (Task, Disturbance) for m in get_args(get_args(union)[0])]
+    return {get_args(m.model_fields["type"].annotation)[0] for m in members}
+
+
+_TAGGED = re.compile(r"^(task|disturbances\[\d+\])\.(\w+)(?=\.|$)")
+
+
+def _untagged(location: str) -> str:
+    """A scenario's issue's place as the file has it: a task's or a disturbance's ``type``
+    comes in the checker's path (task.move_to_point.x), not in the file (task.x)."""
+    found = _TAGGED.match(location)
+    if found is None or found.group(2) not in _tags():
+        return location
+    return found.group(1) + location[found.end() :]
+
+
+def scenario_summary(s: Scenario) -> list[str]:
+    """What a scenario runs, in a few lines (as the Bench page describes it)."""
+    import html
+
+    from vexsim.app.benchmarks import describe_randomized
+    from vexsim.bench.report import describe_disturbance, describe_task
+    from vexsim.bench.scenario import CONTROLLER_KINDS
+
+    start = s.start
+    lines = [
+        s.name,
+        f"task: {html.unescape(describe_task(s.task))}",
+        f"robot: {s.robot}" + (f", on {s.field}" if s.field else ""),
+        f"start: ({start.x:g}, {start.y:g}) facing {start.heading:g}°; "
+        f"{s.time_limit_s:g} s a trial"
+        + (f"; {s.noise} noise" if s.noise else "")
+        + (f"; battery at {s.battery_soc:.0%}" if s.battery_soc != 1 else ""),
+    ]
+    lines += [f"disturbance: {html.unescape(describe_disturbance(d))}" for d in s.disturbances]
+    lines += [f"each seed varies {what}" for what in describe_randomized(s)]
+    lines.append(f"localizers: {', '.join(s.localizers)}")
+    default = CONTROLLER_KINDS[s.task.type][0]
+    controllers = s.controllers or ()
+    named = [f"{c.name} ({c.kind or default})" for c in controllers] or [f"{default} (default)"]
+    lines.append(f"controllers: {', '.join(named)}")
+    return lines
+
+
+TASK_STARTS: dict[str, tuple[str, list[str]]] = {
+    # each task type: its task, as a scenario to start from has it, and its controllers
+    "move_to_point": (
+        "task: {type: move_to_point, x: 24, y: 24, forwards: true, tolerance_in: 1.5}",
+        ["{name: move to point, kind: move_to_point}"],
+    ),
+    "move_to_pose": (
+        "task: {type: move_to_pose, x: 24, y: 24, heading: 90, tolerance_in: 2, "
+        "heading_tolerance_deg: 3}",
+        ["{name: boomerang, kind: boomerang}"],
+    ),
+    "turn_to_heading": (
+        "task: {type: turn_to_heading, heading: 90, heading_tolerance_deg: 2}",
+        ["{name: turn PID, kind: turn_pid}"],
+    ),
+    "drive": (
+        "task: {type: drive, distance_in: 36, tolerance_in: 1}",
+        [
+            "{name: trapezoid profile, kind: profiled_trapezoid}",
+            "{name: S-curve profile, kind: profiled_scurve}",
+        ],
+    ),
+    "follow": (
+        "task:\n  type: follow\n  waypoints: [[0, 0], [24, 12], [48, 12]]\n  tolerance_in: 2",
+        ["{name: pure pursuit, kind: pure_pursuit}", "{name: RAMSETE, kind: ramsete}"],
+    ),
+}
+
+SCENARIO_START = """\
+# A benchmark scenario: run it with `vexsim bench {file} --seeds 20`, or on the app's Bench
+# page. Paths are from this file's folder; poses are inches and degrees counter-clockwise.
+version: 1
+name: {name}
+description: ""
+robot: {robot}
+{field}start: {{x: 0, y: 0, heading: 0}}
+noise: default                  # every sensor's preset: ideal, default or harsh
+battery_soc: 1.0                # the battery's charge as a trial starts
+time_limit_s: 6                 # a trial's
+settle_window_s: 0.5            # how long it's watched after its controller finishes
+# the task, one of:
+#   move_to_point: x, y, forwards, tolerance_in
+#   move_to_pose: x, y, heading, tolerance_in, heading_tolerance_deg
+#   turn_to_heading: heading, heading_tolerance_deg
+#   drive: distance_in, tolerance_in
+#   follow: waypoints, tolerance_in (at the end)
+{task}
+# what goes wrong, at a time in the trial, as many as you like:
+#   - {{type: push, at_s: 1.0, duration_s: 0.3, force_n: [0, 25]}}  another robot shoves it
+#   - {{type: imu_bias_step, at_s: 1.0, deg_per_s: 0.5}}  every IMU's gyro bias jumps (or port's)
+#   - {{type: tracking_wheel_liftoff, at_s: 1.0, duration_s: 0.2, port: 7}}  it stops counting
+disturbances: []
+randomize:                      # what each seed varies
+  start_xy_in: 0.5              # where the robot really starts: standard deviations
+  start_heading_deg: 1.0
+  # battery_soc: [0.6, 1.0]     # the battery's charge: a range
+  # params:                     # any override key of the robot: a range
+  #   wheel.omni.lateral_mu: [0.15, 0.25]
+localizers: [all]               # the robot's baselines by name ("tracking wheels + IMU"), or all
+# the controllers to compare, each {{name, kind, options: {{...}}}}: a built-in kind of the
+# task's (move_to_point: move_to_point; move_to_pose: boomerang; turn_to_heading: turn_pid;
+# drive: profiled_trapezoid, profiled_scurve; follow: pure_pursuit, ramsete, vexsim_motions),
+# file.py:factory, or {{kind: pros, project: ../my_project}}, whose code reads each option
+# with task.option(name, fallback)
+controllers:
+{controllers}
+"""
+
+
+def scenario_text(name: str, robot: str, field: str | None, task: str, file: str) -> str:
+    """A scenario to start from: ``task`` (a task type) for ``robot`` on ``field`` (paths
+    from the scenario's folder), with its built-in controllers, and what a scenario can hold
+    written beside it; ``file``: the scenario as `vexsim bench` takes it."""
+    if task not in TASK_STARTS:
+        raise PatchError(f"there's no task {task!r} (tasks: {', '.join(TASK_STARTS)})")
+    written, controllers = TASK_STARTS[task]
+    return SCENARIO_START.format(
+        file=file,
+        name=_scalar(name),
+        robot=_scalar(robot),
+        field=f"field: {_scalar(field)}\n" if field else "",
+        task=written,
+        controllers="\n".join(f"  - {c}" for c in controllers),
+    )
+
+
+def _scalar(value: str) -> str:
+    """A string as YAML reads it back the same, on one line."""
+    text = yaml.safe_dump(value, allow_unicode=True, width=1000)
+    return text.removesuffix("\n...\n").rstrip("\n")
+
+
+def new_scenario(
+    path: Path, name: str, robot: Path, field: Path | None, task: str, shown: str = ""
+) -> str:
+    """Write a scenario to start from at ``path`` (never over a file; ``shown``: as the
+    workspace names it): ``task`` for the robot config ``robot`` on ``field``, each named
+    from the scenario's folder. Returns its text."""
+    if path.suffix.lower() not in (".yaml", ".yml"):
+        raise PatchError(f"{path.name} isn't a YAML file name (it should end in .yaml)")
+    for config, wanted in ((robot, "robot"), (field, "field")):
+        if config is None:
+            continue
+        try:
+            found = kind_of(config.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError):
+            raise PatchError(f"{config.name} isn't there") from None
+        if found != wanted:
+            raise PatchError(f"{config.name} isn't a {wanted} config")
+
+    def beside(config: Path) -> str:  # from the scenario's folder, with /
+        return Path(os.path.relpath(config.resolve(), path.parent.resolve())).as_posix()
+
+    fielded = beside(field) if field else None
+    text = scenario_text(name, beside(robot), fielded, task, shown or path.name)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        with path.open("x", encoding="utf-8", newline="\n") as file:
+            file.write(text)
+    except FileExistsError:
+        raise PatchError(f"{path.name} is already there: pick another name") from None
+    return text
 
 
 # --- changing numbers in place ---------------------------------------------------------------

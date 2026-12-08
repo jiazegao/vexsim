@@ -235,3 +235,10 @@ export function seedsText(c: BenchComparison): string {
 export function comparisonsJson(comparisons: BenchComparison[]): string {
   return `${JSON.stringify(comparisons, null, 2)}\n`;
 }
+
+/** What's picked of a scenario's localizers (or controllers) when it's read again (it, or its
+ * robot, was changed): those picked before that it still has, and any it didn't have before,
+ * as all of a scenario's are when it's first read. */
+export function stillPicked(picked: readonly string[], before: readonly string[], now: readonly string[]): string[] {
+  return now.filter((name) => picked.includes(name) || !before.includes(name));
+}

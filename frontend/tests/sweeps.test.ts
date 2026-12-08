@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import type { RunConfiguration, Spread, StepSummary, Sweep, SweepSummary, SweepTrial } from "../src/protocol";
-import { emptyForm, endedWell, formToSweep, missingRuns, programRuns, rankColumn, valuesHint, resultsText, runsWithSteps, seedsOf, spreadText, stepBelieved, stepNotes, stepOff, stepRows, sweepTable, sweepToForm, traceCharts, trialCount, trialName, variationLabel, variationsOf } from "../src/sweeps";
+import type { RunConfiguration, Spread, StepSummary, Sweep, SweepSummary, SweepTrial, WorkspaceItem } from "../src/protocol";
+import { runFileLabel } from "../src/runfiles";
+import { countText, emptyForm, endedWell, followers, formToSweep, logName, missingRuns, otherLog, programRuns, rankColumn, valuesHint, resultsText, runsWithSteps, seedsOf, spreadText, stepBelieved, stepNotes, stepOff, stepRows, sweepTable, sweepToForm, traceCharts, trialCount, trialName, variationLabel, variationsOf, waitingForLogs, waitingText } from "../src/sweeps";
 
 const SWEEP: Sweep = {
   name: "1239E: localization",
@@ -71,6 +72,60 @@ describe("a sweep's form", () => {
     expect(trialCount(SWEEP)).toBe(2 * 2 * 3);
     const saved = [{ name: "1239E: Left 40", robot: "r.yaml" }] as RunConfiguration[];
     expect(missingRuns(SWEEP, saved)).toEqual(["1239E: Right 40"]);
+  });
+});
+
+describe("a sweep that replays logs", () => {
+  const LOGS = ["logs/mcl_log1.1239e", ".vexsim/runs/20261207-101500-ab12/sd/mcl_log2.1239e"];
+  const saved: RunConfiguration[] = [
+    { name: "Replay", robot: "r.yaml", program: "tank.py", follow: { sticks: "tank", curve: null } }, // whichever log it's given
+    { name: "Left log", robot: "r.yaml", program: "tank.py", follow: { log: "logs/left.csv" } }, // its own
+    { name: "Auton", robot: "r.yaml", program: "tank.py" },
+  ];
+
+  it("keeps its logs, and runs each run once per log", () => {
+    const sweep: Sweep = { ...SWEEP, runs: ["Replay"], follow: LOGS };
+    const form = sweepToForm(sweep);
+    expect(form.follow).toEqual(LOGS);
+    expect(formToSweep(form)).toEqual({ sweep });
+    expect(formToSweep(emptyForm())).toEqual({ error: "Give the sweep a name." });
+    expect("follow" in (formToSweep(sweepToForm(SWEEP)) as { sweep: Sweep }).sweep).toBe(false); // none, none sent
+    expect(trialCount(sweep)).toBe(1 * 2 * 2 * 3);
+    expect(countText(sweep)).toBe("1 run × 2 logs × 2 variations × 3 seeds = 12 trials");
+    expect(countText({ ...sweep, follow: [LOGS[0]] })).toBe("1 run × 1 log × 2 variations × 3 seeds = 6 trials");
+    expect(countText(SWEEP)).toBe("2 runs × 2 variations × 3 seeds = 12 trials"); // no logs: as it was
+    expect("sweep" in formToSweep({ ...form, seeds: "1000" })).toBe(true); // 4000 trials
+    expect(formToSweep({ ...form, seeds: "1000", follow: [...LOGS, "logs/c.csv"] })).toEqual({ error: "That's 6000 trials; a sweep runs at most 5000." });
+  });
+
+  it("names each replay for its log's file, so two logs of one name can't both be replayed", () => {
+    expect(LOGS.map(logName)).toEqual(["mcl_log1.1239e", "mcl_log2.1239e"]);
+    const twice = formToSweep({ ...sweepToForm(SWEEP), follow: ["logs/a/mcl_log1.1239e", "logs/b/mcl_log1.1239e"] });
+    expect(twice).toEqual({ error: "Two logs to replay are called mcl_log1.1239e: each replay is named for its log's file, so pick one of them." });
+  });
+
+  it("offers logs for the runs that follow one, and says when one is waiting for them", () => {
+    expect(followers(["Auton", "Replay", "Left log", "Gone"], saved)).toEqual(["Replay", "Left log"]);
+    const sweep: Sweep = { ...SWEEP, runs: ["Auton", "Replay", "Left log"] };
+    expect(waitingForLogs(sweep, saved)).toEqual(["Replay"]); // the one with a log of its own can run
+    expect(waitingForLogs({ ...sweep, follow: [LOGS[0]] }, saved)).toEqual([]);
+    expect(waitingForLogs({ ...sweep, runs: ["Auton"] }, saved)).toEqual([]);
+    expect(waitingText(["Replay"])).toBe("Replay replays whichever log it's given: pick the logs to replay.");
+    expect(waitingText(["A", "B"])).toBe("A, B replay whichever log they're given: pick the logs to replay.");
+  });
+
+  it("shows a log it keeps that the list doesn't offer: a recorded run's by its run, any other by why", () => {
+    const items = [
+      { kind: "robotlog", path: "logs/routine.csv", name: "routine.csv", detail: "robot log", followable: false }, // its code logged no pose
+      { kind: "robot", path: "robots/r.yaml", name: "r.yaml", detail: "" },
+    ] as WorkspaceItem[];
+    const now = new Date(2026, 11, 7, 18, 0, 0).getTime();
+    expect(otherLog(LOGS[1], items, now)).toEqual({ label: runFileLabel(LOGS[1], now), problem: null }); // its run's card's (the list doesn't scan runs)
+    expect(otherLog(LOGS[1], items, now).label).toMatch(/^mcl_log2\.1239e \(the run at /);
+    expect(otherLog("logs/routine.csv", items)).toEqual({ label: "logs/routine.csv", problem: "can't be followed" });
+    expect(otherLog("robots/r.yaml", items)).toEqual({ label: "robots/r.yaml", problem: "can't be followed" });
+    expect(otherLog("logs/gone.1239e", items)).toEqual({ label: "logs/gone.1239e", problem: "not found" });
+    expect(otherLog(".vexsim/runs/not-a-run.csv", items)).toEqual({ label: ".vexsim/runs/not-a-run.csv", problem: null }); // a run's, by the path it has
   });
 });
 

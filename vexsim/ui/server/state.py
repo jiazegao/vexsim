@@ -27,7 +27,7 @@ from vexsim.app.runspec import (
     check,
 )
 from vexsim.app.session import Session
-from vexsim.app.sweeps import expand
+from vexsim.app.sweeps import as_run, expand, replay_seconds
 from vexsim.app.workspace import Workspace
 from vexsim.ui.protocol import AppInfo, StartSession
 from vexsim.ui.server.hub import Hub
@@ -299,10 +299,19 @@ class UIServer:
             )
             return self.jobs.submit(kind, params, title=f"Calibrate: {log.name}")
         if kind == "sweep":
-            expand(request.sweep, read_configurations(ws.root))  # fails early on a bad one
+            sweep = request.sweep
+            for log in sweep.follow:  # logs to replay: the workspace's, or a recorded run's
+                if not ws.path(log, run_file=True).is_file():
+                    raise ValueError(f"{log} doesn't exist")
+            if sweep.follow:  # each replay to its log's end, however short the limit
+                seconds = replay_seconds(list(sweep.follow), sweep.max_seconds, ws.root)
+                sweep = sweep.model_copy(update={"max_seconds": seconds})
+            # fails early on a bad one; the page names the trials as the runs it runs
+            runs, configurations = as_run(sweep, read_configurations(ws.root), ws.root)
+            expand(runs, configurations)
             store = results.results_root(ws.root, "sweeps")
-            params.update(root=root, results=str(store))
-            return self.jobs.submit(kind, params, title=f"Sweep: {request.sweep.name}")
+            params.update(sweep=sweep.model_dump(), runs=runs.runs, root=root, results=str(store))
+            return self.jobs.submit(kind, params, title=f"Sweep: {sweep.name}")
         if kind == "route":
             route = ws.path(request.route)
             if not route.is_file():

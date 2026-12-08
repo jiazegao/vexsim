@@ -19,21 +19,24 @@ from vexsim.app.sweeps import (
     PLACEMENT_STREAM,
     Sweep,
     SweepError,
+    as_run,
     expand,
     label,
     measure,
     rank,
     ranking_lines,
     read_sweeps,
+    replay_seconds,
     replays,
     run_trial,
     summarize,
     summary_lines,
+    trial_count,
     variations,
+    waiting_for_logs,
     write_sweeps,
 )
 from vexsim.cli import main
-from vexsim.cli.sweeps import replay_seconds
 from vexsim.ui.protocol import (
     BenchResult,
     CalibrationResult,
@@ -444,6 +447,140 @@ def test_a_sweep_replays_logs_through_its_runs(tmp_path, in_cache, capsys):
     # each ended with its log: the quick one drove 60 in and took 3.9 s, the slow one 21.6 in
     assert by_log["mcl_log1.1239e"].end[0] == pytest.approx(40, abs=2.5)
     assert by_log["mcl_log2.1239e"].end[0] == pytest.approx(1.6, abs=2.5)
+
+
+REPLAY_RUNS = (
+    "version: 1\nconfigurations:\n  - name: Replay\n    robot: robot.yaml\n"
+    "    program: tank.py\n    mode: driver\n    follow: {}\n"
+    "  - name: Drive\n    robot: robot.yaml\n    program: tank.py\n    mode: driver\n"
+)
+
+
+def replay_workspace(folder: Path) -> Path:
+    """A workspace with a run that replays whichever log it's given ("Replay", a tank drive)
+    and two MCL logs, a quick one and a slow one (3.9 s and 2.67 s)."""
+    from tests.test_mcllog import follow_workspace, log_text, straight
+
+    folder.mkdir()
+    follow_workspace(folder, straight())  # logs/mcl_log1.1239e, at 20 in/s
+    slow = log_text(straight(n=60, speed_in_s=12.0))
+    (folder / "logs" / "mcl_log2.1239e").write_text(slow, encoding="utf-8")
+    (folder / ".vexsim").mkdir()
+    (folder / ".vexsim" / "launch.yaml").write_text(REPLAY_RUNS, encoding="utf-8")
+    return folder
+
+
+def test_a_saved_sweep_keeps_its_logs_to_replay(tmp_path):
+    """A sweep's logs (``follow``) are saved with it, multiply its trials, and make each of
+    its runs once per log; a run that replays whichever log it's given, in a sweep with none,
+    says so before anything runs."""
+    folder = replay_workspace(tmp_path / "ws")
+    runs = read_configurations(folder)
+    logs = ["logs/mcl_log1.1239e", "logs/mcl_log2.1239e"]
+    sweep = Sweep(name="Lag", runs=["Replay"], follow=logs, vary={"LAG": ["0", "20"]}, seeds=2)
+    path = write_sweeps(folder, [sweep, Sweep(name="Plain", runs=["Drive"])])
+    text = path.read_text(encoding="utf-8")
+    assert "    follow:\n      - logs/mcl_log1.1239e\n      - logs/mcl_log2.1239e\n" in text
+    assert "follow" not in text.split("name: Plain")[1]  # none, none written
+    assert read_sweeps(folder)[0] == sweep
+    assert trial_count(sweep) == 1 * 2 * 2 * 2 and trial_count(read_sweeps(folder)[1]) == 3
+
+    replayed, derived = as_run(sweep, runs, folder)  # paths from the workspace, as saved
+    assert replayed.runs == ["Replay: mcl_log1.1239e", "Replay: mcl_log2.1239e"]
+    assert replayed.follow == [] and [c.follow.log for c in derived] == logs
+    assert len(expand(replayed, derived)) == trial_count(sweep)
+    assert as_run(Sweep(name="s", runs=["Drive"]), runs, folder)[1] == runs  # nothing to replay
+
+    waiting = Sweep(name="s", runs=["Drive", "Replay"])
+    assert waiting_for_logs(waiting, runs) == ["Replay"]
+    assert waiting_for_logs(waiting.model_copy(update={"follow": logs}), runs) == []
+    with pytest.raises(SweepError, match="'Replay' replays whichever log it's given: give the"):
+        as_run(waiting, runs, folder)
+    # a trial's time limit covers the longest log, from the workspace too
+    assert replay_seconds(logs, 5.0, folder) == 14.0 and replay_seconds(logs, 90, folder) == 90.0
+
+
+def test_the_app_replays_logs_as_the_command_does(tmp_path, capsys):
+    """A sweep over two logs started from the page (``SweepJob``, its logs checked and its
+    time limit raised to cover the longest) ranks its variations as `vexsim sweep --follow`
+    does; its trials are named for their run and log, live and kept, and it keeps result.json,
+    trials.csv and steps.csv; and `vexsim sweep NAME` replays the logs the sweep saved."""
+    pytest.importorskip("fastapi")
+    from fastapi.testclient import TestClient
+
+    from vexsim.ui.server import create_app
+
+    folder = replay_workspace(tmp_path / "ws")
+    logs = ["logs/mcl_log1.1239e", "logs/mcl_log2.1239e"]
+    vary = {"NOTHING": ["a", "b"]}
+    sweep = {"name": "Replays", "runs": ["Replay"], "follow": logs, "vary": vary, "seeds": 1}
+    sweep["max_seconds"] = 5  # shorter than the quick log and initialize: raised to 14 s
+    out = tmp_path / "kept"
+    args = ["sweep", "--root", str(folder), "--runs", "Replay", "--vary", "NOTHING=a,b"]
+    args += ["--seeds", "1", "--workers", "1", "--out", str(out)]
+    assert main([*args, "--follow", *(str(folder / log) for log in logs)]) == 0
+    (kept,) = results.list_results(out)
+    command = SweepResult.model_validate(results.read_result(out, kept["id"]))
+    # saved with its logs, it replays them from a terminal too (before the server's threads)
+    write_sweeps(folder, [Sweep.model_validate(sweep)])
+    capsys.readouterr()
+    assert main(["sweep", "--root", str(folder), "--list"]) == 0
+    assert "Replays: 4 trials, replaying 2 logs" in capsys.readouterr().out
+    again = ["sweep", "--root", str(folder), "Replays", "--workers", "1", "--out", str(out)]
+    assert main(again) == 0
+    assert "Replay: mcl_log2.1239e, b: 1 trial" in capsys.readouterr().out
+    assert main([*again, "--follow", str(folder / logs[1])]) == 0  # in place of the saved ones
+    printed = capsys.readouterr().out
+    assert "Replay: mcl_log2.1239e, a: 1 trial" in printed and "mcl_log1" not in printed
+
+    app = create_app(
+        folder, token=TOKEN, port=8642, hosts={"testserver"}, origins={"http://testserver"}
+    )
+    with TestClient(app) as client:
+        client.headers["authorization"] = f"Bearer {TOKEN}"
+        job = finished(client, {"kind": "sweep", "sweep": sweep, "workers": 1})
+        assert job["state"] == "succeeded", job["error"]
+        names = ["Replay: mcl_log1.1239e", "Replay: mcl_log2.1239e"]
+        assert job["params"]["runs"] == names  # what the page names the trials as they come
+        assert job["params"]["sweep"]["max_seconds"] == 14 and job["params"]["sweep"]["follow"]
+        assert sorted({item["run"] for item in job["items"]}) == names
+        result_id = job["result"]["id"]
+        app_result = SweepResult.model_validate(
+            client.get(f"/api/results/sweeps/{result_id}").json()
+        )
+        assert app_result.sweep.runs == names and app_result.sweep.max_seconds == 14
+        assert [t.spec.follow.log for t in app_result.trials] == [logs[0], logs[0], *logs[1:] * 2]
+        # ranked as the command ranks them, over both logs
+        assert [r.variation for r in app_result.ranking] == [r.variation for r in command.ranking]
+        for mine, theirs in zip(app_result.ranking, command.ranking, strict=True):
+            assert mine.runs == theirs.runs == 2 and mine.trials == 2
+            assert mine.mean_in == pytest.approx(theirs.mean_in)
+            assert mine.final_in == pytest.approx(theirs.final_in)
+        for name in app_result.files + ["result.json"]:  # what the result's page links
+            got = client.get(f"/api/results/sweeps/{result_id}/files/{name}")
+            assert got.status_code == 200 and got.content
+        # each trial runs again on the field, its log the workspace's
+        trial = app_result.trials[0]
+        watched = client.post("/api/sessions", json={"spec": trial.spec.model_dump()})
+        assert watched.status_code == 200, watched.text
+        client.delete(f"/api/sessions/{watched.json()['id']}")
+
+        def refused(**change) -> str:
+            started = client.post("/api/jobs", json={"kind": "sweep", "sweep": {**sweep, **change}})
+            assert started.status_code == 422
+            return started.json()["detail"]
+
+        assert "outside the workspace" in refused(follow=["../elsewhere.1239e"])
+        assert refused(follow=["logs/gone.1239e"]) == "logs/gone.1239e doesn't exist"
+        assert "robot.yaml" in refused(follow=["robot.yaml"])  # not a log
+        assert "same file name" in refused(follow=[logs[0], f"./{logs[0]}"])
+        assert "replays whichever log it's given" in refused(follow=[])
+
+        # the page keeps a sweep's logs with it
+        assert client.get("/api/sweeps").json()["sweeps"][0]["follow"] == logs
+        second = {**sweep, "name": "Quick one", "follow": logs[1:]}
+        put = client.put("/api/sweeps", json={"sweeps": [sweep, second]}).json()
+        assert [s["follow"] for s in put["sweeps"]] == [logs, logs[1:]]
 
 
 def test_a_sweep_runs_as_a_job_and_keeps_its_trials():

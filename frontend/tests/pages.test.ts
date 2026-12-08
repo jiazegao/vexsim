@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { driftPaths, isDifferential, motorCharts, odometryCharts, odometryPaths, parseFrictions } from "../src/analysis";
-import { comboLabel, ecdfCharts, finalError, meanP95, percent, xUnitOf } from "../src/bench";
+import { comboLabel, ecdfCharts, finalError, meanP95, percent, stillPicked, xUnitOf } from "../src/bench";
 import { calibrationCharts, uncertainty } from "../src/calibration";
 import type { BenchResult, CalibrationResult, Drift, MotorCurves, Odometry, WorkspaceItem } from "../src/protocol";
 
@@ -120,6 +120,16 @@ describe("the Bench page", () => {
     // a drive to a pose has both, and is still measured by where it ends
     const pose = { ...turn, scenario: { tolerance_in: 2 } } as unknown as BenchResult;
     expect(finalError(pose).key).toBe("final_error_in");
+  });
+
+  it("keeps what's picked of a scenario read again, and picks what it didn't have before", () => {
+    const before = ["turn PID", "boomerang", "pure pursuit"];
+    const picked = ["turn PID", "pure pursuit"]; // the boomerang left out
+    // renamed (turn PID), still there (boomerang, pure pursuit), new (RAMSETE)
+    const now = ["turn PID at 9 V", "boomerang", "pure pursuit", "RAMSETE"];
+    expect(stillPicked(picked, before, now)).toEqual(["turn PID at 9 V", "pure pursuit", "RAMSETE"]);
+    expect(stillPicked(picked, before, ["boomerang"])).toEqual([]); // nothing picked of it any more
+    expect(stillPicked([], [], now)).toEqual(now); // a scenario read for the first time: all of it
   });
 });
 

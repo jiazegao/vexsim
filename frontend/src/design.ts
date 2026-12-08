@@ -30,15 +30,15 @@ export function fileStem(name: string, fallback = "robot"): string {
 }
 
 /** Where new robots go: the folder that has the most robot configs already (the nearer the
- * top, the better, then by name), or `robots` in a workspace that has none. */
-export function robotFolder(robots: readonly string[]): string {
+ * top, the better, then by name), or `robots` (`otherwise`) in a workspace that has none. */
+export function robotFolder(robots: readonly string[], otherwise = "robots"): string {
   const counts = new Map<string, number>();
   for (const path of robots) {
     const folder = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
     counts.set(folder, (counts.get(folder) ?? 0) + 1);
   }
   const ranked = [...counts].sort(([a, n], [b, m]) => m - n || a.split("/").length - b.split("/").length || a.localeCompare(b));
-  return ranked.length ? ranked[0][0] : "robots";
+  return ranked.length ? ranked[0][0] : otherwise;
 }
 
 /** A path for a new robot named `name`, in `folder`, that no file in `taken` has (`fallback`

@@ -26,7 +26,7 @@ export const ON_SAVE_KEY = "vexsim.runOnSave";
 export const ROBOT_LOG_KEY = "vexsim.robotLog"; // each run logs its robot's sensors
 export const FIRST_RUN_KEY = "vexsim.firstRun:"; // and the folder: its "Start here" was put away
 export const STARTABLE: readonly string[] = ["running", "paused", "finished", "error", "stopped"]; // Restart can start it again
-export const EDITED: readonly string[] = ["robot", "field", "invalid"]; // what opens in the config editor
+export const EDITED: readonly string[] = ["robot", "field", "scenario", "invalid"]; // what opens in the config editor
 export const BUSY: readonly string[] = ["building", "starting", "running", "paused"]; // the run is on the field
 export const SEEK_S = 0.5; // the arrow keys move a recorded run this far (Shift: ten times)
 
