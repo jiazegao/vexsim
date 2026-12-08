@@ -81,3 +81,9 @@ export function driveValues(section: string): Record<string, number> | null {
   }
   return Object.keys(values).length ? values : null;
 }
+
+/** Whether `text` names a serial port as the PROS CLI takes one (`pros terminal PORT`), as the
+ * server checks it: COM5 (Windows), /dev/ttyACM0 (Linux), /dev/cu.usbmodem1101 (macOS). */
+export function isSerialPort(text: string): boolean {
+  return /^(COM[0-9]{1,3}|\/dev\/(tty|cu)[A-Za-z0-9._-]{1,64})$/.test(text);
+}

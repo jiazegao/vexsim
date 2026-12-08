@@ -247,6 +247,7 @@ export interface CalibrationPracticeJob {
 export interface CalibrationUsbJob {
   kind: "calibration_usb";
   session: string;
+  port?: string | null;
 }
 
 /** Fit a calibration session (`vexsim calibrate ROBOT SESSION`): its report, and report/report.json for the page (`SessionReport`). */

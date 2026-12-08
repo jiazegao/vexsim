@@ -279,6 +279,19 @@ def test_listening_over_usb_stops_when_asked_and_keeps_its_logs(tmp_path):
     assert [r.test for r in Session.open(tmp_path / "s").runs] == ["straight"]
 
 
+def test_listening_over_usb_names_the_port_asked_for(tmp_path, monkeypatch):
+    """`pros terminal PORT`: the port one argument after the PROS CLI's terminal."""
+    from vexsim.calibration.session import from_usb
+
+    monkeypatch.setenv("VEXSIM_PROS", sys.executable)  # one that's there (it runs no terminal)
+    said: list[str] = []
+    assert from_usb(Session.open(tmp_path / "s"), port="COM5", say=said.append) == []
+    assert said[0].startswith(f"listening to {sys.executable} terminal COM5:"), said
+    said.clear()
+    from_usb(Session.open(tmp_path / "s"), say=said.append)  # none: the one PROS finds
+    assert said[0].startswith(f"listening to {sys.executable} terminal:"), said
+
+
 # --- through the server -----------------------------------------------------------------------
 
 
@@ -346,6 +359,11 @@ def test_the_server_starts_calibration_jobs_only_with_their_files(client):
     usb = {"kind": "calibration_usb", "session": "calibration/x", "command": ["sh", "-c", "id"]}
     refused = client.post("/api/jobs", json=usb)
     assert refused.status_code == 422 and "command" in refused.text, refused.text
+    # ...nor anything but a serial port's name after it
+    for port in ("COM5 && id", "--help", "/etc/passwd", "/dev/tty0/../../x", "COM", ""):
+        usb = {"kind": "calibration_usb", "session": "calibration/x", "port": port}
+        refused = client.post("/api/jobs", json=usb)
+        assert refused.status_code == 422 and "port" in refused.text, (port, refused.text)
 
 
 # --- the whole session, through the server ----------------------------------------------------

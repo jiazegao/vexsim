@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "../../api";
-import { workersOf } from "../../calibration";
+import { isSerialPort, workersOf } from "../../calibration";
 import { FileLink } from "../../components/FileLink";
 import { JobStatus, ProblemBox } from "../../components/JobPanel";
 import type { Step } from "../../components/Steps";
@@ -76,6 +76,7 @@ export function SessionPanel(props: {
   const [state, setState] = useState<CalibrationSessionState | null>(null);
   const [sessionProblem, setSessionProblem] = useState<RunProblem | null>(null);
   const [collectFrom, setCollectFrom] = useState("");
+  const [port, setPort] = useState(""); // Over USB's: "" the one PROS finds
   const [collected, setCollected] = useState<string[] | null>(null);
   const [practiceTests, setPracticeTests] = useState<string[] | null>(null); // null: every one
   const [unlike, setUnlike] = useState(true);
@@ -200,7 +201,7 @@ export function SessionPanel(props: {
     }
   };
   const listen = async () => {
-    setSessionProblem(await usbJob.start({ kind: "calibration_usb", session }));
+    setSessionProblem(await usbJob.start({ kind: "calibration_usb", session, port: port.trim() || null }));
     if (!props.session) onSession(session);
   };
   const fit = async () => {
@@ -227,6 +228,7 @@ export function SessionPanel(props: {
   const lastPlan = programJob.job;
   const wrote = lastPlan?.state === "succeeded" && Array.isArray(lastPlan.result?.wrote) ? (lastPlan.result.wrote as { path: string; state: string }[]) : [];
   const listening = isActive(usbJob.job?.state);
+  const portProblem = port.trim() && !isSerialPort(port.trim()) ? "a port is named COM5, /dev/ttyACM0 or /dev/cu.usbmodem1101" : null;
   const practicing = isActive(practiceJob.job?.state);
   const fitting = isActive(fitJob.job?.state);
 
@@ -385,13 +387,29 @@ export function SessionPanel(props: {
             ) : (
               <button
                 type="button"
-                disabled={busy}
+                disabled={busy || !!portProblem}
                 onClick={listen}
                 title="No card in the brain: the program prints each log over the USB cable as it ends. It runs pros terminal (where pros isn't on PATH, name the PROS CLI on the Build page, under Toolchain), the brain plugged into this computer: leave it listening for the whole session."
                 data-testid="usb-start"
               >
                 Over USB…
               </button>
+            )}
+            <input
+              className="usb-port"
+              value={port}
+              onChange={(e) => setPort(e.target.value)}
+              disabled={listening}
+              placeholder="port: PROS's pick"
+              aria-label="The brain's serial port, for Over USB (COM5, /dev/ttyACM0; empty: the one PROS finds)"
+              title="The brain's serial port, where PROS picks the wrong one: pros terminal PORT. Empty: the one PROS finds."
+              spellCheck={false}
+              data-testid="usb-port"
+            />
+            {portProblem && (
+              <span className="bad small" role="alert" data-testid="usb-port-problem">
+                {portProblem}
+              </span>
             )}
           </div>
           {collected && (

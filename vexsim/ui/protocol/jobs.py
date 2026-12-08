@@ -173,12 +173,18 @@ class CalibrationPracticeJob(_Message):
     unlike: bool = True  # the simulated robot as a real one is, not quite as its config says
 
 
+# A serial port as the PROS CLI names one: COM5 (Windows), /dev/ttyACM0 (Linux), or
+# /dev/cu.usbmodem1101 (macOS). Nothing else: it's an argument of the program the app runs.
+SerialPort = Annotated[str, Field(pattern=r"^(COM[0-9]{1,3}|/dev/(tty|cu)[A-Za-z0-9._-]{1,64})$")]
+
+
 class CalibrationUsbJob(_Message):
     """Collect over USB (no card in the brain) until stopped (``DELETE /api/jobs/{id}``):
     each log the program prints, added to the session as it ends."""
 
     kind: Literal["calibration_usb"]
     session: str  # it listens through `pros terminal` (no other command: a request names none)
+    port: SerialPort | None = None  # `pros terminal PORT`; None: the port PROS finds
 
 
 class CalibrationFitJob(_Message):

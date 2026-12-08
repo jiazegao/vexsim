@@ -4490,3 +4490,8 @@ button.step-head:hover .step-title {
 .stopped h1 {
   font-size: 20px;
 }
+
+/* Over USB's serial port, beside its button (Calibrate) */
+.usb-port {
+  width: 11em;
+}

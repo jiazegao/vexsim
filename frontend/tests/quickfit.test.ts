@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { defaultWorkers, driveValues, fitList, parameterGroups, parameterValue, workersOf } from "../src/calibration";
+import { defaultWorkers, driveValues, fitList, isSerialPort, parameterGroups, parameterValue, workersOf } from "../src/calibration";
 import type { FitParameter } from "../src/protocol";
 
 const p = (name: string, value = 1, overridden = false): FitParameter => ({ name, value, overridden });
@@ -55,5 +55,12 @@ describe("a fitted drive model, to write into a route", () => {
     expect(driveValues("drive: {}")).toBeNull();
     expect(driveValues("drive: {kS: 1, rm: 2}")).toBeNull(); // only a drive model's keys
     expect(driveValues("steps: []")).toBeNull();
+  });
+});
+
+describe("the serial port Over USB listens on", () => {
+  it("is a port's name, as the server takes it, and nothing else", () => {
+    for (const port of ["COM5", "COM12", "/dev/ttyACM0", "/dev/ttyUSB1", "/dev/cu.usbmodem1101", "/dev/tty.usbmodem14101"]) expect(isSerialPort(port)).toBe(true);
+    for (const port of ["COM", "COM5 && id", "--help", "/etc/passwd", "/dev/sda", "/dev/tty0/x", "pros terminal"]) expect(isSerialPort(port)).toBe(false);
   });
 });

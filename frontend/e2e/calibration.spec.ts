@@ -244,6 +244,20 @@ test("fits a session with the workers asked for, and its report downloads", asyn
   await expect.poll(async () => (await newest(page, "calibration_fit"))?.params.workers).toBe(2);
 });
 
+test("listens over USB on the serial port named, and says what isn't one", async ({ page }) => {
+  await page.getByTestId("page-calibrate").click();
+  await page.getByTestId("session-robot").selectOption(ROBOT);
+  await page.getByTestId("session-path").fill(`${HERE}/session`);
+  const port = page.getByTestId("usb-port");
+  await port.fill("COM5 && id"); // never a command: a port's name or nothing
+  await expect(page.getByTestId("usb-port-problem")).toHaveText("a port is named COM5, /dev/ttyACM0 or /dev/cu.usbmodem1101");
+  await expect(page.getByTestId("usb-start")).toBeDisabled();
+  await port.fill("/dev/ttyACM1");
+  await expect(page.getByTestId("usb-port-problem")).toHaveCount(0);
+  await page.getByTestId("usb-start").click(); // pros terminal /dev/ttyACM1 (no PROS here: it stops at once)
+  await expect.poll(async () => (await newest(page, "calibration_usb"))?.params.port).toBe("/dev/ttyACM1");
+});
+
 test("writes a session's fitted drive model into a route, in the maker, to look over and save", async ({ page }) => {
   const route = "examples/pros_projects/1239e_2026-27/routes/left_start.yaml";
   const original = readFileSync(join("..", route), "utf-8");
