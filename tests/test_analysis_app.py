@@ -106,9 +106,11 @@ def test_a_recorded_runs_logs_are_scored_beside_the_workspaces(tmp_path, monkeyp
         ):
             refused = client.post("/api/jobs", json={"kind": "mcl_stats", "logs": logs})
             assert refused.status_code == 422 and why in refused.json()["detail"]
-        for wrong in ({"logs": []}, {"logs": ["near_a_stack.1239e"], "stack_face": 80}):
+        # the wall stacks' face: 60 to 72 in from the middle, as the page's field takes it
+        log = {"logs": ["near_a_stack.1239e"]}
+        for wrong in ({"logs": []}, log | {"stack_face": 50}, log | {"stack_face": 80}):
             refused = client.post("/api/jobs", json={"kind": "mcl_stats", **wrong})
-            assert refused.status_code == 422
+            assert refused.status_code == 422, wrong
 
 
 # --- the other analyses: what the page's CSVs are built from -------------------------------

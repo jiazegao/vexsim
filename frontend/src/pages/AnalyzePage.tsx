@@ -52,6 +52,8 @@ const CARTRIDGES: [string, string][] = [
   ["5.5w", "5.5 W motor (200 rpm)"],
 ];
 const STACK_FACE = "67.4"; // in: where the team's map puts the wall stacks' face (--stack-face)
+const FACE_MIN = 60; // in from the middle: the field takes 60 to 72 (the walls), as the server does
+const FACE_MAX = 72;
 
 /** MCL logs to score at once (the log bar's Statistics), numbered so each is heard once. */
 export interface ScoreRequest {
@@ -499,7 +501,7 @@ function MclTool(props: {
   const missing = logs.filter((path) => !listed.includes(path)); // gone, or not listed yet
   const chosen = [...listed.filter((path) => logs.includes(path)), ...missing];
   const stackFace = Number(face);
-  const faceOk = face.trim() !== "" && stackFace > 0 && stackFace <= 72;
+  const faceOk = face.trim() !== "" && stackFace >= FACE_MIN && stackFace <= FACE_MAX;
   const shown = job.job;
   const running = isActive(shown?.state);
   const { start } = job;
@@ -567,7 +569,7 @@ function MclTool(props: {
       <div className="form-row">
         <label className="field narrow-ish" title="Where the team's map puts the wall stacks' face, in inches from the middle of the field (--stack-face): 68.0 in the code of logs 99 to 110">
           <span>Wall stacks' face (in)</span>
-          <input type="number" min={60} max={72} step={0.1} value={face} onChange={(e) => setFace(e.target.value)} aria-invalid={!faceOk} data-testid="stack-face" />
+          <input type="number" min={FACE_MIN} max={FACE_MAX} step={0.1} value={face} onChange={(e) => setFace(e.target.value)} aria-invalid={!faceOk} data-testid="stack-face" />
         </label>
         <span className="muted small">68.0 for logs 99–110</span>
         <span className="spacer" />

@@ -126,10 +126,14 @@ test("scores MCL logs as vexsim mcl-stats does: the workspace's and a recorded r
   await page.getByTestId("mcl-all").click();
   await expect(page.getByTestId(`mcl-log-${runLog}`)).toBeChecked();
 
-  // the wall stacks' face (--stack-face): where the map has them
+  // the wall stacks' face (--stack-face): where the map has them, 60 to 72 in from the middle;
+  // Score takes what the browser's range takes
   const face = page.getByTestId("stack-face");
-  await face.fill("80");
-  await expect(page.getByTestId("run-mcl")).toBeDisabled();
+  for (const [inches, ok] of [["50", false], ["60", true], ["72", true], ["80", false]] as const) {
+    await face.fill(inches);
+    await expect(page.getByTestId("run-mcl")).toBeEnabled({ enabled: ok });
+    expect(await face.evaluate((input: HTMLInputElement) => input.checkValidity()), inches).toBe(ok);
+  }
   await face.fill("68");
   await page.getByTestId("mcl-log-" + runLog).uncheck();
   await page.getByTestId("run-mcl").click();

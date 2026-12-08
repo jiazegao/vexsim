@@ -87,8 +87,9 @@ class MclStatsJob(_Message):
     kind: Literal["mcl_stats"]
     # MCL logs: the workspace's, or ones a recorded run's code wrote (.vexsim/runs/<id>/sd/...)
     logs: Annotated[list[str], Field(min_length=1)]
-    # where the team's map puts the wall stacks' face (in from the middle): 68.0 for logs 99-110
-    stack_face: Annotated[float, Field(gt=0, le=72)] = 67.4
+    # where the team's map puts the wall stacks' face (in from the middle, the walls at 72): 68.0
+    # for logs 99-110; 60 to 72, as the page's field takes it
+    stack_face: Annotated[float, Field(ge=60, le=72)] = 67.4
 
 
 class BenchJob(_Message):
