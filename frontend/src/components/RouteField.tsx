@@ -88,6 +88,7 @@ export function RouteField(props: {
     let colors: Palette = readPalette();
     let drag: { grip: Grip; pointer: number; value: number[] | null } | null = null;
     let panning: { x: number; y: number; id: number } | null = null;
+    let sizeLater = false; // the field kept its size under a drag: it takes the new one after
     let pending = 0;
 
     const size = (): [number, number] => live.current.preview?.field.size ?? [144, 144];
@@ -347,6 +348,13 @@ export function RouteField(props: {
     redraw.current = schedule;
 
     const sizeCanvas = () => {
+      // Under a drag or a pan the field keeps its size, so what's under the pointer stays
+      // there: the line under the field can wrap as the run is simulated again meanwhile.
+      if (drag || panning) {
+        sizeLater = true;
+        return;
+      }
+      sizeLater = false;
       const dpr = window.devicePixelRatio || 1;
       const width = container.clientWidth;
       const height = container.clientHeight;
@@ -495,6 +503,7 @@ export function RouteField(props: {
         schedule();
       }
       if (panning && panning.id === event.pointerId) panning = null;
+      if (sizeLater && !drag && !panning) sizeCanvas();
     };
     const onWheel = (event: WheelEvent) => {
       if (!view) return;

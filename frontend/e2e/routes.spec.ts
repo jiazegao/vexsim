@@ -220,9 +220,16 @@ test("plans a RAMSETE path and an arc whole, shaded by speed: a point dragged, l
     const before = await canvas.getAttribute("data-trajectories");
     await page.mouse.move(...(await onField(canvas, -24, -12)));
     await page.mouse.down();
-    await page.mouse.move(...(await onField(canvas, -24, 0)), { steps: 8 });
+    await page.mouse.move(...(await onField(canvas, -24, -6)), { steps: 4 });
+    // the line under the field grows meanwhile (it can wrap as the route is simulated again):
+    // the field keeps its size under the drag, so the point stays under the pointer
+    const target = await onField(canvas, -24, 0);
+    const bar = editor.locator(".route-sim-bar");
+    await bar.evaluate((element) => ((element as HTMLElement).style.paddingBottom = "40px"));
+    await page.mouse.move(...target, { steps: 4 });
     await expect(editor.getByTestId("route-drag-readout")).toHaveText("step 1, point 1: (-24, 0)");
     await page.mouse.up();
+    await bar.evaluate((element) => ((element as HTMLElement).style.paddingBottom = ""));
     await expect(editor.getByTestId("step-0-point-0-y")).toHaveValue("0");
     await expect(canvas).not.toHaveAttribute("data-trajectories", before!);
     await expect(steps.nth(0)).toHaveAttribute("data-planned", "0.00,-24.00,135.00");
