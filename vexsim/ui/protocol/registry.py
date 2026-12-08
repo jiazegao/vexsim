@@ -93,6 +93,15 @@ from vexsim.ui.protocol.configs import (
     PlacedIssue,
     TextSpan,
 )
+from vexsim.ui.protocol.desktop import (
+    About,
+    FolderChoice,
+    Folders,
+    Kept,
+    OpenFolder,
+    ShortcutPlace,
+    Shortcuts,
+)
 from vexsim.ui.protocol.jobs import (
     BenchJob,
     BuildJob,
@@ -112,6 +121,7 @@ from vexsim.ui.protocol.jobs import (
     RouteJob,
     StartJob,
     SweepJob,
+    VscodeJob,
 )
 from vexsim.ui.protocol.preferences import Preferences, PreferencesInfo
 from vexsim.ui.protocol.results import (
@@ -302,6 +312,7 @@ MODELS: list[type[BaseModel]] = [
     CalibrationFitJob,
     CalibrationCheckJob,
     CalibrationPlanJob,
+    VscodeJob,
     RouteStepEnd,
     RoutePlanStep,
     RoutePlan,
@@ -505,6 +516,13 @@ MODELS: list[type[BaseModel]] = [
     ConfigOverridesRequest,
     Preferences,
     PreferencesInfo,
+    FolderChoice,
+    Folders,
+    OpenFolder,
+    ShortcutPlace,
+    Shortcuts,
+    Kept,
+    About,
     ConsoleMessage,
     BuildMessage,
     ErrorMessage,
@@ -540,6 +558,15 @@ RESPONSES: dict[tuple[str, str], Any] = {
     ("PUT", "/api/configurations"): RunConfigurations,
     ("GET", "/api/preferences"): PreferencesInfo,
     ("PUT", "/api/preferences"): PreferencesInfo,
+    # the app itself: the folders it can open, stopping it, shortcuts, the VS Code extension
+    ("GET", "/api/folders"): Folders,
+    ("POST", "/api/folders/open"): AppInfo,
+    ("POST", "/api/quit"): None,
+    ("GET", "/api/shortcut"): Shortcuts,
+    ("POST", "/api/shortcut"): Shortcuts,
+    ("DELETE", "/api/shortcut"): Shortcuts,
+    ("GET", "/api/about"): About,
+    ("GET", "/api/vscode/vexsim.vsix"): None,  # a file
     # configs and routes in their editors
     ("GET", "/api/config"): ConfigFile,
     ("PUT", "/api/config"): ConfigSaved,

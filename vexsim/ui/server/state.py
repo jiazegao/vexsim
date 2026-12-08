@@ -1,5 +1,7 @@
 """The server's state: its workspace, its live runs and jobs, the pages that have it open, and
-the watch it keeps on a run's files."""
+the watch it keeps on a run's files. Another folder can be opened in its place (``open_folder``),
+while no run or job is going, once the requests being answered on this one have been
+(``Answering``)."""
 
 from __future__ import annotations
 
@@ -10,6 +12,7 @@ import platform
 import sys
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 from vexsim import __version__
@@ -34,6 +37,67 @@ from vexsim.ui.server.hub import Hub
 
 WATCH_S = 0.5  # how often a run's files are looked at, while a page shows it
 ASK_S = 120.0  # how long a program has to say its settings, once it is built (real time)
+GOING = ("building", "starting", "running", "paused")  # a run's states while it's on the field
+# how long opening another folder waits for the requests being answered on the one open
+OPEN_WAIT_S = 10.0
+# the editors of VS Code's kind the extension installs in, by their commands
+EDITORS = {
+    "code": "VS Code",
+    "code-insiders": "VS Code Insiders",
+    "cursor": "Cursor",
+    "codium": "VSCodium",
+}
+
+
+class FolderBusy(RuntimeError):
+    """Another folder can't be opened now: a run or a job is going, or a request is being
+    answered (the message says which)."""
+
+
+class FolderMoved(RuntimeError):
+    """Another folder was opened since a request was checked against the one it's for."""
+
+
+class Answering:
+    """The requests being answered on the folder open (``desktop.FolderCheck`` counts them),
+    and another folder being opened in its place, which waits for them: a request is answered
+    on the folder it was checked against, start to end. One that passed the check just before
+    another was opened would otherwise save into the new one, or start a job there."""
+
+    def __init__(self) -> None:
+        self._changed = threading.Condition()
+        self._requests = 0
+        self._opening = False
+
+    def begin(self) -> bool:
+        """A request is answered from now on. False while another folder is being opened:
+        the request waits, to be checked against that one."""
+        with self._changed:
+            if self._opening:
+                return False
+            self._requests += 1
+            return True
+
+    def end(self) -> None:
+        with self._changed:
+            self._requests -= 1
+            self._changed.notify_all()
+
+    @contextlib.contextmanager
+    def alone(self, timeout: float):
+        """While another folder is opened: once no request is being answered (raises
+        FolderBusy if one still is after ``timeout`` s), with no other starting meanwhile."""
+        with self._changed:
+            free = self._changed.wait_for(lambda: not self._requests and not self._opening, timeout)
+            if not free:
+                raise FolderBusy("a request to this folder is still being answered: try again")
+            self._opening = True
+        try:
+            yield
+        finally:
+            with self._changed:
+                self._opening = False
+                self._changed.notify_all()
 
 
 class Pages:
@@ -63,10 +127,17 @@ class Pages:
 
 
 class UIServer:
-    """Sessions, jobs and the workspace, shared by every request."""
+    """Sessions, jobs and the workspace, shared by every request. ``stops_when_closed``: it
+    was started for a window of its own or a VS Code panel, and stops when its last page
+    closes."""
 
-    def __init__(self, workspace: Workspace):
+    def __init__(self, workspace: Workspace, *, stops_when_closed: bool = False):
         self.workspace = workspace
+        # the folder it was started on, from outside the browser: it can always be opened again
+        self.started_on = workspace.root
+        self.stops_when_closed = stops_when_closed
+        # stops the server (``serving.serve`` sets it); None where nothing serves it (a test's)
+        self.quit: Callable[[], None] | None = None
         self.pages = Pages()
         self.jobs = JobManager()
         self.hub = Hub()
@@ -78,6 +149,7 @@ class UIServer:
         self._closing = threading.Event()
         self._watcher: threading.Thread | None = None  # looks at watched runs' files
         self.saving = threading.Lock()  # one config save at a time
+        self.answering = Answering()  # the requests being answered (another folder waits)
         # this computer's settings for builds and runs, set in this process's environment
         # (where every job and run inherits them) before anything is built
         self.preferences = preferences.Preferences()
@@ -91,7 +163,45 @@ class UIServer:
             python=platform.python_version(),
             platform=sys.platform,
             pages=self.pages.open,
+            stops_when_closed=self.stops_when_closed,
         )
+
+    def busy(self) -> str | None:
+        """Why another folder can't be opened now: a run or a job is going (None: it can)."""
+        for session in list(self.sessions.values()):
+            if not session.stopped and session.state in GOING:
+                spec = session.spec
+                named = session.name or Path(spec.program or spec.robot).name
+                return f"a run is going ({named}): stop it first"
+        for job in self.jobs.list():
+            if job.active:
+                return f"a job is going ({job.title}): let it end, or cancel it"
+        return None
+
+    def open_folder(self, folder: Path, checked: Workspace | None = None) -> None:
+        """Work on ``folder`` from now on (one the caller checked the page may open, against
+        ``checked``, the workspace open then): the runs left on show are stopped and
+        forgotten, and so are the jobs that have ended, which were the last folder's. It waits
+        for the requests being answered to end (``answering``), and those that come meanwhile
+        wait for it. Raises FolderBusy while a run or a job is going (it would go on in the
+        folder left) or a request still is after OPEN_WAIT_S; FolderMoved if ``checked``
+        isn't open any more."""
+        why = self.busy()
+        if why:  # (at once, not after the requests being answered)
+            raise FolderBusy(why)
+        with self.answering.alone(OPEN_WAIT_S), self._lock:
+            if checked is not None and self.workspace is not checked:
+                raise FolderMoved(str(self.workspace.root))
+            why = self.busy()  # (a request that was being answered may have started one)
+            if why:
+                raise FolderBusy(why)
+            left = list(self.sessions.values())
+            self.sessions.clear()
+            self.workspace = Workspace(folder)
+            self.jobs.forget()
+        for session in left:
+            session.stop()
+        print(f"vexsim UI for {self.workspace.root} (opened in the app)", flush=True)
 
     def _publish(self, session: Session, seq: int, message: dict) -> None:
         self.hub.publish(f"session:{session.id}", seq, message)
@@ -116,6 +226,7 @@ class UIServer:
     def start_session(self, request: StartSession) -> Session:
         """Check and start a run (raises RunError if it can't start)."""
         spec = request.spec
+        workspace = self.workspace  # (another opened meanwhile refuses the run: see below)
         prepared = self.check(spec)
         if request.replace:
             for other in list(self.sessions.values()):
@@ -123,7 +234,7 @@ class UIServer:
         session = Session(
             f"s{next(self._ids)}",
             spec,
-            base=self.workspace.root,
+            base=workspace.root,
             listener=self._publish,
             name=request.name,
             robot_log=request.robot_log,
@@ -132,6 +243,8 @@ class UIServer:
         )
         session.watching(run_files(prepared))  # as they are before the program is read
         with self._lock:
+            if self.workspace is not workspace:
+                raise RunError("another folder was opened meanwhile: start the run there")
             self.sessions[session.id] = session
         self._watch()
         if prepared.project is None:
@@ -254,6 +367,11 @@ class UIServer:
             if not (project / "project.pros").is_file() and not (project / "src").is_dir():
                 raise ValueError(f"{request.project} isn't a PROS project")
             return self.submit_build(project, request.debug, workers=request.workers)
+        if kind == "vscode":  # (one of EDITORS' commands, found as vexsim vscode finds it)
+            name = EDITORS[request.editor]
+            params = {"editor": request.editor, "out": str(preferences.user_dir() / "vexsim.vsix")}
+            title = f"Install the VS Code extension in {name}"
+            return self.jobs.submit(kind, params, title=title, key="vscode")
         if kind == "doctor":  # (the g++ named is run, as vexsim doctor --cxx runs it: no shell)
             cxx = preferences.program(request.cxx or "", "Compiler", found=False)
             title = f"Check the compiler: {cxx}" if cxx else "Check the compiler"

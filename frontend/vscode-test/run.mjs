@@ -2,7 +2,9 @@
 // command line installs it, and suite.cjs runs inside VS Code with this repository open.
 // VEXSIM_PYTHON names a Python that has vexsim and its [ui] extra (default: python). On
 // Linux, run it under xvfb-run: VS Code needs a display. On GitHub, what it found is an
-// annotation too, which the job's page shows: a notice, or the failure.
+// annotation too, which the job's page shows: a notice, or the failure. The vexsim the panel
+// starts keeps its runs, and its user's folder (the settings, the folders vexsim was started
+// on), in folders of the test's own, not yours.
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -35,7 +37,7 @@ try {
     extensionDevelopmentPath: join(here, "runner"),
     extensionTestsPath: join(here, "suite.cjs"),
     launchArgs: [root, "--disable-workspace-trust", "--skip-welcome", "--skip-release-notes"],
-    extensionTestsEnv: { VEXSIM_RUNS_DIR: join(scratch, "runs"), VEXSIM_VSCODE_RESULT: result },
+    extensionTestsEnv: { VEXSIM_RUNS_DIR: join(scratch, "runs"), VEXSIM_USER_DIR: join(scratch, "user"), VEXSIM_VSCODE_RESULT: result },
   });
   const { found } = JSON.parse(readFileSync(result, "utf-8"));
   if (process.env.GITHUB_ACTIONS) console.log(`::notice title=VS Code panel::${found}`);

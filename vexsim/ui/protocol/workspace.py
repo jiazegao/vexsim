@@ -17,6 +17,8 @@ class AppInfo(_Message):
     python: str
     platform: str
     pages: int  # the app's pages open on this server now
+    # it stops when its last page closes: started for a window of its own or a VS Code panel
+    stops_when_closed: bool = False
 
 
 class WorkspaceItem(_Message):

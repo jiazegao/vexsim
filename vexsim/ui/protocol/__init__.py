@@ -10,8 +10,9 @@ can't disagree; a test fails when it is stale. Regenerate it with:
 Lengths are inches; angles are degrees, counter-clockwise from +x; times are seconds.
 
 The models are in a module a feature (``workspace``, ``sessions``, ``runs``, ``configs``,
-``routes``, ``jobs``, ``results``, ``calibration``), on ``base`` and ``scene``; ``registry``
-lists them all, and says what each endpoint answers with; ``typescript`` writes them out.
+``routes``, ``jobs``, ``results``, ``calibration``, ``preferences``, ``desktop``), on ``base``
+and ``scene``; ``registry`` lists them all, and says what each endpoint answers with;
+``typescript`` writes them out.
 Everything is imported from here: ``from vexsim.ui.protocol import Tape``.
 """
 
@@ -105,6 +106,15 @@ from vexsim.ui.protocol.configs import (
     PlacedIssue,
     TextSpan,
 )
+from vexsim.ui.protocol.desktop import (
+    About,
+    FolderChoice,
+    Folders,
+    Kept,
+    OpenFolder,
+    ShortcutPlace,
+    Shortcuts,
+)
 from vexsim.ui.protocol.jobs import (
     BenchJob,
     BuildJob,
@@ -124,6 +134,7 @@ from vexsim.ui.protocol.jobs import (
     RouteJob,
     StartJob,
     SweepJob,
+    VscodeJob,
 )
 from vexsim.ui.protocol.preferences import Preferences, PreferencesInfo
 from vexsim.ui.protocol.registry import (
@@ -336,6 +347,7 @@ __all__ = [
     "CalibrationFitJob",
     "CalibrationCheckJob",
     "CalibrationPlanJob",
+    "VscodeJob",
     "StartJob",
     "WheelMount",
     "SensorMount",
@@ -538,6 +550,13 @@ __all__ = [
     "RoutesExport",
     "Preferences",
     "PreferencesInfo",
+    "FolderChoice",
+    "Folders",
+    "OpenFolder",
+    "ShortcutPlace",
+    "Shortcuts",
+    "Kept",
+    "About",
     "MODELS",
     "ALIASES",
     "RESPONSES",

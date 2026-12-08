@@ -50,6 +50,7 @@ JOB_KINDS: dict[str, str] = {
     "calibration_usb": "vexsim.app.calsession:usb_job",
     "calibration_fit": "vexsim.app.calsession:fit_job",
     "calibration_check": "vexsim.app.calsession:check_job",
+    "vscode": "vexsim.app.jobs:vscode",
 }
 GRACEFUL = {"calibration_usb"}  # asked to stop, they finish with what they have
 GRACE_S = 5.0  # how long one has to finish, once asked
@@ -109,6 +110,29 @@ def doctor(params: dict, report: Report) -> dict:
     from vexsim.bridge.doctor import run_doctor
 
     return {"ok": run_doctor(params.get("cxx"), log=report)}
+
+
+def vscode(params: dict, report: Report) -> dict:
+    """``vexsim vscode``: vexsim's VS Code extension written as a .vsix (``out``) and installed
+    with the command of ``editor`` (code, code-insiders, cursor or codium), found as the command
+    finds it; what it said is in the log."""
+    from pathlib import Path
+
+    from vexsim.ui import vsix
+
+    out = vsix.build(Path(params["out"]))
+    report(f"Wrote the extension: {out}")
+    editor = params.get("editor") or "code"
+    code = vsix.find_code(editor)
+    if code is None:
+        raise RuntimeError(
+            f"can't find the editor's command ({editor}). In the editor, install {out} from the "
+            "Extensions view: its ... menu, Install from VSIX..."
+        )
+    report(f"Installing it with {code}")
+    for line in vsix.install(out, code).splitlines():
+        report(line)
+    return {"vsix": str(out), "code": code}
 
 
 def echo(params: dict, report: Report) -> dict:
@@ -312,6 +336,12 @@ class JobManager:
 
     def get(self, job_id: str) -> Job | None:
         return self._jobs.get(job_id)
+
+    def forget(self) -> None:
+        """Forget the jobs that have ended (another folder is opened: theirs are its)."""
+        with self._lock:
+            for job in [j for j in self._jobs.values() if not j.active]:
+                del self._jobs[job.id]
 
     def list(self) -> list[Job]:
         return list(self._jobs.values())

@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import type { Place } from "./address";
 import { formatPlace, HOME, parsePlace } from "./address";
-import { api } from "./api";
+import { api, onFolderMoved, reloadHome } from "./api";
 import { SimulatePage } from "./app/SimulatePage";
 import type { Calibration } from "./app/shared";
 import { BUSY, EDITOR_KEY, FIRST_RUN_KEY, loadEditor, loadRobotLog, loadRunOnSave, ON_SAVE_KEY, PAGE_IDS, PAGES, ROBOT_LOG_KEY, THEME_LABEL } from "./app/shared";
@@ -13,6 +13,7 @@ import { useRunForm } from "./app/useRunForm";
 import { useSettings } from "./app/useSettings";
 import { useRuns } from "./app/useRuns";
 import { useWorkspace } from "./app/useWorkspace";
+import { AppDialogs, Stopped, useAppMenu } from "./components/AppMenu";
 import { FirstRun, firstSteps } from "./components/FirstRun";
 import { KeysHelp } from "./components/KeysHelp";
 import { NewFieldDialog } from "./components/NewFieldDialog";
@@ -24,8 +25,9 @@ import { useRunFiles } from "./components/RunFiles";
 import { RunsList } from "./components/RunsList";
 import { Sidebar } from "./components/Sidebar";
 import { fileName } from "./configdoc";
+import type { AppDialog } from "./desktop";
 import type { Layers } from "./draw";
-import { hostTheme, onHostTheme } from "./host";
+import { embedded, hostTheme, onHostTheme } from "./host";
 import { NARROW, SHORT, useMedia, usePanel } from "./layout";
 import type { AnalyzeTool, ScoreRequest } from "./pages/AnalyzePage";
 import type { CalibrateTab } from "./pages/CalibratePage";
@@ -86,6 +88,9 @@ export function App() {
   const [guide, setGuide] = useState<{ doc: string; at: string | null }>({ doc: arrival.doc ?? "", at: arrival.at ?? null }); // the Guide page's document and heading
   const [startHidden, setStartHidden] = useState(false); // "Start here" was put away, for this folder
   const [writingStarter, setWritingStarter] = useState(false);
+  const [appDialog, setAppDialog] = useState<AppDialog | null>(null); // one of the app menu's
+  const [stopped, setStopped] = useState(false); // vexsim was stopped from the page
+  const [moved, setMoved] = useState<string | null>(null); // another folder was opened since this page loaded
   // the shell fits its window (layout.ts): what's folded away in a short or a narrow one
   const short = useMedia(SHORT);
   const narrow = useMedia(NARROW);
@@ -119,12 +124,17 @@ export function App() {
   const { openConfig, openRoute, openConfigs, unsaved } = editors;
   // routes with changes not saved, in the maker: an export reads their files as last saved
   const unsavedRoutes = useMemo(() => editors.openRoutes.filter((path) => unsaved[path]), [editors.openRoutes, unsaved]);
+  // every file with changes not saved (the browser asks before the page is left with them):
+  // Open folder… waits for them, and Stop vexsim says they're lost
+  const unsavedFiles = useMemo(() => Object.keys(unsaved).filter((path) => unsaved[path]), [unsaved]);
+  const appMenu = useAppMenu({ info, unsaved: unsavedFiles, onDialog: setAppDialog, onStopped: () => setStopped(true) });
   const { setArrived, goRef, restoreRef } = useAddress({ page, setPage, calibration, setCalibration, guide, setGuide, workspace, configurations, setForm, runs, openConfig, openRoute });
 
   useEffect(() => {
     applyTheme(theme);
   }, [theme]);
   useEffect(() => onHostTheme(setTheme), []); // inside VS Code, its theme's colors
+  useEffect(() => onFolderMoved(setMoved), []);
 
   useEffect(() => {
     try {
@@ -387,6 +397,7 @@ export function App() {
     });
   };
 
+  if (stopped) return <Stopped />;
   return (
     <div className="app">
       <a className="skip" href="#run" onClick={skipToRun} data-testid="skip-to-run">
@@ -450,12 +461,22 @@ export function App() {
           <button className="ghost small" onClick={() => setTheme(nextTheme(theme))} title="Light, dark, or as your system is set">
             {THEME_LABEL[theme]}
           </button>
+          {appMenu.button}
         </div>
       </header>
-      {loadError && (
-        <div className="banner" role="alert">
-          <span aria-hidden="true">⚠</span> Can't reach vexsim: {loadError}. Is <code>vexsim ui</code> still running? Open the link it printed.
+      {moved ? (
+        <div className="banner" role="alert" data-testid="folder-moved">
+          <span aria-hidden="true">⚠</span> vexsim has opened another folder since this page was loaded: {moved}. What this page shows is the last folder's.{" "}
+          <button type="button" className="small" onClick={reloadHome}>
+            Load it
+          </button>
         </div>
+      ) : (
+        loadError && (
+          <div className="banner" role="alert">
+            <span aria-hidden="true">⚠</span> Can't reach vexsim: {loadError}. Is <code>vexsim ui</code> still running? Open the link it printed.
+          </div>
+        )
       )}
       <div className={`workarea${sidebarOpen ? "" : " no-sidebar"}`}>
         {sidebarOpen && narrow && <div className="scrim" onClick={() => setSidebarOpen(false)} aria-hidden="true" />}
@@ -477,7 +498,7 @@ export function App() {
           onNewField={() => editors.setNewField(true)}
           onNewScenario={() => editors.setNewScenario(true)}
           loading={ws.scanning}
-          onRefresh={() => info && scan(info, false, "fresh")}
+          onRefresh={() => info && scan(info, false, "fresh").catch(() => {})} // (the list stays as it was)
           shownLog={recording?.key.startsWith("log:") ? recording.key.slice(4) : null}
           realLog={realLog?.tape.path ?? null}
           runCount={runs.runs.length}
@@ -529,6 +550,7 @@ export function App() {
                   onRunProgram={() => runWith({ program: items.find((i) => i.path === form.program && i.kind !== "robot")?.path ?? items.find((i) => i.kind === "program")?.path ?? "", mode: "" })}
                   guide={guideLink("readme")}
                   onHide={hideStart}
+                  onOpenFolder={embedded ? undefined : () => setAppDialog("folders")}
                 />
               )
             }
@@ -656,6 +678,19 @@ export function App() {
         </main>
       </div>
       {runFiles.menu}
+      {appMenu.menu}
+      {appDialog && (
+        <AppDialogs
+          which={appDialog}
+          info={info}
+          unsaved={unsavedFiles}
+          onClose={() => setAppDialog(null)}
+          onToolchain={() => {
+            setAppDialog(null);
+            setPage("build");
+          }}
+        />
+      )}
       {help && <KeysHelp onClose={() => setHelp(false)} />}
       {editors.newRoute && (
         <NewRouteDialog

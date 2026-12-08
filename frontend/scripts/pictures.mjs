@@ -6,9 +6,11 @@
 //     node scripts/pictures.mjs     # every picture; or name some: node scripts/pictures.mjs 1239e sweeps
 //
 // It starts its own `vexsim ui` on this repository (VEXSIM_PYTHON names the Python that has
-// vexsim and its [ui] extra; default `python`), with its runs and results in a folder of
-// their own, and drives the page as a person would. A C++ compiler is needed (1239E's project
-// is built). The sweep's picture takes a few minutes: 54 runs.
+// vexsim and its [ui] extra; default `python`), with its runs, results and user's folder (the
+// settings, the folders vexsim was started on) in folders of their own, not yours, and drives
+// the page as a person would. A C++ compiler is needed (1239E's project is built): g++ on the
+// PATH, or the one VEXSIM_CXX names (not the one your Toolchain settings name, which it
+// doesn't read). The sweep's picture takes a few minutes: 54 runs.
 //
 // Two pictures aren't made here, and stay as they are: ui_mcl_log.png is of team 1239E's real
 // MCL log 1040, which isn't in the repository, and ui_maker_motions.png is of a route made by
@@ -159,7 +161,7 @@ async function main() {
   const scratch = mkdtempSync(join(tmpdir(), "vexsim-pictures-"));
   const python = process.env.VEXSIM_PYTHON ?? "python";
   const server = spawn(python, ["-m", "vexsim", "ui", ROOT, "--port", String(PORT), "--no-browser", "--token", TOKEN], {
-    env: { ...process.env, VEXSIM_RUNS_DIR: join(scratch, "runs"), VEXSIM_RESULTS_DIR: join(scratch, "results") },
+    env: { ...process.env, VEXSIM_RUNS_DIR: join(scratch, "runs"), VEXSIM_RESULTS_DIR: join(scratch, "results"), VEXSIM_USER_DIR: join(scratch, "user") },
     stdio: "ignore",
   });
   const browser = await chromium.launch();

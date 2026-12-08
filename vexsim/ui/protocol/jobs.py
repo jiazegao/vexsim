@@ -210,11 +210,20 @@ class CalibrationCheckJob(_Message):
     workers: Workers | None = None
 
 
+class VscodeJob(_Message):
+    """``vexsim vscode [--code EDITOR]``: vexsim's VS Code extension packaged and installed in
+    VS Code, or another editor of its kind; its result says where the package is."""
+
+    kind: Literal["vscode"]
+    editor: Literal["code", "code-insiders", "cursor", "codium"] = "code"  # its command
+
+
 StartJob = Annotated[
     Union[  # noqa: UP007 - a named union, for the TypeScript generator
         BuildJob, DoctorJob, MotorCurvesJob, DriftJob, OdometryJob, MclStatsJob, BenchJob,
         CalibrateJob, SweepJob, RouteJob, CalibrationProgramJob, CalibrationPracticeJob,
         CalibrationUsbJob, CalibrationFitJob, CalibrationCheckJob, CalibrationPlanJob,
+        VscodeJob,
     ],
     Field(discriminator="kind"),
 ]  # fmt: skip
