@@ -892,7 +892,7 @@ function RouteHead(props: {
         <summary className="small">
           The team's functions: {route.functions.length ? route.functions.map((h) => h.split("/").at(-1)).join(", ") : "none yet"}
         </summary>
-        {props.check.headers.map((header) => (
+        {[...props.check.headers, ...route.functions.filter((h) => !props.check.headers.includes(h))].map((header) => (
           <label key={header} className="small route-header">
             <input
               type="checkbox"
@@ -901,12 +901,46 @@ function RouteHead(props: {
               data-testid={`header-${header}`}
             />{" "}
             {header}
+            {!props.check.headers.includes(header) && <span className="muted"> (listed; not one of the project's own headers under include/)</span>}
           </label>
         ))}
-        {!props.check.headers.length && <p className="muted small">The project has no headers of its own under include/.</p>}
+        {!props.check.headers.length && !route.functions.length && <p className="muted small">The project has no headers of its own under include/.</p>}
+        <AnotherHeader listed={route.functions} onAdd={(header) => props.onAdd("functions", header)} />
         <CantBeSteps others={props.check.others} />
       </details>
     </section>
+  );
+}
+
+/** Any other header of the project's for the route's functions (include/main.h, src/x.hpp): its
+ * path in the project, typed. The route's check says if the project has no such file. */
+function AnotherHeader(props: { listed: readonly string[]; onAdd: (header: string) => void }) {
+  const [text, setText] = useState("");
+  const header = text.trim().replace(/\\/g, "/").replace(/^\.\//, "");
+  const add = () => {
+    if (header && !props.listed.includes(header)) props.onAdd(header);
+    setText("");
+  };
+  return (
+    <div className="form-row small">
+      <input
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            add();
+          }
+        }}
+        placeholder="another header: src/moves.hpp"
+        aria-label="Another header for its functions (its path in the project)"
+        spellCheck={false}
+        data-testid="route-header-other"
+      />
+      <button type="button" className="small" disabled={!header || props.listed.includes(header)} onClick={add} data-testid="route-header-add">
+        Add
+      </button>
+    </div>
   );
 }
 

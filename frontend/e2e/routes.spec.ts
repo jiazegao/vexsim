@@ -305,6 +305,44 @@ test("a route's drive model is offered before its first arc, and a drive: writte
   }
 });
 
+test("lists a header the route names that isn't one the project offers, to untick; and adds any header by its path", async ({ page }) => {
+  const route = `${PROJECT}/routes/e2e_headers.yaml`; // made, then deleted
+  const file = resolve(WORKSPACE, route);
+  writeFileSync(
+    file,
+    [
+      "version: 1",
+      "name: E2E headers",
+      "robot: ../../../robots/1239e_2026-27.yaml",
+      "field: e2e_no_field.yaml   # (none: an error, so it isn't simulated here)",
+      "start: [-48, -24, 90]",
+      "functions: [include/main.h, include/custom/util_funcs.hpp]   # main.h: not offered",
+      "steps: []",
+      "",
+    ].join("\n"),
+  );
+  try {
+    await expect(page.getByTestId(`item-${route}`)).toHaveCount(1, { timeout: 15_000 });
+    await page.getByTestId(`item-${route}`).click({ button: "right" });
+    await page.getByTestId(`edit-${route}`).click();
+    const editor = page.locator('[data-testid="route-editor"]:not([hidden])');
+    await expect(editor).toHaveAttribute("data-path", route);
+    await editor.locator(".route-headers summary").click();
+    const main = editor.getByTestId("header-include/main.h");
+    await expect(main).toBeChecked();
+    await main.click(); // taken out of functions (once the server has written it)
+    await expect(main).toHaveCount(0); // (not offered: gone from the list with it)
+    await expect(editor.getByTestId("header-include/custom/util_funcs.hpp")).toBeChecked();
+    await editor.getByTestId("route-header-other").fill("include/main.h");
+    await editor.getByTestId("route-header-add").click();
+    await expect(main).toBeChecked();
+    await editor.getByTestId("view-yaml").click();
+    await expect(editor.locator(".cm-line", { hasText: "functions: [include/custom/util_funcs.hpp, include/main.h]" })).toHaveCount(1);
+  } finally {
+    rmSync(file, { force: true });
+  }
+});
+
 test("asks a project with both libraries whose motions a new route's are, and switches a route's library", async ({ page }) => {
   // a copy of LemLib's template that holds FBLib too (its header): made, then deleted
   const project = "examples/pros_projects/e2e_both_libraries";
