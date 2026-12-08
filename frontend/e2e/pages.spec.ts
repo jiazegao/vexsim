@@ -44,6 +44,25 @@ test("has a page for every command, a tab away", async ({ page }) => {
   await expect(page.getByTestId("field")).toBeVisible();
 });
 
+test("a sweep begun before the folder's sweeps arrive stays as it was begun", async ({ page }) => {
+  // the folder's sweeps come late (a busy server: a project building, say)
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route("**/api/sweeps", async (route) => {
+    if (route.request().method() === "GET") await held;
+    await route.continue();
+  });
+  await page.getByTestId("page-sweeps").click();
+  await page.getByTestId("sweep-pick").selectOption("");
+  await page.getByTestId("sweep-name").fill("Begun early");
+  await page.getByTestId("sweep-editor").getByLabel("Tour (Python)").check();
+  release();
+  await expect(page.getByTestId("sweep-pick").locator("option")).not.toHaveCount(1);  // (they're here now)
+  await expect(page.getByTestId("sweep-name")).toHaveValue("Begun early");
+  await expect(page.getByTestId("sweep-count")).toContainText("1 run ×");
+  await page.unroute("**/api/sweeps");
+});
+
 test("keeps the 1239E evaluation as a sweep, and runs a sweep to watch one of its trials", async ({ page }) => {
   test.setTimeout(JOB + 60_000);
   await page.getByTestId("page-sweeps").click();

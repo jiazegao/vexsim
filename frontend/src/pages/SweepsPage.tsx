@@ -79,6 +79,9 @@ export function SweepsPage(props: { workspace: WorkspaceInfo | null; configurati
   });
   const { follow } = job;
 
+  // Set by the user's own pick or edit: the folder's sweeps, if they arrive
+  // after it, don't replace it with the first of them
+  const touched = useRef(false);
   const choose = useCallback((name: string, sweeps: Sweep[]) => {
     const sweep = sweeps.find((s) => s.name === name);
     setPicked(sweep ? sweep.name : NEW);
@@ -93,7 +96,7 @@ export function SweepsPage(props: { workspace: WorkspaceInfo | null; configurati
       .sweeps()
       .then((found) => {
         setFile(found);
-        if (found.sweeps.length) choose(found.sweeps[0].name, found.sweeps);
+        if (found.sweeps.length && !touched.current) choose(found.sweeps[0].name, found.sweeps);
       })
       .catch((error: Error) => setMessage({ text: error.message, bad: true }));
     api
@@ -190,7 +193,10 @@ export function SweepsPage(props: { workspace: WorkspaceInfo | null; configurati
 
   const runs = props.configurations.map((c) => c.name);
   const listed = runs.filter((name) => name.toLowerCase().includes(filter.trim().toLowerCase()));
-  const set = (patch: Partial<SweepForm>) => setForm((f) => ({ ...f, ...patch }));
+  const set = (patch: Partial<SweepForm>) => {
+    touched.current = true;
+    setForm((f) => ({ ...f, ...patch }));
+  };
 
   // logs to replay: offered once a chosen run follows a log; the workspace's that a run can
   // follow (an MCL log, a robot log with its code's pose), and the sweep's own that aren't
@@ -222,7 +228,14 @@ export function SweepsPage(props: { workspace: WorkspaceInfo | null; configurati
             <div className="form-row">
               <label className="field wide">
                 <span>Sweep</span>
-                <select value={picked} onChange={(e) => choose(e.target.value, sweeps)} data-testid="sweep-pick">
+                <select
+                  value={picked}
+                  onChange={(e) => {
+                    touched.current = true;
+                    choose(e.target.value, sweeps);
+                  }}
+                  data-testid="sweep-pick"
+                >
                   {sweeps.map((s) => (
                     <option key={s.name} value={s.name}>
                       {s.name}
