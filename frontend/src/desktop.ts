@@ -59,8 +59,27 @@ export function shortcutsChanged(answer: Shortcuts, making: boolean): string {
 }
 
 /** The words as a list is said: a; a and b; a, b and c. */
-export function listing(words: string[]): string {
+export function listing(words: readonly string[]): string {
   return words.length < 2 ? (words[0] ?? "") : `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`;
+}
+
+/** The editors' files with changes not saved (workspace paths), as a line says them. */
+function notSaved(unsaved: readonly string[]): string {
+  return `${listing(unsaved)} ${unsaved.length === 1 ? "has" : "have"} changes not saved`;
+}
+
+/** Why Open folder… doesn't open another folder now, for the editors' files with changes not
+ * saved: the page loads again on the folder opened, without them. Null for none. */
+export function unsavedReason(unsaved: readonly string[]): string | null {
+  if (unsaved.length === 0) return null;
+  return `${notSaved(unsaved)}: ${unsaved.length === 1 ? "save it or close it" : "save them or close them"} first`;
+}
+
+/** Stop vexsim's question: what stops with it, and the changes not saved in the editors' files,
+ * which are lost. */
+export function stopQuestion(unsaved: readonly string[]): string {
+  const lost = unsaved.length ? ` ${notSaved(unsaved)}: they're lost.` : "";
+  return `Stop vexsim? A run or a job that's going stops too.${lost} To use it again, start it again: vexsim ui, or a shortcut.`;
 }
 
 /** A folder the dialog offers: one vexsim was started on, or one inside this one. */

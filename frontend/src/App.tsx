@@ -109,7 +109,6 @@ export function App() {
   const { info, workspace, scan, configurations } = ws;
   const root = info?.workspace ?? "";
   const runForm = useRunForm({ form, setForm, ws, setProblem });
-  const appMenu = useAppMenu({ info, onDialog: setAppDialog, onStopped: () => setStopped(true) });
   const runs = useRuns({ root, playhead, form, setForm, setProblem, setPage, configurations, runOnSave, robotLog });
   const { store, busy, spec, source, recording, startRun, loadRuns, attach } = runs;
   const settings = useSettings({ ready: !!info, program: form.program, robot: form.robot, field: form.field, rescans: ws.rescans, store });
@@ -119,6 +118,10 @@ export function App() {
   const { openConfig, openRoute, openConfigs, unsaved } = editors;
   // routes with changes not saved, in the maker: an export reads their files as last saved
   const unsavedRoutes = useMemo(() => editors.openRoutes.filter((path) => unsaved[path]), [editors.openRoutes, unsaved]);
+  // every file with changes not saved (the browser asks before the page is left with them):
+  // Open folder… waits for them, and Stop vexsim says they're lost
+  const unsavedFiles = useMemo(() => Object.keys(unsaved).filter((path) => unsaved[path]), [unsaved]);
+  const appMenu = useAppMenu({ info, unsaved: unsavedFiles, onDialog: setAppDialog, onStopped: () => setStopped(true) });
   const { setArrived, goRef, restoreRef } = useAddress({ page, setPage, calibration, setCalibration, guide, setGuide, workspace, configurations, setForm, runs, openConfig, openRoute });
 
   useEffect(() => {
@@ -646,6 +649,7 @@ export function App() {
         <AppDialogs
           which={appDialog}
           info={info}
+          unsaved={unsavedFiles}
           onClose={() => setAppDialog(null)}
           onToolchain={() => {
             setAppDialog(null);

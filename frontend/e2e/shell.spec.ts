@@ -129,6 +129,70 @@ test("a run going keeps the folder open, and Open folder says why", async ({ pag
   await expect(page.getByTestId("app-menu")).toBeFocused(); // the keyboard back where it was
 });
 
+test("changes not saved in an editor: Open folder waits for them, and Stop vexsim says they're lost", async ({ page }) => {
+  const path = "examples/fields/practice_elements.yaml";
+  const asked: string[] = []; // (no folder is opened, and vexsim isn't stopped)
+  page.on("request", (request) => {
+    if (request.method() === "POST" && /\/api\/(folders\/open|quit)$/.test(request.url())) asked.push(request.url());
+  });
+  await page.goto(`/?token=${TOKEN}`);
+  await page.getByTestId(`item-${path}`).click({ button: "right" });
+  await page.getByTestId(`edit-${path}`).click();
+  await expect(page.getByTestId("config-state")).toHaveText("no problems");
+  await page.locator(".cm-line", { hasText: "size_in: [144, 144]" }).click();
+  await page.keyboard.press("End");
+  await page.keyboard.type("  # a note");
+  await expect(page.getByTestId("config-state")).toHaveText("no problems · unsaved changes");
+
+  // the page would load again on the folder opened, without them
+  await fromMenu(page, "app-open-folder");
+  const dialog = page.getByTestId("folders-dialog");
+  await expect(dialog.getByTestId("folders-unsaved")).toHaveText(`Not now: ${path} has changes not saved: save it or close it first.`);
+  const rows = dialog.locator('button[data-testid^="folder-"]');
+  await expect(rows.first()).toBeVisible();
+  for (const row of await rows.all()) await expect(row).toBeDisabled();
+  await audit(page, "Open folder, with changes not saved");
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+
+  await page.getByTestId("app-menu").click();
+  await page.getByTestId("app-stop").click();
+  await expect(page.getByTestId("item-menu")).toContainText(`Stop vexsim? A run or a job that's going stops too. ${path} has changes not saved: they're lost.`);
+  await page.getByRole("menuitem", { name: "Cancel" }).click();
+  await page.keyboard.press("Escape");
+  expect(asked).toEqual([]);
+
+  // put back as they were saved: nothing to wait for
+  await page.getByRole("button", { name: "Revert" }).click();
+  await expect(page.getByTestId("config-state")).toHaveText("no problems");
+  await fromMenu(page, "app-open-folder");
+  await expect(dialog.getByTestId("folders-recent")).toBeVisible();
+  await expect(dialog.getByTestId("folders-unsaved")).toHaveCount(0);
+});
+
+test("Open folder, the browser keeping the page: the dialog closes, and the page says another folder is open", async ({ page }) => {
+  fblibInside();
+  const project = realpathSync.native(PROJECT);
+  await page.goto(`${NEW_URL}/?token=${TOKEN}`);
+  await expect(page.locator(".where")).toHaveText(basename(NEW));
+  // something on the page asks before it's left, and the browser is told to stay
+  await page.evaluate(() => window.addEventListener("beforeunload", (event) => event.preventDefault()));
+  const questions: string[] = [];
+  page.on("dialog", (question) => {
+    questions.push(question.type());
+    void question.dismiss();
+  });
+  await fromMenu(page, "app-open-folder");
+  const dialog = page.getByTestId("folders-dialog");
+  await dialog.getByTestId(`folder-${project}`).click();
+  await expect(page.getByTestId("folder-moved")).toContainText(`vexsim has opened another folder since this page was loaded: ${project}`);
+  await expect(dialog).toHaveCount(0);
+  expect(questions).toEqual(["beforeunload"]);
+  await expect(page.locator(".where")).toHaveText(basename(NEW)); // the page of the folder left
+  // (its request was refused, as the banner says: not a problem of the page's)
+  problems = problems.filter((problem) => !problem.includes("409 (Conflict)"));
+});
+
 test("Stop vexsim: asked first, then the page says vexsim has stopped", async ({ page }) => {
   let asked = 0;
   await page.route("**/api/quit", (route: Route) => {

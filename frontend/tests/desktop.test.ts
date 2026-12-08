@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { afterInstall, editorName, folderRows, keptNote, listing, menuShown, shortcutsChanged } from "../src/desktop";
+import { afterInstall, editorName, folderRows, keptNote, listing, menuShown, shortcutsChanged, stopQuestion, unsavedReason } from "../src/desktop";
 import type { Folders, Shortcuts } from "../src/protocol";
 
 const LINUX: Shortcuts = {
@@ -23,6 +23,15 @@ describe("the app's menu", () => {
     const nowhere = { ...LINUX, places: [], problem: "Windows didn't say where its Start menu and desktop are" };
     expect(menuShown(tab, null, nowhere).shortcuts).toBe(false);
   });
+
+  it("asks before stopping, naming the files whose changes aren't saved", () => {
+    const after = "To use it again, start it again: vexsim ui, or a shortcut.";
+    expect(stopQuestion([])).toBe(`Stop vexsim? A run or a job that's going stops too. ${after}`);
+    expect(stopQuestion(["bot.yaml"])).toBe(`Stop vexsim? A run or a job that's going stops too. bot.yaml has changes not saved: they're lost. ${after}`);
+    expect(stopQuestion(["bot.yaml", "routes/left.yaml"])).toBe(
+      `Stop vexsim? A run or a job that's going stops too. bot.yaml and routes/left.yaml have changes not saved: they're lost. ${after}`,
+    );
+  });
 });
 
 describe("Open folder", () => {
@@ -42,6 +51,14 @@ describe("Open folder", () => {
       { path: "/home/me/team/fblib", name: "fblib", detail: "", open: true },
     ]);
     expect(rows.inside).toEqual([{ path: "/home/me/team/fblib/sim/x", name: "sim/x", detail: "Folder, with its own saved runs", open: false }]);
+  });
+
+  it("waits for the editors' changes to be saved: the page loads again on the folder opened", () => {
+    expect(unsavedReason([])).toBeNull();
+    expect(unsavedReason(["bot.yaml"])).toBe("bot.yaml has changes not saved: save it or close it first");
+    expect(unsavedReason(["bot.yaml", "fields/skills.yaml", "routes/left.yaml"])).toBe(
+      "bot.yaml, fields/skills.yaml and routes/left.yaml have changes not saved: save them or close them first",
+    );
   });
 });
 

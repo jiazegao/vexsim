@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { useEffect, useRef, useState } from "react";
 import { api, reloadHome } from "../api";
 import type { AppDialog, Editor } from "../desktop";
-import { afterInstall, EDITORS, editorName, folderRows, KEPT, keptNote, menuShown, shortcutsChanged } from "../desktop";
+import { afterInstall, EDITORS, editorName, folderRows, KEPT, keptNote, menuShown, shortcutsChanged, stopQuestion, unsavedReason } from "../desktop";
 import { embedded } from "../host";
 import { isActive, latest, useJob } from "../jobs";
 import type { About, AppInfo, Folders, Shortcuts } from "../protocol";
@@ -16,8 +16,9 @@ import { ScrollPre } from "./ScrollPre";
 /** The app's menu: its button (⋯, for the end of the top bar's toolbar) and the menu it opens
  * (drawn outside the toolbar, whose arrow keys aren't the menu's): Open folder…, Shortcuts to
  * this folder…, Install the VS Code extension…, About this folder… and Stop vexsim, as where
- * the app is allows (desktop.ts). */
-export function useAppMenu(props: { info: AppInfo | null; onDialog: (dialog: AppDialog) => void; onStopped: () => void }) {
+ * the app is allows (desktop.ts). `unsaved`: the editors' files with changes not saved, which
+ * Stop vexsim's question names. */
+export function useAppMenu(props: { info: AppInfo | null; unsaved: readonly string[]; onDialog: (dialog: AppDialog) => void; onStopped: () => void }) {
   const [at, setAt] = useState<{ x: number; y: number } | null>(null);
   const [shortcuts, setShortcuts] = useState<Shortcuts | null>(null);
   const ready = props.info !== null;
@@ -52,7 +53,7 @@ export function useAppMenu(props: { info: AppInfo | null; onDialog: (dialog: App
       label: "Stop vexsim",
       testid: "app-stop",
       title: "Stop vexsim, as Ctrl+C in its terminal does",
-      confirm: "Stop vexsim? A run or a job that's going stops too. To use it again, start it again: vexsim ui, or a shortcut.",
+      confirm: stopQuestion(props.unsaved),
       run: async () => {
         await api.quit();
         onStopped();
@@ -81,11 +82,11 @@ export function useAppMenu(props: { info: AppInfo | null; onDialog: (dialog: App
   return { button, menu };
 }
 
-/** One of the menu's dialogs. */
-export function AppDialogs(props: { which: AppDialog; info: AppInfo | null; onClose: () => void; onToolchain: () => void }) {
+/** One of the menu's dialogs. `unsaved`: the editors' files with changes not saved. */
+export function AppDialogs(props: { which: AppDialog; info: AppInfo | null; unsaved: readonly string[]; onClose: () => void; onToolchain: () => void }) {
   switch (props.which) {
     case "folders":
-      return <FoldersDialog onClose={props.onClose} />;
+      return <FoldersDialog unsaved={props.unsaved} onClose={props.onClose} />;
     case "shortcuts":
       return <ShortcutsDialog info={props.info} onClose={props.onClose} />;
     case "vscode":
@@ -136,36 +137,54 @@ function Frame(props: { title: string; testid: string; className: string; onClos
   );
 }
 
+// a page still here this long after it was asked to load again was kept by the browser
+const STAYED_MS = 2000;
+
 /** Open folder…: the folders vexsim was started on, and those inside this one that vexsim
  * opens as folders of their own. The one picked opens in place of this one, and the page
  * loads again on it. No folder can be typed: one that isn't offered is started on once from
- * outside (a terminal, a shortcut, VS Code), and it's offered from then on. */
-function FoldersDialog(props: { onClose: () => void }) {
+ * outside (a terminal, a shortcut, VS Code), and it's offered from then on. Not while an
+ * editor has changes not saved (`unsaved`): the page loading again would lose them, and once
+ * the other folder is open, this page can't save them. */
+function FoldersDialog(props: { unsaved: readonly string[]; onClose: () => void }) {
   const [folders, setFolders] = useState<Folders | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [opening, setOpening] = useState<string | null>(null);
   const recentList = useRoving<HTMLUListElement>("button", { down: true });
   const insideList = useRoving<HTMLUListElement>("button", { down: true });
+  const stayed = useRef<number | undefined>(undefined);
   useEffect(() => {
     api
       .folders()
       .then(setFolders)
       .catch((problem: Error) => setError(problem.message));
+    return () => window.clearTimeout(stayed.current);
   }, []);
+  const unsaved = unsavedReason(props.unsaved);
+  const { onClose } = props;
   const open = async (path: string) => {
+    if (unsaved) return;
     setOpening(path);
     setError(null);
     try {
       await api.openFolder(path);
-      reloadHome();
     } catch (problem) {
       setError((problem as Error).message);
       setOpening(null);
       api.folders().then(setFolders, () => {}); // (what's going may have changed)
+      return;
     }
+    reloadHome();
+    // Still here a moment later: the browser kept the page (it asked before leaving it, and
+    // was told to stay). It shows the folder left: the dialog closes, and the page's next
+    // request, refused, has it say so, with Load it.
+    stayed.current = window.setTimeout(() => {
+      onClose();
+      api.info().catch(() => {});
+    }, STAYED_MS);
   };
   const rows = folders && folderRows(folders);
-  const busy = !!folders?.busy || opening !== null;
+  const busy = !!folders?.busy || !!unsaved || opening !== null;
   const list = (which: "recent" | "inside", roving: typeof recentList) => (
     <ul className="folder-list" {...roving.props} data-testid={`folders-${which}`}>
       {rows?.[which].map((row) => (
@@ -180,7 +199,7 @@ function FoldersDialog(props: { onClose: () => void }) {
   );
   return (
     <Frame title="Open folder" testid="folders-dialog" className="folders" onClose={props.onClose}>
-      <p className="muted small">vexsim opens the folder you pick in place of this one, in this page. A run or a job has to end first.</p>
+      <p className="muted small">vexsim opens the folder you pick in place of this one, in this page. A run or a job has to end first, and changes in an editor have to be saved.</p>
       {!folders && !error && <p className="muted small">Looking…</p>}
       {rows && (
         <>
@@ -206,6 +225,11 @@ function FoldersDialog(props: { onClose: () => void }) {
       {folders?.busy && (
         <p className="bad small" role="status" data-testid="folders-busy">
           Not now: {folders.busy}.
+        </p>
+      )}
+      {unsaved && (
+        <p className="bad small" role="status" data-testid="folders-unsaved">
+          Not now: {unsaved}.
         </p>
       )}
       {error && (
