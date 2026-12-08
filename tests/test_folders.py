@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -118,6 +119,27 @@ def test_the_folders_vexsim_is_started_on_are_kept_for_this_user(tmp_path):
     assert folders.recent() == []
     folders.path().write_text("[unclosed", encoding="utf-8")
     assert folders.recent() == []
+
+
+# the repository's scripts that start vexsim ui (VS Code's panel starts it for run.mjs), and the
+# environments they give it, by the key that names each
+SCRIPTS = {
+    "frontend/playwright.config.ts": "env",
+    "frontend/vscode-test/run.mjs": "extensionTestsEnv",
+    "frontend/scripts/pictures.mjs": "env",
+}
+
+
+def test_the_repositorys_own_scripts_leave_the_users_list_alone():
+    """The browser tests, the VS Code test and the pictures script start vexsim ui on this
+    repository, which puts its folder in the user's list: each gives it a user's folder of its
+    own (VEXSIM_USER_DIR), so the list it writes is theirs, not the real user's."""
+    for name, key in SCRIPTS.items():
+        text = (ROOT / name).read_text(encoding="utf-8")
+        environments = re.findall(rf"\b{key}: \{{([^}}]*)\}}", text)
+        assert environments, f"{name} has no {key}"
+        for environment in environments:
+            assert "VEXSIM_USER_DIR" in environment, f"{name}: {key}: {{{environment}}}"
 
 
 def test_the_folders_inside_one_that_vexsim_opens_as_their_own(team):
