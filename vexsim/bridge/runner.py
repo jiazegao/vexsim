@@ -61,18 +61,27 @@ def uses_fblib(project: str | Path) -> bool:
     return (Path(project) / FBLIB_HEADER).is_file()
 
 
-def project_library(project: str | Path) -> str | None:
-    """The motion library a route in ``project`` would drive with: lemlib, fblib, or None if
-    it has neither. A project with both drives with LemLib unless a route says otherwise."""
+def project_libraries(project: str | Path) -> list[str]:
+    """The motion libraries ``project`` holds, LemLib first: those a route in it can drive
+    with (LemLib only where its version is known, as a build needs)."""
     from vexsim.bridge import lemlib
     from vexsim.bridge.build import BuildError, project_templates
 
+    found = []
     try:
-        if lemlib.find_version(project, project_templates(Path(project))):
-            return "lemlib"
+        if lemlib.find_version(Path(project), project_templates(Path(project))):
+            found.append("lemlib")
     except BuildError:
         pass
-    return "fblib" if uses_fblib(project) else None
+    if uses_fblib(project):
+        found.append("fblib")
+    return found
+
+
+def project_library(project: str | Path) -> str | None:
+    """The motion library a route in ``project`` would drive with: lemlib, fblib, or None if
+    it has neither. A project with both drives with LemLib unless a route says otherwise."""
+    return next(iter(project_libraries(project)), None)
 
 
 def step_missing(project: str | Path, library: str, kind: str) -> str | None:

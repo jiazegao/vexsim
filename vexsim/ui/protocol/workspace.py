@@ -30,6 +30,8 @@ class WorkspaceItem(_Message):
     # a log a run can follow (``--follow``): an MCL log, or a robot log with a pose its code
     # logged (vexsim_log::pose)
     followable: bool = False
+    # a PROS project's motion libraries, LemLib first: those its routes can drive with
+    libraries: list[Literal["lemlib", "fblib"]] = []
 
 
 class WorkspaceInfo(_Message):

@@ -61,6 +61,7 @@ export interface WorkspaceItem {
   detail: string;
   problem: string;
   followable?: boolean;
+  libraries?: ("lemlib" | "fblib")[];
 }
 
 export interface WorkspaceInfo {
@@ -416,6 +417,7 @@ export interface RouteCheck {
   preview: Preview | null;
   track: number | null;
   drive?: RouteDriveInfo | null;
+  libraries?: ("lemlib" | "fblib")[];
   places: Record<string, TextSpan>;
   project: string | null;
   robot_path: string | null;
@@ -454,13 +456,14 @@ export interface RoutePatched {
   check: RouteCheck;
 }
 
-/** A new route in a PROS project's routes/ folder (never over a file), with the robot and field given (workspace paths) and its start where the run bar has it (x, y, heading). Its motions are the project's library's: LemLib's, or FBLib's in a project that holds FBLib and not LemLib. */
+/** A new route in a PROS project's routes/ folder (never over a file), with the robot and field given (workspace paths) and its start where the run bar has it (x, y, heading). Its motions are `library`'s, one the project holds; with none given, the project's: LemLib's, or FBLib's in a project that holds FBLib and not LemLib. */
 export interface NewRouteRequest {
   project: string;
   name: string;
   robot?: string | null;
   field?: string | null;
   start?: [number, number, number];
+  library?: "lemlib" | "fblib" | null;
 }
 
 export interface NewRoute {

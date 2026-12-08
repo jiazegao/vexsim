@@ -65,6 +65,24 @@ export const FBLIB_MOTION_INFO: Record<(typeof FBLIB_MOTIONS)[number], Omit<Moti
 /** A library's name, as people write it. */
 export const LIBRARY_TITLE: Record<Library, string> = { lemlib: "LemLib", fblib: "FBLib" };
 
+/** The steps (by index) with an error among `issues`. */
+function brokenSteps(issues: readonly { severity: string; location: string }[]): Set<number> {
+  const found = issues.filter((i) => i.severity === "error").map((i) => /^steps\[(\d+)\]/.exec(i.location)?.[1]);
+  return new Set(found.filter((k): k is string => k !== undefined).map(Number));
+}
+
+/** What switching a route's library says: whose motions its steps are now, and which steps
+ * that read before don't now (one the new library has no such motion or option for). */
+export function librarySwitched(before: readonly { severity: string; location: string }[], after: readonly { severity: string; location: string }[], from: Library, to: Library): string {
+  const was = brokenSteps(before);
+  const broken = [...brokenSteps(after)].filter((k) => !was.has(k)).sort((a, b) => a - b);
+  const said = `Its steps are ${LIBRARY_TITLE[to]}'s motions now.`;
+  if (!broken.length) return said;
+  const numbers = broken.map((k) => String(k + 1));
+  const list = numbers.length > 1 ? `Steps ${numbers.slice(0, -1).join(", ")} and ${numbers.at(-1)} are` : `Step ${numbers[0]} is`;
+  return `${said} ${list} an error${broken.length > 1 ? " each" : ""}: ${LIBRARY_TITLE[from]}'s, with no such motion or option in ${LIBRARY_TITLE[to]}. Change ${broken.length > 1 ? "them" : "it"}, or Undo.`;
+}
+
 const camel = (kind: string) => kind.replace(/_([a-z])/g, (_, letter: string) => letter.toUpperCase());
 
 /** `library`'s motions, in the order they're offered. */

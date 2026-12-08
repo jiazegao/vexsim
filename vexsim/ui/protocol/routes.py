@@ -196,6 +196,8 @@ class RouteCheck(_Message):
     preview: Preview | None
     track: float | None  # the drive's track width (in): a swing turns about one side
     drive: RouteDriveInfo | None = None  # what its arcs and RAMSETE paths drive with (or would)
+    # the motion libraries its project holds, LemLib first: those it can be switched to
+    libraries: list[Literal["lemlib", "fblib"]] = []
     places: dict[str, TextSpan]
     project: str | None  # workspace paths: its project, robot and field
     robot_path: str | None
@@ -242,14 +244,15 @@ class RoutePatched(_Message):
 class NewRouteRequest(_Message):
     """A new route in a PROS project's routes/ folder (never over a file), with the robot and
     field given (workspace paths) and its start where the run bar has it (x, y, heading).
-    Its motions are the project's library's: LemLib's, or FBLib's in a project that holds
-    FBLib and not LemLib."""
+    Its motions are `library`'s, one the project holds; with none given, the project's:
+    LemLib's, or FBLib's in a project that holds FBLib and not LemLib."""
 
     project: str
     name: str
     robot: str | None = None
     field: str | None = None
     start: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    library: Literal["lemlib", "fblib"] | None = None
 
 
 class NewRoute(_Message):

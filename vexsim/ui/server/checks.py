@@ -109,6 +109,7 @@ def _read_functions(project: str, headers: tuple[str, ...], stamps: tuple[tuple[
 def _route_checked(ws: Workspace, file: Path, text: str) -> RouteCheck:
     """A route's text, checked, as the editor takes it (``RouteCheck``)."""
     from vexsim.app import routes
+    from vexsim.bridge.runner import project_libraries
     from vexsim.runtime.follow import drive_geometry
 
     checked, located = routes.check_text(text, file)
@@ -188,6 +189,7 @@ def _route_checked(ws: Workspace, file: Path, text: str) -> RouteCheck:
     return RouteCheck(
         issues=issues, route=data, functions=functions, more_functions=more, others=others,
         headers=routes.project_headers(project) if project is not None else [],
+        libraries=project_libraries(project) if project is not None else [],
         preview=preview, track=track, drive=drive, places=places, project=listed(project),
         robot_path=listed(named["robot"]), field_path=listed(named["field"]),
     )  # fmt: skip

@@ -1,7 +1,7 @@
 import { describe as group, expect, it } from "vitest";
 import type { RouteData, RouteFunctionInfo, RouteStepData } from "../src/protocol";
 import type { RouteDriveInfo } from "../src/protocol";
-import { bearing, describe, dropEdit, infoOf, motionInfo, motionsOf, newRoutePath, newStep, numbersText, optionDefault, pathLength, plan, pointsOf, relativePath, rotateAbout, routeFileName, stepValue, timeoutFor, turnAmount, withDrag, wrap360 } from "../src/route";
+import { bearing, describe, dropEdit, infoOf, librarySwitched, motionInfo, motionsOf, newRoutePath, newStep, numbersText, optionDefault, pathLength, plan, pointsOf, relativePath, rotateAbout, routeFileName, stepValue, timeoutFor, turnAmount, withDrag, wrap360 } from "../src/route";
 
 function step(kind: string, target: number[], extra: Partial<RouteStepData> = {}): RouteStepData {
   return { kind, target, timeout: 1000, side: null, options: {}, function: null, args: {}, label: kind, ...extra };
@@ -386,5 +386,20 @@ group("a route with FBLib's motions (library: fblib)", () => {
     expect(dropEdit(made, { grip: { kind: "target", index: 0 }, value: [12, 14] })).toEqual({ op: "set", location: "steps[0].move_arc", value: [12, 14, 18] });
     expect(dropEdit(made, { grip: { kind: "heading", index: 1 }, value: [45] })).toEqual({ op: "set", location: "steps[1].move_boomerang", value: [20, 20, 45] });
     expect(dropEdit(made, { grip: { kind: "heading", index: 2 }, value: [45] })).toEqual({ op: "set", location: "steps[2].swing_to_heading", value: 45 });
+  });
+});
+
+group("switching a route's library", () => {
+  it("says whose motions its steps are now, and which steps that read before don't", () => {
+    const before = [
+      { severity: "error", location: "steps[1].wait" }, // an error already: not the switch's
+      { severity: "warning", location: "steps[3]" },
+    ];
+    const after = [...before, { severity: "error", location: "steps[2]" }, { severity: "error", location: "steps[4].move_to_pose" }, { severity: "error", location: "steps[4].x" }, { severity: "error", location: "robot" }];
+    expect(librarySwitched(before, after, "lemlib", "fblib")).toBe("Its steps are FBLib's motions now. Steps 3 and 5 are an error each: LemLib's, with no such motion or option in FBLib. Change them, or Undo.");
+    expect(librarySwitched([], [{ severity: "error", location: "steps[0]" }], "fblib", "lemlib")).toBe(
+      "Its steps are LemLib's motions now. Step 1 is an error: FBLib's, with no such motion or option in LemLib. Change it, or Undo.",
+    );
+    expect(librarySwitched([], [], "lemlib", "fblib")).toBe("Its steps are FBLib's motions now.");
   });
 });

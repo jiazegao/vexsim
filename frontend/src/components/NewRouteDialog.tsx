@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import type { WorkspaceItem } from "../protocol";
-import { newRoutePath } from "../route";
+import type { Library } from "../route";
+import { LIBRARY_TITLE, newRoutePath } from "../route";
 
 /** "New route…": a name, the PROS project it's for (it goes in its routes/ folder), and the
  * robot and field it's drawn and run with. It starts where the run bar's start is, and opens
@@ -22,6 +23,9 @@ export function NewRouteDialog(props: {
   const [project, setProject] = useState(props.projects.some((p) => p.path === props.project) ? props.project : (props.projects[0]?.path ?? ""));
   const [robot, setRobot] = useState(props.robot || (props.robots[0]?.path ?? ""));
   const [field, setField] = useState(props.field);
+  const [library, setLibrary] = useState<Library>("lemlib"); // asked only of a project with both
+  const libraries = props.projects.find((p) => p.path === project)?.libraries ?? [];
+  const asked = libraries.length > 1;
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const first = useRef<HTMLInputElement>(null);
@@ -32,7 +36,7 @@ export function NewRouteDialog(props: {
     setBusy(true);
     setError(null);
     try {
-      const made = await api.newRoute({ project, name: name.trim() || "New route", robot: robot || null, field: field || null, start });
+      const made = await api.newRoute({ project, name: name.trim() || "New route", robot: robot || null, field: field || null, start, library: asked ? library : null });
       props.onCreated(made.path);
     } catch (problem) {
       setError((problem as Error).message);
@@ -77,6 +81,18 @@ export function NewRouteDialog(props: {
             ))}
           </select>
         </label>
+        {asked && (
+          <label className="field">
+            <span>Library</span>
+            <select value={library} onChange={(e) => setLibrary(e.target.value as Library)} title="The project holds both: whose motions the route's steps are" data-testid="new-route-library">
+              {libraries.map((key) => (
+                <option key={key} value={key}>
+                  {LIBRARY_TITLE[key]}'s motions
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         <label className="field">
           <span>Robot</span>
           <select value={robot} onChange={(e) => setRobot(e.target.value)} data-testid="new-route-robot">

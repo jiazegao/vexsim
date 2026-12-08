@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { TOKEN } from "../playwright.config";
@@ -258,6 +258,46 @@ test("plans a RAMSETE path and an arc whole, shaded by speed: a point dragged, l
   } finally {
     const file = resolve(WORKSPACE, route);
     if (existsSync(file)) rmSync(file);
+  }
+});
+
+test("asks a project with both libraries whose motions a new route's are, and switches a route's library", async ({ page }) => {
+  // a copy of LemLib's template that holds FBLib too (its header): made, then deleted
+  const project = "examples/pros_projects/e2e_both_libraries";
+  const folder = resolve(WORKSPACE, project);
+  cpSync(resolve(WORKSPACE, "examples/pros_projects/lemlib_template"), folder, { recursive: true });
+  mkdirSync(resolve(folder, "include/FBLib"), { recursive: true });
+  writeFileSync(resolve(folder, "include/FBLib/Chassis.hpp"), "#pragma once\n");
+  const route = `${project}/routes/e2e_both.yaml`;
+  try {
+    await expect(page.getByTestId(`item-${project}`)).toHaveCount(1, { timeout: 15_000 }); // listed
+    await page.getByTestId("new-route").click();
+    const dialog = page.getByTestId("new-route-dialog");
+    await dialog.getByTestId("new-route-name").fill("E2E both");
+    await dialog.getByTestId("new-route-project").selectOption(PROJECT); // LemLib's alone: not asked
+    await expect(dialog.getByTestId("new-route-library")).toHaveCount(0);
+    await dialog.getByTestId("new-route-project").selectOption(project);
+    await dialog.getByTestId("new-route-robot").selectOption(ROBOT);
+    await expect(dialog.getByTestId("new-route-library")).toHaveValue("lemlib"); // LemLib's, unless asked
+    await dialog.getByTestId("new-route-library").selectOption("fblib");
+    await expect(dialog.getByTestId("new-route-path")).toHaveText(route);
+    await dialog.getByTestId("new-route-create").click();
+    const editor = page.locator('[data-testid="route-editor"]:not([hidden])');
+    await expect(editor).toHaveAttribute("data-path", route);
+    expect(readFileSync(resolve(WORKSPACE, route), "utf-8")).toContain("library: fblib   # its motions are FBLib's\n");
+    const library = editor.getByTestId("route-library");
+    await expect(library).toHaveValue("fblib");
+
+    // one of FBLib's motions, then the route made LemLib's: that step is an error, and said so
+    await addStep(editor, "boomerang", "move_boomerang");
+    await expect(editor.locator("[data-testid^='step-'][data-planned]")).toHaveCount(1);
+    await library.selectOption("lemlib");
+    await expect(editor.getByTestId("route-notice")).toHaveText("Its steps are LemLib's motions now. Step 1 is an error: FBLib's, with no such motion or option in LemLib. Change it, or Undo.");
+    await expect(library).toHaveValue("lemlib");
+    await editor.getByTestId("undo").click(); // FBLib's again
+    await expect(library).toHaveValue("fblib");
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
   }
 });
 

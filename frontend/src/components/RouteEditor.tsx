@@ -6,7 +6,7 @@ import { saveFile } from "../host";
 import { isActive, useJob } from "../jobs";
 import type { NotRouteFunctionInfo, RouteCheck, RouteDriveInfo, RouteEdit, RouteFile, RouteFunctionInfo, RouteParamInfo, RouteRun, RoutesExport, RouteStepData, TextSpan, WorkspaceInfo } from "../protocol";
 import type { Dragged, LemPose, Library, Motion, Planned, Point, StepValue } from "../route";
-import { ahead, bearing, copiedSteps, copySteps, describe, dropEdit, infoOf, isOwn, LIBRARY_TITLE, motionInfo, newStep, optionDefault, plan, pointsOf, relativePath, stepValue, withDrag } from "../route";
+import { ahead, bearing, copiedSteps, copySteps, describe, dropEdit, infoOf, isOwn, LIBRARY_TITLE, librarySwitched, motionInfo, newStep, optionDefault, plan, pointsOf, relativePath, stepValue, withDrag } from "../route";
 import { GAVE_UP, planText, runFileName, runJson, runRows, runSummary } from "../routerun";
 import type { Noise } from "../runform";
 import { NOISE } from "../runform";
@@ -77,7 +77,9 @@ export function RouteEditor(props: {
   const queue = useRef<Promise<unknown>>(Promise.resolve()); // changes, one after another
   const runFor = useRef<string | null>(null);
 
+  const checkRef = useRef<Checked | null>(null); // the latest check, for a queued change
   const take = useCallback((forText: string, result: RouteCheck) => {
+    checkRef.current = { text: forText, result };
     setChecked({ text: forText, result });
     if (result.route) setShown(result);
   }, []);
@@ -178,19 +180,22 @@ export function RouteEditor(props: {
   }, [selected, steps.length]);
 
   /** A change the server writes into the text: made after the ones before it, on the text
-   * they left. Rejects, having said why, if it can't be made. */
-  const change = (edits: RouteEdit[], done: string | null = null): Promise<void> => {
+   * they left. Rejects, having said why, if it can't be made. `done`: what the notice says
+   * after (worked out from the check before and after it, where it's a function). */
+  const change = (edits: RouteEdit[], done: string | null | ((before: RouteCheck | null, after: RouteCheck) => string | null) = null): Promise<void> => {
     const made = queue.current.then(async () => {
       if (!file) throw new Error("not loaded");
       try {
         const base = textRef.current;
+        const before = checkRef.current;
         const patched = await api.patchRoute(path, base, edits);
         if (textRef.current !== base) throw new Error("The text changed while that was being written: make the change again.");
         textRef.current = patched.text;
         editor.current?.replace(patched.text);
         setText(patched.text);
         take(patched.text, patched.check);
-        setNotice(done ? { bad: false, text: done } : null);
+        const said = typeof done === "function" ? done(before?.text === base ? before.result : null, patched.check) : done;
+        setNotice(said ? { bad: false, text: said } : null);
       } catch (error) {
         setNotice({ bad: true, text: (error as Error).message });
         throw error;
@@ -200,6 +205,13 @@ export function RouteEditor(props: {
     return made;
   };
   const set = (location: string, value: unknown, done: string | null = null) => change([{ op: "set", location, value }], done).catch(() => {});
+  /** Its steps made another library's: the key written for FBLib, left out for LemLib (the
+   * default). The notice says which steps that read before are errors now. */
+  const switchLibrary = (to: Library) => {
+    if (to === library) return;
+    const edits: RouteEdit[] = to === "lemlib" ? [{ op: "remove", location: "library" }] : [{ op: "set", location: "library", value: to }];
+    change(edits, (before, after) => librarySwitched(before?.issues ?? [], after.issues, library, to)).catch(() => {});
+  };
   /** An option back to its library's default: taken out (if it's written). */
   const unset = (index: number, key: string) => {
     if (!(key in (steps[index]?.options ?? {})) && !(key in (steps[index]?.args ?? {}))) return;
@@ -511,6 +523,7 @@ export function RouteEditor(props: {
                   onSet={(location, value) => set(location, value)}
                   onAdd={(location, value) => change([{ op: "add", location, value }]).catch(() => {})}
                   onRemove={(location) => change([{ op: "remove", location }]).catch(() => {})}
+                  onLibrary={switchLibrary}
                 />
                 <section>
                   <h3>
@@ -761,8 +774,13 @@ function RouteHead(props: {
   onSet: (location: string, value: unknown) => void;
   onAdd: (location: string, value: unknown) => void; // to the end of the list there
   onRemove: (location: string) => void;
+  onLibrary: (to: Library) => void;
 }) {
   const route = props.check.route!;
+  const library: Library = route.library ?? "lemlib";
+  const held = props.check.libraries ?? [];
+  // offered where the project holds both, or the route's isn't the project's
+  const libraries: Library[] = held.includes(library) ? held : [...held, library];
   const [name, setName] = useState<string | null>(null);
   const start = route.start;
   // each number on its own, so one changed just after another doesn't put the other back
@@ -790,6 +808,24 @@ function RouteHead(props: {
         <NumberBox value={start[1]} label="Start y (in)" onCommit={(v) => setStart(1, v)} testid="route-start-y" />
         <NumberBox value={start[2]} label="Start θ (degrees clockwise from +y)" onCommit={(v) => setStart(2, v)} testid="route-start-theta" />
       </Row>
+      {props.check.project && libraries.length > 1 && (
+        <Row label="Library">
+          <select
+            className="wide"
+            value={library}
+            onChange={(e) => props.onLibrary(e.target.value as Library)}
+            aria-label="Library"
+            title="Whose motions its steps are. Switching makes a step the other library has no such motion or option for an error (Undo switches back)."
+            data-testid="route-library"
+          >
+            {libraries.map((key) => (
+              <option key={key} value={key}>
+                {LIBRARY_TITLE[key]}'s motions{held.includes(key) ? "" : " (the project has no " + LIBRARY_TITLE[key] + ")"}
+              </option>
+            ))}
+          </select>
+        </Row>
+      )}
       <Row label="Robot">
         <select
           className="wide"
