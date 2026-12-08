@@ -405,6 +405,10 @@ Python algorithms use the same device and port model as C++. A C++ algorithm run
 | 27.7 | **[done]** Sweeps over replays of logs; a sweep's files; scenarios made and edited in the app | `vexsim sweep --follow`'s ranking from the page; a scenario edited in the app is checked at the line, as a robot is |
 | 27.8 | **[done]** The app itself: another folder opened from it; shortcuts and the VS Code extension made from it; *Stop vexsim*; where runs, results and builds are kept | A folder opened before, or one inside this one, opens without a terminal; the browser still reaches only folders opened from outside it and the folders inside them |
 | 27.9 | **[done]** The documents say what the app does: no claim the audit found wrong is left | README section 7, the calibration guide and docs/fblib.md each name the app's way for every command they show |
+| 28.1 | **[done]** What the app couldn't set ([section 24](#24-what-the-app-couldnt-set-phase-28)): a mechanism renamed in the occluders that wait for it, and one they wait for kept; README's sensors and New route | A robot whose lift an occluder waits for checks clean after the lift is renamed in the Design view |
+| 28.2 | **[done]** Small gaps: the physics step `check`; a wheel's drop; a route's library, its `drive:` (and a fit written into it), every header it lists, a path's points put in between and reordered | Each has its control and a browser test; a fitted drive line goes into a route from Calibrate in one click |
+| 28.3 | **[done]** Medium gaps: a distance sensor's model; a robot's overrides, words too; a recorded run's card logs replayed in a sweep; a session's run quick-fitted; USB on a port named | Every key a distance sensor and `overrides` take is set from the Design view, written in place |
+| 28.6 | **[done]** What the app leaves to the commands: `--out` of the calibration commands, the folders' variables; its boxes' limits and two debugging variables documented | README section 7 says each |
 
 ## 12. Risks and mitigations
 | Risk | Mitigation |
@@ -1483,3 +1487,54 @@ The user asked (2026-12-07) that everything vexsim does be reachable from its ap
 - *The maker's field shrank under a dragged point* when the line under it wrapped as the route was simulated again (CI's fonts showed it: a point landed 0.7 in from the pointer); the field now keeps its size under a drag.
 
 **Checked** (2026-12-08, all eight parts merged): pytest 1138 passed with every endpoint answered (`VEXSIM_REQUIRE_ANSWERS=1`), FBLib's 20, Vitest 342, every browser test 126 (FBLib's included).
+
+## 24. What the app couldn't set (phase 28)
+The user asked (2026-12-08) for a handoff's list of gaps between vexsim's commands and YAML files and its app to be checked against the code, and closed. Section 23's audit had gone through every command and option; this one (read-only, of `2b0f0ee`) went through what it missed: YAML keys no form, button or drag could set (they could be typed in the YAML view, nothing else), a few command-line and environment variable gaps, a bug, and two README sentences.
+
+**Checked first.** Every claim was traced to the code before anything changed, and every one held. One said more than it needed to: overrides' words can't be written from the app because the fit's endpoint takes numbers (true), but the Design view's own edits already carry any value, words included (`overrides["motor.zero_voltage"]`), so the form needed no new way to write, only a list of what the keys are. One place had moved: `project_headers` is in `vexsim/app/routes.py`, not `bridge/functions.py`.
+
+**Decided:**
+- A mechanism an occluder waits for isn't taken away: the panel says which occluder, and that occluder is taken out (or given another mechanism) first. Dropping the occluder, or its condition, would change what the sensor sees without a word.
+- The physics step `check` is offered in the app after all (27.1 had kept it for the terminal), its label saying it's slow and what it's for.
+- A default is written by leaving its key out. The forms see the robot with its defaults filled in, so they can't tell a key written at its default from one left out: a key is taken away only where it says something else (`orDefault`, `pairEdits` in `design.ts`).
+- A route's library is asked only where its project holds both, or where the route's isn't the project's; switching writes `library: fblib` or takes the key out, and says which steps are errors after it.
+- Over USB takes a serial port's name (`COM5`, `/dev/ttyACM0`, `/dev/cu.usbmodem1101`) and nothing else: it's an argument of a program the app runs.
+- The defaults the handoff proposed for the four questions left to the user (D1 to D4, below).
+
+**How it was done.** Parts 1 to 3 by one engineer, in order, each with its tests and README; the two larger features of part 4 (28.4, 28.5) by two more, each in a git worktree of its own, at the same time, and each in a pull request of its own on top of this one's. Then two reviewers, one for parts 1 to 3 and one for part 4, read the code looking for what was wrong, and the confirmed findings were fixed, each with a test that fails without it.
+
+**28.1 The bug, and the README.** Renaming a mechanism renamed its key alone, so a robot whose distance sensor's occluder waited for it had an error after (`no mechanism named ...`); it now renames the occluders' `when` too, as a wheel's rename does in its motor groups, and taking such a mechanism away is refused (above). README's "the fields its type has" was true of every sensor but the distance sensor (true now, 28.3), and New route's "a project that uses LemLib" left out FBLib's.
+
+**28.2 Small gaps.**
+- *Toolchain:* the physics step `check`, both steps compared at every step.
+- *Design view:* each wheel's *Drop* (`drop_in`, how far a drop-center wheel is lowered); only the H-drive preset wrote one.
+- *A route's library:* the workspace lists each project's (`project_libraries`: LemLib where its version is known, as a build needs); *New route* asks where a project has both, and the server refuses one the project doesn't hold; the route's header switches it.
+- *A route's `drive:`:* the panel shows wherever its motions could drive with it (before the first arc too) and wherever `drive:` is written (the check gives its place, even empty), saying when nothing uses it, with *Take drive: out*. On Calibrate, *Write into the route* puts a fitted drive line (a session's or a quick fit's) into a route picked, in the maker, to look over and save.
+- *A route's `functions:`:* a header it lists that isn't one of the project's own under `include/` (`include/main.h`, `src/x.hpp`) is ticked, to untick; any header can be added by its path.
+- *A path's points:* + puts one halfway between two (or from where the step starts), ↑ and ↓ move one sooner or later.
+
+**28.3 Medium gaps.**
+- *A distance sensor's model:* its scale and offset, size gain, the glancing walls' chances, occlusion (share, episode length, fractions) and its occluders (each mechanism from the robot's and its range, what it reads, its object size and confidence), under *What it reads besides the field*.
+- *Overrides* in the Design view: each override beside vexsim's value, a box or its words to change it, × to take it out, and to add one a group and a parameter from `GET /api/overrides` (all 132 keys: each default, its words, what the spec's source says of it). What `check_overrides` finds, one key alone or several that together don't make a motor, is said under them.
+- *Sweeps:* a log a recorded run's code wrote to its card is added to replay from the run it's from (*From a recorded run*, Quick fit's picker made general).
+- *Quick fit:* a calibration session's driving run is picked from the session's runs table.
+- *Over USB:* the brain's serial port, appended to `pros terminal` as one argument.
+
+**28.6 What the app leaves to the commands** (the handoff's D1 to D4, the defaults it proposed). The `--out` of `calibration check-auton`, `calibration plan` and `calibrate ROBOT LOG` join bench's and sweep's: the app keeps their results with its others and offers them as downloads. The limits some of the app's boxes keep that the commands don't (a benchmark's seeds up to 1000, a drift's seconds up to 10...) stay, and README section 7 lists them. `VEXSIM_RUNS_DIR`, `VEXSIM_RESULTS_DIR`, `VEXSIM_CACHE_DIR`, `VEXSIM_USER_DIR` (which moves the settings themselves) and `VEXSIM_BROWSER` stay variables. `VEXSIM_UI_GRACE_S` and `VEXSIM_CHILD_DUMP_S` are documented with the developers' notes.
+
+**Review** (parts 1 to 3), each fixed with a test that fails without it:
+- *A fit written in twice.* A fitted drive model asked of a route (and, as before this work, a fit's overrides or a session's changes asked of a robot) stayed with the page: closed without saving and opened again, the editor wrote it in again, for an unrelated Ctrl+S to save. The request goes when its tab closes. (The first tests of it passed without the fix: they looked before a request would have been written in; they wait now.)
+- *One project.pros broke the list.* Reading each project's libraries read its `project.pros`, and one of another shape (`[]`, templates as a list) failed the whole workspace list (500); it's read as no templates.
+- *The Overrides form's stale word.* A word picked for one parameter stayed when another was picked, and was what *Override* wrote (refused, by the value check): the row's value goes with its parameter.
+- *A test that passed without its change.* The port's refusals were refused before the port existed (an unknown field); the test now says it's the pattern that refuses, and that a port the page names reaches the job.
+- *Notes on the wrong keys.* A comment over a few of a spec's fields went to the fields after it it doesn't name (the beam's numbers had the object size's note); it goes only where it names them.
+- *Wording:* the mechanism's refusal for an occluder that waits for another mechanism too (take this one out of what it waits for); the library notice when the check from before the switch isn't back yet (it doesn't blame the switch); README on when *Library* is offered; the occluders' heading level, and the port's message as a status, not an alert at every key.
+- *Commits:* between `341fb12` and `ee88932` one test failed (a workspace item's JSON, fixed by `23fcad7`): each commit was tested on its own, the whole suite only after.
+
+**Found on the way:** a workspace item carried the new `libraries` whatever it was, which changed every item's JSON; only a project's has it.
+
+**Not done:**
+- ↑ and ↓ on a path's points in a flow list written over several lines: the in-place editor won't move an item in one, and says so (move it in the text).
+- A double click on a ×, its second click made on the text before the first is written, takes the next item away too (found by the field forms' review): the config editor's forms refuse it with 28.4; the route maker's steps don't yet.
+
+**Checked** (2026-12-08, parts 1 to 3 alone) by CI: ruff and pytest on Linux and Windows, every test with both physics steps compared, FBLib's tests, Vitest and every browser test (FBLib's included).
