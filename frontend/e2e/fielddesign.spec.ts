@@ -294,7 +294,7 @@ test("what the field's YAML can't take isn't written: an anchor's values, and a 
     await page.getByTestId("element-2-pick").click();
     await type(page, "ball restitution", "0.5");
     await expect(page.getByTestId("config-notice")).toHaveText(
-      "That would leave the field's YAML unreadable (elements[2].piece.restitution: Input should be less than or equal to 1), so it wasn't made.",
+      "That would leave the field's YAML unreadable (elements[2].restitution: Input should be less than or equal to 1), so it wasn't made.",
     );
     await expect(page.getByLabel("ball restitution")).toHaveValue("0.3");
     await expect(page.getByTestId("config-state")).toHaveText("no problems · unsaved changes"); // the rename, and nothing else
