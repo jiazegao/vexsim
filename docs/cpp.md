@@ -82,6 +82,7 @@ if (const char* name = std::getenv("AUTON")) selected = find_routine(name);
 ```
   the robot code's pose vs. the true one during autonomous: mean 1.66 in, max 7.00 in (at 7.3 s), final 1.78 in; heading mean 0.53, max 4.3 deg
 ```
+In the app, the line under a recorded run's timeline says the same ([README, section 7](../README.md#7-the-browser-app-vexsim-ui)).
 
 ## LemLib
 ```

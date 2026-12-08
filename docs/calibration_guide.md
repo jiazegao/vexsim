@@ -36,10 +36,10 @@ Then: [9. When to calibrate again](#9-when-to-calibrate-again), [10. A new robot
 | the calibration program (made in section 4) | `calibration/vexsim_calibration` |
 | the session: its logs and report (section 6), named by its date | `calibration/2026-11-07` |
 
-**Or in the app.** You can do everything from section 4 on in vexsim's app instead of typing the commands. Open it with `vexsim ui` ([section 3](#3-describe-the-robot)) and click *Calibrate* at the top.
+**Or in the app.** You can do everything from section 4 on in vexsim's app instead of typing vexsim's commands. Only PROS's own commands (`pros c n`, `pros make` and `pros upload`) still go in the PROS terminal. Open it with `vexsim ui` ([section 3](#3-describe-the-robot)) and click *Calibrate* at the top.
 - The *Session* tab has the steps, numbered, in this guide's order, and each one names the command it runs. A row at its top says which are done and which is next; *In the guide* on a step opens its section of this guide, which the app has on its *Guide* page.
 - In its step 3, *Practice in vexsim first* runs the whole session on a simulated robot. It's a good way to learn the steps before the field.
-- The *Autonomous check* tab is [section 8](#8-the-autonomous-check).
+- The *Autonomous check* tab is [section 8](#8-the-autonomous-check), from adding vexsim's logger to your competition code to copying its logs off the card.
 
 Each section below gives the command, then what the app calls that step.
 
@@ -238,7 +238,7 @@ It ends by listing the tests and where each one goes:
 ```
 If a test doesn't fit anywhere on your field, it says so (*Left out, with no room on this field*) and names what's in the way. Check the field's config ([section 3.7](#37-check-the-fields-config-against-your-field)): an element in the wrong place takes up room it doesn't really have.
 
-*In the app:* on the *Session* tab, pick the robot and the field in step 1. In step 2, type the program's folder (`calibration/vexsim_calibration`) and click *Plan and write the program*. The plan's table lists each test, where it goes, and its map.
+*In the app:* on the *Session* tab, pick the robot and the field in step 1. In step 2, type the program's folder (`calibration/vexsim_calibration`) and click *Plan and write the program*; *What it wrote* lists each file it wrote. The plan's table lists each test, where it goes, its room to spare, and its map. *Plan only* writes the plan and its maps alone, into the folder's `plan/` (as `vexsim calibration plan ... --out calibration/vexsim_calibration/plan` would), to check the field's config before the program is written. *Workers*, in the same row, is how many simulations run at once (`--workers`; empty: the laptop's cores, up to 8).
 
 ### 4.2 The plan's maps
 The plan's maps are in `calibration/vexsim_calibration/plan/`, one for each test that needs a spot, numbered as the program's menu numbers the tests. Print them, or have them on a phone at the field.
@@ -254,6 +254,8 @@ Each map shows:
 
 The same measurements are on the brain's screen when you get to each test.
 
+*In the app:* in step 2, click a test's map in the plan's table to open it full size, to print. `plan.txt` (the plan in words, as the command printed it) and `plan.yaml` download from above the table.
+
 ### 4.3 Put it on the robot
 Plug the laptop into the brain (or the controller) with the USB cable, then:
 ```
@@ -263,6 +265,8 @@ pros upload --slot 8
 cd ../..
 ```
 The brain now has the program in slot 8, as *vexsim_calibration*. Your competition program stays in its own slot.
+
+*In the app:* once the program is written, step 2 shows these commands for its folder. They're PROS's own, so run them in the PROS terminal.
 
 ---
 
@@ -528,6 +532,8 @@ What to look for:
 | A sensor *off what it should* by more than a few percent | That distance sensor isn't where the config says, or doesn't point that way. | Measure its place and direction again ([section 3.5](#35-the-sensors)). |
 | A wheel's size more than 3% from what it's sold as | Most likely the gear ratio or the wheel size in the config. | Check them. |
 
+*In the app:* the report is under step 5: the held-out run, what *Apply* writes, the drive model, and each test's values and plots. *report.md* and *changes.yaml*, above it, download the files. A session fitted with the command in section 6.2 shows there too, once you pick it.
+
 ### 7.1 Apply it
 ```
 vexsim calibrate examples/robots/1239e_2026-27.yaml calibration/2026-11-07 --field examples/fields/1239e_2026-27.yaml --apply
@@ -538,13 +544,15 @@ It fits again (the same result) and writes the values into the robot's config, e
 ```
 The wheels' sizes go into the wheels, the IMU's error into the IMU, and the rest into the config's `overrides:` section. VS Code's *Source Control* shows what changed.
 
-*In the app:* under the report, click *Apply them to 1239e_2026-27.yaml*. It opens the robot's config with the values written in, for you to look over; save it with Ctrl+S (⌘S on a Mac).
+*In the app:* under the report, click *Apply them to 1239e_2026-27.yaml*. It opens the robot's config with the values written in, for you to look over; save it with Ctrl+S (⌘S on a Mac). It works on a session fitted with the command too.
 
 ### 7.2 For routes made in vexsim's maker
 The fit also measures how the real drive answers voltage, for the motions vexsim's autonomous maker drives (arcs and paths). If you make routes there, add the printed line to each route's file:
 ```yaml
 drive: {kS: 2.051, kV: 0.1214, kA: 0.0258, kT: 1.477}
 ```
+
+*In the app:* the report under step 5 has the line, under its drive model, with *Copy*.
 
 ---
 
@@ -577,6 +585,8 @@ void autonomous() {
 - The log saves itself when autonomous ends. It goes to the card as `vexsim_0001_left_40.csv`, the number going up each run.
 - Then build and upload the competition program to its usual slot, as you always do.
 
+*In the app:* on the *Autonomous check* tab, pick the competition code's project under *The code the robot ran*. Below it, the page says whether vexsim's logger is in the project and whether its code starts a log, and lists the logger's two files (new, already there, or replacing what's there). *Add vexsim's logger* copies them in, as the command does. *What src/main.cpp adds, to log* shows the lines above for a LemLib project (a shorter start for another), with *Copy*. Until the code calls `vexsim_log::start`, the page warns that the robot logs nothing. It reads the project again when you come back to the app's window: edit `src/main.cpp` in VS Code, save it, then come back.
+
 ### 8.2 Run it and measure where it stopped
 1. The card in the brain. Put the robot at the routine's start, exactly as you do at a match.
 2. Run the autonomous as at a match: with a competition switch or field control.
@@ -607,13 +617,14 @@ vexsim_0002_left_40.csv: ended at 47.58, 21.33, 202.0 deg (measured); 0.83 in an
 simulated: ended at 46.76, 21.47, 204.6 deg (the seeds' mean)
 
 wrote calibration/auton/vexsim_0001_left_40_check/report.md (with its plots)
+kept with the app's checks, as left40 against 2 real runs (Calibrate, Autonomous check)
 PASSED: the simulated left40 matches the real one, within the marks.
 ```
 **It passes** when both are true:
 - the real robot stopped within the pass marks of where the simulated ones did: 2 in and 2 degrees, unless your team sets its own (below);
 - and through the routine, the code's pose (LemLib's, on 1239E) stayed on average within the distance mark of the simulated runs'.
 
-Its report is in `calibration/auton/vexsim_0001_left_40_check/`: `report.md`, and these plots.
+Its report is in `calibration/auton/vexsim_0001_left_40_check/`: `report.md`, and these plots. The check is kept with the app's checks too (in the vexsim folder's `.vexsim/checks/`), so the app's *Autonomous check* tab lists it.
 
 ![Left 40 on the field: the real run's path (black) and the simulated ones (blue)](img/guide/check_paths.png)
 
@@ -623,7 +634,7 @@ Here the second run is more than 2 in apart for about half a second from 2.6 s, 
 
 The second run ends 2.6 degrees from the simulated end, over the 2 degree mark, and the check still passes: it judges the real runs together, and their mean end is 0.56 in and 1.2 degrees from the simulated one. The two real runs end 2.7 degrees apart, which leaves a 2 degree mark little room. That's why 1239E's heading mark is 4 (below).
 
-*In the app:* on the *Autonomous check* tab, pick the robot, the field and the competition code's project. Tick the logs, copied into `calibration/auton` as above. Under each log, type where it ended, as you wrote it down; the app shows where that puts the robot. Then click *Check it*. *Play* plays a log on the field beside the simulated routine.
+*In the app:* on the *Autonomous check* tab, pick the competition code's project under *The code the robot ran*, and the robot and the field under *The real runs*. To bring the logs in, put the card in the laptop and open *Import from the card*: it lists the card's logs, each with what it is. Tick the new ones and click *Copy them in*: they're copied into `calibration/auton` and ticked for the check. A log that isn't a routine's (a calibration test's, say) isn't ticked, and the page names it. Under each log, type where it ended, as you wrote it down; the app shows where that puts the robot. Then click *Check it*. *Its routine* is `--routine`: it lists the routines in the project's `include/custom/auton.hpp`, as it is now. *Environment for the program* is `--env` (`KEY=VALUE`, one a line, for a switch the code reads, such as 1239E's `VEXSIM_TRACKING`), *Simulated runs* is `--seeds` and *Workers* is `--workers`. The result shows the verdict, each real run against the simulated ones, each simulated run's end and where they started, how far the real and the simulated ends spread, and the plots; *report.md* downloads the report. *Play* plays a log on the field beside the simulated routine.
 
 ### 8.4 Your team's pass marks
 Set them in a file `calibration.yaml` in a folder `.vexsim` in the vexsim folder (make the folder if it isn't there):
@@ -631,7 +642,7 @@ Set them in a file `calibration.yaml` in a folder `.vexsim` in the vexsim folder
 max_distance_in: 2
 max_heading_deg: 4
 ```
-Or for one check, add `--max-distance 2 --max-heading 4` to the command. Marks finer than a tape measure can tell (0.5 in, 1 degree) get a warning. In vexsim, 1239E's Left 40 ends a few degrees differently from run to run (2.7 between the two runs above), so 1239E's heading mark is 4. The first line of the check's output says which marks it used, and where they came from. *In the app:* type the marks at the top of the *Autonomous check* tab and click *Save as the team's*.
+Or for one check, add `--max-distance 2 --max-heading 4` to the command. Marks finer than a tape measure can tell (0.5 in, 1 degree) get a warning. In vexsim, 1239E's Left 40 ends a few degrees differently from run to run (2.7 between the two runs above), so 1239E's heading mark is 4. The first line of the check's output says which marks it used, and where they came from. *In the app:* type the marks at the top of the *Autonomous check* tab and click *Save as the team's*. Marks typed there and not saved are used for the checks you run, as `--max-distance` and `--max-heading` are.
 
 ### 8.5 If it fails
 Read the report: when do the real and the simulated runs part?
@@ -670,6 +681,7 @@ For a robot like 1239E's next one (about the same outline, with two tracking whe
 | `pros` isn't found | Use the PROS extension's *Integrated Terminal* in VS Code ([section 2](#pros)). |
 | `vexsim doctor` says the compiler is missing | Install it ([section 2](#a-c-compiler)). On macOS, check the `VEXSIM_CXX` line, and open a new terminal. In the app, check *Compiler* under *Toolchain* on the *Build* page, and click *Check the compiler*. |
 | `vexsim calibration program` says the folder has code of its own | It goes in a project of its own: make a new one with `pros c n`. |
+| `vexsim calibration program` says `src/main.cpp` isn't the calibration program's | The folder is another program's: make a new project with `pros c n`. To write over that `main.cpp` anyway, add `--force`. In the app, tick *Write over its src/main.cpp*, click *Plan and write the program* again, then *Write over it*. |
 | The brain's status line says *no card* | Put the card in, or check it's FAT32. The logs can come over USB instead ([section 6.1](#61-collect-the-logs)). |
 | The status line's count of saved logs doesn't go up | The card is full, locked or missing: copy the logs off and delete them from the card. |
 | The robot ends a driving test far from where the map shows | Check the spot's measurements, and the walls' names. |
@@ -683,7 +695,7 @@ For a robot like 1239E's next one (about the same outline, with two tracking whe
 | The held-out run doesn't match | See [section 7](#7-read-the-report-and-apply-it). |
 | `check-auton` warns that the two tape marks are further from each other, or nearer, than those corners are | They're more than an inch off the robot's corners' spacing: measure again, and check which corners you marked ([section 3.2](#32-its-outline)). |
 | `check-auton` warns that a log has no pose of its code's | Add `vexsim_log::pose` to the code ([section 8.1](#81-your-competition-code-logs-its-autonomous-once)): without it, only the end is compared. |
-| `check-auton` can't find the routine | Name it: `--routine left40`. |
+| `check-auton` can't find the routine | Name it: `--routine left40` (in the app, pick it under *Its routine*). |
 | The check fails | See [section 8.5](#85-if-it-fails). |
 
 ---

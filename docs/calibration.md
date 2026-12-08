@@ -87,10 +87,10 @@ overrides:
 | traction | `mu`, `rolling_resistance` |
 | mecanum | `grip_mu`, `roller_mu`, `rolling_resistance` |
 
-`--fit` takes any comma-separated list of physics parameters instead (the override keys of [the models' page](models.md); a misspelled one is an error that lists its group's keys), e.g. `--fit motor.free_current_a,wheel.omni.rolling_resistance`. The battery's internal resistance is read straight off the log: it is the slope of the battery's voltage against its current.
+`--fit` takes any comma-separated list of physics parameters instead (the override keys of [the models' page](models.md)), e.g. `--fit motor.free_current_a,wheel.omni.rolling_resistance`. A name it can't fit is refused as the fit starts: a misspelled one (the error lists its group's keys, or the groups), a sensor's, a setting that is a word (`motor.zero_voltage`), and one at 0 or with no limit, since a fit scales a value (give it one in the robot's `overrides` first). A fit keeps each value where it makes a robot: a fraction up to 1, a current limit up to the stall current. In the app, *Quick fit*'s *Fit another parameter too* adds one: it lists those a replay of the robot's log uses, its wheels', its motors' (`motor` and `thermal`, or `motor_5_5w` and `thermal_5_5w`), the chassis's and the battery's, but not the field's, as a replay has no walls. The battery's internal resistance is read straight off the log: it is the slope of the battery's voltage against its current.
 
 **Reading the result.**
-- The uncertainty is statistical: how sharply the log pins each value down. A parameter marked "poorly determined by this log" hardly changed what the sensors read. For example, `lateral_mu` needs a horizontal tracking wheel or an IMU to show the drift.
+- The uncertainty is statistical: how sharply the log pins each value down. A parameter marked "poorly determined by this log" hardly changed what the sensors read. For example, `lateral_mu` needs a horizontal tracking wheel or an IMU to show the drift. One the log didn't move at all (a traction wheel's on an omni drive) is marked so on its own, and the others' uncertainties stay as the log tells them.
 - Compare the RMS differences after the fit with the sensors' own noise: a few rpm for motors, around 10 deg/s for tracking wheels, about 1 deg/s for the IMU. A much larger leftover means something the model doesn't capture: the robot touched something, a wheel slipped on a tile seam, or the robot config is off (mass, wheel diameters, ports). Check the plot.
 
 ## Checking the model on another run
@@ -118,7 +118,7 @@ vexsim calibrate examples/robots/full_omni_6m.yaml run.txt
 ```
 Here the "robot" is the simulator with its default parameters, so the fit leaves them about where they are. To see it find different values, add overrides to a copy of the robot config before `vexsim run`, then calibrate with the original.
 
-In the app, run the same program on the same robot. The run has an SD card of its own, so the routine saves its log there instead of printing it: the run's *Files* list `vexsim_0001_calibration.csv`, and its *Quick fit* opens it on the *Calibrate* page with the run's robot picked, for *Fit*.
+In the app, run the same program on the same robot from the run bar. The run has an SD card of its own, so the routine saves its log there instead of printing it: the run's *Files* list `vexsim_0001_calibration.csv`, and its *Quick fit* opens it on the *Calibrate* page with the run's robot picked, for *Fit*. Or, on *Calibrate*'s *Quick fit*, pick `full_omni_6m`, then the run and its log under *From a recorded run*: *Fit it* picks the log, for *Fit*.
 
 ## The log format
 CSV, one row every 10 ms, written the same way by the robot (vexsim's logger, `vexsim_log.cpp`) and by the simulator (`--robot-log`). Readings are raw, as PROS reports them for a positive port: a motor on a negative config port reads backwards, and a rotation sensor reads as if it weren't reversed.
@@ -193,7 +193,7 @@ vexsim calibration program ROBOT.yaml FIELD.yaml vexsim_calibration   # in a pro
 - **Spins in place** (they turn by the IMU, so only with one): the slow spin, 5 turns (robots with tracking wheels), and up to 3 spots for the distance sweep, one turn each (robots with distance sensors), picked one at a time to see the walls and elements at distances, in 100 mm steps, the others don't.
 - **The envelope:** each driving test's most motor travel and IMU turn over the variants, times 1.15, plus 20 and 15 degrees. The program stops a run that would leave it.
 
-Each spot is given as distances from two walls, to the half inch (the plan's pose is the one those numbers give): square to the walls, two of the robot's sides, each from the nearer wall unless only the farther one's tape line misses the elements; otherwise two of its corners. `--out` writes `plan.txt`, `plan.yaml` (each spot, its steps, scale and envelope) and a map of each (with matplotlib): the field, the robot on its spot, every variant's path, what they cover and the margin, the measurements and the push lane's tape lines. Maps are numbered as the program's menu numbers its tests.
+Each spot is given as distances from two walls, to the half inch (the plan's pose is the one those numbers give): square to the walls, two of the robot's sides, each from the nearer wall unless only the farther one's tape line misses the elements; otherwise two of its corners. `--out` writes `plan.txt`, `plan.yaml` (each spot, its steps, scale and envelope) and a map of each (with matplotlib): the field, the robot on its spot, every variant's path, what they cover and the margin, the measurements and the push lane's tape lines. Maps are numbered as the program's menu numbers its tests. In the app, *Plan only*, in step 2 of *Calibrate*'s *Session* tab, is `plan --out FOLDER/plan` for the program's folder, and the plan's table there has each test's room to spare and map, with `plan.txt` and `plan.yaml` to download.
 
 ### The program
 `vexsim calibration program` writes into the project:
@@ -205,7 +205,7 @@ Each spot is given as distances from two walls, to the half inch (the plan's pos
 | `include/vexsim_log.hpp`, `src/vexsim_log.cpp` | vexsim's logger |
 | `include/main.h` | PROS's, if the project has none |
 
-It writes only into an empty folder, a new PROS project (whose `main.cpp` is PROS's template) or its own; a project with code of its own is refused, and `--force` writes over a `main.cpp` that isn't the program's. It uses only the PROS 4 C API and the logger, so it builds with PROS and runs unchanged in vexsim.
+It writes only into an empty folder, a new PROS project (whose `main.cpp` is PROS's template) or its own; a project with code of its own is refused, and `--force` writes over a `main.cpp` that isn't the program's (in the app, *Write over its src/main.cpp*, offered when that file is all that's in the way, and asked once more). It uses only the PROS 4 C API and the logger, so it builds with PROS and runs unchanged in vexsim.
 
 The brain's screen shows the robot, the battery, the hottest drive motor, whether there's a card and how many logs are saved, then the tests in order with how many runs each has done; the controller shows the same in short. UP and DOWN choose, A starts. Each test says what to do on both screens.
 
@@ -339,7 +339,7 @@ Every value has an uncertainty (one standard deviation: from the fit's Jacobian,
 - `report.md`: whether the held-out run matches, the warnings, what `--apply` writes, the drive model's `drive:` line, then each step: its runs, a table of each value (before, after, how well it's known, pinned or not, and why one isn't written), the RMS difference of simulated against logged before and after, its notes and warnings.
 - `changes.yaml`: what `--apply` writes, by where it goes (`overrides["motor.voltage_cap"]`, `drivetrain.wheels[0].diameter_in`, `sensors[6].scale_error`), and the drive line.
 - with matplotlib: `free_spin.png` (the free spin against its replay, before and after), `held_out.png` (the held-out run against its replay) and `distance.png` (each sensor's readings against what it should have read, the misses marked).
-- from the app's *Calibrate* page, `report.json`: the same as data for the page, with a digest of the robot's config as it was fitted (*Apply* refuses a config changed since).
+- `report.json`: the same as data for the app's *Calibrate* page, with a digest of the robot's config as it was fitted (*Apply* refuses a config changed since). The command writes it as the page's fit does, so a session fitted at a terminal shows on the page, and *Apply* works on it; *report.md* and *changes.yaml* download from there.
 
 ### How well it works
 The tests (`tests/test_calibration_sessions.py`, `pytest -m session`; CI runs them in a job of their own) run the program in vexsim on "real" robots that differ from their configs in ways the fit isn't told: wheels 3.20 in (the config says 3.25), an IMU further off than the config says, omni friction 0.75 (vexsim's default is 0.9), roller friction 0.25, rolling resistance 0.13, voltage commands held to rated speed, and the real distance sensors (0.3% noise, 2300 mm range, 90% of beams lost past 45 degrees and 1500 mm, confidence falling 8 per meter and 0.25 per degree). The student runs the whole session, `collect` takes the card, `calibrate` fits it:
@@ -359,7 +359,7 @@ The tests (`tests/test_calibration_sessions.py`, `pytest -m session`; CI runs th
 The motors (121 rpm, 0.15 A, 0.3, kp 2) and the battery (0.1 Ω) come back as vexsim's own, as they should, so `--apply` leaves them. Each fit takes under 3 minutes on 4 CPUs. A robot whose motor 9 runs backward and whose distance sensors on ports 1 and 8 are swapped stops at the device check, the error naming both.
 
 ## The autonomous check
-The last test of a session is the team's own autonomous: does the calibrated simulator drive it as the real robot does? The competition program, with vexsim's logger in it (`vexsim logger add`, and `vexsim_log::start` in `autonomous()`; 1239E's code does this already), runs a routine on the real robot with a card in. Then:
+The last test of a session is the team's own autonomous: does the calibrated simulator drive it as the real robot does? The competition program, with vexsim's logger in it (`vexsim logger add`, or *Add vexsim's logger* on the app's *Autonomous check* tab; and `vexsim_log::start` in `autonomous()`; 1239E's code does this already), runs a routine on the real robot with a card in. Then:
 
 1. **Before touching the robot**, put tape on the floor at two of its corners: front-left and back-right (the two furthest apart). Measure each mark from two walls: from the wall across the field's x (the `-x` or `+x` wall, as the plan's maps name them) and from one across its y.
 2. **Check it** against the simulator:
@@ -388,7 +388,7 @@ or with `--max-distance` and `--max-heading`. Marks finer than a tape measure te
 - `apart.png`: how far apart they are over time, against the mark;
 - `readings.png`: the IMU's turn, each drive side's wheel travel and each distance sensor's readings over time, real against simulated, to show where they part.
 
-The command exits 0 when the check passes, 1 when it fails.
+The command also keeps the check with the app's checks, in the current folder's `.vexsim/checks/` (`checks/` in `VEXSIM_RESULTS_DIR`, if that's set), where the newest 20 stay: its report, its plots and a `result.json`, for the app's *Autonomous check* tab to list. It exits 0 when the check passes, 1 when it fails.
 
 **How well it works.** 1239E's Left 40, on the simulated "real" robot of [How well it works](#how-well-it-works) (wheels 3.20 in, its IMU further off, omni friction 0.75, voltage capped, the real distance sensors), run twice, its ends measured to the quarter inch, against 3 seeds (`tests/test_calibration_sessions.py`):
 
