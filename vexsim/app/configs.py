@@ -353,7 +353,7 @@ def scenario_summary(s: Scenario) -> list[str]:
     """What a scenario runs, in a few lines (as the Bench page describes it)."""
     import html
 
-    from vexsim.app.benchmarks import _randomized
+    from vexsim.app.benchmarks import describe_randomized
     from vexsim.bench.report import describe_disturbance, describe_task
     from vexsim.bench.scenario import CONTROLLER_KINDS
 
@@ -368,7 +368,7 @@ def scenario_summary(s: Scenario) -> list[str]:
         + (f"; battery at {s.battery_soc:.0%}" if s.battery_soc != 1 else ""),
     ]
     lines += [f"disturbance: {html.unescape(describe_disturbance(d))}" for d in s.disturbances]
-    lines += [f"each seed varies {what}" for what in _randomized(s)]
+    lines += [f"each seed varies {what}" for what in describe_randomized(s)]
     lines.append(f"localizers: {', '.join(s.localizers)}")
     default = CONTROLLER_KINDS[s.task.type][0]
     controllers = s.controllers or ()

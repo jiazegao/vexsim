@@ -67,7 +67,7 @@ def describe_scenario(path: Path, root: Path) -> dict:
         "time_limit_s": s.time_limit_s,
         "noise": s.noise,
         "disturbances": [html.unescape(describe_disturbance(d)) for d in s.disturbances],
-        "randomized": _randomized(s),
+        "randomized": describe_randomized(s),
         "localizers": available_localizers(loaded, robot.config),
         "controllers": [
             {
@@ -81,8 +81,8 @@ def describe_scenario(path: Path, root: Path) -> dict:
     }
 
 
-def _randomized(s) -> list[str]:
-    """What each seed changes, in words."""
+def describe_randomized(s) -> list[str]:
+    """What each seed of a scenario changes (its ``randomize``), in words."""
     r = s.randomize
     out = []
     if r.start_xy_in or r.start_heading_deg:

@@ -272,6 +272,24 @@ def test_a_scenario_s_robot_and_field_are_found_as_bench_finds_them(tmp_path):
     assert check_text(text.replace("bot.yaml", "gone.yaml"), "scenario").issues == []
 
 
+def test_a_scenario_s_summary_says_what_each_seed_varies():
+    from vexsim.app.benchmarks import describe_randomized, describe_scenario
+    from vexsim.bench.scenario import validate_scenario
+
+    s_curve = ROOT / "examples" / "scenarios" / "s_curve.yaml"
+    checked = check_text(s_curve.read_text(encoding="utf-8"), "scenario")
+    varies = [
+        "where the robot really starts: off by 0.5 in and 1° (standard deviations)",
+        "battery charge 60% to 100%",
+        "wheel.omni.lateral_mu 0.15 to 0.25",
+    ]
+    assert [line for line in checked.summary if line.startswith("each seed varies ")] == [
+        f"each seed varies {what}" for what in varies
+    ]
+    assert describe_randomized(validate_scenario(s_curve).config) == varies
+    assert describe_scenario(s_curve, ROOT)["randomized"] == varies  # as the Bench page says it
+
+
 def test_a_new_scenario_starts_from_a_task_for_a_robot(tmp_path):
     from vexsim.app.configs import TASK_STARTS, new_scenario
     from vexsim.bench.scenario import CONTROLLER_KINDS, load_scenario
