@@ -79,3 +79,10 @@ export function percent(share: number | null | undefined): string {
 export function summaryOf(result: BenchResult, c: Combination): BenchSummary | undefined {
   return result.summary.find((s) => s.localizer === c.localizer && s.controller === c.controller);
 }
+
+/** What's picked of a scenario's localizers (or controllers) when it's read again (it, or its
+ * robot, was changed): those picked before that it still has, and any it didn't have before,
+ * as all of a scenario's are when it's first read. */
+export function stillPicked(picked: readonly string[], before: readonly string[], now: readonly string[]): string[] {
+  return now.filter((name) => picked.includes(name) || !before.includes(name));
+}

@@ -569,7 +569,7 @@ export function App() {
             )}
             {visited.includes("bench") && (
               <div className="pagebox" hidden={page !== "bench"}>
-                <BenchPage workspace={workspace} scenario={benchScenario} onScenario={setBenchScenario} onWorstCase={runs.watchWorstCase} />
+                <BenchPage workspace={workspace} scenario={benchScenario} rescans={ws.rescans} onScenario={setBenchScenario} onWorstCase={runs.watchWorstCase} />
               </div>
             )}
             {visited.includes("calibrate") && (
