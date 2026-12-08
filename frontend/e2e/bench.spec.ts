@@ -1,4 +1,5 @@
-import { readFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import { TOKEN } from "../playwright.config";
 
@@ -8,10 +9,12 @@ import { TOKEN } from "../playwright.config";
 // verdict; a benchmark run here says what it assumed and how its trials ended, and is kept from
 // pruning; a finished job's log stays to read.
 
+const WORKSPACE = resolve(import.meta.dirname, "../.."); // what the test server opened
 const S_CURVE = "docs/benchmarks/s_curve_100";
 const PURE_PURSUIT = "tracking wheels + IMU / pure pursuit";
 const RAMSETE = "robot code / RAMSETE";
 const ASSUMING = "Assuming motor.zero_voltage: brake_mode, motor.hold_target: command (not measured on a robot)";
+const WORST = "worst_tracking_wheels_imu__pure_pursuit.csv"; // the docs benchmark's worst pure pursuit
 const JOB = 150_000; // ms: a benchmark or a sweep, on a slow machine
 
 let problems: string[] = []; // the page's errors, which fail the test
@@ -170,6 +173,13 @@ test("benchmarks a scenario: what it assumed, how its trials ended, its log; kee
   await page.getByTestId("page-bench").click();
   await expect(page.getByTestId("results").getByTestId("keep-result").first()).toHaveAttribute("aria-pressed", "true");
 
+  // its × asks first: Delete, or Cancel (not a second Keep), which leaves it as it was
+  const kept = page.getByTestId("results").locator("li").first();
+  await kept.getByRole("button", { name: "×" }).click();
+  await expect(kept.getByRole("button")).toHaveText([/^S-curve under a mid-path shove/, "Delete", "Cancel"]);
+  await kept.getByRole("button", { name: "Cancel" }).click();
+  await expect(kept.getByTestId("keep-result")).toHaveAttribute("aria-pressed", "true");
+
   // against the folder's benchmark: each combination the two share, paired by seed
   await page.getByTestId("results").getByTestId("result").first().click();
   await expect(page.getByTestId("compare-a")).toHaveValue(/^result:/);
@@ -180,6 +190,26 @@ test("benchmarks a scenario: what it assumed, how its trials ended, its log; kee
   await expect(compared).toHaveCount(1);
   await expect(compared).toContainText("2 seeds paired (98 that only one side has, left out)");
   await expect(compared.getByTestId("compare-verdict")).toHaveText(/^(Regression|No regression|Improvement)$/);
+});
+
+test("a benchmark run at a terminal whose scenario isn't in the folder says why its worst cases can't be watched", async ({ page }) => {
+  // in the repository, made by the test and taken away after: a copy of the docs benchmark whose
+  // bench.json names a scenario the folder doesn't have
+  const made = resolve(WORKSPACE, "bench-e2e");
+  rmSync(made, { recursive: true, force: true });
+  mkdirSync(made);
+  try {
+    for (const name of ["trials.csv", WORST]) copyFileSync(resolve(WORKSPACE, S_CURVE, name), join(made, name));
+    const settings = JSON.parse(readFileSync(resolve(WORKSPACE, S_CURVE, "bench.json"), "utf-8"));
+    writeFileSync(join(made, "bench.json"), JSON.stringify({ ...settings, scenario_path: "elsewhere/s_curve.yaml" }));
+    await page.getByTestId("page-bench").click();
+    await page.getByTestId("bench-folders").getByTestId("result").filter({ hasText: "bench-e2e" }).click();
+    await expect(page.getByTestId("worst-cases").locator("li")).toHaveCount(1);
+    await expect(page.getByTestId("worst-no-robot")).toHaveText("Its scenario (elsewhere/s_curve.yaml) isn't in this folder: there's no robot to watch them with.");
+    await expect(page.getByTestId("watch-worst")).toBeDisabled();
+  } finally {
+    rmSync(made, { recursive: true, force: true });
+  }
 });
 
 test("keeps a sweep's result from pruning, and its job's log once it's done", async ({ page }) => {

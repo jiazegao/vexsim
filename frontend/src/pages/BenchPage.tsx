@@ -396,6 +396,11 @@ function BenchView(props: { result: BenchResult; onWorstCase: WatchWorstCase }) 
       {result.worst.length > 0 && (
         <>
           <h3>Worst cases</h3>
+          {!robot && (
+            <p className="muted small" data-testid="worst-no-robot">
+              Its scenario ({result.scenario.path || "not named"}) isn't in this folder: there's no robot to watch them with.
+            </p>
+          )}
           <ul className="worst" data-testid="worst-cases">
             {result.worst.map((w) => {
               const key = `${w.localizer}/${w.controller}`;
@@ -408,7 +413,6 @@ function BenchView(props: { result: BenchResult; onWorstCase: WatchWorstCase }) 
                     type="button"
                     className="small"
                     disabled={watching !== null || !robot}
-                    title={robot ? undefined : `Its scenario (${result.scenario.path || "not named"}) isn't in this folder: there's no robot to draw it with`}
                     onClick={async () => {
                       setWatching(key);
                       try {

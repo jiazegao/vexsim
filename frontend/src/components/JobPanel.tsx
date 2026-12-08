@@ -138,7 +138,7 @@ export function ResultList(props: {
                   Delete
                 </button>
                 <button type="button" className="ghost small" onClick={() => setConfirming(null)}>
-                  Keep
+                  Cancel
                 </button>
               </span>
             ) : (
