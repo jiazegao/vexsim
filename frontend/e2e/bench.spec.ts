@@ -190,6 +190,16 @@ test("benchmarks a scenario: what it assumed, how its trials ended, its log; kee
   await expect(compared).toHaveCount(1);
   await expect(compared).toContainText("2 seeds paired (98 that only one side has, left out)");
   await expect(compared.getByTestId("compare-verdict")).toHaveText(/^(Regression|No regression|Improvement)$/);
+
+  // the other way round: A the folder's, its combinations read for it, and B this one
+  const here = await page.getByTestId("compare-a").inputValue();
+  await page.getByTestId("compare-a").selectOption(`folder:${S_CURVE}`);
+  await page.getByTestId("compare-b").selectOption(here);
+  await expect(page.getByTestId("compare-a-combo").locator("option")).toHaveCount(7); // each one B has too, or one of its six
+  await page.getByTestId("compare-run").click();
+  await expect(compared).toHaveCount(1);
+  await expect(compared.locator("dd").first()).toHaveText(`${PURE_PURSUIT} (${S_CURVE})`);
+  await expect(compared).toContainText("2 seeds paired (98 that only one side has, left out)");
 });
 
 test("a benchmark run at a terminal whose scenario isn't in the folder says why its worst cases can't be watched", async ({ page }) => {
