@@ -1,7 +1,7 @@
 import type { KeyboardEvent } from "react";
 import { useRef, useState } from "react";
 import { shown } from "../design";
-import type { ConfigEdit, PlacedIssue, Scenario, ScenarioChoices, WorkspaceInfo } from "../protocol";
+import type { ConfigEdit, PlacedIssue, ScenarioChoices, WorkspaceInfo } from "../protocol";
 import { relativePath } from "../route";
 import type { NumberRule, TaskType, Written } from "../scenariodesign";
 import {
@@ -64,7 +64,6 @@ const DISTURBANCE_TITLES: Record<string, string> = { push: "Push", imu_bias_step
 export function ScenarioPanel(props: {
   path: string; // the scenario's, in the workspace: its paths are written from its folder
   written: Written; // as its YAML has it
-  defaults: Scenario | null; // as it last loaded: what isn't written stands for its default
   choices: ScenarioChoices | null;
   stale: boolean; // the YAML doesn't read just now: this is how it last did
   issues: PlacedIssue[];
@@ -73,7 +72,7 @@ export function ScenarioPanel(props: {
   onProblem: (message: string) => void;
 }) {
   const w = props.written;
-  const { choices, defaults } = props;
+  const { choices } = props;
   const box = useScrollFocus<HTMLDivElement>();
 
   const act: Act = async (make, done) => {
@@ -105,7 +104,8 @@ export function ScenarioPanel(props: {
   const taskType = (typeof task.type === "string" ? task.type : "") as TaskType;
   const builtins = choices?.controller_kinds[taskType] ?? [];
   const known = (TASK_FIELDS as Record<string, readonly string[]>)[taskType] ?? [];
-  const taskDefault = (key: string) => (defaults?.task.type === taskType ? valueText(mapOf(defaults.task)?.[key]) : "");
+  // what a key left out is: the model's own default (not what the file has now)
+  const taskDefault = (key: string) => valueText(choices?.task_defaults?.[taskType]?.[key]);
   const randomize = mapOf(w.randomize) ?? {};
   const disturbances = listOf(w.disturbances);
   const controllers = listOf(w.controllers);
@@ -201,8 +201,8 @@ export function ScenarioPanel(props: {
               ["settle_window_s", "Settling", "s", "nonnegative", "How long the robot is still watched after its controller says it's done"],
             ] as const
           ).map(([key, label, unit, rule, hint]) => (
-            <Row key={key} label={label} unit={unit} title={`${hint} (blank: ${valueText(defaults?.[key]) || "its default"})`}>
-              <NumberBox label={`${label}${unit ? ` (${unit})` : " (0 to 1)"}`} value={w[key]} rule={rule} placeholder={valueText(defaults?.[key])} act={act} onSet={(v) => [set(key, v)]} onClear={() => cleared(w, key, key)} testid={`scenario-${key}`} />
+            <Row key={key} label={label} unit={unit} title={`${hint} (blank: ${valueText(choices?.defaults?.[key]) || "its default"})`}>
+              <NumberBox label={`${label}${unit ? ` (${unit})` : " (0 to 1)"}`} value={w[key]} rule={rule} placeholder={valueText(choices?.defaults?.[key])} act={act} onSet={(v) => [set(key, v)]} onClear={() => cleared(w, key, key)} testid={`scenario-${key}`} />
             </Row>
           ))}
           <Problems issues={about("start", "noise", "battery_soc", "time_limit_s", "settle_window_s")} />
@@ -336,7 +336,7 @@ export function ScenarioPanel(props: {
           {!controllers?.length && <p className="muted small">None written: it runs the task's default, {builtins[0] ?? "its first built-in"}.</p>}
           {(controllers ?? []).map((c, i) => (
             <ControllerItem
-              key={i}
+              key={`${i}:${valueText(mapOf(c)?.name)}`} // a row's own state stays with its controller
               index={i}
               value={c}
               written={w}

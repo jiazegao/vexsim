@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import { fieldParts, partAtLine, robotParts, spanRange, textChange, unreadable } from "../configdoc";
 import { copiedPart, copyOf, copyPart, DRIVE_PRESETS, pasteEdits, shapeOf } from "../design";
-import type { ConfigCheck, ConfigEdit, ConfigFile, ConfigPatched, FieldConfig, PlacedIssue, RobotConfig, Scenario, ScenarioChoices, TextSpan, WorkspaceInfo } from "../protocol";
+import type { ConfigCheck, ConfigEdit, ConfigFile, ConfigPatched, FieldConfig, PlacedIssue, RobotConfig, ScenarioChoices, TextSpan, WorkspaceInfo } from "../protocol";
 import type { Written } from "../scenariodesign";
 import type { DesignTools, Tool } from "./ConfigDiagram";
 import { ConfigDiagram } from "./ConfigDiagram";
@@ -25,12 +25,11 @@ interface Drawn {
   field: FieldConfig | null;
 }
 
-/** A scenario as its forms show it: as its YAML last read, what they offer, and as it last
- * loaded (what isn't written stands for its default). */
+/** A scenario as its forms show it: as its YAML last read, and what they offer (with what a
+ * key left out is). */
 interface Shown {
   written: Written | null;
   choices: ScenarioChoices | null;
-  loaded: Scenario | null;
 }
 
 /** A robot or field config: its YAML beside a diagram drawn from it. Typing is checked as it
@@ -62,7 +61,7 @@ export function ConfigEditor(props: {
   const [saved, setSaved] = useState<{ text: string; version: string } | null>(null);
   const [checked, setChecked] = useState<Checked | null>(null);
   const [drawn, setDrawn] = useState<Drawn>({ robot: null, field: null });
-  const [shown, setShown] = useState<Shown>({ written: null, choices: null, loaded: null });
+  const [shown, setShown] = useState<Shown>({ written: null, choices: null });
   const [selected, setSelected] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ bad: boolean; text: string } | null>(null);
   const [conflict, setConflict] = useState(false);
@@ -86,7 +85,7 @@ export function ConfigEditor(props: {
     setChecked({ text: forText, result });
     if (result.robot || result.field) setDrawn({ robot: result.robot ?? null, field: result.field ?? null });
     if (result.robot) robotNow.current = result.robot;
-    if (result.written) setShown((was) => ({ written: result.written!, choices: result.choices ?? null, loaded: result.scenario ?? was.loaded }));
+    if (result.written) setShown({ written: result.written, choices: result.choices ?? null });
   }, []);
 
   const load = useCallback(async () => {
@@ -483,9 +482,8 @@ export function ConfigEditor(props: {
             <ScenarioPanel
               path={path}
               written={shown.written}
-              defaults={shown.loaded}
               choices={shown.choices}
-              stale={!result?.written}
+              stale={!current || !result?.written}
               issues={result?.written ? issues : []}
               workspace={props.workspace ?? null}
               onEdits={(edits, done) => edit(edits, true, done)}

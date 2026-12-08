@@ -73,6 +73,17 @@ def test_default_controller_per_task():
     assert loaded.controllers == (ControllerSpec(name="boomerang", kind="boomerang"),)
 
 
+def test_a_controller_with_no_kind_is_its_tasks_first_built_in():
+    """As the scenario's check, its summary and README say: not one called by its name."""
+    from vexsim.algorithms.control.base import ChassisGeometry
+    from vexsim.bench.trial import make_controller
+
+    task = MoveToPoseTask(type="move_to_pose", x=24, y=0, heading=0)
+    geometry = ChassisGeometry(track_width_in=12, wheel_diameter_in=3.25, max_speed_in_s=60)
+    made = make_controller(ControllerSpec(name="boomerang 9V"), task, geometry, SCENARIO_DIR)
+    assert type(made).__name__ == "Boomerang"
+
+
 # --- metrics ----
 
 

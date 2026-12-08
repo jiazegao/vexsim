@@ -381,6 +381,29 @@ def test_a_scenario_is_checked_for_what_a_trial_would_fail_on(tmp_path):
     assert [where for _, where, _, _ in issues(("full_omni", "gone"), (push, push + lifted))] == [
         "robot"
     ]
+    # a disturbance's type that isn't a word: the scenario's own check says so; no crash here
+    odd = "  - {type: [push], at_s: 1.2, port: 3}\n"
+    assert all(where != "disturbances[1].port" for _, where, _, _ in issues((push, push + odd)))
+    # an alias inside what it names: the check answers (the forms get null where it repeats)
+    looped = check_text(text + "loop: &l [*l]\n", "scenario", path.parent, tmp_path)
+    assert looped.written is not None and looped.written["loop"] == [None]
+
+
+def test_a_benchmark_of_robot_code_alone_asks_for_no_localizer(tmp_path):
+    """Robot code (pros, vexsim_motions) localizes itself: a benchmark of it alone builds no
+    localizer, so one its robot hasn't isn't an error."""
+    path = _scenario_workspace(tmp_path)
+    text = path.read_text(encoding="utf-8").replace(
+        "drive encoders + IMU]", "drive encoders + IMU, tracking wheels + IMU + GPS]"
+    )
+    assert "localizers[2]" in [
+        i.location for i in check_text(text, "scenario", path.parent, tmp_path).issues
+    ]
+    native = (
+        text.split("controllers:")[0] + "controllers:\n  - {name: code, kind: pros, project: p}\n"
+    )
+    found = check_text(native, "scenario", path.parent, tmp_path).issues
+    assert "localizers[2]" not in [i.location for i in found]
 
 
 def test_a_scenario_s_summary_says_what_each_seed_varies():

@@ -368,10 +368,25 @@ def _robot_problems(data: Mapping, robot: RobotConfig) -> list[ConfigIssue]:
     sensors don't allow, a tracking wheel liftoff on a port with no rotation sensor (a trial
     fails on either), an IMU bias step on a port with no IMU (it changes nothing)."""
     from vexsim.algorithms.localization.baselines import baseline_localizers
+    from vexsim.bench.scenario import CONTROLLER_KINDS, NATIVE_KINDS
 
     issues = []
     names = [loc.name for loc in baseline_localizers(robot)]
     localizers = data.get("localizers")
+    # a benchmark builds its localizers only for a controller that isn't robot code (pros,
+    # vexsim_motions: they localize themselves); none listed is the task's first built-in
+    task = data.get("task")
+    first = (
+        CONTROLLER_KINDS.get(task.get("type"), ("",))[0]
+        if isinstance(task, Mapping) and isinstance(task.get("type"), str)
+        else ""
+    )
+    controllers = data.get("controllers") if isinstance(data.get("controllers"), list) else []
+    kinds = [c.get("kind") or first if isinstance(c, Mapping) else first for c in controllers] or [
+        first
+    ]
+    if all(kind in NATIVE_KINDS for kind in kinds):
+        localizers = None
     for i, ref in enumerate(localizers if isinstance(localizers, list) else []):
         if isinstance(ref, str) and ref != "all" and ":" not in ref and ref not in names:
             has = f"its baselines: {', '.join(names)}" if names else "it has none"
@@ -381,9 +396,13 @@ def _robot_problems(data: Mapping, robot: RobotConfig) -> list[ConfigIssue]:
     disturbances = data.get("disturbances")
     for i, d in enumerate(disturbances if isinstance(disturbances, list) else []):
         port = d.get("port") if isinstance(d, Mapping) else None
-        if not isinstance(port, int) or isinstance(port, bool):
+        if (
+            not isinstance(port, int)
+            or isinstance(port, bool)
+            or not isinstance(d.get("type"), str)
+        ):
             continue  # every IMU, or the scenario's own check says what's wrong
-        kind = {"tracking_wheel_liftoff": "rotation", "imu_bias_step": "imu"}.get(d.get("type"))
+        kind = {"tracking_wheel_liftoff": "rotation", "imu_bias_step": "imu"}.get(d["type"])
         if kind is None or port in ports[kind]:
             continue
         has = ", ".join(str(p) for p in ports[kind]) or "none"
@@ -437,7 +456,10 @@ def scenario_choices(files: _ScenarioFiles) -> dict[str, Any]:
     from vexsim.bench.scenario import CONTROLLER_KINDS
 
     robot = files.robot
+    defaults = _model_defaults()
     return {
+        "defaults": defaults["scenario"],
+        "task_defaults": defaults["task"],
         "controller_kinds": {task: list(kinds) for task, kinds in CONTROLLER_KINDS.items()},
         "params": dict(override_values()),
         "robot_path": files.paths.get("robot"),
@@ -449,6 +471,33 @@ def scenario_choices(files: _ScenarioFiles) -> dict[str, Any]:
             "imu_ports": _ports(robot, "imu"),
             "rotation_ports": _ports(robot, "rotation"),
         },
+    }
+
+
+@functools.cache
+def _model_defaults() -> dict[str, Any]:
+    """What a scenario's keys, and each task type's, are when left out: the models' own
+    defaults that are a number, a word or true/false (not the task, nor what's made fresh)."""
+    from typing import get_args
+
+    from pydantic_core import PydanticUndefined
+
+    from vexsim.bench.scenario import Scenario
+
+    def plain(model) -> dict[str, Any]:
+        found = {}
+        for name, info in model.model_fields.items():
+            value = info.default
+            if value is PydanticUndefined or info.default_factory is not None:
+                continue
+            if isinstance(value, bool | int | float | str) and name != "type":
+                found[name] = value
+        return found
+
+    tasks = get_args(Scenario.model_fields["task"].annotation)  # (each task type's model)
+    return {
+        "scenario": plain(Scenario),
+        "task": {get_args(t.model_fields["type"].annotation)[0]: plain(t) for t in tasks},
     }
 
 
@@ -466,13 +515,18 @@ def override_values() -> dict[str, float | None]:
     }
 
 
-def _jsonable(value: Any) -> Any:
+def _jsonable(value: Any, within: frozenset[int] = frozenset()) -> Any:
     """What YAML read, as JSON has it: a mapping's keys as text; a number that isn't finite,
-    and anything that isn't text, a number, true, false or null (a date), as its text."""
+    and anything that isn't text, a number, true, false or null (a date), as its text. A
+    collection inside itself (an alias to an anchor around it) is null where it comes again."""
+    if isinstance(value, Mapping | list | tuple):
+        if id(value) in within:
+            return None
+        within = within | {id(value)}
     if isinstance(value, Mapping):
-        return {str(k): _jsonable(v) for k, v in value.items()}
+        return {str(k): _jsonable(v, within) for k, v in value.items()}
     if isinstance(value, list | tuple):
-        return [_jsonable(v) for v in value]
+        return [_jsonable(v, within) for v in value]
     if value is None or isinstance(value, bool | int | str):
         return value
     if isinstance(value, float) and math.isfinite(value):

@@ -106,6 +106,7 @@ test("a scenario's Design view writes its forms into the YAML beside them, which
   await put(editor.getByTestId("scenario-time_limit_s"), "0"); // what can't be isn't written: it says why
   await expect(notice).toHaveText("Time limit is more than 0.");
   await expect(editor.getByTestId("scenario-time_limit_s")).toHaveValue("10");
+  await expect(editor.getByTestId("scenario-time_limit_s")).toHaveAttribute("placeholder", "15"); // blank: the model's, not the file's 10
   await put(editor.getByTestId("scenario-time_limit_s"), "12");
   await expect(line(editor, /^time_limit_s: 12$/)).toHaveCount(1);
   await expect(editor.getByTestId("scenario-battery_soc")).toHaveAttribute("placeholder", "1"); // its default

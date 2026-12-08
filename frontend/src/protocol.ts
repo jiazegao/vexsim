@@ -1304,6 +1304,8 @@ export interface ScenarioChoices {
   robot_path?: string | null;
   field_path?: string | null;
   robot?: ScenarioRobotInfo | null;
+  defaults?: Record<string, number | string | boolean>;
+  task_defaults?: Record<string, Record<string, number | string | boolean>>;
 }
 
 /** A config's text, checked as `vexsim validate-config` would (a scenario as `vexsim bench` loads it): its issues where they're written, and when it parses, the config itself (`robot`, `field` or `scenario`), its summary, and where each part the editor's diagram draws is written (`sensors[1]`, `elements[3]`). A scenario's YAML, when it reads as a mapping (whether or not it's a scenario), comes `written` as it is (JSON's values), with what its forms offer. */

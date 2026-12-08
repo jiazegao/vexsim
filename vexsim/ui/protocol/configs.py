@@ -51,6 +51,9 @@ class ScenarioChoices(_Message):
     robot_path: str | None = None
     field_path: str | None = None
     robot: ScenarioRobotInfo | None = None
+    # what a key left out is: the scenario's own numbers' defaults, and each task type's
+    defaults: dict[str, float | int | str | bool] = {}
+    task_defaults: dict[str, dict[str, float | int | str | bool]] = {}
 
 
 class ConfigCheck(_Message):
