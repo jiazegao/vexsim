@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
 import { FileLink } from "../components/FileLink";
-import { JobStatus, ProblemBox, ResultList } from "../components/JobPanel";
+import { JobLog, JobStatus, ProblemBox, ResultList } from "../components/JobPanel";
 import { LineChart } from "../components/LineChart";
 import { isActive, latest, useJob } from "../jobs";
 import { fixed } from "../pose";
@@ -341,7 +341,7 @@ export function SweepsPage(props: { configurations: RunConfiguration[]; onWatch:
               </p>
             )}
             {problem && <ProblemBox problem={problem} />}
-            {job.job && job.job.state !== "succeeded" && <JobStatus job={job.job} onCancel={job.cancel} unit="trials" />}
+            {job.job && (job.job.state !== "succeeded" ? <JobStatus job={job.job} onCancel={job.cancel} unit="trials" /> : <JobLog job={job.job} />)}
           </section>
           {view && <SweepView shown={view} live={!!live && running} onWatch={props.onWatch} />}
         </div>
@@ -351,12 +351,20 @@ export function SweepsPage(props: { configurations: RunConfiguration[]; onWatch:
             results={saved}
             shown={shown?.about?.id ?? null}
             onOpen={(about) => open(about.id)}
+            onKeep={async (about, kept) => {
+              try {
+                const changed = await api.keepResult("sweeps", about.id, kept);
+                setSaved((list) => list.map((a) => (a.id === changed.id ? changed : a)));
+              } catch (error) {
+                setMessage({ text: `Couldn't keep that sweep's result: ${(error as Error).message}`, bad: true });
+              }
+            }}
             onDelete={async (about) => {
               await api.deleteResult("sweeps", about.id).catch(() => {});
               if (shown?.about?.id === about.id) setShown(null);
               loadSaved();
             }}
-            empty="Sweeps you run are kept here."
+            empty="Sweeps you run are kept here: the newest 20, and any you keep."
           />
         </aside>
       </div>

@@ -2898,6 +2898,66 @@ ul.files li {
   padding: 2px 0;
 }
 
+/* the Bench page: how the trials ended, and two benchmarks compared (vexsim bench compare) */
+.bench-endings ul {
+  margin: 4px 0 0;
+  padding-left: 18px;
+}
+
+.page-side h3 {
+  margin: 12px 0 4px;
+}
+
+.comparison {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
+.chip.verdict-regression {
+  background: var(--critical);
+}
+
+.chip.verdict-improvement {
+  background: var(--good-fill);
+}
+
+.chip.verdict-no-regression {
+  background: var(--primary);
+}
+
+table.compare td.num {
+  white-space: nowrap; /* in a window too narrow for them, the table scrolls */
+}
+
+ul.rules {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+ul.rules li {
+  padding-left: 3.6em; /* a rule's detail that wraps lines up under its name */
+  text-indent: -3.6em;
+}
+
+ul.rules li > span:first-child {
+  display: inline-block;
+  min-width: 3.6em;
+  text-indent: 0;
+  font-weight: 600;
+}
+
+ul.rules li.holds > span:first-child {
+  color: var(--good-text);
+}
+
+ul.rules li.fails > span:first-child {
+  color: var(--bad-text);
+}
+
 ul.checks li {
   display: flex;
   gap: 8px;

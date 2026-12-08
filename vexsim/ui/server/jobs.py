@@ -21,6 +21,7 @@ from vexsim.ui.protocol import (
     JobInfo,
     ResultAbout,
     ResultReplayRequest,
+    ResultUpdate,
     RunProblem,
     SaveSweeps,
     ScenarioInfo,
@@ -103,6 +104,15 @@ def add_jobs(app: FastAPI, server: UIServer) -> None:
         except (OSError, ValueError):
             return _no_result(kind, result_id)
         return Response(dumps(data), media_type=JSON)
+
+    @app.patch("/api/results/{kind}/{result_id}", responses={404: {}})
+    def update_result(kind: str, result_id: str, request: ResultUpdate):
+        """Keep a result from pruning (``ResultUpdate``), or not: its ``ResultAbout``."""
+        try:
+            about = results.keep_result(_results_root(kind), result_id, request.kept)
+        except (OSError, ValueError, KeyError):
+            return _no_result(kind, result_id)
+        return ResultAbout.model_validate(about)
 
     @app.delete("/api/results/{kind}/{result_id}", status_code=204, responses={404: {}})
     def delete_result(kind: str, result_id: str) -> Response:

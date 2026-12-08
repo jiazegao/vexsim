@@ -1328,6 +1328,12 @@ export interface ResultAbout {
   title: string;
   created: number;
   summary: string;
+  kept?: boolean;
+}
+
+/** A saved result kept from pruning, or not (`PATCH /api/results/{kind}/{id}`). */
+export interface ResultUpdate {
+  kept: boolean;
 }
 
 export interface ScenarioController {
@@ -1335,6 +1341,7 @@ export interface ScenarioController {
   kind: string;
   project: string | null;
   native?: boolean;
+  options?: Record<string, unknown>;
 }
 
 /** A benchmark scenario, described (`GET /api/bench/scenario?path=`). */
@@ -1407,10 +1414,105 @@ export interface BenchResult {
   report: string | null;
   files: string[];
   command: string;
+  assumes?: Record<string, string>;
+  ambient_c?: number | null;
+  folder?: string | null;
 }
 
 export interface ResultReplayRequest {
   file: string;
+}
+
+/** A worst case of a benchmark run at a terminal, to watch (`POST /api/bench/replay`). */
+export interface BenchReplayRequest {
+  folder: string;
+  file: string;
+}
+
+/** A folder of the workspace's that holds a benchmark run at a terminal (`vexsim bench --out`: its trials.csv and bench.json), to open and compare (`GET /api/bench/folders`). */
+export interface BenchFolder {
+  path: string;
+  title: string;
+  created: number;
+  summary: string;
+}
+
+/** A benchmark to compare: a result the app keeps (`result`: its id), or a folder of the workspace's that holds one (`folder`). */
+export interface BenchSource {
+  result?: string | null;
+  folder?: string | null;
+}
+
+/** `vexsim bench compare` (`POST /api/bench/compare`): B's trials against A's, paired by seed. With no `b`, two combinations of A's benchmark. A combination is "localizer / controller", or a name only one has; with neither named, each one the two share. */
+export interface BenchCompareRequest {
+  a: BenchSource;
+  b?: BenchSource | null;
+  a_combination?: string | null;
+  b_combination?: string | null;
+  trades_time?: boolean;
+}
+
+/** A metric, B against A, over the seeds both have a number for (NaN: null). */
+export interface ComparedMetric {
+  metric: string;
+  label: string;
+  unit: string;
+  n: number;
+  mean_a: number | null;
+  mean_b: number | null;
+  diff: number | null;
+  low: number | null;
+  high: number | null;
+  p95_a: number | null;
+  p95_b: number | null;
+  p95_change: number | null;
+}
+
+/** Success, B against A, over the paired seeds: each side's rate with its Wilson 95% interval, and the seeds B gained and lost, with McNemar's exact p. */
+export interface ComparedSuccess {
+  n: number;
+  a: number;
+  b: number;
+  gained: number;
+  lost: number;
+  rate_a: number | null;
+  rate_b: number | null;
+  interval_a: [number | null, number | null];
+  interval_b: [number | null, number | null];
+  mcnemar_p: number;
+}
+
+export interface ComparedTimeouts {
+  a: number;
+  b: number;
+  new: number;
+}
+
+export interface CompareRule {
+  name: string;
+  holds: boolean;
+  detail: string;
+}
+
+export interface ComparedAssumptions {
+  a: Record<string, string>;
+  b: Record<string, string>;
+}
+
+/** Two combinations compared (`vexsim.bench.compare.Comparison.as_dict`, what `vexsim bench compare --json` writes): each metric, success and timeouts, each rule B must keep to, and the verdict. */
+export interface BenchComparison {
+  a: string;
+  b: string;
+  seeds: number[];
+  only_a: number[];
+  only_b: number[];
+  metrics: ComparedMetric[];
+  success: ComparedSuccess;
+  timeouts: ComparedTimeouts;
+  rules: CompareRule[];
+  trades_time: boolean;
+  assumes: ComparedAssumptions;
+  verdict: "regression" | "improvement" | "no regression";
 }
 
 /** The workspace's sweeps (`.vexsim/sweeps.yaml`); `error` if that file can't be read. */

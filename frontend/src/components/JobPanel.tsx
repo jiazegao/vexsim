@@ -72,46 +72,80 @@ export function JobStatus(props: { job: JobView | null; onCancel: () => void; un
           </strong>
         </div>
       )}
-      {props.log !== false && job.log.length > 0 && (
-        <details className="job-log">
-          <summary>Log ({job.log.length} lines)</summary>
-          <ScrollPre className="lines" label="The job's log">
-            {job.log.join("\n")}
-          </ScrollPre>
-        </details>
-      )}
+      {props.log !== false && <JobLog job={job} />}
     </div>
   );
 }
 
-/** Saved results of a page's jobs, newest first: open one, or delete it. */
-export function ResultList(props: { results: ResultAbout[]; shown: string | null; onOpen: (about: ResultAbout) => void; onDelete: (about: ResultAbout) => void; empty: string }) {
+/** A job's log, folded away: what it said as it went, and once it's done, what it couldn't do
+ * (the HTML report needs matplotlib, say). */
+export function JobLog(props: { job: JobView }) {
+  const { log } = props.job;
+  if (log.length === 0) return null;
+  return (
+    <details className="job-log" data-testid="job-log">
+      <summary>Log ({log.length} lines)</summary>
+      <ScrollPre className="lines" label="The job's log">
+        {log.join("\n")}
+      </ScrollPre>
+    </details>
+  );
+}
+
+/** Saved results of a page's jobs, newest first: open one, keep it from being pruned
+ * (`onKeep`), or delete it (`onDelete`); without either, a list to open from. */
+export function ResultList(props: {
+  results: ResultAbout[];
+  shown: string | null;
+  onOpen: (about: ResultAbout) => void;
+  onDelete?: (about: ResultAbout) => void;
+  onKeep?: (about: ResultAbout, kept: boolean) => void;
+  empty: string;
+  testid?: string;
+}) {
   const [confirming, setConfirming] = useState<string | null>(null);
+  const { onDelete, onKeep } = props;
   if (props.results.length === 0) return <p className="muted small">{props.empty}</p>;
   return (
-    <ul className="results" data-testid="results">
+    <ul className="results" data-testid={props.testid ?? "results"}>
       {props.results.map((about) => (
         <li key={about.id} className={props.shown === about.id ? "shown" : undefined}>
           <button type="button" className="item" onClick={() => props.onOpen(about)} aria-pressed={props.shown === about.id} data-testid="result">
-            <span className="item-name">{about.title}</span>
+            <span className="item-name">
+              {about.title}
+              {about.kept && <span className="tag">kept</span>}
+            </span>
             <span className="item-detail">
               {when(about.created)} · {about.summary}
             </span>
           </button>
-          {confirming === about.id ? (
-            <span className="run-actions">
-              <button type="button" className="ghost small danger" onClick={() => props.onDelete(about)}>
-                Delete
-              </button>
-              <button type="button" className="ghost small" onClick={() => setConfirming(null)}>
-                Keep
-              </button>
-            </span>
-          ) : (
-            <button type="button" className="ghost small" title="Delete this result" onClick={() => setConfirming(about.id)}>
-              ×
+          {onKeep && confirming !== about.id && (
+            <button
+              type="button"
+              className={`ghost small${about.kept ? " on" : ""}`}
+              aria-pressed={!!about.kept}
+              onClick={() => onKeep(about, !about.kept)}
+              title="Kept results stay; the others go once there are more than 20"
+              data-testid="keep-result"
+            >
+              Keep
             </button>
           )}
+          {onDelete &&
+            (confirming === about.id ? (
+              <span className="run-actions">
+                <button type="button" className="ghost small danger" onClick={() => onDelete(about)}>
+                  Delete
+                </button>
+                <button type="button" className="ghost small" onClick={() => setConfirming(null)}>
+                  Cancel
+                </button>
+              </span>
+            ) : (
+              <button type="button" className="ghost small" title="Delete this result" onClick={() => setConfirming(about.id)}>
+                ×
+              </button>
+            ))}
         </li>
       ))}
     </ul>

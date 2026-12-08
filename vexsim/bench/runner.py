@@ -98,6 +98,9 @@ class BenchResult:
             "vexsim-bench": 1,
             "scenario": s.name,
             "scenario_path": str(self.scenario_path),
+            # what the robot was told to do, and how close is done: what the trials measured,
+            # for a reader without the scenario (the app, where the folder doesn't have it)
+            "task": s.task.model_dump(mode="json"),
             "seeds": self.seeds,
             "combinations": [list(c) for c in self.combos()],
             "assumes": self.assumes,
@@ -118,40 +121,50 @@ class BenchResult:
         ]
 
     def summary(self) -> list[dict]:
-        out = []
-        for loc, ctrl in self.combos():
-            rows = self.rows_for(loc, ctrl)
-            entry = {
-                "localizer": loc,
-                "controller": ctrl,
-                "trials": len(rows),
-                "success_rate": float(np.mean([r["success"] for r in rows])) if rows else math.nan,
-                "timeouts": int(sum(r["timed_out"] for r in rows)),
-                # how they ended: done while still moving, an estimate lost, a wall touched
-                "moving": int(sum(bool(r.get("settled_while_moving")) for r in rows)),
-                "lost": int(sum(bool(r.get("lost")) for r in rows)),
-                "touching": int(sum(not r.get("perimeter_clear", True) for r in rows)),
-                "reported": _counts(r.get("reported") or "" for r in rows),
-            }
-            for key, _ in SUMMARY_METRICS:
-                values = np.array([r[key] for r in rows], dtype=float)
-                values = values[~np.isnan(values)]
-                if len(values) == 0:
-                    entry[key] = None
-                    continue
-                entry[key] = {
-                    "mean": float(values.mean()),
-                    "median": float(np.median(values)),
-                    "p95": float(np.percentile(values, 95)),
-                    "max": float(values.max()),
-                }
-            out.append(entry)
-        return out
+        return summarize(self.rows, self.combos())
 
     def worst(self, localizer: str, controller: str) -> dict:
         """The worst trial of a combination: failures first, then the largest final error."""
-        rows = self.rows_for(localizer, controller)
-        return max(rows, key=lambda r: (not r["success"], r["final_error_in"]))
+        return worst_of(self.rows_for(localizer, controller))
+
+
+def summarize(rows: list[dict], combos: list[tuple[str, str]]) -> list[dict]:
+    """Each combination's trials summed up: how many succeeded and timed out, how they
+    ended, and each metric's mean, median, p95 and max (None where no trial has one)."""
+    out = []
+    for loc, ctrl in combos:
+        mine = [r for r in rows if r["localizer"] == loc and r["controller"] == ctrl]
+        entry = {
+            "localizer": loc,
+            "controller": ctrl,
+            "trials": len(mine),
+            "success_rate": float(np.mean([r["success"] for r in mine])) if mine else math.nan,
+            "timeouts": int(sum(r["timed_out"] for r in mine)),
+            # how they ended: done while still moving, an estimate lost, a wall touched
+            "moving": int(sum(bool(r.get("settled_while_moving")) for r in mine)),
+            "lost": int(sum(bool(r.get("lost")) for r in mine)),
+            "touching": int(sum(not r.get("perimeter_clear", True) for r in mine)),
+            "reported": _counts(r.get("reported") or "" for r in mine),
+        }
+        for key, _ in SUMMARY_METRICS:
+            values = np.array([r[key] for r in mine], dtype=float)
+            values = values[~np.isnan(values)]
+            if len(values) == 0:
+                entry[key] = None
+                continue
+            entry[key] = {
+                "mean": float(values.mean()),
+                "median": float(np.median(values)),
+                "p95": float(np.percentile(values, 95)),
+                "max": float(values.max()),
+            }
+        out.append(entry)
+    return out
+
+
+def worst_of(rows: list[dict]) -> dict:
+    """The worst of a combination's trials: failures first, then the largest final error."""
+    return max(rows, key=lambda r: (not r["success"], r["final_error_in"]))
 
 
 def run_bench(

@@ -1,20 +1,27 @@
-"""The Bench page: a scenario described before it runs, and ``vexsim bench`` as a job.
+"""The Bench page: a scenario described before it runs, ``vexsim bench`` as a job, the
+benchmarks run at a terminal, and ``vexsim bench compare``.
 
 A benchmark's result goes to the workspace's .vexsim/bench/<id>/ (see results.py): what
 the page shows in result.json, beside the files ``vexsim bench`` writes (trials.csv,
-summary.csv, each combination's worst trial as a telemetry log, and with matplotlib,
-charts and report.html).
+bench.json, each combination's worst trial as a telemetry log, and with matplotlib,
+summary.csv, charts and report.html). A folder of the workspace's that ``vexsim bench --out``
+wrote (trials.csv and bench.json) is read as the page shows a saved one (``bench_folders``,
+``read_bench_folder``).
 """
 
 from __future__ import annotations
 
 import html
 import importlib.util
+import json
+import math
+import os
+import re
 import shutil
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from vexsim.app.workspace import Workspace
+from vexsim.app.workspace import MAX_DEPTH, PROJECT_DIRS, SKIP_DIRS, Workspace
 
 if TYPE_CHECKING:
     from vexsim.app.jobs import Report
@@ -70,6 +77,7 @@ def describe_scenario(path: Path, root: Path) -> dict:
                 "kind": c.kind or default_kind,
                 "project": c.project,
                 "native": (c.kind or default_kind) in NATIVE_KINDS,
+                "options": dict(c.options),
             }
             for c in loaded.controllers
         ],
@@ -98,7 +106,13 @@ def run_benchmark(params: dict, report: Report) -> dict:
     ``scenario`` (a file), ``root`` (the workspace), ``results`` (where results go),
     ``seeds``, ``first_seed``, ``workers``, ``localizers``, ``controllers``, ``worst_cases``."""
     from vexsim.app import results
-    from vexsim.bench.report import worst_case_name, write_csv, write_report, write_worst_cases
+    from vexsim.bench.report import (
+        worst_case_name,
+        write_csv,
+        write_report,
+        write_settings,
+        write_worst_cases,
+    )
     from vexsim.bench.runner import SUMMARY_METRICS, run_bench
 
     root = Path(params["root"])
@@ -124,8 +138,9 @@ def run_benchmark(params: dict, report: Report) -> dict:
         has_charts = importlib.util.find_spec("matplotlib") is not None
         if has_charts:
             write_report(bench, folder, worst_cases=worst_cases)
-        else:
+        else:  # (as vexsim bench writes it: bench.json too, for vexsim bench compare)
             write_csv(folder / "trials.csv", bench.rows)
+            write_settings(folder / BENCH_FILE, bench)
             if worst_cases:
                 write_worst_cases(bench, folder)
             report('The HTML report needs matplotlib: pip install -e ".[viz]"')
@@ -139,7 +154,7 @@ def run_benchmark(params: dict, report: Report) -> dict:
             }
             for loc, ctrl in combos
         ]
-        files = sorted(p.name for p in folder.iterdir() if p.suffix in (".csv", ".html"))
+        files = _files(folder)
         trials = len(bench.rows)
         about = results.write_result(
             folder,
@@ -156,20 +171,15 @@ def run_benchmark(params: dict, report: Report) -> dict:
                 "wall_time_s": bench.wall_time_s,
                 "metrics": [{"key": k, "label": label} for k, label in SUMMARY_METRICS],
                 "combos": [{"localizer": loc, "controller": ctrl} for loc, ctrl in combos],
-                "summary": [
-                    {
-                        **{k: e[k] for k in ("localizer", "controller", "trials", "timeouts")},
-                        **{k: e[k] for k in ("moving", "lost", "touching", "reported")},
-                        "success_rate": e["success_rate"],
-                        "stats": {key: e[key] for key, _ in SUMMARY_METRICS},
-                    }
-                    for e in bench.summary()
-                ],
+                "summary": _summary(bench.summary()),
                 "rows": bench.rows,
                 "worst": worst if worst_cases else [],
                 "report": "report.html" if has_charts else None,
                 "files": files,
                 "command": _command(scenario["path"], first, count, params),
+                # what its trials assumed of what nobody has measured (motor.zero_voltage, ...)
+                "assumes": bench.assumes,
+                "ambient_c": bench.ambient_c,
             },
         )
     except BaseException:
@@ -177,6 +187,38 @@ def run_benchmark(params: dict, report: Report) -> dict:
         raise
     results.prune(store)
     return {"id": about["id"]}
+
+
+def _summary(summary: list[dict]) -> list[dict]:
+    """``runner.summarize``'s entries as the page has them (a ``BenchSummary`` each)."""
+    from vexsim.bench.runner import SUMMARY_METRICS
+
+    return [
+        {
+            **{k: e[k] for k in ("localizer", "controller", "trials", "timeouts")},
+            **{k: e[k] for k in ("moving", "lost", "touching", "reported")},
+            "success_rate": e["success_rate"],
+            "stats": {key: e[key] for key, _ in SUMMARY_METRICS},
+        }
+        for e in summary
+    ]
+
+
+def _files(folder: Path) -> list[str]:
+    """A benchmark's files to offer: its CSVs, report.html and bench.json."""
+    offered = (".csv", ".html", ".json")
+    return sorted(
+        p.name
+        for p in folder.iterdir()
+        if p.suffix in offered and p.name != "result.json" and _own(folder, p.name)
+    )
+
+
+def _own(folder: Path, name: str) -> bool:
+    """Whether a folder holds a file of that name itself, not a link to a file elsewhere: a
+    benchmark's files are its folder's, and the page reads nothing outside the workspace."""
+    path = folder / name
+    return path.is_file() and path.resolve().parent == folder.resolve()
 
 
 def _command(scenario: str, first: int, count: int, params: dict) -> str:
@@ -190,8 +232,246 @@ def _command(scenario: str, first: int, count: int, params: dict) -> str:
             args += [f"--{flag}", ",".join(params[flag])]
     if not params.get("worst_cases", True):
         args.append("--no-worst")
+    if params.get("out"):
+        args += ["--out", params["out"]]
     return " ".join(quote_arg(a) for a in args)
 
 
 def _count(n: int, noun: str) -> str:
     return f"{n} {noun}{'' if n == 1 else 's'}"
+
+
+# --- benchmarks run at a terminal ---------------------------------------------------------
+
+TRIALS_FILE = "trials.csv"
+BENCH_FILE = "bench.json"  # how its trials were run (bench.report.write_settings)
+_TEXT = {"localizer", "controller", "reported"}  # trials.csv's columns that are words
+_WHOLE = re.compile(r"^-?\d+$")
+
+
+def is_bench_folder(folder: Path) -> bool:
+    """Whether a folder holds a benchmark that ``vexsim bench`` wrote: its trials.csv and
+    bench.json, its own, not links to files elsewhere (a result of the app's holds its
+    result.json too)."""
+    return _own(folder, TRIALS_FILE) and _own(folder, BENCH_FILE)
+
+
+def _settings(folder: Path) -> dict | None:
+    try:
+        settings = json.loads((folder / BENCH_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return settings if isinstance(settings, dict) else None
+
+
+def bench_folders(root: Path) -> list[dict]:
+    """The workspace's folders that hold a benchmark run at a terminal (``vexsim bench
+    --out``, or one kept in the repository), newest first: a ``BenchFolder`` each. Looked
+    for as the workspace's scan looks (not in hidden folders, nor a PROS project's own)."""
+    workspace = Workspace(root)
+    found = []
+    for folder, dirs, files in os.walk(workspace.root):
+        here = Path(folder)
+        depth = len(here.relative_to(workspace.root).parts)
+        if "project.pros" in files:
+            if depth > 0:
+                dirs[:] = []
+                continue
+            dirs[:] = [d for d in dirs if d not in PROJECT_DIRS]
+        dirs[:] = sorted(
+            d for d in dirs if not d.startswith(".") and d not in SKIP_DIRS and depth < MAX_DEPTH
+        )
+        if TRIALS_FILE not in files or BENCH_FILE not in files or "result.json" in files:
+            continue
+        settings = _settings(here) if is_bench_folder(here) else None
+        if settings is None or "vexsim-bench" not in settings:
+            continue
+        counted = [  # (as vexsim bench lists them: one edited by hand may not, and says less)
+            _count(len(value), noun)
+            for value, noun in (
+                (settings.get("combinations"), "combination"),
+                (settings.get("seeds"), "seed"),
+            )
+            if isinstance(value, list)
+        ]
+        summary = " x ".join(counted) or "a benchmark"
+        wall = settings.get("wall_time_s")
+        if isinstance(wall, int | float) and math.isfinite(wall):
+            summary += f" in {wall:.0f} s"
+        found.append(
+            {
+                "path": workspace.relative(here),
+                "title": str(settings.get("scenario") or here.name),
+                "created": (here / TRIALS_FILE).stat().st_mtime,
+                "summary": summary,
+            }
+        )
+    return sorted(found, key=lambda f: f["created"], reverse=True)
+
+
+def _cell(column: str, text: str | None):
+    """A cell of trials.csv as its trial's row had it (``report.write_csv`` wrote it as
+    text): a word, a flag, a whole number or a number (NaN where there was none)."""
+    if column in _TEXT:
+        return text or ""
+    if text is None or text == "":
+        return None
+    if text in ("True", "False"):
+        return text == "True"
+    if _WHOLE.match(text):
+        return int(text)
+    try:
+        return float(text)
+    except ValueError:
+        return text
+
+
+def read_bench_folder(folder: Path, root: Path) -> dict:
+    """A benchmark run at a terminal, read from its folder as the page shows a saved one (a
+    ``BenchResult``, with ``folder``): its trials, summed up as ``vexsim bench`` sums them;
+    its scenario, if the workspace has it where bench.json says; its worst cases and
+    report, where it has them. Raises ValueError for a folder that isn't a benchmark's."""
+    from vexsim.bench.compare import read_run
+    from vexsim.bench.report import worst_case_name
+    from vexsim.bench.runner import SUMMARY_METRICS, summarize, worst_of
+    from vexsim.bench.trial import ROBOT_CODE
+
+    workspace = Workspace(root)
+    where = workspace.relative(folder)
+    if not is_bench_folder(folder):
+        raise ValueError(f"{where} isn't a benchmark's folder: it has no trials.csv and bench.json")
+    run = read_run(folder, where)
+    rows = [  # (a row longer than the header has its extra cells under None: left out)
+        {column: _cell(column, text) for column, text in row.items() if column is not None}
+        for row in run.rows
+    ]
+    if not all("localizer" in row and "controller" in row for row in rows):
+        raise ValueError(f"{where}/trials.csv isn't a benchmark's: it has no localizer column")
+    for row in rows:  # (trials.csv from before a metric was measured)
+        for key, _ in SUMMARY_METRICS:
+            row.setdefault(key, None)
+    combos = run.combinations()
+    seeds = sorted({row["seed"] for row in rows})
+    first, count = (seeds[0] if seeds else 0), len(seeds)
+    settings = run.settings
+    scenario = _scenario_of(settings, workspace)
+    worst = []
+    for loc, ctrl in combos:
+        name = worst_case_name(loc, ctrl)
+        if _own(folder, name):
+            mine = [r for r in rows if r["localizer"] == loc and r["controller"] == ctrl]
+            worst.append(
+                {"localizer": loc, "controller": ctrl, "seed": worst_of(mine)["seed"], "file": name}
+            )
+    localizers = list(dict.fromkeys(loc for loc, _ in combos if loc != ROBOT_CODE))
+    controllers = list(dict.fromkeys(ctrl for _, ctrl in combos))
+    every = scenario["controllers"] and scenario["localizers"]  # (the scenario was read)
+    params = {
+        "localizers": localizers
+        if every and set(localizers) < set(scenario["localizers"])
+        else None,
+        "controllers": controllers
+        if every and set(controllers) < {c["name"] for c in scenario["controllers"]}
+        else None,
+        "worst_cases": bool(worst),
+        "out": where,
+    }
+    wall = settings.get("wall_time_s")
+    wall = float(wall) if isinstance(wall, int | float) and math.isfinite(wall) else 0.0
+    parts = [_count(len(localizers), "localizer")] if localizers else []
+    parts += [_count(len(controllers), "controller"), _count(count, "seed")]
+    summary = " x ".join(parts) + f": {len(rows)} trials" + (f" in {wall:.0f} s" if wall else "")
+    ambient = settings.get("ambient_c")
+    return {
+        "about": {
+            "id": where,
+            "kind": "bench",
+            "title": str(settings.get("scenario") or scenario["name"]),
+            "created": (folder / TRIALS_FILE).stat().st_mtime,
+            "summary": summary,
+        },
+        "scenario": scenario,
+        "first_seed": first,
+        "seeds": count,
+        "workers": int(settings.get("workers") or 1),
+        "wall_time_s": wall,
+        "metrics": [{"key": k, "label": label} for k, label in SUMMARY_METRICS],
+        "combos": [{"localizer": loc, "controller": ctrl} for loc, ctrl in combos],
+        "summary": _summary(summarize(rows, combos)),
+        "rows": rows,
+        "worst": worst,
+        "report": "report.html" if _own(folder, "report.html") else None,
+        "files": _files(folder),
+        "command": _command(scenario["path"] or "SCENARIO", first, count, params),
+        "assumes": run.assumes,
+        "ambient_c": float(ambient) if isinstance(ambient, int | float) else None,
+        "folder": where,
+    }
+
+
+def _scenario_of(settings: dict, workspace: Workspace) -> dict:
+    """The scenario a benchmark ran, described (``describe_scenario``), where bench.json
+    names one the workspace has (its path as the command was given it, from the folder
+    the command ran in: the workspace's, mostly); else what bench.json and the trials say."""
+    from vexsim.bench.report import describe_task
+
+    named = settings.get("scenario_path")
+    if isinstance(named, str) and named:
+        try:
+            path = workspace.path(named)
+            if path.is_file():
+                return describe_scenario(path, workspace.root)
+        except (ValueError, OSError):  # (a ScenarioProblem too: as it is now, it doesn't load)
+            pass
+    task = _task_of(settings)
+    return {
+        "name": str(settings.get("scenario") or ""),
+        "description": "",
+        "path": named if isinstance(named, str) else "",
+        "robot": "",
+        "field": None,
+        # "": bench.json doesn't say (the page shows the final error of a position, then)
+        "task": html.unescape(describe_task(task)) if task else "",
+        "tolerance_in": getattr(task, "tolerance_in", None),
+        "time_limit_s": 0.0,
+        "noise": None,
+        "disturbances": [],
+        "randomized": [],
+        "localizers": [],
+        "controllers": [],
+    }
+
+
+def _task_of(settings: dict):
+    """The task bench.json says the trials ran (``BenchResult.settings``), or None where it
+    doesn't say: one written before it did, or edited by hand."""
+    from pydantic import TypeAdapter, ValidationError
+
+    from vexsim.bench.scenario import Task
+
+    try:
+        return TypeAdapter(Task).validate_python(settings.get("task"))
+    except ValidationError:
+        return None
+
+
+def compare_benchmarks(
+    a: tuple[Path, str],
+    b: tuple[Path, str] | None,
+    a_combination: str | None = None,
+    b_combination: str | None = None,
+    trades_time: bool = False,
+) -> list[dict]:
+    """``vexsim bench compare`` for the page: each side a benchmark's folder and what to call
+    it; ``b`` None: A's (two of its combinations, both named). The comparisons as
+    ``Comparison.as_dict`` has them. Raises ValueError (KeyError: a column missing)."""
+    from vexsim.bench.compare import compare_runs, read_run
+
+    run_a = read_run(*a)
+    run_b = read_run(*b) if b else run_a
+    if b is None and not (a_combination and b_combination):
+        raise ValueError("two combinations of one benchmark: pick A's and B's")
+    comparisons = compare_runs(
+        run_a, run_b, a_combination or None, b_combination or None, trades_time=trades_time
+    )
+    return [c.as_dict() for c in comparisons]

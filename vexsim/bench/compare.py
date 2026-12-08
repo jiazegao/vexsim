@@ -422,11 +422,17 @@ def _rules(c: Comparison, lost: tuple[int, int]) -> list[Rule]:
 
 @dataclass
 class Run:
-    """A benchmark run's trials (trials.csv) and how they were run (bench.json, if found)."""
+    """A benchmark run's trials (trials.csv) and how they were run (bench.json, if found).
+    ``name``: what to call it (default: its path)."""
 
     path: Path
     rows: list[dict]
     settings: dict
+    name: str = ""
+
+    @property
+    def label(self) -> str:
+        return self.name or str(self.path)
 
     def combinations(self) -> list[tuple[str, str]]:
         seen: dict[tuple[str, str], None] = {}
@@ -440,7 +446,7 @@ class Run:
         combos = self.combinations()
         if choice is None:
             if len(combos) != 1:
-                raise ValueError(f"{self.path} has {len(combos)} combinations: {_listed(combos)}")
+                raise ValueError(f"{self.label} has {len(combos)} combinations: {_listed(combos)}")
             found = combos
         else:
             wanted = choice.strip()
@@ -448,7 +454,7 @@ class Run:
             found = found or [c for c in combos if wanted in c]
             if len(found) != 1:
                 how = "names more than one" if found else "names none"
-                raise ValueError(f"{choice!r} {how} of {self.path}'s: {_listed(combos)}")
+                raise ValueError(f"{choice!r} {how} of {self.label}'s: {_listed(combos)}")
         combo = found[0]
         return combo, [r for r in self.rows if (r["localizer"], r["controller"]) == combo]
 
@@ -466,8 +472,48 @@ def _listed(combos: list[tuple[str, str]]) -> str:
     return "; ".join(f"{loc} / {ctrl}" for loc, ctrl in combos)
 
 
-def read_run(path: str | Path) -> Run:
-    """A run's folder (with trials.csv, and bench.json if it was written), or its trials.csv."""
+def shared_combinations(run_a: Run, run_b: Run) -> list[tuple[str, str]]:
+    """The combinations both runs have, in A's order."""
+    theirs = run_b.combinations()
+    return [c for c in run_a.combinations() if c in theirs]
+
+
+def compare_runs(
+    run_a: Run,
+    run_b: Run,
+    a: str | None = None,
+    b: str | None = None,
+    *,
+    trades_time: bool = False,
+) -> list[Comparison]:
+    """What ``vexsim bench compare`` compares: run B's combination ``b`` against run A's
+    ``a`` (``Run.pick``: one left out is its run's only one), or, with neither named, each
+    combination the two runs share against itself. Two combinations of one run: ``run_b``
+    is ``run_a``, with both named. Raises ValueError (KeyError for rows without a column)."""
+    if a or b:
+        sides = [(run_a.pick(a), run_b.pick(b))]
+    else:
+        shared = [f"{loc} / {ctrl}" for loc, ctrl in shared_combinations(run_a, run_b)]
+        if not shared:
+            raise ValueError("the two runs share no combination: say which of each to compare")
+        sides = [(run_a.pick(name), run_b.pick(name)) for name in shared]
+    return [
+        compare(
+            rows_a,
+            rows_b,
+            a=f"{combo_a[0]} / {combo_a[1]} ({run_a.label})",
+            b=f"{combo_b[0]} / {combo_b[1]} ({run_b.label})",
+            trades_time=trades_time,
+            ambient=(run_a.ambient_c, run_b.ambient_c),
+            assumes=(run_a.assumes, run_b.assumes),
+        )
+        for (combo_a, rows_a), (combo_b, rows_b) in sides
+    ]
+
+
+def read_run(path: str | Path, name: str = "") -> Run:
+    """A run's folder (with trials.csv, and bench.json if it was written), or its trials.csv.
+    ``name``: what to call it (default: ``path``)."""
     path = Path(path)
     trials = path / "trials.csv" if path.is_dir() else path
     if not trials.is_file():
@@ -483,7 +529,7 @@ def read_run(path: str | Path) -> Run:
             settings = json.loads(settings_file.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             settings = {}
-    return Run(path, rows, settings if isinstance(settings, dict) else {})
+    return Run(path, rows, settings if isinstance(settings, dict) else {}, name)
 
 
 # --- saying it -----------------------------------------------------------------------------------

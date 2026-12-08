@@ -129,6 +129,26 @@ test("the other pages", async ({ page }) => {
   await audit(page, "Guide");
 });
 
+test("the Bench page: a benchmark run here, what it assumed and how its trials ended, and two compared", async ({ page }) => {
+  test.setTimeout(210_000); // a benchmark of two trials, on a slow machine
+  await page.getByTestId("page-bench").click();
+  await page.getByTestId("bench-scenario").selectOption("examples/scenarios/s_curve.yaml");
+  const scenario = page.getByTestId("scenario-info");
+  await scenario.getByLabel("drive encoders + IMU").uncheck();
+  for (const name of ["RAMSETE", "RAMSETE on drive encoders", "textbook RAMSETE (Python)"]) await scenario.getByLabel(name, { exact: true }).uncheck();
+  await page.getByTestId("bench-seeds").fill("2");
+  await scenario.getByLabel("Keep the worst cases").uncheck();
+  await page.getByTestId("bench-run").click();
+  await expect(page.getByTestId("bench-endings")).toBeVisible({ timeout: 150_000 });
+  await expect(page.getByTestId("bench-assumes")).toBeVisible();
+  // against the folder's benchmark, run at a terminal: the verdict, each metric, each rule
+  await page.getByTestId("compare-b").selectOption("folder:docs/benchmarks/s_curve_100");
+  await page.getByTestId("compare-run").click();
+  await expect(page.getByTestId("compare-verdict")).toBeVisible();
+  await expect(page.getByTestId("compare-rules").locator("li").first()).toBeVisible();
+  await audit(page, "Bench, a benchmark run here and compared");
+});
+
 test("the editors: a robot's YAML and its Design view, a route in the maker", async ({ page }) => {
   await edit(page, ROBOT);
   await expect(page.getByTestId("config-state")).toContainText("no problems");

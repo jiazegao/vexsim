@@ -56,11 +56,11 @@ export async function openLog(log: string, robot: string, field: string): Promis
 }
 
 /** A benchmark's worst case (a telemetry log in its result), drawn with the scenario's
- * robot on its field. */
-export async function openWorstCase(result: string, file: string, robot: string, field: string): Promise<Recording> {
-  const replay = await api.benchReplay(result, file);
+ * robot on its field. `folder`: a benchmark run at a terminal, `result` being its folder. */
+export async function openWorstCase(result: string, file: string, robot: string, field: string, folder = false): Promise<Recording> {
+  const replay = folder ? await api.benchFolderReplay(result, file) : await api.benchReplay(result, file);
   return {
-    key: `bench:${result}/${file}`,
+    key: folder ? `log:${result}/${file}` : `bench:${result}/${file}`,
     name: replay.name,
     label: replay.name,
     run: null,
@@ -92,8 +92,9 @@ export function madeBy(run: RunRecord): string | null {
 }
 
 /** What a run assumed of what nobody has measured (what 0 V does to a motor, where HOLD
- * holds), as its record says. Null for a run recorded before vexsim said. */
-export function assumed(run: RunRecord): string | null {
+ * holds), as its record says (a benchmark's result too). Null for one recorded before vexsim
+ * said. */
+export function assumed(run: { assumes?: Record<string, string> | null }): string | null {
   const said = Object.entries(run.assumes ?? {});
   if (said.length === 0) return null;
   return `Assuming ${said.map(([key, value]) => `${key}: ${value}`).join(", ")} (not measured on a robot)`;
