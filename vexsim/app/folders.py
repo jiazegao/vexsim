@@ -192,13 +192,14 @@ def openable(folder: str, root: Path, started_on: Path) -> Path:
     wanted = Path(folder)
     if not folder or not wanted.is_absolute():
         raise ValueError(f"{folder!r} isn't a folder's full path")
-    started = [root, started_on, *_stored()]  # (those gone too: they're said to be gone)
+    # the one open, and those vexsim was started on (those gone too: they're said to be gone)
+    known = [root, started_on, *_stored()]
     within = ".." not in wanted.parts and root in wanted.parents
-    if wanted not in started and not within:
+    if wanted not in known and not within:
         raise ValueError(_not_offered(folder, root))
     if not wanted.is_dir():
         raise ValueError(f"{folder} isn't there any more")
-    if wanted not in started and wanted not in {item.path for item in inside(root)}:
+    if wanted not in known and wanted not in {item.path for item in inside(root)}:
         raise ValueError(_not_offered(folder, root))
     return wanted.resolve()
 
