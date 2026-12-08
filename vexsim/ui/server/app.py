@@ -17,6 +17,7 @@ from vexsim.app.workspace import Workspace
 from vexsim.ui.server.calibration import add_quick_fit, add_session
 from vexsim.ui.server.common import STATIC
 from vexsim.ui.server.configs import add_configs, add_new
+from vexsim.ui.server.desktop import FolderCheck, add_desktop
 from vexsim.ui.server.guard import Guard
 from vexsim.ui.server.guide import add_guide
 from vexsim.ui.server.jobs import add_jobs
@@ -35,10 +36,12 @@ def create_app(
     port: int,
     hosts: set[str] | None = None,
     origins: set[str] | None = None,
+    stops_when_closed: bool = False,
 ) -> FastAPI:
     """The UI's app for ``workspace``. ``hosts`` and ``origins`` default to this server's
-    own addresses on ``port``."""
-    server = UIServer(Workspace(workspace))
+    own addresses on ``port``. ``stops_when_closed``: it's served for a window of its own or a
+    VS Code panel, and stops when its last page closes (``serving.serve``)."""
+    server = UIServer(Workspace(workspace), stops_when_closed=stops_when_closed)
 
     @contextlib.asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -63,6 +66,7 @@ def create_app(
     add_guide(app, server)
     add_quick_fit(app, server)
     add_preferences(app, server)
+    add_desktop(app, server)
 
     if (STATIC / "index.html").is_file():
         app.mount("/", StaticFiles(directory=STATIC, html=True), name="app")
@@ -75,6 +79,7 @@ def create_app(
                 "<code>npm ci && npm run build</code> in <code>frontend/</code>.</p>"
             )
 
+    app.add_middleware(FolderCheck, server=server)  # (inside the guard: after the token)
     app.add_middleware(GZipMiddleware, minimum_size=2048)  # tapes and telemetry are big
     hosts = hosts or {f"127.0.0.1:{port}", f"localhost:{port}"}
     origins = origins or {f"http://127.0.0.1:{port}", f"http://localhost:{port}"}

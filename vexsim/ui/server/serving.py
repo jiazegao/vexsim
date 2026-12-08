@@ -1,4 +1,6 @@
-"""``vexsim ui``: the server on a port of this computer, stopped when its last page closes."""
+"""``vexsim ui``: the server on a port of this computer, stopped when its last page closes, or
+from the page (its menu's Stop vexsim). The folder it's started on goes in the list of those
+the page can open (``vexsim.app.folders``)."""
 
 from __future__ import annotations
 
@@ -11,6 +13,7 @@ import time
 import webbrowser
 from pathlib import Path
 
+from vexsim.app import folders
 from vexsim.ui.server.app import create_app
 from vexsim.ui.server.state import Pages
 
@@ -67,9 +70,10 @@ def serve(
     token: str | None = None,
     dev: bool = False,
 ) -> None:
-    """Run the UI for ``folder`` until Ctrl+C, or with ``stop_when_closed`` until its last
-    page has been closed for ``CLOSED_GRACE_S`` (a reload is no close). ``window`` opens it
-    in a window of its own (``vexsim.ui.window``), and stops with it."""
+    """Run the UI for ``folder`` until Ctrl+C or the page's Stop vexsim, or with
+    ``stop_when_closed`` until its last page has been closed for ``CLOSED_GRACE_S`` (a reload
+    is no close). ``window`` opens it in a window of its own (``vexsim.ui.window``), and stops
+    with it. The page can open another folder in its place (``vexsim.app.folders``)."""
     import uvicorn
 
     from vexsim.ui.window import open_window
@@ -81,15 +85,25 @@ def serve(
     origins = {f"http://127.0.0.1:{actual}", f"http://localhost:{actual}"}
     if dev:
         origins |= set(DEV_ORIGINS)
-    app = create_app(workspace, token=token, port=actual, origins=origins)
-    url = f"http://127.0.0.1:{actual}/?token={token}"
     stop_when_closed = stop_when_closed or window
+    app = create_app(
+        workspace, token=token, port=actual, origins=origins, stops_when_closed=stop_when_closed
+    )
+    url = f"http://127.0.0.1:{actual}/?token={token}"
+    try:
+        folders.record(workspace)  # opened from outside the browser: the page may open it again
+    except OSError:
+        pass  # (a list that can't be written: this folder is offered by this server all the same)
     print(f"vexsim UI for {workspace}")
     print(f"  {url}")
     if stop_when_closed:
         print("It stops when you close the app (or press Ctrl+C here).", flush=True)
     else:
-        print("Keep this window open while you use it; press Ctrl+C to stop.", flush=True)
+        print(
+            "Keep this window open while you use it; press Ctrl+C to stop "
+            "(or Stop vexsim, in the app's menu).",
+            flush=True,
+        )
     prepare_step()
     if window:
         threading.Timer(0.5, open_window, args=(url,)).start()
@@ -99,6 +113,12 @@ def serve(
         app, log_level="warning", lifespan="on", ws="auto", timeout_graceful_shutdown=5
     )
     server = uvicorn.Server(config)
+
+    def quit_from_page() -> None:
+        print("Stopped from the app.", flush=True)
+        server.should_exit = True
+
+    app.state.server.quit = quit_from_page
     if stop_when_closed:
         pages = app.state.server.pages
         grace = float(os.environ.get("VEXSIM_UI_GRACE_S") or CLOSED_GRACE_S)

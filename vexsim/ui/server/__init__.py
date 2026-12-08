@@ -21,16 +21,23 @@ app from ``static/`` and an API under ``/api``:
   ``POST /api/programs/starter``: a first program, written into the folder
 - ``WS /api/presence``: held open by each of the app's pages, so the server knows when the
   last one closes (``serve(stop_when_closed=True)`` then stops)
+- ``GET /api/folders``, ``POST /api/folders/open``: the folders the page can open (those vexsim
+  was started on from outside the browser, and those inside the one open), and opening one in
+  place of this one; ``POST /api/quit``: stop; ``GET``/``POST``/``DELETE /api/shortcut``: the
+  folder's shortcuts; ``GET /api/vscode/vexsim.vsix``: the VS Code extension; ``GET
+  /api/about``: where vexsim keeps its files
 
 The server can build and run code, so every request needs the random token ``serve``
 prints (in the URL once, then in a cookie, or with each request as a bearer token), the
-Host header must be this server, and WebSockets must come from its own pages.
+Host header must be this server, and WebSockets must come from its own pages. A page's requests
+say which folder they're for, and those for one that's no longer open are refused.
 
 The package: ``state`` (the server's state, ``UIServer``), ``hub`` (a run's messages fanned
 out to the pages watching it), ``guard`` (who may talk to it), then a module of endpoints a
 feature (``workspace``, ``configs``, ``routes``, ``runs``, ``sessions``, ``jobs``,
-``calibration``, ``guide``), each a function that adds its endpoints to the app; ``app`` adds
-them all in order (``create_app``), and ``serving`` runs it (``serve``).
+``calibration``, ``guide``, ``preferences``, ``desktop``), each a function that adds its
+endpoints to the app; ``app`` adds them all in order (``create_app``), and ``serving`` runs it
+(``serve``).
 """
 
 from __future__ import annotations

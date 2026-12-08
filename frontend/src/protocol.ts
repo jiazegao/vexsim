@@ -8,7 +8,7 @@ export type ConfigKind = "robot" | "field";
 export type ResultKind = "bench" | "sweeps" | "calibrations" | "checks";
 export type DrawColor = "violet" | "blue" | "orange" | "aqua" | "yellow" | "magenta" | "green" | "red" | "ink" | "muted";
 export type Shape = ["point", number, number, DrawColor, number] | ["points", DrawColor, number, number[]] | ["line", number, number, number, number, DrawColor] | ["circle", number, number, number, DrawColor] | ["ellipse", number, number, number, number, number, DrawColor] | ["pose", number, number, number, DrawColor] | ["text", number, number, string, DrawColor];
-export type StartJob = BuildJob | DoctorJob | MotorCurvesJob | DriftJob | OdometryJob | BenchJob | CalibrateJob | SweepJob | RouteJob | CalibrationProgramJob | CalibrationPracticeJob | CalibrationUsbJob | CalibrationFitJob | CalibrationCheckJob | CalibrationPlanJob;
+export type StartJob = BuildJob | DoctorJob | MotorCurvesJob | DriftJob | OdometryJob | BenchJob | CalibrateJob | SweepJob | RouteJob | CalibrationProgramJob | CalibrationPracticeJob | CalibrationUsbJob | CalibrationFitJob | CalibrationCheckJob | CalibrationPlanJob | VscodeJob;
 export type ServerMessage = SessionMessage | StatusMessage | SceneMessage | FrameMessage | OverlayMessage | DrawingsMessage | FollowingMessage | MotionsMessage | SettingsMessage | ConsoleMessage | BuildMessage | ErrorMessage | RecordedMessage | ChangedMessage;
 export type ClientCommand = SimpleCommand | StepCommand | SpeedCommand | InputCommand;
 
@@ -51,6 +51,7 @@ export interface AppInfo {
   python: string;
   platform: string;
   pages: number;
+  stops_when_closed?: boolean;
 }
 
 export interface WorkspaceItem {
@@ -272,6 +273,12 @@ export interface CalibrationPlanJob {
   folder: string;
   margin?: number;
   workers?: number | null;
+}
+
+/** `vexsim vscode [--code EDITOR]`: vexsim's VS Code extension packaged and installed in VS Code, or another editor of its kind; its result says where the package is. */
+export interface VscodeJob {
+  kind: "vscode";
+  editor?: "code" | "code-insiders" | "cursor" | "codium";
 }
 
 /** Where a step of a route ended in a run (LemLib's convention: x, y in inches, theta in degrees clockwise from +y); times are seconds into the autonomous period. */
@@ -2009,6 +2016,59 @@ export interface PreferencesInfo {
   variables: Record<string, string>;
   file: string;
   problem?: string | null;
+}
+
+/** A folder the app can open (`GET /api/folders`), by its full path. */
+export interface FolderChoice {
+  path: string;
+  name: string;
+  detail?: string;
+}
+
+/** `GET /api/folders`: the folders the app can open. `recent`: those vexsim was started on from outside the browser (a terminal, a shortcut, VS Code), the latest first, the one open now among them; `inside`: those inside the one open now that vexsim opens as folders of their own. `busy`: why it can't open another just now (a run or a job is going), or None. */
+export interface Folders {
+  folder: string;
+  recent: FolderChoice[];
+  inside: FolderChoice[];
+  busy?: string | null;
+}
+
+/** `POST /api/folders/open`: open one of the folders `GET /api/folders` offers, by its path (no other: 422); refused (409) while a run or a job is going. The answer is the server's `AppInfo`, on the folder opened. */
+export interface OpenFolder {
+  path: string;
+}
+
+/** Where this computer keeps shortcuts (the Start menu, the desktop, the applications menu, the Applications folder), and the folder's shortcut there. */
+export interface ShortcutPlace {
+  label: string;
+  path: string;
+  made: boolean;
+}
+
+/** The shortcuts that open the folder open in vexsim's own window (`vexsim shortcut`): `GET /api/shortcut` says where they go and which are there; `POST` makes them, and `DELETE` removes them (`--remove`). `changed`: the places one was made in or removed from, by that request. `problem`: why this computer can't have them (None: it can). */
+export interface Shortcuts {
+  folder: string;
+  places: ShortcutPlace[];
+  changed?: string[];
+  problem?: string | null;
+}
+
+/** Where vexsim keeps one kind of its files, and the environment variable that moves them (read when vexsim starts). */
+export interface Kept {
+  what: "runs" | "results" | "builds" | "settings";
+  path: string;
+  variable: string;
+  moved: boolean;
+}
+
+/** `GET /api/about`: the folder open, where vexsim keeps its runs, results, builds and this computer's settings, and the vexsim and Python it runs on. */
+export interface About {
+  folder: string;
+  kept: Kept[];
+  version: string;
+  python: string;
+  executable: string;
+  platform: string;
 }
 
 export interface ConsoleMessage {

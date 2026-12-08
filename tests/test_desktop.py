@@ -260,6 +260,8 @@ def test_a_desktop_entry_quotes_what_it_runs(monkeypatch):
 def test_a_macos_shortcut_is_an_app(tmp_path, monkeypatch):
     monkeypatch.setattr(shortcut, "python", lambda: "/usr/local/bin/python3")
     monkeypatch.setenv("PATH", "/opt/homebrew/bin:/usr/bin")
+    for name in shortcut.CARRIED:  # (none of vexsim's own set: those are carried too, below)
+        monkeypatch.delenv(name, raising=False)
     one = shortcut.Shortcut(PurePosixPath("/Users/me/my robot"))  # macOS's paths, anywhere
     app = tmp_path / "vexsim (my robot).app"
     shortcut.write_app(app, one, shortcut.ICONS / "vexsim.icns")
@@ -307,6 +309,101 @@ def test_vexsim_shortcut_makes_and_removes_them(tmp_path, monkeypatch, capsys):
     assert main(["shortcut", str(folder), "--remove"]) == 0
     assert "has no shortcuts to remove" in capsys.readouterr().out
     assert main(["shortcut", str(tmp_path / "gone")]) == 1
+
+
+def test_a_macos_shortcut_carries_vexsims_own_variables(tmp_path, monkeypatch):
+    """An app started from the Dock or Finder doesn't have what a shell's profile sets (the
+    VEXSIM_CXX the calibration guide sets in ~/.zprofile): its launcher sets vexsim's own."""
+    monkeypatch.setattr(shortcut, "python", lambda: "/usr/local/bin/python3")
+    environ = {
+        "PATH": "/opt/homebrew/bin:/usr/bin",
+        "VEXSIM_CXX": "g++-15",
+        "VEXSIM_BROWSER": "/Applications/My Browser.app/Contents/MacOS/My Browser",
+        "VEXSIM_AUTON": "Left 40",  # (a run's, not vexsim's)
+        "HOME": "/Users/me",
+    }
+    app = tmp_path / "vexsim (robot).app"
+    one = shortcut.Shortcut(PurePosixPath("/Users/me/robot"))
+    shortcut.write_app(app, one, shortcut.ICONS / "vexsim.icns", environ)
+    assert (app / "Contents" / "MacOS" / "vexsim").read_text().splitlines() == [
+        "#!/bin/sh",
+        "export PATH=/opt/homebrew/bin:/usr/bin",
+        "export VEXSIM_CXX=g++-15",
+        "export VEXSIM_BROWSER='/Applications/My Browser.app/Contents/MacOS/My Browser'",
+        "exec /usr/local/bin/python3 -m vexsim ui /Users/me/robot --window",
+    ]
+
+
+@pytest.fixture
+def menu(tmp_path, monkeypatch) -> Path:
+    """This computer's shortcuts go to a folder of the test's own: none are made for real."""
+    menu = tmp_path / "menu"
+    monkeypatch.setattr(shortcut, "places", lambda: {"applications menu": menu})
+    return menu
+
+
+def test_the_page_makes_and_removes_the_folders_shortcuts(client, menu, monkeypatch):
+    client.headers["authorization"] = f"Bearer {TOKEN}"
+    made_at = shortcut.path_in(menu, shortcut.Shortcut(ROOT))
+    place = {"label": "applications menu", "path": str(made_at), "made": False}
+    listed = client.get("/api/shortcut").json()
+    assert listed == {"folder": str(ROOT), "places": [place], "changed": [], "problem": None}
+    made = client.post("/api/shortcut").json()
+    assert made["changed"] == ["applications menu"] and made_at.exists()
+    assert made["places"] == [{**place, "made": True}]
+    assert client.get("/api/shortcut").json()["places"] == [{**place, "made": True}]
+    removed = client.delete("/api/shortcut").json()
+    assert removed["changed"] == ["applications menu"] and not made_at.exists()
+    assert removed["places"] == [place]
+    assert client.delete("/api/shortcut").json()["changed"] == []  # none left to remove
+
+    def nowhere():
+        raise shortcut.ShortcutError("Windows didn't say where its Start menu and desktop are")
+
+    monkeypatch.setattr(shortcut, "places", nowhere)
+    listed = client.get("/api/shortcut").json()
+    assert listed["places"] == [] and listed["problem"].startswith("Windows didn't say")
+    refused = client.post("/api/shortcut")
+    assert refused.status_code == 422 and refused.json()["detail"].startswith("couldn't make them")
+
+
+def test_a_shortcut_from_the_page_carries_what_vexsim_was_started_with(tmp_path, monkeypatch):
+    """A toolchain setting saved in the app is set in its server's environment as it starts. A
+    shortcut's app reads what's saved itself, so the shortcut doesn't carry it (carried, it
+    would win over a setting saved later). One a variable set before vexsim started is."""
+    pytest.importorskip("fastapi")
+    from fastapi.testclient import TestClient
+
+    from vexsim.app import preferences
+    from vexsim.ui.server import create_app
+
+    for variable in shortcut.CARRIED:  # (recorded, so what the server sets is undone after)
+        monkeypatch.setenv(variable, "")
+        monkeypatch.delenv(variable)
+    monkeypatch.setenv("VEXSIM_USER_DIR", str(tmp_path / "user"))
+    monkeypatch.setenv("VEXSIM_CXX", "g++-15")
+    monkeypatch.setenv("VEXSIM_BROWSER", "/my/browser")
+    preferences.write({"lemlib_version": "0.5.6", "step": "python"})
+    given = {}
+
+    def make(folder, where=None, environ=None):
+        given.update(environ)
+        return {}
+
+    monkeypatch.setattr(shortcut, "make", make)
+    app = create_app(
+        ROOT, token=TOKEN, port=8642, hosts={"testserver"}, origins={"http://testserver"}
+    )
+    with TestClient(app) as client:
+        assert os.environ["VEXSIM_LEMLIB_VERSION"] == "0.5.6"  # (set from what's saved)
+        made = client.post("/api/shortcut", headers={"authorization": f"Bearer {TOKEN}"})
+        assert made.status_code == 200
+    assert shortcut.carried(given) == {
+        "VEXSIM_CXX": "g++-15",
+        "VEXSIM_BROWSER": "/my/browser",
+        "VEXSIM_USER_DIR": str(tmp_path / "user"),
+    }
+    assert given["PATH"] == os.environ["PATH"]
 
 
 # --- the VS Code panel ------------------------------------------------------------------------
@@ -372,3 +469,80 @@ def test_vexsim_vscode_installs_it_with_vs_codes_command(tmp_path, monkeypatch, 
     monkeypatch.setattr(vsix, "find_code", lambda name: None)
     assert main(["vscode", "--out", str(out)]) == 1
     assert "Install from VSIX" in capsys.readouterr().out
+
+
+def test_the_page_downloads_the_vscode_extension(client):
+    import io
+    import json
+    import zipfile
+
+    got = client.get("/api/vscode/vexsim.vsix", headers={"authorization": f"Bearer {TOKEN}"})
+    assert got.status_code == 200
+    assert got.headers["content-disposition"] == 'attachment; filename="vexsim.vsix"'
+    with zipfile.ZipFile(io.BytesIO(got.content)) as package:
+        manifest = json.loads(package.read("extension/package.json"))
+    setting = manifest["contributes"]["configuration"]["properties"]["vexsim.python"]
+    assert setting["default"] == sys.executable  # it runs vexsim with this Python
+
+
+def fake_editor(folder: Path, name: str, record: Path) -> Path:
+    """A stand-in for an editor's command (``code``) in ``folder``: it keeps its arguments in
+    ``record`` and says it installed the extension."""
+    script = folder / "fake_code.py"
+    script.write_text(
+        "import sys\n"
+        f"open({str(record)!r}, 'w').write('\\n'.join(sys.argv[1:]))\n"
+        "print(\"Extension 'vexsim.vsix' was successfully installed.\")\n"
+    )
+    if sys.platform == "win32":
+        command = folder / f"{name}.cmd"
+        command.write_text(f'@"{sys.executable}" "{script}" %*\n')
+    else:
+        command = folder / name
+        command.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{script}" "$@"\n')
+        command.chmod(0o755)
+    return command
+
+
+def finished(client, request: dict, timeout: float = 120) -> dict:
+    """Start a job and follow it, as a page does, until it ends; its last JobInfo."""
+    started = client.post("/api/jobs", json=request)
+    assert started.status_code == 200, started.text
+    job, log = started.json(), []
+    deadline = time.monotonic() + timeout
+    while job["state"] in ("queued", "running"):
+        assert time.monotonic() < deadline, f"{request['kind']} took too long: {log[-20:]}"
+        time.sleep(0.1)
+        job = client.get(f"/api/jobs/{job['id']}?since={len(log)}").json()
+        log += job["log"]
+    return {**job, "log": log}
+
+
+def test_the_page_installs_the_vscode_extension_in_a_job(client, tmp_path, monkeypatch):
+    """`vexsim vscode --code EDITOR` from the page: one of the four editors' commands, found as
+    the command finds it, never one the page names otherwise."""
+    from vexsim.app import preferences
+
+    client.headers["authorization"] = f"Bearer {TOKEN}"
+    editors = tmp_path / "bin"
+    editors.mkdir()
+    record = tmp_path / "code-args.txt"
+    fake_editor(editors, "code", record)
+    monkeypatch.setenv("PATH", str(editors))  # the only editor there is
+    job = finished(client, {"kind": "vscode", "editor": "code"})
+    out = preferences.user_dir() / "vexsim.vsix"  # (the tests' own folder for the user)
+    assert job["state"] == "succeeded", job
+    assert job["title"] == "Install the VS Code extension in VS Code"
+    assert job["params"] == {"editor": "code", "out": str(out)}
+    assert job["result"]["vsix"] == str(out) and Path(job["result"]["code"]).parent == editors
+    assert record.read_text().splitlines() == ["--install-extension", str(out), "--force"]
+    assert f"Wrote the extension: {out}" in job["log"]
+    assert "Extension 'vexsim.vsix' was successfully installed." in job["log"]
+    # an editor that isn't there: where the package is, to install it by hand
+    missing = finished(client, {"kind": "vscode", "editor": "codium"})
+    assert missing["state"] == "failed"
+    assert missing["error"].startswith("can't find the editor's command (codium)")
+    assert "Install from VSIX" in missing["error"]
+    assert missing["title"] == "Install the VS Code extension in VSCodium"
+    refused = client.post("/api/jobs", json={"kind": "vscode", "editor": "notepad"})
+    assert refused.status_code == 422

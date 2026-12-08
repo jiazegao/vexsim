@@ -6,7 +6,9 @@ this Python has vexsim installed:
 - Windows: a shortcut in the Start menu and one on the desktop (run with pythonw, so no
   console window opens)
 - Linux: an entry in the applications menu (``~/.local/share/applications``)
-- macOS: an app in ``~/Applications``, which Launchpad and Spotlight find
+- macOS: an app in ``~/Applications``, which Launchpad and Spotlight find (its launcher
+  carries this PATH and vexsim's own variables that are set: an app starts without what a
+  shell's profile sets, VEXSIM_CXX say)
 
 ``vexsim shortcut --remove`` takes a folder's shortcuts away again.
 """
@@ -21,6 +23,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -28,6 +31,20 @@ from vexsim import __version__
 from vexsim.bridge.build import NO_CONSOLE
 
 ICONS = Path(__file__).parent / "static" / "icons"
+# vexsim's own variables that a user sets (README, section 1), carried into a macOS app's
+# launcher: what the shell's profile sets doesn't reach an app started from the Dock or Finder
+CARRIED = (
+    "VEXSIM_CXX",
+    "VEXSIM_LEMLIB_SOURCE",
+    "VEXSIM_LEMLIB_VERSION",
+    "VEXSIM_STEP",
+    "VEXSIM_PROS",
+    "VEXSIM_BROWSER",
+    "VEXSIM_CACHE_DIR",
+    "VEXSIM_RUNS_DIR",
+    "VEXSIM_RESULTS_DIR",
+    "VEXSIM_USER_DIR",
+)
 
 
 class ShortcutError(RuntimeError):
@@ -95,9 +112,14 @@ def path_in(place: Path, shortcut: Shortcut) -> Path:
     return place / f"{shortcut.slug}.desktop"
 
 
-def make(folder: Path, where: dict[str, Path] | None = None) -> dict[str, Path]:
+def make(
+    folder: Path,
+    where: dict[str, Path] | None = None,
+    environ: Mapping[str, str] | None = None,
+) -> dict[str, Path]:
     """Make the shortcuts to open ``folder`` in each of ``where``'s folders (default:
-    ``places()``); what each made."""
+    ``places()``); what each made. ``environ``: the environment whose PATH and vexsim
+    variables a macOS app carries (default: this one's)."""
     shortcut = Shortcut(Path(folder).resolve())
     made = {}
     for label, place in (where or places()).items():
@@ -106,7 +128,7 @@ def make(folder: Path, where: dict[str, Path] | None = None) -> dict[str, Path]:
         if sys.platform == "win32":
             write_lnk(path, shortcut, ICONS / "vexsim.ico")
         elif sys.platform == "darwin":
-            write_app(path, shortcut, ICONS / "vexsim.icns")
+            write_app(path, shortcut, ICONS / "vexsim.icns", environ)
         else:
             path.write_text(desktop_entry(shortcut, ICONS / "vexsim-512.png"), encoding="utf-8")
             path.chmod(0o755)  # a launcher on the desktop has to be executable
@@ -216,14 +238,24 @@ def _value(text: str) -> str:
 # --- macOS: an app ----------------------------------------------------------------------------
 
 
-def write_app(path: Path, shortcut: Shortcut, icon: Path) -> None:
-    """An app bundle whose program is a shell script running the command. It keeps this
-    PATH: apps start with a bare one, without Homebrew's g++ for building robot code."""
+def carried(environ: Mapping[str, str]) -> dict[str, str]:
+    """vexsim's own variables set in ``environ`` (``CARRIED``), to carry into a launcher."""
+    return {name: environ[name] for name in CARRIED if environ.get(name)}
+
+
+def write_app(
+    path: Path, shortcut: Shortcut, icon: Path, environ: Mapping[str, str] | None = None
+) -> None:
+    """An app bundle whose program is a shell script running the command. It keeps the PATH
+    and vexsim's own variables of ``environ`` (default: this environment): apps start with a
+    bare one, without Homebrew's g++ for building robot code, or the VEXSIM_CXX that names it."""
+    environ = os.environ if environ is None else environ
     contents = path / "Contents"
     (contents / "MacOS").mkdir(parents=True, exist_ok=True)
     (contents / "Resources").mkdir(exist_ok=True)
     launcher = contents / "MacOS" / "vexsim"
-    script = ["#!/bin/sh", f"export PATH={shlex.quote(os.environ.get('PATH', ''))}"]
+    script = ["#!/bin/sh", f"export PATH={shlex.quote(environ.get('PATH', ''))}"]
+    script += [f"export {name}={shlex.quote(value)}" for name, value in carried(environ).items()]
     script.append(f"exec {shlex.join(shortcut.command())}")
     launcher.write_text("\n".join(script) + "\n", encoding="utf-8")
     launcher.chmod(0o755)

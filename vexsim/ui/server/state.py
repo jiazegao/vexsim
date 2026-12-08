@@ -1,5 +1,6 @@
 """The server's state: its workspace, its live runs and jobs, the pages that have it open, and
-the watch it keeps on a run's files."""
+the watch it keeps on a run's files. Another folder can be opened in its place (``open_folder``),
+while no run or job is going."""
 
 from __future__ import annotations
 
@@ -10,6 +11,7 @@ import platform
 import sys
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 from vexsim import __version__
@@ -34,6 +36,18 @@ from vexsim.ui.server.hub import Hub
 
 WATCH_S = 0.5  # how often a run's files are looked at, while a page shows it
 ASK_S = 120.0  # how long a program has to say its settings, once it is built (real time)
+GOING = ("building", "starting", "running", "paused")  # a run's states while it's on the field
+# the editors of VS Code's kind the extension installs in, by their commands
+EDITORS = {
+    "code": "VS Code",
+    "code-insiders": "VS Code Insiders",
+    "cursor": "Cursor",
+    "codium": "VSCodium",
+}
+
+
+class FolderBusy(RuntimeError):
+    """Another folder can't be opened now: a run or a job is going (the message says which)."""
 
 
 class Pages:
@@ -63,10 +77,17 @@ class Pages:
 
 
 class UIServer:
-    """Sessions, jobs and the workspace, shared by every request."""
+    """Sessions, jobs and the workspace, shared by every request. ``stops_when_closed``: it
+    was started for a window of its own or a VS Code panel, and stops when its last page
+    closes."""
 
-    def __init__(self, workspace: Workspace):
+    def __init__(self, workspace: Workspace, *, stops_when_closed: bool = False):
         self.workspace = workspace
+        # the folder it was started on, from outside the browser: it can always be opened again
+        self.started_on = workspace.root
+        self.stops_when_closed = stops_when_closed
+        # stops the server (``serving.serve`` sets it); None where nothing serves it (a test's)
+        self.quit: Callable[[], None] | None = None
         self.pages = Pages()
         self.jobs = JobManager()
         self.hub = Hub()
@@ -91,7 +112,37 @@ class UIServer:
             python=platform.python_version(),
             platform=sys.platform,
             pages=self.pages.open,
+            stops_when_closed=self.stops_when_closed,
         )
+
+    def busy(self) -> str | None:
+        """Why another folder can't be opened now: a run or a job is going (None: it can)."""
+        for session in list(self.sessions.values()):
+            if not session.stopped and session.state in GOING:
+                spec = session.spec
+                named = session.name or Path(spec.program or spec.robot).name
+                return f"a run is going ({named}): stop it first"
+        for job in self.jobs.list():
+            if job.active:
+                return f"a job is going ({job.title}): let it end, or cancel it"
+        return None
+
+    def open_folder(self, folder: Path) -> None:
+        """Work on ``folder`` from now on (one the caller checked the page may open): the runs
+        left on show are stopped and forgotten, and so are the jobs that have ended, which were
+        the last folder's. Raises FolderBusy while a run or a job is going: it would go on in
+        the folder left."""
+        with self._lock:
+            why = self.busy()
+            if why:
+                raise FolderBusy(why)
+            left = list(self.sessions.values())
+            self.sessions.clear()
+            self.workspace = Workspace(folder)
+            self.jobs.forget()
+        for session in left:
+            session.stop()
+        print(f"vexsim UI for {self.workspace.root} (opened in the app)", flush=True)
 
     def _publish(self, session: Session, seq: int, message: dict) -> None:
         self.hub.publish(f"session:{session.id}", seq, message)
@@ -116,6 +167,7 @@ class UIServer:
     def start_session(self, request: StartSession) -> Session:
         """Check and start a run (raises RunError if it can't start)."""
         spec = request.spec
+        workspace = self.workspace  # (another opened meanwhile refuses the run: see below)
         prepared = self.check(spec)
         if request.replace:
             for other in list(self.sessions.values()):
@@ -123,7 +175,7 @@ class UIServer:
         session = Session(
             f"s{next(self._ids)}",
             spec,
-            base=self.workspace.root,
+            base=workspace.root,
             listener=self._publish,
             name=request.name,
             robot_log=request.robot_log,
@@ -132,6 +184,8 @@ class UIServer:
         )
         session.watching(run_files(prepared))  # as they are before the program is read
         with self._lock:
+            if self.workspace is not workspace:
+                raise RunError("another folder was opened meanwhile: start the run there")
             self.sessions[session.id] = session
         self._watch()
         if prepared.project is None:
@@ -254,6 +308,11 @@ class UIServer:
             if not (project / "project.pros").is_file() and not (project / "src").is_dir():
                 raise ValueError(f"{request.project} isn't a PROS project")
             return self.submit_build(project, request.debug, workers=request.workers)
+        if kind == "vscode":  # (one of EDITORS' commands, found as vexsim vscode finds it)
+            name = EDITORS[request.editor]
+            params = {"editor": request.editor, "out": str(preferences.user_dir() / "vexsim.vsix")}
+            title = f"Install the VS Code extension in {name}"
+            return self.jobs.submit(kind, params, title=title, key="vscode")
         if kind == "doctor":  # (the g++ named is run, as vexsim doctor --cxx runs it: no shell)
             cxx = preferences.program(request.cxx or "", "Compiler", found=False)
             title = f"Check the compiler: {cxx}" if cxx else "Check the compiler"
