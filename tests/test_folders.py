@@ -16,9 +16,12 @@ import shutil
 import socket
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import quote
 
@@ -345,6 +348,170 @@ def test_a_page_loaded_on_the_folder_left_does_nothing_to_this_one(client, team)
     client.post("/api/folders/open", json={"path": str(named)})
     page = {"x-vexsim-folder": quote(str(named.resolve()))}
     assert client.get("/api/workspace", headers=page).status_code == 200
+
+
+@contextmanager
+def held(monkeypatch, owner, name: str) -> Iterator[tuple[threading.Event, threading.Event]]:
+    """``owner.name`` made to stop on its way (as a slow disk or a busy computer would make
+    it) until the test lets it go, or leaves this: (it has stopped, let it go)."""
+    stopped, go = threading.Event(), threading.Event()
+    real = getattr(owner, name)
+
+    def stopping(*args, **kwargs):
+        stopped.set()
+        go.wait(20)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(owner, name, stopping)
+    try:
+        yield stopped, go
+    finally:
+        go.set()  # (nothing left waiting, whatever the test found)
+
+
+def at_once(call) -> tuple[threading.Thread, dict]:
+    """``call()`` in a thread of its own, as another page's request: the thread, and what it
+    got (``got["answer"]``)."""
+    got: dict = {}
+    thread = threading.Thread(target=lambda: got.update(answer=call()), daemon=True)
+    thread.start()
+    return thread, got
+
+
+def ended(*threads: threading.Thread) -> None:
+    for thread in threads:
+        thread.join(20)
+        assert not thread.is_alive()
+
+
+def test_a_save_being_answered_is_written_in_its_folder_before_another_opens(
+    client, team, monkeypatch
+):
+    """A page's request is answered on the folder it was checked against, start to end: a save
+    from the team's page, still being answered as another folder is opened, is written in the
+    team's folder, and the other one opens after it (it was written in the other one)."""
+    import vexsim.ui.server.configs as configs_endpoints
+
+    season = team / "seasons" / "2026"
+    (season / "robots").mkdir()
+    shutil.copy(ROBOT, season / "robots" / "bot.yaml")  # (the same path in the folder opened)
+    team_page = {"x-vexsim-folder": quote(str(team.resolve()))}
+    text = (team / "robots" / "bot.yaml").read_text(encoding="utf-8") + "# the team's\n"
+    saved = {"path": "robots/bot.yaml", "text": text, "version": None}
+    with held(monkeypatch, configs_endpoints, "config_file") as (stopped, _):
+        saving, save = at_once(lambda: client.put("/api/config", headers=team_page, json=saved))
+        assert stopped.wait(20)
+        season_path = {"path": str(season)}
+        opening, opened = at_once(lambda: client.post("/api/folders/open", json=season_path))
+        opening.join(0.5)
+        assert opening.is_alive()  # it waits for the save
+        assert client.get("/api/info").json()["workspace"] == str(team.resolve())  # (not others)
+    ended(saving, opening)
+    assert save["answer"].status_code == 200 and opened["answer"].status_code == 200
+    assert (team / "robots" / "bot.yaml").read_text(encoding="utf-8").endswith("# the team's\n")
+    assert "# the team's" not in (season / "robots" / "bot.yaml").read_text(encoding="utf-8")
+    assert client.get("/api/info").json()["workspace"] == str(season.resolve())
+
+
+def test_a_job_asked_for_as_another_folder_is_opened_keeps_this_one_open(client, team, monkeypatch):
+    """A job the team's page asked for, still being checked as another folder is opened: the
+    folder waits for it, and stays open, the job going in it (it went in the folder opened)."""
+    from vexsim.ui.server.state import UIServer
+
+    server = client.app.state.server
+    wanted = {"kind": "drift", "robot": "robots/bot.yaml"}
+    fblib = {"path": str(team / "fblib")}
+    try:
+        with held(monkeypatch, UIServer, "robot_file") as (stopped, _):
+            asking, asked = at_once(lambda: client.post("/api/jobs", json=wanted))
+            assert stopped.wait(20)
+            opening, opened = at_once(lambda: client.post("/api/folders/open", json=fblib))
+            opening.join(0.5)
+            assert opening.is_alive()  # it waits for the job to be asked for
+        ended(asking, opening)
+        assert asked["answer"].status_code == 200, asked["answer"].text
+        refused = opened["answer"]
+        assert refused.status_code == 409
+        assert "a job is going (Drift: bot.yaml)" in refused.json()["detail"]
+        assert client.get("/api/info").json()["workspace"] == str(team.resolve())
+    finally:
+        for job in server.jobs.list():
+            server.jobs.cancel(job)
+            server.jobs.wait(job, 20)
+
+
+def test_two_pages_opening_folders_at_once_open_one(client, team, monkeypatch):
+    """Two pages on the team's folder open two others at once: one opens, and the other page
+    is told another folder was opened since it was loaded (it opened its own after)."""
+    import vexsim.ui.server.configs as configs_endpoints
+
+    team_page = {"x-vexsim-folder": quote(str(team.resolve()))}
+    text = (team / "robots" / "bot.yaml").read_text(encoding="utf-8")
+    saved = {"path": "robots/bot.yaml", "text": text, "version": None}
+    wanted = [{"path": str(team / "fblib")}, {"path": str(team / "seasons" / "2026")}]
+    with held(monkeypatch, configs_endpoints, "config_file") as (stopped, _):  # (both wait)
+        saving, _ = at_once(lambda: client.put("/api/config", headers=team_page, json=saved))
+        assert stopped.wait(20)
+        openings = [
+            at_once(
+                lambda path=path: client.post("/api/folders/open", headers=team_page, json=path)
+            )
+            for path in wanted
+        ]
+        for opening, _ in openings:
+            opening.join(0.5)
+            assert opening.is_alive()  # each waits for the save
+    ended(saving, *(opening for opening, _ in openings))
+    answers = sorted((got["answer"] for _, got in openings), key=lambda a: a.status_code)
+    assert [a.status_code for a in answers] == [200, 409]
+    assert "vexsim has opened another folder since this page was loaded" in answers[1].text
+    opened = answers[0].json()["workspace"]
+    assert answers[1].headers["x-vexsim-folder"] == quote(opened)
+    assert client.get("/api/info").json()["workspace"] == opened
+
+
+def test_a_request_that_isnt_answered_in_time_keeps_the_folder_open(client, team, monkeypatch):
+    import vexsim.ui.server.configs as configs_endpoints
+    from vexsim.ui.server import state
+
+    monkeypatch.setattr(state, "OPEN_WAIT_S", 0.5)
+    text = (team / "robots" / "bot.yaml").read_text(encoding="utf-8")
+    saved = {"path": "robots/bot.yaml", "text": text, "version": None}
+    with held(monkeypatch, configs_endpoints, "config_file") as (stopped, _):
+        saving, save = at_once(lambda: client.put("/api/config", json=saved))
+        assert stopped.wait(20)
+        refused = client.post("/api/folders/open", json={"path": str(team / "fblib")})
+    ended(saving)
+    assert refused.status_code == 409
+    assert refused.json()["detail"] == (
+        "can't open another folder now: a request to this folder is still being answered: try again"
+    )
+    assert save["answer"].status_code == 200
+    assert client.post("/api/folders/open", json={"path": str(team / "fblib")}).status_code == 200
+
+
+def test_a_run_checked_against_the_folder_left_doesnt_start(client, team, monkeypatch):
+    """A run whose files were checked in the folder left, as another was opened (by a caller
+    the server doesn't wait for: a page's requests are answered whole), doesn't start."""
+    from vexsim.app.runspec import RunError
+    from vexsim.ui.protocol import StartSession
+    from vexsim.ui.server import state
+
+    server = client.app.state.server
+
+    def start():
+        try:
+            return server.start_session(StartSession(spec={"robot": "robots/bot.yaml"}))
+        except RunError as exc:
+            return exc.message
+
+    with held(monkeypatch, state, "run_files") as (stopped, _):  # (checked in the team's)
+        starting, started = at_once(start)
+        assert stopped.wait(20)
+        server.open_folder((team / "fblib").resolve())
+    ended(starting)
+    assert started["answer"] == "another folder was opened meanwhile: start the run there"
+    assert server.sessions == {}
 
 
 # --- Stop vexsim, and where it keeps its files ------------------------------------------------

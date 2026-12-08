@@ -5,6 +5,7 @@ page loaded on another folder than the one open now does nothing to this one."""
 
 from __future__ import annotations
 
+import asyncio
 import os
 import platform
 import sys
@@ -12,7 +13,7 @@ import tempfile
 from pathlib import Path
 from urllib.parse import quote, unquote
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response
 
 from vexsim import __version__
@@ -26,36 +27,56 @@ from vexsim.ui.protocol import (
     ShortcutPlace,
     Shortcuts,
 )
-from vexsim.ui.server.state import FolderBusy, UIServer
+from vexsim.ui.server.state import FolderBusy, FolderMoved, UIServer
 
 # the folder a page's request is for: the full path its /api/info gave it, %-encoded
 FOLDER_HEADER = "x-vexsim-folder"
+OPEN = "/api/folders/open"  # (it waits for the other requests itself: it isn't one of them)
+HELD_S = 0.01  # how often a request held while another folder is opened looks again
 
 
 class FolderCheck:
     """ASGI middleware: a page's requests say which folder they're for (``FOLDER_HEADER``), and
     those for another than the one open now are refused (409, the one open in the header):
     another was opened since the page was loaded, from another of its pages, and what this one
-    shows, and would save, is the other folder's. A request that doesn't say is let through."""
+    shows, and would save, is the other folder's. A request that doesn't say is let through.
+    Each is then answered on that folder, start to end: another is opened once none is being
+    answered (``UIServer.answering``), and one that comes meanwhile waits to be checked against
+    it. The workspace it was checked against is the request's ``state.workspace``."""
 
     def __init__(self, app, *, server: UIServer):
         self.app = app
         self.server = server
 
     async def __call__(self, scope, receive, send):
-        if scope["type"] == "http" and scope["path"].startswith("/api/"):
+        if scope["type"] != "http" or not scope["path"].startswith("/api/"):
+            await self.app(scope, receive, send)
+            return
+        answering = self.server.answering
+        counted = scope["path"] != OPEN
+        while counted and not answering.begin():
+            await asyncio.sleep(HELD_S)
+        try:
+            workspace = self.server.workspace
             said = dict(scope.get("headers") or ()).get(FOLDER_HEADER.encode())
-            root = str(self.server.workspace.root)
-            if said is not None and unquote(said.decode("latin-1")) != root:
-                detail = (
-                    f"vexsim has opened another folder since this page was loaded ({root}): "
-                    "reload the page"
-                )
-                headers = {FOLDER_HEADER: quote(root)}
-                response = JSONResponse({"detail": detail}, status_code=409, headers=headers)
-                await response(scope, receive, send)
+            if said is not None and unquote(said.decode("latin-1")) != str(workspace.root):
+                await moved(str(workspace.root))(scope, receive, send)
                 return
-        await self.app(scope, receive, send)
+            scope.setdefault("state", {})["workspace"] = workspace
+            await self.app(scope, receive, send)
+        finally:
+            if counted:
+                answering.end()
+
+
+def moved(root: str) -> JSONResponse:
+    """The answer to a request for a folder that isn't open any more: 409, naming the one open
+    (in the header too, for the page)."""
+    detail = (
+        f"vexsim has opened another folder since this page was loaded ({root}): reload the page"
+    )
+    headers = {FOLDER_HEADER: quote(root)}
+    return JSONResponse({"detail": detail}, status_code=409, headers=headers)
 
 
 def add_desktop(app: FastAPI, server: UIServer) -> None:
@@ -80,18 +101,21 @@ def add_desktop(app: FastAPI, server: UIServer) -> None:
             busy=server.busy(),
         )
 
-    @app.post("/api/folders/open", responses={409: {}, 422: {}})
-    def open_folder(request: OpenFolder):
+    @app.post(OPEN, responses={409: {}, 422: {}})
+    def open_folder(request: OpenFolder, asked: Request):
         """Open one of those folders in place of this one: the same server, its address and
-        key, on another folder. Refused while a run or a job is going."""
-        root = server.workspace.root
+        key, on another folder. Refused while a run or a job is going, and if another was
+        opened since the page's request was checked (``FolderCheck``)."""
+        checked = asked.state.workspace  # (the folder open as the request was checked)
         try:
-            folder = folders.openable(request.path, root, server.started_on)
+            folder = folders.openable(request.path, checked.root, server.started_on)
         except ValueError as exc:
             return JSONResponse({"detail": str(exc)}, status_code=422)
-        if folder != root:
+        if folder != checked.root:
             try:
-                server.open_folder(folder)
+                server.open_folder(folder, checked)
+            except FolderMoved as exc:
+                return moved(str(exc))
             except FolderBusy as exc:
                 detail = f"can't open another folder now: {exc}"
                 return JSONResponse({"detail": detail}, status_code=409)
