@@ -372,8 +372,18 @@ def test_its_mcl_log_reads_and_scores(left, capsys):
     assert math.isnan(last.stat("d_vert")) and math.isnan(last.stat("compute_ms"))
     assert int(last.stat("pins_off")) == 0b1100 and int(last.stat("bases_scored")) == 0b100
     assert {round(u.stat("sync"), 3) for u in updates} <= {0.35, 0.173}
-    reported = sim.reported_pose  # its estimate is the one vexsim measured against the truth
-    assert math.hypot(last.estimate[0] - reported.x, last.estimate[1] - reported.y) < 3
+    # its estimate is the pose FBLib reported, which vexsim measured against the truth: each
+    # update's lies on the path of FBLib's reported poses. (Not the pose the run ended at: how
+    # near the run's end the log's last line is differs, on Linux by 8 in of the last drive.)
+    columns = sim.recorder.columns
+    ex, ey = columns.index("est_x_in"), columns.index("est_y_in")
+    track = [(r[ex], r[ey]) for r in sim.recorder.rows if r[ex] is not None]
+
+    def off_track(u) -> float:
+        return min(math.hypot(u.estimate[0] - x, u.estimate[1] - y) for x, y in track)
+
+    assert sorted(off_track(u) for u in updates[::10])[len(updates[::10]) // 2] < 1.0
+    assert off_track(last) < 3.0
     pooled = mcl_stats([log])["pooled"]
     assert pooled["formats"] == [8] and pooled["filter"]["particles"] == 2048
     assert 1.5 < pooled["filter"]["used_per_update"] < 4.0 and pooled["filter"]["collapses"] == 0
