@@ -1,6 +1,6 @@
 # VEX V5 Mechanics Simulator — Plan
 
-**Status:** v1.2 (2026-10-27). Phases 1-10 complete; phase 11, a browser UI, in progress ([section 13](#13-browser-ui-phase-11)): 11.1 and 11.2 are done.
+**Status:** v1.3 (2026-12-09). Phases 1-17 and 25-29 are done, with what 25's rows say waits; phases 18-24, the motion-control research's backlog ([section 20](#20-motion-control-the-way-the-research-measures-it-phases-1824)), are open but for the rows of 19 and 21 marked done; phase 30, the team's six-bar program in the tuning tools ([section 26](#26-the-teams-six-bar-program-in-the-tuning-tools-phase-30)), is in progress.
 
 **v1.1:** Phase 7 runs robot code in a separate host process over pipes instead of a DLL loaded with `ctypes`, and compiles with g++ directly instead of CMake and Ninja. Sections 0, 2, 3 and 7 are updated.
 
@@ -416,6 +416,9 @@ Python algorithms use the same device and port model as C++. A C++ algorithm run
 | 29.3 | **[done]** The app: a routine opened, drawn, edited and run in the maker; new, duplicate, delete | `left5pinAWP` opens with its steps; a drag changes only its number; a new routine changes only the auton file |
 | 29.4 | **[done]** FBLib's template: its sample a routine in its auton file; the export's files gone | `sim/check.py` runs the sample by name; the template has no `vexsim_autons.*` or `routes/` |
 | 29.5 | **[done]** The YAML path for FBLib removed; the template's commit pinned | An FBLib route says to convert it; vexsim's CI runs FBLib's routines by name |
+| 30.1 | **[done]** The team's program in the tuning tools ([section 26](#26-the-teams-six-bar-program-in-the-tuning-tools-phase-30)), vexsim's side: one rule for the routines of a project with FBLib and 1239E's `auton.hpp`; a start a called function sets; a renamed routine's tab; the autonomous check's names; the routine runner beside a global `chassis`; the docs | `vexsim route run` on the team's layout says what its FBLib needs, where it crashed; a routine that `leftGeneralStart()` starts is drawn from there, its start read-only |
+| 30.2 | FBLib's `six-bar` branch takes FBLib's support for the simulator, and the team's routines what the maker needs (FBLib's `claude/six-bar-vexsim`) | Its routines run by their names in vexsim, with their motions reported; FBLib's CI passes on the branch |
+| 30.3 | vexsim's six-bar port taken again from 30.2's branch, and merged into `ui` | The port has no edits of its own left; the maker opens its routines with their motions drawn |
 
 ## 12. Risks and mitigations
 | Risk | Mitigation |
@@ -1622,9 +1625,51 @@ The user asked (2026-12-09) for a handoff to be carried out: in a project that h
 - Comments that still spoke of FBLib routes (the route runner's, `run_route`'s, the step table's, the protocol's `libraries`), and a test whose name said it converted a route when it didn't.
 
 **Not done:**
-- Renaming a routine in the maker leaves its tab and the page address with its old name; showing it again falls back to the workspace page.
+- Renaming a routine in the maker leaves its tab and the page address with its old name; showing it again falls back to the workspace page. (Fixed in 30.1.)
 - A `moveRAMSETE` step is drawn only from FBLib's plan, once a run brings it (its poses have no shape the page draws), and `runMotion`, which takes a `std::unique_ptr` only code can give, is a step only as code.
 - The routine build still waits for a compile before each simulated result (3 s or so on the template); the drawn plan doesn't.
 - LemLib projects are as they were: a routine of theirs in C++ isn't opened in the maker.
 
 **Checked** (2026-12-09, 29.5 on `ui` after parts 2 and 3 merged): pytest 1168 passed with every endpoint answered (`VEXSIM_REQUIRE_ANSWERS=1`; 31 skipped: FBLib's without a checkout, and links this machine can't make), FBLib's 27 on `fadee25`, Vitest 397, the committed build current, and every browser test 148 with FBLib's: 145 passed and 3 failed here. FBLib's *makes a routine* failed on a scratch clone of FBLib with CRLF files (its regular expression wants LF) and passed, with FBLib's other three, on `fetch_fblib.py`'s checkout, which keeps LF. `layout.spec` 120 (a drawing-count threshold) and `routes.spec` 514 (JSON printed with CRLF) fail on this Windows machine as they did before this part, and pass in CI on Linux. Parts 2 and 3: their pull requests' CI on Linux and Windows, all green but *FBLib (head)* on part 3's, which ran part 4's FBLib before this part changed its tests, as the handoff expected. FBLib's own CI passed on `71f5c9e` and `fadee25`.
+
+## 26. The team's six-bar program in the tuning tools (phase 30)
+The user asked (2026-12-09) whether FBLib's integration with vexsim, made to tune an autonomous faster, check a path quickly and develop motion control and localization ([section 22](#22-fblib-a-library-with-its-own-motions-and-localization-phase-26)), was complete. A read-only review, of vexsim's `ui` at `bcc2c4a` and FBLib at `fadee25`, found it complete for FBLib's template and not for the program the team runs: 1239E's six-bar program on FBLib, FBLib's `six-bar` branch, which vexsim's branch `claude/fblib-six-bar-port` ports as a PROS project (not merged yet).
+
+**What the review found.**
+- *The template has all of it.* Section 22's goals work and are checked from both sides: vexsim's CI on `bcc2c4a`, FBLib pinned and at its head, on Linux and Windows; FBLib's own `sim/check.py` against `ui` after phase 29 merged (all of it holds, in 25 s); and a sweep of the maker's sample routine over the turning gains, with each of its 12 steps over the trials.
+- *The team's program gets little of it.* Its FBLib is FBLib's `main`, since `six-bar` is `main` and one commit, and `main` has none of FBLib's support for the simulator: no motion reports, no settings, no benchmark, and no running a routine by its name. Merging `claude/vexsim-integration` into `six-bar` (tried in a scratch clone) conflicts in `README.md`, `src/main.cpp` and `tests/Makefile`, and in six template files the six-bar commit deleted; FBLib's own files merge cleanly.
+- *vexsim crashed on the program's layout.* The program has 1239E's `include/custom/auton.hpp` as well as FBLib. The workspace listed its routines as FBLib's while a run picked from the header, so `vexsim route run PROJECT ROUTINE` and the maker's runs crashed (`AttributeError` in `_run_prepared`), and `vexsim route check` said "no problems".
+- *Its routines read as plain calls.* They're registered in a loop over a table (`AutonCollection`), which vexsim doesn't read as registrations, so every function of `src/auton.cpp` is listed as a routine, helpers too. Each of `left5pin`'s 33 statements is a call of the team's own wrappers (`moveToPoint`, `turnToPoint`, `wait`...), none drawn. Its start is in `leftGeneralStart()`, which `vexsim routines` followed and the maker didn't. The team's `moveToPoint` (its `LemlibMoveToPoint`) names no target for FBLib's motion report.
+- *The robot model isn't calibrated*, as the port's README says, and the lift's cartridge is in question: the CAD has red motors and the code blue, six times apart in lift speed, which the routines' waits depend on.
+- *Left as features, not part of this phase:*
+  - A sweep can't vary a step's own numbers: its timeouts (the team's timeline), its speeds and its targets are C++ literals, changed one rebuild at a time.
+  - A sweep's ranking is by localization error alone, not by how the routine went.
+  - A winning value is copied into the code by hand.
+- *Smaller:* `docs/fblib.md` lines phase 29 left stale; this file's status line; phase 29's open rename item.
+
+**30.1 vexsim: the fixes.**
+- *One rule for an FBLib project with 1239E's `auton.hpp`* (`bridge/routines.py`). Where its FBLib can run a routine by its name, the routines it registers are the project's everywhere: `find_routines`, which `--routine`, the run bar, the build and the autonomous check follow. Where it's from before, the header's are, run through the switch as before. The maker still lists the FBLib routines, each saying what its FBLib needs, and doesn't run them; `vexsim route check` reports it as an error, `vexsim routines` notes it, and `run_routine` raises it before anything builds. `_run_prepared` refuses a run with no steps.
+- *A start a called function sets* (`cppread.py`, `cppedit.py`). The maker reads it where `vexsim routines` does: one rule, `called_start`, which now also finds a function in the routine's own namespace. It draws the routine from there and shows the start read-only, with the function's name. The start isn't dragged on the field, an edit of it is refused saying why, and a mirrored copy, which calls the same function, leaves it as it is, with a note.
+- *A routine renamed in the maker* takes its tab, the address and its reopening with it (`useEditors.ts`'s `renameRoute`). The editor keeps a key of its own through the rename, since the rename is a change to its text not saved yet.
+- *The autonomous check* (`vexsim calibration check-auton`) finds an FBLib routine by the name its selector lists it under, or by its function's name without its namespaces.
+- *The routine runner where the chassis is a global named `chassis`* (`bridge/cpp/route/routine.cpp`). Its step markers reached its namespace's names through a using-directive, which such a global made ambiguous, so the routine build didn't compile. The team's six-bar program declares `FBLIB::Chassis chassis` at global scope; the template's `robot::chassis` never met it. Found by 30.2; the markers now name each in full.
+- *Docs:* `docs/fblib.md`'s stale lines (how another library would get the maker, what the maker draws of a call, a start set elsewhere, FBLib's branches) and this file's status line.
+- *Tests:*
+  - `tests/test_cpproutines.py`, 5: the rule both ways; an older FBLib's run, check and list; the routines command's note; the autonomous check's names; a start a called function sets.
+  - `tests/test_routines_app.py`, 2: an older FBLib's routines listed with what they need; the start sent with its function.
+  - `tests/test_fblib.py`, 1: a routine run by its name in a copy of the template whose chassis is a global `chassis`.
+  - Browser tests in `routes.spec.ts`, 2: a routine whose start a called function sets, on a stand-in FBLib from before (read-only, not dragged, the error that keeps it from running); and a rename, followed by its tab, the address, the workspace and a reload.
+  - Each fails without its fix; the first reproduced the crash.
+
+**30.2 FBLib: the six-bar branch takes the integration** (in progress, on FBLib's `claude/six-bar-vexsim`):
+- `claude/vexsim-integration` merged into `six-bar`.
+- The team's program runs in the simulator through FBLib's own functions (`simulator::choice`, `setElement`, `startPose`), in place of the port's `#ifdef VEXSIM` edits.
+- An `FBLIB_AUTON` line beside each routine its table registers. FBLib skips a name the selector already has, so the robot's selector doesn't change.
+- `// vexsim: point(x, y)` and `pause(ms)` comments above the team's wrappers.
+- A target from `LemlibMoveToPoint::goal()`.
+- `simulator::runBenchmark` first in `autonomous()`.
+- `.vexsim/` and `sim/check.py` for the team's routines.
+
+Merging it, and merging `claude/vexsim-integration` into FBLib's `main`, is the owner's.
+
+**30.3 vexsim: the six-bar port taken again** (to do, after 30.2): the copy taken again from 30.2's branch, with no edits of its own left; its saved runs, sweeps, README and tests to match; and the port's branch merged into `ui`.

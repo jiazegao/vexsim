@@ -402,6 +402,7 @@ export interface RouteData {
   drive?: Record<string, number>;
   routine?: string | null;
   start_written?: boolean;
+  start_from?: string | null;
 }
 
 /** The model of the drive a route's arcs and RAMSETE paths drive with, and the limits they're planned within (`vexsim.calibration.feedforward.DriveModel`): what the route's drive: section gives, and vexsim's for the rest, from its robot's config. */

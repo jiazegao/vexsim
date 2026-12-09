@@ -195,6 +195,11 @@ class _Edit:
     def start(self, change: Change, rest: list) -> str:
         read = self.read
         statement = read.start
+        if statement is None and read.start_from is not None:
+            raise PatchError(
+                f"its start is set in {read.start_from}(), which it calls first: change it "
+                "there (a setPose here would be overridden when that runs)"
+            )
         if change.op == "remove" and not rest:
             if statement is None:
                 raise PatchError("the routine has no start (a setPose of numbers) to remove")
@@ -1323,5 +1328,9 @@ def mirror_routine(
     made = duplicate_routine(project, text, name, display, file=read.file)
     copy = read_routine(project, made.display, made.text, file=read.file)
     changes, notes = mirror_changes(copy.route, functions_of(copy), axis)
+    if copy.start_from is not None:  # (the function it calls sets it, for the other side too)
+        changes = [c for c in changes if c.location != "start"]
+        why = f"its start is set in {copy.start_from}(), which isn't mirrored: change it there"
+        notes.insert(0, why)
     changed = apply(made.text, changes, project=project, routine=made.display, file=read.file)
     return replace(made, text=changed), notes

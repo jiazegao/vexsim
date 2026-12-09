@@ -394,16 +394,24 @@ def simulate_routine(
 
 def routine_for(project: str | Path, name: str) -> str:
     """The project's routine a log is named for: its function, as the log's name reads
-    without spaces and case (Left 40: left40). Raises AutonError if none or several."""
+    without spaces and case (Left 40: left40), or without its namespaces; an FBLib routine's
+    by the name its selector lists it under too. Raises AutonError if none or several."""
     from vexsim.bridge.routines import AUTON_HEADER, find_routines
 
     found = find_routines(project)
     if found is None:
         raise AutonError(f"{project} has no {AUTON_HEADER}: say which routine with --routine")
-    key = re.sub(r"[^a-z0-9]", "", name.lower())
-    matches = [r.name for r in found.routines if re.sub(r"[^a-z0-9]", "", r.name.lower()) == key]
+
+    def bare(text: str) -> str:
+        return re.sub(r"[^a-z0-9]", "", text.lower())
+
+    key = bare(name)
+    matches = [
+        r.name for r in found.routines
+        if key in {bare(r.name), bare(r.base), bare(r.display or r.name)}
+    ]  # fmt: skip
     if len(matches) != 1:
-        names = ", ".join(r.name for r in found.routines) or "none"
+        names = ", ".join(r.display or r.name for r in found.routines) or "none"
         raise AutonError(
             f"which of the project's routines ran as {name!r}? Say with --routine (its "
             f"routines: {names})"

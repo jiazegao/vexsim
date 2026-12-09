@@ -57,6 +57,7 @@ export function marksOf(planned: readonly Planned[], preview: Preview | null): s
 export function RouteField(props: {
   preview: Preview | null;
   start: LemPose | null;
+  startFixed?: boolean; // drawn, not dragged (no handle): a function the routine calls first sets it
   steps: readonly RouteStepData[];
   // where a call of one of the team's functions goes, by its // vexsim: comment (point or pose): its handle drags its arguments
   callTargets?: readonly (Point | null)[];
@@ -311,7 +312,7 @@ export function RouteField(props: {
         const blocked = p.preview ? blockedBy(toVexsim(p.start), p.preview.robot, { size: p.preview.field.size, obstacles: p.preview.field.obstacles }).length > 0 : false;
         robotAt(p.start, blocked ? colors.critical : colors.ink, withAlpha(blocked ? colors.critical : colors.ink, 0.1), 2);
         dot(ctx, v, p.start[0], p.start[1], 3, colors.ink);
-        drawHandle(p.start, drag?.grip.kind === "start-heading");
+        if (!p.startFixed) drawHandle(p.start, drag?.grip.kind === "start-heading");
       }
       if (p.planned.some((planned) => planned.speeds)) speedKey();
       // the step numbers, over everything
@@ -413,8 +414,9 @@ export function RouteField(props: {
         const target = p.callTargets?.[index] ?? targetOf(step);
         if (target && near(px, py, target, HANDLE_PX + 4)) return { kind: "target", index };
       }
-      if (p.start && near(px, py, handleAt(p.start), HANDLE_PX + 4)) return { kind: "start-heading" };
-      if (p.start && near(px, py, [p.start[0], p.start[1]], 12)) return { kind: "start" };
+      if (!p.start || p.startFixed) return null;
+      if (near(px, py, handleAt(p.start), HANDLE_PX + 4)) return { kind: "start-heading" };
+      if (near(px, py, [p.start[0], p.start[1]], 12)) return { kind: "start" };
       return null;
     };
     /** The step a click on a numbered marker at (px, py) selects, if there's one there: its

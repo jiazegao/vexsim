@@ -387,7 +387,7 @@ def _routine_checked(
         data = RouteData(
             name=route.name, library="fblib", start=start, robot=None, field=None, functions=[],
             steps=[step_data(step) for step in route.steps], routine=read.routine.name,
-            start_written=route.start is not None,
+            start_written=read.start is not None, start_from=read.start_from,
         )  # fmt: skip
         scope = read.routine.scope
         own = [

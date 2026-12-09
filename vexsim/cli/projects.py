@@ -47,7 +47,9 @@ def cmd_routines(args: argparse.Namespace) -> int:
         print(f"{args.project} has no {AUTON_HEADER}, so no routines")
         return EXIT_OK
     if found.fblib:
-        return _print_fblib_routines(args.project, found)
+        _print_fblib_routines(args.project, found)
+        _print_fblib_note(args.project)
+        return EXIT_OK
     print(f"Routines in {found.header} (vexsim run --routine NAME):")
     width = max((len(r.name) for r in found.routines), default=0) + 2
     for r in found.routines:
@@ -64,7 +66,19 @@ def cmd_routines(args: argparse.Namespace) -> int:
         print("  (none)")
     for other in found.others:
         print(f"Not a routine: {other.name}() (line {other.line}) {other.why}")
+    _print_fblib_note(args.project)
     return EXIT_OK
+
+
+def _print_fblib_note(project: str) -> None:
+    """For a project that holds an FBLib from before it could run a routine by its name:
+    what it needs (its routines run through the switch, if it has an auton.hpp, and the
+    autonomous maker can't run them)."""
+    from vexsim.bridge.runner import library_missing, uses_fblib
+
+    missing = library_missing(project, "fblib") if uses_fblib(project) else None
+    if missing:
+        print(f"note: {missing}")
 
 
 def _print_fblib_routines(project: str, found) -> int:

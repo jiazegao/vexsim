@@ -1100,9 +1100,15 @@ def run_routine(
     registered under), run by its name (bridge/runner.py): its steps are its top-level
     statements (app/cppread.py). The robot, field and start are the run's; those not given
     come from the project's run configurations (``routine_defaults``). ``text``: its file's
-    (``file``, relative to the project), as the editor has it."""
+    (``file``, relative to the project), as the editor has it. Raises RunError where the
+    project's FBLib can't run a routine by its name (one from before it could, whose
+    routines a run picks from its auton.hpp and runs through the switch, with no steps)."""
     from vexsim.app.runspec import RunError, RunSpec, check
+    from vexsim.bridge.runner import library_missing
 
+    missing = library_missing(Path(root or ".") / project, "fblib")
+    if missing:
+        raise RunError(missing)
     given = routine_defaults(project, routine, root)
     robot = robot or given.get("robot")
     if not robot:
@@ -1115,6 +1121,8 @@ def run_routine(
         start=start or given.get("start") or (0.0, 0.0, 0.0), seed=seed, noise=noise,
     )  # fmt: skip
     prepared = check(spec, root, routine_text=text, routine_file=file)
+    if prepared.steps is None:  # (a routine of its auton.hpp, which the switch runs)
+        raise RunError(f"{routine} has no steps vexsim can run by its name")
     return _run_prepared(prepared, log, max_seconds)
 
 
@@ -1169,11 +1177,13 @@ def _beside(prefix: Path, relative: str | None) -> str | None:
 def _run_prepared(prepared, log, max_seconds: float) -> dict:
     """``run_route``'s run of a checked route or routine: planned first where its library
     plans (FBLib), then run."""
-    from vexsim.app.runspec import build, program_factory, simulation_factory
+    from vexsim.app.runspec import RunError, build, program_factory, simulation_factory
     from vexsim.bridge.host import HostError
     from vexsim.runtime.simulation import MODES
 
     route = prepared.steps
+    if route is None:  # (nothing says what each step is: neither a route nor a routine read)
+        raise RunError("the run has no steps: a route, or an FBLib routine read from its C++")
     executable = build(prepared, log=log)
     plan = None
     if route.library == FBLIB.key:

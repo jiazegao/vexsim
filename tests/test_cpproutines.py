@@ -312,6 +312,87 @@ def test_routines_are_those_registered_and_the_auton_files_others(project):
     assert listed.named("leftSide").start == (57.0, 6.75, 90.0)
 
 
+TEAM_HEADER = """\
+#pragma once
+namespace robot {
+void leftSide();
+void spare();
+}  // namespace robot
+"""
+ROBOT = Path(__file__).resolve().parent.parent / "examples" / "robots" / "traction_6m.yaml"
+OLDER_FBLIB = (
+    "proj's FBLib is from before it could run a routine by its name in the simulator (its "
+    "include/FBLib/Simulator.hpp has no runRoute()): it needs a newer FBLib"
+)
+
+
+def with_team_header(project: Path, runs_by_name: bool = True) -> Path:
+    """The project with 1239E's include/custom/auton.hpp beside FBLib, as the team's six-bar
+    program on FBLib has it, and an FBLib that runs a routine by its name, or (False) one
+    from before it could."""
+    write(project / "include" / "custom" / "auton.hpp", TEAM_HEADER)
+    if not runs_by_name:
+        write(project / "include" / "FBLib" / "Simulator.hpp", "namespace FBLIB::simulator {}\n")
+    return project
+
+
+def test_fblibs_routines_win_over_the_teams_header_where_fblib_runs_them_by_name(project):
+    """With an FBLib that can run a routine by its name, the routines it registers are the
+    project's everywhere (the lists, --routine, the maker's runs), as the workspace lists
+    them. With one from before, the header's are, run through the switch as a LemLib
+    project's are, which is how such a project ran before."""
+    from vexsim.app.runspec import RunSpec, check
+
+    listed = find_routines(with_team_header(project))
+    assert listed.fblib and listed.named("Left side").name == "robot::leftSide"
+    prepared = check(RunSpec(robot=str(ROBOT), program=str(project), routine="Left side"))
+    assert prepared.steps is not None and prepared.steps.name == "Left side"
+    listed = find_routines(with_team_header(project, runs_by_name=False))
+    assert not listed.fblib
+    assert [r.name for r in listed.routines] == ["robot::leftSide", "robot::spare"]
+    prepared = check(RunSpec(robot=str(ROBOT), program=str(project), routine="robot::leftSide"))
+    assert prepared.steps is None  # (the switch runs it)
+
+
+def test_a_routine_of_an_older_fblib_says_what_it_needs_to_run_by_name(project, monkeypatch):
+    """The team's layout on an FBLib from before December 2026: running one of its routines
+    as the maker does (vexsim route run PROJECT ROUTINE, the maker's runs) or checking it
+    says what it needs. A run crashed there, on a routine with no steps."""
+    from vexsim.app.routes import run_routine
+    from vexsim.app.runspec import RunError
+    from vexsim.cli.common import EXIT_INVALID
+
+    with_team_header(project, runs_by_name=False)
+    monkeypatch.setattr("vexsim.app.runspec.build", lambda prepared, log=None: Path("host"))
+    with pytest.raises(RunError, match="from before it could run a routine by its name"):
+        run_routine(project, "robot::leftSide", robot=str(ROBOT))
+    assert [i.message for i in check_routine(project, "Left side").errors] == [OLDER_FBLIB]
+    assert main(["route", "check", str(project), "Left side"]) == EXIT_INVALID
+    # (and where it has no header, as the template has it, a run says so before it builds)
+    (project / "include" / "custom" / "auton.hpp").unlink()
+    with pytest.raises(RunError, match="from before it could run a routine by its name"):
+        run_routine(project, "Left side", robot=str(ROBOT))
+
+
+def test_the_autonomous_check_finds_a_routine_by_the_name_its_log_has(project):
+    """A real run's log names its routine (vexsim's logger): an FBLib routine's may be the name
+    its selector lists it under or its function's, either found without its namespace."""
+    from vexsim.calibration.auton import AutonError, routine_for
+
+    assert routine_for(project, "Left side") == "robot::leftSide"
+    assert routine_for(project, "leftSide") == "robot::leftSide"
+    with pytest.raises(AutonError, match="its routines: Left side, robot::spare"):
+        routine_for(project, "Right side")
+
+
+def test_the_routines_command_says_when_fblib_cant_run_them_by_name(project, capsys):
+    with_team_header(project, runs_by_name=False)
+    assert main(["routines", str(project)]) == 0
+    out = capsys.readouterr().out
+    assert "Routines in" in out and "robot::leftSide" in out  # (the header's, the switch's)
+    assert f"note: {OLDER_FBLIB}" in out
+
+
 def test_a_routine_registered_in_its_own_file_is_found_by_that_name(project):
     write(
         project / AUTON_FILE,
@@ -352,6 +433,71 @@ def test_each_top_level_statement_is_a_step(project):
     assert hold.kind == "wait" and hold.target == (250,)  # its // vexsim: pause(ms) says so
     assert label(move) == "moveToPoint (35, 14) timeout 2000 forwards false"
     assert step_target(move).x == 35 and step_target(coded).x is None  # (code: not drawn)
+
+
+HELPER_START = """\
+void startRight() {
+    chassis.setBrakeMode(2);
+    chassis.setPose({-57.0f, 6.75f, vexToStdRad(270.0f)});
+    chassis.moveToPoint(-50.0f, 6.75f, 500);
+}
+
+void rightSide() {
+    startRight();
+    chassis.moveToPoint(-35.0f, 14.0f, 2000);
+}
+FBLIB_AUTON("Right side", rightSide);
+
+void lateStart() {
+    chassis.moveToPoint(0.0f, 0.0f, 500);
+    startRight();
+}
+
+void movedFirst() {
+    moveFirst();
+}
+
+void moveFirst() {
+    chassis.moveToPoint(0.0f, 0.0f, 500);
+    chassis.setPose({-57.0f, 6.75f, vexToStdRad(270.0f)});
+}
+
+}  // namespace robot
+"""
+
+
+def with_helper_start(project: Path) -> Path:
+    """The project with routines that start in a function they call: the team's routines
+    all call a shared opening first (leftGeneralStart()), whose setPose is their start."""
+    write(project / AUTON_FILE, AUTONS.replace("}  // namespace robot\n", HELPER_START))
+    return project
+
+
+def test_a_start_set_by_a_function_it_calls_first_is_its_start_read_only(project):
+    """The maker draws such a routine from that start, where vexsim routines and a run start
+    it (one rule: bridge/routines.py's), and says where it's set; it doesn't write a start
+    into the routine, where the function's setPose would override it when it runs."""
+    read = read_routine(with_helper_start(project), "Right side")
+    assert read.start is None and read.start_from == "startRight"
+    assert read.route.start == (-57.0, 6.75, 270.0)
+    assert [step.kind for step in read.route.steps] == ["call", "moveToPoint"]
+    listed = find_routines(project)
+    for name in ("Right side", "robot::lateStart", "robot::movedFirst"):  # each started by a call
+        start = read_routine(project, name).route.start  # the maker's is the run's
+        assert start == listed.named(name).start == (-57.0, 6.75, 270.0), name
+    refused = (
+        Change("set", "start[0]", -50),
+        Change("set", "start", [-50, 6.75, 270]),
+        Change("remove", "start"),
+    )
+    for change in refused:
+        with pytest.raises(PatchError, match=r"set in startRight\(\), which it calls first"):
+            edit(project, [change], routine="Right side")
+    # a mirrored copy calls the same function: its start is left as it is, saying why
+    made, notes = cppedit.mirror_routine(project, saved(project), "Right side", "x")
+    copy = made.text[made.text.index("void rightSideMirrored()") :]
+    assert "setPose" not in copy[: copy.index("\n}")]
+    assert "its start is set in startRight(), which isn't mirrored: change it there" in notes
 
 
 def test_a_routine_that_cant_be_run_by_name_says_so(project):
