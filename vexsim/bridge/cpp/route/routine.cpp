@@ -107,32 +107,38 @@ struct Register {
 
 }  // namespace vexsim_routine
 
+// The markers are outside vexsim_routine, beside the project's own names (its headers are
+// included above): each of vexsim_routine's names is written in full, since a project's
+// global of the same name (the team's six-bar program's chassis is a global `chassis`)
+// would make one that a using-directive brings in ambiguous.
+
 extern "C" void vexsim_step_begin(int number) {
-	using namespace vexsim_routine;
-	if (!marked()) return;
-	FBLIB::Chassis& c = chassis();
-	before = c.lastMotionId();
-	if (!planning()) note("step %d starts %u", number, static_cast<unsigned>(before + 1));
+	if (!vexsim_routine::marked()) return;
+	FBLIB::Chassis& c = vexsim_routine::chassis();
+	vexsim_routine::before = c.lastMotionId();
+	if (!vexsim_routine::planning()) {
+		vexsim_routine::note("step %d starts %u", number, static_cast<unsigned>(vexsim_routine::before + 1));
+	}
 }
 
 extern "C" void vexsim_step_end(int number) {
-	using namespace vexsim_routine;
-	if (!marked()) return;
-	FBLIB::Chassis& c = chassis();
-	if (planning()) {
+	if (!vexsim_routine::marked()) return;
+	FBLIB::Chassis& c = vexsim_routine::chassis();
+	if (vexsim_routine::planning()) {
 		c.waitUntilSettled();  // (what one of the team's functions started and left running)
 		float ms = 0.0f;
 		const char* result = "-";
 		for (const FBLIB::MotionResult& r : c.recentResults()) {
-			if (r.id <= before) continue;
+			if (r.id <= vexsim_routine::before) continue;
 			ms += r.durationMs;
 			result = FBLIB::toString(r.exit);
 		}
 		const FBLIB::Pose p = c.getPose();
-		note("plan step %d %.4f %.4f %.4f %.0f %s", number, p.x, p.y, FBLIB::stdRadToVexDeg(p.theta), ms, result);
+		vexsim_routine::note("plan step %d %.4f %.4f %.4f %.0f %s", number, p.x, p.y, FBLIB::stdRadToVexDeg(p.theta),
+		                     ms, result);
 		return;
 	}
 	const FBLIB::Pose p = c.getPose();
-	note("step %d called %u %.4f %.4f %.4f", number, static_cast<unsigned>(c.lastMotionId() + 1), p.x, p.y,
-	     FBLIB::stdRadToVexDeg(p.theta));
+	vexsim_routine::note("step %d called %u %.4f %.4f %.4f", number, static_cast<unsigned>(c.lastMotionId() + 1), p.x,
+	                     p.y, FBLIB::stdRadToVexDeg(p.theta));
 }
