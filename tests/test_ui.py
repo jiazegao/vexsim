@@ -148,6 +148,7 @@ def test_the_example_run_configurations_check_out():
     assert {c.name for c in replays} == {
         "Replay an MCL log (Python tank drive)",
         "1239E: replay an MCL log",
+        "1239E six-bar on FBLib: replay an MCL log",
     }
     log = "examples/logs/left40_simulated.1239e"
     for configuration in configurations:

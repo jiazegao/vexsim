@@ -302,7 +302,7 @@ def _add(pool: _Pool, log: MclLog, team_map: TeamMap) -> None:
         pool.resamples += int(u.stat("resampled") or 0)
         pool.collapses += int(u.stat("collapsed") or 0)
         compute = u.stat("compute_ms")
-        if compute is not None:
+        if compute is not None and math.isfinite(compute):  # (NaN: not reported, as on FBLib)
             pool.compute_ms.append(compute)
         particles = u.stat("valid_particles")
         if particles is not None:
@@ -354,18 +354,26 @@ def _counts(last: dict[int, tuple], sensor: int, row) -> bool:
     return True
 
 
+def _step(update, name: str) -> float | None:
+    """One of the odometry step's numbers an update logs (d_vert, d_horiz, d_theta); None where
+    the log hasn't it, in its format or as a number: the six-bar program on FBLib writes NaN,
+    FBLib's MCL not reporting the step it applied."""
+    value = update.stat(name)
+    return value if value is not None and math.isfinite(value) else None
+
+
 def _moved(a, b) -> bool:
     if a is None:
         return False
-    d_vert = b.stat("d_vert")
+    d_vert = _step(b, "d_vert")
     if d_vert is not None:
-        return abs(d_vert) > 0.03 or abs(b.stat("d_theta") or 0) > 0.002
+        return abs(d_vert) > 0.03 or abs(_step(b, "d_theta") or 0) > 0.002
     return math.dist(a.estimate[:2], b.estimate[:2]) > 0.03
 
 
 def _correction(a, b) -> float | None:
     """How far MCL moved its estimate beyond what odometry moved the robot this update (in)."""
-    d_vert, d_horiz = b.stat("d_vert"), b.stat("d_horiz")
+    d_vert, d_horiz = _step(b, "d_vert"), _step(b, "d_horiz")
     if d_vert is None:
         return None
     theta = a.estimate[2] + 0.5 * math.remainder(b.estimate[2] - a.estimate[2], math.tau)
@@ -416,7 +424,7 @@ def _delay_runs(updates, team_map: TeamMap) -> list[tuple[int, np.ndarray]]:
     reading. A run counts when that distance changes DELAY_SPAN_IN or more; it gives, by
     delay, the sums of its readings (mm) against those distances (in), each less its mean:
     S_yy, S_yd, S_dd (a 3 x delays array), for a fit with an offset and a scale of its own."""
-    if len(updates) < DELAY_TICKS + 1 or updates[1].stat("d_vert") is None:
+    if len(updates) < DELAY_TICKS + 1 or _step(updates[1], "d_vert") is None:
         return []
     width = min(len(u.readings) for u in updates)
     if width == 0 or updates[1].reading(0, "status") is None:
@@ -563,7 +571,7 @@ def _lags(updates) -> list[float]:
     through: the delay of the dead-reckoned track that best lines it up with the estimate's,
     each less its mean offset. (The review measured 16 ms on 11/29's logs its own way; this
     measures 9.5 ms on them: compare real and simulated logs by this one.)"""
-    if len(updates) < 20 or updates[1].stat("d_vert") is None:
+    if len(updates) < 20 or _step(updates[1], "d_vert") is None:
         return []
     t = np.array([u.t for u in updates])
     est = np.array([u.estimate[:2] for u in updates])

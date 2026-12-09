@@ -8,15 +8,17 @@ block of lines per update, numbers separated by commas,
     ...                         and the ray MCL cast for it (inches; radians from +x); since
                                 11/29 also its confidence, and since that afternoon its
                                 object size, object velocity and status (``SENSOR_FIELDS``)
-    x, y                        a line per particle it logged
-    ...
+    x, y                        a line per particle it logged (one of NaNs: none; the six-bar
+    ...                         program on FBLib writes that, its MCL keeping them to itself)
     t                           seconds since the log began (since MCL started)
     x, y, theta                 the estimate (inches; radians counter-clockwise from +x): as
                                 it stood before this update, in the team's code before
                                 ``22d5630`` (11/28), after it since (``MclLog.stale_pose``)
     std_x, std_y, ...           the particles' spread (inches); since 11/29 afternoon 22 more
                                 numbers on the chassis, odometry and filter (``STATS``; the
-                                ESS is NaN after a collapse)
+                                ESS is NaN after a collapse, and the program on FBLib writes
+                                NaN for what FBLib doesn't report: d_*, set_pose_count and
+                                compute_ms)
 
 Lines are told apart by how many numbers they have, so any number of sensors and particles
 reads. ``MclLog.drawings`` turns an update into what the browser draws (rays, particles and
@@ -99,6 +101,7 @@ def parse(text: str) -> list[Update]:
     particles: list = []
     t: float | None = None
     estimate: tuple | None = None
+    width: int | None = None  # the numbers after the estimate, as the log's first update has them
     for number, line in enumerate(text.splitlines(), 1):
         if not line.strip():
             continue
@@ -110,11 +113,16 @@ def parse(text: str) -> list[Update]:
         if estimate is not None:  # after the estimate: the spread (and more) ends the update
             if not (n == 2 or n == len(STATS)) or not all(map(math.isfinite, values[:2])):
                 break
+            if width is not None and n != width:
+                break  # (its spread alone: the line was cut off, as the robot was switched off)
+            width = n
             update = Update(t, tuple(r[:4] for r in sensors), tuple(particles), estimate,
                             values[:2], tuple(sensors), values)  # fmt: skip
             updates.append(update)
             sensors, particles, t, estimate = [], [], None, None
-        elif not all(map(math.isfinite, values)):  # (only the ESS may be NaN)
+        elif n == 2 and t is None and all(map(math.isnan, values)):
+            continue  # a particle line of NaNs: none logged (FBLib's MCL doesn't give them out)
+        elif not all(map(math.isfinite, values)):  # (NaN only after the estimate)
             break
         elif t is not None:  # after the time: the estimate
             if n != 3:
@@ -184,10 +192,16 @@ class MclLog:
     @cached_property
     def stale_pose(self) -> bool:
         """Whether each update logged the estimate from the update before it, as the team's
-        code did before ``22d5630`` (11/28), rather than its own. An update's sensor lines
-        give the rays MCL cast this update, from the estimate before it; a mount keeps its
-        distance from the pose its ray started from, so whichever estimate they keep their
-        distance from is the one they started from."""
+        code did before ``22d5630`` (11/28), rather than its own. Where the log has the
+        chassis's pose (``STATS``, since 11/29 afternoon), whichever estimate keeps step with
+        it is the one logged then (``_stale_by_chassis``). Otherwise by the rays: an update's
+        sensor lines give the rays MCL cast this update, from the estimate before it; a
+        mount keeps its distance from the pose its ray started from, so whichever estimate
+        they keep their distance from is the one they started from. (The six-bar program on
+        FBLib logs its rays from the estimate it logs, so only its chassis tells.)"""
+        by_chassis = self._stale_by_chassis()
+        if by_chassis is not None:
+            return by_chassis
         own, before = [], []
         for previous, update in zip(self.updates, self.updates[1:], strict=False):
             if update.sensors:
@@ -197,6 +211,29 @@ class MclLog:
         if len(own) < 3:
             return True  # (nothing to tell them apart by: the older format)
         return st.pstdev(own) <= st.pstdev(before)
+
+    def _stale_by_chassis(self) -> bool | None:
+        """Whether the estimates trail the chassis's pose by an update. Each update logs the
+        chassis's pose as it was then: an estimate from then differs from it by how far MCL
+        and the chassis disagree, which changes slowly, and one from the update before by
+        that and the robot's motion over the update besides. None where the log hasn't the
+        chassis's pose, or the robot moved too little to tell."""
+        chassis = [(u.stat("chassis_x"), u.stat("chassis_y")) for u in self.updates]
+        known = all(v is not None and math.isfinite(v) for c in chassis for v in c)
+        if len(chassis) < 3 or not known:
+            return None
+        estimates = [u.estimate[:2] for u in self.updates]
+
+        def spread(pairs) -> float:
+            return st.pvariance([e[0] - c[0] for e, c in pairs]) + st.pvariance(
+                [e[1] - c[1] for e, c in pairs]
+            )
+
+        then = spread(list(zip(estimates[1:], chassis[1:], strict=True)))
+        before = spread(list(zip(estimates[1:], chassis[:-1], strict=True)))
+        if abs(then - before) <= 1e-6 + 0.05 * max(then, before):
+            return None
+        return before < then
 
     def path(self) -> tuple[list[float], list[tuple[float, float, float]]]:
         """Where the robot went by its estimate: times from the first update, and poses

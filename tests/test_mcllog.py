@@ -113,6 +113,47 @@ def test_a_log_says_whether_it_logged_each_updates_own_pose(tmp_path):
     assert MclLog("stale", parse(new_log_text(poses, stale=True))).stale_pose
 
 
+def fblib_log_text(poses, *, dt=0.025, stale=False) -> str:
+    """An MCL log as the six-bar program on FBLib writes it (FBLib's six-bar branch): the
+    team's format, its rays from the estimate it logs (the update's own), a particle line of
+    NaNs, and NaN for the odometry step, the set_pose() count and the compute time, which
+    FBLib doesn't report. The chassis is each pose; ``stale`` logs the estimate (and casts the
+    rays) from the update before, as no such log does, to show the chassis tells them apart."""
+    lines = []
+    for i, (x, y, theta) in enumerate(poses):
+        logged = poses[max(i - 1, 0)] if stale else (x, y, theta)
+        for k in range(6):
+            ox = logged[0] + 3.0 * math.cos(logged[2])
+            oy = logged[1] + 3.0 * math.sin(logged[2])
+            lines.append(f"{300 + k},{ox},{oy},{logged[2] + k},63,100,0,0")
+        stats = [1.5, 2, x, y, 90 - math.degrees(theta), 0, 0, 0, "nan", "nan", "nan", 10 * i, 0,
+                 theta, 800.5, 0, 0, 2048, 0.35, 0, 0, "nan", 0, "nan"]  # fmt: skip
+        lines += ["nan,nan", f"{0.8 + i * dt:.3f}", "{},{},{}".format(*logged),
+                  ",".join(map(str, stats))]  # fmt: skip
+    return "\n".join(lines) + "\n"
+
+
+def test_the_six_bar_program_on_fblibs_logs_read_and_keep_their_own_time():
+    """Its particle line of NaNs is no particle, and the NaNs after the estimate read. Its rays
+    start from the estimate it logs, which in the team's code meant a stale one; its chassis,
+    logged with each estimate, says each is the update's own, so the path keeps their times."""
+    poses = [(-20 + 0.5 * i * (1 + 0.3 * math.sin(i / 4)), 10.0, 0.3) for i in range(40)]
+    log = MclLog("on FBLib", parse(fblib_log_text(poses)))
+    assert len(log.updates) == 40 and not any(u.particles for u in log.updates)
+    u = log.updates[10]
+    assert math.isnan(u.stat("d_vert")) and math.isnan(u.stat("compute_ms"))
+    assert u.stat("valid_particles") == 2048 and u.reading(0, "confidence") == 63
+    assert not log.stale_pose
+    times, path = log.path()
+    assert times[5] == pytest.approx(5 * 0.025) and path[5][0] == pytest.approx(poses[5][0])
+    assert MclLog("stale", parse(fblib_log_text(poses, stale=True))).stale_pose
+    # a last line cut off after the spread (the run, or the robot, stopped as it wrote) isn't
+    # the older format's spread alone: that update is left out, as any cut-off last one is
+    text = fblib_log_text(poses).rstrip("\n")
+    cut = text[: text.rindex("\n") + 1] + ",".join(text.rsplit("\n", 1)[1].split(",")[:2])
+    assert len(parse(cut)) == 39 and not MclLog("cut", parse(cut)).stale_pose
+
+
 def test_a_log_is_a_path_and_drawings(tmp_path):
     poses = [(0, 0, 3.0), (1, 0, 3.1), (2, 0, -3.1), (3, 0, -3.0)]  # through +-pi
     (tmp_path / "mcl_log7.1239e").write_text(log_text(poses))
