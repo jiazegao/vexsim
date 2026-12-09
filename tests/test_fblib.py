@@ -794,6 +794,36 @@ def test_a_routines_build_error_is_on_its_files_own_line(in_cache):
     assert "setPinTakn" in message and "generated" not in message
 
 
+def test_a_routine_runs_by_its_name_where_the_chassis_is_a_global_named_chassis(tmp_path, in_cache):
+    """The team's six-bar program declares its chassis at global scope, as ``chassis``. The
+    routine runner's step markers reached vexsim_routine::chassis() through a using-directive,
+    which that global made ambiguous: the routine build didn't compile."""
+    from vexsim.app.routes import run_routine
+    from vexsim.bridge.runner import find_chassis
+
+    project = copy_of_fblib(tmp_path)
+    config = project / "include" / "robot" / "config.hpp"
+    text = config.read_bytes().decode("utf-8")
+    declared = "inline FBLIB::Chassis chassis(drivetrain, odomSensors, chassisConfig);"
+    assert text.count(declared) == 1
+    newline = "\r\n" if "\r\n" in text else "\n"
+    global_chassis = newline.join(
+        [
+            "}  // namespace robot",
+            "inline FBLIB::Chassis chassis(robot::drivetrain, robot::odomSensors, "
+            "robot::chassisConfig);",
+            "namespace robot {",
+            "using ::chassis;  // (robot::chassis names it, as the template's code does)",
+        ]
+    )
+    config.write_bytes(text.replace(declared, global_chassis).encode("utf-8"))
+    assert find_chassis(project, "fblib").name == "chassis"
+    with in_cache():
+        ran = run_routine(project, SAMPLE, log=None)
+    assert ran["error"] is None and ran["finished"] and len(ran["steps"]) == 12
+    assert ran["plan"]["error"] is None
+
+
 @pytest.fixture(scope="module")
 def routine(executable, in_cache) -> dict:
     from vexsim.app.routes import run_routine
