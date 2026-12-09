@@ -6,7 +6,7 @@ on its branch `claude/vexsim-integration`, which has its side of its use in vexs
     python examples/scripts/fetch_fblib.py [FOLDER] --head    that branch as it is now
 
 Then, from that folder: `vexsim sweep Routes`, `vexsim bench sim/scenarios/turn_90.yaml`,
-`vexsim route run routes/left_2_pin.yaml`, `vexsim ui` (its sim/README.md has the rest).
+`vexsim route run . "Left 2 pin"`, `vexsim ui` (its sim/README.md has the rest).
 vexsim's own tests of it run with VEXSIM_FBLIB_DIR set to the folder (tests/test_fblib.py):
 CI runs them on the commit below, and on the branch's head too, to say when FBLib has moved
 on from what vexsim is kept in step with. It needs git and the network.
@@ -20,7 +20,7 @@ from pathlib import Path
 
 REPO = "https://github.com/jiazegao/FBLib"
 BRANCH = "claude/vexsim-integration"
-COMMIT = "71f5c9eb391ca9599215f41d2469a0bd32f44b04"  # that branch, 2026-12-09
+COMMIT = "fadee253e6d54dee1dc38bfe0c6deeb7bec2b7a2"  # that branch, 2026-12-09
 
 
 def git(folder: Path, *args: str) -> None:

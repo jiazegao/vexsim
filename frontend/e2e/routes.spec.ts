@@ -386,7 +386,7 @@ test("lists a header the route names that isn't one the project offers, to untic
   }
 });
 
-test("asks a project with both libraries whose motions a new route's are, and switches a route's library", async ({ page }) => {
+test("asks a project with both libraries whose motions a new route's are: FBLib's a routine, LemLib's a route", async ({ page }) => {
   // a copy of LemLib's template that holds FBLib too (its header): made, then deleted
   const project = "examples/pros_projects/e2e_both_libraries";
   const folder = resolve(WORKSPACE, project);
@@ -412,17 +412,10 @@ test("asks a project with both libraries whose motions a new route's are, and sw
     const editor = page.locator('[data-testid="route-editor"]:not([hidden])');
     await expect(editor).toHaveAttribute("data-path", route);
     expect(readFileSync(resolve(WORKSPACE, route), "utf-8")).not.toContain("library:");
-    const library = editor.getByTestId("route-library");
-    await expect(library).toHaveValue("lemlib");
-
-    // one of LemLib's motions, then the route made FBLib's: that step is an error, and said so
+    // a route's motions are LemLib's: no Library to switch (an FBLib routine is C++)
+    await expect(editor.getByTestId("route-library")).toHaveCount(0);
     await addStep(editor, "move to pose", "move_to_pose");
     await expect(editor.locator("[data-testid^='step-'][data-planned]")).toHaveCount(1);
-    await library.selectOption("fblib");
-    await expect(editor.getByTestId("route-notice")).toHaveText("Its steps are FBLib's motions now. Step 1 is an error: LemLib's, with no such motion or option in FBLib. Change it, or Undo.");
-    await expect(library).toHaveValue("fblib");
-    await editor.getByTestId("undo").click(); // LemLib's again
-    await expect(library).toHaveValue("lemlib");
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }

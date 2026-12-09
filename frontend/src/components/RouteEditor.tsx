@@ -7,7 +7,7 @@ import { saveFile } from "../host";
 import { isActive, useJob } from "../jobs";
 import type { FblibApiInfo, NotRouteFunctionInfo, RouteCheck, RouteDriveInfo, RouteEdit, RouteFile, RouteFunctionInfo, RouteParamInfo, RouteRun, RoutesExport, RouteStepData, TextSpan, WorkspaceInfo } from "../protocol";
 import type { Dragged, LemPose, Library, Motion, Planned, Point, StepValue } from "../route";
-import { ahead, bearing, copiedSteps, copySteps, describe, dropEdit, infoOf, isOwn, LIBRARY_TITLE, librarySwitched, motionInfo, newStep, optionDefault, plan, pointsOf, relativePath, stepValue, withDrag } from "../route";
+import { ahead, bearing, copiedSteps, copySteps, describe, dropEdit, infoOf, isOwn, LIBRARY_TITLE, motionInfo, newStep, optionDefault, plan, pointsOf, relativePath, stepValue, withDrag } from "../route";
 import { callDropEdits, callTargets, drawnAs, drawnRoute, motionOf, motionsOf, motionTitle, newRoutineStep, routineDropEdit, routineKey, routineStepOptions, routineStepValue, splitKey, withCallDrag } from "../routine";
 import { GAVE_UP, planText, runFileName, runJson, runRows, runSummary } from "../routerun";
 import type { Noise } from "../runform";
@@ -23,7 +23,8 @@ import { YamlEditor } from "./YamlEditor";
 
 const CHECK_DELAY_MS = 250; // after the last keystroke
 const RUN_DELAY_MS = 600; // after the last edit: then the route runs headless
-// The motions a click on the field adds a step of, there: LemLib's (and vexsim's own), FBLib's
+// The motions a click on the field adds a step of, there: LemLib's (and vexsim's own), and
+// (a routine's) FBLib's of these shapes
 const FIELD_TOOLS: Record<Library, readonly Motion[]> = {
   lemlib: ["move_to_point", "move_to_pose", "turn_to_point", "swing_to_point", "ramsete"],
   fblib: ["move_to_point", "move_boomerang", "move_arc", "move_through", "turn_to_point"],
@@ -203,8 +204,8 @@ export function RouteEditor(props: {
   const running = isActive(job.job?.state) && runFor.current === want;
 
   // the plan: each step's end as its library's targets say, following a drag as it goes. An
-  // FBLib route's run brings FBLib's own plan of it (its dry run of the steps), which is the
-  // plan from then on, until the route changes.
+  // FBLib routine's run brings FBLib's own plan of it (its dry run of the steps), which is the
+  // plan from then on, until the routine changes.
   const ran = useMemo(() => simulated?.steps.map((s) => (s.pose ? ([...s.pose] as unknown as LemPose) : null)) ?? [], [simulated]);
   // a routine's steps are drawn as the FBLib motions of their shapes (routine.ts)
   const fblib = shown?.api ?? null;
@@ -218,7 +219,7 @@ export function RouteEditor(props: {
   const own = dragged ? null : (simulated?.plan ?? null);
   const planned = useMemo(() => (drawn ? plan(drawn, functions, track, ran, drive, own) : []), [drawn, functions, track, ran, drive, own]);
   const marks = useMemo(() => marksOf(planned, shown?.preview ?? null), [planned, shown]);
-  const options = useMemo(() => (isRoutine ? routineStepOptions(fblib, functions) : stepOptions(functions, shown?.more_functions ?? [], library)), [isRoutine, fblib, functions, shown, library]);
+  const options = useMemo(() => (isRoutine ? routineStepOptions(fblib, functions) : stepOptions(functions, shown?.more_functions ?? [])), [isRoutine, fblib, functions, shown, library]);
   // the field's tools: a routine's are FBLib's motions of these shapes, as its headers name them
   const fieldTools: readonly { kind: string; title: string }[] = useMemo(() => {
     if (!isRoutine) return FIELD_TOOLS[library].map((kind) => ({ kind, title: motionInfo(kind, library)?.title ?? kind }));
@@ -269,13 +270,6 @@ export function RouteEditor(props: {
     change(edits, `Wrote the fitted drive model into its drive: section (${keys}): look it over, then save (Undo takes it out).`).catch(() => {});
   });
 
-  /** Its steps made another library's: the key written for FBLib, left out for LemLib (the
-   * default). The notice says which steps that read before are errors now. */
-  const switchLibrary = (to: Library) => {
-    if (to === library) return;
-    const edits: RouteEdit[] = to === "lemlib" ? [{ op: "remove", location: "library" }] : [{ op: "set", location: "library", value: to }];
-    change(edits, (before, after) => librarySwitched(before ? before.issues : null, after.issues, library, to)).catch(() => {});
-  };
   /** An option back to its library's default: taken out (if it's written). */
   const unset = (index: number, key: string) => {
     if (!(key in (steps[index]?.options ?? {})) && !(key in (steps[index]?.args ?? {}))) return;
@@ -625,7 +619,6 @@ export function RouteEditor(props: {
                     onSet={(location, value) => set(location, value)}
                     onAdd={(location, value) => change([{ op: "add", location, value }]).catch(() => {})}
                     onRemove={(location) => change([{ op: "remove", location }]).catch(() => {})}
-                    onLibrary={switchLibrary}
                   />
                 )}
                 <section>
@@ -893,14 +886,9 @@ function RouteHead(props: {
   onSet: (location: string, value: unknown) => void;
   onAdd: (location: string, value: unknown) => void; // to the end of the list there
   onRemove: (location: string) => void;
-  onLibrary: (to: Library) => void;
 }) {
   const route = props.check.route!;
-  const library: Library = route.library ?? "lemlib";
-  const held = props.check.libraries ?? [];
   const written = Object.hasOwn(props.check.places ?? {}, "drive"); // its drive: section, even empty
-  // offered where the project holds both, or the route's isn't the project's
-  const libraries: Library[] = held.includes(library) ? held : [...held, library];
   const [name, setName] = useState<string | null>(null);
   const start = route.start;
   // each number on its own, so one changed just after another doesn't put the other back
@@ -928,24 +916,6 @@ function RouteHead(props: {
         <NumberBox value={start[1]} label="Start y (in)" onCommit={(v) => setStart(1, v)} testid="route-start-y" />
         <NumberBox value={start[2]} label="Start θ (degrees clockwise from +y)" onCommit={(v) => setStart(2, v)} testid="route-start-theta" />
       </Row>
-      {props.check.project && libraries.length > 1 && (
-        <Row label="Library">
-          <select
-            className="wide"
-            value={library}
-            onChange={(e) => props.onLibrary(e.target.value as Library)}
-            aria-label="Library"
-            title="Whose motions its steps are. Switching makes a step the other library has no such motion or option for an error (Undo switches back)."
-            data-testid="route-library"
-          >
-            {libraries.map((key) => (
-              <option key={key} value={key}>
-                {LIBRARY_TITLE[key]}'s motions{held.includes(key) ? "" : " (the project has no " + LIBRARY_TITLE[key] + ")"}
-              </option>
-            ))}
-          </select>
-        </Row>
-      )}
       <Row label="Robot">
         <select
           className="wide"
@@ -984,7 +954,6 @@ function RouteHead(props: {
           drive={props.check.drive ?? null}
           written={written}
           used={route.steps.some((step) => isOwn(step.kind, step.library ?? "lemlib"))}
-          library={library}
           onSet={props.onSet}
           onRemove={props.onRemove}
         />
@@ -1069,21 +1038,20 @@ function CantBeSteps(props: { others: readonly NotRouteFunctionInfo[] }) {
 /** The model of the drive its arcs and RAMSETE paths drive with: each number the route's
  * drive: section gives, or (empty) vexsim's. */
 /** The drive model its arcs and RAMSETE paths drive with (`drive:`): its own numbers, vexsim's
- * (`drive`, from the robot) for the rest. Offered wherever they'd drive with it (a LemLib route,
- * a differential drive or an H-drive), before the first arc too; and wherever `drive:` is
- * written (a leftover, in an FBLib route say), to change or take out. */
+ * (`drive`, from the robot) for the rest. Offered wherever they'd drive with it (a
+ * differential drive or an H-drive), before the first arc too; and wherever `drive:` is
+ * written, to change or take out. */
 function DriveModel(props: {
   route: Record<string, number>;
   drive: RouteDriveInfo | null; // vexsim's, where its motions could drive with it
   written: boolean; // drive: is in the text
   used: boolean; // one of its steps drives with it
-  library: Library;
   onSet: (location: string, value: unknown) => void;
   onRemove: (location: string) => void;
 }) {
   const given = Object.keys(props.route).length;
   const said = !props.drive
-    ? `unused: ${props.library === "fblib" ? "an FBLib route's motions are FBLib's, which don't drive with it" : "vexsim's arcs and RAMSETE paths drive a differential drive or an H-drive's sides, and this robot has neither"}`
+    ? "unused: vexsim's arcs and RAMSETE paths drive a differential drive or an H-drive's sides, and this robot has neither"
     : given
       ? "its own numbers, and vexsim's for the rest"
       : props.used
@@ -1139,7 +1107,7 @@ const LABELS: Record<string, string> = {
 };
 const UNITS: Record<string, string> = { heading_tolerance: "°", offset: "° clockwise", early_exit: "in", lookahead: "in", max_accel: "in/s²", settle_push: "a second", approach: "in" };
 
-/** What an FBLib route's run says of FBLib's own plan of it, for the line under the field. */
+/** What an FBLib routine's run says of FBLib's own plan of it, for the line under the field. */
 function planNote(run: RouteRun, library: Library): string {
   const plan = run.plan;
   if (!plan) return "";
@@ -1149,7 +1117,7 @@ function planNote(run: RouteRun, library: Library): string {
 
 /** The simulated run step by step, as `vexsim route run` prints it: when each step started and
  * ended, how long it took, where the robot really was, where its library's odometry put it and
- * (an FBLib route's) where the library's own plan ended it, and how it ended. And the run as
+ * (an FBLib routine's) where the library's own plan ended it, and how it ended. And the run as
  * JSON, as `vexsim route run --json` prints it, to copy or save. */
 function RunTable(props: { run: RouteRun | null; library: Library; open: boolean; onToggle: (open: boolean) => void; waiting: string; onCopy: () => void; onSave: () => void }) {
   const box = useScrollFocus<HTMLDivElement>();
@@ -1238,7 +1206,6 @@ function StepForm(props: {
   const id = (key: string) => `step-${index}-${key}`;
   let body: ReactNode = null;
   const info = infoOf(step);
-  const fblib = step.library === "fblib";
   const title = LIBRARY_TITLE[step.library ?? "lemlib"];
   if (info) {
     const target = step.target;
@@ -1246,18 +1213,14 @@ function StepForm(props: {
     const setTarget = (i: number, value: number | null) => value !== null && props.onSet(single ? step.kind : `${step.kind}[${i}]`, value);
     const option = (key: string) => step.options[key];
     const drive = props.drive;
-    // vexsim's own motions' options: what one left empty is, and as its box shows it (an
-    // FBLib path's are FBLib's, but for where its path ends facing)
-    const facing: [string, string, string, string] = ["Ends facing", "°", "the way the path goes (degrees clockwise from +y)", "auto"];
-    const owned: Record<string, [string, string, string, string]> = fblib
-      ? { end_heading: facing }
-      : {
-          max_velocity: ["Max speed", "in/s", drive ? `the drive's, ${drive.max_velocity}` : "the drive's", drive ? String(drive.max_velocity) : "auto"],
-          max_accel: ["Max accel", "in/s²", drive ? `the drive's, ${drive.max_accel}` : "the drive's", drive ? String(drive.max_accel) : "auto"],
-          end_heading: facing,
-        };
+    // vexsim's own motions' options: what one left empty is, and as its box shows it
+    const owned: Record<string, [string, string, string, string]> = {
+      max_velocity: ["Max speed", "in/s", drive ? `the drive's, ${drive.max_velocity}` : "the drive's", drive ? String(drive.max_velocity) : "auto"],
+      max_accel: ["Max accel", "in/s²", drive ? `the drive's, ${drive.max_accel}` : "the drive's", drive ? String(drive.max_accel) : "auto"],
+      end_heading: ["Ends facing", "°", "the way the path goes (degrees clockwise from +y)", "auto"],
+    };
     const number = (key: string, label: string, whole = false) => {
-      const [, unit, empty, shown] = owned[key] ?? [label, UNITS[key] ?? "", `${title}'s ${optionDefault(step, key)}`, String(optionDefault(step, key))];
+      const [, unit, empty, shown] = owned[key] ?? [label, UNITS[key] ?? "", `${title}'s ${optionDefault(key)}`, String(optionDefault(key))];
       return (
         <Row label={label} key={key} unit={unit}>
           <NumberBox
@@ -1331,22 +1294,6 @@ function StepForm(props: {
             </Row>
           </>
         )}
-        {info.target === "distance" && (
-          <Row label="Distance" unit="in">
-            <NumberBox value={target[0]} label="Distance (inches along its heading; negative: backwards)" onCommit={(v) => setTarget(0, v)} testid={id("distance")} />
-          </Row>
-        )}
-        {info.target === "arc_to" && (
-          <>
-            <Row label="Point" unit="in">
-              <NumberBox value={target[0]} label="x (in)" onCommit={(v) => setTarget(0, v)} testid={id("x")} />
-              <NumberBox value={target[1]} label="y (in)" onCommit={(v) => setTarget(1, v)} testid={id("y")} />
-            </Row>
-            <Row label="Radius" unit="in">
-              <NumberBox value={target[2]} label="Radius (inches; positive bends counter-clockwise, negative clockwise)" onCommit={(v) => setTarget(2, v)} testid={id("radius")} />
-            </Row>
-          </>
-        )}
         {(info.target === "point" || info.target === "pose" || info.target === "heading") && (
           <Row label={info.target === "heading" ? "Heading" : info.target === "pose" ? "Pose" : "Point"} unit={info.target === "heading" ? "°" : "in"}>
             {info.target !== "heading" && (
@@ -1388,18 +1335,9 @@ function StepForm(props: {
                   data-testid={id(key)}
                   aria-label="Turns"
                 >
-                  <option value={SHORT_WAY}>the short way ({fblib ? "shortest" : "auto"})</option>
+                  <option value={SHORT_WAY}>the short way (auto)</option>
                   <option value="cw">clockwise</option>
                   <option value="ccw">counter-clockwise</option>
-                </select>
-              </Row>
-            );
-          if (key === "velocity_profile")
-            return (
-              <Row label="Speed" key={key}>
-                <select value={option(key) === false ? "flat" : "profiled"} onChange={(e) => (e.target.value === "flat" ? props.onSet(key, false) : props.onUnset(key))} data-testid={id(key)} aria-label="Speed along the path">
-                  <option value="profiled">speeds up and slows down along the path</option>
-                  <option value="flat">its top speed all the way (no profile)</option>
                 </select>
               </Row>
             );
@@ -1407,10 +1345,10 @@ function StepForm(props: {
           return number(key, labels[key] ?? key, (key === "max_speed" || key === "min_speed") && !!info.wholeSpeeds);
         })}
         <Row label="Then">
-          {/* (LemLib's call goes on at once unless told to wait; FBLib's waits unless told to go on) */}
+          {/* (LemLib's call goes on at once unless told to wait) */}
           <select
-            value={(option("async") ?? !fblib) ? "go" : "wait"}
-            onChange={(e) => ((e.target.value === "go") === !fblib ? props.onUnset("async") : props.onSet("async", e.target.value === "go"))}
+            value={(option("async") ?? true) ? "go" : "wait"}
+            onChange={(e) => (e.target.value === "go" ? props.onUnset("async") : props.onSet("async", false))}
             data-testid={id("async")}
             aria-label="Then"
           >

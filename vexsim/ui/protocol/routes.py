@@ -269,7 +269,7 @@ class RouteCheck(_Message):
     preview: Preview | None
     track: float | None  # the drive's track width (in): a swing turns about one side
     drive: RouteDriveInfo | None = None  # what its arcs and RAMSETE paths drive with (or would)
-    # the motion libraries its project holds, LemLib first: those it can be switched to
+    # the motion libraries its project holds, LemLib first
     libraries: list[Literal["lemlib", "fblib"]] = []
     places: dict[str, TextSpan]
     project: str | None  # workspace paths: its project, robot and field

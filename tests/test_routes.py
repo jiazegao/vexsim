@@ -17,8 +17,10 @@ import pytest
 import yaml
 
 from tests.conftest import ROOT
+from vexsim.app.fblibroutes import READABLE
+from vexsim.app.fblibroutes import ROUTES as FBLIB_ROUTES
 from vexsim.app.routes import (
-    FBLIB,
+    CONVERT,
     KINDS,
     check_text,
     label,
@@ -28,7 +30,6 @@ from vexsim.app.routes import (
     read_route,
     run_route,
     runner_input,
-    step_target,
 )
 from vexsim.app.runspec import RunError, RunSpec, check
 from vexsim.app.workspace import Workspace
@@ -900,9 +901,9 @@ def test_the_server_lists_a_projects_routes_and_runs_one(route_build, in_cache):
         assert missing.status_code == 422
 
 
-# --- routes whose motions are FBLib's (PLAN.md 26.5) ---------------------------------------------
-# (a project that holds FBLib as far as a route's check looks; tests/test_fblib.py runs
-# routes in FBLib itself)
+# --- FBLib projects: routes from before their routines were C++ -----------------------------------
+# (a project that holds FBLib as far as a check looks; tests/test_cpproutines.py reads its
+# routines, and tests/test_fblib.py runs them in FBLib itself)
 
 FB_CONFIG = """
 #pragma once
@@ -963,10 +964,15 @@ FB_STEPS = """\
 """
 
 
-def test_a_route_says_whose_motions_its_steps_are():
+def test_an_fblib_route_is_read_only_to_convert_it():
+    """An FBLib routine is C++ now: a route that says library: fblib is one from before, and
+    reading it says to convert it. vexsim route convert reads it with what such routes were
+    (app/fblibroutes.py), each step's options by its params struct."""
     data = yaml.safe_load(FB_HEAD + FB_STEPS)
     route, issues = read_route(data, partial=True)
-    assert route.library == "fblib" and route.motions is FBLIB
+    assert route is None and [(i.location, i.message) for i in issues] == [("library", CONVERT)]
+    route, issues = read_route(data, partial=True, libraries=READABLE)
+    assert route.library == "fblib" and route.motions is FBLIB_ROUTES
     # heading_tolerance isn't a turn's option: each motion has its own params struct
     assert [(i.location, i.message.split(" (")[0]) for i in issues] == [
         ("steps[7].heading_tolerance", "unknown key 'heading_tolerance'")
@@ -982,87 +988,46 @@ def test_a_route_says_whose_motions_its_steps_are():
     assert [step.is_async for step in route.steps[:4]] == [False, False, False, True]
     lemlib, _ = read_route({**data, "library": "lemlib", "steps": data["steps"][:1]}, partial=True)
     assert lemlib.steps[0].kind == "invalid"  # (tolerance isn't one of LemLib's options)
-    assert lemlib.library == "lemlib" and read_route({**data, "steps": []})[0].library == "fblib"
     del data["library"]
-    assert read_route({**data, "steps": []})[0].library == "lemlib"  # what a route was before
+    assert read_route({**data, "steps": []})[0].library == "lemlib"  # a route's, unsaid
 
-
-def test_each_library_has_its_own_motions_and_words():
     def problems(steps: str, library: str = "fblib") -> list[str]:
         data = yaml.safe_load(FB_HEAD + steps)
         data["library"] = library
-        return [f"{i.location}: {i.message}" for i in read_route(data, partial=True)[1]]
+        issues = read_route(data, partial=True, libraries=READABLE)[1]
+        return [f"{i.location}: {i.message}" for i in issues]
 
     assert problems("  - {move_to_pose: [0, 0, 0], timeout: 900}\n") == [
         "steps[0]: move_to_pose is one of LemLib's motions, and this route's are FBLib's "
         "(move_to_point, move_distance, turn_to_heading, turn_to_point, swing_to_heading, "
         "move_arc, move_boomerang, move_through)"
     ]
-    assert (
-        "one of FBLib's motions, and this route's are LemLib's"
-        in problems("  - {move_boomerang: [0, 0, 0], timeout: 900}\n", "lemlib")[0]
-    )
     assert problems("  - {turn_to_heading: 90, timeout: 900, direction: auto}\n") == [
         "steps[0].direction: must be one of: cw, ccw, shortest"
-    ]
-    assert problems("  - {move_distance: 0, timeout: 900}\n") == [
-        "steps[0].move_distance: must move some way: inches, negative backwards"
     ]
     assert problems("  - {move_arc: [18, 90], timeout: 900}\n") == [
         "steps[0].move_arc: must be [x, y, radius] (inches; a positive radius bends "
         "counter-clockwise)"
-    ]  # (FBLib's arc is to a point; vexsim's own, a radius and degrees, is LemLib routes')
+    ]
     assert problems("  - {move_to_point: [0, 0], timeout: 900, max_speed: 128}\n") == [
         "steps[0].max_speed: must be 127 or less (FBLib's full speed)"
     ]
-    assert problems("  - {move_to_point: [0, 0], timeout: 900, tolerance: 0}\n") == [
-        "steps[0].tolerance: must be more than 0"
+    assert problems("  - {move_through: [24, 24], timeout: 900}\n") == [
+        "steps[0].move_through[0]: must be a point: [x, y] (inches)",
+        "steps[0].move_through[1]: must be a point: [x, y] (inches)",
     ]
-    assert problems("steps: []\n".replace("steps: []", ""), "pid") == [
-        "library: must be the motion library: lemlib or fblib"
-    ]
+    assert problems("", "pid") == ["library: must be the motion library: lemlib or fblib"]
 
 
-def test_fblibs_steps_are_labelled_aimed_and_written_for_their_runner(tmp_path):
+def test_an_fblib_route_is_refused_where_a_route_runs_or_changes(tmp_path):
+    """Checking, running, mirroring or exporting an FBLib route: each says to convert it."""
     project = fblib_project(tmp_path)
-    steps = FB_STEPS.replace(", heading_tolerance: 1", "")
-    checked = load_route(route_file(project, FB_HEAD + steps))
-    assert checked.ok, checked.issues
-    route = checked.route
-    assert [label(step) for step in route.steps] == [
-        "move_to_point (-24, -24) max_speed 80 tolerance 2",
-        "turn_to_point (-24, 0) direction cw offset 180",
-        "move_distance -6 in early_exit 2",
-        "swing_to_heading 90 left side async",
-        "wait_until 30",
-        "move_arc (0, -12), radius 18 in forwards false",
-        "move_boomerang (12, 12, 270) lead 0.4 lead_decay 0.1",
-        "turn_to_heading 45 min_speed 20",
-        "robot::liftTo(height=UP)",
-        "wait 100 ms",
-        "wait_until_done",
-    ]
-    targets = [step_target(step).row() for step in route.steps]
-    assert targets[0] == {**targets[9], "x": -24.0, "y": -24.0}  # a point: no heading to end at
-    assert targets[1] == {**targets[0], "y": 0.0, "theta": 180.0, "facing": True}
-    assert targets[2] == targets[9]  # a distance is from wherever the robot is
-    assert targets[5]["x"] == 0.0 and targets[5]["theta"] is None  # an arc ends at its point
-    assert (targets[6]["x"], targets[6]["theta"]) == (12.0, 270.0)
-    assert runner_input(route, checked.functions).splitlines() == [
-        "vexsim-route 1",
-        "start -48 -24 0",
-        "1 move_to_point -24 -24 1500 max_speed=80 tolerance=2",
-        "2 turn_to_point -24 0 800 direction=cw offset=180",
-        "3 move_distance -6 800 early_exit=2",
-        "4 swing_to_heading 90 left 900 async=true",
-        "5 wait_until 30",
-        "6 move_arc 0 -12 18 2000 forwards=false",
-        "7 move_boomerang 12 12 270 2500 lead=0.4 lead_decay=0.1",
-        "8 turn_to_heading 45 700 min_speed=20",
-        "9 call robot::liftTo UP",
-        "10 wait 100",
-        "11 wait_until_done",
-    ]
+    path = route_file(project, FB_HEAD + "  - {move_distance: 6, timeout: 900}\n")
+    assert [(i.location, i.message) for i in load_route(path).errors] == [("library", CONVERT)]
+    with pytest.raises(Exception, match="vexsim route convert"):
+        mirror_text(path.read_text(), path, "x")
+    # as convert reads it, it checks against its project
+    assert load_route(path, libraries=READABLE).ok
 
 
 def test_a_route_needs_a_project_with_its_library(tmp_path):
@@ -1070,139 +1035,38 @@ def test_a_route_needs_a_project_with_its_library(tmp_path):
     assert project_library(project) == "fblib" and library_missing(project, "fblib") is None
     chassis = find_chassis(project, "fblib")
     assert chassis == Chassis("robot::chassis", "include/robot/config.hpp", 6, True)
-    # a LemLib route in it, and an FBLib route in a LemLib project: each says what's missing
+    # a LemLib route in it says what's missing, and where its routines are
     lemlib_route = FB_HEAD.replace("library: fblib\n", "") + "  - {wait: 10}\n"
     assert [i.message for i in load_route(route_file(project, lemlib_route)).errors] == [
-        "a route runs LemLib's motions, and project doesn't use LemLib (it holds FBLib: a "
-        "route for it says library: fblib)"
+        "a route runs LemLib's motions, and project doesn't use LemLib (it holds FBLib: its "
+        "routines are C++, in its auton file)"
     ]
     team = team_project(tmp_path / "lem")
     assert project_library(team) == "lemlib"
-    wrong = FB_HEAD.replace("include/robot/config.hpp", "include/team.hpp") + "  - {wait: 10}\n"
-    assert [i.message for i in load_route(route_file(team, wrong)).errors] == [
-        "the route's motions are FBLib's (library: fblib), and project doesn't hold FBLib (it "
-        "has no include/FBLib/Chassis.hpp)"
-    ]
-    # the library's own headers aren't the team's: a route's functions are from the others
+    assert library_missing(team, "fblib") == (
+        "project doesn't hold FBLib (it has no include/FBLib/Chassis.hpp)"
+    )
+    # the library's own headers aren't the team's: a routine's functions are from the others
     from vexsim.app.routes import project_headers
 
     assert project_headers(project) == ["include/robot/config.hpp"]
     (project / "include" / "robot" / "config.hpp").write_text("#pragma once\n")
     assert "can't find the project's FBLIB::Chassis" in find_chassis(project, "fblib")
-    # an FBLib from before it could run a route says so, in place of a compiler's error
+    # an FBLib from before it could run a routine says so, in place of a compiler's error
     (project / "include" / "FBLib" / "Simulator.hpp").write_text("#pragma once\n")
     assert library_missing(project, "fblib") == (
-        "project's FBLib is from before it could run a route in the simulator (its "
-        "include/FBLib/Simulator.hpp has no runRoute()): a route needs a newer FBLib"
+        "project's FBLib is from before it could run a routine by its name in the simulator "
+        "(its include/FBLib/Simulator.hpp has no runRoute()): it needs a newer FBLib"
     )
     assert project_library(project) == "fblib"  # (it is still an FBLib project)
 
 
-def test_a_new_route_takes_its_projects_library():
-    text = new_route_text("Left 2", "../robot.yaml", None, (57, 6.75, 90), "fblib")
+def test_a_new_route_is_lemlibs():
+    text = new_route_text("Left 2", "../robot.yaml", None, (57, 6.75, 90))
     data = yaml.safe_load(text)
-    assert data["library"] == "fblib" and data["start"] == [57, 6.75, 90]
-    assert "chassis.setPose({x, y, vexToStdRad(theta)})" in text
+    assert "library" not in data and data["start"] == [57, 6.75, 90]
     route, issues = read_route(data)
-    assert route.library == "fblib" and not issues
-    plain = new_route_text("Left 2", "../robot.yaml", None, (0, 0, 0))
-    assert "library" not in yaml.safe_load(plain)  # LemLib's, as a route was before
-
-
-def test_an_fblib_route_mirrors_its_arcs_and_offsets(tmp_path):
-    project = fblib_project(tmp_path)
-    steps = """\
-  - {move_arc: [0, -12, 18], timeout: 2000}
-  - {turn_to_point: [-24, 0], timeout: 800, offset: 90, direction: cw}
-  - {turn_to_point: [-24, 0], timeout: 800, offset: 180}
-  - {move_distance: -6, timeout: 800}
-  - {swing_to_heading: 90, locked_side: left, timeout: 900}
-  - {move_boomerang: [12, 12, 270], timeout: 2500}
-"""
-    path = route_file(project, FB_HEAD + steps)
-    mirrored, notes = mirror_text(path.read_text(), path, "x")
-    data = yaml.safe_load(mirrored)
-    assert notes == [] and data["library"] == "fblib" and data["start"] == [48, -24, 0]
-    assert data["steps"] == [
-        {"move_arc": [0, -12, -18], "timeout": 2000},  # the mirrored point, the other way round
-        {"turn_to_point": [24, 0], "timeout": 800, "offset": 270, "direction": "ccw"},
-        {"turn_to_point": [24, 0], "timeout": 800, "offset": 180},  # its back to it, still
-        {"move_distance": -6, "timeout": 800},  # as far, along wherever it faces
-        {"swing_to_heading": 270, "locked_side": "right", "timeout": 900},
-        {"move_boomerang": [-12, 12, 90], "timeout": 2500},
-    ]
-
-
-def test_an_fblib_path_is_read_checked_and_given_to_its_runner_as_its_points(tmp_path):
-    """A path names the points it goes through. FBLib makes the path itself when the motion
-    starts, from where the robot is then (Chassis::moveThrough), so the runner is given the
-    points, and nothing has to be written out for where the step before was planned to end."""
-
-    def problems(steps: str) -> list[str]:
-        data = yaml.safe_load(FB_HEAD + steps)
-        return [f"{i.location}: {i.message}" for i in read_route(data, partial=True)[1]]
-
-    assert problems("  - {move_through: [24, 24], timeout: 900}\n") == [
-        "steps[0].move_through[0]: must be a point: [x, y] (inches)",
-        "steps[0].move_through[1]: must be a point: [x, y] (inches)",
-    ]
-    assert problems("  - {move_through: [[0, 0]], timeout: 900, zeta: 1, b_bar: 0}\n") == [
-        "steps[0].b_bar: must be more than 0",
-        "steps[0].zeta: must be more than 0 and less than 1",
-    ]
-    assert problems("  - {move_through: [[0, 0]], timeout: 900, forwards: false}\n")[0].startswith(
-        "steps[0].forwards: unknown key 'forwards'"
-    )  # (it drives forwards)
-    assert problems("  - {move_through: [[0, 0]], timeout: 9, velocity_profile: 1}\n") == [
-        "steps[0].velocity_profile: must be true or false"
-    ]
-    assert problems("  - {move_through: [[0, 0]], timeout: 9, settle_push: -1}\n") == [
-        "steps[0].settle_push: must be 0 or more"
-    ]
-    assert problems("  - {move_through: [[0, 0]], timeout: 9, approach: -1}\n") == [
-        "steps[0].approach: must be 0 or more"
-    ]
-    project = fblib_project(tmp_path)
-    steps = """\
-  - {move_to_point: [-48, 0], timeout: 1500}
-  - {move_through: [[-36, 20], [-12, 20]], timeout: 3000, max_speed: 90, max_accel: 50,
-     b_bar: 4, end_heading: 90, velocity_profile: false, settle_push: 0, approach: 6,
-     async: true}
-  - {move_through: [[-12, 20]], timeout: 1000}
-"""
-    checked = load_route(route_file(project, FB_HEAD + steps))
-    assert checked.ok and not checked.issues, checked.issues
-    route = checked.route
-    assert label(route.steps[1]) == (
-        "move_through (-36, 20) (-12, 20) b_bar 4 max_speed 90 velocity_profile false "
-        "max_accel 50 settle_push 0 approach 6 end_heading 90 async"
-    )
-    target = step_target(route.steps[1]).row()
-    assert (target["x"], target["y"], target["theta"]) == (-12.0, 20.0, 90.0)
-    lines = runner_input(route, checked.functions).splitlines()
-    assert lines[3] == (
-        "2 move_through -36 20 -12 20 3000 b_bar=4 max_speed=90 velocity_profile=false "
-        "max_accel=50 settle_push=0 approach=6 end_heading=90 async=true"
-    )
-    assert lines[4] == "3 move_through -12 20 1000"
-    # mirrored: its points, and the heading it ends at
-    path = route_file(project, FB_HEAD + steps)
-    mirrored = yaml.safe_load(mirror_text(path.read_text(), path, "x")[0])
-    assert mirrored["steps"][1]["move_through"] == [[36, 20], [12, 20]]
-    assert mirrored["steps"][1]["end_heading"] == 270
-    # an FBLib from before it had the call: the step says so, and the route's others still run
-    header = project / "include" / "FBLib" / "Chassis.hpp"
-    header.write_text(header.read_text().replace("void moveThrough(); ", ""))
-    older = load_route(route_file(project, FB_HEAD + steps))
-    assert [(i.location, i.message) for i in older.errors] == [
-        (
-            f"steps[{k}].move_through",
-            "project's FBLib is from before it had moveThrough() (its include/FBLib/Chassis.hpp "
-            "has none): this step needs a newer FBLib",
-        )
-        for k in (1, 2)
-    ]
-    assert load_route(route_file(project, FB_HEAD + "  - {move_distance: 6, timeout: 900}\n")).ok
+    assert route.library == "lemlib" and not issues
 
 
 def test_an_fblib_route_is_read_from_the_motions_its_library_reports():
@@ -1258,8 +1122,8 @@ def test_the_apps_run_of_a_route_builds_with_its_library_and_is_checked_as_vexsi
     from vexsim.ui.protocol import StartSession
     from vexsim.ui.server.state import UIServer
 
-    project = fblib_project(tmp_path)
-    route_file(project, FB_HEAD + "  - {call: robot::liftTo, args: {height: UP}}\n  - {wait: 9}\n")
+    project = team_project(tmp_path)
+    route_file(project, HEAD + "  - {call: startIntake}\n  - {wait: 9}\n")
     asked: list[tuple[dict, str]] = []
     built = {"executable": "robot_host", "routines": [], "functions_left_out": {}, "notes": []}
 
@@ -1276,12 +1140,19 @@ def test_the_apps_run_of_a_route_builds_with_its_library_and_is_checked_as_vexsi
     server = UIServer(Workspace(tmp_path))
     monkeypatch.setattr(server.jobs, "submit", submit)
     spec = RunSpec(robot="robot.yaml", route="project/routes/test.yaml", field="field.yaml")
-    built["functions_left_out"] = {"robot::liftTo": "is declared, but nothing defines it"}
-    why = "step 1 calls robot::liftTo(), which is declared, but nothing defines it"
+    built["functions_left_out"] = {"startIntake": "is declared, but nothing defines it"}
+    why = "step 1 calls startIntake(), which is declared, but nothing defines it"
     assert started(server, spec) == why
     [(params, key)] = asked
-    assert params["route"] == ["include/robot/config.hpp"] and params["route_library"] == "fblib"
-    assert key.endswith(":route:fblib:include/robot/config.hpp")  # not a LemLib route's build
+    assert params["route"] == ["include/team.hpp"] and params["route_library"] == "lemlib"
+    assert key.endswith(":route:lemlib:include/team.hpp")  # (a routine's build is another)
+    # an FBLib route from before its routines were C++: refused before any build
+    fblib = fblib_project(tmp_path / "fb")
+    route_file(fblib, FB_HEAD + "  - {wait: 9}\n")
+    old = RunSpec(robot="robot.yaml", route="fb/project/routes/test.yaml", field="field.yaml")
+    with pytest.raises(RunError) as refused:
+        server.start_session(StartSession(spec=old))
+    assert [i.message for i in refused.value.issues] == [CONVERT] and len(asked) == 1
     server.shutdown()
 
     server = UIServer(Workspace(ROOT))

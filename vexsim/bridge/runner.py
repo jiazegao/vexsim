@@ -2,31 +2,29 @@
 
 A route build (``build_project(..., route=headers)``) adds one file to the project's build,
 in vexsim's build cache, so the project doesn't change: the project's headers, included as
-its own files include them; the runner (cpp/route/common.cpp, then the part for the route's
-motion library: lemlib.cpp or fblib.cpp); and after it the table of the team's functions
+its own files include them; the runner (cpp/route/common.cpp, then lemlib.cpp, the part for
+LemLib's motions); and after it the table of the team's functions
 those headers declare (functions.py) and the project's own chassis (``find_chassis``). The
 runner reads the route's steps when it runs, from the file ``VEXSIM_ROUTE`` names, which
 app/routes.py writes from the route's YAML as the run starts: so a changed step reruns
 without a rebuild, and only a change to the headers rebuilds.
 
-LemLib's runs as 12.1's routines do, inside autonomous(): the routine switch (routines.py)
+A route runs as 12.1's routines do, inside autonomous(): the routine switch (routines.py)
 runs it in place of the first routine autonomous() calls, and in a project without routines
-the robot host runs it in place of autonomous(). FBLib's runs where the robot's code runs
-its routine: FBLib's selector asks vexsim for the run's route (vexsim::run_route() in
-vexsim/sim.hpp) and runs it in the selected routine's place, after whatever the program
-does first. Either says what it does on the console (each step as it starts and as its call
-returns, each LemLib motion as it starts and ends), which ``RouteRecord`` reads into where,
-and when, each step ended; FBLib's motions it reads from FBLib's own reports of them.
-
-With ``VEXSIM_ROUTE_PLAN`` set, FBLib's plans the route in place of running it: FBLib's own
-dry run of the steps (what its selector previews a routine with), which the record keeps as
-the route's ``plan``.
+the robot host runs it in place of autonomous(). It says what it does on the console (each
+step as it starts and as its call returns, each LemLib motion as it starts and ends), which
+``RouteRecord`` reads into where, and when, each step ended.
 
 An FBLib project's routines are C++ (app/cppread.py), and a routine build runs one by its
-name (``routine_runner_source``, cpp/route/routine.cpp): its file is compiled from a copy
-(``marked``) with a marker call before and after each top-level statement of the routine,
-on the statement's own lines, so the steps are said as a route's are and compiler messages
-keep their lines. The same record reads it.
+name (``routine_runner_source``, cpp/route/routine.cpp), where the robot's code runs its
+routine: FBLib's selector asks vexsim for the run's routine (vexsim::run_route() in
+vexsim/sim.hpp) and runs it in the selected one's place, after whatever the program does
+first. Its file is compiled from a copy (``marked``) with a marker call before and after each
+top-level statement of the routine, on the statement's own lines, so the steps are said as a
+route's are and compiler messages keep their lines. The same record reads it, FBLib's motions
+from FBLib's own reports of them. With ``VEXSIM_ROUTE_PLAN`` set it plans the routine in
+place of running it: FBLib's own dry run of it (what its selector previews a routine with),
+which the record keeps as the routine's ``plan``.
 """
 
 from __future__ import annotations
@@ -39,11 +37,10 @@ from vexsim.bridge.functions import TEMPLATE_DIRS, Function, Functions
 from vexsim.bridge.routines import _statements, _tokens
 
 ENV = "VEXSIM_ROUTE"
-PLAN_ENV = "VEXSIM_ROUTE_PLAN"  # set: FBLib's runner plans the route (a dry run), not runs it
+PLAN_ENV = "VEXSIM_ROUTE_PLAN"  # set: the routine runner plans the routine (FBLib's dry run)
 EVENT = "vexsim: route "  # how the runner's console lines begin
 _ROUTE = Path(__file__).parent / "cpp" / "route"
-CORE = {"lemlib": (_ROUTE / "common.cpp", _ROUTE / "lemlib.cpp"),
-        "fblib": (_ROUTE / "common.cpp", _ROUTE / "fblib.cpp")}  # fmt: skip
+CORE = {"lemlib": (_ROUTE / "common.cpp", _ROUTE / "lemlib.cpp")}  # a route's runner
 ROUTINE_PART = _ROUTE / "routine.cpp"  # a routine build's runner
 MARKERS = ("vexsim_step_begin", "vexsim_step_end")
 MARKERS_HEADER = f"""\
@@ -70,8 +67,6 @@ FBLIB_NEEDS = (
     ("include/FBLib/Simulator.hpp", "runRoute"),
     ("include/FBLib/Chassis.hpp", "lastMotionId"),
 )
-# A step that a newer FBLib alone can make: where its call is declared, and its name
-FBLIB_STEP_NEEDS = {"move_through": ("include/FBLib/Chassis.hpp", "moveThrough")}
 HEADER_SUFFIXES = (".h", ".hpp", ".hh", ".hxx")
 _NAME = re.compile(r"[A-Za-z_]\w*")
 
@@ -105,41 +100,23 @@ def project_library(project: str | Path) -> str | None:
     return next(iter(project_libraries(project)), None)
 
 
-def step_missing(project: str | Path, library: str, kind: str) -> str | None:
-    """Why ``project``'s library can't make a step of ``kind``; None if it can."""
-    need = FBLIB_STEP_NEEDS.get(kind) if library == "fblib" else None
-    if need is None:
-        return None
-    header, name = need
-    path = Path(project) / header
-    text = path.read_text(encoding="utf-8", errors="replace") if path.is_file() else ""
-    if name in text:
-        return None
-    return (
-        f"{Path(project).name}'s FBLib is from before it had {name}() (its {header} has none): "
-        "this step needs a newer FBLib"
-    )
-
-
 def library_missing(project: str | Path, library: str) -> str | None:
-    """Why ``project`` can't run a route whose motions are ``library``'s; None if it can."""
+    """Why ``project`` can't run a route whose motions are ``library``'s (an FBLib project:
+    a routine of it, by its name); None if it can."""
     from vexsim.bridge import lemlib
     from vexsim.bridge.build import BuildError, project_templates
 
     project = Path(project)
     if library == "fblib":
         if not uses_fblib(project):
-            return (
-                f"the route's motions are FBLib's (library: fblib), and {project.name} doesn't "
-                f"hold FBLib (it has no {FBLIB_HEADER})"
-            )
+            return f"{project.name} doesn't hold FBLib (it has no {FBLIB_HEADER})"
         for header, name in FBLIB_NEEDS:
             path = project / header
             text = path.read_text(encoding="utf-8", errors="replace") if path.is_file() else ""
             if name not in text:
                 return (
-                    f"{project.name}'s FBLib is from before it could run a route in the "
-                    f"simulator (its {header} has no {name}()): a route needs a newer FBLib"
+                    f"{project.name}'s FBLib is from before it could run a routine by its name "
+                    f"in the simulator (its {header} has no {name}()): it needs a newer FBLib"
                 )
         return None
     try:
@@ -148,7 +125,9 @@ def library_missing(project: str | Path, library: str) -> str | None:
         return str(exc)
     if version:
         return None
-    hint = " (it holds FBLib: a route for it says library: fblib)" if uses_fblib(project) else ""
+    hint = (
+        " (it holds FBLib: its routines are C++, in its auton file)" if uses_fblib(project) else ""
+    )
     return f"a route runs LemLib's motions, and {project.name} doesn't use LemLib{hint}"
 
 

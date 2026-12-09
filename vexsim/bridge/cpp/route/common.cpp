@@ -1,8 +1,8 @@
 // vexsim's route runner (vexsim/bridge/runner.py): the steps of the route VEXSIM_ROUTE names,
 // made as an export of the route makes them. A route build appends this to a file it
-// generates, which includes the project's headers, then the part for the route's motion
-// library (lemlib.cpp, fblib.cpp), and then defines chassis(), call() and the tables of the
-// team's functions after it.
+// generates, which includes the project's headers, then LemLib's part (lemlib.cpp), and
+// then defines chassis(), call() and the tables of the team's functions after it. (An FBLib
+// routine is its own C++, run by its name: routine.cpp.)
 //
 // The route is a text file, a line for each thing:
 //   vexsim-route 1
@@ -12,7 +12,6 @@
 //   N turn_to_heading THETA TIMEOUT ...      after it), timeout, options and async
 //   N move_arc RADIUS DEGREES TIMEOUT ...    vexsim's own motions (vexsim/motions.hpp)
 //   N ramsete X1 Y1 X2 Y2... TIMEOUT ...
-//   N move_through X1 Y1 X2 Y2... TIMEOUT ...   FBLib's: a path through the points
 //   N call NAME [ARGUMENT]...                one of the team's functions
 //   N wait MS | N wait_until DISTANCE | N wait_until_done
 //

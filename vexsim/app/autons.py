@@ -7,11 +7,9 @@ routes again changes nothing. A route with vexsim's own motions (arcs, RAMSETE p
 their library along (``LIBRARY``), the same files the simulation ran, unless the project has
 its own copies.
 
-A project that holds FBLib (github.com/jiazegao/FBLib) has its routes exported as FBLib
-routines: ``src/vexsim_autons.cpp`` and a header of its own, ``include/vexsim_autons.hpp``,
-both written whole, with the routines in a namespace and one function that registers each
-with FBLib's selector under its route's name (``vexsim_routes::registerRoutes(selector)``,
-which the program calls in initialize())."""
+A project that holds FBLib (github.com/jiazegao/FBLib) has nothing to export: its routines
+are C++ in its auton file, which the maker edits in place (app/cppedit.py). An FBLib route
+from before that (``library: fblib``) is written there as a routine by ``convert``."""
 
 from __future__ import annotations
 
@@ -37,11 +35,6 @@ from vexsim.app.routes import (
 from vexsim.bridge.routines import AUTON_HEADER
 
 GENERATED = "src/vexsim_autons.cpp"
-# FBLib: the routines' declarations, a file of vexsim's own; their namespace; and the
-# function that registers them with the selector
-FBLIB_HEADER = "include/vexsim_autons.hpp"
-NAMESPACE = "vexsim_routes"
-REGISTER = "registerRoutes"
 BEGIN = "// vexsim routes: begin"
 END = "// vexsim routes: end"
 INDENT = "    "
@@ -135,24 +128,26 @@ def plan_export(project: str | os.PathLike[str]) -> Export:
         raise ExportError(f"{project} isn't a PROS project")
     files = sorted((project / FOLDER).glob("*.yaml")) if (project / FOLDER).is_dir() else []
     library = project_library(project)
-    fblib = library == FBLIB.key
-    # (an FBLib program includes the generated header whether or not there are routes: with
-    # the last route gone, the files are written again with none, and it still builds)
-    emptied = fblib and not files and (project / FBLIB_HEADER).is_file()
-    if not files and not emptied:
-        raise ExportError(f"{project.name} has no routes to export (in its {FOLDER}/ folder)")
+    name = project.resolve().name  # (".": the folder's own name)
+    if library == FBLIB.key:
+        raise ExportError(
+            f"{name}'s routines are C++ in its auton file, which the maker edits in "
+            "place: there's nothing to export. A route of FBLib's motions (library: fblib) "
+            "becomes one with vexsim route convert ROUTE"
+        )
+    if not files:
+        raise ExportError(f"{name} has no routes to export (in its {FOLDER}/ folder)")
     if library is None:
         raise ExportError(
-            f"{project.name} uses neither LemLib nor FBLib, so its routes have no motions to export"
+            f"{name} uses neither LemLib nor FBLib, so its routes have no motions to export"
         )
     chassis = find_chassis(project, library)
     if isinstance(chassis, str):
         raise ExportError(chassis)
     plan = Export(project)
-    header = project / (FBLIB_HEADER if fblib else AUTON_HEADER)
+    header = project / AUTON_HEADER
     before = header.read_text(encoding="utf-8") if header.is_file() else None
-    # (FBLib's routines are in a namespace of vexsim's own, where no name is taken)
-    theirs = set() if fblib else _names_taken(project, before)
+    theirs = _names_taken(project, before)
     exported: list[tuple[Routine, Route, object, object]] = []
     for path in files:
         rel = path.relative_to(project).as_posix()
@@ -189,21 +184,10 @@ def plan_export(project: str | os.PathLike[str]) -> Export:
         routine = Routine(name, rel, checked.route.start)
         plan.routines.append(routine)
         exported.append((routine, checked.route, checked.functions, checked.drive))
-    if not exported and not emptied:
+    if not exported:
         raise ExportError("no route can be exported: " + "; ".join(plan.left_out))
     source = project / GENERATED
     written = source.read_text(encoding="utf-8") if source.is_file() else None
-    if fblib:
-        plan.files.append(FileChange(GENERATED, written, fblib_source(project, exported, chassis)))
-        plan.files.append(FileChange(FBLIB_HEADER, before, fblib_header(exported)))
-        if exported and not _registers(project):
-            plan.notes.append(
-                f"nothing calls {NAMESPACE}::{REGISTER}() yet: include "
-                f"{FBLIB_HEADER.removeprefix('include/')} and call it in initialize(), before the "
-                "selector's init(), with the program's AutonSelector, for the selector to list "
-                "the routines (a run picks one by its route's name: FBLIB_AUTON)"
-            )
-        return plan
     plan.files.append(FileChange(GENERATED, written, generated_source(project, exported, chassis)))
     plan.files.append(FileChange(AUTON_HEADER, before, declarations(before, plan.routines)))
     if any(route.own_motions for _, route, _, _ in exported):
@@ -307,14 +291,13 @@ def routine_source(
 
 
 def step_call(step: Step, functions, chassis: str) -> str:
-    """A step as the C++ call the route runner makes for it."""
-    fblib = step.library == FBLIB.key
+    """A step as the C++ call the route runner makes for it (LemLib's)."""
     if step.kind == "wait":
-        return f"{'wait' if fblib else 'pros::delay'}({_number(step.target[0])});"
+        return f"pros::delay({_number(step.target[0])});"
     if step.kind == "wait_until":
-        return f"{chassis}.{'waitUntilDist' if fblib else 'waitUntil'}({_number(step.target[0])});"
+        return f"{chassis}.waitUntil({_number(step.target[0])});"
     if step.kind == "wait_until_done":
-        return f"{chassis}.{'waitUntilSettled' if fblib else 'waitUntilDone'}();"
+        return f"{chassis}.waitUntilDone();"
     if step.kind == "call":
         fn = functions.named(step.function)
         values = call_arguments(step, functions)
@@ -326,11 +309,10 @@ def step_call(step: Step, functions, chassis: str) -> str:
     library = LIBRARIES[step.library]
     motion = step.motion
     args = [_number(v) for v in step.target]
-    if motion.shape == "path":  # its points: a std::vector of vexsim::Waypoint, or FBLIB::Pose
+    if motion.shape == "path":  # its points: a std::vector of vexsim::Waypoint
         args = ["{" + ", ".join(f"{{{_number(x)}, {_number(y)}}}" for x, y in step.points) + "}"]
     if motion.swing:
-        enum = "FBLIB::SwingSide" if fblib else "lemlib::DriveSide"
-        args.append(f"{enum}::{library.sides[step.side]}")
+        args.append(f"lemlib::DriveSide::{library.sides[step.side]}")
     args.append(str(step.timeout))
     given = dict(step.options)
 
@@ -359,133 +341,8 @@ def step_call(step: Step, functions, chassis: str) -> str:
 
 def _option(name: str, value: Value, library=LEMLIB) -> str:
     if name == "direction":
-        enum = "FBLIB::TurnDirection" if library is FBLIB else "lemlib::AngularDirection"
-        return f"{enum}::{library.directions[str(value)]}"
+        return f"lemlib::AngularDirection::{library.directions[str(value)]}"
     return _number(value)
-
-
-# --- FBLib's ------------------------------------------------------------------------------------
-
-
-_REGISTERS = (
-    "/// Every routine above for the selector, each under its route's name. Call it in",
-    "/// initialize(), before the selector's init().",
-)
-_REGISTERS_NONE = (
-    "/// Nothing is exported yet, so this registers nothing. Once vexsim exports the project's",
-    f"/// routes ({FOLDER}/*.yaml, which its autonomous maker draws), it registers each as a",
-    "/// routine with the selector, under its route's name. Call it in initialize(), before the",
-    "/// selector's init().",
-)
-
-
-def fblib_header(exported: list) -> str:
-    """``include/vexsim_autons.hpp``: the routines, and the function that registers them."""
-    lines = [
-        f"// Generated by vexsim from this project's routes ({FOLDER}/*.yaml): each route as a",
-        "// routine. vexsim rewrites this file whole when the routes are exported again: change",
-        "// the routes, not this file.",
-        "#pragma once",
-        "",
-        '#include "FBLib/FB_API.hpp"',
-        "",
-        f"namespace {NAMESPACE} {{",
-        "",
-        *(
-            f"void {routine.name}();  // {route.name} ({routine.route})"
-            for routine, route, *_ in exported
-        ),
-        *([""] if exported else []),
-        *(_REGISTERS if exported else _REGISTERS_NONE),
-        f"void {REGISTER}(FBLIB::AutonSelector& selector);",
-        "",
-        f"}}  // namespace {NAMESPACE}",
-    ]
-    return "\n".join(lines) + "\n"
-
-
-def fblib_source(project: Path, exported: list, chassis) -> str:
-    """``src/vexsim_autons.cpp`` for a project that holds FBLib: each route as a routine, as
-    the route runner makes its calls (bridge/cpp/route/fblib.cpp), and their registration."""
-    headers = list(dict.fromkeys(h for _, route, _, _ in exported for h in route.functions))
-    if chassis.header:
-        headers.append(chassis.file)
-    includes = (["main.h"] if (project / "include" / "main.h").is_file() else []) + [
-        "FBLib/FB_API.hpp",
-        *(_include(h) for h in headers),
-        _include(FBLIB_HEADER),
-    ]
-    name = f"::{chassis.name}"
-    lines = [
-        f"// Generated by vexsim from this project's routes ({FOLDER}/*.yaml): each route as a",
-        f"// routine, declared in {FBLIB_HEADER}. vexsim rewrites this file whole when the",
-        "// routes are exported again: change the routes, not this file.",
-        "#include <cstdint>",
-        *(f'#include "{h}"' for h in dict.fromkeys(includes)),
-    ]
-    if not chassis.header:
-        *scope, base = chassis.name.split("::")
-        text = f"extern FBLIB::Chassis {base};"
-        for space in reversed(scope):
-            text = f"namespace {space} {{ {text} }}"
-        lines.append(text)
-    lines += ["", f"namespace {NAMESPACE} {{"]
-    if any(step.kind == "wait" for _, route, _, _ in exported for step in route.steps):
-        lines += [
-            "",
-            "namespace {",
-            "// A pause, which a preview (FBLib's dry run of a routine, for the selector's screen)",
-            "// doesn't keep",
-            "void wait(std::uint32_t ms) {",
-            f"{INDENT}if (!{name}.isDryRun()) pros::delay(ms);",
-            "}",
-            "}  // namespace",
-        ]
-    for routine, route, functions, _ in exported:
-        x, y, theta = (_number(v) for v in route.start)
-        body = [
-            f"{name}.setPose({{{x}, {y}, FBLIB::vexToStdRad({theta})}});",
-            *(step_call(step, functions, name) for step in route.steps),
-        ]
-        lines += [
-            "",
-            f"// {route.name} ({routine.route})",
-            f"void {routine.name}() {{",
-            *(INDENT + line for line in body),
-            "}",
-        ]
-    lines += [
-        "",
-        f"void {REGISTER}(FBLIB::AutonSelector& selector) {{",
-        *(
-            f"{INDENT}selector.registerAuton({_quoted(route.name)}, {routine.name});"
-            for routine, route, *_ in exported
-        ),
-        *([] if exported else [f"{INDENT}(void)selector;  // (no routes yet)"]),
-        "}",
-        "",
-        f"}}  // namespace {NAMESPACE}",
-    ]
-    return "\n".join(lines) + "\n"
-
-
-def _quoted(text: str) -> str:
-    """``text`` as a C++ string literal."""
-    return '"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"'
-
-
-def _registers(project: Path) -> bool:
-    """Whether one of the project's own sources mentions the registration: if none does,
-    the selector won't list the routines."""
-    folder = project / "src"
-    for path in sorted(folder.rglob("*")) if folder.is_dir() else []:
-        if path.suffix not in (".cpp", ".cc", ".cxx", ".c") or not path.is_file():
-            continue
-        if path.relative_to(project).as_posix() == GENERATED:
-            continue
-        if REGISTER in path.read_text(encoding="utf-8", errors="replace"):
-            return True
-    return False
 
 
 def _argument(param, value: Value, functions) -> str:
@@ -532,10 +389,11 @@ def convert(route_path: str | os.PathLike[str], write: bool = True) -> Conversio
     it once the routine runs as the route did. ``write``: False to write nothing."""
     from vexsim.app import cppedit
     from vexsim.app.configs import PatchError
+    from vexsim.app.fblibroutes import READABLE
     from vexsim.bridge.fbroutines import find_fblib_routines
 
     route_path = Path(route_path)
-    checked = load_route(route_path)
+    checked = load_route(route_path, libraries=READABLE)
     if checked.route is None or checked.errors:
         first = checked.errors[0] if checked.errors else None
         raise ExportError(f"{route_path} has errors{': ' + str(first) if first else ''}")
@@ -618,7 +476,7 @@ def _include_from(header: str, rel: str) -> str:
 
 def _cpp_step(step: Step):
     """A route's step as the maker adds one to a routine: by FBLib's names."""
-    from vexsim.app.routes import FBLIB_MOTIONS, FBLIB_OPTIONS
+    from vexsim.app.fblibroutes import FBLIB_MOTIONS, FBLIB_OPTIONS
 
     if step.kind == "wait_until_done":
         return "wait_until_done"

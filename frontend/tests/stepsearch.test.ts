@@ -29,28 +29,6 @@ describe("the steps to add", () => {
   });
 });
 
-describe("the steps to add to a route with FBLib's motions", () => {
-  it("are FBLib's motions, and the pauses as FBLib calls them", () => {
-    const options = stepOptions(LISTED, [], "fblib");
-    expect(options.map((o) => o.id)).toEqual([
-      "move_to_point", "move_distance", "turn_to_heading", "turn_to_point", "swing_to_heading", "move_arc", "move_boomerang", "move_through",
-      "wait", "wait_until", "wait_until_done",
-      "call:moveForward", "call:turnBy",
-    ]); // prettier-ignore
-    expect(options.every((o) => o.group !== "LemLib" && o.group !== "vexsim")).toBe(true);
-    const arc = options.find((o) => o.id === "move_arc");
-    expect([arc?.title, arc?.detail, arc?.group]).toEqual(["Arc to a point", "chassis.moveArc", "FBLib"]);
-    expect(options.find((o) => o.id === "wait_until")?.detail).toBe("chassis.waitUntilDist(distance)");
-    expect(options.find((o) => o.id === "wait_until_done")?.detail).toBe("chassis.waitUntilSettled()");
-    expect(searchSteps(options, "boom")[0].id).toBe("move_boomerang");
-    const path = options.find((o) => o.id === "move_through");
-    expect([path?.title, path?.detail, path?.group]).toEqual(["Path through points", "chassis.moveThrough", "FBLib"]);
-    expect(searchSteps(options, "through")[0].id).toBe("move_through");
-    expect(searchSteps(options, "ramsete")[0].id).toBe("move_through"); // (what follows the path)
-    expect(searchSteps(options, "path")[0].id).toBe("move_through");
-  });
-});
-
 describe("what typing finds", () => {
   it("ranks a match at the start, then at a word, then inside, then letters in order", () => {
     expect(wordsOf("startFrontIntake")).toEqual(["start", "front", "intake"]);

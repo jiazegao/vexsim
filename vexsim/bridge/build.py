@@ -896,7 +896,7 @@ class _Runner:
     headers: list[str]
     functions: object  # functions.Functions
     chassis: object  # runner.Chassis
-    library: str = "lemlib"  # whose motions the route's are: lemlib or fblib
+    library: str = "lemlib"  # whose motions the route's are (LemLib's: a route's only)
 
 
 def _runner_parts(
@@ -907,8 +907,10 @@ def _runner_parts(
     from vexsim.bridge.functions import find_functions
     from vexsim.bridge.runner import find_chassis, library_missing
 
+    if library != "lemlib":  # (an FBLib project's routines are C++: a routine build runs one)
+        raise BuildError(f"a route's motions are LemLib's, not {library}'s")
     missing = library_missing(project, library)
-    if missing or (library == "lemlib" and not lemlib_version):
+    if missing or not lemlib_version:
         raise BuildError(
             missing or f"a route runs LemLib's motions, and {project.name} doesn't use LemLib"
         )

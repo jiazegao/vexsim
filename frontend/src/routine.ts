@@ -3,8 +3,8 @@
 // statement a step, FBLib's motions by FBLib's own names) and writes each change into the C++
 // in place. Here: how an editor tab names it, the steps the picker offers from FBLib's API as
 // the project's headers declare it, a new step's value, and its steps as the shapes the plan
-// and the field already draw (FBLib's YAML motions), which one small table gives: what a
-// motion's target is drawn as, and whether it moves, turns or swings.
+// and the field draw (route.ts's FBLIB_MOTIONS), which one small table gives: what a motion's
+// target is drawn as, and whether it moves, turns or swings.
 
 import type { FblibApiInfo, FblibMotionInfo, RouteData, RouteDriveInfo, RouteFunctionInfo, RouteStepData } from "./protocol";
 import type { Dragged, LemPose, StepValue } from "./route";
@@ -39,8 +39,8 @@ export function motionsOf(api: FblibApiInfo | null | undefined): FblibMotionInfo
   return api?.motions.filter((m) => !m.code_only) ?? [];
 }
 
-/** The FBLib YAML motion a motion is drawn as, by what its target is and whether it moves,
- * turns or swings (null: drawn from FBLib's own plan alone). */
+/** The shape a motion is drawn as (route.ts's FBLIB_MOTIONS), by what its target is and
+ * whether it moves, turns or swings (null: drawn from FBLib's own plan alone). */
 export function drawnAs(motion: FblibMotionInfo): string | null {
   const key = `${motion.shape}/${motion.kind}`;
   const table: Record<string, string> = {
@@ -57,9 +57,10 @@ export function drawnAs(motion: FblibMotionInfo): string | null {
 }
 
 /** The options the plan reads, by FBLib's field names and its YAML routes' names. */
-const DRAWN_OPTIONS: Record<string, string> = { forwards: "forwards", offset: "offset", direction: "direction", endHeading: "end_heading", lead: "lead", leadDecay: "lead_decay" };
+const DRAWN_OPTIONS: Record<string, string> = { forwards: "forwards", offset: "offset", direction: "direction", endHeading: "end_heading", lead: "lead" };
 
-/** A routine's step as the plan draws it: FBLib's YAML motion of its shape, or (a motion only
+/** A routine's step as the plan draws it: the shape of its motion, with the options the plan
+ * reads (each as the step writes it, else its params struct's default); or (a motion only
  * FBLib's plan places, or one whose target is written as code) a step whose end only a run
  * knows. A call, a pause and code are as they are. */
 export function drawnStep(step: RouteStepData, api: FblibApiInfo | null | undefined): RouteStepData {
@@ -69,10 +70,12 @@ export function drawnStep(step: RouteStepData, api: FblibApiInfo | null | undefi
   const code = step.code ?? {};
   if (!kind || Object.keys(code).some((k) => k.startsWith("target"))) return { ...step, kind: "invalid" };
   const options: Record<string, number | boolean | string> = {};
-  for (const [name, value] of Object.entries(step.options)) {
+  const given = (name: string, value: number | boolean | string) => {
     const as = DRAWN_OPTIONS[name];
     if (as) options[as] = name === "direction" ? String(value).toLowerCase() : value;
-  }
+  };
+  for (const field of motion.fields) if (field.default !== null && !field.hidden) given(field.name, field.default);
+  for (const [name, value] of Object.entries(step.options)) given(name, value);
   return { ...step, kind, library: "fblib", options };
 }
 
