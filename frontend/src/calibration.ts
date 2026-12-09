@@ -66,3 +66,24 @@ export function workersOf(text: string): number | null {
 export function defaultWorkers(cores: number | undefined = typeof navigator === "undefined" ? undefined : navigator.hardwareConcurrency): number {
   return Math.min(8, Math.max(1, cores || 1));
 }
+
+/** A fitted drive model's numbers, from the line a route's drive: section takes
+ * (`drive: {kS: 1.2, kV: 0.11, kA: 0.02}`, as a fit writes it): each to write into a route.
+ * Null if it doesn't read as one. */
+export function driveValues(section: string): Record<string, number> | null {
+  const inside = /^\s*drive:\s*\{(.*)\}\s*$/.exec(section)?.[1];
+  if (inside === undefined) return null;
+  const values: Record<string, number> = {};
+  for (const pair of inside.split(",")) {
+    const found = /^\s*(k[SVAPT]|max_velocity|max_accel|max_lateral_accel)\s*:\s*(-?[\d.]+(?:e-?\d+)?)\s*$/.exec(pair);
+    if (!found || !Number.isFinite(Number(found[2]))) return null;
+    values[found[1]] = Number(found[2]);
+  }
+  return Object.keys(values).length ? values : null;
+}
+
+/** Whether `text` names a serial port as the PROS CLI takes one (`pros terminal PORT`), as the
+ * server checks it: COM5 (Windows), /dev/ttyACM0 (Linux), /dev/cu.usbmodem1101 (macOS). */
+export function isSerialPort(text: string): boolean {
+  return /^(COM[0-9]{1,3}|\/dev\/(tty|cu)[A-Za-z0-9._-]{1,64})$/.test(text);
+}

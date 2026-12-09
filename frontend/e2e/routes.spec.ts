@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { TOKEN } from "../playwright.config";
@@ -258,6 +258,171 @@ test("plans a RAMSETE path and an arc whole, shaded by speed: a point dragged, l
   } finally {
     const file = resolve(WORKSPACE, route);
     if (existsSync(file)) rmSync(file);
+  }
+});
+
+test("a route's drive model is offered before its first arc, and a drive: written is shown and taken out", async ({ page }) => {
+  const route = `${PROJECT}/routes/e2e_drive.yaml`; // made, then deleted
+  const file = resolve(WORKSPACE, route);
+  writeFileSync(
+    file,
+    [
+      "version: 1",
+      "name: E2E drive",
+      "robot: ../../../robots/1239e_2026-27.yaml",
+      "field: e2e_no_field.yaml   # (none: an error, so it isn't simulated here)",
+      "start: [-48, -24, 90]",
+      "functions: []",
+      "drive: {kS: 1.2}   # no arc or RAMSETE path uses it",
+      "steps:",
+      "  - {move_to_point: [-24, -24], timeout: 2000}",
+      "",
+    ].join("\n"),
+  );
+  try {
+    await expect(page.getByTestId(`item-${route}`)).toHaveCount(1, { timeout: 15_000 });
+    await page.getByTestId(`item-${route}`).click({ button: "right" });
+    await page.getByTestId(`edit-${route}`).click();
+    const editor = page.locator('[data-testid="route-editor"]:not([hidden])');
+    await expect(editor).toHaveAttribute("data-path", route);
+    const panel = editor.getByTestId("route-drive");
+    await expect(panel.locator("summary")).toHaveText("Drive model for its arcs and RAMSETE paths: its own numbers, and vexsim's for the rest");
+    await expect(editor.getByTestId("route-drive-kS")).toHaveValue("1.2");
+    await editor.getByTestId("route-drive-remove").click(); // the drive: line goes
+    await expect(panel.locator("summary")).toHaveText("Drive model for its arcs and RAMSETE paths: vexsim's, from the robot (for an arc or a RAMSETE path, when it has one)");
+    await expect(editor.getByTestId("route-drive-remove")).toHaveCount(0);
+    await expect(editor.getByTestId("route-drive-kS")).toHaveValue("");
+    // a number before any arc: the section is written, ready for one
+    await panel.locator("summary").click();
+    await editor.getByTestId("route-drive-kS").fill("1.5");
+    await editor.getByTestId("route-drive-kS").press("Enter");
+    await expect(editor.getByTestId("route-drive-remove")).toBeVisible();
+    await editor.getByTestId("view-yaml").click();
+    await expect(editor.locator(".cm-line", { hasText: "drive:" })).toHaveCount(1);
+    await expect(editor.locator(".cm-line", { hasText: "kS: 1.5" })).toHaveCount(1);
+  } finally {
+    rmSync(file, { force: true });
+  }
+});
+
+test("puts a point between two of a path's, and moves a point sooner or later", async ({ page }) => {
+  const route = `${PROJECT}/routes/e2e_points.yaml`; // made, then deleted
+  const file = resolve(WORKSPACE, route);
+  writeFileSync(
+    file,
+    [
+      "version: 1",
+      "name: E2E points",
+      "robot: ../../../robots/1239e_2026-27.yaml",
+      "field: e2e_no_field.yaml   # (none: an error, so it isn't simulated here)",
+      "start: [-48, -24, 90]",
+      "functions: []",
+      "steps:",
+      "  - {ramsete: [[-24, -24], [0, -24]], timeout: 3000}",
+      "",
+    ].join("\n"),
+  );
+  const point = (editor: Locator, k: number) => Promise.all([editor.getByTestId(`step-0-point-${k}-x`).inputValue(), editor.getByTestId(`step-0-point-${k}-y`).inputValue()]);
+  try {
+    await expect(page.getByTestId(`item-${route}`)).toHaveCount(1, { timeout: 15_000 });
+    await page.getByTestId(`item-${route}`).click({ button: "right" });
+    await page.getByTestId(`edit-${route}`).click();
+    const editor = page.locator('[data-testid="route-editor"]:not([hidden])');
+    await expect(editor).toHaveAttribute("data-path", route);
+    await editor.getByTestId("step-0").click(); // its form
+    await editor.getByTestId("step-0-point-1-insert").click(); // halfway between the two
+    await expect(editor.getByTestId("step-0-point-2-x")).toHaveValue("0");
+    expect(await point(editor, 1)).toEqual(["-12", "-24"]);
+    await editor.getByTestId("step-0-point-0-insert").click(); // halfway from where it starts
+    await expect(editor.getByTestId("step-0-point-3-x")).toHaveValue("0");
+    expect(await point(editor, 0)).toEqual(["-36", "-24"]);
+    await expect(editor.getByTestId("step-0-point-0-up")).toBeDisabled();
+    await editor.getByTestId("step-0-point-0-down").click(); // one later
+    await expect(editor.getByTestId("step-0-point-1-x")).toHaveValue("-36");
+    expect(await point(editor, 0)).toEqual(["-24", "-24"]);
+    await expect(editor.getByTestId("step-0-point-3-down")).toBeDisabled();
+    await editor.getByTestId("view-yaml").click();
+    await expect(editor.locator(".cm-line", { hasText: "{ramsete: [[-24, -24], [-36, -24], [-12, -24], [0, -24]], timeout: 3000}" })).toHaveCount(1);
+  } finally {
+    rmSync(file, { force: true });
+  }
+});
+
+test("lists a header the route names that isn't one the project offers, to untick; and adds any header by its path", async ({ page }) => {
+  const route = `${PROJECT}/routes/e2e_headers.yaml`; // made, then deleted
+  const file = resolve(WORKSPACE, route);
+  writeFileSync(
+    file,
+    [
+      "version: 1",
+      "name: E2E headers",
+      "robot: ../../../robots/1239e_2026-27.yaml",
+      "field: e2e_no_field.yaml   # (none: an error, so it isn't simulated here)",
+      "start: [-48, -24, 90]",
+      "functions: [include/main.h, include/custom/util_funcs.hpp]   # main.h: not offered",
+      "steps: []",
+      "",
+    ].join("\n"),
+  );
+  try {
+    await expect(page.getByTestId(`item-${route}`)).toHaveCount(1, { timeout: 15_000 });
+    await page.getByTestId(`item-${route}`).click({ button: "right" });
+    await page.getByTestId(`edit-${route}`).click();
+    const editor = page.locator('[data-testid="route-editor"]:not([hidden])');
+    await expect(editor).toHaveAttribute("data-path", route);
+    await editor.locator(".route-headers summary").click();
+    const main = editor.getByTestId("header-include/main.h");
+    await expect(main).toBeChecked();
+    await main.click(); // taken out of functions (once the server has written it)
+    await expect(main).toHaveCount(0); // (not offered: gone from the list with it)
+    await expect(editor.getByTestId("header-include/custom/util_funcs.hpp")).toBeChecked();
+    await editor.getByTestId("route-header-other").fill("include/main.h");
+    await editor.getByTestId("route-header-add").click();
+    await expect(main).toBeChecked();
+    await editor.getByTestId("view-yaml").click();
+    await expect(editor.locator(".cm-line", { hasText: "functions: [include/custom/util_funcs.hpp, include/main.h]" })).toHaveCount(1);
+  } finally {
+    rmSync(file, { force: true });
+  }
+});
+
+test("asks a project with both libraries whose motions a new route's are, and switches a route's library", async ({ page }) => {
+  // a copy of LemLib's template that holds FBLib too (its header): made, then deleted
+  const project = "examples/pros_projects/e2e_both_libraries";
+  const folder = resolve(WORKSPACE, project);
+  cpSync(resolve(WORKSPACE, "examples/pros_projects/lemlib_template"), folder, { recursive: true });
+  mkdirSync(resolve(folder, "include/FBLib"), { recursive: true });
+  writeFileSync(resolve(folder, "include/FBLib/Chassis.hpp"), "#pragma once\n");
+  const route = `${project}/routes/e2e_both.yaml`;
+  try {
+    await expect(page.getByTestId(`item-${project}`)).toHaveCount(1, { timeout: 15_000 }); // listed
+    await page.getByTestId("new-route").click();
+    const dialog = page.getByTestId("new-route-dialog");
+    await dialog.getByTestId("new-route-name").fill("E2E both");
+    await dialog.getByTestId("new-route-project").selectOption(PROJECT); // LemLib's alone: not asked
+    await expect(dialog.getByTestId("new-route-library")).toHaveCount(0);
+    await dialog.getByTestId("new-route-project").selectOption(project);
+    await dialog.getByTestId("new-route-robot").selectOption(ROBOT);
+    await expect(dialog.getByTestId("new-route-library")).toHaveValue("lemlib"); // LemLib's, unless asked
+    await dialog.getByTestId("new-route-library").selectOption("fblib");
+    await expect(dialog.getByTestId("new-route-path")).toHaveText(route);
+    await dialog.getByTestId("new-route-create").click();
+    const editor = page.locator('[data-testid="route-editor"]:not([hidden])');
+    await expect(editor).toHaveAttribute("data-path", route);
+    expect(readFileSync(resolve(WORKSPACE, route), "utf-8")).toContain("library: fblib   # its motions are FBLib's\n");
+    const library = editor.getByTestId("route-library");
+    await expect(library).toHaveValue("fblib");
+
+    // one of FBLib's motions, then the route made LemLib's: that step is an error, and said so
+    await addStep(editor, "boomerang", "move_boomerang");
+    await expect(editor.locator("[data-testid^='step-'][data-planned]")).toHaveCount(1);
+    await library.selectOption("lemlib");
+    await expect(editor.getByTestId("route-notice")).toHaveText("Its steps are LemLib's motions now. Step 1 is an error: FBLib's, with no such motion or option in LemLib. Change it, or Undo.");
+    await expect(library).toHaveValue("lemlib");
+    await editor.getByTestId("undo").click(); // FBLib's again
+    await expect(library).toHaveValue("fblib");
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
   }
 });
 
@@ -559,6 +724,13 @@ test("keeps this computer's toolchain: a compiler checked before it's saved, the
     await card.getByTestId("pref-save").click();
     await expect(card.getByTestId("pref-notice")).toHaveText("Saved: the builds, runs and jobs started from now on use them.");
     expect((await (await page.request.get("/api/preferences")).json()).saved).toMatchObject({ cxx: "g++", step: "python", lemlib_version: "0.5.6", pros: "" });
+
+    // both steps, compared at every step: offered, and said to be slow (VEXSIM_STEP=check)
+    await card.getByTestId("pref-step").selectOption("check");
+    await expect(card.getByTestId("pref-step").locator("option:checked")).toHaveText("check: both, compared at every step (slow; to find where they differ)");
+    await card.getByTestId("pref-save").click();
+    await expect(card.getByTestId("pref-notice")).toHaveText("Saved: the builds, runs and jobs started from now on use them.");
+    expect((await (await page.request.get("/api/preferences")).json()).saved).toMatchObject({ step: "check" });
   } finally {
     await page.request.put("/api/preferences", { data: {} });
   }

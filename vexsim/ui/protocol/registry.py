@@ -90,6 +90,7 @@ from vexsim.ui.protocol.configs import (
     NewRobot,
     NewRobotRequest,
     NewScenarioRequest,
+    OverrideParam,
     PlacedIssue,
     TextSpan,
 )
@@ -514,6 +515,7 @@ MODELS: list[type[BaseModel]] = [
     CheckSim,
     AutonCheckResult,
     ConfigOverridesRequest,
+    OverrideParam,
     Preferences,
     PreferencesInfo,
     FolderChoice,
@@ -573,6 +575,7 @@ RESPONSES: dict[tuple[str, str], Any] = {
     ("POST", "/api/config/check"): ConfigCheck,
     ("POST", "/api/config/patch"): ConfigPatched,
     ("POST", "/api/config/overrides"): ConfigPatched,
+    ("GET", "/api/overrides"): list[OverrideParam],
     ("POST", "/api/config/drive"): ConfigPatched,
     ("POST", "/api/config/new"): NewRobot,
     ("GET", "/api/fields/examples"): list[FieldExample],

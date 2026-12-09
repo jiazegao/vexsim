@@ -97,7 +97,7 @@ def add_routes(app: FastAPI, server: UIServer) -> None:
         file): its robot and field relative to it, its start as LemLib has it."""
         from vexsim.app import routes
         from vexsim.bridge.build import is_pros_project
-        from vexsim.bridge.runner import project_library
+        from vexsim.bridge.runner import project_libraries
 
         ws = server.workspace
         try:
@@ -116,8 +116,14 @@ def add_routes(app: FastAPI, server: UIServer) -> None:
             }
             x, y, heading = request.start
             start = (x, y, (90.0 - heading) % 360.0)  # LemLib's theta
-            # its motions: LemLib's, or FBLib's in a project that holds FBLib and not LemLib
-            library = project_library(project) or routes.LEMLIB.key
+            # its motions: the library asked for, one the project holds; else LemLib's, or
+            # FBLib's in a project that holds FBLib and not LemLib
+            held = project_libraries(project)
+            if request.library is not None and request.library not in held:
+                title = routes.LIBRARIES[request.library].title
+                theirs = " and ".join(routes.LIBRARIES[k].title for k in held) or "neither"
+                raise ValueError(f"{request.project} holds no {title} (it has {theirs})")
+            library = request.library or next(iter(held), routes.LEMLIB.key)
             text = routes.new_route_text(name, relative["robot"], relative["field"], start, library)
             folder.mkdir(exist_ok=True)
             with open(file, "x", encoding="utf-8", newline="\n") as out:

@@ -279,6 +279,19 @@ def test_listening_over_usb_stops_when_asked_and_keeps_its_logs(tmp_path):
     assert [r.test for r in Session.open(tmp_path / "s").runs] == ["straight"]
 
 
+def test_listening_over_usb_names_the_port_asked_for(tmp_path, monkeypatch):
+    """`pros terminal PORT`: the port one argument after the PROS CLI's terminal."""
+    from vexsim.calibration.session import from_usb
+
+    monkeypatch.setenv("VEXSIM_PROS", sys.executable)  # one that's there (it runs no terminal)
+    said: list[str] = []
+    assert from_usb(Session.open(tmp_path / "s"), port="COM5", say=said.append) == []
+    assert said[0].startswith(f"listening to {sys.executable} terminal COM5:"), said
+    said.clear()
+    from_usb(Session.open(tmp_path / "s"), say=said.append)  # none: the one PROS finds
+    assert said[0].startswith(f"listening to {sys.executable} terminal:"), said
+
+
 # --- through the server -----------------------------------------------------------------------
 
 
@@ -346,6 +359,39 @@ def test_the_server_starts_calibration_jobs_only_with_their_files(client):
     usb = {"kind": "calibration_usb", "session": "calibration/x", "command": ["sh", "-c", "id"]}
     refused = client.post("/api/jobs", json=usb)
     assert refused.status_code == 422 and "command" in refused.text, refused.text
+    # ...nor anything but a serial port's name after it
+    for port in ("COM5 && id", "--help", "/etc/passwd", "/dev/tty0/../../x", "COM", ""):
+        usb = {"kind": "calibration_usb", "session": "calibration/x", "port": port}
+        refused = client.post("/api/jobs", json=usb)
+        assert refused.status_code == 422, (port, refused.text)
+        assert "port" in refused.text and "should match pattern" in refused.text, refused.text
+
+
+def test_listening_over_usb_takes_the_port_the_page_names(tmp_path, monkeypatch):
+    """A serial port's name reaches the job as it is (`pros terminal PORT`)."""
+    pytest.importorskip("fastapi")
+    from fastapi.testclient import TestClient
+
+    from vexsim.ui.server import create_app
+
+    monkeypatch.setenv("VEXSIM_PROS", sys.executable)  # one that's there (it runs no terminal)
+    app = create_app(
+        tmp_path, token=TOKEN, port=8642, hosts={"testserver"}, origins={"http://testserver"}
+    )
+    with TestClient(app) as client:
+        client.headers["authorization"] = f"Bearer {TOKEN}"
+        usb = {"kind": "calibration_usb", "session": "s", "port": "/dev/ttyACM1"}
+        started = client.post("/api/jobs", json=usb)
+        assert started.status_code == 200, started.text
+        job = started.json()
+        assert job["params"]["port"] == "/dev/ttyACM1"
+        deadline = time.monotonic() + 60
+        while job["state"] in ("queued", "running"):
+            assert time.monotonic() < deadline, job
+            time.sleep(0.2)
+            job = client.get(f"/api/jobs/{job['id']}").json()
+        said = "\n".join(job["log"])
+        assert f"listening to {sys.executable} terminal /dev/ttyACM1:" in said, said
 
 
 # --- the whole session, through the server ----------------------------------------------------

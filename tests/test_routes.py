@@ -34,6 +34,7 @@ from vexsim.app.runspec import RunError, RunSpec, check
 from vexsim.app.workspace import Workspace
 from vexsim.bridge.functions import Hint, find_functions
 from vexsim.bridge.runner import (
+    FBLIB_HEADER,
     Chassis,
     RouteRecord,
     find_chassis,
@@ -512,6 +513,11 @@ def test_the_server_opens_checks_and_changes_a_route_in_place(tmp_path):
             "move_to_point (-24, -24)", "wait 100 ms",
         ]  # fmt: skip
         assert checked["places"]["steps[1]"]["line"] == 9  # to show a step in the YAML
+        assert "drive" not in checked["places"]  # none written; written, even empty, it's found
+        for drive in ("drive: {kS: 1.2}\n", "drive: {}\n"):
+            with_drive = text.replace("steps:\n", drive + "steps:\n")
+            found = client.post("/api/route/check", json={"path": path, "text": with_drive})
+            assert found.json()["places"]["drive"]["line"] == 7  # (after functions:)
         assert (checked["project"], checked["robot_path"], checked["field_path"]) == (
             "project", "robot.yaml", "field.yaml",
         )  # fmt: skip
@@ -567,6 +573,29 @@ def test_the_server_opens_checks_and_changes_a_route_in_place(tmp_path):
             nowhere.status_code == 422
             and nowhere.json()["detail"] == "nowhere isn't a PROS project"
         )
+        # its library: one the project holds, said in the file; one it doesn't hold is refused
+        assert checked["libraries"] == ["lemlib"]
+        lemlib = {"project": "project", "name": "Lem", "library": "lemlib", "robot": "robot.yaml"}
+        lem = (tmp_path / client.post("/api/routes/new", json=lemlib).json()["path"]).read_text()
+        assert "library:" not in lem  # (LemLib's: the default)
+        fblib = client.post("/api/routes/new", json={**lemlib, "name": "FB", "library": "fblib"})
+        assert fblib.status_code == 422
+        assert fblib.json()["detail"] == "project holds no FBLib (it has LemLib)"
+        (tmp_path / "project" / FBLIB_HEADER).parent.mkdir(parents=True)
+        (tmp_path / "project" / FBLIB_HEADER).write_text("#pragma once\n")  # both, now
+        made = client.post("/api/routes/new", json={**lemlib, "name": "FB", "library": "fblib"})
+        assert (
+            "library: fblib   # its motions are FBLib's\n"
+            in (tmp_path / made.json()["path"]).read_text()
+        )
+        default = client.post("/api/routes/new", json={"project": "project", "name": "D"})
+        assert "library:" not in (tmp_path / default.json()["path"]).read_text()  # LemLib's
+        both = client.get("/api/route", params={"path": made.json()["path"]}).json()["check"]
+        assert both["libraries"] == ["lemlib", "fblib"] and both["route"]["library"] == "fblib"
+        listed = client.get("/api/workspace").json()["items"]
+        found = next(i for i in listed if i["kind"] == "project")
+        assert found["libraries"] == ["lemlib", "fblib"]
+        assert found["detail"] == "PROS project with LemLib and FBLib"
 
         # mirrored: a copy beside it
         mirror = {"path": path, "text": text, "axis": "x"}
@@ -961,9 +990,10 @@ def test_each_library_has_its_own_motions_and_words():
         "(move_to_point, move_distance, turn_to_heading, turn_to_point, swing_to_heading, "
         "move_arc, move_boomerang, move_through)"
     ]
-    assert "one of FBLib's motions, and this route's are LemLib's" in problems(
-        "  - {move_boomerang: [0, 0, 0], timeout: 900}\n", "lemlib"
-    )[0]
+    assert (
+        "one of FBLib's motions, and this route's are LemLib's"
+        in problems("  - {move_boomerang: [0, 0, 0], timeout: 900}\n", "lemlib")[0]
+    )
     assert problems("  - {turn_to_heading: 90, timeout: 900, direction: auto}\n") == [
         "steps[0].direction: must be one of: cw, ccw, shortest"
     ]

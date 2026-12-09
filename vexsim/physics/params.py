@@ -49,6 +49,71 @@ def choice_fields(group: str) -> dict[str, tuple[str, ...]]:
     return dict(getattr(PARAM_GROUPS[group], "choices", {}))
 
 
+@dataclass(frozen=True)
+class OverrideParam:
+    """One key ``overrides`` takes: its group and name, what it is when it isn't overridden
+    (the spec's default: for a sensor, its ``default`` noise preset's; None for no limit), the
+    words it can be (for a setting that's a word) and the spec's note on it."""
+
+    group: str
+    name: str
+    default: float | str | None
+    choices: tuple[str, ...] = ()
+    about: str = ""
+
+    @property
+    def key(self) -> str:
+        return f"{self.group}.{self.name}"
+
+
+def _notes(cls: type) -> dict[str, str]:
+    """What the spec's source says of each field (its own class's, or a base's): the comment
+    on its line; or else the comment lines just above it; or else the nearest comment above
+    that names it (one comment on a few fields, ``beam_rays`` in the beam's)."""
+    import inspect
+    import re
+
+    notes: dict[str, str] = {}
+    for spec in reversed(cls.__mro__):
+        try:
+            lines = inspect.getsource(spec).splitlines()
+        except (OSError, TypeError):
+            continue
+        blocks: list[str] = []  # each comment so far, its lines joined
+        above: list[str] = []  # the comment just above this line
+        for line in lines:
+            text = line.strip()
+            if text.startswith("#"):
+                above.append(text.lstrip("# ").strip())
+                continue
+            if above:
+                blocks.append(" ".join(above))
+            found = re.match(r"(\w+)\s*:\s*[\w.\[\], ]+=\s*[^#]*?(?:#\s*(.*))?$", text)
+            if found:
+                name, inline = found.group(1), found.group(2)
+                naming = re.compile(rf"\b{re.escape(name)}\b", re.IGNORECASE)
+                named = next((block for block in reversed(blocks) if naming.search(block)), "")
+                notes[name] = (inline or " ".join(above) or named).strip()
+            above = []
+    return notes
+
+
+def override_catalog() -> list[OverrideParam]:
+    """Every key ``overrides`` takes, group by group: what the app's Overrides form offers."""
+    found = []
+    for group, cls in PARAM_GROUPS.items():
+        defaults = cls()
+        notes = _notes(cls)
+        choices = choice_fields(group)
+        for name in [*scalar_fields(group), *choices]:
+            value = getattr(defaults, name)
+            if isinstance(value, float) and not math.isfinite(value):
+                value = None
+            words = choices.get(name, ())
+            found.append(OverrideParam(group, name, value, words, notes.get(name, "")))
+    return found
+
+
 def config_assumptions(config: Any) -> dict[str, str]:
     """``assumptions`` for a robot config (a RobotConfig), as a run of it uses them."""
     sets = [*config.drivetrain.gearing.values(), *config.mechanisms.values()]

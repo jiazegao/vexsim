@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { PreferencesInfo } from "../src/protocol";
-import { changedFrom, compilerToCheck, draftOf, emptySettings, FIELDS, parallelCompiles, shownValue } from "../src/toolchain";
+import { changedFrom, compilerToCheck, draftOf, emptySettings, FIELDS, parallelCompiles, STEPS, shownValue } from "../src/toolchain";
 
 const VARIABLES = { cxx: "VEXSIM_CXX", lemlib_source: "VEXSIM_LEMLIB_SOURCE", lemlib_version: "VEXSIM_LEMLIB_VERSION", step: "VEXSIM_STEP", pros: "VEXSIM_PROS" };
 
@@ -12,6 +12,11 @@ describe("the Toolchain card", () => {
   it("has a box for each setting the server keeps", () => {
     expect(FIELDS.map((f) => f.key)).toEqual(Object.keys(VARIABLES));
     expect(draftOf(info({ step: "python" }))).toEqual({ ...emptySettings(), step: "python" });
+  });
+
+  it("offers every physics step VEXSIM_STEP takes, the check said to be slow", () => {
+    expect(STEPS.map(([step]) => step)).toEqual(["", "python", "compiled", "check"]);
+    expect(STEPS.find(([step]) => step === "check")?.[1]).toMatch(/compared at every step \(slow/);
   });
 
   it("shows a setting the environment set as it is, with the variable that set it", () => {

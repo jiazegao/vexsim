@@ -11,10 +11,16 @@ import {
   mirroredPart,
   nameProblem,
   newGroup,
+  newOccluder,
   newMechanism,
   newSensor,
   newWheel,
+  occluderMechanismEdits,
   outlineProblem,
+  overrideDefault,
+  overrideLocation,
+  overrideValue,
+  pairEdits,
   PORTS,
   partEdits,
   portMap,
@@ -22,14 +28,17 @@ import {
   readPorts,
   readRatio,
   readSmallMotors,
+  removeMechanismEdits,
   removeWheelEdits,
+  renameMechanismEdits,
   renameWheelEdits,
   sensorName,
   shapeOf,
   shown,
   wheelTypeEdits,
 } from "../design";
-import type { ConfigEdit, PlacedIssue, RobotConfig, WheelConfig } from "../protocol";
+import { api } from "../api";
+import type { ConfigEdit, OverrideParam, PlacedIssue, RobotConfig, WheelConfig } from "../protocol";
 
 type Sensor = NonNullable<RobotConfig["sensors"]>[number];
 type SensorType = Sensor["type"];
@@ -38,6 +47,11 @@ type Act = (make: () => ConfigEdit[]) => Promise<void>;
 
 const set = (location: string, value: unknown): ConfigEdit => ({ location, op: "set", value });
 const remove = (location: string): ConfigEdit => ({ location, op: "remove" });
+/** A number with a default, as the forms write it: the default (or a blank box) is the key left
+ * out, taken away if it says something else; any other value is written. (The robot the
+ * forms show has its defaults filled in, so one that says the default may be written or not.) */
+const orDefault = (location: string, value: number | null, now: number | null | undefined, fallback: number): ConfigEdit[] =>
+  value === null || value === fallback ? ((now ?? fallback) === fallback ? [] : [remove(location)]) : [set(location, value)];
 
 const DRIVE_TYPES: readonly (readonly [RobotConfig["drivetrain"]["type"], string])[] = [
   ["differential", "Tank (differential)"],
@@ -210,6 +224,7 @@ export function DesignPanel(props: {
                 <th title="the way it rolls, degrees counter-clockwise from forward">Heading</th>
                 <th>Type</th>
                 <th title="diameter, inches">⌀</th>
+                <th title="how far it's lowered below the others, inches (a drop-center wheel: 0 to 0.5; blank: not lowered)">Drop</th>
                 {mecanum && <th title="the angle of its rollers on the floor, degrees">Rollers</th>}
                 <th aria-label="Remove" />
               </tr>
@@ -251,6 +266,18 @@ export function DesignPanel(props: {
                     </td>
                     <td>
                       <Num label={`${wheel.name} diameter (in)`} value={wheel.diameter_in} positive act={act} onSet={(v) => [set(`${path}.diameter_in`, v)]} />
+                    </td>
+                    <td>
+                      <Num
+                        label={`${wheel.name} drop (in)`}
+                        value={wheel.drop_in ?? 0}
+                        act={act}
+                        onClear={() => orDefault(`${path}.drop_in`, null, wheel.drop_in, 0)}
+                        onSet={(v) => {
+                          if (v < 0 || v > 0.5) throw new Error(`${wheel.name} drop: a wheel is lowered 0 to 0.5 in.`);
+                          return orDefault(`${path}.drop_in`, v, wheel.drop_in, 0);
+                        }}
+                      />
                     </td>
                     {mecanum && (
                       <td>
@@ -402,14 +429,14 @@ export function DesignPanel(props: {
                       act(() => {
                         const problem = nameProblem(text, Object.keys(robot.mechanisms ?? {}).filter((n) => n !== name));
                         if (problem) throw new Error(`Mechanism ${name}: ${problem}`);
-                        return [{ location: path, op: "rename", value: text }];
+                        return renameMechanismEdits(robot, name, text); // and the occluders that name it
                       })
                     }
                   />
                   <span className="muted small">
                     {mechanism.motors.length} motor{mechanism.motors.length === 1 ? "" : "s"}, output at {Math.round(CARTRIDGE_RPM[mechanism.cartridge] * ratioValue(mechanism.ratio))} rpm
                   </span>
-                  <button type="button" className="ghost small" aria-label={`Remove mechanism ${name}`} title="Take this mechanism away" onClick={() => run(() => [remove(path)])}>
+                  <button type="button" className="ghost small" aria-label={`Remove mechanism ${name}`} title="Take this mechanism away" onClick={() => run(() => removeMechanismEdits(robot, name))}>
                     ×
                   </button>
                 </div>
@@ -474,6 +501,7 @@ export function DesignPanel(props: {
               className={item(`sensors[${i}]`)}
               onFocus={() => pick(sensor.type === "rotation" && sensor.tracking_wheel ? `sensors[${i}].tracking_wheel` : `sensors[${i}]`)}
               onRemove={() => run(() => [remove(`sensors[${i}]`)], () => props.onSelect(null))}
+              robot={robot}
             />
           ))}
           <div className="design-add" data-testid="add-sensor">
@@ -485,6 +513,8 @@ export function DesignPanel(props: {
             ))}
           </div>
         </section>
+
+        <Overrides overrides={robot.overrides ?? {}} issues={props.issues.filter((i) => i.location === "overrides" || i.location.startsWith("overrides."))} className={flag("overrides").trim()} act={act} run={run} />
 
         <section>
           <h3>Ports</h3>
@@ -508,6 +538,162 @@ export function DesignPanel(props: {
         </section>
       </fieldset>
     </div>
+  );
+}
+
+let catalog: Promise<OverrideParam[]> | null = null; // the keys overrides takes: asked for once
+
+/** The robot's overrides: the model's own numbers (and its few word settings) changed for this
+ * robot. Each is written in place under overrides (a calibration's fit writes them too); a key
+ * is picked from those vexsim has, each with its default and what its spec says of it. What
+ * the robot's check finds wrong with them (one alone, or a few together that don't make a
+ * motor) is said here. */
+function Overrides(props: {
+  overrides: Record<string, boolean | number | string>;
+  issues: PlacedIssue[];
+  className: string;
+  act: Act;
+  run: (make: () => ConfigEdit[]) => void;
+}) {
+  const [params, setParams] = useState<OverrideParam[]>([]);
+  const [group, setGroup] = useState("");
+  const [key, setKey] = useState("");
+  const [value, setValue] = useState("");
+  useEffect(() => {
+    let current = true;
+    catalog ??= api.overrideParams().catch((error) => {
+      catalog = null; // asked again next time
+      throw error;
+    });
+    catalog.then((found) => current && setParams(found)).catch(() => {});
+    return () => {
+      current = false;
+    };
+  }, []);
+  const byKey = new Map(params.map((p) => [p.key, p]));
+  const groups = [...new Set(params.map((p) => p.group))];
+  const shownGroup = groups.includes(group) ? group : (groups[0] ?? "");
+  const offered = params.filter((p) => p.group === shownGroup && !Object.hasOwn(props.overrides, p.key));
+  const picked = offered.find((p) => p.key === key) ?? offered[0] ?? null;
+  // a word setting's word: the one picked, if it's one of this parameter's (else its first)
+  const word = picked?.choices?.length ? (picked.choices.includes(value) ? value : picked.choices[0]) : null;
+  const written = Object.entries(props.overrides);
+  const add = () =>
+    props.act(() => {
+      if (!picked) throw new Error("Pick a parameter to override.");
+      return [set(overrideLocation(picked.key), overrideValue(picked, word ?? value))];
+    }).then(() => setValue(""), () => {});
+  return (
+    <section className={props.className || undefined} data-testid="overrides">
+      <h3>Overrides</h3>
+      <p className="muted small">The model's own numbers changed for this robot: what a calibration fits, or what you've measured. A sensor's apply over each sensor's noise preset.</p>
+      {written.length === 0 && <p className="muted small">None: every number is vexsim's.</p>}
+      {written.map(([name, now]) => {
+        const param = byKey.get(name);
+        const location = overrideLocation(name);
+        return (
+          <div key={name} className="design-row design-override" title={param?.about || undefined} data-testid={`override-${name}`}>
+            <code className="design-label" title={name}>
+              {name}
+            </code>
+            <span className="design-values">
+              {param?.choices?.length ? (
+                <select value={String(now)} onChange={(e) => props.run(() => [set(location, e.target.value)])} aria-label={`${name} (override)`}>
+                  {[...new Set([String(now), ...param.choices])].map((word) => (
+                    <option key={word} value={word}>
+                      {word}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <Entry value={String(now)} label={`${name} (override)`} numeric onCommit={(text) => props.act(() => [set(location, param ? overrideValue(param, text) : Number.isFinite(Number(text)) && text.trim() ? Number(text) : text)])} />
+              )}
+              {param && <span className="muted small">vexsim's: {overrideDefault(param)}</span>}
+            </span>
+            <button type="button" className="ghost small" aria-label={`Remove override ${name}`} title="Take this override out: vexsim's value again" onClick={() => props.run(() => [remove(location)])}>
+              ×
+            </button>
+          </div>
+        );
+      })}
+      {props.issues.length > 0 && (
+        <ul className="design-issues small" data-testid="override-issues">
+          {props.issues.map((issue, i) => (
+            <li key={i} className={issue.severity === "error" ? "bad" : "warning-text"}>
+              {issue.location.replace(/^overrides\.?/, "") || "overrides"}: {issue.message}
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="design-add design-override-add">
+        <select
+          value={shownGroup}
+          onChange={(e) => {
+            setGroup(e.target.value);
+            setKey("");
+            setValue(""); // what was typed for another parameter isn't this one's
+          }}
+          aria-label="Override: the group"
+          data-testid="override-group"
+        >
+          {groups.map((g) => (
+            <option key={g} value={g}>
+              {g}
+            </option>
+          ))}
+        </select>
+        <select
+          value={picked?.key ?? ""}
+          onChange={(e) => {
+            setKey(e.target.value);
+            setValue("");
+          }}
+          aria-label="Override: the parameter"
+          data-testid="override-param"
+        >
+          {offered.length === 0 && <option value="">{params.length ? "each is overridden already" : "loading…"}</option>}
+          {offered.map((p) => (
+            <option key={p.key} value={p.key} title={p.about}>
+              {p.name}
+            </option>
+          ))}
+        </select>
+        {picked?.choices?.length ? (
+          <select value={word ?? picked.choices[0]} onChange={(e) => setValue(e.target.value)} aria-label="Override: its value" data-testid="override-value">
+            {picked.choices.map((word) => (
+              <option key={word} value={word}>
+                {word}
+              </option>
+            ))}
+          </select>
+        ) : (
+          <input
+            className="num"
+            value={value}
+            onChange={(e) => setValue(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                add();
+              }
+            }}
+            placeholder={picked ? overrideDefault(picked) : ""}
+            inputMode="decimal"
+            aria-label="Override: its value"
+            data-testid="override-value"
+          />
+        )}
+        <button type="button" className="small" disabled={!picked} onClick={add} data-testid="override-add">
+          Override
+        </button>
+      </div>
+      {picked && (
+        <p className="muted small" data-testid="override-about">
+          {picked.key}: vexsim's is {overrideDefault(picked)}
+          {picked.about ? `. ${picked.about}` : ""}
+        </p>
+      )}
+    </section>
   );
 }
 
@@ -766,6 +952,7 @@ function SensorItem(props: {
   className: string;
   onFocus: () => void;
   onRemove: () => void;
+  robot: RobotConfig; // its mechanisms, for an occluder to wait for
 }) {
   const { sensor, act } = props;
   const path = `sensors[${props.index}]`;
@@ -871,6 +1058,7 @@ function SensorItem(props: {
               onSet={(v) => [set(`${path}.height_in`, v)]}
             />
           </Row>
+          <DistanceModel sensor={sensor} path={path} robot={props.robot} act={act} run={props.run} />
         </>
       )}
       {sensor.type === "gps" && (
@@ -887,6 +1075,201 @@ function SensorItem(props: {
         </select>
       </Row>
     </div>
+  );
+}
+
+type Distance = Extract<Sensor, { type: "distance" }>;
+
+/** A distance sensor's readings beyond what the field gives (phases 25.1 to 25.9): its own bias,
+ * walls met at a glancing angle read short, its object sizes, episodes of something in front of
+ * it, and the robot's own parts in front of it while a mechanism is in a range. Each left out
+ * is its default (none, or the model's own). */
+function DistanceModel(props: { sensor: Distance; path: string; robot: RobotConfig; act: Act; run: (make: () => ConfigEdit[]) => void }) {
+  const { sensor, path, act } = props;
+  const occlusion = sensor.occlusion ?? null;
+  const occluders = sensor.occluders ?? [];
+  const mechanisms = Object.keys(props.robot.mechanisms ?? {});
+  const fractions = (a: number, b: number) => (a < 0 || a > 1 || b < 0 || b > 1 ? "each is a fraction, 0 to 1" : null);
+  const ordered = (a: number, b: number) => fractions(a, b) ?? (a > b ? "the lowest first" : null);
+  const given = !!occlusion || occluders.length > 0 || !!sensor.glancing_short || (sensor.size_gain ?? 1) !== 1 || !!sensor.scale || !!sensor.offset_in;
+  return (
+    <details className="design-more" open={given} data-testid="distance-model">
+      <summary className="small">What it reads besides the field{given ? "" : ": nothing (the defaults)"}</summary>
+      <Row label="Scale" title="Its own bias: it reads (1 + scale) × the distance, plus the offset (between -0.5 and 0.5; blank or 0: none)">
+        <Num
+          label="Distance sensor scale"
+          value={sensor.scale ?? 0}
+          act={act}
+          onClear={() => orDefault(`${path}.scale`, null, sensor.scale, 0)}
+          onSet={(v) => {
+            if (!(v > -0.5 && v < 0.5)) throw new Error("A distance sensor's scale is between -0.5 and 0.5.");
+            return orDefault(`${path}.scale`, v, sensor.scale, 0);
+          }}
+        />
+      </Row>
+      <Row label="Offset" unit="in" title="Its own bias: inches it adds to every reading (-12 to 12; blank or 0: none)">
+        <Num
+          label="Distance sensor offset (in)"
+          value={sensor.offset_in ?? 0}
+          act={act}
+          onClear={() => orDefault(`${path}.offset_in`, null, sensor.offset_in, 0)}
+          onSet={(v) => {
+            if (!(v >= -12 && v <= 12)) throw new Error("A distance sensor's offset is -12 to 12 in.");
+            return orDefault(`${path}.offset_in`, v, sensor.offset_in, 0);
+          }}
+        />
+      </Row>
+      <Row label="Size gain" title="Its object sizes against the other sensors', for the same target (blank or 1: the same)">
+        <Num
+          label="Distance sensor size gain"
+          value={sensor.size_gain ?? 1}
+          positive
+          act={act}
+          onClear={() => orDefault(`${path}.size_gain`, null, sensor.size_gain, 1)}
+          onSet={(v) => orDefault(`${path}.size_gain`, v, sensor.size_gain, 1)}
+        />
+      </Row>
+      <Row label="Glancing" title="The chances a wall met 35 to 45, and 45 to 50, degrees off square reads short (two fractions; blank: never)">
+        <Entry
+          value={sensor.glancing_short ? sensor.glancing_short.map(shown).join(", ") : ""}
+          label="Distance sensor glancing walls read short (two chances, 0 to 1)"
+          placeholder="never"
+          onCommit={(text) => act(() => pairEdits(`${path}.glancing_short`, text, sensor.glancing_short, null, "Glancing walls read short", fractions))}
+        />
+      </Row>
+      <Row label="Occlusion" title="Episodes in which something that isn't on the field stands in front of it: the share of its samples in them (0 to under 1; blank: none)">
+        <Num
+          label="Distance sensor occlusion share"
+          value={occlusion?.share ?? null}
+          placeholder="none"
+          act={act}
+          onClear={() => (occlusion ? [remove(`${path}.occlusion`)] : [])}
+          onSet={(v) => {
+            if (!(v >= 0 && v < 1)) throw new Error("The share of a distance sensor's samples occluded is 0 to under 1.");
+            return [set(`${path}.occlusion.share`, v)];
+          }}
+        />
+      </Row>
+      {occlusion && (
+        <>
+          <Row label="Episodes" unit="samples" title="How many samples an episode lasts, on average (blank: 30)">
+            <Num
+              label="Occlusion episode length (samples)"
+              value={occlusion.samples ?? 30}
+              positive
+              act={act}
+              onClear={() => orDefault(`${path}.occlusion.samples`, null, occlusion.samples, 30)}
+              onSet={(v) => orDefault(`${path}.occlusion.samples`, v, occlusion.samples, 30)}
+            />
+          </Row>
+          <Row label="Reads" title="An episode reads short: a fraction of what it would have read, drawn from this range (lowest, highest; blank: 0.15, 0.95)">
+            <Entry
+              value={(occlusion.fraction ?? [0.15, 0.95]).map(shown).join(", ")}
+              label="Occlusion reads this fraction of the distance (lowest, highest)"
+              onCommit={(text) => act(() => pairEdits(`${path}.occlusion.fraction`, text, occlusion.fraction, [0.15, 0.95], "An occlusion's fractions", ordered))}
+            />
+          </Row>
+        </>
+      )}
+      <h4>Occluders</h4>
+      {occluders.length === 0 && <p className="muted small">The robot's own parts in front of it: a lift, a claw, while a mechanism is in a range of angles.</p>}
+      {occluders.map((occluder, j) => {
+        const at = `${path}.occluders[${j}]`;
+        const entries = Object.entries(occluder.when ?? {});
+        const free = mechanisms.filter((m) => !Object.hasOwn(occluder.when ?? {}, m));
+        const what = `Occluder ${j + 1}`;
+        return (
+          <div key={j} className="design-occluder" data-testid={`occluder-${j}`}>
+            <div className="design-item-head">
+              <span className="small">{what}</span>
+              <button type="button" className="ghost small" aria-label={`Remove occluder ${j + 1}`} title="Take this occluder out" onClick={() => props.run(() => [remove(at)])}>
+                ×
+              </button>
+            </div>
+            {entries.map(([name, range]) => (
+              <Row key={name} label="While" unit="°" title="While this mechanism's output is in this range of angles (degrees from where it starts: lowest, highest)">
+                <select value={name} onChange={(e) => props.run(() => occluderMechanismEdits(at, occluder.when, name, e.target.value))} aria-label={`${what} waits for (mechanism)`}>
+                  {[name, ...free].map((m) => (
+                    <option key={m} value={m}>
+                      {m}
+                    </option>
+                  ))}
+                </select>
+                <Entry
+                  value={range.map(shown).join(", ")}
+                  label={`${what} ${name} range (degrees, lowest, highest)`}
+                  numeric
+                  onCommit={(text) =>
+                    act(() => {
+                      if (!text.trim()) throw new Error(`${what}'s ${name} range: two angles, lowest and highest (to stop waiting for ${name}, ×).`);
+                      return pairEdits(`${at}.when.${name}`, text, range, null, `${what}'s ${name} range`, (a, b) => (a > b ? "the lowest first" : null));
+                    })
+                  }
+                />
+                {entries.length > 1 && (
+                  <button type="button" className="ghost small" aria-label={`${what} stops waiting for ${name}`} title="Not this mechanism" onClick={() => props.run(() => [remove(`${at}.when.${name}`)])}>
+                    ×
+                  </button>
+                )}
+              </Row>
+            ))}
+            {free.length > 0 && (
+              <Row label="">
+                <button type="button" className="ghost small" onClick={() => props.run(() => [set(`${at}.when.${free[0]}`, [0, 90])])} title="It's there only while another mechanism is in a range too" data-testid={`occluder-${j}-and`}>
+                  And while {free[0]}…
+                </button>
+              </Row>
+            )}
+            <Row label="Reads" unit="mm">
+              <Num label={`${what} reads (mm)`} value={occluder.mm} positive act={act} onSet={(v) => [set(`${at}.mm`, v)]} />
+            </Row>
+            <Row label="Size" title="The object size it reports, drawn between the two (smallest, largest; each -1 to 400; blank: 400, 400)">
+              <Entry
+                value={(occluder.size ?? [400, 400]).map(shown).join(", ")}
+                label={`${what} object size (smallest, largest)`}
+                onCommit={(text) =>
+                  act(() =>
+                    pairEdits(`${at}.size`, text, occluder.size, [400, 400], `${what}'s object size`, (a, b) =>
+                      !Number.isInteger(a) || !Number.isInteger(b) || a < -1 || b > 400 ? "two whole numbers, -1 to 400" : a > b ? "the smallest first" : null,
+                    ),
+                  )
+                }
+              />
+            </Row>
+            <Row label="Confidence" title="The confidence it reports (0 to 63; blank: the sensor's own)">
+              <Num
+                label={`${what} confidence`}
+                value={occluder.confidence ?? null}
+                placeholder="the sensor's"
+                act={act}
+                onClear={() => (occluder.confidence == null ? [] : [remove(`${at}.confidence`)])}
+                onSet={(v) => {
+                  if (!Number.isInteger(v) || v < 0 || v > 63) throw new Error(`${what}'s confidence is a whole number, 0 to 63.`);
+                  return [set(`${at}.confidence`, v)];
+                }}
+              />
+            </Row>
+          </div>
+        );
+      })}
+      <div className="design-add">
+        <button
+          type="button"
+          className="small"
+          disabled={!mechanisms.length}
+          title={mechanisms.length ? "A part of the robot in front of the sensor while a mechanism is in a range" : "The robot has no mechanism for an occluder to wait for"}
+          onClick={() =>
+            props.run(() => {
+              const made = newOccluder(props.robot);
+              return made ? [{ location: `${path}.occluders`, op: "add", value: made }] : [];
+            })
+          }
+          data-testid="add-occluder"
+        >
+          Add an occluder
+        </button>
+      </div>
+    </details>
   );
 }
 

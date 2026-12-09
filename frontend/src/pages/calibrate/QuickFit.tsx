@@ -6,11 +6,12 @@ import { JobStatus, ProblemBox, ResultList } from "../../components/JobPanel";
 import { LineChart } from "../../components/LineChart";
 import { isActive, latest, useJob } from "../../jobs";
 import { fixed } from "../../pose";
-import type { CalibrationResult, FitParameter, FittedDrive, ResultAbout, RoutinePlan, RunProblem, RunRecord, WorkspaceInfo } from "../../protocol";
+import type { CalibrationResult, FitParameter, FittedDrive, ResultAbout, RoutinePlan, RunProblem, RunRecord, WorkspaceInfo, WorkspaceItem } from "../../protocol";
 import { when } from "../../recording";
 import { runFileLabel } from "../../runfiles";
 import { CardImport } from "./CardImport";
-import { RunLogPicker } from "./RunLogPicker";
+import { DriveToRoute } from "./DriveToRoute";
+import { RunLogPicker } from "../../components/RunLogPicker";
 import { WorkersField } from "./WorkersField";
 
 /** The quick fit, from one run (`vexsim calibration-routine` and `vexsim calibrate ROBOT LOG`):
@@ -27,6 +28,7 @@ export function QuickFit(props: {
   onApply: (robot: string, values: Record<string, number>) => Promise<void>;
   onRescan: () => void;
   runs: RunRecord[]; // the recorded runs, as the app lists them
+  onDriveToRoute: (route: string, values: Record<string, number>) => void; // the fitted drive model, into a route
 }) {
   const items = props.workspace?.items ?? [];
   const robots = useMemo(() => items.filter((i) => i.kind === "robot" && !i.problem), [items]);
@@ -315,7 +317,7 @@ export function QuickFit(props: {
             <ProblemBox problem={problem} />
             {job.job && job.job.state !== "succeeded" && <JobStatus job={job.job} onCancel={job.cancel} />}
           </section>
-          {shown && <CalibrationView result={shown} onApply={props.onApply} />}
+          {shown && <CalibrationView result={shown} onApply={props.onApply} routes={items.filter((i) => i.kind === "route")} onDriveToRoute={props.onDriveToRoute} />}
         </div>
         <aside className="page-side card">
           <h2>Calibrations</h2>
@@ -335,7 +337,12 @@ export function QuickFit(props: {
   );
 }
 
-function CalibrationView(props: { result: CalibrationResult; onApply: (robot: string, values: Record<string, number>) => Promise<void> }) {
+function CalibrationView(props: {
+  result: CalibrationResult;
+  onApply: (robot: string, values: Record<string, number>) => Promise<void>;
+  routes: WorkspaceItem[]; // the workspace's, for the fitted drive model to go in
+  onDriveToRoute: (route: string, values: Record<string, number>) => void;
+}) {
   const { result } = props;
   const charts = useMemo(() => calibrationCharts(result), [result]);
   const [applying, setApplying] = useState(false);
@@ -440,7 +447,7 @@ function CalibrationView(props: { result: CalibrationResult; onApply: (robot: st
           <span className="muted small">Opens the robot's config with them under overrides, to look over and save.</span>
         </div>
       )}
-      {result.drive && <DriveFit drive={result.drive} />}
+      {result.drive && <DriveFit drive={result.drive} routes={props.routes} onWrite={props.onDriveToRoute} />}
       <div className="charts" data-testid="calibration-charts">
         {charts.map((c) => (
           <LineChart key={c.id} title={c.title} unit={c.unit} x={c.x} xUnit="s" series={c.series} digits={c.digits} sync="calibration" height={150} />
@@ -452,7 +459,7 @@ function CalibrationView(props: { result: CalibrationResult; onApply: (robot: st
 
 /** The model of the drive fitted to the log, for vexsim's own motions (its arcs and RAMSETE
  * paths, PLAN.md 13.4): the line a route's drive: section takes, to copy. */
-function DriveFit(props: { drive: FittedDrive }) {
+function DriveFit(props: { drive: FittedDrive; routes: WorkspaceItem[]; onWrite: (route: string, values: Record<string, number>) => void }) {
   const { drive } = props;
   const [copied, setCopied] = useState(false);
   const copy = async () => {
@@ -479,6 +486,7 @@ function DriveFit(props: { drive: FittedDrive }) {
           {copied ? "Copied" : "Copy"}
         </button>
       </div>
+      <DriveToRoute section={drive.section} routes={props.routes} onWrite={props.onWrite} />
     </div>
   );
 }

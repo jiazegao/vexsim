@@ -37,10 +37,11 @@ import type {
   NewFieldRequest,
   NewRobot,
   NewRobotRequest,
-  NewScenarioRequest,
   NewRoute,
   NewRouteRequest,
+  NewScenarioRequest,
   NothingToPlay,
+  OverrideParam,
   PassMarks,
   Preferences,
   PreferencesInfo,
@@ -254,6 +255,7 @@ export const api = {
   calibrationSetup: (robot: string) => orProblem<CalibrationSetup>(`/api/calibrate/parameters?robot=${encodeURIComponent(robot)}`, { method: "GET" }),
   routine: (robot: string, project: string, write = false) => orProblem<RoutinePlan>("/api/calibrate/routine", post({ robot, project, write })),
   setOverrides: (text: string, values: Record<string, number>) => request<ConfigPatched>("/api/config/overrides", post({ text, values })),
+  overrideParams: () => request<OverrideParam[]>("/api/overrides"),
   configurations: () => request<RunConfigurations>("/api/configurations"),
   /** This computer's settings for builds and runs (the compiler, LemLib, the physics step, the
    * PROS CLI): as saved, and those an environment variable set before vexsim started. */

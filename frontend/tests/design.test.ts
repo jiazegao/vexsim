@@ -31,7 +31,17 @@ import {
   readRatio,
   readSmallMotors,
   rectBetween,
+  newOccluder,
+  occluderMechanismEdits,
+  overrideDefault,
+  overrideLocation,
+  overrideValue,
+  occludersOf,
+  pairEdits,
+  readPair,
+  removeMechanismEdits,
   removeWheelEdits,
+  renameMechanismEdits,
   renameWheelEdits,
   reshaped,
   robotFolder,
@@ -184,6 +194,87 @@ describe("motors and sensors", () => {
     // a forward tracking wheel is there: the next one rolls sideways
     expect(newSensor(TANK, "rotation")).toEqual({ type: "rotation", port: 7, tracking_wheel: { pos_in: [-2, 0], heading_deg: 90, diameter_in: 2 } });
     expect(newSensor({ ...TANK, sensors: [] }, "rotation").tracking_wheel).toEqual({ pos_in: [0, -1.5], heading_deg: 0, diameter_in: 2 });
+  });
+
+  it("keep the occluders' mechanisms as a mechanism is renamed, and keep one they wait for", () => {
+    // a lift in front of the front sensor while it's up, and a claw with it in front of the back one
+    const lifted: RobotConfig = {
+      ...TANK,
+      mechanisms: { lift: { motors: [9], cartridge: "red" }, claw: { motors: [10], cartridge: "green" }, intake: { motors: [5], cartridge: "green" } },
+      sensors: [
+        { type: "imu", port: 6 },
+        { type: "distance", port: 2, pos_in: [7, 0], occluders: [{ when: { lift: [180, 714] }, mm: 140 }] },
+        { type: "distance", port: 4, pos_in: [-7, 0], heading_deg: 180, occluders: [{ when: { claw: [0, 30] }, mm: 60 }, { when: { claw: [30, 90], lift: [0, 90] }, mm: 90 }] },
+      ],
+    };
+    expect(occludersOf(lifted, "lift")).toEqual([
+      { sensor: 1, port: 2, occluder: 0 },
+      { sensor: 2, port: 4, occluder: 1 },
+    ]);
+    expect(renameMechanismEdits(lifted, "lift", "arm")).toEqual([
+      { location: "mechanisms.lift", op: "rename", value: "arm" },
+      { location: "sensors[1].occluders[0].when.lift", op: "rename", value: "arm" },
+      { location: "sensors[2].occluders[1].when.lift", op: "rename", value: "arm" },
+    ]);
+    expect(renameMechanismEdits(lifted, "intake", "rollers")).toEqual([{ location: "mechanisms.intake", op: "rename", value: "rollers" }]);
+    // one nothing waits for goes; one an occluder waits for stays, and the message says which
+    expect(removeMechanismEdits(lifted, "intake")).toEqual([{ location: "mechanisms.intake", op: "remove" }]);
+    expect(() => removeMechanismEdits(lifted, "claw")).toThrow(
+      "Mechanism claw can't go yet: the distance sensor on port 4's occluders 1 and 2 are there while claw is in their range. First take out the ones that wait for claw alone (or give them another mechanism), and claw out of what the others wait for (× beside it).",
+    );
+    // one that waits for another mechanism too: this one taken out of what it waits for
+    const both: RobotConfig = {
+      ...lifted,
+      sensors: [{ type: "distance", port: 4, pos_in: [-7, 0], heading_deg: 180, occluders: [{ when: { claw: [30, 90], lift: [0, 90] }, mm: 90 }] }],
+    };
+    expect(() => removeMechanismEdits(both, "lift")).toThrow(
+      "Mechanism lift can't go yet: the distance sensor on port 4's occluder 1 is there while lift is in its range. First take lift out of what it waits for (× beside lift in the sensor's form).",
+    );
+    expect(() => removeMechanismEdits({ ...lifted, sensors: lifted.sensors!.slice(0, 2) }, "lift")).toThrow(
+      "Mechanism lift can't go yet: the distance sensor on port 2's occluder 1 is there while lift is in its range. Take that occluder out, or give it another mechanism, first.",
+    );
+    expect(() => removeMechanismEdits(lifted, "lift")).toThrow("the distance sensor on port 2's occluder 1 and the distance sensor on port 4's occluder 2 are there while lift is in their range");
+  });
+
+  it("write a distance sensor's pairs as typed, and leave a default out", () => {
+    expect(readPair("0.1, 0.25")).toEqual([0.1, 0.25]);
+    expect(readPair("-1 400")).toEqual([-1, 400]);
+    expect(readPair("0.1")).toBeNull();
+    expect(readPair("a, b")).toBeNull();
+    const fractions = (a: number, b: number) => (a < 0 || b > 1 || a > b ? "two fractions, the lower first" : null);
+    const at = "sensors[1].occlusion.fraction";
+    expect(pairEdits(at, "0.2, 0.8", [0.15, 0.95], [0.15, 0.95], "Reads", fractions)).toEqual([{ location: at, op: "set", value: [0.2, 0.8] }]);
+    expect(pairEdits(at, "0.15, 0.95", [0.15, 0.95], [0.15, 0.95], "Reads", fractions)).toEqual([]); // the default: left out
+    expect(pairEdits(at, "0.15, 0.95", [0.2, 0.8], [0.15, 0.95], "Reads", fractions)).toEqual([{ location: at, op: "remove" }]);
+    expect(pairEdits(at, "", [0.2, 0.8], [0.15, 0.95], "Reads", fractions)).toEqual([{ location: at, op: "remove" }]);
+    expect(() => pairEdits(at, "0.8, 0.2", null, [0.15, 0.95], "Reads", fractions)).toThrow("Reads: two fractions, the lower first.");
+    expect(() => pairEdits(at, "0.8", null, [0.15, 0.95], "Reads", fractions)).toThrow('Reads: "0.8" isn\'t two numbers.');
+    // none by default (glancing walls never read short): blank takes it away, if it's there
+    expect(pairEdits("g", "", null, null, "Glancing", fractions)).toEqual([]);
+    expect(pairEdits("g", "", [0, 0.23], null, "Glancing", fractions)).toEqual([{ location: "g", op: "remove" }]);
+  });
+
+  it("write an override where its dotted key is, a number or one of its words", () => {
+    expect(overrideLocation("motor.free_current_a")).toBe('overrides["motor.free_current_a"]');
+    const current = { key: "motor.free_current_a", choices: [] };
+    const zero = { key: "motor.zero_voltage", choices: ["brake_mode", "no_hold", "short", "coast"] };
+    expect(overrideValue(current, " 0.2 ")).toBe(0.2);
+    expect(() => overrideValue(current, "fast")).toThrow('motor.free_current_a is a number: "fast" isn\'t one.');
+    expect(() => overrideValue(current, "")).toThrow("is a number");
+    expect(overrideValue(zero, "no_hold")).toBe("no_hold");
+    expect(() => overrideValue(zero, "off")).toThrow("motor.zero_voltage is one of brake_mode, no_hold, short, coast.");
+    expect(overrideDefault({ default: 0.15 })).toBe("0.15");
+    expect(overrideDefault({ default: "brake_mode" })).toBe("brake_mode");
+    expect(overrideDefault({ default: null })).toBe("none (no limit)");
+  });
+
+  it("give a new occluder the robot's first mechanism, and another one in its place", () => {
+    expect(newOccluder(TANK)).toEqual({ when: { intake: [0, 90] }, mm: 100 });
+    expect(newOccluder({ ...TANK, mechanisms: {} })).toBeNull();
+    const when = { lift: [180, 714], claw: [0, 30] };
+    expect(occluderMechanismEdits("sensors[1].occluders[0]", when, "lift", "arm")).toEqual([{ location: "sensors[1].occluders[0].when.lift", op: "rename", value: "arm" }]);
+    expect(occluderMechanismEdits("sensors[1].occluders[0]", when, "lift", "lift")).toEqual([]);
+    expect(() => occluderMechanismEdits("sensors[1].occluders[0]", when, "lift", "claw")).toThrow("That occluder waits for claw already.");
   });
 
   it("keep the motor groups' wheels as the wheels are renamed and taken away", () => {

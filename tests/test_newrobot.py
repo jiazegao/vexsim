@@ -197,3 +197,29 @@ def test_the_server_makes_robots_and_changes_them_as_the_design_view_does(tmp_pa
         assert client.post("/api/config/patch", json=words).status_code == 422  # no op: numbers
         no_preset = client.post("/api/config/drive", json={"text": text, "preset": "tank8"})
         assert no_preset.status_code == 422 and "no drive preset" in no_preset.json()["detail"]
+
+        # overrides: every key they take, its default and its words; a word and a number written
+        # in place, where the check finds a motor's numbers that don't make a motor
+        params = {p["key"]: p for p in client.get("/api/overrides").json()}
+        assert len(params) == 132 and params["motor.free_current_a"]["default"] == 0.15
+        words = ["brake_mode", "no_hold", "short", "coast"]
+        assert params["motor.zero_voltage"]["choices"] == words
+        assert params["motor.max_drive_v"]["default"] is None  # no limit
+        assert params["sensor.distance.beam"]["about"].startswith("The beam (phase 25.5)")
+        # a comment above a few fields is theirs where it names them, and no one else's
+        assert params["sensor.distance.beam_rays"]["about"].startswith("The beam (phase 25.5)")
+        assert "HOLD_TARGET" in params["motor.hold_target"]["about"]
+        assert params["thermal.ambient_c"]["about"] == ""
+        overrides = [
+            {"location": 'overrides["motor.zero_voltage"]', "op": "set", "value": "no_hold"},
+            {"location": 'overrides["motor.free_current_a"]', "op": "set", "value": 9},
+        ]
+        written = client.post(
+            "/api/config/patch", json={**request, "text": patched["text"], "edits": overrides}
+        ).json()
+        assert written["check"]["robot"]["overrides"] == {
+            "motor.zero_voltage": "no_hold", "motor.free_current_a": 9,
+        }  # fmt: skip
+        assert [(i["location"], i["message"]) for i in written["check"]["issues"]] == [
+            ("overrides.motor.*", "motor.free_current_a must be below natural_stall_current_a")
+        ]

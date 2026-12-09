@@ -103,6 +103,7 @@ from vexsim.ui.protocol.configs import (
     NewRobot,
     NewRobotRequest,
     NewScenarioRequest,
+    OverrideParam,
     PlacedIssue,
     TextSpan,
 )
@@ -421,6 +422,7 @@ __all__ = [
     "NewScenarioRequest",
     "ConfigDriveRequest",
     "ConfigOverridesRequest",
+    "OverrideParam",
     "MotorCurve",
     "MotorCurves",
     "DriftRun",

@@ -50,7 +50,7 @@ def test_each_setting_is_checked_as_its_saved(tmp_path):
         ({"lemlib_source": str(tmp_path)}, "isn't a LemLib checkout"),
         ({"lemlib_source": "LemLib"}, "isn't a folder's full path"),
         ({"lemlib_version": "latest"}, "LemLib version: latest isn't a version"),
-        ({"step": "check"}, "Physics step: one of python, compiled, or automatic"),
+        ({"step": "fast"}, "Physics step: one of python, compiled, check, or automatic"),
         ({"jobs": "4"}, "there's no setting jobs"),
     ):
         with pytest.raises(PreferenceError, match=why.replace("+", r"\+")):
@@ -124,9 +124,14 @@ def test_the_server_reads_and_saves_the_settings_for_its_builds_and_runs(client,
     refused = client.put("/api/preferences", json={**wanted, "cxx": "g++ && echo hi"}).json()
     assert "Compiler: g++ && echo hi isn't a program on PATH" in refused["problem"]
     assert refused["saved"] == saved["saved"]  # as it was
-    wrong = client.put("/api/preferences", json={"step": "check"})
-    assert wrong.status_code == 422  # (the developers' step stays the terminal's)
+    wrong = client.put("/api/preferences", json={"step": "fast"})
+    assert wrong.status_code == 422  # not a step
     assert client.get("/api/preferences").json()["saved"] == saved["saved"]
+    # both steps, compared at every step (slow, to diagnose the physics): a setting like any other
+    both = client.put("/api/preferences", json={**wanted, "step": "check"}).json()
+    assert both["problem"] is None and both["saved"]["step"] == "check"
+    assert os.environ["VEXSIM_STEP"] == "check"
+    client.put("/api/preferences", json=wanted)
     client.put("/api/preferences", json={})
     assert "VEXSIM_STEP" not in os.environ and "VEXSIM_LEMLIB_SOURCE" not in os.environ
     # saved by another vexsim since (one open on another folder): a look reads them again

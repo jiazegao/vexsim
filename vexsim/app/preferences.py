@@ -33,7 +33,8 @@ VARIABLES: dict[str, str] = {
     "step": "VEXSIM_STEP",  # the physics step (vexsim.physics.compiled)
     "pros": "VEXSIM_PROS",  # the PROS CLI collecting over USB runs (calibration/session.py)
 }
-STEPS = ("python", "compiled")  # ("check", both at once, is for vexsim's own tests)
+# check: both, compared at every step (vexsim.physics.compiled.modes): slow, for diagnosis
+STEPS = ("python", "compiled", "check")
 _VERSION = re.compile(r"\d+\.\d+\.\d+(?:[-+.][0-9A-Za-z.]+)?")
 
 

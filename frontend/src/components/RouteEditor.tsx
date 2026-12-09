@@ -6,7 +6,7 @@ import { saveFile } from "../host";
 import { isActive, useJob } from "../jobs";
 import type { NotRouteFunctionInfo, RouteCheck, RouteDriveInfo, RouteEdit, RouteFile, RouteFunctionInfo, RouteParamInfo, RouteRun, RoutesExport, RouteStepData, TextSpan, WorkspaceInfo } from "../protocol";
 import type { Dragged, LemPose, Library, Motion, Planned, Point, StepValue } from "../route";
-import { ahead, bearing, copiedSteps, copySteps, describe, dropEdit, infoOf, isOwn, LIBRARY_TITLE, motionInfo, newStep, optionDefault, plan, pointsOf, relativePath, stepValue, withDrag } from "../route";
+import { ahead, bearing, copiedSteps, copySteps, describe, dropEdit, infoOf, isOwn, LIBRARY_TITLE, librarySwitched, motionInfo, newStep, optionDefault, plan, pointsOf, relativePath, stepValue, withDrag } from "../route";
 import { GAVE_UP, planText, runFileName, runJson, runRows, runSummary } from "../routerun";
 import type { Noise } from "../runform";
 import { NOISE } from "../runform";
@@ -36,6 +36,10 @@ interface Checked {
  * changes and as simulated a moment later. The YAML stays the route: every change here is
  * written into it in place (comments and all), it has a YAML view, and Undo covers both;
  * nothing is written to the file until Save (Ctrl+S). */
+/** What a page asks a route's maker to write in: a fitted drive model's numbers, into its
+ * drive: section (each a new request, by id). */
+export type RouteRequest = { id: number; drive: Record<string, number> };
+
 export function RouteEditor(props: {
   path: string;
   active: boolean;
@@ -48,6 +52,7 @@ export function RouteEditor(props: {
   onWatch: (path: string) => void; // run it on the Simulate page
   onOpen: (path: string) => void; // a route made from this one (a mirrored copy)
   unsavedRoutes: readonly string[]; // routes with changes not saved, in their tabs (an export reads the files)
+  request?: RouteRequest | null; // a fitted drive model to write in
 }) {
   const { path } = props;
   const [file, setFile] = useState<RouteFile | null>(null);
@@ -77,7 +82,9 @@ export function RouteEditor(props: {
   const queue = useRef<Promise<unknown>>(Promise.resolve()); // changes, one after another
   const runFor = useRef<string | null>(null);
 
+  const checkRef = useRef<Checked | null>(null); // the latest check, for a queued change
   const take = useCallback((forText: string, result: RouteCheck) => {
+    checkRef.current = { text: forText, result };
     setChecked({ text: forText, result });
     if (result.route) setShown(result);
   }, []);
@@ -178,19 +185,22 @@ export function RouteEditor(props: {
   }, [selected, steps.length]);
 
   /** A change the server writes into the text: made after the ones before it, on the text
-   * they left. Rejects, having said why, if it can't be made. */
-  const change = (edits: RouteEdit[], done: string | null = null): Promise<void> => {
+   * they left. Rejects, having said why, if it can't be made. `done`: what the notice says
+   * after (worked out from the check before and after it, where it's a function). */
+  const change = (edits: RouteEdit[], done: string | null | ((before: RouteCheck | null, after: RouteCheck) => string | null) = null): Promise<void> => {
     const made = queue.current.then(async () => {
       if (!file) throw new Error("not loaded");
       try {
         const base = textRef.current;
+        const before = checkRef.current;
         const patched = await api.patchRoute(path, base, edits);
         if (textRef.current !== base) throw new Error("The text changed while that was being written: make the change again.");
         textRef.current = patched.text;
         editor.current?.replace(patched.text);
         setText(patched.text);
         take(patched.text, patched.check);
-        setNotice(done ? { bad: false, text: done } : null);
+        const said = typeof done === "function" ? done(before?.text === base ? before.result : null, patched.check) : done;
+        setNotice(said ? { bad: false, text: said } : null);
       } catch (error) {
         setNotice({ bad: true, text: (error as Error).message });
         throw error;
@@ -200,6 +210,26 @@ export function RouteEditor(props: {
     return made;
   };
   const set = (location: string, value: unknown, done: string | null = null) => change([{ op: "set", location, value }], done).catch(() => {});
+  // a fitted drive model asked to be written in (Calibrate's "Write into the route"): once the
+  // route reads, set in its drive: section as an edit, to look over and save (Undo takes it out)
+  const handled = useRef(0);
+  const request = props.request ?? null;
+  const ready = !!file && !!route;
+  useEffect(() => {
+    if (!request || request.id === handled.current || !ready) return;
+    handled.current = request.id;
+    const edits: RouteEdit[] = Object.entries(request.drive).map(([key, value]) => ({ op: "set", location: `drive.${key}`, value }));
+    const keys = Object.keys(request.drive).join(", ");
+    change(edits, `Wrote the fitted drive model into its drive: section (${keys}): look it over, then save (Undo takes it out).`).catch(() => {});
+  });
+
+  /** Its steps made another library's: the key written for FBLib, left out for LemLib (the
+   * default). The notice says which steps that read before are errors now. */
+  const switchLibrary = (to: Library) => {
+    if (to === library) return;
+    const edits: RouteEdit[] = to === "lemlib" ? [{ op: "remove", location: "library" }] : [{ op: "set", location: "library", value: to }];
+    change(edits, (before, after) => librarySwitched(before ? before.issues : null, after.issues, library, to)).catch(() => {});
+  };
   /** An option back to its library's default: taken out (if it's written). */
   const unset = (index: number, key: string) => {
     if (!(key in (steps[index]?.options ?? {})) && !(key in (steps[index]?.args ?? {}))) return;
@@ -511,6 +541,7 @@ export function RouteEditor(props: {
                   onSet={(location, value) => set(location, value)}
                   onAdd={(location, value) => change([{ op: "add", location, value }]).catch(() => {})}
                   onRemove={(location) => change([{ op: "remove", location }]).catch(() => {})}
+                  onLibrary={switchLibrary}
                 />
                 <section>
                   <h3>
@@ -564,6 +595,8 @@ export function RouteEditor(props: {
                               onSet={(key, value) => set(`steps[${i}].${key}`, value)}
                               onAdd={(key, value) => change([{ op: "add", location: `steps[${i}].${key}`, value }]).catch(() => {})}
                               onTakeOut={(key) => change([{ op: "remove", location: `steps[${i}].${key}` }]).catch(() => {})}
+                              onInsert={(key, value) => change([{ op: "insert", location: `steps[${i}].${key}`, value }]).catch(() => {})}
+                              onMove={(key, to) => change([{ op: "move", location: `steps[${i}].${key}`, value: to }]).catch(() => {})}
                               onUnset={(key) => unset(i, key)}
                               onReplace={(value) => set(`steps[${i}]`, value)}
                               onDuplicate={() => duplicate(i)}
@@ -761,8 +794,14 @@ function RouteHead(props: {
   onSet: (location: string, value: unknown) => void;
   onAdd: (location: string, value: unknown) => void; // to the end of the list there
   onRemove: (location: string) => void;
+  onLibrary: (to: Library) => void;
 }) {
   const route = props.check.route!;
+  const library: Library = route.library ?? "lemlib";
+  const held = props.check.libraries ?? [];
+  const written = Object.hasOwn(props.check.places ?? {}, "drive"); // its drive: section, even empty
+  // offered where the project holds both, or the route's isn't the project's
+  const libraries: Library[] = held.includes(library) ? held : [...held, library];
   const [name, setName] = useState<string | null>(null);
   const start = route.start;
   // each number on its own, so one changed just after another doesn't put the other back
@@ -790,6 +829,24 @@ function RouteHead(props: {
         <NumberBox value={start[1]} label="Start y (in)" onCommit={(v) => setStart(1, v)} testid="route-start-y" />
         <NumberBox value={start[2]} label="Start θ (degrees clockwise from +y)" onCommit={(v) => setStart(2, v)} testid="route-start-theta" />
       </Row>
+      {props.check.project && libraries.length > 1 && (
+        <Row label="Library">
+          <select
+            className="wide"
+            value={library}
+            onChange={(e) => props.onLibrary(e.target.value as Library)}
+            aria-label="Library"
+            title="Whose motions its steps are. Switching makes a step the other library has no such motion or option for an error (Undo switches back)."
+            data-testid="route-library"
+          >
+            {libraries.map((key) => (
+              <option key={key} value={key}>
+                {LIBRARY_TITLE[key]}'s motions{held.includes(key) ? "" : " (the project has no " + LIBRARY_TITLE[key] + ")"}
+              </option>
+            ))}
+          </select>
+        </Row>
+      )}
       <Row label="Robot">
         <select
           className="wide"
@@ -822,12 +879,22 @@ function RouteHead(props: {
           ))}
         </select>
       </Row>
-      {props.check.drive && route.steps.some((step) => isOwn(step.kind, step.library ?? "lemlib")) && <DriveModel route={route.drive ?? {}} drive={props.check.drive} onSet={props.onSet} onRemove={props.onRemove} />}
+      {(written || props.check.drive) && (
+        <DriveModel
+          route={route.drive ?? {}}
+          drive={props.check.drive ?? null}
+          written={written}
+          used={route.steps.some((step) => isOwn(step.kind, step.library ?? "lemlib"))}
+          library={library}
+          onSet={props.onSet}
+          onRemove={props.onRemove}
+        />
+      )}
       <details className="route-headers" open={route.functions.length === 0 && props.check.headers.length > 0}>
         <summary className="small">
           The team's functions: {route.functions.length ? route.functions.map((h) => h.split("/").at(-1)).join(", ") : "none yet"}
         </summary>
-        {props.check.headers.map((header) => (
+        {[...props.check.headers, ...route.functions.filter((h) => !props.check.headers.includes(h))].map((header) => (
           <label key={header} className="small route-header">
             <input
               type="checkbox"
@@ -836,12 +903,46 @@ function RouteHead(props: {
               data-testid={`header-${header}`}
             />{" "}
             {header}
+            {!props.check.headers.includes(header) && <span className="muted"> (listed; not one of the project's own headers under include/)</span>}
           </label>
         ))}
-        {!props.check.headers.length && <p className="muted small">The project has no headers of its own under include/.</p>}
+        {!props.check.headers.length && !route.functions.length && <p className="muted small">The project has no headers of its own under include/.</p>}
+        <AnotherHeader listed={route.functions} onAdd={(header) => props.onAdd("functions", header)} />
         <CantBeSteps others={props.check.others} />
       </details>
     </section>
+  );
+}
+
+/** Any other header of the project's for the route's functions (include/main.h, src/x.hpp): its
+ * path in the project, typed. The route's check says if the project has no such file. */
+function AnotherHeader(props: { listed: readonly string[]; onAdd: (header: string) => void }) {
+  const [text, setText] = useState("");
+  const header = text.trim().replace(/\\/g, "/").replace(/^\.\//, "");
+  const add = () => {
+    if (header && !props.listed.includes(header)) props.onAdd(header);
+    setText("");
+  };
+  return (
+    <div className="form-row small">
+      <input
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            add();
+          }
+        }}
+        placeholder="another header: src/moves.hpp"
+        aria-label="Another header for its functions (its path in the project)"
+        spellCheck={false}
+        data-testid="route-header-other"
+      />
+      <button type="button" className="small" disabled={!header || props.listed.includes(header)} onClick={add} data-testid="route-header-add">
+        Add
+      </button>
+    </div>
   );
 }
 
@@ -868,22 +969,48 @@ function CantBeSteps(props: { others: readonly NotRouteFunctionInfo[] }) {
 
 /** The model of the drive its arcs and RAMSETE paths drive with: each number the route's
  * drive: section gives, or (empty) vexsim's. */
-function DriveModel(props: { route: Record<string, number>; drive: RouteDriveInfo; onSet: (location: string, value: unknown) => void; onRemove: (location: string) => void }) {
+/** The drive model its arcs and RAMSETE paths drive with (`drive:`): its own numbers, vexsim's
+ * (`drive`, from the robot) for the rest. Offered wherever they'd drive with it (a LemLib route,
+ * a differential drive or an H-drive), before the first arc too; and wherever `drive:` is
+ * written (a leftover, in an FBLib route say), to change or take out. */
+function DriveModel(props: {
+  route: Record<string, number>;
+  drive: RouteDriveInfo | null; // vexsim's, where its motions could drive with it
+  written: boolean; // drive: is in the text
+  used: boolean; // one of its steps drives with it
+  library: Library;
+  onSet: (location: string, value: unknown) => void;
+  onRemove: (location: string) => void;
+}) {
   const given = Object.keys(props.route).length;
+  const said = !props.drive
+    ? `unused: ${props.library === "fblib" ? "an FBLib route's motions are FBLib's, which don't drive with it" : "vexsim's arcs and RAMSETE paths drive a differential drive or an H-drive's sides, and this robot has neither"}`
+    : given
+      ? "its own numbers, and vexsim's for the rest"
+      : props.used
+        ? "vexsim's, from the robot"
+        : "vexsim's, from the robot (for an arc or a RAMSETE path, when it has one)";
   return (
-    <details className="route-drive" open={given > 0} data-testid="route-drive">
-      <summary className="small">Drive model for its arcs and RAMSETE paths: {given ? "its own numbers, and vexsim's for the rest" : "vexsim's, from the robot"}</summary>
+    <details className="route-drive" open={given > 0 || (props.written && !props.drive)} data-testid="route-drive">
+      <summary className="small">Drive model for its arcs and RAMSETE paths: {said}</summary>
       {DRIVE_FIELDS.map(([key, label, unit]) => (
         <Row key={key} label={label} unit={unit}>
           <NumberBox
             value={props.route[key] ?? null}
-            label={`${label} (empty: vexsim's, ${props.drive[key]})`}
-            placeholder={String(props.drive[key])}
+            label={props.drive ? `${label} (empty: vexsim's, ${props.drive[key]})` : `${label} (empty: none)`}
+            placeholder={props.drive ? String(props.drive[key]) : ""}
             onCommit={(v) => (v === null ? key in props.route && props.onRemove(`drive.${key}`) : props.onSet(`drive.${key}`, v))}
             testid={`route-drive-${key}`}
           />
         </Row>
       ))}
+      {props.written && (
+        <Row label="">
+          <button type="button" className="small" onClick={() => props.onRemove("drive")} title="Take its drive: section out of the route (Undo puts it back)" data-testid="route-drive-remove">
+            Take drive: out
+          </button>
+        </Row>
+      )}
       <p className="muted small">
         How the drive answers voltage: each side gets kS + kV × its speed + kA × its acceleration, kT more on the outside of a turn (against the wheels' scrub), and kP more for each in/s its wheels are behind. And the limits its arcs and paths are planned within. vexsim works them out
         by driving the robot's config; for the real robot, fit them to its log on the Calibrate page and write them here.
@@ -1001,6 +1128,8 @@ function StepForm(props: {
   onSet: (key: string, value: unknown) => void;
   onAdd: (key: string, value: unknown) => void; // to the end of the list there
   onTakeOut: (key: string) => void; // a list's item
+  onInsert: (key: string, value: unknown) => void; // a list's item, put before the one there
+  onMove: (key: string, to: number) => void; // a list's item, to another place in it
   onUnset: (key: string) => void;
   onReplace: (value: StepValue) => void;
   onDuplicate: () => void;
@@ -1052,6 +1181,11 @@ function StepForm(props: {
       const [dx, dy] = length > 1 ? [(last[0] - before[0]) / length, (last[1] - before[1]) / length] : ahead(props.from[2]);
       return [Math.round((last[0] + dx * 24) * 10) / 10, Math.round((last[1] + dy * 24) * 10) / 10];
     };
+    /** A point halfway between point `k` and the one before it (where the step starts, for the first). */
+    const pointBetween = (k: number): number[] => {
+      const before = k === 0 ? [props.from[0], props.from[1]] : points[k - 1];
+      return [Math.round(((before[0] + points[k][0]) / 2) * 10) / 10, Math.round(((before[1] + points[k][1]) / 2) * 10) / 10];
+    };
     const seconds = props.planned?.seconds;
     const short = seconds != null && step.timeout != null && step.timeout < seconds * 1000;
     body = (
@@ -1068,6 +1202,22 @@ function StepForm(props: {
               <Row key={k} label={`Point ${k + 1}`} unit="in">
                 <NumberBox value={x} label={`Point ${k + 1}: x (in)`} onCommit={(v) => v !== null && props.onSet(`${step.kind}[${k}][0]`, v)} testid={id(`point-${k}-x`)} />
                 <NumberBox value={y} label={`Point ${k + 1}: y (in)`} onCommit={(v) => v !== null && props.onSet(`${step.kind}[${k}][1]`, v)} testid={id(`point-${k}-y`)} />
+                <button
+                  type="button"
+                  className="ghost small"
+                  onClick={() => props.onInsert(`${step.kind}[${k}]`, pointBetween(k))}
+                  title={k === 0 ? "Put a point before this one, halfway from where the step starts" : `Put a point between ${k} and ${k + 1}, halfway`}
+                  aria-label={`Put a point before point ${k + 1}`}
+                  data-testid={id(`point-${k}-insert`)}
+                >
+                  +
+                </button>
+                <button type="button" className="ghost small" disabled={k === 0} onClick={() => props.onMove(`${step.kind}[${k}]`, k - 1)} title="Go through this point one sooner" aria-label={`Move point ${k + 1} up`} data-testid={id(`point-${k}-up`)}>
+                  ↑
+                </button>
+                <button type="button" className="ghost small" disabled={k === points.length - 1} onClick={() => props.onMove(`${step.kind}[${k}]`, k + 1)} title="Go through this point one later" aria-label={`Move point ${k + 1} down`} data-testid={id(`point-${k}-down`)}>
+                  ↓
+                </button>
                 {points.length > 1 && (
                   <button type="button" className="ghost small" onClick={() => props.onTakeOut(`${step.kind}[${k}]`)} title="Take this point out" aria-label={`Take point ${k + 1} out`} data-testid={id(`point-${k}-remove`)}>
                     ×

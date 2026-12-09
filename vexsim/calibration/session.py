@@ -302,6 +302,7 @@ def from_usb(
     session: Session,
     command: list[str] | None = None,
     *,
+    port: str | None = None,
     say: Callable[[str], None] | None = None,
     stop: threading.Event | None = None,
     name_it: str = PROS_ENV,
@@ -309,11 +310,13 @@ def from_usb(
     """Run ``pros terminal`` (or ``command``) and add each log the program prints over USB
     (with no card in the brain), until it ends, Ctrl+C or ``stop`` is set; the runs added.
     ``$VEXSIM_PROS`` names the PROS CLI (one program, run without a shell), where ``pros``
-    isn't on PATH. If it can't be run, the error says how to name it where this was asked
-    from: ``name_it`` (a terminal's way, or the app's)."""
+    isn't on PATH; ``port``, the brain's serial port, where PROS shouldn't pick one
+    (``pros terminal PORT``). If it can't be run, the error says how to name it where this
+    was asked from: ``name_it`` (a terminal's way, or the app's)."""
     say = say or (lambda text: None)
     ours = not command  # (pros terminal, as vexsim runs it)
-    command = command or [os.environ.get(PROS_ENV) or "pros", "terminal"]
+    pros = [os.environ.get(PROS_ENV) or "pros", "terminal", *([port] if port else [])]
+    command = command or pros
     added: list[Run] = []
     try:
         process = subprocess.Popen(

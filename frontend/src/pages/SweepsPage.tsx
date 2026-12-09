@@ -3,9 +3,10 @@ import { api } from "../api";
 import { FileLink } from "../components/FileLink";
 import { JobLog, JobStatus, ProblemBox, ResultList } from "../components/JobPanel";
 import { LineChart } from "../components/LineChart";
+import { RunLogPicker } from "../components/RunLogPicker";
 import { isActive, latest, useJob } from "../jobs";
 import { fixed } from "../pose";
-import type { ProgramSetting, ResultAbout, RunConfiguration, RunProblem, StepSummary, Sweep, SweepRank, SweepResult, SweepSummary, SweepTrial, SweepVariation, SweepsFile, WorkspaceInfo } from "../protocol";
+import type { ProgramSetting, ResultAbout, RunConfiguration, RunProblem, RunRecord, StepSummary, Sweep, SweepRank, SweepResult, SweepSummary, SweepTrial, SweepVariation, SweepsFile, WorkspaceInfo } from "../protocol";
 import { when } from "../recording";
 import { logsToFollow } from "../runform";
 import type { SweepForm } from "../sweeps";
@@ -37,7 +38,12 @@ interface Shown {
 
 /** Sweeps: saved runs run many times over (each variation of their environment
  * variables, each seed, the robot put down a little off its start), and measured. */
-export function SweepsPage(props: { workspace: WorkspaceInfo | null; configurations: RunConfiguration[]; onWatch: (trial: SweepTrial, name: string) => Promise<void> }) {
+export function SweepsPage(props: {
+  workspace: WorkspaceInfo | null;
+  configurations: RunConfiguration[];
+  onWatch: (trial: SweepTrial, name: string) => Promise<void>;
+  runs: RunRecord[]; // the recorded runs: a log one's code wrote to its card replays too
+}) {
   const [file, setFile] = useState<SweepsFile | null>(null);
   const [picked, setPicked] = useState<string>(NEW);
   const [form, setForm] = useState<SweepForm>(emptyForm);
@@ -331,6 +337,16 @@ export function SweepsPage(props: { workspace: WorkspaceInfo | null; configurati
                     </div>
                   </>
                 )}
+                <RunLogPicker
+                  runs={props.runs}
+                  which={(file) => file.followable}
+                  action="Replay it too"
+                  logLabel="Its log"
+                  none="That run's card has no log a run can follow"
+                  about="A log a recorded run's code wrote to its card (an MCL log, or a robot log with its code's pose): replayed as the workspace's are."
+                  onPick={(path) => !form.follow.includes(path) && set({ follow: [...form.follow, path] })}
+                  testid="sweep-run-logs"
+                />
               </fieldset>
             )}
             <fieldset className="vary">

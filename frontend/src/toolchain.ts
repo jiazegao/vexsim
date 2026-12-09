@@ -38,7 +38,7 @@ export const FIELDS: readonly SettingField[] = [
     key: "step",
     label: "Physics step",
     empty: "",
-    hint: "Which physics step the simulator takes. Python gives the same digits on every computer; the compiled one gives the same numbers, faster.",
+    hint: "Which physics step the simulator takes. Python gives the same digits on every computer; the compiled one gives the same numbers, faster. Check takes both at every step and stops a run where they differ: several times slower, for diagnosing the physics.",
   },
   {
     key: "pros",
@@ -53,6 +53,7 @@ export const STEPS: readonly (readonly [Settings["step"], string])[] = [
   ["", "automatic: compiled where it builds, else Python"],
   ["python", "Python"],
   ["compiled", "compiled"],
+  ["check", "check: both, compared at every step (slow; to find where they differ)"],
 ];
 
 export function emptySettings(): Settings {

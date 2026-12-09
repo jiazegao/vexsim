@@ -38,6 +38,13 @@ test.beforeAll(() => {
   write(`${HERE}/session/report/report.json`, JSON.stringify({ ...report, changes: [], warnings: [], plots: [] }));
   write(`${HERE}/session/report/report.md`, "# Calibration of 1239E\n");
   write(`${HERE}/session/report/changes.yaml`, "changes: {}\n");
+  // ...and one whose fit found the drive's model (a two-sided drive): the line a route takes
+  const straight = "{file: vexsim_0002_straight.csv, test: straight, run: 1, name: straight, started_ms: 0, ended: finished, quality: good, use: true}";
+  write(`${HERE}/drive_session/session.yaml`, `robot: 1239E\nfield: null\nruns:\n- ${run}\n- ${straight}\n`);
+  const drive = { drive: "kS 1.2 V, kV 0.11 V per in/s, kA 0.02 V per in/s²", drive_section: "drive: {kS: 1.2, kV: 0.11, kA: 0.02}" };
+  write(`${HERE}/drive_session/report/report.json`, JSON.stringify({ ...report, session: "drive_session", ...drive, changes: [], warnings: [], plots: [] }));
+  write(`${HERE}/drive_session/report/report.md`, "# Calibration of 1239E\n");
+  write(`${HERE}/drive_session/report/changes.yaml`, "changes: {}\n");
 });
 test.afterAll(() => rmSync(join("..", HERE), { recursive: true, force: true }));
 
@@ -236,6 +243,60 @@ test("fits a session with the workers asked for, and its report downloads", asyn
   await page.getByTestId("session-fit-workers").fill("2");
   await page.getByTestId("session-fit-run").click();
   await expect.poll(async () => (await newest(page, "calibration_fit"))?.params.workers).toBe(2);
+});
+
+test("listens over USB on the serial port named, and says what isn't one", async ({ page }) => {
+  await page.getByTestId("page-calibrate").click();
+  await page.getByTestId("session-robot").selectOption(ROBOT);
+  await page.getByTestId("session-path").fill(`${HERE}/session`);
+  const port = page.getByTestId("usb-port");
+  await port.fill("COM5 && id"); // never a command: a port's name or nothing
+  await expect(page.getByTestId("usb-port-problem")).toHaveText("a port is named COM5, /dev/ttyACM0 or /dev/cu.usbmodem1101");
+  await expect(page.getByTestId("usb-start")).toBeDisabled();
+  await port.fill("/dev/ttyACM1");
+  await expect(page.getByTestId("usb-port-problem")).toHaveCount(0);
+  await page.getByTestId("usb-start").click(); // pros terminal /dev/ttyACM1 (no PROS here: it stops at once)
+  await expect.poll(async () => (await newest(page, "calibration_usb"))?.params.port).toBe("/dev/ttyACM1");
+});
+
+test("quick-fits a session's driving run, its log picked on the Quick fit tab", async ({ page }) => {
+  await page.getByTestId("page-calibrate").click();
+  await page.getByTestId("session-robot").selectOption(ROBOT);
+  await page.getByTestId("session-path").fill(`${HERE}/drive_session`);
+  await expect(page.getByTestId("session-run")).toHaveCount(2);
+  await expect(page.getByTestId("session-run-fit")).toHaveCount(1); // the drive's, not the device check's
+  await page.getByTestId("session-run-fit").click();
+  await expect(page.getByTestId("calibrate-tab-quick")).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByTestId("calibrate-log")).toHaveValue(`${HERE}/drive_session/runs/vexsim_0002_straight.csv`);
+});
+
+test("writes a session's fitted drive model into a route, in the maker, to look over and save", async ({ page }) => {
+  const route = "examples/pros_projects/1239e_2026-27/routes/left_start.yaml";
+  const original = readFileSync(join("..", route), "utf-8");
+  await page.getByTestId("page-calibrate").click();
+  await page.getByTestId("session-robot").selectOption(ROBOT);
+  await page.getByTestId("session-path").fill(`${HERE}/drive_session`);
+  await expect(page.getByTestId("session-report")).toBeVisible();
+  await page.getByTestId("drive-route").selectOption(route);
+  await page.getByTestId("drive-write").click();
+  const editor = page.locator('[data-testid="route-editor"]:not([hidden])');
+  await expect(editor).toHaveAttribute("data-path", route);
+  await expect(editor.getByTestId("route-notice")).toHaveText("Wrote the fitted drive model into its drive: section (kS, kV, kA): look it over, then save (Undo takes it out).");
+  await expect(editor.getByTestId("route-drive-kS")).toHaveValue("1.2");
+  await expect(editor.getByTestId("route-drive-kA")).toHaveValue("0.02");
+  expect(readFileSync(join("..", route), "utf-8")).toBe(original); // written in the maker, not saved
+  // closed without saving and opened again: as its file is, the fit not written in again
+  await page.getByRole("button", { name: `Close ${route}` }).click();
+  await page.getByRole("button", { name: "Don't save" }).click();
+  await expect(page.getByTestId(`page-${route}`)).toHaveCount(0);
+  await page.getByTestId(`item-${route}`).click({ button: "right" });
+  await page.getByTestId(`edit-${route}`).click();
+  await expect(editor).toHaveAttribute("data-path", route);
+  await expect(editor.getByTestId("route-drive")).toBeVisible(); // read and checked: a request would be written in now
+  await page.waitForTimeout(1500); // (as long as one takes to be written)
+  await expect(editor.getByTestId("route-state")).not.toContainText("unsaved");
+  await expect(editor.getByTestId("route-drive-kS")).toHaveValue("");
+  await expect(editor.getByTestId("route-notice")).toHaveCount(0);
 });
 
 test("shows a check's seeds, where they started and how far they spread, and its report.md", async ({ page }) => {

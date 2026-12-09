@@ -15,7 +15,8 @@ class Preferences(_Message):
     cxx: str = ""  # VEXSIM_CXX: the g++ that builds PROS projects, a name on PATH or its path
     lemlib_source: str = ""  # VEXSIM_LEMLIB_SOURCE: a LemLib checkout to build from (offline)
     lemlib_version: str = ""  # VEXSIM_LEMLIB_VERSION: for a project whose project.pros has none
-    step: Literal["", "python", "compiled"] = ""  # VEXSIM_STEP: the physics step; "" automatic
+    # VEXSIM_STEP: the physics step; "" automatic; check: both, compared at every step (slow)
+    step: Literal["", "python", "compiled", "check"] = ""
     pros: str = ""  # VEXSIM_PROS: the PROS CLI collecting over USB runs; "" pros, on PATH
 
 

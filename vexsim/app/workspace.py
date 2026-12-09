@@ -87,9 +87,14 @@ class WorkspaceItem:
     # a log a run can follow (``--follow``): an MCL log, or a robot log with a pose its code
     # logged (vexsim_log::pose)
     followable: bool = False
+    # a PROS project's motion libraries (lemlib, fblib): those its routes can drive with
+    libraries: tuple[str, ...] | None = None  # (None: it isn't a project)
 
     def to_dict(self) -> dict:
-        return asdict(self)
+        found = asdict(self)
+        if found["libraries"] is None:
+            del found["libraries"]
+        return found
 
 
 @dataclass(frozen=True)
@@ -260,11 +265,17 @@ class Workspace:
         return self._classify(Path(path))
 
     def _project(self, folder: Path) -> WorkspaceItem:
-        lemlib = (folder / "include" / "lemlib").is_dir()
-        fblib = (folder / "include" / "FBLib" / "Chassis.hpp").is_file()  # (its source, in it)
-        library = " with LemLib" if lemlib else " with FBLib" if fblib else ""
+        from vexsim.bridge.runner import project_libraries
+
+        libraries = tuple(project_libraries(folder))  # (LemLib's where its version is known)
+        lemlib = "lemlib" in libraries or (folder / "include" / "lemlib").is_dir()
+        fblib = "fblib" in libraries
+        library = {(True, True): " with LemLib and FBLib", (True, False): " with LemLib"}.get(
+            (lemlib, fblib), " with FBLib" if fblib else ""
+        )
         detail = f"PROS project{library}"
-        return WorkspaceItem("project", self.relative(folder), folder.name, detail)
+        name = folder.name
+        return WorkspaceItem("project", self.relative(folder), name, detail, libraries=libraries)
 
     def scan_routes(self, project: str | os.PathLike[str]) -> list[WorkspaceItem]:
         """A PROS project's autonomous routes (the YAML files in its routes/ folder)."""

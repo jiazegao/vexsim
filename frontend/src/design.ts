@@ -3,7 +3,7 @@
 // inches and degrees; edits go through the server, which writes them into the YAML in
 // place (vexsim/app/yamledit.py), so the text and its comments stay the source of truth.
 
-import type { BodyConfig, CirclePart, ConfigEdit, OutlinePart, RectPart, RobotConfig, WheelConfig } from "./protocol";
+import type { BodyConfig, CirclePart, ConfigEdit, OutlinePart, OverrideParam, RectPart, RobotConfig, WheelConfig } from "./protocol";
 
 export type ShapePart = RectPart | CirclePart | OutlinePart;
 
@@ -389,6 +389,120 @@ export function removeWheelEdits(robot: RobotConfig, index: number): ConfigEdit[
     edits.push({ location: `drivetrain.gearing.${group}.wheels`, op: "set", value: gear.wheels.filter((w) => w !== old) });
   }
   return edits;
+}
+
+/** A distance sensor's occluder that is there while a mechanism is in its range: which sensor
+ * (its place in the list, and its port) and which of its occluders. */
+export interface OccluderOf {
+  sensor: number;
+  port: number;
+  occluder: number;
+}
+
+/** The occluders whose `when` names a mechanism: what renaming or taking it away touches. */
+export function occludersOf(robot: RobotConfig, mechanism: string): OccluderOf[] {
+  const found: OccluderOf[] = [];
+  (robot.sensors ?? []).forEach((sensor, k) => {
+    if (sensor.type !== "distance") return;
+    (sensor.occluders ?? []).forEach((occluder, j) => {
+      if (Object.hasOwn(occluder.when ?? {}, mechanism)) found.push({ sensor: k, port: sensor.port, occluder: j });
+    });
+  });
+  return found;
+}
+
+/** Renaming a mechanism: its key, and its name in every occluder's `when` that names it. */
+export function renameMechanismEdits(robot: RobotConfig, name: string, to: string): ConfigEdit[] {
+  const edits: ConfigEdit[] = [{ location: `mechanisms.${name}`, op: "rename", value: to }];
+  for (const { sensor, occluder } of occludersOf(robot, name)) {
+    edits.push({ location: `sensors[${sensor}].occluders[${occluder}].when.${name}`, op: "rename", value: to });
+  }
+  return edits;
+}
+
+/** Taking a mechanism away. An occluder there only while it's in its range would be left
+ * naming none (an error), so while one does, this refuses (throws), saying which. */
+export function removeMechanismEdits(robot: RobotConfig, name: string): ConfigEdit[] {
+  const users = occludersOf(robot, name);
+  if (users.length) {
+    const and = (items: string[]) => (items.length > 1 ? `${items.slice(0, -1).join(", ")} and ${items.at(-1)}` : items[0]);
+    const sensors = [...new Set(users.map((u) => u.sensor))].map((k) => {
+      const mine = users.filter((u) => u.sensor === k);
+      const port = mine[0].port;
+      return `the distance sensor on port ${port}'s occluder${mine.length > 1 ? "s" : ""} ${and(mine.map((u) => String(u.occluder + 1)))}`;
+    });
+    const many = users.length > 1;
+    // an occluder that waits for another mechanism too stays, without this one
+    const waits = (u: OccluderOf) => Object.keys(((robot.sensors ?? [])[u.sensor] as { occluders?: { when?: object }[] }).occluders?.[u.occluder]?.when ?? {}).length;
+    const alone = users.filter((u) => waits(u) === 1).length;
+    const others = users.length - alone;
+    const remedy = !others
+      ? `Take ${many ? "those occluders" : "that occluder"} out, or give ${many ? "them" : "it"} another mechanism, first.`
+      : !alone
+        ? `First take ${name} out of what ${many ? "they wait" : "it waits"} for (× beside ${name} in the sensor's form).`
+        : `First take out the ones that wait for ${name} alone (or give them another mechanism), and ${name} out of what the others wait for (× beside it).`;
+    throw new Error(`Mechanism ${name} can't go yet: ${and(sensors)} ${many ? "are" : "is"} there while ${name} is in ${many ? "their" : "its"} range. ${remedy}`);
+  }
+  return [{ location: `mechanisms.${name}`, op: "remove" }];
+}
+
+/** Two numbers typed as one ("0.1, 0.25" or "0.1 0.25"); null if they aren't two numbers. */
+export function readPair(text: string): [number, number] | null {
+  const numbers = text.split(/[\s,]+/).filter(Boolean).map(Number);
+  return numbers.length === 2 && numbers.every(Number.isFinite) ? [numbers[0], numbers[1]] : null;
+}
+
+/** A pair of numbers ([low, high]) typed in one box, where the key can be left out: a blank box,
+ * or the pair that leaving it out means (`fallback`; null where it means none), takes the key
+ * away if it says something else (the robot the forms show has its defaults filled in). Throws
+ * what's wrong: not two numbers, or what `problem` finds. */
+export function pairEdits(location: string, text: string, now: readonly number[] | null | undefined, fallback: readonly [number, number] | null, what: string, problem: (a: number, b: number) => string | null): ConfigEdit[] {
+  const same = (p: readonly number[] | null | undefined, q: readonly number[] | null) => !!p && !!q && p[0] === q[0] && p[1] === q[1];
+  const leftOut = now == null || same(now, fallback); // as if it weren't written
+  const away: ConfigEdit[] = leftOut ? [] : [{ location, op: "remove" }];
+  if (!text.trim()) return away;
+  const pair = readPair(text);
+  if (!pair) throw new Error(`${what}: "${text}" isn't two numbers.`);
+  const why = problem(pair[0], pair[1]);
+  if (why) throw new Error(`${what}: ${why}.`);
+  return same(pair, fallback) ? away : [{ location, op: "set", value: pair }];
+}
+
+/** A new occluder for a distance sensor: while the robot's first mechanism is in its first
+ * quarter turn, it reads 100 mm. Null if the robot has no mechanism for it to wait for. */
+export function newOccluder(robot: RobotConfig): Record<string, unknown> | null {
+  const name = Object.keys(robot.mechanisms ?? {})[0];
+  return name ? { when: { [name]: [0, 90] }, mm: 100 } : null;
+}
+
+/** An occluder made to wait for another mechanism in place of `from`, over the same range. */
+export function occluderMechanismEdits(at: string, when: Record<string, readonly number[]>, from: string, to: string): ConfigEdit[] {
+  if (to === from) return [];
+  if (Object.hasOwn(when, to)) throw new Error(`That occluder waits for ${to} already.`);
+  return [{ location: `${at}.when.${from}`, op: "rename", value: to }];
+}
+
+/** Where an override is written: `overrides["motor.free_current_a"]` (its key has dots). */
+export function overrideLocation(key: string): string {
+  return `overrides["${key}"]`;
+}
+
+/** An override's value as typed: a number, or for a setting that's a word, one of its words.
+ * Throws what's wrong. */
+export function overrideValue(param: Pick<OverrideParam, "key" | "choices">, text: string): number | string {
+  const typed = text.trim();
+  if (param.choices?.length) {
+    if (!param.choices.includes(typed)) throw new Error(`${param.key} is one of ${param.choices.join(", ")}.`);
+    return typed;
+  }
+  const value = Number(typed);
+  if (!typed || !Number.isFinite(value)) throw new Error(`${param.key} is a number: "${text}" isn't one.`);
+  return value;
+}
+
+/** An override's default as the form shows it: "none" for no limit. */
+export function overrideDefault(param: Pick<OverrideParam, "default">): string {
+  return param.default === null ? "none (no limit)" : typeof param.default === "number" ? shown(param.default) : param.default;
 }
 
 /** Motor ports as typed: "1, 2, -3" (negative: reversed). Null if they don't read. */

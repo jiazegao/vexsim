@@ -6,6 +6,7 @@ import type { Dispatch, SetStateAction } from "react";
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../api";
 import type { ConfigRequest } from "../components/ConfigEditor";
+import type { RouteRequest } from "../components/RouteEditor";
 import type { WorkspaceItem } from "../protocol";
 import type { RunForm } from "../runform";
 import type { Workspace } from "./useWorkspace";
@@ -21,6 +22,7 @@ export function useEditors(deps: { ws: Workspace; setForm: Dispatch<SetStateActi
   const [newRoute, setNewRoute] = useState(false); // the "New route…" dialog is open
   const [newScenario, setNewScenario] = useState(false); // the "New scenario…" dialog is open
   const [overrideRequests, setOverrideRequests] = useState<Record<string, ConfigRequest>>({});
+  const [driveRequests, setDriveRequests] = useState<Record<string, RouteRequest>>({});
   const [unsaved, setUnsaved] = useState<Record<string, boolean>>({});
   const [closing, setClosing] = useState<string | null>(null); // asking before closing it
 
@@ -77,6 +79,9 @@ export function useEditors(deps: { ws: Workspace; setForm: Dispatch<SetStateActi
     setOpenConfigs((open) => open.filter((p) => p !== path));
     setOpenRoutes((open) => open.filter((p) => p !== path));
     setUnsaved(({ [path]: _, ...rest }) => rest);
+    // what a page asked it to write in goes with it: opened again, it isn't written in again
+    setOverrideRequests(({ [path]: _, ...rest }) => rest);
+    setDriveRequests(({ [path]: _, ...rest }) => rest);
     setClosing(null);
     setPage((current) => (current === path ? "simulate" : current));
   };
@@ -109,6 +114,12 @@ export function useEditors(deps: { ws: Workspace; setForm: Dispatch<SetStateActi
     setOverrideRequests((all) => ({ ...all, [robot]: { id: (all[robot]?.id ?? 0) + 1, session } }));
   };
 
+  /** A fitted drive model, written into a route's drive: section in the maker (to save there). */
+  const applyDrive = (route: string, drive: Record<string, number>) => {
+    openRoute(route);
+    setDriveRequests((all) => ({ ...all, [route]: { id: (all[route]?.id ?? 0) + 1, drive } }));
+  };
+
   return {
     openConfigs,
     openRoutes,
@@ -138,5 +149,7 @@ export function useEditors(deps: { ws: Workspace; setForm: Dispatch<SetStateActi
     markUnsaved,
     applyOverrides,
     applySession,
+    applyDrive,
+    driveRequests,
   };
 }

@@ -3,7 +3,7 @@ import { createRequire } from "node:module";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import { expect, test } from "@playwright/test";
-import { TOKEN } from "../playwright.config";
+import { RUNS, TOKEN } from "../playwright.config";
 
 // Phase 27.7: sweeps over replays, a sweep's files, scenarios in the app. A sweep replays a real
 // robot's logs (here two copies of the example MCL log) through a saved run that follows
@@ -310,6 +310,34 @@ test("keeps a scenario's editor in the address: over a reload, and Back and Forw
   await expect(editor).toHaveAttribute("data-path", path);
   await page.getByRole("button", { name: `Close ${path}` }).click();
   await expect(page.getByTestId("config-editor")).toHaveCount(0);
+});
+
+test("adds a log a recorded run's code wrote to its card, to replay, picked from the run it's from", async ({ page }) => {
+  test.setTimeout(180_000);
+  // a recorded run whose card has an MCL log on it (as robot code writes one under /usd/)
+  await page.getByTestId("config").selectOption("Tour (Python)");
+  await page.locator(".controls .speed select").selectOption("0");
+  await page.getByTestId("run").click();
+  await expect(page.getByTestId("shown-run")).toHaveText("Tour (Python)", { timeout: 60_000 });
+  const id = ((await (await page.request.get("/api/runs")).json()) as { id: string }[])[0].id;
+  copyFileSync(join("..", LOG), join(RUNS, id, "sd", "mcl_log1.1239e"));
+  const card = `.vexsim/runs/${id}/sd/mcl_log1.1239e`;
+
+  await newSweep(page);
+  const sweeps = page.getByTestId("sweeps-page");
+  await sweeps.getByTestId("sweep-editor").getByLabel(REPLAY).check();
+  const picker = sweeps.getByTestId("sweep-run-logs");
+  await picker.locator("summary").click();
+  await picker.getByTestId("sweep-run-logs-run").selectOption(id);
+  await expect(picker.getByTestId("sweep-run-logs-log")).toHaveValue(card); // the log a run can follow, not the others
+  await picker.getByTestId("sweep-run-logs-use").click();
+  const fromCard = sweeps.getByTestId("sweep-logs").locator("label", { hasText: /mcl_log1\.1239e \(the run at .+\)/ });
+  await expect(fromCard.getByRole("checkbox")).toBeChecked();
+  await sweeps.getByTestId("sweep-name").fill("E2E: a card's log");
+  await sweeps.getByTestId("sweep-seeds").fill("1");
+  await expect(sweeps.getByTestId("sweep-count")).toHaveText("1 run × 1 log × 1 variation × 1 seed = 1 trial");
+  await picker.getByTestId("sweep-run-logs-use").click(); // once is enough
+  await expect(fromCard).toHaveCount(1);
 });
 
 test("shows a saved sweep's logs that the list doesn't offer, and marks the runs that replay logs", async ({ page }) => {

@@ -61,6 +61,7 @@ export interface WorkspaceItem {
   detail: string;
   problem: string;
   followable?: boolean;
+  libraries?: ("lemlib" | "fblib")[] | null;
 }
 
 export interface WorkspaceInfo {
@@ -246,6 +247,7 @@ export interface CalibrationPracticeJob {
 export interface CalibrationUsbJob {
   kind: "calibration_usb";
   session: string;
+  port?: string | null;
 }
 
 /** Fit a calibration session (`vexsim calibrate ROBOT SESSION`): its report, and report/report.json for the page (`SessionReport`). */
@@ -416,6 +418,7 @@ export interface RouteCheck {
   preview: Preview | null;
   track: number | null;
   drive?: RouteDriveInfo | null;
+  libraries?: ("lemlib" | "fblib")[];
   places: Record<string, TextSpan>;
   project: string | null;
   robot_path: string | null;
@@ -454,13 +457,14 @@ export interface RoutePatched {
   check: RouteCheck;
 }
 
-/** A new route in a PROS project's routes/ folder (never over a file), with the robot and field given (workspace paths) and its start where the run bar has it (x, y, heading). Its motions are the project's library's: LemLib's, or FBLib's in a project that holds FBLib and not LemLib. */
+/** A new route in a PROS project's routes/ folder (never over a file), with the robot and field given (workspace paths) and its start where the run bar has it (x, y, heading). Its motions are `library`'s, one the project holds; with none given, the project's: LemLib's, or FBLib's in a project that holds FBLib and not LemLib. */
 export interface NewRouteRequest {
   project: string;
   name: string;
   robot?: string | null;
   field?: string | null;
   start?: [number, number, number];
+  library?: "lemlib" | "fblib" | null;
 }
 
 export interface NewRoute {
@@ -2230,12 +2234,22 @@ export interface ConfigOverridesRequest {
   values: Record<string, number>;
 }
 
+/** A key a robot config's `overrides` takes (`GET /api/overrides`): what it is when it isn't overridden (its spec's default; a sensor's, its default noise preset's; None: no limit), the words it can be for a setting that's one (`motor.zero_voltage`), and what the spec says of it. */
+export interface OverrideParam {
+  key: string;
+  group: string;
+  name: string;
+  default: number | string | null;
+  choices?: string[];
+  about?: string;
+}
+
 /** The user's settings for builds and runs on this computer (`PUT /api/preferences`), each the value of an environment variable vexsim reads; "" leaves it to vexsim. */
 export interface Preferences {
   cxx?: string;
   lemlib_source?: string;
   lemlib_version?: string;
-  step?: "" | "python" | "compiled";
+  step?: "" | "python" | "compiled" | "check";
   pros?: string;
 }
 

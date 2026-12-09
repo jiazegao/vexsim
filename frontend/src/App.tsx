@@ -587,6 +587,7 @@ export function App() {
                   onWatch={watchRoute}
                   onOpen={editors.routeCreated}
                   unsavedRoutes={unsavedRoutes}
+                  request={editors.driveRequests[path] ?? null}
                 />
               ) : (
                 <ConfigEditor
@@ -607,7 +608,7 @@ export function App() {
           <Suspense fallback={<p className="muted pad">Opening the page…</p>}>
             {visited.includes("sweeps") && (
               <div className="pagebox" hidden={page !== "sweeps"}>
-                <SweepsPage workspace={workspace} configurations={configurations} onWatch={runs.watchTrial} />
+                <SweepsPage workspace={workspace} configurations={configurations} onWatch={runs.watchTrial} runs={runs.runs} />
               </div>
             )}
             {visited.includes("bench") && (
@@ -631,6 +632,7 @@ export function App() {
                   onTab={pickCalibrationTab}
                   onApply={editors.applyOverrides}
                   onApplySession={editors.applySession}
+                  onDriveToRoute={editors.applyDrive}
                   onEdit={openConfig}
                   onPlayLog={log.playLog}
                   onRescan={() => info && scan(info, false)}
