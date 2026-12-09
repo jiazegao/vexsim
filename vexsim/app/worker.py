@@ -185,7 +185,7 @@ class Worker:
         try:
             spec = RunSpec.model_validate(self.spec_data)
             prepared = check(spec, self.base)
-            self.route = None if prepared.route is None else prepared.route.route
+            self.route = prepared.steps  # (a route's, or an FBLib routine's run by its name)
             self.program = prepared.project or prepared.program_file
             try:
                 make_program, self.mode = program_factory(prepared, self.executable)

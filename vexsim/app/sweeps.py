@@ -401,12 +401,11 @@ def measure(rows: list[list]) -> dict[str, Any]:
 
 
 def outcome(sim, prepared) -> dict[str, Any]:
-    """How a run's routine went: its steps (a route's, else the motions its code reported),
-    each against where the robot really was, and its autonomous period."""
+    """How a run's routine went: its steps (a route's or an FBLib routine's, else the motions
+    its code reported), each against where the robot really was, and its autonomous period."""
     from vexsim.app.frames import routine_of
 
-    route = None if prepared.route is None else prepared.route.route
-    steps = routine_of(sim, route)["steps"]
+    steps = routine_of(sim, prepared.steps)["steps"]
     period = sim.motions.autonomous
     return {"steps": steps, "autonomous": None if period is None else period.row()}
 
