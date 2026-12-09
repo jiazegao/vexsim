@@ -154,6 +154,31 @@ def test_the_workspace_lists_a_projects_routines_as_its_routes(client):
     ]  # fmt: skip
 
 
+def test_a_start_a_function_it_calls_sets_is_sent_as_its_start_not_its_own(client, project):  # noqa: F811
+    """The editor draws the routine from where the function it calls first puts the robot,
+    and says where that is set: the start isn't the routine's own to change."""
+    from tests.test_cpproutines import with_helper_start
+
+    with_helper_start(project)
+    opened = client.get(
+        "/api/route", params={"path": PATH, "routine": "Right side", "robot": "robot.yaml"}
+    )
+    assert opened.status_code == 200, opened.text
+    route = opened.json()["check"]["route"]
+    assert route["start"] == [-57.0, 6.75, 270.0] and route["start_from"] == "startRight"
+    assert not route["start_written"] and "start" not in opened.json()["check"]["places"]
+    refused = client.post(
+        "/api/route/patch",
+        json={
+            "path": PATH, "routine": "Right side", "text": saved(project),
+            "edits": [{"op": "set", "location": "start[0]", "value": -50}],
+        },
+    )  # fmt: skip
+    assert refused.status_code == 422 and "set in startRight()" in refused.json()["detail"]
+    left = client.get("/api/route", params={"path": PATH, "routine": "Left side"}).json()
+    assert left["check"]["route"]["start_from"] is None  # (its own setPose)
+
+
 def test_an_older_fblibs_routines_are_listed_saying_what_they_need(client, project):  # noqa: F811
     """A project whose FBLib can't run a routine by its name (the team's six-bar program on
     FBLib's main, which has 1239E's auton.hpp too): its routines are listed, each saying

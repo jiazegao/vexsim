@@ -727,6 +727,7 @@ export function RouteEditor(props: {
           <RouteField
             preview={shown?.preview ?? null}
             start={drawn?.start ?? null}
+            startFixed={!!route?.start_from}
             steps={drawn?.steps ?? []}
             callTargets={pointsOfCalls}
             planned={planned}
@@ -820,8 +821,8 @@ export function RouteEditor(props: {
 }
 
 /** A number box: changes are written when it's left or Enter is pressed; empty means
- * the default (shown as its placeholder). */
-function NumberBox(props: { value: number | null | undefined; label: string; placeholder?: string; whole?: boolean; onCommit: (value: number | null) => void; testid?: string; wide?: boolean }) {
+ * the default (shown as its placeholder). Read-only, it shows a value it can't change. */
+function NumberBox(props: { value: number | null | undefined; label: string; placeholder?: string; whole?: boolean; onCommit: (value: number | null) => void; testid?: string; wide?: boolean; readOnly?: boolean }) {
   const [draft, setDraft] = useState<string | null>(null);
   const shown = draft ?? (props.value == null ? "" : String(props.value));
   const commit = () => {
@@ -844,6 +845,7 @@ function NumberBox(props: { value: number | null | undefined; label: string; pla
       title={props.label}
       value={shown}
       placeholder={props.placeholder}
+      readOnly={props.readOnly}
       onChange={(e) => setDraft(e.target.value)}
       onBlur={commit}
       onKeyDown={(e) => {
@@ -1490,8 +1492,10 @@ function RoutineHead(props: { check: RouteCheck; file: string; start: [number, n
   const route = props.check.route!;
   const [name, setName] = useState<string | null>(null);
   const start = route.start;
+  const from = route.start_from ?? null; // a function it calls first sets its start: not its own to change
+  const shown = route.start_written || from !== null;
   const setStart = (i: number, value: number | null) => {
-    if (value === null) return;
+    if (value === null || from !== null) return;
     if (route.start_written) return props.onSet(`start[${i}]`, value);
     const whole = [...start];
     whole[i] = value;
@@ -1523,11 +1527,16 @@ function RoutineHead(props: { check: RouteCheck; file: string; start: [number, n
         </span>
       </Row>
       <Row label="Start" unit="in, °">
-        <NumberBox value={route.start_written ? start[0] : null} placeholder={route.start_written ? undefined : String(run?.[0] ?? 0)} label="Start x (in)" onCommit={(v) => setStart(0, v)} testid="route-start-x" />
-        <NumberBox value={route.start_written ? start[1] : null} placeholder={route.start_written ? undefined : String(run?.[1] ?? 0)} label="Start y (in)" onCommit={(v) => setStart(1, v)} testid="route-start-y" />
-        <NumberBox value={route.start_written ? start[2] : null} placeholder={route.start_written ? undefined : String(run?.[2] ?? 0)} label="Start θ (degrees clockwise from +y)" onCommit={(v) => setStart(2, v)} testid="route-start-theta" />
+        <NumberBox value={shown ? start[0] : null} placeholder={shown ? undefined : String(run?.[0] ?? 0)} label="Start x (in)" onCommit={(v) => setStart(0, v)} testid="route-start-x" readOnly={from !== null} />
+        <NumberBox value={shown ? start[1] : null} placeholder={shown ? undefined : String(run?.[1] ?? 0)} label="Start y (in)" onCommit={(v) => setStart(1, v)} testid="route-start-y" readOnly={from !== null} />
+        <NumberBox value={shown ? start[2] : null} placeholder={shown ? undefined : String(run?.[2] ?? 0)} label="Start θ (degrees clockwise from +y)" onCommit={(v) => setStart(2, v)} testid="route-start-theta" readOnly={from !== null} />
       </Row>
-      {!route.start_written && (
+      {from !== null && (
+        <p className="muted small" data-testid="routine-start-from">
+          Set by <code>{from}()</code>, which it calls first: change it there. A setPose of its own here would be overridden when that runs.
+        </p>
+      )}
+      {!shown && (
         <p className="muted small" data-testid="routine-no-start">
           No setPose of numbers starts it: it's drawn from where the run bar puts the robot, and FBLib's plan follows its own code. A number here writes a setPose first in it.
           {run && (

@@ -421,6 +421,90 @@ test("asks a project with both libraries whose motions a new route's are: FBLib'
   }
 });
 
+/** A project that holds a stand-in for FBLib's headers (as tests/test_cpproutines.py's does), an
+ * FBLib from before it could run a routine by its name, so the maker reads its routines and never
+ * builds them. Its routine starts where the function it calls first sets the pose, as the team's
+ * routines start in their shared opening (leftGeneralStart()). */
+const STAND_IN: Record<string, string> = {
+  "project.pros": "{}\n",
+  "include/FBLib/Chassis.hpp": `#pragma once
+#include "FBLib/Movement_Control/Motions.hpp"
+namespace FBLIB {
+struct Pose { float x, y, theta; };
+struct MotionResult { int exit; };
+float vexToStdRad(float deg);
+class Chassis {
+public:
+    MotionResult moveToPoint(float x, float y, float timeout = 0, const MoveToPointParams& params = {}, bool async = false);
+    void setPose(const Pose& pose);
+    unsigned lastMotionId() const;
+};
+}  // namespace FBLIB
+`,
+  "include/FBLib/Movement_Control/Motions.hpp": "#pragma once\nnamespace FBLIB {\nstruct MoveToPointParams {\n    bool forwards{true};\n    float maxSpeed{127.0f};\n};\n}  // namespace FBLIB\n",
+  "include/FBLib/Auton_Selector/Routines.hpp": "#pragma once\n#define FBLIB_AUTON(name, function) static int fblibAuton_##function = 0\n",
+  "include/FBLib/Simulator.hpp": "#pragma once\nnamespace FBLIB::simulator {}\n", // (no runRoute(): an FBLib from before)
+  "include/robot/config.hpp": '#pragma once\n#include "FBLib/Chassis.hpp"\nnamespace robot {\nextern FBLIB::Chassis chassis;\n}\n',
+  "src/robot/autons.cpp": `#include "FBLib/Chassis.hpp"
+#include "FBLib/Auton_Selector/Routines.hpp"
+#include "robot/config.hpp"
+
+namespace robot {
+using namespace FBLIB;
+
+void startRight() {
+    chassis.setPose({-57.0f, 6.75f, vexToStdRad(270.0f)});
+}
+
+void rightSide() {
+    startRight();
+    chassis.moveToPoint(-35.0f, 14.0f, 2000);
+}
+FBLIB_AUTON("Right side", rightSide);
+
+}  // namespace robot
+`,
+};
+
+test("opens a routine whose start the function it calls first sets: drawn there, read-only, and an FBLib that can't run it says so", async ({ page }) => {
+  const project = "examples/pros_projects/e2e_routine_start"; // made, then deleted
+  const folder = resolve(WORKSPACE, project);
+  for (const [file, text] of Object.entries(STAND_IN)) {
+    mkdirSync(resolve(folder, file, ".."), { recursive: true });
+    writeFileSync(resolve(folder, file), text);
+  }
+  const autons = `${project}/src/robot/autons.cpp`;
+  const item = `${autons}#routine=Right side`;
+  try {
+    await expect(page.getByTestId(`item-${item}`)).toContainText("from before it could run a routine by its name", { timeout: 15_000 });
+    await page.getByTestId(`menu-${item}`).click();
+    await page.getByTestId(`edit-${item}`).click();
+    const editor = page.locator('[data-testid="route-editor"]:not([hidden])');
+    await expect(editor).toHaveAttribute("data-path", item);
+    // its FBLib can't run it by name: an error, so it isn't run (nor built)
+    await expect(editor.getByTestId("route-state")).toHaveText("1 error, 0 warnings");
+    await expect(editor.getByTestId("watch")).toBeDisabled();
+    // its start is startRight()'s setPose: shown, not the routine's own to change
+    await expect(editor.getByTestId("routine-start-from")).toContainText("startRight()");
+    for (const [box, value] of [["x", "-57"], ["y", "6.75"], ["theta", "270"]]) {
+      await expect(editor.getByTestId(`route-start-${box}`)).toHaveValue(value);
+      await expect(editor.getByTestId(`route-start-${box}`)).toHaveAttribute("readonly", "");
+    }
+    await expect(editor.getByTestId("routine-no-start")).toHaveCount(0);
+    await expect(editor.getByTestId("routine-start-here")).toHaveCount(0);
+    // on the field it doesn't drag: a press there grabs nothing
+    const canvas = editor.getByTestId("route-canvas");
+    await page.mouse.move(...(await onField(canvas, -57, 6.75)));
+    await page.mouse.down();
+    await page.mouse.move(...(await onField(canvas, -50, 6.75)), { steps: 6 });
+    await expect(editor.getByTestId("route-drag-readout")).toBeHidden();
+    await page.mouse.up();
+    expect(readFileSync(resolve(WORKSPACE, autons), "utf-8")).toBe(STAND_IN["src/robot/autons.cpp"]);
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
 test("finds a step by typing: a function from a header the route doesn't list adds the header too", async ({ page }) => {
   const route = `${PROJECT}/routes/e2e_search.yaml`; // made, then deleted
   try {

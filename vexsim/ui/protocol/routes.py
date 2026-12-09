@@ -187,9 +187,11 @@ class RouteData(_Message):
     steps: list[RouteStepData]
     drive: dict[str, float] = {}  # its drive: section, as written
     # an FBLib routine read from its C++: its name as C++ calls it, and whether a setPose of
-    # numbers gives its start (else `start` is where the run puts the robot)
+    # numbers of its own gives its start (else `start` is where the run puts the robot, or
+    # where the function `start_from` sets it, which the routine calls first: not its own)
     routine: str | None = None
     start_written: bool = True
+    start_from: str | None = None
 
 
 class RouteDriveInfo(_Message):

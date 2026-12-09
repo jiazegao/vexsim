@@ -6,7 +6,10 @@ place (app/cppedit.py), and the simulator compiles and runs it (bridge/runner.py
 
 A routine's ``Route`` has its registered display name (or its C++ name), its start from its
 ``setPose`` (``chassis.setPose({x, y, FBLIB::vexToStdRad(theta)})``, LemLib's x, y and
-theta, before any step), and a step for each other top-level statement of its body:
+theta, before any step) or, without one, from that of a function it calls first that sets
+it (the team's routines call a shared opening, ``leftGeneralStart()``, which does: the
+routine's ``start_from``, a start it can't change), and a step for each other top-level
+statement of its body:
 
 - a motion: ``chassis.moveToPoint(35, 14, 2000, {.forwards = false})``, the project's
   ``FBLIB::Chassis`` as the file names it and one of its motions (bridge/fblib_api.py). The
@@ -177,6 +180,8 @@ class CppRoutine:
     functions: list[Function]
     uses_fblib: bool  # FBLIB's names need no FBLIB:: where the routine is
     issues: list[ConfigIssue] = field(default_factory=list)
+    # the function whose setPose starts it, as the routine calls it, where its own doesn't
+    start_from: str | None = None
 
     @property
     def steps(self) -> list[Statement]:
@@ -244,6 +249,13 @@ def read_routine(
     start = read.start
     if start is not None:
         read.route.start = _start_value(start, text)
+    else:  # (set in a function it calls first, as the team's leftGeneralStart() sets it)
+        from vexsim.bridge.routines import called_start, function_bodies
+
+        bodies = function_bodies(text)
+        called = called_start(bodies.get(routine.name, []), bodies, routine.scope)
+        if called is not None:  # (where vexsim routines and a run start it too)
+            read.start_from, read.route.start = called
     return read
 
 

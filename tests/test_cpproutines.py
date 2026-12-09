@@ -424,6 +424,71 @@ def test_each_top_level_statement_is_a_step(project):
     assert step_target(move).x == 35 and step_target(coded).x is None  # (code: not drawn)
 
 
+HELPER_START = """\
+void startRight() {
+    chassis.setBrakeMode(2);
+    chassis.setPose({-57.0f, 6.75f, vexToStdRad(270.0f)});
+    chassis.moveToPoint(-50.0f, 6.75f, 500);
+}
+
+void rightSide() {
+    startRight();
+    chassis.moveToPoint(-35.0f, 14.0f, 2000);
+}
+FBLIB_AUTON("Right side", rightSide);
+
+void lateStart() {
+    chassis.moveToPoint(0.0f, 0.0f, 500);
+    startRight();
+}
+
+void movedFirst() {
+    moveFirst();
+}
+
+void moveFirst() {
+    chassis.moveToPoint(0.0f, 0.0f, 500);
+    chassis.setPose({-57.0f, 6.75f, vexToStdRad(270.0f)});
+}
+
+}  // namespace robot
+"""
+
+
+def with_helper_start(project: Path) -> Path:
+    """The project with routines that start in a function they call: the team's routines
+    all call a shared opening first (leftGeneralStart()), whose setPose is their start."""
+    write(project / AUTON_FILE, AUTONS.replace("}  // namespace robot\n", HELPER_START))
+    return project
+
+
+def test_a_start_set_by_a_function_it_calls_first_is_its_start_read_only(project):
+    """The maker draws such a routine from that start, where vexsim routines and a run start
+    it (one rule: bridge/routines.py's), and says where it's set; it doesn't write a start
+    into the routine, where the function's setPose would override it when it runs."""
+    read = read_routine(with_helper_start(project), "Right side")
+    assert read.start is None and read.start_from == "startRight"
+    assert read.route.start == (-57.0, 6.75, 270.0)
+    assert [step.kind for step in read.route.steps] == ["call", "moveToPoint"]
+    listed = find_routines(project)
+    for name in ("Right side", "robot::lateStart", "robot::movedFirst"):  # each started by a call
+        start = read_routine(project, name).route.start  # the maker's is the run's
+        assert start == listed.named(name).start == (-57.0, 6.75, 270.0), name
+    refused = (
+        Change("set", "start[0]", -50),
+        Change("set", "start", [-50, 6.75, 270]),
+        Change("remove", "start"),
+    )
+    for change in refused:
+        with pytest.raises(PatchError, match=r"set in startRight\(\), which it calls first"):
+            edit(project, [change], routine="Right side")
+    # a mirrored copy calls the same function: its start is left as it is, saying why
+    made, notes = cppedit.mirror_routine(project, saved(project), "Right side", "x")
+    copy = made.text[made.text.index("void rightSideMirrored()") :]
+    assert "setPose" not in copy[: copy.index("\n}")]
+    assert "its start is set in startRight(), which isn't mirrored: change it there" in notes
+
+
 def test_a_routine_that_cant_be_run_by_name_says_so(project):
     write(project / AUTON_FILE, AUTONS.replace("void spare()", "static void spare()"))
     write(project / "src" / "main.cpp", MAIN.replace("robot::leftSide", "robot::spare"))

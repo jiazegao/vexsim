@@ -463,17 +463,12 @@ def _fblib_routines(project: Path) -> Routines | None:
     for r in found.routines:
         if r.file not in bodies:
             text = (project / r.file).read_text(encoding="utf-8", errors="replace")
-            bodies[r.file] = {}
-            for statement in _statements(_tokens(text)):
-                if statement.body is None:
-                    continue
-                for fn in _functions(statement):
-                    if fn.params in ([], ["void"]) and fn.returns == ["void"]:
-                        bodies[r.file].setdefault(fn.name, statement.body)
+            bodies[r.file] = function_bodies(text)
         body = bodies[r.file].get(r.name, [])
         start = _set_pose(body)
         if start is None:
-            start = _called_set_pose(body, bodies[r.file])
+            called = called_start(body, bodies[r.file], r.scope)
+            start = called[1] if called else None
         listed.routines.append(
             Routine(
                 r.name,
@@ -518,21 +513,59 @@ def _find_definitions(project: Path, found: Routines) -> None:
                     located[fn.name] = replace(routine, start=_set_pose(statement.body), source=rel)
     for name, routine in located.items():
         if routine.start is None:  # set in a helper it calls, as leftGeneralStart() does it
-            located[name] = replace(routine, start=_called_set_pose(bodies[name], bodies))
+            called = called_start(bodies[name], bodies, routine.scope)
+            located[name] = replace(routine, start=called[1] if called else None)
     found.routines = [located.get(r.name, r) for r in found.routines]
 
 
-def _called_set_pose(
-    body: list[_Token], bodies: dict[str, list[_Token]]
-) -> tuple[float, float, float] | None:
-    """The setPose of the first function ``body`` calls with no arguments that has one,
-    among the ``bodies`` defined beside it."""
+def function_bodies(text: str) -> dict[str, list[_Token]]:
+    """The bodies of the ``void name()`` functions ``text`` defines, by their names
+    qualified by their namespaces (each one's first definition)."""
+    bodies: dict[str, list[_Token]] = {}
+    for statement in _statements(_tokens(text)):
+        if statement.body is None:
+            continue
+        for fn in _functions(statement):
+            if fn.params in ([], ["void"]) and fn.returns == ["void"]:
+                bodies.setdefault(fn.name, statement.body)
+    return bodies
+
+
+def called_start(
+    body: list[_Token], bodies: dict[str, list[_Token]], scope: list[str] | tuple[str, ...] = ()
+) -> tuple[str, tuple[float, float, float]] | None:
+    """Where a routine starts (``body``, in the namespaces ``scope``) when its own setPose
+    doesn't say: the setPose of the first function it calls with no arguments that has one,
+    among the ``bodies`` defined beside it (``function_bodies``), with the name the call
+    writes it by. A call names a function as far as it writes its namespaces, the
+    routine's own namespace's first; a member function's call (``chassis.f()``) is none."""
     for k, t in enumerate(body[:-2]):
-        if t.text in bodies and body[k + 1].text == "(" and body[k + 2].text == ")":
-            start = _set_pose(bodies[t.text])
-            if start is not None:
-                return start
+        if t.kind != "id" or body[k + 1].text != "(" or body[k + 2].text != ")":
+            continue
+        j = k
+        while j >= 2 and body[j - 1].text == "::" and body[j - 2].kind == "id":
+            j -= 2
+        if j >= 1 and body[j - 1].text in (".", "->"):
+            continue
+        parts = [w.text for w in body[j : k + 1] if w.text != "::"]
+        name = _defined(parts, bodies, scope)
+        start = _set_pose(bodies[name]) if name is not None else None
+        if start is not None:
+            return "::".join(parts), start
     return None
+
+
+def _defined(
+    parts: list[str], bodies: dict[str, list[_Token]], scope: list[str] | tuple[str, ...]
+) -> str | None:
+    """The function of ``bodies`` that a call written ``parts`` (as far as it writes its
+    namespaces) means from the namespaces ``scope``: the innermost one's first."""
+    matches = [name for name in bodies if name.split("::")[-len(parts) :] == parts]
+    for depth in range(len(scope), -1, -1):
+        qualified = "::".join([*scope[:depth], *parts])
+        if qualified in matches:
+            return qualified
+    return matches[0] if len(matches) == 1 else None
 
 
 def _set_pose(body: list[_Token]) -> tuple[float, float, float] | None:
