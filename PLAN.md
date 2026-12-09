@@ -1574,4 +1574,4 @@ Its review, each fixed with a test that fails without it:
 - A disturbance's type changed in place (take it away and add the other), and an option whose value is a list or a mapping changed in a form (it's shown; change it in the text). Beyond the handoff's list: the start and the task's target on a field diagram.
 - The scenario's own check (`validate_scenario`, what `vexsim bench` runs first) doesn't read the robot, so what the app's check says of it ahead (a `randomize.params` key its overrides haven't, a localizer it can't have, a liftoff's port) stops `vexsim bench` at its first trial instead, with an error that says the same.
 
-**Checked** (2026-12-08, parts 1 to 3 and 28.4) by CI: ruff and pytest on Linux and Windows, every test with both physics steps compared, FBLib's tests, Vitest and every browser test (FBLib's included).
+**Checked** (2026-12-09, all of phase 28): pytest 1149 passed with every endpoint answered (`VEXSIM_REQUIRE_ANSWERS=1`), FBLib's 20, Vitest 391, every browser test 146 (FBLib's included), the committed build current; and CI on each of the three branches, on Linux and Windows.
