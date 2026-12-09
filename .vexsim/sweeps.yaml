@@ -63,6 +63,28 @@ sweeps:
     placement_sd: [0.5, 0.5, 1]
     max_seconds: 75
 
+  - name: '1239E six-bar on FBLib: RCL + MCL vs odometry'
+    description: 'The six-bar program on FBLib (examples/pros_projects/1239e_six_bar_fblib, FBLib''s six-bar branch): RCL + MCL against odometry alone'
+    runs:
+      - '1239E six-bar on FBLib: L_5P'
+      - '1239E six-bar on FBLib: R_5P'
+      - '1239E six-bar on FBLib: L_4P_E'
+      - '1239E six-bar on FBLib: Skills'
+    vary:
+      VEXSIM_TRACKING: [rcl+mcl, odom]
+    seeds: 6
+    placement_sd: [0.5, 0.5, 1]
+    max_seconds: 75
+
+  - name: '1239E six-bar: on FBLib vs on LemLib'
+    description: 'L_5P on the robot as the team''s logs show it, seed by seed: the team''s program on LemLib (examples/pros_projects/1239e_six_bar, their 12/5 routes) and on FBLib (examples/pros_projects/1239e_six_bar_fblib, FBLib''s six-bar branch, their 12/7 routes)'
+    runs:
+      - '1239E six-bar, sensors as logged: L_5P'
+      - '1239E six-bar on FBLib, sensors as logged: L_5P'
+    seeds: 6
+    placement_sd: [0.5, 0.5, 1]
+    max_seconds: 75
+
   - name: '1239E: Left start, the route step by step'
     description: 'The route examples/pros_projects/1239e_2026-27/routes/left_start.yaml over 100 seeds: how each step ended against where the robot really was, the time it took and the perimeter check (PLAN.md 19.5)'
     runs:

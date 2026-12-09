@@ -450,7 +450,8 @@ def _called_set_pose(
 
 def _set_pose(body: list[_Token]) -> tuple[float, float, float] | None:
     """LemLib's x, y, theta (degrees) from the first setPose(...) in ``body``, when its
-    arguments are numbers: setPose(60, 0, 90), setPose({60, 0, 90}), setPose(Pose(...))."""
+    arguments are numbers: setPose(60, 0, 90), setPose({60, 0, 90}), setPose(Pose(...)), and
+    FBLib's setPose({60, 0, FBLIB::vexToStdRad(90)}), its heading written in LemLib's degrees."""
     for k, t in enumerate(body[:-1]):
         if t.text != "setPose" or body[k + 1].text != "(":
             continue
@@ -462,12 +463,24 @@ def _set_pose(body: list[_Token]) -> tuple[float, float, float] | None:
             args = _arguments(inner[opening:]) if opening is not None else []
         else:
             radians = len(args) >= 4 and _is_true(args[3])
-        numbers = [_number(a) for a in args[:3]]
+        numbers = [_number(a) for a in args[:2]] + [_heading(a) for a in args[2:3]]
         if len(args) >= 3 and all(v is not None for v in numbers):
             x, y, theta = numbers
             return (x, y, math.degrees(theta) if radians else theta)
         return None
     return None
+
+
+def _heading(tokens: list[_Token]) -> float | None:
+    """A pose's heading as written: a number, or FBLib's vexToStdRad(number), which turns
+    VEX degrees (LemLib's theta: clockwise from +y) into FBLib's radians, so the number is
+    the heading as LemLib has it."""
+    words = [t.text for t in tokens]
+    if words[:2] == ["FBLIB", "::"]:
+        tokens, words = tokens[2:], words[2:]
+    if len(words) > 3 and words[:2] == ["vexToStdRad", "("] and words[-1] == ")":
+        return _number(tokens[2:-1])
+    return _number(tokens)
 
 
 def _arguments(group: list[_Token]) -> list[list[_Token]]:
