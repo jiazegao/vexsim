@@ -81,8 +81,13 @@ def build(params: dict, report: Report) -> dict:
     ``route_library`` make it a route build, as ``runspec.build_options`` has them; ``workers``
     is ``--jobs``. What a run is checked against before it starts (``runspec.build_refusal``)
     is in the result."""
-    from vexsim.bridge.build import build_project
+    from vexsim.bridge.build import RoutineBuild, build_project
 
+    given = params.get("routine")  # (a routine build: an FBLib routine run by its name)
+    routine = None
+    if given is not None:
+        spans = tuple(tuple(span) for span in given.get("spans", ()))
+        routine = RoutineBuild(given["name"], given["file"], given["text"], spans)
     result = build_project(
         params["project"],
         debug=params.get("debug", False),
@@ -90,6 +95,7 @@ def build(params: dict, report: Report) -> dict:
         route=params.get("route"),
         route_library=params.get("route_library", "lemlib"),
         workers=params.get("workers"),
+        routine=routine,
     )
     return {
         "executable": str(result.executable),

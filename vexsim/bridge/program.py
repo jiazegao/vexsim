@@ -102,22 +102,28 @@ class CppProgram:
         route: str | None = None,
         route_library: str = "lemlib",
         plan: bool = False,
+        steps: bool = False,
     ):
         """``routine``: the routine to run in place of the one autonomous() calls
         (routines.py). ``route``: a route build's route, as its runner reads it
         (app/routes.py's ``runner_input``); ``route_record`` then says how it went.
         ``route_library``: whose motions the route's are; FBLib's runs where the code runs
         its routine, and its motions come by FBLib's own reports of them. ``plan``: have the
-        runner plan the route (FBLib's dry run of it) in place of running it."""
+        runner plan the route (FBLib's dry run of it) in place of running it. ``steps``: a
+        routine build's run (bridge/runner.py), whose routine says its steps as a route
+        does; ``route_record`` says how they went, and ``plan`` plans it."""
         self.executable = Path(executable)
         self.env = env
         self.routine = routine
         self.routine_ran = False  # the switch said it ran it
         self.route = route
-        self.route_library = route_library
+        self.route_library = "fblib" if steps else route_library
         self.plan = plan
+        self.steps = steps
         self.route_record = (
-            RouteRecord(reported=route_library == "fblib") if route is not None else None
+            RouteRecord(reported=self.route_library == "fblib")
+            if route is not None or steps
+            else None
         )
         self.autonomous_us: int | None = None  # when the autonomous period started
         self._route_file: Path | None = None
@@ -188,6 +194,8 @@ class CppProgram:
             env[runner.ENV] = name
             if self.plan:
                 env[runner.PLAN_ENV] = "1"
+        if self.steps and self.plan:
+            env[runner.PLAN_ENV] = "1"
         self.host = RobotHost(
             self.executable,
             devices,
@@ -219,10 +227,11 @@ class CppProgram:
         begun = record is not None and (record.started is not None or record.plan_steps)
         if name == "autonomous" and record is not None and not begun and self.sim:
             if record.error is None and record.reported and not record.planned:
+                what = "routine" if self.steps else "route"
                 record.error = (
-                    "autonomous() didn't run the route: FBLib's AutonSelector::runSelected() "
-                    "runs it in the routine's place, as does FBLIB::simulator::runRoute() (an "
-                    "FBLib from before it could has neither)"
+                    f"autonomous() didn't run the {what}: FBLib's AutonSelector::runSelected() "
+                    "runs it in the selected routine's place, as does FBLIB::simulator::"
+                    "runRoute() (an FBLib from before it could has neither)"
                 )
                 self.sim.log(f"vexsim: {record.error}")
             elif record.error is None and not record.reported and not self.routine_ran:

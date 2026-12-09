@@ -368,14 +368,30 @@ class Prepared:
     program_file: Path | None = None  # the Python program, if the program is one
     follow: Any = None  # the path to follow (vexsim.runtime.follow.LoggedPath), if any
     route: Any = None  # the route to run, checked (vexsim.app.routes.CheckedRoute), if any
+    # an FBLib project's routine to run by its name, read (vexsim.app.cppread.CppRoutine)
+    fblib_routine: Any = None
     warnings: list[ConfigIssue] = field(default_factory=list)
+
+    @property
+    def steps(self) -> Any:
+        """The route model of what the run's steps are: its route's, or its routine's."""
+        if self.route is not None:
+            return self.route.route
+        if self.fblib_routine is not None:
+            return self.fblib_routine.route
+        return None
 
 
 def check(
-    spec: RunSpec, base: str | os.PathLike[str] | None = None, *, route_text: str | None = None
+    spec: RunSpec,
+    base: str | os.PathLike[str] | None = None,
+    *,
+    route_text: str | None = None,
+    routine_text: str | None = None,
 ) -> Prepared:
     """Load and validate what ``spec`` names, relative to ``base``. No robot code runs.
-    ``route_text``: the route's text, when the editor's isn't saved.
+    ``route_text``: the route's text, when the editor's isn't saved; ``routine_text``: an
+    FBLib routine's file's, likewise.
 
     Raises RunError: the robot's or the field's config issues, or a missing file.
     """
@@ -404,7 +420,7 @@ def check(
         else:
             raise RunError(f"program not found: {named.program}")
     if spec.routine:
-        _check_routine(prepared, named)
+        _check_routine(prepared, named, routine_text)
     if spec.route:
         _check_route(prepared, named, route_text)
     if spec.input and not Path(spec.input).is_file():
@@ -423,8 +439,9 @@ def check(
     return prepared
 
 
-def _check_routine(prepared: Prepared, named: RunSpec) -> None:
-    """The routine picked is one of the PROS project's (bridge/routines.py)."""
+def _check_routine(prepared: Prepared, named: RunSpec, text: str | None = None) -> None:
+    """The routine picked is one of the PROS project's (bridge/routines.py). An FBLib
+    project's is read from its C++ (app/cppread.py; ``text``: its file's, unsaved)."""
     from vexsim.bridge.routines import AUTON_HEADER, find_routines
 
     routine = prepared.spec.routine
@@ -433,6 +450,9 @@ def _check_routine(prepared: Prepared, named: RunSpec) -> None:
     found = find_routines(prepared.project)
     if found is None:
         raise RunError(f"{named.program} has no {AUTON_HEADER}, so no routines to pick from")
+    if found.fblib:
+        _check_fblib_routine(prepared, found, routine, text)
+        return
     picked = found.named(routine)
     if picked is None:
         other = next((o for o in found.others if o.name == routine), None)
@@ -445,6 +465,30 @@ def _check_routine(prepared: Prepared, named: RunSpec) -> None:
             f"{routine}() is declared in {AUTON_HEADER}, but vexsim can't tell which file "
             "defines it, so a run can't pick it"
         )
+    if prepared.spec.mode == "driver":
+        message = "a routine runs in the autonomous period: in autonomous, match or skills mode"
+        prepared.warnings.append(ConfigIssue("warning", "routine", message))
+
+
+def _check_fblib_routine(prepared: Prepared, found, routine: str, text: str | None) -> None:
+    """An FBLib project's routine, by its C++ name or the one it's registered under."""
+    from vexsim.app.cppread import RoutineError, read_routine
+
+    picked = found.named(routine)
+    if picked is None:
+        names = ", ".join(r.display or r.name for r in found.routines) or "none"
+        raise RunError(f"{prepared.project.name} has no routine {routine} (its routines: {names})")
+    if picked.hidden:
+        raise RunError(
+            f"{picked.name}() is static or in an anonymous namespace, so only its own file can "
+            "call it: a run can't run it by name"
+        )
+    try:
+        prepared.fblib_routine = read_routine(
+            prepared.project, picked.name, text, file=picked.source
+        )
+    except RoutineError as exc:
+        raise RunError(str(exc)) from None
     if prepared.spec.mode == "driver":
         message = "a routine runs in the autonomous period: in autonomous, match or skills mode"
         prepared.warnings.append(ConfigIssue("warning", "routine", message))
@@ -591,10 +635,21 @@ def build_options(prepared: Prepared) -> dict[str, Any]:
     """What ``build_project`` takes for the run, besides its project: for a route, the
     headers of the team's functions and whose motions its runner makes (the route's
     library). The CLI's build and the app's build job both take these."""
+    if prepared.fblib_routine is not None:
+        return {"routine": routine_build(prepared.fblib_routine)}
     route = prepared.route.route if prepared.route is not None else None
     if route is None:
         return {}
     return {"route": list(route.functions), "route_library": route.library}
+
+
+def routine_build(read) -> Any:
+    """A routine build (bridge/build.py) of an FBLib routine read from its C++: its file's
+    text, with each step's statement marked."""
+    from vexsim.bridge.build import RoutineBuild
+
+    spans = tuple((s.start, s.end) for s in read.steps)
+    return RoutineBuild(read.routine.name, read.file, read.text, spans)
 
 
 def build_refusal(
@@ -612,7 +667,7 @@ def build_refusal(
         if why:
             return f"step {number} calls {step.function}(), which {why}"
     routine = prepared.spec.routine
-    if routine and routine not in routines:
+    if routine and prepared.fblib_routine is None and routine not in routines:
         why = next((n for n in notes if n.startswith(f"{routine}() ")), None)
         return why or f"the build has no routine {routine}() to pick"
     return None
@@ -653,6 +708,7 @@ def program_factory(
         name = prepared.project.resolve().name
         route = None
         library = "lemlib"
+        steps = prepared.fblib_routine is not None  # (a routine build: runs it by name)
         if prepared.route is not None:
             from vexsim.app.routes import runner_input
 
@@ -672,10 +728,11 @@ def program_factory(
                 name=name,
                 busy_timeout_s=spec.busy_timeout,
                 env=env,
-                routine=spec.routine,
+                routine=None if steps else spec.routine,
                 route=route,
                 route_library=library,
                 plan=plan,
+                steps=steps,
             )
 
         return make_cpp, spec.mode or "autonomous"

@@ -994,6 +994,14 @@ Nothing in your project changes. In vexsim's build (in its cache), the files tha
 - `autonomous()` must call the routine from another file, as a selector's table does. A call from inside the file that defines the routine doesn't go through the switch, and the run says the routine you picked didn't run.
 - Every function in the header that takes no arguments counts as a routine; one that takes arguments or returns a value is listed as not a routine, with why.
 
+**FBLib's routines.** A project that holds FBLib ([docs/fblib.md](docs/fblib.md)) and has no `include/custom/auton.hpp` has the routines it registers with FBLib's selector: by a `selector.registerAuton("Left 5 pin AWP", left5pinAWP)` call anywhere in `src/`, or by `FBLIB_AUTON("Left 2 pin", left2Pin);` beside the function in its own file. `vexsim routines` lists each under the name it's registered under, with its C++ name and the file that defines it, then the other `void name()` functions of that file (its *auton file*), which aren't registered. `--routine` takes either name. A routine picked this way runs by its own name, in the selected routine's place, where FBLib's `AutonSelector::runSelected()` runs one, so it needn't be registered; one that's `static` or in an anonymous namespace can't be, as only its own file can call it.
+```
+vexsim route check path/to/project "Left 5 pin AWP"     # each top-level statement of it, as a step
+vexsim route run path/to/project "Left 5 pin AWP"       # run it headless: where each step ended, and FBLib's plan
+vexsim route convert path/to/project/routes/left.yaml   # write an FBLib route into the auton file as a routine
+```
+Each top-level statement of an FBLib routine is a step: one of FBLib's motions (`chassis.moveToPoint(35, 14, 2000, {.forwards = false})`), a pause (`pros::delay`, FBLib's `wait`, which a selector's preview skips, or a function whose `// vexsim: pause(ms)` comment says it's one), `waitUntilDist` or `waitUntilSettled`, a call of a function the file declares or includes, or code kept as it's written (an `if`, a loop, a block). `vexsim route run PROJECT ROUTINE` runs it as `vexsim route run` runs a route, and prints the same table: vexsim compiles a copy of its file with a call before and after each step, on that step's own lines, so a compiler error is on its line of your file. The robot, field and start are `--robot`, `--field` and `--start`, else those of the project's run configuration that runs the routine (`.vexsim/launch.yaml`), and the start its `setPose` gives. `vexsim route convert` writes an FBLib route (`library: fblib`) into the auton file as a routine registered under the route's name, each step FBLib's own call, and leaves the route's file for you to delete.
+
 ### Autonomous routes
 ```
 vexsim route check path/to/project/routes/left_start.yaml --functions   # check it; list the functions it can call
