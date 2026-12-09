@@ -319,16 +319,19 @@ class Workspace:
 
     def _routines(self, project: Path) -> list[WorkspaceItem]:
         """An FBLib project's routines (bridge/fbroutines.py), each a route item of its file,
-        by the name the selector lists it under."""
+        by the name the selector lists it under. Where its FBLib is from before it could run
+        a routine by its name, each one's problem says so: the maker can't run them."""
         from vexsim.bridge.fbroutines import find_fblib_routines
+        from vexsim.bridge.runner import library_missing
 
         items = []
+        missing = library_missing(project, "fblib") or ""
         for r in find_fblib_routines(project).routines:
             detail = f"{r.name}() in {r.file}" + ("" if r.registered else ", not registered")
             problem = (
                 "it's static or in an anonymous namespace, so vexsim can't run it by name"
                 if r.hidden
-                else ""
+                else missing
             )
             path = self.relative(project / r.file)
             items.append(

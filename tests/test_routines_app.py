@@ -154,6 +154,21 @@ def test_the_workspace_lists_a_projects_routines_as_its_routes(client):
     ]  # fmt: skip
 
 
+def test_an_older_fblibs_routines_are_listed_saying_what_they_need(client, project):  # noqa: F811
+    """A project whose FBLib can't run a routine by its name (the team's six-bar program on
+    FBLib's main, which has 1239E's auton.hpp too): its routines are listed, each saying
+    what it needs, so the maker doesn't run them; the run bar runs the header's."""
+    from tests.test_cpproutines import OLDER_FBLIB, with_team_header
+
+    with_team_header(project, runs_by_name=False)
+    items = client.get("/api/workspace").json()["items"]
+    routes = [(i["name"], i["problem"]) for i in items if i["kind"] == "route"]
+    assert routes == [("Left side", OLDER_FBLIB), ("robot::spare", OLDER_FBLIB)]
+    listed = client.get("/api/routines", params={"project": "proj"}).json()
+    assert listed["header"] == "include/custom/auton.hpp"
+    assert [r["name"] for r in listed["routines"]] == ["robot::leftSide", "robot::spare"]
+
+
 def test_an_fblib_route_from_before_is_listed_saying_to_convert_it(client, project):  # noqa: F811
     """A route that still says library: fblib is listed with its project's routines, as a
     route that doesn't read, which says to convert it; and in the run bar's list too."""

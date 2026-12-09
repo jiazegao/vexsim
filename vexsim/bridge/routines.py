@@ -4,9 +4,12 @@ The routines are the functions a project's ``include/custom/auton.hpp`` declares
 no arguments and return nothing (``void left40();``, in any namespace), as team 1239E's
 project has them. ``find_routines`` reads them, with where each one starts when its
 definition sets LemLib's pose (``chassis.setPose(60, 0, 90)``). A project that holds FBLib
-and has no such header has the routines it registers with FBLib's selector instead
-(bridge/fbroutines.py), each with the name it's registered under; those run by their names
-(bridge/runner.py), not through the switch.
+has the routines it registers with FBLib's selector instead (bridge/fbroutines.py), each with
+the name it's registered under, where it has no such header or where its FBLib can run a
+routine by its name (the team's six-bar program on FBLib has both: there FBLib's routines
+are the ones the maker opens, so they're the ones every run picks from); those run by their
+names (bridge/runner.py), not through the switch. One whose FBLib is from before it could
+has its header's routines, which the switch runs.
 
 The project runs the routine picked in the app without changing. ``vexsim build`` compiles
 each file that defines routines with a header of its own included first
@@ -108,10 +111,13 @@ class Routines:
 def find_routines(project: str | Path) -> Routines | None:
     """The routines ``project``'s auton.hpp declares, where each is defined and where it
     starts; an FBLib project's registered routines (and its auton file's other ``void
-    name()`` functions) where it has no such header; None if it has neither."""
+    name()`` functions) where it has no such header, or where its FBLib can run a routine by
+    its name; None if it has neither."""
+    from vexsim.bridge.runner import library_missing
+
     project = Path(project)
     header = project / AUTON_HEADER
-    if not header.is_file():
+    if not header.is_file() or library_missing(project, "fblib") is None:
         return _fblib_routines(project)
     found = Routines(header)
     seen: set[str] = set()

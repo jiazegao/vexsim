@@ -312,6 +312,76 @@ def test_routines_are_those_registered_and_the_auton_files_others(project):
     assert listed.named("leftSide").start == (57.0, 6.75, 90.0)
 
 
+TEAM_HEADER = """\
+#pragma once
+namespace robot {
+void leftSide();
+void spare();
+}  // namespace robot
+"""
+ROBOT = Path(__file__).resolve().parent.parent / "examples" / "robots" / "traction_6m.yaml"
+OLDER_FBLIB = (
+    "proj's FBLib is from before it could run a routine by its name in the simulator (its "
+    "include/FBLib/Simulator.hpp has no runRoute()): it needs a newer FBLib"
+)
+
+
+def with_team_header(project: Path, runs_by_name: bool = True) -> Path:
+    """The project with 1239E's include/custom/auton.hpp beside FBLib, as the team's six-bar
+    program on FBLib has it, and an FBLib that runs a routine by its name, or (False) one
+    from before it could."""
+    write(project / "include" / "custom" / "auton.hpp", TEAM_HEADER)
+    if not runs_by_name:
+        write(project / "include" / "FBLib" / "Simulator.hpp", "namespace FBLIB::simulator {}\n")
+    return project
+
+
+def test_fblibs_routines_win_over_the_teams_header_where_fblib_runs_them_by_name(project):
+    """With an FBLib that can run a routine by its name, the routines it registers are the
+    project's everywhere (the lists, --routine, the maker's runs), as the workspace lists
+    them. With one from before, the header's are, run through the switch as a LemLib
+    project's are, which is how such a project ran before."""
+    from vexsim.app.runspec import RunSpec, check
+
+    listed = find_routines(with_team_header(project))
+    assert listed.fblib and listed.named("Left side").name == "robot::leftSide"
+    prepared = check(RunSpec(robot=str(ROBOT), program=str(project), routine="Left side"))
+    assert prepared.steps is not None and prepared.steps.name == "Left side"
+    listed = find_routines(with_team_header(project, runs_by_name=False))
+    assert not listed.fblib
+    assert [r.name for r in listed.routines] == ["robot::leftSide", "robot::spare"]
+    prepared = check(RunSpec(robot=str(ROBOT), program=str(project), routine="robot::leftSide"))
+    assert prepared.steps is None  # (the switch runs it)
+
+
+def test_a_routine_of_an_older_fblib_says_what_it_needs_to_run_by_name(project, monkeypatch):
+    """The team's layout on an FBLib from before December 2026: running one of its routines
+    as the maker does (vexsim route run PROJECT ROUTINE, the maker's runs) or checking it
+    says what it needs. A run crashed there, on a routine with no steps."""
+    from vexsim.app.routes import run_routine
+    from vexsim.app.runspec import RunError
+    from vexsim.cli.common import EXIT_INVALID
+
+    with_team_header(project, runs_by_name=False)
+    monkeypatch.setattr("vexsim.app.runspec.build", lambda prepared, log=None: Path("host"))
+    with pytest.raises(RunError, match="from before it could run a routine by its name"):
+        run_routine(project, "robot::leftSide", robot=str(ROBOT))
+    assert [i.message for i in check_routine(project, "Left side").errors] == [OLDER_FBLIB]
+    assert main(["route", "check", str(project), "Left side"]) == EXIT_INVALID
+    # (and where it has no header, as the template has it, a run says so before it builds)
+    (project / "include" / "custom" / "auton.hpp").unlink()
+    with pytest.raises(RunError, match="from before it could run a routine by its name"):
+        run_routine(project, "Left side", robot=str(ROBOT))
+
+
+def test_the_routines_command_says_when_fblib_cant_run_them_by_name(project, capsys):
+    with_team_header(project, runs_by_name=False)
+    assert main(["routines", str(project)]) == 0
+    out = capsys.readouterr().out
+    assert "Routines in" in out and "robot::leftSide" in out  # (the header's, the switch's)
+    assert f"note: {OLDER_FBLIB}" in out
+
+
 def test_a_routine_registered_in_its_own_file_is_found_by_that_name(project):
     write(
         project / AUTON_FILE,

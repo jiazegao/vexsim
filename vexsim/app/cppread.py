@@ -775,6 +775,7 @@ def check_routine(
     what can't be read or run is an error; a target off the field (``field``: a
     FieldConfig, else the standard field) a warning. The compiler checks the rest."""
     from vexsim.app.routes import CheckedRoute, _check_on_field
+    from vexsim.bridge.runner import library_missing
     from vexsim.config.field import FieldConfig
 
     project = Path(project)
@@ -784,6 +785,9 @@ def check_routine(
         return CheckedRoute(None, [ConfigIssue("error", "", str(exc))], project=project)
     checked = CheckedRoute(read.route, list(read.issues), project=project, routine=read)
     checked.field = field or FieldConfig()
+    missing = library_missing(project, "fblib")  # (an FBLib from before it could run it)
+    if missing:
+        checked.issues.append(ConfigIssue("error", "", missing))
     if read.routine.hidden:
         checked.issues.append(
             ConfigIssue(
