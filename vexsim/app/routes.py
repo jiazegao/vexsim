@@ -79,7 +79,24 @@ FOLDER = "routes"  # a project's routes are in <project>/routes/*.yaml
 AUTONOMOUS_S = 15.0  # a match's autonomous period, which a route's time is measured against
 PATH_MS = 20  # how often a route's run notes where the robot is
 
+
+class Code(str):
+    """A value kept as the C++ text it is written as (``BACK_TO``, ``ms + 50``): a routine
+    read from C++ has one where an argument isn't a number, a bool or an enum's value. It can
+    be edited as text, but not dragged."""
+
+    __slots__ = ()
+
+    def __repr__(self) -> str:
+        return f"Code({str.__repr__(self)})"
+
+
 Value = int | float | bool | str
+
+
+def is_number(value: object) -> bool:
+    """A number a step can draw or compute with (not a bool, and not ``Code``)."""
+    return isinstance(value, int | float) and not isinstance(value, bool)
 
 
 @dataclass(frozen=True)
@@ -121,18 +138,31 @@ class Motion:
     whole_speeds: bool = False  # its params struct takes speeds as ints
     own: bool = False  # one of vexsim's own (bridge/cpp/motions), not LemLib's
     params: str = ""  # its params struct, where an export has to name it
+    # A motion read from FBLib's headers (bridge/fblib_api.py): its params structs' fields,
+    # each by the name a step keeps it under, with its default for this motion (a turn's
+    # tolerance isn't a move's); and whether it's a turn (to face its point)
+    fields: tuple[tuple[str, Option], ...] = ()
+    turn: bool = False
 
     @property
     def shape(self) -> str:
         """What its own key holds: a ``point``, a ``pose``, a ``heading``, a ``distance``, an
-        ``arc`` (radius, degrees), an ``arc_to`` (a point and a radius) or a ``path``."""
-        return _SHAPES[self.target]
+        ``arc`` (radius, degrees), an ``arc_to`` (a point and a radius), a ``path`` (points it
+        goes through) or ``poses`` (FBLib's moveRAMSETE); "" for none of these."""
+        return _SHAPES.get(self.target, "")
+
+    def field(self, name: str) -> Option | None:
+        """One of its params structs' fields (a motion read from FBLib's headers)."""
+        return dict(self.fields).get(name)
 
 
 _SHAPES = {
     ("x", "y"): "point", ("x", "y", "theta"): "pose", ("theta",): "heading",
     ("inches",): "distance", ("radius", "degrees"): "arc", ("x", "y", "radius"): "arc_to",
     ("points",): "path",
+    # FBLib's, by its methods' parameter names (bridge/fblib_api.py)
+    ("x", "y", "thetaDeg"): "pose", ("thetaDeg",): "heading", ("target",): "distance",
+    ("path",): "poses",
 }  # fmt: skip
 
 
@@ -273,8 +303,12 @@ DRIVE: dict[str, str] = {
 
 @dataclass(frozen=True)
 class Step:
-    """One step: ``kind`` is a motion's name (its library's ``motions``), a pause's or
-    ``call``."""
+    """One step: ``kind`` is a motion's name (its library's ``motions``), a pause's,
+    ``call``, or ``code`` (a statement of a routine read from C++, kept as it is written).
+
+    A step of a routine read from C++ (app/cppread.py) carries its library, the one read from
+    its project's FBLib (``lib``); its kind is FBLib's method name and its options are keyed
+    by FBLib's field names. Any of its values can be ``Code``."""
 
     kind: str
     target: tuple[float, ...] = ()  # a motion's x, y (theta) or theta; a wait's ms or distance
@@ -284,13 +318,20 @@ class Step:
     function: str | None = None  # call: the function's name
     args: tuple[tuple[str, Value], ...] = ()  # call: by parameter name, as written
     library: str = LEMLIB.key  # the motion library its route is for
+    text: str | None = None  # a routine's statement, as written (all of a code step)
+    comment: str | None = None  # the comment lines just above that statement
+    lib: Library | None = dataclasses.field(default=None, compare=False, hash=False, repr=False)
 
     def option(self, name: str, default: Value | None = None) -> Value | None:
         return dict(self.options).get(name, default)
 
     @property
+    def motions(self) -> Library:
+        return self.lib or LIBRARIES[self.library]
+
+    @property
     def motion(self) -> Motion | None:
-        return LIBRARIES[self.library].motions.get(self.kind)
+        return self.motions.motions.get(self.kind)
 
     @property
     def is_async(self) -> bool | None:
@@ -298,7 +339,15 @@ class Step:
         other steps."""
         if self.motion is None:
             return None
-        return bool(self.option("async", LIBRARIES[self.library].async_default))
+        return bool(self.option("async", self.motions.async_default))
+
+    def setting(self, yaml_name: str, default: Value | None = None) -> Value | None:
+        """An option by its YAML route's name (``min_speed``), whichever way the step names
+        it: as a route does, or by FBLib's field (``minSpeed``)."""
+        if self.lib is None:
+            return self.option(yaml_name, default)
+        option = FBLIB_OPTIONS.get(yaml_name)
+        return self.option(option.field if option else yaml_name, default)
 
     @property
     def points(self) -> list[tuple[float, float]]:
@@ -318,19 +367,23 @@ class Route:
     drive: dict[str, float] = dataclasses.field(default_factory=dict)  # its drive: section
     library: str = LEMLIB.key  # the motion library its steps are: lemlib or fblib
 
+    # a routine read from C++ (app/cppread.py): FBLib's API as its project declares it; and
+    # its start is None where no setPose of numbers starts it
+    lib: Library | None = dataclasses.field(default=None, compare=False, repr=False)
+
     @property
     def motions(self) -> Library:
-        return LIBRARIES[self.library]
+        return self.lib or LIBRARIES[self.library]
 
     @property
     def own_motions(self) -> bool:
         """Whether a step is one of vexsim's own motions, which need a drive model."""
         return any(step.motion is not None and step.motion.own for step in self.steps)
 
-    def start_pose(self) -> tuple[float, float, float]:
+    def start_pose(self) -> tuple[float, float, float] | None:
         """The start as vexsim has poses: x, y (in) and heading (degrees, counter-clockwise
-        from +x)."""
-        return lemlib_to_vexsim(self.start)
+        from +x); None if a routine read from C++ doesn't say."""
+        return None if self.start is None else lemlib_to_vexsim(self.start)
 
 
 def lemlib_to_vexsim(pose: tuple[float, float, float]) -> tuple[float, float, float]:
@@ -672,6 +725,7 @@ class CheckedRoute:
     robot: Any = None  # RobotConfig
     field: Any = None  # FieldConfig, or None for the empty field
     drive: Any = None  # the DriveModel its own motions drive with (``route_drive``), if any
+    routine: Any = None  # an FBLib routine's: where its parts are (app/cppread.CppRoutine)
 
     @property
     def errors(self) -> list[ConfigIssue]:
@@ -1020,6 +1074,8 @@ def label(step: Step) -> str:
         return f"wait_until {_text(step.target[0])}"
     if step.kind == "wait_until_done":
         return "wait_until_done"
+    if step.kind == "code":
+        return " ".join((step.text or "").split())
     shape = step.motion.shape if step.motion is not None else ""
     if shape == "arc":
         words = [f"move_arc {_text(step.target[1])}°, radius {_text(step.target[0])} in"]
@@ -1028,15 +1084,19 @@ def label(step: Step) -> str:
         words = [f"{step.kind} ({x}, {y}), radius {radius} in"]
     elif shape == "distance":
         words = [f"{step.kind} {_text(step.target[0])} in"]
-    elif shape == "path":
+    elif shape == "path" and all(is_number(v) for v in step.target):
         words = [step.kind, " ".join(f"({_text(x)}, {_text(y)})" for x, y in step.points)]
+    elif shape in ("path", "poses"):
+        words = [step.kind, ", ".join(_text(v) for v in step.target)]
     else:
         target = ", ".join(_text(v) for v in step.target)
         words = [step.kind, f"({target})" if len(step.target) > 1 else target]
     if step.side:
         words.append(f"{step.side} side")
+    if step.timeout is not None and step.lib is not None:
+        words.append(f"timeout {_text(step.timeout)}")
     words += [f"{name} {_text(value)}" for name, value in step.options if name != "async"]
-    if step.is_async is not None and step.is_async != LIBRARIES[step.library].async_default:
+    if step.is_async is not None and step.is_async != step.motions.async_default:
         words.append("async" if step.is_async else "not async")
     return " ".join(words)
 
@@ -1058,16 +1118,7 @@ def run_route(
     is planned first (``plan_route``: FBLib's own dry run of it), which is its ``plan``.
     ``path`` is relative to ``root``; ``text``: the route as the editor has it, not saved
     yet."""
-    from vexsim.app.runspec import (
-        RunSpec,
-        build,
-        check,
-        program_factory,
-        route_defaults,
-        simulation_factory,
-    )
-    from vexsim.bridge.host import HostError
-    from vexsim.runtime.simulation import MODES
+    from vexsim.app.runspec import RunSpec, check, route_defaults
 
     given = route_defaults(str(path), root, text)
     spec = RunSpec(
@@ -1076,9 +1127,104 @@ def run_route(
         noise=noise,
     )  # fmt: skip
     prepared = check(spec, root, route_text=text)
+    return _run_prepared(prepared, log, max_seconds)
+
+
+def run_routine(
+    project: str | os.PathLike[str],
+    routine: str,
+    root: str | os.PathLike[str] | None = None,
+    *,
+    robot: str | None = None,
+    field: str | None = None,
+    start: tuple[float, float, float] | None = None,
+    seed: int = 0,
+    noise: str | None = None,
+    log=None,
+    max_seconds: float = 120.0,
+    text: str | None = None,
+) -> dict:
+    """``run_route`` for an FBLib project's routine (by its C++ name or the one it's
+    registered under), run by its name (bridge/runner.py): its steps are its top-level
+    statements (app/cppread.py). The robot, field and start are the run's; those not given
+    come from the project's run configurations (``routine_defaults``). ``text``: its file's,
+    as the editor has it."""
+    from vexsim.app.runspec import RunError, RunSpec, check
+
+    given = routine_defaults(project, routine, root)
+    robot = robot or given.get("robot")
+    if not robot:
+        raise RunError(
+            f"pick the robot to run {routine} on: no run configuration of {Path(project).name} "
+            "names one"
+        )
+    spec = RunSpec(
+        robot=robot, program=str(project), routine=routine, field=field or given.get("field"),
+        start=start or given.get("start") or (0.0, 0.0, 0.0), seed=seed, noise=noise,
+    )  # fmt: skip
+    prepared = check(spec, root, routine_text=text)
+    return _run_prepared(prepared, log, max_seconds)
+
+
+def routine_defaults(
+    project: str | os.PathLike[str], routine: str, root: str | os.PathLike[str] | None = None
+) -> dict[str, Any]:
+    """What a run of an FBLib routine takes from the project's run configurations (its
+    ``.vexsim/launch.yaml``, or ``root``'s): the robot, field and start of one that runs the
+    routine (``FBLIB_AUTON`` names it), else the robot and field of one that runs the
+    project; and the start its setPose gives, ahead of a configuration's. Paths are as
+    ``project`` is given (relative to ``root``)."""
+    from vexsim.app.launch import LaunchFileError, read_configurations
+    from vexsim.bridge.routines import find_routines
+
+    base = Path(root or ".")
+    folder = base / project
+    found = find_routines(folder) if folder.is_dir() else None
+    picked = found.named(routine) if found is not None else None
+    names = {routine, *((picked.name, picked.display) if picked is not None else ())}
+    given: dict[str, Any] = {}
+    for where, prefix in ((folder, Path(project)), (base, Path("."))):
+        try:
+            configurations = read_configurations(where)
+        except LaunchFileError:
+            continue
+        ours = [
+            c for c in configurations
+            if c.program and (where / c.program).resolve() == folder.resolve()
+            and (c.mode or "autonomous") != "driver"
+        ]  # fmt: skip
+        named = [c for c in ours if c.env.get("FBLIB_AUTON") in names or c.routine in names]
+        chosen = (named or ours or [None])[0]
+        if chosen is None:
+            continue
+
+        given = {"robot": _beside(prefix, chosen.robot), "field": _beside(prefix, chosen.field)}
+        if named:
+            given["start"] = tuple(chosen.start)
+        break
+    if picked is not None and picked.start_pose() is not None:
+        given["start"] = picked.start_pose()
+    return given
+
+
+def _beside(prefix: Path, relative: str | None) -> str | None:
+    """A configuration's path as one relative to the folder it was read from (``prefix``)."""
+    if relative is None:
+        return None
+    return Path(os.path.normpath(prefix / relative)).as_posix()
+
+
+def _run_prepared(prepared, log, max_seconds: float) -> dict:
+    """``run_route``'s run of a checked route or routine: planned first where its library
+    plans (FBLib), then run."""
+    from vexsim.app.runspec import build, program_factory, simulation_factory
+    from vexsim.bridge.host import HostError
+    from vexsim.runtime.simulation import MODES
+
+    route = prepared.steps
     executable = build(prepared, log=log)
     plan = None
-    if prepared.route.route.library == FBLIB.key:
+    if route.library == FBLIB.key:
         plan = plan_route(prepared, executable)
     make_program, mode = program_factory(prepared, executable)
     sim = simulation_factory(prepared, make_program, mode, echo=None, drawings=False)()
@@ -1101,7 +1247,7 @@ def run_route(
     finally:
         sim.close()
     period = dict(MODES[mode]).get("autonomous") or AUTONOMOUS_S
-    return {**endpoints(prepared.route.route, record, period), "path": driven, "plan": plan}
+    return {**endpoints(route, record, period), "path": driven, "plan": plan}
 
 
 def plan_route(prepared, executable, max_seconds: float = 30.0) -> dict:
@@ -1126,7 +1272,7 @@ def plan_route(prepared, executable, max_seconds: float = 30.0) -> dict:
         error = f"the robot code stopped: {exc}"
     finally:
         sim.close()
-    return plan_data(prepared.route.route, record, record.error or error)
+    return plan_data(prepared.steps, record, record.error or error)
 
 
 def plan_data(route: Route, record, error: str | None = None) -> dict:
@@ -1180,7 +1326,8 @@ def endpoints(route: Route, record, period_s: float | None = None) -> dict:
         timed_out = None
         if step.motion is not None:
             moving = record.motion_time(number)
-            timed_out = None if moving is None else round(moving * 1000) >= step.timeout
+            limit = step.timeout if is_number(step.timeout) and step.timeout > 0 else None
+            timed_out = None if moving is None or limit is None else round(moving * 1000) >= limit
             said = record.step_result(number)  # (FBLib says how each motion ended)
             if said is not None:
                 timed_out = said == "timeout"
@@ -1220,11 +1367,17 @@ def step_target(step: Step):
 
     target = step.target
     shape = step.motion.shape if step.motion is not None else ""
-    if step.kind in ("turn_to_point", "swing_to_point"):
+    if not all(is_number(v) for v in target):
+        return Target()  # (written as code: where it aims isn't known until it runs)
+    facing = step.kind in ("turn_to_point", "swing_to_point") or (
+        step.motion is not None and step.motion.turn and shape == "point"
+    )
+    if facing:
         # LemLib: its back to the point, going backwards; FBLib: so far clockwise of it
         away = step.option("offset", 0.0) if step.library == FBLIB.key else 0.0
         if step.library == LEMLIB.key and not step.option("forwards", True):
             away = 180.0
+        away = away if is_number(away) else 0.0
         return Target(x=target[0], y=target[1], theta=float(away), facing=True)
     if shape in ("point", "arc_to"):
         return Target(x=target[0], y=target[1])
@@ -1234,8 +1387,10 @@ def step_target(step: Step):
         return Target(theta=target[0])
     if shape == "path" and step.points:
         x, y = step.points[-1]
-        heading = step.option("end_heading")
-        return Target(x=x, y=y, theta=None if heading is None else float(heading))
+        heading = step.setting("end_heading")
+        return Target(x=x, y=y, theta=float(heading) if is_number(heading) else None)
+    if shape == "poses" and len(target) >= 2:  # (FBLib's moveRAMSETE: x, y, theta each)
+        return Target(x=target[-3], y=target[-2]) if len(target) >= 3 else Target()
     return Target()
 
 
@@ -1272,9 +1427,13 @@ def step_rows(route: Route, record, started_s: float = 0.0) -> list[dict]:
             motion.ended, motion.result = moment(end), "done"
             if step.motion is not None:
                 moving = record.motion_time(number)
-                passes = bool(step.option("min_speed", 0) or step.option("early_exit", 0))
+                passes = any(
+                    is_number(v) and v
+                    for v in (step.setting("min_speed", 0), step.setting("early_exit", 0))
+                )
                 motion.end = motions.PASSED if passes else motions.SETTLED
-                if moving is not None and round(moving * 1000) >= step.timeout:
+                limit = step.timeout if is_number(step.timeout) and step.timeout > 0 else None
+                if moving is not None and limit is not None and round(moving * 1000) >= limit:
                     motion.result, motion.end = "timeout", motions.GAVE_UP
                 ran = [m for m in record.step_motions(number) if m.ended is not None]
                 if ran and ran[-1].result:  # its library's own word for it (FBLib's)
@@ -1388,11 +1547,14 @@ def mirror_changes(route: Route, functions, axis: str) -> tuple[list, list[str]]
     """The changes that make ``route`` the one for the other side of the field: mirrored
     across its middle line x = 0 (``axis`` "x": x becomes -x) or y = 0 ("y"). Turns go the
     other way and swings lock the other side; the team's functions are mirrored as their
-    ``// vexsim:`` comments say. Also, what it can't mirror."""
+    ``// vexsim:`` comments say. Also, what it can't mirror. A routine read from C++
+    (app/cppread.py) gets changes app/cppedit.py makes: by FBLib's names, and nothing for a
+    value written as code."""
     from vexsim.app.yamledit import Change
 
     if axis not in ("x", "y"):
         raise ValueError("mirror across x = 0 (axis x) or y = 0 (axis y)")
+    cpp = route.lib is not None
 
     def point(x: float, y: float) -> list[float]:
         return [-x, y] if axis == "x" else [x, -y]
@@ -1404,12 +1566,21 @@ def mirror_changes(route: Route, functions, axis: str) -> tuple[list, list[str]]
     def tidy(values: list[float]) -> list[float]:
         return [round(v, 6) + 0.0 for v in values]
 
-    x, y, theta = route.start
-    changes = [Change("set", "start", tidy([*point(x, y), heading(theta)]))]
-    notes: list[str] = []
+    changes, notes = [], []
+    if route.start is not None:
+        x, y, theta = route.start
+        changes.append(Change("set", "start", tidy([*point(x, y), heading(theta)])))
+    else:
+        notes.append("its start is as it was: no setPose of numbers starts it")
     for k, step in enumerate(route.steps):
         where = f"steps[{k}]"
         shape = step.motion.shape if step.motion is not None else ""
+        if step.motion is not None and not all(is_number(v) for v in step.target):
+            notes.append(f"step {k + 1}: its target is written as code: change it by hand")
+            continue
+        if shape == "poses":
+            notes.append(f"step {k + 1}: {step.kind}'s poses are as they were: change them by hand")
+            continue
         if shape == "arc":  # the other way round
             changes.append(
                 Change("set", f"{where}.move_arc", tidy([step.target[0], -step.target[1]]))
@@ -1417,9 +1588,10 @@ def mirror_changes(route: Route, functions, axis: str) -> tuple[list, list[str]]
         elif shape == "path":
             points = [tidy(point(x, y)) for x, y in step.points]
             changes.append(Change("set", f"{where}.{step.kind}", points))
-            end = step.option("end_heading")
-            if end is not None:
-                changes.append(Change("set", f"{where}.end_heading", tidy([heading(end)])[0]))
+            end = step.setting("end_heading")
+            if is_number(end):
+                key = "endHeading" if cpp else "end_heading"
+                changes.append(Change("set", f"{where}.{key}", tidy([heading(end)])[0]))
         elif shape == "distance":
             pass  # as far, along wherever it faces
         elif step.motion is not None:
@@ -1434,16 +1606,15 @@ def mirror_changes(route: Route, functions, axis: str) -> tuple[list, list[str]]
                 value = tidy([*point(target[0], target[1]), heading(target[2])])
             changes.append(Change("set", f"{where}.{step.kind}", value))
             direction = step.option("direction")
-            if direction in ("cw", "ccw"):
-                changes.append(
-                    Change("set", f"{where}.direction", "ccw" if direction == "cw" else "cw")
-                )
+            if isinstance(direction, str) and direction.lower() in ("cw", "ccw"):
+                other = {"cw": "ccw", "ccw": "cw", "CW": "CCW", "CCW": "CW"}[direction]
+                changes.append(Change("set", f"{where}.direction", other))
             offset = step.option("offset")  # so far clockwise of a point: counter-clockwise
-            if offset is not None and offset % 360 not in (0, 180):
+            if is_number(offset) and offset % 360 not in (0, 180):
                 changes.append(Change("set", f"{where}.offset", tidy([(-offset) % 360])[0]))
-            if step.side is not None:
+            if step.side in ("left", "right"):
                 other = "right" if step.side == "left" else "left"
-                changes.append(Change("set", f"{where}.locked_side", other))
+                changes.append(Change("set", f"{where}.{'side' if cpp else 'locked_side'}", other))
         elif step.kind == "call" and functions is not None:
             changes += _mirror_call(step, where, functions, axis, notes, point, heading)
     return changes, notes
@@ -1467,7 +1638,7 @@ def _mirror_call(step: Step, where: str, functions, axis: str, notes: list[str],
         if not isinstance(arg, str):
             return None
         if arg in given:
-            return given[arg]
+            return given[arg] if is_number(given[arg]) else None
         param = fn.param(arg)
         literal = param.literal() if param is not None else None
         return (

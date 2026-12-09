@@ -430,7 +430,7 @@ def test_a_comment_above_a_function_says_how_it_moves_the_robot(tmp_path):
         "notAParameter": "vexsim: timeout2 " + numbers.format("notAParameter"),
         "notANumber": "vexsim: closed " + numbers.format("notANumber"),
         "notAMotion": "vexsim: fly(up) isn't one of drive(inches), turn_by(degrees), "
-        "arc(radius, degrees), point(x, y), pose(x, y, theta), none",
+        "arc(radius, degrees), point(x, y), pose(x, y, theta), none, pause(ms)",
         "tooMany": "vexsim: turn_by takes 1 argument(s): degrees",
     }
     assert found["unsaid"].hint is None and found["unsaid"].hint_problem is None
