@@ -193,7 +193,7 @@ Both repositories are public, so each tests against the other.
 
 | Where | Runs | Against | A failure means |
 |---|---|---|---|
-| vexsim's CI, *FBLib (pinned)*, Linux and Windows | `tests/test_fblib.py` (26 tests) and the commands of FBLib's README | the FBLib commit `examples/scripts/fetch_fblib.py` names | a change to vexsim broke FBLib's use of it: the build fails |
+| vexsim's CI, *FBLib (pinned)*, Linux and Windows | `tests/test_fblib.py` (27 tests) and the commands of FBLib's README | the FBLib commit `examples/scripts/fetch_fblib.py` names | a change to vexsim broke FBLib's use of it: the build fails |
 | vexsim's CI, *Browser app* | `frontend/e2e/fblib.spec.ts` (4 tests), the app on FBLib's folder: a routine of the template opened against FBLib's plan; a routine made, drawn, dragged and saved, changing only the auton file; the settings as a form before anything has run, a run's motions, a sweep of a setting ranked; the sample routine run live from the run bar, to its end | the same commit | a change to vexsim broke the app on an FBLib project: the build fails |
 | vexsim's CI, *FBLib (head)* | the same | FBLib's branch as it is | FBLib has moved on from the pinned commit: the job is red and the build still passes, until the pin moves |
 | FBLib's CI, *In the vexsim simulator* | its `sim/check.py`: both routes, the sample routine run by its name with its path and its dry run, every routine registered and picked by its name, a run that writes the settings the library tells, a benchmark | vexsim's `ui` branch as it is | a change to FBLib broke a routine, or a change to vexsim broke FBLib's check |
