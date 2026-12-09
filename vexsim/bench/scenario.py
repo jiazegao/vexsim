@@ -174,6 +174,22 @@ class Scenario(_Model):
     controllers: tuple[ControllerSpec, ...] = ()
 
 
+SCENARIO_MODELS: tuple[type[BaseModel], ...] = (
+    Scenario,
+    StartPose,
+    MoveToPointTask,
+    MoveToPoseTask,
+    TurnTask,
+    DriveTask,
+    FollowTask,
+    PushDisturbance,
+    ImuBiasStep,
+    TrackingWheelLiftoff,
+    Randomize,
+    ControllerSpec,
+)
+
+
 class LoadedScenario:
     """A validated scenario plus the directory its relative paths resolve against."""
 
@@ -235,6 +251,13 @@ def _check_scenario(s: Scenario) -> list:
             issues += [
                 ConfigIssue("error", f"controllers[{i}].options", problem)
                 for problem in check_options(c.options)
+            ]
+        elif kind in kinds:
+            from vexsim.bench.trial import check_builtin_options
+
+            issues += [
+                ConfigIssue("error", f"controllers[{i}].options.{key}", problem)
+                for key, problem in check_builtin_options(kind, c.options)
             ]
         if ":" not in kind and kind not in kinds:
             issues.append(

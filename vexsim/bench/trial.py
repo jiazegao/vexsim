@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import inspect
 import math
 import sys
 import types
@@ -25,7 +26,7 @@ from vexsim.algorithms.localization.baselines import baseline_localizers
 from vexsim.bench.metrics import TrialMetrics, score
 from vexsim.bench.motions import KIND as MOTIONS_KIND
 from vexsim.bench.motions import robot_options
-from vexsim.bench.scenario import ControllerSpec, LoadedScenario
+from vexsim.bench.scenario import CONTROLLER_KINDS, ControllerSpec, LoadedScenario
 from vexsim.config.loader import load_field, load_robot
 from vexsim.config.robot import RobotConfig
 from vexsim.core.rng import RngStreams
@@ -77,7 +78,8 @@ def make_localizer(ref: str, config: RobotConfig, base_dir: Path) -> Localizer:
 def make_controller(
     spec: ControllerSpec, task, geometry: ChassisGeometry, base_dir: Path
 ) -> Controller:
-    kind = spec.kind or spec.name
+    # no kind: the task's first built-in, as the scenario's check, its summary and README say
+    kind = spec.kind or CONTROLLER_KINDS[task.type][0]
     opts = dict(spec.options)
     if ":" in kind:
         return _load_factory(kind, base_dir)(task, geometry, **opts)
@@ -93,9 +95,53 @@ def make_controller(
     if kind == "pure_pursuit":
         return PurePursuit(task.waypoints, geometry, **opts)
     if kind == "ramsete":
-        gains = {k: opts.pop(k) for k in ("b", "zeta", "lead_s") if k in opts}
+        gains = {k: opts.pop(k) for k in _RAMSETE_GAINS if k in opts}
         return Ramsete(generate_trajectory(task.waypoints, geometry, **opts), geometry, **gains)
     raise ValueError(f"unknown controller kind {kind!r}")
+
+
+# What make_controller makes each built-in kind from, and the arguments the task gives it.
+# Its options are the rest that are numbers; a ramsete's gains go to the controller and the
+# rest to the trajectory it follows.
+_BUILT_FROM = {
+    "move_to_point": (MoveToPoint, ("x", "y", "forwards")),
+    "boomerang": (Boomerang, ("x", "y", "heading")),
+    "turn_pid": (TurnToHeading, ("heading",)),
+    "profiled_trapezoid": (ProfiledDrive, ("distance", "geometry", "profile")),
+    "profiled_scurve": (ProfiledDrive, ("distance", "geometry", "profile")),
+    "pure_pursuit": (PurePursuit, ("waypoints", "geometry")),
+    "ramsete": (generate_trajectory, ("waypoints", "geometry")),
+}
+_RAMSETE_GAINS = ("b", "zeta", "lead_s")
+
+
+def builtin_options(kind: str) -> tuple[str, ...]:
+    """The options a scenario can give a built-in controller kind: the numbers among the
+    arguments it's made with, less those the task gives it."""
+    made, given = _BUILT_FROM[kind]
+    numbers = tuple(
+        name
+        for name, parameter in inspect.signature(made).parameters.items()
+        if name not in given and parameter.annotation in (float, "float")
+    )
+    return (*_RAMSETE_GAINS, *numbers) if kind == "ramsete" else numbers
+
+
+def check_builtin_options(kind: str, options: dict[str, Any]) -> list[tuple[str, str]]:
+    """Problems with a built-in controller's options, each with the option it's about: a name
+    it doesn't take, or a value that isn't a number, would fail every trial."""
+    known = builtin_options(kind)
+    problems = []
+    for key, value in options.items():
+        if key not in known:
+            problems.append(
+                (key, f"{kind} has no option {key!r} (its options: {', '.join(known)})")
+            )
+        elif isinstance(value, bool) or not (
+            isinstance(value, int | float) and math.isfinite(value)
+        ):
+            problems.append((key, f"{key} must be a number, got {value!r}"))
+    return problems
 
 
 @dataclass

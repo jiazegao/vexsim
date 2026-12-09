@@ -3,6 +3,8 @@ a benchmark scenario, a first program, a drive from a preset."""
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 
@@ -62,20 +64,22 @@ def add_configs(app: FastAPI, server: UIServer) -> None:
     def check_config(request: ConfigCheckRequest):
         """A config's text as it's being typed, checked (``ConfigCheck``): with its ``path``,
         a scenario's robot and field too, found from its folder."""
-        folder = None
-        if request.path is not None:
-            try:
-                folder = config_file(server, request.path).parent
-            except ValueError as exc:
-                return JSONResponse({"detail": str(exc)}, status_code=400)
+        try:
+            folder = _folder(request.path)
+        except ValueError as exc:
+            return JSONResponse({"detail": str(exc)}, status_code=400)
         root = server.workspace.root
         return _checked(configs.check_text(request.text, request.kind, folder, root))
 
-    @app.post("/api/config/patch", responses={422: {}})
+    @app.post("/api/config/patch", responses={400: {}, 422: {}})
     def patch_config(request: ConfigPatchRequest):
         """A config's text changed in place: numbers a drag on the editor's diagram moved,
         and the Design view's changes (a value set, a list item added or removed, a key
-        renamed), everything else in it as it was."""
+        renamed), everything else in it as it was; checked as a check with its ``path`` is."""
+        try:
+            folder = _folder(request.path)
+        except ValueError as exc:
+            return JSONResponse({"detail": str(exc)}, status_code=400)
         edits = [
             configs.Edit(e.location, e.value)
             if e.op is None
@@ -86,7 +90,12 @@ def add_configs(app: FastAPI, server: UIServer) -> None:
             text = yamledit.apply(request.text, edits)
         except configs.PatchError as exc:
             return JSONResponse({"detail": str(exc)}, status_code=422)
-        return ConfigPatched(text=text, check=_checked(configs.check_text(text, request.kind)))
+        checked = configs.check_text(text, request.kind, folder, server.workspace.root)
+        return ConfigPatched(text=text, check=_checked(checked))
+
+    def _folder(path: str | None) -> Path | None:
+        """The folder of a config of the workspace, by its path (raises ValueError)."""
+        return None if path is None else config_file(server, path).parent
 
     @app.post("/api/config/overrides", responses={422: {}})
     def config_overrides(request: ConfigOverridesRequest):

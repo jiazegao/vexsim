@@ -11,6 +11,7 @@ import { NEW_URL, TOKEN } from "../playwright.config";
 const ROBOT = "examples/robots/full_omni_6m.yaml";
 const FIELD = "examples/fields/practice_elements.yaml";
 const ROUTE = "examples/pros_projects/1239e_2026-27/routes/left_start.yaml";
+const SCENARIO = "examples/scenarios/s_curve.yaml";
 const AXE = readFileSync(createRequire(import.meta.url).resolve("axe-core/axe.min.js"), "utf-8");
 
 interface Violation {
@@ -157,7 +158,7 @@ test("the Bench page: a benchmark run here, what it assumed and how its trials e
   await audit(page, "Bench, a benchmark run here and compared");
 });
 
-test("the editors: a robot's YAML and its Design view, a field's, a route in the maker", async ({ page }) => {
+test("the editors: a robot's YAML and its Design view, a field's, a scenario's Design view, a route in the maker", async ({ page }) => {
   await edit(page, ROBOT);
   await expect(page.getByTestId("config-state")).toContainText("no problems");
   await audit(page, "a robot's YAML");
@@ -173,6 +174,13 @@ test("the editors: a robot's YAML and its Design view, a field's, a route in the
   await page.getByTestId("element-1-pick").click(); // the goal, its form open
   await expect(page.getByTestId("element-1-form")).toBeVisible();
   await audit(page, "a field's Design view");
+  await edit(page, SCENARIO);
+  const scenario = page.locator('[data-testid="config-editor"]:not([hidden])');
+  await expect(scenario).toHaveAttribute("data-path", SCENARIO);
+  await scenario.getByTestId("view-design").click();
+  await expect(scenario.getByTestId("scenario-panel")).toBeVisible();
+  await page.waitForTimeout(300);
+  await audit(page, "a scenario's Design view");
   await edit(page, ROUTE);
   await expect(page.getByTestId("route-state")).toBeVisible();
   await page.getByTestId("step-2").click();
