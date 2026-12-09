@@ -160,7 +160,7 @@ vexsim bench examples/scenarios/s_curve.yaml --seeds 20
 | `examples/fields/` | `v5rc_empty` (walls only), `practice_elements` (a barrier, two goals, six balls), `1239e_2026-27` (the 2026-27 field as team 1239E models it), `1239e_six_bar` (the same field for the six-bar's lower sensors: its bases as tall as the team's code says, and the pins and cups) |
 | `examples/programs/` | `tour.py`: a Python program that runs every chassis motion, and numbers its stops on the field; `tank_drive.py`: tank driver control only, to drive or to follow a log |
 | `examples/inputs/` | `strafe_square.csv`: scripted controller input |
-| `examples/pros_projects/` | `minimal_pros4` (its own tracking-wheel odometry, driving a square), `lemlib_template` (LemLib's own example program), `lemlib_bench` (LemLib motions as benchmark controllers), `calibration` (the calibration routine for `full_omni_6m`), `1239e_2026-27` (a real team's code, and a route, `routes/left_start.yaml`), `1239e_six_bar` (the same team's code for its six-bar robot, from another branch), `1239e_six_bar_fblib` (that program on [FBLib](docs/fblib.md) in place of LemLib and the team's MCL and RCL: FBLib's `six-bar` branch) |
+| `examples/pros_projects/` | `minimal_pros4` (its own tracking-wheel odometry, driving a square), `lemlib_template` (LemLib's own example program), `lemlib_bench` (LemLib motions as benchmark controllers), `calibration` (the calibration routine for `full_omni_6m`), `1239e_2026-27` (a real team's code, and a route, `routes/left_start.yaml`), `1239e_six_bar` (the same team's code for its six-bar robot, from another branch), `1239e_six_bar_fblib` (that program on [FBLib](docs/fblib.md) in place of LemLib and the team's MCL and RCL: FBLib's `six-bar` branch, with its support for the simulator) |
 | `examples/scenarios/` | benchmark scenarios: `s_curve`, `pose_approach`, `lemlib_vs_python` |
 | `examples/scripts/` | `evaluate_1239e.py`: runs every 1239E routine and measures its localization; `calibration_guide_pictures.py`: makes [the calibration guide](docs/calibration_guide.md)'s pictures, from a whole session on a simulated 1239E; `fetch_fblib.py`: gets [FBLib](docs/fblib.md) as vexsim runs it |
 | `examples/fblib/` | how [FBLib](docs/fblib.md), which is another repository, is fetched and tested here ([section 9](#another-library-fblib)) |
@@ -1217,9 +1217,10 @@ vexsim route run . "Left 2 pin"             # its sample routine, each step agai
 ```
 [examples/fblib](examples/fblib/README.md) has the details, and [docs/fblib.md](docs/fblib.md) what the first runs found and how another library can do the same. Each repository's CI runs the other: vexsim's tests of FBLib on the commit it is kept in step with and on FBLib's head, and FBLib's own check of its routines in vexsim.
 
-**A team's program on FBLib.** FBLib's `six-bar` branch is team 1239E's own six-bar program moved onto FBLib (its chassis, motions, MCL, RCL and selector in place of LemLib's and the team's), on FBLib's `main`, without that support. It is ported into this repository as a project, as the team's LemLib program is: [examples/pros_projects/1239e_six_bar_fblib](examples/pros_projects/1239e_six_bar_fblib/README.md), on the six-bar's robot and field, with marked edits that do nothing on the robot, three of them in FBLib (its pose reported, MCL seeded from the run, the selector's first preview waited for). Its runs measure FBLib's position against the truth and write the team's MCL log, which vexsim reads; they list no motions and take no settings, which come with FBLib's support.
+**A team's program on FBLib.** FBLib's `six-bar` branch is team 1239E's own six-bar program moved onto FBLib (its chassis, motions, MCL, RCL and selector in place of LemLib's and the team's); its branch `claude/six-bar-vexsim` has FBLib's support merged in, and the few lines the program needs to use it (FBLib's pull requests #3 and #4, open). That is in this repository as a project, copied as it is, with no edits of its own: [examples/pros_projects/1239e_six_bar_fblib](examples/pros_projects/1239e_six_bar_fblib/README.md), on the six-bar's robot and field. Its runs list their motions and take settings as the template's do (its own among them: which localization it starts, `FBLIB_TRACKING`), its routines open in the autonomous maker by the selector's names, a benchmark runs FBLib's motions on the six-bar, and it writes the team's MCL log, which vexsim reads.
 ```
-vexsim run examples/robots/1239e_six_bar.yaml --program examples/pros_projects/1239e_six_bar_fblib --field examples/fields/1239e_six_bar.yaml --start=62,6.5,0 --routine left5pin --sd card
+vexsim run examples/robots/1239e_six_bar.yaml --program examples/pros_projects/1239e_six_bar_fblib --field examples/fields/1239e_six_bar.yaml --start=62,6.5,0 --env FBLIB_AUTON=L_5P --sd card
+vexsim route run examples/pros_projects/1239e_six_bar_fblib L_5P      # by its name, each step against FBLib's own plan
 ```
 
 ### Differences from the robot
@@ -1505,7 +1506,7 @@ python examples/scripts/evaluate_1239e.py --seeds 6 --tracking rcl+mcl,mcl,rcl,o
 ```
 vexsim run examples/robots/1239e_six_bar.yaml --program examples/pros_projects/1239e_six_bar --field examples/fields/1239e_six_bar.yaml --start=62,6.5,0 --routine left5pin --sd card
 ```
-The same program on [FBLib](docs/fblib.md) (FBLib's `six-bar` branch, the team's 12/7 code) is a project of its own too: [examples/pros_projects/1239e_six_bar_fblib](examples/pros_projects/1239e_six_bar_fblib/README.md) ([docs/porting_1239e.md](docs/porting_1239e.md#13-the-six-bar-program-on-fblib)).
+The same program on [FBLib](docs/fblib.md) (FBLib's `six-bar` branch, the team's 12/7 code, with FBLib's support for the simulator) is a project of its own too: [examples/pros_projects/1239e_six_bar_fblib](examples/pros_projects/1239e_six_bar_fblib/README.md) ([docs/porting_1239e.md](docs/porting_1239e.md#13-the-six-bar-program-on-fblib)).
 
 ---
 
