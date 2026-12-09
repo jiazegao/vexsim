@@ -3,7 +3,7 @@
 // made new, and what a calibration asks an editor to write in.
 
 import type { Dispatch, SetStateAction } from "react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import type { ConfigRequest } from "../components/ConfigEditor";
 import type { RouteRequest } from "../components/RouteEditor";
@@ -26,6 +26,18 @@ export function useEditors(deps: { ws: Workspace; setForm: Dispatch<SetStateActi
   const [driveRequests, setDriveRequests] = useState<Record<string, RouteRequest>>({});
   const [unsaved, setUnsaved] = useState<Record<string, boolean>>({});
   const [closing, setClosing] = useState<string | null>(null); // asking before closing it
+  // each open editor's own key, kept when a routine renamed in it takes another tab key: its
+  // changes, the rename among them, aren't saved yet, so it isn't opened again
+  const editorKeys = useRef(new Map<string, string>());
+  const nextEditor = useRef(0);
+  const editorKey = (path: string): string => {
+    let key = editorKeys.current.get(path);
+    if (key === undefined) {
+      key = `\0editor ${nextEditor.current++}`;
+      editorKeys.current.set(path, key);
+    }
+    return key;
+  };
 
   const openConfig = (path: string, design = false) => {
     if (design) setDesigning((list) => (list.includes(path) ? list : [...list, path]));
@@ -90,7 +102,28 @@ export function useEditors(deps: { ws: Workspace; setForm: Dispatch<SetStateActi
     if (openConfigs.includes(item.path)) closeConfig(item.path);
     if (info) await scan(info, false);
   };
+  /** An FBLib routine renamed in its editor (`from` and `to`: its tab's keys): the tab, the
+   * page on show and what's kept for it take the new key, and the editor stays as it is, its
+   * changes not saved yet. So its tab and the address say the new name, and opening it by
+   * that name shows this editor. */
+  const renameRoute = useCallback(
+    (from: string, to: string) => {
+      if (from === to) return;
+      const moved = editorKeys.current.get(from);
+      editorKeys.current.delete(from);
+      if (moved !== undefined) editorKeys.current.set(to, moved);
+      const swap = (list: string[]) => list.map((p) => (p === from ? to : p));
+      setOpenConfigs(swap);
+      setOpenRoutes(swap);
+      setUnsaved(({ [from]: was, ...rest }) => (was === undefined ? rest : { ...rest, [to]: was }));
+      setDriveRequests(({ [from]: request, ...rest }) => (request === undefined ? rest : { ...rest, [to]: request }));
+      setClosing((current) => (current === from ? to : current));
+      setPage((current) => (current === from ? to : current));
+    },
+    [setPage],
+  );
   const closeConfig = (path: string) => {
+    editorKeys.current.delete(path);
     setOpenConfigs((open) => open.filter((p) => p !== path));
     setOpenRoutes((open) => open.filter((p) => p !== path));
     setUnsaved(({ [path]: _, ...rest }) => rest);
@@ -162,6 +195,8 @@ export function useEditors(deps: { ws: Workspace; setForm: Dispatch<SetStateActi
     closeConfig,
     askToClose,
     markUnsaved,
+    renameRoute,
+    editorKey,
     applyOverrides,
     applySession,
     applyDrive,

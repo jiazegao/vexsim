@@ -505,6 +505,49 @@ test("opens a routine whose start the function it calls first sets: drawn there,
   }
 });
 
+test("renames a routine in the maker: its tab, the address and opening it again follow the new name", async ({ page }) => {
+  const project = "examples/pros_projects/e2e_routine_rename"; // made, then deleted
+  const folder = resolve(WORKSPACE, project);
+  for (const [file, text] of Object.entries(STAND_IN)) {
+    mkdirSync(resolve(folder, file, ".."), { recursive: true });
+    writeFileSync(resolve(folder, file), text);
+  }
+  const autons = `${project}/src/robot/autons.cpp`;
+  const before = `${autons}#routine=Right side`;
+  const after = `${autons}#routine=Right far`;
+  try {
+    await expect(page.getByTestId(`item-${before}`)).toHaveCount(1, { timeout: 15_000 });
+    await page.getByTestId(`menu-${before}`).click();
+    await page.getByTestId(`edit-${before}`).click();
+    const editor = page.locator('[data-testid="route-editor"]:not([hidden])');
+    await expect(editor).toHaveAttribute("data-path", before);
+    await editor.getByTestId("route-name").fill("Right far");
+    await editor.getByTestId("route-name").press("Enter");
+    // the tab and the address take the new name, unsaved as it is
+    await expect(page.getByTestId(`page-${after}`)).toHaveText(/^Right far/);
+    await expect(page.getByTestId(`page-${before}`)).toHaveCount(0);
+    await expect(editor).toHaveAttribute("data-path", after);
+    await expect(page).toHaveURL(/routine=Right%20far$/);
+    await expect(editor.getByTestId("route-name")).toHaveValue("Right far");
+    await editor.getByTestId("save-route").click();
+    await expect(editor.getByTestId("route-notice")).toContainText("Saved");
+    expect(readFileSync(resolve(WORKSPACE, autons), "utf-8")).toContain('FBLIB_AUTON("Right far", rightFar);');
+    // away and back by its tab, and from the workspace: the one editor, under its new name
+    await page.getByTestId("page-simulate").click();
+    await page.getByTestId(`page-${after}`).click();
+    await expect(editor).toHaveAttribute("data-path", after);
+    await expect(page.getByTestId(`item-${after}`)).toHaveCount(1, { timeout: 15_000 });
+    await page.getByTestId(`menu-${after}`).click();
+    await page.getByTestId(`edit-${after}`).click();
+    await expect(page.locator(`[data-testid^="page-${autons}"]`)).toHaveCount(1);
+    // the address shows it again after a reload
+    await page.reload();
+    await expect(page.locator('[data-testid="route-editor"]:not([hidden])')).toHaveAttribute("data-path", after);
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
 test("finds a step by typing: a function from a header the route doesn't list adds the header too", async ({ page }) => {
   const route = `${PROJECT}/routes/e2e_search.yaml`; // made, then deleted
   try {

@@ -576,7 +576,7 @@ export function App() {
             {openConfigs.map((path) =>
               editors.openRoutes.includes(path) ? (
                 <RouteEditor
-                  key={path}
+                  key={editors.editorKey(path)}
                   path={path}
                   run={{ robot: form.robot, field: form.field, start: runForm.startPose ? [runForm.startPose[0], runForm.startPose[1], runForm.startPose[2]] : null }}
                   active={page === path}
@@ -585,6 +585,7 @@ export function App() {
                   onClose={() => editors.closeConfig(path)}
                   onKeepOpen={() => editors.setClosing(null)}
                   onDirty={editors.markUnsaved}
+                  onRenamed={editors.renameRoute}
                   onSaved={() => info && scan(info, false)}
                   onWatch={watchRoute}
                   onOpen={editors.routeCreated}

@@ -60,6 +60,7 @@ export function RouteEditor(props: {
   onClose: () => void;
   onKeepOpen: () => void;
   onDirty: (path: string, dirty: boolean) => void;
+  onRenamed?: (from: string, to: string) => void; // an FBLib routine renamed here: its tab's key before and after
   onSaved: (path: string) => void;
   onWatch: (path: string) => void; // run it on the Simulate page
   onOpen: (path: string) => void; // a route made from this one (a mirrored copy)
@@ -104,13 +105,22 @@ export function RouteEditor(props: {
   textRef.current = text;
   const queue = useRef<Promise<unknown>>(Promise.resolve()); // changes, one after another
   const runFor = useRef<string | null>(null);
+  const pathRef = useRef(path);
+  pathRef.current = path;
+  const renamedRef = useRef(props.onRenamed);
+  renamedRef.current = props.onRenamed;
 
   const checkRef = useRef<Checked | null>(null); // the latest check, for a queued change
   const take = useCallback((forText: string, result: RouteCheck) => {
     checkRef.current = { text: forText, result };
     setChecked({ text: forText, result });
     if (result.route) setShown(result);
-    if (result.route?.routine && routineRef.current && result.route.name !== routineRef.current.name) setRoutineName(result.route.name); // (renamed)
+    if (result.route?.routine && routineRef.current && result.route.name !== routineRef.current.name) {
+      // renamed (or the rename undone): this tab takes the routine's new key, the address too
+      setRoutineName(result.route.name);
+      routineRef.current = { ...routineRef.current, name: result.route.name };
+      renamedRef.current?.(pathRef.current, routineKey(splitKey(pathRef.current).file, result.route.name));
+    }
   }, []);
 
   const load = useCallback(async () => {
