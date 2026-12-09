@@ -598,6 +598,53 @@ def test_a_session_runs_a_python_program_in_its_own_process():
         MESSAGES.validate_python(message)  # every message matches the protocol
 
 
+def test_a_speed_asked_before_the_worker_starts_is_the_runs_speed():
+    """The page sends the run bar's speed as soon as its socket opens, which is before the
+    session's worker has started (always while a PROS project builds; often for a Python
+    program, whose worker starts on a thread of its own). The session keeps the last one for
+    the worker, so the run goes at it from its first frame, not at 1x."""
+    heard = Recorder()
+    session = Session("s-speed", RunSpec(robot=ROBOT, program=TOUR), base=ROOT, listener=heard)
+    try:
+        assert session.command({"cmd": "speed", "value": 2})
+        assert session.command({"cmd": "speed", "value": 8})  # the last one asked
+        assert not session.command({"cmd": "pause"})  # this one needs a worker running
+        session.start()
+        wait_for(
+            lambda: session.frame is not None and session.frame["t"] > 1,
+            about=lambda: doing(session),
+        )
+        running = [frame for frame in heard.of("frame") if frame["state"] == "running"]
+        assert running and {frame["speed"] for frame in running} == {8}
+    finally:
+        session.stop()
+
+
+def test_a_speed_asked_while_the_worker_starts_reaches_it(monkeypatch):
+    """One asked after the session has begun starting its worker, before it has one (the
+    process starting), is sent to the worker as soon as it's there."""
+    from vexsim.app import child
+
+    session = Session("s-speed-2", RunSpec(robot=ROBOT, program=TOUR), base=ROOT)
+    started = child.ChildProcess
+
+    def starting(*args, **kwargs):
+        made = started(*args, **kwargs)
+        assert session.child is None and session.command({"cmd": "speed", "value": 0})
+        return made
+
+    monkeypatch.setattr(child, "ChildProcess", starting)
+    session.start()
+    try:
+        wait_for(
+            lambda: session.frame is not None and session.frame["t"] > 1,
+            about=lambda: doing(session),
+        )
+        assert session.frame["speed"] is None  # as fast as possible
+    finally:
+        session.stop()
+
+
 def test_a_session_reports_a_program_that_fails(tmp_path):
     (tmp_path / "bad.py").write_text("def autonomous(bot):\n    yield\n\n1 / 0\n")
     shutil.copy(ROOT / ROBOT, tmp_path / "robot.yaml")
