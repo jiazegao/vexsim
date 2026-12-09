@@ -601,6 +601,7 @@ export function App() {
                   onSaved={() => info && scan(info, false)}
                   request={editors.overrideRequests[path] ?? null}
                   design={editors.designing.includes(path)}
+                  workspace={workspace}
                 />
               ),
             )}

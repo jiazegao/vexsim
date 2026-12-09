@@ -408,6 +408,8 @@ Python algorithms use the same device and port model as C++. A C++ algorithm run
 | 28.1 | **[done]** What the app couldn't set ([section 24](#24-what-the-app-couldnt-set-phase-28)): a mechanism renamed in the occluders that wait for it, and one they wait for kept; README's sensors and New route | A robot whose lift an occluder waits for checks clean after the lift is renamed in the Design view |
 | 28.2 | **[done]** Small gaps: the physics step `check`; a wheel's drop; a route's library, its `drive:` (and a fit written into it), every header it lists, a path's points put in between and reordered | Each has its control and a browser test; a fitted drive line goes into a route from Calibrate in one click |
 | 28.3 | **[done]** Medium gaps: a distance sensor's model; a robot's overrides, words too; a recorded run's card logs replayed in a sweep; a session's run quick-fitted; USB on a port named | Every key a distance sensor and `overrides` take is set from the Design view, written in place |
+| 28.4 | **[done]** A field's Design view: its name and size, each element (every key an obstacle or a piece takes), the pushes; elements added and taken away | A field is made and changed from the Design view alone, each change written in place and taken back by Undo |
+| 28.5 | **[done]** A benchmark scenario's Design view: its name, description, robot and field; a trial's start, noise, battery and times; the task and its fields; the disturbances; what each seed varies; localizers; controllers and their options | A scenario is made and changed from the Design view alone, each change written in place, and none that would stop `vexsim bench` loading it is made |
 | 28.6 | **[done]** What the app leaves to the commands: `--out` of the calibration commands, the folders' variables; its boxes' limits and two debugging variables documented | README section 7 says each |
 
 ## 12. Risks and mitigations
@@ -1520,6 +1522,34 @@ The user asked (2026-12-08) for a handoff's list of gaps between vexsim's comman
 - *Quick fit:* a calibration session's driving run is picked from the session's runs table.
 - *Over USB:* the brain's serial port, appended to `pros terminal` as one argument.
 
+**28.4 A field's Design view** (part 4's first, in a pull request of its own on this one's). A field's editor had its YAML alone: only the diagram's drags (an element's place, a rectangle's turn) were written for you. Its Design view now has forms beside the field, written into the YAML in place as a robot's are, with the YAML view's Undo and Redo:
+- the field's name, and its size inside the walls;
+- a line for each element, whose form opens under it when it's picked, in the list or on the diagram: an obstacle's name, shape, center, size or diameter, turn, height, *solid*, color, *seen within*, *at start*, *changes* and reflectivity; a piece's name, center, diameter, mass, friction, restitution and color. *Add* puts a rectangle, a circle or a piece (like the field's last) where there's room nearest the middle, inside the walls; × takes one away;
+- the pushes: count, distance, after and within, added and taken away.
+
+A new shape gets the size it needs where the old one's was. What `field.py` and `check_field` keep is kept, with a plain reason when a change would break it (an obstacle away at the start is one the code changes, and one the code changes has a name of its own); a value at its default is written by leaving its key out; the editor's strict check refuses a change that would leave the YAML unreadable, as for a robot. *New field* opens in the Design view, as *New robot* does. On the way: a change written in no longer picks the part on the line the hidden YAML editor's cursor was left on (after each change it reopened another element's form; a robot's Design view moved its selection too).
+
+Its review, each fixed with a test that fails without it:
+- *Two clicks on × at once* took two elements away: each was made on the field as it was, at the same place. A list item's removal made on a text that has changed since isn't made, and the editor says so (a robot's and a scenario's forms too).
+- *An Undo that moved the lines* (the name taken out, then put back) put the cursor back on a line read against the check of the text before it, and another element was picked: the cursor picks only from a text checked as it is.
+- *An unnamed element's name* was "obstacle 5" in the list and on the diagram (its place among all, from 1) and "obstacle 4" in the rules' messages (the physics' name, its place among the obstacles from 0, which `vexsim::set_element` and `check_field` go by): both say the physics' name.
+
+**28.5 A benchmark scenario's Design view** (part 4's second, in a pull request of its own on 28.4's). A scenario's editor was its text alone. Its Design view now puts a form for each part of it beside the text, each change written in place with Undo and Redo shared with the text, a blank box taking its key out so the default applies:
+- its name, description, robot and field (the workspace's, written from the scenario's folder); each trial's start, noise, battery, time limit and settling;
+- the task, its type and that type's fields (a path's waypoints as a table). Changing the type writes the fields the new one needs, from where the old task went, takes out those it hasn't, and says which controllers can't do the new task;
+- the disturbances, added and taken away; what each seed varies (the start, the battery's range, any override key over a range); the localizers (the robot's baselines, all, or `file.py:factory`);
+- the controllers: their names, kinds (the task's built-ins, `pros` with one of the workspace's projects, or `file.py:factory`) and options.
+
+What a form can't take isn't written, and the bar says why; a change that would leave a scenario that loads not loading isn't made (strict, as for a robot). The check gives the forms the scenario as it loads, its mapping as written, and what to choose from: each task's controller kinds, every override key a seed can vary with the model's value, the robot and field as workspace paths, the robot's baseline localizers and its IMUs' and rotation sensors' ports. It also says what a trial would fail on: a `randomize.params` key no robot's `overrides` has (or a word), a localizer the robot's sensors don't allow, a liftoff on a port with no rotation sensor (a bias step on a port with no IMU is a warning). On the way, yamledit: a block scalar (`description: >`) ends where its last line does, so setting one no longer ran it into the next key.
+
+Its review, each fixed with a test that fails without it:
+- *A controller with no kind* ran as the kind its name says (`bench/trial.py`), though the check, its summary, the Bench page and README all take the task's first built-in: `{name: boomerang 9V}` checked clean, then every trial failed ("unknown controller kind"), and the form's *the task's default* wrote just that. The runner takes the first built-in too.
+- *The check failed* (500, the file couldn't be opened to fix it) on a disturbance whose type isn't a word with a port, and on an alias inside what it names: it says what's wrong in the first, and gives the forms nothing where the second repeats.
+- *A localizer the robot hasn't* was an error for a benchmark of robot code alone (`pros`, `vexsim_motions`), which builds none.
+- *The "blank:" hints* said the file's own value (`s_curve`'s time limit "blank: 10", which gives 15): they say the models' defaults, which the check now gives the forms.
+- *The forms took changes while behind the text* beside them (typed, or an Undo): they wait for its check, as a robot's and a field's do.
+- *A controller's row kept another's state* when one above it was taken away: rows are kept by their controller.
+
 **28.6 What the app leaves to the commands** (the handoff's D1 to D4, the defaults it proposed). The `--out` of `calibration check-auton`, `calibration plan` and `calibrate ROBOT LOG` join bench's and sweep's: the app keeps their results with its others and offers them as downloads. The limits some of the app's boxes keep that the commands don't (a benchmark's seeds up to 1000, a drift's seconds up to 10...) stay, and README section 7 lists them. `VEXSIM_RUNS_DIR`, `VEXSIM_RESULTS_DIR`, `VEXSIM_CACHE_DIR`, `VEXSIM_USER_DIR` (which moves the settings themselves) and `VEXSIM_BROWSER` stay variables. `VEXSIM_UI_GRACE_S` and `VEXSIM_CHILD_DUMP_S` are documented with the developers' notes.
 
 **Review** (parts 1 to 3), each fixed with a test that fails without it:
@@ -1531,10 +1561,17 @@ The user asked (2026-12-08) for a handoff's list of gaps between vexsim's comman
 - *Wording:* the mechanism's refusal for an occluder that waits for another mechanism too (take this one out of what it waits for); the library notice when the check from before the switch isn't back yet (it doesn't blame the switch); README on when *Library* is offered; the occluders' heading level, and the port's message as a status, not an alert at every key.
 - *Commits:* between `341fb12` and `ee88932` one test failed (a workspace item's JSON, fixed by `23fcad7`): each commit was tested on its own, the whole suite only after.
 
-**Found on the way:** a workspace item carried the new `libraries` whatever it was, which changed every item's JSON; only a project's has it.
+**Found on the way:**
+- A workspace item carried the new `libraries` whatever it was, which changed every item's JSON; only a project's has it.
+- A field element's error was under its type (`elements[1].piece.restitution`, a key no field has), so the editor underlined the element's first line, not the key's: the type is taken out of the location, as a sensor's was.
+- A built-in Python controller's options went to its constructor unchecked: a misspelled name (`lookahed_in`) or a word checked clean, then every trial failed on the constructor's TypeError. The check names them at the option, with what the controller takes (the numbers among the arguments it's made with, less the task's).
 
 **Not done:**
 - ↑ and ↓ on a path's points in a flow list written over several lines: the in-place editor won't move an item in one, and says so (move it in the text).
 - A double click on a ×, its second click made on the text before the first is written, takes the next item away too (found by the field forms' review): the config editor's forms refuse it with 28.4; the route maker's steps don't yet.
+- Beyond the handoff's list, for a field: elements copied and pasted on the diagram, or put in another order (the list is the file's order); an obstacle away at the start drawn apart from the others.
+- Taking an obstacle away renumbers the unnamed ones after it, so one can come to be called what an obstacle the code changes is (`obstacle 3`): the check says so at that one's name, but the × isn't refused.
+- A disturbance's type changed in place (take it away and add the other), and an option whose value is a list or a mapping changed in a form (it's shown; change it in the text). Beyond the handoff's list: the start and the task's target on a field diagram.
+- The scenario's own check (`validate_scenario`, what `vexsim bench` runs first) doesn't read the robot, so what the app's check says of it ahead (a `randomize.params` key its overrides haven't, a localizer it can't have, a liftoff's port) stops `vexsim bench` at its first trial instead, with an error that says the same.
 
-**Checked** (2026-12-08, parts 1 to 3 alone) by CI: ruff and pytest on Linux and Windows, every test with both physics steps compared, FBLib's tests, Vitest and every browser test (FBLib's included).
+**Checked** (2026-12-09, all of phase 28): pytest 1149 passed with every endpoint answered (`VEXSIM_REQUIRE_ANSWERS=1`), FBLib's 20, Vitest 391, every browser test 146 (FBLib's included), the committed build current; and CI on each of the three branches, on Linux and Windows.

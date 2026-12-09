@@ -8,6 +8,7 @@ from pathlib import Path
 from vexsim.app import configs
 from vexsim.app.frames import preview_of
 from vexsim.app.workspace import Workspace
+from vexsim.bench.scenario import Scenario
 from vexsim.config.field import FieldConfig
 from vexsim.config.robot import RobotConfig
 from vexsim.ui.protocol import (
@@ -22,6 +23,7 @@ from vexsim.ui.protocol import (
     RouteFunctionInfo,
     RouteParamInfo,
     RouteStepData,
+    ScenarioChoices,
     TextSpan,
 )
 
@@ -52,8 +54,11 @@ def _checked(checked: configs.CheckedConfig) -> ConfigCheck:
         ],
         robot=config if isinstance(config, RobotConfig) else None,
         field=config if isinstance(config, FieldConfig) else None,
+        scenario=config if isinstance(config, Scenario) else None,
         summary=checked.summary,
         places={item: span(place) for item, place in checked.places.items()},
+        written=checked.written,
+        choices=None if checked.choices is None else ScenarioChoices(**checked.choices),
     )
 
 

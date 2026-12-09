@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import math
 import re
+import textwrap
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
@@ -37,6 +38,7 @@ from vexsim.config.yaml_io import parse_yaml
 
 Op = Literal["set", "add", "remove", "rename", "insert", "move"]
 INDENT = 2  # for blocks that have no neighbours to copy
+WRAP = 88  # the column a folded paragraph (``description: >``) is wrapped at
 
 
 @dataclass(frozen=True)
@@ -147,8 +149,43 @@ class _Doc:
         if isinstance(node, ScalarNode) and not _is_null(node) and _scalar(value):
             if _same_value(node, value):
                 return self.text
-            return self._replace(node.start_mark.index, node.end_mark.index, _word(value, node))
+            written = _word(value, node)
+            if node.style in ("|", ">") and isinstance(value, str):  # a paragraph stays one
+                written = self._block_scalar(node, value) or written
+            return self._replace(node.start_mark.index, _text_end(node), written)
         return self._replace_value(parent, key, node, value)
+
+    def _block_scalar(self, node: ScalarNode, value: str) -> str | None:
+        """``value`` written as the block scalar ``node`` is: its first line (``>``, ``|-``)
+        as it was, the lines below indented as its were, a folded one's paragraphs wrapped.
+        None when it can't be (it wouldn't read back as ``value``)."""
+        start = node.start_mark.index
+        head = self.text[start : _line_end(self.text, start)]
+        if not re.fullmatch(r"[|>][-+]?( +#.*)?", head.rstrip()):  # an indentation indicator
+            return None
+        below = self.text[start + len(head) : _text_end(node)].splitlines()
+        lines = [line for line in below if line.strip()]
+        text = value.rstrip("\n")
+        if not lines or not text.strip() or re.search(r"[\t\r]", text):
+            return None
+        indent = len(lines[0]) - len(lines[0].lstrip(" "))
+        if head[0] == "|":
+            body = text.split("\n")
+        else:  # folded: a line break between paragraphs is a blank line
+            body = []
+            for i, paragraph in enumerate(text.split("\n")):
+                if i:
+                    body.append("")
+                width = max(40, WRAP - indent)
+                body += textwrap.wrap(
+                    paragraph, width, break_long_words=False, break_on_hyphens=False
+                )
+        written = head + "".join(self.newline + (" " * indent + b if b else "") for b in body)
+        try:
+            read = yaml.safe_load("v: " + written.replace("\r\n", "\n") + "\n")["v"]
+        except (yaml.YAMLError, TypeError, KeyError):
+            return None
+        return written if isinstance(read, str) and read.rstrip("\n") == text else None
 
     def _replace_value(self, parent, key: Node | None, node: Node, value: Any) -> str:
         """A key's (or a list item's) value replaced, in the old one's style. A comment on

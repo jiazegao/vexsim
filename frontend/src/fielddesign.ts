@@ -1,0 +1,323 @@
+// A field config's Design view: what its forms write into the field (vexsim/config/field.py).
+// New elements, named and put where there's room for them; an obstacle's shape changed; the
+// rules a field's obstacles keep (a rectangle has a size and a circle a diameter; one that isn't
+// there at the start changes; one that changes has a name of its own); and a value at its
+// default, which is written by leaving its key out. As a robot's do (design.ts), the edits go
+// through the server, which writes them into the YAML in place (vexsim/app/yamledit.py).
+
+import { elementName } from "./configdoc";
+import { shown } from "./design";
+import type { ConfigEdit, FieldConfig, ObstacleConfig, PieceConfig, PushesConfig } from "./protocol";
+
+export type Element = ObstacleConfig | PieceConfig;
+export type NewKind = "rect" | "circle" | "piece";
+
+const set = (location: string, value: unknown): ConfigEdit => ({ location, op: "set", value });
+const remove = (location: string): ConfigEdit => ({ location, op: "remove" });
+const rename = (location: string, to: string): ConfigEdit => ({ location, op: "rename", value: to });
+
+/** What field.py gives a key a field's YAML leaves out. */
+export const DEFAULTS = {
+  name: "V5RC field (empty)",
+  size_in: [144, 144] as [number, number],
+  heading_deg: 0,
+  solid: true,
+  present: true,
+  changes: false,
+  reflectivity: 1,
+  friction: 0.4,
+  restitution: 0.3,
+  distance_in: 4,
+  after_s: 3,
+  within_s: 12,
+};
+
+// --- numbers -----------------------------------------------------------------------------------
+
+/** What a number in a field can be (field.py's types), and what a blank box means: `fallback`
+ * left out, it's needed; null, none (the key left out); a number, its default (the key left out,
+ * for a blank box or the default typed). */
+export interface NumberRule {
+  above?: number; // more than this
+  least?: number; // this or more
+  most?: number; // this or less
+  whole?: boolean;
+  fallback?: number | null;
+}
+
+export const RULES = {
+  position: {},
+  size: { above: 0 },
+  diameter: { above: 0 },
+  heading: { fallback: DEFAULTS.heading_deg },
+  height: { above: 0, fallback: null },
+  seen: { above: 0, fallback: null },
+  reflectivity: { above: 0, fallback: DEFAULTS.reflectivity },
+  mass: { above: 0 },
+  friction: { least: 0, fallback: DEFAULTS.friction },
+  restitution: { least: 0, most: 1, fallback: DEFAULTS.restitution },
+  count: { whole: true, least: 1, most: 100 },
+  distance: { above: 0, fallback: DEFAULTS.distance_in },
+  after: { least: 0, fallback: DEFAULTS.after_s },
+  within: { above: 0, fallback: DEFAULTS.within_s },
+} satisfies Record<string, NumberRule>;
+
+/** Why `value` can't be `what` (a number the rule refuses), or null. */
+export function numberProblem(rule: NumberRule, what: string, value: number): string | null {
+  if (!Number.isFinite(value)) return `${what} is a number.`;
+  if (rule.whole && !Number.isInteger(value)) return `${what} is a whole number.`;
+  if (rule.above !== undefined && !(value > rule.above)) return `${what} is more than ${rule.above}.`;
+  if (rule.least !== undefined && value < rule.least) return `${what} is ${rule.least} or more.`;
+  if (rule.most !== undefined && value > rule.most) return `${what} is ${rule.most} or less.`;
+  return null;
+}
+
+/** A number typed (`typed`; null: the box left blank) where `location` is, which is `current`
+ * now: nothing if it's what's there; its key taken out for its default (or for none); else the
+ * number set. Throws, saying why, for a number the rule refuses or a blank one that's needed. */
+export function numberEdits(location: string, what: string, rule: NumberRule, current: number | null | undefined, typed: number | null): ConfigEdit[] {
+  const { fallback } = rule;
+  if (typed === null) {
+    if (fallback === undefined) throw new Error(`${what} needs a number.`);
+    return current === null || current === undefined || current === fallback ? [] : [remove(location)];
+  }
+  const problem = numberProblem(rule, what, typed);
+  if (problem) throw new Error(problem);
+  return defaultedEdits(location, typed, current ?? null, fallback ?? null);
+}
+
+/** A value that has a default (`fallback`), changed from `current` to `value`: nothing if it's
+ * the same, its key taken out for the default, else the value set. (A value at its default may be
+ * written or not: either way it's left as it is.) */
+export function defaultedEdits<T>(location: string, value: T, current: T, fallback: T): ConfigEdit[] {
+  if (value === current) return [];
+  return value === fallback ? [remove(location)] : [set(location, value)];
+}
+
+// --- the field ---------------------------------------------------------------------------------
+
+/** The field's name: blank (or the default typed) leaves it out, so it's the default. */
+export function fieldNameEdits(field: FieldConfig, text: string): ConfigEdit[] {
+  return defaultedEdits("name", text.trim() || DEFAULTS.name, field.name ?? DEFAULTS.name, DEFAULTS.name);
+}
+
+/** One of the field's two sizes (inside the walls) changed: that number, where `size_in` is
+ * written (`written`: the text has it), else all of it, added. The walls' size is always written:
+ * it's the field's first number, even at the default. */
+export function fieldSizeEdits(field: FieldConfig, written: boolean, axis: number, value: number): ConfigEdit[] {
+  const what = `The field's ${axis ? "width (y)" : "length (x)"}`;
+  const problem = numberProblem(RULES.size, what, value);
+  if (problem) throw new Error(problem);
+  const size = field.size_in ?? DEFAULTS.size_in;
+  if (size[axis] === value) return [];
+  return written ? [set(`size_in[${axis}]`, value)] : [set("size_in", size.map((v, k) => (k === axis ? value : v)))];
+}
+
+// --- elements ----------------------------------------------------------------------------------
+
+/** An element as the list and the diagram name it: its name, or the physics' (configdoc's
+ * elementName: its kind and place among its kind's, from 0). */
+export function elementLabel(field: FieldConfig, index: number): string {
+  return elementName(field, index);
+}
+
+/** An element in a few words: "rectangle 48 × 3 in at 0, 0", "piece ⌀ 7 in, 0.25 kg at -24, 24". */
+export function describeElement(element: Element): string {
+  const at = `at ${shown(element.pos_in[0])}, ${shown(element.pos_in[1])}`;
+  if (element.type === "piece") return `piece ⌀ ${shown(element.diameter_in)} in, ${shown(element.mass_kg)} kg ${at}`;
+  const away = element.present === false ? ", away at the start" : "";
+  if (element.shape === "circle") return `circle ⌀ ${shown(element.diameter_in)} in ${at}${away}`;
+  const [length, width] = element.size_in ?? [0, 0];
+  const turned = element.heading_deg ? `, turned ${shown(element.heading_deg)}°` : "";
+  return `rectangle ${shown(length)} × ${shown(width)} in ${at}${turned}${away}`;
+}
+
+/** How far a point is from an element's edge, inches (negative inside it), as field.py's
+ * `_distance_to` has it for an obstacle; a piece is a disc. */
+export function distanceTo(element: Element, point: [number, number]): number {
+  const dx = point[0] - element.pos_in[0];
+  const dy = point[1] - element.pos_in[1];
+  if (element.type === "piece" || element.shape === "circle") return Math.hypot(dx, dy) - (element.diameter_in ?? 0) / 2;
+  const [length, width] = element.size_in ?? [0, 0];
+  const h = ((element.heading_deg ?? 0) * Math.PI) / 180;
+  const along = Math.abs(dx * Math.cos(h) + dy * Math.sin(h)) - length / 2;
+  const across = Math.abs(-dx * Math.sin(h) + dy * Math.cos(h)) - width / 2;
+  if (along <= 0 && across <= 0) return Math.max(along, across);
+  return Math.hypot(Math.max(along, 0), Math.max(across, 0));
+}
+
+/** The grid a new element is put on, and the room it's given from the walls and the rest. */
+export const SPOT_STEP = 6;
+export const SPOT_GAP = 1;
+
+/** Where a new element `radius` inches across goes: the point on a 6 in grid nearest the field's
+ * center that keeps it inside the walls and 1 in clear of every element (the first such point
+ * counter-clockwise from +x, of those as near); with no such point, the one with the most room. */
+export function freeSpot(field: FieldConfig, radius: number): [number, number] {
+  const [width, height] = field.size_in ?? DEFAULTS.size_in;
+  const reach = (half: number) => Math.floor((half - radius - SPOT_GAP) / SPOT_STEP);
+  const [nx, ny] = [reach(width / 2), reach(height / 2)];
+  const spots: [number, number][] = [];
+  for (let i = -nx; i <= nx; i++) for (let j = -ny; j <= ny; j++) spots.push([i * SPOT_STEP + 0, j * SPOT_STEP + 0]); // (+ 0: never -0)
+  const turn = ([x, y]: [number, number]) => (Math.atan2(y, x) + 2 * Math.PI) % (2 * Math.PI);
+  spots.sort((a, b) => Math.hypot(...a) - Math.hypot(...b) || turn(a) - turn(b));
+  const elements = field.elements ?? [];
+  let best: [number, number] | null = null;
+  let most = -Infinity;
+  for (const spot of spots) {
+    const room = Math.min(Infinity, ...elements.map((e) => distanceTo(e, spot) - radius));
+    if (room >= SPOT_GAP) return spot;
+    if (room > most) [best, most] = [spot, room];
+  }
+  return best ?? [0, 0];
+}
+
+/** The names vexsim::set_element finds the obstacles by (each element's place in the list to
+ * its name): its own, or "obstacle <n>" for one with none, its place among the obstacles from 0,
+ * as field.py's check and the physics name it. */
+export function obstacleNames(elements: readonly Element[]): Map<number, string> {
+  const names = new Map<number, string>();
+  let n = 0;
+  elements.forEach((element, i) => {
+    if (element.type !== "obstacle") return;
+    names.set(i, element.name || `obstacle ${n}`);
+    n += 1;
+  });
+  return names;
+}
+
+/** `base` and the first number from 1 that makes a name nothing in `taken` has. */
+function nextName(base: string, taken: Set<string>): string {
+  for (let n = 1; ; n++) if (!taken.has(`${base} ${n}`)) return `${base} ${n}`;
+}
+
+/** A new element of a kind, named, where there's room for it inside the walls (`freeSpot`): an
+ * obstacle a 6 in square or a 4 in circle ("obstacle 4"); a piece like the field's last one, its
+ * size, mass and color, named after it ("ball 7" after "ball 6"), or with none, a 4 in disc of
+ * 0.1 kg ("piece 1"). As it's written: its type first, nothing at its default. */
+export function newElement(field: FieldConfig, kind: NewKind): Record<string, unknown> {
+  const elements = field.elements ?? [];
+  const taken = new Set([...elements.map((e) => e.name ?? ""), ...obstacleNames(elements).values()]);
+  if (kind === "piece") {
+    const like = elements.filter((e): e is PieceConfig => e.type === "piece").at(-1);
+    const diameter = like?.diameter_in ?? 4;
+    const base = like?.name?.replace(/\s*\d+$/, "").trim() || "piece";
+    const piece: Record<string, unknown> = { type: "piece", name: nextName(base, taken), pos_in: freeSpot(field, diameter / 2), diameter_in: diameter, mass_kg: like?.mass_kg ?? 0.1 };
+    if (like?.color) piece.color = like.color;
+    return piece;
+  }
+  const name = nextName("obstacle", taken);
+  if (kind === "circle") return { type: "obstacle", name, shape: "circle", pos_in: freeSpot(field, 2), diameter_in: 4 };
+  return { type: "obstacle", name, shape: "rect", pos_in: freeSpot(field, Math.hypot(6, 6) / 2), size_in: [6, 6] };
+}
+
+/** An obstacle's shape changed: the size the new shape needs written where the old one's was
+ * (a circle as wide as the rectangle's narrower side; a square around the circle), the old one
+ * taken away, and a rectangle's turn with it. A size of the new shape's already there is kept. */
+export function shapeEdits(field: FieldConfig, index: number, shape: "rect" | "circle"): ConfigEdit[] {
+  const element = (field.elements ?? [])[index];
+  if (!element || element.type !== "obstacle" || element.shape === shape) return [];
+  const at = `elements[${index}]`;
+  const edits: ConfigEdit[] = [set(`${at}.shape`, shape)];
+  if (shape === "circle") {
+    if (element.diameter_in != null) {
+      if (element.size_in != null) edits.push(remove(`${at}.size_in`));
+    } else if (element.size_in != null) {
+      edits.push(rename(`${at}.size_in`, "diameter_in"), set(`${at}.diameter_in`, Math.min(...element.size_in)));
+    } else edits.push(set(`${at}.diameter_in`, 4));
+    if (element.heading_deg) edits.push(remove(`${at}.heading_deg`));
+  } else if (element.size_in != null) {
+    if (element.diameter_in != null) edits.push(remove(`${at}.diameter_in`));
+  } else if (element.diameter_in != null) {
+    edits.push(rename(`${at}.diameter_in`, "size_in"), set(`${at}.size_in`, [element.diameter_in, element.diameter_in]));
+  } else edits.push(set(`${at}.size_in`, [6, 6]));
+  return edits;
+}
+
+/** An element's name changed (blank: none). An obstacle the robot code changes is found by its
+ * name, so it keeps one of its own: a change that would leave it with none, or share it, is
+ * refused (throws, saying why). */
+export function nameEdits(field: FieldConfig, index: number, text: string): ConfigEdit[] {
+  const elements = field.elements ?? [];
+  const element = elements[index];
+  const at = `elements[${index}].name`;
+  const name = text.trim();
+  if (element.type === "obstacle") {
+    const label = elementLabel(field, index);
+    if (element.changes && !name) throw new Error(`The robot code changes ${label}, which it finds by its name: it needs one.`);
+    const after = obstacleNames(elements.map((e, i) => (i === index ? { ...e, name: name || null } : e)));
+    const mine = after.get(index);
+    for (const [i, other] of after) {
+      if (i === index || other !== mine) continue;
+      if (element.changes) throw new Error(`Another obstacle is called "${mine}" too: ${label} is one the robot code changes, so its name must be its own.`);
+      if ((elements[i] as ObstacleConfig).changes) throw new Error(`"${mine}" is the name of an obstacle the robot code changes (elements[${i}]): it must be that one's own.`);
+    }
+  }
+  if (!name) return element.name != null ? [remove(at)] : [];
+  return name === element.name ? [] : [set(at, name)];
+}
+
+/** Whether an obstacle is there at the start. One that isn't is one the robot code puts there,
+ * so it needs `changes` first (else this throws, saying so). */
+export function presentEdits(field: FieldConfig, index: number, present: boolean): ConfigEdit[] {
+  const element = (field.elements ?? [])[index] as ObstacleConfig;
+  if (!present && !element.changes) {
+    throw new Error(`${elementLabel(field, index)} can be away at the start only if the robot code puts it there: tick Changes first.`);
+  }
+  return defaultedEdits(`elements[${index}].present`, present, element.present ?? DEFAULTS.present, DEFAULTS.present);
+}
+
+/** Whether the robot code may change an obstacle (vexsim::set_element, by its name). One it
+ * changes needs a name of its own; one that isn't there at the start has to change (else this
+ * throws, saying so). */
+export function changesEdits(field: FieldConfig, index: number, changes: boolean): ConfigEdit[] {
+  const elements = field.elements ?? [];
+  const element = elements[index] as ObstacleConfig;
+  const label = elementLabel(field, index);
+  if (changes) {
+    if (!element.name) throw new Error(`Give ${label} a name first: the robot code changes it by its name (vexsim::set_element).`);
+    const names = obstacleNames(elements);
+    if ([...names].some(([i, name]) => i !== index && name === element.name)) {
+      throw new Error(`Another obstacle is called "${element.name}" too: one the robot code changes needs a name of its own.`);
+    }
+  } else if (element.present === false) {
+    throw new Error(`${label} isn't there at the start, so the robot code must put it there: tick "At start" before unticking Changes.`);
+  }
+  return defaultedEdits(`elements[${index}].changes`, changes, element.changes ?? DEFAULTS.changes, DEFAULTS.changes);
+}
+
+/** A color as the color box shows it: "#rrggbb" (lower case; "#abc" doubled), or null for none
+ * or one it can't show (a name, say). */
+export function colorHex(color: string | null | undefined): string | null {
+  const hex = color?.trim().toLowerCase().match(/^#([0-9a-f]{3}|[0-9a-f]{6})$/)?.[1];
+  if (!hex) return null;
+  return `#${hex.length === 3 ? [...hex].map((c) => c + c).join("") : hex}`;
+}
+
+/** An element's color picked ("#rrggbb"), or taken away (null: the viewer's own color). */
+export function colorEdits(location: string, current: string | null | undefined, hex: string | null): ConfigEdit[] {
+  if (hex === null) return current != null ? [remove(location)] : [];
+  const picked = hex.toLowerCase();
+  if (!colorHex(picked)) throw new Error(`A color is written "#rrggbb": "${hex}" isn't one.`);
+  return current === picked ? [] : [set(location, picked)];
+}
+
+// --- pushes ------------------------------------------------------------------------------------
+
+/** The pushes a field gets with Add: one shove, the rest of it at its defaults. */
+export const NEW_PUSHES = { count: 1 };
+
+/** What the pushes do, in a few words: "4 shoves of 4 in, at random from 3 s to 15 s into the run". */
+export function describePushes(pushes: PushesConfig): string {
+  const distance = pushes.distance_in ?? DEFAULTS.distance_in;
+  const after = pushes.after_s ?? DEFAULTS.after_s;
+  const within = pushes.within_s ?? DEFAULTS.within_s;
+  const many = pushes.count === 1 ? "1 shove" : `${pushes.count} shoves`;
+  return `${many} of ${shown(distance)} in, at random from ${shown(after)} s to ${shown(after + within)} s into the run`;
+}
+
+/** Other robots' pushes, added (`on`) or taken away. */
+export function pushesEdits(field: FieldConfig, on: boolean): ConfigEdit[] {
+  if (on) return field.pushes ? [] : [set("pushes", { ...NEW_PUSHES })];
+  return field.pushes ? [remove("pushes")] : [];
+}

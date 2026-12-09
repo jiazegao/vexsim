@@ -10,10 +10,11 @@ import {
   spanRange,
   textChange,
   turnEdits,
+  unreadable,
   wrapHeading,
 } from "../src/configdoc";
 import { handlePoint, hitPart } from "../src/plan";
-import type { FieldConfig, PlacedIssue, RobotConfig } from "../src/protocol";
+import type { ConfigCheck, FieldConfig, PlacedIssue, RobotConfig } from "../src/protocol";
 import type { View } from "../src/view";
 
 const ROBOT: RobotConfig = {
@@ -60,9 +61,9 @@ describe("the parts of a config", () => {
     };
     const parts = fieldParts(field);
     expect(parts.map((p) => [p.label, p.headingKey, p.size])).toEqual([
-      ["obstacle 1", "heading_deg", 48],
+      ["obstacle 0", "heading_deg", 48], // as the physics names one with none
       ["goal", null, 10],
-      ["piece 3", null, 7],
+      ["piece 0", null, 7],
     ]);
   });
 });
@@ -143,5 +144,31 @@ describe("text", () => {
     expect(textChange(text, after)).toEqual({ from: 11, to: 11, insert: ".5" }); // after the 2
     expect(textChange("abc", "")).toEqual({ from: 0, to: 3, insert: "" });
     expect(textChange("aaa", "aa")).toEqual({ from: 2, to: 3, insert: "" });
+  });
+});
+
+describe("the Design view's changes", () => {
+  const refused: ConfigCheck = {
+    issues: [
+      { severity: "warning", location: "elements[0].pos_in", message: "the piece overlaps a wall", span: null },
+      { severity: "error", location: "elements[3].obstacle", message: "an obstacle that isn't there at the start needs changes: true", span: null },
+    ],
+  };
+
+  it("aren't made when they'd leave a robot's or a field's YAML unreadable, saying why", () => {
+    expect(unreadable("field", refused)).toBe(
+      "That would leave the field's YAML unreadable (elements[3].obstacle: an obstacle that isn't there at the start needs changes: true), so it wasn't made.",
+    );
+    expect(unreadable("robot", { issues: [{ severity: "error", location: "", message: "the file is empty", span: null }] })).toBe(
+      "That would leave the robot's YAML unreadable (the file is empty), so it wasn't made.",
+    );
+    expect(unreadable("field", { issues: [] })).toBe("That would leave the field's YAML unreadable, so it wasn't made.");
+  });
+
+  it("are made when it still reads, with its errors (they're listed) or without", () => {
+    const field: FieldConfig = { size_in: [144, 144] };
+    expect(unreadable("field", { issues: refused.issues, field })).toBeNull();
+    expect(unreadable("robot", { issues: [], robot: ROBOT })).toBeNull();
+    expect(unreadable("scenario", { issues: [] })).toBeNull(); // no Design view: its text is all there is
   });
 });

@@ -335,8 +335,9 @@ export const api = {
    * are looked for too, from its folder. */
   checkConfig: (kind: ConfigKind, text: string, path: string | null = null) =>
     request<ConfigCheck>("/api/config/check", { method: "POST", body: JSON.stringify({ kind, text, path }) }),
-  patchConfig: (kind: ConfigKind, text: string, edits: ConfigEdit[]) =>
-    request<ConfigPatched>("/api/config/patch", { method: "POST", body: JSON.stringify({ kind, text, edits }) }),
+  /** `path`: the config's, as for a check (a scenario's robot and field are looked for from its folder). */
+  patchConfig: (kind: ConfigKind, text: string, edits: ConfigEdit[], path: string | null = null) =>
+    request<ConfigPatched>("/api/config/patch", { method: "POST", body: JSON.stringify({ kind, text, edits, path }) }),
   /** A drivetrain preset (tank4, tank6, xdrive, mecanum, hdrive) put on a robot's text. */
   drivePreset: (text: string, preset: string) =>
     request<ConfigPatched>("/api/config/drive", { method: "POST", body: JSON.stringify({ text, preset }) }),

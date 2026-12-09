@@ -56,12 +56,12 @@ export function useEditors(deps: { ws: Workspace; setForm: Dispatch<SetStateActi
     setForm((current) => ({ ...current, config: "", robot: path }));
     openConfig(path, true);
   };
-  /** A field "New field…" made: picked for the next run, and open in its editor. */
+  /** A field "New field…" made: picked for the next run, and open in its Design view. */
   const fieldCreated = async (path: string) => {
     setNewField(false);
     if (info) await scan(info, false);
     setForm((current) => ({ ...current, config: "", field: path }));
-    openConfig(path);
+    openConfig(path, true);
   };
   /** A workspace file copied beside itself (the list shows it): the copy's path. */
   const duplicateItem = async (item: WorkspaceItem): Promise<string> => {

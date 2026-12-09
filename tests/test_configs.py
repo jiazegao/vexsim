@@ -272,6 +272,140 @@ def test_a_scenario_s_robot_and_field_are_found_as_bench_finds_them(tmp_path):
     assert check_text(text.replace("bot.yaml", "gone.yaml"), "scenario").issues == []
 
 
+def _scenario_workspace(tmp_path: Path) -> Path:
+    """A workspace with the example robot, its empty field and the S-curve scenario."""
+    import shutil
+
+    for folder, name in (
+        ("robots", "full_omni_6m.yaml"),
+        ("fields", "v5rc_empty.yaml"),
+        ("scenarios", "s_curve.yaml"),
+    ):
+        (tmp_path / folder).mkdir(exist_ok=True)
+        shutil.copy(ROOT / "examples" / folder / name, tmp_path / folder / name)
+    return tmp_path / "scenarios" / "s_curve.yaml"
+
+
+def test_a_scenario_s_check_has_what_its_forms_show_and_offer(tmp_path):
+    """The Design view's forms show a scenario as it's written (whether or not it loads) and
+    offer what it can be: each task's controllers, the numbers a seed can vary, and its robot's
+    localizers and sensors, its robot and field as the workspace has them."""
+    from vexsim.bench.scenario import CONTROLLER_KINDS
+    from vexsim.physics.params import PARAM_GROUPS, scalar_fields
+
+    path = _scenario_workspace(tmp_path)
+    text = path.read_text(encoding="utf-8")
+    checked = check_text(text, "scenario", path.parent, tmp_path)
+    assert checked.issues == [] and checked.config.task.type == "follow"
+    assert checked.written == yaml.safe_load(text)  # as written: no defaults filled in
+    assert "settle_window_s" not in checked.written and checked.config.settle_window_s == 0.5
+    choices = checked.choices
+    assert choices["controller_kinds"] == {t: list(k) for t, k in CONTROLLER_KINDS.items()}
+    keys = [f"{group}.{name}" for group in PARAM_GROUPS for name in scalar_fields(group)]
+    assert list(choices["params"]) == keys  # every number a robot's overrides set
+    assert choices["params"]["wheel.omni.lateral_mu"] > 0  # the model's own
+    assert choices["robot_path"] == "robots/full_omni_6m.yaml" and choices["field_path"] is None
+    assert choices["robot"] == {
+        "localizers": ["drive encoders", "drive encoders + IMU", "tracking wheels + IMU"],
+        "imu_ports": [10],
+        "rotation_ports": [11, 12],
+    }
+    fielded = text.replace("noise: default", "field: ../fields/v5rc_empty.yaml\nnoise: default")
+    assert check_text(fielded, "scenario", path.parent, tmp_path).choices["field_path"] == (
+        "fields/v5rc_empty.yaml"
+    )
+
+    # one that doesn't load is still shown as it's written; its robot's facts need the robot
+    broken = text.replace("time_limit_s: 10", "time_limit_s: -1").replace("full_omni", "gone")
+    checked = check_text(broken, "scenario", path.parent, tmp_path)
+    assert checked.config is None and checked.written["time_limit_s"] == -1
+    assert checked.choices["robot"] is None and checked.choices["robot_path"] is None
+    assert check_text(text, "scenario").choices["robot"] is None  # (no folder: not looked for)
+    # what JSON can't have, as its text: a date, a number that isn't finite, a key that's a number
+    odd = check_text(text + "when: 2026-12-08\nhow_far: .inf\n7: seven\n", "scenario").written
+    assert (odd["when"], odd["how_far"], odd["7"]) == ("2026-12-08", "inf", "seven")
+    # YAML that doesn't read, or isn't a mapping: nothing to show
+    assert check_text("robot: [", "scenario").written is None
+    assert check_text("- robot\n", "scenario").written is None
+
+
+def test_a_scenario_is_checked_for_what_a_trial_would_fail_on(tmp_path):
+    """A parameter to vary that no robot has, a localizer the robot's sensors don't allow and a
+    tracking wheel liftoff on a port with no rotation sensor are errors (a trial would fail on
+    each), where they're written; an IMU bias step where there's no IMU is a warning."""
+    path = _scenario_workspace(tmp_path)
+    text = path.read_text(encoding="utf-8")
+
+    def issues(*changes: tuple[str, str]) -> list[tuple[str, str, int, str]]:
+        changed = text
+        for old, new in changes:
+            assert old in changed
+            changed = changed.replace(old, new)
+        checked = check_text(changed, "scenario", path.parent, tmp_path)
+        return [(i.severity, i.location, i.span.line, i.message) for i in checked.issues]
+
+    from vexsim.physics.params import scalar_fields
+
+    params = ("wheel.omni.lateral_mu: [0.15, 0.25]", "wheel.omni.lateral_mu: [0.15, 0.25]\n    ")
+    has = ", ".join(scalar_fields("wheel.omni"))
+    ((_, where, line, message),) = issues((params[0], params[1] + "wheel.omni.grip: [1, 2]"))
+    assert (where, line, message) == (
+        "randomize.params.wheel.omni.grip",
+        26,
+        f"wheel.omni has no 'grip' (it has {has})",
+    )
+    ((_, where, line, message),) = issues((params[0], params[1] + "gear.ratio: [1, 2]"))
+    assert (where, line) == ("randomize.params.gear.ratio", 26)
+    assert message.startswith("there's no 'gear' to vary (groups: motor, thermal, ")
+    ((_, where, line, message),) = issues((params[0], params[1] + "motor.zero_voltage: [0, 1]"))
+    assert (where, line) == ("randomize.params.motor.zero_voltage", 26)
+    words = "brake_mode, no_hold, short, coast"
+    assert message == f"motor.zero_voltage is a word ({words}), not a number to vary"
+    found = issues(("drive encoders + IMU]", "drive encoders + IMU, tracking wheels + IMU + GPS]"))
+    assert found == [
+        ("error", "localizers[2]", 26, "the robot has no 'tracking wheels + IMU + GPS' localizer "
+         "(its baselines: drive encoders, drive encoders + IMU, tracking wheels + IMU)"),
+    ]  # fmt: skip
+    push = "  - {type: push, at_s: 1.2, duration_s: 0.3, force_n: [0, 25]}\n"
+    lifted = "  - {type: tracking_wheel_liftoff, at_s: 1, duration_s: 0.2, port: 13}\n"
+    biased = "  - {type: imu_bias_step, at_s: 1, deg_per_s: 0.5, port: 3}\n"
+    assert issues((push, push + lifted + biased)) == [
+        ("error", "disturbances[1].port", 20,
+         "port 13 isn't one of the robot's rotation sensors (11, 12)"),
+        ("warning", "disturbances[2].port", 21,
+         "the robot has no IMU on port 3, so nothing changes (its IMUs: 10)"),
+    ]  # fmt: skip
+    fine = lifted.replace("port: 13", "port: 11") + biased.replace(", port: 3", "")
+    assert issues((push, push + fine)) == []
+    # a robot that doesn't load can't be asked: only what's wrong with it is said
+    assert [where for _, where, _, _ in issues(("full_omni", "gone"), (push, push + lifted))] == [
+        "robot"
+    ]
+    # a disturbance's type that isn't a word: the scenario's own check says so; no crash here
+    odd = "  - {type: [push], at_s: 1.2, port: 3}\n"
+    assert all(where != "disturbances[1].port" for _, where, _, _ in issues((push, push + odd)))
+    # an alias inside what it names: the check answers (the forms get null where it repeats)
+    looped = check_text(text + "loop: &l [*l]\n", "scenario", path.parent, tmp_path)
+    assert looped.written is not None and looped.written["loop"] == [None]
+
+
+def test_a_benchmark_of_robot_code_alone_asks_for_no_localizer(tmp_path):
+    """Robot code (pros, vexsim_motions) localizes itself: a benchmark of it alone builds no
+    localizer, so one its robot hasn't isn't an error."""
+    path = _scenario_workspace(tmp_path)
+    text = path.read_text(encoding="utf-8").replace(
+        "drive encoders + IMU]", "drive encoders + IMU, tracking wheels + IMU + GPS]"
+    )
+    assert "localizers[2]" in [
+        i.location for i in check_text(text, "scenario", path.parent, tmp_path).issues
+    ]
+    native = (
+        text.split("controllers:")[0] + "controllers:\n  - {name: code, kind: pros, project: p}\n"
+    )
+    found = check_text(native, "scenario", path.parent, tmp_path).issues
+    assert "localizers[2]" not in [i.location for i in found]
+
+
 def test_a_scenario_s_summary_says_what_each_seed_varies():
     from vexsim.app.benchmarks import describe_randomized, describe_scenario
     from vexsim.bench.scenario import validate_scenario
@@ -486,3 +620,52 @@ def test_the_server_finds_a_scenario_s_robot_and_field_from_its_folder(tmp_path)
         bench = {"kind": "bench", "scenario": "scenarios/drive.yaml", "seeds": 1, "workers": 1}
         started = client.post("/api/jobs", json=bench)
         assert started.status_code == 422 and "invalid field config" in started.json()["error"]
+
+
+def test_the_server_gives_a_scenario_s_forms_what_they_show_and_offer(tmp_path):
+    """Opened, checked or changed by its forms (with its path), a scenario comes with itself as
+    it's written and as it loads, and what its forms offer: its robot's localizers and ports,
+    found from its folder, so a change of robot is checked at once."""
+    pytest.importorskip("fastapi")
+    from fastapi.testclient import TestClient
+
+    from tests.test_ui import TOKEN, authorized
+    from vexsim.ui.server import create_app
+
+    _scenario_workspace(tmp_path)
+    app = create_app(
+        tmp_path, token=TOKEN, port=8642, hosts={"testserver"}, origins={"http://testserver"}
+    )
+    with TestClient(app) as client:
+        authorized(client)
+        path = "scenarios/s_curve.yaml"
+        opened = client.get("/api/config", params={"path": path}).json()
+        check, text = opened["check"], opened["text"]
+        assert check["scenario"]["task"]["type"] == "follow"
+        assert check["scenario"]["settle_window_s"] == 0.5  # as it loads: defaults filled in
+        assert check["written"] == yaml.safe_load(text)  # as it's written
+        assert "settle_window_s" not in check["written"]
+        choices = check["choices"]
+        assert choices["robot_path"] == "robots/full_omni_6m.yaml"
+        assert choices["robot"]["rotation_ports"] == [11, 12]
+        assert choices["controller_kinds"]["drive"] == ["profiled_trapezoid", "profiled_scurve"]
+        typed = {"kind": "scenario", "text": text, "path": path}
+        assert client.post("/api/config/check", json=typed).json()["choices"] == choices
+
+        # a form's change, checked from the scenario's folder: the robot it names now isn't there
+        edit = {"location": "robot", "op": "set", "value": "../robots/gone.yaml"}
+        request = {"kind": "scenario", "text": text, "edits": [edit], "path": path}
+        patched = client.post("/api/config/patch", json=request).json()
+        assert "robot: ../robots/gone.yaml\n" in patched["text"]
+        (issue,) = patched["check"]["issues"]
+        assert (issue["location"], issue["span"]["line"]) == ("robot", 10)
+        assert patched["check"]["choices"]["robot"] is None
+        assert patched["check"]["written"]["robot"] == "../robots/gone.yaml"
+        unplaced = client.post("/api/config/patch", json={**request, "path": None}).json()
+        assert unplaced["check"]["issues"] == []  # no path: nothing to look for it from
+        outside = client.post("/api/config/patch", json={**request, "path": "../s.yaml"})
+        assert outside.status_code == 400 and "outside the workspace" in outside.json()["detail"]
+        # a robot or field config has none of a scenario's
+        robot = client.get("/api/config", params={"path": "robots/full_omni_6m.yaml"}).json()
+        assert robot["check"]["written"] is None and robot["check"]["choices"] is None
+        assert robot["check"]["scenario"] is None and robot["check"]["robot"] is not None
