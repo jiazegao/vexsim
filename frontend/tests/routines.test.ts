@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { RoutineInfo } from "../src/protocol";
-import { inProject, plain, routeProject, routineStart, routineTitle, unsavedNote, unsavedRoutes } from "../src/routines";
+import type { RoutineInfo, WorkspaceItem } from "../src/protocol";
+import { exportsRoutes, inProject, plain, routeProject, routineStart, routineTitle, unsavedNote, unsavedRoutes } from "../src/routines";
 
 const left40: RoutineInfo = { name: "left40", line: 12, source: "src/autons.cpp", start: [-60, 24.5, 0] };
 
@@ -9,7 +9,7 @@ describe("a project's routines", () => {
     expect(inProject("examples/pros_projects/1239e_2026-27", "include/custom/auton.hpp")).toBe("examples/pros_projects/1239e_2026-27/include/custom/auton.hpp");
     expect(inProject(".", "include/custom/auton.hpp")).toBe("include/custom/auton.hpp"); // a project that is the folder
     expect(routeProject("examples/pros_projects/1239e_2026-27/routes/left_start.yaml")).toBe("examples/pros_projects/1239e_2026-27");
-    expect(routeProject("routes/left_2_pin.yaml")).toBe(".");
+    expect(routeProject("routes/skills.yaml")).toBe(".");
   });
 
   it("says where a routine starts, as the run bar takes it and with LemLib's θ", () => {
@@ -30,12 +30,33 @@ describe("a project's routines", () => {
     const project = "examples/pros_projects/1239e_2026-27";
     const unsaved = [`${project}/routes/left_start.yaml`, "examples/pros_projects/other/routes/x.yaml", `${project}/routes/right.yaml`];
     expect(unsavedRoutes(project, unsaved)).toEqual(["routes/left_start.yaml", "routes/right.yaml"]);
-    expect(unsavedRoutes(".", ["routes/left_2_pin.yaml", `${project}/routes/left_start.yaml`])).toEqual(["routes/left_2_pin.yaml"]); // a project that is the folder
+    expect(unsavedRoutes(".", ["routes/skills.yaml", `${project}/routes/left_start.yaml`])).toEqual(["routes/skills.yaml"]); // a project that is the folder
     expect(unsavedRoutes(project, [])).toEqual([]);
     expect(unsavedNote([])).toBe("");
     expect(unsavedNote(["routes/left_start.yaml"])).toBe("routes/left_start.yaml has changes not saved: it's exported as it was last saved. Save it first to export them.");
     expect(unsavedNote(["routes/a.yaml", "routes/b.yaml", "routes/c.yaml"])).toBe(
       "routes/a.yaml, routes/b.yaml and routes/c.yaml have changes not saved: they're exported as they were last saved. Save them first to export the changes.",
     );
+  });
+});
+
+describe("what Export routes… offers", () => {
+  const item = (kind: WorkspaceItem["kind"], path: string, more: Partial<WorkspaceItem> = {}): WorkspaceItem => ({ kind, path, name: path, detail: "", problem: "", ...more });
+  it("offers a project's YAML routes, but not an FBLib project's routines, which are its C++ already", () => {
+    const lemlib = item("project", "team", { libraries: ["lemlib"] });
+    const fblib = item("project", "fb", { libraries: ["fblib"] });
+    const both = item("project", "both", { libraries: ["lemlib", "fblib"] });
+    const items = [
+      lemlib, fblib, both,
+      item("route", "team/routes/left.yaml"),
+      item("route", "fb/src/auton.cpp", { routine: "Left 2 pin" }), // (a routine: its file, by its name)
+      item("route", "fb/routes/old.yaml", { problem: "library: an FBLib route" }),
+      item("route", "both/routes/left.yaml"),
+    ]; // prettier-ignore
+    expect(exportsRoutes(lemlib, items)).toBe(true);
+    expect(exportsRoutes(fblib, items)).toBe(false); // (an old FBLib route there says to convert it)
+    expect(exportsRoutes(both, items)).toBe(true); // its LemLib routes
+    expect(exportsRoutes(fblib, items.filter((i) => !i.path.endsWith(".yaml")))).toBe(false);
+    expect(exportsRoutes(item("project", "team", { libraries: ["lemlib"] }), [item("route", "team/src/auton.cpp", { routine: "x" })])).toBe(false);
   });
 });

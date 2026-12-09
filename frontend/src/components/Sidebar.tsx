@@ -6,7 +6,7 @@ import type { ItemKind, WorkspaceInfo, WorkspaceItem } from "../protocol";
 import type { Editor } from "../problems";
 import { absolute, EDITORS, editorUrl } from "../problems";
 import { routineKey } from "../routine";
-import { routeProject } from "../routines";
+import { exportsRoutes } from "../routines";
 import type { RunForm } from "../runform";
 import type { MenuAction } from "./ItemMenu";
 import { ItemMenu } from "./ItemMenu";
@@ -148,7 +148,7 @@ export function Sidebar(props: {
   const projects = !!workspace?.items.some((item) => item.kind === "project");
   const robots = !!workspace?.items.some((item) => item.kind === "robot");
   /** Whether a project has routes (routes/) to export. */
-  const routed = (item: WorkspaceItem) => !!workspace?.items.some((other) => other.kind === "route" && routeProject(other.path) === item.path);
+  const routed = (item: WorkspaceItem) => !!workspace && exportsRoutes(item, workspace.items);
   const [tab, setTab] = useState<Tab>("workspace");
   const [menu, setMenu] = useState<{ item: WorkspaceItem; at: { x: number; y: number }; id: number } | null>(null);
   const [fresh, setFresh] = useState<string | null>(null); // just made: shown, and lit up a moment
