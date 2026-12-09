@@ -617,7 +617,8 @@ def test_the_server_offers_the_functions_of_the_headers_a_route_doesnt_list(tmp_
 
     project = team_project(tmp_path)
     moves = project / "include" / "moves.hpp"
-    moves.write_text(MOVES + "void startIntake();\n")  # team.hpp has one too: the route's
+    # team.hpp has startIntake too: the route's; a pause doesn't move the robot
+    moves.write_text(MOVES + "void startIntake();\n// vexsim: pause(ms)\nvoid hold(int ms);\n")
     route_file(project, HEAD + "  - {wait: 100}\n")
     path = "project/routes/test.yaml"
     app = create_app(
@@ -630,8 +631,9 @@ def test_the_server_offers_the_functions_of_the_headers_a_route_doesnt_list(tmp_
         more = {f["name"]: f for f in checked["more_functions"]}
         assert list(more) == [
             "turnBy", "goPoint", "sweep", "ahead", "quarter", "clamp", "notAParameter",
-            "notANumber", "notAMotion", "tooMany", "unsaid",
+            "notANumber", "notAMotion", "tooMany", "unsaid", "hold",
         ]  # fmt: skip
+        assert more["hold"]["hint"] == {"motion": "none", "args": []}
         assert {f["header"] for f in more.values()} == {"include/moves.hpp"}
         turn = more["turnBy"]
         assert turn["declaration"] == "void turnBy(float degrees, int timeout = 800)"

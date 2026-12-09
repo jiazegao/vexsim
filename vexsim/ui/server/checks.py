@@ -80,7 +80,11 @@ def _function_info(f, enums) -> RouteFunctionInfo:
             value=p.literal(tuple(values)), values=values,
         )  # fmt: skip
 
-    hint = None if f.hint is None else MotionHintInfo(motion=f.hint.motion, args=list(f.hint.args))
+    hint = None
+    if f.hint is not None and f.hint.motion == "pause":  # (it waits: it doesn't move the robot)
+        hint = MotionHintInfo(motion="none", args=[])
+    elif f.hint is not None:
+        hint = MotionHintInfo(motion=f.hint.motion, args=list(f.hint.args))
     return RouteFunctionInfo(
         name=f.name, header=f.header, line=f.line, declaration=f.declaration(),
         params=[param(p) for p in f.params], required=f.required, hint=hint,
