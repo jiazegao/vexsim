@@ -1143,12 +1143,13 @@ def run_routine(
     log=None,
     max_seconds: float = 120.0,
     text: str | None = None,
+    file: str | None = None,
 ) -> dict:
     """``run_route`` for an FBLib project's routine (by its C++ name or the one it's
     registered under), run by its name (bridge/runner.py): its steps are its top-level
     statements (app/cppread.py). The robot, field and start are the run's; those not given
-    come from the project's run configurations (``routine_defaults``). ``text``: its file's,
-    as the editor has it."""
+    come from the project's run configurations (``routine_defaults``). ``text``: its file's
+    (``file``, relative to the project), as the editor has it."""
     from vexsim.app.runspec import RunError, RunSpec, check
 
     given = routine_defaults(project, routine, root)
@@ -1162,7 +1163,7 @@ def run_routine(
         robot=robot, program=str(project), routine=routine, field=field or given.get("field"),
         start=start or given.get("start") or (0.0, 0.0, 0.0), seed=seed, noise=noise,
     )  # fmt: skip
-    prepared = check(spec, root, routine_text=text)
+    prepared = check(spec, root, routine_text=text, routine_file=file)
     return _run_prepared(prepared, log, max_seconds)
 
 
@@ -1466,6 +1467,15 @@ def route_job(params: dict, report) -> dict:
     """A ``route`` job: ``run_route`` on ``params["route"]`` (relative to ``params["root"]``),
     or on ``params["text"]`` as that file, when the editor's text isn't saved; and that run as
     ``vexsim route run --json`` prints it (``json_text``)."""
+    if params.get("routine") is not None:  # an FBLib routine of the file, by its name
+        start = params.get("start")
+        result = run_routine(
+            params["project"], params["routine"], params.get("root"), robot=params.get("robot"),
+            field=params.get("field"), start=tuple(start) if start else None,
+            seed=params.get("seed", 0), noise=params.get("noise"), log=report,
+            text=params.get("text"), file=params.get("file"),
+        )  # fmt: skip
+        return {**result, "json_text": run_json(result)}
     result = run_route(
         params["route"], params.get("root"), seed=params.get("seed", 0),
         noise=params.get("noise"), log=report, text=params.get("text"),

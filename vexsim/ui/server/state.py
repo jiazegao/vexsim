@@ -450,6 +450,20 @@ class UIServer:
             title = f"Route: {route.name}"
             text = hashlib.blake2b((request.text or "").encode(), digest_size=8).hexdigest()
             key = f"route:{route}:{request.seed}:{request.noise}:{text}"  # the same run, joined
+            if request.routine is not None:  # an FBLib routine, with the run bar's robot...
+                from vexsim.ui.server.checks import project_of_file
+
+                project = project_of_file(route)
+                if project is None:
+                    raise ValueError(f"{request.route} isn't in a PROS project")
+                params.update(
+                    project=ws.relative(project), robot=request.robot, field=request.field,
+                    start=list(request.start) if request.start else None,
+                    file=route.relative_to(project).as_posix(),
+                )  # fmt: skip
+                title = f"Routine: {request.routine}"
+                where = f"{request.robot}:{request.field}:{request.start}"
+                key += f":routine:{request.routine}:{where}"
             return self.jobs.submit(kind, params, title=title, key=key)
         if kind.startswith("calibration_"):
             return self.submit_calibration(request, params)

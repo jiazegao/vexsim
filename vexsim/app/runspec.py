@@ -388,10 +388,12 @@ def check(
     *,
     route_text: str | None = None,
     routine_text: str | None = None,
+    routine_file: str | None = None,
 ) -> Prepared:
     """Load and validate what ``spec`` names, relative to ``base``. No robot code runs.
     ``route_text``: the route's text, when the editor's isn't saved; ``routine_text``: an
-    FBLib routine's file's, likewise.
+    FBLib routine's file's, likewise (``routine_file``: that file, relative to the project,
+    where the routine may be one the text has and the file doesn't yet).
 
     Raises RunError: the robot's or the field's config issues, or a missing file.
     """
@@ -420,7 +422,7 @@ def check(
         else:
             raise RunError(f"program not found: {named.program}")
     if spec.routine:
-        _check_routine(prepared, named, routine_text)
+        _check_routine(prepared, named, routine_text, routine_file)
     if spec.route:
         _check_route(prepared, named, route_text)
     if spec.input and not Path(spec.input).is_file():
@@ -439,7 +441,9 @@ def check(
     return prepared
 
 
-def _check_routine(prepared: Prepared, named: RunSpec, text: str | None = None) -> None:
+def _check_routine(
+    prepared: Prepared, named: RunSpec, text: str | None = None, file: str | None = None
+) -> None:
     """The routine picked is one of the PROS project's (bridge/routines.py). An FBLib
     project's is read from its C++ (app/cppread.py; ``text``: its file's, unsaved)."""
     from vexsim.bridge.routines import AUTON_HEADER, find_routines
@@ -451,7 +455,7 @@ def _check_routine(prepared: Prepared, named: RunSpec, text: str | None = None) 
     if found is None:
         raise RunError(f"{named.program} has no {AUTON_HEADER}, so no routines to pick from")
     if found.fblib:
-        _check_fblib_routine(prepared, found, routine, text)
+        _check_fblib_routine(prepared, found, routine, text, file)
         return
     picked = found.named(routine)
     if picked is None:
@@ -470,11 +474,29 @@ def _check_routine(prepared: Prepared, named: RunSpec, text: str | None = None) 
         prepared.warnings.append(ConfigIssue("warning", "routine", message))
 
 
-def _check_fblib_routine(prepared: Prepared, found, routine: str, text: str | None) -> None:
-    """An FBLib project's routine, by its C++ name or the one it's registered under."""
+def _check_fblib_routine(
+    prepared: Prepared, found, routine: str, text: str | None, file: str | None = None
+) -> None:
+    """An FBLib project's routine, by its C++ name or the one it's registered under (in
+    ``file``'s ``text``, where they're given)."""
     from vexsim.app.cppread import RoutineError, read_routine
+    from vexsim.bridge.fbroutines import find_fblib_routines
 
     picked = found.named(routine)
+    if text is not None and file is not None:  # as the editor has the file
+        mine = find_fblib_routines(prepared.project, {file: text}).named(routine)
+        if mine is not None:
+            prepared.fblib_routine = None
+            try:
+                prepared.fblib_routine = read_routine(prepared.project, mine.name, text, file=file)
+            except RoutineError as exc:
+                raise RunError(str(exc)) from None
+            if mine.hidden:
+                raise RunError(
+                    f"{mine.name}() is static or in an anonymous namespace, so only its own "
+                    "file can call it: a run can't run it by name"
+                )
+            return
     if picked is None:
         names = ", ".join(r.display or r.name for r in found.routines) or "none"
         raise RunError(f"{prepared.project.name} has no routine {routine} (its routines: {names})")

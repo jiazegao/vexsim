@@ -62,6 +62,7 @@ export interface WorkspaceItem {
   problem: string;
   followable?: boolean;
   libraries?: ("lemlib" | "fblib")[] | null;
+  routine?: string | null;
 }
 
 export interface WorkspaceInfo {
@@ -219,6 +220,10 @@ export interface RouteJob {
   seed?: number;
   noise?: "ideal" | "default" | "harsh" | null;
   text?: string | null;
+  routine?: string | null;
+  robot?: string | null;
+  field?: string | null;
+  start?: [number, number, number] | null;
 }
 
 /** Plan a calibration session on the field and write its program into a PROS project (`vexsim calibration program`); its result is the project's folder. */
@@ -338,7 +343,7 @@ export interface RouteRun {
 export interface RouteParamInfo {
   name: string;
   type: string;
-  kind: "integer" | "number" | "bool" | "enum";
+  kind: "integer" | "number" | "bool" | "enum" | "code";
   default: string | null;
   value: number | boolean | string | null;
   values?: string[];
@@ -369,7 +374,7 @@ export interface NotRouteFunctionInfo {
   why: string;
 }
 
-/** A step as the route's file has it: `kind` is a motion's (move_to_point...), a pause's, `call`, or `invalid` (it doesn't read). */
+/** A step as the route's file has it: `kind` is a motion's (move_to_point...), a pause's, `call`, or `invalid` (it doesn't read). A routine's (read from its C++): FBLib's method name, its options by FBLib's field names, or `code`, a statement kept as written. */
 export interface RouteStepData {
   kind: string;
   library?: "lemlib" | "fblib";
@@ -380,6 +385,9 @@ export interface RouteStepData {
   function: string | null;
   args: Record<string, number | boolean | string>;
   label: string;
+  code?: Record<string, string>;
+  text?: string | null;
+  comment?: string | null;
 }
 
 /** A route (`vexsim.app.routes.Route`), its numbers in LemLib's convention. */
@@ -392,6 +400,8 @@ export interface RouteData {
   functions: string[];
   steps: RouteStepData[];
   drive?: Record<string, number>;
+  routine?: string | null;
+  start_written?: boolean;
 }
 
 /** The model of the drive a route's arcs and RAMSETE paths drive with, and the limits they're planned within (`vexsim.calibration.feedforward.DriveModel`): what the route's drive: section gives, and vexsim's for the rest, from its robot's config. */
@@ -405,6 +415,47 @@ export interface RouteDriveInfo {
   max_accel: number;
   max_lateral_accel: number;
   top_speed: number;
+}
+
+/** A field of one of an FBLib motion's params structs, as FBLib declares it (`vexsim.bridge.fblib_api`); a step keeps it under `key`. */
+export interface FblibFieldInfo {
+  key: string;
+  struct: string;
+  name: string;
+  type: string;
+  kind: "number" | "integer" | "bool" | "enum" | "code";
+  default: number | boolean | string | null;
+  default_text: string;
+  help: string;
+  hidden: boolean;
+  enum: string | null;
+}
+
+export interface FblibParamInfo {
+  name: string;
+  type: string;
+  kind: string;
+  default: string | null;
+  enum: string | null;
+  struct: string | null;
+}
+
+/** One of `FBLIB::Chassis`'s motions: what its target is drawn as (`shape`, from its parameters' names; None: from FBLib's plan alone), and whether it moves, turns or swings. */
+export interface FblibMotionInfo {
+  name: string;
+  kind: "move" | "turn" | "swing";
+  shape: "point" | "pose" | "heading" | "distance" | "arc_to" | "path" | "poses" | null;
+  code_only: boolean;
+  params: FblibParamInfo[];
+  fields: FblibFieldInfo[];
+}
+
+/** FBLib's API, as the project's own headers declare it. */
+export interface FblibApiInfo {
+  motions: FblibMotionInfo[];
+  enums: Record<string, string[]>;
+  pause: boolean;
+  registration: boolean;
 }
 
 /** A route's text, checked: its issues where they're written, and when it reads, the route, the functions its headers declare, its robot and field to draw, and where each step is written (`steps[3]`). */
@@ -423,6 +474,7 @@ export interface RouteCheck {
   project: string | null;
   robot_path: string | null;
   field_path: string | null;
+  api?: FblibApiInfo | null;
 }
 
 /** A route, opened for editing. `version` is of the bytes on disk. */
@@ -431,11 +483,15 @@ export interface RouteFile {
   text: string;
   version: string;
   check: RouteCheck;
+  routine?: string | null;
 }
 
 export interface RouteCheckRequest {
   path: string;
   text: string;
+  routine?: string | null;
+  robot?: string | null;
+  field?: string | null;
 }
 
 /** A change to a route's text: `set` a value at `location`, `add` one to the end of the list there, `remove` the item or key there, `insert` one as the list item at `location` (`steps[2]`), or `move` the item there to the index `value` (`vexsim.app.yamledit`). */
@@ -449,6 +505,9 @@ export interface RoutePatchRequest {
   path: string;
   text: string;
   edits: RouteEdit[];
+  routine?: string | null;
+  robot?: string | null;
+  field?: string | null;
 }
 
 /** The text with the edits made in place (nothing else in it changed), checked. */
@@ -469,6 +528,8 @@ export interface NewRouteRequest {
 
 export interface NewRoute {
   path: string;
+  routine?: string | null;
+  note?: string | null;
 }
 
 /** A mirrored copy of a route: across x = 0 (`x`: x becomes -x) or y = 0 (`y`). */
@@ -476,11 +537,27 @@ export interface MirrorRouteRequest {
   path: string;
   text: string;
   axis: "x" | "y";
+  routine?: string | null;
 }
 
 export interface MirroredRoute {
   path: string;
   notes: string[];
+  routine?: string | null;
+}
+
+/** One of an FBLib project's routines, in its file: to copy (as `name`) or delete. */
+export interface FblibRoutineRequest {
+  path: string;
+  routine: string;
+  name?: string | null;
+}
+
+/** A routine a change made (a new one, a copy, a mirrored copy), in its file. */
+export interface FblibRoutineMade {
+  path: string;
+  routine: string;
+  notes?: string[];
 }
 
 /** Write a PROS project's routes into it as routines (`POST /api/routes/export`). */
@@ -960,12 +1037,14 @@ export interface LogStart {
   start: [number, number, number];
 }
 
-/** A PROS project's routine (`vexsim.bridge.routines`): a function its include/custom/auton.hpp declares that takes no arguments. */
+/** A PROS project's routine (`vexsim.bridge.routines`): a function its include/custom/auton.hpp declares that takes no arguments; in a project that holds FBLib, one it registers with FBLib's selector (or its auton file's other `void name()`). */
 export interface RoutineInfo {
   name: string;
   line: number;
   source: string | null;
   start: [number, number, number] | null;
+  display?: string | null;
+  registered?: boolean;
 }
 
 export interface NotRoutineInfo {
