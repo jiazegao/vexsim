@@ -3,15 +3,10 @@
 #include "custom/configs.hpp"
 #include "custom/auton_selector.hpp"
 #include <cmath>
-#include <cstdio>  // vexsim
-#include <cstdlib>  // vexsim
 #include <memory>
 #include <numbers>
 #include <queue>
-#include <string>  // vexsim
-#if __has_include("vexsim/sim.hpp")  // vexsim
-#include "vexsim/sim.hpp"
-#endif
+#include <string>
 
 #include "pros/misc.h"
 #include "pros/motors.h"
@@ -87,6 +82,18 @@ public:
 
     FBLIB::MotionOutput update(const Pose& pose, float dt, const FBLIB::MotionContext& ctx) override {
         return mMotion->update(pose, dt, ctx);
+    }
+
+    // What it aims for, for the motion reports (the vexsim simulator's, and FBLib's logs): the
+    // motion it chose once started (moveDistance's end along the heading, or moveToPoint's
+    // point), else the point
+    FBLIB::MotionGoal goal() const override {
+        if (mMotion) return mMotion->goal();
+        FBLIB::MotionGoal goal;
+        goal.name = "moveToPoint";
+        goal.x = mX;
+        goal.y = mY;
+        return goal;
     }
 
 private:
@@ -294,22 +301,12 @@ void startMcl(float x, float y, float vexTheta, bool resetFront, bool resetLeft,
     chassis.setPose({x, y, FBLIB::vexToStdRad(vexTheta)});
 
     if (chassis.isDryRun()) return;  // a selector preview only simulates the route
-
-#ifdef VEXSIM
-    // vexsim: say where the simulated robot should start for this pose (VEX degrees are clockwise
-    // from +y), and let VEXSIM_TRACKING pick the localization: "odom" (FBLib's odometry alone),
-    // "rcl" (the start reset only), "mcl" (MCL only), or the default "rcl+mcl".
-    std::printf("startMcl: pose (%g, %g, %g); start the simulated robot with --start=%g,%g,%g\n",
-                x, y, vexTheta, x, y, std::fmod(450.0f - vexTheta, 360.0f));
-    const char* tracking = std::getenv("VEXSIM_TRACKING");
-    const std::string use = tracking ? tracking : "rcl+mcl";
-    if (use.find("rcl") == std::string::npos) resetFront = resetLeft = resetBack = resetRight = false;
-    const bool useMcl = use.find("mcl") != std::string::npos;
-#else
-    const bool useMcl = true;
-#endif
-
     if (!distanceSensorsEnabled) return;  // no distance sensors: odom only
+
+    // In the vexsim simulator a run can leave out the wall resets or MCL (the setting `tracking`), to
+    // see what each is worth; on the robot both run
+    const std::string tracking = trackingMode();
+    if (tracking.find("rcl") == std::string::npos) resetFront = resetLeft = resetBack = resetRight = false;
 
     // Perform RCL Resets
     if (resetFront) chassis.resetFromSensor(FRONT);
@@ -321,7 +318,7 @@ void startMcl(float x, float y, float vexTheta, bool resetFront, bool resetLeft,
 	chassis.mcl().setPose(chassis.getPose());
 
     // Start MCL Tracking
-    if (useMcl) chassis.mcl().startTracking();  // vexsim: if (useMcl)
+    if (tracking.find("mcl") != std::string::npos) chassis.mcl().startTracking();
 }
 
 void initLocalization() {
@@ -340,18 +337,24 @@ void setMclObstacles(std::vector<Line_>* newLineObstaclesPtr, std::vector<Circle
 void setPinAndCupDisability(int index, bool disabled) {
     if (chassis.isDryRun()) return;
     chassis.mcl().setFieldGroup(PIN_GROUP + index, !disabled);
-#ifdef VEXSIM
-    // vexsim: the field's pin or cup leaves with the robot, as MCL's map says (its mechanisms
-    // pick nothing up); the as-logged field lets it (examples/fields/1239e_six_bar_as_logged.yaml)
-    vexsim::set_element("pin or cup " + std::to_string(index), !disabled);
-#endif
+    // In the vexsim simulator the field's pin or cup leaves with the robot, as MCL's map says (the
+    // simulated mechanisms pick nothing up); nothing on the robot
+    FBLIB::simulator::setElement("pin or cup " + std::to_string(index), !disabled);
 }
 void setAllianceBaseScored(int index, bool scored) {
     if (chassis.isDryRun()) return;
     chassis.mcl().setFieldGroup(ALLIANCE_BASE_GROUP + index, scored);
-#ifdef VEXSIM
-    vexsim::set_element("scored alliance base " + std::to_string(index), scored);  // vexsim: as above
-#endif
+    FBLIB::simulator::setElement("scored alliance base " + std::to_string(index), scored);  // (as above)
+}
+
+std::string trackingMode() {
+    return FBLIB::simulator::choice("tracking", {"rcl+mcl", "rcl", "mcl", "odom"}, "rcl+mcl");
+}
+std::string replayLocalization() {
+    return FBLIB::simulator::choice("localize", {"off", "on", "left", "right"}, "off");
+}
+std::string driverBrakeMode() {
+    return FBLIB::simulator::choice("brake", {"coast", "hold", "brake"}, "coast");
 }
 void stopMclSyncing() {
     if (chassis.isDryRun()) return;

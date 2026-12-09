@@ -162,28 +162,28 @@ configurations:
   - name: '1239E six-bar on FBLib: L_5P'
     robot: examples/robots/1239e_six_bar.yaml
     program: examples/pros_projects/1239e_six_bar_fblib
-    routine: left5pin
+    routine: L_5P
     field: examples/fields/1239e_six_bar.yaml
     start: [62, 6.5, 0]
 
   - name: '1239E six-bar on FBLib, sensors as logged: L_5P'
     robot: examples/robots/1239e_six_bar_as_logged.yaml
     program: examples/pros_projects/1239e_six_bar_fblib
-    routine: left5pin
+    routine: L_5P
     field: examples/fields/1239e_six_bar_as_logged.yaml
     start: [62, 6.5, 0]
 
   - name: '1239E six-bar on FBLib: R_5P'
     robot: examples/robots/1239e_six_bar.yaml
     program: examples/pros_projects/1239e_six_bar_fblib
-    routine: right5pin
+    routine: R_5P
     field: examples/fields/1239e_six_bar.yaml
     start: [6.5, 62, 90]
 
   - name: '1239E six-bar on FBLib: L_4P_E'
     robot: examples/robots/1239e_six_bar.yaml
     program: examples/pros_projects/1239e_six_bar_fblib
-    routine: left4pinElims
+    routine: L_4P_E
     field: examples/fields/1239e_six_bar.yaml
     start: [62, 6.5, 0]
 
@@ -206,9 +206,9 @@ configurations:
     robot: examples/robots/1239e_six_bar_as_logged.yaml
     program: examples/pros_projects/1239e_six_bar_fblib
     field: examples/fields/1239e_six_bar_as_logged.yaml
-    mode: match
+    mode: driver
     follow: {curve: [15, 20, 1.05]}
-    env: {VEXSIM_AUTON: startMcl, VEXSIM_BRAKE: hold}
+    env: {FBLIB_LOCALIZE: 'on', FBLIB_BRAKE: hold}
 
   - name: Replay an MCL log (Python tank drive)
     robot: examples/robots/traction_6m.yaml

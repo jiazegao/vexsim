@@ -71,7 +71,7 @@ sweeps:
       - '1239E six-bar on FBLib: L_4P_E'
       - '1239E six-bar on FBLib: Skills'
     vary:
-      VEXSIM_TRACKING: [rcl+mcl, odom]
+      FBLIB_TRACKING: [rcl+mcl, odom]
     seeds: 6
     placement_sd: [0.5, 0.5, 1]
     max_seconds: 75

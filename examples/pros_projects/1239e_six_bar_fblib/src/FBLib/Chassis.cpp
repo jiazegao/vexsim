@@ -5,10 +5,9 @@
 #include <limits>
 #include <mutex>
 
+#include "FBLib/Auton_Selector/Routines.hpp"
+#include "FBLib/Simulator.hpp"
 #include "pros/motors.hpp"
-#if __has_include("vexsim/sim.hpp")  // vexsim
-#include "vexsim/sim.hpp"
-#endif
 
 namespace FBLIB {
 
@@ -205,8 +204,11 @@ PIDOptions withLegacyOptions(PIDOptions options, float windupRange, bool flipRes
 }
 }  // namespace
 
+Chassis::Chassis(Drivetrain& drivetrain, const OdomSensors& sensors, const ChassisConfig& config)
+    : Chassis(drivetrain, sensors, simulator::configured(config), Configured{}) {}
+
 Chassis::Chassis(Drivetrain& drivetrain, const OdomSensors& sensors,
-                 const ChassisConfig& config)
+                 const ChassisConfig& config, Configured)
     : mDrivetrain(drivetrain),
       mConfig(config),
       mOdom(sensors),
@@ -278,18 +280,14 @@ Chassis::~Chassis() {
 
     mFinishTaskShouldStop = true;
     joinTask(mFinishTask, 200);
+
+    detail::noteDryRun(this, nullptr);
 }
 
 void Chassis::runOdomTask() {
     while (!mOdomTaskShouldStop) {
         mOdom.update();
-#ifdef VEXSIM
-        // vexsim: FBLib's pose after each update, for the simulator to show beside where the robot
-        // really is and measure against it (LemLib's pose it reads by itself; FBLib's it is told), in
-        // inches and degrees clockwise from +y, as vexsim takes poses
-        const Pose reported = mOdom.getPose();
-        vexsim::report_pose(reported.x, reported.y, stdRadToVexDeg(reported.theta));
-#endif
+        simulator::reportPose(mOdom.getPose());  // (nothing on the robot)
         pros::delay(10);
     }
 }
@@ -454,6 +452,11 @@ MotionResult Chassis::moveRAMSETE(const std::vector<Pose>& path, float timeout, 
     return enqueueMotion(std::make_unique<RamseteMotion>(path, params), timeout, async);
 }
 
+MotionResult Chassis::moveThrough(const std::vector<Pose>& points, float timeout, const RAMSETEParams& params,
+                                  const PathParams& path, bool async) {
+    return enqueueMotion(std::make_unique<RamseteMotion>(points, path, params), timeout, async);
+}
+
 MotionResult Chassis::swingToHeading(float thetaDeg, SwingSide side, float timeout, const SwingParams& params, bool async) {
     return enqueueMotion(std::make_unique<SwingMotion>(vexToStdRad(thetaDeg), side, params), timeout, async);
 }
@@ -580,6 +583,7 @@ MotionResult Chassis::executeMotion(MotionRequest& req) {
     MotionContext ctx{mLateralPID, mAngularPID, mDrivetrain.trackWidth, mDrivetrain.maxSpeedInPerSec(),
                       exits.nearFactor};
     req.motion->start(simulate ? simulatedPose() : mOdom.getPose(), ctx);
+    if (!simulate) simulator::motionStarted(req.seq, req.motion->goal());  // (nothing on the robot)
 
     MotionResult result;
     result.id = req.seq;
@@ -610,6 +614,12 @@ MotionResult Chassis::executeMotion(MotionRequest& req) {
 
         // Odometry freshness comes from the background odometry task.
         Pose pose = simulate ? simulatedPose() : mOdom.getPose();
+        window.add(elapsedMs, pose);
+        float speed = 0.0f;
+        float turnSpeed = 0.0f;
+        const bool measured = window.speeds(windowMs, speed, turnSpeed);
+        const bool stopped = measured && speed < exits.stopSpeed && turnSpeed < exits.stopTurnSpeed;
+        ctx.atRest = stopped;
         MotionOutput out = req.motion->update(pose, dt, ctx);
         if (out.restartProgress) {
             // A new phase: progress counts from here, not against the old phase's best
@@ -634,10 +644,6 @@ MotionResult Chassis::executeMotion(MotionRequest& req) {
             }
         }
 
-        window.add(elapsedMs, pose);
-        float speed = 0.0f;
-        float turnSpeed = 0.0f;
-        const bool measured = window.speeds(windowMs, speed, turnSpeed);
         result.distanceError = out.distanceError;
         result.headingError = out.headingError;
         result.durationMs = elapsedMs;
@@ -651,7 +657,6 @@ MotionResult Chassis::executeMotion(MotionRequest& req) {
 
         // Settle exits (see ExitConditions). Chained motions end themselves
         // through out.done before they get here.
-        const bool stopped = measured && speed < exits.stopSpeed && turnSpeed < exits.stopTurnSpeed;
         if (stopped && out.proximity == Proximity::InTolerance) {
             if (settledSinceMs < 0.0f) settledSinceMs = elapsedMs;
             if (elapsedMs - settledSinceMs >= exits.settleMs) {
@@ -709,6 +714,7 @@ MotionResult Chassis::executeMotion(MotionRequest& req) {
     }
 
     if (!simulate) {
+        simulator::motionEnded(result);  // (nothing on the robot)
         if (result.exit != MotionExit::Passed) {
             // Hold where it ended, using the brake mode (0 V would ignore it)
             mDrivetrain.brake();
@@ -796,6 +802,10 @@ void Chassis::waitUntilSettled() {
     while (!isSettled()) {
         pros::delay(previewing() ? 1 : 10);
     }
+}
+
+std::uint32_t Chassis::lastMotionId() const {
+    return mMotionSeqCounter.load();
 }
 
 MotionResult Chassis::lastResult() const {
@@ -1033,6 +1043,7 @@ void Chassis::setDryRun(bool enabled) {
     } else {
         mDryRunTask = nullptr;
     }
+    detail::noteDryRun(this, mDryRunTask.load());  // for FBLIB::wait() (Routines.hpp)
 }
 
 bool Chassis::isDryRun() const {

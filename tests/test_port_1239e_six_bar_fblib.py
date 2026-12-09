@@ -1,7 +1,10 @@
-"""Team 1239E's six-bar program on FBLib (FBLib's six-bar branch), ported: the program builds as
-the branch has it with its marked edits, the robot it runs on is the six-bar's, the routines
-run and are picked as the LemLib port's are, FBLib reports its pose, MCL's seed and log are the
-run's, and its log reads, scores and replays (examples/pros_projects/1239e_six_bar_fblib)."""
+"""Team 1239E's six-bar program on FBLib, from FBLib's six-bar branch with FBLib's support for the
+simulator merged in (its branch claude/six-bar-vexsim): the program builds as the branch has it,
+with no edits of its own; the robot it runs on is the six-bar's; its routines are FBLib's, listed
+by the selector's names, run by the selector or by name step by step, and read by the autonomous
+maker; FBLib reports its pose and motions and says its settings; a benchmark runs FBLib's motion;
+MCL's seed and log are the run's, and its log reads, scores and replays
+(examples/pros_projects/1239e_six_bar_fblib)."""
 
 import math
 import re
@@ -22,40 +25,69 @@ PROGRAM = "examples/pros_projects/1239e_six_bar_fblib"
 SAVED = "1239E six-bar on FBLib"  # its saved runs' names begin so
 ROBOT = ROOT / "examples" / "robots" / "1239e_six_bar.yaml"
 # The robot and field as the team's logs show them: the runs here use them, as that field's
-# pins and cups follow the routine
+# pins, cups and scored bases follow the routine
 AS_LOGGED = ROOT / "examples" / "robots" / "1239e_six_bar_as_logged.yaml"
 FIELD_AS_LOGGED = ROOT / "examples" / "fields" / "1239e_six_bar_as_logged.yaml"
+TURN = ROOT / "examples" / "scenarios" / "1239e_six_bar_fblib_turn_90.yaml"
 CONFIGS = PROJECT / "include" / "custom" / "configs.hpp"
 AUTON_SELECTOR = "include/custom/auton_selector.hpp"
+FBLIB_DIRS = ("include/FBLib/", "src/FBLib/")  # FBLib's own source, which the project holds
 SKILLS_ONLY = 20  # the lift's second motor: plugged in for skills only
 LEFT_START = (62, 6.5, 0)  # where the team's logs put the robot for the left routines
+RIGHT_START = (6.5, 62, 90)
 
 
 def _ints(text: str) -> list[int]:
     return [int(v) for v in re.findall(r"-?\d+", text)]
 
 
-def test_the_edits_are_marked():
-    """Every place the simulator reaches into the program is marked, in the files the README
-    lists: four of the program's own files and four of FBLib's (its pose, MCL's seed, the
-    selector's first preview), each under #ifdef VEXSIM but the clock, which the robot has too."""
-    marked = {}
-    for path in sorted((PROJECT / "src").rglob("*")) + sorted((PROJECT / "include").rglob("*")):
-        if path.suffix in (".cpp", ".hpp", ".h", ".c") and path.is_file():
-            text = path.read_text(encoding="utf-8", errors="replace")
-            if "vexsim" in text:
-                marked[path.relative_to(PROJECT).as_posix()] = text
-    assert set(marked) == {
-        "include/custom/Tracking_Util.hpp", "src/custom/auton_selector.cpp",
-        "src/custom/util_funcs.cpp", "src/main.cpp", "src/FBLib/Chassis.cpp",
-        "src/FBLib/Tracking/MCL_Tracking.cpp", "include/FBLib/Auton_Selector/GUI.hpp",
-        "src/FBLib/Auton_Selector/GUI.cpp",
-    }  # fmt: skip
-    for name, text in marked.items():
-        if name != "include/custom/Tracking_Util.hpp":
-            assert "#ifdef VEXSIM" in text and "// vexsim:" in text, name
-    assert "pros::micros()" in marked["include/custom/Tracking_Util.hpp"]
-    assert "std::chrono::high_resolution_clock" not in marked["include/custom/Tracking_Util.hpp"]
+def _table(project) -> dict[str, str]:
+    """AutonCollection: each selector name and the routine it runs, in the selector's order."""
+    return dict(re.findall(r'\{"([^"]+)",\s*(\w+)\}', (project / AUTON_SELECTOR).read_text()))
+
+
+def _sources() -> dict[str, str]:
+    return {
+        path.relative_to(PROJECT).as_posix(): path.read_text(encoding="utf-8", errors="replace")
+        for folder in ("src", "include")
+        for path in sorted((PROJECT / folder).rglob("*"))
+        if path.suffix in (".cpp", ".hpp", ".h", ".c") and path.is_file()
+    }
+
+
+def test_it_is_fblibs_branch_with_no_edits_of_its_own():
+    """The program reaches the simulator only through FBLib's support (FBLib/Simulator.hpp),
+    whose Simulator.cpp holds the project's one #ifdef VEXSIM. The team's files read no VEXSIM_
+    variable and test no VEXSIM: each thing the port used to edit in is a setting or a call of
+    FBLib's, which is the robot's value, or nothing, on the robot."""
+    sources = _sources()
+    assert [n for n, text in sources.items() if "#ifdef VEXSIM" in text] == [
+        "src/FBLib/Simulator.cpp"
+    ]
+    team = {n: text for n, text in sources.items() if not n.startswith(FBLIB_DIRS)}
+    assert not [n for n, text in team.items() if "VEXSIM" in text or "getenv" in text]
+    util = team["src/custom/util_funcs.cpp"]
+    for setting, choices in (
+        ("tracking", '{"rcl+mcl", "rcl", "mcl", "odom"}, "rcl+mcl"'),  # the robot's first
+        ("localize", '{"off", "on", "left", "right"}, "off"'),
+        ("brake", '{"coast", "hold", "brake"}, "coast"'),
+    ):
+        assert f'FBLIB::simulator::choice("{setting}", {choices})' in util, setting
+    assert 'setElement("pin or cup "' in util and 'setElement("scored alliance base "' in util
+    main = team["src/main.cpp"]
+    autonomous = main[main.index("void autonomous() {") :]
+    assert autonomous.index("simulator::runBenchmark(chassis)") < autonomous.index("enableLiftPID")
+    timer = team["include/custom/Tracking_Util.hpp"]
+    assert "pros::micros()" in timer and "#include <chrono>" not in timer
+    # how each of the team's helpers moves the robot, for the maker to draw and drag a call
+    header = team["include/custom/util_funcs.hpp"].splitlines()
+    for hint, declaration in (
+        ("// vexsim: point(x, y)", "void moveToPoint("),
+        ("// vexsim: pause(ms)", "void wait("),
+        ("// vexsim: drive(inches)", "void moveForward("),
+    ):
+        at = next(i for i, line in enumerate(header) if line.startswith(declaration))
+        assert header[at - 1].strip() == hint, declaration
     # nothing of the PROS SDK, which vexsim supplies
     for sdk in ("include/api.h", "include/pros", "include/liblvgl", "firmware"):
         assert not (PROJECT / sdk).exists(), sdk
@@ -120,25 +152,28 @@ def test_the_robot_is_where_the_code_says():
         assert turn == pytest.approx(0.0, abs=1e-9), port
 
 
-def test_the_routines_and_where_they_start():
-    """vexsim reads the routines and their FBLib poses (setPose({x, y, FBLIB::vexToStdRad(theta)}),
-    in leftGeneralStart() for the five-pin ones); the selector names them as the LemLib port's
-    does; each saved run starts where the team's logs put the robot."""
+def test_its_routines_are_fblibs_by_the_selectors_names():
+    """Its FBLib runs a routine by its name, so vexsim lists FBLib's routines, not
+    include/custom/auton.hpp's: each of the ten AutonCollection lists, under its name there
+    and registered beside its function too (FBLIB_AUTON), and the rest of src/auton.cpp as
+    functions a run can pick by their names. Each starts where its setPose puts it, in
+    leftGeneralStart() or rightGeneralStart() for most; each saved run where the team's logs
+    put the robot."""
     from vexsim.app.launch import read_configurations
     from vexsim.bridge.routines import find_routines
 
     found = find_routines(PROJECT)
-    names = {r.name for r in found.routines}
-    assert {"left5pin", "left4pinElims", "right5pinAWP", "soloAWP", "skills", "testPid"} <= names
-    assert found.named("left5pin").start_pose() == pytest.approx((57, 6.75, 0))
-    assert found.named("right5pin").start_pose() == pytest.approx((6.75, 57, 90))
+    assert found.fblib
+    table = _table(PROJECT)
+    assert len(table) == 10 and table == _table(LEMLIB_PORT)  # the selector's, as on LemLib
+    registered = {r.display: r.name for r in found.routines if r.registered}
+    assert registered == table
+    others = {r.name for r in found.routines if not r.registered}
+    assert {"skills", "soloAWP", "testPid", "leftGeneralStart"} <= others
+    assert found.named("L_5P").start_pose() == pytest.approx((57, 6.75, 0))
+    assert found.named("R_5P").start_pose() == pytest.approx((6.75, 57, 90))
     assert found.named("skills").start_pose() == pytest.approx((57, 6.75, 0))
     assert found.named("testPid").start_pose() == pytest.approx((0, 0, 90))
-    entries, lemlib = (
-        dict(re.findall(r'\{"([^"]+)",\s*(\w+)\}', (port / AUTON_SELECTOR).read_text()))
-        for port in (PROJECT, LEMLIB_PORT)
-    )
-    assert len(entries) == 10 and entries == lemlib
     saved = {c.name: c for c in read_configurations(ROOT) if c.program == PROGRAM}
     assert set(saved) == {
         f"{SAVED}{kind}" for kind in (
@@ -146,6 +181,8 @@ def test_the_routines_and_where_they_start():
             ": replay an MCL log",
         )
     }  # fmt: skip
+    routines = {c.routine for c in saved.values() if c.routine is not None}
+    assert routines == {"L_5P", "R_5P", "L_4P_E", "skills"}
     for configuration in saved.values():
         if configuration.routine is not None:
             # 5 in nearer the wall than the routines' nominal pose, facing as the routine says
@@ -154,8 +191,8 @@ def test_the_routines_and_where_they_start():
             assert start[2] == pytest.approx(heading), configuration.name
             assert math.dist(start[:2], (x, y)) == pytest.approx(5.0, abs=0.1), configuration.name
     replay = saved[f"{SAVED}: replay an MCL log"]
-    assert replay.mode == "match" and replay.follow.curve == (15, 20, 1.05)  # the throttle curve
-    assert replay.env == {"VEXSIM_AUTON": "startMcl", "VEXSIM_BRAKE": "hold"}
+    assert replay.mode == "driver" and replay.follow.curve == (15, 20, 1.05)  # the throttle curve
+    assert replay.env == {"FBLIB_LOCALIZE": "on", "FBLIB_BRAKE": "hold"}
 
 
 def test_the_sweeps_run_every_routine_both_ways_and_beside_lemlib():
@@ -166,12 +203,36 @@ def test_the_sweeps_run_every_routine_both_ways_and_beside_lemlib():
     sweeps = {s.name: s for s in read_sweeps(ROOT)}
     trials = expand(sweeps["1239E six-bar on FBLib: RCL + MCL vs odometry"], configurations)
     assert len(trials) == 4 * 2 * 6
-    assert {t.spec.routine for t in trials} == {"left5pin", "right5pin", "left4pinElims", "skills"}
+    assert {t.spec.routine for t in trials} == {"L_5P", "R_5P", "L_4P_E", "skills"}
     assert {t.spec.program for t in trials} == {PROGRAM}
-    assert {t.variation["VEXSIM_TRACKING"] for t in trials} == {"rcl+mcl", "odom"}
+    assert {t.variation["FBLIB_TRACKING"] for t in trials} == {"rcl+mcl", "odom"}
     trials = expand(sweeps["1239E six-bar: on FBLib vs on LemLib"], configurations)
-    assert len(trials) == 2 * 6 and {t.spec.routine for t in trials} == {"left5pin"}
+    assert len(trials) == 2 * 6 and {t.spec.routine for t in trials} == {"left5pin", "L_5P"}
     assert {t.spec.program for t in trials} == {PROGRAM, "examples/pros_projects/1239e_six_bar"}
+
+
+def test_the_maker_reads_its_routines_moves_and_pauses():
+    """The autonomous maker reads L_5P as its editor shows it: its start where
+    leftGeneralStart() puts it (read-only there, as the other left routines call it too), each
+    of the team's moveToPoint() calls a move to its point (its // vexsim: point(x, y) comment)
+    whose numbers a drag rewrites, and each wait() a pause."""
+    from vexsim.app.cppread import read_routine
+
+    read = read_routine(PROJECT, "L_5P")
+    assert read.file == "src/auton.cpp" and read.routine.name == "left5pin"
+    assert read.routine.registered
+    assert read.route.start == pytest.approx((57, 6.75, 90))  # (setPose's heading: VEX's)
+    assert read.start_from == "leftGeneralStart" and read.start is None
+    steps = read.route.steps
+    assert len(steps) == 33 and steps[0].function == "leftGeneralStart"
+    functions = {f.name: f for f in read.functions}
+    assert functions["moveToPoint"].hint.motion == "point"
+    assert functions["moveToPoint"].hint.args == ("x", "y")
+    moves = [s for s in steps if s.kind == "call" and s.function == "moveToPoint"]
+    targets = [(dict(s.args)["x"], dict(s.args)["y"]) for s in moves]
+    assert targets == [(47.5, 23.5), (47.5, 38), (47, 0), (47.5, -23.5)]
+    pauses = [s for s in steps if s.kind == "wait"]
+    assert len(pauses) == 9 and pauses[0].target == (700,)
 
 
 # --- runs ------------------------------------------------------------------------------------
@@ -201,45 +262,54 @@ def _run(executable, env, start=LEFT_START, *, seconds=None, seed=1, mode="auton
 
 @pytest.fixture(scope="module")
 def left(port_exe, tmp_path_factory):
-    """L_5P with a card in: the team's MCL log goes to it, as on the robot."""
+    """L_5P picked on the selector, with a card in: the team's MCL log goes to it, as on the
+    robot."""
     card = tmp_path_factory.mktemp("card")
-    return _run(port_exe, {"VEXSIM_AUTON": "L_5P", "VEXSIM_SD_DIR": str(card)}), card
+    return _run(port_exe, {"FBLIB_AUTON": "L_5P", "VEXSIM_SD_DIR": str(card)}), card
 
 
-def test_routines_are_picked_by_name(port_exe):
-    """VEXSIM_AUTON names a routine as the selector does, or Skills for its Match/Skills
-    button, and it runs as if an alliance color had been picked (FBLib's selector runs nothing
-    in Match mode until one is); a name it doesn't know runs the selected one, L_5P."""
-    start = "start the simulated robot with --start="
-    left = f"startMcl: pose (57, 6.75, 90); {start}57,6.75,0"
-    picks = {
-        "R_5P": [f"startMcl: pose (6.75, 57, 0); {start}6.75,57,90"],
-        "Skills": [left],
-        "LEFT 99": ['VEXSIM_AUTON: no routine named "LEFT 99"', left],
-    }
-    for name, said in picks.items():
-        sim = _run(port_exe, {"VEXSIM_AUTON": name}, seconds=2.5)
-        for line in said:
-            assert any(line in printed for printed in sim.console), (name, line)
+def test_the_selector_runs_the_routine_a_run_names(port_exe):
+    """FBLIB_AUTON names a routine as the selector does, and FBLib's selector runs it as if an
+    alliance color had been picked (on a field it runs nothing in Match mode until one is):
+    L_5P's first move is to (35, 17), R_5P's to (14, 35). A name the selector doesn't have runs
+    nothing, and FBLib says which names it has."""
+    firsts = {}
+    for name, start in (("L_5P", LEFT_START), ("R_5P", RIGHT_START)):
+        sim = _run(port_exe, {"FBLIB_AUTON": name}, start, seconds=6.0)
+        first = sim.motions.motions[0]
+        firsts[name] = (first.name, first.target.x, first.target.y)
+    assert firsts == {"L_5P": ("moveToPoint", 35, 17), "R_5P": ("moveToPoint", 14, 35)}
+    unknown = _run(port_exe, {"FBLIB_AUTON": "LEFT 99"}, seconds=6.0)
+    assert not unknown.motions.motions
+    console = "\n".join(unknown.console)
+    assert 'the run asks for the routine "LEFT 99", which isn\'t registered' in console
+    assert all(f"  {name}" in console for name in _table(PROJECT))
 
 
 def test_left_5_pin_runs_and_fblib_localizes(left):
-    """L_5P runs to the end of autonomous; FBLib's pose is the estimate vexsim measures, and
-    with its MCL it stays near the truth on the robot as logged; the lift and claw move as the
-    code says, and the field loses the pins the routine took and gains the base it scored."""
+    """L_5P runs to the end of autonomous; FBLib reports its pose and each motion with its
+    target (the team's own moveToPoint() too, through its Motion::goal()), and with its MCL
+    stays near the truth on the robot as logged; the lift and claw move as the code says, and
+    the field loses the pins the routine took and gains the base it scored."""
     sim, _ = left
     rows = [r for r in sim.recorder.rows if r[1] == "autonomous"]
     assert 14 < rows[-1][0] - rows[0][0] < 16
     period = sim.motions.autonomous.row()
     assert 14.0 < period["seconds"] < 15.2 and period["perimeter_clear"]
     assert sim.reported_pose is not None
+    motions = sim.motions.motions
+    assert len(motions) == 18
+    # (a moveToPoint() that starts within 7.5 in of its point is FBLib's moveDistance, as LemLib
+    # drove it: util_funcs.cpp)
+    names = {m.name for m in motions}
+    assert names == {"moveToPoint", "moveDistance", "turnToPoint", "turnToHeading"}
+    assert all(m.target.x is not None or m.target.theta is not None for m in motions)
     error = sim.recorder.pose_error("autonomous")
     assert error.mean_in < 2.5 and error.final_in < 3.0 and error.max_deg < 8.0
     console = "\n".join(sim.console)
     for port in (15, 8):
         assert f"port {port}: a 5.5W motor, which is green (200 rpm) only" in console
     assert f"port {SKILLS_ONLY}: the code uses a motor here" in console
-    assert "startMcl: pose (57, 6.75, 90)" in console
     columns = sim.recorder.columns
     lift = [r[columns.index("lift_deg")] for r in rows]
     claw = [r[columns.index("claw_deg")] for r in rows]
@@ -253,6 +323,27 @@ def test_left_5_pin_runs_and_fblib_localizes(left):
     on = {name for name, shape in sim.arena.changeable.items() if any(o is shape for o in there)}
     assert "scored alliance base 2" in on and "scored alliance base 0" not in on
     assert not {"pin or cup 2", "pin or cup 3"} & on and "pin or cup 0" in on
+
+
+def test_it_says_which_settings_it_reads(left):
+    """FBLib says each setting it reads from a run, with the value the code has for it, and so
+    does the program for its own three (tracking, localize, brake): the app's Settings form
+    and a sweep's Vary are made of them. The routine is the selector's list."""
+    sim, _ = left
+    rows = sim.settings.rows()
+    said = {row["name"]: row for row in rows}
+    assert len(said) >= 45
+    assert {"Routine", "Localization", "Driver control", "Lateral PID", "Angular PID",
+            "Exits", "MCL"} <= {row["group"] for row in rows}  # fmt: skip
+    assert said["FBLIB_AUTON"]["choices"] == list(_table(PROJECT))
+    tracking = said["FBLIB_TRACKING"]
+    assert (tracking["group"], tracking["value"]) == ("Localization", "rcl+mcl")
+    assert tracking["choices"] == ["rcl+mcl", "rcl", "mcl", "odom"]
+    assert said["FBLIB_LOCALIZE"]["choices"] == ["off", "on", "left", "right"]
+    brake = said["FBLIB_BRAKE"]
+    assert (brake["group"], brake["value"]) == ("Driver control", "coast")
+    assert said["FBLIB_LATERAL_KP"]["group"] == "Lateral PID"
+    assert said["FBLIB_MCL"]["value"] == "on"
 
 
 def test_its_mcl_log_reads_and_scores(left, capsys):
@@ -285,23 +376,25 @@ def test_its_mcl_log_reads_and_scores(left, capsys):
 
 
 def test_a_seed_repeats_a_run_and_tracking_picks_the_localization(port_exe):
-    """MCL's random numbers come from the run's seed (VEXSIM_SEED); VEXSIM_TRACKING=odom leaves
-    out the RCL reset (so FBLib keeps the routine's 57, 5 in off the robot) and MCL."""
-    first = _run(port_exe, {"VEXSIM_AUTON": "L_5P"}, seconds=6.0, seed=2)
-    again = _run(port_exe, {"VEXSIM_AUTON": "L_5P"}, seconds=6.0, seed=2)
-    other = _run(port_exe, {"VEXSIM_AUTON": "L_5P"}, seconds=6.0, seed=3)
+    """MCL's random numbers come from the run's seed (FBLib's own support); the program's
+    setting tracking=odom leaves out the RCL reset (so FBLib keeps the routine's 57, 5 in off
+    the robot) and MCL."""
+    first = _run(port_exe, {"FBLIB_AUTON": "L_5P"}, seconds=6.0, seed=2)
+    again = _run(port_exe, {"FBLIB_AUTON": "L_5P"}, seconds=6.0, seed=2)
+    other = _run(port_exe, {"FBLIB_AUTON": "L_5P"}, seconds=6.0, seed=3)
     assert first.recorder.rows == again.recorder.rows
     assert first.recorder.rows != other.recorder.rows
-    reset = _run(port_exe, {"VEXSIM_AUTON": "L_5P"}, seconds=2.3)
-    odom = _run(port_exe, {"VEXSIM_AUTON": "L_5P", "VEXSIM_TRACKING": "odom"}, seconds=2.3)
+    reset = _run(port_exe, {"FBLIB_AUTON": "L_5P"}, seconds=2.3)
+    odom = _run(port_exe, {"FBLIB_AUTON": "L_5P", "FBLIB_TRACKING": "odom"}, seconds=2.3)
     assert reset.reported_pose.x == pytest.approx(62, abs=1.0)  # where the front sensor put it
     assert odom.reported_pose.x == pytest.approx(57, abs=0.3)
 
 
 def test_a_log_replays_through_its_mcl(port_exe, left, tmp_path):
-    """A robot's MCL log (here the one above) followed in driver control, FBLib's MCL started
-    where the log starts (the saved run "replay an MCL log"): the simulated robot goes where the
-    logged one went, and FBLib localizes along the way, logging again."""
+    """A robot's MCL log (here the one above) followed in driver control, with the program's
+    setting localize=on: FBLib's MCL starts where the log starts (the saved run "replay an MCL
+    log"), the simulated robot goes where the logged one went, and FBLib localizes along the
+    way, logging again."""
     from vexsim.app.launch import read_configurations
     from vexsim.app.runspec import check, log_start, program_factory, simulation_factory
 
@@ -326,9 +419,57 @@ def test_a_log_replays_through_its_mcl(port_exe, left, tmp_path):
         sim.close()
     follower = sim.input_source
     assert follower.done and sorted(follower.following)[len(follower.following) // 2] < 3
-    assert any("startMcl: pose (" in line for line in sim.console)  # VEXSIM_AUTON=startMcl
     error = sim.recorder.pose_error("opcontrol")
     assert error is not None and error.mean_in < 2.5
     replayed = MclLog.read(again / "mcl_log1.1239e")
     assert replayed.duration == pytest.approx(MclLog.read(log).duration, abs=1.5)
     assert replayed.start[:2] == pytest.approx(log_start(log)[:2], abs=1.0)
+
+
+@pytest.fixture(scope="module")
+def by_name(in_cache) -> dict:
+    """L_5P run by its name, step by step, as the autonomous maker runs it."""
+    from vexsim.app.routes import run_routine
+
+    with in_cache():
+        return run_routine(
+            PROGRAM, "L_5P", ROOT, robot=str(AS_LOGGED), field=str(FIELD_AS_LOGGED),
+            start=LEFT_START, seed=1,
+        )  # fmt: skip
+
+
+def test_a_routine_runs_by_its_name_step_by_step(by_name):
+    """Run by its name (the maker's run, and the run bar's Routine), not by the selector's
+    choice: each top-level statement of left5pin() a step, each step that starts a motion with
+    FBLib's word for how it ended, and FBLib's dry run of the routine as its plan."""
+    assert by_name["error"] is None and by_name["started"] and by_name["finished"]
+    steps = by_name["steps"]
+    assert len(steps) == 33 and steps[0]["label"] == "leftGeneralStart()"
+    assert all(step["ended_s"] is not None for step in steps)
+    assert 14 < by_name["ended_s"] < 16  # the routine keeps LemLib's timeline
+    moved = [step for step in steps if step["result"] is not None]
+    words = {"settled", "stopped", "timeout", "stalled", "passed"}
+    assert moved and {step["result"] for step in moved} <= words
+    last = steps[29]  # moveToPoint(47.5, -23.5): onto the neutral base
+    assert last["label"].startswith("moveToPoint(x=47.5, y=-23.5")
+    assert math.hypot(last["pose"][0] - 47.5, last["pose"][1] + 23.5) < 3
+    plan = by_name["plan"]
+    assert plan["error"] is None and len(plan["steps"]) == 33 and len(plan["path"]) > 40
+    by = {step["number"]: step for step in plan["steps"]}
+    assert math.hypot(by[30]["pose"][0] - 47.5, by[30]["pose"][1] + 23.5) < 1.5
+
+
+def test_a_benchmark_runs_its_turn_with_the_trials_gains(port_exe):
+    """`vexsim bench` on the program: its autonomous() runs the benchmark's task with FBLib's
+    turnToHeading (FBLIB::simulator::runBenchmark), and each controller's options are FBLib's
+    settings for its trials."""
+    from vexsim.bench.scenario import load_scenario
+    from vexsim.bench.trial import run_trial
+
+    loaded = load_scenario(TURN)
+    by_name = {c.name: c for c in loaded.controllers}
+    as_it_is = run_trial(loaded, 0, "", by_name["FBLib as it is"], executable=port_exe).metrics
+    softer = run_trial(loaded, 0, "", by_name["FBLib kD 8"], executable=port_exe).metrics
+    assert as_it_is.reported in ("settled", "stopped") and not as_it_is.timed_out
+    assert as_it_is.final_heading_error_deg < 10
+    assert softer.final_heading_error_deg != as_it_is.final_heading_error_deg
