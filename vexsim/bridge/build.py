@@ -189,6 +189,20 @@ class BuildResult:
     routines: list[str] = field(default_factory=list)  # the ones a run can pick (routines.py)
     # a route build's: the team's functions its runner can't call, and why (bridge/runner.py)
     functions_left_out: dict[str, str] = field(default_factory=dict)
+    routine: str | None = None  # a routine build's routine, which it runs by name
+
+
+@dataclass(frozen=True)
+class RoutineBuild:
+    """A routine build (bridge/runner.py): an FBLib project's routine ``name`` (as C++ calls
+    it) run by its name. Its file ``file`` (relative to the project, with /) is compiled from
+    ``text`` (as saved, or the editor's), each of its steps' statements (``spans``: where each
+    starts and ends in ``text``) between marker calls, in place of the project's copy."""
+
+    name: str
+    file: str
+    text: str
+    spans: tuple[tuple[int, int], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -572,12 +586,16 @@ def build_project(
     route: Sequence[str] | None = None,
     motions: bool = False,
     route_library: str = "lemlib",
+    routine: RoutineBuild | None = None,
 ) -> BuildResult:
     """Build (incrementally) a PROS 4 project; returns the robot host executable.
 
     ``route``: a route build (bridge/runner.py), with the team's functions from these headers
     (relative to the project), its runner the one for ``route_library``'s motions. It shares
     the project's objects with its other builds, and has an executable of its own.
+    ``routine``: a routine build (bridge/runner.py): an FBLib project's routine, run by its
+    name, its file compiled from the text given. It too shares the other objects, and has an
+    executable of its own.
     ``motions``: with vexsim's own motions (vexsim/motions.hpp) compiled in, as a route build
     has them, unless the project has its own copy.
 
@@ -588,7 +606,7 @@ def build_project(
         raise BuildError(f"{project} is not a PROS project (no src/ folder or project.pros)")
     with building(_out(project), log, f"another build of {project.name}"):
         return _build_project(
-            project, toolchain, workers, debug, log, route, motions, route_library
+            project, toolchain, workers, debug, log, route, motions, route_library, routine
         )  # fmt: skip
 
 
@@ -606,6 +624,7 @@ def _build_project(
     route: Sequence[str] | None,
     motions: bool,
     route_library: str,
+    routine: RoutineBuild | None = None,
 ) -> BuildResult:
     """``build_project``, with the project's build lock held."""
     start = time.perf_counter()
@@ -663,6 +682,11 @@ def _build_project(
     runner = None
     if route is not None:
         runner = _runner_parts(project, list(route), lemlib_version, route_library)
+    copy = None  # a routine build's copy of the routine's file: (staged, copy, its header)
+    if routine is not None:
+        copy = _routine_parts(project, routine, generated, stage, sources)
+        sources = [copy[1] if s == copy[0] else s for s in sources]
+        sources.append(generated / "vexsim_routine.cpp")
     _generate_assets(project, generated / "vexsim_assets.cpp")
     sources.append(generated / "vexsim_assets.cpp")
     if lemlib_version:
@@ -675,7 +699,12 @@ def _build_project(
         sources.append(generated / "vexsim_motions.cpp")  # (unless the project has its own)
 
     def rewrite(text: str) -> str:
-        """Point compiler messages at the project's files, not the staged copies."""
+        """Point compiler messages at the project's files, not the staged copies (nor a
+        routine build's copy of its routine's file)."""
+        if copy is not None:
+            real = project / routine.file
+            for form in {str(copy[1]), copy[1].as_posix()}:
+                text = text.replace(form, str(real))
         for form in {str(stage), stage.as_posix()}:
             text = text.replace(form + os.sep, str(project) + os.sep).replace(
                 form + "/", f"{project}/"
@@ -684,6 +713,8 @@ def _build_project(
 
     # The routine switch (routines.py): a routine vexsim can't switch is left out of it
     found = routines.find_routines(project)
+    if found is not None and found.fblib:
+        found = None  # (they run by name: a routine build)
     switchable = [r for r in found.routines if r.source] if found else []
     for r in found.routines if found else []:
         if r.source is None:
@@ -691,9 +722,10 @@ def _build_project(
                 f"{r.name}() is declared in {routines.AUTON_HEADER}, but vexsim can't tell "
                 "which file defines it, so a run can't pick it"
             )
-    user_sources = [s for s in sources if s.is_relative_to(stage)]
+    user_sources = [s for s in sources if _own(s, stage, copy)]
     runtime_objs, runtime_lib = build_runtime(tc, workers=workers)
-    exe = out / (EXE_NAME if route is None else EXE_NAME.replace("robot_host", "robot_host_route"))
+    kind = "robot_host_route" if route is not None else "robot_host_routine" if routine else None
+    exe = out / (EXE_NAME if kind is None else EXE_NAME.replace("robot_host", kind))
     left_out: dict[str, str] = {}  # routine: why, as linking found
     compiled_user = 0
 
@@ -708,10 +740,15 @@ def _build_project(
             header = first.get(src)
             key = flags_key if header is None else _digest(flags_key, header.read_text())
             quote = [stage / "include" / Path(*rel.parts[1:-1])] if rel.parts[0] == "src" else []
+            if copy is not None and src == copy[1]:  # as the file it stands in for: beside it
+                staged = copy[0].relative_to(stage)
+                quote = [copy[0].parent, stage / "include" / Path(*staged.parts[1:-1])]
+                header = copy[2]
+                key = _digest(flags_key, header.read_text(), "routine")
             if _stale(obj, obj.with_suffix(".d"), obj.with_suffix(".flags"), key):
                 cmd = _compile_cmd(tc, src, obj, includes, opt, quote, [header] if header else [])
                 jobs.append((src, obj, cmd, key))
-        count = sum(src.is_relative_to(stage) for src, *_ in jobs)
+        count = sum(_own(src, stage, copy) for src, *_ in jobs)
         if log and count:
             total = len(user_sources)
             log(f"compiling {count} of {total} source file(s) with g++ {tc.version_text}")
@@ -737,7 +774,7 @@ def _build_project(
         result = BuildResult(
             exe, compiled_user, len(user_sources), 0.0, kernel=kernel, notes=notes,
             lemlib=lemlib_version, routines=[r.name for r in switched],
-            functions_left_out=undefined,
+            functions_left_out=undefined, routine=routine.name if routine else None,
         )  # fmt: skip
         inputs = objs + libraries + runtime_objs + [runtime_lib]
         if (
@@ -808,6 +845,49 @@ def _install(exe: Path) -> Path:
         exe = exe.with_name(f"{exe.name.removesuffix('.exe')}-{int(time.time())}.exe")
         os.replace(linked, exe)
     return exe
+
+
+def _own(source: Path, stage: Path, copy: tuple[Path, Path, Path] | None) -> bool:
+    """Whether ``source`` is one of the project's own (staged, or a routine build's copy)."""
+    return source.is_relative_to(stage) or (copy is not None and source == copy[1])
+
+
+def _routine_parts(
+    project: Path, routine: RoutineBuild, generated: Path, stage: Path, sources: list[Path]
+) -> tuple[Path, Path, Path]:
+    """Write a routine build's sources: the copy of the routine's file with its steps marked,
+    the header that declares the markers (included first in that copy alone), and the
+    runner; raises BuildError when there's nothing to run. Returns (the staged file the copy
+    stands in for, the copy, its header)."""
+    from vexsim.bridge.runner import (
+        MARKERS_HEADER,
+        find_chassis,
+        library_missing,
+        marked,
+        routine_runner_source,
+    )
+
+    missing = library_missing(project, "fblib")
+    if missing:
+        raise BuildError(missing)
+    chassis = find_chassis(project, "fblib")
+    if isinstance(chassis, str):
+        raise BuildError(chassis)
+    staged = stage / routine.file
+    if staged not in sources:
+        raise BuildError(f"{routine.file} isn't one of {project.name}'s sources")
+    copy = generated / "routine" / routine.file
+    header = generated / "routine" / "vexsim_markers.h"
+    data = marked(routine.text, list(routine.spans)).encode("utf-8")  # its own line endings
+    if not copy.exists() or copy.read_bytes() != data:
+        copy.parent.mkdir(parents=True, exist_ok=True)
+        copy.write_bytes(data)
+    _write_if_changed(header, MARKERS_HEADER)
+    _write_if_changed(
+        generated / "vexsim_routine.cpp",
+        routine_runner_source(project, routine.name, chassis, stage),
+    )
+    return staged, copy, header
 
 
 @dataclass(frozen=True)

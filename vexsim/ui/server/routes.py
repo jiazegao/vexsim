@@ -228,8 +228,11 @@ def add_routines(app: FastAPI, server: UIServer) -> None:
             problem = RunProblem(error=f"{project} isn't a PROS project", issues=[])
             return JSONResponse(problem.model_dump(), 422)
         found = find_routines(folder)
+        header = AUTON_HEADER  # (an FBLib project's: the file its registered routines are in)
+        if found is not None and found.fblib:
+            header = found.header.relative_to(folder).as_posix()
         listed = ProjectRoutines(
-            header=AUTON_HEADER,
+            header=header,
             found=found is not None,
             routines=[
                 RoutineInfo(name=r.name, line=r.line, source=r.source, start=r.start_pose())

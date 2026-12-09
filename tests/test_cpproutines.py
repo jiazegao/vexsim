@@ -1,0 +1,600 @@
+"""FBLib routines in C++ (PLAN.md section 25): FBLib's API read from a project's headers, a
+routine read into the route model, and edits that change only what they're about. These use
+a small project that holds a stand-in for FBLib's headers, so they need no compiler and no
+FBLib checkout; tests/test_fblib.py runs the real one."""
+
+from __future__ import annotations
+
+import os
+import textwrap
+from pathlib import Path
+
+import pytest
+
+from vexsim.app import cppedit
+from vexsim.app.configs import PatchError
+from vexsim.app.cppedit import Change
+from vexsim.app.cppread import check_routine, read_routine
+from vexsim.app.routes import Code, label, step_target
+from vexsim.bridge.fblib_api import read_api
+from vexsim.bridge.fbroutines import find_fblib_routines
+from vexsim.bridge.routines import find_routines
+from vexsim.cli import main
+
+CHASSIS = """\
+#pragma once
+#include <limits>
+#include <vector>
+#include "FBLib/Movement_Control/Motions.hpp"
+
+namespace FBLIB {
+
+struct Pose {
+    float x, y, theta;
+};
+struct MotionResult {
+    int exit;
+};
+float vexToStdRad(float deg);
+
+class Chassis {
+public:
+    /// Drive to a point
+    MotionResult moveToPoint(float x, float y, float timeout = 0,
+                             const MoveToPointParams& params = {}, bool async = false);
+    MotionResult turnToHeading(float thetaDeg, float timeout = 0,
+                               const TurntoHeadingParams& params = {}, bool async = false);
+    MotionResult swingToHeading(float thetaDeg, SwingSide side, float timeout = 0,
+                                const TurntoHeadingParams& params = {}, bool async = false);
+    MotionResult moveThrough(const std::vector<Pose>& points, float timeout = 0,
+                             const RAMSETEParams& params = {}, const PathParams& path = {},
+                             bool async = false);
+    MotionResult lastResult() const;
+    void setPose(const Pose& pose);
+    void waitUntilSettled();
+    void waitUntilDist(float dist);
+    void setBrakeMode(int mode);
+    unsigned lastMotionId() const;
+
+private:
+    MotionResult hidden(float timeout = 0);
+};
+
+}  // namespace FBLIB
+"""
+
+MOTIONS = """\
+#pragma once
+#include <limits>
+
+namespace FBLIB {
+
+enum class TurnDirection {
+    CCW,      // counter-clockwise always
+    CW,       // clockwise always
+    SHORTEST  // the shortest way
+};
+enum class SwingSide { Left, Right };
+
+struct MoveToPointParams {
+    bool forwards{true};            // false approaches the point driving backwards
+    float maxSpeed{127.0f};
+    float minSpeed{0.0f};           // > 0: never slow below this; ends on reaching or passing
+                                    // the target without stopping (chaining)
+    float lead{0.0f};               // no effect: a point has no final heading
+};
+
+struct TurntoHeadingParams {
+    TurnDirection direction{TurnDirection::SHORTEST};
+    float maxSpeed{127.0f};
+    float targetTolerance{2.0f};   // VEX degrees
+};
+
+struct RAMSETEParams {
+    // How hard the robot steers back onto the path
+    float bBar{2.0f};
+    float b{0.0f};       // deprecated: the old gain
+    float maxSpeed{127.0f};
+};
+
+struct PathParams {
+    float endHeading{std::numeric_limits<float>::quiet_NaN()};  // VEX degrees: the heading the
+                             // path ends at. NaN = the way its last stretch goes
+    float spacing{0.5f};     // inches between the path's poses
+};
+
+}  // namespace FBLIB
+"""
+
+ROUTINES_HEADER = """\
+#pragma once
+#include <cstdint>
+namespace FBLIB {
+void wait(std::uint32_t ms);
+}
+#define FBLIB_AUTON(name, function) static int fblibAuton_##function = 0
+"""
+
+MECHANISMS = """\
+#pragma once
+namespace robot {
+enum class Height { LOW, HIGH };
+void lift(Height height);
+/// Open the claw so far, so fast
+void openClaw(float degrees, int velocity = 127);
+// vexsim: pause(ms)
+void hold(int ms);
+}  // namespace robot
+"""
+
+CONFIG = """\
+#pragma once
+#include "FBLib/Chassis.hpp"
+namespace robot {
+extern FBLIB::Chassis chassis;
+}
+"""
+
+MAIN = """\
+#include "robot/autons.hpp"
+void initialize() {
+    selector.registerAuton("Left side", robot::leftSide);
+}
+"""
+
+AUTONS = """\
+#include "FBLib/Chassis.hpp"
+#include "FBLib/Auton_Selector/Routines.hpp"
+#include "robot/config.hpp"
+#include "robot/mechanisms.hpp"
+
+namespace robot {
+
+using namespace FBLIB;
+
+namespace {
+void helper(float x) {}
+}  // namespace
+
+void leftSide() {
+    chassis.setPose({57.0f, 6.75f, vexToStdRad(90.0f)});
+    // Out to the first pin
+    chassis.moveToPoint(35.0f, 14.0f, 2000, {.forwards = false});
+    chassis.turnToHeading(240.0f, 800, {.direction = TurnDirection::CCW, .maxSpeed = 90.0f});
+    lift(Height::HIGH);  // around
+    wait(300);
+    openClaw(150.0f);
+    if (true) {
+        helper(1.0f);
+    }
+    chassis.moveThrough({{40.0f, 29.0f}, {38.0f, 38.0f}}, 2500, {.bBar = 4.0f},
+                        {.endHeading = 0.0f});
+    chassis.swingToHeading(90.0f, SwingSide::Left, 1000);
+    chassis.moveToPoint(BACK_X, 12.0f, 1000);
+    hold(250);
+    chassis.waitUntilSettled();
+}
+
+void spare() {
+    pros::delay(10);
+}
+
+}  // namespace robot
+"""
+
+
+def write(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(text.encode("utf-8"))
+
+
+@pytest.fixture
+def project(tmp_path) -> Path:
+    """A PROS project that holds a stand-in for FBLib: its chassis, motions and params
+    structs, its pause and its registration."""
+    root = tmp_path / "proj"
+    write(root / "project.pros", "{}")
+    write(root / "include" / "FBLib" / "Chassis.hpp", CHASSIS)
+    write(root / "include" / "FBLib" / "Movement_Control" / "Motions.hpp", MOTIONS)
+    write(root / "include" / "FBLib" / "Auton_Selector" / "Routines.hpp", ROUTINES_HEADER)
+    write(
+        root / "include" / "FBLib" / "Simulator.hpp",
+        "namespace FBLIB::simulator { bool runRoute(); }\n",
+    )
+    write(root / "include" / "robot" / "config.hpp", CONFIG)
+    write(root / "include" / "robot" / "mechanisms.hpp", MECHANISMS)
+    write(root / "src" / "main.cpp", MAIN)
+    write(root / "src" / "robot" / "autons.cpp", AUTONS)
+    return root
+
+
+AUTON_FILE = "src/robot/autons.cpp"
+
+
+def edit(project: Path, changes: list[Change], routine: str = "Left side", text: str | None = None):
+    text = text if text is not None else saved(project)
+    return cppedit.apply(text, changes, project=project, routine=routine, file=AUTON_FILE)
+
+
+def saved(project: Path) -> str:
+    """The auton file as it is, line endings and all."""
+    return (project / AUTON_FILE).read_bytes().decode("utf-8")
+
+
+def only_changed(before: str, after: str) -> str:
+    """What changed: the text between the common start and end."""
+    start = 0
+    while start < min(len(before), len(after)) and before[start] == after[start]:
+        start += 1
+    end = 0
+    while end < min(len(before), len(after)) - start and before[-1 - end] == after[-1 - end]:
+        end += 1
+    return after[start : len(after) - end]
+
+
+# --- FBLib's API ---------------------------------------------------------------------------
+
+
+def test_fblibs_motions_are_the_chassis_methods_that_return_a_motion_result(project):
+    api = read_api(project)
+    assert list(api.methods) == ["moveToPoint", "turnToHeading", "swingToHeading", "moveThrough"]
+    move = api.methods["moveToPoint"]
+    assert [(p.name, p.kind, p.default) for p in move.params] == [
+        ("x", "number", None), ("y", "number", None), ("timeout", "number", "0"),
+        ("params", "struct", "{}"), ("async", "bool", "false"),
+    ]  # fmt: skip
+    assert move.shape == "point" and move.motion_kind == "move"
+    assert api.methods["turnToHeading"].shape == "heading"
+    assert api.methods["turnToHeading"].motion_kind == "turn"
+    swing = api.methods["swingToHeading"]
+    assert swing.motion_kind == "swing" and swing.side.enum == "SwingSide"
+    through = api.methods["moveThrough"]
+    assert through.shape == "path" and [p.struct for p in through.structs] == [
+        "RAMSETEParams", "PathParams",
+    ]  # fmt: skip
+    assert api.pause and api.registration
+    assert api.enums["TurnDirection"].values == ("CCW", "CW", "SHORTEST")
+
+
+def test_a_params_struct_is_its_fields_in_order_with_their_defaults_and_comments(project):
+    api = read_api(project)
+    fields = api.structs["MoveToPointParams"].fields
+    assert [(f.name, f.type, f.kind, f.default) for f in fields] == [
+        ("forwards", "bool", "bool", True), ("maxSpeed", "float", "number", 127.0),
+        ("minSpeed", "float", "number", 0.0), ("lead", "float", "number", 0.0),
+    ]  # fmt: skip
+    assert fields[0].help == "false approaches the point driving backwards"
+    assert fields[2].help.endswith("passing the target without stopping (chaining)")
+    assert fields[3].hidden and not fields[2].hidden  # (its comment: no effect)
+    assert api.structs["RAMSETEParams"].named("b").hidden  # deprecated
+    assert (
+        api.structs["RAMSETEParams"].named("bBar").help
+        == "How hard the robot steers back onto the path"
+    )
+    path = api.structs["PathParams"].named("endHeading")
+    assert path.default is None and path.help.endswith("NaN = the way its last stretch goes")
+    turn = api.structs["TurntoHeadingParams"].named("direction")
+    assert (turn.kind, turn.enum, turn.default) == ("enum", "TurnDirection", "SHORTEST")
+    assert list(api.method_fields("moveThrough")) == [
+        "bBar",
+        "b",
+        "maxSpeed",
+        "endHeading",
+        "spacing",
+    ]
+
+
+def test_a_field_added_to_fblib_appears_with_no_change_to_vexsim(project):
+    header = project / "include" / "FBLib" / "Movement_Control" / "Motions.hpp"
+    assert read_api(project).structs["TurntoHeadingParams"].named("minSpeed") is None
+    text = header.read_text().replace(
+        "    float targetTolerance{2.0f};   // VEX degrees",
+        "    float targetTolerance{2.0f};   // VEX degrees\n    float minSpeed{5.5f};  // chaining",
+    )
+    write(header, text)
+    stat = header.stat()
+    os.utime(header, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000_000))
+    added = read_api(project).structs["TurntoHeadingParams"].named("minSpeed")
+    assert added is not None and added.default == 5.5 and added.help == "chaining"
+
+
+# --- the project's routines ----------------------------------------------------------------
+
+
+def test_routines_are_those_registered_and_the_auton_files_others(project):
+    found = find_fblib_routines(project)
+    assert found.auton_file == AUTON_FILE
+    assert [(r.name, r.display, r.registered) for r in found.routines] == [
+        ("robot::leftSide", "Left side", True), ("robot::spare", "robot::spare", False),
+    ]  # fmt: skip
+    listed = find_routines(project)  # (what vexsim routines and --routine use)
+    assert listed.fblib and listed.named("Left side").name == "robot::leftSide"
+    assert listed.named("leftSide").start == (57.0, 6.75, 90.0)
+
+
+def test_a_routine_registered_in_its_own_file_is_found_by_that_name(project):
+    write(
+        project / AUTON_FILE,
+        AUTONS.replace(
+            "}  // namespace robot", 'FBLIB_AUTON("Spare one", spare);\n\n}  // namespace robot'
+        ),
+    )
+    found = find_fblib_routines(project)
+    spare = found.named("Spare one")
+    assert spare is not None and spare.name == "robot::spare" and spare.registration.own
+
+
+# --- a routine read into the route model ---------------------------------------------------
+
+
+def test_each_top_level_statement_is_a_step(project):
+    read = read_routine(project, "Left side")
+    route = read.route
+    assert route.name == "Left side" and route.start == (57.0, 6.75, 90.0)
+    kinds = [step.kind for step in route.steps]
+    assert kinds == [
+        "moveToPoint", "turnToHeading", "call", "wait", "call", "code", "moveThrough",
+        "swingToHeading", "moveToPoint", "wait", "wait_until_done",
+    ]  # fmt: skip
+    move, turn, lift, pause, claw, block, through, swing, coded, hold, done = route.steps
+    assert move.target == (35.0, 14.0) and move.timeout == 2000
+    assert move.options == (("forwards", False),) and move.is_async is False
+    assert move.comment == "Out to the first pin"
+    assert turn.options == (("direction", "CCW"), ("maxSpeed", 90.0))
+    assert lift.function == "lift" and lift.args == (("height", "HIGH"),)
+    assert pause.target == (300,)
+    assert claw.args == (("degrees", 150.0),)
+    assert block.text == "if (true) {\n        helper(1.0f);\n    }"  # word for word
+    assert through.target == (40.0, 29.0, 38.0, 38.0) and through.points == [(40, 29), (38, 38)]
+    assert dict(through.options) == {"bBar": 4.0, "endHeading": 0.0}
+    assert swing.side == "left" and swing.target == (90.0,)
+    assert coded.target == (Code("BACK_X"), 12.0)  # an argument that's code: kept as text
+    assert hold.kind == "wait" and hold.target == (250,)  # its // vexsim: pause(ms) says so
+    assert label(move) == "moveToPoint (35, 14) timeout 2000 forwards false"
+    assert step_target(move).x == 35 and step_target(coded).x is None  # (code: not drawn)
+
+
+def test_a_routine_that_cant_be_run_by_name_says_so(project):
+    write(project / AUTON_FILE, AUTONS.replace("void spare()", "static void spare()"))
+    write(project / "src" / "main.cpp", MAIN.replace("robot::leftSide", "robot::spare"))
+    checked = check_routine(project, "robot::spare")
+    assert any("only its own file can call it" in i.message for i in checked.errors)
+
+
+# --- edits ---------------------------------------------------------------------------------
+
+
+def test_a_number_changes_alone_in_its_literals_style(project):
+    before = saved(project)
+    after = edit(project, [Change("set", "steps[0].moveToPoint[0]", 40)])
+    assert only_changed(before, after) == "40"  # 35.0f -> 40.0f
+    assert "chassis.moveToPoint(40.0f, 14.0f, 2000, {.forwards = false});" in after
+    after = edit(project, [Change("set", "start", [60, 6.75, 270])])
+    assert "chassis.setPose({60.0f, 6.75f, vexToStdRad(270.0f)});" in after
+    after = edit(project, [Change("set", "steps[0].timeout", 1500.0)])
+    assert "chassis.moveToPoint(35.0f, 14.0f, 1500, {.forwards = false});" in after
+
+
+def test_a_crlf_file_keeps_every_other_byte(project):
+    crlf = AUTONS.replace("\n", "\r\n")
+    write(project / AUTON_FILE, crlf)
+    after = edit(
+        project, [Change("set", "steps[1].maxSpeed", 60), Change("add", "steps", {"wait": 100})]
+    )
+    assert "\r\n" in after and "\n" not in after.replace("\r\n", "")
+    assert (
+        after.replace(".maxSpeed = 60.0f", ".maxSpeed = 90.0f").replace(
+            "    chassis.waitUntilSettled();\r\n    wait(100);\r\n",
+            "    chassis.waitUntilSettled();\r\n",
+        )
+        == crlf
+    )
+
+
+def test_designated_initializers_keep_their_structs_order(project):
+    after = edit(project, [Change("set", "steps[0].maxSpeed", 80)])
+    assert "{.forwards = false, .maxSpeed = 80.0f}" in after
+    after = edit(project, [Change("set", "steps[1].targetTolerance", 1)], text=after)
+    assert "{.direction = TurnDirection::CCW, .maxSpeed = 90.0f, .targetTolerance = 1.0f}" in after
+    after = edit(project, [Change("set", "steps[1].direction", "cw")], text=after)
+    assert ".direction = TurnDirection::CW," in after
+    # a field set to its default goes, and so do braces left empty with nothing after them
+    after = edit(
+        project,
+        [Change("set", "steps[0].forwards", True), Change("set", "steps[0].maxSpeed", 127)],
+        text=after,
+    )
+    assert "chassis.moveToPoint(35.0f, 14.0f, 2000);" in after
+    # async needs the struct before it
+    after = edit(project, [Change("set", "steps[0].async", True)], text=after)
+    assert "chassis.moveToPoint(35.0f, 14.0f, 2000, {}, true);" in after
+    after = edit(project, [Change("set", "steps[0].async", False)], text=after)
+    assert "chassis.moveToPoint(35.0f, 14.0f, 2000);" in after
+    # a later struct's field (moveThrough's PathParams)
+    after = edit(project, [Change("set", "steps[6].spacing", 1)], text=after)
+    assert (
+        "{.bBar = 4.0f},\n                        {.endHeading = 0.0f, .spacing = 1.0f});" in after
+    )
+
+
+def test_comments_go_with_their_statement(project):
+    after = edit(project, [Change("move", "steps[0]", 2)])
+    body = after[after.index("void leftSide") :]
+    assert (
+        body.index("lift(Height::HIGH);")
+        < body.index("// Out to the first pin")
+        < body.index("chassis.moveToPoint(35.0f")
+    )
+    assert "// around" in body  # (a trailing comment stays on its line)
+    after = edit(project, [Change("remove", "steps[0]")])
+    assert "Out to the first pin" not in after and "chassis.moveToPoint(35.0f" not in after
+
+
+def test_a_new_step_takes_its_neighbours_style_and_indentation(project):
+    after = edit(
+        project,
+        [
+            Change("insert", "steps[0]", {"moveToPoint": [24, 0], "timeout": 1500, "maxSpeed": 80}),
+            Change("add", "steps", {"call": "openClaw", "args": {"degrees": 150, "velocity": 60}}),
+            Change("add", "steps", {"swingToHeading": 45, "side": "right", "timeout": 700}),
+            Change("add", "steps", {"wait_until": 12}),
+            Change("add", "steps", {"wait": 50}),
+            Change("add", "steps", {"code": "chassis.setBrakeMode(1);"}),
+        ],
+    )
+    assert (
+        "    chassis.moveToPoint(24.0f, 0.0f, 1500, {.maxSpeed = 80.0f});\n    // Out to" in after
+    )
+    tail = after[after.index("chassis.waitUntilSettled();") :]
+    assert tail.startswith(
+        "chassis.waitUntilSettled();\n"
+        "    openClaw(150.0f, 60);\n"
+        "    chassis.swingToHeading(45.0f, SwingSide::Right, 700);\n"
+        "    chassis.waitUntilDist(12.0f);\n"
+        "    wait(50);\n"  # (FBLib's: the file's own names have no wait)
+        "    chassis.setBrakeMode(1);\n}"
+    )
+
+
+def test_a_call_needs_every_argument_before_the_last_one_given(project):
+    with pytest.raises(PatchError, match="needs degrees"):
+        edit(project, [Change("add", "steps", {"call": "openClaw", "args": {"velocity": 60}})])
+    after = edit(project, [Change("set", "steps[4].args.velocity", 90)])
+    assert "openClaw(150.0f, 90);" in after
+    after = edit(project, [Change("remove", "steps[4].args.velocity")], text=after)
+    assert "openClaw(150.0f);" in after
+    after = edit(project, [Change("set", "steps[2].args.height", "LOW")])
+    assert "lift(Height::LOW);" in after
+
+
+def test_an_edit_that_doesnt_read_back_is_refused_with_why(project):
+    with pytest.raises(PatchError, match="has no forwards"):
+        edit(project, [Change("set", "steps[1].forwards", False)])
+    with pytest.raises(PatchError, match="not one"):
+        edit(project, [Change("set", "steps[5].code", "helper(1); helper(2);")])
+    with pytest.raises(PatchError, match="isn't in the routine"):
+        edit(project, [Change("remove", "steps[40]")])
+    with pytest.raises(PatchError, match="can't call"):
+        edit(project, [Change("add", "steps", {"call": "nowhere"})])
+
+
+def test_a_new_routine_goes_beside_the_others_with_its_registration(project):
+    text = saved(project)
+    made = cppedit.new_routine(project, AUTON_FILE, text, "Right 2 pin", start=(-57, 6.75, 270))
+    assert made.name == "right2Pin" and made.note is None
+    assert (
+        "\nvoid right2Pin() {\n    chassis.setPose({-57.0f, 6.75f, vexToStdRad(270.0f)});\n}\n"
+        'FBLIB_AUTON("Right 2 pin", right2Pin);\n' in made.text
+    )
+    assert made.text.index("void right2Pin") > made.text.index("void leftSide")
+    assert made.text.index("void right2Pin") < made.text.index("}  // namespace robot")
+    read = read_routine(project, "Right 2 pin", made.text, file=AUTON_FILE)
+    assert read.route.start == (-57.0, 6.75, 270.0) and read.routine.registered
+    renamed = edit(
+        project, [Change("set", "name", "Right two")], routine="Right 2 pin", text=made.text
+    )
+    assert 'FBLIB_AUTON("Right two", rightTwo);' in renamed and "void rightTwo()" in renamed
+    gone = cppedit.delete_routine(project, renamed, "Right two", file=AUTON_FILE)
+    assert gone == text
+
+
+def test_a_routine_registered_elsewhere_is_renamed_there(project):
+    with pytest.raises(PatchError, match="src/main.cpp"):
+        edit(project, [Change("set", "name", "Left one")])
+
+
+# --- the commands --------------------------------------------------------------------------
+
+
+def test_the_commands_list_and_check_its_routines(project, capsys):
+    assert main(["routines", str(project)]) == 0
+    out = capsys.readouterr().out
+    assert "Left side" in out and "robot::leftSide() in src/robot/autons.cpp" in out
+    assert "robot::spare" in out
+    assert main(["route", "check", str(project), "Left side"]) == 0
+    out = capsys.readouterr().out
+    assert "11 step(s)" in out and "code: if (true) { helper(1.0f); }" in out
+
+
+def test_vexsim_route_convert_writes_a_route_as_a_routine(project, capsys):
+    robot = Path(__file__).resolve().parent.parent / "examples" / "robots" / "traction_6m.yaml"
+    write(project / "robot.yaml", robot.read_text(encoding="utf-8"))
+    write(
+        project / "routes" / "two.yaml",
+        textwrap.dedent(
+            """\
+            version: 1
+            name: Two pins
+            library: fblib
+            robot: ../robot.yaml
+            start: [57, 6.75, 90]
+            functions: [include/robot/mechanisms.hpp]
+            steps:
+              - {move_to_point: [35, 14], timeout: 2000, forwards: false, max_speed: 60}
+              - {turn_to_heading: 240, timeout: 800, direction: ccw, tolerance: 3}
+              - {call: robot::openClaw, args: {degrees: 150}}
+              - {wait: 300}
+              - {move_through: [[40, 29], [38, 38]], timeout: 2500, end_heading: 0}
+              - wait_until_done
+            """
+        ),
+    )
+    assert main(["route", "convert", str(project / "routes" / "two.yaml")]) == 0, (
+        capsys.readouterr().out
+    )
+    out = capsys.readouterr().out
+    assert "as the routine twoPins(), registered as 'Two pins'" in out
+    assert "is left as it was: delete it once the routine runs as the route did" in out
+    assert (project / "routes" / "two.yaml").is_file()
+    text = saved(project)
+    body = text[text.index("void twoPins()") :]
+    assert "chassis.setPose({57.0f, 6.75f, vexToStdRad(90.0f)});" in body
+    assert (
+        "chassis.moveToPoint(35.0f, 14.0f, 2000, {.forwards = false, .maxSpeed = 60.0f});" in body
+    )
+    assert "TurnDirection::CCW, .targetTolerance = 3.0f" in body
+    assert "FBLIB::wait(300);" not in body and "wait(300);" in body
+    assert 'FBLIB_AUTON("Two pins", twoPins);' in body
+
+
+def test_a_mirrored_routine_is_a_copy_for_the_other_side(project):
+    text = saved(project)
+    made, notes = cppedit.mirror_routine(project, text, "Left side", "x", file=AUTON_FILE)
+    assert made.display == "Left side (mirrored)" and made.name == "leftSideMirrored"
+    body = made.text[made.text.index("void leftSideMirrored") :]
+    assert "chassis.setPose({-57.0f, 6.75f, vexToStdRad(270.0f)});" in body
+    moved = "chassis.moveToPoint(-35.0f, 14.0f, 2000, {.forwards = false});"
+    assert f"// Out to the first pin\n    {moved}" in body
+    assert (
+        "chassis.turnToHeading(120.0f, 800, {.direction = TurnDirection::CW, .maxSpeed = 90.0f});"
+        in body
+    )
+    assert "{{-40.0f, 29.0f}, {-38.0f, 38.0f}}, 2500, {.bBar = 4.0f}," in body
+    assert "{.endHeading = 0.0f});" in body
+    assert "chassis.swingToHeading(270.0f, SwingSide::Right, 1000);" in body
+    assert "chassis.moveToPoint(BACK_X, 12.0f, 1000);" in body  # (code: as it was)
+    assert any("step 9: its target is written as code" in note for note in notes)
+    assert made.text.startswith(text[: text.index("void spare")])  # the original as it was
+
+
+def test_the_app_lists_an_fblib_projects_routines(project, monkeypatch, tmp_path):
+    """The run bar's Routine list: the routines it registers, then its auton file's others,
+    from the file that defines them."""
+    pytest.importorskip("fastapi")
+    from fastapi.testclient import TestClient
+
+    from tests.test_ui import TOKEN
+    from vexsim.ui.server import create_app
+
+    monkeypatch.setenv("VEXSIM_RUNS_DIR", str(tmp_path / "runs"))
+    app = create_app(
+        project, token=TOKEN, port=8642, hosts={"testserver"}, origins={"http://testserver"}
+    )
+    with TestClient(app) as client:
+        client.headers["authorization"] = f"Bearer {TOKEN}"
+        listed = client.get("/api/routines", params={"project": "."})
+    assert listed.status_code == 200, listed.text
+    data = listed.json()
+    assert data["found"] and data["header"] == AUTON_FILE
+    assert [r["name"] for r in data["routines"]] == ["robot::leftSide", "robot::spare"]
+    assert data["routines"][0]["start"] == [57.0, 6.75, 0.0]

@@ -45,6 +45,8 @@ HINTS = {
     "point": ("x", "y"),  # as move_to_point
     "pose": ("x", "y", "theta"),  # as move_to_pose
     "none": (),  # it doesn't move the robot
+    # a pause, which a routine read from C++ shows as one (app/cppread.py): it waits so long
+    "pause": ("ms",),
 }
 _HINT = re.compile(r"//\s*vexsim:\s*(.*?)\s*$")
 _HINT_CALL = re.compile(r"([A-Za-z_]\w*)\s*(?:\((.*)\))?")

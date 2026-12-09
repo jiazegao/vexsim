@@ -342,16 +342,28 @@ class UIServer:
         route: list[str] | None = None,
         route_library: str = "lemlib",
         workers: int | None = None,
+        routine=None,
     ):
         """Build a PROS project (or join its build already running); ``route``: a route
         build, with the team's functions from these headers, its runner ``route_library``'s
-        (``runspec.build_options``); ``workers``: parallel compiles (None: one per core)."""
+        (``runspec.build_options``); ``routine``: a routine build (bridge/build.py's
+        ``RoutineBuild``); ``workers``: parallel compiles (None: one per core)."""
+        import hashlib
+
         title, key = f"Build {project.name}" + (" (debug)" if debug else ""), f"build:{project}"
         params: dict = {"project": str(project), "debug": debug}
         if route is not None:
             title += " for a route"
             key += f":route:{route_library}:" + "|".join(route)
             params.update(route=route, route_library=route_library)
+        if routine is not None:
+            title += f" for {routine.name}()"
+            digest = hashlib.sha256(routine.text.encode("utf-8")).hexdigest()[:16]
+            key += f":routine:{routine.name}:{digest}"
+            params["routine"] = {
+                "name": routine.name, "file": routine.file, "text": routine.text,
+                "spans": [list(span) for span in routine.spans],
+            }  # fmt: skip
         if workers:
             params["workers"] = workers
         return self.jobs.submit("build", params, title=title, key=key)

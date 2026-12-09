@@ -16,6 +16,7 @@ import pytest
 from vexsim.algorithms.control.trajectory import path_poses
 from vexsim.algorithms.localization.base import Pose
 from vexsim.app.autons import FBLIB_HEADER, GENERATED, export
+from vexsim.app.cppread import read_routine
 from vexsim.app.launch import read_configurations
 from vexsim.app.routes import FBLIB_MOTIONS, load_route, run_route
 from vexsim.app.runspec import (
@@ -30,6 +31,7 @@ from vexsim.app.runspec import build as build_run
 from vexsim.app.sweeps import expand, read_sweeps, run_trial
 from vexsim.bench.scenario import load_scenario
 from vexsim.bench.trial import run_trial as bench_trial
+from vexsim.bridge.fblib_api import read_api
 from vexsim.bridge.program import CppProgram
 from vexsim.cli import main
 from vexsim.config import load_field, load_robot
@@ -632,3 +634,239 @@ def test_the_app_runs_its_sample_route_live(executable, in_cache, monkeypatch, t
             motions = messages.until(ended, 600)
         assert motions["route"] and motions["steps"][-1]["label"].startswith("move_through")
         client.delete(f"/api/sessions/{session}")
+
+
+# --- FBLib routines in C++, the routine's file their only copy (PLAN.md section 25) ------------
+
+# Every params struct of FBLib's motions: each field's type and default, in declared order
+STRUCTS = {
+    "MoveDistanceParams": [
+        ("forwards", "bool", True), ("maxSpeed", "float", 127.0), ("minSpeed", "float", 0.0),
+        ("targetTolerance", "float", 1.0), ("earlyExitRange", "float", 0.0),
+    ],
+    "MoveToPointParams": [
+        ("forwards", "bool", True), ("maxSpeed", "float", 127.0), ("minSpeed", "float", 0.0),
+        ("targetTolerance", "float", 1.0), ("earlyExitRange", "float", 0.0),
+        ("lead", "float", 0.0),
+    ],
+    "TurntoHeadingParams": [
+        ("direction", "TurnDirection", "SHORTEST"), ("maxSpeed", "float", 127.0),
+        ("minSpeed", "float", 0.0), ("targetTolerance", "float", 2.0),
+    ],
+    "TurnToPointParams": [
+        ("direction", "TurnDirection", "SHORTEST"), ("maxSpeed", "float", 127.0),
+        ("minSpeed", "float", 0.0), ("targetTolerance", "float", 2.0), ("offset", "float", 0.0),
+    ],
+    "SwingParams": [
+        ("direction", "TurnDirection", "SHORTEST"), ("maxSpeed", "float", 127.0),
+        ("minSpeed", "float", 0.0), ("targetTolerance", "float", 2.0),
+    ],
+    "ArcParams": [
+        ("forwards", "bool", True), ("maxSpeed", "float", 127.0), ("minSpeed", "float", 0.0),
+        ("targetTolerance", "float", 1.0), ("lead", "float", 0.0),
+    ],
+    "BoomerangParams": [
+        ("forwards", "bool", True), ("maxSpeed", "float", 127.0), ("minSpeed", "float", 0.0),
+        ("targetTolerance", "float", 1.0), ("headingTolerance", "float", 2.0),
+        ("lead", "float", 0.5), ("leadDecay", "float", 0.0),
+    ],
+    "RAMSETEParams": [
+        ("bBar", "float", 2.0), ("b", "float", 0.0), ("zeta", "float", 0.7),
+        ("maxSpeed", "float", 127.0), ("minSpeed", "float", 0.0),
+        ("targetTolerance", "float", 1.0), ("headingTolerance", "float", 2.0),
+        ("lookaheadDist", "float", 2.0), ("useVelocityProfile", "bool", True),
+        ("maxAccel", "float", 100.0), ("settlePush", "float", 100.0),
+        ("approachDist", "float", 12.0),
+    ],
+    "PathParams": [("endHeading", "float", None), ("spacing", "float", 0.5)],
+}  # fmt: skip
+AUTONS = "src/robot/autons.cpp"
+
+
+def test_its_api_is_read_from_its_own_headers():
+    """Every one of FBLib's motions, with every field of its params structs, as FBLib
+    declares them: the maker's forms come from these."""
+    api = read_api(FBLIB)
+    assert list(api.methods) == [
+        "moveDistance", "moveToPoint", "turnToHeading", "turnToPoint", "moveArc",
+        "moveBoomerang", "moveRAMSETE", "moveThrough", "swingToHeading", "runMotion",
+        "backOffFromWall",
+    ]  # fmt: skip
+    assert api.methods["runMotion"].code_only  # (a std::unique_ptr: only code can give one)
+    shapes = {name: m.shape for name, m in api.methods.items()}
+    assert shapes["moveToPoint"] == "point" and shapes["moveThrough"] == "path"
+    assert shapes["moveRAMSETE"] == "poses" and shapes["moveArc"] == "arc_to"
+    for name, fields in STRUCTS.items():
+        assert [(f.name, f.type, f.default) for f in api.structs[name].fields] == fields, name
+    hidden = {(s.name, f.name) for s in api.structs.values() for f in s.fields if f.hidden}
+    assert hidden == {("MoveToPointParams", "lead"), ("ArcParams", "lead"), ("RAMSETEParams", "b")}
+    assert api.pause and api.registration  # wait() and FBLIB_AUTON
+    assert list(api.method_fields("moveThrough"))[-2:] == ["endHeading", "spacing"]
+
+
+def test_a_field_added_to_its_structs_appears_with_no_change_to_vexsim(tmp_path):
+    project = tmp_path / "FBLib"
+    shutil.copytree(FBLIB / "include" / "FBLib", project / "include" / "FBLib")
+    header = project / "include" / "FBLib" / "Movement_Control" / "TurnToPoint.hpp"
+    text = header.read_bytes().decode("utf-8")
+    text = text.replace(
+        "    float offset{0.0f};",
+        "    float settle{0.25f};  // seconds to hold still at the end\n    float offset{0.0f};",
+        1,
+    )
+    header.write_bytes(text.encode("utf-8"))
+    fields = read_api(project).structs["TurnToPointParams"].fields
+    added = [f for f in fields if f.name == "settle"]
+    assert (
+        added and added[0].default == 0.25 and added[0].help == "seconds to hold still at the end"
+    )
+    assert [f.name for f in fields][-2:] == ["settle", "offset"]
+
+
+@pytest.mark.parametrize("name", ["left5pinAWP", "right5pinAWP"])
+def test_every_statement_of_its_routines_reads(name):
+    """The template's routines, as written: each top-level statement a step, the calls of
+    its own helpers by their parameters' names, and what isn't one kept word for word."""
+    read = read_routine(FBLIB, name)
+    assert read.file == AUTONS and read.routine.registered
+    statements = [s for s in read.statements if s.kind != "directive"]
+    assert len(statements) == len(read.route.steps) == 33
+    kinds = {s.kind for s in statements}
+    assert kinds <= {"call", "code", "motion", "wait", "wait_until", "wait_until_done"}
+    for statement in statements:
+        assert statement.step.text == read.text[statement.start : statement.end]
+    coded = [s.step.text for s in statements if s.kind == "code"]
+    assert coded == ["timeline.finish();"]  # (a member of a file-local object's)
+    calls = {s.step.function for s in statements if s.kind == "call"}
+    assert {"moveTo", "turnTo", "turnToHeading", "setLift", "openClaw", "wait"} <= calls
+    first = read.route.steps[0]
+    assert first.function == (
+        "leftGeneralStart" if name.startswith("left") else "rightGeneralStart"
+    )
+    moves = [s.step for s in statements if s.step.function == "moveTo"]
+    first_move = (23.5, 47.5) if name.startswith("left") else (47.5, 23.5)
+    assert moves[0].args[:2] == (("x", first_move[0]), ("y", first_move[1]))
+    assert dict(moves[0].args)["params"] == "{.forwards = false, .maxSpeed = 60.0f}"
+
+
+def test_a_routines_build_error_is_on_its_files_own_line(in_cache):
+    """The maker builds the editor's text: a mistake in it is reported at the line it's on in
+    the project's file, not in vexsim's copy of it."""
+    from vexsim.app.routes import run_routine
+    from vexsim.app.runspec import RunError
+
+    text = (FBLIB / AUTONS).read_bytes().decode("utf-8")
+    body = text.index("void left5pinAWP()")
+    at = text.index("setPinTaken(2, true);", body)
+    line = text.count("\n", 0, at) + 1
+    broken = text[:at] + "setPinTakn(2, true);" + text[at + len("setPinTaken(2, true);") :]
+    with in_cache(), pytest.raises(RunError) as raised:
+        run_routine(FBLIB, LEFT, text=broken)
+    message = str(raised.value)
+    assert f"{FBLIB / AUTONS}:{line}:" in message, message
+    assert "setPinTakn" in message and "generated" not in message
+
+
+@pytest.fixture(scope="module")
+def routine(executable, in_cache) -> dict:
+    from vexsim.app.routes import run_routine
+
+    with in_cache():
+        return run_routine(FBLIB, LEFT, seed=3)
+
+
+def test_a_routine_runs_by_its_name_step_by_step(routine):
+    """Run by its name (the robot, field and start from its run configuration), not by the
+    selector's choice: each top-level statement a step, ended in order, FBLib's own word for
+    how each motion a step started ended, and FBLib's dry run of it as its plan."""
+    assert routine["error"] is None and routine["started"] and routine["finished"]
+    steps = routine["steps"]
+    assert len(steps) == 33 and steps[0]["label"] == "leftGeneralStart()"
+    assert all(step["ended_s"] is not None for step in steps)
+    assert 13 < routine["ended_s"] < 16  # the route keeps LemLib's timeline
+    moved = [step for step in steps if step["result"] is not None]
+    assert {step["result"] for step in moved} <= {
+        "settled",
+        "stopped",
+        "timeout",
+        "stalled",
+        "passed",
+    }
+    assert [step["number"] for step in moved][:3] == [1, 4, 5]  # its start, turnTo, moveTo
+    last = steps[29]  # moveTo(47.5, -23.5): onto the neutral base
+    assert last["label"].startswith("moveTo(x=47.5, y=-23.5")
+    assert math.hypot(last["pose"][0] - 47.5, last["pose"][1] + 23.5) < 4
+    plan = routine["plan"]
+    assert plan["error"] is None and len(plan["steps"]) == 33 and len(plan["path"]) > 40
+    by = {step["number"]: step for step in plan["steps"]}
+    assert by[30]["result"] == "settled"
+    assert math.hypot(by[30]["pose"][0] - 47.5, by[30]["pose"][1] + 23.5) < 1.5
+
+
+@pytest.fixture(scope="module")
+def converted(tmp_path_factory, executable, in_cache) -> tuple[Path, dict, dict]:
+    """FBLib's sample route converted into a copy of the template, and both run."""
+    from vexsim.app.autons import convert
+    from vexsim.app.routes import run_routine
+
+    project = tmp_path_factory.mktemp("convert") / "FBLib"
+    skip = shutil.ignore_patterns(".git", "bin", ".d", "firmware", "tests", "build")
+    shutil.copytree(FBLIB, project, ignore=skip)
+    with in_cache():
+        route = run_route(project / SAMPLE, noise="ideal", log=None)
+        done = convert(project / SAMPLE)
+        assert done.name == "left2Pin" and done.file.path == AUTONS
+        made = run_routine(project, "Left 2 pin", noise="ideal")
+    return project, route, made
+
+
+def test_a_route_converts_into_a_routine_that_drives_as_it_did(converted):
+    """vexsim route convert: the route appended to the auton file as a routine registered
+    under its name, each step FBLib's own call. Run by name, each step ends within 0.25 in of
+    where the route's run ended it, and FBLib's dry run settles on every target."""
+    project, route, made = converted
+    text = (project / AUTONS).read_bytes().decode("utf-8")
+    assert 'FBLIB_AUTON("Left 2 pin", left2Pin);' in text
+    assert "    chassis.moveThrough({{40.0f, 29.0f}, {38.0f, 38.0f}}, 2500);" in text
+    assert (project / SAMPLE).is_file()  # (left for the team to delete)
+    assert made["error"] is None and made["finished"] and route["finished"]
+    assert len(made["steps"]) == len(route["steps"]) == 12
+    for theirs, ours in zip(route["steps"], made["steps"], strict=True):
+        assert math.dist(theirs["pose"][:2], ours["pose"][:2]) < 0.25, (theirs, ours)
+        assert ours["result"] == theirs["result"]
+    planned = [s["result"] for s in made["plan"]["steps"] if s["result"] is not None]
+    assert planned == ["settled"] * 6
+
+
+def test_the_routine_commands_work_on_its_folder(converted, in_cache, capsys, monkeypatch):
+    project, _, _ = converted
+    monkeypatch.chdir(project)
+    with in_cache():
+        assert main(["routines", "."]) == 0
+        said = capsys.readouterr().out
+        assert "Left 5 pin AWP" in said and "robot::left5pinAWP() in src/robot/autons.cpp" in said
+        assert "Left 2 pin" in said and "starts at --start=57,6.75,0" in said
+        assert main(["route", "check", ".", "left2Pin"]) == 0
+        said = capsys.readouterr().out
+        assert "12 step(s)" in said and "moveThrough (40, 29), (38, 38)" not in said
+        assert main(["route", "run", ".", "Left 2 pin", "--noise", "ideal"]) == 0
+        said = capsys.readouterr().out
+        assert "FBLib's plan" in said and "moveThrough" in said
+        out = Path("motions.json").resolve()
+        args = ["run", "sim/robot.yaml", "--program", ".", "--field", "sim/field.yaml"]
+        args += [
+            "--routine",
+            "Left 2 pin",
+            "--start",
+            "57,6.75,0",
+            "--headless",
+            "--motions",
+            str(out),
+        ]
+        assert main(args) == 0
+    import json
+
+    rows = json.loads(out.read_text())["motions"]
+    assert [row["name"] for row in rows] == [
+        "moveToPoint", "turnToPoint", "moveToPoint", "turnToHeading", "moveToPoint", "moveThrough",
+    ]  # fmt: skip

@@ -3,7 +3,10 @@
 The routines are the functions a project's ``include/custom/auton.hpp`` declares that take
 no arguments and return nothing (``void left40();``, in any namespace), as team 1239E's
 project has them. ``find_routines`` reads them, with where each one starts when its
-definition sets LemLib's pose (``chassis.setPose(60, 0, 90)``).
+definition sets LemLib's pose (``chassis.setPose(60, 0, 90)``). A project that holds FBLib
+and has no such header has the routines it registers with FBLib's selector instead
+(bridge/fbroutines.py), each with the name it's registered under; those run by their names
+(bridge/runner.py), not through the switch.
 
 The project runs the routine picked in the app without changing. ``vexsim build`` compiles
 each file that defines routines with a header of its own included first
@@ -38,6 +41,11 @@ class Routine:
     noexcept: bool = False
     start: tuple[float, float, float] | None = None  # LemLib's x, y, theta from its setPose
     source: str | None = None  # the file that defines it, relative to the project, with /
+    # FBLib's: the name its selector lists it under (None: as C++ names it), whether it's
+    # registered, and whether only its own file can call it (anonymous namespace, static)
+    display: str | None = None
+    registered: bool = True
+    hidden: bool = False
 
     @property
     def scope(self) -> list[str]:
@@ -81,21 +89,30 @@ class NotRoutine:
 
 @dataclass
 class Routines:
-    header: Path
+    header: Path  # auton.hpp; FBLib's: the auton file, which defines its registered routines
     routines: list[Routine] = field(default_factory=list)
     others: list[NotRoutine] = field(default_factory=list)
+    fblib: bool = False  # an FBLib project's routines (they run by name, not by the switch)
 
     def named(self, name: str) -> Routine | None:
-        return next((r for r in self.routines if r.name == name), None)
+        """A routine by its name as C++ calls it, or (FBLib's) the name it's registered
+        under, or its own name without its namespaces."""
+        found = next((r for r in self.routines if name in (r.name, r.display)), None)
+        if found is not None or not self.fblib:
+            return found
+        bases = [r for r in self.routines if r.base == name]
+        folded = [r for r in self.routines if (r.display or "").lower() == name.lower()]
+        return (bases or folded or [None])[0] if len(bases or folded) == 1 else None
 
 
 def find_routines(project: str | Path) -> Routines | None:
     """The routines ``project``'s auton.hpp declares, where each is defined and where it
-    starts; None if it has no such header."""
+    starts; an FBLib project's registered routines (and its auton file's other ``void
+    name()`` functions) where it has no such header; None if it has neither."""
     project = Path(project)
     header = project / AUTON_HEADER
     if not header.is_file():
-        return None
+        return _fblib_routines(project)
     found = Routines(header)
     seen: set[str] = set()
     tokens = _tokens(header.read_text(encoding="utf-8", errors="replace"))
@@ -119,9 +136,11 @@ def find_routines(project: str | Path) -> Routines | None:
 
 @dataclass(frozen=True)
 class _Token:
-    kind: str  # id, num, str or punct
+    kind: str  # id, num, str or punct (scan's also: comment, and pp, a preprocessor line)
     text: str
     line: int
+    start: int = -1  # where it is in the text: text[start:end] (-1: made up, not read)
+    end: int = -1
 
 
 _IDENT = re.compile(r"[A-Za-z_]\w*")
@@ -136,6 +155,13 @@ _TYPES = {
 def _tokens(text: str) -> list[_Token]:
     """C++ tokens, without comments and preprocessor lines (rough, but enough for
     declarations)."""
+    return [t for t in scan(text) if t.kind not in ("comment", "pp")]
+
+
+def scan(text: str) -> list[_Token]:
+    """C++ tokens with where each is in the text, comments and preprocessor lines among them
+    (kinds ``comment`` and ``pp``): ``_tokens``' without leaving anything out, for code that
+    edits the text in place."""
     tokens: list[_Token] = []
     i, n, line, line_start = 0, len(text), 1, True
     while i < n:
@@ -151,15 +177,20 @@ def _tokens(text: str) -> list[_Token]:
             continue
         if text.startswith("//", i):
             end = text.find("\n", i)
-            i = n if end < 0 else end
+            end = n if end < 0 else end
+            stop = end - 1 if end > i and text[end - 1] == "\r" else end
+            tokens.append(_Token("comment", text[i:stop], line, i, stop))
+            i = end
             continue
         if text.startswith("/*", i):
             end = text.find("*/", i + 2)
             end = n if end < 0 else end + 2
+            tokens.append(_Token("comment", text[i:end], line, i, end))
             line += text.count("\n", i, end)
             i = end
             continue
         if c == "#" and line_start:  # a preprocessor directive, continued lines and all
+            begin, first = i, line
             while i < n and text[i] != "\n":
                 if text[i] == "\\" and text.startswith("\n", i + 1):
                     i, line = i + 2, line + 1
@@ -170,11 +201,13 @@ def _tokens(text: str) -> list[_Token]:
                     i = end
                 else:
                     i += 1
+            stop = i - 1 if i > begin and text[i - 1] == "\r" else i
+            tokens.append(_Token("pp", text[begin:stop], first, begin, stop))
             continue
         line_start = False
         raw = _RAW.match(text, i)
         if raw:
-            tokens.append(_Token("str", raw.group(0), line))
+            tokens.append(_Token("str", raw.group(0), line, i, raw.end()))
             line += raw.group(0).count("\n")
             i = raw.end()
             continue
@@ -182,18 +215,19 @@ def _tokens(text: str) -> list[_Token]:
             j = i + 1
             while j < n and text[j] not in (c, "\n"):
                 j += 2 if text[j] == "\\" else 1
-            tokens.append(_Token("str", text[i : j + 1], line))
+            end = min(j + 1, n)
+            tokens.append(_Token("str", text[i:end], line, i, end))
             i = j + 1
             continue
         for kind, pattern in (("id", _IDENT), ("num", _NUMBER)):
             match = pattern.match(text, i)
             if match:
-                tokens.append(_Token(kind, match.group(0), line))
+                tokens.append(_Token(kind, match.group(0), line, i, match.end()))
                 i = match.end()
                 break
         else:
             width = 2 if text.startswith("::", i) else 1
-            tokens.append(_Token("punct", text[i : i + width], line))
+            tokens.append(_Token("punct", text[i : i + width], line, i, i + width))
             i += width
     return tokens
 
@@ -214,10 +248,17 @@ def _statements(tokens: list[_Token]) -> Iterator[_Statement]:
     frames: list[tuple[str, int]] = []  # each open namespace (names pushed) or linkage block
     linkage: list[bool] = [False]
     current: list[_Token] = []
+    parens = 0  # inside the statement's ( ... ): a { there is a default's (= {}), not a body
     i, n = 0, len(tokens)
     while i < n:
         token = tokens[i]
         text = token.text if token.kind == "punct" else None
+        if text in ("(", ")"):
+            parens = max(0, parens + (1 if text == "(" else -1))
+        if parens and text in ("{", "}", ";"):
+            current.append(token)
+            i += 1
+            continue
         if text == "}":  # the end of a namespace or a linkage block
             if frames:
                 kind, count = frames.pop()
@@ -226,11 +267,13 @@ def _statements(tokens: list[_Token]) -> Iterator[_Statement]:
                 else:
                     linkage.pop()
             current = []
+            parens = 0
             i += 1
         elif text == ";":
             if current:
                 yield _Statement(current, list(scope), linkage[-1])
             current = []
+            parens = 0
             i += 1
         elif text == "{":
             words = [t.text for t in current]
@@ -251,6 +294,7 @@ def _statements(tokens: list[_Token]) -> Iterator[_Statement]:
             end = _matching(tokens, i)
             yield _Statement(current, list(scope), linkage[-1], tokens[i + 1 : end])
             current = []
+            parens = 0
             i = end + 1
         else:
             current.append(token)
@@ -401,6 +445,43 @@ def _first_call(tokens: list[_Token]) -> int | None:
     return None
 
 
+def _fblib_routines(project: Path) -> Routines | None:
+    from vexsim.bridge.fbroutines import find_fblib_routines
+    from vexsim.bridge.runner import uses_fblib
+
+    if not uses_fblib(project):
+        return None
+    found = find_fblib_routines(project)
+    listed = Routines(project / found.auton_file, fblib=True)
+    bodies: dict[str, dict[str, list[_Token]]] = {}
+    for r in found.routines:
+        if r.file not in bodies:
+            text = (project / r.file).read_text(encoding="utf-8", errors="replace")
+            bodies[r.file] = {}
+            for statement in _statements(_tokens(text)):
+                if statement.body is None:
+                    continue
+                for fn in _functions(statement):
+                    if fn.params in ([], ["void"]) and fn.returns == ["void"]:
+                        bodies[r.file].setdefault(fn.name, statement.body)
+        body = bodies[r.file].get(r.name, [])
+        start = _set_pose(body)
+        if start is None:
+            start = _called_set_pose(body, bodies[r.file])
+        listed.routines.append(
+            Routine(
+                r.name,
+                r.line,
+                start=start,
+                source=r.file,
+                display=r.display,
+                registered=r.registered,
+                hidden=r.hidden,
+            )  # fmt: skip
+        )
+    return listed
+
+
 # --- where each routine is defined, and where it starts -------------------------------------
 
 
@@ -450,7 +531,8 @@ def _called_set_pose(
 
 def _set_pose(body: list[_Token]) -> tuple[float, float, float] | None:
     """LemLib's x, y, theta (degrees) from the first setPose(...) in ``body``, when its
-    arguments are numbers: setPose(60, 0, 90), setPose({60, 0, 90}), setPose(Pose(...))."""
+    arguments are numbers: setPose(60, 0, 90), setPose({60, 0, 90}), setPose(Pose(...)), and
+    FBLib's setPose({60, 0, FBLIB::vexToStdRad(90)}), its heading written in LemLib's degrees."""
     for k, t in enumerate(body[:-1]):
         if t.text != "setPose" or body[k + 1].text != "(":
             continue
@@ -462,12 +544,24 @@ def _set_pose(body: list[_Token]) -> tuple[float, float, float] | None:
             args = _arguments(inner[opening:]) if opening is not None else []
         else:
             radians = len(args) >= 4 and _is_true(args[3])
-        numbers = [_number(a) for a in args[:3]]
+        numbers = [_number(a) for a in args[:2]] + [_heading(a) for a in args[2:3]]
         if len(args) >= 3 and all(v is not None for v in numbers):
             x, y, theta = numbers
             return (x, y, math.degrees(theta) if radians else theta)
         return None
     return None
+
+
+def _heading(tokens: list[_Token]) -> float | None:
+    """A pose's heading as written: a number, or FBLib's vexToStdRad(number), which turns
+    VEX degrees (LemLib's theta: clockwise from +y) into FBLib's radians, so the number is
+    the heading as LemLib has it."""
+    words = [t.text for t in tokens]
+    if words[:2] == ["FBLIB", "::"]:
+        tokens, words = tokens[2:], words[2:]
+    if len(words) > 3 and words[:2] == ["vexToStdRad", "("] and words[-1] == ")":
+        return _number(tokens[2:-1])
+    return _number(tokens)
 
 
 def _arguments(group: list[_Token]) -> list[list[_Token]]:

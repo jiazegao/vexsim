@@ -267,6 +267,8 @@ jobs:
           vexsim sweep --runs "Replay a left route's MCL log" --follow ../fblib_card/mcl_log1.1239e --vary FBLIB_MCL_SENSOR_LAG_MS=0,20 --seeds 1 --workers 2 --out ../fblib_replays
           vexsim route run routes/left_2_pin.yaml
           vexsim route export . --dry-run
+          vexsim routines .
+          vexsim route run . "Left 5 pin AWP"
 
       - uses: actions/upload-artifact@v4
         if: matrix.os == 'ubuntu-latest' && matrix.fblib == 'pinned'

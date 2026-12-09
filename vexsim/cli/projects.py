@@ -4,8 +4,15 @@ from __future__ import annotations
 
 import argparse
 import sys
+from pathlib import Path
 
-from vexsim.cli.common import EXIT_INVALID, EXIT_OK, _print_issues, _print_run_error
+from vexsim.cli.common import (
+    EXIT_INVALID,
+    EXIT_OK,
+    _parse_start,
+    _print_issues,
+    _print_run_error,
+)
 
 
 def cmd_build(args: argparse.Namespace) -> int:
@@ -39,6 +46,8 @@ def cmd_routines(args: argparse.Namespace) -> int:
     if found is None:
         print(f"{args.project} has no {AUTON_HEADER}, so no routines")
         return EXIT_OK
+    if found.fblib:
+        return _print_fblib_routines(args.project, found)
     print(f"Routines in {found.header} (vexsim run --routine NAME):")
     width = max((len(r.name) for r in found.routines), default=0) + 2
     for r in found.routines:
@@ -58,23 +67,69 @@ def cmd_routines(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _print_fblib_routines(project: str, found) -> int:
+    """An FBLib project's routines: each registered one under its name, then the auton
+    file's other ``void name()`` functions."""
+    print(f"Routines of {project}, registered with FBLib's selector (vexsim run --routine NAME):")
+    width = max((len(r.display or r.name) for r in found.routines), default=0) + 2
+    for r in found.routines:
+        where = f"{r.name}() in {r.source}:{r.line}"
+        if r.start is not None:
+            x, y, heading = r.start_pose()
+            where += f", starts at --start={x:g},{y:g},{heading:g}"
+        if r.hidden:
+            where += " (static or in an anonymous namespace: a run can't run it by name)"
+        shown = r.display if r.registered else r.name
+        k = found.routines.index(r)
+        if not r.registered and (k == 0 or found.routines[k - 1].registered):
+            auton = found.header.relative_to(Path(project)).as_posix()
+            print(f"Other functions a routine can be, in {auton} (not registered):")
+        print(f"  {shown:<{width}}{where}")
+    if not found.routines:
+        print("  (none)")
+    return EXIT_OK
+
+
 def cmd_route(args: argparse.Namespace) -> int:
-    """``vexsim route check|run FILE``: a route read and checked, or run headless."""
-    from vexsim.app.routes import label, load_route, run_json, run_route
+    """``vexsim route check|run FILE``: a route read and checked, or run headless; ``vexsim
+    route check|run PROJECT ROUTINE``: an FBLib project's routine likewise."""
+    from vexsim.app.routes import label, load_route, run_json, run_route, run_routine
     from vexsim.app.runspec import RunError
 
-    checked = load_route(args.file)
+    routine = getattr(args, "routine", None)
+    if routine:
+        from vexsim.app.cppread import check_routine
+
+        checked = check_routine(args.file, routine)
+        shown = f"Routine {routine} of {args.file}"
+    else:
+        checked = load_route(args.file)
+        shown = f"Route  {args.file}"
     route = checked.route
     if route is None or checked.errors:
-        print(f"Route  {args.file}")
+        print(shown)
         _print_issues(checked.issues)
         return EXIT_INVALID
     if args.action == "check":
-        x, y, theta = route.start
-        print(f"Route  {args.file}: {route.name}")
-        print(f"  starts at ({x:g}, {y:g}, {theta:g}), {len(route.steps)} step(s)")
+        if checked.routine is not None:
+            read = checked.routine
+            print(f"{shown}: {read.routine.name}() in {read.file}")
+            if route.start is not None:
+                x, y, theta = route.start
+                print(f"  starts at ({x:g}, {y:g}, {theta:g}), {len(route.steps)} step(s)")
+            else:
+                print(f"  no setPose of numbers starts it; {len(route.steps)} step(s)")
+        else:
+            x, y, theta = route.start
+            print(f"{shown}: {route.name}")
+            print(f"  starts at ({x:g}, {y:g}, {theta:g}), {len(route.steps)} step(s)")
         for number, step in enumerate(route.steps, 1):
-            print(f"  {number:>3}  {label(step)}")
+            kind = (
+                f"{step.kind}: "
+                if checked.routine is not None and step.kind in ("code", "call")
+                else ""
+            )
+            print(f"  {number:>3}  {kind}{label(step)}")
         drive = checked.drive
         if drive is not None:  # its arcs and paths drive with it
             given = (
@@ -107,7 +162,14 @@ def cmd_route(args: argparse.Namespace) -> int:
         print(line, file=sys.stderr if args.json else sys.stdout)
 
     try:
-        result = run_route(args.file, seed=args.seed, noise=args.noise, log=log)
+        if routine:
+            start = (args.start.x, args.start.y, args.start.heading) if args.start else None
+            result = run_routine(
+                args.file, routine, robot=args.robot, field=args.field, start=start,
+                seed=args.seed, noise=args.noise, log=log,
+            )  # fmt: skip
+        else:
+            result = run_route(args.file, seed=args.seed, noise=args.noise, log=log)
     except RunError as exc:
         _print_run_error(exc)
         return EXIT_INVALID
@@ -156,6 +218,29 @@ def cmd_route(args: argparse.Namespace) -> int:
             f"{plan['seconds']:.2f} s of motion"
         )
     return EXIT_OK if result["error"] is None else EXIT_INVALID
+
+
+def cmd_route_convert(args: argparse.Namespace) -> int:
+    """``vexsim route convert ROUTE``: an FBLib route written into its project's auton file
+    as a routine."""
+    from vexsim.app.autons import ExportError, convert
+
+    try:
+        done = convert(args.file, write=not args.dry_run)
+    except ExportError as exc:
+        print(f"error: {exc}")
+        return EXIT_INVALID
+    change = done.file
+    print(
+        f"{done.route} as the routine {done.name}(), registered as {done.display!r}: "
+        f"{change.path} ({change.state})"
+    )
+    if args.diff:
+        print("".join("    " + line for line in change.diff().splitlines(keepends=True)), end="")
+    for note in done.notes:
+        print(f"  note: {note}")
+    print("Nothing written (--dry-run)." if args.dry_run else f"Wrote {change.path}.")
+    return EXIT_OK
 
 
 def cmd_route_export(args: argparse.Namespace) -> int:
@@ -210,6 +295,8 @@ def add_projects(sub) -> None:
     )
     p.add_argument("project", help="PROS project folder")
     p.set_defaults(func=cmd_routines)
+    # (an FBLib project's routines: those registered with its selector, by the name each is
+    # registered under, then its auton file's other void name() functions)
 
     p = sub.add_parser(
         "route",
@@ -223,18 +310,54 @@ def add_projects(sub) -> None:
         ),
     )
     actions = p.add_subparsers(dest="action", required=True)
-    check = actions.add_parser("check", help="read and check a route")
-    check.add_argument("file", help="the route's YAML file")
+    check = actions.add_parser(
+        "check",
+        help="read and check a route, or an FBLib project's routine",
+        description=(
+            "Read and check a route (FILE), or an FBLib project's routine (PROJECT ROUTINE: "
+            "its C++ name or the name it's registered under), each of its top-level statements "
+            "a step."
+        ),
+    )
+    check.add_argument("file", help="the route's YAML file, or the FBLib project's folder")
+    check.add_argument("routine", nargs="?", help="an FBLib project's routine")
     check.add_argument(
         "--functions", action="store_true", help="list the functions its headers declare"
     )
     check.set_defaults(func=cmd_route)
-    run = actions.add_parser("run", help="run a route headless; print where each step ended")
-    run.add_argument("file", help="the route's YAML file")
+    run = actions.add_parser(
+        "run",
+        help="run a route (or an FBLib routine) headless; print where each step ended",
+        description=(
+            "Run a route (FILE), or an FBLib project's routine (PROJECT ROUTINE) by its name, "
+            "headless, and print where each step ended, beside FBLib's own plan of it. A "
+            "routine's robot, field and start, where not given, come from the project's run "
+            "configurations (.vexsim/launch.yaml) and its setPose."
+        ),
+    )
+    run.add_argument("file", help="the route's YAML file, or the FBLib project's folder")
+    run.add_argument("routine", nargs="?", help="an FBLib project's routine")
+    run.add_argument("--robot", help="a routine's robot config")
+    run.add_argument("--field", help="a routine's field config")
+    run.add_argument("--start", type=_parse_start, help="a routine's start: x,y,heading (in, deg)")
     run.add_argument("--seed", type=int, default=0)
     run.add_argument("--noise", choices=["ideal", "default", "harsh"], help="sensor noise preset")
     run.add_argument("--json", action="store_true", help="print the endpoints as JSON")
     run.set_defaults(func=cmd_route)
+    convert = actions.add_parser(
+        "convert",
+        help="write an FBLib route into its project's auton file as a routine",
+        description=(
+            "Write an FBLib route (library: fblib) into its project's auton file as a routine "
+            "in C++, registered with the selector under the route's name (FBLIB_AUTON), each "
+            "step as FBLib's own call. The route's file stays: delete it once the routine runs "
+            "as the route did."
+        ),
+    )
+    convert.add_argument("file", help="the route's YAML file")
+    convert.add_argument("--dry-run", action="store_true", help="say what it would write")
+    convert.add_argument("--diff", action="store_true", help="show the change as a diff")
+    convert.set_defaults(func=cmd_route_convert)
     export = actions.add_parser(
         "export",
         help="write a project's routes into it as routines (src/vexsim_autons.cpp)",

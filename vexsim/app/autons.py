@@ -509,6 +509,142 @@ def _include(header: str) -> str:
     return Path(os.path.relpath(header, "src")).as_posix()
 
 
+# --- a route converted into a routine -----------------------------------------------------------
+
+
+@dataclass
+class Conversion:
+    """A route written as a routine (``convert``): into ``file``, as ``name()`` registered
+    as ``display``."""
+
+    project: Path
+    route: str  # relative to the project, with /
+    file: FileChange
+    name: str
+    display: str
+    notes: list[str] = field(default_factory=list)
+
+
+def convert(route_path: str | os.PathLike[str], write: bool = True) -> Conversion:
+    """An FBLib route (``library: fblib``) appended to its project's auton file as a routine
+    (app/cppedit.py's ``new_routine``) registered under the route's name, each step written
+    as the route runner makes its call, by FBLib's own names. The route's file stays: delete
+    it once the routine runs as the route did. ``write``: False to write nothing."""
+    from vexsim.app import cppedit
+    from vexsim.app.configs import PatchError
+    from vexsim.bridge.fbroutines import find_fblib_routines
+
+    route_path = Path(route_path)
+    checked = load_route(route_path)
+    if checked.route is None or checked.errors:
+        first = checked.errors[0] if checked.errors else None
+        raise ExportError(f"{route_path} has errors{': ' + str(first) if first else ''}")
+    route = checked.route
+    if route.library != FBLIB.key:
+        raise ExportError(
+            f"{route_path} is a {LIBRARIES[route.library].title} route: only an FBLib route "
+            "(library: fblib) becomes a routine in C++"
+        )
+    project = checked.project
+    found = find_fblib_routines(project)
+    rel = found.auton_file
+    path = project / rel
+    before = path.read_text(encoding="utf-8") if path.is_file() else None
+    try:
+        text = _with_headers(project, rel, before, route.functions)
+        made = cppedit.new_routine(project, rel, text, route.name, start=route.start)
+        after = cppedit.apply(
+            made.text,
+            [cppedit.Change("add", "steps", _cpp_step(step)) for step in route.steps],
+            project=project, routine=made.name, file=rel,
+        )  # fmt: skip
+    except PatchError as exc:
+        raise ExportError(str(exc)) from None
+    notes = [made.note] if made.note else []
+    shown = route_path.resolve().relative_to(project.resolve()).as_posix()
+    notes.append(
+        f"{shown} is left as it was: delete it once the routine runs as the route did "
+        f"(vexsim route run . {made.name})"
+    )
+    done = Conversion(
+        project, shown, FileChange(rel, before, after), made.name, made.display, notes
+    )
+    if write:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with open(path, "w", encoding="utf-8", newline="") as out:
+            out.write(after)
+    return done
+
+
+def _with_headers(project: Path, rel: str, text: str | None, headers) -> str | None:
+    """The auton file including the headers a route's functions come from, where it doesn't
+    already (after its last #include)."""
+    from vexsim.bridge.functions import included
+
+    if text is None:
+        from vexsim.app.cppedit import _new_file
+
+        text = _new_file(project)
+    newline = "\r\n" if "\r\n" in text else "\n"
+    have = {p.resolve() for p in included(project, _includes_of(project, rel, text))}
+    missing = [h for h in headers if (project / h).resolve() not in have]
+    if not missing:
+        return text
+    lines = text.split(newline)
+    last = max(
+        (k for k, line in enumerate(lines) if line.lstrip().startswith("#include")), default=-1
+    )
+    added = [f'#include "{_include_from(h, rel)}"' for h in missing]
+    lines[last + 1 : last + 1] = added
+    return newline.join(lines)
+
+
+def _includes_of(project: Path, rel: str, text: str) -> list[str]:
+    found = []
+    for name in re.findall(r'^[ \t]*#[ \t]*include[ \t]*"([^"\n]+)"', text, re.M):
+        for base in ((project / rel).parent, project / "include"):
+            candidate = (base / name).resolve()
+            if candidate.is_file() and candidate.is_relative_to(project.resolve()):
+                found.append(candidate.relative_to(project.resolve()).as_posix())
+                break
+    return found
+
+
+def _include_from(header: str, rel: str) -> str:
+    if header.startswith("include/"):
+        return header.removeprefix("include/")
+    return Path(os.path.relpath(header, Path(rel).parent)).as_posix()
+
+
+def _cpp_step(step: Step):
+    """A route's step as the maker adds one to a routine: by FBLib's names."""
+    from vexsim.app.routes import FBLIB_MOTIONS, FBLIB_OPTIONS
+
+    if step.kind == "wait_until_done":
+        return "wait_until_done"
+    if step.kind in ("wait", "wait_until"):
+        return {step.kind: step.target[0]}
+    if step.kind == "call":
+        return {"call": step.function, "args": dict(step.args)}
+    motion = FBLIB_MOTIONS[step.kind]
+    value: dict = {}
+    if motion.shape == "path":
+        value[motion.method] = [list(p) for p in step.points]
+    elif len(step.target) == 1:
+        value[motion.method] = step.target[0]
+    else:
+        value[motion.method] = list(step.target)
+    if step.side is not None:
+        value["side"] = step.side
+    value["timeout"] = step.timeout
+    for name, option in step.options:
+        if name == "async":
+            value["async"] = option
+            continue
+        value[FBLIB_OPTIONS[name].field] = option
+    return value
+
+
 # --- the declarations ---------------------------------------------------------------------------
 
 
