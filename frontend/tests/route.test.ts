@@ -1,7 +1,7 @@
 import { describe as group, expect, it } from "vitest";
 import type { RouteData, RouteFunctionInfo, RouteStepData } from "../src/protocol";
 import type { RouteDriveInfo } from "../src/protocol";
-import { bearing, describe, dropEdit, infoOf, librarySwitched, motionInfo, motionsOf, newRoutePath, newStep, numbersText, optionDefault, pathLength, plan, pointsOf, relativePath, rotateAbout, routeFileName, stepValue, timeoutFor, turnAmount, withDrag, wrap360 } from "../src/route";
+import { bearing, describe, dropEdit, infoOf, motionInfo, motionsOf, newRoutePath, newStep, numbersText, optionDefault, pathLength, plan, pointsOf, relativePath, rotateAbout, routeFileName, stepValue, timeoutFor, turnAmount, withDrag, wrap360 } from "../src/route";
 
 function step(kind: string, target: number[], extra: Partial<RouteStepData> = {}): RouteStepData {
   return { kind, target, timeout: 1000, side: null, options: {}, function: null, args: {}, label: kind, ...extra };
@@ -217,31 +217,25 @@ group("vexsim's own motions", () => {
   });
 });
 
-group("a route with FBLib's motions (library: fblib)", () => {
+// An FBLib routine's steps as the plan and the field draw them (routine.ts's drawnStep): the
+// shapes of its motions, with the options the plan reads written in
+group("an FBLib routine's steps, as they're drawn", () => {
   const fb = (kind: string, target: number[], extra: Partial<RouteStepData> = {}): RouteStepData => step(kind, target, { library: "fblib", ...extra });
   const fbRoute = (start: [number, number, number], steps: RouteStepData[]): RouteData => ({ ...route(start, steps), library: "fblib" });
 
-  it("has FBLib's motions and not LemLib's, each with its own options", () => {
-    expect(motionsOf("fblib")).toEqual(["move_to_point", "move_distance", "turn_to_heading", "turn_to_point", "swing_to_heading", "move_arc", "move_boomerang", "move_through"]);
+  it("are drawn as the shapes of FBLib's motions, not as LemLib's", () => {
+    expect(motionsOf()).not.toContain("move_boomerang"); // (a route's are LemLib's)
     expect(motionInfo("move_to_pose", "fblib")).toBeNull();
     expect(motionInfo("move_boomerang", "lemlib")).toBeNull();
     expect(motionInfo("move_arc", "fblib")?.target).toBe("arc_to"); // to a point, round a radius
     expect(motionInfo("move_arc", "lemlib")?.target).toBe("arc"); // vexsim's own: a radius and degrees
-    expect(motionInfo("turn_to_point", "fblib")?.options).toEqual(["direction", "max_speed", "min_speed", "tolerance", "offset"]);
     expect(motionInfo("move_boomerang", "fblib")?.call).toBe("chassis.moveBoomerang");
     const path = motionInfo("move_through", "fblib");
     expect([path?.target, path?.call, path?.own]).toEqual(["path", "chassis.moveThrough", undefined]); // FBLib's own, not vexsim's
-    expect(path?.options).toEqual(["b_bar", "zeta", "max_speed", "min_speed", "tolerance", "heading_tolerance", "lookahead", "velocity_profile", "max_accel", "settle_push", "approach", "end_heading"]);
     expect(motionInfo("ramsete", "fblib")).toBeNull(); // vexsim's own path is LemLib routes'
-    expect(optionDefault(fb("move_through", [0, 0]), "max_accel")).toBe(100);
-    expect(optionDefault(fb("move_through", [0, 0]), "settle_push")).toBe(100);
-    expect(optionDefault(fb("move_through", [0, 0]), "approach")).toBe(12);
     expect(infoOf(fb("move_distance", [12]))?.target).toBe("distance");
     expect(infoOf(step("move_distance", [12]))).toBeNull(); // not one of LemLib's
-    expect(optionDefault(fb("move_to_point", [0, 0]), "tolerance")).toBe(1); // inches
-    expect(optionDefault(fb("turn_to_heading", [0]), "tolerance")).toBe(2); // degrees
-    expect(optionDefault(fb("move_boomerang", [0, 0, 0]), "lead")).toBe(0.5);
-    expect(optionDefault(step("move_to_pose", [0, 0, 0]), "lead")).toBe(0.6);
+    expect(optionDefault("lead")).toBe(0.6); // LemLib's: a routine's step has its own written in
   });
 
   it("plans a distance along the heading, a turn so far clockwise of its point, a boomerang to its pose", () => {
@@ -250,7 +244,7 @@ group("a route with FBLib's motions (library: fblib)", () => {
         fb("move_distance", [12]),
         fb("move_distance", [6], { options: { forwards: false } }),
         fb("move_distance", [-6]),
-        fb("turn_to_point", [0, 24]),
+        fb("turn_to_point", [0, 24]), // (no offset: none)
         fb("turn_to_point", [0, 24], { options: { offset: 180 } }),
         fb("move_boomerang", [24, 24, 0], { options: { lead: 0.4 } }),
       ]),
@@ -292,13 +286,12 @@ group("a route with FBLib's motions (library: fblib)", () => {
     expect(planned[1].own).toBeUndefined();
   });
 
-  it("writes a new motion without async (an FBLib call waits as it is), and its own shapes", () => {
+  it("makes a new motion's shape without async (an FBLib call waits as it is)", () => {
     const made = newStep("move_to_point", [0, 0, 90], undefined, undefined, null, 12, "fblib");
-    expect(stepValue(made)).toEqual({ move_to_point: [24, 0], timeout: 1600 });
-    expect(stepValue(newStep("move_distance", [0, 0, 90], undefined, undefined, null, 12, "fblib"))).toEqual({ move_distance: 24, timeout: 1600 });
-    expect(stepValue(newStep("move_arc", [0, 0, 0], undefined, undefined, null, 12, "fblib"))).toMatchObject({ move_arc: [12, 24, -24] });
-    expect(stepValue(newStep("move_boomerang", [0, 0, 0], undefined, undefined, null, 12, "fblib"))).toMatchObject({ move_boomerang: [0, 24, 0] });
-    expect(stepValue(fb("swing_to_heading", [90], { side: "right", options: { async: true, tolerance: 3 } }))).toEqual({ swing_to_heading: 90, locked_side: "right", timeout: 1000, tolerance: 3, async: true });
+    expect([made.target, made.timeout, made.options]).toEqual([[24, 0], 1600, {}]);
+    expect(newStep("move_distance", [0, 0, 90], undefined, undefined, null, 12, "fblib").target).toEqual([24]);
+    expect(newStep("move_arc", [0, 0, 0], undefined, undefined, null, 12, "fblib").target).toEqual([12, 24, -24]);
+    expect(newStep("move_boomerang", [0, 0, 0], undefined, undefined, null, 12, "fblib").target).toEqual([0, 24, 0]);
   });
 
   it("describes them, saying async only where a motion goes on at once", () => {
@@ -307,14 +300,14 @@ group("a route with FBLib's motions (library: fblib)", () => {
     expect(describe(fb("move_distance", [-6]))).toBe("Move 6 in back");
     expect(describe(fb("move_distance", [6], { options: { forwards: false } }))).toBe("Move 6 in back");
     expect(describe(fb("move_arc", [48, 24, 18]))).toBe("Arc to (48, 24), radius 18 in counter-clockwise");
-    expect(describe(fb("turn_to_point", [0, 24], { options: { offset: 180, tolerance: 3 } }))).toBe("Turn to face (0, 24) · within 3° · its back to it");
+    expect(describe(fb("turn_to_point", [0, 24], { options: { offset: 180 } }))).toBe("Turn to face (0, 24) · its back to it");
     expect(describe(fb("move_boomerang", [0, 48, 270], { options: { lead: 0.4 } }))).toBe("Boomerang to (0, 48) facing 270° · lead 0.4");
     expect(describe(step("move_to_point", [24, 0]))).toBe("Move to (24, 0) · async"); // LemLib's goes on at once
   });
 
   // The targets' geometry: where each of FBLib's steps ends, before a run brings FBLib's own
   // plan of them. A path sets off from where the step before it ends, the way the robot faces
-  it("plans where each of an FBLib route's steps ends, a path from the step before it", () => {
+  it("plans where each of an FBLib routine's steps ends, a path from the step before it", () => {
     const moves: RouteFunctionInfo[] = [
       { name: "moveForward", header: "h.hpp", line: 1, declaration: "", params: [{ name: "inches", type: "float", kind: "number", default: null, value: null, values: [] }], required: 1, hint: { motion: "drive", args: ["inches"] }, hint_problem: null },
       { name: "turnBy", header: "h.hpp", line: 2, declaration: "", params: [{ name: "degrees", type: "float", kind: "number", default: "30", value: 30, values: [] }], required: 0, hint: { motion: "turn_by", args: ["degrees"] }, hint_problem: null },
@@ -363,17 +356,14 @@ group("a route with FBLib's motions (library: fblib)", () => {
     close(planned[2].pose, [47.5, 11.6, 0]); // and what follows goes on from there
   });
 
-  it("adds, writes, describes and drags an FBLib path as it does vexsim's own", () => {
+  it("adds, describes and drags an FBLib path as it does vexsim's own", () => {
     const made = newStep("move_through", [0, 0, 90], undefined, undefined, null, 12, "fblib"); // facing +x: off to its right, -y
     expect(made.target).toEqual([24, -12, 48, -24]);
     expect(made.options).toEqual({}); // it waits, as FBLib's calls do
     expect(made.timeout).toBe(timeoutFor(made, [0, 0, 90], 12));
     expect(made.timeout).toBe(4700); // by its own length (54 in), with room to settle on its end
     expect(timeoutFor(fb("move_through", [0.5, 0]), [0, 0, 90], 12)).toBe(1500);
-    expect(stepValue(fb("move_through", [24, 24, 48, 0], { timeout: 3000, options: { max_speed: 90, max_accel: 50, end_heading: 180 } }))).toEqual({ move_through: [[24, 24], [48, 0]], timeout: 3000, max_speed: 90, max_accel: 50, end_heading: 180 }); // prettier-ignore
-    expect(describe(fb("move_through", [24, 24, 48, 0], { options: { max_speed: 90, b_bar: 4, velocity_profile: false, settle_push: 0 } }))).toBe("Path through (24, 24), (48, 0) · max 90 · b̄ 4 · no speed profile · no push at rest");
-    expect(describe(fb("move_through", [24, 24, 48, 0], { options: { approach: 0 } }))).toBe("Path through (24, 24), (48, 0) · no approach");
-    expect(describe(fb("move_through", [24, 24, 48, 0], { options: { approach: 20 } }))).toBe("Path through (24, 24), (48, 0) · approach 20 in");
+    expect(describe(fb("move_through", [24, 24, 48, 0], { options: { end_heading: 180 } }))).toBe("Path through (24, 24), (48, 0) · ends facing 180°");
     const r = fbRoute([0, 0, 0], [fb("move_through", [24, 24, 48, 0])]);
     const dragged = { grip: { kind: "waypoint" as const, index: 0, point: 1 }, value: [50, 6] };
     expect(withDrag(r, dragged).steps[0].target).toEqual([24, 24, 50, 6]);
@@ -386,22 +376,5 @@ group("a route with FBLib's motions (library: fblib)", () => {
     expect(dropEdit(made, { grip: { kind: "target", index: 0 }, value: [12, 14] })).toEqual({ op: "set", location: "steps[0].move_arc", value: [12, 14, 18] });
     expect(dropEdit(made, { grip: { kind: "heading", index: 1 }, value: [45] })).toEqual({ op: "set", location: "steps[1].move_boomerang", value: [20, 20, 45] });
     expect(dropEdit(made, { grip: { kind: "heading", index: 2 }, value: [45] })).toEqual({ op: "set", location: "steps[2].swing_to_heading", value: 45 });
-  });
-});
-
-group("switching a route's library", () => {
-  it("says whose motions its steps are now, and which steps that read before don't", () => {
-    const before = [
-      { severity: "error", location: "steps[1].wait" }, // an error already: not the switch's
-      { severity: "warning", location: "steps[3]" },
-    ];
-    const after = [...before, { severity: "error", location: "steps[2]" }, { severity: "error", location: "steps[4].move_to_pose" }, { severity: "error", location: "steps[4].x" }, { severity: "error", location: "robot" }];
-    expect(librarySwitched(before, after, "lemlib", "fblib")).toBe("Its steps are FBLib's motions now. Steps 3 and 5 are an error each: LemLib's, with no such motion or option in FBLib. Change them, or Undo.");
-    expect(librarySwitched([], [{ severity: "error", location: "steps[0]" }], "fblib", "lemlib")).toBe(
-      "Its steps are LemLib's motions now. Step 1 is an error: FBLib's, with no such motion or option in LemLib. Change it, or Undo.",
-    );
-    expect(librarySwitched([], [], "lemlib", "fblib")).toBe("Its steps are FBLib's motions now.");
-    // the check from before the switch not back yet: the errors now, not blamed on it
-    expect(librarySwitched(null, after, "lemlib", "fblib")).toBe("Its steps are FBLib's motions now. Steps 2, 3 and 5 have errors now (each says why): Undo switches back.");
   });
 });

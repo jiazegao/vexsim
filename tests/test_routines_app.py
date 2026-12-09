@@ -152,3 +152,21 @@ def test_the_workspace_lists_a_projects_routines_as_its_routes(client):
     assert [(r["name"], r["display"], r["registered"]) for r in listed["routines"]] == [
         ("robot::leftSide", "Left side", True), ("robot::spare", "robot::spare", False),
     ]  # fmt: skip
+
+
+def test_an_fblib_route_from_before_is_listed_saying_to_convert_it(client, project):  # noqa: F811
+    """A route that still says library: fblib is listed with its project's routines, as a
+    route that doesn't read, which says to convert it; and in the run bar's list too."""
+    from vexsim.app.routes import CONVERT
+
+    (project / "routes").mkdir(exist_ok=True)
+    (project / "routes" / "old.yaml").write_text(
+        "version: 1\nname: Old\nlibrary: fblib\nstart: [0, 0, 0]\nsteps: []\n"
+    )
+    items = client.get("/api/workspace").json()["items"]
+    old = [i for i in items if i["path"] == "proj/routes/old.yaml"]
+    assert [(i["kind"], i["problem"]) for i in old] == [("route", f"library: {CONVERT}")]
+    listed = client.get("/api/routines", params={"project": "proj"}).json()
+    assert [(r["path"], r["problem"]) for r in listed["routes"]] == [
+        ("proj/routes/old.yaml", f"library: {CONVERT}")
+    ]

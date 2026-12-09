@@ -13,7 +13,7 @@ This page says what the pair is for, what each side adds, what the first runs fo
 | **Tune a route** | a sweep varies FBLib's gains, exit conditions or MCL constants per run, with no rebuild | 2 min for 54 runs |
 | **Tune one motion** | `vexsim bench` (the app's *Bench* page) runs a turn, a drive, a curve to a pose or a path with each set of values on the same seeds, beside vexsim's own controllers | 20 s for 240 trials |
 | **Develop localization** | a sweep varies any MCL constant and ranks its values by how far FBLib's position was from the truth, on the routes or on replays of a real robot's logs; `vexsim mcl-stats` scores FBLib's own MCL log as it scores the real ones ([below](#localization)) | 2 min for 60 runs; 4 min for 90 replays |
-| **Draw a route** | the autonomous maker (`vexsim ui`) draws a route of FBLib's motions on the field, a path through points among them, runs it as it changes with FBLib's own dry run as its plan, and exports it as a routine FBLib's selector lists ([below](#routes-drawn-on-the-field)) | 4 s a run |
+| **Edit a routine on the field** | the autonomous maker (`vexsim ui`) opens a routine of the project's auton file, draws its motions on the field, runs it as it changes with FBLib's own dry run as its plan, and writes each change into the C++ in place ([below](#routines-drawn-on-the-field)) | 4 s a run |
 | **See it in the app** | `vexsim ui` lists a run's motions as it makes them, offers FBLib's settings as a form, and shows a sweep's ranking and each step over its runs ([below](#in-the-app)) | as the run goes |
 
 FBLib has a simulator of its own, in its tests: an ideal drivetrain with virtual time, which runs a 15 s route in milliseconds and checks the library's logic. It can't slide sideways, so it agrees with vexsim on straight drives and turns on the spot and not on curves at speed. The two answer different questions, and FBLib keeps both.
@@ -32,8 +32,8 @@ FBLib has a simulator of its own, in its tests: an ideal drivetrain with virtual
 | **Benchmarks** | `vexsim::benchmark_task()`; how each trial ended ([benchmarking.md](benchmarking.md#how-a-trial-ended)) | `simulator::runBenchmark()` runs the task with FBLib's motion for it |
 | **Many runs** | `vexsim sweep`, with each step summed up over the trials | saved runs and sweeps in its `.vexsim/` |
 | **Localization** | `vexsim mcl-stats` (in the app, Analyze's *MCL logs*); `--follow LOG` on a run or a sweep (a run: the run bar's *Follow a robot's log*, or a log's *Replay*; a sweep: the Sweeps page's *Replay these logs*); a sweep's ranking | its MCL logs every update in 1239E's format (`MclTracking::startLog`); the template starts MCL in driver control for a replay (`FBLIB_LOCALIZE`) |
-| **Routes** | the route maker takes a library's motions (`library: fblib`), runs a route through a runner built into the program, plans it with the library's own dry run, and exports it as the library's calls, a path as its points | `simulator::runRoute()`, which the selector calls where it would run its routine; `Chassis::lastMotionId()`; `Chassis::moveThrough()`, a path through points made where the robot is; the template registers exported routines and has a sample route, which ends on a path |
-| **Checks on a push** | CI runs its tests of FBLib on the pinned commit, and on FBLib's head to say when it has moved on; its browser tests run the app on FBLib's folder | CI runs its routes, the sample route, its export and its settings in vexsim (`sim/check.py`) |
+| **Routines** | the maker opens a routine of the auton file in its C++, reads the library's API from its headers, runs the routine by its name with the library's own dry run as its plan, and writes each change into the C++ in place | `simulator::runRoute()`, which the selector calls where it would run its routine; `FBLIB_AUTON`, which registers a routine beside it; `wait()`, a pause a preview skips; `Chassis::lastMotionId()`; `Chassis::moveThrough()`, a path through points made where the robot is; the template has a sample routine, which ends on a path |
+| **Checks on a push** | CI runs its tests of FBLib on the pinned commit, and on FBLib's head to say when it has moved on; its browser tests run the app on FBLib's folder | CI runs its routines, the sample routine and its settings in vexsim (`sim/check.py`) |
 | **The app** | `vexsim ui` opened on a project itself lists the robots, fields and scenarios it keeps beside its code (*Open folder…*, in the app's menu, offers such a project inside the folder open); a run's average error is measured while the program runs the robot; the Motions tab, the Settings form and the Sweeps page's ranking and steps ([below](#in-the-app)) | its files for vexsim in `sim/`, its saved runs with `program: .` |
 
 On the robot none of FBLib's side does anything. One file, `Simulator.cpp`, has the only `#ifdef VEXSIM`; in a robot build its functions return at once.
@@ -57,7 +57,7 @@ vexsim then knows where the robot really was when the motion ended, and reports 
 - **still moving:** the true speed and turning over the last 30 ms, and a flag when the code called that settled (over 2 in/s or 10°/s);
 - **missed:** called settled or passed, but outside the tolerance it gave.
 
-A report costs no simulated time. A [route](../README.md#autonomous-routes)'s steps make the same rows without any report, since vexsim knows what each step aims for, so a sweep of LemLib routes and a sweep of FBLib routes read alike.
+A report costs no simulated time. A [route](../README.md#autonomous-routes)'s steps make the same rows without any report, since vexsim knows what each step aims for, so a sweep of LemLib routes and a sweep of FBLib routines read alike.
 
 Each competition period is measured too: how long the code's `autonomous()` took, whether field control cut it off, and how far the robot's outline was from the nearest wall when it ended (the autonomous win point's perimeter rule).
 
@@ -97,68 +97,74 @@ The filter's own timing isn't comparable: computing is free in the simulator (th
 
 The team found 20-25 ms of sensor lag on the robot; the simulator, whose sensors trail the tracking wheel by 20-25 ms because the logs' do, agrees. Fewer particles cost accuracy here, and what the Brain can afford is a separate question: the simulator doesn't charge for computing (PLAN.md, phase 20).
 
-"Lost" counts the runs that were ever 6 in off. For the template's own settings that sits on a line: its worst moment on a route is 5.4 to 6.6 in. These tables are from FBLib `3efaf79`; since then FBLib finishes its selector's first preview before a simulated autonomous starts ([below](#routes-drawn-on-the-field)), which moves the start by a few hundredths of a second and changes a run as another seed does. On 8 placements each, the routes' average error is 1.02 and 1.14 in where it was 0.95 and 1.12, and 1 run of 8 on each crosses 6 in where none did. So read "never lost" as "about 6 in off at its worst", and trust the averages and the large counts (half the runs lost at 128 particles, or with `faultTolerance` 0.05).
+"Lost" counts the runs that were ever 6 in off. For the template's own settings that sits on a line: its worst moment on a route is 5.4 to 6.6 in. These tables are from FBLib `3efaf79`; since then FBLib finishes its selector's first preview before a simulated autonomous starts ([below](#routines-drawn-on-the-field)), which moves the start by a few hundredths of a second and changes a run as another seed does. On 8 placements each, the routes' average error is 1.02 and 1.14 in where it was 0.95 and 1.12, and 1 run of 8 on each crosses 6 in where none did. So read "never lost" as "about 6 in off at its worst", and trust the averages and the large counts (half the runs lost at 128 particles, or with `faultTolerance` 0.05).
 
 On the replays the robot is "lost" (over 6 in off at some point) in 2 or 3 of 18 at every lag: nearly all in two logs, one of them 87 s long, which runs far past the route, where the left route's exclusion lines leave MCL few beams.
 
 A replay follows the estimate the log recorded, which is the only record of where the real robot went: where the robot's localization was wrong, the replay drives the wrong path too. It tests a filter on a real robot's motion and simulated sensors, not on the real readings.
 
-## Routes drawn on the field
+## Routines drawn on the field
 
-The [autonomous maker](../README.md#autonomous-routes) was LemLib's. A route now says whose motions its steps are, and one in a project that holds FBLib is made of FBLib's:
+The [autonomous maker](../README.md#7-the-browser-app-vexsim-ui) was LemLib's, for routes in YAML. In a project that holds FBLib it opens the project's routines instead: their C++ in its auton file, the only copy, read into the maker's steps and changed in place. FBLib's template has a sample, `robot::left2Pin`, registered with its selector under *Left 2 pin*:
 
-```yaml
-library: fblib                 # (left out: LemLib's)
-start: [57, 6.75, 90]          # chassis.setPose({x, y, vexToStdRad(theta)})
-functions: [include/robot/autons.hpp, include/robot/mechanisms.hpp]
-steps:
-  - {call: robot::startLocalizationHere, args: {lines: LEFT, wallSensor: 0}}
-  - {move_to_point: [35, 14], timeout: 2000, forwards: false}
-  - {turn_to_point: [23.5, 23.5], timeout: 1000, offset: 180}      # its back to the point
-  - {move_arc: [47, 23.5, 20], timeout: 2000}                      # to a point, round a 20 in circle
-  - {move_boomerang: [38, 38, 0], timeout: 2500, lead: 0.4, async: true}
-  - {wait_until: 6}
-  - {call: robot::closeClaw}
-  - wait_until_done
-  - {move_through: [[30, 44], [12, 47]], timeout: 3000, b_bar: 4}                 # a path through two points
+```cpp
+void left2Pin() {
+    chassis.setPose({57.0f, 6.75f, vexToStdRad(90.0f)});      // where it starts
+    robot::startLocalizationHere(RouteLines::LEFT, 0);
+    chassis.moveToPoint(35.0f, 14.0f, 2000, {.forwards = false});
+    chassis.turnToPoint(23.5f, 23.5f, 1000, {.offset = 180.0f});   // its back to the point
+    robot::openClaw(150.0f, 127);
+    ...
+    wait(300);                                                  // FBLib's pause: a preview skips it
+    ...
+    chassis.moveThrough({{40.0f, 29.0f}, {38.0f, 38.0f}}, 2500);    // a path through two points
+}
+FBLIB_AUTON("Left 2 pin", left2Pin);
 ```
 
-| | LemLib's routes | FBLib's |
+| | LemLib's routes | FBLib's routines |
 |---|---|---|
-| **Motions** | `move_to_point`, `move_to_pose`, the turns and swings; vexsim's own `move_arc` and `ramsete` | `move_to_point`, `move_distance`, `turn_to_heading`, `turn_to_point`, `swing_to_heading`, `move_arc` (to a point, with a radius), `move_boomerang`, `move_through` (a path through points) |
-| **A motion call** | goes on at once unless `async: false` | waits for its motion unless `async: true` |
-| **A turn's direction** | `cw`, `ccw`, `auto` | `cw`, `ccw`, `shortest` |
-| **Options** | LemLib's params | FBLib's: `tolerance`, `heading_tolerance`, `lead_decay`, `offset` beside the speeds; a path's `b_bar`, `zeta`, `lookahead`, `velocity_profile`, `max_accel`, `settle_push`, `approach`, `end_heading` |
-| **Where it runs** | in place of the routine `autonomous()` calls | where FBLib's selector would run its routine, after what `autonomous()` does first |
+| **Where it is** | a YAML file in the project's `routes/` | C++ in the project's auton file, registered by `FBLIB_AUTON` beside it (or `registerAuton` anywhere in `src/`) |
+| **Its steps** | LemLib's motions, vexsim's own `move_arc` and `ramsete`, pauses and the team's functions | each top-level statement: one of the motions FBLib's headers declare, by their own names (`moveToPoint`, `moveThrough`...), a pause, a call, or code kept as it's written (an `if`, a loop) |
+| **A motion call** | goes on at once unless `async: false` | waits for its motion unless its `async` argument is `true` |
+| **Options** | LemLib's params | every field of the motion's params structs, as FBLib's headers declare it: its type, its default and its comment |
+| **Where it runs** | in place of the routine `autonomous()` calls | by its own name, where FBLib's selector would run its routine, after what `autonomous()` does first |
 | **Each motion's end** | read from LemLib's motion tasks | FBLib's own report of it: `Settled`, `Stopped`, `Timeout`... |
-| **The plan** | the targets' geometry | FBLib's dry run of the steps, once the run brings it; the geometry until then |
-| **The export** | `src/vexsim_autons.cpp`, declared in `include/custom/auton.hpp` | `src/vexsim_autons.cpp` and `include/vexsim_autons.hpp`, with `vexsim_routes::registerRoutes(selector)` |
+| **The plan** | the targets' geometry | FBLib's dry run of the routine, once the run brings it; the geometry until then |
+| **For the robot** | `vexsim route export` writes them as routines | nothing to write: it's the robot's code |
 
-**The plan is FBLib's own.** FBLib previews a routine on its selector's screen by running it against an ideal drive in no time (`Chassis::setDryRun`). A route's run does the same with the route's steps first (the runner's plan mode, in a short run of its own) and returns each step's end, how long its motions took and how each ended, and the path. The maker draws that as the plan: the path dotted, each step's end a numbered outline. A step whose dry run already ends `Stopped`, `Stalled` or on its timeout is marked, since it won't reach its target on any robot. Until the first run comes back, and while a target is dragged, the plan is the targets' geometry, as LemLib's is.
+**FBLib's API is read from its headers.** vexsim reads `FBLIB::Chassis`'s motions (each one that returns a `MotionResult` and takes a timeout), their parameters and every field of their params structs from the project's own copy of FBLib, so a field FBLib adds shows in the maker's forms with no change to vexsim. A field FBLib calls deprecated or of no effect in its comment is left out of the forms, and kept in the code.
 
-**The run is the routine's.** FBLib's selector asks vexsim for the run's route and runs it in the selected routine's place, so the steps start where the exported routine's will. FBLib numbers its motions and reports each one to vexsim; the runner only says which numbers each step's call issued, and when the chassis settled.
+**Changes are made in place.** A drag on the field rewrites only the number it moves; a form's field is written as a designated initializer, in the order its struct declares them, in the style the file writes its numbers in. Every other byte of the file stays, its comments and its line endings too, and each change is read back before it's kept: one that wouldn't read back as asked is refused, saying why. *New route* appends a routine and its `FBLIB_AUTON` line to the auton file, which is the only file it changes.
+
+**The plan is FBLib's own.** FBLib previews a routine on its selector's screen by running it against an ideal drive in no time (`Chassis::setDryRun`). A routine's run does the same first (the runner's plan mode, in a short run of its own) and returns each step's end, how long its motions took and how each ended, and the path. FBLib's `wait()` takes a preview no time. The maker draws that as the plan: the path dotted, each step's end a numbered outline. A step whose dry run already ends `Stopped`, `Stalled` or on its timeout is marked, since it won't reach its target on any robot. Until the first run comes back, and while a target is dragged, the plan is the targets' geometry, as LemLib's is.
+
+**The run is the routine's.** vexsim compiles a copy of the auton file with a call before and after each step, on the step's own lines, so a compiler error is reported on its line of the real file. FBLib's selector asks vexsim which routine to run and runs it by its name in the selected routine's place. FBLib numbers its motions and reports each one to vexsim; the calls around each step say which numbers it issued, and when the chassis settled.
 
 ```text
-$ vexsim route run routes/left_2_pin.yaml
-Left 2 pin: 12 step(s), done 8.98 s into the 15 s autonomous period
+$ vexsim route run . "Left 2 pin"
+Left 2 pin: 12 step(s), done 8.99 s into the 15 s autonomous period
   step  ends at  took (s)  robot (x, y, θ)       FBLib (x, y, θ)       FBLib's plan          what
-     2    2.000     2.000  31.7, 13.0, 172.0     34.4, 12.8, 172.1     35.4, 13.3, 112.8     move_to_point (35, 14) forwards false (used up its timeout)
-     3    2.840     0.840  31.6, 13.3, 142.0     30.6, 12.9, 142.0     35.4, 13.3, 129.1     turn_to_point (23.5, 23.5) offset 180 (stopped)
+     1    0.000     0.000  57.0, 6.8, 90.0       57.4, 6.8, 90.0       57.0, 6.8, 90.0       robot::startLocalizationHere(lines=LEFT, wallSensor=0)
+     2    2.000     2.000  31.7, 13.0, 172.0     34.4, 12.8, 172.1     35.4, 13.3, 112.8     moveToPoint (35, 14) timeout 2000 forwards false (used up its timeout)
+     3    2.840     0.840  31.6, 13.3, 142.0     30.6, 12.9, 142.0     35.4, 13.3, 129.1     turnToPoint (23.5, 23.5) timeout 1000 offset 180 (stopped)
     ...
-    10    7.400     2.360  47.6, 24.0, 279.1     47.9, 24.3, 279.1     46.3, 23.7, 273.8     move_to_point (47, 23.5) forwards false max_speed 60 (stopped)
-    12    8.980     1.580  37.5, 36.3, 349.0     37.5, 37.4, 349.1     38.0, 37.3, 347.3     move_through (40, 29) (38, 38) (settled)
+    10    7.400     2.360  47.6, 24.0, 279.1     47.9, 24.3, 279.1     46.3, 23.7, 273.8     moveToPoint (47, 23.5) timeout 2500 forwards false maxSpeed 60 (stopped)
+    12    8.990     1.590  37.5, 36.2, 349.0     37.6, 37.4, 349.1     38.0, 37.3, 347.3     moveThrough (40, 29) (38, 38) timeout 2500 (settled)
   FBLib's plan is its own dry run of the steps, on an ideal drive: 5.03 s of motion
 ```
 
-**A path is FBLib's own.** A `move_through` step names the points its path goes through, and FBLib's `Chassis::moveThrough` makes the path as the motion starts: a smooth curve from where the robot is then, setting off the way it faces, through each point, ending the way its last stretch goes or facing the step's `end_heading`. Its RAMSETE follows it. So a path starts where the step before really ended, a few inches from the plan or not, and nothing is written out: the run and the exported routine make the same call, `chassis.moveThrough({{40, 29}, {38, 38}}, 2500, {.bBar = 4})`. The curve is the one the maker draws (`pathThrough()` in FBLib is vexsim's path, held to its numbers by a test on each side). On the field the path's points drag like any target, and the *Path through points* tool adds one where the field is clicked. A project whose FBLib is from before `moveThrough` is told so when its route is checked.
+**A path is FBLib's own.** A `moveThrough` step names the points its path goes through, and FBLib makes the path as the motion starts: a smooth curve from where the robot is then, setting off the way it faces, through each point, ending the way its last stretch goes or facing its `endHeading`. Its RAMSETE follows it. So a path starts where the step before really ended, a few inches from the plan or not, and nothing about it is written out but its points: `chassis.moveThrough({{40, 29}, {38, 38}}, 2500, {.bBar = 4})`. The curve is the one the maker draws (`pathThrough()` in FBLib is vexsim's path, held to its numbers by a test on each side). On the field the path's points drag like any target, and the *Move through* tool adds one where the field is clicked.
 
-**The export** writes each route as a routine of FBLib calls, a pause as one a preview skips, and one function that registers every routine with the selector under its route's name. FBLib's template calls it, so an exported route is on the brain's screen with the team's own routines, and a run picks it by name (`--env "FBLIB_AUTON=Left 2 pin"`).
+**Routes from before.** Until PLAN.md's phase 29, FBLib's routines were drawn as YAML routes (`library: fblib`), which vexsim's runner ran and an export wrote into `src/vexsim_autons.cpp` and `include/vexsim_autons.hpp`. That's gone. A route that still says `library: fblib` says so when it's read, and `vexsim route convert ROUTE` writes it into the auton file as a routine registered under the route's name, each step FBLib's own call, leaving the route's file for you to delete. FBLib's sample was converted that way: run by its name, each step ends within 0.25 in of where the route's run ended it.
+
+The findings below are from those routes: the motions, the robot and FBLib's code are the same.
 
 **What the first routes showed** (FBLib at `a360695`, the robot as logged; simulation, not the robot):
 - *The sample route* runs to its last target on three seeds: 6.7 to 7.4 s, ending 0.6 to 0.8 in from it.
 - *A backwards `moveToPoint`* turns much further than its dry run: 23 in backwards from the start ends facing 172 to 198° where the dry run ends it at 113°, and 1.9 to 3.5 in from its target.
 - *A boomerang the dry run can't make:* from (47, 22) facing 68° to (38, 38) facing 0° with lead 0.4, FBLib's own dry run ends `Stalled` 6.6 in to the side of the target. The maker marks the step before anything is simulated.
-- *An exported routine drives as its route did:* with ideal sensors each of eight motions ended within 0.11 in of where the route's run ended it, the same way. With noisy sensors the two differ by about half an inch, as two seeds do: the selector previews the routine it has selected, so the two programs start autonomous at different moments.
+- *An exported routine drove as its route did:* with ideal sensors each of eight motions ended within 0.11 in of where the route's run ended it, the same way. With noisy sensors the two differ by about half an inch, as two seeds do: the selector previews the routine it has selected, so the two programs start autonomous at different moments.
 - *FBLib's selector was still previewing when a simulated autonomous started.* A field leaves the robot disabled after `initialize()`; a simulated run doesn't, and a routine whose first step is a motion had it queue 13 ms behind the preview's simulated ones. FBLib now finishes its first preview before `initialize()` returns, in a simulated run only.
 
 **What a path showed, and what FBLib does about it now** (FBLib at `70a0577` and at `a11e770`, the robot as logged; simulation, not the robot; FBLib's [sim/README.md](https://github.com/jiazegao/FBLib/blob/claude/vexsim-integration/sim/README.md#what-the-makers-first-routes-showed) has the runs as a table of before and now):
@@ -168,7 +174,7 @@ Left 2 pin: 12 step(s), done 8.98 s into the 15 s autonomous period
 - *The sample route's path,* at FBLib's defaults, settles in 39 runs of 40: 1.5 s after it starts at the median, 0.6 in from its end by FBLib's own position (0.9 at worst) and 1.7 in in truth (2.1 at worst), which is how far FBLib's position is from the robot's by then. At `70a0577` it settled in 5 runs of 6, with its tolerances loosened to 2 in and 5°. With `approach: 0` (RAMSETE's steering to the end) it settles in 1 run of 40.
 - *On the S-curve benchmark* (30 trials a row) every row but `max_speed` 50 ends `Settled`, where four of six ended `Stalled` or `Stopped`: the defaults in 3.5 s, where they ended stalled after 4.0 s still doing 17 in/s; `max_speed` 70 in 5.8 s, where it ended stopped after 8.5 s. In each of those rows the robot truly ends within 2 in in 20 to 23 runs of 30, which is as often as its position allows; two of them had 5 and 6.
 - *Still the robot's:* a low `max_speed` caps the output it turns with (this drive takes about 4 V between its sides to turn at all), so the S-curve at 50 still times out; its position slides in a fast bend, which no sideways wheel sees; and RAMSETE's own steering runs wide at low speed, where `b_bar` 4 or a larger `approach` does better (`approach: 100` on the sample's route: 0.7 in from the end in truth at the median).
-- *An exported path drives as its route did:* both make the same `moveThrough` call, and FBLib makes the path where the robot is.
+- *An exported path drove as its route did:* both made the same `moveThrough` call, and FBLib makes the path where the robot is.
 
 ## In the app
 
@@ -176,7 +182,7 @@ What `vexsim run --headless` and `vexsim sweep` print is on the page too, replay
 
 - **Motions**, a tab under the field, is the motions table as the run makes it: each motion's target, how it ended in FBLib's word, how far the robot really was from the target, how far FBLib thought it was, and how fast it still moved. A motion that missed, or was called settled while moving, is marked. Each period has a line: how long `autonomous()` took, whether field control cut it off, the nearest wall. A recorded run keeps the table (`motions.json` in its folder), and there a motion's number takes the playhead to the moment it ended. Its *JSON* saves a recorded run's motions as `vexsim run --motions` writes them.
 - **Settings**, in the run bar, is a form of what the program reads from the run: FBLib's routine and alliance as lists, and each gain, exit and MCL constant under its heading with the value the code has for it. A box that is filled in becomes that run's `NAME=value`, and an empty one keeps the code's value. The form is what the program last said when it ran, so it follows the code. Before a first run vexsim asks the program itself: it builds the project and runs it until `initialize()` is over (nothing is recorded, and a run started meanwhile shares the build), which FBLib's template takes about a second for once it is built. `vexsim run --headless --settings FILE` writes the same list as JSON, and so does the form's *JSON*.
-- **A route**, picked in the run bar's *Routine* list or *Watch*ed from the maker, runs live, built with FBLib's runner as `vexsim run --route` builds it: *Motions* lists each of its steps as it ends.
+- **A routine**, picked in the run bar's *Routine* list or *Watch*ed from the maker, runs live by its name, built as `vexsim run --routine` builds it: *Motions* lists each of its steps as it ends.
 - **Sweeps** shows a result's ranking (the variations, best first, by FBLib's average error, with the runs that were lost), how far FBLib's position was from the truth at the end (mean / p95 / max, as `vexsim sweep` prints it), each variation's autonomous time and perimeter check, and every motion over the trials with the variations side by side: mean and worst distance from the target, and how it ended. *Vary* offers the settings by name, each with the code's value, and *Replay these logs* replays a real robot's logs through FBLib's driver control, each run once per log.
 
 FBLib's left route lists its 18 motions there, and "MCL: sensor lag" its five values ranked.
@@ -187,10 +193,10 @@ Both repositories are public, so each tests against the other.
 
 | Where | Runs | Against | A failure means |
 |---|---|---|---|
-| vexsim's CI, *FBLib (pinned)*, Linux and Windows | `tests/test_fblib.py` (20 tests) and the commands of FBLib's README | the FBLib commit `examples/scripts/fetch_fblib.py` names | a change to vexsim broke FBLib's use of it: the build fails |
-| vexsim's CI, *Browser app* | `frontend/e2e/fblib.spec.ts` (3 tests), the app on FBLib's folder: a route drawn with a path, run against FBLib's plan, saved and exported; the settings as a form before anything has run, a run's motions, a sweep of a setting ranked; the sample route run live from the run bar, to its end | the same commit | a change to vexsim broke the app on an FBLib project: the build fails |
+| vexsim's CI, *FBLib (pinned)*, Linux and Windows | `tests/test_fblib.py` (27 tests) and the commands of FBLib's README | the FBLib commit `examples/scripts/fetch_fblib.py` names | a change to vexsim broke FBLib's use of it: the build fails |
+| vexsim's CI, *Browser app* | `frontend/e2e/fblib.spec.ts` (4 tests), the app on FBLib's folder: a routine of the template opened against FBLib's plan; a routine made, drawn, dragged and saved, changing only the auton file; the settings as a form before anything has run, a run's motions, a sweep of a setting ranked; the sample routine run live from the run bar, to its end | the same commit | a change to vexsim broke the app on an FBLib project: the build fails |
 | vexsim's CI, *FBLib (head)* | the same | FBLib's branch as it is | FBLib has moved on from the pinned commit: the job is red and the build still passes, until the pin moves |
-| FBLib's CI, *In the vexsim simulator* | its `sim/check.py`: both routes, the sample route with its path and its dry run, the route exported into a copy (its path as a `moveThrough` call) and run as a routine, a run that writes the settings the library tells, a benchmark | vexsim's `ui` branch as it is | a change to FBLib broke a route, or a change to vexsim broke FBLib's check |
+| FBLib's CI, *In the vexsim simulator* | its `sim/check.py`: both routes, the sample routine run by its name with its path and its dry run, every routine registered and picked by its name, a run that writes the settings the library tells, a benchmark | vexsim's `ui` branch as it is | a change to FBLib broke a routine, or a change to vexsim broke FBLib's check |
 
 FBLib's check has wide limits (a route finishes, FBLib's position is within 2.5 in of the truth on average, the robot ends off the perimeter): it catches a change that breaks a route, not one that makes it a little worse. To move the pin, see [examples/fblib](../examples/fblib/README.md).
 

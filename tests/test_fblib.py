@@ -15,16 +15,13 @@ import pytest
 
 from vexsim.algorithms.control.trajectory import path_poses
 from vexsim.algorithms.localization.base import Pose
-from vexsim.app.autons import FBLIB_HEADER, GENERATED, export
 from vexsim.app.cppread import read_routine
 from vexsim.app.launch import read_configurations
-from vexsim.app.routes import FBLIB_MOTIONS, load_route, run_route
 from vexsim.app.runspec import (
     RunSpec,
     check,
     log_start,
     program_factory,
-    route_defaults,
     simulation_factory,
 )
 from vexsim.app.runspec import build as build_run
@@ -333,10 +330,15 @@ def test_the_commands_work_from_its_folder(executable, in_cache, monkeypatch, ca
     assert f"{LEFT}, as saved: 1 trial" in printed and "moveToPoint (47.5, -23.5)" in printed
 
 
-# --- the autonomous maker: a route of FBLib's motions (PLAN.md 26.5) ---------------------------
+# --- a routine run step by step: the template's Left 2 pin (PLAN.md section 25) -------------
 
-SAMPLE = "routes/left_2_pin.yaml"  # FBLib's own sample of a route made in the maker
-# Every motion FBLib has, a pause of each kind, and two of the template's functions
+SAMPLE = "Left 2 pin"  # robot::left2Pin: the template's sample of a routine made in the maker
+FB_MOTIONS = {
+    "moveToPoint", "moveDistance", "turnToHeading", "turnToPoint", "swingToHeading", "moveArc",
+    "moveBoomerang", "moveThrough",
+}  # fmt: skip
+# A route from before FBLib's routines were C++, with every motion FBLib has, a pause of
+# each kind, and two of the template's functions: vexsim route convert writes it as a routine
 EVERY = """\
 version: 1
 name: Every motion
@@ -368,16 +370,18 @@ EVERY_MOTIONS = [
 
 @pytest.fixture(scope="module")
 def sample(executable, in_cache) -> dict:
+    from vexsim.app.routes import run_routine
+
     with in_cache():
-        return run_route(FBLIB / SAMPLE, log=None)
+        return run_routine(FBLIB, SAMPLE, log=None)
 
 
-def test_its_sample_route_runs_step_by_step(sample):
-    checked = load_route(FBLIB / SAMPLE)
-    assert checked.ok and not checked.issues, checked.issues
-    route = checked.route
-    assert route.library == "fblib" and len(route.steps) == 12
-    assert route.steps[-1].kind == "move_through" and route.steps[-1].points == [(40, 29), (38, 38)]
+def test_its_sample_routine_runs_step_by_step(sample):
+    read = read_routine(FBLIB, "left2Pin")
+    assert read.file == AUTONS and read.routine.display == SAMPLE and read.routine.registered
+    route = read.route
+    assert len(route.steps) == 12
+    assert route.steps[-1].kind == "moveThrough" and route.steps[-1].points == [(40, 29), (38, 38)]
     assert sample["error"] is None and sample["started"] and sample["finished"]
     steps = sample["steps"]
     # every step ended, in order, well inside the autonomous period
@@ -385,27 +389,27 @@ def test_its_sample_route_runs_step_by_step(sample):
     assert None not in ends and ends == sorted(ends) and 4 < ends[-1] < 13
     # FBLib says how each of its motions ended; a function or a pause has no such word
     for step in steps:
-        if step["kind"] in FBLIB_MOTIONS:
+        if step["kind"] in FB_MOTIONS:
             assert step["result"] in ("settled", "stopped", "timeout", "stalled", "passed"), step
             assert step["timed_out"] == (step["result"] == "timeout")
         else:
             assert step["result"] is None and step["timed_out"] is None
-    # the route starts MCL (robot::startLocalizationHere), so FBLib's pose is by the truth
-    # when it ends (mid-route it is up to 5 in off for a moment, as in the template's routes)
+    # the routine starts MCL (robot::startLocalizationHere), so FBLib's pose is by the truth
+    # when it ends (mid-routine it is up to 5 in off for a moment, as in the template's others)
     last, thought = steps[-1]["pose"], steps[-1]["lemlib"]
     assert math.hypot(last[0] - thought[0], last[1] - thought[1]) < 3
     apart = [math.dist(step["pose"][:2], step["lemlib"][:2]) for step in steps]
     assert max(apart) < 12, apart
     # it scores on the alliance base at (47, 23.5), and ends where its path does, (38, 38)
     base = steps[9]["pose"]
-    assert steps[9]["kind"] == "move_to_point" and math.hypot(base[0] - 47, base[1] - 23.5) < 3
-    assert steps[-1]["kind"] == "move_through" and math.hypot(last[0] - 38, last[1] - 38) < 3
+    assert steps[9]["kind"] == "moveToPoint" and math.hypot(base[0] - 47, base[1] - 23.5) < 3
+    assert steps[-1]["kind"] == "moveThrough" and math.hypot(last[0] - 38, last[1] - 38) < 3
     assert len(sample["path"]) > 200 and sample["path"][0][1:3] == [57.0, 6.75]
 
 
-def test_fblibs_own_dry_run_is_the_routes_plan(sample):
+def test_fblibs_own_dry_run_is_the_routines_plan(sample):
     """FBLib previews a routine on its selector's screen by running it against an ideal
-    drive, in no time (Chassis::setDryRun). The maker has that of a route as its plan."""
+    drive, in no time (Chassis::setDryRun). The maker has that of a routine as its plan."""
     plan = sample["plan"]
     assert plan["error"] is None
     by = {step["number"]: step for step in plan["steps"]}
@@ -417,7 +421,7 @@ def test_fblibs_own_dry_run_is_the_routes_plan(sample):
     assert abs(math.remainder(by[12]["pose"][2] - 347, 360)) < 5.05
     assert math.hypot(by[2]["pose"][0] - 35, by[2]["pose"][1] - 14) < 1.05
     assert math.hypot(by[10]["pose"][0] - 47, by[10]["pose"][1] - 23.5) < 1.05
-    assert abs(by[9]["pose"][2] - 240) < 2.05  # turn_to_heading 240, within its tolerance
+    assert abs(by[9]["pose"][2] - 240) < 2.05  # turnToHeading(240), within its tolerance
     # a function that starts no motion and a pause take a dry run no time, and move nothing
     assert by[1]["seconds"] is None and by[1]["pose"] == [57.0, 6.75, 90.0]
     assert by[8]["seconds"] is None and by[8]["pose"] == by[7]["pose"]
@@ -430,59 +434,63 @@ def test_fblibs_own_dry_run_is_the_routes_plan(sample):
     assert sample["ended_s"] > plan["seconds"]
 
 
-def test_a_route_exports_as_a_routine_its_selector_runs(tmp_path, in_cache, sample):
-    """A route with each of FBLib's motions, exported into a copy of FBLib: the project
-    builds with it, its selector lists it under the route's name, and run from there it makes
-    the route's motions, each ending where the route's run ended it (with ideal sensors: the
-    selector previews the routine it has selected, which makes the two runs start autonomous
-    at different moments, and noisy sensors differ from one moment to another)."""
-    project = tmp_path / "FBLib"
+def copy_of_fblib(folder: Path) -> Path:
+    project = folder / "FBLib"
     skip = shutil.ignore_patterns(".git", "bin", ".d", "firmware", "tests", "build")
     shutil.copytree(FBLIB, project, ignore=skip)
+    return project
+
+
+def selector_run(project: Path, routine: str) -> Simulation:
+    """``routine`` picked on FBLib's selector (FBLIB_AUTON), as a match runs it, with ideal
+    sensors (the selector previews the routine it has selected, which makes a run by name and
+    this one start autonomous at different moments, and noisy sensors differ from one moment
+    to another). Its robot, field and start are the routine's run by name's."""
+    from vexsim.app.routes import routine_defaults
+
+    given = routine_defaults(str(project), routine)
+    spec = RunSpec(
+        robot=given["robot"], program=str(project), field=given["field"],
+        start=given["start"], seed=0, noise="ideal", env={"FBLIB_AUTON": routine},
+    )  # fmt: skip
+    prepared = check(spec)
+    make_program, mode = program_factory(prepared, build_run(prepared, log=None))
+    sim = simulation_factory(prepared, make_program, mode, echo=None, drawings=False)()
+    try:
+        assert run_to_the_end(sim, 40)
+    finally:
+        sim.close()
+    return sim
+
+
+def test_a_converted_route_is_a_routine_its_selector_runs(tmp_path, in_cache):
+    """A route with each of FBLib's motions, converted into a copy of FBLib: the project
+    builds with it, its selector lists it under the route's name, and run from there it makes
+    the routine's motions, each ending where its run by name ended it."""
+    from vexsim.app.autons import convert
+    from vexsim.app.routes import run_routine
+
+    project = copy_of_fblib(tmp_path)
     route = project / "routes" / "every.yaml"
+    route.parent.mkdir(exist_ok=True)
     route.write_text(EVERY)
-    # as FBLib has it, nothing is exported: its selector has its own two routines
-    assert "registerAuton" not in (project / GENERATED).read_text()
+    done = convert(route)
+    assert done.name == "everyMotion" and done.file.path == AUTONS
+    source = (project / AUTONS).read_bytes().decode("utf-8")
+    assert "    chassis.moveArc(47.0f, 23.5f, 20.0f, 2000);" in source
+    assert "    chassis.moveBoomerang(38.0f, 38.0f, 0.0f, 2500, {.lead = 0.4f}, true);" in source
+    assert 'FBLIB_AUTON("Every motion", everyMotion);' in source
     with in_cache():
-        ran = run_route(route, noise="ideal", log=None)
+        ran = run_routine(project, "Every motion", noise="ideal", log=None)
         assert ran["error"] is None and ran["finished"], ran["error"]
         moved = [step for step in ran["steps"] if step["result"] is not None]
-        assert [step["kind"] for step in moved] == [
-            "move_to_point", "turn_to_point", "move_to_point", "turn_to_heading",
-            "move_distance", "swing_to_heading", "move_arc", "move_boomerang",
-        ]  # fmt: skip
+        assert [step["kind"] for step in moved] == EVERY_MOTIONS
         # (the boomerang went on at once: the claw closed while it ran, and the last step
         # waited for it)
         assert ran["steps"][11]["ended_s"] < ran["steps"][9]["ended_s"]
         assert ran["steps"][12]["ended_s"] == ran["steps"][9]["ended_s"]
         assert ran["plan"]["error"] is None and len(ran["plan"]["path"]) > 40
-
-        done = export(project)
-        assert [(r.name, r.route) for r in done.routines] == [
-            ("every_motion", "routes/every.yaml"), ("left_2_pin", SAMPLE),
-        ]  # fmt: skip
-        assert [(f.path, f.state) for f in done.files] == [
-            (GENERATED, "changed"), (FBLIB_HEADER, "changed"),
-        ]  # fmt: skip
-        assert done.notes == [] and done.left_out == []  # the template registers them itself
-        source = (project / GENERATED).read_text()
-        assert "::robot::chassis.moveArc(47, 23.5, 20, 2000);" in source
-        assert "::robot::chassis.moveBoomerang(38, 38, 0, 2500, {.lead = 0.4}, true);" in source
-        assert 'selector.registerAuton("Every motion", every_motion);' in source
-
-        given = route_defaults(str(route))
-        spec = RunSpec(
-            robot=given["robot"], program=given["program"], field=given["field"],
-            start=given["start"], seed=0, noise="ideal", env={"FBLIB_AUTON": "Every motion"},
-        )  # fmt: skip
-        prepared = check(spec)
-        make_program, mode = program_factory(prepared, build_run(prepared, log=None))
-        sim = simulation_factory(prepared, make_program, mode, echo=None, drawings=False)()
-        try:
-            assert run_to_the_end(sim, 40)
-        finally:
-            sim.close()
-        assert not export(project).changes  # exporting the same routes again changes nothing
+        sim = selector_run(project, "Every motion")
     rows = sim.motions.rows()
     assert [row["name"] for row in rows] == EVERY_MOTIONS
     for row, step in zip(rows, moved, strict=True):
@@ -506,24 +514,29 @@ steps:
   - {turn_to_heading: 0, timeout: 1000}
 """
 PATH_CALL = (
-    "::robot::chassis.moveThrough({{24, -28}, {0, -44}}, 5000, {.bBar = 4, .maxSpeed = 90, "
-    ".targetTolerance = 2});"
+    "chassis.moveThrough({{24.0f, -28.0f}, {0.0f, -44.0f}}, 5000, {.bBar = 4.0f, "
+    ".maxSpeed = 90.0f, .targetTolerance = 2.0f});"
 )
 
 
 def test_fblib_makes_a_steps_path_where_the_robot_is_and_follows_it(tmp_path, in_cache):
-    """A route's move_through step names the points its path goes through. FBLib makes the
-    path when the motion starts, from where the robot is then (Chassis::moveThrough), and
-    follows it with RAMSETE: the route's run, FBLib's dry run of it (the plan) and the
-    exported routine all make that one call. The path is the curve the maker draws
+    """A moveThrough step names the points its path goes through. FBLib makes the path when
+    the motion starts, from where the robot is then (Chassis::moveThrough), and follows it
+    with RAMSETE: the routine's run by name, FBLib's dry run of it (the plan) and its run from
+    the selector all make that one call. The path is the curve the maker draws
     (trajectory.path_poses, which FBLib's own tests hold its pathThrough to)."""
-    project = tmp_path / "FBLib"
-    skip = shutil.ignore_patterns(".git", "bin", ".d", "firmware", "tests", "build")
-    shutil.copytree(FBLIB, project, ignore=skip)
+    from vexsim.app.autons import convert
+    from vexsim.app.routes import run_routine
+
+    project = copy_of_fblib(tmp_path)
     route = project / "routes" / "a_path.yaml"
+    route.parent.mkdir(exist_ok=True)
     route.write_text(A_PATH)
-    checked = load_route(route)
-    assert checked.ok and not checked.issues, checked.issues
+    convert(route)
+    source = (project / AUTONS).read_bytes().decode("utf-8")
+    routine = source[source.index("void aPath() {") :].split("\n}\n")[0]
+    assert "    " + PATH_CALL in routine.splitlines()
+    assert "std::vector" not in routine  # (no poses written out: the points are the call's)
     # the curve from the start, facing 270 (-x), through the points
     poses = path_poses(48.0, -40.0, math.radians(90 - 270), [(24.0, -28.0), (0.0, -44.0)])
     end_heading = (90 - math.degrees(poses[-1][2])) % 360
@@ -534,7 +547,7 @@ def test_fblib_makes_a_steps_path_where_the_robot_is_and_follows_it(tmp_path, in
         return min(math.hypot(x - px, y - py) for px, py, _ in poses)
 
     with in_cache():
-        ran = run_route(route, noise="ideal", log=None)
+        ran = run_routine(project, "A path", noise="ideal", log=None)
         assert ran["error"] is None and ran["finished"], ran["error"]
         step, plan = ran["steps"][0], ran["plan"]["steps"][0]
         # FBLib's own dry run settles on the path's end, the way it goes there, along the curve
@@ -547,25 +560,7 @@ def test_fblib_makes_a_steps_path_where_the_robot_is_and_follows_it(tmp_path, in
         assert math.hypot(step["pose"][0], step["pose"][1] + 44) < 4
         driven = [(x, y) for t, x, y, _ in ran["path"] if t <= step["ended_s"]]
         assert max(off_the_path(x, y) for x, y in driven) < 4
-
-        done = export(project)
-        assert ("a_path", "routes/a_path.yaml") in [(r.name, r.route) for r in done.routines]
-        source = (project / GENERATED).read_text()
-        assert "    " + PATH_CALL in source.splitlines()
-        assert "std::vector" not in source  # (no poses written out: the points are the call's)
-
-        given = route_defaults(str(route))
-        spec = RunSpec(
-            robot=given["robot"], program=given["program"], field=given["field"],
-            start=given["start"], seed=0, noise="ideal", env={"FBLIB_AUTON": "A path"},
-        )  # fmt: skip
-        prepared = check(spec)
-        make_program, mode = program_factory(prepared, build_run(prepared, log=None))
-        sim = simulation_factory(prepared, make_program, mode, echo=None, drawings=False)()
-        try:
-            assert run_to_the_end(sim, 40)
-        finally:
-            sim.close()
+        sim = selector_run(project, "A path")
     rows = sim.motions.rows()
     assert [row["name"] for row in rows] == ["moveThrough", "turnToHeading"]
     # FBLib aims at the path's last pose, the way the path goes there: made on the robot,
@@ -574,43 +569,73 @@ def test_fblib_makes_a_steps_path_where_the_robot_is_and_follows_it(tmp_path, in
     assert (target["x"], target["y"]) == pytest.approx((0.0, -44.0), abs=0.01)
     assert target["theta"] == pytest.approx(236.31, abs=0.05)
     assert (target["tolerance_in"], target["tolerance_deg"]) == (2.0, 2.0)
-    # and the routine drives as the route did: both settle on the path's end
+    # and the selector's run drives as the run by name did: both settle on the path's end
     assert rows[0]["result"] == "settled" and rows[0]["error_in"] < 4
     x, y = rows[0]["pose"][:2]
     assert math.hypot(x - step["pose"][0], y - step["pose"][1]) < 2
 
 
-def test_the_route_commands_show_fblibs_plan_and_what_an_export_writes(in_cache, capsys, sample):
+def test_the_routine_commands_show_fblibs_plan(in_cache, capsys, sample, monkeypatch, tmp_path):
+    monkeypatch.chdir(FBLIB)
     with in_cache():
-        assert main(["route", "check", str(FBLIB / SAMPLE)]) == 0
+        assert main(["routines", "."]) == 0
         said = capsys.readouterr().out
-        assert "Left 2 pin" in said and "no problems" in said
-        assert "move_to_point (35, 14) forwards false" in said
-        assert main(["route", "run", str(FBLIB / SAMPLE)]) == 0
+        assert "Left 5 pin AWP" in said and "robot::left5pinAWP() in src/robot/autons.cpp" in said
+        assert "Left 2 pin" in said and "robot::left2Pin() in src/robot/autons.cpp" in said
+        assert main(["route", "check", ".", "left2Pin"]) == 0
+        said = capsys.readouterr().out
+        assert "robot::left2Pin() in src/robot/autons.cpp" in said and "12 step(s)" in said
+        assert "12  moveThrough (40, 29) (38, 38) timeout 2500" in said and "no problems" in said
+        assert main(["route", "run", ".", SAMPLE]) == 0
         said = capsys.readouterr().out
         assert "FBLib (x, y, θ)" in said and "FBLib's plan" in said and "LemLib" not in said
         assert "FBLib's plan is its own dry run of the steps, on an ideal drive" in said
-        assert main(["route", "export", str(FBLIB), "--dry-run"]) == 0
-        said = capsys.readouterr().out
-        assert "left_2_pin()  from routes/left_2_pin.yaml" in said
-        assert f"{GENERATED}: changed" in said and f"{FBLIB_HEADER}: changed" in said
-    # (a dry run: FBLib's folder is as it was, with no route exported for its selector)
-    assert "registerAuton" not in (FBLIB / GENERATED).read_text()
+        # its routines are its C++: nothing to export (said of the folder, by its name)
+        assert main(["route", "export", ".", "--dry-run"]) != 0
+        assert f"{FBLIB.name}'s routines are C++ in its auton file" in capsys.readouterr().out
+        out = tmp_path / "motions.json"
+        args = ["run", "sim/robot.yaml", "--program", ".", "--field", "sim/field.yaml"]
+        args += ["--routine", SAMPLE, "--start", "57,6.75,0", "--headless", "--motions", str(out)]
+        assert main(args) == 0
+    import json
+
+    rows = json.loads(out.read_text())["motions"]
+    assert [row["name"] for row in rows] == [
+        "moveToPoint", "turnToPoint", "moveToPoint", "turnToHeading", "moveToPoint", "moveThrough",
+    ]  # fmt: skip
 
 
-def test_the_app_runs_its_sample_route_live(executable, in_cache, monkeypatch, tmp_path):
-    """A route of FBLib's motions run from the app (the run bar's Routes, the maker's Watch,
-    Restart): built with FBLib's runner, as `vexsim run --route` builds it, and run to its
-    end, each step reported as it ends."""
+def test_a_sweeps_trial_of_a_routine_has_its_steps(executable, in_cache):
+    """A sweep's trial of a routine picked by its name sums up its steps (the routine's
+    statements), as a route's trial does, not the motions FBLib reported."""
+    from vexsim.app.sweeps import run_trial
+
+    spec = RunSpec(
+        robot="sim/robot.yaml", program=".", field="sim/field.yaml", routine=SAMPLE,
+        start=(57, 6.75, 0), seed=0,
+    )  # fmt: skip
+    with in_cache():
+        built = build_run(check(spec, FBLIB), log=None)
+        trial = run_trial(0, spec.model_dump(), str(FBLIB), str(built), 30.0)
+    assert trial["error"] is None and trial["finished"]
+    assert len(trial["steps"]) == 12
+    assert trial["steps"][0]["label"].startswith("robot::startLocalizationHere(")
+    assert trial["steps"][-1]["label"].startswith("moveThrough (40, 29) (38, 38)")
+
+
+def test_the_app_runs_its_sample_routine_live(executable, in_cache, monkeypatch, tmp_path):
+    """A routine run from the app (the run bar, the maker's Watch, Restart): built as `vexsim
+    run --routine` builds it, run by its name, to its end, each step reported as it ends."""
     pytest.importorskip("fastapi")
     from fastapi.testclient import TestClient
 
     from tests.test_ui import TOKEN, Messages
+    from vexsim.app.routes import routine_defaults
     from vexsim.ui.server import create_app
 
     monkeypatch.setenv("VEXSIM_RUNS_DIR", str(tmp_path / "runs"))  # not FBLib's .vexsim
-    given = route_defaults(SAMPLE, FBLIB)
-    spec = {"robot": given["robot"], "route": SAMPLE, "field": given["field"]}
+    given = routine_defaults(".", SAMPLE, FBLIB)
+    spec = {"robot": given["robot"], "program": ".", "routine": SAMPLE, "field": given["field"]}
     spec["start"] = list(given["start"])
     app = create_app(
         FBLIB, token=TOKEN, port=8642, hosts={"testserver"}, origins={"http://testserver"}
@@ -621,7 +646,8 @@ def test_the_app_runs_its_sample_route_live(executable, in_cache, monkeypatch, t
         assert started.status_code == 200, started.text
         session = started.json()["id"]
         [job] = [j for j in client.get("/api/jobs").json() if j["kind"] == "build"]
-        assert job["params"]["route_library"] == "fblib" and job["title"].endswith("for a route")
+        assert job["params"]["routine"]["name"] == "robot::left2Pin"
+        assert job["title"].endswith("for robot::left2Pin()")
         with client.websocket_connect(f"/api/sessions/{session}/ws") as socket:
             messages = Messages(socket)
             socket.send_json({"cmd": "speed", "value": 0})
@@ -632,7 +658,7 @@ def test_the_app_runs_its_sample_route_live(executable, in_cache, monkeypatch, t
                 return len(steps) == 12 and all(s["ended_s"] is not None for s in steps)
 
             motions = messages.until(ended, 600)
-        assert motions["route"] and motions["steps"][-1]["label"].startswith("move_through")
+        assert motions["route"] and motions["steps"][-1]["label"].startswith("moveThrough")
         client.delete(f"/api/sessions/{session}")
 
 
@@ -738,7 +764,8 @@ def test_every_statement_of_its_routines_reads(name):
     coded = [s.step.text for s in statements if s.kind == "code"]
     assert coded == ["timeline.finish();"]  # (a member of a file-local object's)
     calls = {s.step.function for s in statements if s.kind == "call"}
-    assert {"moveTo", "turnTo", "turnToHeading", "setLift", "openClaw", "wait"} <= calls
+    assert {"moveTo", "turnTo", "turnToHeading", "setLift", "openClaw"} <= calls
+    assert "wait" in kinds  # FBLib's wait(), the pause its preview skips
     first = read.route.steps[0]
     assert first.function == (
         "leftGeneralStart" if name.startswith("left") else "rightGeneralStart"
@@ -801,72 +828,3 @@ def test_a_routine_runs_by_its_name_step_by_step(routine):
     by = {step["number"]: step for step in plan["steps"]}
     assert by[30]["result"] == "settled"
     assert math.hypot(by[30]["pose"][0] - 47.5, by[30]["pose"][1] + 23.5) < 1.5
-
-
-@pytest.fixture(scope="module")
-def converted(tmp_path_factory, executable, in_cache) -> tuple[Path, dict, dict]:
-    """FBLib's sample route converted into a copy of the template, and both run."""
-    from vexsim.app.autons import convert
-    from vexsim.app.routes import run_routine
-
-    project = tmp_path_factory.mktemp("convert") / "FBLib"
-    skip = shutil.ignore_patterns(".git", "bin", ".d", "firmware", "tests", "build")
-    shutil.copytree(FBLIB, project, ignore=skip)
-    with in_cache():
-        route = run_route(project / SAMPLE, noise="ideal", log=None)
-        done = convert(project / SAMPLE)
-        assert done.name == "left2Pin" and done.file.path == AUTONS
-        made = run_routine(project, "Left 2 pin", noise="ideal")
-    return project, route, made
-
-
-def test_a_route_converts_into_a_routine_that_drives_as_it_did(converted):
-    """vexsim route convert: the route appended to the auton file as a routine registered
-    under its name, each step FBLib's own call. Run by name, each step ends within 0.25 in of
-    where the route's run ended it, and FBLib's dry run settles on every target."""
-    project, route, made = converted
-    text = (project / AUTONS).read_bytes().decode("utf-8")
-    assert 'FBLIB_AUTON("Left 2 pin", left2Pin);' in text
-    assert "    chassis.moveThrough({{40.0f, 29.0f}, {38.0f, 38.0f}}, 2500);" in text
-    assert (project / SAMPLE).is_file()  # (left for the team to delete)
-    assert made["error"] is None and made["finished"] and route["finished"]
-    assert len(made["steps"]) == len(route["steps"]) == 12
-    for theirs, ours in zip(route["steps"], made["steps"], strict=True):
-        assert math.dist(theirs["pose"][:2], ours["pose"][:2]) < 0.25, (theirs, ours)
-        assert ours["result"] == theirs["result"]
-    planned = [s["result"] for s in made["plan"]["steps"] if s["result"] is not None]
-    assert planned == ["settled"] * 6
-
-
-def test_the_routine_commands_work_on_its_folder(converted, in_cache, capsys, monkeypatch):
-    project, _, _ = converted
-    monkeypatch.chdir(project)
-    with in_cache():
-        assert main(["routines", "."]) == 0
-        said = capsys.readouterr().out
-        assert "Left 5 pin AWP" in said and "robot::left5pinAWP() in src/robot/autons.cpp" in said
-        assert "Left 2 pin" in said and "starts at --start=57,6.75,0" in said
-        assert main(["route", "check", ".", "left2Pin"]) == 0
-        said = capsys.readouterr().out
-        assert "12 step(s)" in said and "moveThrough (40, 29), (38, 38)" not in said
-        assert main(["route", "run", ".", "Left 2 pin", "--noise", "ideal"]) == 0
-        said = capsys.readouterr().out
-        assert "FBLib's plan" in said and "moveThrough" in said
-        out = Path("motions.json").resolve()
-        args = ["run", "sim/robot.yaml", "--program", ".", "--field", "sim/field.yaml"]
-        args += [
-            "--routine",
-            "Left 2 pin",
-            "--start",
-            "57,6.75,0",
-            "--headless",
-            "--motions",
-            str(out),
-        ]
-        assert main(args) == 0
-    import json
-
-    rows = json.loads(out.read_text())["motions"]
-    assert [row["name"] for row in rows] == [
-        "moveToPoint", "turnToPoint", "moveToPoint", "turnToHeading", "moveToPoint", "moveThrough",
-    ]  # fmt: skip

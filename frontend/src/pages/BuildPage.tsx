@@ -9,7 +9,7 @@ import { isActive, latest, useJob } from "../jobs";
 import type { Editor } from "../problems";
 import { compilerProblems, shortPath } from "../problems";
 import type { WorkspaceInfo } from "../protocol";
-import { routeProject } from "../routines";
+import { exportsRoutes } from "../routines";
 import { compilerToCheck, parallelCompiles } from "../toolchain";
 
 /** `vexsim build`, `vexsim doctor` and `vexsim routines`: the workspace's PROS projects, built
@@ -26,7 +26,8 @@ export function BuildPage(props: {
   onExported: () => void; // a project's routes were written into it as routines
 }) {
   const projects = useMemo(() => props.workspace?.items.filter((i) => i.kind === "project") ?? [], [props.workspace]);
-  const routed = useMemo(() => new Set(props.workspace?.items.filter((i) => i.kind === "route").map((i) => routeProject(i.path)) ?? []), [props.workspace]);
+  const items = props.workspace?.items;
+  const routed = useMemo(() => new Set(projects.filter((p) => exportsRoutes(p, items ?? [])).map((p) => p.path)), [projects, items]);
   const build = useJob();
   const doctor = useJob();
   const building = isActive(build.job?.state);
@@ -128,7 +129,13 @@ export function BuildPage(props: {
                             className="small"
                             disabled={!routed.has(project.path)}
                             onClick={() => setExporting(project.path)}
-                            title={routed.has(project.path) ? "Write its routes (routes/) into it as routines, for the robot: see what changes before it's written" : "It has no routes (routes/) to export"}
+                            title={
+                              routed.has(project.path)
+                                ? "Write its routes (routes/) into it as routines, for the robot: see what changes before it's written"
+                                : project.libraries?.includes("fblib") && !project.libraries.includes("lemlib")
+                                  ? "Its routines are C++ in its auton file: there's nothing to export"
+                                  : "It has no routes (routes/) to export"
+                            }
                             data-testid={`build-export-${project.path}`}
                           >
                             Export routes…

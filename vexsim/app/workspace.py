@@ -281,17 +281,17 @@ class Workspace:
 
     def scan_routes(self, project: str | os.PathLike[str]) -> list[WorkspaceItem]:
         """A PROS project's autonomous routes (the YAML files in its routes/ folder), for a
-        run to pick (an FBLib project's routines too, and its FBLib routes still)."""
-        return self._routes(Path(project).resolve(), every=True)
+        run to pick (an FBLib project's routines first)."""
+        return self._routes(Path(project).resolve())
 
-    def _routes(self, project: Path, every: bool = False) -> list[WorkspaceItem]:
-        """The project's autonomous routes: the YAML files in its routes/ folder; in a
-        project that holds FBLib, its routines (C++, in its auton file) in place of its FBLib
-        routes (``every``: and those routes too)."""
-        from vexsim.app.routes import FBLIB, FOLDER, load_route
+    def _routes(self, project: Path) -> list[WorkspaceItem]:
+        """The project's autonomous routes: in a project that holds FBLib its routines (C++,
+        in its auton file), then the YAML files in its routes/ folder. One of those that says
+        library: fblib is from before FBLib's routines were C++: it doesn't read, and its
+        problem says to convert it (vexsim route convert)."""
+        from vexsim.app.routes import FOLDER, load_route
         from vexsim.bridge.runner import uses_fblib
 
-        fblib = uses_fblib(project) and not every
         items = self._routines(project) if uses_fblib(project) else []
         folder = project / FOLDER
         for path in sorted(folder.iterdir()) if folder.is_dir() else []:
@@ -299,8 +299,6 @@ class Workspace:
                 continue
             checked = load_route(path)
             route = checked.route
-            if fblib and route is not None and route.library == FBLIB.key:
-                continue  # (its routines are its routes: vexsim route convert makes one)
             if route is None:
                 problem = next(
                     (f"{i.location or '(document)'}: {i.message}" for i in checked.errors), ""

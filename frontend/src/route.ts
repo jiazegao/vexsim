@@ -1,7 +1,8 @@
 // The autonomous maker (PLAN.md 13.2): a route's steps as the server reads them, where each
 // one is planned to end, as its library's targets say, and the values the editor writes back.
 // Poses here are LemLib's: x, y (inches) and theta, degrees clockwise from +y. A route's
-// motions are LemLib's, or FBLib's (`library: fblib`), which has its own (PLAN.md 26.5).
+// motions are LemLib's. An FBLib routine's (routine.ts) are drawn as the shapes FBLIB_MOTIONS
+// names, whose geometry is FBLib's own (PLAN.md section 25).
 
 import type { MotionHintInfo, RouteData, RouteDriveInfo, RouteFunctionInfo, RoutePlan, RouteStepData } from "./protocol";
 import type { Limits } from "./trajectory";
@@ -12,7 +13,8 @@ export type Point = readonly [number, number];
 
 /** LemLib's motions, then vexsim's own (vexsim/motions.hpp): an arc, and a RAMSETE path. */
 export const MOTIONS = ["move_to_point", "move_to_pose", "turn_to_heading", "turn_to_point", "swing_to_heading", "swing_to_point", "move_arc", "ramsete"] as const;
-/** FBLib's motions (a route with `library: fblib`). */
+/** The shapes an FBLib routine's motions are drawn as (routine.ts's `drawnStep`), by what
+ * their targets are and whether they move, turn or swing. */
 export const FBLIB_MOTIONS = ["move_to_point", "move_distance", "turn_to_heading", "turn_to_point", "swing_to_heading", "move_arc", "move_boomerang", "move_through"] as const;
 export const PAUSES = ["wait", "wait_until", "wait_until_done"] as const;
 export type Library = "lemlib" | "fblib";
@@ -43,55 +45,29 @@ export const MOTION_INFO: Record<(typeof MOTIONS)[number], Omit<MotionInfo, "cal
   ramsete: { target: "path", options: ["forwards", "max_velocity", "max_accel", "end_heading"], own: true, title: "RAMSETE path" },
 };
 
-const FB_SPEEDS = ["max_speed", "min_speed", "tolerance"] as const;
-export const FBLIB_MOTION_INFO: Record<(typeof FBLIB_MOTIONS)[number], Omit<MotionInfo, "call">> = {
-  move_to_point: { target: "point", options: ["forwards", ...FB_SPEEDS, "early_exit"], title: "Move to a point" },
-  move_distance: { target: "distance", options: ["forwards", ...FB_SPEEDS, "early_exit"], title: "Move a distance" },
-  turn_to_heading: { target: "heading", options: ["direction", ...FB_SPEEDS], title: "Turn to a heading" },
-  turn_to_point: { target: "point", options: ["direction", ...FB_SPEEDS, "offset"], title: "Turn to face a point" },
-  swing_to_heading: { target: "heading", options: ["direction", ...FB_SPEEDS], swing: true, title: "Swing to a heading" },
-  move_arc: { target: "arc_to", options: ["forwards", ...FB_SPEEDS], title: "Arc to a point" },
-  move_boomerang: { target: "pose", options: ["forwards", ...FB_SPEEDS, "heading_tolerance", "lead", "lead_decay"], title: "Boomerang to a pose" },
+// (their options are the routine's own, from FBLib's headers: the plan reads those it draws
+// with, which drawnStep writes in)
+const FBLIB_MOTION_INFO: Record<(typeof FBLIB_MOTIONS)[number], Omit<MotionInfo, "call">> = {
+  move_to_point: { target: "point", options: [], title: "Move to a point" },
+  move_distance: { target: "distance", options: [], title: "Move a distance" },
+  turn_to_heading: { target: "heading", options: [], title: "Turn to a heading" },
+  turn_to_point: { target: "point", options: [], title: "Turn to face a point" },
+  swing_to_heading: { target: "heading", options: [], swing: true, title: "Swing to a heading" },
+  move_arc: { target: "arc_to", options: [], title: "Arc to a point" },
+  move_boomerang: { target: "pose", options: [], title: "Boomerang to a pose" },
   // a smooth path through points, which FBLib makes from where the robot is when the motion
   // starts, and follows with RAMSETE
-  move_through: {
-    target: "path",
-    options: ["b_bar", "zeta", ...FB_SPEEDS, "heading_tolerance", "lookahead", "velocity_profile", "max_accel", "settle_push", "approach", "end_heading"],
-    title: "Path through points",
-    words: ["RAMSETE"],
-  },
+  move_through: { target: "path", options: [], title: "Path through points" },
 };
 
 /** A library's name, as people write it. */
 export const LIBRARY_TITLE: Record<Library, string> = { lemlib: "LemLib", fblib: "FBLib" };
 
-/** The steps (by index) with an error among `issues`. */
-function brokenSteps(issues: readonly { severity: string; location: string }[]): Set<number> {
-  const found = issues.filter((i) => i.severity === "error").map((i) => /^steps\[(\d+)\]/.exec(i.location)?.[1]);
-  return new Set(found.filter((k): k is string => k !== undefined).map(Number));
-}
-
-/** What switching a route's library says: whose motions its steps are now, and which steps
- * that read before don't now (one the new library has no such motion or option for). With no
- * check of the text before (`before` null: it hadn't come back), the steps with errors now,
- * not said to be the switch's. */
-export function librarySwitched(before: readonly { severity: string; location: string }[] | null, after: readonly { severity: string; location: string }[], from: Library, to: Library): string {
-  const was = brokenSteps(before ?? []);
-  const broken = [...brokenSteps(after)].filter((k) => !was.has(k)).sort((a, b) => a - b);
-  const said = `Its steps are ${LIBRARY_TITLE[to]}'s motions now.`;
-  if (!broken.length) return said;
-  const numbers = broken.map((k) => String(k + 1));
-  const many = numbers.length > 1;
-  const steps = many ? `Steps ${numbers.slice(0, -1).join(", ")} and ${numbers.at(-1)}` : `Step ${numbers[0]}`;
-  if (before === null) return `${said} ${steps} ${many ? "have errors" : "has an error"} now (each says why): Undo switches back.`;
-  return `${said} ${steps} ${many ? "are" : "is"} an error${many ? " each" : ""}: ${LIBRARY_TITLE[from]}'s, with no such motion or option in ${LIBRARY_TITLE[to]}. Change ${many ? "them" : "it"}, or Undo.`;
-}
-
 const camel = (kind: string) => kind.replace(/_([a-z])/g, (_, letter: string) => letter.toUpperCase());
 
-/** `library`'s motions, in the order they're offered. */
-export function motionsOf(library: Library = "lemlib"): readonly Motion[] {
-  return library === "fblib" ? FBLIB_MOTIONS : MOTIONS;
+/** A route's motions, in the order they're offered: LemLib's, then vexsim's own. */
+export function motionsOf(): readonly Motion[] {
+  return MOTIONS;
 }
 
 /** What `kind` is among `library`'s motions; null if it isn't one of them. */
@@ -106,32 +82,10 @@ export function infoOf(step: Pick<RouteStepData, "kind" | "library">): MotionInf
   return motionInfo(step.kind, step.library ?? "lemlib");
 }
 
-/** FBLib's defaults for its options (a tolerance is its motion's own: see `optionDefault`). */
-export const FBLIB_OPTION_DEFAULTS: Record<string, number | boolean | string> = {
-  forwards: true,
-  direction: "shortest",
-  b_bar: 2,
-  zeta: 0.7,
-  max_speed: 127,
-  min_speed: 0,
-  heading_tolerance: 2,
-  lookahead: 2,
-  velocity_profile: true,
-  max_accel: 100,
-  settle_push: 100,
-  approach: 12,
-  early_exit: 0,
-  lead: 0.5,
-  lead_decay: 0,
-  offset: 0,
-  async: false,
-};
-
-/** What an option a step leaves out is: its library's default. */
-export function optionDefault(step: Pick<RouteStepData, "kind" | "library">, name: string): number | boolean | string {
-  if (step.library !== "fblib") return OPTION_DEFAULTS[name];
-  if (name === "tolerance") return step.kind.startsWith("turn") || step.kind.startsWith("swing") ? 2 : 1; // degrees, or inches
-  return FBLIB_OPTION_DEFAULTS[name];
+/** What an option a step leaves out is: LemLib's default. (An FBLib routine's drawn step
+ * has those the plan reads written in, from its params struct: routine.ts's drawnStep.) */
+export function optionDefault(name: string): number | boolean | string {
+  return OPTION_DEFAULTS[name];
 }
 
 /** LemLib's defaults for the options (as its params structs have them). */
@@ -261,7 +215,7 @@ export function plan(
 }
 
 function option(step: RouteStepData, name: string): number | boolean | string {
-  return step.options[name] ?? optionDefault(step, name);
+  return step.options[name] ?? optionDefault(name);
 }
 
 /** One step from `at`: where it ends and the way there. */
@@ -328,7 +282,7 @@ function planFblib(at: LemPose, step: RouteStepData, track: number): Omit<Planne
     }
     case "turn_to_point": {
       const away = Math.hypot(a - at[0], b - at[1]) < NEAR;
-      return { pose: [at[0], at[1], away ? at[2] : wrap360(bearing(here, [a, b]) + Number(option(step, "offset")))], path: [], known: true };
+      return { pose: [at[0], at[1], away ? at[2] : wrap360(bearing(here, [a, b]) + Number(step.options.offset ?? 0))], path: [], known: true };
     }
     case "move_arc": {
       const chord = Math.hypot(a - at[0], b - at[1]);
@@ -573,16 +527,7 @@ export function describe(step: RouteStepData): string {
   if (opt.max_velocity !== undefined) extras.push(`max ${opt.max_velocity} in/s`);
   if (opt.max_accel !== undefined) extras.push(`accel ${opt.max_accel} in/s²`);
   if (opt.end_heading !== undefined) extras.push(`ends facing ${opt.end_heading}°`);
-  const fblib = step.library === "fblib";
-  if (opt.tolerance !== undefined) extras.push(`within ${opt.tolerance}${step.kind.startsWith("turn") || step.kind.startsWith("swing") ? "°" : " in"}`);
-  if (opt.heading_tolerance !== undefined) extras.push(`heading within ${opt.heading_tolerance}°`);
-  if (opt.lead_decay !== undefined) extras.push(`lead decay ${opt.lead_decay}`);
-  if (opt.b_bar !== undefined) extras.push(`b̄ ${opt.b_bar}`);
-  if (opt.zeta !== undefined) extras.push(`ζ ${opt.zeta}`);
-  if (opt.lookahead !== undefined) extras.push(`looks ${opt.lookahead} in ahead`);
-  if (opt.velocity_profile === false) extras.push("no speed profile");
-  if (opt.settle_push !== undefined) extras.push(opt.settle_push === 0 ? "no push at rest" : `pushes ${opt.settle_push} a second at rest`);
-  if (opt.approach !== undefined) extras.push(opt.approach === 0 ? "no approach" : `approach ${opt.approach} in`);
+  const fblib = step.library === "fblib"; // (a routine's step, as it's drawn)
   if (opt.offset !== undefined && opt.offset !== 0) extras.push(opt.offset === 180 ? "its back to it" : `${opt.offset}° clockwise of it`);
   // a motion goes on at once (LemLib's way) or waits (FBLib's): said where it's the other
   if (infoOf(step)) {

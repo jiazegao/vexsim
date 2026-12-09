@@ -230,12 +230,15 @@ test("lists a run's motions as it makes them, offers the program's settings as a
   await expect(sweeps.getByTestId("sweep-steps-full").locator("tbody tr")).toHaveCount(18);
 });
 
-test("runs FBLib's sample route live from the run bar's routes: built with FBLib's runner, each step to its end", async ({ page }) => {
+test("runs FBLib's sample routine live from the run bar by its name, each step to its end", async ({ page }) => {
   test.setTimeout(BUILD + 180_000);
-  // the run bar: FBLib's project, then its route from the Routine list's routes
+  // the run bar: FBLib's project, then its routine by the name it's registered under (the
+  // template has no routes/ now: its sample is robot::left2Pin, in its auton file)
   await page.getByTestId("program").selectOption(".");
-  await page.getByTestId("routine").selectOption("route:routes/left_2_pin.yaml");
-  await expect(page.getByTestId("robot")).toHaveValue("sim/robot.yaml");
+  await expect(page.getByTestId("routine").locator("optgroup")).toHaveCount(0);
+  await page.getByTestId("routine").selectOption({ label: "Left 2 pin" });
+  await page.getByTestId("robot").selectOption("sim/robot.yaml");
+  await page.getByTestId("field-select").selectOption("sim/field.yaml");
   await page.getByTestId("run").click();
   await expect(page.getByTestId("status")).toHaveText("Running", { timeout: BUILD });
   // each step as it ends: FBLib's motions in its own words, the team's functions done

@@ -159,15 +159,15 @@ def add_routes(app: FastAPI, server: UIServer) -> None:
             }
             x, y, heading = request.start
             start = (x, y, (90.0 - heading) % 360.0)  # LemLib's theta
-            # its motions: the library asked for, one the project holds; else LemLib's, or
-            # FBLib's in a project that holds FBLib and not LemLib
+            # LemLib's motions (a project that holds FBLib made a routine, above)
             held = project_libraries(project)
-            if request.library is not None and request.library not in held:
-                title = routes.LIBRARIES[request.library].title
-                theirs = " and ".join(routes.LIBRARIES[k].title for k in held) or "neither"
-                raise ValueError(f"{request.project} holds no {title} (it has {theirs})")
-            library = request.library or next(iter(held), routes.LEMLIB.key)
-            text = routes.new_route_text(name, relative["robot"], relative["field"], start, library)
+            if request.library == "fblib":
+                theirs = " and ".join(k.replace("lemlib", "LemLib") for k in held) or "neither"
+                raise ValueError(f"{request.project} holds no FBLib (it has {theirs})")
+            if "lemlib" not in held:
+                theirs = " and ".join(k.replace("fblib", "FBLib") for k in held) or "neither"
+                raise ValueError(f"{request.project} holds no LemLib (it has {theirs})")
+            text = routes.new_route_text(name, relative["robot"], relative["field"], start)
             folder.mkdir(exist_ok=True)
             with open(file, "x", encoding="utf-8", newline="\n") as out:
                 out.write(text)

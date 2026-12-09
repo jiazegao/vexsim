@@ -18,7 +18,7 @@ export interface RunRow {
   took: string;
   robot: string; // where the robot really was: x, y, θ
   library: string; // where its library's odometry put it
-  plan: string; // where the library's own plan ended it (an FBLib route's); "" without a plan
+  plan: string; // where the library's own plan ended it (an FBLib routine's); "" without a plan
   how: string; // the library's word for it, "used up its timeout", "done", "didn't end"...
   short: boolean; // it gave up, or the run ended before it did
 }
@@ -68,7 +68,7 @@ export function runSummary(run: RouteRun): string {
   return `Simulated: done ${ends.toFixed(2)} s into the ${run.period_s} s autonomous period${ends > run.period_s ? " (too long!)" : ""}`;
 }
 
-/** What the library's own plan says, under the table (an FBLib route's: its dry run). */
+/** What the library's own plan says, under the table (an FBLib routine's: its dry run). */
 export function planText(run: RouteRun, library: Library): string {
   const plan = run.plan;
   if (!plan) return "";

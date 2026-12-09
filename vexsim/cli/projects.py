@@ -187,7 +187,7 @@ def cmd_route(args: argparse.Namespace) -> int:
             else ""
         )
     )
-    # (an FBLib route has FBLib's own plan of it too: its dry run of the steps)
+    # (an FBLib routine has FBLib's own plan of it too: its dry run of the steps)
     plan = result.get("plan")
     planned = {s["number"]: s for s in plan["steps"]} if plan else {}
     library = route.motions.title
@@ -305,8 +305,10 @@ def add_projects(sub) -> None:
             "A route is a YAML file in a PROS project's routes/ folder: a start pose and steps "
             "(LemLib motions, pauses and calls of the team's functions), run in the project's "
             "own autonomous() without changing the project. check reads and checks it; run "
-            "runs it headless and prints where each step ended; export writes a project's "
-            "routes into it as C++ routines."
+            "runs it headless and prints where each step ended; export writes a LemLib "
+            "project's routes into it as C++ routines. A project that holds FBLib has its "
+            "routines in its C++: check and run take the project and a routine's name, and "
+            "convert writes an FBLib route from before that (library: fblib) there as one."
         ),
     )
     actions = p.add_subparsers(dest="action", required=True)
@@ -360,7 +362,7 @@ def add_projects(sub) -> None:
     convert.set_defaults(func=cmd_route_convert)
     export = actions.add_parser(
         "export",
-        help="write a project's routes into it as routines (src/vexsim_autons.cpp)",
+        help="write a LemLib project's routes into it as routines (src/vexsim_autons.cpp)",
         description=(
             "Write each of a PROS project's routes as a C++ routine into src/vexsim_autons.cpp "
             "(rewritten whole each time) and declare them in include/custom/auton.hpp, between "

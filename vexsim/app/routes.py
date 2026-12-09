@@ -32,26 +32,11 @@ its arguments by parameter name.
   - {ramsete: [[24, 24], [48, 0]], timeout: 3000, end_heading: 90, max_velocity: 50}
 ```
 
-A route says which motion library its steps are (``library``, LemLib if it doesn't say):
-LemLib's motions take a LemLib project, and FBLib's (``library: fblib``) one that holds FBLib
-(its Chassis in include/FBLib). FBLib's are its own (``FBLIB.motions``): a call waits for its
-motion unless it says ``async: true``, a turn takes ``shortest`` for LemLib's ``auto``, and
-tolerances are options.
-
-```yaml
-library: fblib
-steps:
-  - {move_to_point: [24, 0], timeout: 1500, max_speed: 80}
-  - {turn_to_point: [24, 24], timeout: 800, offset: 180}     # its back to the point
-  - {move_distance: -6, timeout: 800}
-  - {move_arc: [48, 24, 18], timeout: 2000}                  # to (48, 24), radius 18 in
-  - {move_boomerang: [0, 48, 270], timeout: 2500, lead: 0.4}
-  - {move_through: [[24, 60], [48, 48]], timeout: 3000, max_speed: 90}   # a path through them
-```
-
-A ``move_through`` step names the points its path goes through. FBLib makes the path when
-the motion starts, from where the robot is then (``Chassis::moveThrough``), and follows it
-with RAMSETE: the route's run and its exported routine make the same call.
+A route's motions are LemLib's. In a project that holds FBLib a routine is C++, read into
+this same model from its project's auton file (app/cppread.py: a ``Route`` whose steps carry
+FBLib's API as its headers declare it) and run by its name (``run_routine``). A route that
+says ``library: fblib`` is one from before that: reading it says so, and vexsim route
+convert writes it into its project as a routine (app/autons.py's ``convert``).
 
 ``read_route`` reads a route's data, each problem at its place (a dotted location, as
 configs have them: ``steps[2].timeout``); ``check_route`` checks it against its project,
@@ -193,74 +178,6 @@ MOTIONS: dict[str, Motion] = {
     ),
 }
 PAUSES = ("wait", "wait_until", "wait_until_done")
-# FBLib's (github.com/jiazegao/FBLib), a route's with ``library: fblib``: its options in the
-# order its params structs declare them, and its motions. Speeds are its drive commands (0 to
-# 127), a tolerance is inches for a move and degrees for a turn, and a turn_to_point's offset
-# is degrees clockwise of the point (180: its back to it). A path's (moveThrough's, which
-# follows it with RAMSETE): how hard it steers back onto the path (b_bar) and how damped
-# (zeta), how far ahead along the path its reference is (lookahead, in), whether its speed is
-# profiled along the path and how fast that speeds up, slows down and corners (max_accel,
-# in/s^2), how fast its output grows while the robot sits short of where it should be
-# (settle_push, motor units a second), how much of the path's end is steered with the angular
-# PID at the path ahead (approach, in; 0: RAMSETE's steering to the end), and the heading the
-# path ends at.
-FBLIB_OPTIONS: dict[str, Option] = {
-    "forwards": Option("forwards", "bool", True),
-    "direction": Option("direction", "direction", "shortest"),
-    "b_bar": Option("bBar", "positive", 2),
-    "zeta": Option("zeta", "ratio", 0.7),
-    "max_speed": Option("maxSpeed", "speed", 127),
-    "min_speed": Option("minSpeed", "speed", 0),
-    "tolerance": Option("targetTolerance", "positive", None),
-    "heading_tolerance": Option("headingTolerance", "positive", 2),
-    "lookahead": Option("lookaheadDist", "positive", 2),
-    "velocity_profile": Option("useVelocityProfile", "bool", True),
-    "max_accel": Option("maxAccel", "positive", 100),
-    "settle_push": Option("settlePush", "number", 100),
-    "approach": Option("approachDist", "number", 12),
-    "early_exit": Option("earlyExitRange", "number", 0),
-    "lead": Option("lead", "number", 0.5),
-    "lead_decay": Option("leadDecay", "number", 0),
-    "offset": Option("offset", "angle", 0),
-    "end_heading": Option("endHeading", "angle", None, second=True),
-}
-_FB_SPEEDS = ("max_speed", "min_speed", "tolerance")
-FBLIB_MOTIONS: dict[str, Motion] = {
-    "move_to_point": Motion(
-        "moveToPoint", ("x", "y"), ("forwards", *_FB_SPEEDS, "early_exit"),
-        params="MoveToPointParams",
-    ),
-    "move_distance": Motion(
-        "moveDistance", ("inches",), ("forwards", *_FB_SPEEDS, "early_exit"),
-        params="MoveDistanceParams",
-    ),
-    "turn_to_heading": Motion(
-        "turnToHeading", ("theta",), ("direction", *_FB_SPEEDS), params="TurntoHeadingParams"
-    ),
-    "turn_to_point": Motion(
-        "turnToPoint", ("x", "y"), ("direction", *_FB_SPEEDS, "offset"),
-        params="TurnToPointParams",
-    ),
-    "swing_to_heading": Motion(
-        "swingToHeading", ("theta",), ("direction", *_FB_SPEEDS), swing=True, params="SwingParams"
-    ),
-    "move_arc": Motion(
-        "moveArc", ("x", "y", "radius"), ("forwards", *_FB_SPEEDS), params="ArcParams"
-    ),
-    "move_boomerang": Motion(
-        "moveBoomerang", ("x", "y", "theta"),
-        ("forwards", *_FB_SPEEDS, "heading_tolerance", "lead", "lead_decay"),
-        params="BoomerangParams",
-    ),
-    # along a smooth path through points ([[x, y], ...], kept as x1, y1, x2, y2...), which
-    # FBLib makes from where the robot is when the motion starts, and follows with RAMSETE
-    "move_through": Motion(
-        "moveThrough", ("points",),
-        ("b_bar", "zeta", *_FB_SPEEDS, "heading_tolerance", "lookahead", "velocity_profile",
-         "max_accel", "settle_push", "approach", "end_heading"),
-        params="RAMSETEParams",
-    ),
-}  # fmt: skip
 
 
 @dataclass(frozen=True)
@@ -281,11 +198,25 @@ class Library:
 
 
 LEMLIB = Library("lemlib", "LemLib", MOTIONS, OPTIONS, DIRECTIONS, SIDES, True)
+# FBLib's key and words. Its motions are a routine's own, read from its project's headers
+# (app/cppread.py): an FBLib routine is C++, not a route. A route that says library: fblib is
+# one made before that, which vexsim route convert writes into its project as a routine
+# (app/fblibroutes.py has what it was).
 FBLIB = Library(
-    "fblib", "FBLib", FBLIB_MOTIONS, FBLIB_OPTIONS,
+    "fblib", "FBLib", {}, {},
     {"cw": "CW", "ccw": "CCW", "shortest": "SHORTEST"}, {"left": "Left", "right": "Right"}, False,
 )  # fmt: skip
-LIBRARIES: dict[str, Library] = {LEMLIB.key: LEMLIB, FBLIB.key: FBLIB}
+LIBRARIES: dict[str, Library] = {LEMLIB.key: LEMLIB}  # the libraries a route's steps can be
+CONVERT = (
+    "an FBLib route: FBLib's routines are C++ in their project's auton file now, so vexsim "
+    "doesn't run this one. vexsim route convert writes it there as a routine (this file stays "
+    "as it is)"
+)
+# a routine's options by a YAML route's names, for code that reads both (FBLib's field names)
+_FIELDS = {
+    "min_speed": "minSpeed", "early_exit": "earlyExitRange", "end_heading": "endHeading",
+    "tolerance": "targetTolerance", "offset": "offset", "max_speed": "maxSpeed",
+}  # fmt: skip
 INVALID = "invalid"  # a step that doesn't read (the editor's routes keep its place)
 _FUNCTION = re.compile(r"(?:[A-Za-z_]\w*::)*[A-Za-z_]\w*")  # a function's name, with namespaces
 KINDS = (*MOTIONS, *PAUSES, "call")  # LemLib's
@@ -327,7 +258,7 @@ class Step:
 
     @property
     def motions(self) -> Library:
-        return self.lib or LIBRARIES[self.library]
+        return self.lib or LIBRARIES.get(self.library, LEMLIB)
 
     @property
     def motion(self) -> Motion | None:
@@ -346,8 +277,7 @@ class Step:
         it: as a route does, or by FBLib's field (``minSpeed``)."""
         if self.lib is None:
             return self.option(yaml_name, default)
-        option = FBLIB_OPTIONS.get(yaml_name)
-        return self.option(option.field if option else yaml_name, default)
+        return self.option(_FIELDS.get(yaml_name, yaml_name), default)
 
     @property
     def points(self) -> list[tuple[float, float]]:
@@ -373,7 +303,7 @@ class Route:
 
     @property
     def motions(self) -> Library:
-        return self.lib or LIBRARIES[self.library]
+        return self.lib or LIBRARIES.get(self.library, LEMLIB)
 
     @property
     def own_motions(self) -> bool:
@@ -449,11 +379,19 @@ class _Reader:
 
 
 def read_route(
-    data: Any, default_name: str = "", *, partial: bool = False
+    data: Any,
+    default_name: str = "",
+    *,
+    partial: bool = False,
+    libraries: Mapping[str, Library] | None = None,
 ) -> tuple[Route | None, list[ConfigIssue]]:
     """A route from its YAML data, and the problems with it (an error leaves it None).
     ``partial``: for the editor, a route even when some steps don't read, each of those an
-    ``invalid`` step in its place (None only when its name, start or paths don't read)."""
+    ``invalid`` step in its place (None only when its name, start or paths don't read). An
+    FBLib route (``library: fblib``) is an error that says to convert it, unless
+    ``libraries`` (the motion libraries a route can be: LemLib's) has FBLib's routes'
+    (app/fblibroutes.py, which vexsim route convert reads them with)."""
+    libraries = LIBRARIES if libraries is None else libraries
     reader = _Reader()
     if not isinstance(data, Mapping):
         reader.error("", "the top level of the file must be a mapping of keys")
@@ -468,9 +406,13 @@ def read_route(
     if not isinstance(name, str) or not name.strip():
         reader.error("name", "must be the route's name")
     library = data.get("library", LEMLIB.key)
-    if not isinstance(library, str) or library not in LIBRARIES:
-        reader.error("library", "must be the motion library: " + " or ".join(LIBRARIES))
+    if library == FBLIB.key and library not in libraries:
+        reader.error("library", CONVERT)
+        return None, reader.issues
+    if not isinstance(library, str) or library not in libraries:
+        reader.error("library", "must be the motion library: " + " or ".join(libraries))
         library = LEMLIB.key
+    own = None if library == LEMLIB.key else libraries[library]  # (its steps carry it)
     paths = {}
     for key in ("robot", "field"):
         value = data.get(key)
@@ -501,9 +443,9 @@ def read_route(
         reader.error("steps", "must be a list of steps")
         raw = []
     for k, item in enumerate(raw):
-        step = _read_step(reader, item, f"steps[{k}]", LIBRARIES[library])
+        step = _read_step(reader, item, f"steps[{k}]", libraries[library], libraries)
         if step is not None:
-            steps.append(step)
+            steps.append(step if own is None else dataclasses.replace(step, lib=own))
         elif partial:
             steps.append(Step(INVALID, library=library))
     errors = [i for i in reader.issues if i.severity == "error"]
@@ -514,7 +456,7 @@ def read_route(
     route = Route(
         name=name.strip(), start=start, robot=paths["robot"], field=paths["field"],
         functions=tuple(functions), steps=steps, version=version, drive=drive,
-        library=library,
+        library=library, lib=own,
     )  # fmt: skip
     return route, reader.issues
 
@@ -551,7 +493,13 @@ def _unknown(key: Any, known: tuple[str, ...]) -> str:
     return message + (f" (did you mean {close[0]!r}?)" if close else "")
 
 
-def _read_step(reader: _Reader, item: Any, where: str, library: Library = LEMLIB) -> Step | None:
+def _read_step(
+    reader: _Reader,
+    item: Any,
+    where: str,
+    library: Library = LEMLIB,
+    libraries: Mapping[str, Library] = LIBRARIES,
+) -> Step | None:
     lib = library.key
     if item == "wait_until_done":
         return Step("wait_until_done", library=lib)
@@ -564,7 +512,7 @@ def _read_step(reader: _Reader, item: Any, where: str, library: Library = LEMLIB
         if kinds:
             message = "has more than one of " + ", ".join(kinds)
         else:  # another library's motion?
-            other = [o for o in LIBRARIES.values() if any(k in o.motions for k in item)]
+            other = [o for o in libraries.values() if any(k in o.motions for k in item)]
             if other:
                 theirs = next(k for k in item if k in other[0].motions)
                 message = (
@@ -739,7 +687,7 @@ class CheckedRoute:
 def check_route(route: Route, path: str | os.PathLike[str]) -> CheckedRoute:
     """``route`` (from the file ``path``) against its project, robot, field and functions."""
     from vexsim.bridge.functions import find_functions
-    from vexsim.bridge.runner import find_chassis, library_missing, step_missing
+    from vexsim.bridge.runner import find_chassis, library_missing
 
     path = Path(path)
     checked = CheckedRoute(route, [])
@@ -765,10 +713,6 @@ def check_route(route: Route, path: str | os.PathLike[str]) -> CheckedRoute:
         chassis = find_chassis(project, route.library)
         if isinstance(chassis, str):
             error("", chassis)
-        for k, step in enumerate(route.steps):  # a step its library is too old for
-            why = step_missing(project, route.library, step.kind)
-            if why:
-                error(f"steps[{k}].{step.kind}", why)
         inside = []
         for k, header in enumerate(route.functions):
             target = (project / header).resolve()
@@ -980,9 +924,15 @@ def check_text(text: str, path: str | os.PathLike[str]) -> tuple[CheckedRoute, l
     return checked, located
 
 
-def load_route(path: str | os.PathLike[str], text: str | None = None) -> CheckedRoute:
+def load_route(
+    path: str | os.PathLike[str],
+    text: str | None = None,
+    *,
+    libraries: Mapping[str, Library] | None = None,
+) -> CheckedRoute:
     """A route's file read and checked (a missing or unreadable file is an error); with
-    ``text``, that text as the file at ``path`` (the editor's, not saved yet)."""
+    ``text``, that text as the file at ``path`` (the editor's, not saved yet). ``libraries``:
+    as ``read_route``'s."""
     import yaml
 
     from vexsim.config.issues import ConfigError
@@ -995,7 +945,7 @@ def load_route(path: str | os.PathLike[str], text: str | None = None) -> Checked
         return CheckedRoute(None, exc.issues)
     except yaml.YAMLError as exc:
         return CheckedRoute(None, [ConfigIssue("error", "", f"invalid YAML: {exc}")])
-    route, issues = read_route(data, path.stem)
+    route, issues = read_route(data, path.stem, libraries=libraries)
     if route is None:
         return CheckedRoute(None, issues)
     checked = check_route(route, path)
@@ -1114,8 +1064,9 @@ def run_route(
     """Run a route headless until each step it started has ended (or the autonomous period
     is over), and say where each step ended: where the robot really was, and where its
     library thought it was (LemLib's convention), when (seconds into the autonomous period),
-    and whether a motion used up its timeout; and the path the robot drove. An FBLib route
-    is planned first (``plan_route``: FBLib's own dry run of it), which is its ``plan``.
+    and whether a motion used up its timeout; and the path the robot drove. (An FBLib
+    routine, run by ``run_routine``, is planned first: FBLib's own dry run of it, its
+    ``plan``.)
     ``path`` is relative to ``root``; ``text``: the route as the editor has it, not saved
     yet."""
     from vexsim.app.runspec import RunSpec, check, route_defaults
@@ -1252,10 +1203,11 @@ def _run_prepared(prepared, log, max_seconds: float) -> dict:
 
 
 def plan_route(prepared, executable, max_seconds: float = 30.0) -> dict:
-    """An FBLib route as FBLib itself plans it: its dry run of the steps (what its selector
-    previews a routine with: its controllers on an ideal drive, in no time), run by the
-    route's runner in the robot's own program (bridge/cpp/route/fblib.cpp). Where each step
-    ended in it, how long its motions took and how the last of them ended, and the path."""
+    """An FBLib routine as FBLib itself plans it: its dry run of the routine (what its
+    selector previews a routine with: its controllers on an ideal drive, in no time), run by
+    the routine runner in the robot's own program (bridge/cpp/route/routine.cpp). Where each
+    step ended in it, how long its motions took and how the last of them ended, and the
+    path."""
     from vexsim.app.runspec import program_factory, simulation_factory
     from vexsim.bridge.host import HostError
 
@@ -1506,10 +1458,9 @@ def new_route_text(
     robot: str | None,
     field: str | None,
     start: tuple[float, float, float],
-    library: str = LEMLIB.key,
 ) -> str:
-    """A new route's YAML: no steps yet. ``robot`` and ``field`` are relative to the route's
-    file; ``start`` is LemLib's x, y, theta; ``library``: whose motions its steps will be."""
+    """A new route's YAML (LemLib's motions): no steps yet. ``robot`` and ``field`` are
+    relative to the route's file; ``start`` is LemLib's x, y, theta."""
     words = [_text(round(v, 2)) for v in start]
     lines = [
         "# An autonomous route, for vexsim (its README: Autonomous routes). Numbers are",
@@ -1517,24 +1468,16 @@ def new_route_text(
         f"version: {VERSION}",
         f"name: {json_word(name)}",
     ]
-    if library != LEMLIB.key:
-        lines.append(f"library: {library}   # its motions are {LIBRARIES[library].title}'s")
     if robot:
         lines.append(f"robot: {json_word(robot)}   # relative to this file")
     if field:
         lines.append(f"field: {json_word(field)}")
     lines += [
-        f"start: [{', '.join(words)}]   # {_SET_POSE[library]}",
+        f"start: [{', '.join(words)}]   # chassis.setPose(x, y, theta)",
         "functions: []   # headers whose functions steps can call",
         "steps: []",
     ]
     return "\n".join(lines) + "\n"
-
-
-_SET_POSE = {
-    LEMLIB.key: "chassis.setPose(x, y, theta)",
-    FBLIB.key: "chassis.setPose({x, y, vexToStdRad(theta)})",
-}
 
 
 def json_word(text: str) -> str:
@@ -1695,6 +1638,8 @@ def mirror_text(text: str, path: str | os.PathLike[str], axis: str) -> tuple[str
 
     checked = load_route(path, text)
     if checked.route is None:
+        if any(i.message == CONVERT for i in checked.errors):
+            raise ValueError(CONVERT)
         raise ValueError("the route doesn't read: fix it before mirroring it")
     changes, notes = mirror_changes(checked.route, checked.functions, axis)
     changes.append(Change("set", "name", f"{checked.route.name} (mirrored)"))

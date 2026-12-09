@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { formatPlace, parsePlace } from "../src/address";
-import type { FblibApiInfo, FblibMotionInfo, RouteData, RouteFunctionInfo, RouteStepData } from "../src/protocol";
+import type { FblibApiInfo, FblibFieldInfo, FblibMotionInfo, RouteData, RouteFunctionInfo, RouteStepData } from "../src/protocol";
 import { plan } from "../src/route";
 import {
   callDropEdits,
@@ -103,6 +103,21 @@ describe("an FBLib routine's editor", () => {
       [24, 0, 90],
       [24, 0, 180],
     ]);
+  });
+
+  it("draws a step with its params struct's defaults where it writes none, as FBLib's headers give them", () => {
+    const field = (name: string, value: number | boolean | string | null, hidden = false): FblibFieldInfo => ({ key: name, struct: "BoomerangParams", name, type: "float", kind: "number", default: value, default_text: String(value), help: "", hidden, enum: null });
+    const boomerang = { ...motion("moveBoomerang", "move", "pose"), fields: [field("forwards", true), field("lead", 0.5), field("leadDecay", 0), field("maxSpeed", 127)] };
+    const turn = { ...motion("turnToPoint", "turn", "point"), fields: [field("direction", "SHORTEST"), field("offset", 0)] };
+    const api: FblibApiInfo = { ...API, motions: [boomerang, turn] };
+    expect(drawnStep(step("moveBoomerang", [24, 24, 0]), api).options).toEqual({ forwards: true, lead: 0.5 }); // (those the plan reads)
+    expect(drawnStep(step("moveBoomerang", [24, 24, 0], { options: { lead: 0.2 } }), api).options).toEqual({ forwards: true, lead: 0.2 });
+    expect(drawnStep(step("turnToPoint", [0, 24]), api).options).toEqual({ direction: "shortest", offset: 0 });
+    // a boomerang is drawn with its own lead, not LemLib's move to a pose's (0.6)
+    const route: RouteData = { name: "Left", library: "fblib", start: [0, 0, 90], robot: null, field: null, functions: [], steps: [step("moveBoomerang", [24, 24, 0])] };
+    const ours = plan(drawnRoute(route, api), [], 12)[0].path;
+    const lemlibs = plan(drawnRoute(route, { ...api, motions: [{ ...boomerang, fields: [] }] }), [], 12)[0].path;
+    expect(ours).not.toEqual(lemlibs);
   });
 
   it("drops a drag where the routine writes its motion, by its own method name", () => {

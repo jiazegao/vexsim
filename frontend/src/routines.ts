@@ -3,7 +3,7 @@
 // declares that isn't a routine, with why.
 
 import { lemlibTheta } from "./pose";
-import type { RoutineInfo } from "./protocol";
+import type { RoutineInfo, WorkspaceItem } from "./protocol";
 
 /** A number as `vexsim routines` prints it (Python's :g): no trailing zeros. */
 export function plain(value: number): string {
@@ -33,6 +33,15 @@ export function routineTitle(routine: RoutineInfo): string {
 /** The project a route is of: its file is in the project's routes/ folder. */
 export function routeProject(route: string): string {
   return route.split("/").slice(0, -2).join("/") || ".";
+}
+
+/** Whether *Export routes…* has something to write for `project`: a route of its own (a YAML
+ * file, not one of an FBLib project's routines), and LemLib to write it with. A project that
+ * holds FBLib alone has its routines in its C++ already: there's nothing to export. */
+export function exportsRoutes(project: WorkspaceItem, items: readonly WorkspaceItem[]): boolean {
+  const libraries = project.libraries ?? [];
+  if (libraries.includes("fblib") && !libraries.includes("lemlib")) return false;
+  return items.some((item) => item.kind === "route" && !item.routine && routeProject(item.path) === project.path);
 }
 
 /** Of the routes with changes not saved (workspace paths), the project's, as it names them
