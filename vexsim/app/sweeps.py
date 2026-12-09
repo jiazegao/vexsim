@@ -467,23 +467,27 @@ def run_sweep(params: dict, report: Report) -> dict:
         f"{sweep.name}: {_count(runs, 'run')} x {_count(combos, 'variation')} x "
         f"{_count(sweep.seeds, 'seed')} = {_count(len(trials), 'trial')}"
     )
-    executables: dict[str, str] = {}  # the PROS projects, built once
-    checked: set[tuple] = set()
+    # The PROS projects, built once each; an FBLib routine run by its name is built once for
+    # each routine (a routine build: bridge/build.py), a routine of the auton header's switch
+    # isn't (the project's one build picks it)
+    executables: dict[tuple[str | None, str | None], str] = {}
+    built: dict[tuple, tuple[str | None, str | None]] = {}  # each trial's build, by what it runs
     for trial in trials:
         spec = trial.spec
-        key = (spec.robot, spec.field, spec.program, spec.input)
-        if key in checked:
+        key = (spec.robot, spec.field, spec.program, spec.input, spec.routine)
+        if key in built:
             continue
-        checked.add(key)
         try:
             prepared = check(spec, root)
         except RunError as exc:
             problems = "; ".join(f"{i.location}: {i.message}" for i in exc.issues[:3])
             detail = f": {problems}" if problems else ""
             raise SweepError(f"{trial.run}: {exc.message}{detail}") from None
-        if prepared.project is not None and spec.program not in executables:
-            report(f"Building {spec.program}")
-            executables[spec.program] = str(build(prepared, log=report))
+        by_name = prepared.fblib_routine is not None
+        built[key] = (spec.program, spec.routine if by_name else None)
+        if prepared.project is not None and built[key] not in executables:
+            report(f"Building {spec.program}" + (f" for {spec.routine}" if by_name else ""))
+            executables[built[key]] = str(build(prepared, log=report))
     store = Path(params["results"])
     result_id, folder = results.new_result(store)
     try:
@@ -492,10 +496,11 @@ def run_sweep(params: dict, report: Report) -> dict:
         report(f"Running {_count(len(trials), 'trial')} on {_count(workers, 'worker')}")
         report.progress(0, len(trials))
         rows: list[dict | None] = [None] * len(trials)
-        jobs = [
-            (t.index, t.spec.model_dump(), str(root), executables.get(t.spec.program or ""))
-            for t in trials
-        ]
+        jobs = []
+        for t in trials:
+            spec = t.spec
+            which = built[(spec.robot, spec.field, spec.program, spec.input, spec.routine)]
+            jobs.append((t.index, spec.model_dump(), str(root), executables.get(which)))
         with process_pool(workers) as pool:
             futures = [pool.submit(_run_trial, (*job, sweep.max_seconds)) for job in jobs]
             for done, future in enumerate(as_completed(futures), start=1):

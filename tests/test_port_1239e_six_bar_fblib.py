@@ -459,6 +459,57 @@ def test_a_routine_runs_by_its_name_step_by_step(by_name):
     assert math.hypot(by[30]["pose"][0] - 47.5, by[30]["pose"][1] + 23.5) < 1.5
 
 
+def test_each_routine_run_by_its_name_has_an_executable_of_its_own(build):
+    """A routine run by its name is built with its own file's steps marked (a routine build):
+    two routines of one project are two executables, so neither overwrites the other's while
+    it runs (a sweep's trials, the maker's run beside a run bar's)."""
+    from vexsim.app.cppread import read_routine
+    from vexsim.app.runspec import routine_build
+
+    left5 = build(PROJECT, routine=routine_build(read_routine(PROJECT, "L_5P"))).executable
+    right5 = build(PROJECT, routine=routine_build(read_routine(PROJECT, "R_5P"))).executable
+    assert left5 != right5 and left5.exists() and right5.exists()
+    again = build(PROJECT, routine=routine_build(read_routine(PROJECT, "L_5P"))).executable
+    assert again == left5
+
+
+class _Report:
+    """A job's report (app/jobs.py's Report), kept."""
+
+    def __init__(self) -> None:
+        self.lines: list[str] = []
+        self.items: list[dict] = []
+
+    def __call__(self, line: str) -> None:
+        self.lines.append(str(line))
+
+    def progress(self, done: int, total: int) -> None:
+        pass
+
+    def item(self, data: dict) -> None:
+        self.items.append(data)
+
+
+def test_a_sweep_runs_each_routine_by_its_name_as_built_for_it(in_cache, tmp_path):
+    """A sweep of two routines of one program, each run by its name: each trial runs its own
+    routine's build. (With one build for the program, R_5P's trial ran L_5P from R_5P's start,
+    and FBLib's position was some 80 in off. These saved runs are on the uncalibrated robot,
+    whose opening pivot slides: 10 in or so off is its own.)"""
+    from vexsim.app.sweeps import run_sweep
+
+    runs = [f"{SAVED}: L_5P", f"{SAVED}: R_5P"]
+    sweep = {"name": "two routines", "runs": runs, "seeds": 1, "max_seconds": 6.0}
+    report = _Report()
+    with in_cache():
+        run_sweep(
+            {"sweep": sweep, "root": str(ROOT), "results": str(tmp_path), "workers": 2}, report
+        )
+    trials = {item["run"]: item for item in report.items}
+    assert set(trials) == set(runs)
+    for run, trial in trials.items():
+        assert trial["error"] is None and trial["mean_in"] < 30.0, (run, trial["mean_in"])
+
+
 def test_a_benchmark_runs_its_turn_with_the_trials_gains(port_exe):
     """`vexsim bench` on the program: its autonomous() runs the benchmark's task with FBLib's
     turnToHeading (FBLIB::simulator::runBenchmark), and each controller's options are FBLib's
