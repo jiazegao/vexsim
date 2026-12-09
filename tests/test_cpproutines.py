@@ -374,6 +374,17 @@ def test_a_routine_of_an_older_fblib_says_what_it_needs_to_run_by_name(project, 
         run_routine(project, "Left side", robot=str(ROBOT))
 
 
+def test_the_autonomous_check_finds_a_routine_by_the_name_its_log_has(project):
+    """A real run's log names its routine (vexsim's logger): an FBLib routine's may be the name
+    its selector lists it under or its function's, either found without its namespace."""
+    from vexsim.calibration.auton import AutonError, routine_for
+
+    assert routine_for(project, "Left side") == "robot::leftSide"
+    assert routine_for(project, "leftSide") == "robot::leftSide"
+    with pytest.raises(AutonError, match="its routines: Left side, robot::spare"):
+        routine_for(project, "Right side")
+
+
 def test_the_routines_command_says_when_fblib_cant_run_them_by_name(project, capsys):
     with_team_header(project, runs_by_name=False)
     assert main(["routines", str(project)]) == 0
