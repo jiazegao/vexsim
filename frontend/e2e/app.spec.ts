@@ -306,6 +306,22 @@ test("lists every key", async ({ page }) => {
   await expect(page.getByTestId("keys-help")).toHaveCount(0);
 });
 
+test("a speed picked before Run is the run's speed from its start", async ({ page }) => {
+  test.setTimeout(150_000); // the first PROS build here compiles vexsim's runtime too
+  await page.getByTestId("robot").selectOption(ROBOT);
+  await page.getByTestId("program").selectOption("tests/cpp/routine_test"); // a project: built first
+  await page.getByTestId("mode").selectOption("driver"); // its opcontrol() goes on till it's stopped
+  await page.locator(".controls .speed select").selectOption("8"); // before the run, which has no worker yet
+  await page.getByTestId("run").click();
+  await expect(page.getByTestId("status")).toHaveText("Running", { timeout: 120_000 });
+  await expect.poll(() => simTime(page)).toBeGreaterThan(0.5);
+  // 8 simulated seconds in 5 real ones or fewer: at 1× (the speed asked dropped) it takes 8
+  const started = Date.now();
+  await expect.poll(() => simTime(page), { timeout: 5_000, intervals: [100] }).toBeGreaterThan(8.5);
+  expect(Date.now() - started).toBeLessThan(5_000);
+  await expect(page.locator(".controls .speed select")).toHaveValue("8");
+});
+
 test("records every run: scrub one, reopen an older one, overlay two", async ({ page }) => {
   test.setTimeout(120_000);
   const runCount = async () => ((await (await page.request.get("/api/runs")).json()) as unknown[]).length;

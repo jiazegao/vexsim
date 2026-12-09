@@ -7,6 +7,7 @@ from typing import Any, Literal
 
 from pydantic import model_validator
 
+from vexsim.bench.scenario import Scenario
 from vexsim.config.field import FieldConfig
 from vexsim.config.robot import RobotConfig
 from vexsim.ui.protocol.base import ConfigKind, _Message
@@ -29,17 +30,48 @@ class PlacedIssue(_Message):
     span: TextSpan | None  # None: about the whole document
 
 
+class ScenarioRobotInfo(_Message):
+    """A scenario's robot, as its forms offer it: the names of the baseline localizers its
+    sensors allow, and its IMUs' and rotation sensors' ports."""
+
+    localizers: list[str]
+    imu_ports: list[int]
+    rotation_ports: list[int]
+
+
+class ScenarioChoices(_Message):
+    """What a benchmark scenario's forms (its Design view) offer: each task type's built-in
+    controller kinds (the first is its default), every number `randomize.params` can vary (a
+    robot's override key) with the models' own value (None: not a finite number), the
+    scenario's robot and field as workspace paths (None: none, or not a file in the workspace),
+    and its robot, when that loads."""
+
+    controller_kinds: dict[str, list[str]]
+    params: dict[str, float | None]
+    robot_path: str | None = None
+    field_path: str | None = None
+    robot: ScenarioRobotInfo | None = None
+    # what a key left out is: the scenario's own numbers' defaults, and each task type's
+    defaults: dict[str, float | int | str | bool] = {}
+    task_defaults: dict[str, dict[str, float | int | str | bool]] = {}
+
+
 class ConfigCheck(_Message):
     """A config's text, checked as `vexsim validate-config` would (a scenario as `vexsim bench`
-    loads it): its issues where they're written, and when it parses, the config itself (`robot`
-    or `field`; a scenario has neither), its summary, and where each part the editor's diagram
-    draws is written (`sensors[1]`, `elements[3]`)."""
+    loads it): its issues where they're written, and when it parses, the config itself (`robot`,
+    `field` or `scenario`), its summary, and where each part the editor's diagram draws is
+    written (`sensors[1]`, `elements[3]`). A scenario's YAML, when it reads as a mapping (whether
+    or not it's a scenario), comes `written` as it is (JSON's values), with what its forms
+    offer."""
 
     issues: list[PlacedIssue]
     robot: RobotConfig | None = None
     field: FieldConfig | None = None
+    scenario: Scenario | None = None
     summary: list[str] = []
     places: dict[str, TextSpan] = {}
+    written: dict[str, Any] | None = None
+    choices: ScenarioChoices | None = None
 
 
 class ConfigFile(_Message):
@@ -85,9 +117,13 @@ class ConfigEdit(_Message):
 
 
 class ConfigPatchRequest(_Message):
+    """Make `edits` in a config's text. `path`: the file's, as for a check (a scenario's robot
+    and field are looked for from its folder)."""
+
     kind: ConfigKind
     text: str
     edits: list[ConfigEdit]
+    path: str | None = None
 
 
 class ConfigPatched(_Message):

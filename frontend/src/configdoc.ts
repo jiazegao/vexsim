@@ -2,7 +2,7 @@
 // what a drag writes into the YAML, and where the server's issues and places are in the
 // text. The text stays the source of truth: the server rewrites numbers in place.
 
-import type { ConfigEdit, FieldConfig, PlacedIssue, RobotConfig, TextSpan } from "./protocol";
+import type { ConfigCheck, ConfigEdit, ConfigKind, FieldConfig, PlacedIssue, RobotConfig, TextSpan } from "./protocol";
 
 export type PartKind = "wheel" | "tracking" | "distance" | "imu" | "gps" | "cg" | "obstacle" | "piece";
 
@@ -90,11 +90,21 @@ export function robotParts(robot: RobotConfig): Part[] {
   return parts;
 }
 
+/** What a field's element is called: its name, or for one with none what the physics calls it,
+ * its kind and its place among its kind's from 0 ("obstacle 4"), as `check_field` and the
+ * robot code's `vexsim::set_element` go by. */
+export function elementName(field: FieldConfig, index: number): string {
+  const elements = field.elements ?? [];
+  const element = elements[index];
+  if (element.name) return element.name;
+  return `${element.type} ${elements.slice(0, index).filter((e) => e.type === element.type).length}`;
+}
+
 /** The elements of a field: obstacles (rects turn) and pieces. */
 export function fieldParts(field: FieldConfig): Part[] {
   return (field.elements ?? []).map((element, i) => {
     const path = `elements[${i}]`;
-    const name = element.name ?? `${element.type} ${i + 1}`;
+    const name = elementName(field, i);
     if (element.type === "piece") {
       return {
         path,
@@ -171,6 +181,14 @@ export function moveEdits(part: Part, x: number, y: number): ConfigEdit[] {
 /** What turning a part to `heading` writes. */
 export function turnEdits(part: Part, heading: number): ConfigEdit[] {
   return part.headingKey ? [{ location: `${part.path}.${part.headingKey}`, value: heading }] : [];
+}
+
+/** Why the Design view doesn't make a change: the text it leaves (checked, `check`) no longer
+ * reads as a robot's or a field's config (the first error says why). Null if it reads. */
+export function unreadable(kind: ConfigKind, check: ConfigCheck): string | null {
+  if (kind === "scenario" || (kind === "robot" ? check.robot : check.field)) return null;
+  const why = check.issues.find((i) => i.severity === "error");
+  return `That would leave the ${kind}'s YAML unreadable${why ? ` (${why.location ? `${why.location}: ` : ""}${why.message})` : ""}, so it wasn't made.`;
 }
 
 /** The issues about a part (at it, or anywhere inside it). */

@@ -22,6 +22,7 @@ from vexsim.app.launch import RunConfiguration
 from vexsim.app.runs import PoseErrorSummary, RunRecord
 from vexsim.app.runspec import Follow, RunSpec
 from vexsim.app.sweeps import Sweep
+from vexsim.bench.scenario import SCENARIO_MODELS, Scenario
 from vexsim.config.field import FIELD_MODELS, FieldConfig
 from vexsim.config.robot import ROBOT_MODELS, RobotConfig
 from vexsim.ui.protocol.base import (
@@ -105,6 +106,8 @@ from vexsim.ui.protocol.configs import (
     NewScenarioRequest,
     OverrideParam,
     PlacedIssue,
+    ScenarioChoices,
+    ScenarioRobotInfo,
     TextSpan,
 )
 from vexsim.ui.protocol.desktop import (
@@ -407,6 +410,8 @@ __all__ = [
     "LogStart",
     "TextSpan",
     "PlacedIssue",
+    "ScenarioRobotInfo",
+    "ScenarioChoices",
     "ConfigCheck",
     "ConfigFile",
     "ConfigCheckRequest",
@@ -575,4 +580,6 @@ __all__ = [
     "FieldConfig",
     "ROBOT_MODELS",
     "RobotConfig",
+    "SCENARIO_MODELS",
+    "Scenario",
 ]

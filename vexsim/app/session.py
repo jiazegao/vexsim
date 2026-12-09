@@ -67,6 +67,9 @@ class Session:
         self.build_log: list[str] = []
         self.console: deque[str] = deque(maxlen=CONSOLE_LINES)
         self.child = None
+        # the speed asked before the worker started (the page sends the run bar's as soon as it
+        # connects, while a project builds or the worker starts): the worker is told it first
+        self._early_speed: dict | None = None
         self.run_id: str | None = None  # where its current (or last) run is recorded
         self.seq = 0  # number of the last message published
         self.watch: RunFiles | None = None  # the files its run was made from
@@ -227,6 +230,7 @@ class Session:
         with self._lock:
             if self._stopped or self.child is not None:
                 return
+            early, self._early_speed = self._early_speed, None  # its run starts at it
         arguments = {
             "spec": self.spec.model_dump(mode="json"),
             "base": self.base,
@@ -235,6 +239,7 @@ class Session:
             "robot_log": self.robot_log,
             "seconds": self.seconds,
             "max_seconds": self.max_seconds,
+            "speed": 1.0 if early is None else float(early.get("value", 1.0)),
         }
         try:
             child = ChildProcess(
@@ -243,12 +248,21 @@ class Session:
         except (ChildError, OSError) as exc:
             self.fail(str(exc))
             return
-        with self._lock:
-            if self._stopped:  # stopped while starting
+        while True:
+            with self._lock:
+                stopped = self._stopped  # stopped while starting
+                early, self._early_speed = self._early_speed, None
+                if early is None and not stopped:
+                    self.child = child  # from now on, commands go straight to it
+                    break
+            if stopped:
                 child.send({"cmd": "stop"})
                 child.close()
                 return
-            self.child = child
+            try:  # (outside the lock: a speed asked meanwhile waits, and is sent next)
+                child.send(early)
+            except (OSError, EOFError):
+                pass
         threading.Thread(target=self._read, name=f"vexsim-{self.id}", daemon=True).start()
 
     def _output(self, line: str) -> None:
@@ -302,10 +316,15 @@ class Session:
             self._publish(message)
 
     def command(self, command: dict) -> bool:
-        """Send a command to the worker; False if it isn't running."""
-        child = self.child
-        if child is None:
-            return False
+        """Send a command to the worker; False if it isn't running. A speed asked before it
+        has started is kept, and the worker is told the last one asked once it has."""
+        with self._lock:
+            child = self.child
+            if child is None:
+                if command.get("cmd") != "speed" or self._stopped:
+                    return False
+                self._early_speed = command
+                return True
         try:
             child.send(command)
         except (OSError, EOFError):

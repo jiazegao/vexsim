@@ -98,6 +98,7 @@ class Worker:
         robot_log: bool = False,
         seconds: float | None = None,
         max_seconds: float | None = None,
+        speed: float = 1.0,
     ):
         from vexsim.app.runs import runs_root
 
@@ -118,7 +119,7 @@ class Worker:
         self.mode = ""
         self.input = None
         self.state = "starting"
-        self.speed: float = 1.0  # math.inf: as fast as possible
+        self.speed: float = math.inf if speed <= 0 else speed  # math.inf: as fast as possible
         self.stopping = False
         self.console_sent = 0
         self.overlay_key: Any = None
@@ -594,12 +595,13 @@ def run_worker(
     robot_log: bool = False,
     seconds: float | None = None,
     max_seconds: float | None = None,
+    speed: float = 1.0,
 ) -> None:
     """Run one live simulation until told to stop (see the module docstring); its runs are
     recorded under ``base`` (the workspace), called ``name``, logging the robot's sensors if
     ``robot_log``, each ``seconds`` long (None: to its end), or given up on after
-    ``max_seconds`` (None: never)."""
-    worker = Worker(conn, spec, base, executable, name, robot_log, seconds, max_seconds)
+    ``max_seconds`` (None: never), at ``speed`` (as the speed command takes it)."""
+    worker = Worker(conn, spec, base, executable, name, robot_log, seconds, max_seconds, speed)
     stream = _ConsoleStream(worker.console)
     sys.stdout = sys.stderr = stream  # a Python program's print() goes to the console
     try:
