@@ -70,10 +70,13 @@ test.describe("on a laptop (1366 x 768)", () => {
     await page.getByTestId("runbar-fold").click();
     await expect(page.getByTestId("runbar-folded")).toBeVisible();
     await page.getByTestId("runbar-edit").click();
+    const newest = async () => ((await (await page.request.get("/api/runs")).json()) as { id: string }[])[0]?.id;
+    const before = await newest();
     await page.getByTestId("run").click();
     await expect(page.getByTestId("runbar-folded")).toBeVisible();
-    await expect(page.getByTestId("status")).toHaveText("Running"); // this run, not the one before it
-    await expect(page.getByTestId("status")).toHaveText("Finished", { timeout: 60_000 });
+    // this run, not the one before it, has ended (at Max from its start, it may never show Running)
+    await expect.poll(newest, { timeout: 60_000 }).not.toBe(before);
+    await expect(page.getByTestId("status")).toHaveText("Finished");
     expect((await box(page, "field")).height).toBeGreaterThanOrEqual(450);
 
     // a tab opens the bottom panel; Hide folds it; the choice is kept
