@@ -16,6 +16,7 @@ import pytest
 from vexsim.algorithms.control.trajectory import path_poses
 from vexsim.algorithms.localization.base import Pose
 from vexsim.app.autons import FBLIB_HEADER, GENERATED, export
+from vexsim.app.cppread import read_routine
 from vexsim.app.launch import read_configurations
 from vexsim.app.routes import FBLIB_MOTIONS, load_route, run_route
 from vexsim.app.runspec import (
@@ -30,7 +31,6 @@ from vexsim.app.runspec import build as build_run
 from vexsim.app.sweeps import expand, read_sweeps, run_trial
 from vexsim.bench.scenario import load_scenario
 from vexsim.bench.trial import run_trial as bench_trial
-from vexsim.app.cppread import read_routine
 from vexsim.bridge.fblib_api import read_api
 from vexsim.bridge.program import CppProgram
 from vexsim.cli import main
@@ -711,13 +711,15 @@ def test_a_field_added_to_its_structs_appears_with_no_change_to_vexsim(tmp_path)
     text = header.read_bytes().decode("utf-8")
     text = text.replace(
         "    float offset{0.0f};",
-        "    float settle{0.25f};          // seconds to hold still at the end\n    float offset{0.0f};",
+        "    float settle{0.25f};  // seconds to hold still at the end\n    float offset{0.0f};",
         1,
     )
     header.write_bytes(text.encode("utf-8"))
     fields = read_api(project).structs["TurnToPointParams"].fields
     added = [f for f in fields if f.name == "settle"]
-    assert added and added[0].default == 0.25 and added[0].help == "seconds to hold still at the end"
+    assert (
+        added and added[0].default == 0.25 and added[0].help == "seconds to hold still at the end"
+    )
     assert [f.name for f in fields][-2:] == ["settle", "offset"]
 
 
@@ -738,7 +740,9 @@ def test_every_statement_of_its_routines_reads(name):
     calls = {s.step.function for s in statements if s.kind == "call"}
     assert {"moveTo", "turnTo", "turnToHeading", "setLift", "openClaw", "wait"} <= calls
     first = read.route.steps[0]
-    assert first.function == ("leftGeneralStart" if name.startswith("left") else "rightGeneralStart")
+    assert first.function == (
+        "leftGeneralStart" if name.startswith("left") else "rightGeneralStart"
+    )
     moves = [s.step for s in statements if s.step.function == "moveTo"]
     first_move = (23.5, 47.5) if name.startswith("left") else (47.5, 23.5)
     assert moves[0].args[:2] == (("x", first_move[0]), ("y", first_move[1]))
@@ -781,7 +785,13 @@ def test_a_routine_runs_by_its_name_step_by_step(routine):
     assert all(step["ended_s"] is not None for step in steps)
     assert 13 < routine["ended_s"] < 16  # the route keeps LemLib's timeline
     moved = [step for step in steps if step["result"] is not None]
-    assert {step["result"] for step in moved} <= {"settled", "stopped", "timeout", "stalled", "passed"}
+    assert {step["result"] for step in moved} <= {
+        "settled",
+        "stopped",
+        "timeout",
+        "stalled",
+        "passed",
+    }
     assert [step["number"] for step in moved][:3] == [1, 4, 5]  # its start, turnTo, moveTo
     last = steps[29]  # moveTo(47.5, -23.5): onto the neutral base
     assert last["label"].startswith("moveTo(x=47.5, y=-23.5")
@@ -844,7 +854,15 @@ def test_the_routine_commands_work_on_its_folder(converted, in_cache, capsys, mo
         assert "FBLib's plan" in said and "moveThrough" in said
         out = Path("motions.json").resolve()
         args = ["run", "sim/robot.yaml", "--program", ".", "--field", "sim/field.yaml"]
-        args += ["--routine", "Left 2 pin", "--start", "57,6.75,0", "--headless", "--motions", str(out)]
+        args += [
+            "--routine",
+            "Left 2 pin",
+            "--start",
+            "57,6.75,0",
+            "--headless",
+            "--motions",
+            str(out),
+        ]
         assert main(args) == 0
     import json
 
