@@ -3,6 +3,7 @@ import { api } from "../api";
 import type { WorkspaceItem } from "../protocol";
 import type { Library } from "../route";
 import { LIBRARY_TITLE, newRoutePath } from "../route";
+import { routineKey } from "../routine";
 
 /** "New route…": a name, the PROS project it's for (it goes in its routes/ folder), and the
  * robot and field it's drawn and run with. It starts where the run bar's start is, and opens
@@ -23,9 +24,11 @@ export function NewRouteDialog(props: {
   const [project, setProject] = useState(props.projects.some((p) => p.path === props.project) ? props.project : (props.projects[0]?.path ?? ""));
   const [robot, setRobot] = useState(props.robot || (props.robots[0]?.path ?? ""));
   const [field, setField] = useState(props.field);
-  const [library, setLibrary] = useState<Library>("lemlib"); // asked only of a project with both
+  const [library, setLibrary] = useState<Library>("fblib"); // asked only of a project with both
   const libraries = props.projects.find((p) => p.path === project)?.libraries ?? [];
   const asked = libraries.length > 1;
+  // a project that holds FBLib gets a routine in its auton file (its C++), unless LemLib's is asked for
+  const routine = libraries.includes("fblib") && (!asked || library === "fblib");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const first = useRef<HTMLInputElement>(null);
@@ -37,7 +40,7 @@ export function NewRouteDialog(props: {
     setError(null);
     try {
       const made = await api.newRoute({ project, name: name.trim() || "New route", robot: robot || null, field: field || null, start, library: asked ? library : null });
-      props.onCreated(made.path);
+      props.onCreated(made.routine ? routineKey(made.path, made.routine) : made.path);
     } catch (problem) {
       setError((problem as Error).message);
     } finally {
@@ -87,7 +90,7 @@ export function NewRouteDialog(props: {
             <select value={library} onChange={(e) => setLibrary(e.target.value as Library)} title="The project holds both: whose motions the route's steps are" data-testid="new-route-library">
               {libraries.map((key) => (
                 <option key={key} value={key}>
-                  {LIBRARY_TITLE[key]}'s motions
+                  {key === "fblib" ? "FBLib: a routine in its C++" : `${LIBRARY_TITLE[key]}'s motions`}
                 </option>
               ))}
             </select>
@@ -116,7 +119,7 @@ export function NewRouteDialog(props: {
           </select>
         </label>
         <p className="muted small" data-testid="new-route-path">
-          {project ? newRoutePath(project, name, props.taken) : "Pick a project"}
+          {!project ? "Pick a project" : routine ? "A routine in the project's auton file, registered there with FBLIB_AUTON under this name" : newRoutePath(project, name, props.taken)}
         </p>
         {error && (
           <p className="bad small" role="alert" data-testid="new-route-error">

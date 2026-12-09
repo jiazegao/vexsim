@@ -37,6 +37,7 @@ import type { RunProblem, WorkspaceItem } from "./protocol";
 import type { RunFileActions } from "./runfiles";
 import type { RunForm } from "./runform";
 import { useRoving } from "./roving";
+import { routineKey, splitKey, tabTitle } from "./routine";
 import { emptyForm, following, formToRun, sameRun } from "./runform";
 import type { Theme } from "./theme";
 import { applyTheme, loadTheme, nextTheme } from "./theme";
@@ -294,7 +295,7 @@ export function App() {
     }
     if (item.kind === "route") {
       setPage("simulate");
-      void runForm.pickRoute(item.path);
+      void runForm.pickRoute(item.routine ? routineKey(item.path, item.routine) : item.path);
       return;
     }
     if (page === "analyze" && item.kind === "robot") return setAnalyzeRobot(item.path);
@@ -436,8 +437,8 @@ export function App() {
             <div className="pagetabs-files" role="toolbar" aria-label="Open files" {...fileTabs.props}>
               {openConfigs.map((path) => (
                 <span key={path} className={`pagetab config${page === path ? " on" : ""}`}>
-                  <button type="button" aria-current={page === path ? "page" : undefined} onClick={() => setPage(path)} title={path} data-testid={`page-${path}`}>
-                    {fileName(path)}
+                  <button type="button" aria-current={page === path ? "page" : undefined} onClick={() => setPage(path)} title={tabTitle(path)} data-testid={`page-${path}`}>
+                    {splitKey(path).routine ?? fileName(path)}
                     {unsaved[path] && (
                       <span className="unsaved" title="Unsaved changes" aria-label="unsaved changes">
                         {" "}
@@ -487,7 +488,7 @@ export function App() {
           page={page}
           picked={picked}
           onPick={pick}
-          onEdit={(item) => (item.kind === "route" ? openRoute(item.path) : openConfig(item.path))}
+          onEdit={(item) => (item.kind === "route" ? openRoute(item.routine ? routineKey(item.path, item.routine) : item.path) : openConfig(item.path))}
           onExportRoutes={(item) => setExportingProject(item.path)}
           onDuplicate={editors.duplicateItem}
           onDelete={editors.deleteItem}
@@ -577,6 +578,7 @@ export function App() {
                 <RouteEditor
                   key={path}
                   path={path}
+                  run={{ robot: form.robot, field: form.field, start: runForm.startPose ? [runForm.startPose[0], runForm.startPose[1], runForm.startPose[2]] : null }}
                   active={page === path}
                   closing={editors.closing === path}
                   workspace={workspace}

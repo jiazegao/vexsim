@@ -33,6 +33,7 @@ import type {
   JobInfo,
   LogStart,
   MclLogTape,
+  FblibRoutineMade,
   MirroredRoute,
   NewFieldRequest,
   NewRobot,
@@ -200,6 +201,15 @@ async function orProblem<T>(path: string, init: RequestInit): Promise<{ ok: T } 
 }
 
 const post = (body: unknown): RequestInit => ({ method: "POST", body: JSON.stringify(body) });
+
+/** An FBLib routine an editor has open: its name, and the run's robot and field it's drawn
+ * with (workspace paths; "" for none). */
+export interface RoutineOf {
+  name: string;
+  robot: string;
+  field: string;
+}
+const routineFields = (routine: RoutineOf | null) => (routine ? { routine: routine.name, robot: routine.robot || null, field: routine.field || null } : {});
 const path = (...parts: string[]) => parts.map(encodeURIComponent).join("/");
 
 export const api = {
@@ -348,14 +358,21 @@ export const api = {
   newField: (field: NewFieldRequest) => request<WorkspaceFile>("/api/fields/new", post(field)),
   /** A new benchmark scenario in the workspace, to start from: a task for a robot on a field. */
   newScenario: (scenario: NewScenarioRequest) => request<WorkspaceFile>("/api/scenarios/new", post(scenario)),
-  /** A route to edit (in a PROS project's routes/ folder), checked. */
-  route: (path: string) => request<RouteFile>(`/api/route?path=${encodeURIComponent(path)}`),
-  checkRoute: (path: string, text: string) => request<RouteCheck>("/api/route/check", post({ path, text })),
-  patchRoute: (path: string, text: string, edits: RouteEdit[]) => request<RoutePatched>("/api/route/patch", post({ path, text, edits })),
+  /** A route to edit (in a PROS project's routes/ folder), checked; or an FBLib routine of the
+   * file `path` (its C++), drawn with the run's robot and field. */
+  route: (path: string, routine: RoutineOf | null = null) => {
+    const query = new URLSearchParams({ path, ...(routine ? { routine: routine.name, ...(routine.robot ? { robot: routine.robot } : {}), ...(routine.field ? { field: routine.field } : {}) } : {}) });
+    return request<RouteFile>(`/api/route?${query}`);
+  },
+  checkRoute: (path: string, text: string, routine: RoutineOf | null = null) => request<RouteCheck>("/api/route/check", post({ path, text, ...routineFields(routine) })),
+  patchRoute: (path: string, text: string, edits: RouteEdit[], routine: RoutineOf | null = null) => request<RoutePatched>("/api/route/patch", post({ path, text, edits, ...routineFields(routine) })),
+  /** An FBLib routine copied after it in its file (as `name`), or taken out. */
+  duplicateRoutine: (path: string, routine: string, name: string | null = null) => request<FblibRoutineMade>("/api/routines/duplicate", post({ path, routine, name })),
+  deleteRoutine: (path: string, routine: string) => request<FblibRoutineMade>("/api/routines/delete", post({ path, routine })),
   /** A new route in a project's routes/ folder, with no steps: its path. */
   newRoute: (route: NewRouteRequest) => request<NewRoute>("/api/routes/new", post(route)),
   /** A mirrored copy of a route beside it (across x = 0 or y = 0): its path, and what it couldn't mirror. */
-  mirrorRoute: (path: string, text: string, axis: "x" | "y") => request<MirroredRoute>("/api/routes/mirror", post({ path, text, axis })),
+  mirrorRoute: (path: string, text: string, axis: "x" | "y", routine: string | null = null) => request<MirroredRoute>("/api/routes/mirror", post({ path, text, axis, routine })),
   /** What exporting a project's routes into it as routines would write; and writing it. */
   planExport: (project: string) => request<RoutesExport>(`/api/routes/export?project=${encodeURIComponent(project)}`),
   exportRoutes: (project: string) => request<RoutesExport>("/api/routes/export", post({ project })),

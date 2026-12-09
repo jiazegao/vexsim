@@ -6,9 +6,12 @@
 //   #/simulate?run=20261117-154527-ab12
 //   #/calibrate/check?session=calibration/2026-11-07
 //   #/edit?file=examples/robots/1239e_2026-27.yaml
+//   #/edit?file=src/robot/autons.cpp&routine=Left%205%20pin%20AWP   (an FBLib routine)
 //   #/guide/calibration_guide?at=5-the-session
 //
 // The Simulate page with nothing on show has no # at all.
+
+import { routineKey, splitKey } from "./routine";
 
 export const PAGE_NAMES = ["simulate", "sweeps", "bench", "calibrate", "analyze", "build", "guide"] as const;
 export type PageName = (typeof PAGE_NAMES)[number];
@@ -34,7 +37,11 @@ function escaped(value: string): string {
 
 /** The address's # part for a place ("" for the Simulate page with nothing on show). */
 export function formatPlace(place: Place): string {
-  if (place.page === "edit") return place.file ? `#/edit?file=${escaped(place.file)}` : "";
+  if (place.page === "edit") {
+    if (!place.file) return "";
+    const { file, routine } = splitKey(place.file); // (an FBLib routine's editor: its file and its name)
+    return `#/edit?file=${escaped(file)}${routine === null ? "" : `&routine=${escaped(routine)}`}`;
+  }
   if (place.page === "calibrate") {
     const tab = place.tab ?? "session";
     return `#/calibrate/${tab}${place.session ? `?session=${escaped(place.session)}` : ""}`;
@@ -58,7 +65,8 @@ export function parsePlace(hash: string): Place | null {
   }
   if (name === "edit") {
     const file = query.get("file");
-    return file ? { page: "edit", file } : null;
+    const routine = query.get("routine");
+    return file ? { page: "edit", file: routine ? routineKey(file, routine) : file } : null;
   }
   if (!(PAGE_NAMES as readonly string[]).includes(name)) return null;
   const page = name as PageName;

@@ -5,6 +5,7 @@ import { embedded, HOSTS, openInHost } from "../host";
 import type { ItemKind, WorkspaceInfo, WorkspaceItem } from "../protocol";
 import type { Editor } from "../problems";
 import { absolute, EDITORS, editorUrl } from "../problems";
+import { routineKey } from "../routine";
 import { routeProject } from "../routines";
 import type { RunForm } from "../runform";
 import type { MenuAction } from "./ItemMenu";
@@ -42,7 +43,7 @@ function inUse(item: WorkspaceItem, form: RunForm, shownLog: string | null, real
     case "project":
       return form.program === item.path;
     case "route":
-      return form.route === item.path;
+      return item.routine ? false : form.route === item.path; // (a routine: picked as the program's routine)
     case "input":
       return form.input === item.path;
     case "log":
@@ -56,6 +57,9 @@ function inUse(item: WorkspaceItem, form: RunForm, shownLog: string | null, real
 }
 
 type Tab = "workspace" | "runs";
+
+/** What names an item here: its path, or an FBLib routine's key (its file and its name). */
+const idOf = (item: WorkspaceItem) => (item.routine ? routineKey(item.path, item.routine) : item.path);
 
 const CONFIGS: readonly ItemKind[] = ["robot", "field", "scenario", "invalid", "route"]; // edited in the app
 
@@ -71,7 +75,7 @@ function itemActions(item: WorkspaceItem, root: string, editor: Editor, unsaved:
   const folder = item.kind === "project" ? "A PROS project is a folder: copy or delete it with your file manager" : null;
   let edit: MenuAction;
   if (item.kind === "route") {
-    edit = { label: "Edit", testid: `edit-${item.path}`, title: "Open it in the autonomous maker: its steps beside its field, each step's end drawn", run: act.edit };
+    edit = { label: "Edit", testid: `edit-${idOf(item)}`, title: "Open it in the autonomous maker: its steps beside its field, each step's end drawn", run: act.edit };
   } else if (item.kind === "scenario") {
     edit = { label: "Edit", testid: `edit-${item.path}`, title: "Open it in its editor: its YAML, checked as you type", run: act.edit };
   } else if (CONFIGS.includes(item.kind)) {
@@ -103,13 +107,13 @@ function itemActions(item: WorkspaceItem, root: string, editor: Editor, unsaved:
   return [
     edit,
     ...exporting,
-    { label: "Duplicate", testid: `duplicate-${item.path}`, title: "A copy beside it", run: act.duplicate, disabled: folder },
+    { label: "Duplicate", testid: `duplicate-${idOf(item)}`, title: item.routine ? "A copy after it, in its file" : "A copy beside it", run: act.duplicate, disabled: folder },
     {
       label: "Delete",
-      testid: `delete-${item.path}`,
+      testid: `delete-${idOf(item)}`,
       run: act.remove,
       disabled: folder,
-      confirm: `Delete ${item.path}?${unsaved ? " Its unsaved changes go too." : ""} It can't be undone.`,
+      confirm: `Delete ${item.routine ? `the routine ${item.routine} from ${item.path}` : item.path}?${unsaved ? " Its unsaved changes go too." : ""} It can't be undone.`,
     },
   ];
 }
@@ -171,7 +175,7 @@ export function Sidebar(props: {
     const box = (event.currentTarget as HTMLElement).getBoundingClientRect();
     const pointer = event.type === "contextmenu" && (event.clientX || event.clientY);
     const at = pointer ? { x: event.clientX, y: event.clientY } : { x: box.left, y: box.bottom };
-    setMenu((open) => (event.type === "click" && open?.item.path === item.path ? null : { item, at, id: ++opened.current }));
+    setMenu((open) => (event.type === "click" && open && idOf(open.item) === idOf(item) ? null : { item, at, id: ++opened.current }));
   };
   const choose = (next: Tab) => {
     setTab(next);
@@ -254,10 +258,10 @@ export function Sidebar(props: {
                   {items.map((item) => {
                     const selected = props.picked ? props.picked.includes(item.path) : inUse(item, form, props.shownLog, props.realLog);
                     return (
-                      <li key={item.kind + item.path} className="with-menu" onContextMenu={(e) => openMenu(item, e)}>
+                      <li key={item.kind + idOf(item)} className="with-menu" onContextMenu={(e) => openMenu(item, e)}>
                         <button
-                          className={`item${selected ? " selected" : ""}${fresh === item.path ? " fresh" : ""}`}
-                          data-testid={`item-${item.path}`}
+                          className={`item${selected ? " selected" : ""}${fresh === idOf(item) ? " fresh" : ""}`}
+                          data-testid={`item-${idOf(item)}`}
                           title={`${item.path}\n${hint}\nRight-click (or the Menu key) for Edit, ${item.kind === "project" ? "Export routes, " : ""}Duplicate and Delete`}
                           aria-pressed={selected}
                           onClick={() => onPick(item)}
@@ -277,10 +281,10 @@ export function Sidebar(props: {
                           title="Edit, duplicate or delete it (or right-click it)"
                           aria-label={`More for ${item.name}`}
                           aria-haspopup="menu"
-                          aria-expanded={menu?.item.path === item.path}
+                          aria-expanded={!!menu && idOf(menu.item) === idOf(item)}
                           tabIndex={-1} // reached with the Right arrow from its item, not with Tab
                           data-menu-trigger=""
-                          data-testid={`menu-${item.path}`}
+                          data-testid={`menu-${idOf(item)}`}
                         >
                           ⋯
                         </button>
@@ -299,7 +303,7 @@ export function Sidebar(props: {
           label={`${menu.item.name}: what to do with it`}
           at={menu.at}
           onClose={() => closeMenu(menu.id)}
-          actions={itemActions(menu.item, workspace?.root ?? "", props.editor, !!props.unsaved[menu.item.path], routed(menu.item), {
+          actions={itemActions(menu.item, workspace?.root ?? "", props.editor, !!props.unsaved[idOf(menu.item)], routed(menu.item), {
             edit: () => props.onEdit(menu.item),
             exportRoutes: () => props.onExportRoutes(menu.item),
             duplicate: async () => setFresh(await props.onDuplicate(menu.item)),

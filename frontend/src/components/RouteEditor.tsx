@@ -1,12 +1,14 @@
 import type { ReactNode } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { RoutineOf } from "../api";
 import { api } from "../api";
 import { spanRange } from "../configdoc";
 import { saveFile } from "../host";
 import { isActive, useJob } from "../jobs";
-import type { NotRouteFunctionInfo, RouteCheck, RouteDriveInfo, RouteEdit, RouteFile, RouteFunctionInfo, RouteParamInfo, RouteRun, RoutesExport, RouteStepData, TextSpan, WorkspaceInfo } from "../protocol";
+import type { FblibApiInfo, NotRouteFunctionInfo, RouteCheck, RouteDriveInfo, RouteEdit, RouteFile, RouteFunctionInfo, RouteParamInfo, RouteRun, RoutesExport, RouteStepData, TextSpan, WorkspaceInfo } from "../protocol";
 import type { Dragged, LemPose, Library, Motion, Planned, Point, StepValue } from "../route";
 import { ahead, bearing, copiedSteps, copySteps, describe, dropEdit, infoOf, isOwn, LIBRARY_TITLE, librarySwitched, motionInfo, newStep, optionDefault, plan, pointsOf, relativePath, stepValue, withDrag } from "../route";
+import { callDropEdits, callTargets, drawnAs, drawnRoute, motionOf, motionsOf, motionTitle, newRoutineStep, routineDropEdit, routineKey, routineStepOptions, routineStepValue, splitKey, withCallDrag } from "../routine";
 import { GAVE_UP, planText, runFileName, runJson, runRows, runSummary } from "../routerun";
 import type { Noise } from "../runform";
 import { NOISE } from "../runform";
@@ -40,8 +42,17 @@ interface Checked {
  * drive: section (each a new request, by id). */
 export type RouteRequest = { id: number; drive: Record<string, number> };
 
+/** The run bar's robot, field and start (x, y, heading): what an FBLib routine is drawn and
+ * simulated with, since it names none of its own. */
+export interface RunPlace {
+  robot: string;
+  field: string;
+  start: [number, number, number] | null;
+}
+
 export function RouteEditor(props: {
-  path: string;
+  path: string; // a route's file, or an FBLib routine's key (routine.ts: its file and its name)
+  run?: RunPlace | null;
   active: boolean;
   closing: boolean; // its tab is being closed with unsaved changes: ask first
   workspace: WorkspaceInfo | null;
@@ -55,6 +66,17 @@ export function RouteEditor(props: {
   request?: RouteRequest | null; // a fitted drive model to write in
 }) {
   const { path } = props;
+  // an FBLib routine: its file, its name (as renamed since), and the run's robot and field
+  const opened = splitKey(path);
+  const filePath = opened.file;
+  const [routineName, setRoutineName] = useState<string | null>(opened.routine);
+  const isRoutine = routineName !== null;
+  const runRobot = props.run?.robot ?? "";
+  const runField = props.run?.field ?? "";
+  const runStart = props.run?.start ?? null;
+  const routineOf: RoutineOf | null = useMemo(() => (routineName === null ? null : { name: routineName, robot: runRobot, field: runField }), [routineName, runRobot, runField]);
+  const routineRef = useRef(routineOf);
+  routineRef.current = routineOf;
   const [file, setFile] = useState<RouteFile | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [text, setText] = useState("");
@@ -67,7 +89,7 @@ export function RouteEditor(props: {
   const [conflict, setConflict] = useState(false);
   const [saving, setSaving] = useState(false);
   const [dragged, setDragged] = useState<Dragged | null>(null);
-  const [tool, setTool] = useState<Motion | null>(null);
+  const [tool, setTool] = useState<string | null>(null); // a motion's kind
   // the simulated run: with this tab's seed and sensor noise; "Simulate again" counts `round` up
   const [seed, setSeed] = useState(0);
   const [noise, setNoise] = useState<"" | Noise>("");
@@ -87,11 +109,12 @@ export function RouteEditor(props: {
     checkRef.current = { text: forText, result };
     setChecked({ text: forText, result });
     if (result.route) setShown(result);
+    if (result.route?.routine && routineRef.current && result.route.name !== routineRef.current.name) setRoutineName(result.route.name); // (renamed)
   }, []);
 
   const load = useCallback(async () => {
     try {
-      const opened = await api.route(path);
+      const opened = await api.route(filePath, routineRef.current);
       setFile(opened);
       setSaved({ text: opened.text, version: opened.version });
       setText(opened.text);
@@ -100,7 +123,7 @@ export function RouteEditor(props: {
     } catch (error) {
       setLoadError((error as Error).message);
     }
-  }, [path, take]);
+  }, [filePath, take]);
   useEffect(() => {
     load();
   }, [load]);
@@ -111,7 +134,7 @@ export function RouteEditor(props: {
     let current = true;
     const timer = setTimeout(() => {
       api
-        .checkRoute(path, text)
+        .checkRoute(filePath, text, routineRef.current)
         .then((result) => current && textRef.current === text && take(text, result))
         .catch(() => {});
     }, CHECK_DELAY_MS);
@@ -119,7 +142,18 @@ export function RouteEditor(props: {
       current = false;
       clearTimeout(timer);
     };
-  }, [file, path, text, checked, take]);
+  }, [file, filePath, text, checked, take]);
+  // a routine is drawn with the run bar's robot and field: checked again when they change
+  const placed = `${runRobot}|${runField}`;
+  const placedRef = useRef(placed);
+  useEffect(() => {
+    if (!isRoutine || !file || placedRef.current === placed) return;
+    placedRef.current = placed;
+    api
+      .checkRoute(filePath, textRef.current, routineRef.current)
+      .then((result) => take(textRef.current, result))
+      .catch(() => {});
+  }, [isRoutine, file, placed, filePath, take]);
 
   const dirty = saved !== null && text !== saved.text;
   const { onDirty } = props;
@@ -145,7 +179,7 @@ export function RouteEditor(props: {
   });
   const runnable = current && !!result?.route && errors === 0 && props.active;
   const { start: startJob, cancel: cancelJob } = job;
-  const want = JSON.stringify([text, seed, noise, round]); // the run that's wanted
+  const want = JSON.stringify([text, seed, noise, round, ...(isRoutine ? [routineName, runRobot, runField, runStart] : [])]); // the run that's wanted
   const ranText = useRef<string | null>(null); // the text of the last run started
   useEffect(() => {
     if (!runnable || run?.key === want || runFor.current === want) return;
@@ -155,14 +189,15 @@ export function RouteEditor(props: {
         runFor.current = want;
         ranText.current = text;
         setRunError(null);
-        startJob({ kind: "route", route: path, text, seed, noise: noise || null }).then((problem) => {
+        const routine = isRoutine ? { routine: routineName, robot: runRobot || null, field: runField || null, start: runStart } : {};
+        startJob({ kind: "route", route: filePath, text, seed, noise: noise || null, ...routine }).then((problem) => {
           if (problem) setRunError({ key: want, message: problem.error });
         });
       },
       ranText.current === text ? 0 : RUN_DELAY_MS,
     );
     return () => clearTimeout(timer);
-  }, [runnable, want, text, seed, noise, run, path, startJob, cancelJob]);
+  }, [runnable, want, text, seed, noise, run, filePath, startJob, cancelJob, isRoutine, routineName, runRobot, runField, runStart]);
   useEffect(() => cancelJob, [cancelJob]); // the tab closed: its run is of no more use
   const simulated = run?.key === want ? run.result : null;
   const running = isActive(job.job?.state) && runFor.current === want;
@@ -171,14 +206,25 @@ export function RouteEditor(props: {
   // FBLib route's run brings FBLib's own plan of it (its dry run of the steps), which is the
   // plan from then on, until the route changes.
   const ran = useMemo(() => simulated?.steps.map((s) => (s.pose ? ([...s.pose] as unknown as LemPose) : null)) ?? [], [simulated]);
-  const drawn = useMemo(() => (route ? withDrag(route, dragged) : null), [route, dragged]);
+  // a routine's steps are drawn as the FBLib motions of their shapes (routine.ts)
+  const fblib = shown?.api ?? null;
+  const base = useMemo(() => (route && isRoutine ? drawnRoute(route, fblib) : route), [route, isRoutine, fblib]);
+  // (a drag of a call's point, where its function's comment says where it goes, moves its arguments)
+  const drawn = useMemo(() => (base ? (withCallDrag(base, functions, dragged) ?? withDrag(base, dragged)) : null), [base, dragged, functions]);
+  const pointsOfCalls = useMemo(() => (drawn ? callTargets(drawn.steps, functions) : []), [drawn, functions]);
   const track = shown?.track ?? 12;
   const drive = shown?.drive ?? null;
   const library: Library = route?.library ?? "lemlib";
   const own = dragged ? null : (simulated?.plan ?? null);
   const planned = useMemo(() => (drawn ? plan(drawn, functions, track, ran, drive, own) : []), [drawn, functions, track, ran, drive, own]);
   const marks = useMemo(() => marksOf(planned, shown?.preview ?? null), [planned, shown]);
-  const options = useMemo(() => stepOptions(functions, shown?.more_functions ?? [], library), [functions, shown, library]);
+  const options = useMemo(() => (isRoutine ? routineStepOptions(fblib, functions) : stepOptions(functions, shown?.more_functions ?? [], library)), [isRoutine, fblib, functions, shown, library]);
+  // the field's tools: a routine's are FBLib's motions of these shapes, as its headers name them
+  const fieldTools: readonly { kind: string; title: string }[] = useMemo(() => {
+    if (!isRoutine) return FIELD_TOOLS[library].map((kind) => ({ kind, title: motionInfo(kind, library)?.title ?? kind }));
+    const motions = motionsOf(fblib);
+    return FIELD_TOOLS.fblib.flatMap((shape) => motions.filter((m) => drawnAs(m) === shape).map((m) => ({ kind: m.name, title: motionTitle(m.name) })));
+  }, [isRoutine, library, fblib]);
 
   useEffect(() => {
     if (selected !== null && selected >= steps.length) setSelected(steps.length ? steps.length - 1 : null);
@@ -193,7 +239,7 @@ export function RouteEditor(props: {
       try {
         const base = textRef.current;
         const before = checkRef.current;
-        const patched = await api.patchRoute(path, base, edits);
+        const patched = await api.patchRoute(filePath, base, edits, routineRef.current);
         if (textRef.current !== base) throw new Error("The text changed while that was being written: make the change again.");
         textRef.current = patched.text;
         editor.current?.replace(patched.text);
@@ -247,6 +293,12 @@ export function RouteEditor(props: {
   const afterSelected = () => (selected === null ? steps.length : selected + 1);
   const addKind = (kind: string, fn?: RouteFunctionInfo) => {
     const at = afterSelected();
+    if (isRoutine) {
+      const value = newRoutineStep(kind, before(at), fblib, fn, undefined, track);
+      const title = kind === "call" && fn ? `${fn.name}()` : (motionOf(fblib, kind) ? motionTitle(kind) : kind).toLowerCase();
+      if (value) insert(value, at, `Added step ${at + 1}: ${title}.`);
+      return;
+    }
     const step = newStep(kind, before(at), fn, undefined, drive, track, library);
     insert(stepValue(step), at, `Added step ${at + 1}: ${describe(step)}.`);
   };
@@ -259,7 +311,7 @@ export function RouteEditor(props: {
   }, [route]);
   const pickStep = (option: StepOption) => {
     const header = option.header;
-    if (!header) return addKind(option.kind, option.fn);
+    if (!header || isRoutine) return addKind(option.kind, option.fn);
     const add = !route?.functions.includes(header) && !headersAdding.current.has(header);
     if (add) headersAdding.current.add(header);
     const at = afterSelected();
@@ -272,9 +324,20 @@ export function RouteEditor(props: {
       .then(() => setSelected(at))
       .catch(() => add && headersAdding.current.delete(header));
   };
-  const addAt = (kind: Motion, point: Point) => {
+  const addAt = (kind: string, point: Point) => {
     const at = afterSelected();
     const from = before(at);
+    if (isRoutine) {
+      const motion = motionOf(fblib, kind);
+      const far = Math.hypot(point[0] - from[0], point[1] - from[1]);
+      const third = motion?.shape === "pose" ? [Math.round(bearing([from[0], from[1]], point))] : motion?.shape === "arc_to" ? [-Math.max(6, Math.round(far))] : [];
+      const round = (v: number) => Math.round(v * 10) / 10;
+      // (a path: through the point halfway there, to the point)
+      const target = motion?.shape === "path" ? [round((from[0] + point[0]) / 2), round((from[1] + point[1]) / 2), point[0], point[1]] : [point[0], point[1], ...third];
+      const value = newRoutineStep(kind, from, fblib, undefined, target, track);
+      if (value) insert(value, at, `Added step ${at + 1}: ${motionTitle(kind).toLowerCase()}.`);
+      return;
+    }
     // a pose faces the way there; FBLib's arc bends round a circle as wide as it is far
     const shape = motionInfo(kind, library)?.target;
     const far = Math.hypot(point[0] - from[0], point[1] - from[1]);
@@ -286,7 +349,7 @@ export function RouteEditor(props: {
     change([{ op: "remove", location: `steps[${index}]` }], `Took step ${index + 1} out (Undo brings it back).`)
       .then(() => setSelected(steps.length > 1 ? Math.min(index, steps.length - 2) : null))
       .catch(() => {});
-  const duplicate = (index: number) => insert(stepValue(steps[index]), index + 1, `Step ${index + 2} is a copy of step ${index + 1}.`);
+  const duplicate = (index: number) => insert((isRoutine ? routineStepValue : stepValue)(steps[index]), index + 1, `Step ${index + 2} is a copy of step ${index + 1}.`);
   const move = (from: number, to: number) => {
     if (to < 0 || to >= steps.length || from === to) return;
     change([{ op: "move", location: `steps[${from}]`, value: to }], `Moved step ${from + 1} to ${to + 1}.`)
@@ -295,7 +358,7 @@ export function RouteEditor(props: {
   };
   const copy = () => {
     if (selected === null || !steps[selected]) return setNotice({ bad: false, text: "Select a step to copy first." });
-    copySteps([stepValue(steps[selected])]);
+    copySteps([(isRoutine ? routineStepValue : stepValue)(steps[selected])]);
     setNotice({ bad: false, text: `Copied step ${selected + 1}: Ctrl+V pastes it after the selected step, in this route or another.` });
   };
   const paste = () => {
@@ -305,9 +368,9 @@ export function RouteEditor(props: {
     insert(copied[0], at, `Pasted it as step ${at + 1}.`);
   };
   const dropped = (d: Dragged) => {
-    if (!route) return;
+    if (!route || !base) return;
     setDragged(d);
-    change([dropEdit(route, d)])
+    change(callDropEdits(base, functions, d) ?? [isRoutine ? routineDropEdit(route, base, d) : dropEdit(route, d)])
       .catch(() => {}) // the notice says why
       .finally(() => setDragged(null));
   };
@@ -316,7 +379,7 @@ export function RouteEditor(props: {
     setSaving(true);
     const writing = textRef.current;
     try {
-      const outcome = await api.saveConfig(path, writing, version);
+      const outcome = await api.saveConfig(filePath, writing, version);
       if ("conflict" in outcome) {
         setConflict(true);
         return false;
@@ -334,7 +397,7 @@ export function RouteEditor(props: {
     }
   };
   const reloadFromDisk = async () => {
-    const opened = await api.route(path).catch((error: Error) => {
+    const opened = await api.route(filePath, routineRef.current).catch((error: Error) => {
       setNotice({ bad: true, text: error.message });
       return null;
     });
@@ -348,7 +411,15 @@ export function RouteEditor(props: {
   };
   const watch = async () => {
     if (dirty && !(await save())) return;
-    props.onWatch(path);
+    props.onWatch(routineName === null ? path : routineKey(filePath, routineName));
+  };
+  /** The file again as saved (another routine was written into it), keeping what Undo has. */
+  const reloadFile = async () => {
+    const again = await api.route(filePath, routineRef.current);
+    editor.current?.replace(again.text);
+    setText(again.text);
+    setSaved({ text: again.text, version: again.version });
+    take(again.text, again.check);
   };
   const exportRoutes = async () => {
     if (dirty && !(await save())) return; // an export reads the routes' files
@@ -361,9 +432,16 @@ export function RouteEditor(props: {
   };
   const mirror = async (axis: "x" | "y") => {
     try {
-      const made = await api.mirrorRoute(path, textRef.current, axis);
-      props.onOpen(made.path);
+      if (isRoutine && dirty && !(await save())) return; // (its copy goes into the file as saved)
+      const made = await api.mirrorRoute(filePath, textRef.current, axis, routineName);
       const across = axis === "x" ? "left and right (x = 0)" : "top and bottom (y = 0)";
+      if (made.routine) {
+        await reloadFile(); // (the file has the copy now)
+        props.onOpen(routineKey(made.path, made.routine));
+        setNotice({ bad: made.notes.length > 0, text: [`Made ${made.routine} in ${made.path}, mirrored ${across}.`, ...made.notes].join(" ") });
+        return;
+      }
+      props.onOpen(made.path);
       setNotice({ bad: made.notes.length > 0, text: [`Made ${made.path}, mirrored ${across}.`, ...made.notes].join(" ") });
     } catch (error) {
       setNotice({ bad: true, text: `Couldn't mirror it: ${(error as Error).message}` });
@@ -451,8 +529,8 @@ export function RouteEditor(props: {
           <button type="button" className={`small${view === "steps" ? " on" : ""}`} aria-pressed={view === "steps"} onClick={() => setView("steps")} title="Its steps, each opened into a form" data-testid="view-steps">
             Steps
           </button>
-          <button type="button" className={`small${view === "yaml" ? " on" : ""}`} aria-pressed={view === "yaml"} onClick={() => setView("yaml")} title="The route's text" data-testid="view-yaml">
-            YAML
+          <button type="button" className={`small${view === "yaml" ? " on" : ""}`} aria-pressed={view === "yaml"} onClick={() => setView("yaml")} title={isRoutine ? "The routine's file, its C++" : "The route's text"} data-testid="view-yaml">
+            {isRoutine ? "C++" : "YAML"}
           </button>
         </span>
         <span className="spacer" />
@@ -469,9 +547,11 @@ export function RouteEditor(props: {
         <button type="button" onClick={watch} disabled={!route || errors > 0 || saving} title="Run it on the Simulate page, with its timeline and plots (saving it first)" data-testid="watch">
           Watch
         </button>
-        <button type="button" onClick={exportRoutes} disabled={!shown?.project || saving} title="Write the project's routes into it as routines, for the robot (saving this one first): see what changes before it's written" data-testid="export">
-          Export…
-        </button>
+        {!isRoutine && (
+          <button type="button" onClick={exportRoutes} disabled={!shown?.project || saving} title="Write the project's routes into it as routines, for the robot (saving this one first): see what changes before it's written" data-testid="export">
+            Export…
+          </button>
+        )}
         <button type="button" onClick={() => saved && editor.current?.replace(saved.text)} disabled={!dirty || saving} title="Back to the file as it was saved (Undo undoes this too)">
           Revert
         </button>
@@ -523,26 +603,31 @@ export function RouteEditor(props: {
                 if (at && current) setSelected(Number(at[0].slice(6, -1)));
               }}
               onSave={() => dirty && save()}
-              label={`${path}, YAML`}
+              label={isRoutine ? `${filePath}, C++` : `${path}, YAML`}
+              language={isRoutine ? "cpp" : "yaml"}
             />
           )}
         </div>
         {view === "steps" && (
           <div className="design-panel route-panel" data-testid="route-panel">
             {!route ? (
-              <p className="muted small">{file ? "This route's YAML doesn't read, so there's nothing to show here yet: fix it in the YAML view." : "Opening…"}</p>
+              <p className="muted small">{file ? (isRoutine ? `${routineName} doesn't read: ${issues[0]?.message ?? "fix it in the C++ view"}` : "This route's YAML doesn't read, so there's nothing to show here yet: fix it in the YAML view.") : "Opening…"}</p>
             ) : (
               <fieldset disabled={stale && current}>
-                <RouteHead
-                  path={path}
-                  check={shown!}
-                  robots={robots.map((r) => [r.path, r.name] as const)}
-                  fields={fields.map((f) => [f.path, f.name] as const)}
-                  onSet={(location, value) => set(location, value)}
-                  onAdd={(location, value) => change([{ op: "add", location, value }]).catch(() => {})}
-                  onRemove={(location) => change([{ op: "remove", location }]).catch(() => {})}
-                  onLibrary={switchLibrary}
-                />
+                {isRoutine ? (
+                  <RoutineHead check={shown!} file={filePath} start={runStart} onSet={(location, value) => set(location, value)} />
+                ) : (
+                  <RouteHead
+                    path={path}
+                    check={shown!}
+                    robots={robots.map((r) => [r.path, r.name] as const)}
+                    fields={fields.map((f) => [f.path, f.name] as const)}
+                    onSet={(location, value) => set(location, value)}
+                    onAdd={(location, value) => change([{ op: "add", location, value }]).catch(() => {})}
+                    onRemove={(location) => change([{ op: "remove", location }]).catch(() => {})}
+                    onLibrary={switchLibrary}
+                  />
+                )}
                 <section>
                   <h3>
                     Steps <span className="count">{steps.length}</span>
@@ -571,7 +656,7 @@ export function RouteEditor(props: {
                             <span className="step-number" aria-hidden="true">
                               {i + 1}
                             </span>
-                            <span className="step-label">{describe(step)}</span>
+                            <span className="step-label">{isRoutine ? step.kind === "code" ? <code>{step.label}</code> : step.label : describe(step)}</span>
                             <span className="step-end small" data-testid={`step-end-${i}`} data-pose={end?.pose?.map((v) => v.toFixed(2)).join(",") ?? ""}>
                               {!planned[i]?.known && !planned[i]?.ran ? <span title="Nothing says where it goes: it's carried on unmoved until a run says">?</span> : null}
                               {marks[i]?.length ? <span className="bad" title={`Its end hits ${marks[i].join(" and ")}`}>⚠</span> : null}
@@ -583,7 +668,20 @@ export function RouteEditor(props: {
                               {planned[i]?.own && planned[i].result && GAVE_UP.includes(planned[i].result!) ? <span className="bad" title={`${LIBRARY_TITLE[library]}'s own dry run of this step ends ${planned[i].result}, on an ideal drive: it doesn't reach its target as it is`}> plan: {planned[i].result}</span> : null}
                             </span>
                           </div>
-                          {i === selected && (
+                          {i === selected && isRoutine && (
+                            <RoutineStepForm
+                              step={step}
+                              index={i}
+                              api={fblib}
+                              functions={functions}
+                              issues={found.map((x) => x.message)}
+                              onSet={(key, value) => set(`steps[${i}].${key}`, value)}
+                              onTakeOut={(key) => change([{ op: "remove", location: `steps[${i}].${key}` }]).catch(() => {})}
+                              onDuplicate={() => duplicate(i)}
+                              onRemove={() => remove(i)}
+                            />
+                          )}
+                          {i === selected && !isRoutine && (
                             <StepForm
                               step={step}
                               index={i}
@@ -619,9 +717,9 @@ export function RouteEditor(props: {
             <button type="button" className={`small${tool === null ? " on" : ""}`} aria-pressed={tool === null} onClick={() => setTool(null)} data-testid="tool-select" title="Select a step by its number; drag the start, and the selected step's target and heading">
               Select
             </button>
-            {FIELD_TOOLS[library].map((kind) => (
-              <button key={kind} type="button" className={`small${tool === kind ? " on" : ""}`} aria-pressed={tool === kind} onClick={() => setTool(tool === kind ? null : kind)} data-testid={`tool-${kind}`} title={`Click the field: a "${motionInfo(kind, library)?.title.toLowerCase()}" step there`}>
-                {motionInfo(kind, library)?.title}
+            {fieldTools.map(({ kind, title }) => (
+              <button key={kind} type="button" className={`small${tool === kind ? " on" : ""}`} aria-pressed={tool === kind} onClick={() => setTool(tool === kind ? null : kind)} data-testid={`tool-${kind}`} title={`Click the field: a "${title.toLowerCase()}" step there`}>
+                {title}
               </button>
             ))}
             <span className="view-switch route-mirror" role="group" aria-label="Mirror">
@@ -637,6 +735,7 @@ export function RouteEditor(props: {
             preview={shown?.preview ?? null}
             start={drawn?.start ?? null}
             steps={drawn?.steps ?? []}
+            callTargets={pointsOfCalls}
             planned={planned}
             topSpeed={drive?.max_velocity ?? null}
             marks={marks}
@@ -644,7 +743,7 @@ export function RouteEditor(props: {
             run={simulated}
             stale={stale}
             tool={tool}
-            toolTitle={tool ? (motionInfo(tool, library)?.title ?? null) : null}
+            toolTitle={tool ? (fieldTools.find((t) => t.kind === tool)?.title ?? null) : null}
             onSelect={setSelected}
             onDrag={(d) => d && setDragged(d)}
             onDrop={dropped}
@@ -1444,5 +1543,266 @@ function CallForm(props: {
         </>
       )}
     </>
+  );
+}
+
+/** An FBLib routine's own settings: its name (its registration's), its start (its setPose),
+ * and where it's run: the run bar's robot and field. */
+function RoutineHead(props: { check: RouteCheck; file: string; start: [number, number, number] | null; onSet: (location: string, value: unknown) => void }) {
+  const route = props.check.route!;
+  const [name, setName] = useState<string | null>(null);
+  const start = route.start;
+  const setStart = (i: number, value: number | null) => {
+    if (value === null) return;
+    if (route.start_written) return props.onSet(`start[${i}]`, value);
+    const whole = [...start];
+    whole[i] = value;
+    props.onSet("start", whole); // (a setPose of its own, first in it)
+  };
+  // the run's start as LemLib has a pose: theta clockwise from +y
+  const run = props.start ? [props.start[0], props.start[1], (((90 - props.start[2]) % 360) + 360) % 360] : null;
+  return (
+    <section>
+      <h3>Routine</h3>
+      <Row label="Name">
+        <input
+          className="wide"
+          aria-label="Routine name"
+          title="The name its selector lists it under (its FBLIB_AUTON line), and its function's"
+          value={name ?? route.name}
+          onChange={(e) => setName(e.target.value)}
+          onBlur={() => {
+            if (name !== null && name.trim() && name !== route.name) props.onSet("name", name.trim());
+            setName(null);
+          }}
+          onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
+          data-testid="route-name"
+        />
+      </Row>
+      <Row label="Function">
+        <span className="small" data-testid="routine-function">
+          <code>{route.routine}()</code> in {props.file}
+        </span>
+      </Row>
+      <Row label="Start" unit="in, °">
+        <NumberBox value={route.start_written ? start[0] : null} placeholder={route.start_written ? undefined : String(run?.[0] ?? 0)} label="Start x (in)" onCommit={(v) => setStart(0, v)} testid="route-start-x" />
+        <NumberBox value={route.start_written ? start[1] : null} placeholder={route.start_written ? undefined : String(run?.[1] ?? 0)} label="Start y (in)" onCommit={(v) => setStart(1, v)} testid="route-start-y" />
+        <NumberBox value={route.start_written ? start[2] : null} placeholder={route.start_written ? undefined : String(run?.[2] ?? 0)} label="Start θ (degrees clockwise from +y)" onCommit={(v) => setStart(2, v)} testid="route-start-theta" />
+      </Row>
+      {!route.start_written && (
+        <p className="muted small" data-testid="routine-no-start">
+          No setPose of numbers starts it: it's drawn from where the run bar puts the robot, and FBLib's plan follows its own code. A number here writes a setPose first in it.
+          {run && (
+            <button type="button" className="small ghost" onClick={() => props.onSet("start", run)} data-testid="routine-start-here">
+              Start it where the run does
+            </button>
+          )}
+        </p>
+      )}
+      <Row label="Run with">
+        <span className="small muted" title="A routine names no robot or field of its own: the run bar's are drawn and simulated">
+          {props.check.robot_path ?? "no robot: pick one in the run bar"}
+          {props.check.field_path ? `, on ${props.check.field_path}` : ", on an empty field"}
+        </span>
+      </Row>
+    </section>
+  );
+}
+
+/** A routine's step, opened: each value it's written with in a box of its kind (FBLib's
+ * motions' from its headers, with their comments as help), what's code as text, and its
+ * statement's C++. An empty box takes the value out (its default). */
+function RoutineStepForm(props: {
+  step: RouteStepData;
+  index: number;
+  api: FblibApiInfo | null;
+  functions: readonly RouteFunctionInfo[];
+  issues: string[];
+  onSet: (key: string, value: unknown) => void;
+  onTakeOut: (key: string) => void;
+  onDuplicate: () => void;
+  onRemove: () => void;
+}) {
+  const { step } = props;
+  const motion = motionOf(props.api, step.kind);
+  const [text, setText] = useState<string | null>(null);
+  const code = step.code ?? {};
+  const typed = (value: string): unknown => {
+    const number = Number(value.trim());
+    return value.trim() !== "" && Number.isFinite(number) ? number : value.trim();
+  };
+  const codeBox = (key: string, label: string) => (
+    <CodeBox key={key} value={code[key]} label={`${label} (code)`} onCommit={(v) => (v === null ? props.onTakeOut(key) : props.onSet(key, typed(v)))} testid={`step-code-${key}`} />
+  );
+  const fn = step.kind === "call" ? (props.functions.find((f) => f.name === step.function) ?? props.functions.find((f) => step.function?.endsWith(`::${f.name}`) || f.name.endsWith(`::${step.function}`))) : undefined;
+  const targets = motion ? motion.params.filter((p) => (p.kind === "number" || p.kind === "integer") && motion.params.indexOf(p) < motion.params.findIndex((q) => q.name === "timeout")) : [];
+  return (
+    <div className="design-item-body route-step-form" data-testid={`step-form-${props.index}`}>
+      {props.issues.map((issue, k) => (
+        <p key={k} className="bad small">
+          {issue}
+        </p>
+      ))}
+      {motion && motion.shape === "path" && (
+        <Row label="Points" unit="in">
+          {"target" in code
+            ? codeBox("target", "Points")
+            : Array.from({ length: Math.floor(step.target.length / 2) }, (_, p) => (
+                <span key={p} className="design-pair">
+                  <NumberBox value={step.target[2 * p]} label={`Point ${p + 1} x (in)`} onCommit={(v) => v !== null && props.onSet(`${step.kind}[${p}]`, [v, step.target[2 * p + 1]])} />
+                  <NumberBox value={step.target[2 * p + 1]} label={`Point ${p + 1} y (in)`} onCommit={(v) => v !== null && props.onSet(`${step.kind}[${p}]`, [step.target[2 * p], v])} />
+                </span>
+              ))}
+        </Row>
+      )}
+      {motion && motion.shape !== "path" && targets.length > 0 && (
+        <Row label="Target" unit={targets.map((p) => p.name).join(", ")}>
+          {targets.map((p, k) =>
+            `target[${k}]` in code ? (
+              codeBox(`${step.kind}[${k}]`, p.name)
+            ) : (
+              <NumberBox key={p.name} value={step.target[k]} label={`${p.name} (${p.type})`} onCommit={(v) => v !== null && props.onSet(`${step.kind}[${k}]`, v)} testid={`step-target-${k}`} />
+            ),
+          )}
+        </Row>
+      )}
+      {motion?.kind === "swing" && (
+        <Row label="Side">
+          <select value={step.side ?? "left"} onChange={(e) => props.onSet("side", e.target.value)} aria-label="Swing side (the side that stays)" data-testid="step-side">
+            <option value="left">left (stays)</option>
+            <option value="right">right (stays)</option>
+          </select>
+        </Row>
+      )}
+      {motion && (
+        <Row label="Timeout" unit="ms">
+          {"timeout" in code ? codeBox("timeout", "Timeout") : <NumberBox value={step.timeout} placeholder="0 (none)" label="Timeout (ms)" onCommit={(v) => (v === null ? props.onTakeOut("timeout") : props.onSet("timeout", v))} testid="step-timeout" />}
+        </Row>
+      )}
+      {motion?.fields
+        .filter((f) => !f.hidden)
+        .map((f) => {
+          const value = step.options[f.key];
+          const help = `${f.struct}::${f.name} (${f.type}, ${f.default_text || "no default"})${f.help ? `: ${f.help}` : ""}`;
+          if (f.key in code) return <Row key={f.key} label={f.name}>{codeBox(f.key, f.name)}</Row>;
+          if (f.kind === "bool" || f.kind === "enum") {
+            const values = f.kind === "bool" ? ["true", "false"] : (props.api?.enums[f.enum ?? ""] ?? []);
+            const shown = value === undefined ? "" : String(value);
+            return (
+              <Row key={f.key} label={f.name}>
+                <select
+                  value={shown}
+                  title={help}
+                  aria-label={f.name}
+                  onChange={(e) => (e.target.value === "" ? props.onTakeOut(f.key) : props.onSet(f.key, f.kind === "bool" ? e.target.value === "true" : e.target.value))}
+                  data-testid={`step-option-${f.key}`}
+                >
+                  <option value="">default ({String(f.default ?? f.default_text)})</option>
+                  {values.map((v) => (
+                    <option key={v} value={v}>
+                      {v}
+                    </option>
+                  ))}
+                </select>
+              </Row>
+            );
+          }
+          return (
+            <Row key={f.key} label={f.name}>
+              <span title={help} className="design-pair">
+                <NumberBox value={typeof value === "number" ? value : null} placeholder={f.default_text || "—"} label={help} whole={f.kind === "integer"} onCommit={(v) => (v === null ? props.onTakeOut(f.key) : props.onSet(f.key, v))} testid={`step-option-${f.key}`} />
+              </span>
+            </Row>
+          );
+        })}
+      {motion && (
+        <Row label="Then">
+          <label className="small" title="async: the call goes on at once, while the motion runs (a later wait_until or waitUntilSettled waits for it)">
+            <input type="checkbox" checked={step.options.async === true} onChange={(e) => props.onSet("async", e.target.checked)} data-testid="step-async" /> go on at once (async)
+          </label>
+        </Row>
+      )}
+      {(step.kind === "wait" || step.kind === "wait_until") && (
+        <Row label={step.kind === "wait" ? "Wait" : "Until"} unit={step.kind === "wait" ? "ms" : "in"}>
+          {step.kind in code || `target[0]` in code ? codeBox(step.kind, "Value") : <NumberBox value={step.target[0]} label={step.kind === "wait" ? "Wait (ms)" : "Distance (in)"} onCommit={(v) => v !== null && props.onSet(step.kind, v)} testid="step-wait" />}
+        </Row>
+      )}
+      {step.kind === "call" &&
+        (fn?.params ?? []).map((p) => {
+          const key = `args.${p.name}`;
+          if (key in code) return <Row key={key} label={p.name}>{codeBox(key, p.name)}</Row>;
+          const value = step.args[p.name];
+          if (p.kind === "bool" || p.kind === "enum") {
+            const values = p.kind === "bool" ? ["true", "false"] : (p.values ?? []);
+            return (
+              <Row key={key} label={p.name}>
+                <select value={value === undefined ? "" : String(value)} aria-label={p.name} title={`${p.type} ${p.name}${p.default ? ` = ${p.default}` : ""}`} onChange={(e) => (e.target.value === "" ? props.onTakeOut(key) : props.onSet(key, p.kind === "bool" ? e.target.value === "true" : e.target.value))} data-testid={`step-arg-${p.name}`}>
+                  <option value="">{p.default ? `default (${p.default})` : "—"}</option>
+                  {values.map((v) => (
+                    <option key={v} value={v}>
+                      {v}
+                    </option>
+                  ))}
+                </select>
+              </Row>
+            );
+          }
+          if (p.kind === "code") return <Row key={key} label={p.name}><CodeBox value={value === undefined ? undefined : String(value)} label={`${p.name} (${p.type})`} onCommit={(v) => (v === null ? props.onTakeOut(key) : props.onSet(key, v))} testid={`step-arg-${p.name}`} /></Row>;
+          return (
+            <Row key={key} label={p.name} unit={p.type}>
+              <NumberBox value={typeof value === "number" ? value : null} placeholder={p.default ?? ""} label={`${p.name} (${p.type})`} whole={p.kind === "integer"} onCommit={(v) => (v === null ? props.onTakeOut(key) : props.onSet(key, v))} testid={`step-arg-${p.name}`} />
+            </Row>
+          );
+        })}
+      <Row label="C++">
+        <textarea
+          className="wide code"
+          rows={Math.min(8, Math.max(1, (text ?? step.text ?? "").split("\n").length))}
+          aria-label="The statement's C++"
+          spellCheck={false}
+          value={text ?? step.text ?? ""}
+          onChange={(e) => setText(e.target.value)}
+          onBlur={() => {
+            if (text !== null && text.trim() && text !== step.text) props.onSet("code", text);
+            setText(null);
+          }}
+          data-testid="step-text"
+        />
+      </Row>
+      <div className="design-actions">
+        <button type="button" className="small" onClick={props.onDuplicate} data-testid="step-duplicate">
+          Duplicate
+        </button>
+        <button type="button" className="small danger" onClick={props.onRemove} data-testid="step-remove">
+          Remove
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** A box for a value written as code (an expression): changed as text, written as it is. */
+function CodeBox(props: { value: string | undefined; label: string; onCommit: (value: string | null) => void; testid?: string }) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const commit = () => {
+    if (draft === null) return;
+    const typed = draft.trim();
+    setDraft(null);
+    if (typed !== (props.value ?? "")) props.onCommit(typed === "" ? null : typed);
+  };
+  return (
+    <input
+      className="code"
+      aria-label={props.label}
+      title={props.label}
+      value={draft ?? props.value ?? ""}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") commit();
+        if (e.key === "Escape") setDraft(null);
+      }}
+      data-testid={props.testid}
+    />
   );
 }

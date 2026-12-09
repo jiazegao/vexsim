@@ -280,18 +280,19 @@ class Workspace:
         return WorkspaceItem("project", self.relative(folder), name, detail, libraries=libraries)
 
     def scan_routes(self, project: str | os.PathLike[str]) -> list[WorkspaceItem]:
-        """A PROS project's autonomous routes (the YAML files in its routes/ folder)."""
-        return self._routes(Path(project).resolve())
+        """A PROS project's autonomous routes (the YAML files in its routes/ folder), for a
+        run to pick (an FBLib project's routines too, and its FBLib routes still)."""
+        return self._routes(Path(project).resolve(), every=True)
 
-    def _routes(self, project: Path) -> list[WorkspaceItem]:
+    def _routes(self, project: Path, every: bool = False) -> list[WorkspaceItem]:
         """The project's autonomous routes: the YAML files in its routes/ folder; in a
-        project that holds FBLib, its routines (C++, in its auton file) instead of its FBLib
-        routes."""
+        project that holds FBLib, its routines (C++, in its auton file) in place of its FBLib
+        routes (``every``: and those routes too)."""
         from vexsim.app.routes import FBLIB, FOLDER, load_route
         from vexsim.bridge.runner import uses_fblib
 
-        fblib = uses_fblib(project)
-        items = self._routines(project) if fblib else []
+        fblib = uses_fblib(project) and not every
+        items = self._routines(project) if uses_fblib(project) else []
         folder = project / FOLDER
         for path in sorted(folder.iterdir()) if folder.is_dir() else []:
             if path.suffix.lower() not in (".yaml", ".yml") or not path.is_file():
