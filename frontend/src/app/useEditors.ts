@@ -8,6 +8,7 @@ import { api } from "../api";
 import type { ConfigRequest } from "../components/ConfigEditor";
 import type { RouteRequest } from "../components/RouteEditor";
 import type { WorkspaceItem } from "../protocol";
+import { routineKey } from "../routine";
 import type { RunForm } from "../runform";
 import type { Workspace } from "./useWorkspace";
 
@@ -65,12 +66,26 @@ export function useEditors(deps: { ws: Workspace; setForm: Dispatch<SetStateActi
   };
   /** A workspace file copied beside itself (the list shows it): the copy's path. */
   const duplicateItem = async (item: WorkspaceItem): Promise<string> => {
+    if (item.kind === "route" && item.routine) {
+      // an FBLib routine: a copy after it in its file (an open editor of the file has its unsaved changes still)
+      const made = await api.duplicateRoutine(item.path, item.routine);
+      if (info) await scan(info, false);
+      return routineKey(made.path, made.routine);
+    }
     const made = await api.duplicateFile(item.path);
     if (info) await scan(info, false);
     return made.path;
   };
-  /** A workspace file deleted: its editor closes, if it's open, and the run bar lets it go. */
+  /** A workspace file deleted: its editor closes, if it's open, and the run bar lets it go. An
+   * FBLib routine is taken out of its file. */
   const deleteItem = async (item: WorkspaceItem) => {
+    if (item.kind === "route" && item.routine) {
+      await api.deleteRoutine(item.path, item.routine);
+      const key = routineKey(item.path, item.routine);
+      if (openConfigs.includes(key)) closeConfig(key);
+      if (info) await scan(info, false);
+      return;
+    }
     await api.deleteFile(item.path);
     if (openConfigs.includes(item.path)) closeConfig(item.path);
     if (info) await scan(info, false);

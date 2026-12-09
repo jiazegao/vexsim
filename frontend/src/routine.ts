@@ -1,0 +1,236 @@
+// An FBLib routine in the autonomous maker (PLAN.md section 25): a routine of a project's
+// auton file, its C++ the only copy. The server reads it into the route model (each top-level
+// statement a step, FBLib's motions by FBLib's own names) and writes each change into the C++
+// in place. Here: how an editor tab names it, the steps the picker offers from FBLib's API as
+// the project's headers declare it, a new step's value, and its steps as the shapes the plan
+// and the field already draw (FBLib's YAML motions), which one small table gives: what a
+// motion's target is drawn as, and whether it moves, turns or swings.
+
+import type { FblibApiInfo, FblibMotionInfo, RouteData, RouteDriveInfo, RouteFunctionInfo, RouteStepData } from "./protocol";
+import type { Dragged, LemPose, StepValue } from "./route";
+import { dropEdit, newStep, pointsOf } from "./route";
+import type { StepOption } from "./stepsearch";
+
+/** How an editor tab names a routine: its file, then this, then its name. */
+export const ROUTINE_MARK = "#routine=";
+
+export function routineKey(file: string, routine: string): string {
+  return `${file}${ROUTINE_MARK}${routine}`;
+}
+
+/** A tab's key as its file and its routine (null: a route's YAML, the file alone). */
+export function splitKey(key: string): { file: string; routine: string | null } {
+  const at = key.indexOf(ROUTINE_MARK);
+  return at < 0 ? { file: key, routine: null } : { file: key.slice(0, at), routine: key.slice(at + ROUTINE_MARK.length) };
+}
+
+/** A motion's name as people say it: moveToPoint is "Move to point". */
+export function motionTitle(name: string): string {
+  const words = name.replace(/([a-z0-9])([A-Z])/g, "$1 $2").toLowerCase();
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+export function motionOf(api: FblibApiInfo | null | undefined, kind: string): FblibMotionInfo | null {
+  return api?.motions.find((m) => m.name === kind) ?? null;
+}
+
+/** The motions a routine's steps can be: FBLib's, but the one only code can call. */
+export function motionsOf(api: FblibApiInfo | null | undefined): FblibMotionInfo[] {
+  return api?.motions.filter((m) => !m.code_only) ?? [];
+}
+
+/** The FBLib YAML motion a motion is drawn as, by what its target is and whether it moves,
+ * turns or swings (null: drawn from FBLib's own plan alone). */
+export function drawnAs(motion: FblibMotionInfo): string | null {
+  const key = `${motion.shape}/${motion.kind}`;
+  const table: Record<string, string> = {
+    "point/move": "move_to_point",
+    "point/turn": "turn_to_point",
+    "heading/turn": "turn_to_heading",
+    "heading/swing": "swing_to_heading",
+    "distance/move": "move_distance",
+    "arc_to/move": "move_arc",
+    "pose/move": "move_boomerang",
+    "path/move": "move_through",
+  };
+  return table[key] ?? null;
+}
+
+/** The options the plan reads, by FBLib's field names and its YAML routes' names. */
+const DRAWN_OPTIONS: Record<string, string> = { forwards: "forwards", offset: "offset", direction: "direction", endHeading: "end_heading", lead: "lead", leadDecay: "lead_decay" };
+
+/** A routine's step as the plan draws it: FBLib's YAML motion of its shape, or (a motion only
+ * FBLib's plan places, or one whose target is written as code) a step whose end only a run
+ * knows. A call, a pause and code are as they are. */
+export function drawnStep(step: RouteStepData, api: FblibApiInfo | null | undefined): RouteStepData {
+  const motion = motionOf(api, step.kind);
+  if (!motion) return step.kind === "code" ? { ...step, kind: "invalid" } : step;
+  const kind = drawnAs(motion);
+  const code = step.code ?? {};
+  if (!kind || Object.keys(code).some((k) => k.startsWith("target"))) return { ...step, kind: "invalid" };
+  const options: Record<string, number | boolean | string> = {};
+  for (const [name, value] of Object.entries(step.options)) {
+    const as = DRAWN_OPTIONS[name];
+    if (as) options[as] = name === "direction" ? String(value).toLowerCase() : value;
+  }
+  return { ...step, kind, library: "fblib", options };
+}
+
+/** A routine as the plan and the field draw it. */
+export function drawnRoute(route: RouteData, api: FblibApiInfo | null | undefined): RouteData {
+  return { ...route, steps: route.steps.map((step) => drawnStep(step, api)) };
+}
+
+/** The edit a drag on the field makes to a routine: where the drawn step's motion is written,
+ * by the routine's own method name. */
+export function routineDropEdit(route: RouteData, drawn: RouteData, dragged: Dragged): { op: "set"; location: string; value: unknown } {
+  const edit = dropEdit(drawn, dragged);
+  const grip = dragged.grip;
+  if (grip.kind === "start" || grip.kind === "start-heading") return edit;
+  const from = drawn.steps[grip.index].kind;
+  const to = route.steps[grip.index].kind;
+  const prefix = `steps[${grip.index}].${from}`;
+  return edit.location.startsWith(prefix) ? { ...edit, location: `steps[${grip.index}].${to}${edit.location.slice(prefix.length)}` } : edit;
+}
+
+// (each pause: its kind, its title, and the call FBLib's routine makes)
+const PAUSES = [
+  ["wait", "Wait (ms)", "wait(ms)"],
+  ["wait_until", "Wait until the motion is this far along", "chassis.waitUntilDist(distance)"],
+  ["wait_until_done", "Wait until the motion is done", "chassis.waitUntilSettled()"],
+] as const;
+
+/** Every step there is to add to a routine: FBLib's motions as its headers declare them, the
+ * pauses, then the functions its file can call. */
+export function routineStepOptions(api: FblibApiInfo | null | undefined, functions: readonly RouteFunctionInfo[]): StepOption[] {
+  const options: StepOption[] = motionsOf(api).map((m) => {
+    const title = motionTitle(m.name);
+    const call = `chassis.${m.name}`;
+    return { id: m.name, kind: m.name, title, detail: call, group: "FBLib", words: [title, m.name, call, "FBLib"] };
+  });
+  for (const [kind, title, call] of PAUSES) {
+    const shown = kind === "wait" && api && !api.pause ? "pros::delay(ms)" : call;
+    options.push({ id: kind, kind, title, detail: shown, group: "pause", words: [title, kind, shown] });
+  }
+  for (const fn of functions) {
+    const file = fn.header.split("/").at(-1) ?? fn.header;
+    options.push({ id: `call:${fn.name}`, kind: "call", title: `${fn.name}()`, detail: fn.declaration, group: file, fn, words: [fn.name, file] });
+  }
+  return options;
+}
+
+/** A new step of a routine, as the server writes one: a motion by FBLib's names (its target
+ * as the plan has it from `at`, and a timeout that fits it), a pause, or a call with the
+ * arguments it needs. Null where it can't be made here. */
+export function newRoutineStep(kind: string, at: LemPose, api: FblibApiInfo | null | undefined, fn?: RouteFunctionInfo, target?: number[], track = 12, drive: RouteDriveInfo | null = null): StepValue | null {
+  if (kind === "wait") return { wait: 250 };
+  if (kind === "wait_until") return { wait_until: 6 };
+  if (kind === "wait_until_done") return "wait_until_done";
+  if (kind === "call") {
+    if (!fn) return null;
+    const args: Record<string, unknown> = {};
+    for (const param of fn.params.slice(0, fn.required)) args[param.name] = param.value ?? (param.kind === "bool" ? false : param.kind === "enum" ? (param.values?.[0] ?? 0) : 0);
+    return { call: fn.name, ...(Object.keys(args).length ? { args } : {}) };
+  }
+  const motion = motionOf(api, kind);
+  const drawn = motion ? drawnAs(motion) : null;
+  if (!motion || !drawn) return null;
+  const made = newStep(drawn, at, fn, target, drive, track, "fblib");
+  const value: Record<string, unknown> = {};
+  if (motion.shape === "path") value[kind] = pointsOf(made).map((p) => [...p]);
+  else if (motion.shape === "heading" || motion.shape === "distance") value[kind] = made.target[0];
+  else value[kind] = [...made.target];
+  if (motion.kind === "swing") value.side = "left";
+  value.timeout = made.timeout ?? 1000;
+  return value;
+}
+
+/** A routine step's value as the picker pastes or duplicates it: its statement, as written. */
+export function routineStepValue(step: RouteStepData): StepValue {
+  return { code: step.text ?? "" };
+}
+
+/** Where a routine's step says it's written as code: the key's text, if any. */
+export function codeOf(step: RouteStepData, key: string): string | null {
+  const code = step.code ?? {};
+  return Object.hasOwn(code, key) ? code[key] : null;
+}
+
+/** An editor tab's title: a routine's name and its file, or the file. */
+export function tabTitle(key: string): string {
+  const { file, routine } = splitKey(key);
+  return routine === null ? file : `${routine}, in ${file}`;
+}
+
+/** The PROS project (a workspace path, "." for the workspace itself) a file of the workspace
+ * is in, among the workspace's projects. */
+export function projectOfFile(file: string, projects: readonly string[]): string {
+  const holding = projects.filter((p) => p === "." || file.startsWith(`${p}/`)).sort((a, b) => b.length - a.length);
+  return holding[0] ?? ".";
+}
+
+// --- dragging a call of the team's functions --------------------------------------------------
+
+/** The function a call step calls, among `functions` (named as the routine's namespace names
+ * them, or as written). */
+export function calledBy(step: RouteStepData, functions: readonly RouteFunctionInfo[]): RouteFunctionInfo | undefined {
+  if (step.kind !== "call" || !step.function) return undefined;
+  const name = step.function;
+  return functions.find((f) => f.name === name) ?? functions.find((f) => name.endsWith(`::${f.name}`) || f.name.endsWith(`::${name}`));
+}
+
+/** The parameters a call's `// vexsim: point(x, y)` (or pose) comment says its point is, when
+ * both are parameters the call gives (or defaults) numbers for. */
+function pointParams(step: RouteStepData, fn: RouteFunctionInfo | undefined): [string, string] | null {
+  const hint = fn?.hint;
+  if (!hint || (hint.motion !== "point" && hint.motion !== "pose")) return null;
+  const [xs, ys] = hint.args;
+  if (typeof xs !== "string" || typeof ys !== "string") return null;
+  const code = step.code ?? {};
+  if (`args.${xs}` in code || `args.${ys}` in code) return null;
+  return [xs, ys];
+}
+
+function argNumber(step: RouteStepData, fn: RouteFunctionInfo, name: string): number | null {
+  const given = step.args[name];
+  if (typeof given === "number") return given;
+  const value = fn.params.find((p) => p.name === name)?.value;
+  return typeof value === "number" ? value : null;
+}
+
+/** Where each step that calls a function with a point comment goes: its handle on the field. */
+export function callTargets(steps: readonly RouteStepData[], functions: readonly RouteFunctionInfo[]): ([number, number] | null)[] {
+  return steps.map((step) => {
+    const fn = calledBy(step, functions);
+    const params = pointParams(step, fn);
+    if (!fn || !params) return null;
+    const x = argNumber(step, fn, params[0]);
+    const y = argNumber(step, fn, params[1]);
+    return x === null || y === null ? null : [x, y];
+  });
+}
+
+/** `route` with a dragged call's point moved, for the plan to follow the drag (null: the drag
+ * isn't of a call's point). */
+export function withCallDrag(route: RouteData, functions: readonly RouteFunctionInfo[], dragged: Dragged | null): RouteData | null {
+  if (!dragged || dragged.grip.kind !== "target") return null;
+  const index = dragged.grip.index;
+  const step = route.steps[index];
+  const params = pointParams(step, calledBy(step, functions));
+  if (!params) return null;
+  const args = { ...step.args, [params[0]]: dragged.value[0], [params[1]]: dragged.value[1] };
+  return { ...route, steps: route.steps.map((s, k) => (k === index ? { ...s, args } : s)) };
+}
+
+/** The edits a dropped drag of a call's point makes: its two arguments, written in place. */
+export function callDropEdits(route: RouteData, functions: readonly RouteFunctionInfo[], dragged: Dragged): { op: "set"; location: string; value: unknown }[] | null {
+  if (dragged.grip.kind !== "target") return null;
+  const index = dragged.grip.index;
+  const params = pointParams(route.steps[index], calledBy(route.steps[index], functions));
+  if (!params) return null;
+  const round = (v: number) => Math.round(v * 10) / 10;
+  return [
+    { op: "set", location: `steps[${index}].args.${params[0]}`, value: round(dragged.value[0]) },
+    { op: "set", location: `steps[${index}].args.${params[1]}`, value: round(dragged.value[1]) },
+  ];
+}

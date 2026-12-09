@@ -5,6 +5,8 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
+from pydantic import SerializerFunctionWrapHandler, model_serializer
+
 from vexsim.ui.protocol.base import _Message
 from vexsim.ui.protocol.configs import PlacedIssue, TextSpan
 from vexsim.ui.protocol.workspace import Preview
@@ -66,12 +68,25 @@ class RouteRun(_Message):
 
 class RoutineInfo(_Message):
     """A PROS project's routine (``vexsim.bridge.routines``): a function its
-    include/custom/auton.hpp declares that takes no arguments."""
+    include/custom/auton.hpp declares that takes no arguments; in a project that holds FBLib,
+    one it registers with FBLib's selector (or its auton file's other ``void name()``)."""
 
     name: str  # as C++ calls it: left40, or auton::left40
-    line: int  # its declaration's, in the header
+    line: int  # its declaration's, in the header (FBLib's: its definition's, in its file)
     source: str | None  # the file that defines it; None: vexsim can't tell, so it can't be picked
     start: tuple[float, float, float] | None  # where its setPose puts the robot: x, y, heading
+    # FBLib's: the name its selector lists it under, and whether it's registered at all (left
+    # out of a LemLib project's routines)
+    display: str | None = None
+    registered: bool = True
+
+    @model_serializer(mode="wrap")
+    def _fblibs_alone(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        data = handler(self)
+        if data.get("display") is None:
+            data.pop("display", None)
+            data.pop("registered", None)
+        return data
 
 
 class NotRoutineInfo(_Message):
@@ -104,7 +119,8 @@ class ProjectRoutines(_Message):
 class RouteParamInfo(_Message):
     name: str
     type: str  # as C++ has it
-    kind: Literal["integer", "number", "bool", "enum"]
+    # (code: one a routine read from C++ passes as written, a struct or a reference, say)
+    kind: Literal["integer", "number", "bool", "enum", "code"]
     default: str | None  # as written
     value: float | bool | str | None  # the default as a value a route can pass, if it's plain
     values: list[str] = []  # an enum's values
@@ -139,17 +155,24 @@ class NotRouteFunctionInfo(_Message):
 
 class RouteStepData(_Message):
     """A step as the route's file has it: `kind` is a motion's (move_to_point...), a pause's,
-    `call`, or `invalid` (it doesn't read)."""
+    `call`, or `invalid` (it doesn't read). A routine's (read from its C++): FBLib's method
+    name, its options by FBLib's field names, or `code`, a statement kept as written."""
 
     kind: str
     library: Literal["lemlib", "fblib"] = "lemlib"  # whose motions its route's are
     target: list[float]  # a motion's x, y (and theta), or theta; a wait's ms or distance
-    timeout: int | None
+    timeout: float | None
     side: Literal["left", "right"] | None
     options: dict[str, float | bool | str]
     function: str | None
     args: dict[str, float | bool | str]
     label: str
+    # a routine's: what's written as code, not as a value the forms take (`target[1]`,
+    # `timeout`, an option's name, `args.NAME`; `target` for points written as code), as
+    # written; a target with any is drawn from FBLib's plan alone (its `target` is empty)
+    code: dict[str, str] = {}
+    text: str | None = None  # a routine's statement, as written
+    comment: str | None = None  # the comment lines just above it
 
 
 class RouteData(_Message):
@@ -163,6 +186,10 @@ class RouteData(_Message):
     functions: list[str]
     steps: list[RouteStepData]
     drive: dict[str, float] = {}  # its drive: section, as written
+    # an FBLib routine read from its C++: its name as C++ calls it, and whether a setPose of
+    # numbers gives its start (else `start` is where the run puts the robot)
+    routine: str | None = None
+    start_written: bool = True
 
 
 class RouteDriveInfo(_Message):
@@ -179,6 +206,52 @@ class RouteDriveInfo(_Message):
     max_accel: float  # in/s^2
     max_lateral_accel: float  # in/s^2
     top_speed: float  # in/s, at 12 V
+
+
+class FblibFieldInfo(_Message):
+    """A field of one of an FBLib motion's params structs, as FBLib declares it
+    (``vexsim.bridge.fblib_api``); a step keeps it under `key`."""
+
+    key: str
+    struct: str
+    name: str
+    type: str
+    kind: Literal["number", "integer", "bool", "enum", "code"]
+    default: float | bool | str | None  # None: none written as a value (endHeading's NaN)
+    default_text: str
+    help: str  # its comment in the header
+    hidden: bool  # its comment says it's deprecated or has no effect: not offered
+    enum: str | None
+
+
+class FblibParamInfo(_Message):
+    name: str
+    type: str
+    kind: str  # number, integer, bool, enum, struct, poses or code
+    default: str | None
+    enum: str | None
+    struct: str | None
+
+
+class FblibMotionInfo(_Message):
+    """One of ``FBLIB::Chassis``'s motions: what its target is drawn as (``shape``, from its
+    parameters' names; None: from FBLib's plan alone), and whether it moves, turns or swings."""
+
+    name: str
+    kind: Literal["move", "turn", "swing"]
+    shape: Literal["point", "pose", "heading", "distance", "arc_to", "path", "poses"] | None
+    code_only: bool  # it takes something only code can give (runMotion)
+    params: list[FblibParamInfo]
+    fields: list[FblibFieldInfo]
+
+
+class FblibApiInfo(_Message):
+    """FBLib's API, as the project's own headers declare it."""
+
+    motions: list[FblibMotionInfo]
+    enums: dict[str, list[str]]
+    pause: bool  # FBLIB::wait, which a preview skips
+    registration: bool  # FBLIB_AUTON
 
 
 class RouteCheck(_Message):
@@ -202,6 +275,23 @@ class RouteCheck(_Message):
     project: str | None  # workspace paths: its project, robot and field
     robot_path: str | None
     field_path: str | None
+    api: FblibApiInfo | None = None  # an FBLib routine's: its project's FBLib
+
+
+class FblibRoutineMade(_Message):
+    """A routine a change made (a new one, a copy, a mirrored copy), in its file."""
+
+    path: str  # the file, in the workspace
+    routine: str  # its name, as its selector lists it
+    notes: list[str] = []  # what couldn't be done (mirrored, registered...)
+
+
+class FblibRoutineRequest(_Message):
+    """One of an FBLib project's routines, in its file: to copy (as `name`) or delete."""
+
+    path: str
+    routine: str
+    name: str | None = None
 
 
 class RouteFile(_Message):
@@ -211,11 +301,16 @@ class RouteFile(_Message):
     text: str
     version: str
     check: RouteCheck
+    routine: str | None = None  # an FBLib routine of the file (its C++, `path`)
 
 
 class RouteCheckRequest(_Message):
     path: str  # the route's file in the workspace, which its paths are relative to
     text: str
+    # an FBLib routine of the file `path` (its name), drawn with the run's robot and field
+    routine: str | None = None
+    robot: str | None = None
+    field: str | None = None
 
 
 class RouteEdit(_Message):
@@ -232,6 +327,9 @@ class RoutePatchRequest(_Message):
     path: str
     text: str
     edits: list[RouteEdit]
+    routine: str | None = None  # as RouteCheckRequest's
+    robot: str | None = None
+    field: str | None = None
 
 
 class RoutePatched(_Message):
@@ -257,6 +355,8 @@ class NewRouteRequest(_Message):
 
 class NewRoute(_Message):
     path: str
+    routine: str | None = None  # an FBLib project's new routine, in its auton file `path`
+    note: str | None = None  # (its FBLib can't register it, say)
 
 
 class MirrorRouteRequest(_Message):
@@ -265,11 +365,13 @@ class MirrorRouteRequest(_Message):
     path: str
     text: str
     axis: Literal["x", "y"]
+    routine: str | None = None  # an FBLib routine of the file (saved: the copy goes beside it)
 
 
 class MirroredRoute(_Message):
     path: str  # the copy
     notes: list[str]  # what it couldn't mirror
+    routine: str | None = None  # an FBLib routine's copy, in the same file
 
 
 class RoutesExportRequest(_Message):

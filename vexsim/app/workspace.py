@@ -89,11 +89,13 @@ class WorkspaceItem:
     followable: bool = False
     # a PROS project's motion libraries (lemlib, fblib): those its routes can drive with
     libraries: tuple[str, ...] | None = None  # (None: it isn't a project)
+    routine: str | None = None  # an FBLib project's routine (a route item): its name
 
     def to_dict(self) -> dict:
         found = asdict(self)
-        if found["libraries"] is None:
-            del found["libraries"]
+        for key in ("libraries", "routine"):
+            if found[key] is None:
+                del found[key]
         return found
 
 
@@ -278,20 +280,27 @@ class Workspace:
         return WorkspaceItem("project", self.relative(folder), name, detail, libraries=libraries)
 
     def scan_routes(self, project: str | os.PathLike[str]) -> list[WorkspaceItem]:
-        """A PROS project's autonomous routes (the YAML files in its routes/ folder)."""
-        return self._routes(Path(project).resolve())
+        """A PROS project's autonomous routes (the YAML files in its routes/ folder), for a
+        run to pick (an FBLib project's routines too, and its FBLib routes still)."""
+        return self._routes(Path(project).resolve(), every=True)
 
-    def _routes(self, project: Path) -> list[WorkspaceItem]:
-        """The project's autonomous routes: the YAML files in its routes/ folder."""
-        from vexsim.app.routes import FOLDER, load_route
+    def _routes(self, project: Path, every: bool = False) -> list[WorkspaceItem]:
+        """The project's autonomous routes: the YAML files in its routes/ folder; in a
+        project that holds FBLib, its routines (C++, in its auton file) in place of its FBLib
+        routes (``every``: and those routes too)."""
+        from vexsim.app.routes import FBLIB, FOLDER, load_route
+        from vexsim.bridge.runner import uses_fblib
 
+        fblib = uses_fblib(project) and not every
+        items = self._routines(project) if uses_fblib(project) else []
         folder = project / FOLDER
-        items = []
         for path in sorted(folder.iterdir()) if folder.is_dir() else []:
             if path.suffix.lower() not in (".yaml", ".yml") or not path.is_file():
                 continue
             checked = load_route(path)
             route = checked.route
+            if fblib and route is not None and route.library == FBLIB.key:
+                continue  # (its routines are its routes: vexsim route convert makes one)
             if route is None:
                 problem = next(
                     (f"{i.location or '(document)'}: {i.message}" for i in checked.errors), ""
@@ -308,6 +317,25 @@ class Workspace:
             errors = checked.errors
             problem = f"{errors[0].location or '(document)'}: {errors[0].message}" if errors else ""
             items.append(WorkspaceItem("route", self.relative(path), route.name, detail, problem))
+        return items
+
+    def _routines(self, project: Path) -> list[WorkspaceItem]:
+        """An FBLib project's routines (bridge/fbroutines.py), each a route item of its file,
+        by the name the selector lists it under."""
+        from vexsim.bridge.fbroutines import find_fblib_routines
+
+        items = []
+        for r in find_fblib_routines(project).routines:
+            detail = f"{r.name}() in {r.file}" + ("" if r.registered else ", not registered")
+            problem = (
+                "it's static or in an anonymous namespace, so vexsim can't run it by name"
+                if r.hidden
+                else ""
+            )
+            path = self.relative(project / r.file)
+            items.append(
+                WorkspaceItem("route", path, r.display, detail, problem, routine=r.display)
+            )
         return items
 
     def _session(self, folder: Path) -> WorkspaceItem | None:

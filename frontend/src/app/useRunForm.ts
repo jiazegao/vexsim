@@ -10,6 +10,7 @@ import type { RunForm } from "../runform";
 import { following, formToSpec, saveForm, specToForm } from "../runform";
 import type { Pose } from "../startpose";
 import { formatStart } from "../startpose";
+import { projectOfFile, splitKey } from "../routine";
 import { startOf } from "./shared";
 import type { Workspace } from "./useWorkspace";
 
@@ -69,6 +70,23 @@ export function useRunForm(deps: { form: RunForm; setForm: Dispatch<SetStateActi
   /** The run form set up to run a route: its project's, with its robot, field and start (as
    * its setPose has it). */
   const routeForm = async (path: string): Promise<(current: RunForm) => RunForm> => {
+    const { file, routine } = splitKey(path);
+    if (routine !== null) {
+      // an FBLib routine: run by its name, in its project, where its setPose puts the robot
+      const projects = workspace?.items.filter((i) => i.kind === "project").map((i) => i.path) ?? [];
+      const project = projectOfFile(file, projects);
+      const listed = await api.routines(project).catch(() => null);
+      const found = listed && "ok" in listed ? listed.ok.routines.find((r) => r.display === routine || r.name === routine) : undefined;
+      const at = found?.start;
+      return (current) => ({
+        ...current,
+        program: project,
+        routine: found?.name ?? routine,
+        route: "",
+        mode: current.mode === "driver" ? "" : current.mode,
+        ...(at ? { x: formatStart(at[0]), y: formatStart(at[1]), heading: formatStart(at[2]) } : {}),
+      });
+    }
     const project = path.split("/").slice(0, -2).join("/") || ".";
     const listed = await api.routines(project).catch(() => null);
     const route = listed && "ok" in listed ? listed.ok.routes?.find((r) => r.path === path) : undefined;

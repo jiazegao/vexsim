@@ -7,6 +7,7 @@ import type { Place } from "../address";
 import { formatPlace, HOME, isStep, parsePlace } from "../address";
 import type { RunConfiguration, WorkspaceInfo, WorkspaceItem } from "../protocol";
 import { openRun } from "../recording";
+import { routineKey, splitKey } from "../routine";
 import type { RunForm } from "../runform";
 import { sameRun, specToForm } from "../runform";
 import type { Calibration, PageId } from "./shared";
@@ -69,8 +70,9 @@ export function useAddress(deps: {
    * that isn't there. `items`: the workspace's, if they were only just listed. */
   const go = (next: Place, items: WorkspaceItem[] | null): boolean => {
     if (next.page === "edit") {
-      const item = (items ?? workspace?.items ?? []).find((i) => i.path === next.file);
-      if (item?.kind === "route") openRoute(item.path);
+      const { file, routine } = splitKey(next.file ?? "");
+      const item = (items ?? workspace?.items ?? []).find((i) => i.path === file && (routine === null || (i.kind === "route" && i.routine === routine)));
+      if (item?.kind === "route") openRoute(routine === null ? item.path : routineKey(file, routine));
       else if (item && EDITED.includes(item.kind)) openConfig(item.path);
       else {
         correctAddress(); // not there any more: the address says where the app is instead

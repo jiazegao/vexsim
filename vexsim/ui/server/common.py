@@ -43,6 +43,23 @@ def config_file(server: UIServer, relative: str) -> Path:
     return path
 
 
+def routine_file(server: UIServer, relative: str) -> Path:
+    """A C++ source of a PROS project that holds FBLib, under its src/, by its path in the
+    workspace: an auton file, whose routines the maker edits (raises ValueError for any
+    other file)."""
+    from vexsim.bridge.build import SOURCE_SUFFIXES
+    from vexsim.bridge.runner import uses_fblib
+    from vexsim.ui.server.checks import project_of_file
+
+    path = server.workspace.path(relative)
+    project = project_of_file(path)
+    if path.suffix.lower() not in SOURCE_SUFFIXES or project is None:
+        raise ValueError(f"{relative} isn't a source file of a PROS project")
+    if not uses_fblib(project) or not path.is_relative_to(project / "src"):
+        raise ValueError(f"{relative} isn't in the src/ of a project that holds FBLib")
+    return path
+
+
 def robot_config(server: UIServer, path: str) -> RobotConfig:
     """A robot config of the workspace, loaded and checked."""
     prepared = server.check(RunSpec(robot=path))  # raises RunError

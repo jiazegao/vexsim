@@ -1,4 +1,5 @@
-import { existsSync, readFileSync, rmSync } from "node:fs";
+import { execSync } from "node:child_process";
+import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { expect, type Locator, test } from "@playwright/test";
 import { FBLIB, FBLIB_URL, TOKEN } from "../playwright.config";
@@ -11,7 +12,7 @@ import { FBLIB, FBLIB_URL, TOKEN } from "../playwright.config";
 // with; CI's Browser app job does that), and are skipped elsewhere.
 test.skip(!FBLIB, "VEXSIM_FBLIB_DIR isn't set (examples/scripts/fetch_fblib.py gets FBLib)");
 
-const ROUTE = "routes/e2e_path.yaml"; // made, then deleted, by the test
+const AUTONS = "src/robot/autons.cpp"; // FBLib's template's auton file: its routines
 const BUILD = 420_000; // the first run builds FBLib's project here
 const LEFT = "Left 5 pin AWP";
 
@@ -46,93 +47,114 @@ test.afterEach(async ({ page }) => {
   }
 });
 
-test("draws a route of FBLib's motions with a path through points, runs it against FBLib's own plan, and says what its export writes", async ({ page }) => {
+test("opens a routine of FBLib's template from the workspace: each statement a step, code as code, FBLib's own plan", async ({ page }) => {
   test.setTimeout(BUILD + 240_000);
+  const before = readFileSync(resolve(FBLIB, AUTONS), "utf-8");
+  // the run bar's robot and field are what a routine is drawn and simulated with
+  await page.getByTestId("program").selectOption(".");
+  await page.getByTestId("robot").selectOption("sim/robot.yaml");
+  await page.getByTestId("field-select").selectOption("sim/field.yaml");
+  // its project's routes are its routines, by the names its selector lists them under
+  const item = page.getByTestId(`item-${AUTONS}#routine=${LEFT}`);
+  await expect(item).toBeVisible();
+  await page.getByTestId(`menu-${AUTONS}#routine=${LEFT}`).click();
+  await page.getByTestId(`edit-${AUTONS}#routine=${LEFT}`).click();
+  const editor = page.locator('[data-testid="route-editor"]:not([hidden])');
+  await expect(editor).toHaveAttribute("data-path", `${AUTONS}#routine=${LEFT}`);
+  await expect(editor.getByTestId("routine-function")).toContainText("robot::left5pinAWP()");
+  const steps = editor.locator("[data-testid^='step-'][data-planned]");
+  await expect(steps).toHaveCount(33);
+  await expect(steps.nth(0).locator(".step-label")).toHaveText("leftGeneralStart()");
+  await expect(steps.nth(14).locator(".step-label code")).toHaveText("timeline.finish();"); // code, as written
+  await expect(editor.getByTestId("view-yaml")).toHaveText("C++");
+  await expect(editor.getByTestId("export")).toHaveCount(0); // (a routine is the code: nothing to export)
+  // simulated by its name, against FBLib's own dry run of it
+  const sim = editor.getByTestId("route-sim");
+  await expect(sim).toContainText("Simulated: done", { timeout: BUILD });
+  await expect(sim).toContainText("FBLib's own plan (dotted)");
+  // its C++ view is the file; nothing was written
+  await editor.getByTestId("view-yaml").click();
+  await expect(editor.getByTestId("cpp-editor")).toContainText('#include "robot/autons.hpp"');
+  expect(readFileSync(resolve(FBLIB, AUTONS), "utf-8")).toBe(before);
+});
+
+test("makes a routine in FBLib's auton file, draws and drags its motions, and saves only that file", async ({ page }) => {
+  test.setTimeout(BUILD + 240_000);
+  const original = readFileSync(resolve(FBLIB, AUTONS));
   try {
-    // New route…: in FBLib's project (the folder itself), where a route's motions are FBLib's
+    await page.getByTestId("program").selectOption(".");
+    await page.getByTestId("robot").selectOption("sim/robot.yaml");
+    await page.getByTestId("field-select").selectOption("sim/field.yaml");
+    // New route…: in a project that holds FBLib, a routine in its C++, registered in its file
     await page.getByTestId("new-route").click();
     const dialog = page.getByTestId("new-route-dialog");
-    await dialog.getByTestId("new-route-name").fill("E2E path");
+    await dialog.getByTestId("new-route-name").fill("E2E routine");
     await dialog.getByTestId("new-route-project").selectOption(".");
-    await dialog.getByTestId("new-route-robot").selectOption("sim/robot.yaml");
-    await dialog.getByTestId("new-route-field").selectOption("sim/field.yaml");
-    await expect(dialog.getByTestId("new-route-path")).toHaveText(ROUTE);
+    await expect(dialog.getByTestId("new-route-path")).toContainText("A routine in the project's auton file");
     await dialog.getByTestId("new-route-create").click();
     const editor = page.locator('[data-testid="route-editor"]:not([hidden])');
-    await expect(editor).toHaveAttribute("data-path", ROUTE);
+    await expect(editor).toHaveAttribute("data-path", `${AUTONS}#routine=E2E routine`);
     const steps = editor.locator("[data-testid^='step-'][data-planned]");
     await expect(steps).toHaveCount(0);
+    let text = readFileSync(resolve(FBLIB, AUTONS), "utf-8");
+    expect(text).toContain('FBLIB_AUTON("E2E routine", e2eRoutine);');
     for (const [box, value] of [["x", "48"], ["y", "-40"], ["theta", "270"]]) await setBox(editor, `route-start-${box}`, value);
     await expect(editor.getByTestId("route-start-theta")).toHaveValue("270");
 
-    // the field's tools are FBLib's: a path where the field is clicked, from where the robot is
-    await expect(editor.locator("[data-testid^='tool-']")).toHaveText(["Select", "Move to a point", "Boomerang to a pose", "Arc to a point", "Path through points", "Turn to face a point"]);
-    await editor.getByTestId("tool-move_through").click();
+    // the field's tools are FBLib's motions, by FBLib's own names
+    await expect(editor.locator("[data-testid^='tool-']")).toHaveText(["Select", "Move to point", "Move boomerang", "Move arc", "Move through", "Turn to point"]);
+    await editor.getByTestId("tool-moveToPoint").click();
     const canvas = editor.getByTestId("route-canvas");
-    await page.mouse.click(...(await onField(canvas, 24, -28)));
+    await page.mouse.click(...(await onField(canvas, 24, -40)));
     await expect(steps).toHaveCount(1);
     await editor.getByTestId("tool-select").click();
-    await expect(steps.locator(".step-label")).toHaveText(["Path through (24, -28)"]);
-    // another point, and where it goes; then the first one dragged
-    await editor.getByTestId("step-0-add-point").click();
-    await setBox(editor, "step-0-point-1-x", "0");
-    await setBox(editor, "step-0-point-1-y", "-44");
-    await expect(steps.locator(".step-label")).toHaveText(["Path through (24, -28), (0, -44)"]);
-    await page.mouse.move(...(await onField(canvas, 24, -28)));
-    await page.mouse.down();
-    await page.mouse.move(...(await onField(canvas, 24, -30)), { steps: 6 });
-    await expect(editor.getByTestId("route-drag-readout")).toHaveText("step 1, point 1: (24, -30)");
-    await page.mouse.up();
-    await expect(steps.locator(".step-label")).toHaveText(["Path through (24, -30), (0, -44)"]);
-    // its plan ends where the path does, the way its last stretch goes
-    await expect(steps.nth(0)).toHaveAttribute("data-planned", /^0\.00,-44\.00,239\.7/);
-
-    // FBLib's options for it, and a step of another kind after it, by search
-    await setBox(editor, "step-0-max_speed", "90");
-    await setBox(editor, "step-0-max_accel", "50");
-    await setBox(editor, "step-0-b_bar", "4");
-    await setBox(editor, "step-0-tolerance", "2");
-    await setBox(editor, "step-0-heading_tolerance", "5");
-    await editor.getByTestId("add-step").fill("turn to heading");
-    await editor.getByTestId("add-step-option-turn_to_heading").click();
-    await expect(steps).toHaveCount(2);
-    await expect(steps.locator(".step-label").nth(1)).toHaveText(/^Turn to /);
-
-    // simulated: the route runs where FBLib's selector runs a routine, against FBLib's own
-    // dry run of it (the plan, dotted), and each motion ends in FBLib's own words
-    const sim = editor.getByTestId("route-sim");
-    await expect(sim).toContainText("Simulated: done", { timeout: BUILD });
-    await expect(sim).toContainText("FBLib's own plan (dotted)");
-    const pose = ((await editor.getByTestId("step-end-0").getAttribute("data-pose")) || "NaN,NaN").split(",").map(Number);
-    expect(Math.hypot(pose[0] - 0, pose[1] + 44)).toBeLessThan(6); // by the path's end
-
-    // saved: a route of FBLib's motions, the path as its points
+    await expect(steps.locator(".step-label")).toHaveText([/^moveToPoint \(24, -40\)/]);
+    // its target dragged (the step added is the one selected): only that number changes in the file
+    await expect(steps.nth(0)).toHaveClass(/ on/);
     await editor.getByTestId("save-route").click();
     await expect(editor.getByTestId("route-notice")).toHaveText("Saved.");
-    const text = readFileSync(resolve(FBLIB, ROUTE), "utf-8");
-    expect(text).toContain("library: fblib");
-    expect(text).toContain("  - {move_through: [[24, -30], [0, -44]], timeout: ");
-    expect(text).toContain("max_speed: 90, max_accel: 50, b_bar: 4, tolerance: 2, heading_tolerance: 5}"); // in the order set
+    const dragged = readFileSync(resolve(FBLIB, AUTONS), "utf-8");
+    await page.mouse.move(...(await onField(canvas, 24, -40)));
+    await page.mouse.down();
+    await page.mouse.move(...(await onField(canvas, 24, -36)), { steps: 6 });
+    await expect(editor.getByTestId("route-drag-readout")).toHaveText("step 1: (24, -36)");
+    await page.mouse.up();
+    await expect(steps.locator(".step-label")).toHaveText([/^moveToPoint \(24, -36\)/]);
+    await editor.getByTestId("save-route").click();
+    await expect(editor.getByTestId("route-notice")).toHaveText("Saved.");
+    const after = readFileSync(resolve(FBLIB, AUTONS), "utf-8");
+    expect(changedPart(dragged, after)).toMatch(/^3[06]$/); // (-40.0f to -36.0f: the digits alone)
+    // an option of its params struct, by FBLib's own name, and a step of another kind by search
+    await setBox(editor, "step-option-maxSpeed", "90");
+    await expect(steps.locator(".step-label")).toHaveText([/maxSpeed 90/]);
+    await editor.getByTestId("add-step").fill("turn to heading");
+    await editor.getByTestId("add-step-option-turnToHeading").click();
+    await expect(steps).toHaveCount(2);
 
-    // Export…: what it would write (and nothing written): the routine, its path as FBLib's
-    // call through its points (FBLib makes the path where the robot is when it gets there)
-    await editor.getByTestId("export").click();
-    const exported = page.getByTestId("export-dialog");
-    await expect(exported.getByTestId("export-routines")).toContainText("e2e_path()");
-    const source = exported.getByTestId("export-file-src/vexsim_autons.cpp");
-    await expect(source).toHaveAttribute("data-state", "changed");
-    await source.locator("summary").click();
-    await expect(source).toContainText("::robot::chassis.moveThrough({{24, -30}, {0, -44}}, ");
-    await expect(source).toContainText("{.bBar = 4, .maxSpeed = 90, .targetTolerance = 2, .headingTolerance = 5, .maxAccel = 50});");
-    await expect(source).toContainText('selector.registerAuton("E2E path", e2e_path);');
-    await expect(exported.getByTestId("export-file-include/vexsim_autons.hpp")).toHaveAttribute("data-state", "changed");
-    await exported.getByRole("button", { name: "Cancel" }).click();
-    await expect(exported).toHaveCount(0);
+    // simulated by its name, against FBLib's own plan
+    const sim = editor.getByTestId("route-sim");
+    await expect(sim).toContainText("Simulated: done", { timeout: BUILD });
+
+    // saved: the routine in C++, and the auton file the only file changed
+    await editor.getByTestId("save-route").click();
+    await expect(editor.getByTestId("route-notice")).toHaveText("Saved.");
+    text = readFileSync(resolve(FBLIB, AUTONS), "utf-8");
+    expect(text).toMatch(/void e2eRoutine\(\) \{\n {4}chassis\.setPose\(\{48\.0f, -40\.0f, vexToStdRad\(270\.0f\)\}\);\n {4}chassis\.moveToPoint\(24\.0f, -36\.0f, \d+, \{\.maxSpeed = 90\.0f\}\);\n {4}chassis\.turnToHeading\(/);
+    const status = execSync("git status --porcelain", { cwd: FBLIB, encoding: "utf-8" }).trimEnd();
+    expect(status).toBe(` M ${AUTONS}`);
   } finally {
-    const file = resolve(FBLIB, ROUTE);
-    if (existsSync(file)) rmSync(file);
+    writeFileSync(resolve(FBLIB, AUTONS), original);
   }
 });
+
+/** What changed from one text to another: the part between what they share at each end. */
+function changedPart(before: string, after: string): string {
+  let start = 0;
+  while (start < Math.min(before.length, after.length) && before[start] === after[start]) start++;
+  let end = 0;
+  while (end < Math.min(before.length, after.length) - start && before[before.length - 1 - end] === after[after.length - 1 - end]) end++;
+  return after.slice(start, after.length - end);
+}
 
 test("lists a run's motions as it makes them, offers the program's settings as a form, and a sweep ranks a setting's values", async ({ page }) => {
   test.setTimeout(BUILD + 420_000);

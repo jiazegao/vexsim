@@ -13,6 +13,10 @@ from vexsim.config.field import FieldConfig
 from vexsim.config.robot import RobotConfig
 from vexsim.ui.protocol import (
     ConfigCheck,
+    FblibApiInfo,
+    FblibFieldInfo,
+    FblibMotionInfo,
+    FblibParamInfo,
     MotionHintInfo,
     NotRouteFunctionInfo,
     PlacedIssue,
@@ -202,4 +206,213 @@ def _route_checked(ws: Workspace, file: Path, text: str) -> RouteCheck:
         libraries=project_libraries(project) if project is not None else [],
         preview=preview, track=track, drive=drive, places=places, project=listed(project),
         robot_path=listed(named["robot"]), field_path=listed(named["field"]),
+    )  # fmt: skip
+
+
+# --- an FBLib routine, read from its C++ ----------------------------------------------------------
+
+
+def project_of_file(path: Path) -> Path | None:
+    """The PROS project a source file is in (the nearest folder above it that is one)."""
+    from vexsim.bridge.build import is_pros_project
+
+    for folder in path.parents:
+        if (folder / "project.pros").is_file() or (
+            (folder / "src").is_dir() and path.is_relative_to(folder / "src")
+        ):
+            return folder if is_pros_project(folder) else None
+    return None
+
+
+def step_data(step) -> RouteStepData:
+    """A routine's step as the protocol has it: what's written as code in ``code``."""
+    from vexsim.app import routes
+    from vexsim.app.routes import Code
+
+    code: dict[str, str] = {}
+    target = []
+    for k, value in enumerate(step.target):
+        if isinstance(value, Code):
+            code[
+                "target"
+                if step.motion and step.motion.shape in ("path", "poses")
+                else f"target[{k}]"
+            ] = str(value)
+        else:
+            target.append(value)
+    if code:
+        target = []
+    timeout = step.timeout
+    if isinstance(timeout, Code):
+        code["timeout"] = str(timeout)
+        timeout = None
+    side = step.side
+    if isinstance(side, Code) or side not in (None, "left", "right"):
+        code["side"] = str(side)
+        side = None
+    options = {}
+    for name, value in step.options:
+        if isinstance(value, Code):
+            code[name] = str(value)
+        else:
+            options[name] = value
+    args = {}
+    for name, value in step.args:
+        if isinstance(value, Code):
+            code[f"args.{name}"] = str(value)
+        else:
+            args[name] = value
+    return RouteStepData(
+        kind=step.kind, library=step.library, target=target, timeout=timeout, side=side,
+        options=options, function=step.function, args=args, label=routes.label(step),
+        code=code, text=step.text, comment=step.comment,
+    )  # fmt: skip
+
+
+def api_info(api) -> FblibApiInfo:
+    data = api.data()
+    return FblibApiInfo(
+        motions=[
+            FblibMotionInfo(
+                name=m["name"], kind=m["kind"], shape=m["shape"], code_only=m["code_only"],
+                params=[FblibParamInfo(**p) for p in m["params"]],
+                fields=[FblibFieldInfo(**f) for f in m["fields"]],
+            )  # fmt: skip
+            for m in data["motions"]
+        ],
+        enums=data["enums"], pause=data["pause"], registration=data["registration"],
+    )  # fmt: skip
+
+
+def _cpp_function_info(f, scope: list[str]) -> RouteFunctionInfo:
+    """A function a routine's file can call, by the name it calls it by from the routine's
+    namespace."""
+    parts = f.name.split("::")
+    while scope and len(parts) > 1 and parts[0] == scope[0]:
+        parts, scope = parts[1:], scope[1:]
+    name = "::".join(parts)
+    params = []
+    for p_name, p_type, kind, default, values, _enum in f.params:
+        value = None
+        if default is not None and kind in ("integer", "number"):
+            from vexsim.bridge.fblib_api import number_value
+
+            value = number_value(default)
+        elif default in ("true", "false") and kind == "bool":
+            value = default == "true"
+        elif default is not None and kind == "enum":
+            value = default.split("::")[-1] if default.split("::")[-1] in values else None
+        params.append(
+            RouteParamInfo(
+                name=p_name,
+                type=p_type,
+                kind=kind,
+                default=default,
+                value=value,
+                values=list(values),
+            )  # fmt: skip
+        )
+    declared = ", ".join(
+        f"{p[1]} {p[0]}" + ("" if p[3] is None else f" = {p[3]}") for p in f.params
+    )
+    hint = None
+    if f.hint is not None and f.hint.motion != "pause":
+        hint = MotionHintInfo(motion=f.hint.motion, args=list(f.hint.args))
+    elif f.hint is not None:
+        hint = MotionHintInfo(motion="none", args=[])
+    return RouteFunctionInfo(
+        name=name, header=f.file, line=f.line, declaration=f"void {name}({declared})",
+        params=params, required=f.required, hint=hint, hint_problem=None,
+    )  # fmt: skip
+
+
+def _routine_checked(
+    ws: Workspace,
+    file: Path,
+    routine: str,
+    text: str,
+    robot: str | None = None,
+    field: str | None = None,
+) -> RouteCheck:
+    """An FBLib routine of ``file`` (its text ``text``) read and checked, as the editor takes
+    it (``RouteCheck``): drawn with the run's ``robot`` and ``field`` (workspace paths)."""
+    from vexsim.app.cppread import check_routine
+    from vexsim.config.loader import validate_field, validate_robot
+    from vexsim.runtime.follow import drive_geometry
+
+    project = project_of_file(file)
+    robot_config = field_config = None
+    if robot:
+        report = validate_robot(ws.path(robot))
+        robot_config = report.config if report.ok else None
+    if field:
+        report = validate_field(ws.path(field))
+        field_config = report.config if report.ok else None
+    issues: list[PlacedIssue] = []
+    if project is None:
+        problem = f"{ws.relative(file)} isn't in a PROS project"
+        issues.append(PlacedIssue(severity="error", location="", message=problem, span=None))
+        return RouteCheck(
+            issues=issues, route=None, functions=[], others=[], headers=[], preview=None,
+            track=None, places={}, project=None, robot_path=robot, field_path=field,
+        )  # fmt: skip
+    rel = file.relative_to(project).as_posix()
+    checked = check_routine(project, routine, text, file=rel, field=field_config)
+    read = checked.routine
+    places: dict[str, TextSpan] = {}
+    starts = [0, *(k + 1 for k, c in enumerate(text) if c == "\n")]
+
+    def span(start: int, end: int) -> TextSpan:
+        import bisect
+
+        line = bisect.bisect_right(starts, start)
+        end_line = bisect.bisect_right(starts, max(start, end - 1))
+        return TextSpan(
+            line=line, column=start - starts[line - 1] + 1, end_line=end_line,
+            end_column=end - starts[end_line - 1] + 1,
+        )  # fmt: skip
+
+    data = None
+    functions: list[RouteFunctionInfo] = []
+    api = None
+    if read is not None:
+        for k, statement in enumerate(read.steps):
+            places[f"steps[{k}]"] = span(statement.start, statement.end)
+        if read.start is not None:
+            places["start"] = span(read.start.start, read.start.end)
+        route = read.route
+        start = route.start
+        if start is None:  # where the run puts the robot (or the origin), as LemLib has it
+            start = (0.0, 0.0, 0.0)
+        data = RouteData(
+            name=route.name, library="fblib", start=start, robot=None, field=None, functions=[],
+            steps=[step_data(step) for step in route.steps], routine=read.routine.name,
+            start_written=route.start is not None,
+        )  # fmt: skip
+        scope = read.routine.scope
+        own = [
+            f for f in read.functions
+            if not f.file.startswith("include/FBLib/") and f.name != read.routine.name
+        ]  # fmt: skip
+        functions = [_cpp_function_info(f, list(scope)) for f in own]
+        api = api_info(read.api)
+    for issue in checked.issues:
+        at = None
+        if issue.location.startswith("steps["):
+            key = issue.location.split("]")[0] + "]"
+            at = places.get(key)
+        issues.append(
+            PlacedIssue(
+                severity=issue.severity, location=issue.location, message=issue.message, span=at
+            )
+        )
+    preview = track = None
+    if robot_config is not None:
+        preview = Preview.model_validate(preview_of(robot_config, field_config or FieldConfig()))
+        track = drive_geometry(robot_config)[0]
+    return RouteCheck(
+        issues=issues, route=data, functions=functions, more_functions=[], others=[],
+        headers=[], libraries=["fblib"], preview=preview, track=track, drive=None,
+        places=places, project=ws.relative(project), robot_path=robot, field_path=field,
+        api=api,
     )  # fmt: skip

@@ -133,6 +133,12 @@ class RouteJob(_Message):
     seed: Annotated[int, Field(ge=0)] = 0
     noise: Literal["ideal", "default", "harsh"] | None = None
     text: str | None = None  # the route as the editor has it, when that isn't saved
+    # an FBLib routine of the file `route`, run by its name with the run bar's robot, field
+    # and start (x, y, heading)
+    routine: str | None = None
+    robot: str | None = None
+    field: str | None = None
+    start: tuple[float, float, float] | None = None
 
 
 class CalibrationProgramJob(_Message):

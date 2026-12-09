@@ -1,0 +1,154 @@
+"""FBLib routines in the app (PLAN.md section 25): the maker opens a routine of a project's
+auton file, checks and edits its C++ in place, saves the file, and makes, copies, mirrors and
+deletes routines in it; the workspace lists them as the project's routes. On tests/
+test_cpproutines.py's stand-in for FBLib, so no compiler is needed."""
+
+from __future__ import annotations
+
+import pytest
+
+from tests.test_cpproutines import AUTON_FILE, project, saved  # noqa: F401  (a fixture)
+from tests.test_ui import TOKEN, authorized
+
+pytest.importorskip("fastapi")
+
+PATH = f"proj/{AUTON_FILE}"
+
+
+@pytest.fixture
+def client(project, monkeypatch, tmp_path):  # noqa: F811
+    from fastapi.testclient import TestClient
+
+    from vexsim.ui.server import create_app
+
+    monkeypatch.setenv("VEXSIM_RUNS_DIR", str(tmp_path / "runs"))
+    robot = tmp_path / "robot.yaml"
+    robot.write_text(
+        (
+            pytest.importorskip("pathlib").Path(__file__).parent.parent
+            / "examples"
+            / "robots"
+            / "traction_6m.yaml"
+        ).read_text(encoding="utf-8"),
+        encoding="utf-8",
+    )
+    app = create_app(
+        project.parent, token=TOKEN, port=8642, hosts={"testserver"}, origins={"http://testserver"}
+    )
+    with TestClient(app) as test_client:
+        yield authorized(test_client)
+
+
+def test_a_routine_opens_as_a_route_its_steps_from_its_statements(client):
+    opened = client.get(
+        "/api/route", params={"path": PATH, "routine": "Left side", "robot": "robot.yaml"}
+    )
+    assert opened.status_code == 200, opened.text
+    data = opened.json()
+    assert data["routine"] == "Left side" and "void leftSide()" in data["text"]
+    check = data["check"]
+    route = check["route"]
+    assert route["routine"] == "robot::leftSide" and route["start"] == [57.0, 6.75, 90.0]
+    assert route["start_written"] and route["library"] == "fblib"
+    kinds = [s["kind"] for s in route["steps"]]
+    assert kinds[:4] == ["moveToPoint", "turnToHeading", "call", "wait"] and "code" in kinds
+    first = route["steps"][0]
+    assert first["target"] == [35.0, 14.0] and first["options"] == {"forwards": False}
+    assert first["comment"] == "Out to the first pin"
+    coded = route["steps"][8]  # chassis.moveToPoint(BACK_X, 12.0f, 1000)
+    assert coded["target"] == [] and coded["code"] == {"target[0]": "BACK_X"}
+    assert (
+        check["places"]["steps[0]"]["line"]
+        == data["text"]
+        .splitlines()
+        .index("    chassis.moveToPoint(35.0f, 14.0f, 2000, {.forwards = false});")
+        + 1
+    )
+    assert "start" in check["places"]
+    motions = {m["name"]: m for m in check["api"]["motions"]}
+    assert motions["moveToPoint"]["shape"] == "point" and motions["moveToPoint"]["kind"] == "move"
+    fields = {f["key"]: f for f in motions["moveToPoint"]["fields"]}
+    assert fields["maxSpeed"]["default"] == 127 and fields["lead"]["hidden"]
+    assert check["api"]["pause"] and check["libraries"] == ["fblib"]
+    names = {f["name"] for f in check["functions"]}
+    assert {"openClaw", "lift", "hold"} <= names  # (as the routine's namespace calls them)
+    assert check["preview"] is not None and check["track"] is not None
+
+
+def test_a_routines_text_is_checked_and_patched_in_place(client, project):  # noqa: F811
+    text = saved(project)
+    patched = client.post(
+        "/api/route/patch",
+        json={
+            "path": PATH, "routine": "Left side", "text": text,
+            "edits": [{"op": "set", "location": "steps[0].maxSpeed", "value": 60}],
+        },
+    )  # fmt: skip
+    assert patched.status_code == 200, patched.text
+    after = patched.json()["text"]
+    assert (
+        "chassis.moveToPoint(35.0f, 14.0f, 2000, {.forwards = false, .maxSpeed = 60.0f});" in after
+    )
+    assert patched.json()["check"]["route"]["steps"][0]["options"]["maxSpeed"] == 60
+    refused = client.post(
+        "/api/route/patch",
+        json={
+            "path": PATH, "routine": "Left side", "text": text,
+            "edits": [{"op": "set", "location": "steps[1].forwards", "value": False}],
+        },
+    )  # fmt: skip
+    assert refused.status_code == 422 and "has no forwards" in refused.json()["detail"]
+    checked = client.post(
+        "/api/route/check",
+        json={"path": PATH, "routine": "Left side", "text": after.replace("60.0f", "6")},
+    )
+    assert checked.status_code == 200
+    assert checked.json()["route"]["steps"][0]["options"]["maxSpeed"] == 6
+    # saved, in the file's own line endings
+    version = client.get("/api/route", params={"path": PATH, "routine": "Left side"}).json()[
+        "version"
+    ]
+    put = client.put("/api/config", json={"path": PATH, "text": after, "version": version})
+    assert put.status_code == 200, put.text
+    assert saved(project) == after
+
+
+def test_new_copied_mirrored_and_deleted_routines_go_in_the_auton_file(client, project):  # noqa: F811
+    made = client.post(
+        "/api/routes/new", json={"project": "proj", "name": "Right side", "start": [57, 6.75, 0]}
+    )
+    assert made.status_code == 200, made.text
+    assert made.json() == {"path": PATH, "routine": "Right side", "note": None}
+    text = saved(project)
+    assert 'FBLIB_AUTON("Right side", rightSide);' in text
+    assert "chassis.setPose({57.0f, 6.75f, vexToStdRad(90.0f)});" in text
+    copied = client.post("/api/routines/duplicate", json={"path": PATH, "routine": "Right side"})
+    assert copied.status_code == 200, copied.text
+    assert copied.json()["routine"] == "Right side (copy)"
+    assert 'FBLIB_AUTON("Right side (copy)", rightSideCopy);' in saved(project)
+    mirrored = client.post(
+        "/api/routes/mirror",
+        json={"path": PATH, "routine": "Left side", "text": saved(project), "axis": "x"},
+    )
+    assert mirrored.status_code == 200, mirrored.text
+    assert mirrored.json()["routine"] == "Left side (mirrored)"
+    assert "chassis.setPose({-57.0f, 6.75f, vexToStdRad(270.0f)});" in saved(project)
+    unsaved = client.post(
+        "/api/routes/mirror",
+        json={"path": PATH, "routine": "Left side", "text": "changed", "axis": "x"},
+    )
+    assert unsaved.status_code == 422 and "save" in unsaved.json()["detail"]
+    gone = client.post("/api/routines/delete", json={"path": PATH, "routine": "Right side (copy)"})
+    assert gone.status_code == 200 and "rightSideCopy" not in saved(project)
+    elsewhere = client.post("/api/routines/delete", json={"path": PATH, "routine": "Left side"})
+    assert elsewhere.status_code == 422 and "src/main.cpp" in elsewhere.json()["detail"]
+
+
+def test_the_workspace_lists_a_projects_routines_as_its_routes(client):
+    items = client.get("/api/workspace").json()["items"]
+    routes = [(i["name"], i["path"], i.get("routine")) for i in items if i["kind"] == "route"]
+    assert routes == [("Left side", PATH, "Left side"), ("robot::spare", PATH, "robot::spare")]
+    listed = client.get("/api/routines", params={"project": "proj"}).json()
+    assert [(r["name"], r["display"], r["registered"]) for r in listed["routines"]] == [
+        ("robot::leftSide", "Left side", True), ("robot::spare", "robot::spare", False),
+    ]  # fmt: skip

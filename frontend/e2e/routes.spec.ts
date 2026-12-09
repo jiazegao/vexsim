@@ -403,24 +403,26 @@ test("asks a project with both libraries whose motions a new route's are, and sw
     await expect(dialog.getByTestId("new-route-library")).toHaveCount(0);
     await dialog.getByTestId("new-route-project").selectOption(project);
     await dialog.getByTestId("new-route-robot").selectOption(ROBOT);
-    await expect(dialog.getByTestId("new-route-library")).toHaveValue("lemlib"); // LemLib's, unless asked
-    await dialog.getByTestId("new-route-library").selectOption("fblib");
+    // FBLib's: a routine in its C++, unless LemLib's route is asked for
+    await expect(dialog.getByTestId("new-route-library")).toHaveValue("fblib");
+    await expect(dialog.getByTestId("new-route-path")).toContainText("A routine in the project's auton file");
+    await dialog.getByTestId("new-route-library").selectOption("lemlib");
     await expect(dialog.getByTestId("new-route-path")).toHaveText(route);
     await dialog.getByTestId("new-route-create").click();
     const editor = page.locator('[data-testid="route-editor"]:not([hidden])');
     await expect(editor).toHaveAttribute("data-path", route);
-    expect(readFileSync(resolve(WORKSPACE, route), "utf-8")).toContain("library: fblib   # its motions are FBLib's\n");
+    expect(readFileSync(resolve(WORKSPACE, route), "utf-8")).not.toContain("library:");
     const library = editor.getByTestId("route-library");
-    await expect(library).toHaveValue("fblib");
-
-    // one of FBLib's motions, then the route made LemLib's: that step is an error, and said so
-    await addStep(editor, "boomerang", "move_boomerang");
-    await expect(editor.locator("[data-testid^='step-'][data-planned]")).toHaveCount(1);
-    await library.selectOption("lemlib");
-    await expect(editor.getByTestId("route-notice")).toHaveText("Its steps are LemLib's motions now. Step 1 is an error: FBLib's, with no such motion or option in LemLib. Change it, or Undo.");
     await expect(library).toHaveValue("lemlib");
-    await editor.getByTestId("undo").click(); // FBLib's again
+
+    // one of LemLib's motions, then the route made FBLib's: that step is an error, and said so
+    await addStep(editor, "move to pose", "move_to_pose");
+    await expect(editor.locator("[data-testid^='step-'][data-planned]")).toHaveCount(1);
+    await library.selectOption("fblib");
+    await expect(editor.getByTestId("route-notice")).toHaveText("Its steps are FBLib's motions now. Step 1 is an error: LemLib's, with no such motion or option in FBLib. Change it, or Undo.");
     await expect(library).toHaveValue("fblib");
+    await editor.getByTestId("undo").click(); // LemLib's again
+    await expect(library).toHaveValue("lemlib");
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }

@@ -576,22 +576,24 @@ def test_the_server_opens_checks_and_changes_a_route_in_place(tmp_path):
         # its library: one the project holds, said in the file; one it doesn't hold is refused
         assert checked["libraries"] == ["lemlib"]
         lemlib = {"project": "project", "name": "Lem", "library": "lemlib", "robot": "robot.yaml"}
-        lem = (tmp_path / client.post("/api/routes/new", json=lemlib).json()["path"]).read_text()
+        lem_path = client.post("/api/routes/new", json=lemlib).json()["path"]
+        lem = (tmp_path / lem_path).read_text()
         assert "library:" not in lem  # (LemLib's: the default)
         fblib = client.post("/api/routes/new", json={**lemlib, "name": "FB", "library": "fblib"})
         assert fblib.status_code == 422
         assert fblib.json()["detail"] == "project holds no FBLib (it has LemLib)"
         (tmp_path / "project" / FBLIB_HEADER).parent.mkdir(parents=True)
         (tmp_path / "project" / FBLIB_HEADER).write_text("#pragma once\n")  # both, now
+        # in a project that holds FBLib, a new route is a routine in its C++ (this one has no
+        # FBLIB::Chassis to drive), unless LemLib's is asked for
         made = client.post("/api/routes/new", json={**lemlib, "name": "FB", "library": "fblib"})
-        assert (
-            "library: fblib   # its motions are FBLib's\n"
-            in (tmp_path / made.json()["path"]).read_text()
-        )
+        assert made.status_code == 422 and "FBLIB::Chassis" in made.json()["detail"]
         default = client.post("/api/routes/new", json={"project": "project", "name": "D"})
-        assert "library:" not in (tmp_path / default.json()["path"]).read_text()  # LemLib's
-        both = client.get("/api/route", params={"path": made.json()["path"]}).json()["check"]
-        assert both["libraries"] == ["lemlib", "fblib"] and both["route"]["library"] == "fblib"
+        assert default.status_code == 422 and "FBLIB::Chassis" in default.json()["detail"]
+        again = client.post("/api/routes/new", json={**lemlib, "name": "Lem 2"})
+        assert "library:" not in (tmp_path / again.json()["path"]).read_text()  # LemLib's
+        both = client.get("/api/route", params={"path": lem_path}).json()["check"]
+        assert both["libraries"] == ["lemlib", "fblib"] and both["route"]["library"] == "lemlib"
         listed = client.get("/api/workspace").json()["items"]
         found = next(i for i in listed if i["kind"] == "project")
         assert found["libraries"] == ["lemlib", "fblib"]
@@ -600,7 +602,11 @@ def test_the_server_opens_checks_and_changes_a_route_in_place(tmp_path):
         # mirrored: a copy beside it
         mirror = {"path": path, "text": text, "axis": "x"}
         mirrored = client.post("/api/routes/mirror", json=mirror).json()
-        assert mirrored == {"path": "project/routes/test_mirrored.yaml", "notes": []}
+        assert mirrored == {
+            "path": "project/routes/test_mirrored.yaml",
+            "notes": [],
+            "routine": None,
+        }
         copy = (tmp_path / mirrored["path"]).read_text()
         assert "name: Test route (mirrored)\n" in copy and "start: [48, -24, 0]\n" in copy
         again = client.post("/api/routes/mirror", json=mirror).json()

@@ -4,7 +4,7 @@ import { dot, drawElements, drawField, markFront, place, traceBody } from "../dr
 import type { Palette } from "../palette";
 import { mix, readPalette, withAlpha } from "../palette";
 import type { Preview, RouteRun, RouteStepData } from "../protocol";
-import type { Dragged, Grip, LemPose, Motion, Planned, Point } from "../route";
+import type { Dragged, Grip, LemPose, Planned, Point } from "../route";
 import { bearing, infoOf, numbersText, pointsOf, shortest, toVexsim } from "../route";
 import { blockedBy } from "../startpose";
 import { onThemeChange } from "../theme";
@@ -58,18 +58,20 @@ export function RouteField(props: {
   preview: Preview | null;
   start: LemPose | null;
   steps: readonly RouteStepData[];
+  // where a call of one of the team's functions goes, by its // vexsim: comment (point or pose): its handle drags its arguments
+  callTargets?: readonly (Point | null)[];
   planned: readonly Planned[];
   topSpeed: number | null; // in/s: the fastest a trajectory's shade says (null: the fastest planned)
   marks: readonly string[][];
   selected: number | null;
   run: RouteRun | null; // the last simulated run, if it's of this route as it is
   stale: boolean; // the drawn route isn't the text's just now
-  tool: Motion | null;
+  tool: string | null; // a motion's kind (an FBLib routine's: its method name)
   toolTitle: string | null; // the tool's step, as its button names it
   onSelect: (index: number | null) => void;
   onDrag: (dragged: Dragged | null) => void; // as it goes (null: over)
   onDrop: (dragged: Dragged) => void;
-  onAdd: (kind: Motion, point: Point) => void;
+  onAdd: (kind: string, point: Point) => void;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -267,7 +269,7 @@ export function RouteField(props: {
       // the selected step's target (a point it goes to or faces) and heading handle
       const index = p.selected;
       const step = index === null ? undefined : p.steps[index];
-      const target = targetOf(step);
+      const target = p.callTargets?.[p.selected!] ?? targetOf(step);
       const planned = index === null ? undefined : p.planned[index];
       if (target && planned) {
         const [tx, ty] = toScreen(v, target[0], target[1]);
@@ -408,7 +410,7 @@ export function RouteField(props: {
           const points = pointsOf(step);
           for (let k = points.length - 1; k >= 0; k--) if (near(px, py, points[k], HANDLE_PX + 4)) return { kind: "waypoint", index, point: k };
         }
-        const target = targetOf(step);
+        const target = p.callTargets?.[index] ?? targetOf(step);
         if (target && near(px, py, target, HANDLE_PX + 4)) return { kind: "target", index };
       }
       if (p.start && near(px, py, handleAt(p.start), HANDLE_PX + 4)) return { kind: "start-heading" };
@@ -543,7 +545,7 @@ export function RouteField(props: {
     <div className="diagram route-field" ref={box} data-testid="route-field">
       <canvas ref={canvas} tabIndex={0} aria-label="The route on its field: drag the start, and the selected step's target, heading or points" data-testid="route-canvas" />
       <div className="readout-tip" ref={readout} hidden aria-live="polite" data-testid="route-drag-readout" />
-      {p.tool && <div className="hint">Click the field to add {p.tool === "ramsete" ? "a RAMSETE path to" : p.tool === "move_through" ? "a path to" : (p.toolTitle ?? p.tool).toLowerCase()} there (Esc: done)</div>}
+      {p.tool && <div className="hint">Click the field to add {p.tool === "ramsete" ? "a RAMSETE path to" : p.tool === "move_through" || p.tool === "moveThrough" ? "a path to" : (p.toolTitle ?? p.tool).toLowerCase()} there (Esc: done)</div>}
       {!p.preview && <div className="hint">The robot or field doesn't read: fix the route's robot and field</div>}
     </div>
   );

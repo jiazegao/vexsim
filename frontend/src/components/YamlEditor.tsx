@@ -1,4 +1,5 @@
 import { defaultKeymap, history, historyKeymap, indentWithTab, redo, undo } from "@codemirror/commands";
+import { cpp } from "@codemirror/lang-cpp";
 import { yaml } from "@codemirror/lang-yaml";
 import {
   bracketMatching,
@@ -65,7 +66,8 @@ const theme = EditorView.theme({
   ".cm-foldPlaceholder": { backgroundColor: "var(--surface-3)", border: "none", color: "var(--text-secondary)" },
 });
 
-/** A YAML editor (CodeMirror) showing a config's issues at their lines. */
+/** A YAML editor (CodeMirror) showing a config's issues at their lines; with `language` cpp,
+ * a C++ one (an FBLib routine's file), indented with four spaces. */
 export function YamlEditor(props: {
   ref?: Ref<YamlEditorHandle>;
   initial: string;
@@ -74,6 +76,7 @@ export function YamlEditor(props: {
   onCursor: (line: number) => void;
   onSave: () => void;
   label: string;
+  language?: "yaml" | "cpp";
 }) {
   const box = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
@@ -97,10 +100,10 @@ export function YamlEditor(props: {
           highlightActiveLine(),
           highlightSelectionMatches(),
           lintGutter(),
-          yaml(),
+          props.language === "cpp" ? cpp() : yaml(),
           syntaxHighlighting(highlight),
-          EditorState.tabSize.of(2),
-          indentUnit.of("  "), // YAML indents with spaces, never tabs
+          EditorState.tabSize.of(props.language === "cpp" ? 4 : 2),
+          indentUnit.of(props.language === "cpp" ? "    " : "  "), // YAML indents with spaces, never tabs
           keymap.of([
             {
               key: "Mod-s",
@@ -180,5 +183,5 @@ export function YamlEditor(props: {
     editor.dispatch(setDiagnostics(editor.state, diagnostics));
   }, [props.issues]);
 
-  return <div className="yaml-editor" ref={box} data-testid="yaml-editor" />;
+  return <div className="yaml-editor" ref={box} data-testid={props.language === "cpp" ? "cpp-editor" : "yaml-editor"} />;
 }

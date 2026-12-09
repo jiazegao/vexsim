@@ -27,7 +27,7 @@ from vexsim.ui.protocol import (
     WorkspaceFile,
 )
 from vexsim.ui.server.checks import _checked
-from vexsim.ui.server.common import config_file
+from vexsim.ui.server.common import config_file, routine_file
 from vexsim.ui.server.state import UIServer
 
 
@@ -109,11 +109,15 @@ def add_configs(app: FastAPI, server: UIServer) -> None:
     @app.put("/api/config", responses={400: {}, 404: {}, 409: {}})
     def save_config(request: ConfigSave):
         """Write a config, in its own line endings; refused (409, with the version on disk)
-        if it changed since it was opened."""
+        if it changed since it was opened. An FBLib project's auton file too (its routines'
+        maker saves it)."""
         try:
             file = config_file(server, request.path)
         except ValueError as exc:
-            return JSONResponse({"detail": str(exc)}, status_code=400)
+            try:
+                file = routine_file(server, request.path)
+            except ValueError:
+                return JSONResponse({"detail": str(exc)}, status_code=400)
         with server.saving:
             try:
                 current = configs.read_config(file)

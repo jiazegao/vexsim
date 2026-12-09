@@ -35,12 +35,16 @@ class WorkspaceItem(_Message):
     # a PROS project's motion libraries, LemLib first: those its routes can drive with (left
     # out of anything else's)
     libraries: list[Literal["lemlib", "fblib"]] | None = None
+    # an FBLib project's routine (kind route): its name, in the file `path` (left out of
+    # anything else's)
+    routine: str | None = None
 
     @model_serializer(mode="wrap")
     def _projects_alone(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
         data = handler(self)
-        if data.get("libraries") is None:
-            data.pop("libraries", None)
+        for key in ("libraries", "routine"):
+            if data.get(key) is None:
+                data.pop(key, None)
         return data
 
 
