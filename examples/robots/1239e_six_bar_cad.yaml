@@ -1,0 +1,125 @@
+# Team 1239E's six-bar robot as its CAD has it: the Onshape document "the great reset",
+# assembly "lift" (read 2026-12-08). The same robot as 1239e_six_bar.yaml, which comes
+# from the team's code: where that file assumed the drive's wheels, the lift's cartridge
+# and the robot's size, this one takes them from the CAD.
+#
+# From the CAD: wheel places and sizes, every gear ratio, which motors are 5.5 W, the
+# lift's cartridge, the tracking wheel, the robot's outline, mass and CG. The CAD has no
+# ports, IMU or distance sensors, so those come from the team's code
+# (examples/pros_projects/1239e_six_bar/include/custom/configs.hpp). Marked "assumed"
+# where neither says.
+#
+# Front: the CAD's -Y. The team's notes have the claw and its pin in front of the back
+# sensors, and in the CAD the claw and a pin stack sit at +Y. The back-left sensor would be
+# inside the V5 Brain if +Y were the front.
+# Origin: midway between the wheel axles, on the center line (CAD y = -2.25). configs.hpp
+# measures its sensors from the tracking center; from here the back sensor lands on the
+# end of an inner drive rail, and the side sensors on the outer rails' faces.
+# So a CAD point (X, Y, Z) is here x = -(Y + 2.25), y = X, height Z + 2.00.
+#
+# Units: inches, degrees, kg, rpm. Robot frame: +x forward, +y left, angles
+# counter-clockwise from +x (docs/conventions.md).
+
+version: 1
+name: 1239E six-bar (CAD)
+
+body:
+  # The CAD's parts with a material weigh 4.88 kg. Its four 5.5 W motors have none: at
+  # 114 g each (docs/models.md), 5.34 kg. Not in the CAD at all: the battery, the IMU, the
+  # six distance sensors, the wedge's pneumatics and the wiring; and its custom and
+  # polycarbonate parts have no material. About 0.9 kg for those is assumed. Weigh it.
+  mass_kg: 6.2
+  # The drivetrain as the CAD has it from the floor to the top of the wheels (2.75 in): every
+  # part but the screws, nuts, spacers, collars and bearings, cut at that height and seen from
+  # above. Two rails a side. The inner ones run from x 8.00 to -5.50 (y +/-4.25 to 4.80), the
+  # outer ones from 6.50 to -7.00 (out to y +/-6.86 with the side plates).
+  # - Front corners: 2x2x2x6 U-channels angled from the outer rails' ends to the inner ones'.
+  # - Front: open between the inner rails, back to a 2.5 in standoff (x 4.4) at the sides and
+  #   a cross channel (x 3.16) in the middle. In the opening are two prongs, the low ends of
+  #   two sloped 1x3x1x15 channels, out to x 6.03.
+  # - Back corners: U-channels from the outer rails' ends (x -7.55) in to the inner ones'.
+  # - Back: a V between the inner rails, along two 1x3x1x8 channels, which the goal sits in.
+  #   The claw's two motors stand in it, out to x -5.06.
+  # Left out, all under 0.15 in: a shaft end and two standoffs on the sides.
+  # Above the drivetrain, and left out too:
+  # - the claw's fingers in the back V, 4.6-6.7 in up (out to x -8.05);
+  # - the lift's arm tips, 2.2 in past the front, 11-13.6 in up;
+  # - the arms on the shaft atop the back tower, out to 9 in a side, 12-13 in up.
+  shape:
+    - type: outline
+      points_in: [[ 8.15, -4.49], [ 8.00, -4.25], [ 4.37, -4.25], [ 4.37, -2.72], [ 6.03, -2.72],
+                  [ 6.03, -2.17], [ 3.16, -2.17], [ 3.16,  2.17], [ 5.80,  2.17], [ 6.03,  2.72],
+                  [ 4.20,  2.72], [ 4.35,  4.25], [ 8.00,  4.25], [ 8.15,  4.49], [ 6.35,  6.89],
+                  [-6.74,  6.86], [-7.00,  6.80], [-7.00,  6.62], [-7.55,  6.21], [-5.73,  3.81],
+                  [-5.06,  2.81], [-5.06, -2.20], [-4.67, -2.24], [-5.73, -3.81], [-7.55, -6.21],
+                  [-7.00, -6.62], [-7.00, -6.80], [-6.74, -6.86], [ 6.35, -6.89]]
+  # From the CAD with the 5.5 W motors in. What the CAD lacks would bring it lower.
+  cg_in: [-0.19, -0.07, 5.55]
+  battery: v5_default
+
+drivetrain:
+  type: differential
+  # Four 2.75 in omni wheels, two a side, 9.5 in apart. The track, 11.4134 in, is the code's
+  # 11.4135 (lemlib::Drivetrain).
+  wheels:
+    - {name: lf, pos_in: [ 4.75,  5.7067], type: omni, diameter_in: 2.75}
+    - {name: lb, pos_in: [-4.75,  5.7067], type: omni, diameter_in: 2.75}
+    - {name: rf, pos_in: [ 4.75, -5.7067], type: omni, diameter_in: 2.75}
+    - {name: rb, pos_in: [-4.75, -5.7067], type: omni, diameter_in: 2.75}
+  gearing:
+    # Each side's wheels have 48T gears, joined by a row of five 36T idlers. Two blue motors
+    # drive the second and fourth idlers (36:48, 450 rpm at the wheels). A 5.5 W motor turns
+    # a 36T into a 12T on the middle idler: 3:1 up, then 36:48, so 2.25:1 from its 200 rpm,
+    # the same 450 rpm. That is how motors_5_5w gears it.
+    # Ports from leftMotors({-15, -14, -13}) and rightMotors({8, 7, 10}). The first motor a
+    # side is the 5.5 W one (1239e_six_bar.yaml says why).
+    left:  {motors: [-15, -14, -13], cartridge: blue, ratio: "36:48", wheels: [lf, lb],
+            motors_5_5w: [-15]}
+    right: {motors: [8, 7, 10],      cartridge: blue, ratio: "36:48", wheels: [rf, rb],
+            motors_5_5w: [8]}
+
+mechanisms:
+  # Two red (36:1) motors in the CAD, one on each tower at the front, each turning a 12T
+  # into an 84T (12:84). The code declares them blue, so its motor degrees are 6x the real
+  # ones (vexsim scales them the same way). Its top, 5000 motor degrees, is 833 real ones,
+  # 119 degrees of the 84T here. 1239e_six_bar.yaml has blue and 714 degrees.
+  # liftMotors({-19, 20}). The CAD has both motors; the team plugs in 20 for skills only.
+  # For a match robot, drop 20.
+  # It starts at the bottom. Load, inertia and friction are assumed: about 1 kg of linkage
+  # whose weight acts 0.2 m from the pivot.
+  lift: {motors: [-19, 20], cartridge: red, ratio: "12:84", inertia_kgm2: 0.05,
+         load_torque_nm: 2.0, friction_nm: 0.2, range_deg: [0, 119]}
+  # In the CAD: a blue motor at the left side's middle drives a 16T sprocket, chained to a
+  # 32T on the shaft across the top of the back tower (16:32). It is the code's one blue
+  # motor not yet placed, frontIntakeMotor(17). Load assumed.
+  front_intake: {motors: [17], cartridge: blue, ratio: "16:32", inertia_kgm2: 0.0005,
+                 friction_nm: 0.02}
+  # In the CAD: two 5.5 W motors at the back of the base. Each turns one of two
+  # counter-rotating gear pairs on two upright shafts at 1:1: one motor directly, the other
+  # through a 12T pair. The CAD doesn't say which pair is the grippers and which the rollers.
+  # clawGrippersMotor(18), in motor degrees from closed: hardResetClaw() drives it shut
+  # against its stop and calls that 0, and autonomous() assumes it starts at 13 (so the stop
+  # is at -13 here). It opens to 200 (openClaw(200)); the open stop is assumed.
+  claw: {motors: [18], cartridge: 5.5w, inertia_kgm2: 0.0005, friction_nm: 0.05,
+         range_deg: [-13, 207]}
+  claw_rollers: {motors: [-16], cartridge: 5.5w, inertia_kgm2: 0.0001, friction_nm: 0.02}
+
+sensors:
+  # Not in the CAD. ScaledIMU imu(6, 360.0, 354.343): this IMU reads 354.343 degrees for a
+  # turn, a scale error of -1.5714%. Its place is assumed.
+  - {type: imu, port: 6, pos_in: [0, 0], scale_error: -0.015714}
+  # The CAD's tracking wheel: a 2.75 in omni on a Rotation Sensor, on the center line,
+  # 0.14 in ahead of the origin. pros::Rotation vertRotation(-9): the code reverses it.
+  - type: rotation
+    port: 9
+    reversed: true
+    tracking_wheel: {pos_in: [0.14, 0], heading_deg: 0, diameter_in: 2.75}
+  # Distance sensors, not in the CAD: configs.hpp's notes ("forward, left, high" from the
+  # tracking center, which RclSensor's and MCL's mounts agree with), and DISTANCE_COLLECTION's ports.
+  - {type: distance, port: 2,  pos_in: [ 2.754921,  6.500079], heading_deg: 0,    height_in: 3.327301}  # front
+  - {type: distance, port: 21, pos_in: [-5.374094, -4.756890], heading_deg: 180,  height_in: 3.025004}  # back
+  - {type: distance, port: 3,  pos_in: [ 0.289449,  6.759719], heading_deg: 90,   height_in: 2.077872}  # left
+  - {type: distance, port: 5,  pos_in: [ 0.289449, -6.759720], heading_deg: -90,  height_in: 2.077872}  # right
+  - {type: distance, port: 4,  pos_in: [-5.833577,  6.104867], heading_deg: 135,  height_in: 5.525}     # back left
+  - {type: distance, port: 11, pos_in: [-5.833577, -6.104868], heading_deg: -135, height_in: 5.525}     # back right
+overrides: {sensor.distance.beam: cone}
