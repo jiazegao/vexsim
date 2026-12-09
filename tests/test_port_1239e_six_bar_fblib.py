@@ -181,12 +181,16 @@ def test_its_routines_are_fblibs_by_the_selectors_names():
             ": replay an MCL log",
         )
     }  # fmt: skip
-    routines = {c.routine for c in saved.values() if c.routine is not None}
-    assert routines == {"L_5P", "R_5P", "L_4P_E", "skills"}
+    # the match routines picked on the selector, as on the robot (FBLib's motions reported,
+    # autonomous() returning as the routine does); skills, which the selector lists under its
+    # Match/Skills button and not by a name, run by its name
+    picks = {c.name: c.env.get("FBLIB_AUTON") or c.routine for c in saved.values()}
+    assert {pick for pick in picks.values() if pick} == {"L_5P", "R_5P", "L_4P_E", "skills"}
+    assert saved[f"{SAVED}: Skills"].routine == "skills"
     for configuration in saved.values():
-        if configuration.routine is not None:
+        if picks[configuration.name]:
             # 5 in nearer the wall than the routines' nominal pose, facing as the routine says
-            x, y, heading = found.named(configuration.routine).start_pose()
+            x, y, heading = found.named(picks[configuration.name]).start_pose()
             start = configuration.start
             assert start[2] == pytest.approx(heading), configuration.name
             assert math.dist(start[:2], (x, y)) == pytest.approx(5.0, abs=0.1), configuration.name
@@ -201,13 +205,17 @@ def test_the_sweeps_run_every_routine_both_ways_and_beside_lemlib():
 
     configurations = read_configurations(ROOT)
     sweeps = {s.name: s for s in read_sweeps(ROOT)}
+
+    def pick(spec):  # a routine picked on the selector, or run by its name
+        return spec.env.get("FBLIB_AUTON") or spec.routine
+
     trials = expand(sweeps["1239E six-bar on FBLib: RCL + MCL vs odometry"], configurations)
     assert len(trials) == 4 * 2 * 6
-    assert {t.spec.routine for t in trials} == {"L_5P", "R_5P", "L_4P_E", "skills"}
+    assert {pick(t.spec) for t in trials} == {"L_5P", "R_5P", "L_4P_E", "skills"}
     assert {t.spec.program for t in trials} == {PROGRAM}
     assert {t.variation["FBLIB_TRACKING"] for t in trials} == {"rcl+mcl", "odom"}
     trials = expand(sweeps["1239E six-bar: on FBLib vs on LemLib"], configurations)
-    assert len(trials) == 2 * 6 and {t.spec.routine for t in trials} == {"left5pin", "L_5P"}
+    assert len(trials) == 2 * 6 and {pick(t.spec) for t in trials} == {"left5pin", "L_5P"}
     assert {t.spec.program for t in trials} == {PROGRAM, "examples/pros_projects/1239e_six_bar"}
 
 
@@ -493,17 +501,27 @@ class _Report:
 def test_a_sweep_runs_each_routine_by_its_name_as_built_for_it(in_cache, tmp_path):
     """A sweep of two routines of one program, each run by its name: each trial runs its own
     routine's build. (With one build for the program, R_5P's trial ran L_5P from R_5P's start,
-    and FBLib's position was some 80 in off. These saved runs are on the uncalibrated robot,
-    whose opening pivot slides: 10 in or so off is its own.)"""
+    and FBLib's position was some 80 in off. These runs are on the uncalibrated robot, whose
+    opening pivot slides: 10 in or so off is its own.)"""
+    from vexsim.app.launch import RunConfiguration, write_configurations
     from vexsim.app.sweeps import run_sweep
 
-    runs = [f"{SAVED}: L_5P", f"{SAVED}: R_5P"]
+    root = tmp_path / "workspace"  # two runs of the program, each a routine run by its name
+    runs = ["L_5P by name", "R_5P by name"]
+    field = str(ROOT / "examples" / "fields" / "1239e_six_bar.yaml")
+    write_configurations(root, [
+        RunConfiguration(name=f"{routine} by name", robot=str(ROBOT), program=str(PROJECT),
+                         routine=routine, field=field, start=start)
+        for routine, start in (("L_5P", LEFT_START), ("R_5P", RIGHT_START))
+    ])  # fmt: skip
     sweep = {"name": "two routines", "runs": runs, "seeds": 1, "max_seconds": 6.0}
     report = _Report()
     with in_cache():
         run_sweep(
-            {"sweep": sweep, "root": str(ROOT), "results": str(tmp_path), "workers": 2}, report
-        )
+            {"sweep": sweep, "root": str(root), "results": str(tmp_path / "results"),
+             "workers": 2},
+            report,
+        )  # fmt: skip
     trials = {item["run"]: item for item in report.items}
     assert set(trials) == set(runs)
     for run, trial in trials.items():

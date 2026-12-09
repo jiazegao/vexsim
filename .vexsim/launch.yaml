@@ -162,30 +162,30 @@ configurations:
   - name: '1239E six-bar on FBLib: L_5P'
     robot: examples/robots/1239e_six_bar.yaml
     program: examples/pros_projects/1239e_six_bar_fblib
-    routine: L_5P
     field: examples/fields/1239e_six_bar.yaml
     start: [62, 6.5, 0]
+    env: {FBLIB_AUTON: L_5P}
 
   - name: '1239E six-bar on FBLib, sensors as logged: L_5P'
     robot: examples/robots/1239e_six_bar_as_logged.yaml
     program: examples/pros_projects/1239e_six_bar_fblib
-    routine: L_5P
     field: examples/fields/1239e_six_bar_as_logged.yaml
     start: [62, 6.5, 0]
+    env: {FBLIB_AUTON: L_5P}
 
   - name: '1239E six-bar on FBLib: R_5P'
     robot: examples/robots/1239e_six_bar.yaml
     program: examples/pros_projects/1239e_six_bar_fblib
-    routine: R_5P
     field: examples/fields/1239e_six_bar.yaml
     start: [6.5, 62, 90]
+    env: {FBLIB_AUTON: R_5P}
 
   - name: '1239E six-bar on FBLib: L_4P_E'
     robot: examples/robots/1239e_six_bar.yaml
     program: examples/pros_projects/1239e_six_bar_fblib
-    routine: L_4P_E
     field: examples/fields/1239e_six_bar.yaml
     start: [62, 6.5, 0]
+    env: {FBLIB_AUTON: L_4P_E}
 
   - name: '1239E six-bar on FBLib: Skills'
     robot: examples/robots/1239e_six_bar.yaml
