@@ -3,6 +3,7 @@ import { usePlayhead } from "../playhead";
 import { fixed, lemlibTheta, poseError } from "../pose";
 import type { RunRecord } from "../protocol";
 import { runFacts } from "../recording";
+import { leftOut, sensorUse, useText } from "../sensoruse";
 import { ControllerPad } from "./ControllerPad";
 import type { FieldSource } from "./FieldView";
 
@@ -177,11 +178,23 @@ export function Readout(props: {
           <dl>
             {sensors.map((s) => {
               const mm = frame.distance[String(s.port)];
+              const use = sensorUse(frame, s.port); // (what the code's localizer did with it, if it says)
               return [
                 <dt key={`p${s.port}`}>port {s.port}</dt>,
                 <dd key={`v${s.port}`} className="num">
                   {mm === null || mm === undefined ? "nothing" : `${mm} mm`}
                 </dd>,
+                use !== null && (
+                  <dd
+                    key={`u${s.port}`}
+                    className={`use small${leftOut(use) ? " left-out" : ""}`}
+                    data-testid="sensor-use"
+                    data-port={s.port}
+                    title="What the robot code's localizer did with this sensor's reading on its last update (vexsim::sensor_use)"
+                  >
+                    {useText(use)}
+                  </dd>
+                ),
               ];
             })}
           </dl>

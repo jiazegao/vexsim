@@ -6,7 +6,8 @@ import { NEW, NEW_URL, TOKEN } from "../playwright.config";
 // Phase 27.3: a run on the page as `vexsim run --headless` prints it: a robot log followed from
 // where it starts; the autonomous period's line and the perimeter for code that reports no
 // motions; the full pose error; the assumptions; a run's length and its time limit; the
-// elements the code takes off the field; the plots as a picture; a 1 ms step; the battery.
+// elements the code takes off the field; the beams its localizer leaves out; the plots as a
+// picture; a 1 ms step; the battery.
 
 const WORKSPACE = resolve(import.meta.dirname, "../.."); // what the test server opened
 const REPLAY = "Replay an MCL log (Python tank drive)";
@@ -307,6 +308,58 @@ test("draws only the field's elements on it, as the robot code takes them off or
   ] as const) {
     await scrubber.fill(at.toFixed(2));
     await expect(canvas).toHaveAttribute("data-elements", drawn);
+  }
+});
+
+test("draws faint the beams of the distance sensors the code's localizer left out, and the readings say why", async ({ page }, testInfo) => {
+  test.setTimeout(90_000);
+  // the robot's distance sensor (port 13) left out at 0.2 s into autonomous, used from 1.7 s, and nothing said from 3.2 s
+  const program = workspaceFile(
+    testInfo.outputPath("uses.py"),
+    [
+      "from vexsim.api import delay",
+      "",
+      "",
+      "def autonomous(bot):",
+      "    yield delay(200)",
+      '    bot.sensor_use({13: "obstacle"})  # (as vexsim::sensor_use({{13, "obstacle"}}) does)',
+      "    yield delay(1500)",
+      '    bot.sensor_use({13: "used"})',
+      "    yield delay(1500)",
+      "    bot.sensor_use({})  # its localizer stopped",
+      "    yield delay(1500)",
+      "",
+    ].join("\n"),
+  );
+  await page.getByRole("button", { name: "Refresh" }).click();
+  await page.getByTestId("robot").selectOption("examples/robots/full_omni_6m.yaml");
+  await page.getByTestId("program").selectOption(program);
+  const canvas = page.getByTestId("field");
+  const use = page.getByTestId("sensor-use");
+  await page.getByTestId("run").click();
+  // live, at its own pace
+  await expect(canvas).toHaveAttribute("data-faint-beams", "13", { timeout: 60_000 });
+  await expect(use).toHaveText("left out: beam crosses an obstacle");
+  await expect(canvas).toHaveAttribute("data-faint-beams", "");
+  await expect(use).toHaveText("used by its localizer");
+  await expect(use).toHaveCount(0);
+  await expect(page.getByTestId("timeline")).toBeVisible({ timeout: 60_000 });
+
+  // scrubbed through the recording: each as it was then
+  const run = await newestRun(page);
+  const tape = await (await page.request.get(`/api/runs/${run.id}/tape`)).json();
+  const began: number = tape.samples.find((sample: { phase: string }) => sample.phase === "autonomous").t;
+  const scrubber = page.getByTestId("scrubber");
+  for (const [at, faint, said] of [
+    [began + 0.1, "", null],
+    [began + 1.0, "13", "left out: beam crosses an obstacle"],
+    [began + 2.0, "", "used by its localizer"],
+    [began + 4.0, "", null],
+  ] as const) {
+    await scrubber.fill(at.toFixed(2));
+    await expect(canvas).toHaveAttribute("data-faint-beams", faint);
+    if (said === null) await expect(use).toHaveCount(0);
+    else await expect(use).toHaveText(said);
   }
 });
 
