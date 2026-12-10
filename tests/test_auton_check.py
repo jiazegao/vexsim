@@ -23,6 +23,7 @@ from vexsim.calibration.auton import (
     load_marks,
     named_corners,
     parse_end,
+    report_text,
     routine_for,
     tape_marks,
 )
@@ -202,6 +203,31 @@ def test_a_run_that_drives_differently_fails_on_the_run_though_it_ends_the_same(
     assert not found.passed and found.end_off[0] == pytest.approx(0.0)
     assert found.run_rms_in > 2 and "through the run" in found.failures[0]
     assert found.runs[0].parted_s == pytest.approx(0.5, abs=0.02)  # 2 in apart at 4 in/s
+
+
+def test_simulated_runs_with_no_log_are_compared_by_their_ends_and_the_check_says_so():
+    from vexsim.calibration.auton import EndPose
+
+    end = (110.0, 0.0, 0.0)
+    real = RealRun("real.csv", logged(drive()), EndPose(110.3, 0.2, 0.5, 0.0, ()))
+    sims = [SimRun(k, end, end, None, np.zeros((0, 4))) for k in range(3)]
+    found = compare("left40", (10.0, 0.0, 0.0), MARKS, [real], sims)
+    assert found.passed and found.run_rms_in is None  # on the ends alone
+    assert found.warnings == [
+        "no simulated run left a log of its code's (vexsim_log::start): only where the runs "
+        "ended is compared"
+    ]
+    assert "- real.csv: no simulated run's pose to compare it with." in report_text(found)
+    # their logs, without the code's pose in them
+    unposed = RobotLog.from_rows(["time_ms", "battery_mv"], [[0.0, 12800.0], [10.0, 12800.0]])
+    sims = [SimRun(k, end, end, unposed, np.zeros((0, 4))) for k in range(3)]
+    found = compare("left40", (10.0, 0.0, 0.0), MARKS, [real], sims)
+    assert found.warnings == [
+        "the simulated runs' logs have no pose of their code's (vexsim_log::pose): only where "
+        "the runs ended is compared"
+    ]
+    # with their poses, nothing to say
+    assert made_check(drive(), (110.3, 0.2, 0.5), [drive()] * 3, [end] * 3).warnings == []
 
 
 def test_spreads_tell_when_the_marks_are_tighter_than_the_simulation_can_tell():
