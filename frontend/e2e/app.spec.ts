@@ -2,9 +2,10 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, relative, resolve } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import { TOKEN } from "../playwright.config";
+import { makeTeam, removeFolder, type Team } from "./fixtures";
 
 const ROBOT = "examples/robots/full_omni_6m.yaml";
-const FIELD = "examples/fields/practice_elements.yaml";
+const FIELD = "examples/fields/v5rc_override.yaml"; // the game's: a goal at its center
 const PROGRAM = "examples/programs/tour.py";
 const WORKSPACE = resolve(import.meta.dirname, "../.."); // what the test server opened
 
@@ -127,17 +128,17 @@ test("says why a run can't start", async ({ page }) => {
 });
 
 test("fills the run in from a saved run: start, routine and environment too", async ({ page }) => {
-  await page.getByTestId("config").selectOption("1239E: Left 40");
-  await expect(page.getByTestId("robot")).toHaveValue("examples/robots/1239e_2026-27.yaml");
-  await expect(page.getByTestId("program")).toHaveValue("examples/pros_projects/1239e_2026-27");
-  await expect(page.getByTestId("routine")).toHaveValue("left40");
-  expect(await startValue(page, "x")).toBe(60);
+  await page.getByTestId("config").selectOption("1239E six-bar on FBLib: Skills");
+  await expect(page.getByTestId("robot")).toHaveValue("examples/robots/1239e_six_bar_cad.yaml");
+  await expect(page.getByTestId("program")).toHaveValue("examples/pros_projects/1239e_six_bar_fblib");
+  await expect(page.getByTestId("routine")).toHaveValue("skills");
+  expect(await startValue(page, "x")).toBe(62);
   await expect(page.locator(".changed")).toHaveCount(0);
-  await page.getByLabel("Seed").fill("3");
+  await page.getByLabel("Seed", { exact: true }).fill("3"); // (the run's: FBLib has an MCL seed setting too)
   await expect(page.locator(".changed")).toHaveCount(1); // no longer the saved run as it is
-  await page.getByTestId("config").selectOption("1239E: replay an MCL log");
+  await page.getByTestId("config").selectOption("1239E six-bar on FBLib: replay an MCL log");
   await page.locator("summary", { hasText: "More" }).click();
-  await expect(page.getByPlaceholder("VEXSIM_AUTON=Left 40")).toHaveValue("VEXSIM_AUTON=startMcl\nVEXSIM_BRAKE=hold");
+  await expect(page.getByPlaceholder("VEXSIM_AUTON=Left 40")).toHaveValue("FBLIB_LOCALIZE=on\nFBLIB_BRAKE=hold");
 });
 
 test("runs the routine picked inside the project's autonomous(), from where it starts", async ({ page }) => {
@@ -158,48 +159,58 @@ test("runs the routine picked inside the project's autonomous(), from where it s
   await expect(routine).toHaveCount(0);
 });
 
-test("lists a project's routes; picking one sets its run up", async ({ page }) => {
-  const project = "examples/pros_projects/1239e_2026-27";
-  const route = `${project}/routes/left_start.yaml`;
-  const item = page.getByTestId(`item-${route}`);
-  await expect(item).toContainText("Left start");
-  await expect(item).toContainText("6 steps, from setPose(60, 0, 90)");
-  await item.click(); // its project, robot, field and start
-  await expect(page.getByTestId("program")).toHaveValue(project);
-  await expect(page.getByTestId("robot")).toHaveValue("examples/robots/1239e_2026-27.yaml");
-  await expect(page.getByTestId("field-select")).toHaveValue("examples/fields/1239e_2026-27.yaml");
-  const routine = page.getByTestId("routine");
-  await expect(routine).toHaveValue(`route:${route}`);
-  expect([await startValue(page, "x"), await startValue(page, "y"), await startValue(page, "heading")]).toEqual([60, 0, 0]);
-  await expect(item).toHaveClass(/\bselected\b/);
-  // the run bar lists it with the project's routines: a routine instead, then the route again
-  await expect(routine.locator("optgroup[label='Routes (routes/)'] option")).toHaveText(["Left start"]);
-  await routine.selectOption("left40");
-  await expect(item).not.toHaveClass(/\bselected\b/);
-  await page.getByLabel("Start x (in)").fill("0");
-  await routine.selectOption(`route:${route}`);
-  expect(await startValue(page, "x")).toBe(60);
+test.describe("a team's project with a route", () => {
+  // a small team's project on LemLib (e2e/fixtures.ts): its routines and its route, routes/left_start.yaml
+  const FOLDER = "app-team-e2e";
+  let team: Team;
+  test.beforeAll(() => {
+    team = makeTeam(FOLDER);
+  });
+  test.afterAll(() => removeFolder(FOLDER));
+
+  test("lists a project's routes; picking one sets its run up", async ({ page }) => {
+    const project = team.project;
+    const route = team.route;
+    const item = page.getByTestId(`item-${route}`);
+    await expect(item).toContainText("Left start");
+    await expect(item).toContainText("6 steps, from setPose(60, 0, 90)");
+    await item.click(); // its project, robot, field and start
+    await expect(page.getByTestId("program")).toHaveValue(project);
+    await expect(page.getByTestId("robot")).toHaveValue(team.robot);
+    await expect(page.getByTestId("field-select")).toHaveValue(team.field);
+    const routine = page.getByTestId("routine");
+    await expect(routine).toHaveValue(`route:${route}`);
+    expect([await startValue(page, "x"), await startValue(page, "y"), await startValue(page, "heading")]).toEqual([60, 0, 0]);
+    await expect(item).toHaveClass(/\bselected\b/);
+    // the run bar lists it with the project's routines: a routine instead, then the route again
+    await expect(routine.locator("optgroup[label='Routes (routes/)'] option")).toHaveText(["Left start"]);
+    await routine.selectOption("left40");
+    await expect(item).not.toHaveClass(/\bselected\b/);
+    await page.getByLabel("Start x (in)").fill("0");
+    await routine.selectOption(`route:${route}`);
+    expect(await startValue(page, "x")).toBe(60);
+  });
 });
 
 test("drags the robot to where it starts, and turns it by its handle", async ({ page }) => {
   await page.getByTestId("robot").selectOption(ROBOT);
   await page.getByTestId("field-select").selectOption(FIELD);
-  // the default start, the field's center, is on the practice field's barrier
-  await expect(page.getByTestId("start-blocked")).toContainText("on top of barrier");
+  // the default start, the field's center, is on the game field's center goal
+  await expect(page.getByTestId("start-blocked")).toContainText("on top of center goal");
   await expect.poll(() => page.getByTestId("field").getAttribute("data-view")).not.toBe(null);
-  await drag(page, [0, 0], [-48.2, -23.9]); // grab the robot's middle and move it clear
-  expect([await startValue(page, "x"), await startValue(page, "y")]).toEqual([-48, -24]);
+  await drag(page, [0, 0], [-48.2, 0.1]); // grab the robot's middle and move it clear, between two goals
+  expect([await startValue(page, "x"), await startValue(page, "y")]).toEqual([-48, 0]);
   await expect(page.getByTestId("start-blocked")).toHaveCount(0);
   // the round handle sits just ahead of the front edge (the robot faces +x)
   const scale = Number((await page.getByTestId("field").getAttribute("data-view"))!.split(",")[0]);
-  const handle: [number, number] = [-48 + 7.5 + 18 / scale, -24];
-  await drag(page, handle, [-48, 0]); // pull it round to face +y
+  const handle: [number, number] = [-48 + 7.5 + 18 / scale, 0];
+  await drag(page, handle, [-48, 24]); // pull it round to face +y
   expect(await startValue(page, "heading")).toBe(90);
 
   await page.getByTestId("run").click();
   await expect(page.getByTestId("status")).toHaveText("Running");
   const [x, y, heading] = await truePose(page);
-  expect([Math.round(x), Math.round(y), Math.round(heading)]).toEqual([-48, -24, 90]);
+  expect([Math.round(x), Math.round(y), Math.round(heading)]).toEqual([-48, 0, 90]);
 });
 
 test("drives the robot with the keyboard", async ({ page }) => {
@@ -405,20 +416,20 @@ test("records every run: scrub one, reopen an older one, overlay two", async ({ 
 });
 
 test("drags a sensor of the 1239E robot: its number changes and the comments stay", async ({ page }) => {
-  const path = "examples/robots/1239e_2026-27.yaml";
+  const path = "examples/robots/1239e_six_bar_cad.yaml";
   const file = resolve(WORKSPACE, path);
   const original = readFileSync(file, "utf-8");
   try {
     await page.getByTestId(`item-${path}`).click({ button: "right" }); // its menu
     await page.getByTestId(`edit-${path}`).click();
     await expect(page.getByTestId("config-state")).toHaveText("no problems");
-    // frontL, the distance sensor on port 1: about an inch further forward, along x only
-    const from = await onPage(page, 4.656207, 5.6937585, "diagram");
-    const to = await onPage(page, 5.75, 5.6937585, "diagram");
+    // front, the distance sensor on port 2: about an inch further forward, along x only
+    const from = await onPage(page, 2.754921, 6.500079, "diagram");
+    const to = await onPage(page, 3.75, 6.500079, "diagram");
     await page.mouse.move(...from);
     await page.mouse.down();
     await page.mouse.move(...to, { steps: 8 });
-    await expect(page.getByTestId("drag-readout")).toHaveText(/^D1: x 5\.75\s+y 5\.6937585 in$/);
+    await expect(page.getByTestId("drag-readout")).toHaveText(/^D2: x 3\.75\s+y 6\.500079 in$/);
     await page.mouse.up();
     await expect(page.getByTestId("config-state")).toHaveText("no problems · unsaved changes");
     await expect(page.getByTestId(`page-${path}`)).toContainText("●");
@@ -432,8 +443,8 @@ test("drags a sensor of the 1239E robot: its number changes and the comments sta
     const changed = before.map((line, i) => [line, after[i]]).filter(([a, b]) => a !== b);
     expect(changed).toEqual([
       [
-        "  - {type: distance, port: 1,  pos_in: [ 4.656207,  5.6937585], heading_deg: 0,   height_in: 9.12}  # frontL",
-        "  - {type: distance, port: 1,  pos_in: [ 5.75,  5.6937585], heading_deg: 0,   height_in: 9.12}  # frontL",
+        "  - {type: distance, port: 2,  pos_in: [ 2.754921,  6.500079], heading_deg: 0,    height_in: 3.327301}  # front",
+        "  - {type: distance, port: 2,  pos_in: [ 3.75,  6.500079], heading_deg: 0,    height_in: 3.327301}  # front",
       ],
     ]);
   } finally {
@@ -442,19 +453,19 @@ test("drags a sensor of the 1239E robot: its number changes and the comments sta
 });
 
 test("marks a config's mistakes at their lines as you type", async ({ page }) => {
-  await page.getByTestId("item-examples/fields/practice_elements.yaml").click({ button: "right" }); // its menu
-  await page.getByTestId("edit-examples/fields/practice_elements.yaml").click();
+  await page.getByTestId("item-examples/fields/v5rc_empty.yaml").click({ button: "right" }); // its menu
+  await page.getByTestId("edit-examples/fields/v5rc_empty.yaml").click();
   await expect(page.getByTestId("config-state")).toHaveText("no problems");
   await page.locator(".cm-line", { hasText: "size_in: [144, 144]" }).click();
   await page.keyboard.press("End");
   await page.keyboard.press("Backspace");
   await page.keyboard.type(", 12]"); // a third number
   await expect(page.getByTestId("config-state")).toHaveText("1 error, 0 warnings · unsaved changes");
-  await expect(page.getByTestId("config-problems")).toContainText("size_in (line 8)");
+  await expect(page.getByTestId("config-problems")).toContainText("size_in (line 6)");
   await expect(page.locator(".cm-lint-marker-error")).toHaveCount(1);
   await page.getByRole("button", { name: "Revert" }).click();
   await expect(page.getByTestId("config-state")).toHaveText("no problems");
-  await page.getByRole("button", { name: "Close examples/fields/practice_elements.yaml" }).click();
+  await page.getByRole("button", { name: "Close examples/fields/v5rc_empty.yaml" }).click();
   await expect(page.getByTestId("config-editor")).toHaveCount(0);
 });
 

@@ -227,7 +227,7 @@ test("keeps a sweep's result from pruning, and its job's log once it's done", as
   test.setTimeout(JOB + 60_000);
   await page.getByTestId("page-sweeps").click();
   const pick = page.getByTestId("sweep-pick");
-  await expect(pick).toHaveValue("1239E: localization"); // (the saved sweeps read: the first is picked)
+  await expect(pick).toHaveValue("1239E six-bar on FBLib: RCL + MCL vs odometry"); // (the saved sweeps read: the first is picked)
   await pick.selectOption("");
   await page.getByTestId("sweep-name").fill("Tour, kept");
   await page.getByTestId("sweep-editor").getByLabel("Tour (Python)").check();

@@ -1,10 +1,13 @@
 import { expect, type Page, test } from "@playwright/test";
 import { TOKEN } from "../playwright.config";
+import { PRACTICE_FIELD, removeFolder, writeWorkspaceFile } from "./fixtures";
 
 // A robot whose body is a shape (body.shape): a 12 x 14 in base, a round bumper at its back
 // and a clamp at its front with a notch between its jaws.
 const ROBOT = "examples/robots/shaped_6m.yaml";
-const FIELD = "examples/fields/practice_elements.yaml";
+// a practice field with a barrier across its center (e2e/fixtures.ts): made, then taken away
+const HERE = "shapes-e2e";
+const FIELD = `${HERE}/practice_elements.yaml`;
 
 /** A point on the field (inches) as a point on the page. */
 async function onPage(page: Page, x: number, y: number): Promise<[number, number]> {
@@ -19,6 +22,9 @@ async function startValue(page: Page, which: "x" | "y"): Promise<number> {
 }
 
 let problems: string[] = []; // the page's errors, which fail the test
+
+test.beforeAll(() => writeWorkspaceFile(FIELD, PRACTICE_FIELD));
+test.afterAll(() => removeFolder(HERE));
 
 test.beforeEach(async ({ page }) => {
   problems = [];

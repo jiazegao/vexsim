@@ -6,9 +6,9 @@ const left40: RoutineInfo = { name: "left40", line: 12, source: "src/autons.cpp"
 
 describe("a project's routines", () => {
   it("names a project's files as the workspace does", () => {
-    expect(inProject("examples/pros_projects/1239e_2026-27", "include/custom/auton.hpp")).toBe("examples/pros_projects/1239e_2026-27/include/custom/auton.hpp");
+    expect(inProject("examples/pros_projects/lemlib_template", "include/custom/auton.hpp")).toBe("examples/pros_projects/lemlib_template/include/custom/auton.hpp");
     expect(inProject(".", "include/custom/auton.hpp")).toBe("include/custom/auton.hpp"); // a project that is the folder
-    expect(routeProject("examples/pros_projects/1239e_2026-27/routes/left_start.yaml")).toBe("examples/pros_projects/1239e_2026-27");
+    expect(routeProject("examples/pros_projects/lemlib_template/routes/left_start.yaml")).toBe("examples/pros_projects/lemlib_template");
     expect(routeProject("routes/skills.yaml")).toBe(".");
   });
 
@@ -27,7 +27,7 @@ describe("a project's routines", () => {
   });
 
   it("says which of a project's routes an export takes as last saved, their tabs' changes not saved", () => {
-    const project = "examples/pros_projects/1239e_2026-27";
+    const project = "examples/pros_projects/lemlib_template";
     const unsaved = [`${project}/routes/left_start.yaml`, "examples/pros_projects/other/routes/x.yaml", `${project}/routes/right.yaml`];
     expect(unsavedRoutes(project, unsaved)).toEqual(["routes/left_start.yaml", "routes/right.yaml"]);
     expect(unsavedRoutes(".", ["routes/skills.yaml", `${project}/routes/left_start.yaml`])).toEqual(["routes/skills.yaml"]); // a project that is the folder

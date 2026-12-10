@@ -63,14 +63,14 @@ test("a sweep begun before the folder's sweeps arrive stays as it was begun", as
   await page.unroute("**/api/sweeps");
 });
 
-test("keeps the 1239E evaluation as a sweep, and runs a sweep to watch one of its trials", async ({ page }) => {
+test("keeps the six-bar program's evaluation as a sweep, and runs a sweep to watch one of its trials", async ({ page }) => {
   test.setTimeout(JOB + 60_000);
   await page.getByTestId("page-sweeps").click();
   const pick = page.getByTestId("sweep-pick");
-  await pick.selectOption("1239E: localization");
-  await expect(page.getByTestId("sweep-count")).toHaveText("9 runs × 4 variations × 6 seeds = 216 trials");
-  await expect(page.getByTestId("vary-key")).toHaveValue("VEXSIM_TRACKING");
-  await expect(page.getByTestId("vary-values")).toHaveValue("rcl+mcl, mcl, rcl, odom");
+  await pick.selectOption("1239E six-bar on FBLib: RCL + MCL vs odometry");
+  await expect(page.getByTestId("sweep-count")).toHaveText("4 runs × 2 variations × 6 seeds = 48 trials");
+  await expect(page.getByTestId("vary-key")).toHaveValue("FBLIB_TRACKING");
+  await expect(page.getByTestId("vary-values")).toHaveValue("rcl+mcl, odom");
 
   // a quick one, run without saving it
   await pick.selectOption("");

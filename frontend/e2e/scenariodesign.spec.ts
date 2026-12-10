@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { TOKEN } from "../playwright.config";
+import { removeFolder, sixBarCad, writeWorkspaceFile } from "./fixtures";
 
 // A benchmark scenario's Design view: forms beside its YAML, each change written into the text
 // in place (its comments kept), Undo and Redo shared with the text. The examples are opened and
@@ -10,8 +11,23 @@ import { TOKEN } from "../playwright.config";
 const WORKSPACE = resolve(import.meta.dirname, "../..");
 const S_CURVE = "examples/scenarios/s_curve.yaml";
 const POSE = "examples/scenarios/pose_approach.yaml";
+// A robot with no tracking wheel (the six-bar's CAD robot, its one taken off), for a scenario's
+// localizers to be checked against: made in a folder of its own, then taken away.
+const HERE = "scenariodesign-e2e";
+const NO_WHEELS = `${HERE}/no_tracking_wheel.yaml`;
+
+/** The CAD robot's text, its tracking wheel's rotation sensor taken out and its name its own. */
+function withoutTrackingWheel(): string {
+  const text = sixBarCad();
+  const rotation = /\n {2}- type: rotation\n(?: {4}.*\n)+/;
+  if (!rotation.test(text)) throw new Error("examples/robots/1239e_six_bar_cad.yaml has no tracking wheel as this test knows it");
+  return text.replace(rotation, "\n").replace("\nname: 1239E six-bar (CAD)\n", "\nname: 1239E six-bar (CAD), no tracking wheel\n");
+}
 
 let problems: string[] = []; // the page's errors, which fail the test
+
+test.beforeAll(() => writeWorkspaceFile(NO_WHEELS, withoutTrackingWheel()));
+test.afterAll(() => removeFolder(HERE));
 
 test.beforeEach(async ({ page }) => {
   problems = [];
@@ -74,8 +90,8 @@ test("a scenario's Design view writes its forms into the YAML beside them, which
   await expect(line(editor, /^description: >$/)).toHaveCount(1); // a paragraph, as it was
   await expect(line(editor, /^ {2}Follow an S while another robot shoves ours sideways\.$/)).toHaveCount(1);
   await expect(line(editor, "omni roller friction")).toHaveCount(0);
-  await editor.getByTestId("scenario-robot").selectOption("examples/robots/1239e_2026-27.yaml");
-  await expect(line(editor, /^robot: \.\.\/robots\/1239e_2026-27\.yaml$/)).toHaveCount(1);
+  await editor.getByTestId("scenario-robot").selectOption(NO_WHEELS);
+  await expect(line(editor, /^robot: \.\.\/\.\.\/scenariodesign-e2e\/no_tracking_wheel\.yaml$/)).toHaveCount(1);
   // its localizers are checked against that robot's sensors at once
   await expect(state).toHaveText("1 error, 0 warnings · unsaved changes");
   await expect(editor.getByTestId("localizers")).toContainText("the robot has no 'tracking wheels + IMU' localizer (its baselines: drive encoders, drive encoders + IMU)");
@@ -84,7 +100,7 @@ test("a scenario's Design view writes its forms into the YAML beside them, which
   await expect(line(editor, /^robot: \.\.\/robots\/full_omni_6m\.yaml$/)).toHaveCount(1);
   await expect(state).toHaveText("no problems · unsaved changes");
   await editor.getByTestId("redo").click();
-  await expect(line(editor, /^robot: \.\.\/robots\/1239e_2026-27\.yaml$/)).toHaveCount(1);
+  await expect(line(editor, /^robot: \.\.\/\.\.\/scenariodesign-e2e\/no_tracking_wheel\.yaml$/)).toHaveCount(1);
   await editor.getByTestId("scenario-robot").selectOption("examples/robots/full_omni_6m.yaml");
   await editor.getByTestId("scenario-field").selectOption("examples/fields/v5rc_empty.yaml");
   await toEnd(editor);
@@ -276,7 +292,7 @@ test("adds and takes away a disturbance, a localizer, a controller and an option
   await expect(line(editor, /^ {2}- \{name: boomerang 12V, kind: boomerang\}$/)).toHaveCount(1);
   // its kind: a PROS project's code (the workspace's projects, from the scenario's folder), your own, the task's default
   await editor.getByTestId("controller-0-kind").selectOption("pros");
-  await expect(line(editor, "- {name: boomerang 9V, kind: pros, project: ../pros_projects/1239e_2026-27}")).toHaveCount(1);
+  await expect(line(editor, "- {name: boomerang 9V, kind: pros, project: ../pros_projects/1239e_six_bar_fblib}")).toHaveCount(1);
   await editor.getByTestId("controller-0-project").selectOption("../pros_projects/lemlib_bench");
   await expect(line(editor, "- {name: boomerang 9V, kind: pros, project: ../pros_projects/lemlib_bench}")).toHaveCount(1);
   await editor.getByTestId("controller-0-kind").selectOption("factory");

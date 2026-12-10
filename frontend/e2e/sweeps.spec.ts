@@ -65,7 +65,7 @@ test.beforeEach(async ({ page }) => {
 async function newSweep(page: Page) {
   await page.getByTestId("page-sweeps").click();
   const pick = page.getByTestId("sweep-pick");
-  await expect(pick.locator("option", { hasText: "1239E: localization" })).toHaveCount(1);
+  await expect(pick.locator("option", { hasText: "1239E six-bar on FBLib: RCL + MCL vs odometry" })).toHaveCount(1);
   await expect(pick).not.toHaveValue("");
   await pick.selectOption("");
   await expect(page.getByTestId("sweep-name")).toHaveValue("");
@@ -353,7 +353,7 @@ test("shows a saved sweep's logs that the list doesn't offer, and marks the runs
 
   // the runs that replay a log are marked as such
   const runs = sweeps.getByTestId("sweep-editor").locator(".runs-choice").first();
-  for (const name of [REPLAY, "1239E: replay an MCL log"]) await expect(runs.locator("label", { hasText: name })).toContainText("replays logs");
+  for (const name of [REPLAY, "1239E six-bar on FBLib: replay an MCL log"]) await expect(runs.locator("label", { hasText: name })).toContainText("replays logs");
   await expect(runs.locator("label", { hasText: "Tour (Python)" })).not.toContainText("replays logs");
 
   // its logs: a recorded run's by the run it's from; the others by their paths, with why the list

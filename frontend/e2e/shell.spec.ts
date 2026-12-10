@@ -133,7 +133,7 @@ test("a run going keeps the folder open, and Open folder says why", async ({ pag
 });
 
 test("changes not saved in an editor: Open folder waits for them, and Stop vexsim says they're lost", async ({ page }) => {
-  const path = "examples/fields/practice_elements.yaml";
+  const path = "examples/fields/v5rc_empty.yaml";
   const asked: string[] = []; // (no folder is opened, and vexsim isn't stopped)
   page.on("request", (request) => {
     if (request.method() === "POST" && /\/api\/(folders\/open|quit)$/.test(request.url())) asked.push(request.url());

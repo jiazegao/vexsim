@@ -15,12 +15,12 @@ function file(name: string, kind: RunFile["kind"], detail = "", size = 1234, how
 function record(sd: string | null = null): RunRecord {
   return {
     id: ID,
-    name: "1239E: Left 40",
+    name: "1239E six-bar on FBLib: L_5P",
     created: 0,
     spec: { robot: "robot.yaml", sd },
     command: "vexsim run robot.yaml",
     mode: "autonomous",
-    robot: "1239E",
+    robot: "1239E six-bar (CAD)",
     field: "field",
     duration: 15,
     ended: "finished",
@@ -156,8 +156,8 @@ describe("a program's settings as a file", () => {
 
   it("is named for the program as the workspace's list names it: a project opened as the workspace by its folder", () => {
     const item = (kind: "program" | "project", path: string, name: string) => ({ kind, path, name, detail: "", problem: "" });
-    const items = [item("project", ".", "1239e_six_bar"), item("program", "examples/programs/tour.py", "tour.py")];
-    expect(settingsFileName(".", items)).toBe("1239e_six_bar-settings.json"); // (not ".-settings.json")
+    const items = [item("project", ".", "1239e_six_bar_fblib"), item("program", "examples/programs/tour.py", "tour.py")];
+    expect(settingsFileName(".", items)).toBe("1239e_six_bar_fblib-settings.json"); // (not ".-settings.json")
     expect(settingsFileName("examples/programs/tour.py", items)).toBe("tour-settings.json");
     expect(settingsFileName("pros/left_side", [])).toBe("left_side-settings.json"); // (not listed yet)
     expect(settingsFileName(".", [])).toBe("program-settings.json");
