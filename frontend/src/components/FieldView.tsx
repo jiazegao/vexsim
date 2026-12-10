@@ -236,9 +236,10 @@ export function FieldView(props: FieldViewProps) {
       draw(ctx, view!, colors, picture, layers);
       // for tests and the curious: frames received, the time shown, the view (px per inch,
       // center), how many compared runs are drawn, how many shapes the robot code drew,
-      // which of the field's elements are on it, and the ports of the beams drawn faint
+      // which of the field's elements are on it (each name once, an element of several parts), and
+      // the ports of the beams drawn faint
       element.dataset.frames = String(source.kind === "live" ? source.store.frames : 0);
-      element.dataset.elements = picture.scene ? elementsOn(picture.scene.field, picture.frame).map((e) => e.name).join("|") : "";
+      element.dataset.elements = picture.scene ? [...new Set(elementsOn(picture.scene.field, picture.frame).map((e) => e.name))].join("|") : "";
       element.dataset.faintBeams = picture.scene && picture.frame && layers.beams ? faintBeams(picture.scene.robot, picture.frame).join("|") : "";
       element.dataset.time = t === null ? "" : t.toFixed(3);
       element.dataset.view = `${view!.scale.toFixed(4)},${view!.cx.toFixed(3)},${view!.cy.toFixed(3)}`;
