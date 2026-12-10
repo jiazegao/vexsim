@@ -4,10 +4,10 @@ import { runFileLabel } from "../src/runfiles";
 import { countText, emptyForm, endedWell, endRows, followers, formToSweep, logName, missingRuns, otherLog, programRuns, rankColumn, valuesHint, resultsText, runsWithSteps, seedsOf, spreadText, stepBelieved, stepNotes, stepOff, stepRows, sweepTable, sweepToForm, traceCharts, trialCount, trialName, variationLabel, variationsOf, waitingForLogs, waitingText } from "../src/sweeps";
 
 const SWEEP: Sweep = {
-  name: "1239E: localization",
+  name: "1239E six-bar on FBLib: RCL + MCL vs odometry",
   description: "",
-  runs: ["1239E: Left 40", "1239E: Right 40"],
-  vary: { VEXSIM_TRACKING: ["rcl+mcl", "odom"] },
+  runs: ["1239E six-bar on FBLib: L_5P", "1239E six-bar on FBLib: R_5P"],
+  vary: { FBLIB_TRACKING: ["rcl+mcl", "odom"] },
   seeds: 3,
   first_seed: 0,
   placement_sd: [0.5, 0.5, 1],
@@ -19,9 +19,9 @@ function trial(run: string, variation: string, seed: number, patch: Partial<Swee
     index: 0,
     run,
     variation,
-    env: { VEXSIM_TRACKING: variation },
+    env: { FBLIB_TRACKING: variation },
     seed,
-    start: [60, 0, 0],
+    start: [62, 6.5, 0],
     spec: { robot: "r.yaml" },
     finished: true,
     error: null,
@@ -41,7 +41,7 @@ function trial(run: string, variation: string, seed: number, patch: Partial<Swee
 describe("a sweep's form", () => {
   it("round-trips a sweep", () => {
     const form = sweepToForm(SWEEP);
-    expect(form.vary).toEqual([{ key: "VEXSIM_TRACKING", values: "rcl+mcl, odom" }]);
+    expect(form.vary).toEqual([{ key: "FBLIB_TRACKING", values: "rcl+mcl, odom" }]);
     expect(formToSweep(form)).toEqual({ sweep: SWEEP });
   });
 
@@ -68,10 +68,10 @@ describe("a sweep's form", () => {
     const both: Sweep = { ...SWEEP, vary: { A: ["1", "2"], B: ["x", "y"] } };
     expect(variationsOf(both).map((v) => v.label)).toEqual(["A=1, B=x", "A=1, B=y", "A=2, B=x", "A=2, B=y"]);
     expect(variationsOf({ ...SWEEP, vary: {} })).toEqual([{ label: "as saved", env: {} }]);
-    expect(variationLabel({ VEXSIM_TRACKING: "odom" })).toBe("odom");
+    expect(variationLabel({ FBLIB_TRACKING: "odom" })).toBe("odom");
     expect(trialCount(SWEEP)).toBe(2 * 2 * 3);
-    const saved = [{ name: "1239E: Left 40", robot: "r.yaml" }] as RunConfiguration[];
-    expect(missingRuns(SWEEP, saved)).toEqual(["1239E: Right 40"]);
+    const saved = [{ name: "1239E six-bar on FBLib: L_5P", robot: "r.yaml" }] as RunConfiguration[];
+    expect(missingRuns(SWEEP, saved)).toEqual(["1239E six-bar on FBLib: R_5P"]);
   });
 });
 
@@ -131,10 +131,10 @@ describe("a sweep that replays logs", () => {
 
 describe("a sweep's results", () => {
   const trials = [
-    trial("1239E: Left 40", "rcl+mcl", 0, { mean_in: 1, max_in: 4, final_in: 0.5, trace: [0, 1, 5] }),
-    trial("1239E: Left 40", "rcl+mcl", 1, { mean_in: 2, max_in: 6, final_in: 1.5, seconds: 16 }),
-    trial("1239E: Left 40", "odom", 0, { mean_in: 4, max_in: 7, final_in: 6, finished: false, trace: [0, 2] }),
-    trial("1239E: Right 40", "odom", 0, { error: "it broke", finished: false, mean_in: null, max_in: null, final_in: null, seconds: null }),
+    trial("1239E six-bar on FBLib: L_5P", "rcl+mcl", 0, { mean_in: 1, max_in: 4, final_in: 0.5, trace: [0, 1, 5] }),
+    trial("1239E six-bar on FBLib: L_5P", "rcl+mcl", 1, { mean_in: 2, max_in: 6, final_in: 1.5, seconds: 16 }),
+    trial("1239E six-bar on FBLib: L_5P", "odom", 0, { mean_in: 4, max_in: 7, final_in: 6, finished: false, trace: [0, 2] }),
+    trial("1239E six-bar on FBLib: R_5P", "odom", 0, { error: "it broke", finished: false, mean_in: null, max_in: null, final_in: null, seconds: null }),
   ];
   const labels = ["rcl+mcl", "odom"];
 
@@ -160,8 +160,8 @@ describe("a sweep's results", () => {
     ]);
     expect(top).toBeCloseTo(5.25);
     expect(seedsOf(trials)).toEqual([0, 1]);
-    expect(trialName(trials[2], true)).toBe("1239E: Left 40, odom, seed 0");
-    expect(trialName(trials[2], false)).toBe("1239E: Left 40, seed 0");
+    expect(trialName(trials[2], true)).toBe("1239E six-bar on FBLib: L_5P, odom, seed 0");
+    expect(trialName(trials[2], false)).toBe("1239E six-bar on FBLib: L_5P, seed 0");
   });
 });
 
@@ -230,7 +230,7 @@ describe("how a sweep's routine went, step by step", () => {
   });
 
   it("names a ranking's column after the one variable a sweep varies", () => {
-    expect(rankColumn(SWEEP)).toBe("VEXSIM_TRACKING");
+    expect(rankColumn(SWEEP)).toBe("FBLIB_TRACKING");
     expect(rankColumn({ ...SWEEP, vary: { A: ["1"], B: ["2"] } })).toBe("Variation");
     expect(rankColumn({ ...SWEEP, vary: {} })).toBe("Variation");
   });

@@ -5,7 +5,7 @@
 //
 //   #/simulate?run=20261117-154527-ab12
 //   #/calibrate/check?session=calibration/2026-11-07
-//   #/edit?file=examples/robots/1239e_2026-27.yaml
+//   #/edit?file=examples/robots/1239e_six_bar_cad.yaml
 //   #/edit?file=src/robot/autons.cpp&routine=Left%205%20pin%20AWP   (an FBLib routine)
 //   #/guide/calibration_guide?at=5-the-session
 //

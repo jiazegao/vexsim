@@ -23,8 +23,6 @@ _DOCUMENTS: tuple[tuple[str, str, str], ...] = (
     ("models", "docs/models.md", "What is simulated, and how"),
     ("calibration", "docs/calibration.md", "Calibration, in full: logs, fits, reports"),
     ("benchmarking", "docs/benchmarking.md", "Benchmarks of localizers and controllers"),
-    ("porting_1239e", "docs/porting_1239e.md", "How a team's project was brought in"),
-    ("1239e_real_vs_sim", "docs/1239e_real_vs_sim.md", "A real robot's logs beside the simulator"),
     ("fblib", "docs/fblib.md", "A library with its own motions, measured and tuned: FBLib"),
 )
 

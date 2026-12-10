@@ -3,14 +3,14 @@ import { createRequire } from "node:module";
 import type { Page } from "@playwright/test";
 import { expect, test } from "@playwright/test";
 import { NEW_URL, TOKEN } from "../playwright.config";
+import { makeTeam, removeFolder, stopJobs, type Team } from "./fixtures";
 
 // Phase 15.5: an accessibility audit of every page (axe-core), in the light theme and the dark
 // one: nothing serious or critical (text that's hard to read, a control with no name, a role
 // used wrongly). And the keyboard's way to Run: two presses with the skip link, a dozen without.
 
 const ROBOT = "examples/robots/full_omni_6m.yaml";
-const FIELD = "examples/fields/practice_elements.yaml";
-const ROUTE = "examples/pros_projects/1239e_2026-27/routes/left_start.yaml";
+const FIELD = "examples/fields/v5rc_override.yaml"; // the game's field: goals, loaders, pins and cups
 const SCENARIO = "examples/scenarios/s_curve.yaml";
 const AXE = readFileSync(createRequire(import.meta.url).resolve("axe-core/axe.min.js"), "utf-8");
 
@@ -158,34 +158,47 @@ test("the Bench page: a benchmark run here, what it assumed and how its trials e
   await audit(page, "Bench, a benchmark run here and compared");
 });
 
-test("the editors: a robot's YAML and its Design view, a field's, a scenario's Design view, a route in the maker", async ({ page }) => {
-  await edit(page, ROBOT);
-  await expect(page.getByTestId("config-state")).toContainText("no problems");
-  await audit(page, "a robot's YAML");
-  await page.getByTestId("view-design").click();
-  await page.waitForTimeout(300);
-  await audit(page, "a robot's Design view");
-  await edit(page, FIELD);
-  const field = page.locator('[data-testid="config-editor"]:not([hidden])');
-  await expect(field).toHaveAttribute("data-path", FIELD);
-  await page.waitForTimeout(500);
-  await audit(page, "a field's editor");
-  await field.getByTestId("view-design").click();
-  await page.getByTestId("element-1-pick").click(); // the goal, its form open
-  await expect(page.getByTestId("element-1-form")).toBeVisible();
-  await audit(page, "a field's Design view");
-  await edit(page, SCENARIO);
-  const scenario = page.locator('[data-testid="config-editor"]:not([hidden])');
-  await expect(scenario).toHaveAttribute("data-path", SCENARIO);
-  await scenario.getByTestId("view-design").click();
-  await expect(scenario.getByTestId("scenario-panel")).toBeVisible();
-  await page.waitForTimeout(300);
-  await audit(page, "a scenario's Design view");
-  await edit(page, ROUTE);
-  await expect(page.getByTestId("route-state")).toBeVisible();
-  await page.getByTestId("step-2").click();
-  await page.waitForTimeout(500);
-  await audit(page, "the autonomous maker");
+test.describe("the editors", () => {
+  // a small team's project on LemLib with a route (e2e/fixtures.ts), for the maker
+  const FOLDER = "a11y-team-e2e";
+  let team: Team;
+  test.beforeAll(() => {
+    team = makeTeam(FOLDER);
+  });
+  test.afterAll(async ({ playwright }) => {
+    await stopJobs(playwright); // (the route's run, building its project)
+    removeFolder(FOLDER);
+  });
+
+  test("the editors: a robot's YAML and its Design view, a field's, a scenario's Design view, a route in the maker", async ({ page }) => {
+    await edit(page, ROBOT);
+    await expect(page.getByTestId("config-state")).toContainText("no problems");
+    await audit(page, "a robot's YAML");
+    await page.getByTestId("view-design").click();
+    await page.waitForTimeout(300);
+    await audit(page, "a robot's Design view");
+    await edit(page, FIELD);
+    const field = page.locator('[data-testid="config-editor"]:not([hidden])');
+    await expect(field).toHaveAttribute("data-path", FIELD);
+    await page.waitForTimeout(500);
+    await audit(page, "a field's editor");
+    await field.getByTestId("view-design").click();
+    await page.getByTestId("element-1-pick").click(); // a goal's band, its form open
+    await expect(page.getByTestId("element-1-form")).toBeVisible();
+    await audit(page, "a field's Design view");
+    await edit(page, SCENARIO);
+    const scenario = page.locator('[data-testid="config-editor"]:not([hidden])');
+    await expect(scenario).toHaveAttribute("data-path", SCENARIO);
+    await scenario.getByTestId("view-design").click();
+    await expect(scenario.getByTestId("scenario-panel")).toBeVisible();
+    await page.waitForTimeout(300);
+    await audit(page, "a scenario's Design view");
+    await edit(page, team.route);
+    await expect(page.getByTestId("route-state")).toBeVisible();
+    await page.getByTestId("step-2").click();
+    await page.waitForTimeout(500);
+    await audit(page, "the autonomous maker");
+  });
 });
 
 /** What has the keyboard: its test id, or else what it is. */

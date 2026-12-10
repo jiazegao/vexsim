@@ -36,6 +36,26 @@ HARNESS = ROOT / "tests" / "cpp" / "trajectory" / "main.cpp"
 TEMPLATE = ROOT / "examples" / "pros_projects" / "lemlib_template"
 ROBOTS = ROOT / "examples" / "robots"
 LIMITS = Limits(64.1, 221.3, 12.9, 10.0)
+# A drive of six 3.25 in omni wheels, two blue motors a side geared 36:48 (450 rpm), 7 kg: team
+# 1239E's 2026-27 robot's, which the examples had until 12/10 (PLAN.md, 31.7)
+SIX_OMNI = """version: 1
+name: Six omni wheels, four motors
+body: {mass_kg: 7.0, footprint_in: [14, 12.5], cg_in: [0, 0, 4.5], battery: v5_default}
+drivetrain:
+  type: differential
+  wheels:
+    - {name: lf, pos_in: [ 5.0,  5.2], type: omni, diameter_in: 3.25}
+    - {name: lm, pos_in: [ 0.0,  5.2], type: omni, diameter_in: 3.25}
+    - {name: lb, pos_in: [-5.0,  5.2], type: omni, diameter_in: 3.25}
+    - {name: rf, pos_in: [ 5.0, -5.2], type: omni, diameter_in: 3.25}
+    - {name: rm, pos_in: [ 0.0, -5.2], type: omni, diameter_in: 3.25}
+    - {name: rb, pos_in: [-5.0, -5.2], type: omni, diameter_in: 3.25}
+  gearing:
+    left:  {motors: [10, 9], cartridge: blue, ratio: "36:48", wheels: [lf, lm, lb]}
+    right: {motors: [-19, -17], cartridge: blue, ratio: "36:48", wheels: [rf, rm, rb]}
+sensors:
+  - {type: imu, port: 16, pos_in: [0, 0], scale_error: 0.002528}
+"""
 
 # --- the C++ plans as the Python does -------------------------------------------------------------
 
@@ -134,8 +154,9 @@ def test_a_plan_keeps_to_its_limits_and_ends_where_it_goes():
 # --- the drive model ------------------------------------------------------------------------------
 
 
-def test_the_drive_model_is_worked_out_from_the_robot_and_fitted_to_its_log():
-    robot = load_robot(ROBOTS / "1239e_2026-27.yaml")
+def test_the_drive_model_is_worked_out_from_the_robot_and_fitted_to_its_log(tmp_path):
+    (tmp_path / "robot.yaml").write_text(SIX_OMNI)
+    robot = load_robot(tmp_path / "robot.yaml")
     model = characterize(robot)  # driven open-loop in the simulator, and fitted
     assert model.r2 > 0.99 and model.turned
     assert 0.5 < model.kS < 2 and model.kV == pytest.approx(12 / 87, rel=0.15)
@@ -163,11 +184,14 @@ def test_the_drive_model_is_worked_out_from_the_robot_and_fitted_to_its_log():
 
 
 def test_a_robot_with_cone_beam_sensors_is_characterized_too():
-    """The robot as logged sees along a cone (phase 25.5). Characterizing a drive runs it
-    open-loop with no walls, so it leaves the field, and its sensors then have the walls
-    behind them: that raised, and with it a route of that robot wouldn't open in the maker."""
-    model = characterize(load_robot(ROBOTS / "1239e_six_bar_as_logged.yaml"))
+    """The six-bar robot as its CAD has it sees along a cone (phase 25.5). Characterizing a
+    drive runs it open-loop with no walls, so it leaves the field, and its sensors then have the
+    walls behind them: that raised, and with it a route of that robot wouldn't open in the
+    maker."""
+    model = characterize(load_robot(ROBOTS / "1239e_six_bar_cad.yaml"))
     assert 0.1 < model.kV < 0.3 and model.max_velocity > 30
+    # none of its four wheels is in its middle: in a turn a quarter of their sideways grip holds
+    assert model.max_lateral_accel == pytest.approx(0.5 * 0.25 * 0.2 * 386.09, abs=0.1)
     assert fit_log(load_robot(ROBOTS / "mecanum_4m.yaml"), None) is None
 
 

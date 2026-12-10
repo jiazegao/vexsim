@@ -131,7 +131,7 @@ This is format 2. Before the header, `# key: value` lines say what the log is:
 # mode: autonomous
 # battery_pct: 98
 # devices: 1 motor, 2 motor, 10 imu, 13 distance
-# robot: 1239E 2026-27
+# robot: LemLib example robot
 time_ms,battery_mv,battery_ma,m1_cmd_mv,...
 0,12620,410,...
 #mark,500,intake on
@@ -267,7 +267,7 @@ if __name__ == "__main__":  # worker processes import this file: only the first 
     main()
 ```
 The student holds the robot firmly at the end of each move, as a person lines it up on the tape (otherwise friction would leave it a couple of degrees short of 10 turns).
-On 1239E's robot and field, the whole session (every test, 18 logs) takes 4.6 minutes of simulated time, about a minute and a half to run.
+On team 1239E's six-bar (`examples/robots/1239e_six_bar_cad.yaml`) on an empty field, the whole session (every test, 19 logs) takes 5.1 minutes of simulated time, about 10 s to run once its program is built.
 
 The app's *Calibrate* page does this as *Practice in vexsim first* (`vexsim/app/calsession.py`, `practice_job`). It runs the tests you pick, on the robot made unlike its config by `student.unlike(config)`. By default the drive wheels and tracking wheels are 1.5% smaller, as worn wheels pressed into the tiles roll, and the IMU is 0.25% further off. The wheels also grip and roll as typical tiles make them, voltage commands are held to rated speed, and the distance sensors behave as the real ones do. The logs are collected into a practice session (`practice: true` in its `session.yaml`), which the real robot's logs can't be collected into, to fit and apply as a real one.
 
@@ -306,7 +306,7 @@ How each works:
 - **Free spin.** Whether voltage mode is capped comes first, from the steady speeds: a free V5 motor runs about 34% faster at 12 V than at 9 V, past its rated speed; a capped one stops at rated speed (under 1.25 times its 9 V speed). Then the four motor values are fitted to the log, replayed with the robot on its side (`lifted`: nothing but the motors and gears load them). `velocity_ki` isn't: a free spin can't tell it. The speed readings' spread while each voltage holds is their noise.
   - *With 5.5 W motors.* The free spin reads the drive's 11 W motors alone, each against its own rated speed, and fits their values (`motor.*`); the 5.5 W motors keep vexsim's (`motor_5_5w.*`), and the step says it left them out. Their drive is held to 8 V, so they run as fast at 9 V as at 12: among capped 11 W motors they'd read as uncapped ones, and alone as capped ones. A drive of 5.5 W motors alone fits theirs (`motor_5_5w.*`), and can't tell a cap.
 - **IMU.** The scale error is the turns' reading over 3600 degrees, less 1, averaged over both ways. The noise comes from the still log's Allan variance: a reading's own noise falls as 1/τ², the rate's white noise as 1/τ, a wandering bias grows as τ; 60 s pins down the first, hardly the others (the report says so, and `--apply` leaves them).
-- **Push.** The push is replayed: the simulated robot, motors coasting, pushed along the lane by a hand as fast at each moment as the log's wheels say the real one went, until its wheels turn as far as the real ones did. A plain ratio of the lane's length to the wheels' travel would be off by how much coasting wheels creep (about 2% on 1239E), which depends on the friction: hence the second round, with the friction the drive found.
+- **Push.** The push is replayed: the simulated robot, motors coasting, pushed along the lane by a hand as fast at each moment as the log's wheels say the real one went, until its wheels turn as far as the real ones did. A plain ratio of the lane's length to the wheels' travel would be off by how much coasting wheels creep (about 2% on team 1239E's 2026-27 robot), which depends on the friction: hence the second round, with the friction the drive found.
 - **Slow spin.** A tracking wheel rolls, per radian the robot turns, as far as it is from the center of the turn, across its wheel; the IMU says how far the robot turned (its scale error taken out). The replayed spin, with the wheel where the config says, rolls the same way about wherever the robot really turns about: the difference moves the wheel. A sideways wheel's diameter can't be measured by the push, so its position takes the config's diameter.
 - **Drive.** All the driving runs but the last are fitted at once (`fit.fit_logs`: each run its own replay and timing, each weighing the same). The last run, which the fit never saw, is replayed with what it found: it **matches** if each group of readings is within 1.5 times what the sensors' noise alone leaves. That floor is measured for the run itself: its commands simulated with each sensor's noise (as the config has it, without per-device errors) against the replay without any. So it counts everything the sensor models do, a tracking wheel's scrub as it rolls included; motor current, which vexsim doesn't make noisy, gets 0.1 A.
 - **Distance sweeps.** For each reading, what the sensor should have read: a ray from where the config puts it, the robot on the sweep's spot (its `spot` line) turned as the IMU says, to the walls and elements (as the sensor's height sees them; game pieces are left out, as the students cleared them). How much older the readings are than the IMU's is found too, as the age that fits best. Then:
@@ -342,24 +342,24 @@ Every value has an uncertainty (one standard deviation: from the fit's Jacobian,
 - `report.json`: the same as data for the app's *Calibrate* page, with a digest of the robot's config as it was fitted (*Apply* refuses a config changed since). The command writes it as the page's fit does, so a session fitted at a terminal shows on the page, and *Apply* works on it; *report.md* and *changes.yaml* download from there.
 
 ### How well it works
-The tests (`tests/test_calibration_sessions.py`, `pytest -m session`; CI runs them in a job of their own) run the program in vexsim on "real" robots that differ from their configs in ways the fit isn't told: wheels 3.20 in (the config says 3.25), an IMU further off than the config says, omni friction 0.75 (vexsim's default is 0.9), roller friction 0.25, rolling resistance 0.13, voltage commands held to rated speed, and the real distance sensors (0.3% noise, 2300 mm range, 90% of beams lost past 45 degrees and 1500 mm, confidence falling 8 per meter and 0.25 per degree). The student runs the whole session, `collect` takes the card, `calibrate` fits it:
+The tests (`tests/test_calibration_sessions.py`, `pytest -m session`; CI runs them in a job of their own) run the program in vexsim on "real" robots that differ from their configs in ways the fit isn't told: wheels smaller than their configs say (2.70 in on team 1239E's six-bar, sold as 2.75; 3.21 in on `full_omni_6m`, whose config says 3.25), an IMU further off than the config says, omni friction 0.75 (vexsim's default is 0.9), roller friction 0.25, rolling resistance 0.13, voltage commands held to rated speed, and the real distance sensors (0.3% noise, 2300 mm range, 90% of beams lost past 45 degrees and 1500 mm, confidence falling 8 per meter and 0.25 per degree). The student runs the whole session, the six-bar's on an empty field and `full_omni_6m`'s on a practice field, `collect` takes the card, `calibrate` fits it:
 
-| | 1239E (no tracking wheels, 5 distance sensors) | `full_omni_6m` (two tracking wheels) | truth |
+| | 1239E's six-bar (`1239e_six_bar_cad.yaml`: a tracking wheel, 6 distance sensors) | `full_omni_6m` (two tracking wheels) | truth |
 |---|---|---|---|
-| wheel diameter | 3.1948 in | 3.2082 in | 3.20, 3.21 in |
-| IMU scale error | 0.00502 | 0.00398 | 0.0050, 0.0040 |
+| wheel diameter | 2.699 in left, 2.6986 in right | 3.2082 in | 2.70, 3.21 in |
+| IMU scale error | −0.01821 | 0.00398 | −0.0182, 0.0040 |
 | voltage cap | 1 | 1 | 1 |
-| longitudinal, lateral, rolling | 0.750, 0.250, 0.130 | 0.750, 0.250, 0.130 | 0.75, 0.25, 0.13 |
-| tracking wheels | | 2.0444 in; y −1.759 in; x −3.322 in | as built: 2.0444; −1.759; −3.321 |
-| distance noise, range | 0.32%, 2290 mm | 0.32%, 2290 mm | 0.3%, 2300 mm |
-| glancing misses | 83% past 45° and 1500 mm | 88% past 45° and 1500 mm | 90%, 45°, 1500 mm |
-| confidence per m, per degree | 8.02, 0.242 | 8.23, 0.245 | 8, 0.25 |
-| held-out run (motor speed; IMU rate) | 2.99 rpm (noise 2.85); 0.46 deg/s (0.50) | 3.00 rpm (3.05); 0.52 deg/s (0.46) | |
+| longitudinal, lateral, rolling | 0.751, 0.250, 0.130 | 0.750, 0.250, 0.130 | 0.75, 0.25, 0.13 |
+| tracking wheels | 2.7404 in; y −0.108 in | 2.0444 in; y −1.759 in; x −3.322 in | as built: 2.7404; −0.112; and 2.0444; −1.759; −3.321 |
+| distance noise, range | 0.34%, 2300 mm | 0.32%, 2290 mm | 0.3%, 2300 mm |
+| glancing misses | 68% past 42.5° and 1300 mm | 88% past 45° and 1500 mm | 90%, 45°, 1500 mm |
+| confidence per m, per degree | 8.12, 0.242 | 8.23, 0.245 | 8, 0.25 |
+| held-out run (motor speed; IMU rate) | 2.41 rpm (noise 2.58); 0.44 deg/s (0.51) | 3.00 rpm (3.05); 0.52 deg/s (0.46) | |
 
-The motors (121 rpm, 0.15 A, 0.3, kp 2) and the battery (0.1 Ω) come back as vexsim's own, as they should, so `--apply` leaves them. Each fit takes under 3 minutes on 4 CPUs. A robot whose motor 9 runs backward and whose distance sensors on ports 1 and 8 are swapped stops at the device check, the error naming both.
+The motors (121 rpm, 0.15 A, 0.3, kp 2) and the battery (0.1 Ω) come back as vexsim's own, as they should, so `--apply` leaves them; the six-bar's free spin fits its 11 W drive motors, and its two 5.5 W ones keep vexsim's values. The six-bar's glancing misses come back short, and its report says the sensor on port 4 reads 9% off, where it is just where the config says: the distance sweeps' fit takes the robot to turn on its spot, and the six-bar, on four omni wheels with its weight 0.19 in behind their middle, circles about 3 in as it turns slowly, so what each sensor should have read is off by up to inches. Each fit takes under 3 minutes on 4 CPUs. A six-bar whose motor 7 runs backward and whose left and right distance sensors (ports 3 and 5) are swapped stops at the device check, the error naming both.
 
 ## The autonomous check
-The last test of a session is the team's own autonomous: does the calibrated simulator drive it as the real robot does? The competition program, with vexsim's logger in it (`vexsim logger add`, or *Add vexsim's logger* on the app's *Autonomous check* tab; and `vexsim_log::start` in `autonomous()`; 1239E's code does this already), runs a routine on the real robot with a card in. Then:
+The last test of a session is the team's own autonomous: does the calibrated simulator drive it as the real robot does? The competition program, with vexsim's logger in it (`vexsim logger add`, or *Add vexsim's logger* on the app's *Autonomous check* tab; and `vexsim_log::start` in `autonomous()`), runs a routine on the real robot with a card in. Then:
 
 1. **Before touching the robot**, put tape on the floor at two of its corners: front-left and back-right (the two furthest apart). Measure each mark from two walls: from the wall across the field's x (the `-x` or `+x` wall, as the plan's maps name them) and from one across its y.
 2. **Check it** against the simulator:
@@ -368,11 +368,11 @@ vexsim calibration check-auton ROBOT.yaml vexsim_0007_left_40.csv --program MY_P
 ```
 The measurements read however they're written: `FL -x 23.5 +y 40, BR -x 35.25 +y 52` works too, and fractions (`23 1/2`). Several runs of one routine: give each log, and an `--end` for each, in order.
 
-`vexsim/calibration/auton.py` works out where the robot ended from the two marks and the robot's shape (the corners are its outline's furthest front-left, front-right, back-left and back-right; marks further apart, or nearer, than those corners are by more than an inch get a warning). It finds the routine the log is of (the log's name without spaces and case: `Left 40` is `left40()`; or `--routine`), and runs it in vexsim from the routine's `setPose` (the log's first pose, as `--follow` takes it), with `--seeds` seeds (3), in parallel. The game pieces stay on the field (the routine moves them). Each simulated run goes on after the period ends until the robot is still, as the real one was when it was measured: on 1239E's Left 40 the robot still moves 8 in after the buzzer.
+`vexsim/calibration/auton.py` works out where the robot ended from the two marks and the robot's shape (the corners are its outline's furthest front-left, front-right, back-left and back-right; marks further apart, or nearer, than those corners are by more than an inch get a warning). It finds the routine the log is of (the log's name without spaces and case: `Left 40` is `left40()`, and `L_5P` the routine FBLib's selector lists as L_5P; or `--routine`), and runs it in vexsim from the routine's `setPose` (the log's first pose, as `--follow` takes it), with `--seeds` seeds (3), in parallel. The game pieces stay on the field (the routine moves them). Each simulated run goes on after the period ends until the robot is still, as the real one was when it was measured: team 1239E's 2026-27 robot still moved 8 in after the buzzer at the end of its Left 40.
 
 It **passes** when:
 - the real end is within the pass marks of where the simulated runs ended (their mean), as a distance and as a heading; and
-- through the run, the code's own pose (its first logged pose, LemLib's on 1239E), real against simulated, is on average (RMS, time from the routine's `setPose`, the mean over the seeds) within the distance mark.
+- through the run, the code's own pose (its first logged pose: LemLib's, say, or FBLib's on team 1239E's six-bar), real against simulated, is on average (RMS, time from the routine's `setPose`, the mean over the seeds) within the distance mark.
 
 The run is in the verdict because the end alone can't always tell a calibrated simulator from an uncalibrated one: a routine's motions and localization can correct the robot's errors by its end. With several real runs, their ends' mean and their RMS's mean are what's judged; each run is in the report, with the spread of the real ends against the simulated ones'.
 
@@ -390,11 +390,11 @@ or with `--max-distance` and `--max-heading`. Marks finer than a tape measure te
 
 The command also keeps the check with the app's checks, in the current folder's `.vexsim/checks/` (`checks/` in `VEXSIM_RESULTS_DIR`, if that's set), where the newest 20 stay: its report, its plots and a `result.json`, for the app's *Autonomous check* tab to list. It exits 0 when the check passes, 1 when it fails.
 
-**How well it works.** 1239E's Left 40, on the simulated "real" robot of [How well it works](#how-well-it-works) (wheels 3.20 in, its IMU further off, omni friction 0.75, voltage capped, the real distance sensors), run twice, its ends measured to the quarter inch, against 3 seeds (`tests/test_calibration_sessions.py`):
+**How well it works.** Team 1239E's L_5P, from its six-bar program on FBLib with vexsim's logger added as a team adds it, on the simulated "real" six-bar of [How well it works](#how-well-it-works) (wheels 2.70 in, its IMU further off, omni friction 0.75, voltage capped, the real distance sensors) and the game's field, run twice, its ends measured to the quarter inch, against 3 seeds (`tests/test_calibration_sessions.py`):
 
 | | the end, from the simulated | through the run (RMS) | at 2 in and 4 degrees |
 |---|---|---|---|
-| calibrated (the session's `--apply`) | 0.64 in, +0.2 degrees; 0.83 in, -2.6 degrees | 0.55 in; 0.75 in | passes |
-| vexsim's default config | 3.77 in, -3.8 degrees; 4.45 in, -6.6 degrees | 2.57 in; 2.55 in | fails |
+| calibrated (the session's `--apply`) | 0.14 in, +1.0 degrees; 0.08 in, +0.4 degrees | 1.73 in; 1.25 in | passes |
+| vexsim's default config | 0.60 in, +1.8 degrees; 0.47 in, +1.2 degrees | 2.67 in; 2.11 in | fails |
 
-The calibrated simulation ends where the real robot did, and follows it through the run within an inch on average. The uncalibrated one gets there differently, 2.6 in from the real one through the run, and its end fails too: its three seeds end up to 5.2 in and 14 degrees from their mean, which vexsim warns of (MCL corrects the position, but nothing corrects the heading). The two real runs' end headings differ by 2.7 degrees, so the team's heading mark is 4.
+The calibrated simulation ends where the real robot did, and follows it through the run within the 2 in mark on average. The uncalibrated one ends near it too: the routine backs into a goal at its end, and FBLib's MCL corrects the position. But it gets there differently, 2.1 to 2.7 in from the real one through the run, parting from it in the open-loop pivot that opens the routine (its wheels, their grip and the motors' cap aren't the real ones), so it fails. The team's marks, 2 in and 4 degrees, are in its `.vexsim/calibration.yaml`.

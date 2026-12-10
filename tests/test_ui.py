@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 from pydantic import TypeAdapter
 
-from tests.conftest import ROOT
+from tests.conftest import ROOT, practice_field
 from vexsim.app import runs
 from vexsim.app.jobs import JobManager
 from vexsim.app.launch import (
@@ -29,7 +29,6 @@ from vexsim.ui.protocol import MclLogTape, ServerMessage, Tape, Telemetry, types
 
 ROBOT = "examples/robots/full_omni_6m.yaml"
 TOUR = "examples/programs/tour.py"
-PRACTICE = "examples/fields/practice_elements.yaml"
 MESSAGES = TypeAdapter(ServerMessage)
 
 
@@ -97,9 +96,9 @@ def test_check_names_files_as_the_spec_does(tmp_path):
     assert check(RunSpec(robot=ROBOT, program=TOUR), ROOT).program_file == ROOT / TOUR
 
 
-def test_check_warns_when_the_robot_starts_on_an_obstacle(capsys):
+def test_check_warns_when_the_robot_starts_on_an_obstacle(practice, capsys):
     def start_warnings(start):
-        prepared = check(RunSpec(robot=ROBOT, field=PRACTICE, start=start), ROOT)
+        prepared = check(RunSpec(robot=ROBOT, field=str(practice), start=start), ROOT)
         return [w.message for w in prepared.warnings if w.location == "start"]
 
     assert start_warnings((0, 0, 0)) == ["the robot starts on top of barrier; move its start"]
@@ -108,7 +107,7 @@ def test_check_warns_when_the_robot_starts_on_an_obstacle(capsys):
     assert start_warnings((70, 0, 0)) == [outside]
     assert start_warnings((-48, -24, 0)) == []
     assert start_warnings((0, 9, 0)) == []  # half its 15 in width + the barrier's 1.5: touching
-    robot, field = str(ROOT / ROBOT), str(ROOT / PRACTICE)
+    robot, field = str(ROOT / ROBOT), str(practice)
     assert main(["run", robot, "--field", field, "--headless", "--seconds", "0.05"]) == 0
     assert "warning: the robot starts on top of barrier" in capsys.readouterr().out
 
@@ -143,12 +142,12 @@ def test_run_configurations_round_trip_through_launch_yaml(tmp_path):
 def test_the_example_run_configurations_check_out():
     configurations = read_configurations(ROOT)
     names = {c.name for c in configurations}
-    assert {"Drive: full omni", "Tour (Python)", "1239E: Left 40", "1239E: driver"} <= names
+    six_bar = "1239E six-bar on FBLib"
+    assert {"Drive: full omni", "Tour (Python)", f"{six_bar}: L_5P", f"{six_bar}: driver"} <= names
     replays = [c for c in configurations if c.follow is not None]
     assert {c.name for c in replays} == {
         "Replay an MCL log (Python tank drive)",
-        "1239E: replay an MCL log",
-        "1239E six-bar on FBLib: replay an MCL log",
+        f"{six_bar}: replay an MCL log",
     }
     log = "examples/logs/left40_simulated.1239e"
     for configuration in configurations:
@@ -168,7 +167,7 @@ def test_workspace_finds_what_vexsim_can_use(tmp_path):
     examples = ROOT / "examples"
     (tmp_path / "robots").mkdir()
     shutil.copy(examples / "robots" / "full_omni_6m.yaml", tmp_path / "robots")
-    shutil.copy(examples / "fields" / "practice_elements.yaml", tmp_path)
+    practice_field(tmp_path)  # practice_elements.yaml
     shutil.copy(examples / "programs" / "tour.py", tmp_path)
     shutil.copy(examples / "scenarios" / "s_curve.yaml", tmp_path)
     shutil.copy(examples / "inputs" / "strafe_square.csv", tmp_path)
@@ -217,7 +216,7 @@ def test_a_project_opened_as_the_workspace_lists_what_it_keeps_beside_its_code(t
     shutil.copytree(examples / "pros_projects" / "minimal_pros4", tmp_path, dirs_exist_ok=True)
     (tmp_path / "sim" / "scenarios").mkdir(parents=True)
     shutil.copy(examples / "robots" / "full_omni_6m.yaml", tmp_path / "sim" / "robot.yaml")
-    shutil.copy(examples / "fields" / "practice_elements.yaml", tmp_path / "sim" / "field.yaml")
+    practice_field(tmp_path / "sim" / "field.yaml")
     shutil.copy(examples / "robots" / "mecanum_4m.yaml", tmp_path)  # beside project.pros
     for code in ("src", "include", "firmware", "static", "bin"):  # the project's own
         (tmp_path / code).mkdir(exist_ok=True)
@@ -706,9 +705,9 @@ def test_a_session_stops_a_program_that_never_yields(tmp_path):
     assert session.state == "stopped" and not session.child.alive
 
 
-def test_a_session_takes_the_controller_and_times_a_match():
+def test_a_session_takes_the_controller_and_times_a_match(practice):
     heard = Recorder()
-    spec = RunSpec(robot=ROBOT, field=PRACTICE, mode="match", start=(-48, -24, 0))
+    spec = RunSpec(robot=ROBOT, field=str(practice), mode="match", start=(-48, -24, 0))
     session = Session("s4", spec, base=ROOT, listener=heard)
     session.start()
     try:
@@ -736,8 +735,8 @@ def test_a_session_takes_the_controller_and_times_a_match():
         MESSAGES.validate_python(message)
 
 
-def test_a_session_warns_when_its_robot_starts_on_an_obstacle():
-    session = Session("s5", RunSpec(robot=ROBOT, field=PRACTICE), base=ROOT)
+def test_a_session_warns_when_its_robot_starts_on_an_obstacle(practice):
+    session = Session("s5", RunSpec(robot=ROBOT, field=str(practice)), base=ROOT)
     session.start()
     try:
         wait_for(
@@ -967,21 +966,34 @@ def test_the_server_lists_a_projects_routines(client):
         assert client.get("/api/routines", params={"project": project}).status_code == 422
 
 
-def test_the_server_previews_a_robot_and_field(client):
-    authorized(client)
-    preview = client.post("/api/preview", json={"robot": ROBOT, "field": PRACTICE}).json()
-    assert preview["robot"]["footprint"] == [15.0, 15.0] and len(preview["robot"]["wheels"]) == 6
-    assert {o["name"] for o in preview["field"]["obstacles"]} == {
-        "barrier",
-        "red goal",
-        "blue goal",
-    }
-    assert len(preview["pieces"]) == 6 and preview["pieces"][0] == [-24.0, 24.0]
-    empty = client.post("/api/preview", json={"robot": ROBOT}).json()
-    assert empty["field"]["size"] == [144.0, 144.0] and empty["pieces"] == []
-    assert client.post("/api/preview", json={"robot": "nope.yaml"}).status_code == 422
-    outside = client.post("/api/preview", json={"robot": "../x.yaml"})
-    assert outside.status_code == 422 and "outside the workspace" in outside.json()["error"]
+def test_the_server_previews_a_robot_and_field(practice):
+    pytest.importorskip("fastapi")
+    from fastapi.testclient import TestClient
+
+    from vexsim.ui.server import create_app
+
+    workspace = practice.parent  # the practice field, and the robot beside it
+    shutil.copy(ROOT / ROBOT, workspace / "robot.yaml")
+    app = create_app(
+        workspace, token=TOKEN, port=8642, hosts={"testserver"}, origins={"http://testserver"}
+    )
+    with TestClient(app) as client:
+        authorized(client)
+        request = {"robot": "robot.yaml", "field": practice.name}
+        preview = client.post("/api/preview", json=request).json()
+        assert preview["robot"]["footprint"] == [15.0, 15.0]
+        assert len(preview["robot"]["wheels"]) == 6
+        assert {o["name"] for o in preview["field"]["obstacles"]} == {
+            "barrier",
+            "red goal",
+            "blue goal",
+        }
+        assert len(preview["pieces"]) == 6 and preview["pieces"][0] == [-24.0, 24.0]
+        empty = client.post("/api/preview", json={"robot": "robot.yaml"}).json()
+        assert empty["field"]["size"] == [144.0, 144.0] and empty["pieces"] == []
+        assert client.post("/api/preview", json={"robot": "nope.yaml"}).status_code == 422
+        outside = client.post("/api/preview", json={"robot": "../x.yaml"})
+        assert outside.status_code == 422 and "outside the workspace" in outside.json()["error"]
 
 
 def test_the_server_keeps_run_configurations(tmp_path):
@@ -1174,7 +1186,8 @@ def test_the_server_edits_configs_in_place(tmp_path):
 
     from vexsim.ui.server import create_app
 
-    shutil.copy(ROOT / "examples" / "robots" / "1239e_2026-27.yaml", tmp_path / "robot.yaml")
+    # the six-bar's: its distance sensors a line each, their numbers lined up, a comment after
+    shutil.copy(ROOT / "examples" / "robots" / "1239e_six_bar_cad.yaml", tmp_path / "robot.yaml")
     (tmp_path / "notes.txt").write_text("not a config\n")
     app = create_app(
         tmp_path, token=TOKEN, port=8642, hosts={"testserver"}, origins={"http://testserver"}
@@ -1183,11 +1196,11 @@ def test_the_server_edits_configs_in_place(tmp_path):
         authorized(client)
         opened = client.get("/api/config", params={"path": "robot.yaml"}).json()
         assert opened["kind"] == "robot" and opened["check"]["issues"] == []
-        assert opened["check"]["robot"]["sensors"][1]["port"] == 1
-        assert opened["check"]["places"]["sensors[1]"]["line"] == 63
+        assert opened["check"]["robot"]["sensors"][2]["port"] == 2  # the front distance sensor
+        assert opened["check"]["places"]["sensors[2]"]["line"] == 122
 
         # a drag on the diagram: one number changes, in place
-        drag = {"location": "sensors[1].pos_in", "value": [5.25, 5.6937585]}
+        drag = {"location": "sensors[2].pos_in", "value": [3.25, 6.500079]}
         request = {"kind": "robot", "text": opened["text"], "edits": [drag]}
         patched = client.post("/api/config/patch", json=request).json()
         changed = [
@@ -1195,18 +1208,19 @@ def test_the_server_edits_configs_in_place(tmp_path):
             for a, b in zip(opened["text"].splitlines(), patched["text"].splitlines(), strict=True)
             if a != b
         ]
-        assert len(changed) == 1 and changed[0][1].endswith("height_in: 9.12}  # frontL")
-        assert "pos_in: [ 5.25,  5.6937585]" in changed[0][1]
-        assert patched["check"]["robot"]["sensors"][1]["pos_in"] == [5.25, 5.6937585]
+        assert len(changed) == 1 and changed[0][1].endswith("height_in: 3.327301}  # front")
+        assert "pos_in: [ 3.25,  6.500079]" in changed[0][1]
+        assert patched["check"]["robot"]["sensors"][2]["pos_in"] == [3.25, 6.500079]
         nowhere = {**request, "edits": [{"location": "sensors[9].pos_in", "value": [1, 2]}]}
         refused = client.post("/api/config/patch", json=nowhere)
         assert refused.status_code == 422 and "isn't in the file" in refused.json()["detail"]
 
         # typing: checked as it goes, the issue at its line
-        typo = patched["text"].replace("height_in: 9.12}  # frontL", "hight_in: 9.12}  # frontL")
+        front = "height_in: 3.327301}  # front"
+        typo = patched["text"].replace(front, "hight_in: 3.327301}  # front")
         check = client.post("/api/config/check", json={"kind": "robot", "text": typo}).json()
         assert check["robot"] is None
-        assert check["issues"][0]["span"]["line"] == 63
+        assert check["issues"][0]["span"]["line"] == 122
 
         # saving writes the text; a save from an old version is refused
         save = {"path": "robot.yaml", "text": patched["text"], "version": opened["version"]}

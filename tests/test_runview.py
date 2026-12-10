@@ -8,7 +8,7 @@ import shutil
 
 import pytest
 
-from tests.conftest import ROOT
+from tests.conftest import ROOT, practice_field
 from tests.test_runfiles import MCL_LOG, POSED, ROBOT_LOG, RUN, STILL, recorded, serving
 from tests.test_ui import Recorder, doing, tour_workspace, wait_for
 from vexsim.app import runs
@@ -116,8 +116,8 @@ def test_a_run_of_code_that_reports_no_motions_tells_how_its_autonomous_period_w
     tmp_path, capsys
 ):
     """``vexsim run --headless`` prints how long autonomous() took and where the robot was then
-    (clear of the perimeter or touching it) for code that reports no motions too (every one of
-    1239E's LemLib routines, a Python program without bot.chassis): the live run says it (a
+    (clear of the perimeter or touching it) for code that reports no motions too (a team's own
+    LemLib routines, a Python program without bot.chassis): the live run says it (a
     ``motions`` message with no steps), and its record keeps it, for the Motions tab. A run with
     no autonomous period (driven by hand) has nothing to tell."""
     from vexsim.runtime.motions import period_line
@@ -240,11 +240,11 @@ def test_a_telemetry_log_plays_and_plots_with_no_robot_picked(tmp_path):
     workspace = tmp_path / "ws"
     workspace.mkdir()
     (workspace / "still.py").write_text(STILL, encoding="utf-8")
-    six_bar = ROOT / "examples" / "robots" / "1239e_six_bar.yaml"
+    six_bar = ROOT / "examples" / "robots" / "1239e_six_bar_cad.yaml"
     log = workspace / "six.csv"
     argv = ["run", str(six_bar), "--program", str(workspace / "still.py"), "--headless"]
     assert main([*argv, "--seconds", "1", "--record", str(log)]) == 0
-    shutil.copy(ROOT / "examples" / "fields" / "practice_elements.yaml", workspace / "field.yaml")
+    practice_field(workspace / "field.yaml")
     with serving(workspace) as client:
         alone = client.post("/api/replay", json={"log": "six.csv"})
         assert alone.status_code == 200, alone.text
@@ -252,7 +252,7 @@ def test_a_telemetry_log_plays_and_plots_with_no_robot_picked(tmp_path):
         robot = replay["tape"]["scene"]["robot"]
         assert robot["footprint"] == [18.0, 18.0] and robot["wheels"] == robot["sensors"] == []
         mechanisms = [m["name"] for m in robot["mechanisms"]]
-        assert mechanisms == ["lift", "claw", "claw_rollers", "front_intake"]
+        assert mechanisms == ["lift", "front_intake", "claw", "claw_rollers"]  # as the log has them
         assert replay["tape"]["scene"]["command"] == "vexsim plot six.csv --out six.png"
         assert len(replay["tape"]["samples"]) == 20 and replay["telemetry"]["columns"]["lift_deg"]
         on_field = client.post("/api/replay", json={"log": "six.csv", "field": "field.yaml"})
@@ -284,7 +284,7 @@ def test_a_mechanism_whose_name_starts_with_motor_plays_and_plots(tmp_path):
     workspace = tmp_path / "ws"
     workspace.mkdir()
     (workspace / "still.py").write_text(STILL, encoding="utf-8")
-    six_bar = (ROOT / "examples" / "robots" / "1239e_six_bar.yaml").read_text(encoding="utf-8")
+    six_bar = (ROOT / "examples" / "robots" / "1239e_six_bar_cad.yaml").read_text(encoding="utf-8")
     robot = workspace / "robot.yaml"
     robot.write_text(six_bar.replace("\n  lift: {", "\n  motor_arm: {"), encoding="utf-8")
     log = workspace / "arm.csv"
@@ -297,7 +297,7 @@ def test_a_mechanism_whose_name_starts_with_motor_plays_and_plots(tmp_path):
             assert answer.status_code == 200, answer.text
             replay = answer.json()
             names = [m["name"] for m in replay["tape"]["scene"]["robot"]["mechanisms"]]
-            assert names == ["motor_arm", "claw", "claw_rollers", "front_intake"]
+            assert names == ["motor_arm", "front_intake", "claw", "claw_rollers"]
             assert replay["telemetry"]["columns"]["motor_arm_deg"]
 
 

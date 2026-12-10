@@ -2,12 +2,16 @@ import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import { NEW, NEW_URL, TOKEN } from "../playwright.config";
+import { PRACTICE_FIELD, removeFolder, writeWorkspaceFile } from "./fixtures";
 
 // A field config's Design view: forms beside the field, written into its YAML in place, with
 // Undo shared with the YAML view.
 
 const WORKSPACE = resolve(import.meta.dirname, "../..");
-const PRACTICE = "examples/fields/practice_elements.yaml"; // three obstacles and six balls
+// the practice field the examples had (e2e/fixtures.ts), three obstacles and six balls: made, then
+// taken away
+const HERE = "fielddesign-e2e";
+const PRACTICE = `${HERE}/practice_elements.yaml`;
 
 /** A point on the field (inches) as a point on the page, on the editor's diagram. */
 async function onDiagram(page: Page, x: number, y: number): Promise<[number, number]> {
@@ -45,6 +49,9 @@ async function yamlLine(page: Page, text: string, end = false) {
 }
 
 let problems: string[] = []; // the page's errors, which fail the test
+
+test.beforeAll(() => writeWorkspaceFile(PRACTICE, PRACTICE_FIELD));
+test.afterAll(() => removeFolder(HERE));
 
 test.beforeEach(async ({ page }) => {
   problems = [];

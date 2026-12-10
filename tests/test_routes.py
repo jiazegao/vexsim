@@ -16,7 +16,8 @@ from pathlib import Path
 import pytest
 import yaml
 
-from tests.conftest import ROOT
+from tests.conftest import ROOT, practice_field
+from tests.teamproject import team_workspace
 from vexsim.app.fblibroutes import READABLE
 from vexsim.app.fblibroutes import ROUTES as FBLIB_ROUTES
 from vexsim.app.routes import (
@@ -45,10 +46,12 @@ from vexsim.bridge.runner import (
 )
 from vexsim.cli import build_parser, main
 
-PROJECT = ROOT / "examples" / "pros_projects" / "1239e_2026-27"
 TEMPLATE = ROOT / "examples" / "pros_projects" / "lemlib_template"
-LEFT_START = PROJECT / "routes" / "left_start.yaml"
+# Team 1239E's own headers, as its six-bar program on FBLib has them
+SIX_BAR = ROOT / "examples" / "pros_projects" / "1239e_six_bar_fblib"
 HEADERS = ["include/custom/util_funcs.hpp", "include/custom/lift_control.hpp"]
+# The team project's (tests/teamproject.py): the header its route's functions are in
+ROUTE_HEADERS = ["include/custom/util_funcs.hpp"]
 PROS = '{"py/state": {"templates": {"LemLib": {"version": "0.5.6"}}}}'
 
 TEAM = r"""
@@ -98,8 +101,22 @@ def team_project(folder: Path) -> Path:
         '#include "team.hpp"\nlemlib::Chassis chassis(a, b);\n'
     )
     shutil.copy(ROOT / "examples" / "robots" / "lemlib_example.yaml", folder / "robot.yaml")
-    shutil.copy(ROOT / "examples" / "fields" / "practice_elements.yaml", folder / "field.yaml")
+    practice_field(folder / "field.yaml")
     return project
+
+
+@pytest.fixture(scope="module")
+def team(tmp_path_factory) -> Path:
+    """A team's own project (tests/teamproject.py): its functions in
+    include/custom/util_funcs.hpp, its routines, and routes/left_start.yaml, the start of its
+    left40() as a route, on its robot and field (robots/ and fields/ beside pros_projects/)."""
+    return team_workspace(tmp_path_factory.mktemp("team"))
+
+
+@pytest.fixture(scope="module")
+def left_start(team) -> Path:
+    """The team's route: six steps from setPose(60, 0, 90)."""
+    return team / "routes" / "left_start.yaml"
 
 
 def route_file(project: Path, text: str, name: str = "test.yaml") -> Path:
@@ -162,20 +179,22 @@ def test_the_teams_functions_are_read_from_its_headers(tmp_path):
 
 
 def test_1239es_own_functions_are_steps():
-    found = find_functions(PROJECT, HEADERS)
+    found = find_functions(SIX_BAR, HEADERS)
     assert found.named("moveForward").declaration() == (
         "void moveForward(float inches, int timeout, float maxSpeed = 127, float minSpeed = 1, "
         "bool async = true)"
     )
     assert found.named("startFrontIntake").params[0].literal() == 127
-    assert found.why_not("setEffector") == "is overloaded"  # by EFFECTOR_STAGES and float
+    assert found.why_not("setLift") == "is overloaded"  # by LIFT_STAGES and float
     assert found.named("moveForward").hint == Hint("drive", ("inches",))  # its vexsim: comment
     assert found.named("moveBackward").hint is None
-    assert found.enums["EFFECTOR_STAGES"].values[:2] == ("IDLE_ANGLE", "LOW_ANGLE")
+    assert found.enums["LIFT_STAGES"].values[:2] == ("IDLE_HEIGHT", "GRAB_HEIGHT")
 
 
 def test_the_chassis_is_found_where_the_project_declares_it(tmp_path):
-    assert find_chassis(PROJECT) == Chassis("chassis", "include/custom/configs.hpp", 146, True)
+    # 1239E's, defined (inline) in its configs header: in its six-bar program, FBLib's chassis
+    six_bar = Chassis("chassis", "include/custom/configs.hpp", 202, True)
+    assert find_chassis(SIX_BAR, "fblib") == six_bar
     assert find_chassis(TEMPLATE) == Chassis("chassis", "src/main.cpp", 83, False)
     project = team_project(tmp_path)  # declared extern in a header, defined in a source
     assert find_chassis(project) == Chassis("chassis", "include/team.hpp", 6, True)
@@ -660,20 +679,21 @@ def test_the_server_offers_the_functions_of_the_headers_a_route_doesnt_list(tmp_
 # --- where routes show up -------------------------------------------------------------------------
 
 
-def test_routes_are_listed_and_run_as_their_files_say(tmp_path):
-    items = Workspace(ROOT).scan()
-    listed = [i for i in items if i.kind == "route" and i.path.startswith("examples/")]
-    assert listed and listed[0].name == "Left start"
+def test_routes_are_listed_and_run_as_their_files_say(team, left_start):
+    folder = team.parents[1]  # robots/, fields/ and pros_projects/
+    listed = [i for i in Workspace(folder).scan() if i.kind == "route"]
+    assert [i.path for i in listed] == ["pros_projects/team/routes/left_start.yaml"]
+    assert listed[0].name == "Left start"
     assert listed[0].detail == "6 steps, from setPose(60, 0, 90)" and not listed[0].problem
 
-    args = build_parser().parse_args(["run", "--route", str(LEFT_START)])
+    args = build_parser().parse_args(["run", "--route", str(left_start)])
     spec = RunSpec.from_args(args)
-    assert Path(spec.robot) == ROOT / "examples" / "robots" / "1239e_2026-27.yaml"
-    assert Path(spec.program) == PROJECT and Path(spec.field).name == "1239e_2026-27.yaml"
-    assert spec.start == (60, 0, 0) and spec.route == str(LEFT_START)
+    assert Path(spec.robot) == folder / "robots" / "lemlib_example.yaml"
+    assert Path(spec.program) == team and Path(spec.field).name == "v5rc_override.yaml"
+    assert spec.start == (60, 0, 0) and spec.route == str(left_start)
     assert "--route" in spec.to_args()
     prepared = check(spec)
-    assert prepared.project == PROJECT and prepared.route.ok
+    assert prepared.project == team and prepared.route.ok
     for change, why in (
         ({"routine": "left40"}, "a run picks a routine or runs a route, not both"),
         ({"mode": "driver"}, "a route runs in the autonomous period"),
@@ -683,12 +703,12 @@ def test_routes_are_listed_and_run_as_their_files_say(tmp_path):
             check(spec.model_copy(update=change))
 
 
-def test_the_cli_checks_a_route(capsys):
-    assert main(["route", "check", str(LEFT_START), "--functions"]) == 0
+def test_the_cli_checks_a_route(left_start, capsys):
+    assert main(["route", "check", str(left_start), "--functions"]) == 0
     out = capsys.readouterr().out
     assert "starts at (60, 0, 90), 6 step(s)" in out
     assert "    1  moveForward(inches=-10, timeout=800, minSpeed=1)" in out
-    assert "  not callable: setEffector() (line 36) is overloaded" in out
+    assert "  not callable: setEffector() (line 17) is overloaded" in out
     assert out.rstrip().endswith("no problems")
 
 
@@ -696,19 +716,22 @@ def test_the_cli_checks_a_route(capsys):
 
 
 @pytest.fixture(scope="module")
-def route_build(lemlib_build, build):
-    """1239E's project, built for its routes (LemLib built first, as the port's tests do)."""
-    lemlib_build(PROJECT)
-    return lambda: build(PROJECT, route=HEADERS)
+def route_build(team, lemlib_build, build):
+    """The team's project, built for its routes (by lemlib_build first, which skips these where
+    LemLib can't be downloaded)."""
+    lemlib_build(team)
+    return lambda: build(team, route=ROUTE_HEADERS)
 
 
-def test_a_route_runs_in_1239es_autonomous_and_says_where_each_step_ended(route_build, in_cache):
+def test_a_route_runs_in_the_teams_autonomous_and_says_where_each_step_ended(
+    left_start, route_build, in_cache
+):
     first = route_build()
     assert first.functions_left_out == {
-        "partnercontrollervibrate": "is declared, but no file vexsim's build compiles defines it"
+        "rumble": "is declared, but no file vexsim's build compiles defines it"
     }
     with in_cache():
-        result = run_route(LEFT_START)
+        result = run_route(left_start)
     assert result["error"] is None and result["finished"], result
     steps = result["steps"]
     assert [s["kind"] for s in steps] == [
@@ -730,21 +753,22 @@ def test_a_route_runs_in_1239es_autonomous_and_says_where_each_step_ended(route_
     assert result["ended_s"] == steps[-1]["ended_s"] and result["period_s"] == 15
 
 
-def test_a_trial_of_a_route_judges_each_step_against_its_target(route_build, in_cache):
+def test_a_trial_of_a_route_judges_each_step_against_its_target(team, route_build, in_cache):
     """A sweep's trial of a route (phase 19.5): each step's result, its exit speed and the
     robot's true distance to the step's target, beside what LemLib thought."""
     from vexsim.app.runspec import build
     from vexsim.app.sweeps import run_trial
 
     route_build()
+    folder = team.parents[1]
     spec = RunSpec(
-        robot="examples/robots/1239e_2026-27.yaml", program="examples/pros_projects/1239e_2026-27",
-        route="examples/pros_projects/1239e_2026-27/routes/left_start.yaml",
-        field="examples/fields/1239e_2026-27.yaml", start=(60, 0, 0),
+        robot="robots/lemlib_example.yaml", program="pros_projects/team",
+        route="pros_projects/team/routes/left_start.yaml",
+        field="fields/v5rc_override.yaml", start=(60, 0, 0),
     )  # fmt: skip
     with in_cache():
-        executable = build(check(spec, ROOT), log=None)
-        trial = run_trial(0, spec.model_dump(), str(ROOT), str(executable), 30.0)
+        executable = build(check(spec, folder), log=None)
+        trial = run_trial(0, spec.model_dump(), str(folder), str(executable), 30.0)
     assert trial["error"] is None and trial["finished"]
     steps = trial["steps"]
     assert [s["name"] for s in steps] == [
@@ -772,10 +796,10 @@ def test_a_trial_of_a_route_judges_each_step_against_its_target(route_build, in_
     assert period["seconds"] < 15 and period["perimeter_clear"] and not period["overran"]
 
 
-def test_a_changed_step_reruns_without_a_rebuild(route_build, in_cache):
+def test_a_changed_step_reruns_without_a_rebuild(left_start, route_build, in_cache):
     route_build()
-    changed = PROJECT / "routes" / "_changed_by_a_test.yaml"
-    text = LEFT_START.read_text().replace("{inches: -10,", "{inches: -20,")
+    changed = left_start.parent / "_changed_by_a_test.yaml"
+    text = left_start.read_text().replace("{inches: -10,", "{inches: -20,")
     try:
         changed.write_text(text)
         again = route_build()
@@ -818,20 +842,22 @@ def test_a_route_runs_in_place_of_autonomous_in_a_project_without_routines(
     assert back["lemlib"][1] == pytest.approx(back["pose"][1], abs=2)
 
 
-def test_the_cli_runs_a_route(route_build, in_cache, capsys):
+def test_the_cli_runs_a_route(left_start, route_build, in_cache, capsys):
     route_build()
     with in_cache():
-        assert main(["route", "run", str(LEFT_START), "--json"]) == 0
+        assert main(["route", "run", str(left_start), "--json"]) == 0
     result = json.loads(capsys.readouterr().out)  # the build's log goes to stderr
     assert result["name"] == "Left start" and len(result["steps"]) == 6
     with in_cache():
-        assert main(["route", "run", str(LEFT_START)]) == 0
+        assert main(["route", "run", str(left_start)]) == 0
     out = capsys.readouterr().out
     assert "Left start: 6 step(s), done " in out and "s into the 15 s autonomous period" in out
     assert "moveForward(inches=-10, timeout=800, minSpeed=1)" in out
 
 
-def test_the_makers_json_of_a_run_is_what_the_cli_prints_to_the_byte(route_build, in_cache, capsys):
+def test_the_makers_json_of_a_run_is_what_the_cli_prints_to_the_byte(
+    team, left_start, route_build, in_cache, capsys
+):
     """The maker's Copy JSON and Save JSON… give the run as `vexsim route run --json` prints
     it: the route job's own text of it, as Python writes it (the page's JSON.stringify would
     write 15.0 as 15), so a team's diff of the two files finds nothing."""
@@ -843,15 +869,15 @@ def test_the_makers_json_of_a_run_is_what_the_cli_prints_to_the_byte(route_build
 
     route_build()
     with in_cache():
-        assert main(["route", "run", str(LEFT_START), "--json"]) == 0
+        assert main(["route", "run", str(left_start), "--json"]) == 0
     printed = capsys.readouterr().out
     assert '\n  "period_s": 15.0,\n' in printed
     app = create_app(
-        ROOT, token=TOKEN, port=8642, hosts={"testserver"}, origins={"http://testserver"}
+        team.parents[1], token=TOKEN, port=8642, hosts={"testserver"}, origins={"http://testserver"}
     )
     with in_cache(), TestClient(app) as client:
         client.headers["authorization"] = f"Bearer {TOKEN}"
-        route = "examples/pros_projects/1239e_2026-27/routes/left_start.yaml"
+        route = "pros_projects/team/routes/left_start.yaml"
         job = finished(client, {"kind": "route", "route": route})
     assert job["state"] == "succeeded", job
     result = dict(job["result"])
@@ -859,7 +885,7 @@ def test_the_makers_json_of_a_run_is_what_the_cli_prints_to_the_byte(route_build
     assert result == json.loads(printed)  # (the run the maker shows)
 
 
-def test_the_server_lists_a_projects_routes_and_runs_one(route_build, in_cache):
+def test_the_server_lists_a_projects_routes_and_runs_one(team, left_start, route_build, in_cache):
     pytest.importorskip("fastapi")
     from fastapi.testclient import TestClient
 
@@ -868,9 +894,9 @@ def test_the_server_lists_a_projects_routes_and_runs_one(route_build, in_cache):
     from vexsim.ui.server import create_app
 
     route_build()
-    project = "examples/pros_projects/1239e_2026-27"
+    project = "pros_projects/team"
     app = create_app(
-        ROOT, token=TOKEN, port=8642, hosts={"testserver"}, origins={"http://testserver"}
+        team.parents[1], token=TOKEN, port=8642, hosts={"testserver"}, origins={"http://testserver"}
     )
     with in_cache(), TestClient(app) as client:
         client.headers["authorization"] = f"Bearer {TOKEN}"
@@ -879,8 +905,8 @@ def test_the_server_lists_a_projects_routes_and_runs_one(route_build, in_cache):
             {
                 "path": f"{project}/routes/left_start.yaml",
                 "name": "Left start",
-                "robot": "examples/robots/1239e_2026-27.yaml",
-                "field": "examples/fields/1239e_2026-27.yaml",
+                "robot": "robots/lemlib_example.yaml",
+                "field": "fields/v5rc_override.yaml",
                 "start": [60, 0, 0],
                 "problem": None,
             }
@@ -893,7 +919,7 @@ def test_the_server_lists_a_projects_routes_and_runs_one(route_build, in_cache):
         assert 0 <= times[0] < 0.02 and times[1] - times[0] == pytest.approx(0.02)
         assert times[-1] == pytest.approx(run.ended_s, abs=0.02)  # until the last step ended
         # the editor's text, not saved: run as the file would be
-        text = LEFT_START.read_text().replace("{inches: -10,", "{inches: -20,")
+        text = left_start.read_text().replace("{inches: -10,", "{inches: -20,")
         route = {"kind": "route", "route": f"{project}/routes/left_start.yaml", "text": text}
         edited = RouteRun.model_validate(finished(client, route)["result"])
         assert edited.steps[0].pose[0] == pytest.approx(40, abs=1)  # 20 in back this time
@@ -945,7 +971,7 @@ def fblib_project(folder: Path) -> Path:
     (project / "include" / "robot" / "config.hpp").write_text(FB_CONFIG)
     (project / "src" / "main.cpp").write_text('#include "robot/config.hpp"\n')
     shutil.copy(ROOT / "examples" / "robots" / "lemlib_example.yaml", folder / "robot.yaml")
-    shutil.copy(ROOT / "examples" / "fields" / "practice_elements.yaml", folder / "field.yaml")
+    practice_field(folder / "field.yaml")
     return project
 
 

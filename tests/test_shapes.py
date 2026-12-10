@@ -21,7 +21,6 @@ from vexsim.units import m_to_in
 
 SHAPED = ROOT / "examples" / "robots" / "shaped_6m.yaml"
 CONFIG = load_robot(SHAPED)  # a 12 x 14 in base, a 6 in round bumper at the back, a clamp
-PRACTICE = ROOT / "examples" / "fields" / "practice_elements.yaml"
 # The clamp's notch: from (7, 0) its sides go out to (9, +-2.5). A circle of radius r sits in
 # it with its center this far ahead of the robot's origin:
 NOTCH_SIDE = math.hypot(2, 2.5) / 2.5
@@ -260,8 +259,10 @@ def test_a_shape_of_one_rectangle_moves_as_its_footprint():
         ((-63.01, 0, 0), ["the walls"]),
     ],
 )
-def test_where_a_shaped_robot_cant_start(start, blocked):
-    assert start_blocked(CONFIG, load_field(PRACTICE), start) == blocked
+def test_where_a_shaped_robot_cant_start(start, blocked, practice):
+    # the practice field (conftest's): a 48 x 3 in barrier at the center, a 10 in red goal at
+    # (-48, 48), the walls 144 in apart
+    assert start_blocked(CONFIG, load_field(practice), start) == blocked
 
 
 def test_the_ui_draws_its_outline():

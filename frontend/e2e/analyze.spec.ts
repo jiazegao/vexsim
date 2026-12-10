@@ -248,7 +248,7 @@ test("shows the drift and odometry tables' numbers as vexsim drift and odometry 
 });
 
 test("makes a field in a folder with none, from the workspace list and the run bar's fields", async ({ page }) => {
-  const made = ["fields/home_field.yaml", "fields/practice.yaml"];
+  const made = ["fields/home_field.yaml", "fields/game.yaml"];
   try {
     await page.goto(`${NEW_URL}/?token=${TOKEN}`);
     await expect(page.getByTestId("workspace")).toContainText("No robot configs, programs or PROS projects in this folder yet.");
@@ -268,11 +268,11 @@ test("makes a field in a folder with none, from the workspace list and the run b
     await page.getByTestId("page-simulate").click();
     await expect(page.getByTestId("field-select")).toHaveValue(made[0]);
     await page.getByTestId("field-select").selectOption({ label: "New field…" });
-    await page.getByTestId("new-field-name").fill("Practice");
-    await page.getByTestId("new-field-start").selectOption("practice_elements.yaml");
+    await page.getByTestId("new-field-name").fill("Game");
+    await page.getByTestId("new-field-start").selectOption("v5rc_override.yaml");
     await expect(page.getByTestId("new-field-path")).toHaveValue(made[1]); // beside the other
     await page.getByTestId("new-field-create").click();
-    await expect(page.getByTestId(`item-${made[1]}`)).toContainText("144 x 144 in, 9 elements");
+    await expect(page.getByTestId(`item-${made[1]}`)).toContainText("140.4 x 140.4 in, 356 elements");
     await page.getByTestId("page-simulate").click();
     await expect(page.getByTestId("field-select")).toHaveValue(made[1]);
 

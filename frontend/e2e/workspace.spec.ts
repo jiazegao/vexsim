@@ -6,7 +6,7 @@ import { TOKEN } from "../playwright.config";
 const WORKSPACE = resolve(import.meta.dirname, "../..");
 const ROBOT = "examples/robots/full_omni_6m.yaml";
 const COPY = "examples/robots/full_omni_6m_copy.yaml"; // made, then deleted, by the tests
-const OTHER = "examples/robots/1239e_2026-27.yaml";
+const OTHER = "examples/robots/1239e_six_bar_cad.yaml";
 const PROGRAM = "examples/programs/tour.py";
 const PROJECT = "examples/pros_projects/minimal_pros4";
 
@@ -152,7 +152,7 @@ test("an item made in a folded group opens it, to show the item", async ({ page 
   const heading = page.getByTestId("fold-field");
   try {
     await heading.click();
-    await expect(page.getByTestId("item-examples/fields/practice_elements.yaml")).toBeHidden();
+    await expect(page.getByTestId("item-examples/fields/v5rc_empty.yaml")).toBeHidden();
     await page.getByTestId("new-field").click(); // (its New… is still there)
     await page.getByTestId("new-field-name").fill("Folded away");
     await expect(page.getByTestId("new-field-path")).toHaveValue(made);
@@ -161,7 +161,7 @@ test("an item made in a folded group opens it, to show the item", async ({ page 
     await expect(item).toBeVisible();
     await expect(item).toHaveClass(/\bfresh\b/); // lit up a moment, as a copy is
     await expect(heading).toHaveAttribute("aria-expanded", "true");
-    await expect(page.getByTestId("item-examples/fields/practice_elements.yaml")).toBeVisible();
+    await expect(page.getByTestId("item-examples/fields/v5rc_empty.yaml")).toBeVisible();
     await page.reload();
     await expect(heading).toHaveAttribute("aria-expanded", "true"); // open for good
   } finally {
@@ -200,7 +200,7 @@ test("Ctrl+C and Ctrl+V copy a robot's parts: into the robot, and into another",
   await edit(page, OTHER);
   await page.mouse.click(...(await onDiagram(page, 0, -3))); // its diagram has the keyboard
   await page.keyboard.press("Control+v");
-  await expect(page.locator('[data-testid="config-editor"]:not([hidden]) [data-testid="config-notice"]')).toHaveText("Pasted a distance sensor on port 13."); // free there: it keeps it
+  await expect(page.locator('[data-testid="config-editor"]:not([hidden]) [data-testid="config-notice"]')).toHaveText("Pasted a distance sensor on port 1."); // 13 is a drive motor's there: the first free port
   await expect(page.getByTestId(`page-${OTHER}`)).toContainText("●");
   expect([ROBOT, OTHER].map((path) => readFileSync(resolve(WORKSPACE, path), "utf-8"))).toEqual(before); // never saved
 });

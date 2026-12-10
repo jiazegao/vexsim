@@ -9,14 +9,24 @@ from pathlib import Path
 import pytest
 
 from tests.conftest import ROOT
+from tests.teamproject import team_workspace
 from vexsim.bridge.logger import MAIN_CPP, MAIN_CPP_LEMLIB, logger_files
 
 pytest.importorskip("fastapi")
 
 TOKEN = "test-token"
-ROBOT = "examples/robots/1239e_2026-27.yaml"
-FIELD = "examples/fields/1239e_2026-27.yaml"
-PROJECT = "examples/pros_projects/1239e_2026-27"
+# A session's plan and program: team 1239E's six-bar as its CAD has it, on an empty field (on
+# the game's field as it starts, its pins and cups leave the plan no room)
+ROBOT = "examples/robots/1239e_six_bar_cad.yaml"
+FIELD = "examples/fields/v5rc_empty.yaml"
+# The check's: a team's competition code (tests/teamproject.py, in the workspace as the examples
+# lay theirs out), its robot and the game's field. Its left40() leaves the robot at about
+# (33.3, 1.1) facing -x: two of its corners' tape marks.
+TEAM_ROBOT = "robots/lemlib_example.yaml"
+TEAM_FIELD = "fields/v5rc_override.yaml"
+TEAM_PROJECT = "pros_projects/team"
+LEFT_40_END = "front-left: 44.5 from +x, 64.25 from -y; back-right: 29.5 from +x, 62 from +y"
+LOG = "examples/logs/full_omni_routine.csv"
 
 
 @pytest.fixture(autouse=True)
@@ -41,8 +51,8 @@ def serve(folder: Path):
 
 @pytest.fixture
 def workspace(tmp_path):
-    """A workspace of the test's own: 1239E's robot and field, and a PROS project with no
-    logger."""
+    """A workspace of the test's own: the six-bar's robot and the empty field, and a PROS
+    project with no logger."""
     folder = tmp_path / "workspace"
     for name in (ROBOT, FIELD):
         (folder / name).parent.mkdir(parents=True, exist_ok=True)
@@ -52,6 +62,13 @@ def workspace(tmp_path):
     (project / "project.pros").write_text("{}\n")
     (project / "src" / "main.cpp").write_text("void autonomous() {}\n")
     return folder
+
+
+@pytest.fixture
+def team(workspace) -> Path:
+    """The team's competition code in the workspace (TEAM_PROJECT), its robot and field beside
+    it: LemLib, vexsim's logger, routines left40() and right30(). The project."""
+    return team_workspace(workspace)
 
 
 @pytest.fixture
@@ -115,9 +132,8 @@ def test_the_logger_goes_only_into_a_pros_project_of_the_workspace(client, works
     assert not (workspace / "examples" / "src").exists()
 
 
-def test_1239es_code_has_the_logger_and_starts_a_log():
-    with serve(ROOT) as client:
-        found = client.get("/api/logger", params={"project": PROJECT}).json()
+def test_a_teams_code_has_the_logger_and_starts_a_log(team, client):
+    found = client.get("/api/logger", params={"project": TEAM_PROJECT}).json()
     assert [f["state"] for f in found["files"]] == ["same", "same"]
     assert found["starts"] and found["lemlib"]
 
@@ -125,7 +141,7 @@ def test_1239es_code_has_the_logger_and_starts_a_log():
 # --- the check: its routine and the program's environment -------------------------------------
 
 
-def test_the_check_runs_the_routine_and_environment_given(monkeypatch, tmp_path):
+def test_the_check_runs_the_routine_and_environment_given(monkeypatch, tmp_path, workspace, team):
     from vexsim.app import calsession
     from vexsim.calibration import auton
 
@@ -137,14 +153,14 @@ def test_the_check_runs_the_routine_and_environment_given(monkeypatch, tmp_path)
 
     monkeypatch.setattr(auton, "check_auton", check_auton)
     params = {
-        "robot": str(ROOT / ROBOT),
-        "field": str(ROOT / FIELD),
-        "program": str(ROOT / PROJECT),
-        "logs": [str(ROOT / "examples/logs/full_omni_routine.csv")],
-        "ends": ["front-left: 27 from +x, 56.75 from +y; back-right: 19.5 from +x, 39.5 from +y"],
+        "robot": str(workspace / TEAM_ROBOT),
+        "field": str(workspace / TEAM_FIELD),
+        "program": str(team),
+        "logs": [str(ROOT / LOG)],
+        "ends": [LEFT_40_END],
         "routine": "left40",
         "env": {"VEXSIM_TRACKING": "odom"},
-        "root": str(ROOT),
+        "root": str(workspace),
         "results": str(tmp_path / "checks"),
     }
     with pytest.raises(ValueError, match="seen"):
@@ -156,32 +172,33 @@ def test_the_check_runs_the_routine_and_environment_given(monkeypatch, tmp_path)
     assert seen["routine"] is None and not seen["env"]  # as the logs name it, as it is
 
 
-def test_the_check_takes_only_a_routine_the_project_has():
+def test_the_check_takes_only_a_routine_the_project_has(team, client, workspace):
+    (workspace / LOG).parent.mkdir(parents=True)
+    shutil.copy(ROOT / LOG, workspace / LOG)
     check = {
         "kind": "calibration_check",
-        "robot": ROBOT,
-        "field": FIELD,
-        "program": PROJECT,
-        "logs": ["examples/logs/full_omni_routine.csv"],
-        "ends": ["front-left: 27 from +x, 56.75 from +y; back-right: 19.5 from +x, 39.5 from +y"],
+        "robot": TEAM_ROBOT,
+        "field": TEAM_FIELD,
+        "program": TEAM_PROJECT,
+        "logs": [LOG],
+        "ends": [LEFT_40_END],
     }
-    with serve(ROOT) as client:
-        for routine, says in (
-            ("left41", "has no routine left41() (its routines: "),
-            ("autonomous", "has no routine autonomous()"),
-        ):
-            refused = client.post("/api/jobs", json={**check, "routine": routine})
-            assert refused.status_code == 422 and says in refused.json()["detail"], refused.text
-        bare = {**check, "program": "examples/pros_projects/calibration", "routine": "run"}
-        refused = client.post("/api/jobs", json=bare)
-        assert refused.status_code == 422
-        assert "has no include/custom/auton.hpp" in refused.json()["detail"], refused.text
-        env = {"VEXSIM_TRACKING": "odom"}
-        started = client.post("/api/jobs", json={**check, "routine": "left40", "env": env})
-        assert started.status_code == 200, started.text
-        job = started.json()
-        assert job["params"]["routine"] == "left40" and job["params"]["env"] == env
-        client.delete(f"/api/jobs/{job['id']}")
+    for routine, says in (
+        ("left41", "has no routine left41() (its routines: left40, right30)"),
+        ("autonomous", "has no routine autonomous()"),
+    ):
+        refused = client.post("/api/jobs", json={**check, "routine": routine})
+        assert refused.status_code == 422 and says in refused.json()["detail"], refused.text
+    bare = {**check, "program": "auton", "routine": "run"}  # (a project with no routines)
+    refused = client.post("/api/jobs", json=bare)
+    assert refused.status_code == 422
+    assert "has no include/custom/auton.hpp" in refused.json()["detail"], refused.text
+    env = {"VEXSIM_TRACKING": "odom"}
+    started = client.post("/api/jobs", json={**check, "routine": "left40", "env": env})
+    assert started.status_code == 200, started.text
+    job = started.json()
+    assert job["params"]["routine"] == "left40" and job["params"]["env"] == env
+    client.delete(f"/api/jobs/{job['id']}")
 
 
 # --- the quick fit: any parameter -------------------------------------------------------------
@@ -211,7 +228,7 @@ def test_the_quick_fit_lists_every_parameter_it_can_fit():
     assert "wheel.omni.mass_kg" in others  # (its own wheels' others)
     with serve(ROOT) as client:
         setup = client.get("/api/calibrate/parameters", params={"robot": ROBOT}).json()
-    others = {p["name"] for p in setup["others"]}  # (1239E's: 5.5W motors beside 11W ones)
+    others = {p["name"] for p in setup["others"]}  # (the six-bar's: 5.5W motors beside 11W)
     assert {"motor.free_current_a", "motor_5_5w.free_current_a", "thermal_5_5w.ambient_c"} <= others
 
 
@@ -577,7 +594,7 @@ def test_a_session_fitted_with_the_command_shows_in_the_app_and_applies(
 
 
 @pytest.mark.filterwarnings("ignore:No artists with labels")  # (made-up runs read nothing)
-def test_a_check_made_with_the_command_is_kept_with_the_apps(workspace, monkeypatch, capsys):
+def test_a_check_made_with_the_command_is_kept_with_the_apps(workspace, team, monkeypatch, capsys):
     from tests.test_auton_check import drive, made_check
     from vexsim.calibration import auton
     from vexsim.cli import main
@@ -593,9 +610,9 @@ def test_a_check_made_with_the_command_is_kept_with_the_apps(workspace, monkeypa
     monkeypatch.chdir(workspace)
     (workspace / "logs").mkdir()
     card_log(workspace / "logs" / "vexsim_0001_left_40.csv", "Left 40")
-    end = "front-left: 27 from +x, 56.75 from +y; back-right: 19.5 from +x, 39.5 from +y"
-    args = ["calibration", "check-auton", ROBOT, "logs/vexsim_0001_left_40.csv"]
-    args += ["--program", "auton", "--field", FIELD, "--end", end]
+    end = LEFT_40_END
+    args = ["calibration", "check-auton", TEAM_ROBOT, "logs/vexsim_0001_left_40.csv"]
+    args += ["--program", TEAM_PROJECT, "--field", TEAM_FIELD, "--end", end]
     assert main([*args, "--env", "VEXSIM_TRACKING=odom", "--out", "left40_check"]) == 0
     said = capsys.readouterr().out
     assert "kept with the app's checks, as left40 against 1 real run" in said
@@ -607,7 +624,8 @@ def test_a_check_made_with_the_command_is_kept_with_the_apps(workspace, monkeypa
         assert about["title"] == "left40 against 1 real run"
         shown = client.get(f"/api/results/checks/{about['id']}").json()
         report = client.get(f"/api/results/checks/{about['id']}/files/report.md")
-    assert (shown["robot"], shown["field"], shown["program"]) == (ROBOT, FIELD, "auton")
+    named = (shown["robot"], shown["field"], shown["program"])
+    assert named == (TEAM_ROBOT, TEAM_FIELD, TEAM_PROJECT)
     assert shown["runs"][0]["log"] == "logs/vexsim_0001_left_40.csv"  # as the workspace names it
     assert shown["runs"][0]["end"] == end and shown["env"] == {"VEXSIM_TRACKING": "odom"}
     assert shown["passed"] and len(shown["sims"]) == 3

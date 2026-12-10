@@ -21,8 +21,11 @@ from vexsim.calibration.log import RobotLog
 from vexsim.calibration.session import Session
 from vexsim.config import load_field, load_robot
 
-ROBOT = "examples/robots/1239e_2026-27.yaml"
-FIELD = "examples/fields/1239e_2026-27.yaml"
+# Team 1239E's six-bar as its CAD has it (its drive's 5.5 W motors beside 11 W ones, a tracking
+# wheel, six distance sensors), on an empty field, as a calibration session has it: on the game's
+# field as it starts, its pins and cups leave the plan no room
+ROBOT = "examples/robots/1239e_six_bar_cad.yaml"
+FIELD = "examples/fields/v5rc_empty.yaml"
 CONFIG, FIELD_CONFIG = load_robot(ROOT / ROBOT), load_field(ROOT / FIELD)
 TOKEN = "test-token"
 
@@ -35,8 +38,9 @@ def elsewhere(tmp_path, monkeypatch):
 
 
 def routine_log(path: Path, seconds: float = 2.0) -> Path:
-    """A routine's log, as 1239E's code writes one: LemLib's pose driving +x from (10, 0)
-    (theta 90: facing +x), MCL's beside it, and the front-left distance sensor reading 500 mm."""
+    """A routine's log, as a team's code writes one with vexsim's logger: LemLib's pose driving
+    +x from (10, 0) (theta 90: facing +x), MCL's beside it, and the robot's front distance
+    sensor, on port 2, reading 500 mm."""
     rows = []
     for k in range(int(seconds * 100)):
         t = k * 10.0
@@ -50,24 +54,26 @@ def routine_log(path: Path, seconds: float = 2.0) -> Path:
         "pose_lemlib_y_in",
         "pose_lemlib_theta_deg",
     ]
-    names += ["pose_mcl_x_in", "pose_mcl_y_in", "pose_mcl_theta_deg", "d1_mm", "imu16_deg"]
+    names += ["pose_mcl_x_in", "pose_mcl_y_in", "pose_mcl_theta_deg", "d2_mm", "imu6_deg"]
     return RobotLog.from_rows(names, rows, {"name": "Left 40", "mode": "autonomous"}).write(path)
 
 
 def calibration_log(path: Path, test: str, run: int = 1, **info) -> Path:
-    """A calibration program's log of a test: the drive's motors turning ``turn`` degrees
-    forward (both sides alike: straight), the IMU still, the info its program writes."""
+    """A calibration program's log of a test: the drive's 11 W motors turning ``turn`` degrees
+    forward (both sides alike: straight), the IMU still, the info its program writes. (Not its
+    5.5 W ones, -15 and 8: geared 3:1 up, they turn a third as far, and a run's result and
+    odometry take every drive motor to be geared as the 11 W ones are.)"""
     turn = float(info.pop("turn", 0.0))
     rows = []
     for k in range(101):
         t, f = k * 10.0, k / 100
         left, right = turn * f, turn * f
-        rows.append([t, 12000, left, left, right, right, 600.0, 600.0, -600.0, -600.0, 0.0])
-    names = ["time_ms", "battery_mv", "m10_deg", "m9_deg", "m19_deg", "m17_deg"]
-    names += ["m10_rpm", "m9_rpm", "m19_rpm", "m17_rpm", "imu16_deg"]
-    # the robot's right side runs reversed (ports -19, -17): its raw degrees go the other way
+        rows.append([t, 12000, left, left, right, right, -600.0, -600.0, 600.0, 600.0, 0.0])
+    names = ["time_ms", "battery_mv", "m14_deg", "m13_deg", "m7_deg", "m10_deg"]
+    names += ["m14_rpm", "m13_rpm", "m7_rpm", "m10_rpm", "imu6_deg"]
+    # the robot's left side runs reversed (ports -14, -13): its raw degrees go the other way
     for row in rows:
-        row[4], row[5] = -row[4], -row[5]
+        row[2], row[3] = -row[2], -row[3]
     meta = {"robot": CONFIG.name, "program": "vexsim calibration", "test": test, "run": str(run)}
     meta.update({"ended": "finished", **{k: str(v) for k, v in info.items()}})
     return RobotLog.from_rows(names, rows, meta).write(path)
@@ -86,11 +92,11 @@ def test_a_routines_log_plays_its_codes_pose_with_rays_and_other_poses(tmp_path)
     assert tape["times"][0] == 0 and tape["times"][-1] == pytest.approx(1.99)
     layers = tape["drawings"][0][1]
     assert sorted(layers) == ["poses", "rays"]
-    # the front-left sensor (port 1) at (4.66, 5.69) on the robot, facing forward, read 500 mm
+    # the front sensor (port 2) at (2.75, 6.50) on the robot, facing forward, read 500 mm
     seen = [s for s in layers["rays"] if s[0] == "line" and s[5] == "yellow"]
     assert len(seen) == 1
     _, x1, y1, x2, y2, _ = seen[0]
-    assert (x1, y1) == pytest.approx((10 + 4.656, 5.694), abs=0.01)
+    assert (x1, y1) == pytest.approx((10 + 2.755, 6.500), abs=0.01)
     assert (x2 - x1, y2 - y1) == pytest.approx((500 / 25.4, 0.0), abs=0.01)
     # only the sensors it logged are drawn; one that read nothing, as a short muted ray
     assert len(layers["rays"]) == 2  # its ray, and the point it read
@@ -116,14 +122,14 @@ def test_another_poses_path_starts_at_its_first_reading_and_waits_through_gaps(t
 
 
 def test_a_calibration_log_plays_from_its_spot_by_odometry(tmp_path):
-    # both sides forward 1000 motor degrees: the wheels roll pi * 3.25 * 0.75 * 1000/360 in
+    # both sides forward 1000 motor degrees: the wheels roll pi * 2.75 * 0.75 * 1000/360 in
     log = calibration_log(
         tmp_path / "straight.csv", "straight", spot="-20.00 10.00 90.0", turn=1000
     )
     tape = robot_log_tape(log, "straight.csv", CONFIG)
     assert tape["summary"]["pose"] == "odometry" and tape["summary"]["routine"] is None
     assert tape["estimate"][0] == [-20.0, 10.0, 90.0]
-    rolled = math.pi * 3.25 * 0.75 * 1000 / 360
+    rolled = math.pi * 2.75 * 0.75 * 1000 / 360
     x, y, heading = tape["estimate"][-1]
     assert (x, y) == pytest.approx((-20.0, 10.0 + rolled), abs=0.05)  # facing +y, straight on
     assert heading == pytest.approx(90.0)
@@ -175,11 +181,11 @@ def test_each_run_says_what_it_measured(tmp_path):
     assert collected["added"] == 2 and collected["card"] == str(card)
     state = calsession.session_state(tmp_path, session.folder, CONFIG)
     results = {r["test"]: r["result"] for r in state["runs"]}
-    wheels = 4500 / 360 * math.pi * 3.25 * 0.75
+    wheels = 4500 / 360 * math.pi * 2.75 * 0.75
     assert results["push"] == (
         f"the wheels say {wheels:.1f} in for 96 in: {abs(wheels / 96 - 1) * 100:.1f}% less"
     )
-    speed = 600 * math.pi * 3.25 * 0.75 / 60
+    speed = 600 * math.pi * 2.75 * 0.75 / 60
     assert results["straight"] == f"1.0 s, wheels up to {speed:.0f} in/s, turned 0 deg"
     calsession.set_use(session.folder, "vexsim_0002_straight.csv", False)
     assert not Session.open(session.folder).runs[1].use
@@ -212,14 +218,14 @@ def test_applying_a_fit_writes_its_changes_into_the_config_it_was_fitted_to(tmp_
         "fitted": "2026-11-07",
         "changes": [
             {"location": 'overrides["motor.voltage_cap"]', "value": 1.0, "key": "x"},
-            {"location": "drivetrain.wheels[0].diameter_in", "value": 3.2, "key": "y"},
+            {"location": "drivetrain.wheels[0].diameter_in", "value": 2.7, "key": "y"},
         ],
     }
     (folder / "report" / "report.json").write_text(json.dumps(report), encoding="utf-8")
     applied, count = calsession.apply_session(folder, text)
     assert count == 2 and "# Calibrated from session 2026-11-07 on " in applied
     assert (ROOT / ROBOT).read_text(encoding="utf-8") == text  # the file stays as it was
-    assert "voltage_cap: 1" in applied and "diameter_in: 3.2}" in applied
+    assert "voltage_cap: 1" in applied and "diameter_in: 2.7}" in applied
     with pytest.raises(ValueError, match="has changed since"):
         calsession.apply_session(folder, text + "# edited\n")
 
@@ -243,15 +249,16 @@ def test_the_pass_marks_are_the_teams_once_saved(tmp_path):
 
 
 def test_tape_marks_read_as_typed():
+    # (the robot at about (46.7, 22.3) facing 204.7 degrees, its corners measured to 1/4 in)
     found = calsession.end_found(
-        CONFIG, FIELD_CONFIG, "FL: 27.25 from +x, 56.5 from +y; BR: 19.75 from +x, 39.25 from +y"
+        CONFIG, FIELD_CONFIG, "FL: 28.25 from +x, 58.5 from +y; BR: 21.75 from +x, 40.5 from +y"
     )
     assert (found["x"], found["y"], found["heading"]) == pytest.approx(
-        (46.7, 22.33, 204.7), abs=0.05
+        (46.69, 22.41, 204.4), abs=0.05
     )
     assert found["corners"] == ["front-left", "back-right"] and found["warning"] is None
     with pytest.raises(ValueError, match="one x wall and one y"):
-        calsession.end_found(CONFIG, FIELD_CONFIG, "front-left: 27.25 from +x")
+        calsession.end_found(CONFIG, FIELD_CONFIG, "front-left: 28.25 from +x")
 
 
 # --- listening over USB -----------------------------------------------------------------------
@@ -425,7 +432,7 @@ def test_a_whole_session_runs_in_the_app(tmp_path, build):
     (tmp_path / "fields").mkdir()
     shutil.copy(ROOT / ROBOT, tmp_path / "robots")
     shutil.copy(ROOT / FIELD, tmp_path / "fields")
-    robot, field = "robots/1239e_2026-27.yaml", "fields/1239e_2026-27.yaml"
+    robot, field = f"robots/{Path(ROBOT).name}", f"fields/{Path(FIELD).name}"
     app = create_app(
         tmp_path, token=TOKEN, port=8642, hosts={"testserver"}, origins={"http://testserver"}
     )
@@ -447,13 +454,14 @@ def test_a_whole_session_runs_in_the_app(tmp_path, build):
             "push",
         ]
         assert all(t["map"] for t in tests if t["kind"] != "on_hand")
-        practice = ["device_check", "free_spin", "push", "straight", "spin"]
+        # (the slow spin places its tracking wheel: without it, the held-out spin doesn't match)
+        practice = ["device_check", "free_spin", "push", "straight", "spin", "slow_spin"]
         job = finished(
             client,
             {"kind": "calibration_practice", "robot": robot, "field": field, "program": folder,
              "session": "calibration/practice", "tests": practice},
         )  # fmt: skip
-        assert job["result"]["added"] == 10
+        assert job["result"]["added"] == 11
         state = client.get(
             "/api/calibration/session", params={"path": "calibration/practice", "robot": robot}
         ).json()
@@ -467,8 +475,9 @@ def test_a_whole_session_runs_in_the_app(tmp_path, build):
         report = state["report"]
         assert report["held_out"]["matches"], report["held_out"]
         changed = {c["location"]: c["value"] for c in report["changes"]}
+        # its wheels and tracking wheel, unlike the config's 2.75 in: 2.71 in (3.20/3.25 of it)
         diameters = [v for k, v in changed.items() if k.endswith("diameter_in")]
-        assert diameters and all(abs(d - 3.20) < 0.02 for d in diameters)  # unlike: 3.20 in
+        assert diameters and all(abs(d - 2.7077) < 0.02 for d in diameters)
         assert changed['overrides["motor.voltage_cap"]'] == 1.0
         text = (tmp_path / robot).read_text(encoding="utf-8")
         applied = client.post(

@@ -1,37 +1,42 @@
-# Calibration of 1239E 2026-27
+# Calibration of 1239E six-bar (CAD)
 
-Session `2026-11-07`, fitted by `vexsim calibrate` on 2026-11-25.
+Session `2026-11-07`, fitted by `vexsim calibrate` on 2026-11-07.
 
-The held-out run (vexsim_0016_arc.csv), which the fit didn't use, matches within the sensors' noise: motor velocity 2.991 rpm (noise 2.847), motor current 0.0008546 A (noise 0.1), heading rate 0.4586 deg/s (noise 0.4956).
+The held-out run (vexsim_0016_arc.csv), which the fit didn't use, matches within the sensors' noise: motor velocity 2.407 rpm (noise 2.575), motor current 0.0004719 A (noise 0.1), tracking wheels 1.708 deg/s (noise 1.341), heading rate 0.4373 deg/s (noise 0.5085).
+
+## Warnings
+
+- the distance sensor on port 4 reads 9% off what it should: check its pos_in and heading_deg in the config, and the spot it swept from
 
 ## What --apply writes
 
 | Where | Value |
 |---|---:|
 | `overrides["motor.voltage_cap"]` | 1 |
-| `sensors[0].scale_error` | 0.00502 |
-| `drivetrain.wheels[0].diameter_in` | 3.1948 |
-| `drivetrain.wheels[1].diameter_in` | 3.1948 |
-| `drivetrain.wheels[2].diameter_in` | 3.1948 |
-| `drivetrain.wheels[3].diameter_in` | 3.1948 |
-| `drivetrain.wheels[4].diameter_in` | 3.1948 |
-| `drivetrain.wheels[5].diameter_in` | 3.1948 |
-| `overrides["wheel.omni.longitudinal_mu"]` | 0.7503 |
+| `sensors[0].scale_error` | -0.01821 |
+| `drivetrain.wheels[0].diameter_in` | 2.699 |
+| `drivetrain.wheels[1].diameter_in` | 2.699 |
+| `drivetrain.wheels[2].diameter_in` | 2.6986 |
+| `drivetrain.wheels[3].diameter_in` | 2.6986 |
+| `sensors[1].tracking_wheel.diameter_in` | 2.7404 |
+| `overrides["wheel.omni.longitudinal_mu"]` | 0.7505 |
 | `overrides["wheel.omni.lateral_mu"]` | 0.25 |
-| `overrides["wheel.omni.rolling_resistance"]` | 0.1302 |
-| `overrides["sensor.distance.long_noise_fraction"]` | 0.0032 |
-| `overrides["sensor.distance.max_range_mm"]` | 2290 |
-| `overrides["sensor.distance.glancing_miss"]` | 0.83 |
-| `overrides["sensor.distance.confidence_per_m"]` | 8.021 |
+| `overrides["wheel.omni.rolling_resistance"]` | 0.1299 |
+| `sensors[1].tracking_wheel.pos_in` | [0.14, -0.108] |
+| `overrides["sensor.distance.long_noise_fraction"]` | 0.0034 |
+| `overrides["sensor.distance.max_range_mm"]` | 2300 |
+| `overrides["sensor.distance.glancing_miss"]` | 0.68 |
+| `overrides["sensor.distance.glancing_mm"]` | 1300 |
+| `overrides["sensor.distance.confidence_per_m"]` | 8.123 |
 | `overrides["sensor.distance.confidence_per_deg"]` | 0.242 |
 
 Write them into the robot config with `vexsim calibrate ROBOT.yaml SESSION --apply` (its comments stay).
 
 ## The drive model, for the robot's routes
 
-kS 2.051 V, kV 0.1214 V per in/s, kA 0.0258 V per in/s^2, kT 1.477 V (fits 1604 samples, R² 0.997); top speed 75.3 in/s. Add to the robot's routes:
+kS 1.552 V, kV 0.1720 V per in/s, kA 0.0201 V per in/s^2, kT 1.000 V (fits 1571 samples, R² 0.998); top speed 60.7 in/s. Add to the robot's routes:
 
-    drive: {kS: 2.051, kV: 0.1214, kA: 0.0258, kT: 1.477}
+    drive: {kS: 1.552, kV: 0.172, kA: 0.0201, kT: 1}
 
 ## 1. Free spin: the motors
 
@@ -40,15 +45,16 @@ From `vexsim_0002_free_spin.csv`.
 | Value | Before | After | Known to | Pinned down | |
 |---|---:|---:|---:|:---:|---|
 | `motor.voltage_cap` | 0 | 1 | ±0 | yes |  |
-| `motor.natural_free_rpm` | 121 | 121 | ±0.01987 | yes | not written: the same as the config's, as near as the logs tell |
-| `motor.free_current_a` | 0.15 | 0.1504 | ±0.001009 | yes | not written: the same as the config's, as near as the logs tell |
-| `motor.coulomb_fraction` | 0.3 | 0.298 | ±0.004476 | yes | not written: the same as the config's, as near as the logs tell |
-| `motor.velocity_kp` | 2 | 1.986 | ±0.04715 | yes | not written: the same as the config's, as near as the logs tell |
-| `sensor.motor.velocity_noise` | 0.005 | 0.00477 | ±0.0001061 | yes | not written: the same as the config's, as near as the logs tell |
+| `motor.natural_free_rpm` | 121 | 121 | ±0.01905 | yes | not written: the same as the config's, as near as the logs tell |
+| `motor.free_current_a` | 0.15 | 0.1498 | ±0.0008528 | yes | not written: the same as the config's, as near as the logs tell |
+| `motor.coulomb_fraction` | 0.3 | 0.3025 | ±0.004424 | yes | not written: the same as the config's, as near as the logs tell |
+| `motor.velocity_kp` | 2 | 1.991 | ±0.01175 | yes | not written: the same as the config's, as near as the logs tell |
+| `sensor.motor.velocity_noise` | 0.005 | 0.00506 | ±0.0001261 | yes | not written: the same as the config's, as near as the logs tell |
 
-Simulated against logged (RMS), before → after: motor velocity 29.62 → 2.976 rpm, motor current 0.0143 → 0.003609 A, heading rate 0.4824 → 0.4824 deg/s.
+Simulated against logged (RMS), before → after: motor velocity 31.42 → 3.044 rpm, motor current 0.0848 → 0.004221 A, tracking wheels 0.9394 → 0.9394 deg/s, heading rate 0.4544 → 0.4544 deg/s.
 
-- at 12 V the motors ran at 100% of their rated speed, only 1.18 times their 9 V speed: voltage commands are held to rated speed (motor.voltage_cap 1)
+- at 12 V the motors ran at 100% of their rated speed, only 1.08 times their 9 V speed: voltage commands are held to rated speed (motor.voltage_cap 1)
+- the drive's 5.5W motors are left out: the free spin fits its 11W motors, and the 5.5W motors keep vexsim's numbers (motor_5_5w)
 - velocity_ki isn't fitted: a free spin can't tell it (it acts only under a changing load)
 
 ![1. vexsim_0002_free_spin.csv: logged against simulated](report_free_spin.png)
@@ -59,12 +65,12 @@ From `vexsim_0003_imu_still.csv`, `vexsim_0004_imu_turns_left.csv`, `vexsim_0005
 
 | Value | Before | After | Known to | Pinned down | |
 |---|---:|---:|---:|:---:|---|
-| `sensors.16.scale_error` | 0.002528 | 0.00502 | ±0.0001964 | yes | left: +0.502%, right: +0.501% |
-| `sensor.imu.heading_noise_deg` | 0.01 | 0.0102 | ±0.0001171 | yes | not written: the same as the config's, as near as the logs tell |
-| `sensor.imu.rate_noise_deg_s` | 0.05 | 0.0416 | ±0.03236 | no | not written: the logs don't pin it down (+/-0.0324) |
-| `sensor.imu.bias_walk_deg_s` | 0.0005 | 9.11e-05 | ±0.005335 | no | not written: the logs don't pin it down (+/-0.00533) |
+| `sensors.6.scale_error` | -0.01571 | -0.01821 | ±0.0001964 | yes | left: -1.818%, right: -1.824% |
+| `sensor.imu.heading_noise_deg` | 0.01 | 0.00995 | ±0.0001127 | yes | not written: the same as the config's, as near as the logs tell |
+| `sensor.imu.rate_noise_deg_s` | 0.05 | 0.044 | ±0.02266 | no | not written: the logs don't pin it down (+/-0.0227) |
+| `sensor.imu.bias_walk_deg_s` | 0.0005 | 0 | ? | no | not written: the logs can't tell it |
 
-- IMU 16 drifted -0.37 deg in 60 s standing still
+- IMU 6 drifted -0.11 deg in 60 s standing still
 
 ## 3. Push: wheel diameters
 
@@ -72,8 +78,9 @@ From `vexsim_0006_push_forward.csv`, `vexsim_0007_push_back.csv`.
 
 | Value | Before | After | Known to | Pinned down | |
 |---|---:|---:|---:|:---:|---|
-| `wheels.left.diameter_in` | 3.25 | 3.195 | ±8.511e-06 | yes |  |
-| `wheels.right.diameter_in` | 3.25 | 3.195 | ±8.511e-06 | yes |  |
+| `wheels.left.diameter_in` | 2.75 | 2.699 | ±1.562e-07 | yes |  |
+| `wheels.right.diameter_in` | 2.75 | 2.699 | ±1.258e-07 | yes |  |
+| `sensors.9.tracking_wheel.diameter_in` | 2.75 | 2.74 | ±2.731e-05 | yes |  |
 
 ## 4. Drive: friction and rolling resistance
 
@@ -81,37 +88,47 @@ From `vexsim_0008_straight.csv`, `vexsim_0009_straight.csv`, `vexsim_0010_straig
 
 | Value | Before | After | Known to | Pinned down | |
 |---|---:|---:|---:|:---:|---|
-| `wheel.omni.longitudinal_mu` | 0.9 | 0.7503 | ±0.006479 | yes |  |
-| `wheel.omni.lateral_mu` | 0.2 | 0.25 | ±5.671e-05 | yes |  |
-| `wheel.omni.rolling_resistance` | 0.1 | 0.1302 | ±3.399e-05 | yes |  |
-| `battery.internal_resistance_ohm` | 0.1 | 0.1001 | ±0.005005 | yes | not written: the same as the config's, as near as the logs tell; voltage vs current |
+| `wheel.omni.longitudinal_mu` | 0.9 | 0.7505 | ±0.0002821 | yes |  |
+| `wheel.omni.lateral_mu` | 0.2 | 0.25 | ±3.424e-05 | yes |  |
+| `wheel.omni.rolling_resistance` | 0.1 | 0.1299 | ±1.62e-05 | yes |  |
+| `battery.internal_resistance_ohm` | 0.1 | 0.0998 | ±0.00499 | yes | not written: the same as the config's, as near as the logs tell; voltage vs current |
 
-Simulated against logged (RMS), before → after: motor velocity 26.79 → 3.026 rpm, motor current 0.08315 → 0.00106 A, heading rate 26.99 → 0.5055 deg/s.
+Simulated against logged (RMS), before → after: motor velocity 23.53 → 2.505 rpm, motor current 0.06278 → 0.0005076 A, tracking wheels 107 → 1.466 deg/s, heading rate 18.69 → 0.482 deg/s.
 
-- held out vexsim_0016_arc.csv: motor velocity 2.99 (noise 2.8), motor current 0.000855 (noise 0.1), heading rate 0.459 (noise 0.5)
+- held out vexsim_0016_arc.csv: motor velocity 2.41 (noise 2.6), motor current 0.000472 (noise 0.1), tracking wheels 1.71 (noise 1.3), heading rate 0.437 (noise 0.51)
 
 ![4. vexsim_0016_arc.csv (held out): logged against simulated](report_held_out.png)
 
-## 5. Distance sweeps: the distance sensors
+## 5. Slow spin: where the tracking wheels are
 
-From `vexsim_0017_sweep_1.csv`, `vexsim_0018_sweep_2.csv`.
+From `vexsim_0017_slow_spin.csv`.
 
 | Value | Before | After | Known to | Pinned down | |
 |---|---:|---:|---:|:---:|---|
-| `sensor.distance.long_noise_fraction` | 0.025 | 0.0032 | ±0.0001186 | yes | 1043 readings |
-| `sensor.distance.max_range_mm` | 2000 | 2290 | ±25 | yes |  |
-| `sensor.distance.glancing_miss` | 0 | 0.83 | ±0.0349 | yes | of 114 readings |
-| `sensor.distance.glancing_deg` | 45 | 45 | ±1.25 | yes | not written: the same as the config's, as near as the logs tell |
-| `sensor.distance.glancing_mm` | 1500 | 1500 | ±50 | yes | not written: the same as the config's, as near as the logs tell |
-| `sensor.distance.confidence_per_m` | 0 | 8.021 | ±0.0576 | yes |  |
-| `sensor.distance.confidence_per_deg` | 0 | 0.242 | ±0.001798 | yes |  |
+| `sensors.9.tracking_wheel.pos_in` | 0 | -0.108 | ±0.01796 | yes | y: how far it is from the turn's center, across its wheel |
 
-- port 1: 185 readings near square, 0.3% off what it should
-- port 8: 186 readings near square, 0.3% off what it should
-- port 18: 236 readings near square, 0.3% off what it should
-- port 2: 184 readings near square, 0.3% off what it should
-- port 3: 234 readings near square, 0.3% off what it should
+## 6. Distance sweeps: the distance sensors
+
+From `vexsim_0018_sweep_1.csv`, `vexsim_0019_sweep_2.csv`.
+
+| Value | Before | After | Known to | Pinned down | |
+|---|---:|---:|---:|:---:|---|
+| `sensor.distance.long_noise_fraction` | 0.025 | 0.0034 | ±0.0001184 | yes | 1162 readings |
+| `sensor.distance.max_range_mm` | 2000 | 2300 | ±25 | yes |  |
+| `sensor.distance.glancing_miss` | 0 | 0.68 | ±0.02867 | yes | of 264 readings |
+| `sensor.distance.glancing_deg` | 45 | 42.5 | ±1.25 | yes | not written: the same as the config's, as near as the logs tell |
+| `sensor.distance.glancing_mm` | 1500 | 1300 | ±50 | yes |  |
+| `sensor.distance.confidence_per_m` | 0 | 8.123 | ±0.04931 | yes |  |
+| `sensor.distance.confidence_per_deg` | 0 | 0.242 | ±0.00163 | yes |  |
+
+- port 2: 173 readings near square, 5.3% off what it should
+- port 21: 199 readings near square, 1.2% off what it should
+- port 3: 213 readings near square, 4.2% off what it should
+- port 5: 182 readings near square, 3.2% off what it should
+- port 4: 141 readings near square, 9.1% off what it should
+- port 11: 141 readings near square, 7.1% off what it should
 - too few readings under 200 mm to tell short_noise_mm: it stays as it is
-- beams near square came back to 2265 mm and none past 2305 mm
+- beams near square came back to 2303 mm and none past 2304 mm
+- **Warning:** the distance sensor on port 4 reads 9% off what it should: check its pos_in and heading_deg in the config, and the spot it swept from
 
-![5. distance readings against what each should have read](report_distance.png)
+![6. distance readings against what each should have read](report_distance.png)

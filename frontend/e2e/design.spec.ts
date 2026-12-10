@@ -2,9 +2,29 @@ import { readFileSync, rmSync } from "node:fs";
 import { resolve } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import { TOKEN } from "../playwright.config";
+import { removeFolder, sixBarCad, writeWorkspaceFile } from "./fixtures";
 
 const WORKSPACE = resolve(import.meta.dirname, "../..");
 const MADE = "examples/robots/designed_bot.yaml"; // beside the other robots; taken away after
+// The six-bar as its CAD has it, its front distance sensor read as the team's logs showed theirs:
+// its bias, glancing walls, occlusion, and the lift in front of it once it's up (an occluder that
+// waits for the lift). Made in a folder of its own, then taken away.
+const HERE = "design-e2e";
+const OCCLUDED = `${HERE}/occluded_six_bar.yaml`;
+const FRONT = "  - {type: distance, port: 2,  pos_in: [ 2.754921,  6.500079], heading_deg: 0,    height_in: 3.327301}  # front\n";
+const FRONT_AS_LOGGED = [
+  "  - {type: distance, port: 2,  pos_in: [ 2.754921,  6.500079], heading_deg: 0,    height_in: 3.327301,  # front",
+  "     occlusion: {share: 0.12}, glancing_short: [0.00, 0.23], size_gain: 1.15, scale: 0.026, offset_in: -0.65,",
+  "     occluders: [{when: {lift: [30, 119]}, mm: 140, size: [10, 12], confidence: 11}]}",
+  "",
+].join("\n");
+
+/** The CAD robot's text, its front sensor as logged and its name its own. */
+function occludedSixBar(): string {
+  const text = sixBarCad();
+  if (!text.includes(FRONT)) throw new Error("examples/robots/1239e_six_bar_cad.yaml's front sensor isn't as this test knows it");
+  return text.replace(FRONT, FRONT_AS_LOGGED).replace("\nname: 1239E six-bar (CAD)\n", "\nname: 1239E six-bar (CAD), its front sensor as logged\n");
+}
 
 /** A point on the robot (inches) as a point on the page, on the editor's diagram. */
 async function onDiagram(page: Page, x: number, y: number): Promise<[number, number]> {
@@ -31,6 +51,9 @@ async function truePose(page: Page): Promise<[number, number, number]> {
 const comments = (text: string) => text.match(/#.*/g) ?? [];
 
 let problems: string[] = []; // the page's errors, which fail the test
+
+test.beforeAll(() => writeWorkspaceFile(OCCLUDED, occludedSixBar()));
+test.afterAll(() => removeFolder(HERE));
 
 test.beforeEach(async ({ page }) => {
   problems = [];
@@ -156,7 +179,7 @@ test("gives a robot 5.5 W motors from its Design view: one a side among the driv
 });
 
 test("renaming a mechanism renames it in the occluders that wait for it; one they wait for isn't taken away", async ({ page }) => {
-  const path = "examples/robots/1239e_six_bar_as_logged.yaml"; // its lift comes in front of the front sensor
+  const path = OCCLUDED; // its lift comes in front of the front sensor
   const original = readFileSync(resolve(WORKSPACE, path), "utf-8");
   await page.getByTestId(`item-${path}`).click({ button: "right" }); // its menu
   await page.getByTestId(`edit-${path}`).click();
@@ -174,12 +197,12 @@ test("renaming a mechanism renames it in the occluders that wait for it; one the
   await page.getByTestId("view-yaml").click();
   await page.locator(".cm-content").click();
   await page.keyboard.press("Control+End"); // the sensors are near the end: drawn once in view
-  await expect(page.locator(".cm-line", { hasText: "occluders: [{when: {arm: [180, 714]}" })).toHaveCount(1);
+  await expect(page.locator(".cm-line", { hasText: "occluders: [{when: {arm: [30, 119]}" })).toHaveCount(1);
   expect(readFileSync(resolve(WORKSPACE, path), "utf-8")).toBe(original); // never saved
 });
 
 test("a distance sensor's readings besides the field: its bias, glancing walls, occlusion and occluders, each written in place", async ({ page }) => {
-  const path = "examples/robots/1239e_six_bar_as_logged.yaml";
+  const path = OCCLUDED;
   const original = readFileSync(resolve(WORKSPACE, path), "utf-8");
   await page.getByTestId(`item-${path}`).click({ button: "right" }); // its menu
   await page.getByTestId(`edit-${path}`).click();
@@ -196,15 +219,19 @@ test("a distance sensor's readings besides the field: its bias, glancing walls, 
   await expect(model.getByLabel("Occlusion episode length (samples)")).toHaveValue("30"); // the default, not written
   const occluder = model.getByTestId("occluder-0");
   await expect(occluder.getByLabel("Occluder 1 waits for (mechanism)")).toHaveValue("lift");
-  await expect(occluder.getByLabel("Occluder 1 lift range (degrees, lowest, highest)")).toHaveValue("180, 714");
+  await expect(occluder.getByLabel("Occluder 1 lift range (degrees, lowest, highest)")).toHaveValue("30, 119");
   await expect(occluder.getByLabel("Occluder 1 reads (mm)")).toHaveValue("140");
   await expect(occluder.getByLabel("Occluder 1 object size (smallest, largest)")).toHaveValue("10, 12");
   await expect(occluder.getByLabel("Occluder 1 confidence")).toHaveValue("11");
 
-  const commit = async (label: string, text: string) => {
+  const commit = async (label: string, text: string, writes = false) => {
     const box = model.getByLabel(label, { exact: true });
     await box.fill(text);
+    // a change the page writes is in before the next box is touched (leaving this one before its
+    // first write is back commits it a second time, which the server refuses)
+    const written = writes ? page.waitForResponse((r) => r.url().endsWith("/api/config/patch")) : null;
     await box.press("Enter");
+    await written;
   };
   // what isn't right says why, and writes nothing
   await commit("Distance sensor scale", "0.6");
@@ -212,14 +239,14 @@ test("a distance sensor's readings besides the field: its bias, glancing walls, 
   await commit("Occlusion reads this fraction of the distance (lowest, highest)", "0.9, 0.2");
   await expect(page.getByTestId("config-notice")).toHaveText("An occlusion's fractions: the lowest first.");
   // its offset gone (0: none), glancing walls never short (blank), a longer episode, the claw too
-  await commit("Distance sensor offset (in)", "0");
+  await commit("Distance sensor offset (in)", "0", true);
   await expect(model.getByLabel("Distance sensor offset (in)")).toHaveValue("0");
-  await commit("Distance sensor glancing walls read short (two chances, 0 to 1)", "");
+  await commit("Distance sensor glancing walls read short (two chances, 0 to 1)", "", true);
   await expect(model.getByLabel("Distance sensor glancing walls read short (two chances, 0 to 1)")).toHaveValue("");
-  await commit("Occlusion episode length (samples)", "40");
-  await occluder.getByTestId("occluder-0-and").click(); // and while the claw's in a range
-  await expect(occluder.getByLabel("Occluder 1 claw range (degrees, lowest, highest)")).toHaveValue("0, 90");
-  await commit("Occluder 1 confidence", "");
+  await commit("Occlusion episode length (samples)", "40", true);
+  await occluder.getByTestId("occluder-0-and").click(); // and while the next mechanism (the front intake) is in a range
+  await expect(occluder.getByLabel("Occluder 1 front_intake range (degrees, lowest, highest)")).toHaveValue("0, 90");
+  await commit("Occluder 1 confidence", "", true);
   await expect(occluder.getByLabel("Occluder 1 confidence")).toHaveValue("");
   // another occluder, then taken out
   await model.getByTestId("add-occluder").click();
@@ -232,7 +259,7 @@ test("a distance sensor's readings besides the field: its bias, glancing walls, 
   await page.locator(".cm-content").click();
   await page.keyboard.press("Control+End"); // the sensors are near the end: drawn once in view
   await expect(page.locator(".cm-line", { hasText: "occlusion: {share: 0.12, samples: 40}, size_gain: 1.15, scale: 0.026," })).toHaveCount(1);
-  await expect(page.locator(".cm-line", { hasText: "occluders: [{when: {lift: [180, 714], claw: [0, 90]}, mm: 140, size: [10, 12]}]}" })).toHaveCount(1);
+  await expect(page.locator(".cm-line", { hasText: "occluders: [{when: {lift: [30, 119], front_intake: [0, 90]}, mm: 140, size: [10, 12]}]}" })).toHaveCount(1);
   expect(readFileSync(resolve(WORKSPACE, path), "utf-8")).toBe(original); // never saved
 });
 

@@ -124,7 +124,7 @@ test.describe("the guide", () => {
     await expect(document).toHaveAttribute("data-doc", "readme"); // the user guide first
     await expect(document.locator("h1").first()).toHaveText(/vexsim/);
     await expect.poll(() => hash(page)).toBe("#/guide");
-    await expect(page.locator('[data-testid^="guide-doc-"]')).toHaveCount(11);
+    await expect(page.locator('[data-testid^="guide-doc-"]')).toHaveCount(9); // (vexsim/app/guide.py's)
     expect(await document.locator("h2").count()).toBeGreaterThan(8);
     expect(await document.locator("table").count()).toBeGreaterThan(20);
     expect(await document.locator("pre").count()).toBeGreaterThan(40);

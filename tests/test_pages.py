@@ -193,15 +193,17 @@ def test_sweeps_round_trip_through_sweeps_yaml(tmp_path):
         read_sweeps(tmp_path)
 
 
-def test_the_1239e_evaluation_is_saved_as_sweeps():
+def test_the_six_bars_evaluation_is_saved_as_a_sweep():
+    """The repository's sweep: team 1239E's six-bar program on FBLib, each of its saved runs
+    with RCL and MCL and with odometry alone, on the robot as its CAD has it."""
     sweeps = {s.name: s for s in read_sweeps(ROOT)}
     configurations = read_configurations(ROOT)
-    full = expand(sweeps["1239E: localization"], configurations)
-    assert len(full) == 9 * 4 * 6  # every routine, every localization mode, 6 seeds
-    quick = expand(sweeps["1239E: RCL + MCL vs odometry"], configurations)
-    assert len(quick) == 9 * 2 * 3  # evaluate_1239e.py's defaults
-    assert {t.spec.program for t in full} == {"examples/pros_projects/1239e_2026-27"}
-    assert {t.variation["VEXSIM_TRACKING"] for t in full} == {"rcl+mcl", "mcl", "rcl", "odom"}
+    trials = expand(sweeps["1239E six-bar on FBLib: RCL + MCL vs odometry"], configurations)
+    assert len(trials) == 4 * 2 * 6  # every saved routine, both localizations, 6 seeds
+    assert {t.spec.program for t in trials} == {"examples/pros_projects/1239e_six_bar_fblib"}
+    assert {t.spec.robot for t in trials} == {"examples/robots/1239e_six_bar_cad.yaml"}
+    assert {t.variation["FBLIB_TRACKING"] for t in trials} == {"rcl+mcl", "odom"}
+    assert len({(t.run, t.seed) for t in trials}) == 4 * 6  # each run and seed, both ways
 
 
 def test_a_trial_is_measured_while_its_program_runs():

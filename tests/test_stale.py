@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from tests.conftest import ROOT
+from tests.teamproject import write_team_project
 from tests.test_ui import ROBOT, TOKEN, Messages, authorized, wait_for
 from vexsim.app.runfiles import RunFiles, changed, run_files
 from vexsim.app.runspec import RunSpec, check
@@ -270,8 +271,7 @@ def test_a_folder_that_hasnt_changed_isnt_read_again(tmp_path):
 
 
 def test_the_stamp_covers_a_projects_routes_and_what_theyre_checked_against(tmp_path):
-    project = tmp_path / "bot"
-    shutil.copytree(ROOT / "examples" / "pros_projects" / "1239e_2026-27", project)
+    project = write_team_project(tmp_path / "bot")  # a route, and the header its steps call
     for path in project.rglob("*"):
         if path.is_file():
             settle(path)

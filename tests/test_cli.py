@@ -59,3 +59,14 @@ def test_tank_only_commands_reject_holonomic_robots(capsys):
     assert "odometry scripts drive the gearing groups 'left' and 'right'" in (
         capsys.readouterr().out
     )
+
+
+def test_run_passes_environment_variables(capsys, monkeypatch):
+    import os
+
+    monkeypatch.setenv("VEXSIM_PORT_TEST", "")  # restored afterwards
+    args = ["run", str(EXAMPLE_ROBOT), "--headless", "--seconds", "0.01"]
+    assert main([*args, "--env", "NO_EQUALS_SIGN"]) == 1
+    assert "--env needs KEY=VALUE" in capsys.readouterr().out
+    assert main([*args, "--env", "VEXSIM_PORT_TEST=a=b"]) == 0
+    assert os.environ["VEXSIM_PORT_TEST"] == "a=b"  # a Python program runs in this process

@@ -8,13 +8,13 @@
 // It starts its own `vexsim ui` on this repository (VEXSIM_PYTHON names the Python that has
 // vexsim and its [ui] extra; default `python`), with its runs, results and user's folder (the
 // settings, the folders vexsim was started on) in folders of their own, not yours, and drives
-// the page as a person would. A C++ compiler is needed (1239E's project is built): g++ on the
-// PATH, or the one VEXSIM_CXX names (not the one your Toolchain settings name, which it
-// doesn't read). The sweep's picture takes a few minutes: 54 runs.
+// the page as a person would. A C++ compiler is needed (team 1239E's six-bar program on FBLib
+// is built): g++ on the PATH, or the one VEXSIM_CXX names (not the one your Toolchain settings
+// name, which it doesn't read). The sweep's picture takes a few minutes: 48 runs.
 //
 // Two pictures aren't made here, and stay as they are: ui_mcl_log.png is of team 1239E's real
 // MCL log 1040, which isn't in the repository, and ui_maker_motions.png is of a route made by
-// hand for it (a RAMSETE path and an arc).
+// hand for the team's earlier robot (a RAMSETE path and an arc), which isn't either.
 
 import { spawn } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -29,8 +29,9 @@ const OUT = join(ROOT, "docs", "img");
 const PORT = 8655;
 const TOKEN = "pictures";
 const BASE = `http://127.0.0.1:${PORT}`;
-const ROBOT_1239E = "examples/robots/1239e_2026-27.yaml";
-const ROUTE = "examples/pros_projects/1239e_2026-27/routes/left_start.yaml";
+const ROBOT_1239E = "examples/robots/1239e_six_bar_cad.yaml";
+const L_5P = "1239E six-bar on FBLib: L_5P"; // a saved run: the six-bar program, its robot and the game's field
+const ROUTINE = "examples/pros_projects/1239e_six_bar_fblib/src/auton.cpp#routine=L_5P";
 const MINUTE = 60_000;
 
 /** A point on a canvas's field (inches) as a point on the page: the canvas says its view. */
@@ -63,11 +64,12 @@ async function edit(page, path) {
 
 /** Each picture: its file, its window, and what to do before it's taken. */
 const PICTURES = {
-  // after 1239E's Left 40: where the robot went, and where its MCL thought it was
+  // after the six-bar program's L_5P on the game's field: where the robot went, and where FBLib
+  // thought it was
   "1239e": {
     size: [1280, 800],
     async make(page) {
-      await page.getByTestId("config").selectOption("1239E: Left 40");
+      await page.getByTestId("config").selectOption(L_5P);
       await fastest(page);
       await page.getByTestId("run").click();
       await page.getByTestId("timeline").waitFor({ timeout: 5 * MINUTE });
@@ -95,15 +97,15 @@ const PICTURES = {
       await page.getByTestId("plots-tab").click();
     },
   },
-  // 1239E's config in the editor, its front-left distance sensor just dragged forward
+  // the six-bar's config in the editor, its front distance sensor just dragged forward
   editor: {
     size: [1400, 900],
     async make(page) {
       await edit(page, ROBOT_1239E);
       await page.getByTestId("config-state").filter({ hasText: "no problems" }).waitFor();
-      await page.mouse.move(...(await onPage(page, 4.656207, 5.6937585, "diagram")));
+      await page.mouse.move(...(await onPage(page, 2.754921, 6.500079, "diagram")));
       await page.mouse.down();
-      await page.mouse.move(...(await onPage(page, 5.75, 5.6937585, "diagram")), { steps: 8 });
+      await page.mouse.move(...(await onPage(page, 3.875, 6.500079, "diagram")), { steps: 8 });
       await page.mouse.up(); // not saved: the file stays as it is
     },
   },
@@ -118,25 +120,30 @@ const PICTURES = {
       await page.mouse.click(...(await onPage(page, 8, -5, "diagram"))); // inside the clamp, clear of the sensor
     },
   },
-  // 1239E's route in the autonomous maker, a step open in its form, the simulated path drawn
+  // the six-bar program's L_5P in the autonomous maker, its move into a goal open in its form,
+  // the simulated path drawn: on the run bar's robot and field, which the saved run sets
   maker: {
     size: [1400, 900],
     async make(page) {
-      await edit(page, ROUTE);
-      await page.getByTestId("route-state").waitFor();
-      await page.getByTestId("step-2").click();
-      await page.getByTestId("route-sim").filter({ hasText: /simulated|ends/i }).waitFor({ timeout: 5 * MINUTE }).catch(() => {});
+      await page.getByTestId("config").selectOption(L_5P);
+      await edit(page, ROUTINE);
+      const editor = page.locator('[data-testid="route-editor"]:not([hidden])');
+      await editor.getByTestId("step-4").click(); // moveToPoint(47.5, 23.5, ...): into the goal
+      await editor.getByTestId("route-sim").filter({ hasText: "Simulated: done" }).waitFor({ timeout: 5 * MINUTE });
       await page.waitForTimeout(3000);
     },
   },
-  // the 1239E evaluation as a sweep: every routine, two ways of localizing, three seeds
+  // the six-bar program as a sweep: its four routines, two ways of localizing, six seeds; its result
   sweeps: {
     size: [1400, 1000],
     async make(page) {
       await page.getByTestId("page-sweeps").click();
-      await page.getByTestId("sweep-pick").selectOption("1239E: RCL + MCL vs odometry");
+      await page.getByTestId("sweep-pick").selectOption("1239E six-bar on FBLib: RCL + MCL vs odometry");
+      await page.getByLabel("Workers", { exact: true }).fill("6"); // the same picture on any computer
       await page.getByTestId("sweep-run").click();
       await page.getByTestId("sweep-result").getByRole("link", { name: "trials.csv" }).waitFor({ timeout: 30 * MINUTE });
+      await page.getByTestId("sweep-charts").waitFor();
+      await page.getByTestId("sweep-result").evaluate((card) => card.scrollIntoView({ block: "start" })); // its table and charts
     },
   },
 };

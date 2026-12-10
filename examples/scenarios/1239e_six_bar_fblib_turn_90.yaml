@@ -7,9 +7,9 @@
 version: 1
 name: 'The six-bar on FBLib: a 90 degree turn'
 description: >
-  Turn from facing +x to facing +y, on the six-bar robot as the team's logs show it. The
-  program's turning gains are kP 171.9, kD 11.17; the others are tries around them.
-robot: ../robots/1239e_six_bar_as_logged.yaml
+  Turn from facing +x to facing +y, on the six-bar robot as its CAD has it. The program's
+  turning gains are kP 171.9, kD 11.17; the others are tries around them.
+robot: ../robots/1239e_six_bar_cad.yaml
 noise: default
 time_limit_s: 4
 task: {type: turn_to_heading, heading: 90}

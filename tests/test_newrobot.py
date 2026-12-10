@@ -9,13 +9,14 @@ from pathlib import Path
 
 import pytest
 
+from tests.conftest import practice_field
 from tests.test_ui import TOKEN, authorized
 from vexsim.app.configs import PatchError, check_text
 from vexsim.app.newrobot import PRESETS, create, drivetrain, file_name, preset_changes, robot_text
 from vexsim.app.yamledit import Change, apply
 
 ROOT = Path(__file__).resolve().parents[1]
-ROBOT_1239E = ROOT / "examples" / "robots" / "1239e_2026-27.yaml"
+ROBOT_1239E = ROOT / "examples" / "robots" / "1239e_six_bar_cad.yaml"
 
 
 def comments(text: str) -> list[str]:
@@ -63,9 +64,9 @@ def test_a_new_robot_is_written_where_no_file_is(tmp_path):
     assert comments(copied) == comments(original)  # all of it but its name
     assert [
         a for a, b in zip(original.splitlines(), copied.splitlines(), strict=True) if a != b
-    ] == ["name: 1239E 2026-27"]
+    ] == ["name: 1239E six-bar (CAD)"]
     assert check_text(copied, "robot").config.name == "1239E, again"
-    field = ROOT / "examples" / "fields" / "practice_elements.yaml"
+    field = practice_field(tmp_path / "practice_elements.yaml")
     with pytest.raises(PatchError, match="isn't a robot config"):
         create(tmp_path / "field_copy.yaml", "Bot", copy=field)
     with pytest.raises(PatchError, match="isn't there to copy"):

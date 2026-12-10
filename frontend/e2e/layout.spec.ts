@@ -88,7 +88,7 @@ test.describe("on a laptop (1366 x 768)", () => {
 
   test("during a run the field is 500 px or more, and a failed run's output opens by itself", async ({ page }) => {
     await page.goto(`/?token=${TOKEN}`);
-    await page.getByTestId("config").selectOption("1239E: driver");
+    await page.getByTestId("config").selectOption("1239E six-bar on FBLib: driver");
     await page.getByTestId("run").click();
     await expect(page.getByTestId("status")).toHaveText("Running", { timeout: 120_000 });
     const field = await box(page, "field");

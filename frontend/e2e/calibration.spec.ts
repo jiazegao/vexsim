@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import { RESULTS, TOKEN } from "../playwright.config";
+import { makeTeam, stopJobs, type Team } from "./fixtures";
 
 // Phase 27.4: calibration all in the app. vexsim's logger added to the competition code from
 // the Autonomous check tab, as `vexsim logger add` adds it; the check's routine, environment and
@@ -11,11 +12,18 @@ import { RESULTS, TOKEN } from "../playwright.config";
 
 const HERE = "calibration-27-e2e"; // in the repository, made by the tests and taken away after
 const AUTON = `${HERE}/auton`; // a PROS project with no logger yet
-const ROBOT = "examples/robots/1239e_2026-27.yaml";
-const FIELD = "examples/fields/1239e_2026-27.yaml";
+const ROBOT = "examples/robots/1239e_six_bar_cad.yaml"; // team 1239E's six-bar, as its CAD has it
+// the field cleared, as a session wants it (on the game's, its goals leave no room for the push)
+const FIELD = "examples/fields/v5rc_empty.yaml";
+// where the team's Left 40 leaves its robot (e2e/fixtures.ts), about (33.3, 1.1) facing -x: tape marks
+// at two corners of its 15 x 14 in
+const LEFT_40_END = "front-left: 44.75 from +x, 75.75 from +y; back-right: 29.25 from +x, 62.5 from +y";
 const MINUTE = 60_000;
 
 let problems: string[] = []; // the page's errors, which fail the test
+// A team's competition code on LemLib with vexsim's logger (e2e/fixtures.ts): its robot, its
+// field, its routines left40() and right30(), and its route, in HERE/lemlib
+let team: Team;
 
 function write(path: string, text: string): void {
   const file = join("..", path);
@@ -25,6 +33,7 @@ function write(path: string, text: string): void {
 
 test.beforeAll(() => {
   rmSync(join("..", HERE), { recursive: true, force: true });
+  team = makeTeam(`${HERE}/lemlib`);
   write(`${AUTON}/project.pros`, "{}\n");
   write(`${AUTON}/src/main.cpp`, '#include "main.h"\n\nvoid autonomous() {}\n');
   write(`${HERE}/team/src/main.cpp`, "void opcontrol() { drive(); }\n"); // another program's
@@ -46,7 +55,10 @@ test.beforeAll(() => {
   write(`${HERE}/drive_session/report/report.md`, "# Calibration of 1239E\n");
   write(`${HERE}/drive_session/report/changes.yaml`, "changes: {}\n");
 });
-test.afterAll(() => rmSync(join("..", HERE), { recursive: true, force: true }));
+test.afterAll(async ({ playwright }) => {
+  await stopJobs(playwright); // (a check still running, say)
+  rmSync(join("..", HERE), { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+});
 
 test.beforeEach(async ({ page }) => {
   problems = [];
@@ -97,17 +109,17 @@ test("adds vexsim's logger to the competition code, and says what its main.cpp a
     await expect(logger.getByTestId("logger-says")).toHaveText("vexsim's logger is in auton, and its code starts a log.", { timeout: 2000 });
   }).toPass({ timeout: 30_000 });
   await expect(logger.getByTestId("logger-wrote")).toBeVisible(); // (what adding it wrote, still)
-  await page.getByTestId("check-program").selectOption(`examples/pros_projects/1239e_2026-27`);
-  await expect(logger.getByTestId("logger-says")).toHaveText("vexsim's logger is in 1239e_2026-27, and its code starts a log.");
+  await page.getByTestId("check-program").selectOption(team.project);
+  await expect(logger.getByTestId("logger-says")).toHaveText("vexsim's logger is in team, and its code starts a log.");
   await expect(logger.getByTestId("logger-main")).toContainText("lemlib::Pose p = chassis.getPose();"); // a LemLib project's
   expect(existsSync(join("..", AUTON, "include", "vexsim_log.hpp"))).toBe(true);
 });
 
 test("checks the routine picked, with the program's environment", async ({ page }) => {
   await autonCheck(page);
-  await page.getByTestId("check-robot").selectOption("examples/robots/1239e_2026-27.yaml");
-  await page.getByTestId("check-field").selectOption("examples/fields/1239e_2026-27.yaml");
-  await page.getByTestId("check-program").selectOption("examples/pros_projects/1239e_2026-27");
+  await page.getByTestId("check-robot").selectOption(team.robot);
+  await page.getByTestId("check-field").selectOption(team.field);
+  await page.getByTestId("check-program").selectOption(team.project);
   const routine = page.getByTestId("check-routine");
   await expect(routine.locator("option").first()).toHaveText("As the logs name it");
   await expect(routine.locator("option", { hasText: "left40()" })).toHaveCount(1);
@@ -115,7 +127,7 @@ test("checks the routine picked, with the program's environment", async ({ page 
   const env = page.getByTestId("check-env");
   await env.fill("VEXSIM_TRACKING");
   await page.getByTestId("check-runs").getByText("examples/logs/full_omni_routine.csv").click();
-  await page.getByTestId("check-end").fill("front-left: 27 from +x, 56.75 from +y; back-right: 19.5 from +x, 39.5 from +y");
+  await page.getByTestId("check-end").fill(LEFT_40_END);
   await page.getByTestId("check-run").click();
   const runs = page.getByTestId("check-runs");
   await expect(runs.getByTestId("page-problem")).toContainText('environment lines are KEY=VALUE, not "VEXSIM_TRACKING"');
@@ -185,7 +197,7 @@ test("plans the session alone, then writes its program over another's main.cpp w
   // the plan alone: each test's spot, with its room to spare, and the plan's files
   await page.getByTestId("program-plan").click();
   const rows = page.getByTestId("plan-tests").locator("tbody tr");
-  await expect(rows).toHaveCount(10, { timeout: 3 * MINUTE });
+  await expect(rows).toHaveCount(11, { timeout: 3 * MINUTE }); // its tracking wheel's slow spin among them
   expect((await newest(page, "calibration_plan")).params.workers).toBe(2);
   await expect(page.getByTestId("plan-tests").locator("thead")).toContainText("Room to spare");
   await expect(rows.filter({ hasText: "Straight" })).toContainText(/\d+\.\d in/);
@@ -271,7 +283,7 @@ test("quick-fits a session's driving run, its log picked on the Quick fit tab", 
 });
 
 test("writes a session's fitted drive model into a route, in the maker, to look over and save", async ({ page }) => {
-  const route = "examples/pros_projects/1239e_2026-27/routes/left_start.yaml";
+  const route = team.route;
   const original = readFileSync(join("..", route), "utf-8");
   await page.getByTestId("page-calibrate").click();
   await page.getByTestId("session-robot").selectOption(ROBOT);
@@ -313,9 +325,9 @@ test("shows a check's seeds, where they started and how far they spread, and its
       about,
       routine: "left40",
       env: { VEXSIM_TRACKING: "odom" },
-      robot: ROBOT,
-      field: FIELD,
-      program: "examples/pros_projects/1239e_2026-27",
+      robot: team.robot,
+      field: team.field,
+      program: team.project,
       start: [60, 0, 0],
       marks: { max_distance_in: 2, max_heading_deg: 2, source: "vexsim's defaults" },
       passed: true,
@@ -445,7 +457,7 @@ test("copies the logs picked on the card into the workspace, for the check", asy
   await expect(runs.locator(".check-log", { hasText: push })).toHaveCount(0);
   // its end, and the check takes the routine's log alone
   await expect(page.getByTestId("check-run")).toBeDisabled();
-  await picked.getByTestId("check-end").fill("front-left: 27 from +x, 56.75 from +y; back-right: 19.5 from +x, 39.5 from +y");
+  await picked.getByTestId("check-end").fill(LEFT_40_END);
   await expect(page.getByTestId("check-run")).toBeEnabled();
   await page.getByTestId("check-run").click();
   await expect(runs.getByTestId("job")).toBeVisible();

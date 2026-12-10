@@ -92,14 +92,38 @@ def test_the_guide_writes_out_each_step():
     for step in (
         "doctor",
         "ui",
-        "validate-config examples/robots/1239e_2026-27.yaml",
+        "validate-config examples/robots/1239e_six_bar_cad.yaml",
         "calibration program",
         "calibration collect",
-        "calibrate examples/robots/1239e_2026-27.yaml",
+        "calibrate examples/robots/1239e_six_bar_cad.yaml",
         "logger add",
         "calibration check-auton",
     ):
         assert any(u.startswith(step) for u in used), step
+
+
+def code(line: str) -> str:
+    """A line of C++ without its comment and its indentation."""
+    return line.split("//")[0].strip()
+
+
+def test_its_logger_lines_for_1239es_program_are_those_the_check_runs_with():
+    """Section 8.1's lines for 1239E's program (FBLib's pose, a log of the routine picked) are
+    the ones tests/test_calibration_sessions.py adds to its copy of the program and checks L_5P
+    with, and the ones the guide's pictures were made with."""
+    import importlib.util
+
+    from tests.test_calibration_sessions import LOGGER_LINES
+
+    script = ROOT / "examples" / "scripts" / "calibration_guide_pictures.py"
+    spec = importlib.util.spec_from_file_location("calibration_guide_pictures", script)
+    pictures = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(pictures)
+    assert pictures.LOGGER_LINES == LOGGER_LINES
+    shown = next(b for b in code_blocks(TEXT) if 'vexsim_log::pose("fblib"' in b)
+    shown = {code(line) for line in shown.splitlines()}
+    added = [code(line) for _, lines in LOGGER_LINES for line in lines.splitlines()]
+    assert [line for line in added if line and line not in shown] == []
 
 
 @pytest.mark.parametrize("command", commands())

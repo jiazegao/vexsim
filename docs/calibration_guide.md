@@ -8,7 +8,7 @@ vexsim simulates your robot from its *config*: a file that describes the robot's
 4. vexsim fits the logs: it finds the numbers that make the simulated robot do what the real one did, and writes them into the config.
 5. You run your real autonomous, and vexsim checks that the simulated robot drives it the same way.
 
-This guide takes you through all of it. The example all the way through is team 1239E's 2026-27 robot (six omni wheels, an IMU and five distance sensors) on 1239E's field. Every picture was made by vexsim with that robot and field: the program running in the simulator, on a simulated 1239E made a little different from its config, as a real robot is (its wheels a little smaller, its IMU further off, its tiles less grippy), and the tools fitting what it logged ([examples/scripts/calibration_guide_pictures.py](../examples/scripts/calibration_guide_pictures.py) makes them all). How the fits work is in [calibration.md](calibration.md); this guide is about doing it.
+This guide takes you through all of it. The example all the way through is team 1239E's six-bar robot as its CAD has it (four omni wheels driven by six motors, two of them 5.5 W ones; an IMU, a tracking wheel and six distance sensors), its session on an empty field, and its competition code, the team's program on FBLib. Every picture was made by vexsim with that robot: the program running in the simulator, on a simulated six-bar made a little different from its config, as a real robot is (its wheels a little smaller, its IMU further off, its tiles less grippy), and the tools fitting what it logged ([examples/scripts/calibration_guide_pictures.py](../examples/scripts/calibration_guide_pictures.py) makes them all). How the fits work is in [calibration.md](calibration.md); this guide is about doing it.
 
 | Step | Where | How long |
 |---|---|---|
@@ -26,13 +26,14 @@ Then: [9. When to calibrate again](#9-when-to-calibrate-again), [10. A new robot
 ## How this guide writes commands
 - You type commands into a terminal: **PowerShell** on Windows, **Terminal** on macOS. Where a command is different on the two, the guide gives each. Where it gives one, it's the same on both. Paths are written with `/`, which PowerShell understands too.
 - Every `vexsim` command runs **in the vexsim folder, with vexsim's environment active** ([section 2](#every-time-you-open-a-terminal)): the prompt starts with `(.venv)`.
-- The commands use 1239E's files. For another robot, put your own files' names in their place:
+- The commands use 1239E's files. For another robot, put your own files' names in their place. (1239E's session and its autonomous each have a field of their own: with the session on the game's field, its elements in place, one field config does for both.)
 
 | What | 1239E's |
 |---|---|
-| the robot's config | `examples/robots/1239e_2026-27.yaml` |
-| the field's config | `examples/fields/1239e_2026-27.yaml` |
-| the competition code (a PROS project) | `examples/pros_projects/1239e_2026-27` |
+| the robot's config | `examples/robots/1239e_six_bar_cad.yaml` |
+| the field's config, for the session ([section 3.7](#37-check-the-fields-config-against-your-field)) | `examples/fields/v5rc_empty.yaml` |
+| the field's config, for the autonomous check: the game's | `examples/fields/v5rc_override.yaml` |
+| the competition code (a PROS project) | `examples/pros_projects/1239e_six_bar_fblib`, copied to `calibration/1239e_six_bar_fblib` with vexsim's logger added ([section 8.1](#81-your-competition-code-logs-its-autonomous-once)) |
 | the calibration program (made in section 4) | `calibration/vexsim_calibration` |
 | the session: its logs and report (section 6), named by its date | `calibration/2026-11-07` |
 
@@ -52,7 +53,7 @@ Each section below gives the command, then what the app calls that step.
 - The controller, paired with the robot.
 - A microSD card in the brain, formatted FAT32 (cards of 32 GB or less usually come that way). Before a session, move any old `vexsim_...csv` logs off it: collecting takes every calibration log it finds on the card, an old session's too.
 - The laptop, set up as in section 2, with a USB cable for the robot and a way to read the card (a microSD reader, or an adapter). Without a card reader, the logs can come over the USB cable instead ([section 6](#6-collect-the-logs-and-fit-them)).
-- The field, with this season's elements where they belong and **every game piece taken off**: the tests drive between the elements, and a piece in the way spoils a run.
+- The field, with this season's elements where they belong and **every game piece taken off**: the tests drive between the elements, and a piece in the way spoils a run. Or an empty field, as 1239E's session in this guide is ([section 3.7](#37-check-the-fields-config-against-your-field)).
 - A tape measure in inches with ⅛ in marks, painter's tape and a marker.
 - A towel or a mat, to lay the robot on its side.
 - The plan's maps ([section 4](#42-the-plans-maps)), printed or on a phone, and [the checklist](#12-the-checklist).
@@ -149,7 +150,7 @@ Open the config in vexsim's app:
 ```
 vexsim ui
 ```
-The app opens in your browser. In the workspace list on the left, under *Robots*, right-click **1239E 2026-27** and choose *Edit*; then click **Design** in the editor's bar. You change everything below in the panel beside the drawing; save with Ctrl+S (⌘S on a Mac). The YAML file changes in place, its comments kept ([README, section 7](../README.md#7-the-browser-app-vexsim-ui) has all of the Design view).
+The app opens in your browser. In the workspace list on the left, under *Robots*, right-click **1239E six-bar (CAD)** and choose *Edit*; then click **Design** in the editor's bar. You change everything below in the panel beside the drawing; save with Ctrl+S (⌘S on a Mac). The YAML file changes in place, its comments kept ([README, section 7](../README.md#7-the-browser-app-vexsim-ui) has all of the Design view).
 
 ![The Design view (of another robot): the robot drawn from above, with the panel of its numbers](img/ui_design.png)
 
@@ -161,13 +162,14 @@ Weigh the robot as it competes, battery in. With a bathroom scale: weigh yoursel
 ### 3.2 Its outline
 The outline is the robot seen from above: everything that can touch a wall or an element when it drives, intakes and bumpers included. Measure each part from the origin.
 - Draw the drive base, and anything rectangular that sticks out, with **Rectangle**; then type its exact center (x, y) and size (length along x, width along y) into the panel.
-- Draw angled parts, such as 1239E's trapezoid at the back for lining up at goals, with **Outline**: click each corner in turn, then the first one again to close it. Then type each corner's exact x and y into the panel. For example, a trapezoid that is 9 in wide where it meets a 14 in long base, 5 in wide at its end and 2 in deep has its corners at (-7, 4.5), (-9, 2.5), (-9, -2.5) and (-7, -4.5).
+- Draw angled parts, such as the V at the back of 1239E's six-bar that a goal sits in, with **Outline**: click each corner in turn, then the first one again to close it. Then type each corner's exact x and y into the panel. For example, a V cut 2.5 in into the back of a base that ends at x = -7.5, 12 in wide at the back and 6 in wide at its bottom, has its corners at (-7.5, 6), (-5, 3), (-5, -3) and (-7.5, -6).
 - Parts that overlap merge into one outline. *Mirror* draws a part and its mirror image across the robot's middle, for parts on both sides.
 - The outline's furthest points to the front-left, front-right, back-left and back-right are the robot's *corners*. The autonomous check asks you to measure two of them ([section 8](#82-run-it-and-measure-where-it-stopped)). On most robots they're simply the drive base's corners.
 
 ### 3.3 The wheels and the motors
 - Under *Drive*, *Wheels*, for each wheel: its x (its axle, forward of the origin), its y (the middle of the wheel, left of the origin), and its diameter (⌀) **as sold**: 3.25 in, 2.75 in, 4 in. Don't measure the diameter yourself: the push test measures how far the wheels really roll.
 - Under *Drive*, *Motor groups*, for each side: its motors' *Ports*, negative for a motor your code reverses (as PROS writes them); the cartridge (blue is 600 rpm); and the gear ratio from motor to wheel: `36:48` is a 36-tooth gear on the motor driving a 48-tooth gear on the wheel. If you aren't sure which motors are reversed, the device check ([section 5.1](#51-device-check)) tells you.
+- A 5.5 W motor among a side's 11 W ones: its port goes in the group's *5.5 W* box too, and vexsim gears it to turn the wheels as fast as the others. 1239E's six-bar has one a side, on ports 15 and 8.
 
 ### 3.4 The center of gravity (optional, 10 minutes)
 The center of gravity (the CG) is the point the robot's weight balances on. Its height sets how much weight shifts onto the back wheels as the robot speeds up, and its place front to back how the weight is shared between the wheels. You can find both by tipping the robot, with a phone's level app (on an iPhone, the Measure app's *Level*):
@@ -180,7 +182,7 @@ Then, with a calculator:
 - the CG's height = r + L ÷ (tan A + tan B)
 - its x = the back axle's x + (height - r) × tan A
 
-For example, with 1239E's wheels 10 in apart, 3.25 in wheels (r = 1.625 in), A = 62° and B = 58°: tan 62° + tan 58° = 1.881 + 1.600 = 3.481, so the height is 1.625 + 10 ÷ 3.481 = 4.50 in, and x = -5 + 2.873 × 1.881 = 0.40 in.
+For example, with the six-bar's wheels 9.5 in apart, 2.75 in wheels (r = 1.375 in), A = 47.5° and B = 50°: tan 47.5° + tan 50° = 1.091 + 1.192 = 2.283, so the height is 1.375 + 9.5 ÷ 2.283 = 5.54 in, and x = -4.75 + 4.161 × 1.091 = -0.21 in.
 
 Type them into *Body*, *CG* (x, y and height). Most robots are balanced side to side: leave y at 0 unless one side is clearly heavier. If you skip this step, the config's guess stays.
 
@@ -193,17 +195,19 @@ Under *Sensors*, each sensor has its port and where it is:
 ### 3.6 Check the config
 Save it, then:
 ```
-vexsim validate-config examples/robots/1239e_2026-27.yaml --field examples/fields/1239e_2026-27.yaml
+vexsim validate-config examples/robots/1239e_six_bar_cad.yaml --field examples/fields/v5rc_empty.yaml
 ```
 It prints the robot as vexsim builds it, then any problems. There must be no errors. Read the warnings, if any: each says what looks odd.
 
 ### 3.7 Check the field's config against your field
 The plan puts each test between the field's elements where the field's config says they are. Check them on your field:
-1. **Name the walls.** vexsim calls them the -x, +x, -y and +y walls, as your code's coordinates do: the +x wall is the one your code's x grows toward. 1239E's routines on the left side start at (60, 0) facing the +x wall. Put a strip of tape on each wall with its name. The plan's maps draw the field with the -y wall at the bottom and the +x wall on the right.
-2. **Its size.** Measure inside the walls, from one wall's inside face to the opposite one's, at two or three places each way. Real fields come out under 144 in: 1239E's is 140.4 in. Put the average into the field's `size_in`.
-3. **The elements.** Measure a few elements' centers from the walls: the center post, two bases. Each should be within about an inch of the config's. (`pos_in` is from the field's center: its x is the distance from the -x wall less half the field's size.) Move any that aren't, in the field's config.
+1. **Name the walls.** vexsim calls them the -x, +x, -y and +y walls, as your code's coordinates do: the +x wall is the one your code's x grows toward. 1239E's routines on the left side start at (57, 6.75) facing the +x wall. Put a strip of tape on each wall with its name. The plan's maps draw the field with the -y wall at the bottom and the +x wall on the right.
+2. **Its size.** Measure inside the walls, from one wall's inside face to the opposite one's, at two or three places each way. Real fields come out under 144 in: 1239E's is 140.4 in, as the game's field in vexsim has it. Put the average into the field's `size_in`.
+3. **The elements.** Measure a few elements' centers from the walls: the center goal, two of the others. Each should be within about an inch of the config's. (`pos_in` is from the field's center: its x is the distance from the -x wall less half the field's size.) Move any that aren't, in the field's config.
 
-You edit the field's config as you do the robot's: in the app, right-click it under *Fields* and choose *Edit*.
+You edit the field's config as you do the robot's: in the app, right-click it under *Fields* and choose *Edit*. *New…* beside *Fields* makes one of your own, from an empty field or a copy of one of vexsim's: change the copy, not vexsim's.
+
+**An empty field.** 1239E's session in this guide is on an empty field, every element off it, where each test has a spot square to the walls; its config is vexsim's empty field, `examples/fields/v5rc_empty.yaml`, 144 in (on a real field, your size goes into a copy of it, as in step 2). On the game's field as vexsim has it, `examples/fields/v5rc_override.yaml`, its pins and cups standing where they start, the plan finds no room for the push, the arc or the distance sweeps; with the pins and cups off (a copy of it without them), it fits every test, some of them turned at an angle to the walls. The autonomous check ([section 8](#8-the-autonomous-check)) is on the game's field, where the routine plays.
 
 ---
 
@@ -213,7 +217,7 @@ The calibration program is a PROS project of its own: it doesn't touch your comp
 ```
 mkdir calibration
 pros c n calibration/vexsim_calibration
-vexsim calibration program examples/robots/1239e_2026-27.yaml examples/fields/1239e_2026-27.yaml calibration/vexsim_calibration
+vexsim calibration program examples/robots/1239e_six_bar_cad.yaml examples/fields/v5rc_empty.yaml calibration/vexsim_calibration
 ```
 - `pros c n` makes a new, empty PROS project. It takes a minute or two.
 - `vexsim calibration program` first plans the session: it simulates each driving test many times, as your robot might really be (rolling further than its config says, stopping sooner, sliding more, gripping more), and finds a spot on your field where every one of those runs stays 6 in clear of the walls and the elements. That takes a minute or two. Then it writes the program for your robot, and that plan, into the project.
@@ -222,18 +226,18 @@ It ends by listing the tests and where each one goes:
 ```
 5. Push, each way
    Facing the +x wall (right on the map).
-   Its back 15 in from the -x wall (left on the map).
-   Its right side 4.5 in from the -y wall (bottom of the map).
-   Tape the start line across the lane 29 in from the -x wall (left on the map).
-   Tape the end line across the lane 15.4 in from the +x wall (right on the map).
+   Its back 16 in from the -x wall (left on the map).
+   Its right side 65 in from the -y wall (bottom of the map).
+   Tape the start line across the lane 31.7 in from the -x wall (left on the map).
+   Tape the end line across the lane 16.3 in from the +x wall (right on the map).
    Its front edge starts on the start line; push it 96 in, to the end line.
-   Room to spare: 3.5 in.
+   Room to spare: 15.9 in.
 
 6. Straight (3 runs)
    Facing the +x wall (right on the map).
-   Its back 41 in from the -x wall (left on the map).
-   Its right side 44 in from the -y wall (bottom of the map).
-   Room to spare: 10.7 in.
+   Its back 35 in from the -x wall (left on the map).
+   Its right side 65 in from the -y wall (bottom of the map).
+   Room to spare: 32.4 in.
 ...
 ```
 If a test doesn't fit anywhere on your field, it says so (*Left out, with no room on this field*) and names what's in the way. Check the field's config ([section 3.7](#37-check-the-fields-config-against-your-field)): an element in the wrong place takes up room it doesn't really have.
@@ -243,9 +247,9 @@ If a test doesn't fit anywhere on your field, it says so (*Left out, with no roo
 ### 4.2 The plan's maps
 The plan's maps are in `calibration/vexsim_calibration/plan/`, one for each test that needs a spot, numbered as the program's menu numbers the tests. Print them, or have them on a phone at the field.
 
-| The push lane (map 5) | A driving test's spot (map 6) | A distance sweep's spot (map 9) |
+| The push lane (map 5) | A driving test's spot (map 6) | A distance sweep's spot (map 10) |
 |---|---|---|
-| ![Map 5: the push lane along the -y wall, its start and end lines taped across it](img/guide/map_push.png) | ![Map 6: the straight test's spot, the robot's back 41 in from the -x wall and its right side 44 in from the -y wall](img/guide/map_straight.png) | ![Map 9: the first distance sweep's spot, near the +x wall](img/guide/map_sweep.png) |
+| ![Map 5: the push lane across the middle of the field, its start and end lines taped across it](img/guide/map_push.png) | ![Map 6: the straight test's spot, the robot's back 35 in from the -x wall and its right side 65 in from the -y wall](img/guide/map_straight.png) | ![Map 10: the first distance sweep's spot, near the -x wall](img/guide/map_sweep.png) |
 
 Each map shows:
 - the robot (orange) on its spot, an arrow at its front, and the two measurements that put it there: two of its sides (or corners) from two walls;
@@ -272,7 +276,7 @@ The brain now has the program in slot 8, as *vexsim_calibration*. Your competiti
 
 ## 5. The session
 Before the first test (the [checklist](#12-the-checklist) has these too):
-- The field: the elements in place, every game piece off, each wall labelled with its name.
+- The field as its config has it: the elements in place (or none, on an empty field like 1239E's), every game piece off, each wall labelled with its name.
 - The push lane's tape lines, from map 5 ([section 5.5](#55-push-each-way)), and a straight tape line for the IMU turns, along a tile seam, away from the elements.
 - A charged battery in the robot, and the card in the brain.
 
@@ -294,7 +298,7 @@ On the brain, run *vexsim_calibration*. It calibrates the IMU first (keep the ro
 
 | The screen says | What to do |
 |---|---|
-| `Port 18: distance sensor missing` | Plug that device in (or fix its port in the config), then B and start the test again. |
+| `Port 21: distance sensor missing` | Plug that device in (or fix its port in the config), then B and start the test again. |
 | `The battery is at 64%` | Swap in a charged battery: tests on a low battery fit less well. A runs the test anyway. |
 | `Motor 10 is 47 C` | Wait for it to cool below 45 °C, then A to check again. A hot motor is weaker, and the fit would learn that. |
 
@@ -312,35 +316,35 @@ Checks that every device is where the config says, and that the wheels turn and 
 4. Turn the robot by hand about a quarter turn to the left (counter-clockwise, seen from above), then press A.
 
    ![IMU: turn the robot a quarter turn to the left](img/guide/screen_device_turn.png)
-5. A robot with tracking wheels: push it straight forward about 12 in and press A; then to its left about 12 in, and A.
+5. A robot with tracking wheels (the six-bar has one): push it straight forward about 12 in and press A; then to its left about 12 in, and A.
 6. A robot with distance sensors: turn it so nothing is within a foot of any of its sensors, and press A. Then it names each sensor in turn, by where it is on the robot and its port: cover that one with your hand, close to it, and press A. When it says so, take your hand away (A).
 
-   ![Cover the sensor at the front left, port 1, with your hand](img/guide/screen_device_cover.png)
+   ![Cover the sensor at the front left, facing forward (port 2) with your hand](img/guide/screen_device_cover.png)
 7. The result:
 
    ![Device check: passed](img/guide/screen_device_passed.png)
 
-   Or what to fix. Here, a robot with motor 9 wired the other way, and the distance sensors on ports 1 and 8 swapped:
+   Or what to fix. Here, the six-bar with motor 7 wired the other way, and its left and right distance sensors, on ports 3 and 5, in each other's ports:
 
-   ![Device check: 2 to fix. Motor 9 runs backward: make it -9. Ports 1 and 8 are swapped.](img/guide/screen_device_failed.png)
+   ![Device check: 2 to fix. Motor 7 runs backward: make it -7. Ports 3 and 5 are swapped.](img/guide/screen_device_failed.png)
 
 **If it says what to fix:** fix the wiring, or fix the config and then make the program again and put it on the robot ([sections 4.1 and 4.3](#41-make-it): the program has the config's ports in it). Then run the device check again. The fit uses the last one.
 
 | The screen says | Fix |
 |---|---|
-| `motor 9 runs backward: make it -9` | That motor's port in the config: `9` becomes `-9` (or the other way). |
+| `motor 7 runs backward: make it -7` | That motor's port in the config: `7` becomes `-7` (or the other way). |
 | `left: all backward: flip each motor's sign` | Every motor on that side has the wrong sign in the config. |
 | `left: the motors turn, but not the wheels` | Something mechanical: a gear, a shaft or a set screw. |
-| `motor 9 doesn't turn the wheels` | That motor's gear or shaft, or its cable. |
+| `motor 7 doesn't turn the wheels` | That motor's gear or shaft, or its cable. |
 | `left: the motors fight each other` | Each motor turned the wheels forward alone, but not together: check the gears and the motors' cartridges. |
 | `IMU: it reads turns backward` | The IMU is mounted upside down: turn it over. |
-| `IMU: it saw only 4 deg: is it on port 16?` | The IMU's port in the config, or the robot wasn't turned. |
-| `tracking wheel 11 counts backward: flip reversed` | That sensor's `reversed` in the config. |
-| `tracking wheel 11 didn't turn: on the floor?` | The wheel doesn't touch the floor, or its port is wrong. |
-| `ports 1 and 8 are swapped` | Swap those two ports in the config, or their cables. |
-| `the sensor at the front left, facing forward is on port 8, not 1` | That sensor's port in the config. |
-| `port 1: nothing read close: plugged in?` | Cover the sensor closer, or check its port. |
-| `port 1: more than one read close` | Cover one sensor at a time, with nothing else near the robot. |
+| `IMU: it saw only 4 deg: is it on port 6?` | The IMU's port in the config, or the robot wasn't turned. |
+| `tracking wheel 9 counts backward: flip reversed` | That sensor's `reversed` in the config. |
+| `tracking wheel 9 didn't turn: on the floor?` | The wheel doesn't touch the floor, or its port is wrong. |
+| `ports 3 and 5 are swapped` | Swap those two ports in the config, or their cables. |
+| `the sensor at the front left, facing forward is on port 21, not 2` | That sensor's port in the config. |
+| `port 2: nothing read close: plugged in?` | Cover the sensor closer, or check its port. |
+| `port 2: more than one read close` | Cover one sensor at a time, with nothing else near the robot. |
 
 ### 5.2 Free spin
 Measures the motors: how fast they run with nothing to push, and the current they draw.
@@ -362,9 +366,9 @@ Measures how far off the IMU reads a turn.
 2. Turn it 10 full turns to the left by hand, slowly and smoothly, counting out loud. Line it up along the tape line again, exactly as it started, and press A.
 
    ![Turn it 10 times to the left, then line it up on the tape again](img/guide/screen_imu_turning.png)
-3. It shows what the IMU read. Every IMU reads turns a little more or less than they really are: the one in these pictures reads 0.5% more.
+3. It shows what the IMU read. Every IMU reads turns a little more or less than they really are: the one in these pictures reads 1.82% less, where its config says 1.57% less (the scale 1239E's code corrects for).
 
-   ![Saved: the IMU read 3618.1 deg for 3600, 0.50% more than it turns](img/guide/screen_imu_saved.png)
+   ![Saved: the IMU read 3534.6 deg for 3600, 1.82% less than it turns](img/guide/screen_imu_saved.png)
 4. Then the same, 10 turns to the right.
 
 Lining it up well matters: a robot left 2° off its line reads as an IMU 0.06% off. If the screen says `That's not 10 turns: count, and run it again.`, the count was off; it asks for that way again.
@@ -372,7 +376,7 @@ Lining it up well matters: a robot left 2° off its line reads as an IMU 0.06% o
 ### 5.5 Push, each way
 Measures how far the wheels really roll in a turn: their real size.
 1. Tape the lane from map 5, before you start: the start line and the end line across the lane, each at the distance the map gives from its wall, square to the wall (a tile seam helps).
-2. Put the robot on the lane as the map and the screen say: facing the +x wall, its right side 4.5 in from the -y wall, its front edge on the start line. Press A.
+2. Put the robot on the lane as the map and the screen say: facing the +x wall, its right side 65 in from the -y wall, its front edge on the start line. Press A.
 
    ![Push lane (map 5): the robot on the lane, its front edge on the start line](img/guide/screen_push_lane.png)
 3. Push it by hand, slowly and straight, without lifting it, until its front edge is on the end line. Press A.
@@ -380,9 +384,9 @@ Measures how far the wheels really roll in a turn: their real size.
    ![Push it to the end line, slowly and straight, 96 in](img/guide/screen_push.png)
 4. It shows how far the wheels say it went. A little off is normal: that's what the push measures.
 
-   ![Saved: the wheels say 95.6 in for 96 in, 0.4% less](img/guide/screen_push_saved.png)
+   ![Saved: the wheels say 74.5 in for 96 in, 22.4% less](img/guide/screen_push_saved.png)
 
-   More than about 5% off? Check the config's gear ratio and wheel size, and the tape lines.
+   More than about 5% off? Check the config's gear ratio and wheel size, and the tape lines. **Not on a drive with 5.5 W motors in it**, though, like the six-bar's: this screen counts a 5.5 W motor's turns as an 11 W motor's, and in the six-bar's gearing it turns a third as far, so the screen says 22.4% less where the six-bar's four 11 W motors say 95.8 in, 0.3% less. (A driving run's speed, in 5.6, comes out low the same way.) The fit counts each motor as it is: section 6.2 finds these wheels 2.699 in.
 5. Then push it back to the start line the same way, front edge on the line.
 
 ### 5.6 The driving tests: straight, spin and arc
@@ -393,7 +397,7 @@ Measure how the wheels grip, roll and slide. Each test starts from its own spot 
 2. It waits until the robot is still, counts down, then drives by itself for a few seconds: the straight test speeds up, coasts, reverses and brakes; the spin turns in place; the arc drives a fast curve.
 3. Then it says how the run went. A: put it back on its spot for the next run. B: back to the menu.
 
-   ![Straight, run 1: saved. 3.3 s, wheels up to 40 in/s, turned 0 deg](img/guide/screen_saved.png)
+   ![Straight, run 1: saved. 3.3 s, wheels up to 41 in/s, turned 0 deg](img/guide/screen_saved.png)
 
 What a run can say:
 
@@ -410,9 +414,9 @@ What a run can say:
 ### 5.7 Distance sweeps (and the slow spin)
 Each distance sweep is one slow turn on a spot of its own, the distance sensors reading the walls and the elements all the way around. Put the robot on its spot from the map, press A, and stand clear: it turns once, by itself.
 
-![Distance sweep 1 (map 9): put the robot on its spot](img/guide/screen_sweep.png)
+![Distance sweep 1 (map 10): put the robot on its spot](img/guide/screen_sweep.png)
 
-A robot with tracking wheels also has a *slow spin*: five turns on a spot, which finds where each tracking wheel is.
+A robot with tracking wheels also has a *slow spin*: five turns on a spot, which finds where each tracking wheel is. The six-bar's is test 9, before its two sweeps.
 
 ### 5.8 When every test is done
 Every test in the menu says *done*. Stop the program, then take the card out of the brain: each log was saved as its run ended.
@@ -431,9 +435,9 @@ the card: E:\
 vexsim_0001_device_check.csv: device_check, run 1: good
 vexsim_0002_free_spin.csv: free_spin, run 1: good
 ...
-vexsim_0018_sweep_2.csv: sweep_2, run 1: good
+vexsim_0019_sweep_2.csv: sweep_2, run 1: good
 
-18 new run(s); 18 in calibration/2026-11-07/session.yaml for 1239E 2026-27.
+19 new run(s); 19 in calibration/2026-11-07/session.yaml for 1239E six-bar (CAD).
   device_check: 1 used
   free_spin: 1 used
   imu_still: 1 used
@@ -442,6 +446,7 @@ vexsim_0018_sweep_2.csv: sweep_2, run 1: good
   straight: 3 used
   spin: 3 used
   arc: 3 used
+  slow_spin: 1 used
   sweep_1: 1 used
   sweep_2: 1 used
 ```
@@ -466,11 +471,11 @@ vexsim_0018_sweep_2.csv: sweep_2, run 1: good
 
 ### 6.2 Fit them
 ```
-vexsim calibrate examples/robots/1239e_2026-27.yaml calibration/2026-11-07 --field examples/fields/1239e_2026-27.yaml
+vexsim calibrate examples/robots/1239e_six_bar_cad.yaml calibration/2026-11-07 --field examples/fields/v5rc_empty.yaml
 ```
-It fits the tests one by one, each using what the ones before it found (about 3 minutes, and the laptop works hard). It writes a report into `calibration/2026-11-07/report/`, and prints what it found:
+It fits the tests one by one, each using what the ones before it found (a minute or so, and the laptop works hard). It writes a report into `calibration/2026-11-07/report/`, and prints what it found:
 ```
-Calibration session calibration/2026-11-07: 18 runs of 1239E 2026-27
+Calibration session calibration/2026-11-07: 19 runs of 1239E six-bar (CAD)
   free spin
   ...
   distance sweeps
@@ -480,24 +485,36 @@ Calibration session calibration/2026-11-07: 18 runs of 1239E 2026-27
    motor.natural_free_rpm: 121 -> 121  (not written: the same as the config's, as near as the logs tell)
    ...
 
+2. IMU: scale error, noise and drift
+   sensors.6.scale_error: -0.01571 -> -0.01821
+   ...
+
 3. Push: wheel diameters
-   wheels.left.diameter_in: 3.25 -> 3.195
-   wheels.right.diameter_in: 3.25 -> 3.195
+   wheels.left.diameter_in: 2.75 -> 2.699
+   wheels.right.diameter_in: 2.75 -> 2.699
+   sensors.9.tracking_wheel.diameter_in: 2.75 -> 2.74
 
 4. Drive: friction and rolling resistance
-   wheel.omni.longitudinal_mu: 0.9 -> 0.7503
+   wheel.omni.longitudinal_mu: 0.9 -> 0.7505
    wheel.omni.lateral_mu: 0.2 -> 0.25
-   wheel.omni.rolling_resistance: 0.1 -> 0.1302
+   wheel.omni.rolling_resistance: 0.1 -> 0.1299
    ...
+
+5. Slow spin: where the tracking wheels are
+   sensors.9.tracking_wheel.pos_in: 0 -> -0.108
+
+6. Distance sweeps: the distance sensors
+   ...
+   warning: the distance sensor on port 4 reads 9% off what it should: check its pos_in and heading_deg in the config, and the spot it swept from
 
 The held-out run (vexsim_0016_arc.csv) matches within the sensors' noise.
 
-Drive model for vexsim's own motions: kS 2.051 V, kV 0.1214 V per in/s, kA 0.0258 V per in/s^2, kT 1.477 V (fits 1604 samples, R² 0.997); top speed 75.3 in/s
+Drive model for vexsim's own motions: kS 1.552 V, kV 0.1720 V per in/s, kA 0.0201 V per in/s^2, kT 1.000 V (fits 1571 samples, R² 0.998); top speed 60.7 in/s
 For the robot's routes, add to them:
-  drive: {kS: 2.051, kV: 0.1214, kA: 0.0258, kT: 1.477}
+  drive: {kS: 1.552, kV: 0.172, kA: 0.0201, kT: 1}
 
 wrote calibration/2026-11-07/report/report.md (and changes.yaml, with the plots)
-16 change(s) to write: vexsim calibrate examples/robots/1239e_2026-27.yaml calibration/2026-11-07 --apply
+17 change(s) to write: vexsim calibrate examples/robots/1239e_six_bar_cad.yaml calibration/2026-11-07 --apply
 ```
 It doesn't change the config yet: read the report first. If it stops with `error: the device check (...) found what to fix first`, fix what it lists ([section 5.1](#51-device-check)), run the device check again and collect its log.
 
@@ -510,15 +527,15 @@ Open `calibration/2026-11-07/report/report.md`: in VS Code, open the file, then 
 
 **First, the held-out run.** The fit uses every driving run but the last. Then it simulates that last run, which it never saw, and compares it with the real one. If they match within what the sensors' noise alone would leave, the calibrated simulator predicts a run it wasn't fitted to:
 
-> The held-out run (vexsim_0016_arc.csv), which the fit didn't use, matches within the sensors' noise: motor velocity 2.991 rpm (noise 2.847), motor current 0.0008546 A (noise 0.1), heading rate 0.4586 deg/s (noise 0.4956).
+> The held-out run (vexsim_0016_arc.csv), which the fit didn't use, matches within the sensors' noise: motor velocity 2.407 rpm (noise 2.575), motor current 0.0004719 A (noise 0.1), tracking wheels 1.708 deg/s (noise 1.341), heading rate 0.4373 deg/s (noise 0.5085).
 
-![The held-out arc: the logged motor speeds and IMU turn rate (black) under the simulated ones (blue)](img/guide/report_held_out.png)
+![The held-out arc: the logged motor speeds, tracking wheel and IMU turn rate (black) under the simulated ones (blue)](img/guide/report_held_out.png)
 
 **Then what `--apply` writes:** each value the logs pin down that differs from the config. **The drive model** is a line for routes you make in vexsim's autonomous maker (below). **Then each test**, with its plot, and a table of its values: before, after, how well the logs know each (±, one standard deviation), whether that's *pinned down* (known within its tolerance: 0.5% for a wheel's size, for example), and why a value isn't written.
 
 ![The free spin: the logged motor speeds against the simulated ones before the fit (dashed) and after](img/guide/report_free_spin.png)
 
-Above, vexsim's default motors (dashed) ran past 600 rpm at 12 V, where this robot's stopped at 600: the report says *voltage commands are held to rated speed*, and the fit sets that.
+Above, the first motor of each side, on the six-bar a 5.5 W one: vexsim's default motors (dashed) ran past their 200 rpm at 12 V, where this robot's stopped at 200. The report says *voltage commands are held to rated speed*, and the fit sets that. (It fits the free spin from the 11 W motors, which do the same; the report says it leaves the 5.5 W ones out.)
 
 ![The distance sweeps: each sensor's readings (blue) against what it should have read (black), the misses marked](img/guide/report_distance.png)
 
@@ -529,27 +546,29 @@ What to look for:
 | The held-out run *matches* | The calibrated simulator predicts a run it didn't see. | Apply it (below). |
 | The held-out run *DOESN'T match* | That run isn't like the others, or the robot does something vexsim doesn't model. | Look at `held_out.png`: where do they part? A bumped run: leave it out (`use: false`, [section 6.1](#61-collect-the-logs)) and fit again. Something rubbing, a loose wheel: fix the robot and run the driving tests again. |
 | A value isn't pinned down | The logs can't tell it well enough. | Nothing: `--apply` leaves it as it is. |
-| A sensor *off what it should* by more than a few percent | That distance sensor isn't where the config says, or doesn't point that way. | Measure its place and direction again ([section 3.5](#35-the-sensors)). |
+| A sensor *off what it should* by more than a few percent | That distance sensor isn't where the config says, or doesn't point that way. Or the robot doesn't turn on its spot (below). | Measure its place and direction again ([section 3.5](#35-the-sensors)). |
 | A wheel's size more than 3% from what it's sold as | Most likely the gear ratio or the wheel size in the config. | Check them. |
+
+**This session's warning.** The six-bar's report says the sensor on port 4 reads 9% off what it should, and lists the others 1 to 7% off. Its sensors are where its config says: here it's the turn. The sweeps' fit takes the robot to turn on its spot, but the six-bar, on four omni wheels with its weight 0.19 in behind their middle, turns slowly about a point some 3 in behind its middle, its middle going round a circle (with its weight on the middle, it would turn in place). So what each sensor should have read is off by up to a few inches, which the plot above shows where the readings leave the black line, and the sweeps' values come out a little off: the glancing misses most, 0.68 here, where the simulated robot's sensors miss 0.9. On a robot like that, check the sensors' places first; if they're right, the warning is the turn. The fit's other values don't use the sweeps.
 
 *In the app:* the report is under step 5: the held-out run, what *Apply* writes, the drive model, and each test's values and plots. *report.md* and *changes.yaml*, above it, download the files. A session fitted with the command in section 6.2 shows there too, once you pick it.
 
 ### 7.1 Apply it
 ```
-vexsim calibrate examples/robots/1239e_2026-27.yaml calibration/2026-11-07 --field examples/fields/1239e_2026-27.yaml --apply
+vexsim calibrate examples/robots/1239e_six_bar_cad.yaml calibration/2026-11-07 --field examples/fields/v5rc_empty.yaml --apply
 ```
 It fits again (the same result) and writes the values into the robot's config, every comment kept, with a line at the top naming the session:
 ```yaml
 # Calibrated from session 2026-11-07 on 2026-11-07 (vexsim calibrate --apply)
 ```
-The wheels' sizes go into the wheels, the IMU's error into the IMU, and the rest into the config's `overrides:` section. VS Code's *Source Control* shows what changed.
+The wheels' sizes go into the wheels, the IMU's error into the IMU, the tracking wheel's size and place into the tracking wheel, and the rest into the config's `overrides:` section. VS Code's *Source Control* shows what changed.
 
-*In the app:* under the report, click *Apply them to 1239e_2026-27.yaml*. It opens the robot's config with the values written in, for you to look over; save it with Ctrl+S (⌘S on a Mac). It works on a session fitted with the command too.
+*In the app:* under the report, click *Apply them to 1239e_six_bar_cad.yaml*. It opens the robot's config with the values written in, for you to look over; save it with Ctrl+S (⌘S on a Mac). It works on a session fitted with the command too.
 
 ### 7.2 For routes made in vexsim's maker
 The fit also measures how the real drive answers voltage, for the motions vexsim's autonomous maker drives (arcs and paths). If you make routes there, add the printed line to each route's file:
 ```yaml
-drive: {kS: 2.051, kV: 0.1214, kA: 0.0258, kT: 1.477}
+drive: {kS: 1.552, kV: 0.172, kA: 0.0201, kT: 1}
 ```
 
 *In the app:* the report under step 5 has the line, under its drive model, with *Copy*.
@@ -560,89 +579,118 @@ drive: {kS: 2.051, kV: 0.1214, kA: 0.0258, kT: 1.477}
 Does the calibrated simulator drive your autonomous like the real robot? Run a routine on the real robot, measure where it stops, and let vexsim run the same routine and compare.
 
 ### 8.1 Your competition code logs its autonomous (once)
-1239E's code has this already. For another PROS project, add vexsim's logger with its path in place of 1239E's:
+vexsim's logger goes into your competition code: two files, and a few lines in its `src/main.cpp`. 1239E's program has none yet. You add it to your own project where it is; this repository keeps 1239E's as the team's branch has it, so here it goes into a copy, in `calibration`:
+
+**Windows (PowerShell)**
+```powershell
+Copy-Item -Recurse examples/pros_projects/1239e_six_bar_fblib calibration/1239e_six_bar_fblib
 ```
-vexsim logger add examples/pros_projects/1239e_2026-27
+**macOS (Terminal)**
+```bash
+cp -R examples/pros_projects/1239e_six_bar_fblib calibration/1239e_six_bar_fblib
 ```
-It copies two files into the project and prints what to add to `src/main.cpp`. For a LemLib project:
+Then, on both:
+```
+vexsim logger add calibration/1239e_six_bar_fblib
+```
+It copies two files into the project and prints what to add to `src/main.cpp`: a log started in `autonomous()`, named for the routine, and the code's own pose, which the check follows through the run. In 1239E's program, the routine is the one its selector picked, and the pose is FBLib's:
 ```cpp
+#include "main.h"
 #include "vexsim_log.hpp"
 
 void initialize() {
-    // ... your code, then: LemLib's pose, logged with everything else
-    vexsim_log::pose("lemlib", [] {
-        lemlib::Pose p = chassis.getPose();
-        return vexsim_log::Pose{p.x, p.y, p.theta};
+    // ... the team's code, then: FBLib's pose, logged with everything else
+    vexsim_log::pose("fblib", [] {
+        FBLIB::Pose p = chassis.getPose();
+        return vexsim_log::Pose{p.x, p.y, FBLIB::stdRadToVexDeg(p.theta)};
     });
 }
 
 void autonomous() {
-    vexsim_log::start("Left 40");  // the routine's name: vexsim runs left40()
-    left40();
+    if (FBLIB::simulator::runBenchmark(chassis)) return;
+
+    // a log of the routine picked, named as the selector lists it
+    vexsim_log::start(selector.isSkills() ? "skills" : selector.getSelected().name.c_str());
+    // ... the team's code, then:
+    runAuton();
+    vexsim_log::stop();  // saves the routine's log
 }
 ```
-- The log's name is the routine's: vexsim finds the routine by it (`Left 40` is `left40()`).
-- The log saves itself when autonomous ends. It goes to the card as `vexsim_0001_left_40.csv`, the number going up each run.
+- The log's name is the routine's: vexsim finds the routine by it, by the selector's name or the function's (`L_5P` is `left5pin()`).
+- `vexsim_log::Pose` is a pose as LemLib has them: inches, and degrees clockwise from +y. FBLib keeps its angle in radians counter-clockwise from +x; `FBLIB::stdRadToVexDeg` turns it into degrees clockwise from +y. In a LemLib project, the pose is LemLib's as it is, and the routine's log starts in `autonomous()` before it:
+  ```cpp
+  vexsim_log::pose("lemlib", [] {
+      lemlib::Pose p = chassis.getPose();
+      return vexsim_log::Pose{p.x, p.y, p.theta};
+  });
+  ```
+  ```cpp
+  vexsim_log::start("Left 40");  // the routine's name: vexsim runs left40()
+  left40();
+  vexsim_log::stop();
+  ```
+- End the routine's log with `vexsim_log::stop()`, as above. On the robot the log saves itself when autonomous ends, but vexsim's simulated runs end as `autonomous()` returns, and save the log only with `stop()`: without their logs, the check compares where the runs ended, and nothing through the run.
+- The log goes to the card as `vexsim_0001_l_5p.csv`, the number going up each run.
 - Then build and upload the competition program to its usual slot, as you always do.
 
-*In the app:* on the *Autonomous check* tab, pick the competition code's project under *The code the robot ran*. Below it, the page says whether vexsim's logger is in the project and whether its code starts a log, and lists the logger's two files (new, already there, or replacing what's there). *Add vexsim's logger* copies them in, as the command does. *What src/main.cpp adds, to log* shows the lines above for a LemLib project (a shorter start for another), with *Copy*. Until the code calls `vexsim_log::start`, the page warns that the robot logs nothing. It reads the project again when you come back to the app's window: edit `src/main.cpp` in VS Code, save it, then come back.
+*In the app:* on the *Autonomous check* tab, pick the competition code's project under *The code the robot ran*. Below it, the page says whether vexsim's logger is in the project and whether its code starts a log, and lists the logger's two files (new, already there, or replacing what's there). *Add vexsim's logger* copies them in, as the command does. *What src/main.cpp adds, to log* shows LemLib's lines for a LemLib project, and a shorter start for another, such as 1239E's (its pose and its log's name are above), with *Copy*. Until the code calls `vexsim_log::start`, the page warns that the robot logs nothing. It reads the project again when you come back to the app's window: edit `src/main.cpp` in VS Code, save it, then come back.
 
 ### 8.2 Run it and measure where it stopped
-1. The card in the brain. Put the robot at the routine's start, exactly as you do at a match.
+1. The card in the brain. Put the robot at the routine's start, exactly where its code's `setPose` says it is: vexsim starts its runs there. 1239E's left routines set (57, 6.75), facing the +x wall. (At a match the team puts it a few inches nearer the wall and lets RCL's front reset find it: for the check, put it where the code says, or the real run starts inches from the simulated ones.) Pick the routine on the brain's screen as at a match (on 1239E's selector, L_5P).
 2. Run the autonomous as at a match: with a competition switch or field control.
 3. When the robot stops, **don't touch it.** Put a small piece of tape on the floor at two of its corners, front-left and back-right (they're furthest apart), each with the tape's corner exactly at the robot's corner.
 4. Now move the robot away, and measure each tape corner from two walls: from the -x or +x wall, whichever is nearer, and from the -y or +y wall. Measure square to the wall (along a tile seam), to the quarter inch. Write each down like this:
    ```
-   front-left: 27 from +x, 56.75 from +y; back-right: 19.5 from +x, 39.5 from +y
+   front-left: 29.75 from +x, 60.75 from -y; back-right: 16 from +x, 47.5 from -y
    ```
 5. Run it again, and measure again: two or three runs show how much the real robot varies.
 
 ### 8.3 Check it
 Make a folder `auton` in `calibration`, and copy the new logs from the card into it (with File Explorer or Finder). Then, one `--end` for each log, in the same order:
 ```
-vexsim calibration check-auton examples/robots/1239e_2026-27.yaml calibration/auton/vexsim_0001_left_40.csv calibration/auton/vexsim_0002_left_40.csv --program examples/pros_projects/1239e_2026-27 --field examples/fields/1239e_2026-27.yaml --end "front-left: 27 from +x, 56.75 from +y; back-right: 19.5 from +x, 39.5 from +y" --end "front-left: 26.75 from +x, 57.25 from +y; back-right: 18.5 from +x, 40.5 from +y"
+vexsim calibration check-auton examples/robots/1239e_six_bar_cad.yaml calibration/auton/vexsim_0001_l_5p.csv calibration/auton/vexsim_0002_l_5p.csv --program calibration/1239e_six_bar_fblib --field examples/fields/v5rc_override.yaml --end "front-left: 29.75 from +x, 60.75 from -y; back-right: 16 from +x, 47.5 from -y" --end "front-left: 29.5 from +x, 60.75 from -y; back-right: 16 from +x, 47.5 from -y"
 ```
-It builds your code for the laptop, runs the routine in vexsim three times from where your code set the robot's pose, and compares:
+It builds your code for the laptop, runs the routine in vexsim three times from where your code set the robot's pose (by its name: L_5P is `left5pin()`), and compares:
 ```
 Pass marks: 2 in, 2 degrees (vexsim's defaults)
-  left40, from 60, 0, 0 deg; 3 seeds
-  seed 0: ended at 46.86, 21.52, 204.8 deg
-  seed 1: ended at 46.58, 21.66, 204.9 deg
-  seed 2: ended at 46.84, 21.23, 204.0 deg
+  left5pin, from 57, 6.75, 0 deg; 3 seeds
+  seed 0: ended at 47.40, -15.68, 90.0 deg
+  seed 1: ended at 47.68, -15.65, 88.5 deg
+  seed 2: ended at 47.38, -15.67, 89.6 deg
 
-vexsim_0001_left_40.csv: ended at 46.95, 22.08, 204.7 deg (measured); 0.64 in and +0.2 deg from the simulated end
-  through the run: 0.55 in from the simulated runs (RMS)
-vexsim_0002_left_40.csv: ended at 47.58, 21.33, 202.0 deg (measured); 0.83 in and -2.6 deg from the simulated end
-  through the run: 0.75 in from the simulated runs (RMS); first over the mark at 2.6 s
-simulated: ended at 46.76, 21.47, 204.6 deg (the seeds' mean)
+vexsim_0001_l_5p.csv: ended at 47.37, -15.75, 90.3 deg (measured); 0.14 in and +1.0 deg from the simulated end
+  through the run: 1.73 in from the simulated runs (RMS); first over the mark at 5.6 s
+vexsim_0002_l_5p.csv: ended at 47.50, -15.75, 89.8 deg (measured); 0.08 in and +0.4 deg from the simulated end
+  through the run: 1.25 in from the simulated runs (RMS)
+simulated: ended at 47.49, -15.67, 89.4 deg (the seeds' mean)
 
-wrote calibration/auton/vexsim_0001_left_40_check/report.md (with its plots)
-kept with the app's checks, as left40 against 2 real runs (Calibrate, Autonomous check)
-PASSED: the simulated left40 matches the real one, within the marks.
+wrote calibration/auton/vexsim_0001_l_5p_check/report.md (with its plots)
+kept with the app's checks, as left5pin against 2 real runs (Calibrate, Autonomous check)
+PASSED: the simulated left5pin matches the real one, within the marks.
 ```
 **It passes** when both are true:
 - the real robot stopped within the pass marks of where the simulated ones did: 2 in and 2 degrees, unless your team sets its own (below);
-- and through the routine, the code's pose (LemLib's, on 1239E) stayed on average within the distance mark of the simulated runs'.
+- and through the routine, the code's pose (FBLib's, on 1239E's) stayed on average within the distance mark of the simulated runs'.
 
-Its report is in `calibration/auton/vexsim_0001_left_40_check/`: `report.md`, and these plots. The check is kept with the app's checks too (in the vexsim folder's `.vexsim/checks/`), so the app's *Autonomous check* tab lists it.
+Its report is in `calibration/auton/vexsim_0001_l_5p_check/`: `report.md`, and these plots. The check is kept with the app's checks too (in the vexsim folder's `.vexsim/checks/`), so the app's *Autonomous check* tab lists it.
 
-![Left 40 on the field: the real run's path (black) and the simulated ones (blue)](img/guide/check_paths.png)
+![L_5P on the game's field: the real run's path (black) and the simulated ones (blue)](img/guide/check_paths.png)
 
 ![How far apart the real and simulated runs were through the routine, against the 2 in mark](img/guide/check_apart.png)
 
-Here the second run is more than 2 in apart for about half a second from 2.6 s, at a fast turn (a turn a few milliseconds early puts them inches apart for a moment), and the runs are close the rest of the way.
+Here the first run is more than 2 in from the simulated ones on and off from 5.6 s to about 9 s, as L_5P goes for its third pin. There the simulated runs are as far from one another (the thin lines): no config brings the real runs closer than the routine's own runs come to each other. The runs are close the rest of the way, and through the whole routine the first is 1.73 in from the simulated ones on average, under the 2 in mark.
 
-The second run ends 2.6 degrees from the simulated end, over the 2 degree mark, and the check still passes: it judges the real runs together, and their mean end is 0.56 in and 1.2 degrees from the simulated one. The two real runs end 2.7 degrees apart, which leaves a 2 degree mark little room. That's why 1239E's heading mark is 4 (below).
+Both runs end within 0.14 in and 1 degree of the simulated end: L_5P ends backed into a goal, which lines the robot up the same way each run. Here it's the run that shows what the calibration is worth. With the six-bar's config as it was before the session, the same two runs fail the check: through the run, their code's pose is 2.4 in from the simulated runs' (RMS), apart from about 1.8 s on. That's when L_5P's opening pivot ends, an open-loop `drive(-25, -127)`, which the uncalibrated config drives on the wrong wheels, grip and motors.
 
-*In the app:* on the *Autonomous check* tab, pick the competition code's project under *The code the robot ran*, and the robot and the field under *The real runs*. To bring the logs in, put the card in the laptop and open *Import from the card*: it lists the card's logs, each with what it is. Tick the new ones and click *Copy them in*: they're copied into `calibration/auton` and ticked for the check. A log that isn't a routine's (a calibration test's, say) isn't ticked, and the page names it. Under each log, type where it ended, as you wrote it down; the app shows where that puts the robot. Then click *Check it*. *Its routine* is `--routine`: it lists the routines in the project's `include/custom/auton.hpp`, as it is now. *Environment for the program* is `--env` (`KEY=VALUE`, one a line, for a switch the code reads, such as 1239E's `VEXSIM_TRACKING`), *Simulated runs* is `--seeds` and *Workers* is `--workers`. The result shows the verdict, each real run against the simulated ones, each simulated run's end and where they started, how far the real and the simulated ends spread, and the plots; *report.md* downloads the report. *Play* plays a log on the field beside the simulated routine.
+*In the app:* on the *Autonomous check* tab, pick the competition code's project under *The code the robot ran*, and the robot and the field under *The real runs*. To bring the logs in, put the card in the laptop and open *Import from the card*: it lists the card's logs, each with what it is. Tick the new ones and click *Copy them in*: they're copied into `calibration/auton` and ticked for the check. A log that isn't a routine's (a calibration test's, say) isn't ticked, and the page names it. Under each log, type where it ended, as you wrote it down; the app shows where that puts the robot. Then click *Check it*. *Its routine* is `--routine`: it lists the routines in the project's `include/custom/auton.hpp`, as it is now. *Environment for the program* is `--env` (`KEY=VALUE`, one a line, for a switch the code reads, such as 1239E's `FBLIB_TRACKING`), *Simulated runs* is `--seeds` and *Workers* is `--workers`. The result shows the verdict, each real run against the simulated ones, each simulated run's end and where they started, how far the real and the simulated ends spread, and the plots; *report.md* downloads the report. *Play* plays a log on the field beside the simulated routine.
 
 ### 8.4 Your team's pass marks
-Set them in a file `calibration.yaml` in a folder `.vexsim` in the vexsim folder (make the folder if it isn't there):
+Set them in a file `calibration.yaml` in a folder `.vexsim` in the vexsim folder (make the folder if it isn't there). For example, for a routine that ends a few degrees differently from run to run:
 ```yaml
 max_distance_in: 2
 max_heading_deg: 4
 ```
-Or for one check, add `--max-distance 2 --max-heading 4` to the command. Marks finer than a tape measure can tell (0.5 in, 1 degree) get a warning. In vexsim, 1239E's Left 40 ends a few degrees differently from run to run (2.7 between the two runs above), so 1239E's heading mark is 4. The first line of the check's output says which marks it used, and where they came from. *In the app:* type the marks at the top of the *Autonomous check* tab and click *Save as the team's*. Marks typed there and not saved are used for the checks you run, as `--max-distance` and `--max-heading` are.
+Or for one check, add `--max-distance 2 --max-heading 4` to the command. Marks finer than a tape measure can tell (0.5 in, 1 degree) get a warning. 1239E's L_5P does with vexsim's own, 2 in and 2 degrees: it ends against a goal, within a degree from run to run. The first line of the check's output says which marks it used, and where they came from. *In the app:* type the marks at the top of the *Autonomous check* tab and click *Save as the team's*. Marks typed there and not saved are used for the checks you run, as `--max-distance` and `--max-heading` are.
 
 ### 8.5 If it fails
 Read the report: when do the real and the simulated runs part?
@@ -667,10 +715,10 @@ Run a whole new session, in a new folder named by its date, when:
 `--apply` writes the new values over the old ones.
 
 ## 10. A new robot
-For a robot like 1239E's next one (about the same outline, with two tracking wheels):
-1. In the app, click *New…* beside *Robots*, give it a name, and start it from **a copy of** *1239E 2026-27*. The outline comes across: change what's different.
+For a robot like 1239E's next one (about the same outline, with a second tracking wheel, sideways):
+1. In the app, click *New…* beside *Robots*, give it a name, and start it from **a copy of** *1239E six-bar (CAD)*. The outline comes across: change what's different.
 2. If the drive is different, *Start over with a preset drive*, then fix the wheels and motor groups ([section 3.3](#33-the-wheels-and-the-motors)).
-3. Add its tracking wheels: under *Sensors*, *Add*, then *Tracking wheel*; then each one's port, place, direction and diameter ([section 3.5](#35-the-sensors)). Move, add or delete distance sensors to match the robot.
+3. Add its sideways tracking wheel: under *Sensors*, *Add*, then *Tracking wheel*; then its port, place, direction (90: it tracks sideways) and diameter ([section 3.5](#35-the-sensors)). Move, add or delete distance sensors to match the robot.
 4. Weigh it, find its CG and check the config ([sections 3.1 to 3.6](#3-describe-the-robot)).
 5. Then sections 4 to 8, as for any robot. With tracking wheels, the device check also pushes the robot forward and to its left, to check they count the right way; the push measures the forward one's size; and a *slow spin* (five turns on a spot) finds where each one is.
 
@@ -695,7 +743,7 @@ For a robot like 1239E's next one (about the same outline, with two tracking whe
 | The held-out run doesn't match | See [section 7](#7-read-the-report-and-apply-it). |
 | `check-auton` warns that the two tape marks are further from each other, or nearer, than those corners are | They're more than an inch off the robot's corners' spacing: measure again, and check which corners you marked ([section 3.2](#32-its-outline)). |
 | `check-auton` warns that a log has no pose of its code's | Add `vexsim_log::pose` to the code ([section 8.1](#81-your-competition-code-logs-its-autonomous-once)): without it, only the end is compared. |
-| `check-auton` can't find the routine | Name it: `--routine left40` (in the app, pick it under *Its routine*). |
+| `check-auton` can't find the routine | Name it: `--routine L_5P` (in the app, pick it under *Its routine*). |
 | The check fails | See [section 8.5](#85-if-it-fails). |
 
 ---

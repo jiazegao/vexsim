@@ -53,7 +53,8 @@ from vexsim.physics.robot import Robot
 from vexsim.physics.world import World
 
 CONFIG = load_robot(EXAMPLE_ROBOT)
-ROBOT_1239E = ROOT / "examples" / "robots" / "1239e_2026-27.yaml"
+# Team 1239E's six-bar as its CAD has it: six distance sensors, a tracking wheel
+ROBOT_CAD = ROOT / "examples" / "robots" / "1239e_six_bar_cad.yaml"
 
 
 def program_log(test: str, *, run=1, started=0, ended="finished", robot=None, **info) -> RobotLog:
@@ -339,7 +340,7 @@ def test_distance_sensors_miss_glancing_beams_far_away_and_say_how_sure():
 
 
 def test_replays_start_with_the_imu_calibrated_and_can_leave_out_distance_sensors():
-    config = load_robot(ROBOT_1239E)
+    config = load_robot(ROBOT_CAD)
     log = run_routine(config, standard_routine(config)[:4], seed=2)
     whole = simulate(config, log)
     bare = simulate(config, log, distance=False)
@@ -667,13 +668,13 @@ def test_the_report_says_what_was_found_and_why_some_isnt_written():
 def test_calibrate_finds_the_sessions_field_by_the_name_its_logs_give(tmp_path, capsys):
     from vexsim.cli import _session_field
 
+    # (a session's field: the six-bar's sessions are on an empty one)
     session = Session(
-        tmp_path, field_name=load_field(ROOT / "examples" / "fields" / "1239e_2026-27.yaml").name
+        tmp_path, field_name=load_field(ROOT / "examples" / "fields" / "v5rc_empty.yaml").name
     )
-    field = _session_field(session, str(ROBOT_1239E), None)
+    field = _session_field(session, str(ROBOT_CAD), None)
     assert field is not None and field.name == session.field_name
-    assert "1239e_2026-27.yaml" in capsys.readouterr().out
+    assert "v5rc_empty.yaml" in capsys.readouterr().out
     assert (
-        _session_field(Session(tmp_path, field_name="No such field"), str(ROBOT_1239E), None)
-        is None
+        _session_field(Session(tmp_path, field_name="No such field"), str(ROBOT_CAD), None) is None
     )

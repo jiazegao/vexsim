@@ -161,11 +161,13 @@ def test_every_log_in_a_terminal_capture_reads():
 
 
 def test_the_columns_cover_every_motor_and_sensor():
-    config = load_robot(ROOT / "examples" / "robots" / "1239e_2026-27.yaml")
+    config = load_robot(ROOT / "examples" / "robots" / "1239e_six_bar_cad.yaml")
     columns = columns_for(config)
     motors = sorted({int(c[1:].split("_")[0]) for c in columns if c.startswith("m")})
-    assert motors == [4, 5, 7, 9, 10, 17, 19, 20, 21]  # the drive's and the mechanisms'
-    assert columns[-4:] == ["imu16_deg", "d18_mm", "d18_conf", "d18_size"]  # then by port
+    assert motors == [7, 8, 10, 13, 14, 15, 16, 17, 18, 19, 20]  # the drive's and the mechanisms'
+    assert columns[-8:] == [  # then by port, whatever the kind: the IMU, the tracking wheel...
+        "imu6_deg", "r9_cdeg", "d11_mm", "d11_conf", "d11_size", "d21_mm", "d21_conf", "d21_size",
+    ]  # fmt: skip
 
 
 # --- the logger, in the simulator ------------------------------------------------------------
@@ -270,9 +272,9 @@ def test_the_logger_is_added_to_a_project(tmp_path, capsys):
 
 
 def test_the_example_projects_have_vexsims_logger_as_it_is():
-    for project in ("calibration", "1239e_2026-27"):
-        for path, text in logger_files(ROOT / "examples" / "pros_projects" / project):
-            assert path.read_text() == text, f"{path} differs: vexsim logger add updates it"
+    # (the calibration program is the one example project that logs with it)
+    for path, text in logger_files(ROOT / "examples" / "pros_projects" / "calibration"):
+        assert path.read_text() == text, f"{path} differs: vexsim logger add updates it"
 
 
 def test_a_run_takes_a_folder_for_the_sd_card(tmp_path):

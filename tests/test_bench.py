@@ -499,7 +499,7 @@ def test_the_exported_motions_take_tank_drives_they_can_drive():
     robots = ROOT / "examples" / "robots"
     assert why_not(load_robot(robots / "full_omni_6m.yaml")) is None
     assert "drivetrain is xdrive" in why_not(load_robot(robots / "xdrive_4m.yaml"))
-    six_bar = load_robot(robots / "1239e_six_bar.yaml")  # 5.5 W motors among blue ones
+    six_bar = load_robot(robots / "1239e_six_bar_cad.yaml")  # 5.5 W motors among blue ones
     assert "5.5W motors among others" in why_not(six_bar)
     data = load_robot(robots / "full_omni_6m.yaml").model_dump(mode="json")
     data["sensors"][1]["tracking_wheel"]["heading_deg"] = 45

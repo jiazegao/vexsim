@@ -2,14 +2,27 @@ import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } fr
 import { resolve } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { TOKEN } from "../playwright.config";
+import { makeTeam, removeFolder, stopJobs } from "./fixtures";
 
 const WORKSPACE = resolve(import.meta.dirname, "../..");
-const PROJECT = "examples/pros_projects/1239e_2026-27";
-const ROBOT = "examples/robots/1239e_2026-27.yaml";
-const FIELD = "examples/fields/1239e_2026-27.yaml";
+// A small team's project on LemLib (e2e/fixtures.ts), made for these tests and taken away after:
+// its functions in include/custom/util_funcs.hpp, its routines, and its route routes/left_start.yaml,
+// laid out as the examples are, with its robot (LemLib's example) and the game's field
+const TEAM = "routes-team-e2e";
+const PROJECT = `${TEAM}/pros_projects/team`;
+const ROBOT = `${TEAM}/robots/lemlib_example.yaml`;
+const FIELD = `${TEAM}/fields/v5rc_override.yaml`;
 const ROUTE = `${PROJECT}/routes/e2e_route.yaml`; // made, then deleted, by the test
 const MIRRORED = `${PROJECT}/routes/e2e_route_mirrored.yaml`;
-const BUILD = 300_000; // the first run of a route builds the 1239E project (and LemLib) here
+const BUILD = 300_000; // the first run of a route builds the team's project (and LemLib) here
+
+test.beforeAll(() => {
+  makeTeam(TEAM);
+});
+test.afterAll(async ({ playwright }) => {
+  await stopJobs(playwright); // (a route's run, building the project)
+  removeFolder(TEAM);
+});
 
 /** A point on the field (inches) as a point on the page, on the autonomous maker's field. */
 async function onField(canvas: Locator, x: number, y: number): Promise<[number, number]> {
@@ -52,7 +65,7 @@ test.afterEach(async ({ page }) => {
 test("builds a route from scratch: a dragged end is planned at once and simulated soon after, and the comments stay", async ({ page }) => {
   test.setTimeout(BUILD + 180_000);
   try {
-    // New route…: in the 1239E project, with its robot and field
+    // New route…: in the team's project, with its robot and field
     await page.getByTestId("new-route").click();
     const dialog = page.getByTestId("new-route-dialog");
     await dialog.getByTestId("new-route-name").fill("E2E route");
@@ -66,13 +79,14 @@ test("builds a route from scratch: a dragged end is planned at once and simulate
     await expect(page.getByTestId(`item-${ROUTE}`)).toContainText("E2E route");
     const steps = editor.locator("[data-testid^='step-'][data-planned]");
     await expect(steps).toHaveCount(0);
+    await expect(editor.getByTestId("route-state")).not.toHaveText(/checking/); // read: a change is made on its text
 
-    // where it starts: (-48, -24), facing +x (LemLib's 90)
-    for (const [box, value] of [["x", "-48"], ["y", "-24"], ["theta", "90"]]) {
+    // where it starts: (-48, 0), between two of the game field's goals, facing +x (LemLib's 90)
+    for (const [box, value] of [["x", "-48"], ["y", "0"], ["theta", "90"]]) {
       await editor.getByTestId(`route-start-${box}`).fill(value);
       await editor.getByTestId(`route-start-${box}`).press("Enter");
     }
-    await expect(editor.getByTestId("route-start-y")).toHaveValue("-24");
+    await expect(editor.getByTestId("route-start-x")).toHaveValue("-48"); // written in (y was 0 already)
 
     // LemLib's motions, a pause and one of the team's functions, each after the one before
     await addStep(editor, "move to point", "move_to_point"); // 24 in ahead
@@ -88,7 +102,7 @@ test("builds a route from scratch: a dragged end is planned at once and simulate
     await editor.getByTestId("step-3-arg-inches").fill("12");
     await editor.getByTestId("step-3-arg-inches").press("Enter");
     // its "// vexsim: drive(inches)" comment says where it goes: 12 in along the heading
-    await expect(steps.nth(3)).toHaveAttribute("data-planned", "-24.00,-36.00,180.00");
+    await expect(steps.nth(3)).toHaveAttribute("data-planned", "-24.00,-12.00,180.00");
     // a motion tool: a step where the field is clicked
     await editor.getByTestId("tool-move_to_point").click();
     const canvas = editor.getByTestId("route-canvas");
@@ -96,7 +110,7 @@ test("builds a route from scratch: a dragged end is planned at once and simulate
     await expect(steps).toHaveCount(5);
     await editor.getByTestId("tool-select").click();
     await expect(steps.locator(".step-label")).toHaveText([
-      "Move to (-24, -24) · waits",
+      "Move to (-24, 0) · waits",
       "Turn to 180° · waits",
       "Wait 250 ms",
       "moveForward(inches 12, timeout 1000)",
@@ -119,19 +133,19 @@ test("builds a route from scratch: a dragged end is planned at once and simulate
 
     // drag the first step's target: its plan follows at once, its simulated end soon after
     await steps.nth(0).locator(".design-item-head").click();
-    await page.mouse.move(...(await onField(canvas, -24, -24)));
+    await page.mouse.move(...(await onField(canvas, -24, 0)));
     await page.mouse.down();
-    await page.mouse.move(...(await onField(canvas, -23.4, -11.7)), { steps: 8 });
-    await expect(editor.getByTestId("route-drag-readout")).toHaveText("step 1: (-23.4, -11.7)");
-    await expect(steps.nth(0)).toHaveAttribute("data-planned", /^-23\.40,-11\.70,/);
+    await page.mouse.move(...(await onField(canvas, -24.6, 6.3)), { steps: 8 });
+    await expect(editor.getByTestId("route-drag-readout")).toHaveText("step 1: (-24.6, 6.3)");
+    await expect(steps.nth(0)).toHaveAttribute("data-planned", /^-24\.60,6\.30,/);
     await page.mouse.up();
-    await expect.poll(() => simulatedFrom(editor, 0, -23.4, -11.7), { timeout: 20_000 }).toBeLessThan(3);
+    await expect.poll(() => simulatedFrom(editor, 0, -24.6, 6.3), { timeout: 20_000 }).toBeLessThan(3);
 
     // Undo and Redo take the drag back and put it again, plan and all
     await editor.getByTestId("undo").click();
-    await expect(steps.nth(0)).toHaveAttribute("data-planned", /^-24\.00,-24\.00,/);
+    await expect(steps.nth(0)).toHaveAttribute("data-planned", /^-24\.00,0\.00,/);
     await editor.getByTestId("redo").click();
-    await expect(steps.nth(0)).toHaveAttribute("data-planned", /^-23\.40,-11\.70,/);
+    await expect(steps.nth(0)).toHaveAttribute("data-planned", /^-24\.60,6\.30,/);
 
     // saved: every change written in place, the comments kept
     await editor.getByTestId("save-route").click();
@@ -142,16 +156,16 @@ test("builds a route from scratch: a dragged end is planned at once and simulate
         "# LemLib's: inches, and theta in degrees clockwise from +y.",
         "version: 1",
         "name: E2E route",
-        "robot: ../../../robots/1239e_2026-27.yaml   # relative to this file",
-        "field: ../../../fields/1239e_2026-27.yaml",
-        "start: [-48, -24, 90]   # chassis.setPose(x, y, theta)",
+        "robot: ../../../robots/lemlib_example.yaml   # relative to this file",
+        "field: ../../../fields/v5rc_override.yaml",
+        "start: [-48, 0, 90]   # chassis.setPose(x, y, theta)",
         "functions: [include/custom/util_funcs.hpp]   # headers whose functions steps can call",
         "steps:",
-        "  - {move_to_point: [-23.4, -11.7], timeout: 1600, async: false}",
+        "  - {move_to_point: [-24.6, 6.3], timeout: 1600, async: false}",
         "  - {turn_to_heading: 180, timeout: 1000, async: false}   # face the far wall",
         "  - {wait: 250}",
         "  - {call: moveForward, args: {inches: 12, timeout: 1000}}",
-        "  - {move_to_point: [0, -47], timeout: 1900, async: false}",
+        "  - {move_to_point: [0, -47], timeout: 2400, async: false}",
         "",
       ].join("\n"),
     );
@@ -159,7 +173,7 @@ test("builds a route from scratch: a dragged end is planned at once and simulate
     // mirrored for the other side of the field: a copy beside it, open in its own tab
     await editor.getByTestId("mirror-x").click();
     await expect(editor).toHaveAttribute("data-path", MIRRORED);
-    await expect(steps.nth(0)).toHaveAttribute("data-planned", /^23\.40,-11\.70,/);
+    await expect(steps.nth(0)).toHaveAttribute("data-planned", /^24\.60,6\.30,/);
     await expect(page.getByTestId(`item-${MIRRORED}`)).toContainText("E2E route (mirrored)");
 
     // Watch: the route runs on the Simulate page, in the project's own autonomous()
@@ -190,11 +204,13 @@ test("plans a RAMSETE path and an arc whole, shaded by speed: a point dragged, l
     await dialog.getByTestId("new-route-create").click();
     const editor = page.locator('[data-testid="route-editor"]:not([hidden])');
     await expect(editor).toHaveAttribute("data-path", route);
+    await expect(editor.getByTestId("route-state")).not.toHaveText(/checking/); // read: a change is made on its text
     for (const [box, value] of [["x", "-48"], ["y", "0"], ["theta", "90"]]) {
       await editor.getByTestId(`route-start-${box}`).fill(value);
       await editor.getByTestId(`route-start-${box}`).press("Enter");
     }
     await expect(editor.getByTestId("route-start-theta")).toHaveValue("90");
+    await expect(editor.getByTestId("route-start-x")).toHaveValue("-48"); // written in
     const steps = editor.locator("[data-testid^='step-'][data-planned]");
 
     // vexsim's own motions: a RAMSETE path curving off to the right, then an arc
@@ -269,7 +285,7 @@ test("a route's drive model is offered before its first arc, and a drive: writte
     [
       "version: 1",
       "name: E2E drive",
-      "robot: ../../../robots/1239e_2026-27.yaml",
+      "robot: ../../../robots/lemlib_example.yaml",
       "field: e2e_no_field.yaml   # (none: an error, so it isn't simulated here)",
       "start: [-48, -24, 90]",
       "functions: []",
@@ -313,7 +329,7 @@ test("puts a point between two of a path's, and moves a point sooner or later", 
     [
       "version: 1",
       "name: E2E points",
-      "robot: ../../../robots/1239e_2026-27.yaml",
+      "robot: ../../../robots/lemlib_example.yaml",
       "field: e2e_no_field.yaml   # (none: an error, so it isn't simulated here)",
       "start: [-48, -24, 90]",
       "functions: []",
@@ -356,7 +372,7 @@ test("lists a header the route names that isn't one the project offers, to untic
     [
       "version: 1",
       "name: E2E headers",
-      "robot: ../../../robots/1239e_2026-27.yaml",
+      "robot: ../../../robots/lemlib_example.yaml",
       "field: e2e_no_field.yaml   # (none: an error, so it isn't simulated here)",
       "start: [-48, -24, 90]",
       "functions: [include/main.h, include/custom/util_funcs.hpp]   # main.h: not offered",
@@ -567,15 +583,15 @@ test("finds a step by typing: a function from a header the route doesn't list ad
     // empty, it lists every step there is: LemLib's motions first
     await box.click();
     await expect(list.getByRole("option").first()).toHaveAttribute("data-testid", "add-step-option-move_to_point");
-    // typed, the ones that match, best first: here, 1239E's intake functions in a header the route doesn't list
+    // typed, the ones that match, best first: here, the team's intake functions in a header the route doesn't list
     await box.fill("front intake");
-    await expect(list.getByRole("option")).toHaveText([/^startFrontIntake\(\)lift_control\.hpp \(adds it\)/, /^reverseFrontIntake\(\)/, /^stopFrontIntake\(\)/]);
+    await expect(list.getByRole("option")).toHaveText([/^startFrontIntake\(\)util_funcs\.hpp \(adds it\)/, /^stopFrontIntake\(\)/]);
     await page.keyboard.press("ArrowDown");
     await expect(list.getByRole("option").nth(1)).toHaveAttribute("aria-selected", "true");
     await page.keyboard.press("Enter"); // picks it: the step, and its header in the route's functions
     await expect(steps).toHaveCount(1);
-    await expect(steps.locator(".step-label")).toHaveText(["reverseFrontIntake()"]);
-    await expect(editor.getByTestId("header-include/custom/lift_control.hpp")).toBeChecked();
+    await expect(steps.locator(".step-label")).toHaveText(["stopFrontIntake()"]);
+    await expect(editor.getByTestId("header-include/custom/util_funcs.hpp")).toBeChecked();
     await expect(box).toHaveValue("");
     await expect(list).toHaveCount(0);
     // a motion by its C++ name; Esc closes the list, then empties the box
@@ -694,7 +710,7 @@ test("simulates a route with another seed and noise, and again on demand; shows 
 
   // what the route's headers declare that a step can't call, and why
   await editor.locator("details.route-headers > summary").click();
-  await expect(editor.getByTestId("route-others")).toContainText("setEffector() is overloaded (lift_control.hpp, line 36)");
+  await expect(editor.getByTestId("route-others")).toContainText("setEffector() is overloaded (util_funcs.hpp, line 17)");
 });
 
 test("lists a project's routines on the Build page: where each is defined and starts, what isn't one, and a project with none", async ({ page }) => {

@@ -8,15 +8,15 @@ theta in degrees clockwise from +y.
 
 ```yaml
 version: 1
-name: Left 40
-robot: ../../../robots/1239e_2026-27.yaml
+name: Left start
+robot: ../../../robots/lemlib_example.yaml
 start: [60, 0, 90]
-functions: [include/custom/util_funcs.hpp, include/custom/lift_control.hpp]
+functions: [include/custom/util_funcs.hpp]
 steps:
   - {call: moveForward, args: {inches: -10, timeout: 800}}
   - {turn_to_heading: 270, timeout: 800, max_speed: 100, async: true}
   - {move_to_point: [14, 0], timeout: 1000, max_speed: 60}
-  - {call: startFrontIntake}
+  - {call: startIntake}
   - {wait: 100}
 ```
 

@@ -1,8 +1,8 @@
 """MCL logs: a robot's Monte Carlo localization, update by update, as its code wrote it.
 
-The format is the one team 1239E's code writes to the SD card (``MclTracking`` in
-examples/pros_projects/1239e_2026-27 and 1239e_six_bar) and their log visualizer reads: a
-block of lines per update, numbers separated by commas,
+The format is the one team 1239E's code writes to the SD card (its ``MclTracking``; the
+six-bar program on FBLib, examples/pros_projects/1239e_six_bar_fblib, writes it too) and
+their log visualizer reads: a block of lines per update, numbers separated by commas,
 
     reading_mm, x, y, angle     a line per distance sensor: its reading (9999: nothing),
     ...                         and the ray MCL cast for it (inches; radians from +x); since

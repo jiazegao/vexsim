@@ -353,7 +353,7 @@ class Student:
 
 # What real robots are like, and their configs don't say (as the tests' simulated "real"
 # robots): the wheels' grip on the tiles, voltage commands held to rated speed (PROS's), and
-# the real distance sensors (docs/1239e_real_vs_sim.md): quieter, further, missing beams that
+# the real distance sensors (PLAN.md section 16, phase 14.4): quieter, further, missing beams that
 # glance off far away, less sure with distance and angle
 UNLIKE = {
     "motor.voltage_cap": 1.0,
