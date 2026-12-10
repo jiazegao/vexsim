@@ -57,7 +57,7 @@ Counts [FO]: 56 Cups (20 Match Loads, 24 gray side up, 12 clear side up); 63 Pin
 | 8 wall stacks: three grey-up Cups touching in a row along the wall, a yellow/yellow Pin in the middle Cup | middle Cup at (±23.55, ±68.63) on the ±Y walls and (±68.63, ±23.55) on the ±X walls; outer Cups ±3.16 along the wall; centres 1.58 from the wall | Cups 0–6.50; Pin 3.36–9.86 |
 | A yellow/yellow Pin in each of the 5 neutral goals | the neutral goals | short 2.60–9.09; centre 5.60–12.09 |
 | Clear-up Cup with a yellow/yellow Pin on top (×4) | (+23.55, +23.55), (−23.55, −23.55), (+47.09, +47.09), (−47.09, −47.09) | Cup 0–6.50; Pin 3.36–9.86 |
-| Clear-up Cup with a red/blue Pin (×4, corners of the Midfield diamond) | (0, ±23.55), (±23.55, 0) | same |
+| Clear-up Cup with a red/blue Pin (×4, corners of the Midfield diamond) | (0, +23.55) and (+23.55, 0) blue half up; (0, −23.55) and (−23.55, 0) red half up (FO-2's description) | same |
 | Clusters (×4): clear-up Cup with 4 Pins lying along ±X and ±Y around it, yellow halves inward | (−47.09, +47.09), (−23.55, +23.55), (+23.55, −23.55), (+47.09, −47.09) | Cup 0–6.50; lying Pins H 0–2.94, reaching from 1.33 to 7.90 in from the cluster centre, 3.16 wide at the flange (4.58 in out) |
 | Alliance goals | empty | — |
 Match Loads and Preloads start outside the field. Skills: all goals start empty (no Placed Pins). Nothing else on the floor (only flat tape lines).

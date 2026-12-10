@@ -302,7 +302,12 @@ def interior(index: int, kind: str, at) -> list[dict]:
         for heading in (0.0, 90.0, 180.0, 270.0):
             parts += lying_pin(name, at, heading, **common)
     else:
-        colors = (YELLOW, YELLOW) if kind == "yellow pin" else (RED, BLUE)
+        # (lower half, upper half): a red and blue pin has its blue half up at (0, 23.55) and
+        # (23.55, 0), its red half up at (0, -23.55) and (-23.55, 0) [section 7, FO-2]
+        if kind == "yellow pin":
+            colors = (YELLOW, YELLOW)
+        else:
+            colors = (RED, BLUE) if at[0] + at[1] > 0 else (BLUE, RED)
         parts += pin(name, at, PIN_IN_CUP, colors, **common)
     return parts
 
@@ -454,8 +459,9 @@ HEADER = """\
 # the bench's 5.0 in, 2.7 at the six-bar's 5.5, where the bench read 2.6), and the wall below.
 #
 # Not known, as the research says: whether the loaders start lowered; how lying pins lie (flat,
-# here); which half of a red and blue pin is up (red is drawn down); and the heights of parts
-# inside one another, from the CAD (molded parts may differ by 0.1 in).
+# here); and the heights of parts inside one another, from the CAD (molded parts may differ by
+# 0.1 in). A red and blue pin has its blue half up on the blue side of the field's diagonal, at
+# (0, 23.55) and (23.55, 0), and its red half up at (0, -23.55) and (-23.55, 0) (section 7).
 #
 version: 1
 name: {name}
