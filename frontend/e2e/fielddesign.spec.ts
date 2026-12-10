@@ -242,6 +242,10 @@ test("New field opens in the Design view: elements and pushes added and taken aw
     await page.getByTestId("remove-pushes").click();
     await expect(page.getByTestId("add-pushes")).toBeVisible();
     await page.getByRole("button", { name: "Remove piece 1" }).click();
+    // (taken away before the next is: one clicked while the last is still being written is
+    // refused, the list's places being about to move, and the server may be busy listing the
+    // folder the save changed)
+    await expect(page.getByTestId("elements").locator("li")).toHaveCount(1);
     await page.getByRole("button", { name: "Remove obstacle 2" }).click();
     await expect(page.getByTestId("elements")).toContainText("None yet.");
     await page.getByTestId("save-config").click();
