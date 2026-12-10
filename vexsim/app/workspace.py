@@ -441,7 +441,7 @@ class Workspace:
             return WorkspaceItem("scenario", relative, name, f"benchmark scenario: {kind}".strip())
         kind = kind_of_keys(data)  # as the editor tells them apart
         if kind == "field":
-            return self._field(path, relative, name)
+            return self._field(data, relative, name)
         if kind == "robot":  # a robot with no drivetrain (its key misspelled, say): to fix
             problem = _first_error(validate_robot(path))
             return WorkspaceItem("invalid", relative, path.name, problem=problem)
@@ -458,10 +458,12 @@ class Workspace:
         detail = f"{drive.type}, {motors} drive motor{'s' if motors != 1 else ''}"
         return WorkspaceItem("robot", relative, name, detail)
 
-    def _field(self, path: Path, relative: str, name: str) -> WorkspaceItem:
+    def _field(self, data: dict, relative: str, name: str) -> WorkspaceItem:
+        """A field, from its YAML as read already: a real field's is long (the Override field's
+        is some 90 kB), and reading it twice would double what listing it costs."""
         from vexsim.config.loader import validate_field
 
-        report = validate_field(path)
+        report = validate_field(data)
         if report.config is None or not report.ok:
             return WorkspaceItem("field", relative, name, problem=_first_error(report))
         width, height = report.config.size_in

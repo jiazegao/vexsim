@@ -13,8 +13,10 @@
 # sensor sees. Here each is a 4 in circle every sensor sees, which the robot drives
 # through (solid: false), not a piece: vexsim's mechanisms don't pick anything up, and as
 # pieces the ones a routine grabs were pushed and flung across the field (a flung one in a
-# sensor's beam pulled MCL 18 in off). So a grabbed one stays where it was, as MCL's map
-# keeps it (the port's README says why).
+# sensor's beam pulled MCL 18 in off). So a grabbed one doesn't move: it leaves the field when
+# the code tells MCL's map it took it (setPinAndCupDisability, changes: true), and an alliance
+# base gains the pins stacked on it once the code scores it (setAllianceBaseScored), a post 1.5
+# in across named by MCL's index, as in 1239e_six_bar_match.yaml (the port's README says why).
 #
 # Positions are inches from the field center (+x and +y as in docs/conventions.md).
 version: 1
@@ -41,15 +43,20 @@ elements:
   - {type: obstacle, name: alliance base 4, shape: rect, pos_in: [-47, -23.5], size_in: [5, 5], height_in: 3.25, solid: false, color: "#a98bc4"}
   # Pins and cups (pins_and_cups), in the map's order: setPinAndCupVisibility(i, ...)
   # names the i-th here
-  - {type: obstacle, name: pin or cup 0,  pos_in: [-47.5,  47.5], shape: circle, diameter_in: 4, solid: false, color: "#d4a017"}
-  - {type: obstacle, name: pin or cup 1,  pos_in: [-23.5,  23.5], shape: circle, diameter_in: 4, solid: false, color: "#d4a017"}
-  - {type: obstacle, name: pin or cup 2,  pos_in: [ 47.5,  47.5], shape: circle, diameter_in: 4, solid: false, color: "#d4a017"}
-  - {type: obstacle, name: pin or cup 3,  pos_in: [ 23.5,  23.5], shape: circle, diameter_in: 4, solid: false, color: "#d4a017"}
-  - {type: obstacle, name: pin or cup 4,  pos_in: [-47.5, -47.5], shape: circle, diameter_in: 4, solid: false, color: "#d4a017"}
-  - {type: obstacle, name: pin or cup 5,  pos_in: [-23.5, -23.5], shape: circle, diameter_in: 4, solid: false, color: "#d4a017"}
-  - {type: obstacle, name: pin or cup 6,  pos_in: [ 47.5, -47.5], shape: circle, diameter_in: 4, solid: false, color: "#d4a017"}
-  - {type: obstacle, name: pin or cup 7,  pos_in: [ 23.5, -23.5], shape: circle, diameter_in: 4, solid: false, color: "#d4a017"}
-  - {type: obstacle, name: pin or cup 8,  pos_in: [  0.0,  23.5], shape: circle, diameter_in: 4, solid: false, color: "#d4a017"}
-  - {type: obstacle, name: pin or cup 9,  pos_in: [  0.0, -23.5], shape: circle, diameter_in: 4, solid: false, color: "#d4a017"}
-  - {type: obstacle, name: pin or cup 10, pos_in: [ 23.5,   0.0], shape: circle, diameter_in: 4, solid: false, color: "#d4a017"}
-  - {type: obstacle, name: pin or cup 11, pos_in: [-23.5,   0.0], shape: circle, diameter_in: 4, solid: false, color: "#d4a017"}
+  - {type: obstacle, name: pin or cup 0,  pos_in: [-47.5,  47.5], shape: circle, diameter_in: 4, solid: false, changes: true, color: "#d4a017"}
+  - {type: obstacle, name: pin or cup 1,  pos_in: [-23.5,  23.5], shape: circle, diameter_in: 4, solid: false, changes: true, color: "#d4a017"}
+  - {type: obstacle, name: pin or cup 2,  pos_in: [ 47.5,  47.5], shape: circle, diameter_in: 4, solid: false, changes: true, color: "#d4a017"}
+  - {type: obstacle, name: pin or cup 3,  pos_in: [ 23.5,  23.5], shape: circle, diameter_in: 4, solid: false, changes: true, color: "#d4a017"}
+  - {type: obstacle, name: pin or cup 4,  pos_in: [-47.5, -47.5], shape: circle, diameter_in: 4, solid: false, changes: true, color: "#d4a017"}
+  - {type: obstacle, name: pin or cup 5,  pos_in: [-23.5, -23.5], shape: circle, diameter_in: 4, solid: false, changes: true, color: "#d4a017"}
+  - {type: obstacle, name: pin or cup 6,  pos_in: [ 47.5, -47.5], shape: circle, diameter_in: 4, solid: false, changes: true, color: "#d4a017"}
+  - {type: obstacle, name: pin or cup 7,  pos_in: [ 23.5, -23.5], shape: circle, diameter_in: 4, solid: false, changes: true, color: "#d4a017"}
+  - {type: obstacle, name: pin or cup 8,  pos_in: [  0.0,  23.5], shape: circle, diameter_in: 4, solid: false, changes: true, color: "#d4a017"}
+  - {type: obstacle, name: pin or cup 9,  pos_in: [  0.0, -23.5], shape: circle, diameter_in: 4, solid: false, changes: true, color: "#d4a017"}
+  - {type: obstacle, name: pin or cup 10, pos_in: [ 23.5,   0.0], shape: circle, diameter_in: 4, solid: false, changes: true, color: "#d4a017"}
+  - {type: obstacle, name: pin or cup 11, pos_in: [-23.5,   0.0], shape: circle, diameter_in: 4, solid: false, changes: true, color: "#d4a017"}
+  # Scored alliance bases: the pins stacked on a base once the code scores it, by MCL's index
+  - {type: obstacle, name: scored alliance base 0, shape: circle, pos_in: [-47, -23.5], diameter_in: 1.5, present: false, changes: true, solid: false, color: "#7b5aa6"}
+  - {type: obstacle, name: scored alliance base 1, shape: circle, pos_in: [-23.5, -47], diameter_in: 1.5, present: false, changes: true, solid: false, color: "#7b5aa6"}
+  - {type: obstacle, name: scored alliance base 2, shape: circle, pos_in: [47, 23.5], diameter_in: 1.5, present: false, changes: true, solid: false, color: "#7b5aa6"}
+  - {type: obstacle, name: scored alliance base 3, shape: circle, pos_in: [23.5, 47], diameter_in: 1.5, present: false, changes: true, solid: false, color: "#7b5aa6"}
