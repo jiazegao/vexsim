@@ -19,6 +19,10 @@
 
 #include "api.h"
 
+#if __has_include("vexsim/sim.hpp")
+#include "vexsim/sim.hpp"  // built by vexsim: vexsim_at_stop, to save a log still running as a run ends
+#endif
+
 namespace vexsim_log {
 namespace {
 
@@ -84,6 +88,7 @@ pros::task_t g_saver = nullptr;  // saves finished logs, below them
 std::deque<std::shared_ptr<Log>> g_unsaved;  // finished logs, oldest first
 std::uint32_t g_finished = 0;                // logs finished so far
 std::uint32_t g_saved = 0;                   // and saved
+bool g_stopping = false;                     // vexsim is stopping the program, its run over
 
 struct Locked {
 	Locked() { pros::c::mutex_take(g_lock, TIMEOUT_MAX); }
@@ -405,7 +410,7 @@ int save(const Log& log) {
 		}
 	}
 	std::printf("%s\n", BEGIN);
-	write_log(stdout, log, true);
+	write_log(stdout, log, !g_stopping);  // (as vexsim stops the program, time stands still)
 	std::printf("%s\n", END);
 	std::fflush(stdout);
 	return rows;
@@ -450,6 +455,17 @@ void save_loop(void*) {
 		}
 	}
 }
+
+#ifdef VEXSIM_AT_STOP
+// vexsim stops the program when its run is over, which nothing does on the robot: a log still
+// running then is saved, as on the robot one started in autonomous saves itself when autonomous
+// ends. The saver saves it at once, and time doesn't move on, so a log without a card is
+// printed without the pauses that let a terminal keep up.
+void stopped() {
+	g_stopping = true;
+	finish();
+}
+#endif
 
 // Every 10 ms of a log: a row (unless the code samples), a mark when the competition mode
 // changes, and the save when autonomous ends or the log is full. False once it's over.
@@ -534,6 +550,9 @@ bool start(const char* name, Sampling sampling) {
 		                              "vexsim_log");
 		g_saver = pros::c::task_create(save_loop, nullptr, TASK_PRIORITY_DEFAULT - 1, TASK_STACK_DEPTH_DEFAULT,
 		                               "vexsim_log save");
+#ifdef VEXSIM_AT_STOP
+		vexsim_at_stop(stopped);
+#endif
 	}
 	pros::c::task_notify(g_task);
 	return true;

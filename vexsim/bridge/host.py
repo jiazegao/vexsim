@@ -4,19 +4,26 @@
 stdin/stdout. Each ``run(now_us, lines)`` sends sensor readings and a RUN
 command; the host runs every due PROS task until all of them are blocked
 again and replies with motor commands, console text and the next time it
-needs to run. Simulated time never moves while robot code runs.
+needs to run. Simulated time never moves while robot code runs. ``close()``
+stops the program, its run over: what the code asked to run then (vexsim's
+logger saves a log still running) runs first.
 """
 
 from __future__ import annotations
 
+import io
 import os
 import subprocess
+import threading
 import weakref
 from collections import deque
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from vexsim.bridge.build import NO_CONSOLE
+
+STOP_S = 10.0  # how long a program may take to stop (saving a long log) before it's ended
 
 
 class HostError(RuntimeError):
@@ -113,14 +120,30 @@ class RobotHost:
         self._send([*(lines or []), f"RUN {int(now_us)}"])
         return self._read_reply(until="W")
 
-    def close(self) -> None:
-        if self.proc.poll() is None:
+    def close(self, *, at_stop: bool = True) -> list[str]:
+        """Stop the program, its run over, and end the process. What the code asked to run
+        then runs first (vexsim's logger saves a log still running); what it printed comes
+        back, as a run's console lines, or what went wrong if it crashed or hung. A program
+        still going after STOP_S is ended. ``at_stop`` False: the process just ends, and
+        nothing of the run is kept (a run that only asks the program something)."""
+        said: list[str] = []
+        if at_stop and self.proc.poll() is None:
+            watchdog = threading.Timer(STOP_S, self.proc.kill)
+            watchdog.daemon = True
+            watchdog.start()
             try:
                 self._send(["STOP"])
-                self.proc.wait(timeout=2)
-            except (OSError, HostError, subprocess.TimeoutExpired):
+                # what it sent as it stopped, read as a run's reply (which ends with a W line)
+                last = io.BytesIO(self.proc.stdout.read() + b"W -1\n")
+                said = self._read_reply(until="W", readline=last.readline).console
+            except HostError as exc:
+                said = [f"vexsim: {str(exc).splitlines()[0]}"]
+            except (OSError, ValueError):
                 pass
+            finally:
+                watchdog.cancel()
         self._finalizer()
+        return said
 
     @property
     def alive(self) -> bool:
@@ -134,10 +157,11 @@ class RobotHost:
         except OSError:
             self._died()
 
-    def _read_reply(self, until: str) -> Reply:
+    def _read_reply(self, until: str, readline: Callable[[], bytes] | None = None) -> Reply:
         reply = Reply()
+        readline = readline or self.proc.stdout.readline
         while True:
-            raw = self.proc.stdout.readline()
+            raw = readline()
             if not raw:
                 self._died()
             line = raw.decode("utf-8", errors="replace").rstrip("\r\n")

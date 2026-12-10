@@ -4,6 +4,7 @@
 The C++ tests build a small PROS project that logs with vexsim_log, so they need g++."""
 
 import math
+import re
 from pathlib import Path
 from typing import NamedTuple
 
@@ -11,6 +12,8 @@ import numpy as np
 import pytest
 
 from tests.conftest import EXAMPLE_ROBOT, ROOT
+from tests.teamproject import ROBOT as TEAM_ROBOT
+from tests.teamproject import write_team_project
 from vexsim.algorithms.localization.base import Pose
 from vexsim.app.runspec import RunSpec
 from vexsim.bridge.logger import add_logger, logger_files
@@ -62,6 +65,7 @@ void autonomous() {
 	if (std::getenv("KEEP_GOING")) {
 		while (true) pros::delay(10);  // a routine that runs past its period
 	}
+	if (std::getenv("NO_STOP")) return;  // the log left running, as autonomous ends
 	std::printf("rows: %d\n", vexsim_log::stop());
 	std::ofstream("/usd/stream.txt") << "from a C++ stream\n";
 	if (std::FILE* file = std::fopen("/usd/c.txt", "w")) {
@@ -253,6 +257,56 @@ def test_without_a_card_the_log_goes_to_the_terminal(logging_project):
     assert logs[0].marks == [(500.0, "half way")]
 
 
+def test_a_log_still_running_when_the_run_ends_is_saved_then(logging_project, tmp_path):
+    # autonomous() returns with its log running, and the run ends with it, before anything
+    # would end autonomous on a field: the log is saved as vexsim stops the program, every row
+    # of it, as stop() saves it
+    stopped, running = tmp_path / "stopped", tmp_path / "running"
+    run(logging_project, VEXSIM_SD_DIR=stopped)
+    lines, _ = run(logging_project, VEXSIM_SD_DIR=running, NO_STOP=1)
+    assert sorted(p.name for p in running.iterdir()) == [
+        "vexsim_0001_left_40.csv", "vexsim_count.txt",
+    ]  # fmt: skip
+    log = running / "vexsim_0001_left_40.csv"
+    assert log.read_bytes() == (stopped / "vexsim_0001_left_40.csv").read_bytes()
+    assert lines[-1].endswith("] vexsim_log: saved 101 rows to /usd/vexsim_0001_left_40.csv")
+
+
+def test_a_log_the_code_stops_is_saved_once(logging_project, tmp_path):
+    # (nothing is left running as vexsim stops the program, so nothing more is saved)
+    sd = tmp_path / "sd"
+    lines, _ = run(logging_project, VEXSIM_SD_DIR=sd)
+    assert [p.name for p in sd.glob("vexsim_*.csv")] == ["vexsim_0001_left_40.csv"]
+    assert (sd / "vexsim_count.txt").read_text().strip() == "1"
+    assert [line.partition("] ")[2] for line in lines if "vexsim_log:" in line] == [
+        "vexsim_log: saved 101 rows to /usd/vexsim_0001_left_40.csv"
+    ]
+
+
+def test_asking_a_program_for_its_settings_leaves_no_log_on_its_card(
+    logging_project, in_cache, tmp_path
+):
+    # the app's run that only asks a program what it reads (app/settings.py: until a moment of
+    # autonomous, where this one starts its log) keeps nothing of it
+    from vexsim.app.settings import find_settings
+
+    card = tmp_path / "card"
+    spec = RunSpec(robot=str(EXAMPLE_ROBOT), program=str(logging_project.project), sd=str(card))
+    with in_cache():
+        assert find_settings(spec, executable=str(logging_project.executable)) == []
+    assert list(card.iterdir()) == []
+
+
+def test_without_a_card_a_log_still_running_when_the_run_ends_goes_to_the_terminal(
+    logging_project,
+):
+    # printed whole as the program stops (the console's last lines), with nothing to wait for
+    lines, _ = run(logging_project, NO_STOP=1)
+    logs = RobotLog.parse_all("\n".join(lines))
+    assert len(logs) == 1 and len(logs[0]) == 101 and logs[0].marks == [(500.0, "half way")]
+    assert lines[-1].endswith(f"] {END}")
+
+
 # --- the command line --------------------------------------------------------------------
 
 
@@ -290,3 +344,28 @@ def test_the_cli_runs_a_program_with_its_card(logging_project, in_cache, tmp_pat
         args = ["run", str(EXAMPLE_ROBOT), "--program", str(logging_project.project), "--headless"]
         assert main([*args, "--sd", str(sd)]) == 0
     assert RobotLog.read(sd / "vexsim_0001_left_40.csv").info["name"] == "Left 40"
+
+
+def test_a_routines_log_its_code_never_stops_is_saved_as_the_run_ends(
+    lemlib_build, in_cache, tmp_path, capsys
+):
+    """A team's routine whose log is left running (tests/teamproject.py, without its stop()):
+    `vexsim run --routine left40 --headless --sd` ends as autonomous() returns, and the log is
+    saved then, every row up to that moment, named as the logger names it."""
+    project = write_team_project(tmp_path / "team")
+    main_cpp = project / "src" / "main.cpp"
+    text = main_cpp.read_text(encoding="utf-8")
+    left = text.replace("    vexsim_log::stop();  // saves the routine's log\n", "")
+    assert "vexsim_log::stop" not in left
+    main_cpp.write_text(left, encoding="utf-8", newline="\n")
+    lemlib_build(project)
+    card = tmp_path / "card"
+    args = ["run", str(TEAM_ROBOT), "--program", str(project), "--routine", "left40"]
+    with in_cache():
+        assert main([*args, "--headless", "--sd", str(card)]) == 0
+    out = capsys.readouterr().out
+    log = RobotLog.read(card / "vexsim_0001_left_40.csv")
+    took = float(re.search(r"autonomous took ([\d.]+) s", out).group(1))
+    assert log.info["name"] == "Left 40" and set(np.diff(log.time_ms)) == {10}  # every 10 ms
+    assert log.time_ms[0] == 0 and log.time_ms[-1] == pytest.approx(took * 1000, abs=15)
+    assert f"vexsim_log: saved {len(log)} rows to /usd/vexsim_0001_left_40.csv" in out

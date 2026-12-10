@@ -32,11 +32,17 @@ extern "C" int vexsim_drawing(void);
 extern "C" void vexsim_motion(const char* event);
 extern "C" int vexsim_run_route(void);
 extern "C" void vexsim_setting(const char* line);
+// vexsim's logger's (vexsim_log.cpp): `run` runs when vexsim stops the program, its run over
+// (nothing does on the robot), before the process ends. It runs outside any task, at the moment
+// the run ended: time doesn't move on, so nothing can wait, but the tasks it wakes run until
+// each waits again.
+extern "C" void vexsim_at_stop(void (*run)(void));
 
 // What this vexsim has beyond its first sim.hpp, for code that builds with older ones too
 #define VEXSIM_ROUTES 1      // vexsim::run_route()
 #define VEXSIM_SETTINGS 1    // vexsim::setting()
 #define VEXSIM_SENSOR_USE 1  // vexsim::sensor_use()
+#define VEXSIM_AT_STOP 1     // vexsim_at_stop(), for vexsim's logger
 
 namespace vexsim {
 

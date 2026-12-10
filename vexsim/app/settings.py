@@ -55,7 +55,7 @@ def find_settings(
             with contextlib.suppress(Exception):
                 sim.run_for(AFTER_S)
     finally:
-        sim.close()
+        sim.close(at_stop=False)  # (nor a log its code started, saved on the run's card)
     rows = sim.settings.rows()
     remember(program, rows)  # (none at all is an answer too: it says it reads none)
     return rows
