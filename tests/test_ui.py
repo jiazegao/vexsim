@@ -240,6 +240,34 @@ def test_a_project_opened_as_the_workspace_lists_what_it_keeps_beside_its_code(t
         assert [(i.path, i.libraries) for i in listed] == [(".", ())], odd
 
 
+def test_a_checkout_of_vexsim_leaves_its_own_projects_out(tmp_path, monkeypatch):
+    """vexsim's repository opened as a workspace: the PROS projects in its package (vexsim
+    bench's motions) and in its tests (the test suite's programs) aren't a team's to run, so the
+    list leaves those two folders out, and a change in them doesn't make it scan again; its
+    examples are listed. VEXSIM_LIST_OWN=1 lists them (vexsim's own browser tests pick one). In
+    a folder that isn't vexsim's, folders of those names are listed as any other."""
+    project = ROOT / "examples" / "pros_projects" / "minimal_pros4"
+    for place in ("vexsim/bridge/cpp/bench_motions", "tests/cpp/bridge_test", "examples/mine"):
+        shutil.copytree(project, tmp_path / place)
+    (tmp_path / "vexsim" / "__init__.py").write_text("")
+    (tmp_path / "pyproject.toml").write_text('[project]\nname = "vexsim"\nversion = "1"\n')
+    monkeypatch.delenv("VEXSIM_LIST_OWN", raising=False)
+
+    def projects() -> list[str]:
+        return sorted(i.path for i in Workspace(tmp_path).scan(fresh=True) if i.kind == "project")
+
+    assert projects() == ["examples/mine"]
+    before = Workspace(tmp_path).stamp().digest
+    (tmp_path / "tests" / "robot.yaml").write_text("version: 1\n")
+    assert Workspace(tmp_path).stamp().digest == before
+    monkeypatch.setenv("VEXSIM_LIST_OWN", "1")
+    own = ["tests/cpp/bridge_test", "vexsim/bridge/cpp/bench_motions"]
+    assert projects() == ["examples/mine", *own]
+    monkeypatch.delenv("VEXSIM_LIST_OWN")
+    (tmp_path / "pyproject.toml").write_text('[project]\nname = "team-robot"\n')  # not vexsim
+    assert len(projects()) == 3
+
+
 def test_a_run_tells_how_its_motions_went_as_it_makes_them_and_its_record_keeps_them(build):
     """The Simulate page's Motions tab: a live run says how its routine goes whenever a motion
     or a period starts or ends (a ``motions`` message, which a viewer who joins late gets
