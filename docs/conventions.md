@@ -110,14 +110,16 @@ A field config lists game elements under `elements:`. See `examples/fields/pract
 elements:
   - {type: obstacle, name: barrier, shape: rect, pos_in: [0, 0], size_in: [48, 3], heading_deg: 0}
   - {type: obstacle, name: goal, shape: circle, pos_in: [-48, 48], diameter_in: 10, color: "#d33f49"}
+  - {type: obstacle, name: tube, shape: polygon, pos_in: [68.33, 58.76], points_in: [[1.87, -2.12], [1.87, 2.12], [-1.23, 1.35], [-1.23, -1.35]], bottom_in: 3.4, height_in: 14.7}
   - {type: piece, name: ball, pos_in: [-24, 24], diameter_in: 7, mass_kg: 0.25, friction: 0.4, restitution: 0.3}
 ```
 
-- `pos_in` is the center, in the field frame. A rect's `size_in` is its length (along `heading_deg`) by its width.
+- `pos_in` is the center, in the field frame. A rect's `size_in` is its length (along `heading_deg`) by its width. A polygon's `points_in` are its corners, x and y from `pos_in`, in order either way round, turned by `heading_deg` about `pos_in`; the shape must be convex.
 - Pieces are discs: give a ring or cylinder its outer diameter. `friction` is the ground friction coefficient (default 0.4); `restitution` is how much of its speed it keeps bouncing off something (default 0.3).
-- An obstacle's `height_in` is its top above the floor. Distance sensors whose beam is higher see over it; without it, the obstacle is taller than any sensor.
+- An obstacle's `height_in` is its top above the floor. Distance sensors whose beam is higher see over it; without it, the obstacle is taller than any sensor. Its `bottom_in` (default 0) is where it starts: a beam lower than that passes under it. Collisions don't look at either: the robot and pieces meet obstacles in plan.
+- Obstacles the robot code changes (`changes: true`, `vexsim::set_element(name, present)`) by one name change together, every part of a real object at once; they start alike (`present`), and no obstacle that stays shares their name.
 - `solid: false` marks an obstacle low enough to drive over (a goal base the robot straddles, say): robots and pieces pass over it, and only sensors see it.
-- `color` (`"#rrggbb"`) is only for the viewer. The viewer draws elements that aren't solid as outlines.
+- `color` (`"#rrggbb"`) is only for the viewer. The viewer draws the field as seen from above, taller parts over lower ones, and elements that aren't solid faint, with a dashed edge.
 - Validation: elements must be inside the walls; a piece that starts overlapping a wall, a solid obstacle or another piece gets a warning.
 
 ## Time
