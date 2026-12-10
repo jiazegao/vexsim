@@ -5,7 +5,7 @@ import { api } from "../api";
 import { spanRange } from "../configdoc";
 import { saveFile } from "../host";
 import { isActive, useJob } from "../jobs";
-import type { FblibApiInfo, NotRouteFunctionInfo, RouteCheck, RouteDriveInfo, RouteEdit, RouteFile, RouteFunctionInfo, RouteParamInfo, RouteRun, RoutesExport, RouteStepData, TextSpan, WorkspaceInfo } from "../protocol";
+import type { FblibApiInfo, NotRouteFunctionInfo, RouteCheck, RouteData, RouteDriveInfo, RouteEdit, RouteFile, RouteFunctionInfo, RouteParamInfo, RouteRun, RoutesExport, RouteStepData, TextSpan, WorkspaceInfo } from "../protocol";
 import type { Dragged, LemPose, Library, Motion, Planned, Point, StepValue } from "../route";
 import { ahead, bearing, copiedSteps, copySteps, describe, dropEdit, infoOf, isOwn, LIBRARY_TITLE, motionInfo, newStep, optionDefault, plan, pointsOf, relativePath, stepValue, withDrag } from "../route";
 import { callDropEdits, callTargets, drawnAs, drawnRoute, motionOf, motionsOf, motionTitle, newRoutineStep, routineDropEdit, routineKey, routineStepOptions, routineStepValue, splitKey, withCallDrag } from "../routine";
@@ -80,6 +80,8 @@ export function RouteEditor(props: {
   const routineRef = useRef(routineOf);
   routineRef.current = routineOf;
   const [file, setFile] = useState<RouteFile | null>(null);
+  const fileRef = useRef(file); // for a queued change, when it's made
+  fileRef.current = file;
   const [loadError, setLoadError] = useState<string | null>(null);
   const [text, setText] = useState("");
   const [saved, setSaved] = useState<{ text: string; version: string } | null>(null);
@@ -103,7 +105,14 @@ export function RouteEditor(props: {
   const editor = useRef<YamlEditorHandle>(null);
   const textRef = useRef(text);
   textRef.current = text;
-  const queue = useRef<Promise<unknown>>(Promise.resolve()); // changes, one after another
+  // changes, one after another, the first once the file is open: one made while it's opening
+  // (a paste) is made then, on the file as it was read
+  const [opening] = useState(() => {
+    let end = () => {};
+    const over = new Promise<void>((resolve) => (end = resolve));
+    return { over, end };
+  });
+  const queue = useRef<Promise<unknown>>(opening.over);
   const runFor = useRef<string | null>(null);
   const pathRef = useRef(path);
   pathRef.current = path;
@@ -138,6 +147,11 @@ export function RouteEditor(props: {
   useEffect(() => {
     load();
   }, [load]);
+  // read and drawn (the YAML view a change writes into is there), or it couldn't be read: the
+  // changes waiting for it go ahead (on a file that didn't open, each is refused, saying why)
+  useEffect(() => {
+    if (file || loadError) opening.end();
+  }, [file, loadError, opening]);
 
   // checked as it's typed
   useEffect(() => {
@@ -242,21 +256,28 @@ export function RouteEditor(props: {
   }, [selected, steps.length]);
 
   /** A change the server writes into the text: made after the ones before it, on the text
-   * they left. Rejects, having said why, if it can't be made. `done`: what the notice says
-   * after (worked out from the check before and after it, where it's a function). */
-  const change = (edits: RouteEdit[], done: string | null | ((before: RouteCheck | null, after: RouteCheck) => string | null) = null): Promise<void> => {
+   * they left (the first once the file is open). `edits` may be worked out then, from the route
+   * as they left it (null where that text doesn't read, or isn't checked yet). Rejects, having
+   * said why, if it can't be made. `done`: what the notice says after (worked out from the
+   * check before and after it, where it's a function). */
+  const change = (
+    edits: RouteEdit[] | ((now: RouteData | null) => RouteEdit[]),
+    done: string | null | ((before: RouteCheck | null, after: RouteCheck) => string | null) = null,
+  ): Promise<void> => {
     const made = queue.current.then(async () => {
-      if (!file) throw new Error("not loaded");
       try {
+        // (read now: the render that made this change may have been before the file was open)
+        if (!fileRef.current) throw new Error(`${pathRef.current} didn't open, so the change made while it was opening wasn't made.`);
         const base = textRef.current;
-        const before = checkRef.current;
-        const patched = await api.patchRoute(filePath, base, edits, routineRef.current);
+        const before = checkRef.current?.text === base ? checkRef.current.result : null;
+        const writing = typeof edits === "function" ? edits(before?.route ?? null) : edits;
+        const patched = await api.patchRoute(filePath, base, writing, routineRef.current);
         if (textRef.current !== base) throw new Error("The text changed while that was being written: make the change again.");
         textRef.current = patched.text;
         editor.current?.replace(patched.text);
         setText(patched.text);
         take(patched.text, patched.check);
-        const said = typeof done === "function" ? done(before?.text === base ? before.result : null, patched.check) : done;
+        const said = typeof done === "function" ? done(before, patched.check) : done;
         setNotice(said ? { bad: false, text: said } : null);
       } catch (error) {
         setNotice({ bad: true, text: (error as Error).message });
@@ -280,6 +301,19 @@ export function RouteEditor(props: {
     change(edits, `Wrote the fitted drive model into its drive: section (${keys}): look it over, then save (Undo takes it out).`).catch(() => {});
   });
 
+  /** One number of a routine's start: on its own where a setPose of numbers starts it, else the
+   * whole start, a setPose of its own first in it. Which is worked out when the change is made,
+   * so a number changed just after another (before its setPose is written) doesn't put the other
+   * back. */
+  const setRoutineStart = (i: number, value: number) =>
+    change((now) => {
+      const read = now ?? route;
+      if (!read || read.start_written) return [{ op: "set", location: `start[${i}]`, value }];
+      const whole = [...read.start];
+      whole[i] = value;
+      return [{ op: "set", location: "start", value: whole }];
+    }).catch(() => {});
+
   /** An option back to its library's default: taken out (if it's written). */
   const unset = (index: number, key: string) => {
     if (!(key in (steps[index]?.options ?? {})) && !(key in (steps[index]?.args ?? {}))) return;
@@ -288,23 +322,37 @@ export function RouteEditor(props: {
 
   // --- steps --------------------------------------------------------------------------------
 
-  /** Where the robot is before step `index`, as planned. */
-  const before = (index: number): LemPose => (index === 0 || !planned[index - 1] ? (route?.start ?? [0, 0, 0]) : planned[index - 1].pose);
-  const insert = (value: StepValue, at: number, done: string) =>
-    change([{ op: "insert", location: `steps[${at}]`, value }], done)
-      .then(() => setSelected(at))
-      .catch(() => {});
-  const afterSelected = () => (selected === null ? steps.length : selected + 1);
+  /** Where the robot is before step `index` (null: after the last), as planned. */
+  const before = (index: number | null): LemPose => {
+    const at = index ?? steps.length;
+    return at === 0 || !planned[at - 1] ? (route?.start ?? [0, 0, 0]) : planned[at - 1].pose;
+  };
+  /** A step put in as step `at`, and selected; with `at` null, after the last as the route is
+   * when it's put in (after the changes ahead of it, or once it's open), so two added at once
+   * go in the order they were added. `done`: the notice, from its number; `also`: edits made
+   * before it, in the same change. */
+  const insert = (value: StepValue, at: number | null, done: (number: number) => string, also: RouteEdit[] = []) => {
+    let place = at ?? steps.length;
+    return change(
+      (now) => {
+        if (at === null && now) place = now.steps.length;
+        return [...also, { op: "insert", location: `steps[${place}]`, value }];
+      },
+      () => done(place + 1),
+    ).then(() => setSelected(place));
+  };
+  /** Where a step added now goes: after the selected one, or (null) after the last. */
+  const afterSelected = () => (selected === null ? null : selected + 1);
   const addKind = (kind: string, fn?: RouteFunctionInfo) => {
     const at = afterSelected();
     if (isRoutine) {
       const value = newRoutineStep(kind, before(at), fblib, fn, undefined, track);
       const title = kind === "call" && fn ? `${fn.name}()` : (motionOf(fblib, kind) ? motionTitle(kind) : kind).toLowerCase();
-      if (value) insert(value, at, `Added step ${at + 1}: ${title}.`);
+      if (value) insert(value, at, (n) => `Added step ${n}: ${title}.`).catch(() => {});
       return;
     }
     const step = newStep(kind, before(at), fn, undefined, drive, track, library);
-    insert(stepValue(step), at, `Added step ${at + 1}: ${describe(step)}.`);
+    insert(stepValue(step), at, (n) => `Added step ${n}: ${describe(step)}.`).catch(() => {});
   };
   /** A step picked in "Add a step": a function from a header the route doesn't list yet
    * lists the header too, in the same change (once, though the list it was picked from is a
@@ -320,13 +368,8 @@ export function RouteEditor(props: {
     if (add) headersAdding.current.add(header);
     const at = afterSelected();
     const step = newStep("call", before(at), option.fn, undefined, null, track, library);
-    const edits: RouteEdit[] = [
-      ...(add ? [{ op: "add" as const, location: "functions", value: header }] : []),
-      { op: "insert", location: `steps[${at}]`, value: stepValue(step) },
-    ];
-    change(edits, `Added step ${at + 1}: ${describe(step)}${add ? `, and ${header} to the route's functions` : ""}.`)
-      .then(() => setSelected(at))
-      .catch(() => add && headersAdding.current.delete(header));
+    const also: RouteEdit[] = add ? [{ op: "add", location: "functions", value: header }] : [];
+    insert(stepValue(step), at, (n) => `Added step ${n}: ${describe(step)}${add ? `, and ${header} to the route's functions` : ""}.`, also).catch(() => add && headersAdding.current.delete(header));
   };
   const addAt = (kind: string, point: Point) => {
     const at = afterSelected();
@@ -339,7 +382,7 @@ export function RouteEditor(props: {
       // (a path: through the point halfway there, to the point)
       const target = motion?.shape === "path" ? [round((from[0] + point[0]) / 2), round((from[1] + point[1]) / 2), point[0], point[1]] : [point[0], point[1], ...third];
       const value = newRoutineStep(kind, from, fblib, undefined, target, track);
-      if (value) insert(value, at, `Added step ${at + 1}: ${motionTitle(kind).toLowerCase()}.`);
+      if (value) insert(value, at, (n) => `Added step ${n}: ${motionTitle(kind).toLowerCase()}.`).catch(() => {});
       return;
     }
     // a pose faces the way there; FBLib's arc bends round a circle as wide as it is far
@@ -347,13 +390,13 @@ export function RouteEditor(props: {
     const far = Math.hypot(point[0] - from[0], point[1] - from[1]);
     const third = shape === "pose" ? [Math.round(bearing([from[0], from[1]], point))] : shape === "arc_to" ? [-Math.max(6, Math.round(far))] : [];
     const step = newStep(kind, from, undefined, [point[0], point[1], ...third], drive, track, library);
-    insert(stepValue(step), at, `Added step ${at + 1}: ${describe(step)}.`);
+    insert(stepValue(step), at, (n) => `Added step ${n}: ${describe(step)}.`).catch(() => {});
   };
   const remove = (index: number) =>
     change([{ op: "remove", location: `steps[${index}]` }], `Took step ${index + 1} out (Undo brings it back).`)
       .then(() => setSelected(steps.length > 1 ? Math.min(index, steps.length - 2) : null))
       .catch(() => {});
-  const duplicate = (index: number) => insert((isRoutine ? routineStepValue : stepValue)(steps[index]), index + 1, `Step ${index + 2} is a copy of step ${index + 1}.`);
+  const duplicate = (index: number) => insert((isRoutine ? routineStepValue : stepValue)(steps[index]), index + 1, (n) => `Step ${n} is a copy of step ${index + 1}.`).catch(() => {});
   const move = (from: number, to: number) => {
     if (to < 0 || to >= steps.length || from === to) return;
     change([{ op: "move", location: `steps[${from}]`, value: to }], `Moved step ${from + 1} to ${to + 1}.`)
@@ -368,8 +411,7 @@ export function RouteEditor(props: {
   const paste = () => {
     const copied = copiedSteps();
     if (!copied?.length) return setNotice({ bad: false, text: "Nothing's copied yet: select a step and press Ctrl+C." });
-    const at = afterSelected();
-    insert(copied[0], at, `Pasted it as step ${at + 1}.`);
+    insert(copied[0], afterSelected(), (n) => `Pasted it as step ${n}.`).catch(() => {});
   };
   const dropped = (d: Dragged) => {
     if (!route || !base) return;
@@ -506,6 +548,11 @@ export function RouteEditor(props: {
             Close
           </button>
         </div>
+        {notice && (
+          <div className={`editor-notice small${notice.bad ? " bad" : ""}`} role="status" data-testid="route-notice">
+            {notice.text}
+          </div>
+        )}
       </section>
     );
   }
@@ -619,7 +666,7 @@ export function RouteEditor(props: {
             ) : (
               <fieldset disabled={stale && current}>
                 {isRoutine ? (
-                  <RoutineHead check={shown!} file={filePath} start={runStart} onSet={(location, value) => set(location, value)} />
+                  <RoutineHead check={shown!} file={filePath} start={runStart} onSet={(location, value) => set(location, value)} onStart={setRoutineStart} />
                 ) : (
                   <RouteHead
                     path={path}
@@ -1498,19 +1545,19 @@ function CallForm(props: {
 
 /** An FBLib routine's own settings: its name (its registration's), its start (its setPose),
  * and where it's run: the run bar's robot and field. */
-function RoutineHead(props: { check: RouteCheck; file: string; start: [number, number, number] | null; onSet: (location: string, value: unknown) => void }) {
+function RoutineHead(props: {
+  check: RouteCheck;
+  file: string;
+  start: [number, number, number] | null;
+  onSet: (location: string, value: unknown) => void;
+  onStart: (index: number, value: number) => void; // one number of its start
+}) {
   const route = props.check.route!;
   const [name, setName] = useState<string | null>(null);
   const start = route.start;
   const from = route.start_from ?? null; // a function it calls first sets its start: not its own to change
   const shown = route.start_written || from !== null;
-  const setStart = (i: number, value: number | null) => {
-    if (value === null || from !== null) return;
-    if (route.start_written) return props.onSet(`start[${i}]`, value);
-    const whole = [...start];
-    whole[i] = value;
-    props.onSet("start", whole); // (a setPose of its own, first in it)
-  };
+  const setStart = (i: number, value: number | null) => value !== null && from === null && props.onStart(i, value);
   // the run's start as LemLib has a pose: theta clockwise from +y
   const run = props.start ? [props.start[0], props.start[1], (((90 - props.start[2]) % 360) + 360) % 360] : null;
   return (
@@ -1606,8 +1653,9 @@ function RoutineStepForm(props: {
             ? codeBox("target", "Points")
             : Array.from({ length: Math.floor(step.target.length / 2) }, (_, p) => (
                 <span key={p} className="design-pair">
-                  <NumberBox value={step.target[2 * p]} label={`Point ${p + 1} x (in)`} onCommit={(v) => v !== null && props.onSet(`${step.kind}[${p}]`, [v, step.target[2 * p + 1]])} />
-                  <NumberBox value={step.target[2 * p + 1]} label={`Point ${p + 1} y (in)`} onCommit={(v) => v !== null && props.onSet(`${step.kind}[${p}]`, [step.target[2 * p], v])} />
+                  {/* each number on its own, so one changed just after the other doesn't put the other back */}
+                  <NumberBox value={step.target[2 * p]} label={`Point ${p + 1} x (in)`} onCommit={(v) => v !== null && props.onSet(`${step.kind}[${p}][0]`, v)} />
+                  <NumberBox value={step.target[2 * p + 1]} label={`Point ${p + 1} y (in)`} onCommit={(v) => v !== null && props.onSet(`${step.kind}[${p}][1]`, v)} />
                 </span>
               ))}
         </Row>

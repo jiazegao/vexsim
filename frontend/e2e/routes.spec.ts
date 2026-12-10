@@ -1,6 +1,6 @@
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { expect, type Locator, type Page, test } from "@playwright/test";
+import { expect, type Locator, type Page, type Route, test } from "@playwright/test";
 import { TOKEN } from "../playwright.config";
 import { makeTeam, removeFolder, stopJobs } from "./fixtures";
 
@@ -44,6 +44,18 @@ async function simulatedFrom(editor: Locator, step: number, x: number, y: number
   return Math.hypot(pose[0] - x, pose[1] - y);
 }
 
+/** The maker's read of the route `path`, as its editor opens, held until the test answers it: let
+ * through, or refused as the server refuses a file it can't open. */
+async function holdRead(page: Page, path: string): Promise<{ release: () => void; refuse: (detail: string) => void }> {
+  let answer: (how: (route: Route) => Promise<void>) => void = () => {};
+  const answered = new Promise<(route: Route) => Promise<void>>((resolve) => (answer = resolve));
+  await page.route((url) => url.pathname === "/api/route" && url.searchParams.get("path") === path, async (route) => (await answered)(route));
+  return {
+    release: () => answer((route) => route.continue()),
+    refuse: (detail) => answer((route) => route.fulfill({ status: 404, contentType: "application/json", body: JSON.stringify({ detail }) })),
+  };
+}
+
 let problems: string[] = []; // the page's errors, which fail the test
 
 test.beforeEach(async ({ page }) => {
@@ -79,7 +91,6 @@ test("builds a route from scratch: a dragged end is planned at once and simulate
     await expect(page.getByTestId(`item-${ROUTE}`)).toContainText("E2E route");
     const steps = editor.locator("[data-testid^='step-'][data-planned]");
     await expect(steps).toHaveCount(0);
-    await expect(editor.getByTestId("route-state")).not.toHaveText(/checking/); // read: a change is made on its text
 
     // where it starts: (-48, 0), between two of the game field's goals, facing +x (LemLib's 90)
     for (const [box, value] of [["x", "-48"], ["y", "0"], ["theta", "90"]]) {
@@ -204,7 +215,6 @@ test("plans a RAMSETE path and an arc whole, shaded by speed: a point dragged, l
     await dialog.getByTestId("new-route-create").click();
     const editor = page.locator('[data-testid="route-editor"]:not([hidden])');
     await expect(editor).toHaveAttribute("data-path", route);
-    await expect(editor.getByTestId("route-state")).not.toHaveText(/checking/); // read: a change is made on its text
     for (const [box, value] of [["x", "-48"], ["y", "0"], ["theta", "90"]]) {
       await editor.getByTestId(`route-start-${box}`).fill(value);
       await editor.getByTestId(`route-start-${box}`).press("Enter");
@@ -564,6 +574,60 @@ test("renames a routine in the maker: its tab, the address and opening it again 
   }
 });
 
+/** STAND_IN with a path motion of FBLib's (moveThrough, through its `points`), and its routine
+ * with no start of its own (no setPose of numbers, nor a function it calls first that sets one),
+ * going through two points. */
+const THROUGH: Record<string, string> = {
+  ...STAND_IN,
+  "include/FBLib/Chassis.hpp": STAND_IN["include/FBLib/Chassis.hpp"]
+    .replace("#pragma once\n", "#pragma once\n#include <vector>\n")
+    .replace("    void setPose(", "    MotionResult moveThrough(const std::vector<Pose>& points, float timeout = 0, const RAMSETEParams& params = {}, bool async = false);\n    void setPose("),
+  "include/FBLib/Movement_Control/Motions.hpp": STAND_IN["include/FBLib/Movement_Control/Motions.hpp"].replace("}  // namespace FBLIB", "struct RAMSETEParams {\n    float bBar{2.0f};\n};\n}  // namespace FBLIB"),
+  "src/robot/autons.cpp": STAND_IN["src/robot/autons.cpp"].replace("    startRight();\n    chassis.moveToPoint(-35.0f, 14.0f, 2000);\n", "    chassis.moveThrough({{-40.0f, 10.0f}, {-30.0f, 20.0f}}, 2000);\n"),
+};
+
+test("a routine's start and a path's point, one number written just after the other: both are kept", async ({ page }) => {
+  const project = "examples/pros_projects/e2e_routine_numbers"; // made, then deleted
+  const folder = resolve(WORKSPACE, project);
+  for (const [file, text] of Object.entries(THROUGH)) {
+    mkdirSync(resolve(folder, file, ".."), { recursive: true });
+    writeFileSync(resolve(folder, file), text);
+  }
+  const autons = `${project}/src/robot/autons.cpp`;
+  const item = `${autons}#routine=Right side`;
+  try {
+    await expect(page.getByTestId(`item-${item}`)).toHaveCount(1, { timeout: 15_000 });
+    await page.getByTestId(`menu-${item}`).click();
+    await page.getByTestId(`edit-${item}`).click();
+    const editor = page.locator('[data-testid="route-editor"]:not([hidden])');
+    await expect(editor).toHaveAttribute("data-path", item);
+    // no start of its own: x, then y before x's setPose is written, make one setPose with both
+    await expect(editor.getByTestId("routine-no-start")).toBeVisible();
+    for (const [box, value] of [["x", "-57"], ["y", "6.75"]]) {
+      await editor.getByTestId(`route-start-${box}`).fill(value);
+      await editor.getByTestId(`route-start-${box}`).press("Enter");
+    }
+    await expect(editor.getByTestId("route-start-y")).toHaveValue("6.75"); // (written last)
+    await expect(editor.getByTestId("route-start-x")).toHaveValue("-57");
+    // its path's first point: x, then y before x is written
+    await editor.getByTestId("step-0").locator(".design-item-head").click();
+    const point = (axis: string) => editor.getByTestId("step-form-0").getByLabel(`Point 1 ${axis} (in)`, { exact: true });
+    for (const [axis, value] of [["x", "-41"], ["y", "12"]]) {
+      await point(axis).fill(value);
+      await point(axis).press("Enter");
+    }
+    await expect(point("y")).toHaveValue("12");
+    await expect(point("x")).toHaveValue("-41");
+    await editor.getByTestId("save-route").click();
+    await expect(editor.getByTestId("route-notice")).toContainText("Saved");
+    const saved = readFileSync(resolve(WORKSPACE, autons), "utf-8");
+    expect(saved).toContain("    chassis.setPose({-57.0f, 6.75f, vexToStdRad(0.0f)});\n");
+    expect(saved).toContain("    chassis.moveThrough({{-41.0f, 12.0f}, {-30.0f, 20.0f}}, 2000);\n");
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
 test("finds a step by typing: a function from a header the route doesn't list adds the header too", async ({ page }) => {
   const route = `${PROJECT}/routes/e2e_search.yaml`; // made, then deleted
   try {
@@ -606,6 +670,78 @@ test("finds a step by typing: a function from a header the route doesn't list ad
   } finally {
     const file = resolve(WORKSPACE, route);
     if (existsSync(file)) rmSync(file);
+  }
+});
+
+test("a step pasted while a route opens is pasted once it's open, after its steps; one that can't open says it wasn't", async ({ page }) => {
+  const from = `${PROJECT}/routes/left_start.yaml`;
+  const made = `${PROJECT}/routes/e2e_paste.yaml`; // made, then deleted
+  const lost = `${PROJECT}/routes/e2e_lost.yaml`; // made, then deleted: its file isn't let through
+  const editor = page.locator('[data-testid="route-editor"]:not([hidden])');
+  const steps = editor.locator("[data-testid^='step-'][data-planned]");
+  /** New route…, in the team's project: it opens in the maker. */
+  const newRoute = async (name: string, path: string) => {
+    await page.getByTestId("new-route").click();
+    const dialog = page.getByTestId("new-route-dialog");
+    await dialog.getByTestId("new-route-name").fill(name);
+    await dialog.getByTestId("new-route-project").selectOption(PROJECT);
+    await dialog.getByTestId("new-route-robot").selectOption(ROBOT);
+    await expect(dialog.getByTestId("new-route-path")).toHaveText(path);
+    await dialog.getByTestId("new-route-create").click();
+  };
+  /** Ctrl+V in the maker, its route opening still. */
+  const pasteWhileOpening = async (path: string) => {
+    const opening = page.getByLabel(`Editing ${path}`, { exact: true });
+    await expect(opening.getByText("opening…", { exact: true })).toBeVisible();
+    await opening.getByTestId("view-steps").focus();
+    await page.keyboard.press("Control+v");
+  };
+  try {
+    // the team's route's third step copied (a move to (14, 0)), and its tab closed
+    await page.getByTestId(`item-${from}`).click({ button: "right" });
+    await page.getByTestId(`edit-${from}`).click();
+    await expect(editor).toHaveAttribute("data-path", from);
+    await editor.getByTestId("step-2").locator(".design-item-head").click();
+    await editor.getByTestId("view-steps").focus();
+    await page.keyboard.press("Control+c");
+    await expect(editor.getByTestId("route-notice")).toHaveText(/^Copied step 3:/);
+    await page.getByRole("button", { name: `Close ${from}`, exact: true }).click();
+    await expect(page.getByLabel(`Editing ${from}`, { exact: true })).toHaveCount(0);
+
+    // a new route, pasted into before its file is read: pasted once it is
+    let read = await holdRead(page, made);
+    await newRoute("E2E paste", made);
+    await pasteWhileOpening(made);
+    read.release();
+    await expect(editor).toHaveAttribute("data-path", made);
+    await expect(steps.locator(".step-label")).toHaveText([/^Move to \(14, 0\)/]);
+    await expect(editor.getByTestId("route-notice")).toHaveText("Pasted it as step 1.");
+
+    // the team's route opened again, pasted into the same way: after its six steps (none selected)
+    read = await holdRead(page, from);
+    await page.getByTestId(`item-${from}`).click({ button: "right" });
+    await page.getByTestId(`edit-${from}`).click();
+    await pasteWhileOpening(from);
+    read.release();
+    await expect(editor).toHaveAttribute("data-path", from);
+    await expect(steps).toHaveCount(7);
+    await expect(steps.nth(6).locator(".step-label")).toHaveText(/^Move to \(14, 0\)/);
+    await expect(editor.getByTestId("route-notice")).toHaveText("Pasted it as step 7.");
+
+    // one whose file can't be read: the paste made while it was opening says it wasn't made
+    read = await holdRead(page, lost);
+    await newRoute("E2E lost", lost);
+    await pasteWhileOpening(lost);
+    read.refuse("it's gone");
+    const failed = page.getByLabel(`Editing ${lost}`, { exact: true });
+    await expect(failed.getByRole("alert")).toContainText(`Can't open ${lost}: it's gone`);
+    await expect(failed.getByTestId("route-notice")).toHaveText(`${lost} didn't open, so the change made while it was opening wasn't made.`);
+    problems = problems.filter((problem) => !/^Failed to load resource: .* 404 /.test(problem)); // (the read refused, as the page logs it)
+  } finally {
+    for (const path of [made, lost]) {
+      const file = resolve(WORKSPACE, path);
+      if (existsSync(file)) rmSync(file);
+    }
   }
 });
 

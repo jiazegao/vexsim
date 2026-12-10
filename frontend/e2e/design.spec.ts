@@ -2,7 +2,7 @@ import { readFileSync, rmSync } from "node:fs";
 import { resolve } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import { TOKEN } from "../playwright.config";
-import { removeFolder, sixBarCad, writeWorkspaceFile } from "./fixtures";
+import { leaveAsAnswered, removeFolder, sixBarCad, writeWorkspaceFile } from "./fixtures";
 
 const WORKSPACE = resolve(import.meta.dirname, "../..");
 const MADE = "examples/robots/designed_bot.yaml"; // beside the other robots; taken away after
@@ -224,14 +224,10 @@ test("a distance sensor's readings besides the field: its bias, glancing walls, 
   await expect(occluder.getByLabel("Occluder 1 object size (smallest, largest)")).toHaveValue("10, 12");
   await expect(occluder.getByLabel("Occluder 1 confidence")).toHaveValue("11");
 
-  const commit = async (label: string, text: string, writes = false) => {
+  const commit = async (label: string, text: string) => {
     const box = model.getByLabel(label, { exact: true });
     await box.fill(text);
-    // a change the page writes is in before the next box is touched (leaving this one before its
-    // first write is back commits it a second time, which the server refuses)
-    const written = writes ? page.waitForResponse((r) => r.url().endsWith("/api/config/patch")) : null;
     await box.press("Enter");
-    await written;
   };
   // what isn't right says why, and writes nothing
   await commit("Distance sensor scale", "0.6");
@@ -239,14 +235,14 @@ test("a distance sensor's readings besides the field: its bias, glancing walls, 
   await commit("Occlusion reads this fraction of the distance (lowest, highest)", "0.9, 0.2");
   await expect(page.getByTestId("config-notice")).toHaveText("An occlusion's fractions: the lowest first.");
   // its offset gone (0: none), glancing walls never short (blank), a longer episode, the claw too
-  await commit("Distance sensor offset (in)", "0", true);
+  await commit("Distance sensor offset (in)", "0");
   await expect(model.getByLabel("Distance sensor offset (in)")).toHaveValue("0");
-  await commit("Distance sensor glancing walls read short (two chances, 0 to 1)", "", true);
+  await commit("Distance sensor glancing walls read short (two chances, 0 to 1)", "");
   await expect(model.getByLabel("Distance sensor glancing walls read short (two chances, 0 to 1)")).toHaveValue("");
-  await commit("Occlusion episode length (samples)", "40", true);
+  await commit("Occlusion episode length (samples)", "40");
   await occluder.getByTestId("occluder-0-and").click(); // and while the next mechanism (the front intake) is in a range
   await expect(occluder.getByLabel("Occluder 1 front_intake range (degrees, lowest, highest)")).toHaveValue("0, 90");
-  await commit("Occluder 1 confidence", "", true);
+  await commit("Occluder 1 confidence", "");
   await expect(occluder.getByLabel("Occluder 1 confidence")).toHaveValue("");
   // another occluder, then taken out
   await model.getByTestId("add-occluder").click();
@@ -261,6 +257,32 @@ test("a distance sensor's readings besides the field: its bias, glancing walls, 
   await expect(page.locator(".cm-line", { hasText: "occlusion: {share: 0.12, samples: 40}, size_gain: 1.15, scale: 0.026," })).toHaveCount(1);
   await expect(page.locator(".cm-line", { hasText: "occluders: [{when: {lift: [30, 119], front_intake: [0, 90]}, mm: 140, size: [10, 12]}]}" })).toHaveCount(1);
   expect(readFileSync(resolve(WORKSPACE, path), "utf-8")).toBe(original); // never saved
+});
+
+test("a box left just as its write comes back is written once", async ({ page }) => {
+  await page.getByTestId(`item-${OCCLUDED}`).click({ button: "right" }); // its menu
+  await page.getByTestId(`edit-${OCCLUDED}`).click();
+  await page.getByTestId("view-design").click();
+  const model = page.getByTestId("sensor-2").getByTestId("distance-model");
+  const offset = model.getByLabel("Distance sensor offset (in)", { exact: true });
+  await expect(offset).toHaveValue("-0.65");
+  const written: unknown[] = []; // each write's edits
+  page.on("request", (r) => r.url().endsWith("/api/config/patch") && written.push(r.postDataJSON().edits));
+  // its offset taken out (0: none) with Enter, and the box left as that write's answer comes in,
+  // before the page is drawn with it
+  await leaveAsAnswered(page, "/api/config/patch");
+  await offset.fill("0");
+  await offset.press("Enter");
+  await expect(offset).not.toBeFocused();
+  // then its scale: written after anything else the offset's box wrote
+  const scale = model.getByLabel("Distance sensor scale", { exact: true });
+  const scaled = page.waitForResponse((r) => r.url().endsWith("/api/config/patch") && JSON.stringify(r.request().postDataJSON().edits).includes(".scale"));
+  await scale.fill("0.03");
+  await scale.press("Enter");
+  await scaled;
+  expect(written).toEqual([[{ location: "sensors[2].offset_in", op: "remove" }], [{ location: "sensors[2].scale", op: "set", value: 0.03 }]]);
+  await expect(offset).toHaveValue("0");
+  await expect(page.getByTestId("config-state")).toHaveText("no problems · unsaved changes");
 });
 
 test("overrides the model's numbers and words from the Design view, and says what doesn't make a motor", async ({ page }) => {
