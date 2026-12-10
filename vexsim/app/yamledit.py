@@ -45,7 +45,8 @@ WRAP = 88  # the column a folded paragraph (``description: >``) is wrapped at
 class Change:
     """``set`` a value (a word, a number, a list or a mapping) at ``location``, adding the
     key if it's missing; ``add`` it to the end of the list there (making the list if there's
-    none); ``remove`` the list item or the key there; ``rename`` the key there to it;
+    none); ``remove`` the list item or the key there (a key that isn't there is left out
+    already: nothing changes); ``rename`` the key there to it;
     ``insert`` it as the list item at ``location`` (``steps[2]``: before the item there, and
     the comments just above it); ``move`` the list item there to the place it says (an
     index), its text, comments and all, as it was."""
@@ -107,6 +108,13 @@ def change(text: str, edit: Change) -> str:
     if edit.op == "add":
         return doc.add(found, edit.value, edit.location)
     if found.missing:
+        # a key that isn't there is removed already: removing it again (a second commit of the
+        # same box, say) changes nothing. A list's item that isn't there names a place whose
+        # items have moved, so that's still refused.
+        held = found.chain[-1]
+        if edit.op == "remove" and isinstance(found.missing[0], str):
+            if isinstance(held, MappingNode) or _is_null(held):
+                return text
         raise PatchError(f"{edit.location} isn't in the file")
     if edit.op == "remove":
         return doc.remove(found, path, edit.location)

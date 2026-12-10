@@ -1298,27 +1298,32 @@ export function Entry(props: {
   testid?: string;
 }) {
   const [draft, setDraft] = useState<string | null>(null);
-  const writing = useRef(false);
+  // what's typed and not taken to be written yet: a commit takes it at once, so another one
+  // before the box is drawn again (Enter, then leaving the box just as its write comes back)
+  // finds nothing to write, where the draft it was made with would write it twice
+  const typed = useRef<string | null>(null);
+  const type = (text: string | null) => {
+    typed.current = text;
+    setDraft(text);
+  };
   const commit = async () => {
-    if (draft === null || writing.current) return;
-    const text = draft.trim();
+    const text = typed.current?.trim();
+    if (text === undefined) return;
+    typed.current = null;
     if (text !== props.value.trim()) {
-      writing.current = true;
       try {
         await props.onCommit(text);
       } catch {
         // the editor says why; the box shows the value as it is
-      } finally {
-        writing.current = false;
       }
     }
-    setDraft(null);
+    if (typed.current === null) setDraft(null); // (unless more was typed meanwhile)
   };
   return (
     <input
       className={[props.className, props.numeric && "num", props.wide && "wide"].filter(Boolean).join(" ") || undefined}
       value={draft ?? props.value}
-      onChange={(e) => setDraft(e.target.value)}
+      onChange={(e) => type(e.target.value)}
       onBlur={commit}
       onKeyDown={(e) => {
         if (e.key === "Enter") {
@@ -1326,7 +1331,7 @@ export function Entry(props: {
           commit();
         } else if (e.key === "Escape" && draft !== null) {
           e.preventDefault();
-          setDraft(null);
+          type(null);
         }
       }}
       aria-label={props.label}

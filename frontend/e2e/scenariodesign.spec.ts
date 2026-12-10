@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { TOKEN } from "../playwright.config";
-import { removeFolder, sixBarCad, writeWorkspaceFile } from "./fixtures";
+import { leaveAsAnswered, removeFolder, sixBarCad, writeWorkspaceFile } from "./fixtures";
 
 // A benchmark scenario's Design view: forms beside its YAML, each change written into the text
 // in place (its comments kept), Undo and Redo shared with the text. The examples are opened and
@@ -218,6 +218,25 @@ test("a scenario's Design view writes its forms into the YAML beside them, which
   await expect(editor.getByTestId("scenario-panel")).toHaveCount(0);
   await expect(line(editor, /^name: S-curve under a mid-path shove$/)).toHaveCount(1);
   expect(readFileSync(resolve(WORKSPACE, S_CURVE), "utf-8")).toBe(original); // never saved
+});
+
+test("a description left just as its write comes back is written once", async ({ page }) => {
+  const editor = await design(page, S_CURVE);
+  const written: unknown[] = []; // each write's edits
+  page.on("request", (r) => r.url().endsWith("/api/config/patch") && written.push(r.postDataJSON().edits));
+  // written with Ctrl+Enter, and the box left as that write's answer comes in, before the page is
+  // drawn with it
+  const about = editor.getByTestId("scenario-description");
+  await leaveAsAnswered(page, "/api/config/patch");
+  await about.fill("Follow an S while another robot shoves ours sideways.");
+  await about.press("Control+Enter");
+  await expect(about).not.toBeFocused();
+  // then its name: written after anything else the description's box wrote
+  const named = page.waitForResponse((r) => r.url().endsWith("/api/config/patch") && JSON.stringify(r.request().postDataJSON().edits).includes('"name"'));
+  await put(editor.getByTestId("scenario-name"), "S-curve, shoved harder");
+  await named;
+  expect(written).toEqual([[{ location: "description", op: "set", value: "Follow an S while another robot shoves ours sideways." }], [{ location: "name", op: "set", value: "S-curve, shoved harder" }]]);
+  await expect(line(editor, /^ {2}Follow an S while another robot shoves ours sideways\.$/)).toHaveCount(1);
 });
 
 test("adds and takes away a disturbance, a localizer, a controller and an option", async ({ page }) => {

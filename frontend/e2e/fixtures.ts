@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
-import type { PlaywrightWorkerArgs } from "@playwright/test";
+import type { Page, PlaywrightWorkerArgs } from "@playwright/test";
 import { PORT, TOKEN } from "../playwright.config";
 
 // What some tests make in the workspace (the repository, which the test server opened) and take
@@ -91,4 +91,29 @@ elements:
 /** Team 1239E's six-bar as its CAD has it (examples/robots/1239e_six_bar_cad.yaml), its text. */
 export function sixBarCad(): string {
   return readFileSync(resolve(WORKSPACE, "examples/robots/1239e_six_bar_cad.yaml"), "utf-8");
+}
+
+/** The box the page is typing in is left just as the answer to its next request to `path` (an
+ * API path: /api/config/patch) has been taken in, before the page is drawn again: as a click on
+ * another box can be, as a write comes back. (The page's own steps with the answer each wait a
+ * turn, a microtask; drawing it waits for a task of its own.) */
+export async function leaveAsAnswered(page: Page, path: string): Promise<void> {
+  await page.evaluate((path) => {
+    const fetched = window.fetch;
+    window.fetch = async (...args: Parameters<typeof fetch>) => {
+      const response = await fetched(...args);
+      if (!String(args[0]).endsWith(path)) return response;
+      window.fetch = fetched; // (once)
+      const read = response.json.bind(response);
+      response.json = async () => {
+        const body = await read();
+        void (async () => {
+          for (let turn = 0; turn < 1000; turn++) await null;
+          (document.activeElement as HTMLElement | null)?.blur();
+        })();
+        return body;
+      };
+      return response;
+    };
+  }, path);
 }

@@ -405,27 +405,31 @@ function NumberBox(props: { label: string; value: unknown; rule?: NumberRule; pl
  * Escape. */
 function Paragraph(props: { value: string; label: string; onCommit: (text: string) => Promise<void>; testid?: string }) {
   const [draft, setDraft] = useState<string | null>(null);
-  const writing = useRef(false);
+  // what's typed and not taken to be written yet, as in Entry: a second commit before the box is
+  // drawn again (Ctrl+Enter, then leaving it just as its write comes back) finds nothing to write
+  const typed = useRef<string | null>(null);
+  const type = (text: string | null) => {
+    typed.current = text;
+    setDraft(text);
+  };
   const commit = async () => {
-    if (draft === null || writing.current) return;
-    const text = draft.trim();
+    const text = typed.current?.trim();
+    if (text === undefined) return;
+    typed.current = null;
     if (text !== props.value) {
-      writing.current = true;
       try {
         await props.onCommit(text);
       } catch {
         // the editor says why; the box shows the value as it is
-      } finally {
-        writing.current = false;
       }
     }
-    setDraft(null);
+    if (typed.current === null) setDraft(null); // (unless more was typed meanwhile)
   };
   return (
     <textarea
       rows={3}
       value={draft ?? props.value}
-      onChange={(e) => setDraft(e.target.value)}
+      onChange={(e) => type(e.target.value)}
       onBlur={commit}
       onKeyDown={(e) => {
         if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
@@ -433,7 +437,7 @@ function Paragraph(props: { value: string; label: string; onCommit: (text: strin
           commit();
         } else if (e.key === "Escape" && draft !== null) {
           e.preventDefault();
-          setDraft(null);
+          type(null);
         }
       }}
       aria-label={props.label}
