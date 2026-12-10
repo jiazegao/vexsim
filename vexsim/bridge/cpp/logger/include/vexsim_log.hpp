@@ -3,7 +3,8 @@
 //
 // The same two files (include/vexsim_log.hpp, src/vexsim_log.cpp) work in every PROS 4
 // project, whatever is plugged in: `vexsim logger add PROJECT` copies them in. They use only
-// the PROS 4 C API, so they build with PROS for the robot and run unchanged in vexsim.
+// the PROS 4 C API (and, built by vexsim, its vexsim_at_stop), so they build with PROS for the
+// robot and run unchanged in vexsim.
 //
 //   void initialize() {
 //       vexsim_log::pose("lemlib", [] {
@@ -41,7 +42,9 @@ enum class Sampling {
 
 // Starts a log: finds what is plugged into each port, then samples it all every 10 ms.
 // A log started in autonomous saves itself when autonomous ends, and any log saves itself
-// after 3 minutes (set_limit_s). False if a log is already running.
+// after 3 minutes (set_limit_s); in vexsim, a log still running when the run ends saves itself
+// then (a run of autonomous alone ends as autonomous() returns). False if a log is already
+// running.
 bool start(const char* name = "", Sampling sampling = Sampling::task);
 void sample();  // Sampling::manual: a row, now
 bool running();

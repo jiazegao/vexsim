@@ -390,6 +390,34 @@ def test_what_a_runs_code_writes_to_its_card_is_listed_and_plays(logging_workspa
         assert tape["summary"]["pose"] == "odom" and tape["summary"]["routine"] == "Left 40"
 
 
+def test_a_log_the_code_leaves_running_is_with_the_runs_files_as_it_ends(
+    logging_workspace, monkeypatch, tmp_path
+):
+    """A run in the app keeps its simulation after it ends, for the viewers to look at, but its
+    program stops as the run is recorded: a log its code left running is saved then (vexsim's
+    logger saves it as vexsim stops the program), with the run's files and in its console."""
+    workspace, executable = logging_workspace
+    monkeypatch.setenv("VEXSIM_RUNS_DIR", str(tmp_path / "recorded-runs"))
+    spec = RunSpec(robot="robot.yaml", program="project", env={"NO_STOP": "1"})
+    heard = Recorder()
+    session = Session("s-running", spec, base=workspace, listener=heard)
+    session.start(str(executable))
+    try:
+        session.command({"cmd": "speed", "value": 0})
+        wait_for(lambda: heard.of("recorded"), timeout=60, about=lambda: doing(session))
+        run = heard.of("recorded")[0]["run"]
+        root = runs.runs_root(workspace)
+        listed = runs.list_files(root, run["id"])  # (its session still open)
+        console = runs.read_console(root, run["id"])
+    finally:
+        session.stop()
+    assert [(f["name"], f["detail"]) for f in listed] == [
+        ("sd/vexsim_0001_left_40.csv", "robot log: Left 40"),
+        ("sd/vexsim_count.txt", ""),
+    ]
+    assert console[-1].endswith("] vexsim_log: saved 101 rows to /usd/vexsim_0001_left_40.csv")
+
+
 def test_a_simulated_1239e_runs_mcl_log_plays_on_the_field_and_replays_from_its_run(
     build, monkeypatch, tmp_path
 ):

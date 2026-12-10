@@ -1471,7 +1471,7 @@ vexsim calibrate examples/robots/full_omni_6m.yaml run.txt
 In the app, the same run (the robot `full_omni_6m`, the program `examples/pros_projects/calibration`) has an SD card of its own, so the routine saves its log there instead of printing it: the run's *Files* list `vexsim_0001_calibration.csv`, and its *Quick fit* opens it on the *Calibrate* page with the run's robot picked, for *Fit*.
 
 ### vexsim's logger
-`vexsim logger add MY_PROS_PROJECT` copies two files into a project, `include/vexsim_log.hpp` and `src/vexsim_log.cpp`. They're the same in every project, whatever the robot, and use only the PROS 4 C API, so they build with PROS and run unchanged in vexsim:
+`vexsim logger add MY_PROS_PROJECT` copies two files into a project, `include/vexsim_log.hpp` and `src/vexsim_log.cpp`. They're the same in every project, whatever the robot, and use only the PROS 4 C API (and, built by vexsim, one function of vexsim's, below), so they build with PROS and run unchanged in vexsim:
 ```cpp
 #include "vexsim_log.hpp"
 
@@ -1489,7 +1489,7 @@ void autonomous() {
 }
 ```
 - `start(name)` finds what is plugged into each port and logs all of it every 10 ms, in a task of its own: every motor (position, velocity, current, voltage, temperature, brake mode), rotation sensors, IMUs, distance sensors (with their confidence and the object's size), GPS sensors and the battery. `pose(name, fn)` and `value(name, fn)` add your code's own poses (as LemLib has them) and numbers, `mark(text)` notes a moment, and `info(key, value)` a line at the top of the log.
-- The rows stay in memory while the robot drives, so nothing writes to the card mid-run. `stop()` saves them; a log started in autonomous saves itself when autonomous ends (even if the routine runs past it), and any log after 3 minutes (`set_limit_s`).
+- The rows stay in memory while the robot drives, so nothing writes to the card mid-run. `stop()` saves them; a log started in autonomous saves itself when autonomous ends (even if the routine runs past it), and any log after 3 minutes (`set_limit_s`). In vexsim, a log still running when the run ends saves itself then, with every row up to that moment: a run of autonomous alone ends as `autonomous()` returns, before anything would end the period on a field. (vexsim stops the program as the run ends, and the logger asks it to run its save first: `vexsim_at_stop`, in `vexsim/sim.hpp`.)
 - Logs go to the SD card as `vexsim_0001_left_40.csv`, `vexsim_0002_...` (the number goes up each time; `vexsim_count.txt` keeps it), or without a card to the terminal, framed as above.
 - In vexsim, `vexsim run --sd FOLDER` stands in for the card, so the same code writes the same files there. In the app, every run has a card of its own, and the run's *Files* list them ([section 7](#7-the-browser-app-vexsim-ui)).
 - In the app, the *Calibrate* page's *Autonomous check* tab does what `vexsim logger add` does for the project picked under *The code the robot ran* (*Add vexsim's logger*), says whether its code starts a log, and shows what `src/main.cpp` adds ([section 7](#7-the-browser-app-vexsim-ui)).
