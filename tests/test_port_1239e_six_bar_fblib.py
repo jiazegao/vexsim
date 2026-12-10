@@ -1,5 +1,5 @@
 """Team 1239E's six-bar program on FBLib, from FBLib's six-bar branch with FBLib's support for the
-simulator merged in (its branch claude/six-bar-vexsim): the program builds as the branch has it,
+simulator merged in (its pull request #4): the program builds as the branch has it,
 with no edits of its own; the robot it runs on is the six-bar's; its routines are FBLib's, listed
 by the selector's names, run by the selector or by name step by step, and read by the autonomous
 maker; FBLib reports its pose and motions and says its settings; a benchmark runs FBLib's motion;

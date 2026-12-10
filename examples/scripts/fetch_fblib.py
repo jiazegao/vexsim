@@ -1,15 +1,14 @@
 """Get FBLib (https://github.com/jiazegao/FBLib) at the commit vexsim is tested with: one
-on its branch `claude/vexsim-integration`, which has its side of its use in vexsim
-(examples/fblib/README.md).
+on its `main`, which has its side of its use in vexsim (examples/fblib/README.md).
 
     python examples/scripts/fetch_fblib.py [FOLDER]           (default: fblib)
-    python examples/scripts/fetch_fblib.py [FOLDER] --head    that branch as it is now
+    python examples/scripts/fetch_fblib.py [FOLDER] --head    its main as it is now
 
 Then, from that folder: `vexsim sweep Routes`, `vexsim bench sim/scenarios/turn_90.yaml`,
 `vexsim route run . "Left 2 pin"`, `vexsim ui` (its sim/README.md has the rest).
 vexsim's own tests of it run with VEXSIM_FBLIB_DIR set to the folder (tests/test_fblib.py):
-CI runs them on the commit below, and on the branch's head too, to say when FBLib has moved
-on from what vexsim is kept in step with. It needs git and the network.
+CI runs them on the commit below, and on main's head too, to say when FBLib has moved on
+from what vexsim is kept in step with. It needs git and the network.
 """
 
 from __future__ import annotations
@@ -19,8 +18,10 @@ import sys
 from pathlib import Path
 
 REPO = "https://github.com/jiazegao/FBLib"
-BRANCH = "claude/vexsim-integration"
-COMMIT = "fadee253e6d54dee1dc38bfe0c6deeb7bec2b7a2"  # that branch, 2026-12-09
+BRANCH = "main"
+# on main since FBLib's pull request #3 was merged (as da5e129, 2026-12-09), whose files are
+# this commit's
+COMMIT = "fadee253e6d54dee1dc38bfe0c6deeb7bec2b7a2"
 
 
 def git(folder: Path, *args: str) -> None:
