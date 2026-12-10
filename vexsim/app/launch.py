@@ -5,12 +5,12 @@ everything a run takes, its start pose and environment variables included::
 
     version: 1
     configurations:
-      - name: "1239E: Left 40"
-        robot: examples/robots/1239e_2026-27.yaml
-        program: examples/pros_projects/1239e_2026-27
-        field: examples/fields/1239e_2026-27.yaml
-        start: [60, 0, 0]
-        env: {VEXSIM_AUTON: Left 40}
+      - name: "1239E six-bar on FBLib: L_5P"
+        robot: examples/robots/1239e_six_bar_cad.yaml
+        program: examples/pros_projects/1239e_six_bar_fblib
+        field: examples/fields/v5rc_override.yaml
+        start: [62, 6.5, 0]
+        env: {FBLIB_AUTON: L_5P}
 
 A run can follow a real robot's MCL log (``follow``, see ``vexsim.runtime.follow``); a saved
 one without a ``log`` replays whichever log the app is given.

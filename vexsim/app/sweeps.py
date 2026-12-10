@@ -8,23 +8,21 @@ code's pose was from the truth while the program ran, and how the routine went: 
 its steps (a route's, or the motions the robot code reports: runtime/motions.py) against
 where the robot really was, how long the autonomous period took, and whether the robot
 ended it clear of the field's perimeter. ``summarize`` sums each run and variation up over
-its seeds. Team 1239E's evaluation of its localization
-(examples/scripts/evaluate_1239e.py) is one::
+its seeds. Team 1239E's six-bar program's localization against odometry alone is one::
 
     version: 1
     sweeps:
-      - name: "1239E: localization"
-        runs: ["1239E: Left 40", "1239E: Right 40", ...]
-        vary: {VEXSIM_TRACKING: [rcl+mcl, odom]}
-        seeds: 3
+      - name: "1239E six-bar on FBLib: RCL + MCL vs odometry"
+        runs: ["1239E six-bar on FBLib: L_5P", "1239E six-bar on FBLib: Skills", ...]
+        vary: {FBLIB_TRACKING: [rcl+mcl, odom]}
+        seeds: 6
         placement_sd: [0.5, 0.5, 1]
         max_seconds: 75
 
-Placement errors are drawn as that script draws them (numpy's ``default_rng([seed,
-1239])``), so a seed puts the robot down the same way for every run and variation, and
-the two agree. A sweep's result goes to the workspace's .vexsim/sweeps/<id>/ (see
-results.py): every trial's numbers, its steps and its error over time in result.json, with
-the summary; and trials.csv and steps.csv.
+Placement errors are drawn from numpy's ``default_rng([seed, 1239])``, so a seed puts the
+robot down the same way for every run and variation. A sweep's result goes to the
+workspace's .vexsim/sweeps/<id>/ (see results.py): every trial's numbers, its steps and its
+error over time in result.json, with the summary; and trials.csv and steps.csv.
 
 A sweep can replay logs (``follow``: a real robot's MCL logs, or vexsim's robot logs, by their
 paths in the workspace): then each of its runs runs once per log, following it (``replays``),
@@ -72,7 +70,7 @@ HEADER = """\
 # code's pose is from the truth. The app rewrites this file when you save from it
 # (comments here aren't kept).
 """
-PLACEMENT_STREAM = 1239  # the random stream of placement errors, as evaluate_1239e.py's
+PLACEMENT_STREAM = 1239  # the random stream of placement errors (1239E's evaluation script's)
 TRACE_STEP_MS = 100  # the error over time, every this often
 MAX_TRIALS = 5000
 NO_OUTCOME: dict[str, Any] = {"steps": [], "autonomous": None}

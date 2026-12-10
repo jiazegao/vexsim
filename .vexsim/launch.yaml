@@ -5,8 +5,8 @@ version: 1
 configurations:
   - name: 'Drive: full omni'
     robot: examples/robots/full_omni_6m.yaml
-    field: examples/fields/practice_elements.yaml
-    start: [-48, -24, 0]
+    field: examples/fields/v5rc_override.yaml
+    start: [-48, 0, 0]
 
   - name: 'Drive: mecanum'
     robot: examples/robots/mecanum_4m.yaml
@@ -31,164 +31,29 @@ configurations:
     program: examples/pros_projects/lemlib_template
     start: [0, 0, 90]
 
-  - name: '1239E: Left 40'
-    robot: examples/robots/1239e_2026-27.yaml
-    program: examples/pros_projects/1239e_2026-27
-    routine: left40
-    field: examples/fields/1239e_2026-27.yaml
-    start: [60, 0, 0]
-
-  - name: '1239E: Left start (route)'
-    robot: examples/robots/1239e_2026-27.yaml
-    program: examples/pros_projects/1239e_2026-27
-    route: examples/pros_projects/1239e_2026-27/routes/left_start.yaml
-    field: examples/fields/1239e_2026-27.yaml
-    start: [60, 0, 0]
-
-  - name: '1239E: Left 30'
-    robot: examples/robots/1239e_2026-27.yaml
-    program: examples/pros_projects/1239e_2026-27
-    routine: left30
-    field: examples/fields/1239e_2026-27.yaml
-    start: [60, 0, 0]
-
-  - name: '1239E: Left 30_10'
-    robot: examples/robots/1239e_2026-27.yaml
-    program: examples/pros_projects/1239e_2026-27
-    routine: left3_1
-    field: examples/fields/1239e_2026-27.yaml
-    start: [60, 0, 0]
-
-  - name: '1239E: Right 40'
-    robot: examples/robots/1239e_2026-27.yaml
-    program: examples/pros_projects/1239e_2026-27
-    routine: right40
-    field: examples/fields/1239e_2026-27.yaml
-    start: [-60, 0, 180]
-
-  - name: '1239E: Right 30'
-    robot: examples/robots/1239e_2026-27.yaml
-    program: examples/pros_projects/1239e_2026-27
-    routine: right30
-    field: examples/fields/1239e_2026-27.yaml
-    start: [-60, 0, 180]
-
-  - name: '1239E: Right 30_10'
-    robot: examples/robots/1239e_2026-27.yaml
-    program: examples/pros_projects/1239e_2026-27
-    routine: right3_1
-    field: examples/fields/1239e_2026-27.yaml
-    start: [-60, 0, 180]
-
-  - name: '1239E: Right 20_10'
-    robot: examples/robots/1239e_2026-27.yaml
-    program: examples/pros_projects/1239e_2026-27
-    routine: right2_1
-    field: examples/fields/1239e_2026-27.yaml
-    start: [-60, 0, 180]
-
-  - name: '1239E: alliance1pin'
-    robot: examples/robots/1239e_2026-27.yaml
-    program: examples/pros_projects/1239e_2026-27
-    routine: alliance1pin
-    field: examples/fields/1239e_2026-27.yaml
-    start: [-60, 0, 180]
-
-  - name: '1239E: skills'
-    robot: examples/robots/1239e_2026-27.yaml
-    program: examples/pros_projects/1239e_2026-27
-    routine: skills
-    field: examples/fields/1239e_2026-27.yaml
-    mode: skills
-    start: [60, 0, 0]
-
-  - name: '1239E: driver'
-    robot: examples/robots/1239e_2026-27.yaml
-    program: examples/pros_projects/1239e_2026-27
-    field: examples/fields/1239e_2026-27.yaml
-    mode: driver
-    start: [0, -48, 90]
-
-  - name: '1239E six-bar: L_5P'
-    robot: examples/robots/1239e_six_bar.yaml
-    program: examples/pros_projects/1239e_six_bar
-    routine: left5pin
-    field: examples/fields/1239e_six_bar.yaml
-    start: [62, 6.5, 0]
-
-  - name: '1239E six-bar, sensors as logged: L_5P'
-    robot: examples/robots/1239e_six_bar_as_logged.yaml
-    program: examples/pros_projects/1239e_six_bar
-    routine: left5pin
-    field: examples/fields/1239e_six_bar_as_logged.yaml
-    start: [62, 6.5, 0]
-
-  - name: '1239E six-bar, match-like: L_5P'
-    robot: examples/robots/1239e_six_bar_as_logged.yaml
-    program: examples/pros_projects/1239e_six_bar
-    routine: left5pin
-    field: examples/fields/1239e_six_bar_match.yaml
-    start: [62, 6.5, 0]
-
-  - name: '1239E six-bar: R_5P'
-    robot: examples/robots/1239e_six_bar.yaml
-    program: examples/pros_projects/1239e_six_bar
-    routine: right5pin
-    field: examples/fields/1239e_six_bar.yaml
-    start: [6.5, 62, 90]
-
-  - name: '1239E six-bar: L_4P_E'
-    robot: examples/robots/1239e_six_bar.yaml
-    program: examples/pros_projects/1239e_six_bar
-    routine: left4pinElims
-    field: examples/fields/1239e_six_bar.yaml
-    start: [62, 6.5, 0]
-
-  - name: '1239E six-bar: Skills'
-    robot: examples/robots/1239e_six_bar.yaml
-    program: examples/pros_projects/1239e_six_bar
-    routine: skills
-    field: examples/fields/1239e_six_bar.yaml
-    mode: skills
-    start: [62, 6.5, 0]
-
-  - name: '1239E six-bar: driver'
-    robot: examples/robots/1239e_six_bar.yaml
-    program: examples/pros_projects/1239e_six_bar
-    field: examples/fields/1239e_six_bar.yaml
-    mode: driver
-    start: [0, -48, 90]
-
   - name: '1239E six-bar on FBLib: L_5P'
-    robot: examples/robots/1239e_six_bar.yaml
+    robot: examples/robots/1239e_six_bar_cad.yaml
     program: examples/pros_projects/1239e_six_bar_fblib
     field: examples/fields/v5rc_override.yaml
     start: [62, 6.5, 0]
     env: {FBLIB_AUTON: L_5P}
 
-  - name: '1239E six-bar on FBLib, sensors as logged: L_5P'
-    robot: examples/robots/1239e_six_bar_as_logged.yaml
-    program: examples/pros_projects/1239e_six_bar_fblib
-    field: examples/fields/1239e_six_bar_as_logged.yaml
-    start: [62, 6.5, 0]
-    env: {FBLIB_AUTON: L_5P}
-
   - name: '1239E six-bar on FBLib: R_5P'
-    robot: examples/robots/1239e_six_bar.yaml
+    robot: examples/robots/1239e_six_bar_cad.yaml
     program: examples/pros_projects/1239e_six_bar_fblib
     field: examples/fields/v5rc_override.yaml
     start: [6.5, 62, 90]
     env: {FBLIB_AUTON: R_5P}
 
   - name: '1239E six-bar on FBLib: L_4P_E'
-    robot: examples/robots/1239e_six_bar.yaml
+    robot: examples/robots/1239e_six_bar_cad.yaml
     program: examples/pros_projects/1239e_six_bar_fblib
     field: examples/fields/v5rc_override.yaml
     start: [62, 6.5, 0]
     env: {FBLIB_AUTON: L_4P_E}
 
   - name: '1239E six-bar on FBLib: Skills'
-    robot: examples/robots/1239e_six_bar.yaml
+    robot: examples/robots/1239e_six_bar_cad.yaml
     program: examples/pros_projects/1239e_six_bar_fblib
     routine: skills
     field: examples/fields/v5rc_override_skills.yaml
@@ -196,16 +61,16 @@ configurations:
     start: [62, 6.5, 0]
 
   - name: '1239E six-bar on FBLib: driver'
-    robot: examples/robots/1239e_six_bar.yaml
+    robot: examples/robots/1239e_six_bar_cad.yaml
     program: examples/pros_projects/1239e_six_bar_fblib
     field: examples/fields/v5rc_override.yaml
     mode: driver
     start: [0, -48, 90]
 
   - name: '1239E six-bar on FBLib: replay an MCL log'
-    robot: examples/robots/1239e_six_bar_as_logged.yaml
+    robot: examples/robots/1239e_six_bar_cad.yaml
     program: examples/pros_projects/1239e_six_bar_fblib
-    field: examples/fields/1239e_six_bar_as_logged.yaml
+    field: examples/fields/v5rc_override.yaml
     mode: driver
     follow: {curve: [15, 20, 1.05]}
     env: {FBLIB_LOCALIZE: 'on', FBLIB_BRAKE: hold}
@@ -215,11 +80,3 @@ configurations:
     program: examples/programs/tank_drive.py
     field: examples/fields/v5rc_empty.yaml
     follow: {}
-
-  - name: '1239E: replay an MCL log'
-    robot: examples/robots/1239e_2026-27.yaml
-    program: examples/pros_projects/1239e_2026-27
-    field: examples/fields/1239e_2026-27.yaml
-    mode: match
-    follow: {curve: [15, 20, 1.05]}
-    env: {VEXSIM_AUTON: startMcl, VEXSIM_BRAKE: hold}

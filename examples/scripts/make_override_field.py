@@ -139,7 +139,7 @@ STACK_OUT, STACK_SPACING = 68.63, 3.16
 SCORED = [(-T2, -T1), (-T1, -T2), (T2, T1), (T1, T2)]
 ALLIANCE_TOP = PLATE + SLOPE + LIP
 
-# --- as 1239E's sensors see them (examples/fields/1239e_six_bar_as_logged.yaml) -----------------
+# --- as 1239E's sensors see them (PLAN.md section 21, phases 25.6 and 25.7) ----------------------
 
 # Phase 25.7: each kind of object's reflectivity, against a wall's, from the median object sizes
 # the team's logs have for it (walls 89, wall stacks 58, loaders 49, pins and cups 37, alliance
@@ -439,24 +439,23 @@ HEADER = """\
 #   say): the bracket on the wall, the bottom piece and the tube above it, solid. A tube is drawn
 #   in its alliance's color, as its cap shows from above.
 # - The 12 game objects inside the field and the 8 wall stacks: the real robot picks them up and
-#   pushes them, which vexsim's mechanisms can't, so, as in the six-bar's fields, each is fixed
-#   and not solid: the sensors see it and the robot drives through it
-#   (examples/pros_projects/1239e_six_bar/README.md, "Picking up pins and cups"). The 12 are
-#   named as 1239E's code takes them away, "pin or cup <i>" in its MCL map's order, each the real
-#   object nearest the map's, every part of it of that name (changes: true).
+#   pushes them, which vexsim's mechanisms can't, so each is fixed and not solid: the sensors see
+#   it and the robot drives through it. The 12 are named as 1239E's code takes them away, "pin or
+#   cup <i>" in its MCL map's order, each the real object nearest the map's, every part of it of
+#   that name (changes: true).
 # - A pin on each alliance goal once the code says it scored there ("scored alliance base <i>",
 #   by MCL's order; not there at the start).
 # - Left out: the 4 toggles, which are above 10.6 in and outside the walls' inside face; the
 #   tape lines; the match loads and preloads, which start outside the field.
 #
-# As 1239E's distance sensors see them (examples/fields/1239e_six_bar_as_logged.yaml, phases
-# 25.6 and 25.7): each kind of object's reflectivity, from the median object size the team's logs
-# have for it (wall stacks 0.65, loaders 0.55, pins and cups 0.42, alliance goals and the pins
-# scored on them 0.22; the neutral and center goals weren't measured, and are a wall's); and the
-# wall stacks' cups seen only within 18 in. That cutoff is kept: on the team's bench the cups read
-# at 12 in and were lost at 24, which their shapes alone don't do, and past it a beam reaches the
-# pin in the middle cup where the pin is at its height (from 3.36 in up: 2.4 in from the wall at
-# the bench's 5.0 in, 2.7 at the six-bar's 5.5, where the bench read 2.6), and the wall below.
+# As 1239E's distance sensors see them (PLAN.md section 21, phases 25.6 and 25.7): each kind of
+# object's reflectivity, from the median object size the team's logs have for it (wall stacks 0.65,
+# loaders 0.55, pins and cups 0.42, alliance goals and the pins scored on them 0.22; the neutral and
+# center goals weren't measured, and are a wall's); and the wall stacks' cups seen only within 18
+# in. That cutoff is kept: on the team's bench the cups read at 12 in and were lost at 24, which
+# their shapes alone don't do, and past it a beam reaches the pin in the middle cup where the pin is
+# at its height (from 3.36 in up: 2.4 in from the wall at the bench's 5.0 in, 2.7 at the six-bar's
+# 5.5, where the bench read 2.6), and the wall below.
 #
 # Not known, as the research says: whether the loaders start lowered; how lying pins lie (flat,
 # here); and the heights of parts inside one another, from the CAD (molded parts may differ by

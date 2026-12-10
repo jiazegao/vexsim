@@ -1,12 +1,12 @@
 # Team 1239E's six-bar robot as its CAD has it: the Onshape document "the great reset",
-# assembly "lift" (read 2026-12-08). The same robot as 1239e_six_bar.yaml, which comes
-# from the team's code: where that file assumed the drive's wheels, the lift's cartridge
-# and the robot's size, this one takes them from the CAD.
+# assembly "lift" (read 2026-12-08), for the team's program in
+# examples/pros_projects/1239e_six_bar_fblib. Where the team's code doesn't say (the drive's
+# wheels, the lift's cartridge, the robot's size), this takes it from the CAD.
 #
 # From the CAD: wheel places and sizes, every gear ratio, which motors are 5.5 W, the
 # lift's cartridge, the tracking wheel, the robot's outline, mass and CG. The CAD has no
 # ports, IMU or distance sensors, so those come from the team's code
-# (examples/pros_projects/1239e_six_bar/include/custom/configs.hpp). Marked "assumed"
+# (examples/pros_projects/1239e_six_bar_fblib/include/custom/configs.hpp). Marked "assumed"
 # where neither says.
 #
 # Front: the CAD's -Y. The team's notes have the claw and its pin in front of the back
@@ -60,7 +60,7 @@ body:
 drivetrain:
   type: differential
   # Four 2.75 in omni wheels, two a side, 9.5 in apart. The track, 11.4134 in, is the code's
-  # 11.4135 (lemlib::Drivetrain).
+  # 11.4135 (its drivetrain's track width).
   wheels:
     - {name: lf, pos_in: [ 4.75,  5.7067], type: omni, diameter_in: 2.75}
     - {name: lb, pos_in: [-4.75,  5.7067], type: omni, diameter_in: 2.75}
@@ -72,7 +72,9 @@ drivetrain:
     # a 36T into a 12T on the middle idler: 3:1 up, then 36:48, so 2.25:1 from its 200 rpm,
     # the same 450 rpm. That is how motors_5_5w gears it.
     # Ports from leftMotors({-15, -14, -13}) and rightMotors({8, 7, 10}). The first motor a
-    # side is the 5.5 W one (1239e_six_bar.yaml says why).
+    # side is the 5.5 W one: initialize() sets it green ("Override gearset for 5.5 motors":
+    # set_gearing(green, 0), index 0), and every motor the team's code makes green is a 5.5 W
+    # one (the team).
     left:  {motors: [-15, -14, -13], cartridge: blue, ratio: "36:48", wheels: [lf, lb],
             motors_5_5w: [-15]}
     right: {motors: [8, 7, 10],      cartridge: blue, ratio: "36:48", wheels: [rf, rb],
@@ -82,9 +84,10 @@ mechanisms:
   # Two red (36:1) motors in the CAD, one on each tower at the front, each turning a 12T
   # into an 84T (12:84). The code declares them blue, so its motor degrees are 6x the real
   # ones (vexsim scales them the same way). Its top, 5000 motor degrees, is 833 real ones,
-  # 119 degrees of the 84T here. 1239e_six_bar.yaml has blue and 714 degrees.
+  # 119 degrees of the 84T here. Which cartridge the robot has isn't settled with the team.
   # liftMotors({-19, 20}). The CAD has both motors; the team plugs in 20 for skills only.
-  # For a match robot, drop 20.
+  # For a match robot, drop 20: with both in, the code halves every lift height, as it does
+  # in skills (bothLiftMotorsInstalled() in lift_control.cpp).
   # It starts at the bottom. Load, inertia and friction are assumed: about 1 kg of linkage
   # whose weight acts 0.2 m from the pivot.
   lift: {motors: [-19, 20], cartridge: red, ratio: "12:84", inertia_kgm2: 0.05,
