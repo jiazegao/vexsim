@@ -2,7 +2,7 @@
 
 Session `2026-11-07`, fitted by `vexsim calibrate` on 2026-11-07.
 
-The held-out run (vexsim_0016_arc.csv), which the fit didn't use, matches within the sensors' noise: motor velocity 2.407 rpm (noise 2.575), motor current 0.0004719 A (noise 0.1), tracking wheels 1.708 deg/s (noise 1.341), heading rate 0.4373 deg/s (noise 0.5085).
+The held-out run (vexsim_0016_arc.csv), which the fit didn't use, matches within the sensors' noise: motor velocity 2.407 rpm (noise 2.575), motor current 0.0004416 A (noise 0.1), tracking wheels 1.703 deg/s (noise 1.444), heading rate 0.4373 deg/s (noise 0.5085).
 
 ## Warnings
 
@@ -16,10 +16,10 @@ The held-out run (vexsim_0016_arc.csv), which the fit didn't use, matches within
 | `sensors[0].scale_error` | -0.01821 |
 | `drivetrain.wheels[0].diameter_in` | 2.699 |
 | `drivetrain.wheels[1].diameter_in` | 2.699 |
-| `drivetrain.wheels[2].diameter_in` | 2.6986 |
-| `drivetrain.wheels[3].diameter_in` | 2.6986 |
+| `drivetrain.wheels[2].diameter_in` | 2.6987 |
+| `drivetrain.wheels[3].diameter_in` | 2.6987 |
 | `sensors[1].tracking_wheel.diameter_in` | 2.7404 |
-| `overrides["wheel.omni.longitudinal_mu"]` | 0.7505 |
+| `overrides["wheel.omni.longitudinal_mu"]` | 0.7504 |
 | `overrides["wheel.omni.lateral_mu"]` | 0.25 |
 | `overrides["wheel.omni.rolling_resistance"]` | 0.1299 |
 | `sensors[1].tracking_wheel.pos_in` | [0.14, -0.108] |
@@ -34,9 +34,9 @@ Write them into the robot config with `vexsim calibrate ROBOT.yaml SESSION --app
 
 ## The drive model, for the robot's routes
 
-kS 1.552 V, kV 0.1720 V per in/s, kA 0.0201 V per in/s^2, kT 1.000 V (fits 1571 samples, R² 0.998); top speed 60.7 in/s. Add to the robot's routes:
+kS 1.629 V, kV 0.1324 V per in/s, kA 0.0155 V per in/s^2, kT 0.951 V (fits 1548 samples, R² 0.998); top speed 63.6 in/s. Add to the robot's routes:
 
-    drive: {kS: 1.552, kV: 0.172, kA: 0.0201, kT: 1}
+    drive: {kS: 1.629, kV: 0.1324, kA: 0.0155, kT: 0.951}
 
 ## 1. Free spin: the motors
 
@@ -45,13 +45,13 @@ From `vexsim_0002_free_spin.csv`.
 | Value | Before | After | Known to | Pinned down | |
 |---|---:|---:|---:|:---:|---|
 | `motor.voltage_cap` | 0 | 1 | ±0 | yes |  |
-| `motor.natural_free_rpm` | 121 | 121 | ±0.01905 | yes | not written: the same as the config's, as near as the logs tell |
-| `motor.free_current_a` | 0.15 | 0.1498 | ±0.0008528 | yes | not written: the same as the config's, as near as the logs tell |
-| `motor.coulomb_fraction` | 0.3 | 0.3025 | ±0.004424 | yes | not written: the same as the config's, as near as the logs tell |
-| `motor.velocity_kp` | 2 | 1.991 | ±0.01175 | yes | not written: the same as the config's, as near as the logs tell |
+| `motor.natural_free_rpm` | 121 | 121 | ±0.01894 | yes | not written: the same as the config's, as near as the logs tell |
+| `motor.free_current_a` | 0.15 | 0.15 | ±0.001152 | yes | not written: the same as the config's, as near as the logs tell |
+| `motor.coulomb_fraction` | 0.3 | 0.3024 | ±0.005091 | yes | not written: the same as the config's, as near as the logs tell |
+| `motor.velocity_kp` | 2 | 1.979 | ±0.009982 | yes | not written: the same as the config's, as near as the logs tell |
 | `sensor.motor.velocity_noise` | 0.005 | 0.00506 | ±0.0001261 | yes | not written: the same as the config's, as near as the logs tell |
 
-Simulated against logged (RMS), before → after: motor velocity 31.42 → 3.044 rpm, motor current 0.0848 → 0.004221 A, tracking wheels 0.9394 → 0.9394 deg/s, heading rate 0.4544 → 0.4544 deg/s.
+Simulated against logged (RMS), before → after: motor velocity 31.42 → 3.046 rpm, motor current 0.08495 → 0.004696 A, tracking wheels 0.9394 → 0.9394 deg/s, heading rate 0.4544 → 0.4544 deg/s.
 
 - at 12 V the motors ran at 100% of their rated speed, only 1.08 times their 9 V speed: voltage commands are held to rated speed (motor.voltage_cap 1)
 - the drive's 5.5W motors are left out: the free spin fits its 11W motors, and the 5.5W motors keep vexsim's numbers (motor_5_5w)
@@ -78,8 +78,8 @@ From `vexsim_0006_push_forward.csv`, `vexsim_0007_push_back.csv`.
 
 | Value | Before | After | Known to | Pinned down | |
 |---|---:|---:|---:|:---:|---|
-| `wheels.left.diameter_in` | 2.75 | 2.699 | ±1.562e-07 | yes |  |
-| `wheels.right.diameter_in` | 2.75 | 2.699 | ±1.258e-07 | yes |  |
+| `wheels.left.diameter_in` | 2.75 | 2.699 | ±8.367e-07 | yes |  |
+| `wheels.right.diameter_in` | 2.75 | 2.699 | ±8.548e-07 | yes |  |
 | `sensors.9.tracking_wheel.diameter_in` | 2.75 | 2.74 | ±2.731e-05 | yes |  |
 
 ## 4. Drive: friction and rolling resistance
@@ -88,14 +88,14 @@ From `vexsim_0008_straight.csv`, `vexsim_0009_straight.csv`, `vexsim_0010_straig
 
 | Value | Before | After | Known to | Pinned down | |
 |---|---:|---:|---:|:---:|---|
-| `wheel.omni.longitudinal_mu` | 0.9 | 0.7505 | ±0.0002821 | yes |  |
+| `wheel.omni.longitudinal_mu` | 0.9 | 0.7504 | ±0.0002817 | yes |  |
 | `wheel.omni.lateral_mu` | 0.2 | 0.25 | ±3.424e-05 | yes |  |
-| `wheel.omni.rolling_resistance` | 0.1 | 0.1299 | ±1.62e-05 | yes |  |
+| `wheel.omni.rolling_resistance` | 0.1 | 0.1299 | ±1.621e-05 | yes |  |
 | `battery.internal_resistance_ohm` | 0.1 | 0.0998 | ±0.00499 | yes | not written: the same as the config's, as near as the logs tell; voltage vs current |
 
-Simulated against logged (RMS), before → after: motor velocity 23.53 → 2.505 rpm, motor current 0.06278 → 0.0005076 A, tracking wheels 107 → 1.466 deg/s, heading rate 18.69 → 0.482 deg/s.
+Simulated against logged (RMS), before → after: motor velocity 23.53 → 2.505 rpm, motor current 0.06278 → 0.0004868 A, tracking wheels 107 → 1.462 deg/s, heading rate 18.69 → 0.4818 deg/s.
 
-- held out vexsim_0016_arc.csv: motor velocity 2.41 (noise 2.6), motor current 0.000472 (noise 0.1), tracking wheels 1.71 (noise 1.3), heading rate 0.437 (noise 0.51)
+- held out vexsim_0016_arc.csv: motor velocity 2.41 (noise 2.6), motor current 0.000442 (noise 0.1), tracking wheels 1.7 (noise 1.4), heading rate 0.437 (noise 0.51)
 
 ![4. vexsim_0016_arc.csv (held out): logged against simulated](report_held_out.png)
 

@@ -26,7 +26,7 @@ from vexsim.calibration.plan import (
 from vexsim.calibration.routine import REFERENCE_SPEED_M_S, drive_tests, standard_routine
 from vexsim.cli import main
 from vexsim.config import load_field, load_robot
-from vexsim.config.field import FieldConfig, _distance_to
+from vexsim.config.field import FieldConfig, ObstacleConfig, _distance_to
 from vexsim.physics.arena import Arena
 from vexsim.physics.kinematics import DriveKinematics
 from vexsim.physics.params import resolve_params
@@ -122,31 +122,94 @@ def test_a_hand_over_a_distance_sensor_reads_close():
 # --- the field ---------------------------------------------------------------------------------
 
 
-def test_rays_go_as_far_as_the_arenas():
-    # The game's field (obstacles all), but for its pins scored later (present: false) and its
-    # wall stacks' cups' reach (seen_within_in): the planner's rays know neither, and would
-    # stop at pins not there yet, and at the cups from any distance.
-    elements = tuple(
-        e.model_copy(update={"seen_within_in": None}) for e in GAME.elements if e.present
-    )
-    field = GAME.model_copy(update={"elements": elements})
+def element(name: str, at: tuple[float, float], **fields) -> ObstacleConfig:
+    return ObstacleConfig(type="obstacle", name=name, pos_in=at, **fields)
+
+
+def disc(name: str, at: tuple[float, float], **fields) -> ObstacleConfig:
+    """A circle 3 in across: a pin or a cup."""
+    return element(name, at, shape="circle", diameter_in=3, **fields)
+
+
+def same_rays(field: FieldConfig, origins, angles, heights) -> None:
+    """The planner's rays go as far as the arena's: each ray from ``origins`` at ``angles``,
+    at each of ``heights`` in above the floor (None: a ray of no height meets everything)."""
     arena = Arena.of(field)
+    for height in heights:
+        level = None if height is None else np.full(len(origins), height)
+        ours = ray_lengths(field, origins, angles, level)
+        meters = None if height is None else in_to_m(height)
+        theirs = [
+            arena.ray(in_to_m(1) * o, a, pieces=False, height=meters) / in_to_m(1)
+            for o, a in zip(origins, angles, strict=True)
+        ]
+        assert ours == pytest.approx(theirs, abs=1e-6), height
+
+
+def test_rays_go_as_far_as_the_arenas():
+    # The game's field as it starts, as the arena has it: its pins scored later aren't there
+    # (present: false), and its wall stacks' cups are seen only within 18 in (seen_within_in).
+    # Rays from all over it, at no height and at the distance sensors' heights (2.08 to 5.53
+    # in): over some bands, under others, into the rest.
     rng = np.random.default_rng(3)
-    origins = rng.uniform(-60, 60, (300, 2))
-    origins = origins[FieldMap(field).distances(origins) > 0.5]
+    origins = rng.uniform(-68, 68, (2400, 2))
+    origins = origins[FieldMap(GAME).distances(origins) > 0.5]
     angles = rng.uniform(-math.pi, math.pi, len(origins))
-    # and at its distance sensors' heights (2.08 to 5.53 in): over some bands, under others,
-    # into the rest
     sensors = sorted({s.height_in for s in CONFIG.sensors if s.type == "distance"})
     assert len(sensors) == 4
-    for height in (None, *sensors):
-        heights = None if height is None else np.full(len(origins), height)
-        ours = ray_lengths(field, origins, angles, heights)
-        for o, a, inches in zip(origins, angles, ours, strict=True):
-            meters = arena.ray(
-                in_to_m(1) * o, a, pieces=False, height=None if height is None else in_to_m(height)
-            )
-            assert inches == pytest.approx(meters / in_to_m(1), abs=1e-6)
+    same_rays(GAME, origins, angles, (None, *sensors))
+    # The front sensor, 3.33 in up: past a pin not scored yet on red goal 2, 5 in off, to the
+    # wall; and past a wall stack's cup 38 in off, which it doesn't see from there, to the wall
+    front = next(s.height_in for s in CONFIG.sensors if s.port == 2)
+    for (x, y, heading), inches in (((-28.12, -50.38, 49.5), 151.39), ((26.71, 30.0, 90.0), 40.2)):
+        found = ray_lengths(GAME, np.array([[x, y]]), np.radians([heading]), np.array([front]))
+        assert found[0] == pytest.approx(inches, abs=0.01)
+
+
+def test_rays_meet_each_element_as_the_arena_has_it():
+    """One element of each kind a ray can miss: not there at the start (present: false),
+    seen only within 18 in (seen_within_in), starting 3 in up (bottom_in), 2 in tall
+    (height_in)."""
+    pin = disc("pin", (-20, 10), present=False, changes=True)
+    cup = disc("cup", (20, 10), solid=False, seen_within_in=18)
+    tube = element("tube", (0, -30), shape="rect", size_in=(10, 4), bottom_in=3)
+    corners = ((-4, -4), (4, -4), (0, 5))
+    base = element("base", (30, -30), shape="polygon", points_in=corners, height_in=2)
+    field = FieldConfig(elements=(pin, cup, tube, base))
+    rng = np.random.default_rng(5)
+    origins = rng.uniform(-60, 60, (1500, 2))
+    origins = origins[FieldMap(field).distances(origins) > 0.5]
+    angles = rng.uniform(-math.pi, math.pi, len(origins))
+    same_rays(field, origins, angles, (None, 1.0, 2.5, 4.0))
+    up = np.radians([90.0])
+
+    def ray(x, y, height):
+        return ray_lengths(field, np.array([[x, y]]), up, np.array([height]))[0]
+
+    assert ray(-20, -10, 1.0) == pytest.approx(82)  # through the pin's place, to the wall
+    assert ray(20, -10, 1.0) == pytest.approx(82)  # 18.5 in to the cup: it isn't seen
+    assert ray(20, -6, 1.0) == pytest.approx(14.5)  # 14.5 in: it is
+    assert ray(0, -40, 2.5) == pytest.approx(112)  # under the tube
+    assert ray(0, -40, 4.0) == pytest.approx(8)
+    assert ray(30, -40, 2.5) == pytest.approx(112)  # over the base
+    assert ray(30, -40, 1.0) == pytest.approx(6)
+
+
+def test_a_tape_to_a_wall_meets_what_stands_in_its_way_from_any_distance():
+    """The robot's sides are measured from the nearer wall, unless the tape to it would cross
+    an element: one there at any distance (a sensor sees the cup only within 18 in, but the
+    tape meets it 20 in off), not one that isn't there yet."""
+
+    def measured(*elements):
+        fmap = FieldMap(FieldConfig(elements=elements))
+        _, lines, _, _ = planning.placement(CONFIG, fmap, (30.0, 0.0, 0.0))
+        return lines[1]  # along x: its front from the +x wall, or its back from the -x
+
+    assert measured().startswith("Its front 34 in from the +x wall")
+    cup = disc("cup", (60, 0), solid=False, seen_within_in=18)
+    assert measured(cup).startswith("Its back 94.5 in from the -x wall")
+    pin = disc("pin", (60, 0), present=False, changes=True)
+    assert measured(pin).startswith("Its front 34 in from the +x wall")
 
 
 def test_the_field_map_knows_how_far_everything_is():

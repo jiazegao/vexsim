@@ -5,6 +5,7 @@ student (calibration/student.py), on team 1239E's six-bar as its CAD has it, on 
 
 The program's tests build it, so they need g++."""
 
+import re
 from pathlib import Path
 from typing import NamedTuple
 
@@ -148,6 +149,9 @@ def test_the_header_holds_the_robot_and_the_plan(plan):
         'constexpr const char* ROBOT = "1239E six-bar (CAD)";',
         "\t{14, -1, 0, 600, 6.47953, 0.0179987},  // left",  # (2.75 in wheels, 36:48)
         "\t{7, 1, 1, 600, 6.47953, 0.0179987},  // right",
+        # the 5.5 W ones, geared to turn the wheels as fast at their 200 rpm: 3 times as far
+        "\t{15, -1, 0, 200, 19.4386, 0.0539961},  // left",
+        "\t{8, 1, 1, 200, 19.4386, 0.0539961},  // right",
         '\t{"left", "front"},',
         "\t{-12000, 0, 12000},  // 14",  # forward, sideways, turning
         "\t{12000, 0, 12000},  // 7",
@@ -256,9 +260,31 @@ def test_on_its_side_the_wheels_spin_up_and_the_robot_stays_put(full):
         assert np.abs(spin[f"m{port}_rpm"][at_12v]).min() > 550  # near a blue motor's free speed
     for port in (15, 8):  # the 5.5 W ones, geared to turn the wheels as fast at their 200 rpm
         assert np.abs(spin[f"m{port}_rpm"][at_12v]).min() > 550 / 3
+    # by velocity, at half and at full speed: each motor told its share of its own rated speed
+    # (the 5.5 W ones a third of the blue ones'), so none fights the others for the wheels
+    steps = [(at, text) for at, text in spin.marks if text.startswith("velocity")]
+    assert [text for _, text in steps] == ["velocity 50%", "velocity 100%"]
+    for (at, text), share in zip(steps, (0.5, 1.0), strict=True):
+        steady = (spin.time_ms > at + 1000) & (spin.time_ms < at + 1500)
+        for port in DRIVE:
+            rated = 200 if port in (15, 8) else 600
+            assert np.abs(spin[f"m{port}_cmd_rpm"][steady]) == pytest.approx(rated * share), text
+            assert np.abs(spin[f"m{port}_ma"][steady]).max() < 500, (text, port)
     run = next(r for r in student.runs if r.test == "free_spin")
     xs, ys, _ = np.array(run.poses).T
     assert np.ptp(xs) < 1e-6 and np.ptp(ys) < 1e-6
+
+
+def test_the_push_counts_each_motors_turns_by_its_own_gearing(full):
+    """The push's screen: how far the wheels say the robot went, from each drive motor's turns,
+    a 5.5 W one's 3 times as far as a blue one's (the robot's wheels are the config's, so a
+    little short: coasting wheels creep)."""
+    student, _, _ = full
+    said = [lines[3] for _, ask, lines in student.screens if lines[3].startswith("The wheels say")]
+    assert len(said) == 2  # pushed forward, then back
+    for line in said:
+        found = re.fullmatch(r"The wheels say ([\d.]+) in for 96 in:", line)
+        assert found and float(found[1]) == pytest.approx(96, abs=3), line
 
 
 def test_the_imu_turns_show_the_imus_scale(full):

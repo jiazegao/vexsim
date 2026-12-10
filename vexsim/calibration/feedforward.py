@@ -66,9 +66,11 @@ class DriveModel:
         )
 
 
-def sides(config: RobotConfig) -> dict[str, tuple[list[int], float]]:
-    """Each side of a differential drive (or H-drive), left then right: its motors' config
-    ports (negative: reversed) and how many in/s of wheel speed a motor rpm makes."""
+def sides(config: RobotConfig) -> dict[str, list[tuple[int, float]]]:
+    """Each side of a differential drive (or H-drive), left then right: each of its motors'
+    config port (negative: reversed) and how many in/s of wheel speed an rpm of that motor
+    makes (3 times as many for a 5.5 W motor among blue ones, geared to turn the wheels as fast
+    at its 200 rpm as they do at their 600)."""
     drive = config.drivetrain
     if drive.type not in ("differential", "hdrive"):
         raise ValueError(
@@ -79,7 +81,8 @@ def sides(config: RobotConfig) -> dict[str, tuple[list[int], float]]:
     for name in ("left", "right"):
         group = drive.gearing[name]
         diameter = sum(drive.wheel(w).diameter_in for w in group.wheels) / len(group.wheels)
-        out[name] = (list(group.motors), group.speed_ratio * math.pi * diameter / 60.0)
+        per_rpm = group.speed_ratio * math.pi * diameter / 60.0
+        out[name] = [(port, per_rpm / group.motor_gear(port)) for port in group.motors]
     return out
 
 
@@ -88,9 +91,9 @@ def side_samples(config: RobotConfig, log: RobotLog) -> list[tuple[np.ndarray, .
     and acceleration (in/s^2), and whether a voltage drove it then (not stopped or coasting)."""
     t = log.time_s
     out = []
-    for ports, per_rpm in sides(config).values():
+    for motors in sides(config).values():
         volts, speed, driven = [], [], []
-        for port in ports:
+        for port, per_rpm in motors:
             p, sign = abs(port), (1.0 if port > 0 else -1.0)
             if f"m{p}_mv" not in log or f"m{p}_rpm" not in log:
                 continue

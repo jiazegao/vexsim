@@ -182,8 +182,10 @@ def odometry(log, config: RobotConfig) -> tuple[np.ndarray, ...]:
     """Where a calibration log's robot went from its spot (the log's ``spot`` line: x, y in,
     heading degrees counter-clockwise): its heading by the IMU (its scale error taken out),
     its travel by the drive motors' degrees through the drive's kinematics, least squares
-    over the motor groups. The rows it knows, and x, y (in) and heading (radians, unwrapped)
-    at each. Raises LogTapeError without an IMU or the drive's motors."""
+    over the motor groups (each motor's degrees as its group's cartridge motors' would be: a
+    5.5 W motor among blue ones turns a third as far). The rows it knows, and x, y (in) and
+    heading (radians, unwrapped) at each. Raises LogTapeError without an IMU or the drive's
+    motors."""
     from vexsim.physics.kinematics import DriveKinematics
     from vexsim.units import m_to_in
 
@@ -198,7 +200,7 @@ def odometry(log, config: RobotConfig) -> tuple[np.ndarray, ...]:
     angles = []
     for name, gear in config.drivetrain.gearing.items():
         columns = [
-            log[f"m{abs(p)}_deg"] * (1.0 if p > 0 else -1.0)
+            log[f"m{abs(p)}_deg"] * (1.0 if p > 0 else -1.0) / gear.motor_gear(p)
             for p in gear.motors
             if f"m{abs(p)}_deg" in log
         ]

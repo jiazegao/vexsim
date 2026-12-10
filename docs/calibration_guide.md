@@ -384,9 +384,9 @@ Measures how far the wheels really roll in a turn: their real size.
    ![Push it to the end line, slowly and straight, 96 in](img/guide/screen_push.png)
 4. It shows how far the wheels say it went. A little off is normal: that's what the push measures.
 
-   ![Saved: the wheels say 74.5 in for 96 in, 22.4% less](img/guide/screen_push_saved.png)
+   ![Saved: the wheels say 95.8 in for 96 in, 0.3% less](img/guide/screen_push_saved.png)
 
-   More than about 5% off? Check the config's gear ratio and wheel size, and the tape lines. **Not on a drive with 5.5 W motors in it**, though, like the six-bar's: this screen counts a 5.5 W motor's turns as an 11 W motor's, and in the six-bar's gearing it turns a third as far, so the screen says 22.4% less where the six-bar's four 11 W motors say 95.8 in, 0.3% less. (A driving run's speed, in 5.6, comes out low the same way.) The fit counts each motor as it is: section 6.2 finds these wheels 2.699 in.
+   More than about 5% off? Check the config's gear ratio and wheel size, and the tape lines. On a drive with 5.5 W motors among 11 W ones, like the six-bar's, check too that the config's `motors_5_5w` names them: geared to turn the wheels as fast at their 200 rpm, the six-bar's turn a third as far as its blue motors, and the screen counts each motor's turns by its own gearing. Here it says 0.3% less, though these wheels are a little smaller than the config's 2.75 in, and so turn further: coasting wheels creep a little as they're pushed, which the fit allows for. Section 6.2 finds them 2.699 in.
 5. Then push it back to the start line the same way, front edge on the line.
 
 ### 5.6 The driving tests: straight, spin and arc
@@ -397,7 +397,7 @@ Measure how the wheels grip, roll and slide. Each test starts from its own spot 
 2. It waits until the robot is still, counts down, then drives by itself for a few seconds: the straight test speeds up, coasts, reverses and brakes; the spin turns in place; the arc drives a fast curve.
 3. Then it says how the run went. A: put it back on its spot for the next run. B: back to the menu.
 
-   ![Straight, run 1: saved. 3.3 s, wheels up to 41 in/s, turned 0 deg](img/guide/screen_saved.png)
+   ![Straight, run 1: saved. 3.3 s, wheels up to 52 in/s, turned 0 deg](img/guide/screen_saved.png)
 
 What a run can say:
 
@@ -495,7 +495,7 @@ Calibration session calibration/2026-11-07: 19 runs of 1239E six-bar (CAD)
    sensors.9.tracking_wheel.diameter_in: 2.75 -> 2.74
 
 4. Drive: friction and rolling resistance
-   wheel.omni.longitudinal_mu: 0.9 -> 0.7505
+   wheel.omni.longitudinal_mu: 0.9 -> 0.7504
    wheel.omni.lateral_mu: 0.2 -> 0.25
    wheel.omni.rolling_resistance: 0.1 -> 0.1299
    ...
@@ -509,9 +509,9 @@ Calibration session calibration/2026-11-07: 19 runs of 1239E six-bar (CAD)
 
 The held-out run (vexsim_0016_arc.csv) matches within the sensors' noise.
 
-Drive model for vexsim's own motions: kS 1.552 V, kV 0.1720 V per in/s, kA 0.0201 V per in/s^2, kT 1.000 V (fits 1571 samples, R² 0.998); top speed 60.7 in/s
+Drive model for vexsim's own motions: kS 1.629 V, kV 0.1324 V per in/s, kA 0.0155 V per in/s^2, kT 0.951 V (fits 1548 samples, R² 0.998); top speed 63.6 in/s
 For the robot's routes, add to them:
-  drive: {kS: 1.552, kV: 0.172, kA: 0.0201, kT: 1}
+  drive: {kS: 1.629, kV: 0.1324, kA: 0.0155, kT: 0.951}
 
 wrote calibration/2026-11-07/report/report.md (and changes.yaml, with the plots)
 17 change(s) to write: vexsim calibrate examples/robots/1239e_six_bar_cad.yaml calibration/2026-11-07 --apply
@@ -527,7 +527,7 @@ Open `calibration/2026-11-07/report/report.md`: in VS Code, open the file, then 
 
 **First, the held-out run.** The fit uses every driving run but the last. Then it simulates that last run, which it never saw, and compares it with the real one. If they match within what the sensors' noise alone would leave, the calibrated simulator predicts a run it wasn't fitted to:
 
-> The held-out run (vexsim_0016_arc.csv), which the fit didn't use, matches within the sensors' noise: motor velocity 2.407 rpm (noise 2.575), motor current 0.0004719 A (noise 0.1), tracking wheels 1.708 deg/s (noise 1.341), heading rate 0.4373 deg/s (noise 0.5085).
+> The held-out run (vexsim_0016_arc.csv), which the fit didn't use, matches within the sensors' noise: motor velocity 2.407 rpm (noise 2.575), motor current 0.0004416 A (noise 0.1), tracking wheels 1.703 deg/s (noise 1.444), heading rate 0.4373 deg/s (noise 0.5085).
 
 ![The held-out arc: the logged motor speeds, tracking wheel and IMU turn rate (black) under the simulated ones (blue)](img/guide/report_held_out.png)
 
@@ -568,7 +568,7 @@ The wheels' sizes go into the wheels, the IMU's error into the IMU, the tracking
 ### 7.2 For routes made in vexsim's maker
 The fit also measures how the real drive answers voltage, for the motions vexsim's autonomous maker drives (arcs and paths). If you make routes there, add the printed line to each route's file:
 ```yaml
-drive: {kS: 1.552, kV: 0.172, kA: 0.0201, kT: 1}
+drive: {kS: 1.629, kV: 0.1324, kA: 0.0155, kT: 0.951}
 ```
 
 *In the app:* the report under step 5 has the line, under its drive model, with *Copy*.

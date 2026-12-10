@@ -372,6 +372,30 @@ def test_the_drive_model_fits_several_logs_at_once():
     assert (both.kS, both.kV, both.kA, both.kT) == pytest.approx((one.kS, one.kV, one.kA, one.kT))
 
 
+def test_the_drive_model_reads_each_motors_speed_by_its_own_gearing():
+    """The six-bar's sides: two blue motors and a 5.5 W one each, geared to turn the wheels as
+    fast at its 200 rpm as they do at their 600. A side's wheel speed is the wheels', whichever
+    motor's rpm it's read from."""
+    config = load_robot(ROBOT_CAD)
+    per_rpm = 0.75 * math.pi * 2.75 / 60  # in/s for a blue motor's rpm: 36:48, 2.75 in wheels
+    ports = (-15, -14, -13, 8, 7, 10)
+    names = ["time_ms", *(f"m{abs(p)}_{k}" for p in ports for k in ("mv", "rpm"))]
+    rows = []
+    for k in range(50):  # straight ahead, the blue motors at 480 rpm and the 5.5 W ones at 160
+        row = [k * 10.0]
+        for p in ports:
+            way = 1 if p > 0 else -1  # (the left side's motors run reversed)
+            row += [way * 8000.0, way * (160.0 if abs(p) in (15, 8) else 480.0)]
+        rows.append(row)
+    log = RobotLog.from_rows(names, rows, {})
+    for _, _, speed, _, _ in feedforward.side_samples(config, log):
+        assert speed == pytest.approx(np.full(50, 480 * per_rpm))
+    sides = feedforward.sides(config)
+    assert [p for p, _ in sides["left"]] == [-15, -14, -13]
+    assert [v for _, v in sides["left"]] == pytest.approx([3 * per_rpm, per_rpm, per_rpm])
+    assert [v for _, v in sides["right"]] == pytest.approx([3 * per_rpm, per_rpm, per_rpm])
+
+
 def test_override_keys_are_written_as_quoted_locations():
     assert parse_location('overrides["wheel.omni.lateral_mu"]') == [
         "overrides",

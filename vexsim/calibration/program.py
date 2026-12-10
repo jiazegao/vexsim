@@ -117,8 +117,9 @@ def header_text(config: RobotConfig, plan: Plan) -> str:
         f"constexpr const char* FIELD = {_c(plan.field)};",
         "",
         "// The drive's motors: raw port, the config's direction (-1: reversed), its group, its",
-        "// cartridge's rpm, the wheels' inches per motor turn, and the inches the robot goes",
-        "// forward per motor degree (0: it doesn't drive forward).",
+        "// rated rpm, the wheels' inches per turn of this motor, and the inches the robot goes",
+        "// forward per degree of it (0: it doesn't drive forward). A 5.5 W motor among blue",
+        "// ones, geared to turn the wheels as fast at its 200 rpm, has 3 times their inches.",
         "struct Motor {",
         "\tint port;",
         "\tint direction;",
@@ -132,11 +133,14 @@ def header_text(config: RobotConfig, plan: Plan) -> str:
     ]
     for port, direction, g, name in motors:
         gear = gearing[g]
+        # how fast this motor turns for its group's cartridge motors' speed (1/3 for a 5.5 W
+        # motor among blue ones): the group's gear ratio and kinematics are theirs
+        own = gear.motor_gear(port)
         wheel = config.drivetrain.wheel(gear.wheels[0])
-        per_rev = math.pi * wheel.diameter_in * gear.speed_ratio
-        forward = math.degrees(abs(rows[name][0])) * in_to_m(1.0)  # motor degrees per inch
+        per_rev = math.pi * wheel.diameter_in * gear.speed_ratio / own
+        forward = math.degrees(abs(rows[name][0])) * in_to_m(1.0) * own  # its degrees per inch
         per_deg = 1 / forward if forward > 1e-6 else 0.0
-        rpm = round(gear.motor_free_rpm)
+        rpm = round(gear.motor_free_rpm * own)
         lines.append(
             f"\t{{{port}, {direction}, {g}, {rpm}, {_num(per_rev)}, {_num(per_deg)}}},  // {name}"
         )
