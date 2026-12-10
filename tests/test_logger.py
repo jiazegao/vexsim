@@ -16,7 +16,7 @@ from tests.teamproject import ROBOT as TEAM_ROBOT
 from tests.teamproject import write_team_project
 from vexsim.algorithms.localization.base import Pose
 from vexsim.app.runspec import RunSpec
-from vexsim.bridge.logger import add_logger, logger_files
+from vexsim.bridge.logger import MAIN_CPP, MAIN_CPP_LEMLIB, add_logger, logger_files
 from vexsim.bridge.program import CppProgram
 from vexsim.calibration.log import BEGIN, END, RobotLog, columns_for
 from vexsim.calibration.record import RobotLogger
@@ -323,6 +323,13 @@ def test_the_logger_is_added_to_a_project(tmp_path, capsys):
     (project / "src" / "vexsim_log.cpp").write_text("// changed\n")
     assert [state for _, state in add_logger(project)] == ["same", "updated"]
     assert main(["logger", "add", str(tmp_path / "nowhere")]) == 1
+
+
+def test_what_main_cpp_adds_stops_the_log_it_starts():
+    # (as the routine ends, on the robot as in vexsim; without it, as autonomous ends)
+    for lines in (MAIN_CPP, MAIN_CPP_LEMLIB):
+        assert 0 < lines.index("vexsim_log::start(") < lines.index("vexsim_log::stop();"), lines
+    assert MAIN_CPP_LEMLIB.index("left40();") < MAIN_CPP_LEMLIB.index("vexsim_log::stop();")
 
 
 def test_the_example_projects_have_vexsims_logger_as_it_is():
