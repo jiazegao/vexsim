@@ -83,6 +83,9 @@ jobs:
           vexsim validate-config examples/robots/full_omni_6m.yaml --field examples/fields/practice_elements.yaml --strict -q
           vexsim validate-config examples/robots/1239e_2026-27.yaml --field examples/fields/1239e_2026-27.yaml --strict -q
           vexsim validate-config examples/robots/1239e_six_bar.yaml --field examples/fields/1239e_six_bar.yaml --strict -q
+          vexsim validate-config examples/robots/1239e_six_bar.yaml --field examples/fields/v5rc_override.yaml --strict -q
+          vexsim validate-config examples/robots/1239e_six_bar.yaml --field examples/fields/v5rc_override_skills.yaml --strict -q
+          python examples/scripts/make_override_field.py --check
 
       - name: Plots
         shell: bash  # stop at the first failing command (Windows pwsh only checks the last)
