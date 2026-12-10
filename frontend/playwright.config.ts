@@ -60,7 +60,9 @@ export default defineConfig({
       reuseExistingServer: false,
       timeout: 60_000,
       stdout: "pipe",
-      env: { VEXSIM_RUNS_DIR: RUNS, VEXSIM_RESULTS_DIR: RESULTS, VEXSIM_USER_DIR: USER },
+      // VEXSIM_LIST_OWN: the repository's own test programs (tests/cpp/routine_test) are listed,
+      // for the tests that pick them; a team opening vexsim's checkout doesn't see them
+      env: { VEXSIM_RUNS_DIR: RUNS, VEXSIM_RESULTS_DIR: RESULTS, VEXSIM_USER_DIR: USER, VEXSIM_LIST_OWN: "1" },
     },
     {
       // its runs and results are its own (in the folder's .vexsim), as a team's are

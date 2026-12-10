@@ -48,6 +48,12 @@ KIND_ORDER: tuple[str, ...] = (
     "invalid",
 )
 SKIP_DIRS = {"node_modules", "__pycache__", "build", "dist", "bin", "venv", "env", "site-packages"}
+# A checkout of vexsim itself, opened as a workspace: its package and its tests hold vexsim's own
+# PROS projects (vexsim bench's motions, the test suite's programs), which aren't the team's to
+# run, so the list leaves those two folders out. VEXSIM_LIST_OWN=1 lists them, as vexsim's own
+# browser tests need.
+OWN_DIRS = frozenset({"vexsim", "tests"})
+_VEXSIM_PROJECT = re.compile(r'^name\s*=\s*"vexsim"\s*$', re.MULTILINE)
 MAX_DEPTH = 8
 # a PROS project's own folders: its code, its SDK and its routes (listed with the project)
 PROJECT_DIRS = {"src", "include", "firmware", "static", "routes"}
@@ -138,6 +144,19 @@ class Workspace:
     def relative(self, path: str | os.PathLike[str]) -> str:
         return Path(os.path.relpath(Path(path).resolve(), self.root)).as_posix()
 
+    def own_dirs(self) -> frozenset[str]:
+        """The folders at the top of the workspace the list leaves out: a vexsim checkout's own
+        (OWN_DIRS), unless VEXSIM_LIST_OWN=1; none in any other folder."""
+        if os.environ.get("VEXSIM_LIST_OWN") == "1":
+            return frozenset()
+        if not (self.root / "vexsim" / "__init__.py").is_file():
+            return frozenset()
+        try:
+            project = (self.root / "pyproject.toml").read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return frozenset()
+        return OWN_DIRS if _VEXSIM_PROJECT.search(project) else frozenset()
+
     def scan(self, fresh: bool = False) -> list[WorkspaceItem]:
         """Everything vexsim can use in the workspace, grouped by kind, then by path.
 
@@ -188,8 +207,12 @@ class Workspace:
                 else:
                     note(entry)
 
+        own = self.own_dirs()
+
         def walk(folder: str, depth: int) -> None:
             entries = listing(folder)
+            if depth == 0 and own:  # (vexsim's own checkout: its package and tests aren't read)
+                entries = [e for e in entries if not (e.name in own and e.is_dir())]
             project = any(e.name == "project.pros" and not e.is_dir() for e in entries)
             if project:
                 for entry in entries:  # a project: its routes, and what they're checked against
@@ -225,9 +248,12 @@ class Workspace:
         self.scans += 1
         items: list[WorkspaceItem] = []
         seen = 0
+        own = self.own_dirs()
         for folder, dirs, files in os.walk(self.root):
             here = Path(folder)
             depth = len(here.relative_to(self.root).parts)
+            if depth == 0 and own:  # a vexsim checkout: its package and tests are vexsim's own
+                dirs[:] = [d for d in dirs if d not in own]
             if "project.pros" in files:
                 items.append(self._project(here))
                 items += self._routes(here)
