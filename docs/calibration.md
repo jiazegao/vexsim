@@ -390,11 +390,11 @@ or with `--max-distance` and `--max-heading`. Marks finer than a tape measure te
 
 The command also keeps the check with the app's checks, in the current folder's `.vexsim/checks/` (`checks/` in `VEXSIM_RESULTS_DIR`, if that's set), where the newest 20 stay: its report, its plots and a `result.json`, for the app's *Autonomous check* tab to list. It exits 0 when the check passes, 1 when it fails.
 
-**How well it works.** Team 1239E's L_5P, from its six-bar program on FBLib with vexsim's logger added as a team adds it, on the simulated "real" six-bar of [How well it works](#how-well-it-works) (wheels 2.70 in, its IMU further off, omni friction 0.75, voltage capped, the real distance sensors) and the game's field, run twice, its ends measured to the quarter inch, against 3 seeds (`tests/test_calibration_sessions.py`):
+**How well it works.** Team 1239E's L_5P, from its six-bar program on FBLib with vexsim's logger added as a team adds it, on the simulated "real" six-bar of [How well it works](#how-well-it-works) (wheels 2.70 in, its IMU further off, omni friction 0.75, voltage capped, the real distance sensors) and the game's field, run twice, its ends measured to the quarter inch, against 12 seeds (`tests/test_calibration_sessions.py`):
 
-| | the end, from the simulated | through the run (RMS) | at 2 in and 4 degrees |
+| | the end, from the simulated | through the run (RMS) | at 2 in and 2 degrees |
 |---|---|---|---|
-| calibrated (the session's `--apply`) | 0.14 in, +1.0 degrees; 0.08 in, +0.4 degrees | 1.73 in; 1.25 in | passes |
-| vexsim's default config | 0.60 in, +1.8 degrees; 0.47 in, +1.2 degrees | 2.67 in; 2.11 in | fails |
+| calibrated (the session's `--apply`) | 0.04 in, +0.2 degrees (both runs) | 1.13 in; 1.56 in | passes |
+| vexsim's default config | 0.34 in, +0.6 degrees (both runs) | 2.52 in; 2.34 in | fails |
 
-The calibrated simulation ends where the real robot did, and follows it through the run within the 2 in mark on average. The uncalibrated one ends near it too: the routine backs into a goal at its end, and FBLib's MCL corrects the position. But it gets there differently, 2.1 to 2.7 in from the real one through the run, parting from it in the open-loop pivot that opens the routine (its wheels, their grip and the motors' cap aren't the real ones), so it fails. The team's marks, 2 in and 4 degrees, are in its `.vexsim/calibration.yaml`.
+The calibrated simulation ends where the real robot did, and follows it through the run within the 2 in mark on average. The uncalibrated one ends near it too: the routine backs into a goal at its end, and FBLib's MCL corrects the position. But it gets there differently, 2.3 to 2.5 in from the real one through the run, parting from it in the open-loop pivot that opens the routine (its wheels, their grip and the motors' cap aren't the real ones), so it fails. The team's marks, vexsim's own 2 in and 2 degrees, are in its `.vexsim/calibration.yaml`. Twelve seeds, not the default three: about one simulated run of L_5P in fourteen goes the other way round one of its turns and ends 5 or 6 degrees off, and among three runs one such run can fail the 2 degree mark on its own.
