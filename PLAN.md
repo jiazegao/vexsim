@@ -1,6 +1,6 @@
 # VEX V5 Mechanics Simulator — Plan
 
-**Status:** v1.3 (2026-12-09). Phases 1-17 and 25-29 are done, with what 25's rows say waits; phases 18-24, the motion-control research's backlog ([section 20](#20-motion-control-the-way-the-research-measures-it-phases-1824)), are open but for the rows of 19 and 21 marked done; phase 30, the team's six-bar program in the tuning tools ([section 26](#26-the-teams-six-bar-program-in-the-tuning-tools-phase-30)), is done but for FBLib's merges of it, which are the owner's.
+**Status:** v1.3 (2026-12-10). Phases 1-17 and 25-30 are done, with what 25's rows say waits; phases 18-24, the motion-control research's backlog ([section 20](#20-motion-control-the-way-the-research-measures-it-phases-1824)), are open but for the rows of 19 and 21 marked done. Phase 30 is the team's six-bar program in the tuning tools ([section 26](#26-the-teams-six-bar-program-in-the-tuning-tools-phase-30)). Phase 31, the game's field as it is and what FBLib's MCL does on it ([section 27](#27-the-games-field-as-it-is-and-what-mcl-does-on-it-phase-31)), is done but for FBLib's pull requests #5 and #6, which wait for the owner.
 
 **v1.1:** Phase 7 runs robot code in a separate host process over pipes instead of a DLL loaded with `ctypes`, and compiles with g++ directly instead of CMake and Ninja. Sections 0, 2, 3 and 7 are updated.
 
@@ -421,6 +421,12 @@ Python algorithms use the same device and port model as C++. A C++ algorithm run
 | 30.2 | **[done]** FBLib's `six-bar` branch takes FBLib's support for the simulator, and the team's routines what the maker needs (FBLib's pull request #4, merged with #3 on 12/9) | Its routines run by their names in vexsim, with their motions reported; FBLib's CI passes on the branch |
 | 30.3 | **[done]** vexsim's six-bar port taken again from 30.2's branch, and merged into `ui` | The port has no edits of its own left; the maker opens its routines with their motions drawn |
 | 30.4 | **[done]** vexsim follows FBLib's `main`, now that it has the support: `fetch_fblib.py`'s branch and the pages that named FBLib's working branches | *FBLib (head)* runs on FBLib's `main`; no page names a branch that's gone |
+| 31.1 | **[done]** The workspace list's groups fold away by their headings; the top bar loses the folder's name, which read as a second "vexsim" ([section 27](#27-the-games-field-as-it-is-and-what-mcl-does-on-it-phase-31), #12) | A folded group stays folded through a reload; New… into a folded group opens it; the keys reach the headings; the folder's name is in the tab's title |
+| 31.2 | **[done]** `vexsim::sensor_use()`: robot code says which distance sensors its localizer used, and why not the others; the field draws the beams it left out faint, and the readings say why (#11) | A repeat isn't resent; frames and recordings carry it; a program that never says it is drawn as before |
+| 31.3 | **[waiting for the owner]** FBLib's MCL reports its use of the sensors on each update and draws its disabling obstacles in red (FBLib's pull requests #5 into `main`, #6 into `six-bar`) | L_5P: all six sensors reported, `used` and `obstacle` among them; `leftAutonObstacles`' seven lines; MCL's results unchanged to the decimal |
+| 31.4 | **[done]** The six-bar port taken again, from FBLib's #6 (#13) | The port's 56 files are `54edd23`'s; its tests see 31.3 |
+| 31.5 | **[done]** Fields of real shapes: convex polygons, parts raised off the floor (`bottom_in`), parts the code takes away together (a shared changeable name); the field drawn as seen from above, solid elements opaque (#14) | Readings and runs identical to testing every shape; the old fields' runs unchanged |
+| 31.6 | **[done]** The V5RC Override field from the manual's drawings and the field's CAD, written by a script; the FBLib six-bar's saved runs on it; `1239e_six_bar.yaml` follows the code (#15) | Each goal's bands within 0.15 in of the CAD; every name the six-bar's code changes is on it; FBLib's MCL keeps its map |
 
 ## 12. Risks and mitigations
 | Risk | Mitigation |
@@ -1689,4 +1695,85 @@ The user asked (2026-12-09) whether FBLib's integration with vexsim, made to tun
 - *Tests:* `tests/test_port_1239e_six_bar_fblib.py`, 16: the program as the branch has it, with no edits; its routines by the selector's names, over `auton.hpp`'s; the saved runs and sweeps; the maker's reading of L_5P (its start from `leftGeneralStart()`, its moves, its pauses); the selector's pick; L_5P's run, its motions with their targets, its settings, its MCL log, the seed and `tracking`, a replay; L_5P by its name, step by step, with FBLib's plan; each routine's own build, and a sweep of two; the benchmark. Ten of the other 14 fail on the port as it was (the run by its name doesn't start), and the two of the sweep fail without its fix.
 
 **30.4 vexsim follows FBLib's `main`.** Done (2026-12-09), once FBLib's pull requests #3 and #4 were merged (30.2). `examples/scripts/fetch_fblib.py`'s `BRANCH` is `main`, so CI's *FBLib (head)* runs vexsim's tests of FBLib on its `main` as it is; its `COMMIT` stays `fadee25`, which `main` has (its merge, `da5e129`, has the same files). The pages that named FBLib's working branches say `main` and `six-bar` (README, docs/fblib.md, docs/porting_1239e.md, examples/fblib/README.md, the port's README), and the link to FBLib's sim/README.md is to its `main`. FBLib's branches `claude/vexsim-integration` and `claude/six-bar-vexsim` were deleted after this was merged; the commits vexsim names are on `main` and `six-bar`.
+
+## 27. The game's field as it is, and what MCL does on it (phase 31)
+The user asked (2026-12-10) for six things:
+- the alliance and neutral goals drawn solid, not transparent;
+- the field in the real shapes and sizes of this season's game, V5RC Override, with the team's MCL keeping its map of rectangles;
+- what FBLib's `setPinAndCupDisability()` and `setAllianceBaseScored()` take away or add shown on the field during autonomous;
+- FBLib's disabling obstacles (`leftAutonObstacles`, ...) drawn in red, with the beams of the sensors they rule out fainter, to see which sensors MCL weighs;
+- the workspace list's groups folding by their headings;
+- the top bar without the "vexsim" beside the wordmark.
+
+**What the investigation found** (each checked before anything changed):
+- *Goals drawn transparent:* `drawElements` filled every element the robot drives over (`solid: false`) at 30% opacity, and the six-bar's fields made every goal base one.
+- *The field was the team's map:* every goal a 5 x 5 in square, every pin and cup a 4 in circle, on a 23.5 in grid. The real goals are octagons on a 23.55 in grid.
+- *Nothing taken away showed, but the display wasn't why:* the FBLib six-bar's saved runs used `1239e_six_bar.yaml`, which lets nothing change (no `changes: true`). There FBLib's `setElement` calls were ignored by the sensors as well as by the drawing: L_5P's frames never took anything off. On `1239e_six_bar_match.yaml` the same run took pins 3 and 2 off at 6.6 and 10.1 s and put the scored base on at 4.7 s, and the field drew it (phase 25.6's `off_field`).
+- *MCL's choices were FBLib's alone:* FBLib's MCL decides each update, per sensor, why it uses or leaves out a reading (`MclTracking::sensorStatus()`: `Obstacle` when the beam, from the estimate, crosses a disabling obstacle), and told vexsim neither that nor where the obstacles are.
+- *No group of the list folded.*
+- *The second "vexsim" was the folder's name* (`info.workspace_name`): this repository's folder is called vexsim.
+- *The real geometry:* researched from the manual's Appendix A drawings (A5–A17, the same from v0.1 to v2.2) and the official field CAD (its STEP, measured part by part), in [docs/research/v5rc_override_field.md](docs/research/v5rc_override_field.md).
+
+**31.1 The list and the top bar** (#12).
+- Each group's heading is a button that folds its list away (▾/▸, `aria-expanded`); the browser keeps each group's choice (`frontend/src/sidebar.ts`, by its first kind of item), in every folder.
+- An item made in the app (New…, a mirrored route, the starter program, a copy) opens its group.
+- Up and Down stop at the headings, where Enter folds or opens.
+- The top bar's folder name is gone; it is in the tab's title (`vexsim · <folder>`) and in the app menu's dialogs. `shell.spec.ts` checks the title where it checked the label.
+
+**31.2 `vexsim::sensor_use()`** (#11).
+- In `sim.hpp`: `vexsim::sensor_use({{port, "used"}, {port, "obstacle"}, ...})`, and `VEXSIM_SENSOR_USE` for code that builds with older vexsims; the Python API's `bot.sensor_use()` does the same.
+- The host line is `U 3=used 7=obstacle`. The runtime sends only a change, so code may say it every update, and it costs no simulated time.
+- Frames and recorded runs carry `sensor_use`, left out until the code says something.
+- The field draws a beam the localizer left out at a third of its strength, with a ring where it read. The *Readings* say under each sensor "used by its localizer" or "left out:" and FBLib's word in plain words (beam crosses an obstacle, out of range, ...).
+
+**31.3 FBLib's side** (its pull requests [#5](https://github.com/jiazegao/FBLib/pull/5) into `main`, `997be72`, and [#6](https://github.com/jiazegao/FBLib/pull/6) into `six-bar`, `54edd23`, the same library commits cherry-picked; both open for the owner).
+- `MclTracking::update()` reports each update which sensors it used (`simulator::reportSensorUse`), and `stopTracking()` clears it.
+- `setObstacles()` draws the disabling obstacles in red, in the drawing layer `mcl_obstacles` (`simulator::drawObstacles`).
+- On the robot each is an empty function, and with an older vexsim the report compiles to nothing. None of the team's files change.
+- *Checked:*
+  - FBLib's host tests (13 of the simulator's, 3 new);
+  - its `sim/check.py` against `ui` and the new vexsim;
+  - in a run of L_5P, 197 reports over the six ports, and the seven lines of `leftAutonObstacles`, with every pose and motion the same to the decimal as before;
+  - FBLib's CI on both pull requests.
+
+**31.4 The six-bar port taken again** (#13). [examples/pros_projects/1239e_six_bar_fblib](examples/pros_projects/1239e_six_bar_fblib/README.md) is FBLib's `54edd23`, five library files changed and no edits of its own; until the owner merges #6 the copy is that pull request's head. A test runs L_5P and sees all six sensors reported, `used` and `obstacle` among the words, and the seven red lines.
+
+**31.5 Fields of real shapes** (#14).
+- **New keys:**
+  - `shape: polygon` with `points_in`: convex, corners from `pos_in`, turned by `heading_deg`. It works wherever rects do: contacts on the footprint and `body.shape` paths, pieces, rays, the start check, the calibration plan, the scene, the app's drawing and Design view, the pygame viewer.
+  - `bottom_in`: a beam sees an obstacle only between its bottom and its top. Collisions stay 2D.
+  - Several `changes: true` obstacles may share a name, and `set_element` changes them together (a cup with its pin, a cluster). No fixed obstacle may have that name, and all its parts start alike.
+- **The drawing:** the field is drawn as seen from above, lower parts first. Solid elements are opaque with an edge a shade off; drive-through ones keep their faint dashed look, but as an opaque tint, so the parts of one object don't add up darker. So the goals, solid on the game's field, are drawn solid.
+- **Cost:** per sensor height, the obstacles a beam can see are cached until the field changes, and beams and contacts are tested against bounding circles first. Readings and runs are bit for bit those of testing every shape (a test). The six-bar's runs on the old fields are unchanged, and slightly faster (1.38 → 1.20 s for L_5P).
+
+**31.6 The Override field** (#15).
+- [examples/scripts/make_override_field.py](examples/scripts/make_override_field.py) writes [`v5rc_override.yaml`](examples/fields/v5rc_override.yaml) (356 obstacles) and [`v5rc_override_skills.yaml`](examples/fields/v5rc_override_skills.yaml) (no pins in the goals, as Skills starts), each number cited. `--check`, run by a test and by CI, says when a file and the script disagree.
+- **Size:** 140.4 in.
+- **Goals:** the 9 goals, solid, in red, blue and black: 16-cornered octagons for the base and stand, then four tiers of the tapering body, each band within 0.148 in of the CAD's profile (a test checks it apart from the script), with the pins standing in the five neutral goals.
+- **Loaders:** the 4 loaders, lowered: bracket, bottom piece and tube.
+- **Game objects** (fixed, and driven through as before, since the mechanisms pick nothing up):
+  - 8 clear-up cups with a pin standing in each;
+  - 4 clusters, a cup with four pins lying around it;
+  - 8 wall stacks.
+- **Names:** the 12 interior objects are `pin or cup i` in MCL's order, each the nearest real one (tested against `configs.hpp`), every part of one sharing its name. A pin on each alliance goal, `scored alliance base i`, starts off the field.
+- **Measured behaviour:** the reflectivities from the team's logs (stacks 0.65, loaders 0.55, pins and cups 0.42, alliance goals 0.22) and the stacks' `seen_within_in: 18`, which their shapes alone don't explain.
+- **Left out:** the toggles (above 10.6 in, outside the walls' faces) and the tape.
+- **Saved runs:** the FBLib six-bar's L_5P, R_5P, L_4P_E and driver runs are on the game's field, and Skills on its Skills setup. The as-logged runs and the LemLib port's stay as they were.
+- `1239e_six_bar.yaml`'s pins and cups now follow the code too, with the four scored-base posts.
+- **MCL keeps the team's map:** the program builds it from `configs.hpp` (`setFieldMap(makeFieldMap())`, RCL from `RCL_OBSTACLES`). The bridge gives the program devices, the controller, the battery and the competition's state, never the field. So the sensors read the game's shapes and MCL weighs them against its squares and circles, as on the real field.
+- **What the runs found** (seed 0, FBLib's pose against the truth through autonomous, mean / worst / final in inches; the port's README has the rest):
+  - L_5P: 0.90 / 4.13 / 0.45 on the game's field, where the map's field, now following the code, gives 6.31 / 17.16 / 0.35.
+  - R_5P: 0.95 / 5.08 / 0.22, against 17.25 / 29.38 / 1.02.
+  - L_4P_E: 0.81 / 3.85 / 0.15, against 2.58 / 13.26 / 2.63.
+  - Skills: 0.58 / 3.31 / 0.96, against 0.85 / 10.71 / 0.25.
+  - The goals are solid, so the moves the routines aim at a goal's centre end where the goal meets the robot: about 10 in short on the robot file's assumed 14 x 14.5 in box, 8 in on the CAD's outline (whose back V the goal sits in). They time out or stall there, as the real robot must.
+  - The opening pivot backs the robot into its alliance goal, which stops this uncalibrated robot's over-turn. That is most of the gain: the robot as logged, which doesn't over-turn, does as well on both fields.
+  - Wall-clock: 1.60 s for L_5P headless (1.38 before), the robot pushing on goals for seconds and the 92 KB field read.
+
+**Left open:**
+- **FBLib's #5 and #6:** the owner's to merge.
+- **The six-bar's outline:** `1239e_six_bar.yaml`'s 14 x 14.5 in box is assumed. The CAD's outline ([1239e_six_bar_cad.yaml](examples/robots/1239e_six_bar_cad.yaml)) lets a goal into the back V, 2 in nearer. Taking it into the code's robot file is the owner's call, apart from the lift's cartridge, which is unresolved.
+- **FBLib's own `sim/field.yaml`:** on `six-bar` it is still the as-logged copy of 25.6. Its runs would take the game's field from vexsim, with the robot meeting the goals as above.
+- **The older fields:** the 1239E fields made from the map keep their drive-through bases (drawn faint). They are there to compare with.
+- **Assumed:** the loaders start lowered, the lying pins lie flat, and the clear halves of the cups read as solid to the sensors (only the stacks' cutoff is modelled). The CAD's nested heights may differ from moulded parts by about 0.1 in.
 
