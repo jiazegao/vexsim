@@ -32,21 +32,21 @@ configurations:
     start: [0, 0, 90]
 
   - name: '1239E six-bar on FBLib: L_5P'
-    robot: examples/robots/1239e_six_bar_cad.yaml
+    robot: examples/robots/1239e_six_bar_cad_match.yaml
     program: examples/pros_projects/1239e_six_bar_fblib
     field: examples/fields/v5rc_override.yaml
     start: [62, 6.5, 0]
     env: {FBLIB_AUTON: L_5P}
 
   - name: '1239E six-bar on FBLib: R_5P'
-    robot: examples/robots/1239e_six_bar_cad.yaml
+    robot: examples/robots/1239e_six_bar_cad_match.yaml
     program: examples/pros_projects/1239e_six_bar_fblib
     field: examples/fields/v5rc_override.yaml
     start: [6.5, 62, 90]
     env: {FBLIB_AUTON: R_5P}
 
   - name: '1239E six-bar on FBLib: L_4P_E'
-    robot: examples/robots/1239e_six_bar_cad.yaml
+    robot: examples/robots/1239e_six_bar_cad_match.yaml
     program: examples/pros_projects/1239e_six_bar_fblib
     field: examples/fields/v5rc_override.yaml
     start: [62, 6.5, 0]
@@ -61,14 +61,14 @@ configurations:
     start: [62, 6.5, 0]
 
   - name: '1239E six-bar on FBLib: driver'
-    robot: examples/robots/1239e_six_bar_cad.yaml
+    robot: examples/robots/1239e_six_bar_cad_match.yaml
     program: examples/pros_projects/1239e_six_bar_fblib
     field: examples/fields/v5rc_override.yaml
     mode: driver
     start: [0, -48, 90]
 
   - name: '1239E six-bar on FBLib: replay an MCL log'
-    robot: examples/robots/1239e_six_bar_cad.yaml
+    robot: examples/robots/1239e_six_bar_cad_match.yaml
     program: examples/pros_projects/1239e_six_bar_fblib
     field: examples/fields/v5rc_override.yaml
     mode: driver
