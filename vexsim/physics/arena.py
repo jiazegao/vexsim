@@ -331,7 +331,8 @@ class Arena:
 
     def off_field(self) -> list[str]:
         """The names of the elements the robot code can change that are off the field now."""
-        return [name for name in self.changeable if not self.on_field(name)]
+        on = {id(o) for o in self.obstacles}  # (once: the frames ask, of a field of hundreds)
+        return [n for n, parts in self.changeable.items() if not all(id(p) in on for p in parts)]
 
     def _changed(self, solid: bool = True) -> None:
         """The obstacles on the field changed: what each beam's height sees is found again
