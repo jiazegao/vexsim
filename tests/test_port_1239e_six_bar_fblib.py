@@ -1,8 +1,9 @@
 """Team 1239E's six-bar program on FBLib, from FBLib's six-bar branch with FBLib's support for the
-simulator merged in (its pull request #4): the program builds as the branch has it,
-with no edits of its own; the robot it runs on is the six-bar's; its routines are FBLib's, listed
-by the selector's names, run by the selector or by name step by step, and read by the autonomous
-maker; FBLib reports its pose and motions and says its settings; a benchmark runs FBLib's motion;
+simulator merged in (its pull request #4) and MCL's use of the sensors shown (#6): the program
+builds as the branch has it, with no edits of its own; the robot it runs on is the six-bar's; its
+routines are FBLib's, listed by the selector's names, run by the selector or by name step by step,
+and read by the autonomous maker; FBLib reports its pose and motions and says its settings; MCL
+says which sensors it used and draws its disabling obstacles; a benchmark runs FBLib's motion;
 MCL's seed and log are the run's, and its log reads, scores and replays
 (examples/pros_projects/1239e_six_bar_fblib)."""
 
@@ -331,6 +332,32 @@ def test_left_5_pin_runs_and_fblib_localizes(left):
     on = {name for name, shape in sim.arena.changeable.items() if any(o is shape for o in there)}
     assert "scored alliance base 2" in on and "scored alliance base 0" not in on
     assert not {"pin or cup 2", "pin or cup 3"} & on and "pin or cup 0" in on
+
+
+def test_its_mcl_says_which_sensors_it_used_and_draws_its_obstacles(port_exe):
+    """On each update FBLib's MCL says which of the six-bar's distance sensors it used, and in a
+    word why it left each other one out (vexsim::sensor_use: the app draws those beams faint,
+    and its readings say why), and it draws the disabling obstacles the routine sets in red, in
+    the drawing layer mcl_obstacles: L_5P's setMclObstacles(&leftAutonObstacles), seven lines
+    (FBLib's pull requests #5 and #6). A beam that crosses them is left out as "obstacle"."""
+    program = CppProgram(port_exe, env={"FBLIB_AUTON": "L_5P"})
+    sim = Simulation(load_robot(AS_LOGGED), program=program, field=load_field(FIELD_AS_LOGGED),
+                     seed=1, start=Pose(*LEFT_START), echo=None)  # fmt: skip
+    words = set()
+    try:
+        sim.start("autonomous")
+        for _ in range(40):  # 10 s, a look every quarter of a second
+            sim.run_for(0.25)
+            if sim.sensor_use:
+                assert set(sim.sensor_use) == {2, 21, 3, 5, 4, 11}  # configs.hpp's six
+                words.update(sim.sensor_use.values())
+    finally:
+        sim.close()
+    assert {"used", "obstacle"} <= words
+    assert words <= {"used", "obstacle", "out_of_range", "low_confidence", "wall_angle", "near_cut"}
+    lines = sim.drawings.layers["mcl_obstacles"]
+    assert len(lines) == 7 and all(shape[0] == "line" and shape[-1] == "red" for shape in lines)
+    assert ["line", -72, 72, 30, -30, "red"] in lines  # (configs.hpp's first: the diagonal)
 
 
 def test_it_says_which_settings_it_reads(left):
