@@ -40,12 +40,26 @@ class Reply:
     pose: tuple[float, float, float] | None = None  # last vexsim::report_pose (LemLib convention)
     drawings: list[str] = field(default_factory=list)  # vexsim::draw_* commands, in order
     elements: list[tuple[str, bool]] = field(default_factory=list)  # vexsim::set_element
+    # vexsim::sensor_use, the last it said: distance sensor port -> "used", or the code's word
+    # for why its localizer left the reading out; {} when it says none; None if it said nothing
+    sensor_use: dict[int, str] | None = None
     motions: list[str] = field(default_factory=list)  # vexsim::motion_started / _ended
     settings: list[str] = field(default_factory=list)  # vexsim::setting
     finished: list[int] = field(
         default_factory=list
     )  # serials of competition functions that returned
     next_wake_us: int | None = None
+
+
+def _sensor_use(text: str) -> dict[int, str]:
+    """A ``U`` line's report, "3=used 7=obstacle", as port -> word (an item that isn't one is
+    left out)."""
+    use: dict[int, str] = {}
+    for item in text.split():
+        port, _, word = item.partition("=")
+        if port.isdecimal() and word:
+            use[int(port)] = word
+    return use
 
 
 def _kill(proc: subprocess.Popen) -> None:
@@ -149,6 +163,8 @@ class RobotHost:
             elif verb == "X":
                 present, _, name = rest.partition(" ")
                 reply.elements.append((name, present == "1"))
+            elif verb == "U":  # (a bare U: none, the localizer stopped)
+                reply.sensor_use = _sensor_use(rest)
             elif verb == "MOTION":
                 reply.motions.append(rest)
             elif verb == "SETTING":
