@@ -67,8 +67,11 @@ def robot_scene(cfg) -> dict[str, Any]:
 
 
 def _obstacle(shape) -> dict[str, Any]:
-    """A field element (``physics.arena.Shape``) as the UI draws it."""
+    """A field element (``physics.arena.Shape``) as the UI draws it: its outline, and its top
+    and bottom (it draws taller ones over lower ones, as seen from above)."""
     item: dict[str, Any] = {"name": shape.name, "color": shape.color, "solid": bool(shape.solid)}
+    item["height"] = None if shape.height is None else _r(m_to_in(shape.height))
+    item["bottom"] = _r(m_to_in(shape.bottom))
     if shape.circle:
         x, y = (m_to_in(v) for v in shape.center)
         item.update(shape="circle", x=_r(x), y=_r(y), radius=_r(m_to_in(shape.half[0])))
@@ -80,11 +83,11 @@ def _obstacle(shape) -> dict[str, Any]:
 
 def off_field(arena) -> list[str] | None:
     """The names of the elements the robot code can change (``changes: true``) that are off the
-    field now (``Arena.set_present``); None for a field with none it can change."""
+    field now (``Arena.set_present``), each once, however many parts it has; None for a field
+    with none it can change."""
     if arena is None or not arena.changeable:
         return None
-    on = {id(shape) for shape in arena.obstacles}
-    return [name for name, shape in arena.changeable.items() if id(shape) not in on]
+    return arena.off_field()
 
 
 def field_scene(field, arena) -> dict[str, Any]:
@@ -95,7 +98,9 @@ def field_scene(field, arena) -> dict[str, Any]:
     obstacles, pieces, off = [], [], []
     if arena is not None:
         obstacles = [_obstacle(shape) for shape in arena.obstacles]
-        off = [_obstacle(arena.changeable[name]) for name in off_field(arena) or ()]
+        off = [
+            _obstacle(part) for name in off_field(arena) or () for part in arena.changeable[name]
+        ]
         p = arena.pieces
         pieces = [
             {"radius": _r(m_to_in(r)), "color": color}

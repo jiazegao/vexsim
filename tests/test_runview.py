@@ -304,11 +304,13 @@ CHANGING_FIELD = """\
 version: 1
 elements:
   - {type: obstacle, name: pin, shape: circle, pos_in: [24, 24], diameter_in: 4, solid: false,
-     changes: true}
+     changes: true, height_in: 3}
+  - {type: obstacle, name: pin, shape: polygon, pos_in: [24, 24], points_in: [[1, 0], [0, 1],
+     [-1, 0], [0, -1]], solid: false, changes: true, bottom_in: 3, height_in: 9}
   - {type: obstacle, name: base post, shape: circle, pos_in: [-24, 24], diameter_in: 1.5,
      solid: false, changes: true, present: false}
   - {type: obstacle, name: stack, shape: rect, pos_in: [0, 60], size_in: [10, 3]}
-"""  # (a pin the code picks up; a base it scores, its post put on it then)
+"""  # (a pin the code picks up, of two parts; a base it scores, its post put on it then)
 TAKES_THEM = """\
 from vexsim.api import delay
 
@@ -326,8 +328,8 @@ def test_the_page_is_told_which_elements_the_code_takes_off_the_field(tmp_path):
     """Robot code takes an element off the field or puts one on it (vexsim::set_element, for a
     field element marked ``changes: true``): the physics and the sensors go by it, and so does
     the drawing now, live and in the recording. The scene has the elements off the field as the
-    run starts (``off_field``), and each frame says which are off it then; a field whose
-    elements don't change says nothing of it."""
+    run starts (``off_field``), and each frame says which are off it then, each name once
+    however many parts it has; a field whose elements don't change says nothing of it."""
     from vexsim.ui.protocol import SceneMessage, Tape
 
     workspace = tour_workspace(tmp_path)
@@ -337,7 +339,11 @@ def test_the_page_is_told_which_elements_the_code_takes_off_the_field(tmp_path):
     spec = RunSpec(robot="robot.yaml", program="takes.py", field="field.yaml", start=(0, -36, 90))
     heard = run_to_the_end(workspace, spec)
     scene = SceneMessage.model_validate(heard.of("scene")[0])
-    assert [o.name for o in scene.field.obstacles] == ["pin", "stack"]
+    assert [o.name for o in scene.field.obstacles] == ["pin", "pin", "stack"]
+    assert [(o.shape, o.bottom, o.height) for o in scene.field.obstacles[:2]] == [
+        ("circle", 0, 3),
+        ("polygon", 3, 9),
+    ]
     assert [o.name for o in scene.field.off_field] == ["base post"]
     frames = heard.of("frame")
     assert frames[0]["off_field"] == ["base post"] and frames[-1]["off_field"] == ["pin"]

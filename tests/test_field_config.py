@@ -46,10 +46,11 @@ def test_other_robots_shove_yours():
     assert math.isfinite(sideways)
 
 
-def test_an_obstacle_the_code_changes_has_a_name_of_its_own():
-    """vexsim::set_element finds an element by its name, and the app draws the field so: two
-    obstacles of one name, one of which the code changes, would have it change one and the
-    drawing take both away. A name shared by fixed obstacles alone is fine."""
+def test_the_obstacles_of_a_name_the_code_changes_all_change_and_start_alike():
+    """vexsim::set_element takes every obstacle of a name away, or puts it back, at once (a
+    cup and the pin standing in it), and the app draws the field so. So a name the code
+    changes is no fixed obstacle's too, and its obstacles start alike: all on the field, or
+    all off it. A name shared by fixed obstacles alone is fine."""
 
     def cup(x: float, **more) -> dict:
         return {"type": "obstacle", "name": "cup", "shape": "circle", "pos_in": [x, 24],
@@ -59,21 +60,27 @@ def test_an_obstacle_the_code_changes_has_a_name_of_its_own():
         report = validate_field({"elements": list(elements)})
         return [(issue.location, issue.message) for issue in report.errors]
 
-    said = "another obstacle is called 'cup' too: one the robot code changes (changes: true) " + (
-        "needs a name of its own"
+    fixed = "another obstacle is called 'cup' too, which the robot code doesn't change: " + (
+        "the obstacles of a name it changes (changes: true) all change"
     )
-    assert errors(cup(24, changes=True), cup(-24, changes=True)) == [
-        ("elements[0].name", said),
-        ("elements[1].name", said),
-    ]
-    assert errors(cup(24), cup(-24, changes=True)) == [("elements[1].name", said)]
+    assert errors(cup(24, changes=True), cup(24, changes=True, bottom_in=3)) == []  # one object
+    assert errors(cup(24), cup(-24, changes=True)) == [("elements[1].name", fixed)]
+    assert errors(cup(24, changes=True), cup(-24)) == [("elements[0].name", fixed)]
     assert errors(cup(24), cup(-24)) == []  # (fixed: nothing finds them by name)
     piece = {"type": "piece", "name": "cup", "pos_in": [0, 0], "diameter_in": 3, "mass_kg": 0.1}
     assert errors(piece, cup(-24, changes=True)) == []  # (a piece isn't an obstacle)
+    # all there at the start, or all away
+    away = cup(-24, changes=True, present=False)
+    assert errors(cup(24, changes=True), away) == [
+        ("elements[1].present", "another obstacle called 'cup' is there at the start: the "
+         "obstacles of a name the robot code changes leave and come back together, so they "
+         "start alike"),
+    ]  # fmt: skip
+    assert errors(away, {**away, "pos_in": [24, 24]}) == []
     # an unnamed obstacle is "obstacle <n>" (its place among the obstacles), as the physics has it
     unnamed = {"type": "obstacle", "shape": "circle", "pos_in": [0, 48], "diameter_in": 4}
     named = {**cup(24, changes=True), "name": "obstacle 0"}
     assert errors(unnamed, named) == [
-        ("elements[1].name", said.replace("'cup'", "'obstacle 0'")),
+        ("elements[1].name", fixed.replace("'cup'", "'obstacle 0'")),
     ]
     assert load_field({"elements": [unnamed, {**named, "name": "obstacle 1"}]})  # (its own)

@@ -1,14 +1,21 @@
 """Game elements: fixed obstacles and movable pieces, and everything they collide with.
 
-Obstacles are fixed rectangles and circles (goals, barriers). The robot's
-footprint collides with them as with the walls (field.py): a contact is a
-footprint corner inside an obstacle, an obstacle corner inside the footprint,
+Obstacles are fixed rectangles, circles and convex polygons (goals, barriers),
+each a band between its bottom and its top above the floor. The robot's
+footprint collides with them in plan, as with the walls (field.py): a contact is
+a footprint corner inside an obstacle, an obstacle corner inside the footprint,
 or the point of the footprint nearest a circle, and the same impulses resolve
 them (``field.wall_restitution`` and ``field.wall_friction``). A robot with a
 ``body.shape`` collides by its outside edge (vexsim.geometry): its corners and
 the deepest point of each round piece of its edge, obstacle corners inside it,
 and the nearest point of each piece of its edge that a circle reaches, so a
-goal or a piece in a notch touches both sides.
+goal or a piece in a notch touches both sides. An obstacle inside another in
+plan (a goal's upper tiers, inside its base) touches nothing the other doesn't
+first, so only the outer one is checked.
+
+Distance sensors see the obstacles their beam's height passes through. Those
+are kept for each height a beam has, until the field changes, with the circle
+around each, so that a ray is only tested against the few whose circle it meets.
 
 Pieces are discs (balls, rings, cylinders by their outer diameter) that slide
 on the tiles. Each physics step, after the robot moves:
@@ -33,7 +40,8 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
-from vexsim.config.field import FieldConfig
+from vexsim.config.field import FieldConfig, ObstacleConfig
+from vexsim.geometry import signed_area
 from vexsim.physics.field import (
     BOUNCE_SPEED_M_S,
     ITERATIONS,
@@ -54,7 +62,9 @@ ROOM_SLACK_M = 1e-9  # taken off a robot's room, so rounding can't skip a check 
 
 @dataclass
 class Shape:
-    """A fixed rectangle (``half`` = half length, half width) or circle (``half`` = (r, r))."""
+    """A fixed rectangle (``half`` = half length, half width), circle (``half`` = (r, r)) or
+    convex polygon (``points``: its corners counter-clockwise, about ``center`` before
+    ``heading`` turns them; ``half`` = (r, r), r its circle's)."""
 
     circle: bool
     center: np.ndarray  # field frame, m
@@ -66,20 +76,59 @@ class Shape:
     solid: bool = True  # False: robots and pieces pass over it; only sensors see it
     seen_within: float | None = None  # m: distance sensors see it only this close
     reflectivity: float = 1.0  # against a field wall's (a distance sensor's object size)
+    bottom: float = 0.0  # m above the floor: a beam below it passes under
+    points: np.ndarray | None = None  # a polygon's corners (m, (n, 2)); None for the others
+
+    def __post_init__(self) -> None:
+        if self.points is not None:  # (fixed: its corners and edges on the field, once)
+            c, s = math.cos(self.heading), math.sin(self.heading)
+            corners = self.center + self.points @ np.array([[c, s], [-s, c]])
+            edges = np.roll(corners, -1, axis=0) - corners
+            lengths = np.hypot(edges[:, 0], edges[:, 1])
+            self._normals = np.column_stack((edges[:, 1], -edges[:, 0])) / lengths[:, None]
+            self._offsets = np.einsum("ij,ij->i", self._normals, corners)  # n . p on each edge
+            self._corners, self._edges = corners, edges
+
+    @property
+    def polygon(self) -> bool:
+        return self.points is not None
 
     @property
     def radius(self) -> float:
         """Radius of the circle that contains it."""
-        return self.half[0] if self.circle else math.hypot(*self.half)
+        return self.half[0] if self.circle or self.polygon else math.hypot(*self.half)
+
+    def seen_at(self, height: float | None) -> bool:
+        """Whether a beam ``height`` m above the floor meets it (None: a beam of no known
+        height meets everything)."""
+        if height is None:
+            return True
+        return self.bottom <= height and (self.height is None or self.height > height)
 
     def corners(self) -> np.ndarray:
+        if self.points is not None:
+            return self._corners
         c, s = math.cos(self.heading), math.sin(self.heading)
         hx, hy = self.half
         local = np.array([[hx, hy], [-hx, hy], [-hx, -hy], [hx, -hy]])
         return self.center + local @ np.array([[c, s], [-s, c]])
 
+    def covers(self, other: Shape) -> bool:
+        """Whether ``other`` lies inside this shape in plan (so whatever reaches it reaches
+        this one first)."""
+        if math.dist(self.center, other.center) - other.radius > self.radius:
+            return False  # (their circles don't meet)
+        if other.circle:
+            return self.signed_distance(other.center)[0] <= -other.half[0]
+        corners = other.corners()
+        if self.polygon:
+            return bool((corners @ self._normals.T - self._offsets).max() <= 0.0)
+        return all(self.signed_distance(p)[0] <= 0.0 for p in corners)
+
     def signed_distance(self, p: np.ndarray) -> tuple[float, np.ndarray, np.ndarray]:
         """(distance, outward normal, nearest boundary point) for a point; negative inside."""
+        if self.polygon:
+            return self._polygon_distance(p)
         if self.circle:
             d = p - self.center
             length = math.hypot(d[0], d[1])
@@ -105,8 +154,35 @@ class Shape:
         point = self.center + np.array([c * qx - s * qy, s * qx + c * qy])
         return distance, normal, point
 
+    def _polygon_distance(self, p: np.ndarray) -> tuple[float, np.ndarray, np.ndarray]:
+        past = self._normals @ p - self._offsets  # how far past each edge's line
+        k = int(np.argmax(past))
+        if past[k] <= 0.0:  # inside: the nearest edge
+            return float(past[k]), self._normals[k], p - self._normals[k] * past[k]
+        corners, edges = self._corners, self._edges
+        t = np.einsum("ij,ij->i", p - corners, edges) / np.einsum("ij,ij->i", edges, edges)
+        nearest = corners + edges * np.clip(t, 0.0, 1.0)[:, None]
+        gaps = np.hypot(p[0] - nearest[:, 0], p[1] - nearest[:, 1])
+        j = int(np.argmin(gaps))
+        normal = (p - nearest[j]) / gaps[j] if gaps[j] > 1e-12 else self._normals[j]
+        return float(gaps[j]), normal, nearest[j]
+
     def ray(self, origin: np.ndarray, direction: np.ndarray) -> float | None:
         """Distance along a unit ray to where it enters the shape, if it does."""
+        if self.polygon:
+            inside = self._offsets - self._normals @ origin  # >= 0: on the inner side of an edge
+            facing = self._normals @ direction
+            parallel = np.abs(facing) < 1e-12
+            if (parallel & (inside < 0)).any():
+                return None
+            with np.errstate(divide="ignore", invalid="ignore"):
+                t = inside / facing
+            entering, leaving = ~parallel & (facing < 0), ~parallel & (facing > 0)
+            near = float(t[entering].max()) if entering.any() else -math.inf
+            far = float(t[leaving].min()) if leaving.any() else math.inf
+            if near > far or far < 0:
+                return None
+            return max(near, 0.0)
         if self.circle:
             d = origin - self.center
             b = d @ direction
@@ -166,6 +242,23 @@ class _Contact:
     robot: Robot | None = None  # when b is a robot
 
 
+@dataclass
+class _Seen:
+    """The obstacles a distance sensor's beam meets at one height (at every height, for a
+    beam of no known height), in the field's order, and the circle around each: a ray that
+    misses a circle, or meets it beyond the wall, can't see what's in it."""
+
+    shapes: list[Shape]
+    centers: np.ndarray  # (n, 2), m
+    radii: np.ndarray  # (n,), m, a little over each circle's
+
+    @classmethod
+    def of(cls, shapes: list[Shape]) -> _Seen:
+        centers = np.array([s.center for s in shapes], dtype=float).reshape(-1, 2)
+        radii = np.array([s.radius for s in shapes], dtype=float) * (1 + 1e-9) + 1e-9
+        return cls(shapes, centers, radii)
+
+
 class Arena:
     """The field the robot drives in: perimeter walls, obstacles and pieces.
 
@@ -183,36 +276,19 @@ class Arena:
         self.walls = walls
         self.spec: FieldSpec = walls.spec
         self.obstacles = obstacles or []
-        self.solid = [o for o in self.obstacles if o.solid]  # what robots and pieces hit
-        self.changeable: dict[str, Shape] = {}  # by name: what the robot code may change
+        # by name, every part of an element the robot code may take away or put back
+        self.changeable: dict[str, list[Shape]] = {}
         self.pieces = pieces or _no_pieces()
         self.robots: list[Robot] = []
         self.piece_contacts: list[tuple[np.ndarray, int]] = []  # (point, piece) this step
         # each robot's room at its last check that found no obstacle in reach: where its CG
         # was, and how far it can move before one could be (see _robot_obstacles)
         self._room: dict[Robot, tuple[float, float, float]] = {}
+        self._changed()
 
     @classmethod
     def of(cls, field: FieldConfig, spec: FieldSpec | None = None) -> Arena:
-        shapes = [
-            Shape(
-                circle=o.shape == "circle",
-                center=np.array([in_to_m(o.pos_in[0]), in_to_m(o.pos_in[1])]),
-                heading=math.radians(o.heading_deg),
-                half=(
-                    (in_to_m(o.diameter_in) / 2,) * 2
-                    if o.shape == "circle"
-                    else (in_to_m(o.size_in[0]) / 2, in_to_m(o.size_in[1]) / 2)
-                ),
-                name=o.name or f"obstacle {i}",
-                color=o.color,
-                height=None if o.height_in is None else in_to_m(o.height_in),
-                solid=o.solid,
-                seen_within=None if o.seen_within_in is None else in_to_m(o.seen_within_in),
-                reflectivity=o.reflectivity,
-            )
-            for i, o in enumerate(field.obstacles)
-        ]
+        shapes = [_shape(o, o.name or f"obstacle {i}") for i, o in enumerate(field.obstacles)]
         obstacles = [s for s, o in zip(shapes, field.obstacles, strict=True) if o.present]
         cfgs = field.pieces
         positions = [[in_to_m(p.pos_in[0]), in_to_m(p.pos_in[1])] for p in cfgs]
@@ -227,24 +303,67 @@ class Arena:
             colors=[p.color for p in cfgs],
         )
         arena = cls(Walls.of(field, spec), obstacles, pieces)
-        arena.changeable = {
-            s.name: s for s, o in zip(shapes, field.obstacles, strict=True) if o.changes
-        }
+        for shape, o in zip(shapes, field.obstacles, strict=True):
+            if o.changes:
+                arena.changeable.setdefault(shape.name, []).append(shape)
         return arena
 
     def set_present(self, name: str, present: bool) -> bool:
         """Put an element the field lets change (``changes: true``) on the field or take it
-        off (the robot code's vexsim::set_element); whether that changed anything."""
-        shape = self.changeable.get(name)
-        if shape is None or any(o is shape for o in self.obstacles) == present:
+        off, every part of that name (the robot code's vexsim::set_element); whether that
+        changed anything."""
+        parts = self.changeable.get(name)
+        if not parts or self.on_field(name) == present:
             return False
         if present:
-            self.obstacles.append(shape)
+            on = {id(o) for o in self.obstacles}
+            self.obstacles += [part for part in parts if id(part) not in on]
         else:
-            self.obstacles = [o for o in self.obstacles if o is not shape]
-        self.solid = [o for o in self.obstacles if o.solid]
-        self._room.clear()  # (what's in reach of each robot changed)
+            gone = {id(part) for part in parts}
+            self.obstacles = [o for o in self.obstacles if id(o) not in gone]
+        self._changed(solid=any(part.solid for part in parts))
         return True
+
+    def on_field(self, name: str) -> bool:
+        """Whether an element the robot code can change is on the field now (all its parts)."""
+        on = {id(o) for o in self.obstacles}
+        return all(id(part) in on for part in self.changeable.get(name, ()))
+
+    def off_field(self) -> list[str]:
+        """The names of the elements the robot code can change that are off the field now."""
+        return [name for name in self.changeable if not self.on_field(name)]
+
+    def _changed(self, solid: bool = True) -> None:
+        """The obstacles on the field changed: what each beam's height sees is found again
+        when next asked, and, if a solid one came or went, what robots and pieces hit: the
+        solid obstacles but those inside another in plan, which nothing reaches first."""
+        self._seen: dict[float | None, _Seen] = {}
+        if not solid:
+            return
+        solid_ones = [o for o in self.obstacles if o.solid]
+        biggest = sorted(range(len(solid_ones)), key=lambda k: -solid_ones[k].radius)
+        kept: list[int] = []
+        for k in biggest:
+            if not any(solid_ones[j].covers(solid_ones[k]) for j in kept):
+                kept.append(k)
+        self.solid = [solid_ones[k] for k in sorted(kept)]  # what robots and pieces hit
+        self._room.clear()  # (what's in reach of each robot changed)
+
+    def seen(self, height: float | None) -> _Seen:
+        """The obstacles a beam ``height`` m above the floor meets (None: all of them)."""
+        seen = self._seen.get(height)
+        if seen is None:
+            seen = self._seen[height] = _Seen.of([o for o in self.obstacles if o.seen_at(height)])
+        return seen
+
+    def seen_near(self, point, within: float, height: float | None) -> list[Shape]:
+        """The obstacles a beam at ``height`` meets whose circle comes within ``within`` m of
+        ``point``, in the field's order."""
+        seen = self.seen(height)
+        if not seen.shapes:
+            return []
+        gap = np.hypot(seen.centers[:, 0] - point[0], seen.centers[:, 1] - point[1])
+        return [seen.shapes[k] for k in np.flatnonzero(gap - seen.radii < within)]
 
     @property
     def half_size(self) -> tuple[float, float]:
@@ -558,13 +677,20 @@ class Arena:
     def rays(
         self, origin, angles: np.ndarray, *, height: float | None = None
     ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-        """``cast_rays`` on the field's walls, its obstacles a ray ``height`` m above the floor
-        doesn't pass over, and its pieces."""
-        shapes = [
-            shape
-            for shape in self.obstacles
-            if height is None or shape.height is None or shape.height > height
-        ]
+        """``cast_rays`` on the field's walls, the obstacles a ray ``height`` m above the floor
+        meets (not those it passes over or under), and its pieces. Only the obstacles whose
+        circle some ray meets before the walls are tested."""
+        seen = self.seen(height)
+        shapes = []
+        if seen.shapes:
+            ox, oy = float(origin[0]), float(origin[1])
+            dx, dy = np.cos(angles), np.sin(angles)
+            walls = _wall_distances(ox, oy, dx, dy, self.half_size)
+            rx, ry = seen.centers[:, 0, None] - ox, seen.centers[:, 1, None] - oy
+            along, across = rx * dx + ry * dy, np.abs(rx * dy - ry * dx)
+            r = seen.radii[:, None]
+            reach = (across <= r) & (along + r >= 0) & (along - r < walls)
+            shapes = [seen.shapes[k] for k in np.flatnonzero(reach.any(axis=1))]
         shapes += [
             Shape(True, center, 0.0, (r, r))
             for center, r in zip(self.pieces.position, self.pieces.radius, strict=True)
@@ -575,7 +701,8 @@ class Arena:
         self, origin, angle: float, *, pieces: bool = True, height: float | None = None
     ) -> float | None:
         """Distance (m) along a ray to the first wall, obstacle or (optionally) piece.
-        A ray ``height`` m above the floor passes over obstacles no taller than that."""
+        A ray ``height`` m above the floor passes over obstacles no taller than that, and
+        under those that start above it."""
         from vexsim.devices.devices import ray_to_walls
 
         hit = ray_to_walls(origin[0], origin[1], angle, *self.half_size)
@@ -584,18 +711,36 @@ class Arena:
         best = hit / 1000.0
         o = np.asarray(origin, dtype=float)
         d = np.array([math.cos(angle), math.sin(angle)])
-        for shape in self.obstacles:
-            if height is not None and shape.height is not None and shape.height <= height:
-                continue
-            t = shape.ray(o, d)
-            if t is not None and t < best and (shape.seen_within is None or t <= shape.seen_within):
-                best = t
+        seen = self.seen(height)
+        if seen.shapes:
+            rx, ry = seen.centers[:, 0] - o[0], seen.centers[:, 1] - o[1]
+            along = rx * d[0] + ry * d[1]
+            r = seen.radii
+            near = (np.abs(rx * d[1] - ry * d[0]) <= r) & (along + r >= 0) & (along - r < best)
+            for k in np.flatnonzero(near):
+                shape = seen.shapes[k]
+                t = shape.ray(o, d)
+                if (
+                    t is not None
+                    and t < best
+                    and (shape.seen_within is None or t <= shape.seen_within)
+                ):
+                    best = t
         if pieces:
             for center, r in zip(self.pieces.position, self.pieces.radius, strict=True):
                 t = Shape(True, center, 0.0, (r, r)).ray(o, d)
                 if t is not None and t < best:
                     best = t
         return best
+
+
+def _wall_distances(ox: float, oy: float, dx, dy, half_size) -> np.ndarray:
+    """How far rays from (ox, oy) go, in directions (dx, dy), to the field's walls."""
+    hx, hy = half_size
+    with np.errstate(divide="ignore", invalid="ignore"):
+        tx = np.where(dx > 0, (hx - ox) / dx, np.where(dx < 0, (-hx - ox) / dx, np.inf))
+        ty = np.where(dy > 0, (hy - oy) / dy, np.where(dy < 0, (-hy - oy) / dy, np.inf))
+    return np.minimum(tx, ty)
 
 
 def cast_rays(
@@ -616,6 +761,17 @@ def cast_rays(
     wall = np.ones(len(angles), dtype=bool)
     reflect = np.ones(len(angles))
     for shape in shapes:
+        if shape.polygon:
+            t, facing = _polygon_rays(shape, ox, oy, dx, dy)
+            hit = np.isfinite(t) & (t < best)
+            if shape.seen_within is not None:
+                hit &= t <= shape.seen_within
+            if hit.any():
+                best = np.where(hit, t, best)
+                cos_inc = np.where(hit, facing, cos_inc)
+                wall &= ~hit
+                reflect = np.where(hit, shape.reflectivity, reflect)
+            continue
         if shape.circle:
             cx, cy = ox - shape.center[0], oy - shape.center[1]
             b = cx * dx + cy * dy
@@ -664,9 +820,57 @@ def cast_rays(
     return best, cos_inc, wall, reflect
 
 
+def _polygon_rays(shape: Shape, ox: float, oy: float, dx, dy) -> tuple[np.ndarray, np.ndarray]:
+    """Where rays from (ox, oy) in directions (dx, dy) enter a convex polygon (inf where they
+    miss it; 0 from inside it), and the cosine of the angle each meets its edge at."""
+    normals, offsets = shape._normals, shape._offsets
+    inside = offsets - (normals[:, 0] * ox + normals[:, 1] * oy)  # (edges,): >= 0 inside each
+    facing = dx[:, None] * normals[None, :, 0] + dy[:, None] * normals[None, :, 1]  # (rays, edges)
+    parallel = np.abs(facing) < 1e-12
+    with np.errstate(divide="ignore", invalid="ignore"):
+        t = inside[None, :] / facing
+    near = np.where(~parallel & (facing < 0), t, -np.inf)
+    far = np.where(~parallel & (facing > 0), t, np.inf)
+    k = np.argmax(near, axis=1)
+    rows = np.arange(len(dx))
+    enter, leave = near[rows, k], far.min(axis=1)
+    missed = (parallel & (inside[None, :] < 0)).any(axis=1) | (enter > leave) | (leave < 0)
+    t = np.where(missed, np.inf, np.maximum(enter, 0.0))
+    return t, np.abs(facing[rows, k])
+
+
 def _no_pieces() -> Pieces:
     empty = np.zeros(0)
     return Pieces(np.zeros((0, 2)), np.zeros((0, 2)), empty, empty, empty, empty, [], [])
+
+
+def _shape(o: ObstacleConfig, name: str) -> Shape:
+    """A field config's obstacle as the physics has it (meters, radians)."""
+    if o.shape == "circle":
+        half = (in_to_m(o.diameter_in) / 2,) * 2
+    elif o.shape == "polygon":
+        half = (in_to_m(o.radius_in),) * 2
+    else:
+        half = (in_to_m(o.size_in[0]) / 2, in_to_m(o.size_in[1]) / 2)
+    points = None
+    if o.shape == "polygon":
+        points = np.array([[in_to_m(x), in_to_m(y)] for x, y in o.points_in])
+        if signed_area(points) < 0:
+            points = points[::-1].copy()
+    return Shape(
+        circle=o.shape == "circle",
+        center=np.array([in_to_m(o.pos_in[0]), in_to_m(o.pos_in[1])]),
+        heading=math.radians(o.heading_deg),
+        half=half,
+        name=name,
+        color=o.color,
+        height=None if o.height_in is None else in_to_m(o.height_in),
+        solid=o.solid,
+        seen_within=None if o.seen_within_in is None else in_to_m(o.seen_within_in),
+        reflectivity=o.reflectivity,
+        bottom=in_to_m(o.bottom_in),
+        points=points,
+    )
 
 
 def _footprint(robot: Robot) -> Shape:
