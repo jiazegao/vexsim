@@ -1,13 +1,15 @@
 import { describe, expect, it } from "vitest";
 import type { Drawings } from "../src/draw";
-import { draw, drawElements, drawShapes, elementStyle, elementsOn, fromAbove, shapeCount } from "../src/draw";
-import type { FieldScene, FrameMessage, RobotScene } from "../src/protocol";
+import { beamStyle, draw, drawBeams, drawElements, drawShapes, elementStyle, elementsOn, faintBeams, fromAbove, shapeCount } from "../src/draw";
+import type { FieldScene, FrameMessage, FrameState, RobotScene } from "../src/protocol";
 import type { Palette } from "../src/palette";
+import { leftOut, sensorUse, useText } from "../src/sensoruse";
 import type { View } from "../src/view";
 
 // What the robot code draws, as the page draws it. Phase 15.6: a run of points of one color
 // and size travels as one shape, "points", and is filled at once; recordings made before
-// that hold each point as a shape of its own, and still play.
+// that hold each point as a shape of its own, and still play. The beams of the distance
+// sensors the code's localizer says it left out (vexsim::sensor_use) are drawn faint.
 
 const VIEW: View = { scale: 2, cx: 0, cy: 0, width: 400, height: 400 };
 const COLORS = { hues: { violet: "#70f", red: "#f00", yellow: "#ff0", ink: "#000", muted: "#888" }, surface: "#fff", text: "#000" } as unknown as Palette;
@@ -21,7 +23,7 @@ function canvas() {
       get: (_, name: string) =>
         name === "measureText" ? () => ({ width: 10 }) : (...values: unknown[]) => void calls.push(`${name}(${values.map((v) => (typeof v === "number" ? +v.toFixed(2) : v)).join(",")})`),
       set: (_, name: string, value) => {
-        if (name === "fillStyle") calls.push(`fillStyle=${value}`);
+        if (name === "fillStyle" || name === "strokeStyle" || name === "globalAlpha") calls.push(`${name}=${typeof value === "number" ? +value.toFixed(2) : value}`);
         return true;
       },
     },
@@ -147,5 +149,80 @@ describe("the field's elements the robot code takes off it or puts on it", () =>
     };
     expect(drawn(["pin"])).toEqual(["stack", "base post"]); // the pin, picked up; the base, scored
     expect(drawn(["base post"])).toEqual(["pin", "stack"]);
+  });
+});
+
+describe("the beams of the distance sensors the robot code's localizer left out", () => {
+  const sensor = (port: number) => ({ kind: "distance", port, x: 0, y: 0, heading: 0 });
+  const robot = (...ports: number[]) => ({ name: "robot", footprint: [18, 18], wheels: [], sensors: ports.map(sensor), mechanisms: [] }) as unknown as RobotScene;
+  const colors = { ...COLORS, beam: "#eda100", muted: "#888" } as Palette;
+  /** What the canvas is told to draw port 7's beam with: its strength, its colors, its strokes
+   * and fills, and the dot (or ring) where it read. */
+  const drawn = (mm: number | null, use?: Record<string, string> | null) => {
+    const { context, calls } = canvas();
+    drawBeams(context, VIEW, colors, robot(7), { pose: [0, 0, 0], distance: { "7": mm }, sensor_use: use });
+    return calls.filter((c) => /^(globalAlpha|strokeStyle|fillStyle)=|^(stroke|fill|arc|setLineDash)\(/.test(c));
+  };
+  const usual = ["globalAlpha=1", "strokeStyle=#eda100", "stroke()", "globalAlpha=1", "arc(220,200,3.5,0,6.28)", "fillStyle=#eda100", "fill()"];
+
+  it("reads each sensor's use from the frame, if the code says one", () => {
+    const frame: Pick<FrameState, "sensor_use"> = { sensor_use: { "3": "used", "7": "obstacle" } };
+    expect([sensorUse(frame, 3), sensorUse(frame, 7)]).toEqual(["used", "obstacle"]);
+    expect(sensorUse(frame, 12)).toBeNull(); // a sensor it doesn't name
+    expect(sensorUse({ sensor_use: {} }, 7)).toBeNull(); // it said none: its localizer stopped
+    expect(sensorUse({}, 7)).toBeNull(); // code that never said, or a recording made before
+    expect(sensorUse({ sensor_use: null }, 7)).toBeNull();
+    expect(sensorUse(null, 7)).toBeNull();
+    expect([null, "used"].map(leftOut)).toEqual([false, false]);
+    expect(["obstacle", "out_of_range", "a_word_of_its_own"].map(leftOut)).toEqual([true, true, true]);
+  });
+
+  it("draws a beam as usual where the code doesn't say its localizer left the reading out", () => {
+    expect(beamStyle(null)).toEqual({ alpha: 1, ring: false });
+    expect(beamStyle("used")).toEqual({ alpha: 1, ring: false });
+    expect(drawn(254)).toEqual(usual); // 10 in ahead, at 2 px an inch
+    expect(drawn(254, { "7": "used" })).toEqual(usual);
+    expect(drawn(254, { "3": "obstacle" })).toEqual(usual); // another sensor's
+    expect(drawn(254, {})).toEqual(usual);
+    expect(drawn(254, null)).toEqual(usual);
+  });
+
+  it("draws a left-out beam a third as strong, with a ring where it read in place of the dot", () => {
+    for (const why of ["obstacle", "out_of_range", "low_confidence", "wall_angle", "near_cut", "disabled", "glare"]) {
+      expect(beamStyle(why)).toEqual({ alpha: 1 / 3, ring: true });
+    }
+    expect(drawn(254, { "7": "obstacle" })).toEqual([
+      "globalAlpha=0.33",
+      "strokeStyle=#eda100",
+      "stroke()",
+      "globalAlpha=1", // (the ring as strong as ever: the reading still shows)
+      "arc(220,200,3.5,0,6.28)",
+      "fillStyle=#fff",
+      "fill()",
+      "strokeStyle=#eda100",
+      "stroke()",
+    ]);
+    // one that reads nothing: its short dashed line, faint too
+    expect(drawn(null, { "7": "out_of_range" })).toEqual(["globalAlpha=0.33", "setLineDash(3,4)", "strokeStyle=#888", "stroke()", "setLineDash()", "globalAlpha=1"]);
+    expect(drawn(null)).toEqual(["globalAlpha=1", "setLineDash(3,4)", "strokeStyle=#888", "stroke()", "setLineDash()", "globalAlpha=1"]);
+  });
+
+  it("says which beams are faint, of the robot's distance sensors", () => {
+    const frame = { sensor_use: { "3": "used", "7": "obstacle", "12": "out_of_range", "5": "obstacle" } }; // (5: no distance sensor)
+    expect(faintBeams(robot(3, 7, 12), frame)).toEqual([7, 12]);
+    expect(faintBeams(robot(3, 7, 12), { sensor_use: {} })).toEqual([]);
+    expect(faintBeams(robot(3, 7, 12), null)).toEqual([]);
+  });
+
+  it("says each sensor's use in plain words under its reading, and a word it doesn't know as it is", () => {
+    expect(useText("used")).toBe("used by its localizer");
+    expect(useText("obstacle")).toBe("left out: beam crosses an obstacle");
+    expect(useText("out_of_range")).toBe("left out: out of range");
+    expect(useText("low_confidence")).toBe("left out: low confidence");
+    expect(useText("wall_angle")).toBe("left out: meets the wall too far off square");
+    expect(useText("near_cut")).toBe("left out: so close it's the robot itself");
+    expect(useText("disabled")).toBe("left out: turned off by the code");
+    expect(useText("glare")).toBe("left out: glare");
+    expect(useText("constructor")).toBe("left out: constructor"); // (a word, not the table's own)
   });
 });

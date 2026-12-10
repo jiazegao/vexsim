@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import csv
 import math
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import ModuleType
@@ -223,6 +223,21 @@ class Bot:
             raise ValueError(f"how a motion ended is one of {', '.join(ENDS)}, not {how!r}")
         self._sim.motions.ended(number, result, how)
 
+    def sensor_use(self, sensors: Mapping[int, str]) -> None:
+        """Say which distance sensors the program's localizer used on its last update: for
+        each one it reads, by port, "used", or in one word why it didn't ("obstacle": its beam
+        crosses an obstacle; "out_of_range", ...). The app draws the beams of the sensors it
+        left out faint, and its readings say why, live and in recorded runs. A sensor not named
+        is drawn as usual, and so is every one once the program says none (``{}``: its
+        localizer stopped). As ``vexsim::sensor_use`` has it in C++: a space in a word becomes
+        an underscore."""
+        use = {}
+        for port, word in sensors.items():
+            if 1 <= int(port) <= 21:
+                text = str(word)[:40] if word else "unused"
+                use[int(port)] = "".join("_" if c <= " " else c for c in text)
+        self._sim.sensor_use = use
+
     @property
     def pose(self) -> Pose:
         return self._sim.estimated_pose
@@ -327,6 +342,9 @@ class Simulation:
         self.lcd: dict[int, str] = {}  # brain screen lines (pros::lcd) from native programs
         self.controller_screen: dict[int, str] = {}
         self.reported_pose: Pose | None = None  # the robot code's own estimate, if it reports one
+        # which distance sensors the robot code's localizer used on its last update, by port:
+        # "used", or its word for why not (vexsim::sensor_use, bot.sensor_use); None: never said
+        self.sensor_use: dict[int, str] | None = None
         self._zero_volt_noted: set[str] = set()  # the motor kinds told 0 V in HOLD so far
         self._echo = echo
         # what the robot code drew on the field

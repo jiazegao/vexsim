@@ -765,6 +765,7 @@ export interface FrameState {
   mechanisms: number[];
   period_left: number | null;
   off_field?: string[] | null;
+  sensor_use?: Record<string, string> | null;
 }
 
 /** Where everything is, about 60 times a second while running. */
@@ -786,6 +787,7 @@ export interface FrameMessage {
   mechanisms: number[];
   period_left: number | null;
   off_field?: string[] | null;
+  sensor_use?: Record<string, string> | null;
   type: "frame";
   state: SessionState;
   speed: number | null;

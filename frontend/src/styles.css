@@ -960,6 +960,16 @@ label.keyrow {
   text-align: right;
 }
 
+/* what the robot code's localizer did with a distance sensor's reading, under the reading */
+.readout dd.use {
+  grid-column: 1 / -1;
+  color: var(--text-muted);
+}
+
+.readout dd.use.left-out {
+  color: var(--text-secondary);
+}
+
 /* what the line under a recorded run's timeline says of the whole run: here only where the
    window is too short for that line (max-height: 800px, below) */
 .readout .whole-run {

@@ -5,6 +5,7 @@ import { frontOf, outlineOf } from "./body";
 import type { Palette } from "./palette";
 import { mix, withAlpha } from "./palette";
 import type { DrawColor, Shape as DrawnShape, FieldScene, FrameMessage, FrameState, OverlayMessage, RobotScene } from "./protocol";
+import { leftOut, sensorUse } from "./sensoruse";
 import { handlePoint } from "./startpose";
 import type { View } from "./view";
 import { toScreen } from "./view";
@@ -74,6 +75,7 @@ const NEWTONS_TO_IN = 0.6; // side-force ticks: inches per newton, as the pygame
 const DEG = Math.PI / 180;
 const MM_PER_IN = 25.4;
 const NO_READING_IN = 10; // how long a beam that sees nothing is drawn
+const LEFT_OUT_ALPHA = 1 / 3; // a beam the robot code's localizer left out: a third as strong
 const WHEEL_WIDTH_IN = 1.1;
 const DEFAULT_FIELD: [number, number] = [144, 144];
 const POSE_TICK_PX = 14; // a drawn pose's heading tick
@@ -385,10 +387,26 @@ export function place(pose: readonly [number, number, number], x: number, y: num
   return [pose[0] + c * x - s * y, pose[1] + s * x + c * y];
 }
 
-function drawBeams(ctx: CanvasRenderingContext2D, view: View, colors: Palette, robot: RobotScene, frame: FrameMessage): void {
+/** How a distance sensor's beam is drawn, by what the robot code's localizer did with its
+ * reading (`sensorUse`): as usual, or for a reading it left out, faint (`alpha` of the usual
+ * strength), with a ring where it read in place of the dot, so the reading still shows. */
+export function beamStyle(use: string | null): { alpha: number; ring: boolean } {
+  return leftOut(use) ? { alpha: LEFT_OUT_ALPHA, ring: true } : { alpha: 1, ring: false };
+}
+
+/** The ports of the distance sensors whose beams are drawn faint at `frame`: those the robot
+ * code's localizer left out. */
+export function faintBeams(robot: RobotScene, frame: Pick<FrameState, "sensor_use"> | null): number[] {
+  return robot.sensors.filter((s) => s.kind === "distance" && leftOut(sensorUse(frame, s.port))).map((s) => s.port);
+}
+
+/** Each distance sensor's beam, from its mount to what it reads, with a dot there (one that
+ * reads nothing: a short dashed line), each as `beamStyle` says. */
+export function drawBeams(ctx: CanvasRenderingContext2D, view: View, colors: Palette, robot: RobotScene, frame: Pick<FrameState, "pose" | "distance" | "sensor_use">): void {
   for (const sensor of robot.sensors) {
     if (sensor.kind !== "distance") continue;
     const reading = frame.distance[String(sensor.port)];
+    const style = beamStyle(sensorUse(frame, sensor.port));
     const [ox, oy] = place(frame.pose, sensor.x, sensor.y);
     const angle = (frame.pose[2] + sensor.heading) * DEG;
     const length = reading === null || reading === undefined ? NO_READING_IN : reading / MM_PER_IN;
@@ -397,20 +415,31 @@ function drawBeams(ctx: CanvasRenderingContext2D, view: View, colors: Palette, r
     ctx.beginPath();
     ctx.moveTo(sx, sy);
     ctx.lineTo(ex, ey);
+    ctx.globalAlpha = style.alpha;
     if (reading === null || reading === undefined) {
       ctx.setLineDash([3, 4]);
       ctx.strokeStyle = colors.muted;
       ctx.lineWidth = 1.5;
       ctx.stroke();
       ctx.setLineDash([]);
+      ctx.globalAlpha = 1;
     } else {
       ctx.strokeStyle = colors.beam;
       ctx.lineWidth = 2;
       ctx.stroke();
+      ctx.globalAlpha = 1;
       ctx.beginPath();
       ctx.arc(ex, ey, 3.5, 0, 2 * Math.PI);
-      ctx.fillStyle = colors.beam;
-      ctx.fill();
+      if (style.ring) {
+        ctx.fillStyle = colors.surface;
+        ctx.fill();
+        ctx.strokeStyle = colors.beam;
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+      } else {
+        ctx.fillStyle = colors.beam;
+        ctx.fill();
+      }
     }
   }
 }

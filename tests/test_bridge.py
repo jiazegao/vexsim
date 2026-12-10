@@ -452,6 +452,53 @@ def test_robot_code_takes_away_and_puts_back_field_elements(test_exe):
         sim.close()
 
 
+def test_robot_code_says_which_distance_sensors_its_localizer_used(test_exe):
+    """vexsim::sensor_use: after each update a localizer says which distance sensors' readings
+    it used, and in a word why it left the others out; the simulation keeps the latest, which
+    the app's frames carry. The code may say it every update: only a change crosses the pipe.
+    A space in a word becomes an underscore, no word is "unused", a port that isn't one is left
+    out, and a newline can't break the line; an empty list says none (the localizer stopped)."""
+    from vexsim.app.frames import frame_of
+
+    host = RobotHost(test_exe, [], env={"VEXSIM_TEST": "sensor_use"})
+    said = []  # (ms, the report) for each run whose reply had one
+    try:
+        reply = host.run(0, ["MODE 1 initialize 0"])
+        t = 0
+        while True:
+            if reply.sensor_use is not None:
+                said.append((t, reply.sensor_use))
+            assert not any(line.startswith("U") for line in reply.console)
+            if reply.next_wake_us is None:
+                break
+            t = reply.next_wake_us // 1000
+            reply = host.run(reply.next_wake_us)
+    finally:
+        host.close()
+    assert said == [
+        (0, {13: "used", 7: "obstacle"}),  # (not again at 10 and 20 ms: the same)
+        (30, {13: "out_of_range", 7: "obstacle", 5: "unused"}),
+        (40, {13: "used", 7: "obstacle"}),
+        (50, {}),  # (not again at 60 ms)
+    ]
+
+    program = CppProgram(test_exe, env={"VEXSIM_TEST": "sensor_use"})
+    sim = Simulation(load_robot(ROBOT), program=program, seed=0, echo=None)
+    sim.start("driver")
+    frame = lambda: frame_of(sim, state="running", speed=None, rate=1.0)  # noqa: E731
+    try:
+        assert sim.sensor_use is None and "sensor_use" not in frame()  # nothing said yet
+        sim.run_for(0.005)
+        assert sim.sensor_use == {13: "used", 7: "obstacle"}
+        assert frame()["sensor_use"] == {"7": "obstacle", "13": "used"}
+        sim.run_for(0.03)
+        assert frame()["sensor_use"] == {"5": "unused", "7": "obstacle", "13": "out_of_range"}
+        sim.run_for(0.03)
+        assert sim.sensor_use == {} and frame()["sensor_use"] == {}  # (drawn as usual again)
+    finally:
+        sim.close()
+
+
 def test_wrong_and_unsimulated_devices(test_exe):
     out = console(sim_run(test_exe, "missing", 0.05))
     assert "move on empty port: PROS_ERR errno ENODEV" in out
