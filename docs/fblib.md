@@ -2,7 +2,7 @@
 
 [FBLib](https://github.com/jiazegao/FBLib) is a PROS 4 library with its own odometry, Monte Carlo localization (MCL), motions and a touchscreen selector. Its template project is team 1239E's six-bar robot. vexsim builds that project as it is and runs it on [the six-bar robot as the team's logs show it](../examples/robots/1239e_six_bar_as_logged.yaml).
 
-This page says what the pair is for, what each side adds, what the first runs found, and how another library can do the same. To get FBLib and run it: [examples/fblib](../examples/fblib/README.md).
+This page says what the pair is for, what each side adds, what the first runs found, and how another library can do the same. To get FBLib and run it: [examples/fblib](../examples/fblib/README.md). FBLib's `six-bar` branch, the team's own program on FBLib, is in this repository as a project, with FBLib's support merged in ([below](#the-teams-own-program-on-fblib)).
 
 ## What it is for
 
@@ -234,6 +234,20 @@ Both routes run out of time on their last drive, which starts at about 14.1 s an
 - The boomerang at `maxSpeed` 60 and below, and RAMSETE at 50, time out short of the target.
 - `Drivetrain::horizontalDrift` is stored and never read.
 - A drive called settled at 2.4 in/s in 30 of 30 trials: inside FBLib's own stop speed (8 in/s), and the robot rolls on from there.
+
+## The team's own program on FBLib
+
+FBLib's `six-bar` branch (`678bcd4`, 2026-12-08) is no template: it is team 1239E's own six-bar program (their `six-bar` branch at `6e8f735`) moved onto FBLib, its routes run by FBLib's motions on LemLib's timeline, its MCL, RCL and selector FBLib's. It started from FBLib's `main`, without the support above. FBLib's branch `claude/six-bar-vexsim` (`9964d19`, 2026-12-09) merges that support into it, with the few lines the program needs to use it, none of which does anything on the robot: a `Timer` on the brain's clock, three settings of its own (`tracking`, `localize`, `brake`), the field told what the routine took and scored (`simulator::setElement`), a benchmark's task first in `autonomous()`, each selector routine registered beside its function too (`FBLIB_AUTON`), and `// vexsim:` comments on its helpers. FBLib's pull requests [#3](https://github.com/jiazegao/FBLib/pull/3) (the support, into `main`) and [#4](https://github.com/jiazegao/FBLib/pull/4) (this, into `six-bar`) are open. The program is in this repository as a PROS project, copied as it is, with no edits of its own: [examples/pros_projects/1239e_six_bar_fblib](../examples/pros_projects/1239e_six_bar_fblib/README.md), on the six-bar robot and field.
+
+| | The template (FBLib's branch `claude/vexsim-integration`) | The six-bar program (FBLib's `claude/six-bar-vexsim`) |
+|---|---|---|
+| **Where** | FBLib's repository, fetched (`fetch_fblib.py`) | this one, copied: `examples/pros_projects/1239e_six_bar_fblib` |
+| **Its routines** | registered with `registerAuton` and `FBLIB_AUTON` | the team's table (`AutonCollection`) registers them; `FBLIB_AUTON` beside each tells vexsim which function each name runs |
+| **Choosing a routine** | `FBLIB_AUTON` (`AutonSelector::select()`), or by its name | the same |
+| **Motions, settings, the maker, benchmarks** | yes | yes; its moves drawn from their `// vexsim:` comments, its turns not drawn |
+| **Its MCL log** | FBLib's (`MclTracking::startLog()`) | the team's, written after each FBLib update, `nan` where FBLib doesn't report |
+
+The program's routines run as the port's did before FBLib's support came in, to the same numbers on the same seeds but for one routine's, as its README says: on the robot as the team's logs show it, its L_5P keeps FBLib's position within about an inch of the truth on every seed, as the LemLib port's does. Its turning gains end a 90° turn `Stopped`, 4.6° off, where kD 8 for 11.17 settles it within 0.7° (`examples/scenarios/1239e_six_bar_fblib_turn_90.yaml`).
 
 ## For another library
 

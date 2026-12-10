@@ -160,6 +160,29 @@ void h() { drive(); }
     assert pose["d"] == (12, -36, -90) and pose["e"] == (0, -48, 90)
 
 
+def test_an_fblib_routine_starts_where_its_set_pose_puts_the_robot(tmp_path):
+    """FBLib's poses take radians, and its routines write the heading as VEX degrees (LemLib's
+    theta) through FBLIB::vexToStdRad(), as the six-bar program on FBLib does and as vexsim's
+    export writes them; a heading in plain radians says nothing of where it faces."""
+    header = "void left(); void right(); void back(); void radians();\n"
+    source = """
+#include "custom/auton.hpp"
+void leftStart() { chassis.setPose({57, 6.75, FBLIB::vexToStdRad(90)}); }
+void left() { leftStart(); moveToPoint(35, 17, 800, {}, true); }
+void right() { chassis.setPose({6.75, 57, FBLIB::vexToStdRad(0)}); }
+void back() { ::robot::chassis.setPose({-48, -24, vexToStdRad(-90.5)}); }
+void radians() { chassis.setPose({0, 0, FBLIB::degToRad(90)}); }
+"""
+    found = find_routines(project(tmp_path, header, {"auton.cpp": source}))
+    start = {r.name: r.start for r in found.routines}
+    assert start == {
+        "left": (57, 6.75, 90), "right": (6.75, 57, 0), "back": (-48, -24, -90.5), "radians": None,
+    }  # fmt: skip
+    pose = {r.name: r.start_pose() for r in found.routines}
+    assert pose["left"] == (57, 6.75, 0) and pose["right"] == (6.75, 57, 90)
+    assert pose["back"] == pytest.approx((-48, -24, 180.5 - 360))
+
+
 def test_the_switch_is_generated_for_the_routines():
     routines = [
         Routine("left40", 1, source="src/auton.cpp"),

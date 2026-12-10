@@ -2,7 +2,7 @@
 
 [FBLib](https://github.com/jiazegao/FBLib) is a PROS 4 library: odometry, Monte Carlo and wall-distance localization, eight motions, and a touchscreen selector with a path preview. Its competition template is team 1239E's six-bar robot. vexsim builds and runs the whole project as it is. [docs/fblib.md](../../docs/fblib.md) says what that takes on each side, what it measures, and how another library can do the same.
 
-FBLib is its own repository, and nothing of it is copied here. Its side of the integration is in it, on its branch `claude/vexsim-integration` (not yet merged into its `main`).
+FBLib is its own repository, and nothing of it is copied here. Its side of the integration is in it, on its branch `claude/vexsim-integration` (not yet merged into its `main`). (Its `six-bar` branch, team 1239E's own program on FBLib, is the exception: it is ported here as a PROS project, [examples/pros_projects/1239e_six_bar_fblib](../pros_projects/1239e_six_bar_fblib/README.md), as the team's LemLib program is.)
 
 ## Get it
 

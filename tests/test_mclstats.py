@@ -11,7 +11,7 @@ import pytest
 
 from tests.conftest import ROOT
 from vexsim.cli import main
-from vexsim.mcllog import MclLog, parse
+from vexsim.mcllog import STATS, MclLog, parse
 from vexsim.mclstats import TARGETS, TeamMap, stats
 
 
@@ -175,6 +175,30 @@ def test_mcl_stats_prints_and_writes_them(tmp_path, capsys):
     assert "  40-62                        readings " in printed
     assert json.loads(out.read_text())["pooled"]["filter"]["used_per_update"] == 2.0
     assert main(["mcl-stats", str(tmp_path / "nothing.1239e")]) == 1
+
+
+def test_what_the_six_bar_program_on_fblib_doesnt_log_is_unknown():
+    """The six-bar program on FBLib writes the team's format with NaN where FBLib doesn't
+    report: the particle line, the odometry step (d_vert, d_horiz, d_theta), the set_pose()
+    count and the compute time. What needs them is unknown; the rest scores as before."""
+    lines = log_text().splitlines()
+    for k in range(0, len(lines), 8):  # an update: 4 sensor lines, a particle, time, pose, stats
+        lines[k + 4] = "nan,nan"
+        stats_line = lines[k + 7].split(",")
+        for name in ("d_vert", "d_horiz", "d_theta", "set_pose_count", "compute_ms"):
+            stats_line[STATS.index(name)] = "nan"
+        lines[k + 7] = ",".join(stats_line)
+    log = MclLog("on FBLib", parse("\n".join(lines) + "\n"))
+    assert len(log.updates) == 40 and not any(u.particles for u in log.updates)
+    found = stats([log])["pooled"]
+    filter_, sensor = found["filter"], found["sensor"]
+    assert filter_["jitter_rms_in"] is None and filter_["jumps_over_1in_pct"] is None
+    assert filter_["lag_ms"] == {"median": None, "windows": 0}
+    assert filter_["compute_ms"] == {"median": None, "max": None}
+    assert all(row["runs"] == 0 for row in found["delay"].values())
+    assert filter_["used_per_update"] == 2.0 and filter_["used_off_map_pct"] == 50.0
+    assert filter_["collapses"] == 1 and filter_["particles"] == 2048
+    assert sensor["sample_period_ms"] == pytest.approx(30 / (1 - 2 / 76), abs=0.05)
 
 
 def test_what_older_logs_dont_have_is_unknown(capsys):

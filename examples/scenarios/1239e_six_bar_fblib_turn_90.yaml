@@ -1,0 +1,25 @@
+# A 90 degree turn on the spot by team 1239E's six-bar program on FBLib
+# (examples/pros_projects/1239e_six_bar_fblib), with its turning gains varied.
+#   vexsim bench examples/scenarios/1239e_six_bar_fblib_turn_90.yaml --seeds 30
+# Each controller is the program itself: its autonomous() runs the benchmark's task with FBLib's
+# turnToHeading (FBLIB::simulator::runBenchmark), and its options are FBLib's settings for that
+# trial. vexsim's own turn is beside it for reference. Needs g++ (vexsim doctor).
+version: 1
+name: 'The six-bar on FBLib: a 90 degree turn'
+description: >
+  Turn from facing +x to facing +y, on the six-bar robot as the team's logs show it. The
+  program's turning gains are kP 171.9, kD 11.17; the others are tries around them.
+robot: ../robots/1239e_six_bar_as_logged.yaml
+noise: default
+time_limit_s: 4
+task: {type: turn_to_heading, heading: 90}
+randomize:
+  start_xy_in: 0.5
+  start_heading_deg: 1.0
+  battery_soc: [0.6, 1.0]
+localizers: [tracking wheels + IMU]
+controllers:
+  - {name: vexsim's turn (Python), kind: turn_pid}
+  - {name: FBLib as it is, kind: pros, project: ../pros_projects/1239e_six_bar_fblib}
+  - {name: FBLib kD 8, kind: pros, project: ../pros_projects/1239e_six_bar_fblib, options: {angular_kd: 8}}
+  - {name: FBLib kP 240, kind: pros, project: ../pros_projects/1239e_six_bar_fblib, options: {angular_kp: 240}}

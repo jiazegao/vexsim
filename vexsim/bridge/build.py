@@ -724,7 +724,12 @@ def _build_project(
             )
     user_sources = [s for s in sources if _own(s, stage, copy)]
     runtime_objs, runtime_lib = build_runtime(tc, workers=workers)
-    kind = "robot_host_route" if route is not None else "robot_host_routine" if routine else None
+    # A routine build is each routine's own executable, so that runs of two routines of the
+    # project (a sweep's trials, the maker's run beside the run bar's) don't run each other's
+    if routine is not None:
+        kind = f"robot_host_routine_{_digest(routine.file, routine.name)}"
+    else:
+        kind = "robot_host_route" if route is not None else None
     exe = out / (EXE_NAME if kind is None else EXE_NAME.replace("robot_host", kind))
     left_out: dict[str, str] = {}  # routine: why, as linking found
     compiled_user = 0

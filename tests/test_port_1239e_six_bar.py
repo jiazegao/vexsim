@@ -164,6 +164,7 @@ def test_the_routines_and_where_they_start():
     assert len(entries) == 10 and entries["L_5P"] == "left5pin" and entries["R_5P"] == "right5pin"
     assert entries["L_4P_E"] == "left4pinElims"  # what autonomous() runs now
     saved = {c.name: c for c in read_configurations(ROOT) if c.name.startswith("1239E six-bar")}
+    saved = {n: c for n, c in saved.items() if "FBLib" not in n}  # (the program on FBLib's)
     assert len(saved) == 7  # four routines, driver control, L_5P as logged and match-like
     for configuration in saved.values():
         assert configuration.program == "examples/pros_projects/1239e_six_bar"
