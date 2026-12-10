@@ -198,7 +198,7 @@ jobs:
   # this job fetches the commit examples/scripts/fetch_fblib.py names; plain pytest skips
   # these tests.
   # FBLib is another repository. "pinned" is the commit vexsim is kept in step with
-  # (examples/scripts/fetch_fblib.py): it has to pass. "head" is its branch as it is now: it
+  # (examples/scripts/fetch_fblib.py): it has to pass. "head" is its main as it is now: it
   # says when FBLib has moved on from that commit, and doesn't fail the build. (FBLib's own CI
   # runs its routes in vexsim on every push: its sim/check.py.)
   fblib:
