@@ -123,8 +123,11 @@ test("a group of the list folds away by its heading, and the browser keeps it fo
 
 test("from the keyboard, a group's heading is on the list's way down: Enter folds it, and Down passes its items by", async ({ page }) => {
   const heading = page.getByTestId("fold-robot");
+  const focused = () => page.evaluate(() => document.activeElement?.getAttribute("data-testid") ?? "");
+  await expect(page.getByTestId(`item-${ROBOT}`)).toBeVisible(); // listed: else Tab passes the list by
   await page.getByTestId("tab-workspace").click();
   await page.keyboard.press("Tab"); // to the list, one stop
+  expect(await focused()).toMatch(/^item-/); // the robot that's picked
   await page.keyboard.press("Home");
   await expect(heading).toBeFocused(); // the first group's heading
   await page.keyboard.press("Enter");
@@ -141,7 +144,7 @@ test("from the keyboard, a group's heading is on the list's way down: Enter fold
   await expect(heading).toHaveAttribute("aria-expanded", "true");
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("ArrowDown");
-  expect(await page.evaluate(() => document.activeElement?.getAttribute("data-testid"))).toMatch(/^item-examples\/robots\//); // its first robot
+  expect(await focused()).toMatch(/^item-examples\/robots\//); // its first robot
 });
 
 test("an item made in a folded group opens it, to show the item", async ({ page }) => {
