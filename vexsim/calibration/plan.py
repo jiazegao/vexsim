@@ -201,10 +201,15 @@ def ray_lengths(
     origins: np.ndarray,
     angles: np.ndarray,
     heights: np.ndarray | None = None,
+    *,
+    sensor: bool = True,
 ) -> np.ndarray:
     """How far (in) rays go to the first wall or element they meet, as ``Arena.ray`` has it
-    (pieces left out): a ray ``heights`` in above the floor passes over elements no taller,
-    and under those that start above it.
+    (pieces left out): only the elements there at the start (an element the robot code puts
+    on the field later isn't), a ray ``heights`` in above the floor passing over elements no
+    taller and under those that start above it, and an element a distance sensor sees only so
+    close (``seen_within_in``) met only that close. ``sensor`` False: a tape laid to a wall,
+    which meets such an element at any distance (it's there; the sensor just loses it).
     Origins (n, 2) inside the walls, angles (n,) in radians, counter-clockwise from +x."""
     hx, hy = field.size_in[0] / 2, field.size_in[1] / 2
     ox, oy = origins[:, 0], origins[:, 1]
@@ -214,12 +219,16 @@ def ray_lengths(
         ty = np.where(dy > 1e-12, (hy - oy) / dy, np.where(dy < -1e-12, (-hy - oy) / dy, np.inf))
     best = np.minimum(tx, ty)
     for obstacle in field.obstacles:
+        if not obstacle.present:
+            continue
         seen = np.ones(len(ox), dtype=bool)
         if heights is not None:  # (passing over it, or under it)
             if obstacle.height_in is not None:
                 seen = ~(obstacle.height_in <= heights)
             seen &= obstacle.bottom_in <= heights
         t = _ray_into(obstacle, ox, oy, dx, dy)
+        if sensor and obstacle.seen_within_in is not None:
+            seen &= t <= obstacle.seen_within_in
         best = np.where(seen & (t < best), t, best)
     return best
 
@@ -533,13 +542,17 @@ def _facing(heading: float, short: bool = False) -> str:
     return f"facing {WALLS[wall]}, turned {abs(turn):g} degrees toward the {toward} wall"
 
 
-def _wall_gap(fmap: FieldMap, point: Sequence[float], axis: int) -> tuple[str, float, Measure]:
-    """The wall nearer a point along an axis, how far it is, and that measurement."""
+def _wall_gap(
+    fmap: FieldMap, point: Sequence[float], axis: int, toward: int | None = None
+) -> tuple[str, float, Measure]:
+    """The wall along an axis a point is measured from (the nearer, or ``toward``'s: 1 the +
+    wall, -1 the - one), how far it is, and that measurement."""
     value, half = point[axis], fmap.half[axis]
-    wall = ("-" if value < 0 else "+") + "xy"[axis]
-    gap = value + half if value < 0 else half - value
+    plus = value >= 0 if toward is None else toward > 0
+    wall = ("+" if plus else "-") + "xy"[axis]
+    gap = half - value if plus else value + half
     at_wall = list(point)
-    at_wall[axis] = -half if value < 0 else half
+    at_wall[axis] = half if plus else -half
     return wall, gap, (tuple(at_wall), (float(point[0]), float(point[1])), _in(gap))
 
 
@@ -569,7 +582,8 @@ def placement(
                 edge = np.array([[x, y]], dtype=float)
                 edge[0, axis] = center + out[axis] * reach
                 toward = math.atan2(out[1], out[0])
-                crossed = bool(ray_lengths(fmap.field, edge, np.array([toward]))[0] < gap - 1e-6)
+                tape = ray_lengths(fmap.field, edge, np.array([toward]), sensor=False)[0]
+                crossed = bool(tape < gap - 1e-6)
                 if best is None or (crossed, gap) < best[0]:
                     best = ((crossed, gap), side, reach, out[axis])
             (_, gap), side, reach, sign = best
@@ -583,7 +597,8 @@ def placement(
         for axis, (side, reach, sign) in enumerate(nearest):
             edge = [x, y]
             edge[axis] += sign * reach
-            wall, gap, measure = _wall_gap(fmap, edge, axis)
+            # from the wall it faces: the nearer one, unless only the other's tape was clear
+            wall, gap, measure = _wall_gap(fmap, edge, axis, sign)
             lines.append(f"Its {side} {_in(gap)} from {WALLS[wall]}.")
             short.append(f"{side} {_in(gap)} from the {wall} wall")
             measures.append(measure)
