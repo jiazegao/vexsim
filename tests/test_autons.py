@@ -1,8 +1,9 @@
 """Phase 13.3: a project's routes exported into it as C++ routines (vexsim/app/autons.py):
 each step written as the route runner makes its call, the routines declared in auton.hpp
-between two marker comments, what can't be exported said; and 1239E's route, exported,
-builds, is listed as a routine, and runs from there as it ran as a route. The run builds a
-PROS project that uses LemLib, so it needs g++ and LemLib's source."""
+between two marker comments, what can't be exported said; and a team's route
+(tests/teamproject.py), exported, builds, is listed as a routine, and runs from there as it
+ran as a route. The run builds a PROS project that uses LemLib, so it needs g++ and LemLib's
+source."""
 
 from __future__ import annotations
 
@@ -12,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.conftest import ROOT
+from tests.teamproject import team_workspace
 from tests.test_routes import FB_HEAD, FB_STEPS, HEAD, fblib_project, route_file, team_project
 from vexsim.app.autons import (
     BEGIN,
@@ -27,8 +28,6 @@ from vexsim.app.autons import (
 from vexsim.app.routes import load_route, run_route
 from vexsim.bridge.routines import AUTON_HEADER, find_routines
 from vexsim.cli import main
-
-PROJECT = ROOT / "examples" / "pros_projects" / "1239e_2026-27"
 
 STEPS = """\
   - {move_to_point: [24, 0], timeout: 1000}
@@ -210,7 +209,7 @@ def test_the_cli_and_the_server_export_a_projects_routes(tmp_path, capsys):
     assert "Up to date: nothing to write." in capsys.readouterr().out
 
 
-# --- 1239E's route, exported, runs as it ran ------------------------------------------------------
+# --- a team's route, exported, runs as it ran -----------------------------------------------------
 
 
 def where_it_drove(spec, until_s: float) -> list[tuple[float, float, float]]:
@@ -242,12 +241,8 @@ def test_an_exported_route_builds_is_listed_and_runs_where_the_route_ran(
 ):
     from vexsim.app.runspec import RunSpec
 
-    # a copy of the project, with its robot and field where its route looks for them
-    project = tmp_path / "pros_projects" / "1239e"
-    shutil.copytree(PROJECT, project, ignore=shutil.ignore_patterns(".vexsim"))
-    for kind in ("robots", "fields"):
-        (tmp_path / kind).mkdir()
-        shutil.copy(ROOT / "examples" / kind / "1239e_2026-27.yaml", tmp_path / kind)
+    # the team's project, with its robot and field where its route looks for them
+    project = team_workspace(tmp_path)
     route = project / "routes" / "left_start.yaml"
     header = (project / AUTON_HEADER).read_text()
 
@@ -266,9 +261,9 @@ def test_an_exported_route_builds_is_listed_and_runs_where_the_route_ran(
         assert ran["finished"], ran
         ends = [(s["ended_s"], s["pose"]) for s in ran["steps"]]
         spec = RunSpec(
-            robot=str(tmp_path / "robots" / "1239e_2026-27.yaml"),
+            robot=str(tmp_path / "robots" / "lemlib_example.yaml"),
             program=str(project),
-            field=str(tmp_path / "fields" / "1239e_2026-27.yaml"),
+            field=str(tmp_path / "fields" / "v5rc_override.yaml"),
             routine="left_start",
             start=routine.start_pose(),
         )

@@ -14,7 +14,7 @@ from vexsim.app.configs import Edit, PatchError, check_text
 from vexsim.app.yamledit import Change, apply, number
 
 ROOT = Path(__file__).resolve().parents[1]
-ROBOT_1239E = ROOT / "examples" / "robots" / "1239e_2026-27.yaml"
+ROBOT_1239E = ROOT / "examples" / "robots" / "1239e_six_bar_cad.yaml"
 
 
 def diff(before: str, after: str) -> list[str]:
@@ -286,21 +286,25 @@ def test_the_1239e_robot_keeps_its_comments_through_a_redesign():
     changes = [
         Change("set", "name", "1239E, redesigned"),
         Change("set", "body.mass_kg", 7.25),
-        Change("set", "drivetrain.gearing.left.cartridge", "green"),
-        Change("add", "sensors", {"type": "gps", "port": 13, "pos_in": [0, -4]}),
-        Change("set", "mechanisms.hood", {"motors": [14], "cartridge": "green"}),
+        Change("set", "drivetrain.gearing.left.cartridge", "green"),  # (a mapping on two lines)
+        Change("set", "sensors[2].height_in", 3.5),  # (a line with a comment after it)
+        Change("add", "sensors", {"type": "gps", "port": 12, "pos_in": [0, -4]}),
+        Change("set", "mechanisms.hood", {"motors": [1], "cartridge": "green"}),
     ]
     changed = apply(text, changes)
     assert comments(changed) == comments(text)  # every comment, in order
+    front = "  - {type: distance, port: 2,  pos_in: [ 2.754921,  6.500079], heading_deg: 0,    "
     assert diff(text, changed) == [
-        "-name: 1239E 2026-27",
+        "-name: 1239E six-bar (CAD)",
         '+name: "1239E, redesigned"',
-        "-  mass_kg: 7.0                  # assumed",
-        "+  mass_kg: 7.25                  # assumed",
-        '-    left:  {motors: [10, 9],   cartridge: blue, ratio: "36:48", wheels: [lf, lm, lb]}',
-        '+    left:  {motors: [10, 9],   cartridge: green, ratio: "36:48", wheels: [lf, lm, lb]}',
-        "+  hood: {motors: [14], cartridge: green}",
-        "+  - {type: gps, port: 13, pos_in: [0, -4]}",
+        "-  mass_kg: 6.2",
+        "+  mass_kg: 7.25",
+        '-    left:  {motors: [-15, -14, -13], cartridge: blue, ratio: "36:48", wheels: [lf, lb],',
+        '+    left:  {motors: [-15, -14, -13], cartridge: green, ratio: "36:48", wheels: [lf, lb],',
+        "+  hood: {motors: [1], cartridge: green}",
+        f"-{front}height_in: 3.327301}}  # front",
+        f"+{front}height_in: 3.5}}  # front",
+        "+  - {type: gps, port: 12, pos_in: [0, -4]}",
     ]
     checked = check_text(changed, "robot")
     assert [i for i in checked.issues if i.severity == "error"] == []

@@ -39,7 +39,6 @@ from vexsim.runtime.program import load_program
 from vexsim.runtime.simulation import ScriptedInput, Simulation
 
 ROBOTS = sorted((ROOT / "examples" / "robots").glob("*.yaml"))
-FIELDS = ROOT / "examples" / "fields"
 INPUT = ROOT / "examples" / "inputs" / "strafe_square.csv"
 A_NANOMETRE = 1e-9  # m: how far apart whole runs may end up
 A_TURN = math.radians(1e-7)
@@ -148,8 +147,8 @@ def test_the_checks_own_robot_takes_every_branch(library):
 @pytest.mark.parametrize("dt", [0.0005, 0.002, 0.005])
 def test_steps_of_other_lengths_agree_too(library, dt):
     rng = np.random.default_rng(3)
-    with compiled.use("check"):
-        robot = robot_of(ROOT / "examples" / "robots" / "1239e_2026-27.yaml")
+    with compiled.use("check"):  # (mechanisms, 5.5 W motors and an outline among its parts)
+        robot = robot_of(ROOT / "examples" / "robots" / "1239e_six_bar_cad.yaml")
         for i in range(1500):
             if i % 50 == 0:
                 commands(robot, rng)
@@ -240,13 +239,13 @@ def test_a_python_programs_run_is_the_same_run(library):
         ("xdrive_4m", None, (-12, 12, 0)),
         ("hdrive_5m", None, (-12, 12, 0)),  # a dropped center wheel
         ("traction_6m", None, (-12, 12, 0)),  # friction circles
-        ("full_omni_6m", "practice_elements", (-48, 24, 0)),  # walls, a goal, pieces
-        ("shaped_6m", "practice_elements", (-48, 24, 0)),  # by its shape
+        ("full_omni_6m", "practice", (-48, 24, 0)),  # walls, a goal, pieces
+        ("shaped_6m", "practice", (-48, 24, 0)),  # by its shape
     ],
 )
-def test_a_driven_run_is_the_same_run(library, robot, field, start):
+def test_a_driven_run_is_the_same_run(library, robot, field, start, practice):
     config = load_robot(ROOT / "examples" / "robots" / f"{robot}.yaml")
-    fld = load_field(FIELDS / f"{field}.yaml") if field else None
+    fld = load_field(practice) if field == "practice" else None  # (conftest's practice field)
     python, other = both_ways(
         lambda: Simulation(
             config, field=fld, input_source=ScriptedInput.from_csv(INPUT), start=Pose(*start),
@@ -273,7 +272,7 @@ def test_a_cpp_projects_run_is_the_same_run(library, build):
 # --- the robot's objects, as views of the block ----------------------------------------------
 
 
-def stepped(path: str = "1239e_2026-27", step: str = "compiled") -> Robot:
+def stepped(path: str = "1239e_six_bar_cad", step: str = "compiled") -> Robot:
     with compiled.use(step):
         robot = robot_of(ROOT / "examples" / "robots" / f"{path}.yaml")
         robot.advance(0.001)
@@ -318,7 +317,7 @@ def test_what_a_program_replaces_is_read_again(library):
     step is still the Python step's, on the new one."""
     rng = np.random.default_rng(5)
     with compiled.use("check"):
-        robot = robot_of(ROOT / "examples" / "robots" / "1239e_2026-27.yaml")
+        robot = robot_of(ROOT / "examples" / "robots" / "1239e_six_bar_cad.yaml")
         commands(robot, rng)
         robot.advance(0.001)
         step = robot._compiled

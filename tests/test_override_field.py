@@ -1,8 +1,8 @@
 """The V5RC Override (2026-27) field (examples/fields/v5rc_override.yaml, and its Skills twin),
 written by examples/scripts/make_override_field.py from the game's drawings and field CAD
 (docs/research/v5rc_override_field.md): what's on it, how close its bands are to the real goals,
-what the sensors see of it, and that 1239E's code finds every element it changes, there and on
-the six-bar's own fields."""
+what the sensors see of it, that 1239E's code finds every element it changes there, and that the
+six-bar program's saved runs are on it."""
 
 import importlib.util
 import math
@@ -21,8 +21,6 @@ OVERRIDE = FIELDS / "v5rc_override.yaml"
 SKILLS = FIELDS / "v5rc_override_skills.yaml"
 SCRIPT = ROOT / "examples" / "scripts" / "make_override_field.py"
 FBLIB_PORT = ROOT / "examples" / "pros_projects" / "1239e_six_bar_fblib"
-LEMLIB_PORT = ROOT / "examples" / "pros_projects" / "1239e_six_bar"
-SIX_BAR_FIELDS = ("1239e_six_bar.yaml", "1239e_six_bar_as_logged.yaml", "1239e_six_bar_match.yaml")
 GOALS = {
     "red goal 1": (-47.09, -23.55), "red goal 2": (-23.55, -47.09),
     "blue goal 1": (47.09, 23.55), "blue goal 2": (23.55, 47.09),
@@ -180,16 +178,13 @@ def map_places(text: str, array: str) -> list[tuple[float, float]]:
 
 
 def test_the_code_finds_every_element_it_changes():
-    """Each name 1239E's six-bar code, on FBLib and on LemLib, gives vexsim::set_element (when it
-    takes a pin or cup, by its MCL map's index, or scores an alliance base) is an element that
-    changes, every part of it, on the Override fields and the six-bar's own; on the Override
-    fields, a pin or cup is the real object nearest the map's, and a scored base's pin is on the
-    real goal nearest the map's base."""
+    """Each name 1239E's six-bar code on FBLib gives the simulator's setElement (when it takes a
+    pin or cup, by its MCL map's index, or scores an alliance base) is an element that changes,
+    every part of it, on both Override fields; a pin or cup is the real object nearest the map's,
+    and a scored base's pin is on the real goal nearest the map's base."""
     fblib = (FBLIB_PORT / "src" / "custom" / "util_funcs.cpp").read_text(encoding="utf-8")
-    lemlib = (LEMLIB_PORT / "src" / "custom" / "MclTracking.cpp").read_text(errors="replace")
     said = re.compile(r'set_?[eE]lement\("([^"]+)" \+ std::to_string\(index\)')
-    prefixes = set(said.findall(fblib))
-    assert prefixes == {"pin or cup ", "scored alliance base "} == set(said.findall(lemlib))
+    assert set(said.findall(fblib)) == {"pin or cup ", "scored alliance base "}
     # (the program's own calls, besides FBLib's: none but these two)
     own = [p for p in (FBLIB_PORT / "src").rglob("*.cpp") if "FBLib" not in p.parts]
     calls = [line for p in own for line in p.read_text(errors="replace").splitlines()
@@ -203,7 +198,7 @@ def test_the_code_finds_every_element_it_changes():
     scored = {int(i) for i in re.findall(r"setAllianceBaseScored\((\d+),", auton)}
     assert used <= set(range(12)) and scored <= set(range(4)) and used and scored
     names = [f"pin or cup {i}" for i in range(12)] + [f"scored alliance base {i}" for i in range(4)]
-    for path in [OVERRIDE, SKILLS] + [FIELDS / f for f in SIX_BAR_FIELDS]:
+    for path in (OVERRIDE, SKILLS):
         field = load_field(path)
         for name in names:
             found = parts(field, name)
@@ -227,20 +222,15 @@ def test_the_code_finds_every_element_it_changes():
 
 
 def test_the_six_bar_on_fblib_runs_on_the_override_field():
-    """Its saved runs: L_5P, R_5P, L_4P_E and driver on the Override field, Skills on its Skills
-    twin; the runs on the field as the team's logs show it, and the LemLib port's, as they
-    were."""
+    """Its saved runs: L_5P, R_5P, L_4P_E, driver and the replay of an MCL log on the Override
+    field, Skills on its Skills twin, every one on the robot as its CAD has it."""
     from vexsim.app.launch import read_configurations
 
     saved = {c.name: c for c in read_configurations(ROOT)}
-    fields = {name: c.field for name, c in saved.items() if "1239E six-bar" in name}
+    six_bar = {name: c for name, c in saved.items() if "1239E six-bar" in name}
     fblib = "1239E six-bar on FBLib"
-    for run in ("L_5P", "R_5P", "L_4P_E", "driver"):
-        assert fields[f"{fblib}: {run}"] == "examples/fields/v5rc_override.yaml"
-    assert fields[f"{fblib}: Skills"] == "examples/fields/v5rc_override_skills.yaml"
-    for name, field in fields.items():
-        if "as logged" in name or "replay" in name:
-            assert field == "examples/fields/1239e_six_bar_as_logged.yaml", name
-        elif fblib not in name:
-            assert field in ("examples/fields/1239e_six_bar.yaml",
-                             "examples/fields/1239e_six_bar_match.yaml"), name  # fmt: skip
+    for run in ("L_5P", "R_5P", "L_4P_E", "driver", "replay an MCL log"):
+        assert six_bar[f"{fblib}: {run}"].field == "examples/fields/v5rc_override.yaml", run
+    assert six_bar[f"{fblib}: Skills"].field == "examples/fields/v5rc_override_skills.yaml"
+    assert len(six_bar) == 6
+    assert {c.robot for c in six_bar.values()} == {"examples/robots/1239e_six_bar_cad.yaml"}

@@ -343,14 +343,14 @@ def test_a_new_field_is_made_never_over_a_file(tmp_path):
     workspace.mkdir()
     with serving(workspace) as client:
         examples = {e["file"]: e for e in client.get("/api/fields/examples").json()}
-        assert examples["practice_elements.yaml"]["detail"] == "144 x 144 in, 9 elements"
+        assert examples["v5rc_override.yaml"]["detail"] == "140.4 x 140.4 in, 356 elements"
         assert examples["v5rc_empty.yaml"]["name"] == "V5RC field (empty)"
         made = client.post("/api/fields/new", json={"path": "fields/home.yaml", "name": "Home"})
         assert made.status_code == 200 and made.json() == {"path": "fields/home.yaml"}
         text = (workspace / "fields" / "home.yaml").read_text(encoding="utf-8")
         assert "name: Home\n" in text and "size_in: [144, 144]\n" in text
         request = {"path": "fields/practice.yaml", "name": "Our practice field"}
-        request["example"] = "practice_elements.yaml"
+        request["example"] = "v5rc_override.yaml"
         assert client.post("/api/fields/new", json=request).status_code == 200
         items = {i["path"]: i for i in client.get("/api/workspace").json()["items"]}
         assert items["fields/home.yaml"] | {"problem": ""} == {
@@ -358,7 +358,7 @@ def test_a_new_field_is_made_never_over_a_file(tmp_path):
             "detail": "144 x 144 in", "problem": "", "followable": False,
         }  # fmt: skip
         assert items["fields/practice.yaml"]["name"] == "Our practice field"
-        assert items["fields/practice.yaml"]["detail"] == "144 x 144 in, 9 elements"
+        assert items["fields/practice.yaml"]["detail"] == "140.4 x 140.4 in, 356 elements"
         opened = client.get("/api/config", params={"path": "fields/home.yaml"}).json()
         assert opened["kind"] == "field" and opened["check"]["issues"] == []
 

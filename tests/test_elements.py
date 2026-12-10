@@ -5,7 +5,7 @@ import math
 import numpy as np
 import pytest
 
-from tests.conftest import EXAMPLE_ROBOT, ROOT
+from tests.conftest import EXAMPLE_ROBOT
 from vexsim.algorithms.localization.base import Pose
 from vexsim.config import load_field, load_robot, validate_field
 from vexsim.config.yaml_io import load_yaml_file
@@ -14,7 +14,6 @@ from vexsim.runtime.simulation import Simulation
 from vexsim.units import in_to_m, m_to_in
 
 CONFIG = load_robot(EXAMPLE_ROBOT)  # 15 x 15 in
-PRACTICE = ROOT / "examples" / "fields" / "practice_elements.yaml"
 BALL = {"type": "piece", "diameter_in": 7, "mass_kg": 0.25}
 
 
@@ -45,8 +44,8 @@ def piece_in(sim, i=0):
 # --- config ----------------------------------------------------------------------------------
 
 
-def test_example_field_is_clean():
-    report = validate_field(PRACTICE)
+def test_the_practice_field_is_clean(practice):
+    report = validate_field(practice)  # (conftest's PRACTICE_FIELD)
     assert report.ok and report.issues == []
     cfg = report.config
     assert len(cfg.obstacles) == 3 and len(cfg.pieces) == 6
@@ -309,11 +308,11 @@ def test_obstacles_hide_the_gps_code_strip():
     assert blocked.sensors.devices[15].value is None  # never saw the strip
 
 
-def test_viewer_draws_elements(tmp_path):
+def test_viewer_draws_elements(tmp_path, practice):
     pytest.importorskip("pygame")
     from vexsim.viz.viewer import LiveSource, Viewer
 
-    sim = sim_on(load_field(PRACTICE), Pose(-48, 24, 0))
+    sim = sim_on(load_field(practice), Pose(-48, 24, 0))
     snap = LiveSource(lambda: sim).snapshot()
     assert len(snap.obstacles) == 3 and len(snap.pieces) == 6
     assert snap.obstacles[1][0] == "circle" and snap.obstacles[0][0] == "polygon"

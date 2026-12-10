@@ -20,7 +20,7 @@ from vexsim.app.configs import (
 )
 
 ROOT = Path(__file__).resolve().parents[1]
-ROBOT_1239E = ROOT / "examples" / "robots" / "1239e_2026-27.yaml"
+ROBOT_1239E = ROOT / "examples" / "robots" / "1239e_six_bar_cad.yaml"
 
 ROBOT = """\
 # a test robot
@@ -165,12 +165,12 @@ def test_what_can_t_be_changed_in_place_says_why():
 
 def test_the_1239e_robot_keeps_its_comments_when_a_sensor_moves():
     text = ROBOT_1239E.read_text(encoding="utf-8")
-    moved = patch_text(text, [Edit("sensors[1].pos_in", [5.25, 5.6937585])])
+    moved = patch_text(text, [Edit("sensors[2].pos_in", [3.25, 6.500079])])  # its front sensor
     [(before, after)] = changed_lines(text, moved)
-    assert before.endswith("# frontL") and after.endswith("# frontL")
-    assert "pos_in: [ 5.25,  5.6937585]" in after
+    assert before.endswith("# front") and after.endswith("# front")
+    assert "pos_in: [ 3.25,  6.500079]" in after
     checked = check_text(moved, "robot")
-    assert checked.issues == [] and checked.config.sensors[1].pos_in == (5.25, 5.6937585)
+    assert checked.issues == [] and checked.config.sensors[2].pos_in == (3.25, 6.500079)
 
 
 def test_robots_fields_and_scenarios_are_told_apart_even_when_broken():

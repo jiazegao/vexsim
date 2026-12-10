@@ -1,6 +1,8 @@
-"""Phase 14.5: the autonomous check's pieces, on runs made to a known answer.
+"""Phase 14.5: the autonomous check's pieces, on runs made to a known answer, with a team's
+project (tests/teamproject.py: its routines left40 and right30, on LemLib's example robot and
+the game's field).
 
-The whole check (1239E's Left 40 on a simulated "real" robot, calibrated and not) is in
+The whole check (a routine on a simulated "real" robot, calibrated and not) is in
 test_calibration_sessions.py, marked ``session``.
 """
 
@@ -10,6 +12,7 @@ import numpy as np
 import pytest
 
 from tests.conftest import ROOT
+from tests.teamproject import team_workspace
 from vexsim.calibration.auton import (
     AutonError,
     Marks,
@@ -27,10 +30,16 @@ from vexsim.calibration.log import RobotLog
 from vexsim.cli import main
 from vexsim.config import load_field, load_robot
 
-ROBOT = ROOT / "examples" / "robots" / "1239e_2026-27.yaml"
-FIELD = ROOT / "examples" / "fields" / "1239e_2026-27.yaml"
-PROJECT = ROOT / "examples" / "pros_projects" / "1239e_2026-27"
+ROBOT = ROOT / "examples" / "robots" / "lemlib_example.yaml"  # the team project's: 15 x 14 in
+FIELD = ROOT / "examples" / "fields" / "v5rc_override.yaml"  # 140.4 in between the walls
+FBLIB_PROJECT = ROOT / "examples" / "pros_projects" / "1239e_six_bar_fblib"
 CONFIG, FIELD_CONFIG = load_robot(ROBOT), load_field(FIELD)
+
+
+@pytest.fixture(scope="module")
+def project(tmp_path_factory):
+    """The team's project, whose routines left40 and right30 log as "Left 40" and "Right 30"."""
+    return team_workspace(tmp_path_factory.mktemp("team"))
 
 
 # --- the end, from tape marks -----------------------------------------------------------------
@@ -77,9 +86,9 @@ def test_the_end_pose_comes_back_from_its_tape_marks(pose):
 
 
 def test_marks_that_dont_fit_the_robot_show_it():
-    corners = parse_end("FL: 30 from -x, 40 from +y; BR: 47 from -x, 52 from +y")  # 21 in apart
+    corners = parse_end("FL: 30 from -x, 40 from +y; BR: 50 from -x, 52 from +y")  # 23 in apart
     found = end_pose(CONFIG, FIELD_CONFIG, corners)
-    assert found.misfit_in == pytest.approx(math.hypot(17, 12) - math.hypot(14, 12.5), abs=0.01)
+    assert found.misfit_in == pytest.approx(math.hypot(20, 12) - math.hypot(15, 14), abs=0.01)
     body = CONFIG.body.model_copy(update={"footprint_in": (5.0, 4.0)})
     small = CONFIG.model_copy(update={"body": body})  # its front corners 4 in apart
     with pytest.raises(AutonError, match="too close together"):
@@ -89,11 +98,20 @@ def test_marks_that_dont_fit_the_robot_show_it():
 
 
 def test_the_robots_corners_are_its_outlines_furthest():
-    assert named_corners(CONFIG) == {
-        "front-left": (7.0, 6.25),
-        "front-right": (7.0, -6.25),
-        "back-left": (-7.0, 6.25),
-        "back-right": (-7.0, -6.25),
+    assert named_corners(CONFIG) == {  # a footprint's corners
+        "front-left": (7.5, 7.0),
+        "front-right": (7.5, -7.0),
+        "back-left": (-7.5, 7.0),
+        "back-right": (-7.5, -7.0),
+    }
+    # an outline's: the point furthest along each diagonal, not the furthest forward or back
+    # (the six-bar's CAD outline reaches x 8.15 at the front and -7.55 at the back)
+    six_bar = load_robot(ROOT / "examples" / "robots" / "1239e_six_bar_cad.yaml")
+    assert named_corners(six_bar) == {
+        "front-left": (6.35, 6.89),
+        "front-right": (6.35, -6.89),
+        "back-left": (-7.0, 6.8),
+        "back-right": (-7.0, -6.8),
     }
 
 
@@ -123,10 +141,13 @@ def test_marks_finer_than_a_tape_measure_warn():
     assert len(warnings) == 2 and "tape measure" in warnings[0]
 
 
-def test_a_log_names_its_routine():
-    assert routine_for(PROJECT, "Left 40") == "left40"
+def test_a_log_names_its_routine(project):
+    assert routine_for(project, "Left 40") == "left40"  # its name, without spaces and case
     with pytest.raises(AutonError, match="--routine"):
-        routine_for(PROJECT, "Left 99")
+        routine_for(project, "Left 99")
+    # an FBLib routine by the name its selector lists it under too
+    assert routine_for(FBLIB_PROJECT, "L_5P") == routine_for(FBLIB_PROJECT, "left5pin")
+    assert routine_for(FBLIB_PROJECT, "L_5P") == "left5pin"
 
 
 # --- comparing, on made-up runs ---------------------------------------------------------------
@@ -190,15 +211,15 @@ def test_spreads_tell_when_the_marks_are_tighter_than_the_simulation_can_tell():
     assert any("the simulated runs alone end up to 3.0 in" in w for w in found.warnings)
 
 
-def test_check_auton_needs_an_end_for_each_log(tmp_path, capsys):
+def test_check_auton_needs_an_end_for_each_log(project, tmp_path, capsys):
     log = tmp_path / "left40.csv"
     logged(drive()).write(log)
-    args = ["calibration", "check-auton", str(ROBOT), str(log), str(log), "--program", str(PROJECT)]
+    args = ["calibration", "check-auton", str(ROBOT), str(log), str(log), "--program", str(project)]
     assert main([*args, "--field", str(FIELD), "--end", "FL 1 -x 2 +y, BR 3 -x 4 +y"]) != 0
     assert "one --end for each log" in capsys.readouterr().out
 
 
-def test_logs_of_different_routines_arent_checked_together(tmp_path, capsys):
+def test_logs_of_different_routines_arent_checked_together(project, tmp_path, capsys):
     left, right = tmp_path / "left.csv", tmp_path / "right.csv"
     logged(drive()).write(left)
     other = logged(drive())
@@ -206,6 +227,6 @@ def test_logs_of_different_routines_arent_checked_together(tmp_path, capsys):
     other.write(right)
     end = "FL 1 -x 2 +y, BR 3 -x 4 +y"
     args = ["calibration", "check-auton", str(ROBOT), str(left), str(right)]
-    args += ["--program", str(PROJECT), "--field", str(FIELD), "--end", end, "--end", end]
+    args += ["--program", str(project), "--field", str(FIELD), "--end", end, "--end", end]
     assert main(args) != 0
     assert "different routines (Left 40, Right 30)" in capsys.readouterr().out

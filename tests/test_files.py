@@ -11,8 +11,9 @@ from tests.test_ui import TOKEN, authorized
 from vexsim.app.files import duplicate
 
 ROOT = Path(__file__).resolve().parents[1]
-ROBOT = ROOT / "examples" / "robots" / "1239e_2026-27.yaml"
-FIELD = ROOT / "examples" / "fields" / "practice_elements.yaml"
+ROBOT = ROOT / "examples" / "robots" / "1239e_six_bar_cad.yaml"
+FIELD = ROOT / "examples" / "fields" / "v5rc_override.yaml"
+NAME = "1239E six-bar (CAD)"  # (in brackets of its own: a copy's go after them)
 
 
 def test_a_robots_copy_is_named_as_one_with_the_rest_as_it_was(tmp_path):
@@ -22,11 +23,11 @@ def test_a_robots_copy_is_named_as_one_with_the_rest_as_it_was(tmp_path):
     first = duplicate(robot, "robot")
     assert first.name == "team_copy.yaml"
     assert first.read_text(encoding="utf-8") == text.replace(
-        "name: 1239E 2026-27", "name: 1239E 2026-27 (copy)"
+        f"name: {NAME}", f"name: {NAME} (copy)"
     )
     second = duplicate(robot, "robot")  # never over the first
     assert second.name == "team_copy_2.yaml"
-    assert "name: 1239E 2026-27 (copy 2)" in second.read_text(encoding="utf-8")
+    assert f"name: {NAME} (copy 2)" in second.read_text(encoding="utf-8")
     assert duplicate(first, "robot").name == "team_copy_copy.yaml"
 
     field = tmp_path / "field.yaml"
@@ -43,13 +44,13 @@ def test_a_copy_keeps_line_endings_and_a_byte_order_mark_and_other_files_are_cop
     robot.write_bytes(raw)
     copied = duplicate(robot, "robot").read_bytes()
     assert copied.startswith(b"\xef\xbb\xbf") and b"\n" not in copied.replace(b"\r\n", b"")
-    assert copied == raw.replace(b"name: 1239E 2026-27", b"name: 1239E 2026-27 (copy)")
+    assert copied == raw.replace(f"name: {NAME}".encode(), f"name: {NAME} (copy)".encode())
 
     program = tmp_path / "auton.py"
     program.write_bytes(b"print('hi')\r\n")
     assert duplicate(program, "program").read_bytes() == b"print('hi')\r\n"
     nameless = tmp_path / "nameless.yaml"
-    nameless.write_text(ROBOT.read_text().replace("name: 1239E 2026-27\n", ""))
+    nameless.write_text(ROBOT.read_text().replace(f"name: {NAME}\n", ""))
     assert duplicate(nameless, "robot").read_bytes() == nameless.read_bytes()
     broken = tmp_path / "broken.yaml"
     broken.write_text("name: [unclosed\n")
@@ -73,7 +74,7 @@ def test_the_server_duplicates_and_deletes_only_the_workspaces_files(tmp_path):
         made = client.post("/api/files/duplicate", json={"path": "team.yaml"})
         assert made.status_code == 200 and made.json() == {"path": "team_copy.yaml"}
         listed = {i["path"]: i for i in client.get("/api/workspace").json()["items"]}
-        assert listed["team_copy.yaml"]["name"] == "1239E 2026-27 (copy)"
+        assert listed["team_copy.yaml"]["name"] == f"{NAME} (copy)"
 
         assert client.delete("/api/files", params={"path": "team_copy.yaml"}).status_code == 204
         assert not (tmp_path / "team_copy.yaml").exists()

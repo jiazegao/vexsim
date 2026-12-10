@@ -477,7 +477,8 @@ def test_many_rays_at_once_are_the_single_rays():
     from vexsim.config import load_field
     from vexsim.physics.arena import Arena
 
-    arena = Arena.of(load_field(EXAMPLE_ROBOT.parents[1] / "fields" / "1239e_six_bar.yaml"))
+    # the game's field: polygons, bands off the floor, and many kinds of object to read
+    arena = Arena.of(load_field(EXAMPLE_ROBOT.parents[1] / "fields" / "v5rc_override.yaml"))
     rng = np.random.default_rng(0)
     for _ in range(60):
         origin = rng.uniform(-1.6, 1.6, 2)

@@ -1,6 +1,7 @@
 """Phase 14.3: the calibration program (bridge/cpp/calibration/main.cpp, and the header
 calibration/program.py writes for a robot), run in vexsim from its menu by a simulated
-student (calibration/student.py), on 1239E's robot and field.
+student (calibration/student.py), on team 1239E's six-bar as its CAD has it, on an empty field
+(as a session's field is: on the game's, its pins and cups leave the plan no room).
 
 The program's tests build it, so they need g++."""
 
@@ -29,10 +30,12 @@ from vexsim.cli import main
 from vexsim.config import load_field, load_robot
 from vexsim.runtime.simulation import Simulation
 
-ROBOT = ROOT / "examples" / "robots" / "1239e_2026-27.yaml"
-FIELD = ROOT / "examples" / "fields" / "1239e_2026-27.yaml"
+# Six drive motors, -15 and 8 of them 5.5 W ones; a tracking wheel; six distance sensors
+ROBOT = ROOT / "examples" / "robots" / "1239e_six_bar_cad.yaml"
+FIELD = ROOT / "examples" / "fields" / "v5rc_empty.yaml"
 CONFIG = load_robot(ROBOT)
 FIELD_CONFIG = load_field(FIELD)
+DRIVE = (15, 14, 13, 8, 7, 10)  # its drive motors' ports, as the program lists them
 SESSION = [
     "device_check",
     "free_spin",
@@ -42,6 +45,7 @@ SESSION = [
     "straight",
     "spin",
     "arc",
+    "slow_spin",
     "sweep_1",
     "sweep_2",
     "drive",
@@ -55,6 +59,7 @@ RUNS = {
     "straight": 3,
     "spin": 3,
     "arc": 3,
+    "slow_spin": 1,
     "sweep_1": 1,
     "sweep_2": 1,
 }
@@ -120,13 +125,13 @@ def clearance(config, poses) -> float:
 
 
 def miswired():
-    """1239E as the config says, but with motor 9 the other way round and the distance
-    sensors on ports 1 and 8 plugged into each other's ports."""
+    """The six-bar as the config says, but with motor 7 the other way round and the distance
+    sensors on ports 3 and 5 (left and right) plugged into each other's ports."""
     gearing = dict(CONFIG.drivetrain.gearing)
-    gearing["left"] = gearing["left"].model_copy(update={"motors": (10, -9)})
+    gearing["right"] = gearing["right"].model_copy(update={"motors": (8, -7, 10)})
     sensors = tuple(
-        s.model_copy(update={"port": {1: 8, 8: 1}[s.port]})
-        if s.type == "distance" and s.port in (1, 8)
+        s.model_copy(update={"port": {3: 5, 5: 3}[s.port]})
+        if s.type == "distance" and s.port in (3, 5)
         else s
         for s in CONFIG.sensors
     )
@@ -140,28 +145,30 @@ def miswired():
 def test_the_header_holds_the_robot_and_the_plan(plan):
     header = header_text(CONFIG, plan)
     for line in (
-        'constexpr const char* ROBOT = "1239E 2026-27";',
-        "\t{10, 1, 0, 600, 7.65763, 0.0212712},  // left",
-        "\t{19, -1, 1, 600, 7.65763, 0.0212712},  // right",
+        'constexpr const char* ROBOT = "1239E six-bar (CAD)";',
+        "\t{14, -1, 0, 600, 6.47953, 0.0179987},  // left",  # (2.75 in wheels, 36:48)
+        "\t{7, 1, 1, 600, 6.47953, 0.0179987},  // right",
         '\t{"left", "front"},',
-        "\t{12000, 0, -12000},  // 10",  # forward, sideways, turning
-        "\t{-12000, 0, -12000},  // 19",
-        "constexpr int IMU_PORT = 16;  // 0: none",
-        '\t{1, "front left, facing forward"},',
-        '\t{18, "back left, facing left"},',
-        "constexpr int TRACKING_COUNT = 0;",
+        "\t{-12000, 0, 12000},  // 14",  # forward, sideways, turning
+        "\t{12000, 0, 12000},  // 7",
+        "constexpr int IMU_PORT = 6;  // 0: none",
+        '\t{2, "front left, facing forward"},',
+        '\t{3, "left, facing left"},',
+        "constexpr int TRACKING_COUNT = 1;",
+        "\t{9, -1, 0},",  # its tracking wheel, reversed: counts down pushed forward
         "constexpr double PUSH_IN = 96.0;",
-        "constexpr int MENU_COUNT = 10;",
+        "constexpr int MENU_COUNT = 11;",
         '\t{"straight", "Straight (3 runs)", 3},',
+        '\t{"slow_spin", "Slow spin, 5 turns (tracking wheels)", 1},',
     ):
         assert line in header
     straight = next(t for t in plan.drive if t.key == "straight")
     rows = schedule(CONFIG, straight.steps)
     for (start, step, mv), (end, _, _) in zip(rows, rows[1:], strict=False):
-        volts = ", ".join(str(mv.get(p, 0)) for p in (10, 9, 19, 17))
+        volts = ", ".join(str(mv.get(p, 0)) for p in DRIVE)
         brake = int(step.brake == "brake")
         assert f'\t{{"{step.name}", {end - start}, {brake}, {{{volts}}}}},' in header
-    assert "{-22.2, -19.95, 0.0, {" in header  # the straight test's spot
+    assert "{-29.45, -0.11, 0.0, {" in header  # the straight test's spot
 
 
 def test_tracking_wheels_count_the_way_their_config_says():
@@ -215,22 +222,23 @@ def test_every_test_runs_from_the_menu_and_logs(full):
     assert tests == [key for key, n in RUNS.items() for _ in range(n)]
     for log in found:
         assert log.info["ended"] == "finished"
-        assert log.info["robot"] == "1239E 2026-27" and log.info["program"] == "vexsim calibration"
+        assert log.info["robot"] == CONFIG.name == "1239E six-bar (CAD)"
+        assert log.info["program"] == "vexsim calibration"
     check = found[0]
     assert check.info["check"] == "passed" and student.problems == []
     assert [s[1] for s in student.screens if s[1].startswith("done")] == ["done passed"]
     by_name = {log.info["name"]: log for log in found}
     assert set(by_name) >= {"imu_turns_left", "imu_turns_right", "push_forward", "push_back"}
-    assert by_name["straight"].info["spot"] == "-22.20 -19.95 0.0"
+    assert by_name["straight"].info["spot"] == "-29.45 -0.11 0.0"
     assert sim.lcd[1].startswith("Battery") and sim.lcd[1].rstrip().endswith(f"{len(found)} saved")
 
 
-def test_each_driving_test_stays_clear_of_every_element(full):
+def test_each_driving_test_stays_clear_of_the_walls(full):
+    # (all the empty field has: test_calibration_plan.py has a plan keep clear of elements)
     student, _, _ = full
-    driving = [
-        r for r in student.runs if r.test in ("straight", "spin", "arc", "sweep_1", "sweep_2")
-    ]
-    assert len(driving) == 11
+    tests = ("straight", "spin", "arc", "slow_spin", "sweep_1", "sweep_2")
+    driving = [r for r in student.runs if r.test in tests]
+    assert len(driving) == 12
     for run in driving:
         assert clearance(CONFIG, run.poses[::2]) >= MARGIN_IN
     pushed = [r for r in student.runs if r.test == "push"]
@@ -244,8 +252,10 @@ def test_on_its_side_the_wheels_spin_up_and_the_robot_stays_put(full):
     k = [text for _, text in spin.marks].index("12 V")
     (begin, _), (end, _) = spin.marks[k], spin.marks[k + 1]
     at_12v = (spin.time_ms > begin + 1000) & (spin.time_ms < end)
-    for port in (10, 9, 19, 17):
+    for port in (14, 13, 7, 10):
         assert np.abs(spin[f"m{port}_rpm"][at_12v]).min() > 550  # near a blue motor's free speed
+    for port in (15, 8):  # the 5.5 W ones, geared to turn the wheels as fast at their 200 rpm
+        assert np.abs(spin[f"m{port}_rpm"][at_12v]).min() > 550 / 3
     run = next(r for r in student.runs if r.test == "free_spin")
     xs, ys, _ = np.array(run.poses).T
     assert np.ptp(xs) < 1e-6 and np.ptp(ys) < 1e-6
@@ -255,9 +265,9 @@ def test_the_imu_turns_show_the_imus_scale(full):
     _, _, sd = full
     for log in logs(sd):
         if log.info["test"] == "imu_turns":
-            turned = log["imu16_deg"][-1] - log["imu16_deg"][0]
+            turned = log["imu6_deg"][-1] - log["imu6_deg"][0]
             way = -1 if log.info["direction"] == "left" else 1  # PROS: clockwise is +
-            assert way * turned == pytest.approx(3600 * (1 + 0.002528), abs=4.0)
+            assert way * turned == pytest.approx(3600 * (1 - 0.015714), abs=4.0)
 
 
 def test_a_press_stops_the_motors_at_once(plan, program, tmp_path):
@@ -269,7 +279,7 @@ def test_a_press_stops_the_motors_at_once(plan, program, tmp_path):
     log = logs(tmp_path)[0]
     assert log.info["ended"] == "stopped: a button or stick"
     t = log.time_ms - (pressed * 1000 - float(log.info["started_ms"]))  # ms after the press
-    for port in (10, 9, 19, 17):
+    for port in DRIVE:
         assert np.all(log[f"m{port}_cmd_mv"][(t > -100) & (t < 0)] != 0)  # driving, pressed
         assert np.all(log[f"m{port}_cmd_mv"][t >= 20] == 0)  # told to stop within 20 ms
         assert np.all(log[f"m{port}_mv"][t >= 30] == 0)  # and stopped
@@ -278,18 +288,19 @@ def test_a_press_stops_the_motors_at_once(plan, program, tmp_path):
 
 def test_the_device_check_catches_a_reversed_motor_and_swapped_sensors(plan, program, tmp_path):
     student, _ = run_session(plan, program, ["device_check"], tmp_path, real=miswired())
-    assert student.problems == ["motor 9 runs backward: make it -9", "ports 1 and 8 are swapped"]
+    assert student.problems == ["motor 7 runs backward: make it -7", "ports 3 and 5 are swapped"]
     check = logs(tmp_path)[0]
     assert check.info["check"] == "failed"
-    assert check.info["check_left"] == "motor 9 runs backward: make it -9"
-    assert check.info["check_right"] == "ok" and check.info["check_imu"] == "ok"
-    assert check.info["check_distance"] == "ports 1 and 8 are swapped"
+    assert check.info["check_right"] == "motor 7 runs backward: make it -7"
+    assert check.info["check_left"] == "ok" and check.info["check_imu"] == "ok"
+    assert check.info["check_tracking"] == "ok"
+    assert check.info["check_distance"] == "ports 3 and 5 are swapped"
 
 
 def test_the_device_check_shows_each_problem_whole(plan, program, tmp_path):
     # three distance sensors' cables moved round in a ring: three problems too long for a
     # line of the brain's screen, and more than its page holds
-    ring = {1: 8, 8: 2, 2: 1}
+    ring = {2: 5, 5: 3, 3: 2}
     sensors = tuple(
         s.model_copy(update={"port": ring[s.port]})
         if s.type == "distance" and s.port in ring
@@ -298,21 +309,22 @@ def test_the_device_check_shows_each_problem_whole(plan, program, tmp_path):
     )
     real = CONFIG.model_copy(update={"sensors": sensors})
     student, _ = run_session(plan, program, ["device_check"], tmp_path, real=real)
-    first = "the sensor at the front left, facing forward is on port 8, not 1"
+    first = "the sensor at the front left, facing forward is on port 5, not 2"
     assert student.problems == [
         first,
-        "the sensor at the left, facing backward is on port 1, not 2",
-        "the sensor at the front right, facing forward is on port 2, not 8",
+        "the sensor at the left, facing left is on port 2, not 3",
+        "the sensor at the right, facing right is on port 3, not 5",
     ]
     (screen,) = [lines for _, ask, lines in student.screens if ask == "done failed"]
     assert screen[2] == "Device check: 3 to fix"
-    assert screen[3:5] == ["the sensor at the front left, facing forward is", "on port 8, not 1"]
+    assert screen[3:5] == ["the sensor at the front left, facing forward is", "on port 5, not 2"]
     assert screen[5:7] == ["", "...and 2 more (see the log)"]
 
 
 def test_going_further_than_the_plan_stops_the_robot(plan, program, tmp_path):
     rolls = {"wheel.omni.rolling_resistance": 0.015, "motor.natural_free_rpm": 140.0}
-    real = CONFIG.model_copy(update={"overrides": rolls})  # far past the plan's spread
+    overrides = {**CONFIG.overrides, **rolls}  # far past the plan's spread
+    real = CONFIG.model_copy(update={"overrides": overrides})
     student, _ = run_session(plan, program, ["straight"], tmp_path, real=real)
     runs = [r for r in student.runs if r.test == "straight"]
     assert [r.how for r in runs] == ["stopped: went further than planned"] * 2  # then gives up

@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 import yaml
 
-from tests.conftest import EXAMPLE_ROBOT, ROOT
+from tests.conftest import EXAMPLE_ROBOT, ROOT, practice_field
 from vexsim.calibration import plan as planning
 from vexsim.calibration.plan import (
     MARGIN_IN,
@@ -34,16 +34,30 @@ from vexsim.physics.robot import Robot
 from vexsim.runtime.simulation import Simulation
 from vexsim.units import in_to_m
 
-ROBOT_1239E = ROOT / "examples" / "robots" / "1239e_2026-27.yaml"
-FIELD_1239E = ROOT / "examples" / "fields" / "1239e_2026-27.yaml"
+# Team 1239E's six-bar as its CAD has it: an outline with a V at the back, 5.5 W motors in its
+# drive, a tracking wheel, six distance sensors. Planned on an empty field, as the app's
+# sessions are: on the game's field as it starts, its pins and cups leave no room.
+ROBOT_CAD = ROOT / "examples" / "robots" / "1239e_six_bar_cad.yaml"
 XDRIVE = ROOT / "examples" / "robots" / "xdrive_4m.yaml"
-CONFIG = load_robot(ROBOT_1239E)
-FIELD = load_field(FIELD_1239E)
+CONFIG = load_robot(ROBOT_CAD)
+FIELD = load_field(ROOT / "examples" / "fields" / "v5rc_empty.yaml")
+# The game's field, for the field's own tests (each object a few bands between two heights)
+GAME = load_field(ROOT / "examples" / "fields" / "v5rc_override.yaml")
 
 
 @pytest.fixture(scope="module")
 def plan():
     return make_plan(CONFIG, FIELD, workers=4)
+
+
+@pytest.fixture(scope="module")
+def practice_plan(tmp_path_factory):
+    """The plan on a field with elements in the way: the practice field (conftest's), a
+    barrier at its center and two goals (its balls the plan leaves out). Every test fits on
+    it square and at full speed, as on the empty field, which has only its walls to keep
+    clear of."""
+    field = load_field(practice_field(tmp_path_factory.mktemp("fields")))
+    return make_plan(CONFIG, field, workers=4)
 
 
 def moved(points, pose):
@@ -109,14 +123,25 @@ def test_a_hand_over_a_distance_sensor_reads_close():
 
 
 def test_rays_go_as_far_as_the_arenas():
-    arena = Arena.of(FIELD)
+    # The game's field (obstacles all), but for its pins scored later (present: false) and its
+    # wall stacks' cups' reach (seen_within_in): the planner's rays know neither, and would
+    # stop at pins not there yet, and at the cups from any distance.
+    elements = tuple(
+        e.model_copy(update={"seen_within_in": None}) for e in GAME.elements if e.present
+    )
+    field = GAME.model_copy(update={"elements": elements})
+    arena = Arena.of(field)
     rng = np.random.default_rng(3)
     origins = rng.uniform(-60, 60, (300, 2))
-    origins = origins[FieldMap(FIELD).distances(origins) > 0.5]
+    origins = origins[FieldMap(field).distances(origins) > 0.5]
     angles = rng.uniform(-math.pi, math.pi, len(origins))
-    for height in (None, 4.19, 9.12):
+    # and at its distance sensors' heights (2.08 to 5.53 in): over some bands, under others,
+    # into the rest
+    sensors = sorted({s.height_in for s in CONFIG.sensors if s.type == "distance"})
+    assert len(sensors) == 4
+    for height in (None, *sensors):
         heights = None if height is None else np.full(len(origins), height)
-        ours = ray_lengths(FIELD, origins, angles, heights)
+        ours = ray_lengths(field, origins, angles, heights)
         for o, a, inches in zip(origins, angles, ours, strict=True):
             meters = arena.ray(
                 in_to_m(1) * o, a, pieces=False, height=None if height is None else in_to_m(height)
@@ -125,14 +150,14 @@ def test_rays_go_as_far_as_the_arenas():
 
 
 def test_the_field_map_knows_how_far_everything_is():
-    fmap = FieldMap(FIELD)
+    fmap = FieldMap(GAME)
     rng = np.random.default_rng(4)
     points = rng.uniform(-75, 75, (500, 2))
-    half = FIELD.size_in[0] / 2
+    half = GAME.size_in[0] / 2
     for p, d in zip(points, fmap.distances(points), strict=True):
         walls = half - max(abs(p[0]), abs(p[1]))
-        assert d == pytest.approx(min(walls, *(_distance_to(o, tuple(p)) for o in FIELD.obstacles)))
-    assert fmap.near(np.array([[0.0, 4.0]]), 2.0) == ["center base"]
+        assert d == pytest.approx(min(walls, *(_distance_to(o, tuple(p)) for o in GAME.obstacles)))
+    assert set(fmap.near(np.array([[0.0, 4.0]]), 2.0)) == {"center goal"}  # (its bands)
     assert "the +x wall (right on the map)" in fmap.near(np.array([[69.5, 0.0]]), 1.0)
 
 
@@ -172,15 +197,17 @@ def test_the_variants_spread_the_parameters_each_test_measures():
             "motor.natural_free_rpm": 121.0 * 1.1,
         }
     )
-    assert config.body.mass_kg == pytest.approx(7.0 * 0.85)
+    assert config.body.mass_kg == pytest.approx(6.2 * 0.85)
 
 
-# --- 1239E's plan --------------------------------------------------------------------------------
+# --- the six-bar's plan --------------------------------------------------------------------------
 
 
-def test_every_test_fits_on_1239es_field_clear_of_every_element(plan):
+def test_every_test_fits_on_a_field_clear_of_every_element(practice_plan):
+    plan = practice_plan
     fmap = plan.fmap
-    assert [t.key for t in plan.tests] == ["push", "straight", "spin", "arc", "sweep_1", "sweep_2"]
+    keys = ["push", "straight", "spin", "arc", "slow_spin", "sweep_1", "sweep_2", "sweep_3"]
+    assert [t.key for t in plan.tests] == keys
     assert plan.missing == []
     for test in plan.drive:
         assert test.scale == 1.0 and test.spot.pose[2] % 90 == 0  # full speed, square
@@ -194,7 +221,7 @@ def test_every_test_fits_on_1239es_field_clear_of_every_element(plan):
         assert max(p.turn_deg for p in test.paths) < test.max_turn_deg
     assert plan.push.length_in == 96
     assert fmap.distances(moved(plan.push.points, plan.push.spot.pose)).min() >= PUSH_MARGIN_IN
-    for test in plan.sweeps:
+    for test in (plan.slow_spin, *plan.sweeps):  # (the spins in place, by the IMU)
         assert fmap.distances(moved(test.points, test.spot.pose)).min() >= MARGIN_IN
 
 
@@ -209,10 +236,11 @@ def test_the_session_numbers_its_tests_as_the_maps_do(plan):
         "straight",
         "spin",
         "arc",
+        "slow_spin",  # (its tracking wheel's)
         "sweep_1",
         "sweep_2",
     ]
-    assert [plan.number(t) for t in plan.tests] == [5, 6, 7, 8, 9, 10]
+    assert [plan.number(t) for t in plan.tests] == [5, 6, 7, 8, 9, 10, 11]
 
 
 def test_a_tape_measure_is_enough_to_put_the_robot_on_its_spot(plan):
@@ -243,12 +271,13 @@ def test_the_plan_is_written_with_a_map_of_each_spot(plan, tmp_path):
     paths = write_plan(plan, tmp_path)
     names = sorted(p.name for p in paths)
     assert names == [
-        "map_10_sweep_2.png",
+        "map_10_sweep_1.png",
+        "map_11_sweep_2.png",
         "map_5_push.png",
         "map_6_straight.png",
         "map_7_spin.png",
         "map_8_arc.png",
-        "map_9_sweep_1.png",
+        "map_9_slow_spin.png",
         "plan.json",
         "plan.txt",
         "plan.yaml",
@@ -262,10 +291,10 @@ def test_the_plan_is_written_with_a_map_of_each_spot(plan, tmp_path):
     ]
     assert order["session"][4]["map"] == "map_5_push.png" and order["missing"] == []
     text = (tmp_path / "plan.txt").read_text()
-    assert "6. Straight (3 runs)" in text and "Its back 41 in from the -x wall" in text
+    assert "6. Straight (3 runs)" in text and "Its back 35 in from the -x wall" in text
     data = yaml.safe_load((tmp_path / "plan.yaml").read_text())
     straight = data["tests"][1]
-    assert straight["key"] == "straight" and straight["spot"]["x_in"] == -22.2
+    assert straight["key"] == "straight" and straight["spot"]["x_in"] == -29.45
     assert [s["name"] for s in straight["steps"]] == [
         "settle",
         "launch",
@@ -277,7 +306,7 @@ def test_the_plan_is_written_with_a_map_of_each_spot(plan, tmp_path):
 
 def test_a_test_with_less_room_is_slowed_down(monkeypatch):
     monkeypatch.setattr(planning, "SCALES", (1.0, 0.85))
-    small = make_plan(CONFIG, FieldConfig(size_in=(60, 60)), workers=4)
+    small = make_plan(CONFIG, FieldConfig(size_in=(72, 72)), workers=4)  # 3 x 3 tiles
     scales = {t.key: t.scale for t in small.drive}
     assert scales == {"straight": 0.85, "spin": 1.0, "arc": 0.85}
     for test in small.drive:
@@ -291,7 +320,7 @@ def test_without_room_the_plan_says_whats_in_the_way(monkeypatch, tmp_path, caps
     field = tmp_path / "tiny.yaml"
     field.write_text("version: 1\nname: a box\nsize_in: [30, 30]\n")
     out = tmp_path / "plan"
-    code = main(["calibration", "plan", str(ROBOT_1239E), str(field), "--out", str(out)])
+    code = main(["calibration", "plan", str(ROBOT_CAD), str(field), "--out", str(out)])
     text = capsys.readouterr().out
     assert code == 1
     assert "No room for it, even at the slowest." in text

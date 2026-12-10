@@ -391,17 +391,18 @@ def test_what_a_runs_code_writes_to_its_card_is_listed_and_plays(logging_workspa
 
 
 def test_a_simulated_1239e_runs_mcl_log_plays_on_the_field_and_replays_from_its_run(
-    lemlib_build, monkeypatch, tmp_path
+    build, monkeypatch, tmp_path
 ):
-    """Phase 27.2's mark: the six-bar port's code, run in the app, writes the team's MCL log to
-    its run's card (initLog(), as on the robot); the log is listed as one, plays on the field,
-    and a run follows its path."""
-    project = "examples/pros_projects/1239e_six_bar"
-    executable = lemlib_build(ROOT / project).executable
+    """Phase 27.2's mark: the six-bar program, run in the app, writes the team's MCL log to its
+    run's card (initLog(), as on the robot); the log is listed as one, plays on the field, and a
+    run follows its path."""
+    project = "examples/pros_projects/1239e_six_bar_fblib"
+    executable = build(ROOT / project).executable
     monkeypatch.setenv("VEXSIM_RUNS_DIR", str(tmp_path / "recorded-runs"))
-    spec = RunSpec(
-        robot="examples/robots/1239e_six_bar.yaml", program=project, routine="left5pin",
-        field="examples/fields/1239e_six_bar.yaml", start=(62, 6.5, 0),
+    spec = RunSpec(  # the saved run "1239E six-bar on FBLib: L_5P"
+        robot="examples/robots/1239e_six_bar_cad.yaml", program=project,
+        field="examples/fields/v5rc_override.yaml", start=(62, 6.5, 0),
+        env={"FBLIB_AUTON": "L_5P"},
     )  # fmt: skip
     run = run_in_the_app(ROOT, executable, spec, timeout=180)
     listed = runs.list_files(runs.runs_root(ROOT), run["id"])

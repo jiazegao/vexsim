@@ -119,6 +119,7 @@ def test_the_endpoints_only_slow_tests_ask_answer_as_the_protocol_has_them(tmp_p
     through the same endpoints, takes minutes: test_calibration_app.py, marked session.)"""
     import json
     import shutil
+    from pathlib import Path
 
     from fastapi.testclient import TestClient
 
@@ -131,7 +132,7 @@ def test_the_endpoints_only_slow_tests_ask_answer_as_the_protocol_has_them(tmp_p
     workspace = tmp_path / "team"
     (workspace / "robots").mkdir(parents=True)
     shutil.copy(ROOT / ROBOT, workspace / "robots")
-    robot, session = "robots/1239e_2026-27.yaml", "calibration/2026-11-07"
+    robot, session = f"robots/{Path(ROBOT).name}", "calibration/2026-11-07"
     card = tmp_path / "card"
     card.mkdir()
     calibration_log(card / "vexsim_0001_push_forward.csv", "push", length_in="96.0", turn=4500)

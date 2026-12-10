@@ -20,6 +20,46 @@ EXAMPLE_FIELD = ROOT / "examples" / "fields" / "v5rc_empty.yaml"
 
 _EXAMPLE_DATA = load_yaml_file(EXAMPLE_ROBOT)
 
+# A practice field with generic game elements: a barrier at the center, two goals, and six balls
+# that slide (pieces). The examples had it as examples/fields/practice_elements.yaml until 12/10
+# (PLAN.md, 31.7); the game's fields have no pieces, so the tests that need some write this.
+PRACTICE_FIELD = """\
+# A practice field with generic game elements: two goals, a barrier, and balls.
+# Not any season's real layout.
+version: 1
+name: Practice field with game elements
+size_in: [144, 144]
+elements:
+  - {type: obstacle, name: barrier, shape: rect, pos_in: [0, 0], size_in: [48, 3]}
+  - {type: obstacle, name: red goal, shape: circle, pos_in: [-48, 48], diameter_in: 10,
+     color: "#d33f49"}
+  - {type: obstacle, name: blue goal, shape: circle, pos_in: [48, -48], diameter_in: 10,
+     color: "#2a78d6"}
+  - {type: piece, name: ball 1, pos_in: [-24, 24], diameter_in: 7, mass_kg: 0.25, color: "#eda100"}
+  - {type: piece, name: ball 2, pos_in: [24, -24], diameter_in: 7, mass_kg: 0.25, color: "#eda100"}
+  - {type: piece, name: ball 3, pos_in: [24, 24], diameter_in: 7, mass_kg: 0.25, color: "#eda100"}
+  - {type: piece, name: ball 4, pos_in: [-24, -24], diameter_in: 7, mass_kg: 0.25, color: "#eda100"}
+  - {type: piece, name: ball 5, pos_in: [0, 36], diameter_in: 7, mass_kg: 0.25, color: "#eda100"}
+  - {type: piece, name: ball 6, pos_in: [0, -36], diameter_in: 7, mass_kg: 0.25, color: "#eda100"}
+"""
+
+
+def practice_field(path: Path) -> Path:
+    """PRACTICE_FIELD written to ``path`` (a file, or a folder to write practice_elements.yaml
+    in); the file."""
+    path = Path(path)
+    if path.is_dir():
+        path = path / "practice_elements.yaml"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(PRACTICE_FIELD, encoding="utf-8", newline="\n")
+    return path
+
+
+@pytest.fixture
+def practice(tmp_path) -> Path:
+    """The practice field (PRACTICE_FIELD), as a file of the test's own."""
+    return practice_field(tmp_path / "practice_elements.yaml")
+
 
 @pytest.fixture
 def robot_data():

@@ -1,11 +1,11 @@
 """Team 1239E's six-bar program on FBLib, from FBLib's six-bar branch with FBLib's support for the
 simulator merged in (its pull request #4) and MCL's use of the sensors shown (#6): the program
-builds as the branch has it, with no edits of its own; the robot it runs on is the six-bar's; its
-routines are FBLib's, listed by the selector's names, run by the selector or by name step by step,
-and read by the autonomous maker; FBLib reports its pose and motions and says its settings; MCL
-says which sensors it used and draws its disabling obstacles; a benchmark runs FBLib's motion;
-MCL's seed and log are the run's, and its log reads, scores and replays
-(examples/pros_projects/1239e_six_bar_fblib)."""
+builds as the branch has it, with no edits of its own; the robot it runs on is the six-bar's as its
+CAD has it, on the game's field (V5RC Override); its routines are FBLib's, listed by the selector's
+names, run by the selector or by name step by step, and read by the autonomous maker; FBLib reports
+its pose and motions and says its settings; MCL says which sensors it used and draws its disabling
+obstacles; a benchmark runs FBLib's motion; MCL's seed and log are the run's, and its log reads,
+scores and replays (examples/pros_projects/1239e_six_bar_fblib)."""
 
 import math
 import re
@@ -21,19 +21,21 @@ from vexsim.mclstats import stats as mcl_stats
 from vexsim.runtime.simulation import Simulation
 
 PROJECT = ROOT / "examples" / "pros_projects" / "1239e_six_bar_fblib"
-LEMLIB_PORT = ROOT / "examples" / "pros_projects" / "1239e_six_bar"
 PROGRAM = "examples/pros_projects/1239e_six_bar_fblib"
 SAVED = "1239E six-bar on FBLib"  # its saved runs' names begin so
-ROBOT = ROOT / "examples" / "robots" / "1239e_six_bar.yaml"
-# The robot and field as the team's logs show them: the runs here use them, as that field's
-# pins, cups and scored bases follow the routine
-AS_LOGGED = ROOT / "examples" / "robots" / "1239e_six_bar_as_logged.yaml"
-FIELD_AS_LOGGED = ROOT / "examples" / "fields" / "1239e_six_bar_as_logged.yaml"
+# The robot as its CAD has it (both lift motors, the lift's red cartridge), on the game's field,
+# whose pins, cups and scored bases follow the routine
+ROBOT = ROOT / "examples" / "robots" / "1239e_six_bar_cad.yaml"
+FIELD = ROOT / "examples" / "fields" / "v5rc_override.yaml"
 TURN = ROOT / "examples" / "scenarios" / "1239e_six_bar_fblib_turn_90.yaml"
 CONFIGS = PROJECT / "include" / "custom" / "configs.hpp"
 AUTON_SELECTOR = "include/custom/auton_selector.hpp"
 FBLIB_DIRS = ("include/FBLib/", "src/FBLib/")  # FBLib's own source, which the project holds
-SKILLS_ONLY = 20  # the lift's second motor: plugged in for skills only
+SKILLS_ONLY = 20  # the lift's second motor: plugged in for skills only (the CAD has it)
+# The lift's red cartridge, declared blue: the code's motor degrees are 6 times the real ones,
+# and 7 of those a lift degree (12:84)
+CODE_DEG = 6 * 7
+CLOSE_RANGE = 7.5  # FBLIB::MOTION_CLOSE_RANGE: nearer, the team's moveToPoint() is a moveDistance
 LEFT_START = (62, 6.5, 0)  # where the team's logs put the robot for the left routines
 RIGHT_START = (6.5, 62, 90)
 
@@ -95,7 +97,8 @@ def test_it_is_fblibs_branch_with_no_edits_of_its_own():
 
 
 def test_the_robot_has_every_device_the_code_uses():
-    """The program's ports are the six-bar's, as the LemLib port's are: its robot file fits."""
+    """The program's ports are the six-bar's: its robot file has every device the code
+    declares, the lift's second motor too (plugged in for skills only, and in the CAD)."""
     text = CONFIGS.read_text()
     groups = dict(re.findall(r"pros::MotorGroup (\w+)\(\{([^}]*)\}", text))
     motors = [int(p) for p in re.findall(r"pros::Motor \w+\((-?\d+)", text)]
@@ -103,10 +106,10 @@ def test_the_robot_has_every_device_the_code_uses():
     gearing = robot.drivetrain.gearing
     assert list(gearing["left"].motors) == _ints(groups["leftMotors"]) == [-15, -14, -13]
     assert list(gearing["right"].motors) == _ints(groups["rightMotors"]) == [8, 7, 10]
-    assert _ints(groups["liftMotors"]) == [-19, SKILLS_ONLY]
-    singles = sorted(m for m in motors if abs(m) != SKILLS_ONLY)
+    lift = robot.mechanisms["lift"]
+    assert _ints(groups["liftMotors"]) == list(lift.motors) == [-19, SKILLS_ONLY]
     in_config = sorted(p for m in robot.mechanisms.values() for p in m.motors)
-    assert singles == in_config == sorted([-19, 17, 18, -16])
+    assert sorted(motors) == in_config == sorted([-19, SKILLS_ONLY, 17, 18, -16])
     sensors = {s.port: s for s in robot.sensors}
     (imu,) = (int(p) for p in re.findall(r"FBLIB::ScaledIMU imu\((\d+), 360\.0, 354\.343\)", text))
     assert sensors[imu].type == "imu" and sensors[imu].scale_error == pytest.approx(-0.015714)
@@ -114,11 +117,6 @@ def test_the_robot_has_every_device_the_code_uses():
     assert sensors[abs(rotation)].type == "rotation" and sensors[abs(rotation)].reversed
     distance = [int(p) for p in re.findall(r"pros::Distance \w+\((\d+)\)", text)]
     assert sorted(p for p, s in sensors.items() if s.type == "distance") == sorted(distance)
-    # the same ports as the LemLib port's configs.hpp (the team's), line for line
-    lemlib = (LEMLIB_PORT / "include" / "custom" / "configs.hpp").read_text()
-    for pattern in (r"pros::MotorGroup \w+\(\{[^}]*\}", r"pros::Motor \w+\(-?\d+",
-                    r"pros::Distance \w+\(\d+\)", r"pros::Rotation \w+\(-?\d+\)"):  # fmt: skip
-        assert re.findall(pattern, text) == re.findall(pattern, lemlib), pattern
 
 
 def test_the_robot_is_where_the_code_says():
@@ -132,8 +130,8 @@ def test_the_robot_is_where_the_code_says():
     wheels = robot.drivetrain.wheels
     assert {w.diameter_in for w in wheels} == {float(wheel_in)}
     assert {w.type for w in wheels} == {"omni"}  # its horizontal drift 2, LemLib's for omnis
-    left, right = (w.pos_in[1] for w in wheels if w.name in ("lm", "rm"))
-    assert left - right == pytest.approx(float(track))
+    (left,), (right,) = ({w.pos_in[1] for w in wheels if w.name.startswith(side)} for side in "lr")
+    assert left - right == pytest.approx(float(track), abs=1e-3)  # (the CAD's 11.4134)
     assert robot.drivetrain.gearing["left"].wheel_free_rpm == float(rpm)
     pod = re.search(r"FBLIB::TrackingWheel vertPod\(vertRotation, ([\d.]+), ([-\d.]+)\)", text)
     tracking = next(s for s in robot.sensors if s.type == "rotation").tracking_wheel
@@ -166,7 +164,7 @@ def test_its_routines_are_fblibs_by_the_selectors_names():
     found = find_routines(PROJECT)
     assert found.fblib
     table = _table(PROJECT)
-    assert len(table) == 10 and table == _table(LEMLIB_PORT)  # the selector's, as on LemLib
+    assert len(table) == 10  # the selector's
     registered = {r.display: r.name for r in found.routines if r.registered}
     assert registered == table
     others = {r.name for r in found.routines if not r.registered}
@@ -177,11 +175,10 @@ def test_its_routines_are_fblibs_by_the_selectors_names():
     assert found.named("testPid").start_pose() == pytest.approx((0, 0, 90))
     saved = {c.name: c for c in read_configurations(ROOT) if c.program == PROGRAM}
     assert set(saved) == {
-        f"{SAVED}{kind}" for kind in (
-            ": L_5P", ", sensors as logged: L_5P", ": R_5P", ": L_4P_E", ": Skills", ": driver",
-            ": replay an MCL log",
-        )
-    }  # fmt: skip
+        f"{SAVED}: {kind}"
+        for kind in ("L_5P", "R_5P", "L_4P_E", "Skills", "driver", "replay an MCL log")
+    }
+    assert {c.robot for c in saved.values()} == {"examples/robots/1239e_six_bar_cad.yaml"}
     # the match routines picked on the selector, as on the robot (FBLib's motions reported,
     # autonomous() returning as the routine does); skills, which the selector lists under its
     # Match/Skills button and not by a name, run by its name
@@ -200,7 +197,7 @@ def test_its_routines_are_fblibs_by_the_selectors_names():
     assert replay.env == {"FBLIB_LOCALIZE": "on", "FBLIB_BRAKE": "hold"}
 
 
-def test_the_sweeps_run_every_routine_both_ways_and_beside_lemlib():
+def test_the_sweep_runs_every_routine_both_ways():
     from vexsim.app.launch import read_configurations
     from vexsim.app.sweeps import expand, read_sweeps
 
@@ -215,9 +212,7 @@ def test_the_sweeps_run_every_routine_both_ways_and_beside_lemlib():
     assert {pick(t.spec) for t in trials} == {"L_5P", "R_5P", "L_4P_E", "skills"}
     assert {t.spec.program for t in trials} == {PROGRAM}
     assert {t.variation["FBLIB_TRACKING"] for t in trials} == {"rcl+mcl", "odom"}
-    trials = expand(sweeps["1239E six-bar: on FBLib vs on LemLib"], configurations)
-    assert len(trials) == 2 * 6 and {pick(t.spec) for t in trials} == {"left5pin", "L_5P"}
-    assert {t.spec.program for t in trials} == {PROGRAM, "examples/pros_projects/1239e_six_bar"}
+    assert {t.spec.robot for t in trials} == {"examples/robots/1239e_six_bar_cad.yaml"}
 
 
 def test_the_maker_reads_its_routines_moves_and_pauses():
@@ -256,8 +251,8 @@ def port_exe(build):
 
 def _run(executable, env, start=LEFT_START, *, seconds=None, seed=1, mode="autonomous"):
     program = CppProgram(executable, env=env)
-    sim = Simulation(load_robot(AS_LOGGED), program=program, field=load_field(FIELD_AS_LOGGED),
-                     seed=seed, start=Pose(*start), echo=None)  # fmt: skip
+    sim = Simulation(load_robot(ROBOT), program=program, field=load_field(FIELD), seed=seed,
+                     start=Pose(*start), echo=None)  # fmt: skip
     try:
         sim.start(mode)
         if seconds is None:
@@ -277,17 +272,28 @@ def left(port_exe, tmp_path_factory):
     return _run(port_exe, {"FBLIB_AUTON": "L_5P", "VEXSIM_SD_DIR": str(card)}), card
 
 
+def _moves_to(motion, x: float, y: float) -> bool:
+    """Whether ``motion`` is the team's moveToPoint(x, y): FBLib's moveToPoint to the point or,
+    when it starts within CLOSE_RANGE of it, FBLib's moveDistance along the heading, to where the
+    robot passes nearest the point (util_funcs.cpp's LemlibMoveToPoint)."""
+    at = (motion.target.x, motion.target.y)
+    if motion.name == "moveToPoint":
+        return at == (x, y)
+    return motion.name == "moveDistance" and math.dist(at, (x, y)) < CLOSE_RANGE
+
+
 def test_the_selector_runs_the_routine_a_run_names(port_exe):
     """FBLIB_AUTON names a routine as the selector does, and FBLib's selector runs it as if an
     alliance color had been picked (on a field it runs nothing in Match mode until one is):
-    L_5P's first move is to (35, 17), R_5P's to (14, 35). A name the selector doesn't have runs
-    nothing, and FBLib says which names it has."""
+    L_5P's first move is to (35, 17), R_5P's to (14, 35). (The opening's drives, by voltage,
+    leave this robot within 7.5 in of L_5P's point and about that far from R_5P's, where the
+    team's moveToPoint() is FBLib's moveDistance.) A name the selector doesn't have runs nothing,
+    and FBLib says which names it has."""
     firsts = {}
     for name, start in (("L_5P", LEFT_START), ("R_5P", RIGHT_START)):
         sim = _run(port_exe, {"FBLIB_AUTON": name}, start, seconds=6.0)
-        first = sim.motions.motions[0]
-        firsts[name] = (first.name, first.target.x, first.target.y)
-    assert firsts == {"L_5P": ("moveToPoint", 35, 17), "R_5P": ("moveToPoint", 14, 35)}
+        firsts[name] = sim.motions.motions[0]
+    assert _moves_to(firsts["L_5P"], 35, 17) and _moves_to(firsts["R_5P"], 14, 35)
     unknown = _run(port_exe, {"FBLIB_AUTON": "LEFT 99"}, seconds=6.0)
     assert not unknown.motions.motions
     console = "\n".join(unknown.console)
@@ -298,8 +304,8 @@ def test_the_selector_runs_the_routine_a_run_names(port_exe):
 def test_left_5_pin_runs_and_fblib_localizes(left):
     """L_5P runs to the end of autonomous; FBLib reports its pose and each motion with its
     target (the team's own moveToPoint() too, through its Motion::goal()), and with its MCL
-    stays near the truth on the robot as logged; the lift and claw move as the code says, and
-    the field loses the pins the routine took and gains the base it scored."""
+    stays near the truth on the robot as its CAD has it; the lift and claw move as the code
+    says, and the field loses the pins the routine took and gains the base it scored."""
     sim, _ = left
     rows = [r for r in sim.recorder.rows if r[1] == "autonomous"]
     assert 14 < rows[-1][0] - rows[0][0] < 16
@@ -318,15 +324,29 @@ def test_left_5_pin_runs_and_fblib_localizes(left):
     console = "\n".join(sim.console)
     for port in (15, 8):
         assert f"port {port}: a 5.5W motor, which is green (200 rpm) only" in console
-    assert f"port {SKILLS_ONLY}: the code uses a motor here" in console
+    # the lift's two motors: red in the CAD, blue in the code; and both in (the CAD has the
+    # second, which the team plugs in for skills), so the code finds no port empty
+    for port in (19, SKILLS_ONLY):
+        assert (
+            f"port {port}: the code declares the blue (600 rpm) cartridge, but the robot config "
+            "has red (100 rpm)"
+        ) in console
+    assert "the code uses a motor here" not in console
     columns = sim.recorder.columns
     lift = [r[columns.index("lift_deg")] for r in rows]
     claw = [r[columns.index("claw_deg")] for r in rows]
-    # the opening raises it toward FOURTH_STACK for 0.75 s (the 12/7 routes), then the stacks'
-    # heights hold it at their LIFT_HEIGHTS (7 motor degrees a lift degree), below the hard stop
-    assert 300 < max(lift) < 4850 / 7
-    for height in (1500, 2124):  # FIRST_STACK, SECOND_STACK
-        assert any(abs(v - height / 7) < 5 for v in lift), height
+
+    def lift_deg(motor_deg: float) -> float:
+        """A height of the code's, in lift degrees: with both lift motors in, the code halves
+        each (bothLiftMotorsInstalled(), lift_control.cpp)."""
+        return motor_deg * 0.5 / CODE_DEG
+
+    # the opening raises it to FOURTH_STACK for 0.75 s (the 12/7 routes), then the stacks'
+    # heights hold it at their LIFT_HEIGHTS, below the hard stop (LIFT_MAX_MOTOR_DEG)
+    assert max(lift) == pytest.approx(lift_deg(3652), abs=1.0) and max(lift) < 4850 / CODE_DEG
+    # FIRST_STACK, SECOND_STACK: each held half a second or more (50 rows, 10 ms apart)
+    for height in (1500, 2124):
+        assert sum(abs(v - lift_deg(height)) < 0.5 for v in lift) > 50, height
     assert min(claw) == pytest.approx(-13, abs=0.5)  # closed against its stop
     on = set(sim.arena.changeable) - set(sim.arena.off_field())
     assert "scored alliance base 2" in on and "scored alliance base 0" not in on
@@ -340,8 +360,8 @@ def test_its_mcl_says_which_sensors_it_used_and_draws_its_obstacles(port_exe):
     the drawing layer mcl_obstacles: L_5P's setMclObstacles(&leftAutonObstacles), seven lines
     (FBLib's pull requests #5 and #6). A beam that crosses them is left out as "obstacle"."""
     program = CppProgram(port_exe, env={"FBLIB_AUTON": "L_5P"})
-    sim = Simulation(load_robot(AS_LOGGED), program=program, field=load_field(FIELD_AS_LOGGED),
-                     seed=1, start=Pose(*LEFT_START), echo=None)  # fmt: skip
+    sim = Simulation(load_robot(ROBOT), program=program, field=load_field(FIELD), seed=1,
+                     start=Pose(*LEFT_START), echo=None)  # fmt: skip
     words = set()
     try:
         sim.start("autonomous")
@@ -414,7 +434,8 @@ def test_its_mcl_log_reads_and_scores(left, capsys):
     assert pooled["formats"] == [8] and pooled["filter"]["particles"] == 2048
     assert 1.5 < pooled["filter"]["used_per_update"] < 4.0 and pooled["filter"]["collapses"] == 0
     assert pooled["filter"]["jitter_rms_in"] is None  # (the odometry step isn't in the log)
-    assert pooled["sensor"]["sample_period_ms"] == pytest.approx(36, abs=2.5)
+    # (the distance sensors' period: vexsim's 33 ms, which the robot's config leaves as it is)
+    assert pooled["sensor"]["sample_period_ms"] == pytest.approx(33, abs=2.5)
     assert main(["mcl-stats", str(card / "mcl_log1.1239e")]) == 0
     assert "used_per_update" in capsys.readouterr().out
 
@@ -477,8 +498,8 @@ def by_name(in_cache) -> dict:
 
     with in_cache():
         return run_routine(
-            PROGRAM, "L_5P", ROOT, robot=str(AS_LOGGED), field=str(FIELD_AS_LOGGED),
-            start=LEFT_START, seed=1,
+            PROGRAM, "L_5P", ROOT, robot=str(ROBOT), field=str(FIELD), start=LEFT_START,
+            seed=1,
         )  # fmt: skip
 
 
@@ -490,13 +511,16 @@ def test_a_routine_runs_by_its_name_step_by_step(by_name):
     steps = by_name["steps"]
     assert len(steps) == 33 and steps[0]["label"] == "leftGeneralStart()"
     assert all(step["ended_s"] is not None for step in steps)
-    assert 14 < by_name["ended_s"] < 16  # the routine keeps LemLib's timeline
+    # the routine keeps LemLib's timeline: its last motion, from 14.1 s, ends by its 2 s timeout
+    assert 14 < by_name["ended_s"] < 16.5
     moved = [step for step in steps if step["result"] is not None]
-    words = {"settled", "stopped", "timeout", "stalled", "passed"}
+    words = {"settled", "stopped", "timeout", "stalled", "passed", "early exit"}
     assert moved and {step["result"] for step in moved} <= words
-    last = steps[29]  # moveToPoint(47.5, -23.5): onto the neutral base
+    last = steps[29]  # moveToPoint(47.5, -23.5): back onto the neutral base, neutral goal 3,
+    # which is solid: the robot stops with the goal in the V at its back, against the claw's
+    # motors (5.06 in behind its middle; the goal's base is 2.81 in from its middle to a side)
     assert last["label"].startswith("moveToPoint(x=47.5, y=-23.5")
-    assert math.hypot(last["pose"][0] - 47.5, last["pose"][1] + 23.5) < 3
+    assert math.dist(last["pose"][:2], (47.09, -23.55)) == pytest.approx(5.06 + 2.81, abs=0.5)
     plan = by_name["plan"]
     assert plan["error"] is None and len(plan["steps"]) == 33 and len(plan["path"]) > 40
     by = {step["number"]: step for step in plan["steps"]}
@@ -537,14 +561,14 @@ class _Report:
 def test_a_sweep_runs_each_routine_by_its_name_as_built_for_it(in_cache, tmp_path):
     """A sweep of two routines of one program, each run by its name: each trial runs its own
     routine's build. (With one build for the program, R_5P's trial ran L_5P from R_5P's start,
-    and FBLib's position was some 80 in off. These runs are on the uncalibrated robot, whose
-    opening pivot slides: 10 in or so off is its own.)"""
+    and FBLib's position was some 80 in off. Each routine's own build keeps it within an inch or
+    so of the truth, on the average.)"""
     from vexsim.app.launch import RunConfiguration, write_configurations
     from vexsim.app.sweeps import run_sweep
 
     root = tmp_path / "workspace"  # two runs of the program, each a routine run by its name
     runs = ["L_5P by name", "R_5P by name"]
-    field = str(ROOT / "examples" / "fields" / "1239e_six_bar.yaml")
+    field = str(FIELD)
     write_configurations(root, [
         RunConfiguration(name=f"{routine} by name", robot=str(ROBOT), program=str(PROJECT),
                          routine=routine, field=field, start=start)
@@ -561,7 +585,7 @@ def test_a_sweep_runs_each_routine_by_its_name_as_built_for_it(in_cache, tmp_pat
     trials = {item["run"]: item for item in report.items}
     assert set(trials) == set(runs)
     for run, trial in trials.items():
-        assert trial["error"] is None and trial["mean_in"] < 30.0, (run, trial["mean_in"])
+        assert trial["error"] is None and trial["mean_in"] < 3.0, (run, trial["mean_in"])
 
 
 def test_a_benchmark_runs_its_turn_with_the_trials_gains(port_exe):
