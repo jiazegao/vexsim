@@ -224,10 +224,14 @@ test("a distance sensor's readings besides the field: its bias, glancing walls, 
   await expect(occluder.getByLabel("Occluder 1 object size (smallest, largest)")).toHaveValue("10, 12");
   await expect(occluder.getByLabel("Occluder 1 confidence")).toHaveValue("11");
 
-  const commit = async (label: string, text: string) => {
+  const commit = async (label: string, text: string, writes = false) => {
     const box = model.getByLabel(label, { exact: true });
     await box.fill(text);
+    // a change the page writes is in before the next box is touched (leaving this one before its
+    // first write is back commits it a second time, which the server refuses)
+    const written = writes ? page.waitForResponse((r) => r.url().endsWith("/api/config/patch")) : null;
     await box.press("Enter");
+    await written;
   };
   // what isn't right says why, and writes nothing
   await commit("Distance sensor scale", "0.6");
@@ -235,14 +239,14 @@ test("a distance sensor's readings besides the field: its bias, glancing walls, 
   await commit("Occlusion reads this fraction of the distance (lowest, highest)", "0.9, 0.2");
   await expect(page.getByTestId("config-notice")).toHaveText("An occlusion's fractions: the lowest first.");
   // its offset gone (0: none), glancing walls never short (blank), a longer episode, the claw too
-  await commit("Distance sensor offset (in)", "0");
+  await commit("Distance sensor offset (in)", "0", true);
   await expect(model.getByLabel("Distance sensor offset (in)")).toHaveValue("0");
-  await commit("Distance sensor glancing walls read short (two chances, 0 to 1)", "");
+  await commit("Distance sensor glancing walls read short (two chances, 0 to 1)", "", true);
   await expect(model.getByLabel("Distance sensor glancing walls read short (two chances, 0 to 1)")).toHaveValue("");
-  await commit("Occlusion episode length (samples)", "40");
+  await commit("Occlusion episode length (samples)", "40", true);
   await occluder.getByTestId("occluder-0-and").click(); // and while the next mechanism (the front intake) is in a range
   await expect(occluder.getByLabel("Occluder 1 front_intake range (degrees, lowest, highest)")).toHaveValue("0, 90");
-  await commit("Occluder 1 confidence", "");
+  await commit("Occluder 1 confidence", "", true);
   await expect(occluder.getByLabel("Occluder 1 confidence")).toHaveValue("");
   // another occluder, then taken out
   await model.getByTestId("add-occluder").click();
