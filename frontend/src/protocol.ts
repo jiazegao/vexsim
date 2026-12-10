@@ -677,6 +677,8 @@ export interface CircleObstacle {
   radius: number;
   color: string | null;
   solid: boolean;
+  height?: number | null;
+  bottom?: number;
 }
 
 export interface PolygonObstacle {
@@ -685,6 +687,8 @@ export interface PolygonObstacle {
   points: [number, number][];
   color: string | null;
   solid: boolean;
+  height?: number | null;
+  bottom?: number;
 }
 
 export interface PieceStyle {
@@ -1218,16 +1222,18 @@ export interface FieldConfig {
   pushes?: PushesConfig | null;
 }
 
-/** A fixed field element. The robot and pieces can't pass through it unless it's low enough to drive over (`solid: false`); a distance sensor sees it unless the sensor's beam is above its `height_in`. */
+/** A fixed field element. The robot and pieces can't pass through it unless it's low enough to drive over (`solid: false`); a distance sensor sees it unless the sensor's beam is above its `height_in` or below its `bottom_in`. A real object of several shapes (a goal's tiers, a cup with a pin in it) is several obstacles, each a band between its bottom and its top; those the robot code takes away or puts back together (`changes`) share a name. */
 export interface ObstacleConfig {
   type: "obstacle";
   name?: string | null;
-  shape: "rect" | "circle";
+  shape: "rect" | "circle" | "polygon";
   pos_in: [number, number];
   size_in?: [number, number] | null;
   diameter_in?: number | null;
+  points_in?: [number, number][] | null;
   heading_deg?: number;
   height_in?: number | null;
+  bottom_in?: number;
   solid?: boolean;
   color?: string | null;
   seen_within_in?: number | null;

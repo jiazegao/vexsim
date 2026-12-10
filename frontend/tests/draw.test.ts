@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Drawings } from "../src/draw";
-import { draw, drawElements, drawShapes, elementsOn, shapeCount } from "../src/draw";
+import { draw, drawElements, drawShapes, elementStyle, elementsOn, fromAbove, shapeCount } from "../src/draw";
 import type { FieldScene, FrameMessage, RobotScene } from "../src/protocol";
 import type { Palette } from "../src/palette";
 import type { View } from "../src/view";
@@ -66,6 +66,43 @@ describe("what the robot code draws", () => {
         rays: [["line", 0, 0, 1, 1, "yellow"], ["point", 1, 1, "yellow", 5]],
       }),
     ).toBe(5);
+  });
+});
+
+describe("the field as seen from above", () => {
+  const colors = { surface: "#ffffff", obstacle: "#999999" } as unknown as Palette;
+
+  it("draws lower parts first and taller ones over them, in the field's order where as tall", () => {
+    const part = (name: string, height?: number | null) => ({ name, height });
+    const order = fromAbove([part("tall"), part("cup top", 6.5), part("base", 0.4), part("rim", 6.5), part("post", null), part("pin", 9.86)]);
+    expect(order.map((p) => p.name)).toEqual(["base", "cup top", "rim", "pin", "tall", "post"]);
+  });
+
+  it("fills a solid one opaque and edges it a shade off its color; one the robot drives through faint and dashed", () => {
+    expect(elementStyle("#202020", true, colors)).toEqual({ fill: "#363636", edge: "#636363", dash: [] }); // a dark one edged lighter
+    expect(elementStyle("#e0e0e0", true, colors)).toEqual({ fill: "#e3e3e3", edge: "#9d9d9d", dash: [] }); // a light one darker
+    expect(elementStyle("#d4a017", false, colors)).toEqual({ fill: "#f2e3b9", edge: "#d4a017", dash: [4, 3] }); // a third of its color
+    expect(elementStyle("#d41", false, colors).edge).toBe("#dd4411");
+    expect(elementStyle("crimson", true, colors)).toEqual({ fill: "crimson", edge: "crimson", dash: [] }); // a name: as it is
+  });
+
+  it("draws a polygon by its corners, and a taller part after a lower one whatever their order", () => {
+    const { context, calls } = canvas();
+    const square = (name: string, half: number, height: number) => ({
+      shape: "polygon" as const,
+      name,
+      points: [[-half, -half], [half, -half], [half, half], [-half, half]] as [number, number][],
+      color: "#202020",
+      solid: true,
+      height,
+      bottom: 0,
+    });
+    const field: FieldScene = { name: "f", size: [144, 144], obstacles: [square("top", 1, 9), square("base", 3, 0.4)], pieces: [] };
+    drawElements(context, VIEW, colors, { robot: {} as never, field }, []);
+    const moves = calls.filter((c) => c.startsWith("moveTo("));
+    expect(moves).toEqual(["moveTo(194,206)", "moveTo(198,202)"]); // the base's corner, then the top's
+    expect(calls.filter((c) => c.startsWith("lineTo(")).length).toBe(6);
+    expect(calls.filter((c) => c === "stroke()").length).toBe(2); // each edged
   });
 });
 

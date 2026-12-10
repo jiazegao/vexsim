@@ -161,8 +161,41 @@ export function elementsOn(field: FieldScene, frame: Pick<FrameState, "off_field
   return [...field.obstacles, ...(field.off_field ?? [])].filter((element) => !gone.has(element.name));
 }
 
+/** Elements in the order they're drawn: as the field looks from above, lower ones first and
+ * taller ones over them (one of no height is taller than any), in the field's order where they
+ * stand as tall. So an object of several parts shows its widest outline, its upper parts on top. */
+export function fromAbove<T extends { height?: number | null }>(elements: readonly T[]): T[] {
+  const top = (element: T) => element.height ?? Infinity;
+  return elements.map((element, i) => [element, i] as const).sort(([a, i], [b, j]) => top(a) - top(b) || i - j).map(([element]) => element);
+}
+
+/** How an element is filled and edged. A solid one is opaque, edged a shade off its color, so
+ * a taller part shows on a lower one of the same color; one the robot drives through is faint
+ * (its color a third of the way from the field's) and dashed. Both are opaque: a part drawn over
+ * another hides it, as seen from above, and parts of one object don't add up to a darker one. */
+export function elementStyle(color: string, solid: boolean, colors: Palette): { fill: string; edge: string; dash: number[] } {
+  const dash = solid ? [] : [4, 3];
+  const hex = sixDigits(color);
+  if (!hex) return { fill: color, edge: color, dash }; // (a color by its name: as it is)
+  if (!solid) return { fill: mix(colors.surface, hex, 0.3), edge: hex, dash };
+  return { fill: mix(colors.surface, hex, 0.9), edge: mix(hex, lightness(hex) < 0.5 ? "#ffffff" : "#000000", 0.3), dash };
+}
+
+/** "#rgb" or "#rrggbb" as "#rrggbb"; null for another way of writing a color. */
+function sixDigits(color: string): string | null {
+  const hex = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(color.trim())?.[1];
+  if (!hex) return null;
+  return `#${hex.length === 3 ? [...hex].map((c) => c + c).join("") : hex}`;
+}
+
+/** How light a "#rrggbb" color is, 0 to 1. */
+function lightness(hex: string): number {
+  const n = parseInt(hex.slice(1), 16);
+  return (0.299 * ((n >> 16) & 255) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255;
+}
+
 export function drawElements(ctx: CanvasRenderingContext2D, view: View, colors: Palette, scene: Shape, pieces: [number, number][], frame: Pick<FrameState, "off_field"> | null = null): void {
-  for (const element of elementsOn(scene.field, frame)) {
+  for (const element of fromAbove(elementsOn(scene.field, frame))) {
     const color = element.color ?? colors.obstacle;
     ctx.beginPath();
     if (element.shape === "circle") {
@@ -176,15 +209,14 @@ export function drawElements(ctx: CanvasRenderingContext2D, view: View, colors: 
       });
       ctx.closePath();
     }
-    ctx.fillStyle = withAlpha(color, element.solid ? 0.9 : 0.3);
+    const style = elementStyle(color, element.solid, colors);
+    ctx.fillStyle = style.fill;
     ctx.fill();
-    if (!element.solid) {
-      ctx.setLineDash([4, 3]);
-      ctx.strokeStyle = color;
-      ctx.lineWidth = 1.5;
-      ctx.stroke();
-      ctx.setLineDash([]);
-    }
+    ctx.setLineDash(style.dash);
+    ctx.strokeStyle = style.edge;
+    ctx.lineWidth = element.solid ? 1 : 1.5;
+    ctx.stroke();
+    ctx.setLineDash([]);
   }
   pieces.forEach(([x, y], i) => {
     const style = scene.field.pieces[i];

@@ -94,9 +94,14 @@ export interface Obstacle {
   points?: [number, number][];
 }
 
-/** What the robot at `pose` stands on: the solid elements it overlaps, and "the walls" if
- * it sticks out past them. (The server warns about the same when a run starts.) */
+/** What the robot at `pose` stands on: the solid elements it overlaps (each name once, an
+ * element of several parts), and "the walls" if it sticks out past them. (The server warns
+ * about the same when a run starts.) */
 export function blockedBy(pose: Pose, body: Body, field: { size: Size; obstacles: readonly Obstacle[] }): string[] {
+  return [...new Set(overlapped(pose, body, field))];
+}
+
+function overlapped(pose: Pose, body: Body, field: { size: Size; obstacles: readonly Obstacle[] }): string[] {
   if (outlineOf(body)) return shapeBlockedBy(pose, body, field);
   const footprint = sizeOf(body);
   const c = Math.cos(pose[2] * DEG);

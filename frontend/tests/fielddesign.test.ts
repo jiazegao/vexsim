@@ -12,6 +12,7 @@ import {
   fieldSizeEdits,
   freeSpot,
   nameEdits,
+  NEW_POLYGON,
   newElement,
   numberEdits,
   obstacleNames,
@@ -59,6 +60,15 @@ describe("numbers in a field's forms", () => {
     expect(numberEdits(at, "its height", RULES.height, null, null)).toEqual([]);
     expect(numberEdits(at, "its height", RULES.height, 6, null)).toEqual([remove(at)]);
     expect(numberEdits(at, "its height", RULES.height, null, 6)).toEqual([set(at, 6)]);
+  });
+
+  it("leaves a part on the floor by leaving its bottom out", () => {
+    const at = "elements[0].bottom_in";
+    expect(numberEdits(at, "its bottom", RULES.bottom, 0, null)).toEqual([]); // on the floor already
+    expect(numberEdits(at, "its bottom", RULES.bottom, 3.4, null)).toEqual([remove(at)]);
+    expect(numberEdits(at, "its bottom", RULES.bottom, 3.4, 0)).toEqual([remove(at)]);
+    expect(numberEdits(at, "its bottom", RULES.bottom, 0, 3.4)).toEqual([set(at, 3.4)]);
+    expect(() => numberEdits(at, "Its bottom", RULES.bottom, 0, -1)).toThrow("Its bottom is 0 or more.");
   });
 
   it("refuses what field.py refuses, saying why", () => {
@@ -112,6 +122,19 @@ describe("elements", () => {
     ]);
   });
 
+  it("describes a polygon by its corners and how far across it is, and a raised one by its bottom", () => {
+    const tube: ObstacleConfig = { type: "obstacle", shape: "polygon", pos_in: [68.33, 58.76], points_in: [[1.87, -2.12], [1.87, 2.12], [-1.23, 1.35], [-1.23, -1.35]], heading_deg: 180, bottom_in: 3.4 };
+    expect(describeElement(tube)).toBe("polygon of 4 corners, 5.65 in across at 68.33, 58.76, turned 180°, 3.4 in up");
+    expect(describeElement({ ...tube, shape: "circle", diameter_in: 3, bottom_in: 0, present: false })).toBe("circle ⌀ 3 in at 68.33, 58.76, away at the start");
+  });
+
+  it("knows how far a point is from a polygon's edge, turned, as field.py does", () => {
+    const square: ObstacleConfig = { type: "obstacle", shape: "polygon", pos_in: [10, 0], points_in: [[1, -1], [1, 1], [-1, 1], [-1, -1]], heading_deg: 45 };
+    expect(distanceTo(square, [10, 0])).toBeCloseTo(-1); // inside, 1 from each edge
+    expect(distanceTo(square, [10 + Math.SQRT2 + 2, 0])).toBeCloseTo(2); // off its corner, turned onto +x
+    expect(distanceTo({ ...square, points_in: [...square.points_in!].reverse() }, [10, 3])).toBeCloseTo(3 - Math.SQRT2); // either way round
+  });
+
   it("knows how far a point is from an element's edge, as field.py does", () => {
     const [barrier, goal] = FIELD.elements!;
     expect(distanceTo(barrier, [0, 6])).toBeCloseTo(4.5);
@@ -144,6 +167,7 @@ describe("a new element", () => {
 
   it("goes in the middle of an empty field", () => {
     expect(newElement(EMPTY, "rect")).toEqual({ type: "obstacle", name: "obstacle 1", shape: "rect", pos_in: [0, 0], size_in: [6, 6] });
+    expect(newElement(EMPTY, "polygon")).toEqual({ type: "obstacle", name: "obstacle 1", shape: "polygon", pos_in: [0, 0], points_in: NEW_POLYGON });
     expect(newElement(EMPTY, "circle")).toEqual({ type: "obstacle", name: "obstacle 1", shape: "circle", pos_in: [0, 0], diameter_in: 4 });
     expect(newElement(EMPTY, "piece")).toEqual({ type: "piece", name: "piece 1", pos_in: [0, 0], diameter_in: 4, mass_kg: 0.1 });
   });
@@ -189,6 +213,38 @@ describe("an obstacle's shape", () => {
     ]);
   });
 
+  it("makes a polygon of a rectangle's corners or an octagon in a circle, and back", () => {
+    expect(shapeEdits(FIELD, 0, "polygon")).toEqual([
+      set("elements[0].shape", "polygon"),
+      rename("elements[0].size_in", "points_in"),
+      set("elements[0].points_in", [
+        [24, 1.5],
+        [-24, 1.5],
+        [-24, -1.5],
+        [24, -1.5],
+      ]),
+    ]); // (its turn kept: a polygon turns)
+    const [octagon] = shapeEdits(FIELD, 1, "polygon").filter((e) => e.op === "set" && e.location.endsWith("points_in"));
+    expect(octagon.value).toEqual([
+      [5, 0],
+      [3.536, 3.536],
+      [0, 5],
+      [-3.536, 3.536],
+      [-5, 0],
+      [-3.536, -3.536],
+      [0, -5],
+      [3.536, -3.536],
+    ]);
+    const hexagon: FieldConfig = { elements: [{ type: "obstacle", shape: "polygon", pos_in: [0, 0], points_in: NEW_POLYGON, heading_deg: 10 }] };
+    expect(shapeEdits(hexagon, 0, "rect")).toEqual([set("elements[0].shape", "rect"), rename("elements[0].points_in", "size_in"), set("elements[0].size_in", [6, 5.196])]);
+    expect(shapeEdits(hexagon, 0, "circle")).toEqual([
+      set("elements[0].shape", "circle"),
+      rename("elements[0].points_in", "diameter_in"),
+      set("elements[0].diameter_in", 6),
+      remove("elements[0].heading_deg"),
+    ]);
+  });
+
   it("keeps a size of the new shape's already written, and takes the old one away", () => {
     const both: FieldConfig = { elements: [{ type: "obstacle", shape: "rect", pos_in: [0, 0], size_in: [4, 8], diameter_in: 3 }] };
     expect(shapeEdits(both, 0, "circle")).toEqual([set("elements[0].shape", "circle"), remove("elements[0].size_in")]);
@@ -206,27 +262,38 @@ describe("the rules an obstacle keeps", () => {
     expect(nameEdits(FIELD, 1, "barrier")).toEqual([set("elements[1].name", "barrier")]); // so may obstacles the code doesn't change
   });
 
-  it("keeps a name of its own for an obstacle the robot code changes", () => {
+  it("keeps the name of obstacles the robot code changes theirs alone, and their start alike", () => {
     expect(() => nameEdits(FIELD, 2, "")).toThrow("The robot code changes pin, which it finds by its name: it needs one.");
-    expect(() => nameEdits(FIELD, 2, "barrier")).toThrow('Another obstacle is called "barrier" too: pin is one the robot code changes, so its name must be its own.');
-    expect(() => nameEdits(FIELD, 0, "pin")).toThrow('"pin" is the name of an obstacle the robot code changes (elements[2]): it must be that one\'s own.');
+    expect(() => nameEdits(FIELD, 2, "barrier")).toThrow('Another obstacle is called "barrier" too, which the robot code doesn\'t change: pin is one it changes, and the obstacles of a name it changes all change.');
+    expect(() => nameEdits(FIELD, 0, "pin")).toThrow('"pin" is the name of an obstacle the robot code changes (elements[2]): an obstacle that stays can\'t have it.');
     expect(() => nameEdits(FIELD, 2, "obstacle 4")).toThrow('Another obstacle is called "obstacle 4" too'); // the unnamed one, to the physics
+    expect(() => nameEdits(FIELD, 2, "scored")).toThrow('"scored" is the name of obstacles the robot code changes that are away at the start: pin isn\'t, and they come and go together.');
     expect(nameEdits(FIELD, 2, "pin 1")).toEqual([set("elements[2].name", "pin 1")]);
+    // a part of the pin, raised: it joins the pin, which the code takes away with it
+    const part: ObstacleConfig = { type: "obstacle", name: "pin top", shape: "circle", pos_in: [24, 0], diameter_in: 2, bottom_in: 4, changes: true };
+    expect(nameEdits({ elements: [...FIELD.elements!, part] }, 7, "pin")).toEqual([set("elements[7].name", "pin")]);
   });
 
-  it("isn't away at the start unless the robot code puts it there (changes)", () => {
+  it("isn't away at the start unless the robot code puts it there (changes), and all of its name with it", () => {
     expect(() => presentEdits(FIELD, 1, false)).toThrow("red goal can be away at the start only if the robot code puts it there: tick Changes first.");
     expect(presentEdits(FIELD, 2, false)).toEqual([set("elements[2].present", false)]);
     expect(presentEdits(FIELD, 3, true)).toEqual([remove("elements[3].present")]);
+    const parts: FieldConfig = { elements: [FIELD.elements![3], { ...FIELD.elements![3], pos_in: [-24, 3], bottom_in: 2 } as ObstacleConfig] };
+    expect(presentEdits(parts, 1, true)).toEqual([remove("elements[0].present"), remove("elements[1].present")]);
   });
 
-  it("changes only with a name of its own, and keeps changing while it's away at the start", () => {
+  it("changes only with a name, every obstacle of it together, and keeps changing while it's away at the start", () => {
     expect(() => changesEdits(FIELD, 3, false)).toThrow('scored isn\'t there at the start, so the robot code must put it there: tick "At start" before unticking Changes.');
     expect(changesEdits(FIELD, 2, false)).toEqual([remove("elements[2].changes")]);
     expect(changesEdits(FIELD, 1, true)).toEqual([set("elements[1].changes", true)]);
     expect(() => changesEdits(FIELD, 4, true)).toThrow("Give obstacle 4 a name first: the robot code changes it by its name (vexsim::set_element).");
-    const twins: FieldConfig = { elements: [FIELD.elements![1], { ...FIELD.elements![1], pos_in: [48, -48] } as ObstacleConfig] };
-    expect(() => changesEdits(twins, 0, true)).toThrow('Another obstacle is called "red goal" too: one the robot code changes needs a name of its own.');
+    // a cup and the pin in it, one name: ticked on one, ticked on both
+    const twins: FieldConfig = { elements: [FIELD.elements![1], { ...FIELD.elements![1], diameter_in: 3, bottom_in: 6 } as ObstacleConfig] };
+    expect(changesEdits(twins, 1, true)).toEqual([set("elements[0].changes", true), set("elements[1].changes", true)]);
+    const unlike: FieldConfig = { elements: [FIELD.elements![1], { ...FIELD.elements![1], present: false } as ObstacleConfig] };
+    expect(() => changesEdits(unlike, 0, true)).toThrow('Another obstacle called "red goal" (elements[1]) is away at the start: the obstacles of a name the robot code changes come and go together, so they start alike.');
+    const away: FieldConfig = { elements: [FIELD.elements![3], { ...FIELD.elements![3], present: true } as ObstacleConfig] };
+    expect(() => changesEdits(away, 1, false)).toThrow('scored, of the same name, isn\'t there at the start, so the robot code must put it there');
   });
 });
 

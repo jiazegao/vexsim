@@ -32,6 +32,7 @@ type Run = (make: () => ConfigEdit[], then?: () => void) => void;
 const ADD: readonly (readonly [NewKind, string, string])[] = [
   ["rect", "Rectangle", "A fixed obstacle, a 6 in square to start with: a goal, a barrier, a base"],
   ["circle", "Circle", "A fixed round obstacle, 4 in across to start with: a post, a pole"],
+  ["polygon", "Polygon", "A fixed obstacle of any convex outline, a 6 in hexagon to start with: a goal's octagon, a loader (its corners are written in the YAML)"],
   ["piece", "Piece", "A game piece the robot pushes about, like the field's last one: a ball, a ring"],
 ];
 
@@ -271,33 +272,44 @@ function ObstacleForm(props: FormProps<ObstacleConfig>) {
         <select value={element.shape} onChange={(e) => run(() => shapeEdits(field, index, e.target.value as ObstacleConfig["shape"]))} aria-label={`${label} shape`}>
           <option value="rect">Rectangle</option>
           <option value="circle">Circle</option>
+          <option value="polygon">Polygon</option>
         </select>
       </Row>
       <Center {...props} />
-      {element.shape === "rect" ? (
-        <>
-          <Row label="Size" unit="in" title="Its length (along its heading) and its width">
-            {[0, 1].map((k) => (
-              <Num
-                key={k}
-                label={`${label} ${k ? "width" : "length"} (in)`}
-                value={element.size_in?.[k]}
-                act={act}
-                onSet={(v) => numberEdits(`${at}.size_in[${k}]`, `${label}'s ${k ? "width" : "length"}`, RULES.size, element.size_in?.[k], v)}
-              />
-            ))}
-          </Row>
-          <Row label="Turned" unit="°" title="Degrees counter-clockwise from +x (or turn it by its handle on the diagram). Blank: 0">
-            <Num label={`${label} heading (degrees)`} value={element.heading_deg ?? DEFAULTS.heading_deg} act={act} {...number("heading_deg", "heading", RULES.heading)} />
-          </Row>
-        </>
-      ) : (
+      {element.shape === "rect" && (
+        <Row label="Size" unit="in" title="Its length (along its heading) and its width">
+          {[0, 1].map((k) => (
+            <Num
+              key={k}
+              label={`${label} ${k ? "width" : "length"} (in)`}
+              value={element.size_in?.[k]}
+              act={act}
+              onSet={(v) => numberEdits(`${at}.size_in[${k}]`, `${label}'s ${k ? "width" : "length"}`, RULES.size, element.size_in?.[k], v)}
+            />
+          ))}
+        </Row>
+      )}
+      {element.shape === "polygon" && (
+        <Row label="Corners" title="Its corners, x and y from its center before it's turned, in order either way round: a convex shape. Edit them in the YAML view (points_in)">
+          <span className="muted small" data-testid={`element-${index}-corners`}>
+            {(element.points_in ?? []).length} corners, in the YAML (points_in)
+          </span>
+        </Row>
+      )}
+      {element.shape === "circle" ? (
         <Row label="Diameter" unit="in">
           <Num label={`${label} diameter (in)`} value={element.diameter_in} act={act} onSet={number("diameter_in", "diameter", RULES.diameter).onSet} />
+        </Row>
+      ) : (
+        <Row label="Turned" unit="°" title="Degrees counter-clockwise from +x (or turn it by its handle on the diagram). Blank: 0">
+          <Num label={`${label} heading (degrees)`} value={element.heading_deg ?? DEFAULTS.heading_deg} act={act} {...number("heading_deg", "heading", RULES.heading)} />
         </Row>
       )}
       <Row label="Height" unit="in" title="Its top, above the floor: a distance sensor whose beam is higher sees over it. Blank: taller than any sensor">
         <Num label={`${label} height (in)`} value={element.height_in ?? null} placeholder="tall" act={act} {...number("height_in", "height", RULES.height)} />
+      </Row>
+      <Row label="Bottom" unit="in" title="Where it starts above the floor: a distance sensor whose beam is lower passes under it (a loader's tube, a pin standing on a goal). Blank: 0, on the floor">
+        <Num label={`${label} bottom (in)`} value={element.bottom_in ?? DEFAULTS.bottom_in} act={act} {...number("bottom_in", "bottom", RULES.bottom)} />
       </Row>
       <Row label="Solid" title="Robots and pieces can't pass through it. Untick for one low enough to drive over: a base, a line">
         <input
@@ -313,10 +325,10 @@ function ObstacleForm(props: FormProps<ObstacleConfig>) {
       <Row label="Seen within" unit="in" title="A distance sensor sees it only this close (a low cup is lost at range). Blank: from anywhere">
         <Num label={`${label} seen within (in)`} value={element.seen_within_in ?? null} placeholder="any" act={act} {...number("seen_within_in", "range", RULES.seen)} />
       </Row>
-      <Row label="At start" title="It's on the field when the run starts. Untick for one the robot code puts there later: it needs Changes">
+      <Row label="At start" title="It's on the field when the run starts, and so is every other obstacle of its name the robot code changes. Untick for one the robot code puts there later: it needs Changes">
         <input type="checkbox" checked={element.present ?? DEFAULTS.present} onChange={(e) => run(() => presentEdits(field, index, e.target.checked))} aria-label={`${label} there at the start`} />
       </Row>
-      <Row label="Changes" title="The robot code may take it away or put it back (vexsim::set_element, by its name, which must then be its own)">
+      <Row label="Changes" title="The robot code may take it away or put it back (vexsim::set_element, by its name), and every other obstacle of its name with it: a cup and the pin in it, say. Ticked here, it's ticked on them all">
         <input type="checkbox" checked={element.changes ?? DEFAULTS.changes} onChange={(e) => run(() => changesEdits(field, index, e.target.checked))} aria-label={`${label} changes`} />
       </Row>
       <Row label="Reflectivity" title={`How strongly it returns a distance sensor's light, against a wall's (blank: ${DEFAULTS.reflectivity}, a wall's)`}>

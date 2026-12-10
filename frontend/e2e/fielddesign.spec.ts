@@ -254,6 +254,48 @@ test("New field opens in the Design view: elements and pushes added and taken aw
   }
 });
 
+test("A polygon is added, moved, turned and raised like any obstacle, its corners in the YAML, and its shape changed", async ({ page }) => {
+  const made = "examples/fields/polygon_field.yaml"; // beside the other fields; taken away after
+  const file = resolve(WORKSPACE, made);
+  try {
+    await page.getByTestId("new-field").click();
+    await page.getByTestId("new-field-name").fill("Polygon field");
+    await expect(page.getByTestId("new-field-path")).toHaveValue(made);
+    await page.getByTestId("new-field-create").click();
+    await expect(page.getByTestId("field-design")).toBeVisible();
+
+    // a hexagon in the middle, its corners said to be in the YAML
+    await page.getByTestId("add-polygon").click();
+    await expect(page.getByTestId("element-0-pick")).toHaveText("obstacle 1 polygon of 6 corners, 6 in across at 0, 0");
+    await expect(page.getByTestId("element-0-corners")).toHaveText("6 corners, in the YAML (points_in)");
+    await type(page, "obstacle 1 x (in)", "24");
+    await type(page, "obstacle 1 heading (degrees)", "30");
+    await type(page, "obstacle 1 bottom (in)", "3.4");
+    await expect(page.getByTestId("element-0-pick")).toHaveText("obstacle 1 polygon of 6 corners, 6 in across at 24, 0, turned 30°, 3.4 in up");
+    // dragged on the diagram: its center moves, and its corners with it
+    const [x0, y0] = await onDiagram(page, 24, 0);
+    const [x1, y1] = await onDiagram(page, 24, 12);
+    await page.mouse.move(x0, y0);
+    await page.mouse.down();
+    await page.mouse.move(x1, y1, { steps: 5 });
+    await page.mouse.up();
+    await expect(page.getByTestId("element-0-pick")).toHaveText("obstacle 1 polygon of 6 corners, 6 in across at 24, 12, turned 30°, 3.4 in up");
+
+    // a rectangle around it, then a polygon of the rectangle's corners
+    await page.getByLabel("obstacle 1 shape").selectOption("rect");
+    await expect(page.getByTestId("element-0-pick")).toHaveText("obstacle 1 rectangle 6 × 5.196 in at 24, 12, turned 30°, 3.4 in up");
+    await page.getByLabel("obstacle 1 shape").selectOption("polygon");
+    await expect(page.getByTestId("element-0-pick")).toHaveText("obstacle 1 polygon of 4 corners, 7.94 in across at 24, 12, turned 30°, 3.4 in up");
+    await page.getByTestId("save-config").click();
+    await expect(page.getByTestId("config-notice")).toHaveText("Saved.");
+    expect(readFileSync(file, "utf-8")).toContain(
+      "  - {type: obstacle, name: obstacle 1, shape: polygon, pos_in: [24, 12], points_in: [[3, 2.598], [-3, 2.598], [-3, -2.598], [3, -2.598]], heading_deg: 30, bottom_in: 3.4}\n",
+    );
+  } finally {
+    rmSync(file, { force: true });
+  }
+});
+
 test("what the field's YAML can't take isn't written: an anchor's values, and a change that wouldn't read", async ({ page }) => {
   // a field of the team's own, in a folder of its own: a goal written once and used twice
   const path = "anchored_goals.yaml";

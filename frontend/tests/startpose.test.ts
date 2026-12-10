@@ -58,6 +58,12 @@ describe("where the robot can't start", () => {
     expect(blockedBy([66, 0, 0], ROBOT, field)).toEqual(["the walls"]);
   });
 
+  it("names an element of several parts once", () => {
+    const goal = (points: [number, number][]) => ({ name: "goal", solid: true, shape: "polygon" as const, points });
+    const tiers = { size: field.size, obstacles: [goal([[-3, -3], [3, -3], [3, 3], [-3, 3]]), goal([[-2, -2], [2, -2], [2, 2], [-2, 2]])] };
+    expect(blockedBy([0, 0, 0], ROBOT, tiers)).toEqual(["goal"]);
+  });
+
   it("allows touching", () => {
     expect(blockedBy([0, 8.5, 0], ROBOT, field)).toEqual([]); // 7 in half width + 1.5: touching the barrier
     expect(blockedBy([63, 0, 0], ROBOT, field)).toEqual([]); // against the wall
