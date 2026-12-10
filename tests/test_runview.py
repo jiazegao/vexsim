@@ -1,7 +1,8 @@
 """Phase 27.3: a run on the page as ``vexsim run --headless`` prints it. A robot log followed from
 the run bar, from where it starts; the autonomous period's line for code that reports no
 motions; a run's length and its time limit; a telemetry log's plots with no robot to draw it;
-the elements the code takes off the field, live and in its recording; the battery's charge."""
+the elements the code takes off the field, live and in its recording, and the distance sensors
+its localizer used; the battery's charge."""
 
 import shutil
 
@@ -359,6 +360,58 @@ def test_the_page_is_told_which_elements_the_code_takes_off_the_field(tmp_path):
     tour = run_to_the_end(workspace, RunSpec(robot="robot.yaml", program="still.py"))
     assert all("off_field" not in frame for frame in tour.of("frame"))
     assert "off_field" not in tour.of("scene")[0]["field"]
+
+
+SAYS_USE = """\
+from vexsim.api import delay
+
+
+def autonomous(bot):
+    yield delay(200)
+    bot.sensor_use({13: "used"})  # (as vexsim::sensor_use({{13, "used"}}) does)
+    yield delay(200)
+    bot.sensor_use({13: "obstacle", 5: "out of range", 0: "used", 12: ""})
+    yield delay(200)
+    bot.sensor_use({})  # its localizer stopped
+    yield delay(200)
+"""  # (the robot's distance sensor is on port 13)
+
+
+def test_the_page_is_told_which_distance_sensors_the_codes_localizer_used(tmp_path):
+    """Robot code says, after each update of its localizer, which distance sensors' readings it
+    used, and in a word why it left the others out (vexsim::sensor_use, bot.sensor_use): from
+    then on each frame says so, live and in the recording, for the page to draw the beams left
+    out faint and its readings to say why. A space in a word becomes an underscore, no word is
+    "unused", and a port that isn't one is left out. Code that never says has frames that say
+    nothing of it, as recordings made before have."""
+    from vexsim.ui.protocol import FrameMessage, Tape
+
+    workspace = tour_workspace(tmp_path)
+    (workspace / "says.py").write_text(SAYS_USE, encoding="utf-8")
+    (workspace / "still.py").write_text(STILL, encoding="utf-8")
+    heard = run_to_the_end(workspace, RunSpec(robot="robot.yaml", program="says.py"))
+    frames = heard.of("frame")
+    assert "sensor_use" not in frames[0] and frames[-1]["sensor_use"] == {}
+    FrameMessage.model_validate(frames[-1])
+    # the recording: when each changed (autonomous starts at 2 s, after initialize)
+    record = heard.of("recorded")[0]["run"]
+    kept = runs.read_tape(runs.runs_root(workspace), record["id"])
+    assert "sensor_use" not in kept["samples"][0]
+    tape = Tape.model_validate(kept)
+    changes, last = [], None
+    for sample in tape.samples:
+        if sample.sensor_use != last:
+            changes.append((sample.t, sample.sensor_use))
+            last = sample.sensor_use
+    began = next(sample.t for sample in tape.samples if sample.phase == "autonomous")
+    assert [(round(t - began, 2), use) for t, use in changes] == [
+        (0.2, {"13": "used"}),
+        (0.4, {"5": "out_of_range", "12": "unused", "13": "obstacle"}),
+        (0.6, {}),
+    ]
+    # code that says nothing of it: its frames say nothing either
+    still = run_to_the_end(workspace, RunSpec(robot="robot.yaml", program="still.py"))
+    assert all("sensor_use" not in frame for frame in still.of("frame"))
 
 
 def test_a_run_starts_on_a_battery_as_charged_as_asked(tmp_path, capsys):

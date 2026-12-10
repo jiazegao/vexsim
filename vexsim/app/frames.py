@@ -255,6 +255,8 @@ def frame_of(sim, *, state: str, speed: float | None, rate: float) -> dict[str, 
     off = off_field(sim.arena)
     if off is not None:  # (a field whose elements the code can change: which are off it)
         frame["off_field"] = off
+    if sim.sensor_use is not None:  # (code that says which distance sensors its localizer used)
+        frame["sensor_use"] = {str(port): use for port, use in sorted(sim.sensor_use.items())}
     return frame
 
 

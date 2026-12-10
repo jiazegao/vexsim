@@ -26,6 +26,7 @@
 
 extern "C" void vexsim_report_pose(double x_in, double y_in, double theta_deg);
 extern "C" void vexsim_set_element(const char* name, int present);
+extern "C" void vexsim_sensor_use(const char* report);
 extern "C" void vexsim_draw(const char* command);
 extern "C" int vexsim_drawing(void);
 extern "C" void vexsim_motion(const char* event);
@@ -33,8 +34,9 @@ extern "C" int vexsim_run_route(void);
 extern "C" void vexsim_setting(const char* line);
 
 // What this vexsim has beyond its first sim.hpp, for code that builds with older ones too
-#define VEXSIM_ROUTES 1    // vexsim::run_route()
-#define VEXSIM_SETTINGS 1  // vexsim::setting()
+#define VEXSIM_ROUTES 1      // vexsim::run_route()
+#define VEXSIM_SETTINGS 1    // vexsim::setting()
+#define VEXSIM_SENSOR_USE 1  // vexsim::sensor_use()
 
 namespace vexsim {
 
@@ -138,6 +140,40 @@ inline void report_pose(double x_in, double y_in, double theta_deg) { vexsim_rep
  * nothing up, so the field changes only as the code says it does.
  */
 inline void set_element(const std::string& name, bool present) { vexsim_set_element(name.c_str(), present ? 1 : 0); }
+
+/*
+ * Which distance sensors your localizer used, for the browser app: after each update, say for
+ * each distance sensor it reads whether that update used the reading ("used") or, in one word,
+ * why it didn't. The app then draws the beams of the sensors it left out faint, and its
+ * readings say why, live and in recorded runs:
+ *
+ *   vexsim::sensor_use({{3, "used"}, {7, "obstacle"}, {12, "out_of_range"}});
+ *   ...
+ *   vexsim::sensor_use({});  // the localizer stopped: every beam is drawn as usual again
+ *
+ * FBLib's words for why not are obstacle (the beam crosses a disabling obstacle), out_of_range,
+ * low_confidence, wall_angle, near_cut and disabled, which the app puts in plain words; it
+ * shows any other word as it is (a space in it becomes an underscore). A sensor the list
+ * leaves out is drawn as usual. Saying it on every update is fine: only a change reaches
+ * vexsim, and saying it costs the code no simulated time.
+ */
+struct SensorUse {
+	int port = 0;     // the distance sensor's smart port, 1-21
+	std::string use;  // "used", or in one word why its reading wasn't
+};
+
+inline void sensor_use(const std::vector<SensorUse>& sensors) {
+	std::string report;  // "3=used 7=obstacle", the line vexsim reads
+	for (const SensorUse& sensor : sensors) {
+		if (sensor.port < 1 || sensor.port > 21) continue;
+		std::string word = sensor.use.empty() ? std::string("unused") : sensor.use.substr(0, 40);
+		for (char& c : word)
+			if (static_cast<unsigned char>(c) <= ' ') c = '_';
+		if (!report.empty()) report += ' ';
+		report += std::to_string(sensor.port) + "=" + word;
+	}
+	vexsim_sensor_use(report.c_str());
+}
 
 /*
  * Drawing on the field, to debug with: the browser app (vexsim ui) shows what robot code

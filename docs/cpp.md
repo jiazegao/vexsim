@@ -154,6 +154,17 @@ vexsim::report_pose(pose.x, pose.y, pose.theta);
 ```
 Robot code sees field coordinates as it defines them. The x and y axes are vexsim's, but θ = 0 faces +y. If your code starts at θ = 0, start the simulated robot facing +y with `--start x,y,90`.
 
+**Say which distance sensors your localizer used,** and the app shows it. After each update, a localizer that reads distance sensors (a particle filter, wall resets) says for each sensor whether that update used its reading, or in one word why not:
+```cpp
+#ifdef VEXSIM
+vexsim::sensor_use({{3, "used"}, {7, "obstacle"}, {12, "out_of_range"}});
+#endif
+```
+- The field draws the beam of a sensor it left out faint, with a ring where it read in place of the dot, and the readings say why under the sensor's reading (*left out: beam crosses an obstacle*), live and in a recorded run.
+- **The words** are the code's own. FBLib's are `obstacle` (the beam crosses a disabling obstacle), `out_of_range`, `low_confidence`, `wall_angle`, `near_cut` and `disabled`, which the app puts in plain words; any other is shown as it is (a space in it becomes an underscore).
+- A sensor the list leaves out is drawn as usual, and so is every sensor after an empty list (`vexsim::sensor_use({})`: the localizer stopped).
+- Saying it on every update is fine: only a change reaches vexsim, and saying it costs no simulated time. `VEXSIM_SENSOR_USE` is defined when the header has `vexsim::sensor_use`, for code that builds with older ones too.
+
 **Say what each motion aims for,** and vexsim says how far off it really ended. A motion library, or your own code, reports a motion when it starts and when it ends:
 ```cpp
 #ifdef VEXSIM
