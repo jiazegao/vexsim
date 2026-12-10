@@ -891,6 +891,26 @@ def _aligned(log: RobotLog) -> np.ndarray | None:
     return None if t0 is None else log.time_s - t0
 
 
+def wheel_travel(config: RobotConfig, group: str, log: RobotLog) -> np.ndarray | None:
+    """How far a drive group's wheels rolled since the routine's setPose (in, each row), by its
+    motors' degrees: each motor by its own gearing (a 5.5 W motor among blue ones turns a
+    third as far). None if the log has none of its motors, or no setPose."""
+    gear = config.drivetrain.gearing[group]
+    diameter = config.drivetrain.wheel(gear.wheels[0]).diameter_in
+    per_deg = gear.speed_ratio * math.pi * diameter / 360.0  # for its cartridge's motors
+    t = _aligned(log)
+    columns = [
+        (1.0 if p > 0 else -1.0) * log[f"m{abs(p)}_deg"] * per_deg / gear.motor_gear(p)
+        for p in gear.motors
+        if f"m{abs(p)}_deg" in log
+    ]
+    if not columns or t is None:
+        return None
+    moved = np.nanmean(columns, axis=0)
+    at = int(np.argmin(np.abs(t)))
+    return moved - moved[at]
+
+
 def _plot_readings(check: AutonCheck, config: RobotConfig, path: Path) -> Path | None:
     """The IMU's turn, each drive side's wheel travel and each distance sensor's readings
     over time, real against simulated."""
@@ -917,22 +937,13 @@ def _plot_readings(check: AutonCheck, config: RobotConfig, path: Path) -> Path |
             return log[column] - log[column][at]
 
         panels.append(("IMU: turned since the setPose (deg, clockwise +)", turn))
-    for name, group in config.drivetrain.gearing.items():
-        ports = [abs(p) for p in group.motors]
-        diameter = config.drivetrain.wheel(group.wheels[0]).diameter_in
-        per_deg = group.speed_ratio * math.pi * diameter / 360.0
-        signs = {abs(p): (1.0 if p > 0 else -1.0) for p in group.motors}
-
-        def travel(log: RobotLog, ports=ports, per_deg=per_deg, signs=signs):
-            t = _aligned(log)
-            columns = [signs[p] * log[f"m{p}_deg"] for p in ports if f"m{p}_deg" in log]
-            if not columns or t is None:
-                return None
-            moved = np.nanmean(columns, axis=0)
-            at = int(np.argmin(np.abs(t)))
-            return (moved - moved[at]) * per_deg
-
-        panels.append((f"{name} wheels: travel since the setPose (in)", travel))
+    for name in config.drivetrain.gearing:
+        panels.append(
+            (
+                f"{name} wheels: travel since the setPose (in)",
+                lambda log, name=name: wheel_travel(config, name, log),
+            )
+        )
     for s in config.sensors:
         if s.type == "distance":
             panels.append(

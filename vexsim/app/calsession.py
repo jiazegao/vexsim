@@ -530,15 +530,21 @@ def _imu_turn(log: RobotLog) -> tuple[float, float]:
     return float(rotation[known[-1]] - rotation[known[0]]), float(seconds)
 
 
-def _drive_motors(config: RobotConfig | None, log: RobotLog) -> list[tuple[int, float]]:
-    """The drive's motors the log has: port, and the wheels' inches per motor turn."""
+def _drive_motors(config: RobotConfig | None, log: RobotLog) -> list[tuple[int, float, float]]:
+    """The drive's motors the log has: port, the wheels' inches per turn of that motor, and
+    its rated rpm. Each its own: a 5.5 W motor among blue ones is geared to turn the wheels as
+    fast at its 200 rpm as they do at their 600, so they go 3 times as far for its turn."""
     if config is None:
-        return [(port, math.nan) for port in log.ports("m")]
+        return [(port, math.nan, math.nan) for port in log.ports("m")]
     out = []
     for gear in config.drivetrain.gearing.values():
         wheel = config.drivetrain.wheel(gear.wheels[0])
         per_rev = math.pi * wheel.diameter_in * gear.speed_ratio
-        out += [(abs(p), per_rev) for p in gear.motors if abs(p) in log.ports("m")]
+        out += [
+            (abs(p), per_rev / gear.motor_gear(p), gear.motor_free_rpm * gear.motor_gear(p))
+            for p in gear.motors
+            if abs(p) in log.ports("m")
+        ]
     return out
 
 
@@ -548,13 +554,22 @@ def _free_spin(log: RobotLog, config: RobotConfig | None) -> str:
     end = next((t for t, text in marks if t > begin), log.time_ms[-1])
     rows = (log.time_ms > (begin + end) / 2) & (log.time_ms <= end)
     motors = _drive_motors(config, log)
-    speeds = [float(np.nanmedian(np.abs(log[f"m{p}_rpm"][rows]))) for p, _ in motors]
+    speeds = [float(np.nanmedian(np.abs(log[f"m{p}_rpm"][rows]))) for p, _, _ in motors]
+    rated = sorted({rpm for _, _, rpm in motors if math.isfinite(rpm)}, reverse=True)
+    if len(rated) > 1:  # (5.5 W motors among 11 W ones): each against its own rated speed
+        share = np.mean([s / rpm for s, (_, _, rpm) in zip(speeds, motors, strict=True)])
+        return (
+            f"at 12 V the drive motors ran at {share:.0%} of their rated speeds "
+            f"({' and '.join(f'{rpm:g}' for rpm in rated)} rpm), free"
+        )
     return f"at 12 V the drive motors ran {np.mean(speeds):.0f} rpm, free"
 
 
 def _push(log: RobotLog, config: RobotConfig | None) -> str:
     length = float(log.info["length_in"])
-    motors = [(p, per_rev) for p, per_rev in _drive_motors(config, log) if math.isfinite(per_rev)]
+    motors = [
+        (p, per_rev) for p, per_rev, _ in _drive_motors(config, log) if math.isfinite(per_rev)
+    ]
     if not motors:
         return f"pushed {length:.0f} in"
     inches = float(
@@ -575,7 +590,9 @@ def _push(log: RobotLog, config: RobotConfig | None) -> str:
 def _drive(log: RobotLog, config: RobotConfig | None) -> str:
     seconds = (log.time_ms[-1] - log.time_ms[0]) / 1000
     parts = [f"{seconds:.1f} s"]
-    motors = [(p, per_rev) for p, per_rev in _drive_motors(config, log) if math.isfinite(per_rev)]
+    motors = [
+        (p, per_rev) for p, per_rev, _ in _drive_motors(config, log) if math.isfinite(per_rev)
+    ]
     if motors:
         speed = np.nanmean(
             [np.abs(log[f"m{p}_rpm"]) * per_rev / 60 for p, per_rev in motors], axis=0

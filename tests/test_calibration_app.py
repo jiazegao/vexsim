@@ -58,25 +58,24 @@ def routine_log(path: Path, seconds: float = 2.0) -> Path:
     return RobotLog.from_rows(names, rows, {"name": "Left 40", "mode": "autonomous"}).write(path)
 
 
-def calibration_log(path: Path, test: str, run: int = 1, **info) -> Path:
-    """A calibration program's log of a test: the drive's 11 W motors turning ``turn`` degrees
-    forward (both sides alike: straight), the IMU still, the info its program writes. (Not its
-    5.5 W ones, -15 and 8: geared 3:1 up, they turn a third as far, and a run's result and
-    odometry take every drive motor to be geared as the 11 W ones are.)"""
+def calibration_log(path: Path, test: str, run: int = 1, marks=(), **info) -> Path:
+    """A calibration program's log of a test: the drive's blue motors turning ``turn`` degrees
+    forward at 600 rpm (both sides alike: straight), its 5.5 W ones (-15 and 8: geared 3:1 up)
+    a third as far and as fast, the IMU still, the info its program writes."""
     turn = float(info.pop("turn", 0.0))
+    ports = (-15, -14, -13, 8, 7, 10)
+    small = {15, 8}
     rows = []
     for k in range(101):
         t, f = k * 10.0, k / 100
-        left, right = turn * f, turn * f
-        rows.append([t, 12000, left, left, right, right, -600.0, -600.0, 600.0, 600.0, 0.0])
-    names = ["time_ms", "battery_mv", "m14_deg", "m13_deg", "m7_deg", "m10_deg"]
-    names += ["m14_rpm", "m13_rpm", "m7_rpm", "m10_rpm", "imu6_deg"]
-    # the robot's left side runs reversed (ports -14, -13): its raw degrees go the other way
-    for row in rows:
-        row[2], row[3] = -row[2], -row[3]
+        # (raw: the robot's left side runs reversed, so its degrees go the other way)
+        gear = [(1 / 3 if abs(p) in small else 1.0) * (1 if p > 0 else -1) for p in ports]
+        rows.append([t, 12000, *(turn * f * g for g in gear), *(600.0 * g for g in gear), 0.0])
+    names = ["time_ms", "battery_mv", *(f"m{abs(p)}_deg" for p in ports)]
+    names += [*(f"m{abs(p)}_rpm" for p in ports), "imu6_deg"]
     meta = {"robot": CONFIG.name, "program": "vexsim calibration", "test": test, "run": str(run)}
     meta.update({"ended": "finished", **{k: str(v) for k, v in info.items()}})
-    return RobotLog.from_rows(names, rows, meta).write(path)
+    return RobotLog.from_rows(names, rows, meta, list(marks)).write(path)
 
 
 # --- robot logs on the field ------------------------------------------------------------------
@@ -122,7 +121,8 @@ def test_another_poses_path_starts_at_its_first_reading_and_waits_through_gaps(t
 
 
 def test_a_calibration_log_plays_from_its_spot_by_odometry(tmp_path):
-    # both sides forward 1000 motor degrees: the wheels roll pi * 2.75 * 0.75 * 1000/360 in
+    # both sides' blue motors forward 1000 degrees (their 5.5 W ones, geared 3:1 up, 333): the
+    # wheels roll pi * 2.75 * 0.75 * 1000/360 in
     log = calibration_log(
         tmp_path / "straight.csv", "straight", spot="-20.00 10.00 90.0", turn=1000
     )
@@ -172,13 +172,16 @@ def test_the_workspace_lists_format_2_logs_and_sessions_not_their_runs(tmp_path)
 
 
 def test_each_run_says_what_it_measured(tmp_path):
+    """Each drive motor by its own gearing: the 5.5 W ones' turns, a third of the blue ones',
+    go as far, and their 200 rpm is their rated speed as 600 is the blue ones'."""
     session = Session.open(tmp_path / "s")
     card = tmp_path / "card"
     card.mkdir()
     calibration_log(card / "vexsim_0001_push_forward.csv", "push", length_in="96.0", turn=4500)
     calibration_log(card / "vexsim_0002_straight.csv", "straight", spot="0 0 0", turn=1000)
+    calibration_log(card / "vexsim_0003_free_spin.csv", "free_spin", marks=[(0.0, "12 V")])
     collected = calsession.collect_logs(session.folder, card)
-    assert collected["added"] == 2 and collected["card"] == str(card)
+    assert collected["added"] == 3 and collected["card"] == str(card)
     state = calsession.session_state(tmp_path, session.folder, CONFIG)
     results = {r["test"]: r["result"] for r in state["runs"]}
     wheels = 4500 / 360 * math.pi * 2.75 * 0.75
@@ -187,6 +190,9 @@ def test_each_run_says_what_it_measured(tmp_path):
     )
     speed = 600 * math.pi * 2.75 * 0.75 / 60
     assert results["straight"] == f"1.0 s, wheels up to {speed:.0f} in/s, turned 0 deg"
+    assert results["free_spin"] == (
+        "at 12 V the drive motors ran at 100% of their rated speeds (600 and 200 rpm), free"
+    )
     calsession.set_use(session.folder, "vexsim_0002_straight.csv", False)
     assert not Session.open(session.folder).runs[1].use
     with pytest.raises(ValueError, match="no run"):

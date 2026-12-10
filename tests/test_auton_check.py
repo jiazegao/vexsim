@@ -25,6 +25,7 @@ from vexsim.calibration.auton import (
     parse_end,
     routine_for,
     tape_marks,
+    wheel_travel,
 )
 from vexsim.calibration.log import RobotLog
 from vexsim.cli import main
@@ -209,6 +210,26 @@ def test_spreads_tell_when_the_marks_are_tighter_than_the_simulation_can_tell():
     found = made_check(drive(), (110.0, 0.0, 0.0), [drive()] * 3, ends)
     assert found.sim_spread == pytest.approx((3.0, 0.0))
     assert any("the simulated runs alone end up to 3.0 in" in w for w in found.warnings)
+
+
+def test_the_readings_count_each_motors_turns_by_its_own_gearing():
+    """Each drive side's wheel travel since the setPose, on the check's readings, from its
+    motors' degrees: 1239E's six-bar has a 5.5 W motor a side among two blue ones, geared to
+    turn the wheels as fast at its 200 rpm, so a third as far."""
+    six_bar = load_robot(ROOT / "examples" / "robots" / "1239e_six_bar_cad.yaml")
+    ports = (-15, -14, -13, 8, 7, 10)
+    names = ["time_ms", "pose_lemlib_x_in", "pose_lemlib_y_in", "pose_lemlib_theta_deg"]
+    names += [f"m{abs(p)}_deg" for p in ports]
+    rows = []
+    for k in range(100):  # at the origin for 0.2 s, set at (10, 0), then straight ahead
+        blue = 50.0 + 10.0 * max(k - 20, 0)  # the blue motors' degrees
+        turned = [(1 if p > 0 else -1) * blue / (3 if abs(p) in (15, 8) else 1) for p in ports]
+        rows.append([k * 10.0, 0.0 if k < 20 else 10.0 + 0.1 * (k - 20), 0.0, 90.0, *turned])
+    log = RobotLog.from_rows(names, rows, {"name": "L_5P"})
+    per_deg = 0.75 * math.pi * 2.75 / 360  # in a blue motor's degree: 36:48, 2.75 in wheels
+    rolled = 10.0 * np.maximum(np.arange(100) - 20, 0) * per_deg
+    for side in ("left", "right"):
+        assert wheel_travel(six_bar, side, log) == pytest.approx(rolled)
 
 
 def test_check_auton_needs_an_end_for_each_log(project, tmp_path, capsys):
