@@ -89,6 +89,86 @@ test("a program is edited in your editor; a project's folder isn't copied or del
   }
 });
 
+test("a group of the list folds away by its heading, and the browser keeps it folded", async ({ page }) => {
+  const heading = page.getByTestId("fold-program");
+  const program = page.getByTestId(`item-${PROGRAM}`);
+  await expect(heading).toHaveAttribute("aria-expanded", "true"); // every group starts open
+  await expect(program).toBeVisible();
+  const list = page.locator(`[id="${await heading.getAttribute("aria-controls")}"]`); // the list it folds
+  await expect(list.getByTestId(`item-${PROGRAM}`)).toBeAttached();
+
+  // a click folds it to its heading, which keeps its title and its count
+  await heading.click();
+  await expect(heading).toHaveAttribute("aria-expanded", "false");
+  await expect(program).toBeHidden();
+  await expect(heading).toContainText("Python programs");
+  await expect(heading.locator(".count")).toHaveText(/^\d+$/);
+  await expect(page.getByTestId(`item-${ROBOT}`)).toBeVisible(); // the other groups as they were
+
+  // loaded again: still folded, its items listed under it
+  await page.reload();
+  await expect(heading).toHaveAttribute("aria-expanded", "false");
+  await expect(program).toBeAttached();
+  await expect(program).toBeHidden();
+  await expect(page.getByTestId(`item-${ROBOT}`)).toBeVisible();
+
+  // and opened again, it stays open
+  await heading.click();
+  await expect(heading).toHaveAttribute("aria-expanded", "true");
+  await expect(program).toBeVisible();
+  await page.reload();
+  await expect(heading).toHaveAttribute("aria-expanded", "true");
+  await expect(program).toBeVisible();
+});
+
+test("from the keyboard, a group's heading is on the list's way down: Enter folds it, and Down passes its items by", async ({ page }) => {
+  const heading = page.getByTestId("fold-robot");
+  const focused = () => page.evaluate(() => document.activeElement?.getAttribute("data-testid") ?? "");
+  await expect(page.getByTestId(`item-${ROBOT}`)).toBeVisible(); // listed: else Tab passes the list by
+  await page.getByTestId("tab-workspace").click();
+  await page.keyboard.press("Tab"); // to the list, one stop
+  expect(await focused()).toMatch(/^item-/); // the robot that's picked
+  await page.keyboard.press("Home");
+  await expect(heading).toBeFocused(); // the first group's heading
+  await page.keyboard.press("Enter");
+  await expect(heading).toHaveAttribute("aria-expanded", "false");
+  await expect(page.getByTestId(`item-${ROBOT}`)).toBeHidden();
+  await expect(heading).toBeFocused(); // the keyboard stays where it was
+  await page.keyboard.press("ArrowDown");
+  await expect(page.getByTestId("new-robot")).toBeFocused(); // its New…, still there
+  await page.keyboard.press("ArrowDown");
+  await expect(page.getByTestId("fold-field")).toBeFocused(); // past the robots, folded away
+  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("Enter");
+  await expect(heading).toHaveAttribute("aria-expanded", "true");
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowDown");
+  expect(await focused()).toMatch(/^item-examples\/robots\//); // its first robot
+});
+
+test("an item made in a folded group opens it, to show the item", async ({ page }) => {
+  const made = "examples/fields/folded_away.yaml"; // beside the other fields; taken away after
+  const heading = page.getByTestId("fold-field");
+  try {
+    await heading.click();
+    await expect(page.getByTestId("item-examples/fields/practice_elements.yaml")).toBeHidden();
+    await page.getByTestId("new-field").click(); // (its New… is still there)
+    await page.getByTestId("new-field-name").fill("Folded away");
+    await expect(page.getByTestId("new-field-path")).toHaveValue(made);
+    await page.getByTestId("new-field-create").click();
+    const item = page.getByTestId(`item-${made}`);
+    await expect(item).toBeVisible();
+    await expect(item).toHaveClass(/\bfresh\b/); // lit up a moment, as a copy is
+    await expect(heading).toHaveAttribute("aria-expanded", "true");
+    await expect(page.getByTestId("item-examples/fields/practice_elements.yaml")).toBeVisible();
+    await page.reload();
+    await expect(heading).toHaveAttribute("aria-expanded", "true"); // open for good
+  } finally {
+    rmSync(resolve(WORKSPACE, made), { force: true });
+  }
+});
+
 test("Ctrl+C and Ctrl+V copy a robot's parts: into the robot, and into another", async ({ page }) => {
   const before = [ROBOT, OTHER].map((path) => readFileSync(resolve(WORKSPACE, path), "utf-8"));
   await edit(page, ROBOT);

@@ -603,6 +603,7 @@ Each step's button does it, and a step that's done has none. The steps are out o
 - In a short window (800 px or less: a 1366 × 768 laptop), the run bar folds to one line once a run is on show, saying what's set up, with *Edit* to unfold it and *Run* still there; the bottom panel folds to its tabs; the timeline is one row, and what the line under it says of the whole run is in the *Readings*, under *The whole run*. On that laptop the field is about 510 px square during a run, where it was 330.
 - In a narrow window (1100 px or less: beside your editor, or the VS Code panel), the workspace list and the readings are folded away, and open over the page: ☰ and *Readings*. Picking from the list, or Esc, puts it away again.
 - Each of these folds by hand in any window, and the app keeps your choice for windows of that kind.
+- Each group of the workspace list folds too: a click on its heading (*▾ Robots*) folds it to the heading, which keeps its count and its *New…*, and another opens it. Every group starts open; the browser keeps the ones you fold folded, in every folder. An item made in the app (from a *New…*, or a copy from *Duplicate*) opens its group to show it.
 - The field is drawn only when what it shows changes, so a page left open with nothing running uses no processor to speak of.
 
 **While it runs:**
@@ -634,7 +635,7 @@ Each run executes in a process of its own, so a program that crashes or hangs ne
 **Without a mouse.** Everything on the page can be reached and used from the keyboard:
 - The first press of Tab, from the top of the page, offers *Skip to Run*: Enter takes you to the *Run* button, whichever page you were on.
 - Each row of tabs (the pages, the list's, the bottom panel's, *Calibrate*'s and *Analyze*'s), each toolbar and the workspace list is one stop for Tab, so *Run* is twelve presses of Tab from the top, where it was more than eighty. Inside one, Left and Right move along a row of tabs or a toolbar, Up and Down move through the list, Home and End go to its ends, and Enter picks. Tab comes back to the tab that's selected, or to where you left the list.
-- In the list, Right reaches an item's ⋯ button, and a recorded run's *Compare*, *Keep*, *Files*, *Rename* and *Delete*; Left goes back. The Menu key (or Shift+F10) opens an item's menu where it is. Esc or Tab closes the menu, and the keyboard is back on the item.
+- In the list, Right reaches an item's ⋯ button, and a recorded run's *Compare*, *Keep*, *Files*, *Rename* and *Delete*; Left goes back. The Menu key (or Shift+F10) opens an item's menu where it is. Esc or Tab closes the menu, and the keyboard is back on the item. Up and Down stop at each group's heading too, where Enter folds the group or opens it.
 - The arrow keys are a group's only when Tab brought you to it. After a click on a tab or an item they are what they are everywhere else: they drive the robot and move through a recorded run.
 - A box that scrolls (the console, the plots, the readings, a guide's code) takes a stop of its own while what's in it doesn't fit, and then the arrow keys scroll it.
 
