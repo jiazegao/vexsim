@@ -7,7 +7,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import type { ConfigRequest } from "../components/ConfigEditor";
 import type { RouteRequest } from "../components/RouteEditor";
-import type { WorkspaceItem } from "../protocol";
+import type { MadeItem } from "../components/Sidebar";
+import type { ItemKind, WorkspaceItem } from "../protocol";
 import { routineKey } from "../routine";
 import type { RunForm } from "../runform";
 import type { Workspace } from "./useWorkspace";
@@ -26,6 +27,7 @@ export function useEditors(deps: { ws: Workspace; setForm: Dispatch<SetStateActi
   const [driveRequests, setDriveRequests] = useState<Record<string, RouteRequest>>({});
   const [unsaved, setUnsaved] = useState<Record<string, boolean>>({});
   const [closing, setClosing] = useState<string | null>(null); // asking before closing it
+  const [made, setMade] = useState<MadeItem | null>(null); // the item made last, for the workspace list to show
   // each open editor's own key, kept when a routine renamed in it takes another tab key: its
   // changes, the rename among them, aren't saved yet, so it isn't opened again
   const editorKeys = useRef(new Map<string, string>());
@@ -50,22 +52,28 @@ export function useEditors(deps: { ws: Workspace; setForm: Dispatch<SetStateActi
     setOpenConfigs((open) => (open.includes(path) ? open : [...open, path]));
     setPage(path);
   };
+  /** An item made in the app, listed now: the workspace list shows it, its group opened if it
+   * was folded away. */
+  const showMade = useCallback((item: string, kind: ItemKind) => setMade((last) => ({ item, kind, id: (last?.id ?? 0) + 1 })), []);
   /** A route "New route…" made (or a mirrored copy): listed, and open in the maker. */
   const routeCreated = async (path: string) => {
     setNewRoute(false);
     if (info) await scan(info, false);
+    showMade(path, "route");
     openRoute(path);
   };
   /** A scenario "New scenario…" made: listed, and open in its editor. */
   const scenarioCreated = async (path: string) => {
     setNewScenario(false);
     if (info) await scan(info, false);
+    showMade(path, "scenario");
     openConfig(path);
   };
   /** A robot "New robot…" made: picked for the next run, and open in its Design view. */
   const robotCreated = async (path: string) => {
     setNewRobot(false);
     if (info) await scan(info, false);
+    showMade(path, "robot");
     setForm((current) => ({ ...current, config: "", robot: path }));
     openConfig(path, true);
   };
@@ -73,6 +81,7 @@ export function useEditors(deps: { ws: Workspace; setForm: Dispatch<SetStateActi
   const fieldCreated = async (path: string) => {
     setNewField(false);
     if (info) await scan(info, false);
+    showMade(path, "field");
     setForm((current) => ({ ...current, config: "", field: path }));
     openConfig(path, true);
   };
@@ -184,6 +193,8 @@ export function useEditors(deps: { ws: Workspace; setForm: Dispatch<SetStateActi
     unsaved,
     closing,
     setClosing,
+    made,
+    showMade,
     openConfig,
     openRoute,
     routeCreated,

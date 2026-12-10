@@ -350,12 +350,13 @@ export function App() {
     if ("error" in result) setProblem({ error: result.error, issues: [] });
     else await startRun(result.spec, null, result.length);
   };
-  /** The starter program, written into the folder and picked. */
+  /** The starter program, written into the folder, shown in the list and picked. */
   const addStarter = async () => {
     setWritingStarter(true);
     try {
       const made = await api.starterProgram();
       if (info) await scan(info, false);
+      editors.showMade(made.path, "program");
       setForm((current) => ({ ...current, config: "", program: made.path, routine: "", route: "", mode: "" }));
       setProblem(null);
     } catch (error) {
@@ -487,6 +488,7 @@ export function App() {
           onExportRoutes={(item) => setExportingProject(item.path)}
           onDuplicate={editors.duplicateItem}
           onDelete={editors.deleteItem}
+          made={editors.made}
           unsaved={unsaved}
           editor={editor}
           onNewRobot={() => editors.setNewRobot(true)}
