@@ -151,6 +151,25 @@ def test_list_items_and_keys_are_removed_with_their_lines():
         apply(ROBOT, [Change("remove", "sensors[1].type")])
 
 
+def test_a_key_removed_again_is_left_out_and_a_list_item_that_isnt_there_is_refused():
+    # a box committed twice at once sends its removal twice: the second changes nothing
+    offset = apply(ROBOT, [Change("set", "sensors[0].offset_in", 0.5)])
+    assert apply(offset, [Change("remove", "sensors[0].offset_in")]) == ROBOT
+    assert apply(offset, [Change("remove", "sensors[0].offset_in")] * 2) == ROBOT
+    assert apply(ROBOT, [Change("remove", "body.notes.first")]) == ROBOT  # (nor what'd hold it)
+    empty = ROBOT + "mechanisms:\n"
+    assert apply(empty, [Change("remove", "mechanisms.lift")]) == empty
+    # a list's item, or a key of one, that isn't there is a place whose items have moved
+    with pytest.raises(PatchError, match=r"sensors\[2\] isn't in the file"):
+        apply(ROBOT, [Change("remove", "sensors[2]")])
+    with pytest.raises(PatchError, match=r"sensors\[2\]\.offset_in isn't in the file"):
+        apply(ROBOT, [Change("remove", "sensors[2].offset_in")])
+    with pytest.raises(PatchError, match="isn't in the file"):  # nor is a key renamed
+        apply(ROBOT, [Change("rename", "body.notes", "words")])
+    with pytest.raises(PatchError, match="isn't in the file"):  # nor a key of a number
+        apply(ROBOT, [Change("remove", "body.mass_kg.x")])
+
+
 STEPS = """\
 steps:
   # back off the wall
