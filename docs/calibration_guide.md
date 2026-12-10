@@ -386,7 +386,7 @@ Measures how far the wheels really roll in a turn: their real size.
 
    ![Saved: the wheels say 95.8 in for 96 in, 0.3% less](img/guide/screen_push_saved.png)
 
-   More than about 5% off? Check the config's gear ratio and wheel size, and the tape lines. On a drive with 5.5 W motors among 11 W ones, like the six-bar's, check too that the config's `motors_5_5w` names them: geared to turn the wheels as fast at their 200 rpm, the six-bar's turn a third as far as its blue motors, and the screen counts each motor's turns by its own gearing. Here it says 0.3% less, though these wheels are 2.70 in, smaller than the config's 2.75: coasting wheels creep a little as they're pushed, which the fit allows for. Section 6.2 finds them 2.699 in.
+   More than about 5% off? Check the config's gear ratio and wheel size, and the tape lines. On a drive with 5.5 W motors among 11 W ones, like the six-bar's, check too that the config's `motors_5_5w` names them: geared to turn the wheels as fast at their 200 rpm, the six-bar's turn a third as far as its blue motors, and the screen counts each motor's turns by its own gearing. Here it says 0.3% less, though these wheels are a little smaller than the config's 2.75 in, and so turn further: coasting wheels creep a little as they're pushed, which the fit allows for. Section 6.2 finds them 2.699 in.
 5. Then push it back to the start line the same way, front edge on the line.
 
 ### 5.6 The driving tests: straight, spin and arc
