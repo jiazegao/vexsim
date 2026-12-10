@@ -262,12 +262,6 @@ textarea {
   letter-spacing: 0.02em;
 }
 
-.where {
-  color: var(--text-secondary);
-  padding-left: 12px;
-  border-left: 1px solid var(--border);
-}
-
 .spacer {
   flex: 1;
 }
@@ -3799,13 +3793,6 @@ fieldset.choices.stack {
   padding: 4px 8px;
   font-size: 15px;
   line-height: 1;
-}
-
-.where {
-  max-width: 16ch;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .topbar .pagetabs {

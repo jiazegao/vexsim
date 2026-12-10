@@ -15,6 +15,8 @@ const REPO = resolve(import.meta.dirname, "../.."); // what the test server open
 const AXE = readFileSync(createRequire(import.meta.url).resolve("axe-core/axe.min.js"), "utf-8");
 const PROJECT = join(NEW, "fblib"); // a PROS project inside the new folder, with its own saved runs
 const AUTH = { headers: { authorization: `Bearer ${TOKEN}` } };
+/** The page's title on a folder (its tab's): the folder it's open on, by its name. */
+const titled = (folder: string) => `vexsim · ${folder}`;
 
 let problems: string[] = [];
 
@@ -78,7 +80,7 @@ test("Open folder: a project inside this folder, then the folder vexsim was star
   const here = realpathSync.native(NEW);
   const project = realpathSync.native(PROJECT);
   await page.goto(`${NEW_URL}/?token=${TOKEN}`);
-  await expect(page.locator(".where")).toHaveText(basename(NEW));
+  await expect(page).toHaveTitle(titled(basename(NEW)));
   await expect(page.getByTestId("item-fblib")).toBeVisible(); // one item of the list here
 
   // "Start here" points at it
@@ -95,10 +97,10 @@ test("Open folder: a project inside this folder, then the folder vexsim was star
   const other = await context.newPage();
   other.on("pageerror", (error) => problems.push(String(error)));
   await other.goto(`${NEW_URL}/?token=${TOKEN}`);
-  await expect(other.locator(".where")).toHaveText(basename(NEW));
+  await expect(other).toHaveTitle(titled(basename(NEW)));
 
   await inside.click();
-  await expect(page.locator(".where")).toHaveText("fblib"); // the page, loaded again on it
+  await expect(page).toHaveTitle(titled("fblib")); // the page, loaded again on it
   await expect(page.getByTestId("item-sim/robots/six_bar.yaml")).toBeVisible();
   await expect(page.getByTestId("config").locator("option", { hasText: "Left 2 pin" })).toHaveCount(1);
   expect(new URL(page.url()).port).toBe(new URL(NEW_URL).port); // the same server
@@ -106,14 +108,14 @@ test("Open folder: a project inside this folder, then the folder vexsim was star
   await other.getByTestId("refresh").click(); // its next look at the folder
   await expect(other.getByTestId("folder-moved")).toContainText(`vexsim has opened another folder since this page was loaded: ${project}`);
   await other.getByRole("button", { name: "Load it" }).click();
-  await expect(other.locator(".where")).toHaveText("fblib");
+  await expect(other).toHaveTitle(titled("fblib"));
   await other.close();
 
   // and back to the folder vexsim was started on: nothing inside this one to offer
   await fromMenu(page, "app-open-folder");
   await expect(dialog.getByTestId("folders-inside-none")).toBeVisible();
   await dialog.getByTestId(`folder-${here}`).click();
-  await expect(page.locator(".where")).toHaveText(basename(NEW));
+  await expect(page).toHaveTitle(titled(basename(NEW)));
 });
 
 test("a run going keeps the folder open, and Open folder says why", async ({ page }) => {
@@ -175,7 +177,7 @@ test("Open folder, the browser keeping the page: the dialog closes, and the page
   fblibInside();
   const project = realpathSync.native(PROJECT);
   await page.goto(`${NEW_URL}/?token=${TOKEN}`);
-  await expect(page.locator(".where")).toHaveText(basename(NEW));
+  await expect(page).toHaveTitle(titled(basename(NEW)));
   // something on the page asks before it's left, and the browser is told to stay
   await page.evaluate(() => window.addEventListener("beforeunload", (event) => event.preventDefault()));
   const questions: string[] = [];
@@ -189,7 +191,7 @@ test("Open folder, the browser keeping the page: the dialog closes, and the page
   await expect(page.getByTestId("folder-moved")).toContainText(`vexsim has opened another folder since this page was loaded: ${project}`);
   await expect(dialog).toHaveCount(0);
   expect(questions).toEqual(["beforeunload"]);
-  await expect(page.locator(".where")).toHaveText(basename(NEW)); // the page of the folder left
+  await expect(page).toHaveTitle(titled(basename(NEW))); // the page of the folder left
   // (its request was refused, as the banner says: not a problem of the page's)
   problems = problems.filter((problem) => !problem.includes("409 (Conflict)"));
 });

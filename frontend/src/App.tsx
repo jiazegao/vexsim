@@ -418,11 +418,6 @@ export function App() {
           <span aria-hidden="true">☰</span>
         </button>
         <span className="wordmark">vexsim</span>
-        {info && (
-          <span className="where" title={info.workspace}>
-            {info.workspace_name}
-          </span>
-        )}
         <div className="pagetabs">
           <div className="pagetabs-pages" role="tablist" aria-label="Pages" {...pageTabs.props}>
             {PAGES.map(([id, label, hint]) => (
