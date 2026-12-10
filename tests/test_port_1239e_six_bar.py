@@ -64,7 +64,13 @@ def test_configs_are_clean():
         assert report.ok and report.issues == []
     field = load_field(FIELD)
     assert field.size_in == (140.4, 140.4) and field.pieces == []
-    assert sum(not o.solid for o in field.obstacles) == 9 + 12  # the bases; pins and cups
+    # the bases; the pins and cups, and the pins scored on the alliance bases, which the code
+    # takes away and puts there
+    assert sum(not o.solid for o in field.obstacles) == 9 + 12 + 4
+    changing = {o.name: o.present for o in field.obstacles if o.changes}
+    assert changing == {f"pin or cup {i}": True for i in range(12)} | {
+        f"scored alliance base {i}": False for i in range(4)
+    }
     heights = {o.name: o.height_in for o in field.obstacles if o.height_in is not None}
     assert heights["center base"] == 5 and heights["neutral base 1"] == 5.8
     assert heights["alliance base 1"] == 3.25  # as MclTracking.hpp's notes say
@@ -198,23 +204,17 @@ def test_the_robot_as_logged_is_the_robot_but_for_its_sensors():
 
 
 def test_the_field_as_logged_is_the_field_and_what_the_sensors_see():
-    """1239e_six_bar_as_logged.yaml (the field) is this field with its pins and cups following
-    the code, and the wall stacks and scored alliance bases on top (phase 25.6)."""
+    """1239e_six_bar_as_logged.yaml (the field) is this field, its pins and cups and scored
+    alliance bases following the code as here, with the wall stacks (phase 25.6) and each
+    element's reflectivity (25.7) on top."""
     assert validate_field(FIELD_AS_LOGGED).ok
     base = load_field(FIELD).model_dump()["elements"]
     as_logged = load_field(FIELD_AS_LOGGED).model_dump()["elements"]
-    pins = [e for e in as_logged if (e["name"] or "").startswith("pin or cup")]
-    assert len(pins) == 12 and all(e["changes"] for e in pins)
-    for e in pins:
-        e["changes"] = False
     for e in as_logged:  # 25.7's
         e["reflectivity"] = 1.0
-    added = as_logged[len(base) :]
-    assert as_logged[: len(base)] == base
-    assert sum("wall stack" in e["name"] for e in added) == 16  # cups and a pin, eight stacks
-    scored = [e for e in added if e["name"].startswith("scored alliance base")]
-    assert len(scored) == 4 and not any(e["present"] for e in scored)
-    assert len(added) == 20
+    stacks = [e for e in as_logged if "wall stack" in e["name"]]
+    assert len(stacks) == 16  # cups and a pin, eight stacks
+    assert [e for e in as_logged if "wall stack" not in e["name"]] == list(base)
 
 
 def test_the_match_field_is_the_field_as_logged_with_other_robots():
