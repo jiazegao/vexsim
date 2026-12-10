@@ -2,7 +2,7 @@
 
 [FBLib](https://github.com/jiazegao/FBLib) is a PROS 4 library: odometry, Monte Carlo and wall-distance localization, eight motions, and a touchscreen selector with a path preview. Its competition template is team 1239E's six-bar robot. vexsim builds and runs the whole project as it is. [docs/fblib.md](../../docs/fblib.md) says what that takes on each side, what it measures, and how another library can do the same.
 
-FBLib is its own repository, and nothing of it is copied here. Its side of the integration is in it, on its `main` since 12/9 (its pull request #3). (Its `six-bar` branch, team 1239E's own program on FBLib, is the exception: it is ported here as a PROS project, [examples/pros_projects/1239e_six_bar_fblib](../pros_projects/1239e_six_bar_fblib/README.md), as the team's LemLib program is.)
+FBLib is its own repository, and nothing of it is copied here. Its side of the integration is in it, on its `main` since 12/9 (its pull request #3), with its MCL saying which readings it used since 12/10 (#5). (Its `six-bar` branch, team 1239E's own program on FBLib, is the exception: it is ported here as a PROS project, [examples/pros_projects/1239e_six_bar_fblib](../pros_projects/1239e_six_bar_fblib/README.md).)
 
 ## Get it
 
@@ -22,10 +22,10 @@ Its `sim/README.md` has the rest: the settings a run can give, the saved runs an
 
 ## What FBLib has for vexsim
 
-- **One file that knows about the simulator** (`FBLib/Simulator.hpp`): in a simulated run FBLib reports its pose and each motion's target and exit, takes its gains, exit conditions and MCL constants from the run and tells vexsim which settings it reads (the app's *Settings* form is made from that), lets the run choose the selector's routine, seeds MCL from the run's seed, runs a benchmark's task with its own motion, and runs a route of the autonomous maker where its selector would run a routine. In a robot build its functions return at once.
+- **One file that knows about the simulator** (`FBLib/Simulator.hpp`): in a simulated run FBLib reports its pose and each motion's target and exit, takes its gains, exit conditions and MCL constants from the run and tells vexsim which settings it reads (the app's *Settings* form is made from that), lets the run choose the selector's routine, seeds MCL from the run's seed, says which readings MCL used after each update and draws MCL's disabling obstacles, runs a benchmark's task with its own motion, and runs a route of the autonomous maker where its selector would run a routine. In a robot build its functions return at once.
 - **Additions that work on the robot too:** `Motion::goal()`, `AutonSelector::select()`, `MclTracking::Config::seed`, `Chassis::lastMotionId()`, `Chassis::moveThrough()` (a path through points, made where the robot is), MCL's log of every update in the format of 1239E's logs (`MclTracking::startLog()`), and `FieldObstacles`, the field's elements declared once for MCL and RCL, each change of what the sensors see reaching both (and vexsim's field).
 - **Found in the simulator and fixed in the library:** `moveRAMSETE` now leaves the start whatever its top speed, slows for the end and for a bend, and settles inside its tolerances ([docs/fblib.md](../../docs/fblib.md#routines-drawn-on-the-field) has the runs before and after).
-- **For its template:** the six-bar robot and the 2026-27 field for vexsim (copies of [1239e_six_bar_as_logged.yaml](../robots/1239e_six_bar_as_logged.yaml) and [its field](../fields/1239e_six_bar_as_logged.yaml)), saved runs, sweeps and benchmarks; a sample routine (`robot::left2Pin` in `src/robot/autons.cpp`, registered beside it with `FBLIB_AUTON` and ending on a path through two points), and two functions a routine's steps call (`startLocalizationHere()`, `liftTo()`).
+- **For its template:** the six-bar robot and the 2026-27 field for vexsim (`sim/robot.yaml` and `sim/field.yaml`: copies of the robot and the field as the team's logs showed them, which this repository no longer has), saved runs, sweeps and benchmarks; a sample routine (`robot::left2Pin` in `src/robot/autons.cpp`, registered beside it with `FBLIB_AUTON` and ending on a path through two points), and two functions a routine's steps call (`startLocalizationHere()`, `liftTo()`).
 
 ## What keeps it working
 

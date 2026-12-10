@@ -104,7 +104,7 @@ Sensor frames (`vexsim.devices.frame.SensorFrame`) carry what PROS code would re
 - **GPS frame.** vexsim's field frame is the GPS's: +y is the GPS's "north" (heading 0), so a robot facing +x reads heading 90. On a real field, point vexsim's +y the way your GPS reads 0. The reading is the sensor's own position and camera direction. The robot code's offset (`set_offset(x, y)`, in meters) is where the sensor sits relative to the robot's center, with +y along the camera's direction and +x to its right, as PROS defines it. With it, the GPS reports the robot's center.
 
 ## Field elements
-A field config lists game elements under `elements:`. See `examples/fields/practice_elements.yaml`; it is generic, not any season's layout.
+A field config lists game elements under `elements:`. These are an illustration, an element of each kind; `examples/fields/v5rc_override.yaml` is a real game's field, every element in its real shape and height.
 
 ```yaml
 elements:
