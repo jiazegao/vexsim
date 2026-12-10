@@ -297,7 +297,9 @@ test("each row of tabs and each list is one stop: the arrow keys move within it"
   await expect(page.getByTestId("item-menu")).toHaveCount(0);
   await expect(item).toBeFocused();
   await page.keyboard.press("Home");
-  await expect(page.getByTestId("new-robot")).toBeFocused();
+  await expect(page.getByTestId("fold-robot")).toBeFocused(); // the first group's heading, which folds it
+  await page.keyboard.press("ArrowDown");
+  await expect(page.getByTestId("new-robot")).toBeFocused(); // then its New…, then its items
   await page.keyboard.press("Tab"); // and Tab passes the rest of the list by
   expect(await inSidebar(page)).toBe(false);
 

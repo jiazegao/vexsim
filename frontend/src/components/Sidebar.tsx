@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useRoving } from "../roving";
 import { embedded, HOSTS, openInHost } from "../host";
 import type { ItemKind, WorkspaceInfo, WorkspaceItem } from "../protocol";
@@ -8,6 +8,7 @@ import { absolute, EDITORS, editorUrl } from "../problems";
 import { routineKey } from "../routine";
 import { exportsRoutes } from "../routines";
 import type { RunForm } from "../runform";
+import { useFolded } from "../sidebar";
 import type { MenuAction } from "./ItemMenu";
 import { ItemMenu } from "./ItemMenu";
 
@@ -25,6 +26,17 @@ const GROUPS: { kinds: ItemKind[]; title: string; hint: string }[] = [
   { kinds: ["scenario"], title: "Benchmark scenarios", hint: "Click to benchmark it" },
   { kinds: ["invalid"], title: "Unreadable configs", hint: "Click to open it and fix the YAML" },
 ];
+// each group's name, for its fold (sidebar.ts): the first kind of item it lists
+const NAMES = GROUPS.map((group) => group.kinds[0]);
+const groupOf = (kind: ItemKind): ItemKind | undefined => GROUPS.find((group) => group.kinds.includes(kind))?.kinds[0];
+
+/** An item made outside the list (New…, a mirrored route, the starter program), for the list to
+ * show as it shows a copy: numbered, so each is heard once. */
+export interface MadeItem {
+  item: string; // its path, or an FBLib routine's key
+  kind: ItemKind;
+  id: number;
+}
 
 // What a click does on pages that take the item themselves
 const PAGE_HINTS: Record<string, Partial<Record<ItemKind, string>>> = {
@@ -129,6 +141,7 @@ export function Sidebar(props: {
   onExportRoutes: (item: WorkspaceItem) => void; // a project's routes, written into it as routines
   onDuplicate: (item: WorkspaceItem) => Promise<string>; // a copy beside it: its path
   onDelete: (item: WorkspaceItem) => Promise<void>;
+  made: MadeItem | null; // the item made last outside the list: shown, its group opened
   unsaved: Record<string, boolean>; // configs with changes not saved, in their editors
   editor: Editor; // where files that aren't configs are edited
   onNewRobot: () => void;
@@ -152,14 +165,17 @@ export function Sidebar(props: {
   const [tab, setTab] = useState<Tab>("workspace");
   const [menu, setMenu] = useState<{ item: WorkspaceItem; at: { x: number; y: number }; id: number } | null>(null);
   const [fresh, setFresh] = useState<string | null>(null); // just made: shown, and lit up a moment
+  const [folded, fold] = useFolded(NAMES); // the groups folded away to their headings
+  const lists = useId(); // each group's list, named for its heading's button
   const opened = useRef(0);
   // a menu closes itself, not one opened since (its action still going when another opened)
   const closeMenu = useCallback((id: number) => setMenu((open) => (open?.id === id ? null : open)), []);
   // The head (its tabs and Refresh) and the list are each one stop for Tab (roving.ts). In the
-  // list Up and Down move between the items, Right reaches an item's ⋯ button (and a run's
-  // actions), and the Menu key (or Shift+F10) opens an item's menu where it is.
+  // list Up and Down move between the groups' headings (Enter folds one), their New… buttons
+  // and the items, Right reaches an item's ⋯ button (and a run's actions), and the Menu key (or
+  // Shift+F10) opens an item's menu where it is.
   const head = useRoving<HTMLDivElement>("button");
-  const items = useRoving<HTMLDivElement>("button.item, button.group-action", { down: true, row: "li", beside: "button.item-more" });
+  const items = useRoving<HTMLDivElement>("button.item, button.group-fold, button.group-action", { down: true, row: "li", beside: "button.item-more" });
   const runsList = useRoving<HTMLDivElement>("button.item", { down: true, row: "li", beside: ".run-actions button" });
   const list = items.group;
   useEffect(() => {
@@ -168,6 +184,24 @@ export function Sidebar(props: {
     const timer = setTimeout(() => setFresh(null), 2500);
     return () => clearTimeout(timer);
   }, [fresh, workspace]);
+  /** An item just made, a copy or one made outside the list: its group opens if it was folded
+   * away, in the render that lights the item up, so the list (above) can scroll to it. */
+  const show = useCallback(
+    (item: string, kind: ItemKind) => {
+      const group = groupOf(kind);
+      if (group) fold(group, false);
+      setFresh(item);
+    },
+    [fold],
+  );
+  // one made outside the list (New…, a mirrored route, the starter program), each heard once
+  const { made } = props;
+  const heard = useRef(0);
+  useEffect(() => {
+    if (!made || made.id === heard.current) return;
+    heard.current = made.id;
+    show(made.item, made.kind);
+  }, [made, show]);
   /** The menu, at the pointer (a right-click) or, from the keyboard or its ⋯ button, below
    * the item. */
   const openMenu = (item: WorkspaceItem, event: React.MouseEvent) => {
@@ -206,28 +240,34 @@ export function Sidebar(props: {
           {workspace && workspace.items.length === 0 && (
             <p className="muted pad">No robot configs, programs or PROS projects in this folder yet.</p>
           )}
-          {workspace && !workspace.items.some((item) => item.kind === "robot") && (
-            <section className="group">
-              <h2>
-                Robots{" "}
-                <button type="button" className="ghost small group-action" onClick={props.onNewRobot} data-testid="new-robot">
-                  New…
-                </button>
-              </h2>
-            </section>
-          )}
           {GROUPS.map((group) => {
             const items = workspace?.items.filter((item) => group.kinds.includes(item.kind)) ?? [];
+            const newRobot = group.kinds[0] === "robot" && !!workspace; // a robot can be made in any folder: its New… shows with none yet
             const routes = group.kinds[0] === "route" && projects; // routes can be made, in the projects
             const fields = group.kinds[0] === "field" && !!workspace; // a field can be made in any folder
             const scenarios = group.kinds[0] === "scenario" && robots; // scenarios can be made, for a robot
-            if (!items.length && !routes && !fields && !scenarios) return null;
+            if (!items.length && !newRobot && !routes && !fields && !scenarios) return null;
             const hint = PAGE_HINTS[props.page]?.[group.kinds[0]] ?? group.hint;
+            const open = !folded.includes(group.kinds[0]);
+            const listId = `${lists}-${group.kinds[0]}`;
             return (
               <section key={group.title} className="group">
                 <h2>
-                  {group.title} {items.length > 0 && <span className="count">{items.length}</span>}
-                  {group.kinds[0] === "robot" && (
+                  <button
+                    type="button"
+                    className="group-fold"
+                    aria-expanded={open}
+                    aria-controls={listId}
+                    onClick={() => fold(group.kinds[0], open)}
+                    title={open ? "Fold this group away, to its heading" : "Open this group"}
+                    data-testid={`fold-${group.kinds[0]}`}
+                  >
+                    <span className="fold-mark" aria-hidden="true">
+                      {open ? "▾" : "▸"}
+                    </span>
+                    {group.title} {items.length > 0 && <span className="count">{items.length}</span>}
+                  </button>
+                  {newRobot && (
                     <button type="button" className="ghost small group-action" onClick={props.onNewRobot} title="Make a robot: draw it, pick its drive and sensors" data-testid="new-robot">
                       New…
                     </button>
@@ -254,7 +294,7 @@ export function Sidebar(props: {
                     </button>
                   )}
                 </h2>
-                <ul>
+                <ul id={listId} hidden={!open}>
                   {items.map((item) => {
                     const selected = props.picked ? props.picked.includes(item.path) : inUse(item, form, props.shownLog, props.realLog);
                     return (
@@ -306,7 +346,7 @@ export function Sidebar(props: {
           actions={itemActions(menu.item, workspace?.root ?? "", props.editor, !!props.unsaved[idOf(menu.item)], routed(menu.item), {
             edit: () => props.onEdit(menu.item),
             exportRoutes: () => props.onExportRoutes(menu.item),
-            duplicate: async () => setFresh(await props.onDuplicate(menu.item)),
+            duplicate: async () => show(await props.onDuplicate(menu.item), menu.item.kind), // (a copy is of its original's kind)
             remove: () => props.onDelete(menu.item),
           })}
         />

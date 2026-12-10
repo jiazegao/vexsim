@@ -262,12 +262,6 @@ textarea {
   letter-spacing: 0.02em;
 }
 
-.where {
-  color: var(--text-secondary);
-  padding-left: 12px;
-  border-left: 1px solid var(--border);
-}
-
 .spacer {
   flex: 1;
 }
@@ -343,7 +337,27 @@ textarea {
   font-size: 12px;
   font-weight: 600;
   color: var(--text-secondary);
-  margin: 12px 6px 4px;
+  margin: 12px 6px 4px 0;
+}
+
+/* a group's heading folds the group away to the heading, and opens it again (sidebar.ts): its
+   mark to the left of the items, its title over their names */
+.group h2 .group-fold {
+  padding: 0 4px 0 0;
+  border: none;
+  border-radius: 4px;
+  background: none;
+}
+
+.group h2 .group-fold:hover:not(:disabled) {
+  background: none;
+  color: var(--text-primary);
+}
+
+.group-fold .fold-mark {
+  display: inline-block;
+  width: 11px;
+  text-align: center;
 }
 
 .count {
@@ -3809,13 +3823,6 @@ fieldset.choices.stack {
   padding: 4px 8px;
   font-size: 15px;
   line-height: 1;
-}
-
-.where {
-  max-width: 16ch;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .topbar .pagetabs {
