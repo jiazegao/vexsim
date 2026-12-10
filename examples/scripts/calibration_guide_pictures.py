@@ -1,22 +1,28 @@
 """Make the calibration guide's pictures (docs/calibration_guide.md) with vexsim's own tools,
-on team 1239E's robot and field:
+on team 1239E's six-bar as its CAD has it (examples/robots/1239e_six_bar_cad.yaml), its
+session on vexsim's empty field:
 
 - the plan's maps (``vexsim calibration plan``): the push lane, a driving test's spot and a
   distance sweep's;
 - the calibration program's screens, the brain's and the controller's, as a simulated
   student (vexsim/calibration/student.py) meets each step of a whole session, on a "real"
-  1239E that isn't quite what its config says (the tests' hidden changes: wheels 3.20 in, its
-  IMU further off, slipperier omni wheels, voltage commands capped at rated speed, the real
-  distance sensors); and the device check of a robot wired other than its config says;
+  six-bar that isn't quite what its config says (the tests' hidden changes: wheels 2.70 in,
+  its IMU further off, slipperier omni wheels, voltage commands capped at rated speed, the
+  real distance sensors); and the device check of a robot wired other than its config says;
 - that session's report (``vexsim calibrate --apply``): the free spin, the held-out run, the
   distance sweeps;
-- the autonomous check of Left 40 against the calibrated config (``vexsim calibration
-  check-auton``): the paths, and how far apart they come.
+- the autonomous check of L_5P against the calibrated config (``vexsim calibration
+  check-auton``), on the game's field: the team's program
+  (examples/pros_projects/1239e_six_bar_fblib) with vexsim's logger added as the guide's
+  section 8.1 adds it, to a copy (the example stays as the team's branch has it), runs L_5P
+  twice on the real robot, picked on its selector; the paths, and how far apart they come.
 
     python examples/scripts/calibration_guide_pictures.py            # into docs/img/guide/
     python examples/scripts/calibration_guide_pictures.py --out pics --keep work
 
-It takes about 10 minutes, most of it the session's fit, and needs g++ and matplotlib.
+It takes a few minutes, and needs g++ and matplotlib. With --keep, the work folder has the
+program, the cards, the session, the calibrated config and the logged copy of the team's
+program, to try the guide's commands on.
 """
 
 from __future__ import annotations
@@ -29,10 +35,14 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-ROBOT = ROOT / "examples" / "robots" / "1239e_2026-27.yaml"
-FIELD = ROOT / "examples" / "fields" / "1239e_2026-27.yaml"
-PROJECT = ROOT / "examples" / "pros_projects" / "1239e_2026-27"
+ROBOT = ROOT / "examples" / "robots" / "1239e_six_bar_cad.yaml"
+FIELD = ROOT / "examples" / "fields" / "v5rc_empty.yaml"  # the session's
+GAME_FIELD = ROOT / "examples" / "fields" / "v5rc_override.yaml"  # the autonomous check's
+PROGRAM = ROOT / "examples" / "pros_projects" / "1239e_six_bar_fblib"  # copied, never changed
+ROUTINE = "L_5P"  # left5pin(), as the selector lists it
 DAY = "2026-11-07"  # the session's, so the pictures come out the same any day
+WHEELS = 2.70  # the real wheels' size: sold as 2.75 in
+IMU = -0.0182  # the real IMU's scale error: the config says -0.015714
 HIDDEN = {  # what the "real" robot is like, and its config doesn't say
     "wheel.omni.longitudinal_mu": 0.75,
     "wheel.omni.lateral_mu": 0.25,
@@ -47,6 +57,28 @@ HIDDEN = {  # what the "real" robot is like, and its config doesn't say
     "sensor.distance.confidence_per_m": 8.0,
     "sensor.distance.confidence_per_deg": 0.25,
 }
+# vexsim's logger in the team's src/main.cpp, as the guide's section 8.1 adds it (and
+# tests/test_calibration_sessions.py): each addition after the line it follows
+LOGGER_LINES = (
+    ('#include "main.h"\n', '#include "vexsim_log.hpp"\n'),
+    (
+        '\tFBLIB::simulator::group("");\n',
+        "\n"
+        "\t// vexsim's logger: FBLib's pose, logged with everything else\n"
+        '\tvexsim_log::pose("fblib", [] {\n'
+        "\t\tFBLIB::Pose p = chassis.getPose();\n"
+        "\t\treturn vexsim_log::Pose{p.x, p.y, FBLIB::stdRadToVexDeg(p.theta)};\n"
+        "\t});\n",
+    ),
+    (
+        "\tif (FBLIB::simulator::runBenchmark(chassis)) return;\n",
+        "\n"
+        "\t// vexsim's logger: a log of the routine picked, named as the selector lists it\n"
+        '\tvexsim_log::start(selector.isSkills() ? "skills" : '
+        "selector.getSelected().name.c_str());\n",
+    ),
+    ("\t runAuton();\n", "\tvexsim_log::stop();  // saves the routine's log\n"),
+)
 # The screens the guide shows: (picture, the student's event, the first after this one)
 SCREENS = [
     ("screen_menu", "menu device_check", None),
@@ -74,12 +106,11 @@ SCREENS = [
 
 
 def real_robot(config):
-    """1239E as it is: its wheels 3.20 in, its IMU 0.5% off (its config says 0.25%), and
+    """The six-bar as it is: its wheels WHEELS, its IMU IMU off (its config says -1.57%), and
     HIDDEN."""
-    wheels = tuple(w.model_copy(update={"diameter_in": 3.20}) for w in config.drivetrain.wheels)
+    wheels = tuple(w.model_copy(update={"diameter_in": WHEELS}) for w in config.drivetrain.wheels)
     sensors = tuple(
-        s.model_copy(update={"scale_error": 0.005}) if s.type == "imu" else s
-        for s in config.sensors
+        s.model_copy(update={"scale_error": IMU}) if s.type == "imu" else s for s in config.sensors
     )
     return config.model_copy(
         update={
@@ -91,13 +122,13 @@ def real_robot(config):
 
 
 def miswired(config):
-    """1239E with motor 9 the other way round and distance sensors 1 and 8 in each other's
-    ports."""
+    """The six-bar with motor 7 the other way round and its left and right distance sensors,
+    on ports 3 and 5, in each other's ports."""
     gearing = dict(config.drivetrain.gearing)
-    gearing["left"] = gearing["left"].model_copy(update={"motors": (10, -9)})
+    gearing["right"] = gearing["right"].model_copy(update={"motors": (8, -7, 10)})
     sensors = tuple(
-        s.model_copy(update={"port": {1: 8, 8: 1}[s.port]})
-        if s.type == "distance" and s.port in (1, 8)
+        s.model_copy(update={"port": {3: 5, 5: 3}[s.port]})
+        if s.type == "distance" and s.port in (3, 5)
         else s
         for s in config.sensors
     )
@@ -231,12 +262,34 @@ def screen_pictures(student, out: Path, failed=None) -> list[Path]:
     return made
 
 
-# --- the rest ---------------------------------------------------------------------------------
+# --- the autonomous check ---------------------------------------------------------------------
 
 
-def run_left40(real, seed: int, card: Path) -> tuple[Path, tuple[float, float, float]]:
-    """1239E's Left 40 on the real robot, logging to ``card`` (the next numbered log, as on
-    the brain's card): its log, and where it came to rest."""
+def logged_program(folder: Path) -> Path:
+    """The team's program with vexsim's logger in it, as the guide's section 8.1 adds it
+    (``vexsim logger add``, then its src/main.cpp): a copy, in ``folder``."""
+    from vexsim.bridge.logger import add_logger
+
+    project = folder / PROGRAM.name
+    if project.exists():
+        shutil.rmtree(project)
+    shutil.copytree(PROGRAM, project)
+    add_logger(project)
+    main_cpp = project / "src" / "main.cpp"
+    text = main_cpp.read_text(encoding="utf-8")
+    for line, added in LOGGER_LINES:
+        if text.count(line) != 1:
+            raise SystemExit(f"{PROGRAM.name}/src/main.cpp has changed: no one {line.strip()!r}")
+        text = text.replace(line, line + added)
+    main_cpp.write_text(text, encoding="utf-8", newline="\n")
+    return project
+
+
+def run_routine(
+    real, project: Path, seed: int, card: Path
+) -> tuple[Path, tuple[float, float, float]]:
+    """L_5P on the real robot, picked on its selector as at a match, logging to ``card`` (the
+    next numbered log, as on the brain's card): its log, and where it came to rest."""
     from vexsim.app.runspec import (
         RunSpec,
         build,
@@ -249,11 +302,11 @@ def run_left40(real, seed: int, card: Path) -> tuple[Path, tuple[float, float, f
 
     spec = RunSpec(
         robot=str(ROBOT),
-        program=str(PROJECT),
-        routine="left40",
-        field=str(FIELD),
+        program=str(project),
+        field=str(GAME_FIELD),
         mode="autonomous",
-        start=routine_start(str(PROJECT), "left40"),
+        start=routine_start(str(project), ROUTINE),
+        env={"FBLIB_AUTON": ROUTINE},
         seed=seed,
         sd=str(card),
     )
@@ -292,8 +345,8 @@ def main() -> None:
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     config = load_robot(ROBOT)
-    field = load_field(FIELD)
-    session_field = without_pieces(field)  # the plan says to clear them off
+    session_field = without_pieces(load_field(FIELD))  # the plan says to clear them off
+    game_field = load_field(GAME_FIELD)
     real = real_robot(config)
     with contextlib.ExitStack() as stack:
         if args.keep:
@@ -319,7 +372,7 @@ def main() -> None:
                             work / "card_miswired", ["device_check"])  # fmt: skip
         for path in screen_pictures(student, out, wired):
             print(f"  {path.name}")
-        print("collecting and fitting it (a few minutes)")
+        print("collecting and fitting it")
         session = Session.open(work / "sessions" / DAY)
         collect(session, card_logs(work / "card"))
         result = calibrate(config, session, session_field, workers=args.workers, say=print)
@@ -328,22 +381,23 @@ def main() -> None:
         for name in ("free_spin", "held_out", "distance"):
             shutil.copy(report.parent / f"{name}.png", out / f"report_{name}.png")
             text = text.replace(f"]({name}.png)", f"](report_{name}.png)")
-        (out / "report_example.md").write_text(text, encoding="utf-8")
-        calibrated = work / "1239e_calibrated.yaml"
-        text = ROBOT.read_text(encoding="utf-8")
-        calibrated.write_text(apply_changes(text, writes, DAY, DAY), encoding="utf-8")
-        print("the autonomous check: Left 40, twice on the real robot")
+        (out / "report_example.md").write_text(text, encoding="utf-8", newline="\n")
+        calibrated = work / "1239e_six_bar_cad.yaml"
+        text = apply_changes(ROBOT.read_text(encoding="utf-8"), writes, DAY, DAY)
+        calibrated.write_text(text, encoding="utf-8", newline="\n")
+        print(f"the autonomous check: {ROUTINE}, twice on the real robot")
+        project = logged_program(work)
         logs, ends = [], []
-        for seed in (1, 3):
-            log, end = run_left40(real, seed, work / "auton_card")
+        for seed in (3, 4):  # seeds the check doesn't simulate (it runs 0 to 2)
+            log, end = run_routine(real, project, seed, work / "auton_card")
             logs.append(log)
-            ends.append(tape_marks(config, field, end))
+            ends.append(tape_marks(config, game_field, end))
             print(f"  {log.name} ended at {end[0]:.2f}, {end[1]:.2f}, {end[2]:.1f} deg: {ends[-1]}")
-        check = check_auton(calibrated, FIELD, PROJECT, logs, ends,
-                            marks=load_marks(max_distance_in=2.0, max_heading_deg=4.0),
+        check = check_auton(calibrated, GAME_FIELD, project, logs, ends,
+                            marks=load_marks(max_distance_in=2.0, max_heading_deg=2.0),
                             workers=min(args.workers, 3), say=print)  # fmt: skip
         folder = work / "check"
-        write_report(check, config, field, folder)
+        write_report(check, config, game_field, folder)
         for name in ("paths", "apart"):
             shutil.copy(folder / f"{name}.png", out / f"check_{name}.png")
         print(f"  {'passes' if check.passed else 'fails'}: {check.failures}")
