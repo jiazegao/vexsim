@@ -158,7 +158,7 @@ class Shape:
         past = self._normals @ p - self._offsets  # how far past each edge's line
         k = int(np.argmax(past))
         if past[k] <= 0.0:  # inside: the nearest edge
-            return float(past[k]), self._normals[k], p - self._normals[k] * past[k]
+            return float(past[k]), self._normals[k].copy(), p - self._normals[k] * past[k]
         corners, edges = self._corners, self._edges
         t = np.einsum("ij,ij->i", p - corners, edges) / np.einsum("ij,ij->i", edges, edges)
         nearest = corners + edges * np.clip(t, 0.0, 1.0)[:, None]
@@ -347,6 +347,9 @@ class Arena:
             if not any(solid_ones[j].covers(solid_ones[k]) for j in kept):
                 kept.append(k)
         self.solid = [solid_ones[k] for k in sorted(kept)]  # what robots and pieces hit
+        # (the circle around each, to find those within reach of a robot all at once)
+        self._solid_centers = np.array([o.center for o in self.solid], dtype=float).reshape(-1, 2)
+        self._solid_radii = np.array([o.radius for o in self.solid], dtype=float)
         self._room.clear()  # (what's in reach of each robot changed)
 
     def seen(self, height: float | None) -> _Seen:
@@ -420,23 +423,36 @@ class Arena:
         if robot.outline is None:  # a footprint's circle is about its own center
             footprint = _footprint(robot)
             reach = footprint.radius + math.dist(footprint.center, cg)
-        room = min(math.dist(s.center, cg) - s.radius for s in self.solid) - reach - ROOM_SLACK_M
+        gaps = self._gaps(cg) - self._solid_radii
+        room = float(gaps.min()) - reach - ROOM_SLACK_M
         if room > 0.0:
             self._room[robot] = (float(cg[0]), float(cg[1]), room)
         else:
             self._room.pop(robot, None)
 
+    def _gaps(self, point) -> np.ndarray:
+        """How far each solid obstacle's center is from ``point``."""
+        centers = self._solid_centers
+        return np.hypot(centers[:, 0] - point[0], centers[:, 1] - point[1])
+
+    def _within(self, center, radius: float) -> list[Shape]:
+        """The solid obstacles whose circle meets the circle of ``radius`` about ``center``, in
+        the field's order: all at once, as a field of many has them."""
+        near = self._gaps(center) <= self._solid_radii + radius + 1e-12
+        return [self.solid[k] for k in np.flatnonzero(near)]
+
     def _footprint_obstacles(self, robot: Robot) -> list[tuple[np.ndarray, np.ndarray, float]]:
         """A footprint rectangle's contacts: (point, normal pushing the robot, depth)."""
         footprint = _footprint(robot)
         found = []
-        for shape in self.solid:
-            if math.dist(shape.center, footprint.center) > shape.radius + footprint.radius:
-                continue
+        for shape in self._within(footprint.center, footprint.radius):
             if shape.circle:
                 distance, normal, point = footprint.signed_distance(shape.center)
                 if distance < shape.half[0]:
                     found.append((point, -normal, shape.half[0] - distance))
+                continue
+            if shape.polygon:
+                found += _polygon_footprint(shape, footprint)
                 continue
             for corner in footprint.corners():
                 distance, normal, _ = shape.signed_distance(corner)
@@ -457,9 +473,7 @@ class Arena:
         rotate = np.array([[c, s], [-s, c]])  # body frame (from the CG) @ rotate: field frame
         corners = None
         found = []
-        for shape in self.solid:
-            if math.dist(shape.center, cg) > shape.radius + robot.footprint_radius:
-                continue
+        for shape in self._within(cg, robot.footprint_radius):
             if shape.circle:
                 local = (shape.center - cg) @ rotate.T
                 for _, depth, normal, point in outline.discs(local, shape.half[0]):
@@ -467,7 +481,7 @@ class Arena:
                 continue
             if corners is None:
                 corners = cg + outline.corners @ rotate
-            for corner in corners:
+            for corner in corners[_maybe_inside(shape, corners)] if shape.polygon else corners:
                 distance, normal, _ = shape.signed_distance(corner)
                 if distance < 0:
                     found.append((corner, normal, -distance))
@@ -837,6 +851,37 @@ def _polygon_rays(shape: Shape, ox: float, oy: float, dx, dy) -> tuple[np.ndarra
     missed = (parallel & (inside[None, :] < 0)).any(axis=1) | (enter > leave) | (leave < 0)
     t = np.where(missed, np.inf, np.maximum(enter, 0.0))
     return t, np.abs(facing[rows, k])
+
+
+def _maybe_inside(polygon: Shape, points: np.ndarray) -> np.ndarray:
+    """Which of ``points`` (n, 2) may be inside a convex polygon: all of them at once, a little
+    loosely, so that the exact test (``signed_distance``) need only look at those."""
+    return (points @ polygon._normals.T - polygon._offsets).max(axis=1) < 1e-9
+
+
+def _polygon_footprint(polygon: Shape, footprint: Shape) -> list[tuple]:
+    """A footprint rectangle's contacts with a convex polygon, as with a rectangle: its corners
+    inside the polygon, and the polygon's inside it. A goal's polygon has 16 corners, so they're
+    tested all at once first, and exactly only where that finds one inside or on the edge: the
+    same contacts, in the same order, for a fraction of the time."""
+    if footprint.signed_distance(polygon.center)[0] > polygon.radius:
+        return []  # (the circle around the polygon doesn't reach the footprint)
+    found = []
+    corners = footprint.corners()
+    for corner in corners[_maybe_inside(polygon, corners)]:
+        distance, normal, _ = polygon.signed_distance(corner)
+        if distance < 0:
+            found.append((corner, normal, -distance))
+    c, s = math.cos(footprint.heading), math.sin(footprint.heading)
+    offset = polygon.corners() - footprint.center
+    along, across = offset @ np.array([c, s]), offset @ np.array([-s, c])
+    hx, hy = footprint.half
+    maybe = (np.abs(along) <= hx + 1e-9) & (np.abs(across) <= hy + 1e-9)
+    for corner in polygon.corners()[maybe]:
+        distance, normal, _ = footprint.signed_distance(corner)
+        if distance < 0:
+            found.append((corner, -normal, -distance))
+    return found
 
 
 def _no_pieces() -> Pieces:
