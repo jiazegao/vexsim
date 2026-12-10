@@ -629,7 +629,7 @@ void autonomous() {
   left40();
   vexsim_log::stop();
   ```
-- End the routine's log with `vexsim_log::stop()`, as above. On the robot the log saves itself when autonomous ends, but vexsim's simulated runs end as `autonomous()` returns, and save the log only with `stop()`: without their logs, the check compares where the runs ended, and nothing through the run.
+- End the routine's log with `vexsim_log::stop()`, as above, so it ends with the routine on the robot as in vexsim. Without it, the log saves itself when autonomous ends: on the robot when the period does, and in vexsim's simulated runs as the run does (they end as `autonomous()` returns).
 - The log goes to the card as `vexsim_0001_l_5p.csv`, the number going up each run.
 - Then build and upload the competition program to its usual slot, as you always do.
 

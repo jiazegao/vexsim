@@ -433,11 +433,13 @@ class Simulation:
         for at, side in zip(moments, sides, strict=True):
             self.world.after(round(float(at) * 1000), lambda w, side=side: shove(w, float(side)))
 
-    def close(self) -> None:
-        """Stop a native program's host process (Python programs need nothing)."""
+    def close(self, *, at_stop: bool = True) -> None:
+        """Stop a native program's host process, its run over (Python programs need nothing):
+        what its code does then, such as saving a log still running, is the console's last.
+        ``at_stop`` False: it does nothing then, for a run that keeps nothing of the program."""
         close = getattr(self.program, "close", None)
         if self.native and close is not None:
-            close()
+            close(at_stop=at_stop)
 
     def log(self, text: str) -> None:
         line = f"[{self.world.time:7.2f}] {text}"

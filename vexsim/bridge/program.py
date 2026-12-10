@@ -247,9 +247,15 @@ class CppProgram:
             )
             self.routine_ran = True  # said once
 
-    def close(self) -> None:
+    def close(self, *, at_stop: bool = True) -> None:
+        """Stop the program, its run over: what its code printed as it stopped (vexsim's
+        logger, saving a log still running) goes to the console, as the run's last lines.
+        ``at_stop`` False: nothing runs as it stops (``RobotHost.close``)."""
         if self.host is not None:
-            self.host.close()
+            said = self.host.close(at_stop=at_stop)
+            if self.sim is not None:
+                for text in said:
+                    self.sim.log(text)
         if self._route_file is not None:
             self._route_file.unlink(missing_ok=True)
             self._route_file = None

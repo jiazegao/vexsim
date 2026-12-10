@@ -195,13 +195,17 @@ def test_sweeps_round_trip_through_sweeps_yaml(tmp_path):
 
 def test_the_six_bars_evaluation_is_saved_as_a_sweep():
     """The repository's sweep: team 1239E's six-bar program on FBLib, each of its saved runs
-    with RCL and MCL and with odometry alone, on the robot as its CAD has it."""
+    with RCL and MCL and with odometry alone, on the robot as its CAD has it (as it plays a
+    match, lift motor 20 unplugged, but in Skills)."""
     sweeps = {s.name: s for s in read_sweeps(ROOT)}
     configurations = read_configurations(ROOT)
     trials = expand(sweeps["1239E six-bar on FBLib: RCL + MCL vs odometry"], configurations)
     assert len(trials) == 4 * 2 * 6  # every saved routine, both localizations, 6 seeds
     assert {t.spec.program for t in trials} == {"examples/pros_projects/1239e_six_bar_fblib"}
-    assert {t.spec.robot for t in trials} == {"examples/robots/1239e_six_bar_cad.yaml"}
+    skills = {t.spec.robot for t in trials if t.spec.routine == "skills"}
+    assert skills == {"examples/robots/1239e_six_bar_cad.yaml"}
+    matches = {t.spec.robot for t in trials if t.spec.routine != "skills"}
+    assert matches == {"examples/robots/1239e_six_bar_cad_match.yaml"}
     assert {t.variation["FBLIB_TRACKING"] for t in trials} == {"rcl+mcl", "odom"}
     assert len({(t.run, t.seed) for t in trials}) == 4 * 6  # each run and seed, both ways
 

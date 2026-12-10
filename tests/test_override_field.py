@@ -223,7 +223,8 @@ def test_the_code_finds_every_element_it_changes():
 
 def test_the_six_bar_on_fblib_runs_on_the_override_field():
     """Its saved runs: L_5P, R_5P, L_4P_E, driver and the replay of an MCL log on the Override
-    field, Skills on its Skills twin, every one on the robot as its CAD has it."""
+    field, Skills on its Skills twin, on the robot as its CAD has it: Skills with both lift
+    motors, the others as it plays a match, with lift motor 20 unplugged."""
     from vexsim.app.launch import read_configurations
 
     saved = {c.name: c for c in read_configurations(ROOT)}
@@ -233,4 +234,6 @@ def test_the_six_bar_on_fblib_runs_on_the_override_field():
         assert six_bar[f"{fblib}: {run}"].field == "examples/fields/v5rc_override.yaml", run
     assert six_bar[f"{fblib}: Skills"].field == "examples/fields/v5rc_override_skills.yaml"
     assert len(six_bar) == 6
-    assert {c.robot for c in six_bar.values()} == {"examples/robots/1239e_six_bar_cad.yaml"}
+    robots = {name: c.robot for name, c in six_bar.items()}
+    assert robots.pop(f"{fblib}: Skills") == "examples/robots/1239e_six_bar_cad.yaml"
+    assert set(robots.values()) == {"examples/robots/1239e_six_bar_cad_match.yaml"}
