@@ -328,8 +328,7 @@ def test_left_5_pin_runs_and_fblib_localizes(left):
     for height in (1500, 2124):  # FIRST_STACK, SECOND_STACK
         assert any(abs(v - height / 7) < 5 for v in lift), height
     assert min(claw) == pytest.approx(-13, abs=0.5)  # closed against its stop
-    there = sim.arena.obstacles
-    on = {name for name, shape in sim.arena.changeable.items() if any(o is shape for o in there)}
+    on = set(sim.arena.changeable) - set(sim.arena.off_field())
     assert "scored alliance base 2" in on and "scored alliance base 0" not in on
     assert not {"pin or cup 2", "pin or cup 3"} & on and "pin or cup 0" in on
 

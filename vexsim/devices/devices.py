@@ -395,13 +395,9 @@ class DistanceDevice(Device):
             nearest, normal = hy - abs(hit[1]), np.array([0.0, 1.0])
         wall, reflect = True, 1.0
         if self.arena is not None:
-            for shape in self.arena.obstacles:
-                if (
-                    self.height is not None
-                    and shape.height is not None
-                    and shape.height <= self.height
-                ):
-                    continue  # the beam passes over it
+            # (those the beam's height meets, not those it passes over or under, and only
+            # those whose circle comes nearer the hit than the walls do)
+            for shape in self.arena.seen_near(hit, abs(nearest), self.height):
                 if shape.seen_within is not None and mm / 1000.0 > shape.seen_within:
                     continue  # too far to be seen
                 gap, out, _ = shape.signed_distance(hit)

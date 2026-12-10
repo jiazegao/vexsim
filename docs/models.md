@@ -322,10 +322,10 @@ The impulses act on the body. The wheels follow through tire friction over the n
 
 ## Game elements: `vexsim/physics/arena.py`
 A field config can list elements ([conventions.md](conventions.md#field-elements)):
-- **Obstacles** are fixed rectangles and circles: goals, barriers.
+- **Obstacles** are fixed rectangles, circles and convex polygons: goals, barriers, loaders. Each is a band between its `bottom_in` (0: the floor) and its `height_in`, so a real object is a few of them: a goal's base and its tiers, a loader's tube above its open bottom, a cup with a pin standing in it.
 - **Pieces** are discs that slide on the tiles: balls, rings and cylinders, by their outer diameter. Each has a mass, a ground friction coefficient and a restitution.
 
-**The robot and obstacles.** The footprint collides with obstacles as with the walls, using the same impulses (`field.wall_restitution`, `field.wall_friction`). A contact is any of:
+**The robot and obstacles.** The footprint collides with obstacles as with the walls, using the same impulses (`field.wall_restitution`, `field.wall_friction`). Collisions are in plan: every solid obstacle counts, whatever its bottom and top. A polygon collides as a rectangle does, by its corners and edges (a rectangle is the polygon of its four corners, and the tests hold the two to the same run). An obstacle that lies inside another in plan (a goal's upper tiers, inside its base) is left out of the robot's and the pieces' checks: nothing reaches it without reaching the outer one first, so a field of tiers runs exactly as one of the bases alone. A contact is any of:
 - a footprint corner inside an obstacle;
 - an obstacle corner inside the footprint;
 - the footprint's nearest point to a circle.
@@ -351,7 +351,9 @@ Pieces don't spin. Robots can't drive over or pick them up: intakes and scoring 
 
 **Other robots.** There are none, but a field's obstacles can stand in for parked ones (`examples/fields/1239e_six_bar_match.yaml` parks the MCL review's three, 15 in across, where 1239E's left route keeps clear of them), and its `pushes` shove yours: `count` times, at moments drawn from the stream `field.pushes`, the robot moves `distance_in` sideways at once and keeps going, so its wheels, tracking wheels and IMU feel nothing and only its sensors can tell (phase 25.10, the review's 4 in shoves; `Simulation.pushes` lists them as they came).
 
-**Sensors.** Distance sensors see obstacles and pieces, those with a `seen_within_in` only that close (phase 25.6: on 1239E's bench a wall stack's cups read at 12 in and were lost at 24, where a pin in the middle cup still read). An obstacle that `changes` can be taken off the field or put back by the robot code (`vexsim::set_element`), as when it picks a pin up or scores a base; one that isn't `present` at the start comes on when the code says. An obstacle with a `height_in` is seen only by distance sensors whose beam (`height_in` in the robot config) is lower than its top; a sensor without a height, or an obstacle without one, sees or blocks everything. A GPS camera's view of the code strip is blocked by obstacles, not by pieces.
+**Sensors.** Distance sensors see obstacles and pieces, those with a `seen_within_in` only that close (phase 25.6: on 1239E's bench a wall stack's cups read at 12 in and were lost at 24, where a pin in the middle cup still read). An obstacle that `changes` can be taken off the field or put back by the robot code (`vexsim::set_element`), as when it picks a pin up or scores a base; one that isn't `present` at the start comes on when the code says. The code changes every obstacle of the name it gives at once, so a cup and the pin in it, or a cluster of pins, leave together. An obstacle is seen only by distance sensors whose beam (`height_in` in the robot config) is at or above its bottom and below its top (`height_in`): a beam passes under a raised part and over a low one. A sensor without a height sees every obstacle; an obstacle without a height is as tall as any beam. A GPS camera's view of the code strip is blocked by obstacles, not by pieces.
+
+**What a real field costs.** A real field is a few hundred such bands. The obstacles a beam's height meets are kept for each height a sensor has, with the circle around each, until the code changes the field; each ray (or a cone's rays at once) is tested against the circles first, all at once, and exactly only against those it meets before the walls. The readings are the same, to the last bit, as testing every obstacle (`tests/test_field_shapes.py`), and the six-bar's runs on its old field are a tenth faster than before this was kept. The robot's contacts are found the same way: the solid obstacles whose circle reaches the robot's, all at once, and for a polygon (a goal's has 16 corners) the corners inside, all at once, before the exact test of those.
 
 **What the tests check** (`tests/test_elements.py`):
 - the robot stops flush at a barrier and squares up, at a round goal, and against a corner
@@ -360,6 +362,13 @@ Pieces don't spin. Robots can't drive over or pick them up: intakes and scoring 
 - a field whose pieces are out of reach drives exactly like an empty one
 - distance sensors see obstacles and pieces, and obstacles block the GPS
 - a low element blocks only the beams below its top; robots and pieces pass over elements that aren't solid
+
+And `tests/test_field_shapes.py`:
+- a polygon measures distances and rays as the rectangle of its corners, and stops the robot as that rectangle does, the footprint and a `body.shape` alike; met off center, the robot swings round it and stays outside it
+- a beam passes under a raised part and over a low one; a cone meets a polygon's edge at its angle
+- tested only against what it can meet, a ray reads exactly what it would of every obstacle
+- the robot code takes every part of a name away and puts it back; the frames name it once
+- only the outer of parts inside each other is hit, and a run on a goal of tiers is the run on its base
 
 ## Sensors: `vexsim/devices/`
 **Timing and units**

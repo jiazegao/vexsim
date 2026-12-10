@@ -52,6 +52,10 @@ class CircleObstacle(_Message):
     radius: float
     color: str | None
     solid: bool  # False: robots drive over it, only sensors see it
+    # its top above the floor (None: taller than any sensor) and its bottom: the page draws
+    # taller ones over lower ones, as the field looks from above (left out: a scene made before)
+    height: float | None = None
+    bottom: float = 0.0
 
 
 class PolygonObstacle(_Message):
@@ -60,6 +64,8 @@ class PolygonObstacle(_Message):
     points: list[tuple[float, float]]
     color: str | None
     solid: bool
+    height: float | None = None  # as a circle's
+    bottom: float = 0.0
 
 
 class PieceStyle(_Message):

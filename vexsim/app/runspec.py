@@ -563,8 +563,9 @@ WALLS = "the walls"
 def start_blocked(
     config: RobotConfig, field: FieldConfig | None, start: tuple[float, float, float]
 ) -> list[str]:
-    """What the robot would start on top of: solid field elements its footprint overlaps,
-    and the walls if it sticks out past them. The physics can't untangle that well."""
+    """What the robot would start on top of: solid field elements its footprint overlaps
+    (each name once, of an element of several parts), and the walls if it sticks out past
+    them. The physics can't untangle that well."""
     import math
 
     from vexsim.physics.arena import Arena
@@ -587,7 +588,7 @@ def start_blocked(
         for shape in Arena.of(field, resolve_params(config.overrides).field).obstacles:
             if shape.solid and _overlaps(corners, (x, y, heading, length, width), shape):
                 blocked.append(shape.name)
-    return blocked
+    return list(dict.fromkeys(blocked))
 
 
 def _shape_blocked(
@@ -595,6 +596,8 @@ def _shape_blocked(
 ) -> list[str]:
     """``start_blocked`` for a robot with a ``body.shape``: in its own frame, meters."""
     import math
+
+    import numpy as np
 
     from vexsim.geometry import Polygon
     from vexsim.physics.arena import Arena
@@ -621,6 +624,13 @@ def _shape_blocked(
             center = (c * dx + s * dy, -s * dx + c * dy)
             if shape.circle:
                 inside = outline.signed_distance(center)[0] < shape.half[0] - tolerance
+            elif shape.polygon:  # its corners in the robot's frame, each moved in a little
+                rel = shape.corners() - (x, y)
+                local = rel @ np.array([[c, -s], [s, c]])
+                middle = local.mean(axis=0)
+                away = np.hypot(*(local - middle).T)
+                shrunk = middle + (local - middle) * np.maximum(1 - tolerance / away, 0)[:, None]
+                inside = outline.overlaps(Polygon.of(shrunk.tolist()))
             else:
                 half = (shape.half[0] - tolerance, shape.half[1] - tolerance)
                 inside = min(half) > 0 and outline.overlaps(
@@ -628,7 +638,7 @@ def _shape_blocked(
                 )
             if inside:
                 blocked.append(shape.name)
-    return blocked
+    return list(dict.fromkeys(blocked))
 
 
 def _overlaps(corners, box, shape, tolerance: float = 1e-4) -> bool:
@@ -644,7 +654,13 @@ def _overlaps(corners, box, shape, tolerance: float = 1e-4) -> bool:
         nearest = math.hypot(u - max(-half_x, min(half_x, u)), v - max(-half_y, min(half_y, v)))
         return nearest < shape.half[0] - tolerance
     other = [tuple(p) for p in shape.corners()]
-    for angle in (heading, heading + math.pi / 2, shape.heading, shape.heading + math.pi / 2):
+    angles = [heading, heading + math.pi / 2]
+    if shape.polygon:  # (each of its edges' directions; a rectangle's are its two)
+        edges = zip(other, other[1:] + other[:1], strict=True)
+        angles += [math.atan2(b[1] - a[1], b[0] - a[0]) for a, b in edges]
+    else:
+        angles += [shape.heading, shape.heading + math.pi / 2]
+    for angle in angles:
         axis = (math.cos(angle), math.sin(angle))  # separating axis test
         a = [px * axis[0] + py * axis[1] for px, py in corners]
         b = [px * axis[0] + py * axis[1] for px, py in other]

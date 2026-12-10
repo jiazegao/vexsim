@@ -186,6 +186,8 @@ def element_distance(obstacle: ObstacleConfig, points: np.ndarray) -> np.ndarray
     dx, dy = points[..., 0] - obstacle.pos_in[0], points[..., 1] - obstacle.pos_in[1]
     if obstacle.shape == "circle":
         return np.hypot(dx, dy) - obstacle.diameter_in / 2
+    if obstacle.shape == "polygon":
+        return _polygon_distance(obstacle.corners_in(), points)
     h = math.radians(obstacle.heading_deg)
     c, s = math.cos(h), math.sin(h)
     along = np.abs(dx * c + dy * s) - obstacle.size_in[0] / 2
@@ -201,7 +203,8 @@ def ray_lengths(
     heights: np.ndarray | None = None,
 ) -> np.ndarray:
     """How far (in) rays go to the first wall or element they meet, as ``Arena.ray`` has it
-    (pieces left out): a ray ``heights`` in above the floor passes over elements no taller.
+    (pieces left out): a ray ``heights`` in above the floor passes over elements no taller,
+    and under those that start above it.
     Origins (n, 2) inside the walls, angles (n,) in radians, counter-clockwise from +x."""
     hx, hy = field.size_in[0] / 2, field.size_in[1] / 2
     ox, oy = origins[:, 0], origins[:, 1]
@@ -212,11 +215,29 @@ def ray_lengths(
     best = np.minimum(tx, ty)
     for obstacle in field.obstacles:
         seen = np.ones(len(ox), dtype=bool)
-        if heights is not None and obstacle.height_in is not None:
-            seen = ~(obstacle.height_in <= heights)
+        if heights is not None:  # (passing over it, or under it)
+            if obstacle.height_in is not None:
+                seen = ~(obstacle.height_in <= heights)
+            seen &= obstacle.bottom_in <= heights
         t = _ray_into(obstacle, ox, oy, dx, dy)
         best = np.where(seen & (t < best), t, best)
     return best
+
+
+def _polygon_distance(corners: list[tuple[float, float]], points: np.ndarray) -> np.ndarray:
+    """How far points (..., 2) are from a convex polygon's edge (its corners counter-clockwise);
+    negative inside it."""
+    x, y = points[..., 0], points[..., 1]
+    past, nearest = None, None
+    for (ax, ay), (bx, by) in zip(corners, corners[1:] + corners[:1], strict=True):
+        ex, ey = bx - ax, by - ay
+        length = math.hypot(ex, ey)
+        out = ((x - ax) * ey - (y - ay) * ex) / length  # past this edge's line
+        t = np.clip(((x - ax) * ex + (y - ay) * ey) / (length * length), 0.0, 1.0)
+        gap = np.hypot(x - ax - t * ex, y - ay - t * ey)
+        past = out if past is None else np.maximum(past, out)
+        nearest = gap if nearest is None else np.minimum(nearest, gap)
+    return np.where(past <= 0, past, nearest)
 
 
 def _ray_into(obstacle: ObstacleConfig, ox, oy, dx, dy) -> np.ndarray:
@@ -227,6 +248,21 @@ def _ray_into(obstacle: ObstacleConfig, ox, oy, dx, dy) -> np.ndarray:
         disc = b * b - (px * px + py * py - r * r)
         t = -b - np.sqrt(np.maximum(disc, 0.0))
         return np.where((disc >= 0) & (t >= 0), t, np.inf)
+    if obstacle.shape == "polygon":  # its edges' lines: entered across each, or left
+        corners = obstacle.corners_in()
+        near, far = np.full(len(ox), -np.inf), np.full(len(ox), np.inf)
+        for (ax, ay), (bx, by) in zip(corners, corners[1:] + corners[:1], strict=True):
+            length = math.hypot(bx - ax, by - ay)
+            nx, ny = (by - ay) / length, -(bx - ax) / length  # outward
+            inside = (ax - ox) * nx + (ay - oy) * ny  # >= 0: on its inner side
+            facing = dx * nx + dy * ny
+            flat = np.abs(facing) < 1e-12
+            with np.errstate(divide="ignore", invalid="ignore"):
+                t = inside / facing
+            near = np.where(~flat & (facing < 0), np.maximum(near, t), near)
+            far = np.where(~flat & (facing > 0), np.minimum(far, t), far)
+            far = np.where(flat & (inside < 0), -np.inf, far)
+        return np.where((near <= far) & (far >= 0), np.maximum(near, 0.0), np.inf)
     h = math.radians(obstacle.heading_deg)
     c, s = math.cos(h), math.sin(h)
     near = np.full(len(ox), -np.inf)
@@ -1043,13 +1079,17 @@ def draw_field(ax, field: FieldConfig) -> None:
     """The field on a matplotlib axis: its walls (named), and its elements in their colors;
     the axis fits it, inches from the center, square."""
     from matplotlib.patches import Circle, Rectangle
+    from matplotlib.patches import Polygon as MplPolygon
 
     hx, hy = field.size_in[0] / 2, field.size_in[1] / 2
     ax.add_patch(Rectangle((-hx, -hy), 2 * hx, 2 * hy, fill=False, lw=2, ec="#333333"))
-    for obstacle in field.obstacles:
+    tall = math.inf  # (lower ones first: taller ones over them, as seen from above)
+    for obstacle in sorted(field.obstacles, key=lambda o: o.height_in or tall):
         style = {"fc": obstacle.color or "#8a8a8a", "ec": "#333333", "lw": 0.8, "zorder": 2}
         if obstacle.shape == "circle":
             patch = Circle(obstacle.pos_in, obstacle.diameter_in / 2, **style)
+        elif obstacle.shape == "polygon":
+            patch = MplPolygon(obstacle.corners_in(), closed=True, **style)
         else:
             length, width = obstacle.size_in
             corner = (obstacle.pos_in[0] - length / 2, obstacle.pos_in[1] - width / 2)

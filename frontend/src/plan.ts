@@ -6,7 +6,7 @@ import { configPoints, partPoints } from "./body";
 import type { Part } from "./configdoc";
 import type { ShapePart } from "./design";
 import { handlesOf } from "./design";
-import { drawField } from "./draw";
+import { drawField, elementStyle, fromAbove } from "./draw";
 import type { Palette } from "./palette";
 import { withAlpha } from "./palette";
 import type { FieldConfig, RobotConfig } from "./protocol";
@@ -332,24 +332,31 @@ function drawCg(ctx: CanvasRenderingContext2D, view: View, colors: Palette, part
 function drawFieldPlan(ctx: CanvasRenderingContext2D, view: View, colors: Palette, field: FieldConfig, picture: PlanPicture): void {
   drawField(ctx, view, colors, field.size_in ?? [144, 144]);
   const elements = field.elements ?? [];
-  for (const part of picture.parts) {
+  const placed = picture.parts.flatMap((part) => {
     const element = elements[Number(/\[(\d+)\]/.exec(part.path)?.[1] ?? -1)];
-    if (!element) continue;
+    // (pieces over the obstacles, as on a run's field; obstacles lower ones first, as seen from above)
+    return element ? [{ part, element, height: element.type === "piece" ? Infinity : element.height_in }] : [];
+  });
+  const pieces = placed.filter(({ element }) => element.type === "piece");
+  for (const { part, element } of [...fromAbove(placed.filter(({ element }) => element.type === "obstacle")), ...pieces]) {
     const state = partState(part, picture);
     const color = element.color ?? (element.type === "piece" ? colors.piece : colors.obstacle);
     if (element.type === "obstacle" && element.shape === "rect") {
       const [length, width] = element.size_in ?? [1, 1];
       polygon(ctx, view, rotated(part, [[length / 2, width / 2], [length / 2, -width / 2], [-length / 2, -width / 2], [-length / 2, width / 2]]));
+    } else if (element.type === "obstacle" && element.shape === "polygon") {
+      polygon(ctx, view, rotated(part, element.points_in ?? []));
     } else {
       const [sx, sy] = toScreen(view, part.x, part.y);
       ctx.beginPath();
       ctx.arc(sx, sy, Math.max(1.5, (part.size / 2) * view.scale), 0, 2 * Math.PI);
     }
     const solid = element.type === "piece" || element.solid !== false;
-    ctx.fillStyle = withAlpha(color, solid ? 0.9 : 0.3);
+    const style = elementStyle(color, solid, colors);
+    ctx.fillStyle = element.type === "piece" ? withAlpha(color, 0.9) : style.fill;
     ctx.fill();
-    if (!solid) ctx.setLineDash([4, 3]);
-    ctx.strokeStyle = outline(colors, state, element.type === "piece" ? colors.surface : color);
+    ctx.setLineDash(style.dash);
+    ctx.strokeStyle = outline(colors, state, element.type === "piece" ? colors.surface : style.edge);
     ctx.lineWidth = state.error || state.warning || state.hovered ? 2.5 : 1.5;
     ctx.stroke();
     ctx.setLineDash([]);

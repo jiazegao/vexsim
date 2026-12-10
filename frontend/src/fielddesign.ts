@@ -1,16 +1,18 @@
 // A field config's Design view: what its forms write into the field (vexsim/config/field.py).
 // New elements, named and put where there's room for them; an obstacle's shape changed; the
-// rules a field's obstacles keep (a rectangle has a size and a circle a diameter; one that isn't
-// there at the start changes; one that changes has a name of its own); and a value at its
-// default, which is written by leaving its key out. As a robot's do (design.ts), the edits go
-// through the server, which writes them into the YAML in place (vexsim/app/yamledit.py).
+// rules a field's obstacles keep (a rectangle has a size, a circle a diameter and a polygon its
+// corners; one that isn't there at the start changes; the obstacles of a name the code changes
+// all change, and start alike); and a value at its default, which is written by leaving its key
+// out. As a robot's do (design.ts), the edits go through the server, which writes them into the
+// YAML in place (vexsim/app/yamledit.py).
 
 import { elementName } from "./configdoc";
 import { shown } from "./design";
 import type { ConfigEdit, FieldConfig, ObstacleConfig, PieceConfig, PushesConfig } from "./protocol";
 
 export type Element = ObstacleConfig | PieceConfig;
-export type NewKind = "rect" | "circle" | "piece";
+export type NewKind = "rect" | "circle" | "polygon" | "piece";
+type Outline = ObstacleConfig["shape"];
 
 const set = (location: string, value: unknown): ConfigEdit => ({ location, op: "set", value });
 const remove = (location: string): ConfigEdit => ({ location, op: "remove" });
@@ -21,6 +23,7 @@ export const DEFAULTS = {
   name: "V5RC field (empty)",
   size_in: [144, 144] as [number, number],
   heading_deg: 0,
+  bottom_in: 0,
   solid: true,
   present: true,
   changes: false,
@@ -51,6 +54,7 @@ export const RULES = {
   diameter: { above: 0 },
   heading: { fallback: DEFAULTS.heading_deg },
   height: { above: 0, fallback: null },
+  bottom: { least: 0, fallback: DEFAULTS.bottom_in },
   seen: { above: 0, fallback: null },
   reflectivity: { above: 0, fallback: DEFAULTS.reflectivity },
   mass: { above: 0 },
@@ -121,15 +125,36 @@ export function elementLabel(field: FieldConfig, index: number): string {
   return elementName(field, index);
 }
 
-/** An element in a few words: "rectangle 48 × 3 in at 0, 0", "piece ⌀ 7 in, 0.25 kg at -24, 24". */
+/** An element in a few words: "rectangle 48 × 3 in at 0, 0", "polygon of 8 corners, 6.4 in
+ * across at 0, 0", "piece ⌀ 7 in, 0.25 kg at -24, 24". */
 export function describeElement(element: Element): string {
   const at = `at ${shown(element.pos_in[0])}, ${shown(element.pos_in[1])}`;
   if (element.type === "piece") return `piece ⌀ ${shown(element.diameter_in)} in, ${shown(element.mass_kg)} kg ${at}`;
   const away = element.present === false ? ", away at the start" : "";
-  if (element.shape === "circle") return `circle ⌀ ${shown(element.diameter_in)} in ${at}${away}`;
-  const [length, width] = element.size_in ?? [0, 0];
+  const raised = element.bottom_in ? `, ${shown(element.bottom_in)} in up` : "";
+  if (element.shape === "circle") return `circle ⌀ ${shown(element.diameter_in)} in ${at}${raised}${away}`;
   const turned = element.heading_deg ? `, turned ${shown(element.heading_deg)}°` : "";
-  return `rectangle ${shown(length)} × ${shown(width)} in ${at}${turned}${away}`;
+  if (element.shape === "polygon") {
+    const points = element.points_in ?? [];
+    const across = 2 * Math.max(0, ...points.map(([x, y]) => Math.hypot(x, y)));
+    return `polygon of ${points.length} corners, ${shown(Number(across.toFixed(2)))} in across ${at}${turned}${raised}${away}`;
+  }
+  const [length, width] = element.size_in ?? [0, 0];
+  return `rectangle ${shown(length)} × ${shown(width)} in ${at}${turned}${raised}${away}`;
+}
+
+/** A polygon's corners on the field (its points_in turned by its heading about its center),
+ * counter-clockwise, as field.py's `corners_in`. */
+export function cornersOf(element: ObstacleConfig): [number, number][] {
+  const h = ((element.heading_deg ?? 0) * Math.PI) / 180;
+  const [c, s] = [Math.cos(h), Math.sin(h)];
+  const points = (element.points_in ?? []).map(([x, y]): [number, number] => [element.pos_in[0] + c * x - s * y, element.pos_in[1] + s * x + c * y]);
+  let area = 0;
+  points.forEach(([x0, y0], i) => {
+    const [x1, y1] = points[(i + 1) % points.length];
+    area += x0 * y1 - x1 * y0;
+  });
+  return area < 0 ? points.reverse() : points;
 }
 
 /** How far a point is from an element's edge, inches (negative inside it), as field.py's
@@ -138,6 +163,20 @@ export function distanceTo(element: Element, point: [number, number]): number {
   const dx = point[0] - element.pos_in[0];
   const dy = point[1] - element.pos_in[1];
   if (element.type === "piece" || element.shape === "circle") return Math.hypot(dx, dy) - (element.diameter_in ?? 0) / 2;
+  if (element.shape === "polygon") {
+    const corners = cornersOf(element);
+    let past = -Infinity;
+    let nearest = Infinity;
+    corners.forEach(([ax, ay], k) => {
+      const [bx, by] = corners[(k + 1) % corners.length];
+      const [ex, ey] = [bx - ax, by - ay];
+      const length = Math.hypot(ex, ey) || 1;
+      past = Math.max(past, ((point[0] - ax) * ey - (point[1] - ay) * ex) / length);
+      const t = Math.min(Math.max(((point[0] - ax) * ex + (point[1] - ay) * ey) / (length * length), 0), 1);
+      nearest = Math.min(nearest, Math.hypot(point[0] - ax - t * ex, point[1] - ay - t * ey));
+    });
+    return past <= 0 ? past : nearest;
+  }
   const [length, width] = element.size_in ?? [0, 0];
   const h = ((element.heading_deg ?? 0) * Math.PI) / 180;
   const along = Math.abs(dx * Math.cos(h) + dy * Math.sin(h)) - length / 2;
@@ -191,10 +230,21 @@ function nextName(base: string, taken: Set<string>): string {
   for (let n = 1; ; n++) if (!taken.has(`${base} ${n}`)) return `${base} ${n}`;
 }
 
+/** A new polygon's corners: a hexagon 6 in across its corners. */
+export const NEW_POLYGON: [number, number][] = [
+  [3, 0],
+  [1.5, 2.598],
+  [-1.5, 2.598],
+  [-3, 0],
+  [-1.5, -2.598],
+  [1.5, -2.598],
+];
+
 /** A new element of a kind, named, where there's room for it inside the walls (`freeSpot`): an
- * obstacle a 6 in square or a 4 in circle ("obstacle 4"); a piece like the field's last one, its
- * size, mass and color, named after it ("ball 7" after "ball 6"), or with none, a 4 in disc of
- * 0.1 kg ("piece 1"). As it's written: its type first, nothing at its default. */
+ * obstacle a 6 in square, a 4 in circle or a 6 in hexagon ("obstacle 4"); a piece like the
+ * field's last one, its size, mass and color, named after it ("ball 7" after "ball 6"), or with
+ * none, a 4 in disc of 0.1 kg ("piece 1"). As it's written: its type first, nothing at its
+ * default. */
 export function newElement(field: FieldConfig, kind: NewKind): Record<string, unknown> {
   const elements = field.elements ?? [];
   const taken = new Set([...elements.map((e) => e.name ?? ""), ...obstacleNames(elements).values()]);
@@ -208,35 +258,75 @@ export function newElement(field: FieldConfig, kind: NewKind): Record<string, un
   }
   const name = nextName("obstacle", taken);
   if (kind === "circle") return { type: "obstacle", name, shape: "circle", pos_in: freeSpot(field, 2), diameter_in: 4 };
+  if (kind === "polygon") return { type: "obstacle", name, shape: "polygon", pos_in: freeSpot(field, 3), points_in: NEW_POLYGON.map((p) => [...p]) };
   return { type: "obstacle", name, shape: "rect", pos_in: freeSpot(field, Math.hypot(6, 6) / 2), size_in: [6, 6] };
 }
 
+const SIZE_KEYS = { rect: "size_in", circle: "diameter_in", polygon: "points_in" } as const;
+
+/** What an obstacle becoming `shape` is sized by: a circle as wide as the rectangle's narrower
+ * side, or as the polygon at its nearest corner; a rectangle around the circle or the polygon
+ * (about its center); a polygon of the rectangle's corners, or an octagon in the circle. */
+function newSize(element: ObstacleConfig, shape: Outline): unknown {
+  const round = (v: number) => Number(v.toFixed(3)) + 0; // (and never -0)
+  const points = element.points_in ?? null;
+  if (shape === "circle") {
+    if (element.size_in) return Math.min(...element.size_in);
+    return points ? round(2 * Math.min(...points.map(([x, y]) => Math.hypot(x, y)))) : 4;
+  }
+  if (shape === "rect") {
+    if (element.diameter_in != null) return [element.diameter_in, element.diameter_in];
+    if (!points) return [6, 6];
+    return [round(2 * Math.max(...points.map(([x]) => Math.abs(x)))), round(2 * Math.max(...points.map(([, y]) => Math.abs(y))))];
+  }
+  if (element.size_in) {
+    const [l, w] = element.size_in.map((v) => v / 2);
+    return [
+      [l, w],
+      [-l, w],
+      [-l, -w],
+      [l, -w],
+    ];
+  }
+  if (element.diameter_in != null) {
+    const r = element.diameter_in / 2;
+    return Array.from({ length: 8 }, (_, k) => [round(r * Math.cos((k * Math.PI) / 4)), round(r * Math.sin((k * Math.PI) / 4))]);
+  }
+  return NEW_POLYGON.map((p) => [...p]);
+}
+
 /** An obstacle's shape changed: the size the new shape needs written where the old one's was
- * (a circle as wide as the rectangle's narrower side; a square around the circle), the old one
- * taken away, and a rectangle's turn with it. A size of the new shape's already there is kept. */
-export function shapeEdits(field: FieldConfig, index: number, shape: "rect" | "circle"): ConfigEdit[] {
+ * (`newSize`), the others taken away, and the turn of a circle, which has none. A size of the
+ * new shape's already there is kept. */
+export function shapeEdits(field: FieldConfig, index: number, shape: Outline): ConfigEdit[] {
   const element = (field.elements ?? [])[index];
   if (!element || element.type !== "obstacle" || element.shape === shape) return [];
   const at = `elements[${index}]`;
   const edits: ConfigEdit[] = [set(`${at}.shape`, shape)];
-  if (shape === "circle") {
-    if (element.diameter_in != null) {
-      if (element.size_in != null) edits.push(remove(`${at}.size_in`));
-    } else if (element.size_in != null) {
-      edits.push(rename(`${at}.size_in`, "diameter_in"), set(`${at}.diameter_in`, Math.min(...element.size_in)));
-    } else edits.push(set(`${at}.diameter_in`, 4));
-    if (element.heading_deg) edits.push(remove(`${at}.heading_deg`));
-  } else if (element.size_in != null) {
-    if (element.diameter_in != null) edits.push(remove(`${at}.diameter_in`));
-  } else if (element.diameter_in != null) {
-    edits.push(rename(`${at}.diameter_in`, "size_in"), set(`${at}.size_in`, [element.diameter_in, element.diameter_in]));
-  } else edits.push(set(`${at}.size_in`, [6, 6]));
+  const target = SIZE_KEYS[shape];
+  const written = Object.values(SIZE_KEYS).filter((key) => element[key] != null);
+  let kept: string | null = target;
+  if (element[target] == null) {
+    // in the old size's place, if it's written
+    const old = SIZE_KEYS[element.shape];
+    kept = written.includes(old) ? old : (written[0] ?? null);
+    if (kept) edits.push(rename(`${at}.${kept}`, target));
+    edits.push(set(`${at}.${target}`, newSize(element, shape)));
+  }
+  for (const key of written) if (key !== target && key !== kept) edits.push(remove(`${at}.${key}`));
+  if (shape === "circle" && element.heading_deg) edits.push(remove(`${at}.heading_deg`));
   return edits;
 }
 
+/** The obstacles (their places in the list) called `name` as vexsim::set_element finds them. */
+function called(elements: readonly Element[], name: string): number[] {
+  return [...obstacleNames(elements)].filter(([, other]) => other === name).map(([i]) => i);
+}
+
 /** An element's name changed (blank: none). An obstacle the robot code changes is found by its
- * name, so it keeps one of its own: a change that would leave it with none, or share it, is
- * refused (throws, saying why). */
+ * name, with every other of that name, which it takes away and puts back with it: so it keeps a
+ * name, shared with no obstacle that stays, nor with one that starts otherwise. A change that
+ * would break that is refused (throws, saying why). */
 export function nameEdits(field: FieldConfig, index: number, text: string): ConfigEdit[] {
   const elements = field.elements ?? [];
   const element = elements[index];
@@ -245,45 +335,62 @@ export function nameEdits(field: FieldConfig, index: number, text: string): Conf
   if (element.type === "obstacle") {
     const label = elementLabel(field, index);
     if (element.changes && !name) throw new Error(`The robot code changes ${label}, which it finds by its name: it needs one.`);
-    const after = obstacleNames(elements.map((e, i) => (i === index ? { ...e, name: name || null } : e)));
-    const mine = after.get(index);
-    for (const [i, other] of after) {
-      if (i === index || other !== mine) continue;
-      if (element.changes) throw new Error(`Another obstacle is called "${mine}" too: ${label} is one the robot code changes, so its name must be its own.`);
-      if ((elements[i] as ObstacleConfig).changes) throw new Error(`"${mine}" is the name of an obstacle the robot code changes (elements[${i}]): it must be that one's own.`);
+    const after = elements.map((e, i) => (i === index ? { ...e, name: name || null } : e));
+    const mine = obstacleNames(after).get(index)!;
+    for (const i of called(after, mine)) {
+      if (i === index) continue;
+      const other = elements[i] as ObstacleConfig;
+      if (element.changes && !other.changes) {
+        throw new Error(`Another obstacle is called "${mine}" too, which the robot code doesn't change: ${label} is one it changes, and the obstacles of a name it changes all change.`);
+      }
+      if (!element.changes && other.changes) {
+        throw new Error(`"${mine}" is the name of an obstacle the robot code changes (elements[${i}]): an obstacle that stays can't have it.`);
+      }
+      if (element.changes && (other.present ?? true) !== (element.present ?? true)) {
+        throw new Error(`"${mine}" is the name of obstacles the robot code changes that are ${(other.present ?? true) ? "there" : "away"} at the start: ${label} isn't, and they come and go together.`);
+      }
     }
   }
   if (!name) return element.name != null ? [remove(at)] : [];
   return name === element.name ? [] : [set(at, name)];
 }
 
-/** Whether an obstacle is there at the start. One that isn't is one the robot code puts there,
- * so it needs `changes` first (else this throws, saying so). */
+/** Whether an obstacle is there at the start, and with it every other of its name (the robot
+ * code changes them together). One that isn't is one the robot code puts there, so it needs
+ * `changes` first (else this throws, saying so). */
 export function presentEdits(field: FieldConfig, index: number, present: boolean): ConfigEdit[] {
-  const element = (field.elements ?? [])[index] as ObstacleConfig;
+  const elements = field.elements ?? [];
+  const element = elements[index] as ObstacleConfig;
   if (!present && !element.changes) {
     throw new Error(`${elementLabel(field, index)} can be away at the start only if the robot code puts it there: tick Changes first.`);
   }
-  return defaultedEdits(`elements[${index}].present`, present, element.present ?? DEFAULTS.present, DEFAULTS.present);
+  const together = element.changes ? called(elements, obstacleNames(elements).get(index)!) : [index];
+  return together.flatMap((i) => defaultedEdits(`elements[${i}].present`, present, (elements[i] as ObstacleConfig).present ?? DEFAULTS.present, DEFAULTS.present));
 }
 
-/** Whether the robot code may change an obstacle (vexsim::set_element, by its name). One it
- * changes needs a name of its own; one that isn't there at the start has to change (else this
- * throws, saying so). */
+/** Whether the robot code may change an obstacle (vexsim::set_element, by its name), and with
+ * it every other of its name: they come and go together. One it changes needs a name; one that
+ * isn't there at the start has to change (else this throws, saying so). */
 export function changesEdits(field: FieldConfig, index: number, changes: boolean): ConfigEdit[] {
   const elements = field.elements ?? [];
   const element = elements[index] as ObstacleConfig;
   const label = elementLabel(field, index);
+  const together = element.name ? called(elements, element.name) : [index];
   if (changes) {
     if (!element.name) throw new Error(`Give ${label} a name first: the robot code changes it by its name (vexsim::set_element).`);
-    const names = obstacleNames(elements);
-    if ([...names].some(([i, name]) => i !== index && name === element.name)) {
-      throw new Error(`Another obstacle is called "${element.name}" too: one the robot code changes needs a name of its own.`);
+    const present = element.present ?? DEFAULTS.present;
+    const other = together.find((i) => ((elements[i] as ObstacleConfig).present ?? DEFAULTS.present) !== present);
+    if (other !== undefined) {
+      throw new Error(`Another obstacle called "${element.name}" (elements[${other}]) is ${present ? "away" : "there"} at the start: the obstacles of a name the robot code changes come and go together, so they start alike.`);
     }
-  } else if (element.present === false) {
-    throw new Error(`${label} isn't there at the start, so the robot code must put it there: tick "At start" before unticking Changes.`);
+  } else {
+    const away = together.find((i) => (elements[i] as ObstacleConfig).present === false);
+    if (away !== undefined) {
+      const which = away === index ? label : `${elementLabel(field, away)}, of the same name,`;
+      throw new Error(`${which} isn't there at the start, so the robot code must put it there: tick "At start" before unticking Changes.`);
+    }
   }
-  return defaultedEdits(`elements[${index}].changes`, changes, element.changes ?? DEFAULTS.changes, DEFAULTS.changes);
+  return together.flatMap((i) => defaultedEdits(`elements[${i}].changes`, changes, (elements[i] as ObstacleConfig).changes ?? DEFAULTS.changes, DEFAULTS.changes));
 }
 
 /** A color as the color box shows it: "#rrggbb" (lower case; "#abc" doubled), or null for none

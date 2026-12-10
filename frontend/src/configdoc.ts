@@ -100,7 +100,8 @@ export function elementName(field: FieldConfig, index: number): string {
   return `${element.type} ${elements.slice(0, index).filter((e) => e.type === element.type).length}`;
 }
 
-/** The elements of a field: obstacles (rects turn) and pieces. */
+/** The elements of a field: obstacles (rects and polygons turn, about their centers) and
+ * pieces. A polygon's corners are written from its center, so a drag moves them with it. */
 export function fieldParts(field: FieldConfig): Part[] {
   return (field.elements ?? []).map((element, i) => {
     const path = `elements[${i}]`;
@@ -120,8 +121,10 @@ export function fieldParts(field: FieldConfig): Part[] {
         size: element.diameter_in,
       };
     }
-    const rect = element.shape === "rect";
+    const turns = element.shape === "rect" || element.shape === "polygon";
     const [length, width] = element.size_in ?? [0, 0];
+    const reach = Math.max(0, ...(element.points_in ?? []).map(([x, y]) => Math.hypot(x, y)));
+    const size = element.shape === "rect" ? Math.max(length, width) : element.shape === "polygon" ? 2 * reach : (element.diameter_in ?? 1);
     return {
       path,
       place: path,
@@ -129,11 +132,11 @@ export function fieldParts(field: FieldConfig): Part[] {
       label: name,
       x: element.pos_in[0],
       y: element.pos_in[1],
-      heading: rect ? (element.heading_deg ?? 0) : null,
+      heading: turns ? (element.heading_deg ?? 0) : null,
       positionKey: "pos_in",
-      headingKey: rect ? "heading_deg" : null,
+      headingKey: turns ? "heading_deg" : null,
       extra: [],
-      size: rect ? Math.max(length, width) : (element.diameter_in ?? 1),
+      size,
     };
   });
 }

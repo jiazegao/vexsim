@@ -377,6 +377,7 @@ elements:
   - {type: obstacle, name: barrier, shape: rect, pos_in: [0, 0], size_in: [48, 3], heading_deg: 0}
   - {type: obstacle, name: goal, shape: circle, pos_in: [-48, 48], diameter_in: 10, color: "#d33f49"}
   - {type: obstacle, name: low base, shape: rect, pos_in: [47, -23.5], size_in: [5, 5], height_in: 6, solid: false}
+  - {type: obstacle, name: loader, shape: polygon, pos_in: [68.33, 58.76], points_in: [[1.87, -2.12], [1.87, 2.12], [-1.23, 1.35], [-1.23, -1.35]], bottom_in: 3.4, height_in: 14.7}
   - {type: piece, name: ball, pos_in: [-24, 24], diameter_in: 7, mass_kg: 0.25, friction: 0.4, restitution: 0.3}
 ```
 
@@ -384,18 +385,19 @@ elements:
 |---|---|
 | `type` | `obstacle` (fixed) or `piece` (a movable disc: a ball, ring or cylinder by its outer diameter) |
 | `pos_in` | center, in the field frame |
-| `shape`, `size_in`, `diameter_in`, `heading_deg` | obstacles: a `rect` (length along `heading_deg` × width) or a `circle` |
+| `shape`, `size_in`, `diameter_in`, `points_in`, `heading_deg` | obstacles: a `rect` (length along `heading_deg` × width), a `circle`, or a `polygon`: its corners, `[[x, y], ...]` from `pos_in`, in order either way round, turned by `heading_deg` about `pos_in`. A polygon must be convex: a shape with a notch is two or more of them. A round edge is a few straight ones (an octagonal goal's cut corners, say). |
 | `height_in` | obstacles: their top above the floor. Distance sensors whose beam is higher see over it. Omitted: taller than any sensor. |
-| `solid` | obstacles: `false` for an element low enough to drive over (a base the robot straddles). Robots and pieces pass over it; sensors still see it. The viewer draws it as an outline. |
+| `bottom_in` | obstacles: where they start above the floor (default 0, on it). Distance sensors whose beam is lower pass under them: a loader's tube above its open bottom, a pin standing on a goal. So a real object is a few obstacles, each a band between its bottom and its top: a goal's base and its tiers, a cup's rims. Robots and pieces collide in plan (from above), whatever their heights. |
+| `solid` | obstacles: `false` for an element low enough to drive over (a base the robot straddles), or one vexsim's robot can't move but a real one does (a game object it picks up). Robots and pieces pass over it; sensors still see it. The viewer draws it faint, with a dashed edge. |
 | `mass_kg`, `friction`, `restitution` | pieces: mass; ground friction coefficient (default 0.4); share of speed kept in a bounce (default 0.3) |
-| `color` | `"#rrggbb"`, for the viewer only |
+| `color` | `"#rrggbb"`, for the viewer only. The field is drawn as seen from above: an element's taller parts over its lower ones, so its widest outline shows. |
 | `seen_within_in` | obstacles: distance sensors see it only this close (a low cup, lost at range) |
 | `reflectivity` | obstacles: how strongly it returns a distance sensor's light, against a wall's (default 1): the object size it reads |
-| `present`, `changes` | obstacles: whether it's on the field at the start (default true), and whether the robot code may take it away or put it back with `vexsim::set_element(name, present)` (default false: it stays, whatever the code says). An obstacle that `changes` needs a name no other obstacle has. |
+| `present`, `changes` | obstacles: whether it's on the field at the start (default true), and whether the robot code may take it away or put it back with `vexsim::set_element(name, present)` (default false: it stays, whatever the code says). The code changes every obstacle of that name at once, so an object of several parts (a cup and the pin standing in it) is changed whole: its parts share a name, every one `changes`, and they all start alike (`present`). No obstacle that stays may have that name too. |
 
 Beside `elements`, a field can have `pushes: {count, distance_in, after_s, within_s}`: other robots shoving yours, `count` times at random moments between `after_s` (3) and `after_s + within_s` (12) seconds into the run, each moving it `distance_in` (4) sideways at once, which nothing on board feels but the sensors ([docs/models.md](docs/models.md#sensors-vexsimdevices)).
 
-Validation: elements must be inside the walls; a piece that starts overlapping a wall, a solid obstacle or another piece gets a warning. Without `--field`, the robot drives on an empty 144 × 144 in field.
+Validation: elements must be inside the walls; a polygon's corners must go once round a convex shape; a part's bottom is below its top; a name the code changes is shared only by obstacles that change and start alike; a piece that starts overlapping a wall, a solid obstacle or another piece gets a warning. Without `--field`, the robot drives on an empty 144 × 144 in field.
 
 ---
 

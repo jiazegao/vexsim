@@ -65,6 +65,11 @@ describe("the parts of a config", () => {
       ["goal", null, 10],
       ["piece 0", null, 7],
     ]);
+    // a polygon turns about its center, as a rectangle does, its corners with it
+    const octagon: FieldConfig = { elements: [{ type: "obstacle", name: "goal", shape: "polygon", pos_in: [-47, 23], points_in: [[3, 0], [0, 3], [-3, 0], [0, -4]], heading_deg: 15 }] };
+    const [part] = fieldParts(octagon);
+    expect([part.x, part.y, part.heading, part.headingKey, part.size]).toEqual([-47, 23, 15, "heading_deg", 8]);
+    expect(moveEdits(part, -40, 20)).toEqual([{ location: "elements[0].pos_in", value: [-40, 20] }]);
   });
 });
 

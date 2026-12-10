@@ -40,6 +40,11 @@ OBSTACLE = (150, 149, 145)
 PIECE = (237, 161, 0)
 
 
+def _tint(color: tuple[int, int, int], share: float) -> tuple[int, int, int]:
+    """``color`` mixed into the field's surface: ``share`` of it, opaque."""
+    return tuple(round(s + (c - s) * share) for c, s in zip(color, SURFACE, strict=True))
+
+
 def _color(text: str | None, default: tuple[int, int, int]) -> tuple[int, int, int]:
     """A "#rrggbb" color from a field config, or the default."""
     if text and len(text) == 7 and text.startswith("#"):
@@ -103,8 +108,9 @@ class Snapshot:
     front: float | None = None  # how far ahead of its origin the robot's front is
     field_in: tuple[float, float] = (144.0, 144.0)  # inside the walls
     wall_contacts: list[tuple[float, float]] = field(default_factory=list)  # inches
-    # Game elements, inches: obstacles as polygons or (x, y, r) circles (color, solid),
-    # pieces as (x, y, r, color).
+    # Game elements, inches: obstacles as polygons or (x, y, r) circles (color, solid), lower
+    # ones first (taller ones are drawn over them, as the field looks from above), and pieces
+    # as (x, y, r, color).
     obstacles: list[tuple[str, tuple, str | None, bool]] = field(default_factory=list)
     pieces: list[tuple[float, float, float, str | None]] = field(default_factory=list)
 
@@ -282,7 +288,8 @@ def _elements(sim) -> dict:
     if arena is None:
         return {}
     obstacles = []
-    for shape in arena.obstacles:
+    tall = float("inf")  # (one of no height is taller than any sensor)
+    for shape in sorted(arena.obstacles, key=lambda o: tall if o.height is None else o.height):
         if shape.circle:
             x, y = (m_to_in(v) for v in shape.center)
             geometry = (x, y, m_to_in(shape.half[0]))
@@ -481,12 +488,20 @@ class Viewer:
         pg.draw.rect(scr, WALL, (left, top, right - left, bottom - top), 3)
         for kind, geometry, color, solid in snap.obstacles:
             fill = _color(color, OBSTACLE)
-            width = 0 if solid else 2  # drive-over elements in outline
+            # drive-over elements faint, in outline: an opaque tint, so a taller part drawn
+            # over a lower one hides it, as seen from above
+            pale = fill if solid else _tint(fill, 0.3)
             if kind == "circle":
                 x, y, r = geometry
-                pg.draw.circle(scr, fill, self._to_px(x, y), max(2, round(r * scale)), width)
+                center, radius = self._to_px(x, y), max(2, round(r * scale))
+                pg.draw.circle(scr, pale, center, radius)
+                if not solid:
+                    pg.draw.circle(scr, fill, center, radius, 2)
             else:
-                pg.draw.polygon(scr, fill, [self._to_px(x, y) for x, y in geometry], width)
+                corners = [self._to_px(x, y) for x, y in geometry]
+                pg.draw.polygon(scr, pale, corners)
+                if not solid:
+                    pg.draw.polygon(scr, fill, corners, 2)
         for x, y, r, color in snap.pieces:
             center = self._to_px(x, y)
             pg.draw.circle(scr, _color(color, PIECE), center, max(2, round(r * scale)))

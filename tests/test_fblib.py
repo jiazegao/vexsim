@@ -118,8 +118,7 @@ def test_each_motion_is_reported_with_its_target(left):
 def test_the_field_follows_the_routine(left):
     """The pins it takes leave the simulated field, and the base it scores on gains its
     pins, as FBLib's own map changes: the template names them as its sim/field.yaml does."""
-    there = left.arena.obstacles
-    on = {name for name, shape in left.arena.changeable.items() if any(o is shape for o in there)}
+    on = set(left.arena.changeable) - set(left.arena.off_field())
     assert "scored alliance base 2" in on and "scored alliance base 0" not in on
     assert not {"pin or cup 2", "pin or cup 3"} & on and "pin or cup 0" in on
 
