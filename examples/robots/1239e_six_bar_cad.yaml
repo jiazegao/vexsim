@@ -86,8 +86,9 @@ mechanisms:
   # ones (vexsim scales them the same way). Its top, 5000 motor degrees, is 833 real ones,
   # 119 degrees of the 84T here. Which cartridge the robot has isn't settled with the team.
   # liftMotors({-19, 20}). The CAD has both motors; the team plugs in 20 for skills only.
-  # For a match robot, drop 20: with both in, the code halves every lift height, as it does
-  # in skills (bothLiftMotorsInstalled() in lift_control.cpp).
+  # With both in, the code halves every lift height, as it does in skills
+  # (bothLiftMotorsInstalled() in lift_control.cpp): this is the robot as it plays skills.
+  # As it plays a match, with 20 unplugged: 1239e_six_bar_cad_match.yaml.
   # It starts at the bottom. Load, inertia and friction are assumed: about 1 kg of linkage
   # whose weight acts 0.2 m from the pivot.
   lift: {motors: [-19, 20], cartridge: red, ratio: "12:84", inertia_kgm2: 0.05,

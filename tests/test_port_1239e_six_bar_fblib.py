@@ -26,6 +26,8 @@ SAVED = "1239E six-bar on FBLib"  # its saved runs' names begin so
 # The robot as its CAD has it (both lift motors, the lift's red cartridge), on the game's field,
 # whose pins, cups and scored bases follow the routine
 ROBOT = ROOT / "examples" / "robots" / "1239e_six_bar_cad.yaml"
+# The same robot as it plays a match: lift motor 20 unplugged (the team plugs it in for skills)
+MATCH_ROBOT = ROOT / "examples" / "robots" / "1239e_six_bar_cad_match.yaml"
 FIELD = ROOT / "examples" / "fields" / "v5rc_override.yaml"
 TURN = ROOT / "examples" / "scenarios" / "1239e_six_bar_fblib_turn_90.yaml"
 CONFIGS = PROJECT / "include" / "custom" / "configs.hpp"
@@ -110,6 +112,12 @@ def test_the_robot_has_every_device_the_code_uses():
     assert _ints(groups["liftMotors"]) == list(lift.motors) == [-19, SKILLS_ONLY]
     in_config = sorted(p for m in robot.mechanisms.values() for p in m.motors)
     assert sorted(motors) == in_config == sorted([-19, SKILLS_ONLY, 17, 18, -16])
+    # the match robot is this one with the lift's second motor unplugged, and nothing else
+    match = load_robot(MATCH_ROBOT)
+    assert list(match.mechanisms["lift"].motors) == [-19]
+    unplugged = robot.model_dump()
+    unplugged["mechanisms"]["lift"]["motors"] = (-19,)
+    assert match.model_dump() | {"name": robot.name} == unplugged
     sensors = {s.port: s for s in robot.sensors}
     (imu,) = (int(p) for p in re.findall(r"FBLIB::ScaledIMU imu\((\d+), 360\.0, 354\.343\)", text))
     assert sensors[imu].type == "imu" and sensors[imu].scale_error == pytest.approx(-0.015714)
@@ -178,7 +186,11 @@ def test_its_routines_are_fblibs_by_the_selectors_names():
         f"{SAVED}: {kind}"
         for kind in ("L_5P", "R_5P", "L_4P_E", "Skills", "driver", "replay an MCL log")
     }
-    assert {c.robot for c in saved.values()} == {"examples/robots/1239e_six_bar_cad.yaml"}
+    # the match runs on the robot as it plays a match (lift motor 20 unplugged), Skills on the
+    # robot with both, as the team plays it
+    robots = {c.name.removeprefix(f"{SAVED}: "): c.robot for c in saved.values()}
+    assert robots.pop("Skills") == "examples/robots/1239e_six_bar_cad.yaml"
+    assert set(robots.values()) == {"examples/robots/1239e_six_bar_cad_match.yaml"}
     # the match routines picked on the selector, as on the robot (FBLib's motions reported,
     # autonomous() returning as the routine does); skills, which the selector lists under its
     # Match/Skills button and not by a name, run by its name
@@ -212,7 +224,9 @@ def test_the_sweep_runs_every_routine_both_ways():
     assert {pick(t.spec) for t in trials} == {"L_5P", "R_5P", "L_4P_E", "skills"}
     assert {t.spec.program for t in trials} == {PROGRAM}
     assert {t.variation["FBLIB_TRACKING"] for t in trials} == {"rcl+mcl", "odom"}
-    assert {t.spec.robot for t in trials} == {"examples/robots/1239e_six_bar_cad.yaml"}
+    robots = {pick(t.spec): t.spec.robot for t in trials}  # (each routine's saved run's)
+    assert robots.pop("skills") == "examples/robots/1239e_six_bar_cad.yaml"
+    assert set(robots.values()) == {"examples/robots/1239e_six_bar_cad_match.yaml"}
 
 
 def test_the_maker_reads_its_routines_moves_and_pauses():
@@ -249,9 +263,11 @@ def port_exe(build):
     return str(result.executable)
 
 
-def _run(executable, env, start=LEFT_START, *, seconds=None, seed=1, mode="autonomous"):
+def _run(
+    executable, env, start=LEFT_START, *, seconds=None, seed=1, mode="autonomous", robot=ROBOT
+):
     program = CppProgram(executable, env=env)
-    sim = Simulation(load_robot(ROBOT), program=program, field=load_field(FIELD), seed=seed,
+    sim = Simulation(load_robot(robot), program=program, field=load_field(FIELD), seed=seed,
                      start=Pose(*start), echo=None)  # fmt: skip
     try:
         sim.start(mode)
@@ -351,6 +367,22 @@ def test_left_5_pin_runs_and_fblib_localizes(left):
     on = set(sim.arena.changeable) - set(sim.arena.off_field())
     assert "scored alliance base 2" in on and "scored alliance base 0" not in on
     assert not {"pin or cup 2", "pin or cup 3"} & on and "pin or cup 0" in on
+
+
+def test_on_the_match_robot_the_lift_keeps_its_heights_whole(port_exe):
+    """On the robot as it plays a match (lift motor 20 unplugged), the code finds port 20 empty,
+    so bothLiftMotorsInstalled() is false and L_5P holds the stacks' heights whole, where the
+    robot with both motors holds them halved (above). It runs to the end of autonomous."""
+    sim = _run(port_exe, {"FBLIB_AUTON": "L_5P"}, robot=MATCH_ROBOT)
+    console = "\n".join(sim.console)
+    assert f"port {SKILLS_ONLY}: the code uses a motor here" in console
+    period = sim.motions.autonomous.row()
+    assert 14.0 < period["seconds"] < 15.2 and len(sim.motions.motions) == 18
+    rows = [r for r in sim.recorder.rows if r[1] == "autonomous"]
+    lift = [r[sim.recorder.columns.index("lift_deg")] for r in rows]
+    for height in (1500, 2124):  # FIRST_STACK, SECOND_STACK, each held half a second or more
+        assert sum(abs(v - height / CODE_DEG) < 0.5 for v in lift) > 50, height
+    assert sim.recorder.pose_error("autonomous").mean_in < 2.5
 
 
 def test_its_mcl_says_which_sensors_it_used_and_draws_its_obstacles(port_exe):
