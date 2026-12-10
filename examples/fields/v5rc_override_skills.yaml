@@ -39,8 +39,9 @@
 # the bench's 5.0 in, 2.7 at the six-bar's 5.5, where the bench read 2.6), and the wall below.
 #
 # Not known, as the research says: whether the loaders start lowered; how lying pins lie (flat,
-# here); which half of a red and blue pin is up (red is drawn down); and the heights of parts
-# inside one another, from the CAD (molded parts may differ by 0.1 in).
+# here); and the heights of parts inside one another, from the CAD (molded parts may differ by
+# 0.1 in). A red and blue pin has its blue half up on the blue side of the field's diagonal, at
+# (0, 23.55) and (23.55, 0), and its red half up at (0, -23.55) and (-23.55, 0) (section 7).
 #
 version: 1
 name: V5RC Override (2026-27), skills
@@ -229,11 +230,11 @@ elements:
   - {type: obstacle, name: pin or cup 9, shape: circle, pos_in: [0, -23.55], diameter_in: 2.44, bottom_in: 1.92, height_in: 3.24, solid: false, changes: true, color: "#54585a", reflectivity: 0.42}
   - {type: obstacle, name: pin or cup 9, shape: circle, pos_in: [0, -23.55], diameter_in: 2.619, bottom_in: 3.24, height_in: 6.22, solid: false, changes: true, color: "#c5d1da", reflectivity: 0.42}
   - {type: obstacle, name: pin or cup 9, shape: circle, pos_in: [0, -23.55], diameter_in: 3.038, bottom_in: 6.22, height_in: 6.5, solid: false, changes: true, color: "#c5d1da", reflectivity: 0.42}
-  - {type: obstacle, name: pin or cup 9, shape: circle, pos_in: [0, -23.55], diameter_in: 1.698, bottom_in: 3.36, height_in: 5.4, solid: false, changes: true, color: "#d50032", reflectivity: 0.42}
-  - {type: obstacle, name: pin or cup 9, shape: circle, pos_in: [0, -23.55], diameter_in: 2.296, bottom_in: 5.4, height_in: 6.33, solid: false, changes: true, color: "#d50032", reflectivity: 0.42}
-  - {type: obstacle, name: pin or cup 9, shape: circle, pos_in: [0, -23.55], diameter_in: 2.865, bottom_in: 6.33, height_in: 6.9, solid: false, changes: true, color: "#00a3e0", reflectivity: 0.42}
-  - {type: obstacle, name: pin or cup 9, shape: circle, pos_in: [0, -23.55], diameter_in: 2.273, bottom_in: 6.9, height_in: 7.87, solid: false, changes: true, color: "#00a3e0", reflectivity: 0.42}
-  - {type: obstacle, name: pin or cup 9, shape: circle, pos_in: [0, -23.55], diameter_in: 1.688, bottom_in: 7.87, height_in: 9.86, solid: false, changes: true, color: "#00a3e0", reflectivity: 0.42}
+  - {type: obstacle, name: pin or cup 9, shape: circle, pos_in: [0, -23.55], diameter_in: 1.698, bottom_in: 3.36, height_in: 5.4, solid: false, changes: true, color: "#00a3e0", reflectivity: 0.42}
+  - {type: obstacle, name: pin or cup 9, shape: circle, pos_in: [0, -23.55], diameter_in: 2.296, bottom_in: 5.4, height_in: 6.33, solid: false, changes: true, color: "#00a3e0", reflectivity: 0.42}
+  - {type: obstacle, name: pin or cup 9, shape: circle, pos_in: [0, -23.55], diameter_in: 2.865, bottom_in: 6.33, height_in: 6.9, solid: false, changes: true, color: "#d50032", reflectivity: 0.42}
+  - {type: obstacle, name: pin or cup 9, shape: circle, pos_in: [0, -23.55], diameter_in: 2.273, bottom_in: 6.9, height_in: 7.87, solid: false, changes: true, color: "#d50032", reflectivity: 0.42}
+  - {type: obstacle, name: pin or cup 9, shape: circle, pos_in: [0, -23.55], diameter_in: 1.688, bottom_in: 7.87, height_in: 9.86, solid: false, changes: true, color: "#d50032", reflectivity: 0.42}
   # pin or cup 10: a clear-up cup with a red and blue pin standing in it at (23.55, 0)
   - {type: obstacle, name: pin or cup 10, shape: circle, pos_in: [23.55, 0], diameter_in: 2.859, height_in: 1.92, solid: false, changes: true, color: "#54585a", reflectivity: 0.42}
   - {type: obstacle, name: pin or cup 10, shape: circle, pos_in: [23.55, 0], diameter_in: 2.44, bottom_in: 1.92, height_in: 3.24, solid: false, changes: true, color: "#54585a", reflectivity: 0.42}
@@ -249,11 +250,11 @@ elements:
   - {type: obstacle, name: pin or cup 11, shape: circle, pos_in: [-23.55, 0], diameter_in: 2.44, bottom_in: 1.92, height_in: 3.24, solid: false, changes: true, color: "#54585a", reflectivity: 0.42}
   - {type: obstacle, name: pin or cup 11, shape: circle, pos_in: [-23.55, 0], diameter_in: 2.619, bottom_in: 3.24, height_in: 6.22, solid: false, changes: true, color: "#c5d1da", reflectivity: 0.42}
   - {type: obstacle, name: pin or cup 11, shape: circle, pos_in: [-23.55, 0], diameter_in: 3.038, bottom_in: 6.22, height_in: 6.5, solid: false, changes: true, color: "#c5d1da", reflectivity: 0.42}
-  - {type: obstacle, name: pin or cup 11, shape: circle, pos_in: [-23.55, 0], diameter_in: 1.698, bottom_in: 3.36, height_in: 5.4, solid: false, changes: true, color: "#d50032", reflectivity: 0.42}
-  - {type: obstacle, name: pin or cup 11, shape: circle, pos_in: [-23.55, 0], diameter_in: 2.296, bottom_in: 5.4, height_in: 6.33, solid: false, changes: true, color: "#d50032", reflectivity: 0.42}
-  - {type: obstacle, name: pin or cup 11, shape: circle, pos_in: [-23.55, 0], diameter_in: 2.865, bottom_in: 6.33, height_in: 6.9, solid: false, changes: true, color: "#00a3e0", reflectivity: 0.42}
-  - {type: obstacle, name: pin or cup 11, shape: circle, pos_in: [-23.55, 0], diameter_in: 2.273, bottom_in: 6.9, height_in: 7.87, solid: false, changes: true, color: "#00a3e0", reflectivity: 0.42}
-  - {type: obstacle, name: pin or cup 11, shape: circle, pos_in: [-23.55, 0], diameter_in: 1.688, bottom_in: 7.87, height_in: 9.86, solid: false, changes: true, color: "#00a3e0", reflectivity: 0.42}
+  - {type: obstacle, name: pin or cup 11, shape: circle, pos_in: [-23.55, 0], diameter_in: 1.698, bottom_in: 3.36, height_in: 5.4, solid: false, changes: true, color: "#00a3e0", reflectivity: 0.42}
+  - {type: obstacle, name: pin or cup 11, shape: circle, pos_in: [-23.55, 0], diameter_in: 2.296, bottom_in: 5.4, height_in: 6.33, solid: false, changes: true, color: "#00a3e0", reflectivity: 0.42}
+  - {type: obstacle, name: pin or cup 11, shape: circle, pos_in: [-23.55, 0], diameter_in: 2.865, bottom_in: 6.33, height_in: 6.9, solid: false, changes: true, color: "#d50032", reflectivity: 0.42}
+  - {type: obstacle, name: pin or cup 11, shape: circle, pos_in: [-23.55, 0], diameter_in: 2.273, bottom_in: 6.9, height_in: 7.87, solid: false, changes: true, color: "#d50032", reflectivity: 0.42}
+  - {type: obstacle, name: pin or cup 11, shape: circle, pos_in: [-23.55, 0], diameter_in: 1.688, bottom_in: 7.87, height_in: 9.86, solid: false, changes: true, color: "#d50032", reflectivity: 0.42}
   # Wall stacks [section 7]: three grey-up cups, seen within 18 in, and the pin in the middle one
   - {type: obstacle, name: top wall stack at -23.55, shape: circle, pos_in: [-26.71, 68.63], diameter_in: 2.859, height_in: 1.92, solid: false, seen_within_in: 18, color: "#c5d1da", reflectivity: 0.65}
   - {type: obstacle, name: top wall stack at -23.55, shape: circle, pos_in: [-26.71, 68.63], diameter_in: 2.44, bottom_in: 1.92, height_in: 3.24, solid: false, seen_within_in: 18, color: "#c5d1da", reflectivity: 0.65}
