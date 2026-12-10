@@ -39,6 +39,7 @@ void initialize() {
 void autonomous() {
     vexsim_log::start("Left 40");  // the routine's name: vexsim runs left40()
     left40();
+    vexsim_log::stop();  // or it saves itself when autonomous ends
 }
 """
 _CODE = (".c", ".cc", ".cpp", ".h", ".hpp")

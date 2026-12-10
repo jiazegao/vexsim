@@ -14,9 +14,12 @@
 // commands (M, B, L, I), console text (T), screens (LCD, CTRL), poses (P),
 // drawings (D), field elements (X), the distance sensors the localizer used (U 3=used ...),
 // motions (MOTION start|end ...), settings (SETTING), warnings (E), finished competition
-// functions (F <serial>) and finally W <next wake time in us, or -1>. STOP ends the process.
-// Fatal problems end the process after a BUSY or CRASH line.
+// functions (F <serial>) and finally W <next wake time in us, or -1>. STOP ends the process:
+// the run is over, so what the code asked to run then (vexsim_at_stop) runs first, and what it
+// printed is sent before the process exits. Fatal problems end the process after a BUSY or
+// CRASH line.
 
+#include <algorithm>
 #include <atomic>
 #include <cerrno>
 #include <csignal>
@@ -28,6 +31,7 @@
 #include <mutex>
 #include <set>
 #include <string>
+#include <vector>
 
 #include <fcntl.h>
 
@@ -334,6 +338,13 @@ void (*phase_function(const Phase& phase))() {
 	if (g_route && !g_routine_switch && std::strcmp(phase.name, "autonomous") == 0) return g_route;
 	return phase.fn;
 }
+
+// What the code asked to run when the simulator stops it (vexsim_at_stop), in that order. Never
+// freed, as the process ends with _Exit, and there from the first call, a global constructor's.
+std::vector<void (*)(void)>& at_stop() {
+	static auto* functions = new std::vector<void (*)(void)>();
+	return *functions;
+}
 }  // namespace
 
 extern "C" {
@@ -345,6 +356,11 @@ int vexsim_run_route(void) {
 	if (!g_offered_route) return 0;
 	g_offered_route();
 	return 1;
+}
+// vexsim's logger's (sim.hpp): `run` runs when the simulator stops the program, its run over
+void vexsim_at_stop(void (*run)(void)) {
+	std::vector<void (*)(void)>& functions = at_stop();
+	if (run && std::find(functions.begin(), functions.end(), run) == functions.end()) functions.push_back(run);
 }
 }
 
@@ -413,6 +429,12 @@ int main() {
 			devices_ready();
 			send(take_reply() + "READY\n");  // with output from global constructors
 		} else if (cmd == "STOP") {
+			// The run is over: what the code asked to run then (vexsim's logger saves a log still
+			// running) runs now, outside any task, and so do the tasks that wakes, until each
+			// waits again. Simulated time doesn't move on, so nothing else runs.
+			const std::vector<void (*)(void)> functions = at_stop();  // (a copy: one may add another)
+			for (void (*run)(void) : functions) run();
+			if (!functions.empty()) sched_run();
 			break;
 		}
 	}

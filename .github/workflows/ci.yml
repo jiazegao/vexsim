@@ -81,7 +81,7 @@ jobs:
             vexsim validate-config "$robot" --field examples/fields/v5rc_empty.yaml --strict -q
           done
           vexsim validate-config examples/robots/full_omni_6m.yaml --field examples/fields/v5rc_override.yaml --strict -q
-          vexsim validate-config examples/robots/1239e_six_bar_cad.yaml --field examples/fields/v5rc_override.yaml --strict -q
+          vexsim validate-config examples/robots/1239e_six_bar_cad_match.yaml --field examples/fields/v5rc_override.yaml --strict -q
           vexsim validate-config examples/robots/1239e_six_bar_cad.yaml --field examples/fields/v5rc_override_skills.yaml --strict -q
           python examples/scripts/make_override_field.py --check
 
@@ -102,7 +102,7 @@ jobs:
           vexsim bench examples/scenarios/lemlib_vs_python.yaml --seeds 4 --workers 2 --out bench_lemlib
           vexsim run examples/robots/full_omni_6m.yaml --program examples/pros_projects/calibration --headless > calibration_run.txt
           vexsim calibrate examples/robots/full_omni_6m.yaml calibration_run.txt --max-iterations 3 --out calibration
-          vexsim run examples/robots/1239e_six_bar_cad.yaml --program examples/pros_projects/1239e_six_bar_fblib --field examples/fields/v5rc_override.yaml --start=62,6.5,0 --env FBLIB_AUTON=L_5P --headless --record 1239e_six_bar_L_5P.csv --screenshot 1239e_six_bar_L_5P.png
+          vexsim run examples/robots/1239e_six_bar_cad_match.yaml --program examples/pros_projects/1239e_six_bar_fblib --field examples/fields/v5rc_override.yaml --start=62,6.5,0 --env FBLIB_AUTON=L_5P --headless --record 1239e_six_bar_L_5P.csv --screenshot 1239e_six_bar_L_5P.png
 
       - uses: actions/upload-artifact@v4
         if: matrix.os == 'windows-latest' && matrix.python == '3.13'

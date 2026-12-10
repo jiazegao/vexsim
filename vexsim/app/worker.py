@@ -320,6 +320,10 @@ class Worker:
         tape, sim = self.tape, self.sim
         if tape is None or tape.finished or sim is None:
             return
+        try:  # its program stops with it: what it saves then (a log still running) is the run's
+            sim.close()
+        except Exception:
+            pass
         self.flush_console()
         logger = self.logger
         if logger is not None and logger.full:

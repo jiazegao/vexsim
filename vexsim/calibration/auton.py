@@ -573,6 +573,12 @@ def compare(
         elif sim_paths:
             run.run_rms_in = float(np.mean([run_rms(run.path, s) for s in sim_paths]))
             run.parted_s = parted_at(run.path, sim_paths, marks.max_distance_in)
+    if not sim_paths and any(run.path is not None for run in runs):
+        if any(s.log is not None for s in sims):
+            why = "the simulated runs' logs have no pose of their code's (vexsim_log::pose)"
+        else:
+            why = "no simulated run left a log of its code's (vexsim_log::start)"
+        warnings.append(f"{why}: only where the runs ended is compared")
     measured = [r.end.pose for r in runs if r.end is not None]
     end_off = None
     if measured:
@@ -764,7 +770,10 @@ def report_text(check: AutonCheck, plots: Sequence[Path] = ()) -> str:
     for run in check.runs:
         apart = check.apart(run)
         if apart is None:
-            lines.append(f"- {run.file}: no pose of its code's to compare.")
+            if run.path is None:
+                lines.append(f"- {run.file}: no pose of its code's to compare.")
+            else:
+                lines.append(f"- {run.file}: no simulated run's pose to compare it with.")
             continue
         t, mean, _ = apart
         worst = int(np.argmax(mean))
