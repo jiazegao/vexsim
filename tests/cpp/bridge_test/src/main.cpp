@@ -227,6 +227,21 @@ static void device_scenarios() {
 		printf("took them\n");
 		vexsim::set_element("box", true);
 		pros::delay(10);
+	} else if (is("sensor_use")) {
+		// as a localizer says it, after every update: the same three times
+		for (int i = 0; i < 3; i++) {
+			vexsim::sensor_use({{13, "used"}, {7, "obstacle"}});
+			pros::delay(10);
+		}
+		// a word with a space, ports that aren't ones, no word at all
+		vexsim::sensor_use({{13, "out of range"}, {7, "obstacle"}, {0, "used"}, {22, "used"}, {5, ""}});
+		pros::delay(10);
+		vexsim_sensor_use("13=used\n7=obstacle");  // the C function, as C code calls it
+		pros::delay(10);
+		vexsim::sensor_use({});  // the localizer stopped, twice
+		pros::delay(10);
+		vexsim::sensor_use({});
+		pros::delay(10);
 	} else if (is("missing")) {
 		errno = 0;
 		int32_t result = pros::Motor(7).move(50);

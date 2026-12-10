@@ -115,6 +115,12 @@ class FrameState(_Message):
     # are on it. None (left out: a field with none to change, or a recording made before): the
     # scene's obstacles are on it, and nothing else
     off_field: list[str] | None = None
+    # what the robot code's localizer did with the distance sensors' readings on its last
+    # update (vexsim::sensor_use, bot.sensor_use): port -> "used", or the code's one word for
+    # why it left the reading out ("obstacle", "out_of_range", ...). A sensor not in it, and
+    # every one when it's empty (the localizer stopped) or None (left out: code that never
+    # said, or a recording made before), is drawn as usual
+    sensor_use: dict[str, str] | None = None
 
 
 class FrameMessage(FrameState):

@@ -480,6 +480,19 @@ void vexsim_set_element(const char* name, int present) {
 	host_emit(std::string("X ") + (present ? "1 " : "0 ") + line);
 }
 
+// vexsim::sensor_use (sim.hpp): which distance sensors the code's localizer used on its last
+// update, as "3=used 7=obstacle" (empty: none, the localizer stopped). Code may say it on every
+// update, so only a change is sent. Not a PROS call: it costs the robot code no simulated time.
+void vexsim_sensor_use(const char* report) {
+	static std::string last;  // what vexsim was last told: nothing yet, as after an empty report
+	std::string line(report ? report : "");
+	for (char& c : line)
+		if (c == '\n' || c == '\r') c = ' ';
+	if (line == last) return;
+	last = line;
+	host_emit(line.empty() ? std::string("U") : "U " + line);
+}
+
 // Whether anything shows what the robot code draws. The simulator says not ($VEXSIM_DRAWINGS=0)
 // where nobody watches (a sweep's trials, a fit's replays), and drawing then costs nothing.
 int vexsim_drawing(void) {
