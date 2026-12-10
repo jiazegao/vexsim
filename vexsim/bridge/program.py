@@ -395,6 +395,6 @@ class CppProgram:
         for name, present in reply.elements:  # (phase 25.6: if the field lets it change)
             if sim.arena is not None:
                 sim.arena.set_present(name, present)
-        if reply.sensor_use is not None:  # (the code's latest word: it says only a change)
+        if reply.sensor_use is not None:  # (sent only when it changes: the latest stands)
             sim.sensor_use = reply.sensor_use
         self.finished_serials.update(reply.finished)

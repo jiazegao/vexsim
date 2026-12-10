@@ -225,12 +225,12 @@ class Bot:
 
     def sensor_use(self, sensors: Mapping[int, str]) -> None:
         """Say which distance sensors the program's localizer used on its last update: for
-        each one it reads, by port, "used", or in one word why it didn't ("obstacle": the beam
-        crosses one; "out_of_range", ...). The app draws the beams of the sensors it left out
-        faint, and its readings say why, live and in recorded runs. A sensor not named is drawn
-        as usual, and so is every one once the program says none (``{}``: its localizer
-        stopped). As ``vexsim::sensor_use`` has it in C++: a space in a word becomes an
-        underscore."""
+        each one it reads, by port, "used", or in one word why it didn't ("obstacle": its beam
+        crosses an obstacle; "out_of_range", ...). The app draws the beams of the sensors it
+        left out faint, and its readings say why, live and in recorded runs. A sensor not named
+        is drawn as usual, and so is every one once the program says none (``{}``: its
+        localizer stopped). As ``vexsim::sensor_use`` has it in C++: a space in a word becomes
+        an underscore."""
         use = {}
         for port, word in sensors.items():
             if 1 <= int(port) <= 21:
