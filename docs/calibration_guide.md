@@ -641,36 +641,48 @@ void autonomous() {
 3. When the robot stops, **don't touch it.** Put a small piece of tape on the floor at two of its corners, front-left and back-right (they're furthest apart), each with the tape's corner exactly at the robot's corner.
 4. Now move the robot away, and measure each tape corner from two walls: from the -x or +x wall, whichever is nearer, and from the -y or +y wall. Measure square to the wall (along a tile seam), to the quarter inch. Write each down like this:
    ```
-   front-left: 29.75 from +x, 60.75 from -y; back-right: 16 from +x, 47.5 from -y
+   front-left: 29.5 from +x, 61 from -y; back-right: 16 from +x, 47.5 from -y
    ```
 5. Run it again, and measure again: two or three runs show how much the real robot varies.
 
 ### 8.3 Check it
-Make a folder `auton` in `calibration`, and copy the new logs from the card into it (with File Explorer or Finder). Then, one `--end` for each log, in the same order:
+Make a folder `auton` in `calibration`, and copy the new logs from the card into it (with File Explorer or Finder). 1239E has set its own pass marks, 2 in and 4 degrees, in `.vexsim/calibration.yaml` ([section 8.4](#84-your-teams-pass-marks)), and has the check simulate L_5P 12 times (`--seeds 12`), for the reason below. Then, one `--end` for each log, in the same order:
 ```
-vexsim calibration check-auton examples/robots/1239e_six_bar_cad.yaml calibration/auton/vexsim_0001_l_5p.csv calibration/auton/vexsim_0002_l_5p.csv --program calibration/1239e_six_bar_fblib --field examples/fields/v5rc_override.yaml --end "front-left: 29.75 from +x, 60.75 from -y; back-right: 16 from +x, 47.5 from -y" --end "front-left: 29.5 from +x, 60.75 from -y; back-right: 16 from +x, 47.5 from -y"
+vexsim calibration check-auton examples/robots/1239e_six_bar_cad.yaml calibration/auton/vexsim_0001_l_5p.csv calibration/auton/vexsim_0002_l_5p.csv --program calibration/1239e_six_bar_fblib --field examples/fields/v5rc_override.yaml --end "front-left: 29.5 from +x, 61 from -y; back-right: 16 from +x, 47.5 from -y" --end "front-left: 29.5 from +x, 61 from -y; back-right: 16 from +x, 47.5 from -y" --seeds 12
 ```
-It builds your code for the laptop, runs the routine in vexsim three times from where your code set the robot's pose (by its name: L_5P is `left5pin()`), and compares:
+It builds your code for the laptop, runs the routine in vexsim 12 times from where your code set the robot's pose (by its name: L_5P is `left5pin()`), and compares:
 ```
-Pass marks: 2 in, 2 degrees (vexsim's defaults)
-  left5pin, from 57, 6.75, 0 deg; 3 seeds
-  seed 0: ended at 47.40, -15.68, 90.0 deg
-  seed 1: ended at 47.68, -15.65, 88.5 deg
-  seed 2: ended at 47.38, -15.67, 89.6 deg
+Pass marks: 2 in, 4 degrees (.../vexsim/.vexsim/calibration.yaml)
+  left5pin, from 57, 6.75, 0 deg; 12 seeds
+  seed 0: ended at 47.35, -15.68, 90.0 deg
+  seed 1: ended at 48.04, -15.58, 83.7 deg
+  seed 2: ended at 47.37, -15.66, 89.3 deg
+  seed 3: ended at 47.32, -15.67, 89.4 deg
+  seed 4: ended at 47.66, -15.66, 88.7 deg
+  seed 5: ended at 47.36, -15.68, 90.0 deg
+  seed 6: ended at 47.66, -15.66, 88.7 deg
+  seed 7: ended at 47.33, -15.65, 89.0 deg
+  seed 8: ended at 47.39, -15.68, 90.0 deg
+  seed 9: ended at 47.46, -15.68, 90.0 deg
+  seed 10: ended at 47.40, -15.68, 90.0 deg
+  seed 11: ended at 47.41, -15.67, 89.5 deg
 
-vexsim_0001_l_5p.csv: ended at 47.37, -15.75, 90.3 deg (measured); 0.14 in and +1.0 deg from the simulated end
-  through the run: 1.73 in from the simulated runs (RMS); first over the mark at 5.6 s
-vexsim_0002_l_5p.csv: ended at 47.50, -15.75, 89.8 deg (measured); 0.08 in and +0.4 deg from the simulated end
-  through the run: 1.25 in from the simulated runs (RMS)
-simulated: ended at 47.49, -15.67, 89.4 deg (the seeds' mean)
+vexsim_0001_l_5p.csv: ended at 47.50, -15.63, 89.3 deg (measured); 0.04 in and +0.2 deg from the simulated end
+  through the run: 1.13 in from the simulated runs (RMS)
+vexsim_0002_l_5p.csv: ended at 47.50, -15.63, 89.3 deg (measured); 0.04 in and +0.2 deg from the simulated end
+  through the run: 1.56 in from the simulated runs (RMS); first over the mark at 5.7 s
+simulated: ended at 47.48, -15.66, 89.0 deg (the seeds' mean)
+warning: the simulated runs alone end up to 0.6 in and 5.3 degrees from their mean: marks tighter than that (2 in, 4 degrees) can fail a run vexsim can't tell from its own
 
 wrote calibration/auton/vexsim_0001_l_5p_check/report.md (with its plots)
 kept with the app's checks, as left5pin against 2 real runs (Calibrate, Autonomous check)
 PASSED: the simulated left5pin matches the real one, within the marks.
 ```
 **It passes** when both are true:
-- the real robot stopped within the pass marks of where the simulated ones did: 2 in and 2 degrees, unless your team sets its own (below);
+- the real robot stopped within the pass marks of where the simulated ones did (the real runs' end against the simulated runs', each on average): 2 in and 2 degrees, unless your team sets its own (below), as 1239E does;
 - and through the routine, the code's pose (FBLib's, on 1239E's) stayed on average within the distance mark of the simulated runs'.
+
+**Why 12 runs, and 4 degrees.** The warning is seed 1: like about one run of L_5P in 14, real or simulated, it went the other way round one of the routine's turns, and ended at 83.7 degrees, 5 or 6 from the others. Among the default 3 simulated runs, one such run pulls their mean end about 2 degrees round on its own, and one of two real runs going that way pulls the real runs' mean nearly 3, so a routine that can go two ways can fail a 2 degree mark with nothing wrong in the calibration. It needs more simulated runs (among 12, one such run is worth half a degree), and a heading mark of the team's that leaves room for a real run going the other way.
 
 Its report is in `calibration/auton/vexsim_0001_l_5p_check/`: `report.md`, and these plots. The check is kept with the app's checks too (in the vexsim folder's `.vexsim/checks/`), so the app's *Autonomous check* tab lists it.
 
@@ -678,19 +690,21 @@ Its report is in `calibration/auton/vexsim_0001_l_5p_check/`: `report.md`, and t
 
 ![How far apart the real and simulated runs were through the routine, against the 2 in mark](img/guide/check_apart.png)
 
-Here the first run is more than 2 in from the simulated ones on and off from 5.6 s to about 9 s, as L_5P goes for its third pin. There the simulated runs are as far from one another (the thin lines): no config brings the real runs closer than the routine's own runs come to each other. The runs are close the rest of the way, and through the whole routine the first is 1.73 in from the simulated ones on average, under the 2 in mark.
+Here the second run is more than 2 in from the simulated ones on and off from 5.7 s to about 8.5 s, as L_5P goes for its third pin, 4.4 in at the most; the first, only for moments. There the simulated runs are as far from one another (the thin lines): no config brings the real runs closer than the routine's own runs come to each other. The runs are close the rest of the way, and through the whole routine the second is 1.56 in from the simulated ones on average and the first 1.13 in, under the 2 in mark.
 
-Both runs end within 0.14 in and 1 degree of the simulated end: L_5P ends backed into a goal, which lines the robot up the same way each run. Here it's the run that shows what the calibration is worth. With the six-bar's config as it was before the session, the same two runs fail the check: through the run, their code's pose is 2.4 in from the simulated runs' (RMS), apart from about 1.8 s on. That's when L_5P's opening pivot ends, an open-loop `drive(-25, -127)`, which the uncalibrated config drives on the wrong wheels, grip and motors.
+Both runs end 0.04 in and 0.2 degrees from the simulated end: L_5P ends backed into a goal, which lines the robot up the same way each run. Here it's the run that shows what the calibration is worth. With the six-bar's config as it was before the session, the same two runs fail the check: through the run, their code's pose is 2.4 in from the simulated runs' (RMS), apart from about 1.9 s on. That's when L_5P's opening pivot ends, an open-loop `drive(-25, -127)`, which the uncalibrated config drives on the wrong wheels, grip and motors.
 
 *In the app:* on the *Autonomous check* tab, pick the competition code's project under *The code the robot ran*, and the robot and the field under *The real runs*. To bring the logs in, put the card in the laptop and open *Import from the card*: it lists the card's logs, each with what it is. Tick the new ones and click *Copy them in*: they're copied into `calibration/auton` and ticked for the check. A log that isn't a routine's (a calibration test's, say) isn't ticked, and the page names it. Under each log, type where it ended, as you wrote it down; the app shows where that puts the robot. Then click *Check it*. *Its routine* is `--routine`: it lists the routines in the project's `include/custom/auton.hpp`, as it is now. *Environment for the program* is `--env` (`KEY=VALUE`, one a line, for a switch the code reads, such as 1239E's `FBLIB_TRACKING`), *Simulated runs* is `--seeds` and *Workers* is `--workers`. The result shows the verdict, each real run against the simulated ones, each simulated run's end and where they started, how far the real and the simulated ends spread, and the plots; *report.md* downloads the report. *Play* plays a log on the field beside the simulated routine.
 
 ### 8.4 Your team's pass marks
-Set them in a file `calibration.yaml` in a folder `.vexsim` in the vexsim folder (make the folder if it isn't there). For example, for a routine that ends a few degrees differently from run to run:
+Set them in a file `calibration.yaml` in a folder `.vexsim` in the vexsim folder (make the folder if it isn't there). 1239E's, for a routine that now and then ends a few degrees differently:
 ```yaml
+# L_5P ends against a goal, but now and then goes the other way round a turn and ends
+# 5 degrees off: our heading mark is 4
 max_distance_in: 2
 max_heading_deg: 4
 ```
-Or for one check, add `--max-distance 2 --max-heading 4` to the command. Marks finer than a tape measure can tell (0.5 in, 1 degree) get a warning. 1239E's L_5P does with vexsim's own, 2 in and 2 degrees: it ends against a goal, within a degree from run to run. The first line of the check's output says which marks it used, and where they came from. *In the app:* type the marks at the top of the *Autonomous check* tab and click *Save as the team's*. Marks typed there and not saved are used for the checks you run, as `--max-distance` and `--max-heading` are.
+Or for one check, add `--max-distance 2 --max-heading 4` to the command. Marks finer than a tape measure can tell (0.5 in, 1 degree) get a warning. Without them, the check uses vexsim's own, 2 in and 2 degrees. They suit a routine that ends the same way each run: L_5P, ending against a goal, does within a degree, but for the one run in 14 that goes the other way round a turn ([section 8.3](#83-check-it)). The first line of the check's output says which marks it used, and where they came from. *In the app:* type the marks at the top of the *Autonomous check* tab and click *Save as the team's*. Marks typed there and not saved are used for the checks you run, as `--max-distance` and `--max-heading` are.
 
 ### 8.5 If it fails
 Read the report: when do the real and the simulated runs part?
@@ -698,7 +712,7 @@ Read the report: when do the real and the simulated runs part?
 - **At a turn:** the IMU's turns (run *IMU, 10 turns by hand each way* again, lining up carefully), or how the wheels slide in a turn.
 - **When a mechanism moves, or the robot pushes a game element or a wall:** vexsim doesn't calibrate mechanisms, and its contacts are simpler than the real ones. That part of the routine may never match closely.
 - **The end is off, but the run is close all the way:** check the measurements: the tape corners, and the walls' names. A wall named wrong puts the end feet away, not inches.
-- **A warning says the simulated runs alone end further apart than the marks:** the marks are tighter than the routine itself repeats. Loosen them.
+- **A warning says the simulated runs alone end further apart than the marks:** the marks are tighter than the routine itself repeats. If they all spread, loosen them. If one or two went another way, as L_5P's seed 1 does ([section 8.3](#83-check-it)), simulate more runs (`--seeds 12`) and leave room for such a run in the marks.
 - **A warning says the real runs end further apart than the simulated ones:** something varies on the real robot that the simulation doesn't have: how it was placed at the start, the battery, the field. Place it carefully, with a charged battery, and run it again.
 
 ---

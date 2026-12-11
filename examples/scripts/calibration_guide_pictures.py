@@ -15,7 +15,10 @@ session on vexsim's empty field:
   check-auton``), on the game's field: the team's program
   (examples/pros_projects/1239e_six_bar_fblib) with vexsim's logger added as the guide's
   section 8.1 adds it, to a copy (the example stays as the team's branch has it), runs L_5P
-  twice on the real robot, picked on its selector; the paths, and how far apart they come.
+  twice on the real robot, picked on its selector; the check (as the guide's section 8.3 runs
+  it, with the team's marks of 2 in and 4 degrees and 12 simulated runs, as
+  tests/test_calibration_sessions.py checks it) prints what the guide quotes; the paths, and
+  how far apart they come.
 
     python examples/scripts/calibration_guide_pictures.py            # into docs/img/guide/
     python examples/scripts/calibration_guide_pictures.py --out pics --keep work
@@ -40,6 +43,17 @@ FIELD = ROOT / "examples" / "fields" / "v5rc_empty.yaml"  # the session's
 GAME_FIELD = ROOT / "examples" / "fields" / "v5rc_override.yaml"  # the autonomous check's
 PROGRAM = ROOT / "examples" / "pros_projects" / "1239e_six_bar_fblib"  # copied, never changed
 ROUTINE = "L_5P"  # left5pin(), as the selector lists it
+# About one run of L_5P in fourteen, real or simulated, goes the other way round one of its
+# turns and ends 5 or 6 degrees off. So the check simulates 12 runs, not the default 3, and
+# the team's heading mark is 4 degrees (docs/calibration.md); the real robot's two runs are
+# seeds the check doesn't simulate. As tests/test_calibration_sessions.py has them.
+CHECK_SEEDS = 12
+REAL_SEEDS = (12, 13)
+MARKS = (  # the team's .vexsim/calibration.yaml
+    "# L_5P ends against a goal, but now and then goes the other way round a turn and ends\n"
+    "# 5 degrees off: our heading mark is 4\n"
+    "max_distance_in: 2\nmax_heading_deg: 4\n"
+)
 DAY = "2026-11-07"  # the session's, so the pictures come out the same any day
 WHEELS = 2.70  # the real wheels' size: sold as 2.75 in
 IMU = -0.0182  # the real IMU's scale error: the config says -0.015714
@@ -327,13 +341,14 @@ def run_routine(
 
 def main() -> None:
     from vexsim.bridge.build import build_project
-    from vexsim.calibration.auton import check_auton, load_marks, tape_marks, write_report
+    from vexsim.calibration.auton import tape_marks
     from vexsim.calibration.plan import make_plan, write_plan
     from vexsim.calibration.program import write_program
     from vexsim.calibration.report import apply_changes
     from vexsim.calibration.report import write_report as session_report
     from vexsim.calibration.session import Session, card_logs, collect
     from vexsim.calibration.session_fit import calibrate
+    from vexsim.cli import main as cli
     from vexsim.config import load_field, load_robot
 
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
@@ -387,20 +402,25 @@ def main() -> None:
         calibrated.write_text(text, encoding="utf-8", newline="\n")
         print(f"the autonomous check: {ROUTINE}, twice on the real robot")
         project = logged_program(work)
+        (work / ".vexsim").mkdir(exist_ok=True)
+        (work / ".vexsim" / "calibration.yaml").write_text(MARKS, encoding="utf-8", newline="\n")
         logs, ends = [], []
-        for seed in (3, 4):  # seeds the check doesn't simulate (it runs 0 to 2)
+        for seed in REAL_SEEDS:
             log, end = run_routine(real, project, seed, work / "auton_card")
             logs.append(log)
             ends.append(tape_marks(config, game_field, end))
             print(f"  {log.name} ended at {end[0]:.2f}, {end[1]:.2f}, {end[2]:.1f} deg: {ends[-1]}")
-        check = check_auton(calibrated, GAME_FIELD, project, logs, ends,
-                            marks=load_marks(max_distance_in=2.0, max_heading_deg=2.0),
-                            workers=min(args.workers, 3), say=print)  # fmt: skip
+        print("  checked as the guide's section 8.3 checks it:")
         folder = work / "check"
-        write_report(check, config, game_field, folder)
+        argv = ["calibration", "check-auton", str(calibrated), *(str(log) for log in logs)]
+        argv += ["--program", str(project), "--field", str(GAME_FIELD)]
+        argv += [word for end in ends for word in ("--end", end)]
+        argv += ["--seeds", str(CHECK_SEEDS), "--workers", str(args.workers), "--out", str(folder)]
+        with contextlib.chdir(work):  # the team's marks, and the app's checks, the work folder's
+            code = cli(argv)
         for name in ("paths", "apart"):
             shutil.copy(folder / f"{name}.png", out / f"check_{name}.png")
-        print(f"  {'passes' if check.passed else 'fails'}: {check.failures}")
+        print(f"  {'passes' if code == 0 else 'fails'}")
     for path in sorted(out.iterdir()):
         print(f"wrote {path}")
     print(f"{math.fsum(p.stat().st_size for p in out.iterdir()) / 1e6:.1f} MB")
