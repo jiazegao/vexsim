@@ -309,6 +309,10 @@ export function RouteEditor(props: {
     return made;
   };
   const set = (location: string, value: unknown, done: string | null = null) => change([{ op: "set", location, value }], done).catch(() => {});
+  /** A value added at the end of the list at `location`: a header the route lists already, as it
+   * is when it's added (ticked twice before the first was written), isn't listed again. */
+  const addTo = (location: string, value: unknown) =>
+    change((aim) => (location === "functions" && aim.now?.functions.includes(String(value)) ? null : aimed([{ op: "add", location, value }], aim))).catch(() => {});
   // a fitted drive model asked to be written in (Calibrate's "Write into the route"): once the
   // route reads, set in its drive: section as an edit, to look over and save (Undo takes it out)
   const handled = useRef(0);
@@ -732,7 +736,7 @@ export function RouteEditor(props: {
                     robots={robots.map((r) => [r.path, r.name] as const)}
                     fields={fields.map((f) => [f.path, f.name] as const)}
                     onSet={(location, value) => set(location, value)}
-                    onAdd={(location, value) => change([{ op: "add", location, value }]).catch(() => {})}
+                    onAdd={addTo}
                     onRemove={(location) => change([{ op: "remove", location }]).catch(() => {})}
                   />
                 )}
