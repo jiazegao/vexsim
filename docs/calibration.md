@@ -300,7 +300,7 @@ Each run is checked: it must be the calibration program's (`program: vexsim cali
 | Drive | every driving run but the last, at once | the wheels' friction and rolling resistance (`wheel.omni.longitudinal_mu`, `lateral_mu`, `rolling_resistance`, or the traction or mecanum ones); `battery.internal_resistance_ohm` |
 | Again | | the push, the slow spin and the drive, with what the drive pinned down (a friction the runs can't tell apart, from straight runs alone, would skew the wheels' size) |
 | Distance sweeps | the sweeps, against what each sensor should have read | `sensor.distance.long_noise_fraction` (and `short_noise_mm`, with readings under 200 mm), `max_range_mm`, `glancing_miss`, `glancing_deg`, `glancing_mm`, `confidence_per_m`, `confidence_per_deg` |
-| Drive model | the driving runs, as logged | kS, kV, kA, kT for the robot's routes (the printed `drive:` line) |
+| Drive model | the driving runs, as logged | kS, kV, kA, kT for the robot's routes (the printed `drive:` line): each side's wheel speed, from each motor by its gearing, against the voltage its 11 W motors were driven with (a 5.5 W motor's drive stops at 8 V) |
 
 How each works:
 - **Free spin.** Whether voltage mode is capped comes first, from the steady speeds: a free V5 motor runs about 34% faster at 12 V than at 9 V, past its rated speed; a capped one stops at rated speed (under 1.25 times its 9 V speed). Then the four motor values are fitted to the log, replayed with the robot on its side (`lifted`: nothing but the motors and gears load them). `velocity_ki` isn't: a free spin can't tell it. The speed readings' spread while each voltage holds is their noise.
