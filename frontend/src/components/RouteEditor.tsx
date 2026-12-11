@@ -1,11 +1,13 @@
 import type { ReactNode } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { RoutineOf } from "../api";
+import type { Aim, Made } from "../aim";
+import { aimAt, aimed } from "../aim";
 import { api } from "../api";
 import { spanRange } from "../configdoc";
 import { saveFile } from "../host";
 import { isActive, useJob } from "../jobs";
-import type { FblibApiInfo, NotRouteFunctionInfo, RouteCheck, RouteData, RouteDriveInfo, RouteEdit, RouteFile, RouteFunctionInfo, RouteParamInfo, RouteRun, RoutesExport, RouteStepData, TextSpan, WorkspaceInfo } from "../protocol";
+import type { FblibApiInfo, NotRouteFunctionInfo, RouteCheck, RouteDriveInfo, RouteEdit, RouteFile, RouteFunctionInfo, RouteParamInfo, RouteRun, RoutesExport, RouteStepData, TextSpan, WorkspaceInfo } from "../protocol";
 import type { Dragged, LemPose, Library, Motion, Planned, Point, StepValue } from "../route";
 import { ahead, bearing, copiedSteps, copySteps, describe, dropEdit, infoOf, isOwn, LIBRARY_TITLE, motionInfo, newStep, optionDefault, plan, pointsOf, relativePath, stepValue, withDrag } from "../route";
 import { callDropEdits, callTargets, drawnAs, drawnRoute, motionOf, motionsOf, motionTitle, newRoutineStep, routineDropEdit, routineKey, routineStepOptions, routineStepValue, splitKey, withCallDrag } from "../routine";
@@ -23,6 +25,9 @@ import { YamlEditor } from "./YamlEditor";
 
 const CHECK_DELAY_MS = 250; // after the last keystroke
 const RUN_DELAY_MS = 600; // after the last edit: then the route runs headless
+// the maker's own changes kept, oldest first: where a change asked for before they were made
+// was aimed is found through them (aim.ts)
+const MADE_KEPT = 50;
 // The motions a click on the field adds a step of, there: LemLib's (and vexsim's own), and
 // (a routine's) FBLib's of these shapes
 const FIELD_TOOLS: Record<Library, readonly Motion[]> = {
@@ -86,7 +91,8 @@ export function RouteEditor(props: {
   const [text, setText] = useState("");
   const [saved, setSaved] = useState<{ text: string; version: string } | null>(null);
   const [checked, setChecked] = useState<Checked | null>(null);
-  const [shown, setShown] = useState<RouteCheck | null>(null); // the last check whose route read
+  const [shownAs, setShown] = useState<Checked | null>(null); // the last check whose route read, and its text
+  const shown = shownAs?.result ?? null;
   const [selected, setSelected] = useState<number | null>(null);
   const [view, setView] = useState<"steps" | "yaml">("steps");
   const [notice, setNotice] = useState<{ bad: boolean; text: string } | null>(null);
@@ -113,6 +119,7 @@ export function RouteEditor(props: {
     return { over, end };
   });
   const queue = useRef<Promise<unknown>>(opening.over);
+  const madeRef = useRef<Made[]>([]); // the changes made, as MADE_KEPT says
   const runFor = useRef<string | null>(null);
   const pathRef = useRef(path);
   pathRef.current = path;
@@ -123,7 +130,7 @@ export function RouteEditor(props: {
   const take = useCallback((forText: string, result: RouteCheck) => {
     checkRef.current = { text: forText, result };
     setChecked({ text: forText, result });
-    if (result.route) setShown(result);
+    if (result.route) setShown({ text: forText, result });
     if (result.route?.routine && routineRef.current && result.route.name !== routineRef.current.name) {
       // renamed (or the rename undone): this tab takes the routine's new key, the address too
       setRoutineName(result.route.name);
@@ -256,29 +263,43 @@ export function RouteEditor(props: {
   }, [selected, steps.length]);
 
   /** A change the server writes into the text: made after the ones before it, on the text
-   * they left (the first once the file is open). `edits` may be worked out then, from the route
-   * as they left it (null where that text doesn't read, or isn't checked yet). Rejects, having
-   * said why, if it can't be made. `done`: what the notice says after (worked out from the
-   * check before and after it, where it's a function). */
+   * they left (the first once the file is open). Its places (steps[3]) are in the route as it's
+   * shown when the change is asked for; each is worked out again when it's made (aim.ts), so a
+   * change asked for just after another is made on the step it was aimed at, wherever the other
+   * moved it, and refused, saying why, if that step has gone. `edits` may instead be worked out
+   * then, from the route as the changes before it left it and where what it was aimed at is in
+   * it (`Aim`): null, there's nothing to change. Resolves to the route's check after it (null:
+   * nothing was changed); rejects, having said why, if it can't be made. `done`: what the notice
+   * says after (worked out from the check before and after it, where it's a function). */
   const change = (
-    edits: RouteEdit[] | ((now: RouteData | null) => RouteEdit[]),
+    edits: RouteEdit[] | ((aim: Aim) => RouteEdit[] | null),
     done: string | null | ((before: RouteCheck | null, after: RouteCheck) => string | null) = null,
-  ): Promise<void> => {
+  ): Promise<RouteCheck | null> => {
+    const seen = shownAs; // the route it's aimed at, as it's shown
     const made = queue.current.then(async () => {
       try {
         // (read now: the render that made this change may have been before the file was open)
         if (!fileRef.current) throw new Error(`${pathRef.current} didn't open, so the change made while it was opening wasn't made.`);
         const base = textRef.current;
-        const before = checkRef.current?.text === base ? checkRef.current.result : null;
-        const writing = typeof edits === "function" ? edits(before?.route ?? null) : edits;
+        let before = checkRef.current?.text === base ? checkRef.current.result : null;
+        if (!before) {
+          // typed, and not checked yet: checked now, to find in it what the change was aimed at
+          before = await api.checkRoute(filePath, base, routineRef.current);
+          if (textRef.current !== base) throw new Error("The text changed while that was being written: make the change again.");
+        }
+        const aim = aimAt(seen && { text: seen.text, route: seen.result.route }, { text: base, route: before.route }, madeRef.current);
+        const writing = typeof edits === "function" ? edits(aim) : aimed(edits, aim);
+        if (writing === null) return null;
         const patched = await api.patchRoute(filePath, base, writing, routineRef.current);
         if (textRef.current !== base) throw new Error("The text changed while that was being written: make the change again.");
+        madeRef.current = [...madeRef.current.slice(1 - MADE_KEPT), { from: base, to: patched.text, edits: writing }];
         textRef.current = patched.text;
         editor.current?.replace(patched.text);
         setText(patched.text);
         take(patched.text, patched.check);
         const said = typeof done === "function" ? done(before, patched.check) : done;
         setNotice(said ? { bad: false, text: said } : null);
+        return patched.check;
       } catch (error) {
         setNotice({ bad: true, text: (error as Error).message });
         throw error;
@@ -306,8 +327,8 @@ export function RouteEditor(props: {
    * so a number changed just after another (before its setPose is written) doesn't put the other
    * back. */
   const setRoutineStart = (i: number, value: number) =>
-    change((now) => {
-      const read = now ?? route;
+    change((aim) => {
+      const read = aim.now ?? route;
       if (!read || read.start_written) return [{ op: "set", location: `start[${i}]`, value }];
       const whole = [...read.start];
       whole[i] = value;
@@ -327,32 +348,36 @@ export function RouteEditor(props: {
     const at = index ?? steps.length;
     return at === 0 || !planned[at - 1] ? (route?.start ?? [0, 0, 0]) : planned[at - 1].pose;
   };
-  /** A step put in as step `at`, and selected; with `at` null, after the last as the route is
-   * when it's put in (after the changes ahead of it, or once it's open), so two added at once
-   * go in the order they were added. `done`: the notice, from its number; `also`: edits made
-   * before it, in the same change. */
-  const insert = (value: StepValue, at: number | null, done: (number: number) => string, also: RouteEdit[] = []) => {
-    let place = at ?? steps.length;
+  /** A step put in after step `after` (as shown), and selected: after the steps put in after it
+   * by the changes ahead of it too, so two added at once go in the order they were added; with
+   * `after` null, after the last as the route is when it's put in (after the changes ahead of
+   * it, or once it's open). `value` may be worked out then, from the route as it is (a copy of
+   * a step). `done`: the notice, from its number; `also`: edits made before it, in the same
+   * change. */
+  const insert = (value: StepValue | ((aim: Aim) => StepValue), after: number | null, done: (number: number) => string, also: RouteEdit[] = []) => {
+    let place = after === null ? steps.length : after + 1;
     return change(
-      (now) => {
-        if (at === null && now) place = now.steps.length;
-        return [...also, { op: "insert", location: `steps[${place}]`, value }];
+      (aim) => {
+        place = aim.after(after);
+        return [...also, { op: "insert", location: `steps[${place}]`, value: typeof value === "function" ? value(aim) : value }];
       },
       () => done(place + 1),
-    ).then(() => setSelected(place));
+    ).then((made) => made && setSelected(place));
   };
-  /** Where a step added now goes: after the selected one, or (null) after the last. */
-  const afterSelected = () => (selected === null ? null : selected + 1);
+  /** The step a step added now goes after: the selected one, or (null) the last. */
+  const afterSelected = () => selected;
+  /** Where the robot is before a step added after step `after` (null: the last), as planned. */
+  const beforeAdded = (after: number | null) => before(after === null ? null : after + 1);
   const addKind = (kind: string, fn?: RouteFunctionInfo) => {
-    const at = afterSelected();
+    const after = afterSelected();
     if (isRoutine) {
-      const value = newRoutineStep(kind, before(at), fblib, fn, undefined, track);
+      const value = newRoutineStep(kind, beforeAdded(after), fblib, fn, undefined, track);
       const title = kind === "call" && fn ? `${fn.name}()` : (motionOf(fblib, kind) ? motionTitle(kind) : kind).toLowerCase();
-      if (value) insert(value, at, (n) => `Added step ${n}: ${title}.`).catch(() => {});
+      if (value) insert(value, after, (n) => `Added step ${n}: ${title}.`).catch(() => {});
       return;
     }
-    const step = newStep(kind, before(at), fn, undefined, drive, track, library);
-    insert(stepValue(step), at, (n) => `Added step ${n}: ${describe(step)}.`).catch(() => {});
+    const step = newStep(kind, beforeAdded(after), fn, undefined, drive, track, library);
+    insert(stepValue(step), after, (n) => `Added step ${n}: ${describe(step)}.`).catch(() => {});
   };
   /** A step picked in "Add a step": a function from a header the route doesn't list yet
    * lists the header too, in the same change (once, though the list it was picked from is a
@@ -366,14 +391,14 @@ export function RouteEditor(props: {
     if (!header || isRoutine) return addKind(option.kind, option.fn);
     const add = !route?.functions.includes(header) && !headersAdding.current.has(header);
     if (add) headersAdding.current.add(header);
-    const at = afterSelected();
-    const step = newStep("call", before(at), option.fn, undefined, null, track, library);
+    const after = afterSelected();
+    const step = newStep("call", beforeAdded(after), option.fn, undefined, null, track, library);
     const also: RouteEdit[] = add ? [{ op: "add", location: "functions", value: header }] : [];
-    insert(stepValue(step), at, (n) => `Added step ${n}: ${describe(step)}${add ? `, and ${header} to the route's functions` : ""}.`, also).catch(() => add && headersAdding.current.delete(header));
+    insert(stepValue(step), after, (n) => `Added step ${n}: ${describe(step)}${add ? `, and ${header} to the route's functions` : ""}.`, also).catch(() => add && headersAdding.current.delete(header));
   };
   const addAt = (kind: string, point: Point) => {
-    const at = afterSelected();
-    const from = before(at);
+    const after = afterSelected();
+    const from = beforeAdded(after);
     if (isRoutine) {
       const motion = motionOf(fblib, kind);
       const far = Math.hypot(point[0] - from[0], point[1] - from[1]);
@@ -382,7 +407,7 @@ export function RouteEditor(props: {
       // (a path: through the point halfway there, to the point)
       const target = motion?.shape === "path" ? [round((from[0] + point[0]) / 2), round((from[1] + point[1]) / 2), point[0], point[1]] : [point[0], point[1], ...third];
       const value = newRoutineStep(kind, from, fblib, undefined, target, track);
-      if (value) insert(value, at, (n) => `Added step ${n}: ${motionTitle(kind).toLowerCase()}.`).catch(() => {});
+      if (value) insert(value, after, (n) => `Added step ${n}: ${motionTitle(kind).toLowerCase()}.`).catch(() => {});
       return;
     }
     // a pose faces the way there; FBLib's arc bends round a circle as wide as it is far
@@ -390,17 +415,50 @@ export function RouteEditor(props: {
     const far = Math.hypot(point[0] - from[0], point[1] - from[1]);
     const third = shape === "pose" ? [Math.round(bearing([from[0], from[1]], point))] : shape === "arc_to" ? [-Math.max(6, Math.round(far))] : [];
     const step = newStep(kind, from, undefined, [point[0], point[1], ...third], drive, track, library);
-    insert(stepValue(step), at, (n) => `Added step ${n}: ${describe(step)}.`).catch(() => {});
+    insert(stepValue(step), after, (n) => `Added step ${n}: ${describe(step)}.`).catch(() => {});
   };
-  const remove = (index: number) =>
-    change([{ op: "remove", location: `steps[${index}]` }], `Took step ${index + 1} out (Undo brings it back).`)
-      .then(() => setSelected(steps.length > 1 ? Math.min(index, steps.length - 2) : null))
+  /** Step `index` (as shown) taken out, wherever the changes ahead of it have moved it (aim.ts);
+   * the one after it selected. */
+  const remove = (index: number) => {
+    let at = index;
+    change(
+      (aim) => {
+        at = aim.step(index);
+        return [{ op: "remove", location: `steps[${at}]` }];
+      },
+      () => `Took step ${at + 1} out (Undo brings it back).`,
+    )
+      .then((made) => {
+        const left = made?.route?.steps.length ?? null;
+        if (left !== null) setSelected(left ? Math.min(at, left - 1) : null);
+      })
       .catch(() => {});
-  const duplicate = (index: number) => insert((isRoutine ? routineStepValue : stepValue)(steps[index]), index + 1, (n) => `Step ${n} is a copy of step ${index + 1}.`).catch(() => {});
-  const move = (from: number, to: number) => {
-    if (to < 0 || to >= steps.length || from === to) return;
-    change([{ op: "move", location: `steps[${from}]`, value: to }], `Moved step ${from + 1} to ${to + 1}.`)
-      .then(() => setSelected(to))
+  };
+  /** A copy of step `index` (as shown), as it is when it's made, after it. */
+  const duplicate = (index: number) => {
+    let from = index;
+    const copied = (aim: Aim) => {
+      from = aim.step(index);
+      return (isRoutine ? routineStepValue : stepValue)(aim.now?.steps[from] ?? steps[index]);
+    };
+    insert(copied, index, (n) => `Step ${n} is a copy of step ${from + 1}.`).catch(() => {});
+  };
+  /** Step `index` (as shown) moved to where `to` says, from where it is now (aim.ts): one place
+   * up or down from there, or to where another step is. A step that's first or last already
+   * isn't moved further. */
+  const move = (index: number, to: (aim: Aim, from: number) => number) => {
+    let from = index;
+    let place = index;
+    change(
+      (aim) => {
+        from = aim.step(index);
+        place = to(aim, from);
+        const count = aim.now?.steps.length ?? steps.length;
+        return place === from || place < 0 || place >= count ? null : [{ op: "move", location: `steps[${from}]`, value: place }];
+      },
+      () => `Moved step ${from + 1} to ${place + 1}.`,
+    )
+      .then((made) => made && setSelected(place))
       .catch(() => {});
   };
   const copy = () => {
@@ -522,8 +580,8 @@ export function RouteEditor(props: {
     else if (command && key === "z") (event.shiftKey ? editor.current?.redo() : editor.current?.undo());
     else if (command && key === "y") editor.current?.redo();
     else if ((key === "delete" || key === "backspace") && selected !== null) remove(selected);
-    else if (key === "arrowup" && selected !== null) (event.altKey ? move(selected, selected - 1) : setSelected(Math.max(0, selected - 1)));
-    else if (key === "arrowdown" && steps.length) (event.altKey ? move(selected ?? 0, (selected ?? 0) + 1) : setSelected(Math.min(steps.length - 1, (selected ?? -1) + 1)));
+    else if (key === "arrowup" && selected !== null) (event.altKey ? move(selected, (_, from) => from - 1) : setSelected(Math.max(0, selected - 1)));
+    else if (key === "arrowdown" && steps.length) (event.altKey ? move(selected ?? 0, (_, from) => from + 1) : setSelected(Math.min(steps.length - 1, (selected ?? -1) + 1)));
     else if (key === "escape") (tool ? setTool(null) : setSelected(null));
     else return;
     event.preventDefault();
@@ -699,7 +757,7 @@ export function RouteEditor(props: {
                           onDragOver={(e) => e.dataTransfer.types.includes("text/x-vexsim-step") && e.preventDefault()}
                           onDrop={(e) => {
                             const from = Number(e.dataTransfer.getData("text/x-vexsim-step"));
-                            if (Number.isInteger(from)) move(from, i);
+                            if (Number.isInteger(from)) move(from, (aim) => aim.step(i)); // (where the step it's dropped on is now)
                           }}
                         >
                           <div className="design-item-head" onClick={() => setSelected(i === selected ? null : i)}>
