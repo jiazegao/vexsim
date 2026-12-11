@@ -36,11 +36,16 @@ class Chassis:
         self.left, self.right = left, right
         self.geometry = ChassisGeometry.from_config(sim.robot.config)
         config = sim.robot.config.drivetrain
-        self._motor_rpm_per_in_s = {}
-        for side in ("left", "right"):
+        # each side's motors' rpm for an in/s of its wheels, each by its own gearing: a 5.5 W
+        # motor among blue ones, geared to turn the wheels as fast at its 200 rpm, needs a
+        # third of their rpm
+        self._motor_rpm_per_in_s: dict[str, list[float]] = {}
+        for side, motors in (("left", left), ("right", right)):
             group = config.gearing[side]
             per_rev = math.pi * self.geometry.wheel_diameter_in * group.speed_ratio
-            self._motor_rpm_per_in_s[side] = 60.0 / per_rev
+            self._motor_rpm_per_in_s[side] = [
+                60.0 / per_rev * group.motor_gear(m.port) for m in motors.motors
+            ]
         self.active: Controller | None = None  # the running motion (the viewer draws it)
 
     # --- pose ------------------------------------------------------------------------
@@ -59,8 +64,10 @@ class Chassis:
             self.left.move_voltage(command.left * 1000.0)
             self.right.move_voltage(command.right * 1000.0)
         else:
-            self.left.move_velocity(command.left * self._motor_rpm_per_in_s["left"])
-            self.right.move_velocity(command.right * self._motor_rpm_per_in_s["right"])
+            sides = (("left", self.left, command.left), ("right", self.right, command.right))
+            for side, group, speed in sides:
+                for motor, rpm in zip(group.motors, self._motor_rpm_per_in_s[side], strict=True):
+                    motor.move_velocity(speed * rpm)
 
     def tank(self, left: float, right: float) -> None:
         """Joystick-style -127..127 per side."""
