@@ -56,9 +56,9 @@ export function formatLocation(path: Path): string {
   return path.map((part, i) => (typeof part === "number" ? `[${part}]` : /^[^.[\]"]+$/.test(part) ? `${i ? "." : ""}${part}` : `["${part}"]`)).join("");
 }
 
-/** `route`'s places worked out again, where it's `now`, for a change asked for when the maker
- * showed `shown` (null: nothing was, as a route opens). `made`: the maker's own changes, oldest
- * first. */
+/** Where what a change was aimed at is in the route as it is `now`, the change asked for when the
+ * maker showed `shown` (null: nothing yet, as a route opens). `made`: the maker's own changes,
+ * oldest first. */
 export function aimAt(shown: Version | null, now: Version, made: readonly Made[]): Aim {
   const seen = shown?.route ?? null;
   // the maker's own edits since it was shown, in order (null: the text changed some other way)
