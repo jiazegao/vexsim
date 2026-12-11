@@ -131,6 +131,7 @@ The smaller V5 motor (VEX 276-4842): half the 11W motor's power, and a fixed 200
 - A 6-motor blue drive with one 5.5W motor a side has 0.81 of the torque of an all-11W one at a standstill.
 - Under velocity commands, both kinds hold their rated speeds (600 and 200 rpm), so the wheels' 450 rpm.
 - Under voltage commands (LemLib's `move`), the 5.5W motor, free at 150% of its rated speed, runs the blue motors (113% at 12 V) a little past their free speed: lifted, the drive spins at 705 rpm at the blue motors, against 680 without it, the blue motors held back a little and the 5.5W motor carrying the load. That's the "fighting" teams report heating their 5.5W motors.
+- vexsim's own code takes each motor by its gearing. The drive-encoder odometry counts a 5.5W motor's degrees 3 times among blue ones, or a side would read 7/9 of its travel. The Python chassis's velocity mode gives it a third of their rpm: told theirs, it would run into its 200 rpm cap and push against them. A group's rated speed, the shaft speed its velocity commands are in, is the 11W motors'. The calibration counts each motor's speed and travel by its gearing, and its drive model takes a side's voltage from its 11W motors, which get the whole command where the 5.5W motor's drive stops at 8 V.
 
 Overrides: `motor_5_5w.*` and `thermal_5_5w.*`, as `motor.*` and `thermal.*` are the 11W motor's.
 

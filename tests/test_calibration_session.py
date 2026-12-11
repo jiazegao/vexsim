@@ -396,6 +396,36 @@ def test_the_drive_model_reads_each_motors_speed_by_its_own_gearing():
     assert [v for _, v in sides["right"]] == pytest.approx([3 * per_rpm, per_rpm, per_rpm])
 
 
+def test_the_drive_model_reads_a_sides_voltage_from_its_11w_motors():
+    """A 5.5 W motor's drive is held to 8 V (docs/models.md): told 12 V, the six-bar's 5.5 W
+    motors log 8 where its blue ones log 12. The side was driven with the 12 V the blue motors
+    say; a mean with the 5.5 W motor's said 10.67, which fitted the drive model to the wrong
+    volts at speed. A drive of one kind: the mean of its motors', as ever."""
+    config = load_robot(ROBOT_CAD)
+    ports = (-15, -14, -13, 8, 7, 10)
+    names = ["time_ms", *(f"m{abs(p)}_{k}" for p in ports for k in ("mv", "rpm"))]
+    rows = []
+    for k in range(50):  # straight ahead at 6 V, then at 12
+        told = 6000.0 if k < 25 else 12000.0
+        row = [k * 10.0]
+        for p in ports:
+            way, small = (1 if p > 0 else -1), abs(p) in (15, 8)  # (the left side reversed)
+            row += [way * (min(told, 8000.0) if small else told), way * (100 if small else 300)]
+        rows.append(row)
+    log = RobotLog.from_rows(names, rows, {})
+    samples = feedforward.side_samples(config, log)
+    assert len(samples) == 2
+    for _, volts, _, _, _ in samples:
+        assert volts == pytest.approx(np.r_[np.full(25, 6.0), np.full(25, 12.0)])
+    # one kind of motor: every motor's voltage counts, as it always has
+    log = run_routine(CONFIG, standard_routine(CONFIG), seed=1)
+    for (_, volts, _, _, _), ports in zip(
+        feedforward.side_samples(CONFIG, log), ((1, 2, 3), (-4, -5, -6)), strict=True
+    ):
+        mean = np.nanmean([np.sign(p) * log[f"m{abs(p)}_mv"] / 1000.0 for p in ports], axis=0)
+        np.testing.assert_array_equal(volts, mean)
+
+
 def test_override_keys_are_written_as_quoted_locations():
     assert parse_location('overrides["wheel.omni.lateral_mu"]') == [
         "overrides",

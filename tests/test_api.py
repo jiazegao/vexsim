@@ -5,11 +5,13 @@ import types
 
 import pytest
 
-from tests.conftest import EXAMPLE_ROBOT
+from tests.conftest import EXAMPLE_ROBOT, ROOT
+from vexsim.algorithms.control.base import DriveCommand
 from vexsim.api import delay
 from vexsim.api.devices import PROS_ERR_F
 from vexsim.config import load_robot
 from vexsim.runtime.simulation import Simulation
+from vexsim.units import rad_s_to_rpm, rpm_to_rad_s
 
 CONFIG = load_robot(EXAMPLE_ROBOT)
 
@@ -53,6 +55,32 @@ def test_move_velocity_and_group_getters():
     assert len(left.get_position_all()) == 3
     left.brake()
     assert all(m.mode.value == "stopped" for m in (sim.robot.motors[p] for p in (1, 2, 3)))
+
+
+def test_the_chassis_velocity_mode_gives_each_motor_its_own_rpm():
+    """1239E's six-bar has a 5.5 W motor a side among blue ones, geared to turn the wheels as
+    fast at its 200 rpm: for a wheel speed it needs a third of their rpm. Told theirs, it ran
+    into its 200 rpm cap and pushed against them, the blue motors braking. A drive of one kind
+    gets the rpm it always has."""
+    six_bar = load_robot(ROOT / "examples" / "robots" / "1239e_six_bar_cad.yaml")
+    sim = Simulation(six_bar, noise="ideal", echo=None, walls=False)
+    sim.bot.chassis.apply(DriveCommand(30.0, 30.0, mode="velocity"))
+    told = {p: rad_s_to_rpm(m._velocity_cmd) for p, m in sim.robot.motors.items()}
+    blue = 30.0 * 60 / (math.pi * 2.75 * 0.75)  # 277.8 rpm: 30 in/s at the wheels
+    assert [told[p] for p in (14, 13, 7, 10)] == pytest.approx([-blue, -blue, blue, blue])
+    assert told[15] == pytest.approx(-blue / 3) and told[8] == pytest.approx(blue / 3)
+    sim.run_for(1.5)
+    assert sim.robot.body_velocity[0] / 0.0254 == pytest.approx(30.0, rel=0.01)
+    torque = {p: sim.robot.motors[p].torque for p in (8, 7, 10)}  # sharing the load
+    assert 0 < torque[8] < 2 * torque[7] and torque[7] == pytest.approx(torque[10])
+    # one kind of motor: each its side's rpm for the speed, as ever
+    sim = sim_with()
+    sim.bot.chassis.apply(DriveCommand(20.0, -31.0, mode="velocity"))
+    ratio = CONFIG.drivetrain.gearing["left"].speed_ratio
+    per_in_s = 60.0 / (math.pi * sim.bot.chassis.geometry.wheel_diameter_in * ratio)
+    for port in (1, 2, 3, -4, -5, -6):  # the left side, then the right, reversed
+        speed, way = (20.0, 1) if port > 0 else (-31.0, -1)
+        assert sim.robot.motors[abs(port)]._velocity_cmd == way * rpm_to_rad_s(speed * per_in_s)
 
 
 def test_move_absolute_relative_and_tare():

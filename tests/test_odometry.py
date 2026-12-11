@@ -6,15 +6,17 @@ import math
 import numpy as np
 import pytest
 
-from tests.conftest import EXAMPLE_ROBOT
+from tests.conftest import EXAMPLE_ROBOT, ROOT
 from vexsim.algorithms.localization import (
     ArcOdometry,
     MotorTracker,
     Pose,
     RotationTracker,
+    Segment,
     baseline_localizers,
     run_odometry,
 )
+from vexsim.algorithms.localization.baselines import drive_trackers
 from vexsim.cli import main
 from vexsim.config import load_robot
 from vexsim.config.yaml_io import load_yaml_file
@@ -112,6 +114,44 @@ def test_reversed_and_motor_trackers():
     assert MotorTracker((-4,), 3.25, 0.75, -6).distance_in(frame) == pytest.approx(
         0.75 * math.pi * 3.25
     )
+
+
+def motor_frame(degrees: dict[int, float]) -> SensorFrame:
+    """A frame where each motor (by raw port) has turned ``degrees``."""
+    return SensorFrame(
+        time=0.0,
+        motors={
+            p: MotorReading(deg, 0, 0, 0, 25.0, 0, 0, False, False) for p, deg in degrees.items()
+        },
+    )
+
+
+def test_drive_encoders_count_each_motor_by_its_own_gearing():
+    """1239E's six-bar has a 5.5 W motor a side among its blue ones, geared to turn the wheels
+    as fast at its 200 rpm: for the same wheel travel it turns a third as far. Its degrees count
+    3 times, or the side reads 7/9 of the way. A drive of one kind reads as it always has."""
+    six_bar = load_robot(ROOT / "examples" / "robots" / "1239e_six_bar_cad.yaml")
+    # the simulated six-bar, straight ahead: the drive encoders say how far it went
+    run = run_odometry(six_bar, [Segment(1.0, 0.5, 0.5), Segment(0.5, 0.0, 0.0)], noise="ideal")
+    went = run.truth[-1, 0] - run.truth[0, 0]
+    for name in ("drive encoders", "drive encoders + IMU"):
+        estimate = run.estimates[name]
+        assert estimate[-1, 0] - estimate[0, 0] == pytest.approx(went, rel=0.01), name
+    # a turn of the blue motors' forward: 360 degrees each, 120 for the 5.5 W one (left reversed)
+    left, right = drive_trackers(six_bar)
+    assert left.ports == (-15, -14, -13) and right.ports == (8, 7, 10)
+    frame = motor_frame({15: -120.0, 14: -360.0, 13: -360.0, 8: 120.0, 7: 360.0, 10: 360.0})
+    for side in (left, right):
+        assert side.distance_in(frame) == pytest.approx(0.75 * math.pi * 2.75)
+        assert side.gears == pytest.approx((1 / 3, 1, 1))
+    # one kind of motor: every gear 1, and the same reading as a tracker without gears
+    for side in drive_trackers(EXAMPLE):
+        assert side.gears == (1.0,) * len(side.ports)
+        plain = MotorTracker(side.ports, side.wheel_diameter_in, side.ratio, side.offset_in)
+        turned = motor_frame({abs(p): 123.456 * (k + 1) for k, p in enumerate(side.ports)})
+        assert side.distance_in(turned) == plain.distance_in(turned)
+    with pytest.raises(ValueError, match="one gear for each"):
+        MotorTracker((1, 2), 2.75, 0.75, 6.0, gears=(1.0,))
 
 
 def test_missing_readings_hold_the_estimate():

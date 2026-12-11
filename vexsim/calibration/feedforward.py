@@ -88,16 +88,22 @@ def sides(config: RobotConfig) -> dict[str, list[tuple[int, float]]]:
 
 def side_samples(config: RobotConfig, log: RobotLog) -> list[tuple[np.ndarray, ...]]:
     """For each side: the times (s), the voltage it was driven with (V), its wheel speed (in/s)
-    and acceleration (in/s^2), and whether a voltage drove it then (not stopped or coasting)."""
+    and acceleration (in/s^2), and whether a voltage drove it then (not stopped or coasting).
+
+    The voltage is its cartridge's motors' (the 11 W ones, in a group with 5.5 W motors among
+    them): a 5.5 W motor's drive is held to 8 V, so above 8 V it reads less than the side was
+    driven with, and a mean with it would mix the two."""
     t = log.time_s
     out = []
-    for motors in sides(config).values():
+    for name, motors in sides(config).items():
+        group = config.drivetrain.gearing[name]
         volts, speed, driven = [], [], []
         for port, per_rpm in motors:
             p, sign = abs(port), (1.0 if port > 0 else -1.0)
             if f"m{p}_mv" not in log or f"m{p}_rpm" not in log:
                 continue
-            volts.append(sign * log[f"m{p}_mv"] / 1000.0)
+            if group.motor_cartridge(port) == group.cartridge:
+                volts.append(sign * log[f"m{p}_mv"] / 1000.0)
             speed.append(sign * log[f"m{p}_rpm"] * per_rpm)
             command = log[f"m{p}_cmd_mv"] if f"m{p}_cmd_mv" in log else np.full(len(t), np.nan)
             driven.append(np.isfinite(command) & (command != 0))
