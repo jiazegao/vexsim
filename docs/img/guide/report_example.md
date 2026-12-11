@@ -34,9 +34,9 @@ Write them into the robot config with `vexsim calibrate ROBOT.yaml SESSION --app
 
 ## The drive model, for the robot's routes
 
-kS 1.629 V, kV 0.1324 V per in/s, kA 0.0155 V per in/s^2, kT 0.951 V (fits 1548 samples, R² 0.998); top speed 63.6 in/s. Add to the robot's routes:
+kS 1.445 V, kV 0.1373 V per in/s, kA 0.0176 V per in/s^2, kT 0.980 V (fits 1548 samples, R² 0.998); top speed 63.6 in/s. Add to the robot's routes:
 
-    drive: {kS: 1.629, kV: 0.1324, kA: 0.0155, kT: 0.951}
+    drive: {kS: 1.445, kV: 0.1373, kA: 0.0176, kT: 0.98}
 
 ## 1. Free spin: the motors
 

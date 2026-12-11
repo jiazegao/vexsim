@@ -509,9 +509,9 @@ Calibration session calibration/2026-11-07: 19 runs of 1239E six-bar (CAD)
 
 The held-out run (vexsim_0016_arc.csv) matches within the sensors' noise.
 
-Drive model for vexsim's own motions: kS 1.629 V, kV 0.1324 V per in/s, kA 0.0155 V per in/s^2, kT 0.951 V (fits 1548 samples, R² 0.998); top speed 63.6 in/s
+Drive model for vexsim's own motions: kS 1.445 V, kV 0.1373 V per in/s, kA 0.0176 V per in/s^2, kT 0.980 V (fits 1548 samples, R² 0.998); top speed 63.6 in/s
 For the robot's routes, add to them:
-  drive: {kS: 1.629, kV: 0.1324, kA: 0.0155, kT: 0.951}
+  drive: {kS: 1.445, kV: 0.1373, kA: 0.0176, kT: 0.98}
 
 wrote calibration/2026-11-07/report/report.md (and changes.yaml, with the plots)
 17 change(s) to write: vexsim calibrate examples/robots/1239e_six_bar_cad.yaml calibration/2026-11-07 --apply
@@ -568,7 +568,7 @@ The wheels' sizes go into the wheels, the IMU's error into the IMU, the tracking
 ### 7.2 For routes made in vexsim's maker
 The fit also measures how the real drive answers voltage, for the motions vexsim's autonomous maker drives (arcs and paths). If you make routes there, add the printed line to each route's file:
 ```yaml
-drive: {kS: 1.629, kV: 0.1324, kA: 0.0155, kT: 0.951}
+drive: {kS: 1.445, kV: 0.1373, kA: 0.0176, kT: 0.98}
 ```
 
 *In the app:* the report under step 5 has the line, under its drive model, with *Copy*.
