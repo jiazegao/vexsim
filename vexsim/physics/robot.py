@@ -89,7 +89,11 @@ class DriveGroup:
 
     @property
     def rated_speed(self) -> float:
-        return self.motors[0][2].rated_speed
+        """The rated speed of the group's cartridge motors (rad/s), in the shaft speed
+        ``set_velocity`` takes. Not a 5.5W motor's among them: geared to turn the wheels as
+        fast at its own rated speed, it has a third of theirs among blue ones."""
+        motor = next((m for _, _, m in self.motors if m.gear == 1.0), self.motors[0][2])
+        return motor.rated_speed / motor.gear
 
 
 @dataclass

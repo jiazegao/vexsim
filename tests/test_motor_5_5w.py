@@ -11,7 +11,10 @@ import math
 import numpy as np
 import pytest
 
+from tests.conftest import ROOT
 from tests.test_step import commands
+from vexsim.algorithms.localization import Segment, run_odometry
+from vexsim.config import load_robot
 from vexsim.config.checks import check_robot
 from vexsim.config.robot import GearGroupConfig, MechanismConfig, RobotConfig
 from vexsim.config.summary import robot_summary
@@ -221,6 +224,32 @@ def test_a_mixed_drive_turns_its_5_5w_motors_at_their_gearing_and_shares_the_loa
         robot.advance(0.001)
     assert rad_s_to_rpm(blue.velocity) == pytest.approx(600, rel=0.01)
     assert rad_s_to_rpm(small.velocity) == pytest.approx(200, rel=0.01)
+
+
+def test_a_mixed_groups_rated_speed_is_its_cartridge_motors():
+    """A group's rated speed is in the shaft speed its velocity commands take: its cartridge
+    motors'. With a 5.5 W motor first (1239E's six-bar lists its sides so), it was that motor's
+    200 rpm, and vexsim's odometry runs drove the six-bar at a third of the speed they asked."""
+    robot = Robot(mixed(**{"drivetrain.gearing.right.motors": [10, 8, 7]}))
+    right = robot.group("right")
+    assert right.motors[0][2].cartridge == "5.5w"
+    assert rad_s_to_rpm(right.rated_speed) == pytest.approx(600)
+    robot.lifted = True
+    right.set_velocity(right.rated_speed)
+    for _ in range(1500):
+        robot.advance(0.001)
+    assert rad_s_to_rpm(robot.motors[8].velocity) == pytest.approx(600, rel=0.01)
+    assert rad_s_to_rpm(robot.motors[10].velocity) == pytest.approx(200, rel=0.01)
+    # a group of 5.5 W motors alone: theirs; one of 11 W motors alone: its first motor's, as ever
+    small = mixed(**{"drivetrain.gearing.right.cartridge": "5.5w", **ALL_11W})
+    assert rad_s_to_rpm(Robot(small).group("right").rated_speed) == pytest.approx(200)
+    eleven = Robot(mixed(**ALL_11W)).group("right")
+    assert eleven.rated_speed == eleven.motors[0][2].rated_speed
+    # the six-bar, its odometry script asking half its rated speed: the wheels' 450 rpm, halved
+    six_bar = load_robot(ROOT / "examples" / "robots" / "1239e_six_bar_cad.yaml")
+    run = run_odometry(six_bar, [Segment(1.5, 0.5, 0.5)], noise="ideal")
+    speed = (run.truth[-1, 0] - run.truth[-11, 0]) / (run.time[-1] - run.time[-11])
+    assert speed == pytest.approx(0.5 * 450 / 60 * math.pi * 2.75, rel=0.02)
 
 
 ALL_11W = {
