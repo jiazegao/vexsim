@@ -745,6 +745,292 @@ test("a step pasted while a route opens is pasted once it's open, after its step
   }
 });
 
+// A change asked for while the one before it is still being written: made on the step (or header)
+// it was aimed at, wherever the one before moved it. Each test holds the first change on its way
+// to the server (holdChange) while it asks for the second, so the second is asked for on the route
+// as it's still shown.
+
+/** The steps of the team's left_start.yaml, for a route of the tests' own, and how the maker
+ * lists them. */
+const AIM_STEPS = [
+  "  - {call: moveForward, args: {inches: -10, timeout: 800, minSpeed: 1}}",
+  "  - {turn_to_heading: 270, timeout: 800, max_speed: 100}",
+  "  - {move_to_point: [14, 0], timeout: 1000, max_speed: 60}",
+  "  - {call: startFrontIntake}",
+  "  - {wait: 100}",
+  "  - {move_to_point: [36, 0], timeout: 1000, forwards: false, min_speed: 60, early_exit: 3, async: false}",
+];
+const [FORWARD, TURN, TO_14, INTAKE, WAIT, TO_36] = [/^moveForward\(/, /^Turn to 270°/, /^Move to \(14, 0\)/, /^startFrontIntake\(\)$/, /^Wait 100 ms$/, /^Move to \(36, 0\)/];
+const AIM_LABELS = [FORWARD, TURN, TO_14, INTAKE, WAIT, TO_36];
+
+/** A route of the team's project (`route`, written here: the test deletes it) with the steps
+ * above and the headers `functions`, opened in the maker: its editor. Its field isn't there, so
+ * it isn't simulated. */
+async function openAimRoute(page: Page, route: string, functions = ["include/custom/util_funcs.hpp"], steps = AIM_STEPS): Promise<Locator> {
+  const text = ["version: 1", "name: E2E aim", "robot: ../../../robots/lemlib_example.yaml", "field: e2e_no_field.yaml   # (none: an error, so it isn't simulated here)", "start: [60, 0, 90]", `functions: [${functions.join(", ")}]`, steps.length ? "steps:" : "steps: []", ...steps, ""];
+  writeFileSync(resolve(WORKSPACE, route), text.join("\n"));
+  await expect(page.getByTestId(`item-${route}`)).toHaveCount(1, { timeout: 15_000 });
+  await page.getByTestId(`item-${route}`).click({ button: "right" });
+  await page.getByTestId(`edit-${route}`).click();
+  const editor = page.locator('[data-testid="route-editor"]:not([hidden])');
+  await expect(editor).toHaveAttribute("data-path", route);
+  return editor;
+}
+
+/** The maker's next change, held on its way to the server until the test lets it through; a
+ * change asked for meanwhile waits behind it, in the maker's queue. `sent`: once it's on its way. */
+async function holdChange(page: Page): Promise<{ sent: Promise<void>; release: () => void }> {
+  let release = () => {};
+  const released = new Promise<void>((resolve) => (release = resolve));
+  let sending = () => {};
+  const sent = new Promise<void>((resolve) => (sending = resolve));
+  await page.route(
+    "**/api/route/patch",
+    async (route) => {
+      sending();
+      await released;
+      await route.continue();
+    },
+    { times: 1 },
+  );
+  return { sent, release };
+}
+
+/** The maker's checks of its text held until the test lets them through: the steps it shows stay
+ * as they were before the text last changed. */
+async function holdChecks(page: Page): Promise<() => void> {
+  let release = () => {};
+  const released = new Promise<void>((resolve) => (release = resolve));
+  await page.route("**/api/route/check", async (route) => {
+    await released;
+    await route.continue();
+  });
+  return release;
+}
+
+/** Step `index` selected in the maker's list, as it shows it, and the list given the keys. */
+async function select(editor: Locator, index: number): Promise<void> {
+  const item = editor.getByTestId(`step-${index}`);
+  if (!/\bon\b/.test((await item.getAttribute("class")) ?? "")) await item.locator(".design-item-head").click();
+  await expect(item).toHaveClass(/\bon\b/);
+  await editor.getByTestId("view-steps").focus();
+}
+
+test("two steps deleted one just after the other: each the one it was aimed at; Delete again on a step just taken out says so", async ({ page }) => {
+  const route = `${PROJECT}/routes/e2e_aim_delete.yaml`; // made, then deleted
+  try {
+    const editor = await openAimRoute(page, route);
+    const labels = editor.getByTestId("steps").locator(".step-label");
+    const notice = editor.getByTestId("route-notice");
+    await expect(labels).toHaveText(AIM_LABELS);
+    // Delete on step 2, then on step 5 while the first is on its way: the turn and the wait go
+    let held = await holdChange(page);
+    await select(editor, 1);
+    await page.keyboard.press("Delete");
+    await held.sent;
+    await select(editor, 4);
+    await page.keyboard.press("Delete");
+    held.release();
+    await expect(labels).toHaveText([FORWARD, TO_14, INTAKE, TO_36]);
+    await expect(notice).toHaveText("Took step 4 out (Undo brings it back).");
+    // Delete twice on step 2: the second, aimed at the step the first takes out, isn't made on the next
+    held = await holdChange(page);
+    await select(editor, 1);
+    await page.keyboard.press("Delete");
+    await held.sent;
+    await page.keyboard.press("Delete");
+    held.release();
+    await expect(notice).toHaveText("Step 2 was taken out by a change made just before, so the change to it wasn't made.");
+    await expect(labels).toHaveText([FORWARD, INTAKE, TO_36]);
+  } finally {
+    rmSync(resolve(WORKSPACE, route), { force: true });
+  }
+});
+
+test("a step moved twice with Alt+arrow, the second before the first is written: two places, and back", async ({ page }) => {
+  const route = `${PROJECT}/routes/e2e_aim_move.yaml`; // made, then deleted
+  try {
+    const editor = await openAimRoute(page, route);
+    const labels = editor.getByTestId("steps").locator(".step-label");
+    await expect(labels).toHaveText(AIM_LABELS);
+    // Alt+↓ twice on step 2: the turn goes down two places, and stays selected
+    let held = await holdChange(page);
+    await select(editor, 1);
+    await page.keyboard.press("Alt+ArrowDown");
+    await held.sent;
+    await page.keyboard.press("Alt+ArrowDown");
+    held.release();
+    await expect(labels).toHaveText([FORWARD, TO_14, INTAKE, TURN, WAIT, TO_36]);
+    await expect(editor.getByTestId("route-notice")).toHaveText("Moved step 3 to 4.");
+    await expect(editor.getByTestId("step-3")).toHaveClass(/\bon\b/);
+    // Alt+↑ twice: back where it was
+    held = await holdChange(page);
+    await page.keyboard.press("Alt+ArrowUp");
+    await held.sent;
+    await page.keyboard.press("Alt+ArrowUp");
+    held.release();
+    await expect(labels).toHaveText(AIM_LABELS);
+    await expect(editor.getByTestId("step-1")).toHaveClass(/\bon\b/);
+  } finally {
+    rmSync(resolve(WORKSPACE, route), { force: true });
+  }
+});
+
+test("a step's number set and the step duplicated while a step ahead of it is being deleted: both made on it", async ({ page }) => {
+  const route = `${PROJECT}/routes/e2e_aim_set.yaml`; // made, then deleted
+  try {
+    const editor = await openAimRoute(page, route);
+    const labels = editor.getByTestId("steps").locator(".step-label");
+    await expect(labels).toHaveText(AIM_LABELS);
+    const held = await holdChange(page);
+    await select(editor, 1);
+    await page.keyboard.press("Delete");
+    await held.sent;
+    // the wait (step 5 as shown) made 150 ms, then duplicated: it's step 4 by then, and copied as it is
+    await select(editor, 4);
+    await editor.getByTestId("step-4-value").fill("150");
+    await editor.getByTestId("step-4-value").press("Enter");
+    await editor.getByTestId("duplicate-step-4").click();
+    held.release();
+    await expect(labels).toHaveText([FORWARD, TO_14, INTAKE, "Wait 150 ms", "Wait 150 ms", TO_36]);
+    await expect(editor.getByTestId("route-notice")).toHaveText("Step 5 is a copy of step 4.");
+  } finally {
+    rmSync(resolve(WORKSPACE, route), { force: true });
+  }
+});
+
+test("two steps added after the selected one, the second before the first is written: in the order they were added", async ({ page }) => {
+  const route = `${PROJECT}/routes/e2e_aim_add.yaml`; // made, then deleted
+  try {
+    const editor = await openAimRoute(page, route);
+    const labels = editor.getByTestId("steps").locator(".step-label");
+    await expect(labels).toHaveText(AIM_LABELS);
+    await select(editor, 2);
+    const held = await holdChange(page);
+    await addStep(editor, "stop front intake", "call:stopFrontIntake");
+    await held.sent;
+    await addStep(editor, "wait", "wait");
+    held.release();
+    await expect(labels).toHaveText([FORWARD, TURN, TO_14, "stopFrontIntake()", /^Wait 250 ms$/, INTAKE, WAIT, TO_36]);
+    await expect(editor.getByTestId("route-notice")).toHaveText("Added step 5: Wait 250 ms.");
+    await expect(editor.getByTestId("step-4")).toHaveClass(/\bon\b/);
+  } finally {
+    rmSync(resolve(WORKSPACE, route), { force: true });
+  }
+});
+
+test("two headers unticked, the second before the first is written: each the one unticked; one ticked twice is listed once", async ({ page }) => {
+  const route = `${PROJECT}/routes/e2e_aim_headers.yaml`; // made, then deleted
+  try {
+    const editor = await openAimRoute(page, route, ["include/custom/util_funcs.hpp", "include/custom/auton.hpp", "include/main.h"], []);
+    await editor.locator(".route-headers summary").click();
+    const header = (path: string) => editor.getByTestId(`header-${path}`);
+    for (const path of ["include/custom/util_funcs.hpp", "include/custom/auton.hpp", "include/main.h"]) await expect(header(path)).toBeChecked();
+    let held = await holdChange(page);
+    await header("include/custom/util_funcs.hpp").click();
+    await held.sent;
+    await header("include/custom/auton.hpp").click();
+    held.release();
+    await expect(header("include/custom/auton.hpp")).not.toBeChecked();
+    await expect(header("include/custom/util_funcs.hpp")).not.toBeChecked();
+    await expect(header("include/main.h")).toBeChecked();
+    await editor.getByTestId("view-yaml").click();
+    await expect(editor.locator(".cm-line", { hasText: "functions: [include/main.h]" })).toHaveCount(1);
+    // one ticked twice, the second before the first is written
+    await editor.getByTestId("view-steps").click();
+    await editor.locator(".route-headers summary").click(); // (drawn again, closed)
+    held = await holdChange(page);
+    await header("include/custom/auton.hpp").click();
+    await held.sent;
+    await header("include/custom/auton.hpp").click();
+    held.release();
+    await expect(header("include/custom/auton.hpp")).toBeChecked();
+    await editor.getByTestId("view-yaml").click();
+    await expect(editor.locator(".cm-line", { hasText: "functions: [include/main.h, include/custom/auton.hpp]" })).toHaveCount(1);
+  } finally {
+    rmSync(resolve(WORKSPACE, route), { force: true });
+  }
+});
+
+test("a step deleted just after an undo the steps don't show yet: found as it's written, and not deleted where the undo changed it", async ({ page }) => {
+  const route = `${PROJECT}/routes/e2e_aim_undo.yaml`; // made, then deleted
+  try {
+    const editor = await openAimRoute(page, route);
+    const labels = editor.getByTestId("steps").locator(".step-label");
+    const notice = editor.getByTestId("route-notice");
+    await expect(labels).toHaveText(AIM_LABELS);
+    // the wait made 150 ms, and that undone: Delete on it as the steps still show it isn't made on it as it is
+    await select(editor, 4);
+    await editor.getByTestId("step-4-value").fill("150");
+    await editor.getByTestId("step-4-value").press("Enter");
+    await expect(labels.nth(4)).toHaveText("Wait 150 ms");
+    let release = await holdChecks(page);
+    await editor.getByTestId("undo").click();
+    await select(editor, 4);
+    await page.keyboard.press("Delete");
+    release();
+    await expect(notice).toHaveText("Step 5 has changed or gone since it was shown, so the change to it wasn't made: make it again if you still mean to.");
+    await expect(labels).toHaveText(AIM_LABELS);
+    // step 2 deleted, and that undone: Delete on the wait as the steps still show it (step 4) deletes the wait (step 5 again)
+    await select(editor, 1);
+    await page.keyboard.press("Delete");
+    await expect(labels).toHaveText([FORWARD, TO_14, INTAKE, WAIT, TO_36]);
+    release = await holdChecks(page);
+    await editor.getByTestId("undo").click();
+    await select(editor, 3);
+    await page.keyboard.press("Delete");
+    release();
+    await expect(labels).toHaveText([FORWARD, TURN, TO_14, INTAKE, TO_36]);
+    await expect(notice).toHaveText("Took step 5 out (Undo brings it back).");
+  } finally {
+    rmSync(resolve(WORKSPACE, route), { force: true });
+  }
+});
+
+test("an FBLib routine's steps deleted and moved one just after another: each the one it was aimed at, in its C++", async ({ page }) => {
+  const project = "examples/pros_projects/e2e_routine_aim"; // made, then deleted
+  const folder = resolve(WORKSPACE, project);
+  const moves = (...xs: number[]) => xs.map((x) => `    chassis.moveToPoint(${x}.0f, 10.0f, 1000);\n`).join("");
+  const files = { ...STAND_IN, "src/robot/autons.cpp": STAND_IN["src/robot/autons.cpp"].replace("    startRight();\n    chassis.moveToPoint(-35.0f, 14.0f, 2000);\n", moves(-50, -40, -30, -20, -10)) };
+  for (const [file, text] of Object.entries(files)) {
+    mkdirSync(resolve(folder, file, ".."), { recursive: true });
+    writeFileSync(resolve(folder, file), text);
+  }
+  const autons = `${project}/src/robot/autons.cpp`;
+  const item = `${autons}#routine=Right side`;
+  try {
+    await expect(page.getByTestId(`item-${item}`)).toHaveCount(1, { timeout: 15_000 });
+    await page.getByTestId(`menu-${item}`).click();
+    await page.getByTestId(`edit-${item}`).click();
+    const editor = page.locator('[data-testid="route-editor"]:not([hidden])');
+    await expect(editor).toHaveAttribute("data-path", item);
+    const labels = editor.getByTestId("steps").locator(".step-label");
+    await expect(labels).toHaveText([/-50/, /-40/, /-30/, /-20/, /-10/]);
+    // Delete on step 1, then on step 3 while the first is on its way
+    let held = await holdChange(page);
+    await select(editor, 0);
+    await page.keyboard.press("Delete");
+    await held.sent;
+    await select(editor, 2);
+    await page.keyboard.press("Delete");
+    held.release();
+    await expect(labels).toHaveText([/-40/, /-20/, /-10/]);
+    // Alt+↓ twice on step 1
+    held = await holdChange(page);
+    await select(editor, 0);
+    await page.keyboard.press("Alt+ArrowDown");
+    await held.sent;
+    await page.keyboard.press("Alt+ArrowDown");
+    held.release();
+    await expect(labels).toHaveText([/-20/, /-10/, /-40/]);
+    await editor.getByTestId("save-route").click();
+    await expect(editor.getByTestId("route-notice")).toContainText("Saved");
+    expect(readFileSync(resolve(WORKSPACE, autons), "utf-8")).toContain(`void rightSide() {\n${moves(-20, -10, -40)}}\n`);
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
 test("exports the project's routes: the files it changes, shown first; then the routine list has them", async ({ page }) => {
   const route = `${PROJECT}/routes/left_start.yaml`;
   const header = resolve(WORKSPACE, PROJECT, "include/custom/auton.hpp");
