@@ -10,7 +10,8 @@ from vexsim.config.robot import RobotConfig
 
 
 def drive_trackers(config: RobotConfig) -> list[MotorTracker]:
-    """Left and right drive sides as motor-encoder trackers (differential drives only)."""
+    """Left and right drive sides as motor-encoder trackers (differential drives only), each
+    motor by its own gearing (a 5.5 W motor among blue ones turns a third as far)."""
     dt = config.drivetrain
     if dt.type != "differential":
         return []
@@ -24,6 +25,7 @@ def drive_trackers(config: RobotConfig) -> list[MotorTracker]:
                 wheel_diameter_in=sum(w.diameter_in for w in wheels) / len(wheels),
                 ratio=group.speed_ratio,
                 offset_in=sum(w.pos_in[1] for w in wheels) / len(wheels),
+                gears=tuple(group.motor_gear(p) for p in group.motors),
             )
         )
     return trackers

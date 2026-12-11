@@ -42,20 +42,31 @@ class RotationTracker:
 
 @dataclass(frozen=True)
 class MotorTracker:
-    """A drive side measured by its motor encoders (averaged). Negative ports are reversed."""
+    """A drive side measured by its motor encoders (averaged). Negative ports are reversed.
+
+    ``gears``, if given, has each motor's speed for a unit of the side's cartridge motors'
+    (``GearGroupConfig.motor_gear``): a 5.5 W motor among blue ones, geared to turn the wheels
+    as fast at its 200 rpm, turns a third as far, so its degrees count 3 times. Without it,
+    every motor is the cartridge's."""
 
     ports: tuple[int, ...]
     wheel_diameter_in: float
-    ratio: float  # wheel speed / motor speed
+    ratio: float  # wheel speed / motor speed (the side's cartridge motors')
     offset_in: float
+    gears: tuple[float, ...] = ()
+
+    def __post_init__(self) -> None:
+        if self.gears and len(self.gears) != len(self.ports):
+            raise ValueError("a motor tracker needs one gear for each of its ports")
 
     def distance_in(self, frame: SensorFrame) -> float | None:
         total = 0.0
-        for port in self.ports:
+        for k, port in enumerate(self.ports):
             reading = frame.motors.get(abs(port))
             if reading is None:
                 return None
-            total += reading.position_deg if port > 0 else -reading.position_deg
+            degrees = reading.position_deg if port > 0 else -reading.position_deg
+            total += degrees / self.gears[k] if self.gears else degrees
         degrees = total / len(self.ports) * self.ratio
         return degrees / 360.0 * math.pi * self.wheel_diameter_in
 
