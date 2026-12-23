@@ -50,7 +50,8 @@ def test_a_copy_keeps_line_endings_and_a_byte_order_mark_and_other_files_are_cop
     program.write_bytes(b"print('hi')\r\n")
     assert duplicate(program, "program").read_bytes() == b"print('hi')\r\n"
     nameless = tmp_path / "nameless.yaml"
-    nameless.write_text(ROBOT.read_text().replace(f"name: {NAME}\n", ""))
+    text = ROBOT.read_text(encoding="utf-8")
+    nameless.write_text(text.replace(f"name: {NAME}\n", ""), encoding="utf-8")
     assert duplicate(nameless, "robot").read_bytes() == nameless.read_bytes()
     broken = tmp_path / "broken.yaml"
     broken.write_text("name: [unclosed\n")

@@ -16,7 +16,8 @@ def test_validate_example(capsys):
 
 def test_validate_reports_errors(tmp_path, capsys):
     bad = tmp_path / "bad.yaml"
-    bad.write_text(EXAMPLE_ROBOT.read_text(encoding="utf-8").replace("port: 13", "port: 1"))
+    text = EXAMPLE_ROBOT.read_text(encoding="utf-8")
+    bad.write_text(text.replace("port: 13", "port: 1"), encoding="utf-8")
     code = main(["validate-config", str(bad)])
     out = capsys.readouterr().out
     assert code == 1
@@ -26,7 +27,8 @@ def test_validate_reports_errors(tmp_path, capsys):
 
 def test_strict_fails_on_warnings(tmp_path, capsys):
     warn = tmp_path / "warn.yaml"
-    warn.write_text(EXAMPLE_ROBOT.read_text(encoding="utf-8").replace("[15, 15]", "[19, 15]"))
+    text = EXAMPLE_ROBOT.read_text(encoding="utf-8")
+    warn.write_text(text.replace("[15, 15]", "[19, 15]"), encoding="utf-8")
     assert main(["validate-config", str(warn), "-q"]) == 0
     assert main(["validate-config", str(warn), "-q", "--strict"]) == 1
     out = capsys.readouterr().out

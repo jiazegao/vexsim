@@ -20,7 +20,10 @@ export function usePreferences() {
       })
       .catch((error: Error) => setNotice({ bad: true, text: `Couldn't read them: ${error.message}` }));
   }, []);
-  const set = (key: SettingKey, value: string) => setDraft((current) => ({ ...current, [key]: value }));
+  const set = (key: SettingKey, value: string) => {
+    setDraft((current) => ({ ...current, [key]: value }));
+    setNotice(null); // (it was about the draft before this change)
+  };
   const save = async () => {
     setSaving(true);
     try {

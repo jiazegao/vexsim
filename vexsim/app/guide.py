@@ -21,9 +21,13 @@ _DOCUMENTS: tuple[tuple[str, str, str], ...] = (
     ("cpp", "docs/cpp.md", "Running your PROS 4 project"),
     ("conventions", "docs/conventions.md", "Units, frames and the config files"),
     ("models", "docs/models.md", "What is simulated, and how"),
+    ("sensor_presets", "docs/sensor-presets.md", "Sensor errors: which preset stands for what"),
+    ("override", "docs/override.md", "This season's motor limits and field"),
     ("calibration", "docs/calibration.md", "Calibration, in full: logs, fits, reports"),
+    ("hardware", "docs/hardware.md", "Motor timing and heat, and the tests that measure them"),
     ("benchmarking", "docs/benchmarking.md", "Benchmarks of localizers and controllers"),
     ("fblib", "docs/fblib.md", "A library with its own motions, measured and tuned: FBLib"),
+    ("mcl_replay", "docs/mcl-replay.md", "Real robots' MCL logs, replayed and scored"),
 )
 
 
