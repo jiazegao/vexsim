@@ -8,9 +8,11 @@ compiles it against the PROS shim once per version and compiler.
 
 from __future__ import annotations
 
+import contextlib
 import io
 import os
 import shutil
+import stat
 import subprocess
 import urllib.request
 import zipfile
@@ -55,6 +57,17 @@ def find_version(project: Path, templates: dict[str, Template]) -> str | None:
     )
 
 
+def _remove(folder: Path) -> None:
+    """Delete a folder that git cloned into. Its objects are read-only, which on Windows keeps
+    rmtree from deleting them: a download cut short (its job cancelled) left them behind, and
+    no later one could begin."""
+    for path in folder.rglob("*"):
+        if not path.is_symlink():
+            with contextlib.suppress(OSError):
+                path.chmod(stat.S_IRWXU)
+    shutil.rmtree(folder, ignore_errors=True)
+
+
 def _fetch_git(version: str, dest: Path) -> None:
     errors = []
     for tag in (f"v{version}", version):
@@ -66,7 +79,7 @@ def _fetch_git(version: str, dest: Path) -> None:
         if result.returncode == 0:
             return
         errors.append(result.stderr.strip())
-        shutil.rmtree(dest, ignore_errors=True)
+        _remove(dest)
     raise BuildError("git clone failed: " + " | ".join(errors))
 
 
@@ -103,7 +116,7 @@ def source_dir(version: str, log: Callable[[str], None] | None = None) -> Path:
     if log:
         log(f"fetching LemLib {version} source from {REPO}")
     work = dest.with_name(version + ".download")
-    shutil.rmtree(work, ignore_errors=True)
+    _remove(work)
     work.mkdir(parents=True)
     repo = work / "repo"
     try:
@@ -132,7 +145,7 @@ def source_dir(version: str, log: Callable[[str], None] | None = None) -> Path:
             "or point VEXSIM_LEMLIB_SOURCE at a LemLib checkout of that version."
         ) from None
     finally:
-        shutil.rmtree(work, ignore_errors=True)
+        _remove(work)
     return dest
 
 
