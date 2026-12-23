@@ -19,7 +19,7 @@ import {
   RULES,
   shapeEdits,
 } from "../fielddesign";
-import type { ConfigEdit, FieldConfig, ObstacleConfig, PieceConfig, PlacedIssue } from "../protocol";
+import type { AutonomousLine, ConfigEdit, FieldConfig, ObstacleConfig, PieceConfig, PlacedIssue } from "../protocol";
 import { useRoving } from "../roving";
 import { useScrollFocus } from "../scrollfocus";
 import type { Act } from "./DesignPanel";
@@ -33,6 +33,7 @@ const ADD: readonly (readonly [NewKind, string, string])[] = [
   ["rect", "Rectangle", "A fixed obstacle, a 6 in square to start with: a goal, a barrier, a base"],
   ["circle", "Circle", "A fixed round obstacle, 4 in across to start with: a post, a pole"],
   ["polygon", "Polygon", "A fixed obstacle of any convex outline, a 6 in hexagon to start with: a goal's octagon, a loader (its corners are written in the YAML)"],
+  ["autonomous_line", "Autonomous line", "A divider for autonomous crossing checks"],
   ["piece", "Piece", "A game piece the robot pushes about, like the field's last one: a ball, a ring"],
 ];
 
@@ -105,6 +106,16 @@ export function FieldDesignPanel(props: {
               <Num key={k} label={`Field ${k ? "width (y)" : "length (x)"} (in)`} value={size[k]} act={act} onSet={(v) => fieldSizeEdits(field, props.sizeWritten, k, v)} testid={`field-size-${k}`} />
             ))}
           </Row>
+          <Row label="GPS strip" title="Cameras need perimeter codes to acquire a position fix">
+            <select aria-label="GPS strip" value={String(field.gps_strip ?? "auto")} onChange={(e) => {
+              const value = e.target.value;
+              run(() => defaultedEdits("gps_strip", value === "auto" ? null : value === "true", field.gps_strip ?? null, null));
+            }}>
+              <option value="auto">Automatic (Skills only)</option>
+              <option value="true">Present</option>
+              <option value="false">Absent</option>
+            </select>
+          </Row>
         </section>
 
         <section data-testid="elements">
@@ -132,7 +143,15 @@ export function FieldDesignPanel(props: {
                     </button>
                   </div>
                   {open &&
-                    (element.type === "obstacle" ? (
+                    (element.type === "autonomous_line" ? (
+                      <div className="element-form">
+                        <Center field={field} index={i} element={element} act={act} run={run} />
+                        <Row label="Heading" unit="°">
+                          <Num label="Line heading (degrees)" value={element.heading_deg ?? 90} act={act}
+                            onSet={(v) => numberEdits(path + ".heading_deg", "heading", { fallback: 90 }, element.heading_deg, v)} />
+                        </Row>
+                      </div>
+                    ) : element.type === "obstacle" ? (
                       <ObstacleForm field={field} index={i} element={element} act={act} run={run} />
                     ) : (
                       <PieceForm field={field} index={i} element={element} act={act} run={run} />
@@ -234,7 +253,7 @@ interface FormProps<E> {
 }
 
 /** Where an element is: x and y from the field's center (each its own number, in place). */
-function Center(props: FormProps<ObstacleConfig | PieceConfig>) {
+function Center(props: FormProps<ObstacleConfig | PieceConfig | AutonomousLine>) {
   const { field, index, element, act } = props;
   const label = elementLabel(field, index);
   return (

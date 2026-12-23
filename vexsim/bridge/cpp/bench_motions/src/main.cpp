@@ -8,7 +8,7 @@
 // returns when that motion ends.
 //
 // Options (a scenario controller's `options:`):
-//   b (1/m^2, the library's 2) or b_bar (b = b_bar / W^2, W the track in metres), and zeta (0.7):
+//   b (deprecated, 1/m^2) or b_bar (b = b_bar / W^2, W the track in metres), and zeta (0.7):
 //     RAMSETE's gains
 //   brake: coast, brake or hold, the drive's brake mode (PROS's coast by default)
 //   odometry: tracking_wheels (the robot's, where it has them) or drive (its motors' encoders)
@@ -86,7 +86,11 @@ vexsim::Motions* motions = nullptr;
 void initialize() {
 	vexsim::Task& task = vexsim::benchmark_task();
 	if (!task) return;
-	pros::MotorGearset cartridge = gearset(word(task, "cartridge", "green"));
+	// For a mixed side, leave each simulated port at its physical gearset. Declaring
+	// a single blue cartridge for the group would also request it on the 200 rpm motors.
+	pros::MotorGearset cartridge = word(task, "motors_5_5w").empty()
+	                                  ? gearset(word(task, "cartridge", "green"))
+	                                  : pros::MotorGearset::invalid;
 	auto* left = new pros::MotorGroup(ports(word(task, "left")), cartridge);
 	auto* right = new pros::MotorGroup(ports(word(task, "right")), cartridge);
 	const float track = number(task, "track_width", 12);
@@ -133,9 +137,8 @@ void initialize() {
 	drive.maxAccel = number(task, "maxAccel", 0);
 	drive.maxLateralAccel = number(task, "maxLateralAccel", 0);
 	motions = new vexsim::Motions(*chassis, drive);
-	const double metres = track * 0.0254;
-	const double b_bar = task.option("b_bar", -1);
-	motions->b = static_cast<float>(b_bar > 0 ? b_bar / (metres * metres) : task.option("b", 2.0));
+	motions->bBar = number(task, "b_bar", 2);
+	motions->b = number(task, "b", NAN);
 	motions->zeta = number(task, "zeta", 0.7);
 }
 
@@ -147,12 +150,33 @@ void autonomous() {
 	vexsim::Task& task = vexsim::benchmark_task();
 	if (!task || motions == nullptr) return;
 	chassis->setPose(task.start_x, task.start_y, task.start_theta);
-	if (task.type != "follow") return;  // (the scenario check allows only follow tasks)
+	if (task.type != "follow" || task.waypoints.size() < 2) return;
 	std::vector<vexsim::Waypoint> points;
 	for (std::size_t i = 1; i < task.waypoints.size(); i++) {
 		points.push_back({task.waypoints[i].first, task.waypoints[i].second});
 	}
-	motions->ramsete(points, task.timeout_ms, {}, false);
+	vexsim::motion_started(0, "ramsete", {.x = points.back().x, .y = points.back().y, .tolerance_in = 0.5});
+	vexsim::PathParams params;
+	params.ltv = word(task, "ltv") == "True";
+	params.c2 = word(task, "c2") == "True";
+	params.maxVolts = number(task, "maxVolts", 10.5);
+	const auto cut = static_cast<std::size_t>(number(task, "split", 0));
+	const auto start = pros::millis();
+	motions->planOffsetMs = 0;
+	vexsim::MotionResult result;
+	if (cut > 0 && cut < points.size()) {
+		params.endVelocity = number(task, "endVelocity", 0);
+		std::vector<vexsim::Waypoint> first(points.begin(), points.begin() + cut);
+		result = motions->ramsete(first, task.timeout_ms, params, false);
+		points.erase(points.begin(), points.begin() + cut);
+		motions->planOffsetMs = pros::millis() - start;
+		params.startVelocity = params.endVelocity;
+		params.endVelocity = 0;
+	}
+	if (!cut || result.status == vexsim::MotionStatus::PASSED || result.status == vexsim::MotionStatus::SETTLED)
+		result = motions->ramsete(points, task.timeout_ms - static_cast<int>(pros::millis() - start), params, false);
+	vexsim::motion_ended(0, result.name(), result.status == vexsim::MotionStatus::SETTLED
+	                                          ? vexsim::MotionEnd::settled : vexsim::MotionEnd::gave_up);
 }
 
 void opcontrol() {}

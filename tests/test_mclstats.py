@@ -216,3 +216,44 @@ def test_what_older_logs_dont_have_is_unknown(capsys):
     assert alone["filter"]["resamples_per_s"] is None and alone["filter"]["collapses"] is None
     assert main(["mcl-stats", str(ROOT / "examples" / "logs" / "left40_simulated.1239e")]) == 0
     assert "nothing_confidence_0_pct     -" in capsys.readouterr().out
+
+
+def test_height_check_is_opt_in_and_respects_each_beam():
+    count = 6
+
+    def distances(x, y, a):
+        return TeamMap().cast(
+            *(np.full(count, v) for v in (x, y, a, 0, 0)), height_sensor=np.arange(count)
+        )[0]
+
+    assert np.allclose(distances(30, 23.5, 0), [37.4, 14.5, 14.5, 14.5, 37.4, 37.4])
+    assert np.allclose(distances(0, -10, math.pi / 2), [7.1945] * 4 + [8.4062925] * 2)
+    assert cast(30, 23.5, 0) == (37.4, "stack")
+
+
+def test_truth_scores_the_same_parked_rays_in_a_rotated_frame(tmp_path):
+    from vexsim.mclstats import used_residuals
+    from vexsim.runtime.recorder import BASE_COLUMNS
+
+    sample = MclLog("still", parse(log_text(n=4, step=0)))
+    # At (10,30) the sensor is at (10,32), facing north. Both returns miss by >3 in.
+    truth = np.array([[0, 10, 30, 89], [2, 10, 30, 91]])
+    result = used_residuals(sample, truth=truth)
+    assert result == dict(updates=4, counted=2, used_per_update=2, off_pct=50, truth_off_pct=100)
+    with pytest.raises(ValueError, match="span"):
+        used_residuals(sample, truth=truth[::-1])
+    with pytest.raises(ValueError, match="span"):
+        used_residuals(sample, truth=truth + np.array([5, 0, 0, 0]))
+    path = tmp_path / "mcl.1239e"
+    path.write_text(log_text(n=4, step=0))
+    csv = tmp_path / "truth.csv"
+    csv.write_text(
+        ",".join(BASE_COLUMNS)
+        + "\n"
+        + "".join(f"{t},opcontrol,10,30,90,0,0,0,0,0,12,1\n" for t in [2, 4])
+    )
+    out = tmp_path / "report.json"
+    args = ["mcl-stats", str(path), "--truth", str(csv), "--json", str(out)]
+    assert main(args) != 0
+    assert main(args + ["--mcl-start-s", "2"]) == 0
+    assert json.loads(out.read_text())["truth"] == result

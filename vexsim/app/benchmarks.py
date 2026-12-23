@@ -54,7 +54,7 @@ def describe_scenario(path: Path, root: Path) -> dict:
         raise ScenarioProblem(f"{workspace.relative(path)}: invalid scenario", checked.issues)
     loaded = LoadedScenario(checked.config, path.resolve().parent)
     s = loaded.scenario
-    robot = validate_robot(loaded.path(s.robot))
+    robot = validate_robot(loaded.path(s.robot), rules=s.rules)
     if not robot.ok or robot.config is None:
         message = f"{workspace.relative(loaded.path(s.robot))}: invalid robot config"
         raise ScenarioProblem(message, robot.issues)
@@ -73,8 +73,11 @@ def describe_scenario(path: Path, root: Path) -> dict:
         "tolerance_in": getattr(s.task, "tolerance_in", None),
         "time_limit_s": s.time_limit_s,
         "noise": s.noise,
+        "rules": robot.config.rules,
         "disturbances": [html.unescape(describe_disturbance(d)) for d in s.disturbances],
-        "randomized": describe_randomized(s),
+        "randomized": describe_randomized(s, field.config.placement_tolerance_in if field else 0),
+        "robot_seeds": s.robot_seeds,
+        "run_seeds": s.run_seeds,
         "localizers": available_localizers(loaded, robot.config),
         "controllers": [
             {
@@ -89,10 +92,13 @@ def describe_scenario(path: Path, root: Path) -> dict:
     }
 
 
-def describe_randomized(s) -> list[str]:
+def describe_randomized(s, tolerance: float = 0) -> list[str]:
     """What each seed of a scenario changes (its ``randomize``), in words."""
     r = s.randomize
-    out = []
+    out = r.describe_placement(tolerance)
+    if r.field_xy_in:
+        per = "robot" if r.fix_field_offsets else "run"
+        out.append(f"element placement per {per} (standard deviation {r.field_xy_in:g} in)")
     if r.start_xy_in or r.start_heading_deg:
         out.append(
             f"where the robot really starts: off by {r.start_xy_in:g} in and "
@@ -118,7 +124,7 @@ def run_benchmark(params: dict, report: Report) -> dict:
         write_settings,
         write_worst_cases,
     )
-    from vexsim.bench.runner import SUMMARY_METRICS, run_bench
+    from vexsim.bench.runner import SUMMARY_METRICS, robot_spread, run_bench
 
     root = Path(params["root"])
     path = Path(params["scenario"])
@@ -127,6 +133,8 @@ def run_benchmark(params: dict, report: Report) -> dict:
     store = Path(params["results"])
     result_id, folder = results.new_result(store)
     try:
+        if scenario.get("robot_seeds"):
+            count = len(scenario["robot_seeds"]) * len(scenario["run_seeds"])
         report(f"Running {scenario['name']} with {count} seed{'s' if count != 1 else ''}")
         bench = run_bench(
             path,
@@ -135,7 +143,11 @@ def run_benchmark(params: dict, report: Report) -> dict:
             controllers=params.get("controllers") or None,
             workers=params.get("workers") or None,
             progress=report.progress,
+            cpu={"mode": "measure"} if params.get("measure_cpu") else None,
         )
+        if bench.robot_seeds is not None:
+            first, count = 0, len(bench.seeds)
+            params = dict(params, robot_seeds=bench.robot_seeds, run_seeds=bench.run_seeds)
         report(f"{len(bench.rows)} trials in {bench.wall_time_s:.1f} s on {bench.workers} workers")
         worst_cases = params.get("worst_cases", True)
         if worst_cases:
@@ -144,7 +156,12 @@ def run_benchmark(params: dict, report: Report) -> dict:
         if has_charts:
             write_report(bench, folder, worst_cases=worst_cases)
         else:  # (as vexsim bench writes it: bench.json too, for vexsim bench compare)
+            from vexsim.bridge.cpu import write_trials
+
+            bench.cpu_summary = write_trials(folder, bench.cpu_trials)
             write_csv(folder / "trials.csv", bench.rows)
+            if bench.robot_seeds is not None:
+                write_csv(folder / "robot_spread.csv", robot_spread(bench.rows, bench.combos()))
             write_settings(folder / BENCH_FILE, bench)
             if worst_cases:
                 write_worst_cases(bench, folder)
@@ -176,13 +193,18 @@ def run_benchmark(params: dict, report: Report) -> dict:
                 "wall_time_s": bench.wall_time_s,
                 "metrics": [{"key": k, "label": label} for k, label in SUMMARY_METRICS],
                 "combos": [{"localizer": loc, "controller": ctrl} for loc, ctrl in combos],
+                **({"cpu": bench.cpu_summary} if bench.cpu_summary else {}),
                 "summary": _summary(bench.summary()),
+                "robot_spread": robot_spread(bench.rows, combos),
                 "rows": bench.rows,
                 "worst": worst if worst_cases else [],
                 "report": "report.html" if has_charts else None,
                 "files": files,
-                "command": _command(scenario["path"], first, count, params),
+                "command": _command(
+                    scenario["path"], first, count, {**params, "rules": bench.rules}
+                ),
                 # what its trials assumed of what nobody has measured (motor.zero_voltage, ...)
+                "rules": bench.rules,
                 "assumes": bench.assumes,
                 "ambient_c": bench.ambient_c,
             },
@@ -201,7 +223,21 @@ def _summary(summary: list[dict]) -> list[dict]:
     return [
         {
             **{k: e[k] for k in ("localizer", "controller", "trials", "timeouts")},
-            **{k: e[k] for k in ("moving", "lost", "touching", "reported")},
+            **{
+                k: e[k]
+                for k in (
+                    "moving",
+                    "lost",
+                    "touching",
+                    "reported",
+                    "line_crossed",
+                    "line_checked",
+                    "awp_checked",
+                    "awp_perimeter_clear",
+                    "toggle_contact",
+                    "loader_contact",
+                )
+            },
             "success_rate": e["success_rate"],
             "stats": {key: e[key] for key, _ in SUMMARY_METRICS},
         }
@@ -230,11 +266,25 @@ def _command(scenario: str, first: int, count: int, params: dict) -> str:
     from vexsim.app.runspec import quote_arg
 
     args = ["vexsim", "bench", scenario, "--seeds", str(count)]
-    if first:
+    if params.get("robot_seeds"):
+        args = [
+            "vexsim",
+            "bench",
+            scenario,
+            "--robot-seeds",
+            ",".join(map(str, params["robot_seeds"])),
+            "--run-seeds",
+            ",".join(map(str, params["run_seeds"])),
+        ]
+    elif first:
         args += ["--first-seed", str(first)]
+    if params.get("rules") in ("override", "pinnacle"):
+        args += ["--rules", params["rules"]]
     for flag in ("localizers", "controllers"):
         if params.get(flag):
             args += [f"--{flag}", ",".join(params[flag])]
+    if params.get("measure_cpu"):
+        args += ["--cpu", "measure"]
     if not params.get("worst_cases", True):
         args.append("--no-worst")
     if params.get("out"):
@@ -250,7 +300,7 @@ def _count(n: int, noun: str) -> str:
 
 TRIALS_FILE = "trials.csv"
 BENCH_FILE = "bench.json"  # how its trials were run (bench.report.write_settings)
-_TEXT = {"localizer", "controller", "reported"}  # trials.csv's columns that are words
+_TEXT = {"localizer", "controller", "reported", "contacts", "field_placement"}
 _WHOLE = re.compile(r"^-?\d+$")
 
 
@@ -338,7 +388,7 @@ def read_bench_folder(folder: Path, root: Path) -> dict:
     report, where it has them. Raises ValueError for a folder that isn't a benchmark's."""
     from vexsim.bench.compare import read_run
     from vexsim.bench.report import worst_case_name
-    from vexsim.bench.runner import SUMMARY_METRICS, summarize, worst_of
+    from vexsim.bench.runner import SUMMARY_METRICS, robot_spread, summarize, worst_of
     from vexsim.bench.trial import ROBOT_CODE
 
     workspace = Workspace(root)
@@ -359,6 +409,8 @@ def read_bench_folder(folder: Path, root: Path) -> dict:
     seeds = sorted({row["seed"] for row in rows})
     first, count = (seeds[0] if seeds else 0), len(seeds)
     settings = run.settings
+    if settings.get("robot_seeds"):
+        first = 0
     scenario = _scenario_of(settings, workspace)
     worst = []
     for loc, ctrl in combos:
@@ -403,11 +455,13 @@ def read_bench_folder(folder: Path, root: Path) -> dict:
         "metrics": [{"key": k, "label": label} for k, label in SUMMARY_METRICS],
         "combos": [{"localizer": loc, "controller": ctrl} for loc, ctrl in combos],
         "summary": _summary(summarize(rows, combos)),
+        "robot_spread": robot_spread(rows, combos),
         "rows": rows,
         "worst": worst,
         "report": "report.html" if _own(folder, "report.html") else None,
         "files": _files(folder),
-        "command": _command(scenario["path"] or "SCENARIO", first, count, params),
+        "command": _command(scenario["path"] or "SCENARIO", first, count, {**settings, **params}),
+        "rules": settings.get("rules"),
         "assumes": run.assumes,
         "ambient_c": float(ambient) if isinstance(ambient, int | float) else None,
         "folder": where,

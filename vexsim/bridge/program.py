@@ -103,6 +103,7 @@ class CppProgram:
         route_library: str = "lemlib",
         plan: bool = False,
         steps: bool = False,
+        cpu: dict | None = None,
     ):
         """``routine``: the routine to run in place of the one autonomous() calls
         (routines.py). ``route``: a route build's route, as its runner reads it
@@ -112,6 +113,8 @@ class CppProgram:
         runner plan the route (FBLib's dry run of it) in place of running it. ``steps``: a
         routine build's run (bridge/runner.py), whose routine says its steps as a route
         does; ``route_record`` says how they went, and ``plan`` plans it."""
+        self.cpu = cpu
+        self.cpu_report = None
         self.executable = Path(executable)
         self.env = env
         self.routine = routine
@@ -202,6 +205,7 @@ class CppProgram:
             spin_calls_per_ms=self.spin_calls_per_ms,
             busy_timeout_s=self.busy_timeout_s,
             env=env,
+            cpu=self.cpu,
         )
         self._apply(self.host.startup, sim.world.clock.us)
         sim.world.every(1, self._tick, priority=PRIORITY_CONTROL, name="robot code")
@@ -252,6 +256,10 @@ class CppProgram:
         logger, saving a log still running) goes to the console, as the run's last lines.
         ``at_stop`` False: nothing runs as it stops (``RobotHost.close``)."""
         if self.host is not None:
+            if self.cpu and self.host.alive and self.sim is not None and at_stop:
+                from vexsim.bridge.cpu import summarize
+
+                self.cpu_report = summarize(self.host.profile(), self.sim.world.time, self.cpu)
             said = self.host.close(at_stop=at_stop)
             if self.sim is not None:
                 for text in said:
@@ -338,6 +346,10 @@ class CppProgram:
         for cmd in reply.commands:
             verb, port = cmd[0], int(cmd[1])
             device = devices.get(port)
+            if verb == "RATE":
+                if device is not None and device.kind in ("imu", "rotation", "gps"):
+                    device.set_data_rate(int(cmd[2]))
+                continue
             if verb == "I":
                 if isinstance(device, ImuDevice):
                     device.calibrate(now_us)
@@ -380,6 +392,8 @@ class CppProgram:
             sim.reported_pose = Pose(x, y, 90.0 - theta)
         for event in reply.motions:  # (after the pose: what the code thought as it said so)
             sim.motions.read(event)
+            if event.startswith("plan "):
+                continue
             record = self.route_record
             if record is not None and record.reported:
                 true = Pose.from_si(sim.robot.pose)

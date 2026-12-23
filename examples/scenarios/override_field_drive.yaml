@@ -1,0 +1,18 @@
+# Same 24 in corridor for both motion profiles, with measured portable perimeter size.
+version: 1
+name: Override / 24 in between the goals
+rules: override
+robot: ../robots/override_tank_55w.yaml
+field: ../fields/override_2026-27.yaml
+start: {x: -59, y: -36, heading: 0}
+noise: default
+time_limit_s: 5
+task: {type: drive, distance_in: 24, tolerance_in: 1}
+randomize:
+  field_size_in: 140.4
+  element_offset_in: 1
+  piece_offset_in: 1
+localizers: [tracking wheels + IMU]
+controllers:
+  - {name: Trapezoid, kind: profiled_trapezoid}
+  - {name: S-curve, kind: profiled_scurve}

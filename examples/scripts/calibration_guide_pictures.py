@@ -33,6 +33,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import math
+import re
 import shutil
 import tempfile
 from pathlib import Path
@@ -91,7 +92,7 @@ LOGGER_LINES = (
         '\tvexsim_log::start(selector.isSkills() ? "skills" : '
         "selector.getSelected().name.c_str());\n",
     ),
-    ("\t runAuton();\n", "\tvexsim_log::stop();  // saves the routine's log\n"),
+    ("\trunAuton();\n", "\tvexsim_log::stop();  // saves the routine's log\n"),
 )
 # The screens the guide shows: (picture, the student's event, the first after this one)
 SCREENS = [
@@ -279,15 +280,41 @@ def screen_pictures(student, out: Path, failed=None) -> list[Path]:
 # --- the autonomous check ---------------------------------------------------------------------
 
 
+def selector_program(folder: Path, source: Path = PROGRAM) -> Path:
+    """Copy the six-bar with its selector active, even if a team picked one routine locally.
+
+    Only switch a single registered call in the autonomous block. An unfamiliar
+    dispatch needs review, since running two routines would invalidate the check.
+    """
+    project = folder / source.name
+    shutil.copytree(source, project)
+    main = project / "src/main.cpp"
+    text = main.read_text(encoding="utf-8")
+    table = (project / "include/custom/auton_selector.hpp").read_text(encoding="utf-8")
+    names = re.findall(r'\{"[^"]+",\s*(\w+)\}', table)
+    start = text.index("void autonomous() {")
+    end = text.index("void opcontrol()", start)
+    body = text[start:end]
+    choices = "|".join(["runAuton", *names])
+    call = re.compile(rf"^[ \t]*(?:{choices})\s*\(\s*\);[ \t]*(?://[^\n]*)?$", re.M)
+    if len(call.findall(body)) != 1:
+        raise ValueError("Expected one selector or registered routine in six-bar autonomous()")
+    body = call.sub("\trunAuton();", body)
+    main.write_text(text[:start] + body + text[end:], encoding="utf-8", newline="\n")
+    return project
+
+
 def logged_program(folder: Path) -> Path:
     """The team's program with vexsim's logger in it, as the guide's section 8.1 adds it
     (``vexsim logger add``, then its src/main.cpp): a copy, in ``folder``."""
     from vexsim.bridge.logger import add_logger
 
     project = folder / PROGRAM.name
+    if project.resolve() == PROGRAM.resolve():
+        raise ValueError("Choose a work folder outside the team's project")
     if project.exists():
         shutil.rmtree(project)
-    shutil.copytree(PROGRAM, project)
+    project = selector_program(folder)
     add_logger(project)
     main_cpp = project / "src" / "main.cpp"
     text = main_cpp.read_text(encoding="utf-8")

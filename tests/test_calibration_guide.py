@@ -111,15 +111,8 @@ def test_its_logger_lines_for_1239es_program_are_those_the_check_runs_with():
     """Section 8.1's lines for 1239E's program (FBLib's pose, a log of the routine picked) are
     the ones tests/test_calibration_sessions.py adds to its copy of the program and checks L_5P
     with, and the ones the guide's pictures were made with."""
-    import importlib.util
+    from examples.scripts.calibration_guide_pictures import LOGGER_LINES
 
-    from tests.test_calibration_sessions import LOGGER_LINES
-
-    script = ROOT / "examples" / "scripts" / "calibration_guide_pictures.py"
-    spec = importlib.util.spec_from_file_location("calibration_guide_pictures", script)
-    pictures = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(pictures)
-    assert pictures.LOGGER_LINES == LOGGER_LINES
     shown = next(b for b in code_blocks(TEXT) if 'vexsim_log::pose("fblib"' in b)
     shown = {code(line) for line in shown.splitlines()}
     added = [code(line) for _, lines in LOGGER_LINES for line in lines.splitlines()]
@@ -184,3 +177,30 @@ def test_the_guide_quotes_the_screens():
 @pytest.mark.parametrize("quote", quoted_screens())
 def test_each_screen_it_quotes_is_the_programs(quote):
     assert any(p.fullmatch(quote) for p in screen_texts()), quote
+
+
+@pytest.mark.parametrize("choice", ["runAuton();", "left5pinAWP();", "right4pin(); // selected"])
+def test_selector_copy_preserves_the_working_autonomous(tmp_path, choice):
+    from examples.scripts.calibration_guide_pictures import selector_program
+
+    source = tmp_path / "team"
+    (source / "src").mkdir(parents=True)
+    (source / "include" / "custom").mkdir(parents=True)
+    (source / "include" / "custom" / "auton_selector.hpp").write_text(
+        '{"L_5P_A", left5pinAWP}, {"R_4P", right4pin}', encoding="utf8"
+    )
+    main = source / "src" / "main.cpp"
+    original = (
+        "void autonomous() {\r\n  init();\r\n  // runAuton();\r\n  "
+        + choice
+        + "\r\n}\r\nvoid opcontrol() {\r\n  right4pin();\r\n}\r\n"
+    ).encode()
+    main.write_bytes(original)
+    copy = selector_program(tmp_path / "out", source)
+    text = (copy / "src" / "main.cpp").read_text(encoding="utf8")
+    assert text.splitlines()[1:4] == ["  init();", "  // runAuton();", "\trunAuton();"]
+    assert "  right4pin();" in text.split("void opcontrol()")[1]
+    assert main.read_bytes() == original
+    main.write_text("void autonomous() {\n  right4pin();\n  runAuton();\n}\nvoid opcontrol() {}\n")
+    with pytest.raises(ValueError, match="one selector"):
+        selector_program(tmp_path / "ambiguous", source)

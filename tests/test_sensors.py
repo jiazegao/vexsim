@@ -50,7 +50,10 @@ def drive(robot, left, right):
 
 
 def test_presets_cover_every_sensor_type():
-    assert set(PRESETS) == {"ideal", "default", "harsh", "replay"}  # replay: calibration's
+    from vexsim.config.robot import NOISE_PRESETS
+
+    assert set(PRESETS) == {*NOISE_PRESETS, "replay"}
+    assert PRESETS["default"] is PRESETS["legacy"]
     for preset in PRESETS.values():
         assert set(preset) == {"motor", "rotation", "imu", "distance", "gps"}
     ideal = PRESETS["ideal"]
@@ -636,3 +639,40 @@ def test_same_seed_same_readings_and_streams_are_independent():
     data = copy.deepcopy(ROBOT_DATA)
     data["sensors"] = data["sensors"][:3]
     assert readings(5, data) == readings(5)
+
+
+def test_claw_distance_sweeps_between_its_two_angular_limits():
+    from vexsim.config.robot import OccluderConfig
+
+    occluder = {"when": {"lift": [100, 200]}, "mm": [130, 16], "size": [0, 2], "confidence": 10}
+    world, robot, sensors = setup(data=with_distance(occluders=[occluder]))
+    lift = robot.mechanisms["lift"]
+    device = sensors.device(DISTANCE)
+    for angle, mm in ((125, 102), (150, 73), (175, 44)):
+        lift.angle = math.radians(angle) / lift.ratio
+        world.run_for(0.1)
+        assert device.value == pytest.approx(mm, abs=1)
+        assert device.confidence == 10 and device.object_size in range(3)
+    lift.angle = math.radians(210) / lift.ratio
+    world.run_for(0.1)
+    assert device.value > 1000
+    for gates in ({"lift": [2, 2]}, {"lift": [1, 2], "claw": [2, 3]}):
+        with pytest.raises(ValueError):
+            OccluderConfig(when=gates, mm=[15, 130])
+
+
+def test_six_bar_claw_can_block_the_back_sensor_only_with_the_lift_down():
+    data = load_yaml_file(EXAMPLE_ROBOT.parent / "1239e_six_bar_cad.yaml")
+    back = next(s for s in data["sensors"] if s["port"] == 21)
+    back["occluders"] = [
+        {"when": {"lift": [0, 10], "claw": [45, 55]}, "mm": 15, "size": [0, 2], "confidence": 10}
+    ]
+    world, robot, sensors = setup(data=data)
+    claw, lift = robot.mechanisms["claw"], robot.mechanisms["lift"]
+    sensor = sensors.device(21)
+    claw.angle = math.radians(50) / claw.ratio
+    world.run_for(0.05)
+    assert sensor.value == 15 and sensor.confidence == 10 and 0 <= sensor.object_size <= 2
+    lift.angle = math.radians(40) / lift.ratio
+    world.run_for(0.05)
+    assert sensor.value > 200

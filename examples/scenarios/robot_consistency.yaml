@@ -1,0 +1,19 @@
+# 10 simulated robots, each placed and driven 10 times. Static sensor errors
+# stay with the robot. The same run seed reproduces the same placement.
+version: 1
+name: Repeated 48 inch moves
+description: Compare run-to-run spread on each robot with the pooled spread.
+robot: ../robots/full_omni_6m.yaml
+noise: default
+robot_seeds: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+run_seeds: [10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+time_limit_s: 6
+check_awp: true
+task: {type: move_to_point, x: 48, y: 0}
+randomize:
+  start_xy_in: 0.5
+  start_heading_deg: 1
+  battery_soc: [0.6, 1.0]
+localizers: [tracking wheels + IMU]
+controllers:
+  - {name: Point move, kind: move_to_point}

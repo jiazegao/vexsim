@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import math
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from vexsim.algorithms.localization.base import Pose
@@ -245,6 +245,25 @@ class Period:
     cut: bool = False  # field control ended it
     at_limit: Moment | None = None  # the robot when its time was up, if it was still going
 
+    awp_gap_in: float | None = None  # only from a real sample 15 s into autonomous
+    contacts: set[str] = field(default_factory=set)
+    line_crossed: bool | None = None  # None on a field without a divider
+
+    def field_result(self) -> dict[str, Any]:
+        words = {
+            part for name in self.contacts
+            for part in name.casefold().replace("_", " ").replace("-", " ").split()
+        }
+        gap = self.awp_gap_in
+        return {
+            "awp_perimeter_gap_in": None if gap is None else round(gap, 4),
+            "awp_perimeter_clear": None if gap is None else gap > TOUCHING_IN,
+            "line_crossed": self.line_crossed,
+            "contacts": sorted(self.contacts),
+            "toggle_contact": "toggle" in words,
+            "loader_contact": "loader" in words,
+        }
+
     @property
     def decides(self) -> Moment | None:
         """The moment that counts at the period's end: when its time was up, or when its
@@ -273,6 +292,7 @@ class Period:
             "estimate": lemlib(moment.estimate) if moment else None,
             "perimeter_gap_in": None if gap is None else round(gap, 3),
             "perimeter_clear": None if gap is None else gap > TOUCHING_IN,
+            **self.field_result(),
         }
 
 
@@ -282,6 +302,7 @@ class MotionLog:
     def __init__(self, sim: Simulation):
         self.sim = sim
         self.motions: list[Motion] = []
+        self.plan: list[tuple[float, float, float]] = []
         self.periods: list[Period] = []
         self.version = 0  # goes up whenever a motion or a period starts or ends
         self._open: dict[int, Motion] = {}
@@ -321,7 +342,15 @@ class MotionLog:
         ``end <id> <end> <result>``. One that doesn't read is left out."""
         words = event.split(" ", 8)
         try:
-            if words[0] == "start" and len(words) >= 8:
+            if words[0] == "plan" and len(words) == 4:
+                t, x, y = map(float, words[1:])
+                if t >= 0 and all(math.isfinite(n) for n in (t, x, y)):
+                    if self.plan and t < self.plan[-1][0]:
+                        self.plan.clear()
+                    if self.plan and t == self.plan[-1][0]:
+                        self.plan.pop()
+                    self.plan.append((t, x, y))
+            elif words[0] == "start" and len(words) >= 8:
                 x, y, theta, tol_in, tol_deg = (_number(float(w)) for w in words[3:8])
                 target = Target(x, y, theta, words[2] == "1", tol_in, tol_deg)
                 self.started(int(words[1]), words[8] if len(words) > 8 else "motion", target)
@@ -377,9 +406,56 @@ class MotionLog:
         period = Period(name, self.sim.world.time, limit_s, held)
         self.periods.append(period)
         self.version += 1
+        self.sim.robot.contact_names.clear()
         if name == "autonomous":
+            self.plan.clear()
+            lines = [
+                e for e in self.sim.field.elements
+                if e.type == "autonomous_line" and e.role == "divider"
+            ]
+            if lines:
+                period.line_crossed = False
+                robot = self.sim.robot
+                dividers = []
+                for line in lines:
+                    heading = math.radians(line.heading_deg)
+                    nx, ny = -math.sin(heading), math.cos(heading)
+                    offset = (nx * line.pos_in[0] + ny * line.pos_in[1]) * 0.0254
+                    x, y, _ = robot.pose
+                    sign = 1 if x * nx + y * ny >= offset else -1
+                    center = sign * (-ny * line.pos_in[0] + nx * line.pos_in[1]) * 0.0254
+                    half = line.length_in * 0.0127 if line.length_in else None
+                    far_edge = sign * offset - (line.width_in or 0) * 0.0127
+                    dividers.append((sign * nx, sign * ny, far_edge, center, half))
+
+                def observe(world):
+                    if self.period is not period or world.time > period.started_s + AUTONOMOUS_S:
+                        handle.cancel()
+                    elif any(_across(robot, *line) for line in dividers):
+                        period.line_crossed = True
+                        handle.cancel()
+
+                handle = self.sim.world.every(1, observe, priority=PRIORITY_RECORD)
+            self.sim.world.after(15_000, lambda w: self._awp(period))
             after = limit_s if limit_s is not None else AUTONOMOUS_S
             self.sim.world.after(round(after * 1000), lambda w: self._time_up(period))
+
+    def _awp(self, period: Period) -> None:
+        if self.period is period:
+            period.awp_gap_in = perimeter_gap_in(self.sim)
+            period.contacts.update(self.sim.robot.contact_names)
+            self.version += 1
+
+    def observe_awp(self, until_s: float) -> None:
+        """For autonomous trials that returned early, watch until the 15 s check."""
+        period = self.autonomous
+        if period is None or self.period is not period or period.awp_gap_in is not None:
+            return
+        target = period.started_s + AUTONOMOUS_S
+        remaining = round((target - self.sim.world.time) * 1000)
+        if remaining >= 0 and target <= until_s:
+            self.sim.run_for(remaining / 1000)
+            self._awp(period)
 
     def _time_up(self, period: Period) -> None:
         # Where the robot is as the period's time ends: if its code is still going, and under
@@ -393,6 +469,8 @@ class MotionLog:
         if period is None or period.name != name or period.ended is not None:
             return
         period.ended, period.cut = self.moment(gap=True), timed_out
+        if period.awp_gap_in is None:
+            period.contacts.update(self.sim.robot.contact_names)
         if timed_out and period.at_limit is None:
             period.at_limit = period.ended
         self.version += 1
@@ -426,6 +504,70 @@ def run_to_the_end(sim: Simulation, max_seconds: float) -> bool:
     if left > 0 and not over(sim.world):
         sim.world.run_until(over, timeout_s=left)
     return True
+
+
+def _past_segment(robot, u, v, gap, along, half):
+    """Clip each footprint part to the strip between a finite divider's endpoints."""
+    from vexsim.geometry import Circle
+
+    def project(point):
+        a, b = point
+        return along - v * a + u * b, gap + u * a + v * b
+
+    for part in robot.outline.parts if robot.outline else (None,):
+        if isinstance(part, Circle):
+            t, distance = project(part.center)
+            beyond = max(abs(t) - half, 0.0)
+            if beyond <= part.radius and distance < math.sqrt(part.radius**2 - beyond**2) - 1e-9:
+                return True
+            continue
+        points = robot.footprint_corners if part is None else part.points
+        prev, h = project(points[-1])
+        for point in points:
+            t, distance = project(point)
+            if abs(t) <= half and distance < -1e-9:
+                return True
+            # Even if both vertices lie outside, the edge may span an endpoint.
+            for limit in (-half, half):
+                if min(prev, t) < limit < max(prev, t):
+                    if h + (distance - h) * (limit - prev) / (t - prev) < -1e-9:
+                        return True
+            prev, h = t, distance
+    return False
+
+
+def _across(robot, nx, ny, offset, center=0.0, half=None) -> bool:
+    """Any point of the true outline strictly over the starting half's boundary."""
+    x, y = robot.cg_position
+    gap = x * nx + y * ny - offset
+    if gap >= robot.footprint_radius:
+        return False
+    c, s = math.cos(robot.heading), math.sin(robot.heading)
+    u, v = nx * c + ny * s, ny * c - nx * s
+    if half is not None:
+        along = -ny * x + nx * y - center
+        if abs(along) > half + robot.footprint_radius:
+            return False
+        return _past_segment(robot, u, v, gap, along, half)
+    if any(gap + u * a + v * b < -1e-9 for a, b in robot.footprint_corners):
+        return True
+    angle = math.atan2(-v, -u)
+    return any(
+        arc.covers(angle) and gap + u * arc.center[0] + v * arc.center[1] < arc.radius - 1e-9
+        for arc in robot.footprint_arcs
+    )
+
+
+def awp_thresholds_met(event: str, pin_halves: int, goals_with_two: int,
+                       perimeter_clear: tuple[bool, bool]) -> bool:
+    """The event-dependent totals in PLAN.md. Callers supply both alliance robots."""
+    thresholds = {"standard": (6, 2), "worlds_qualifier": (7, 3)}
+    if event not in thresholds:
+        raise ValueError("event must be standard or worlds_qualifier")
+    if len(perimeter_clear) != 2 or any(type(v) is not bool for v in perimeter_clear):
+        raise ValueError("both robots need a measured perimeter result")
+    halves, goals = thresholds[event]
+    return all(perimeter_clear) and pin_halves >= halves and goals_with_two >= goals
 
 
 def perimeter_gap_in(sim: Simulation) -> float | None:

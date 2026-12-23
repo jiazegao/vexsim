@@ -59,6 +59,7 @@ class WallContact:
     normal: tuple[float, float]  # into the field
     depth_m: float  # how far past the wall the corner was before the correction
     impulse_n_s: float  # normal impulse the wall applied
+    hit: str = "wall"  # named field element for contacts resolved by Arena
 
 
 class Walls:

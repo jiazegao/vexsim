@@ -38,6 +38,7 @@ from vexsim.api.drive import Drive
 from vexsim.config.field import FieldConfig
 from vexsim.config.robot import RobotConfig
 from vexsim.devices.devices import ImuDevice
+from vexsim.devices.specs import preset_label
 from vexsim.devices.suite import SensorSuite
 from vexsim.physics.arena import Arena
 from vexsim.physics.field import Walls
@@ -287,6 +288,8 @@ class Simulation:
         program: ModuleType | None = None,
         field: FieldConfig | None = None,
         seed: int = 0,
+        robot_seed: int | None = None,
+        run_seed: int | None = None,
         noise: str | None = None,
         start: Pose = ORIGIN,
         believed_start: Pose | None = None,
@@ -302,7 +305,7 @@ class Simulation:
         isn't kept (and C++ code isn't asked for it): for runs nobody watches."""
         self.config = config
         self.field = field or FieldConfig()
-        self.world = World(seed=seed)
+        self.world = World(seed=seed if run_seed is None else run_seed, robot_seed=robot_seed)
         si_start = (in_to_m(start.x), in_to_m(start.y), start.heading * 3.141592653589793 / 180)
         params = resolve_params(config.overrides)
         # Game elements need the full arena; an empty field only needs its walls.
@@ -317,6 +320,9 @@ class Simulation:
         # what it assumes of what nobody has measured (motor.zero_voltage, motor.hold_target)
         cartridges = {motor.cartridge for motor in robot.motors.values()}
         self.assumptions: dict[str, str] = assumptions(params, cartridges)
+        self.assumptions["sensor.preset"] = preset_label(config, noise)
+        if config.rules:
+            self.assumptions["rules"] = config.rules
         if self.arena is not None:
             self.arena.robots.append(robot)
             self.world.add_system(self.arena)  # pieces move after the robot
@@ -378,6 +384,11 @@ class Simulation:
         ):
             raise ValueError("the program has no autonomous() function")
         self.mode = mode
+        if self.field.gps_strip is None:
+            # Skills fields have codes. An explicit field setting always wins.
+            for device in self.sensors.devices.values():
+                if device.kind == "gps":
+                    device.strip = mode == "skills"
         # (name, its time limit, whether field control holds it to that time). A period
         # field control times (a match's, a skills run's) lasts its whole time, whenever
         # its function returns; a limit given to a mode without one only caps the period.
@@ -532,4 +543,4 @@ class Simulation:
     def _disable(self) -> None:
         """Field control ending a period: every motor stops."""
         for motor in self.robot.motors.values():
-            motor.stop()
+            motor.disable()

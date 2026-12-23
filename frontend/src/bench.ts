@@ -102,14 +102,20 @@ export function endingNotes(summary: BenchSummary[]): string[] {
     ["moving", "Reported done while the robot still moved (over 2 in/s or 10°/s)"],
     ["lost", "The estimate was over 6 in off at some point"],
     ["touching", "Ended touching a wall"],
+    ["toggle_contact", "Contacted a toggle"],
+    ["loader_contact", "Contacted a loader"],
+    ["line_crossed", "Crossed the autonomous line"],
   ] as const) {
     const found = summary.filter((e) => (e[key] ?? 0) > 0).map((e) => `${comboLabel(e)} in ${e[key]} of ${e.trials}`);
     if (found.length) notes.push(`${what}: ${found.join("; ")} trials`);
   }
+  for (const e of summary) {
+    if (e.awp_checked) notes.push(comboLabel(e) + " cleared the perimeter at 15 s in " + e.awp_perimeter_clear + " of " + e.awp_checked + " trials");
+  }
   const said = summary
     .filter((e) => Object.keys(e.reported ?? {}).length > 0)
-    .map((e) => `${e.controller}: ${Object.entries(e.reported ?? {}).map(([word, count]) => `${word} ${count}`).join(", ")}`);
-  if (said.length) notes.push(`How the robot code says its motion ended: ${said.join("; ")}`);
+    .map((e) => `${comboLabel(e)}: ${Object.entries(e.reported ?? {}).map(([word, count]) => `${word} ${count}`).join(", ")}`);
+  if (said.length) notes.push(`How each controller says its motion ended: ${said.join("; ")}`);
   return notes;
 }
 

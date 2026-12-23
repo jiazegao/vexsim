@@ -37,7 +37,7 @@ describe("how a benchmark's trials ended", () => {
       "Reported done while the robot still moved (over 2 in/s or 10°/s): tracking wheels + IMU / pure pursuit in 3 of 30; drive encoders + IMU / pure pursuit in 30 of 30 trials",
       "The estimate was over 6 in off at some point: tracking wheels + IMU / pure pursuit in 1 of 30 trials",
       "Ended touching a wall: drive encoders + IMU / pure pursuit in 2 of 30 trials",
-      "How the robot code says its motion ended: turn (FBLib): Settled 28, Timeout 2",
+      "How each controller says its motion ended: turn (FBLib) (its own localization): Settled 28, Timeout 2",
     ]);
   });
 

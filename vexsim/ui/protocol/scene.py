@@ -56,6 +56,7 @@ class CircleObstacle(_Message):
     # taller ones over lower ones, as the field looks from above (left out: a scene made before)
     height: float | None = None
     bottom: float = 0.0
+    motion: list[tuple[float, float, float]] | None = None  # simulation s, dx and dy in
 
 
 class PolygonObstacle(_Message):
@@ -66,6 +67,7 @@ class PolygonObstacle(_Message):
     solid: bool
     height: float | None = None  # as a circle's
     bottom: float = 0.0
+    motion: list[tuple[float, float, float]] | None = None  # simulation s, dx and dy in
 
 
 class PieceStyle(_Message):

@@ -29,6 +29,11 @@ struct Limits {
 	double maxAccel = 120;        // in/s^2
 	double maxLateralAccel = 60;  // in/s^2
 	double trackWidth = 12;       // in
+	double maxLead = 2;           // in, tracking clock starts slowing at this lag
+	double maxVolts = 10.5;
+	double kS = 0, kV = 0, kA = 0, kT = 0;
+	double startVelocity = 0, endVelocity = 0;  // unsigned in/s
+	bool c2 = false;
 };
 
 struct Waypoint {
@@ -36,6 +41,45 @@ struct Waypoint {
 };
 
 using Trajectory = std::vector<State>;
+
+// Finite-horizon discrete LQR for the unicycle error in the moving body
+// frame (metres, radians). One row pair per trajectory sample. No solver
+// or heap allocation in the tracker loop.
+struct Gain {
+	double vx, vy, vh, wx, wy, wh;
+};
+
+inline std::vector<Gain> ltvGains(const Trajectory& plan) {
+	std::vector<Gain> gains(plan.size());
+	if (plan.empty()) return gains;
+	// Diagonal state cost (forward, cross-track, heading), input cost I.
+	// Terminal cost includes the remaining stop, approximately 0.25 s.
+	constexpr double qx = 25, qy = 196, qh = 12;
+	double xx = qx * .25, xy = 0, xh = 0, yy = qy * .25, yh = 0, hh = qh * .25;
+	for (std::size_t i = plan.size() - 1; i > 0; --i) {
+		const auto& s = plan[i - 1];
+		const double dt = plan[i].t - s.t;
+		const double w = dt * s.omega, v = dt * s.v * .0254;
+		// A = [1 w 0; -w 1 v; 0 0 1], B = dt [e_x e_heading].
+		// Cancel dt from (dt I + B' P B)^-1 B' before the 2x2 solve.
+		const double a = 1 + dt * xx, b = dt * xh, d = 1 + dt * hh;
+		const double inv = 1 / (a * d - b * b);
+		const double f = xx - w * xy, g = xy + w * xx, h = xh + v * xy;
+		const double j = xh - w * yh, k = yh + w * xh, l = hh + v * yh;
+		const Gain u{(d*f-b*j)*inv, (d*g-b*k)*inv, (d*h-b*l)*inv,
+		             (a*j-b*f)*inv, (a*k-b*g)*inv, (a*l-b*h)*inv};
+		gains[i - 1] = u;
+		// P = dt Q + A' P A - (B' P A)' K. Store only its upper triangle.
+		const double r = xy - w * yy, t = yy + w * xy, z = yh + v * yy;
+		xx = f - w*r + dt * (qx - f*u.vx - j*u.wx);
+		xy = g - w*t - dt * (f*u.vy + j*u.wy);
+		xh = h - w*z - dt * (f*u.vh + j*u.wh);
+		yy = t + w*g + dt * (qy - g*u.vy - k*u.wy);
+		yh = z + w*h - dt * (g*u.vh + k*u.wh);
+		hh = l + v*z + dt * (qh - h*u.vh - l*u.wh);
+	}
+	return gains;
+}
 
 namespace trajectory_detail {
 
@@ -58,8 +102,7 @@ inline double distance(double x0, double y0, double x1, double y1) {
 	return std::sqrt((x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0));
 }
 
-/** The path's samples timed: as fast as the limits let it go at each sample, from a standstill
- * to a standstill, with the states every `dt` seconds (and at the end). */
+/** The path's samples timed: as fast as the limits let it go at each sample, with the states every `dt` seconds (and at the end). */
 inline Trajectory profile(const std::vector<Sample>& path, bool forwards, double speed, const Limits& limits,
                           double dt) {
 	const std::size_t n = path.size();
@@ -80,11 +123,35 @@ inline Trajectory profile(const std::vector<Sample>& path, bool forwards, double
 		if (bend > 1e-9) cap = std::min(cap, std::sqrt(limits.maxLateralAccel / bend));
 		v[j] = cap;
 	}
-	v[0] = v[n - 1] = 0;
-	for (std::size_t j = 1; j < n; j++)  // speeding up
-		v[j] = std::min(v[j], std::sqrt(v[j - 1] * v[j - 1] + 2 * limits.maxAccel * (path[j].s - path[j - 1].s)));
-	for (std::size_t j = n - 1; j-- > 0;)  // slowing down
-		v[j] = std::min(v[j], std::sqrt(v[j + 1] * v[j + 1] + 2 * limits.maxAccel * (path[j + 1].s - path[j].s)));
+	const double budget = limits.maxVolts - limits.kS - limits.kT, half = limits.trackWidth / 2;
+	if (!(budget > 0)) return {};  // impossible drive model
+	// Bound both wheels including the curvature derivative throughout each
+	// interval. For the faster end w and slower u, |a| = (w²-u²)/(2 ds).
+	auto reach = [&](std::size_t j, double u = -1.0) {
+		const Sample &p = path[j - 1], &q = path[j];
+		double ds = q.s - p.s, cap = HUGE_VAL;
+		if (ds <= 1e-12) return u < 0 ? cap : u;
+		double g = 1 + half * std::max(std::fabs(p.curvature), std::fabs(q.curvature));
+		double a = limits.kA * half * std::fabs(q.curvature - p.curvature) / ds;
+		double b = limits.kV * g, c = budget;
+		if (u >= 0) {
+			double r = limits.kA * g / (2 * ds);
+			a += r;
+			c += r * u * u;
+			cap = std::sqrt(u * u + 2 * limits.maxAccel * ds);
+		}
+		if (a > 0 || b > 0) cap = std::min(cap, 2 * c / (b + std::sqrt(b * b + 4 * a * c)));
+		return cap;
+	};
+	v.front() = std::min(v.front(), std::max(0.0, limits.startVelocity));
+	v.back() = std::min(v.back(), std::max(0.0, limits.endVelocity));
+	for (std::size_t j = 1; j < n; ++j) {
+		double cap = reach(j);  // coasting, both adjacent intervals
+		v[j - 1] = std::min(v[j - 1], cap);
+		v[j] = std::min(v[j], cap);
+	}
+	for (std::size_t j = 1; j < n; ++j) v[j] = std::min(v[j], reach(j, v[j - 1]));
+	for (std::size_t j = n - 1; j > 0; --j) v[j - 1] = std::min(v[j - 1], reach(j, v[j]));
 	for (std::size_t j = 1; j < n; j++) {
 		double ds = path[j].s - path[j - 1].s;
 		double sum = v[j] + v[j - 1];
@@ -112,13 +179,13 @@ inline Trajectory profile(const std::vector<Sample>& path, bool forwards, double
 		state.y = p.y + f * (q.y - p.y);
 		state.heading = p.heading + f * (q.heading - p.heading) - (forwards ? 0 : PI);
 		double curvature = p.curvature + f * (q.curvature - p.curvature);
+		if (time >= end) speedNow = v.back();
+		double a = time >= end ? 0.0 : accel[j];
+		double slope = ds > 1e-12 ? (q.curvature - p.curvature) / ds : 0.0;
 		state.v = side * speedNow;
 		state.omega = curvature * speedNow;
-		state.a = side * accel[j];
-		state.alpha = curvature * accel[j];
-		if (time >= end) {  // stopped
-			state.v = state.omega = state.a = state.alpha = 0;
-		}
+		state.a = side * a;
+		state.alpha = curvature * a + slope * speedNow * speedNow;
 		states.push_back(state);
 		if (time >= end) break;
 	}
@@ -133,7 +200,7 @@ inline Trajectory planArc(double x, double y, double heading, double radius, dou
                           const Limits& limits, double dt = 0.01) {
 	using namespace trajectory_detail;
 	const double length = std::fabs(radius * turn);
-	const int count = std::max(1, static_cast<int>(std::ceil(length / STEP)));
+	const int count = std::max(2, static_cast<int>(std::ceil(length / STEP)));
 	const double travel = heading + (forwards ? 0 : PI);  // the way it goes
 	const double bend = length > 1e-12 ? turn / length : 0.0;
 	std::vector<Sample> path;
@@ -174,6 +241,19 @@ inline Trajectory planPath(double x, double y, double heading, const std::vector
 		double last = distance(q[m - 1].x, q[m - 1].y, q[m].x, q[m].y);
 		double end = endHeading + (forwards ? 0 : PI);
 		tangent[m] = {std::cos(end) * last, std::sin(end) * last};
+	}
+	if (limits.c2) {
+		// Clamped cubic spline, tridiagonal (1,4,1) solve for interior tangents.
+		std::vector<double> upper(m);
+		for (std::size_t i = 1; i < m; ++i) {
+			const double r = upper[i] = 1 / (4 - upper[i - 1]);
+			tangent[i] = {(3 * (q[i + 1].x - q[i - 1].x) - tangent[i - 1].x) * r,
+			              (3 * (q[i + 1].y - q[i - 1].y) - tangent[i - 1].y) * r};
+		}
+		for (std::size_t i = m - 1; i > 0; --i) {
+			tangent[i].x -= upper[i] * tangent[i + 1].x;
+			tangent[i].y -= upper[i] * tangent[i + 1].y;
+		}
 	}
 	std::vector<Sample> path;
 	double s = 0, previous = travel;

@@ -6,6 +6,7 @@ file (robot, field, algorithm files) are relative to the scenario file.
 
 from __future__ import annotations
 
+import math
 import os
 from collections.abc import Mapping
 from pathlib import Path
@@ -15,7 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, PositiveFloat, S
 
 from vexsim.config.issues import ValidationReport
 from vexsim.config.loader import _validate
-from vexsim.config.robot import NoisePreset, OverrideKey
+from vexsim.config.robot import NoisePreset, OverrideKey, Rules
 
 Point = tuple[FiniteFloat, FiniteFloat]
 NonNegative = Annotated[float, Field(ge=0, allow_inf_nan=False)]
@@ -129,10 +130,33 @@ Disturbance = Annotated[
 class Randomize(_Model):
     """Per-seed variation. Standard deviations for the start, uniform ranges otherwise."""
 
+    element_offset_in: NonNegative | None = None  # radius, defaults to field's tolerance
+    piece_offset_in: NonNegative | None = None
+    field_size_in: PositiveFloat | tuple[PositiveFloat, PositiveFloat] | None = None
+    field_xy_in: NonNegative = 0.0  # std. dev. per element, named parts move together
+    fix_field_offsets: bool = False  # use the robot seed for placement too
     start_xy_in: NonNegative = 0.0  # true start differs from where odometry believes it is
     start_heading_deg: NonNegative = 0.0
     battery_soc: tuple[Fraction, Fraction] | None = None
     params: dict[OverrideKey, tuple[FiniteFloat, FiniteFloat]] = Field(default_factory=dict)
+
+    def describe_placement(self, tolerance: float = 0.0) -> list[str]:
+        values = []
+        per = "robot" if self.fix_field_offsets else "run"
+        if not self.field_xy_in:
+            for name, radius in (
+                ("element", self.element_offset_in),
+                ("piece", self.piece_offset_in),
+            ):
+                radius = tolerance if radius is None else radius
+                if radius:
+                    values.append(f"{name} offsets up to {radius:g} in per {per}")
+        size = self.field_size_in
+        if isinstance(size, tuple):
+            values.append(f"field side {size[0]:g} to {size[1]:g} in per {per}")
+        elif size:
+            values.append(f"field side {size:g} in")
+        return values
 
 
 class ControllerSpec(_Model):
@@ -155,27 +179,41 @@ class ControllerSpec(_Model):
         return self.kind in NATIVE_KINDS
 
 
+class Assumptions(_Model):
+    voltage_cap: tuple[Literal["none", "rated"], ...] = ()
+
+
 class Scenario(_Model):
     version: Literal[1] = 1
     name: str
     description: str = ""
     robot: str
+    rules: Rules | None = None
     field: str | None = None
     start: StartPose = StartPose()
     noise: NoisePreset | None = None
     battery_soc: Fraction = 1.0
     time_limit_s: PositiveFloat = 15.0
+    check_awp: bool | None = None  # default on for trials with at least a 15 s budget
     settle_window_s: NonNegative = 0.5  # keep watching after the controller finishes
     task: Task
     disturbances: tuple[Disturbance, ...] = ()
     randomize: Randomize = Randomize()
+    assume: Assumptions = Assumptions()
+    robot_seeds: tuple[Annotated[StrictInt, Field(ge=0)], ...] | None = None
+    run_seeds: tuple[Annotated[StrictInt, Field(ge=0)], ...] | None = None
     # Baseline names ("tracking wheels + IMU", ...), "all", or "file.py:factory" (factory(config)).
     localizers: tuple[str, ...] = ("all",)
     controllers: tuple[ControllerSpec, ...] = ()
 
+    @property
+    def observes_awp(self) -> bool:
+        return self.time_limit_s >= 15 if self.check_awp is None else self.check_awp
+
 
 SCENARIO_MODELS: tuple[type[BaseModel], ...] = (
     Scenario,
+    Assumptions,
     StartPose,
     MoveToPointTask,
     MoveToPoseTask,
@@ -202,10 +240,20 @@ class LoadedScenario:
 
     @property
     def controllers(self) -> tuple[ControllerSpec, ...]:
-        if self.scenario.controllers:
-            return self.scenario.controllers
         kind = CONTROLLER_KINDS[self.scenario.task.type][0]
-        return (ControllerSpec(name=kind, kind=kind),)
+        base = self.scenario.controllers or (ControllerSpec(name=kind, kind=kind),)
+        caps = self.scenario.assume.voltage_cap
+        if not caps:
+            return base
+        return tuple(
+            c.model_copy(update={"name": f"{c.name} [cap={cap}]"}) for cap in caps for c in base
+        )
+
+    def cap_for(self, controller: ControllerSpec) -> str | None:
+        for cap in self.scenario.assume.voltage_cap:
+            if controller.name.endswith(f" [cap={cap}]"):
+                return cap
+        return None
 
 
 def validate_scenario(
@@ -224,6 +272,35 @@ def _check_scenario(s: Scenario) -> list:
     from vexsim.config.issues import ConfigIssue
 
     issues = []
+    r = s.randomize
+    if r.field_xy_in and (r.element_offset_in is not None or r.piece_offset_in is not None):
+        issues.append(
+            ConfigIssue(
+                "error",
+                "randomize.field_xy_in",
+                "choose Gaussian placement or bounded offsets, not both",
+            )
+        )
+    size = r.field_size_in
+    if isinstance(size, tuple) and size[0] > size[1]:
+        issues.append(ConfigIssue("error", "randomize.field_size_in", "range must be [low, high]"))
+    if size is not None and not all(
+        math.isfinite(v) for v in (size if isinstance(size, tuple) else [size])
+    ):
+        issues.append(ConfigIssue("error", "randomize.field_size_in", "size must be finite"))
+    caps = s.assume.voltage_cap
+    if len(set(caps)) != len(caps):
+        issues.append(ConfigIssue("error", "assume.voltage_cap", "duplicate voltage cap"))
+    if caps and any(
+        k in s.randomize.params for k in ("motor.voltage_cap", "motor_5_5w.voltage_cap")
+    ):
+        issues.append(ConfigIssue("error", "assume.voltage_cap", "cannot also randomize the cap"))
+    if s.robot_seeds is not None or s.run_seeds is not None:
+        for key, values in (("robot_seeds", s.robot_seeds), ("run_seeds", s.run_seeds)):
+            if not values or len(set(values)) != len(values):
+                issues.append(
+                    ConfigIssue("error", key, "provide both seed lists, nonempty and unique")
+                )
     kinds = CONTROLLER_KINDS[s.task.type]
     names = set()
     for i, c in enumerate(s.controllers):
@@ -247,6 +324,16 @@ def _check_scenario(s: Scenario) -> list:
             )
         if kind == "vexsim_motions" and kind in kinds:
             from vexsim.bench.motions import check_options
+
+            cut = c.options.get("split")
+            if isinstance(cut, int) and cut >= len(s.task.waypoints) - 1:
+                issues.append(
+                    ConfigIssue(
+                        "error",
+                        f"controllers[{i}].options.split",
+                        "split must be an interior waypoint",
+                    )
+                )
 
             issues += [
                 ConfigIssue("error", f"controllers[{i}].options", problem)

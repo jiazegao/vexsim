@@ -41,7 +41,11 @@ PARAM_GROUPS: dict[str, type] = {
 
 
 def scalar_fields(group: str) -> list[str]:
-    return [f.name for f in dataclasses.fields(PARAM_GROUPS[group]) if f.type in ("float", float)]
+    return [
+        f.name
+        for f in dataclasses.fields(PARAM_GROUPS[group])
+        if f.type in ("float", float, "float | None")
+    ]
 
 
 def choice_fields(group: str) -> dict[str, tuple[str, ...]]:
@@ -122,15 +126,32 @@ def config_assumptions(config: Any) -> dict[str, str]:
 
 
 def assumptions(params: PhysicsParams, cartridges: Iterable[str] = ()) -> dict[str, str]:
-    """The settings of what nobody has measured, as a run used them: ``motor.zero_voltage``
-    and ``motor.hold_target``, and the 5.5W motor's too where its motors are among
-    ``cartridges`` and say otherwise."""
+    """Report motor assumptions and any selected timing or initial heat overrides."""
     said = {f"motor.{name}": getattr(params.motor, name) for name in choice_fields("motor")}
-    if "5.5w" in cartridges:
+    has_small = "5.5w" in cartridges
+    if has_small:
         for name in choice_fields("motor_5_5w"):
             value = getattr(params.motor_5_5w, name)
             if value != said[f"motor.{name}"]:
                 said[f"motor_5_5w.{name}"] = value
+
+    def cap(value):
+        return {0: "none", 1: "rated"}.get(value, f"{value:g} × rated")
+
+    said["motor.voltage_cap"] = cap(params.motor.voltage_cap)
+    if has_small and params.motor_5_5w.voltage_cap != params.motor.voltage_cap:
+        said["motor_5_5w.voltage_cap"] = cap(params.motor_5_5w.voltage_cap)
+    if params.motor.command_latency_ms:
+        said["motor.command_latency_ms"] = f"{params.motor.command_latency_ms:g}"
+    if has_small and params.motor_5_5w.command_latency_ms != params.motor.command_latency_ms:
+        said["motor_5_5w.command_latency_ms"] = f"{params.motor_5_5w.command_latency_ms:g}"
+    if params.thermal.initial_c is not None:
+        said["thermal.initial_c"] = f"{params.thermal.initial_c:g}"
+    if has_small and params.thermal_5_5w.initial_c is not None:
+        said["thermal_5_5w.initial_c"] = f"{params.thermal_5_5w.initial_c:g}"
+    for kind, overrides in params.sensor_overrides.items():
+        if overrides.get("phase") == "random":
+            said[f"sensor.{kind}.phase"] = "random"
     return said
 
 
@@ -185,14 +206,16 @@ class PhysicsParams:
     traction_wheel: TractionWheelSpec
     mecanum_wheel: MecanumWheelSpec
     field: FieldSpec
-    sensor_overrides: dict[str, dict[str, float]] = dataclasses.field(default_factory=dict)
+    sensor_overrides: dict[str, dict[str, float | str]] = dataclasses.field(default_factory=dict)
 
     def value(self, key: str) -> float:
         """The value of a dotted parameter key, e.g. ``wheel.omni.lateral_mu``."""
         group, _, name = key.rpartition(".")
         if group not in _FIELD_FOR_GROUP:
             raise KeyError(key)
-        return float(getattr(getattr(self, _FIELD_FOR_GROUP[group]), name))
+        spec = getattr(self, _FIELD_FOR_GROUP[group])
+        value = getattr(spec, name)
+        return float(spec.ambient_c if name == "initial_c" and value is None else value)
 
     def motor_spec(self, cartridge: str) -> MotorSpec:
         """The constants of a motor with this cartridge ("5.5w": the 5.5W motor's)."""
@@ -237,7 +260,7 @@ def resolve_params(overrides: Mapping[str, Any] | None = None) -> PhysicsParams:
             values[group][name] = value if name in choice_fields(group) else float(value)
     # What 0 V does is the firmware's: the 11W motor's settings are the 5.5W motor's too,
     # unless its own say otherwise
-    for name in choice_fields("motor"):
+    for name in (*choice_fields("motor"), "command_latency_ms"):
         if name in values["motor"]:
             values["motor_5_5w"].setdefault(name, values["motor"][name])
     sensors = {

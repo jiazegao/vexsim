@@ -51,6 +51,43 @@ lemlib::DriveSide side(const std::string& word) {
 	return word == "right" ? lemlib::DriveSide::RIGHT : lemlib::DriveSide::LEFT;
 }
 
+template <typename Params>
+const char* tracking(const Step& s, Params& p, vexsim::Motions& motions) {
+	set(s, "forwards", p.forwards);
+	set(s, "max_velocity", p.maxVelocity);
+	set(s, "max_accel", p.maxAccel);
+#ifdef VEXSIM_HAS_PROFILE_OPTIONS
+	set(s, "max_lateral_accel", p.maxLateralAccel);
+	set(s, "max_volts", p.maxVolts);
+	set(s, "start_velocity", p.startVelocity);
+	set(s, "end_velocity", p.endVelocity);
+	set(s, "c2", p.c2);
+	set(s, "ltv", p.ltv);
+#else
+	if (s.option("max_lateral_accel") || s.option("max_volts") || s.option("start_velocity") ||
+	    s.option("end_velocity") || s.option("c2") || s.option("ltv"))
+		return "update the project's vexsim motions library to use these profile options";
+#endif
+#ifdef VEXSIM_HAS_MOTION_RESULTS
+	set(s, "b_bar", p.bBar);
+	set(s, "zeta", p.zeta);
+	set(s, "settle", p.settle);
+	set(s, "time_scaling", p.timeScaling);
+	// An async call copies this callback. Keep the original step number even if another
+	// motion has since been queued, or its caller has already returned.
+	motions.onEnd = [number = s.number](const vexsim::MotionResult& result) {
+		note("step %d motion ends %s %.6f %.6f %u %.6f", number, result.name(), result.errorIn,
+		     result.exitSpeedInS, static_cast<unsigned>(result.durationMs), result.maxLagIn);
+	};
+#else
+	// An export never overwrites a project's own library. Existing routes still use
+	// its original behaviour, but don't silently ignore options that it can't honour.
+	if (s.option("b_bar") || s.option("zeta") || s.option("settle") || s.option("time_scaling"))
+		return "update the project's vexsim motions library to use these tracking options";
+#endif
+	return nullptr;
+}
+
 // One step, made as an export makes it: nullptr once done, else why it couldn't be
 const char* run_step(const Step& s, lemlib::Chassis& c, vexsim::Motions& motions) {
 	const std::string* async = s.option("async");
@@ -101,15 +138,11 @@ const char* run_step(const Step& s, lemlib::Chassis& c, vexsim::Motions& motions
 		               p, go_on);
 	} else if (s.kind == "move_arc") {
 		vexsim::ArcParams p;
-		set(s, "forwards", p.forwards);
-		set(s, "max_velocity", p.maxVelocity);
-		set(s, "max_accel", p.maxAccel);
+		if (const char* why = tracking(s, p, motions)) return why;
 		motions.moveArc(s.number_at(0), s.number_at(1), s.whole_at(2), p, go_on);
 	} else if (s.kind == "ramsete") {
 		vexsim::PathParams p;
-		set(s, "forwards", p.forwards);
-		set(s, "max_velocity", p.maxVelocity);
-		set(s, "max_accel", p.maxAccel);
+		if (const char* why = tracking(s, p, motions)) return why;
 		set(s, "end_heading", p.endHeading);
 		if (s.words.size() < 3) return "no points to go through";
 		std::vector<vexsim::Waypoint> points;

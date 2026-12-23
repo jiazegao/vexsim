@@ -223,7 +223,10 @@ class ScenarioInfo(_Message):
     time_limit_s: float
     noise: str | None
     disturbances: list[str]
+    rules: str | None = None
     randomized: list[str]  # what each seed changes
+    robot_seeds: list[int] | None = None
+    run_seeds: list[int] | None = None
     localizers: list[str]
     controllers: list[ScenarioController]
 
@@ -253,6 +256,12 @@ class BenchSummary(_Message):
     timeouts: int
     stats: dict[str, Stats | None]  # by metric key; None when no trial has a value
     # how its trials ended (results kept before these were measured have none)
+    awp_checked: int = 0
+    awp_perimeter_clear: int = 0
+    line_checked: int = 0
+    line_crossed: int = 0
+    toggle_contact: int = 0
+    loader_contact: int = 0
     moving: int = 0  # reported done while the robot still moved
     lost: int = 0  # the estimate more than 6 in off at some point
     touching: int = 0  # ended touching a wall
@@ -266,10 +275,34 @@ class WorstCase(_Message):
     file: str  # its telemetry log, in the result's folder
 
 
+class CpuPoint(_Message):
+    run: str
+    setting: str
+    utilization_pct: float
+    p95_in: float
+    control_ms: float | None
+    brain_ms: float
+    within_budget: bool
+    trials: int
+    front: bool
+    cheapest_near_best: bool
+    best_in_budget: bool
+
+
+class CpuFront(_Message):
+    source: str
+    points: list[CpuPoint]
+    advice: str
+    budget: float
+    epsilon: float
+    control_ms: float
+
+
 class BenchResult(_Message):
     """A benchmark's result (``GET /api/results/bench/{id}``). ``rows`` are the trials, as
     trials.csv has them."""
 
+    cpu: CpuFront | None = None
     about: ResultAbout
     scenario: ScenarioInfo
     first_seed: int
@@ -279,6 +312,7 @@ class BenchResult(_Message):
     metrics: list[Metric]
     combos: list[Combination]
     summary: list[BenchSummary]
+    robot_spread: list[dict[str, str | int | float | None]] = []
     rows: list[dict[str, Any]]
     worst: list[WorstCase]
     report: str | None  # report.html, when matplotlib is there to draw its charts
@@ -286,6 +320,7 @@ class BenchResult(_Message):
     command: str  # the vexsim bench command that runs the same benchmark
     # what its trials assumed of what nobody has measured on a robot (motor.zero_voltage,
     # motor.hold_target), and the motors' surroundings (results kept before have neither)
+    rules: str | None = None
     assumes: dict[str, str] = {}
     ambient_c: float | None = None
     # the workspace folder it was read from (a benchmark run at a terminal, ``vexsim bench
@@ -487,6 +522,49 @@ class PeriodRow(_Message):
     estimate: tuple[float, float, float] | None
     perimeter_gap_in: float | None  # from the robot's outline to the nearest wall then
     perimeter_clear: bool | None
+    awp_perimeter_gap_in: float | None = None
+    awp_perimeter_clear: bool | None = None
+    line_crossed: bool | None = None
+    contacts: list[str] = []
+    toggle_contact: bool = False
+    loader_contact: bool = False
+
+
+class CpuTask(_Message):
+    id: int
+    name: str
+    priority: int
+    approximate: bool
+    missing_cost: bool = False
+    slices: int
+    period_ms: float | None
+    period_p95_ms: float | None
+    calls_per_s: float
+    mean_ms: float
+    p95_ms: float
+    max_ms: float
+    utilization_pct: float
+    brain_mean_ms: float
+    brain_low_ms: float
+    brain_high_ms: float
+    brain_p95_ms: float
+    brain_pct: float
+    response_ms: float | None = None
+    reading_age_ms: float | None = None
+    overrun: bool = False
+
+
+class CpuProfile(_Message):
+    mode: str
+    source: str
+    factor: float
+    band: list[float]
+    ratios: dict[str, float]
+    host_kernels_us: dict[str, float]
+    duration_s: float
+    tasks: list[CpuTask]
+    total_pct: float
+    costs_us: dict[str, list[int]] | None = None
 
 
 class RunMotions(_Message):
@@ -495,6 +573,7 @@ class RunMotions(_Message):
 
     steps: list[MotionRow]
     periods: list[PeriodRow]
+    cpu: CpuProfile | None = None
     route: bool  # the steps are a route's (the autonomous maker's), not motions the code reported
 
 
@@ -542,6 +621,12 @@ class SweepSummary(_Message):
     autonomous_s: Spread | None
     autonomous_limit_s: float
     late: int  # trials whose autonomous didn't fit in its time
+    awp_checked: int = 0
+    awp_perimeter_clear: int = 0
+    line_checked: int = 0
+    line_crossed: int = 0
+    toggle_contact: int = 0
+    loader_contact: int = 0
     perimeter_checked: int
     perimeter_clear: int
     perimeter_gap_in: Spread | None
@@ -600,6 +685,7 @@ class SweepResult(_Message):
     """A sweep's result (``GET /api/results/sweeps/{id}``); live, its trials arrive one by
     one as the job's items."""
 
+    cpu: CpuFront | None = None
     about: ResultAbout
     sweep: Sweep
     variations: list[SweepVariation]

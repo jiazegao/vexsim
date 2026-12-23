@@ -14,11 +14,13 @@ from vexsim.api.devices import PROS_ERR_F
 from vexsim.bridge.program import CppProgram
 from vexsim.calibration.log import columns_for
 from vexsim.config import load_robot, validate_robot
+from vexsim.config.field import FieldConfig
 from vexsim.config.yaml_io import load_yaml_file
 from vexsim.physics import BrakeMode
 from vexsim.runtime.simulation import Simulation
 
 BASE = load_yaml_file(EXAMPLE_ROBOT)
+STRIP = FieldConfig(gps_strip=True)
 METER_IN = 39.37007874
 
 
@@ -31,7 +33,7 @@ def robot_with_gps(noise="default", pos=(-6.0, 0.0), yaw=180.0):
 
 
 def sim_at(pose: Pose, **kw) -> Simulation:
-    return Simulation(robot_with_gps(**kw), start=pose, echo=None)
+    return Simulation(robot_with_gps(**kw), field=STRIP, start=pose, echo=None)
 
 
 def test_config_and_log_columns():
@@ -123,7 +125,7 @@ def test_gps_corrected_odometry_beats_plain_odometry():
     cfg = robot_with_gps()
     errors = {"tracking wheels + IMU": [], "tracking wheels + IMU + GPS": []}
     for seed in (0, 1, 2):
-        run = run_odometry(cfg, "aggressive", seed=seed)
+        run = run_odometry(cfg, "aggressive", seed=seed, field=STRIP)
         for name in errors:
             errors[name].append(run.final_error(name)[0])
     assert np.mean(errors["tracking wheels + IMU + GPS"]) < 0.8 * np.mean(
@@ -165,7 +167,9 @@ def test_pros_gps_in_cpp(build, tmp_path):
     exe = build(project).executable
     lines = []
     cfg = robot_with_gps(noise="ideal")
-    sim = Simulation(cfg, program=CppProgram(exe), start=Pose(-24, 12, 30), echo=lines.append)
+    sim = Simulation(
+        cfg, field=STRIP, program=CppProgram(exe), start=Pose(-24, 12, 30), echo=lines.append
+    )
     sim.start("autonomous")
     try:
         sim.run_for(0.3)

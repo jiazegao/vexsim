@@ -18,7 +18,7 @@ const NO_WHEELS = `${HERE}/no_tracking_wheel.yaml`;
 
 /** The CAD robot's text, its tracking wheel's rotation sensor taken out and its name its own. */
 function withoutTrackingWheel(): string {
-  const text = sixBarCad();
+  const text = sixBarCad().replace(/\r\n/g, "\n");
   const rotation = /\n {2}- type: rotation\n(?: {4}.*\n)+/;
   if (!rotation.test(text)) throw new Error("examples/robots/1239e_six_bar_cad.yaml has no tracking wheel as this test knows it");
   return text.replace(rotation, "\n").replace("\nname: 1239E six-bar (CAD)\n", "\nname: 1239E six-bar (CAD), no tracking wheel\n");
@@ -108,6 +108,12 @@ test("a scenario's Design view writes its forms into the YAML beside them, which
   await editor.getByTestId("scenario-field").selectOption(""); // none: an empty field
   await expect(line(editor, /^field:/)).toHaveCount(0);
 
+  await editor.getByTestId("scenario-rules").selectOption("pinnacle");
+  await toEnd(editor);
+  await expect(line(editor, /^rules: pinnacle$/)).toHaveCount(1);
+  await editor.getByTestId("scenario-rules").selectOption("");
+  await expect(line(editor, /^rules:/)).toHaveCount(0);
+
   // each trial: the start, the sensors' noise, the battery, its time; a default is a blank
   await put(editor.getByTestId("start-x"), "-36");
   await expect(line(editor, /^start: \{x: -36, y: -20, heading: 0\}$/)).toHaveCount(1);
@@ -115,6 +121,10 @@ test("a scenario's Design view writes its forms into the YAML beside them, which
   await expect(line(editor, /^start: \{x: -36, y: -20\}$/)).toHaveCount(1);
   await put(editor.getByTestId("start-y"), "-24");
   await expect(line(editor, /^start: \{x: -36, y: -24\}$/)).toHaveCount(1);
+  for (const preset of ["uncalibrated", "calibrated"]) {
+    await editor.getByTestId("scenario-noise").selectOption(preset);
+    await expect(line(editor, `noise: ${preset}`)).toHaveCount(1);
+  }
   await editor.getByTestId("scenario-noise").selectOption("harsh");
   await expect(line(editor, /^noise: harsh$/)).toHaveCount(1);
   await editor.getByTestId("scenario-noise").selectOption(""); // each sensor's own
@@ -193,6 +203,13 @@ test("a scenario's Design view writes its forms into the YAML beside them, which
   await expect(line(editor, "distance_in")).toHaveCount(0);
 
   // what each seed varies
+  for (const [key, value] of [["element_offset_in", "1"], ["piece_offset_in", "0.5"], ["field_size_in", "140.4"]]) {
+    const box = editor.getByTestId("randomize-" + key);
+    await put(box, value);
+    await expect(line(editor, key + ": " + value)).toHaveCount(1);
+    await put(box, "");
+    await expect(line(editor, key + ":")).toHaveCount(0);
+  }
   await put(editor.getByTestId("randomize-start_xy_in"), "1");
   await expect(line(editor, /^ {2}start_xy_in: 1$/)).toHaveCount(1);
   await put(editor.getByTestId("randomize-start_heading_deg"), "");

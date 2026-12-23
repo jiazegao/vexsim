@@ -1,3 +1,4 @@
+# Motor limits (66 W total, 66 W drive) — Override exceeds 55 W drive. Pinnacle passes.
 # Example robot: 6-motor tank drive with traction wheels in the middle and omni
 # wheels at the corners. The middle wheels grip sideways, so the robot drifts
 # less in fast turns and is hard to push sideways, while the corner omni wheels

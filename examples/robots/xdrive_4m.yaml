@@ -1,3 +1,4 @@
+# Motor limits (44 W total, 44 W drive) — Override passes. Pinnacle passes.
 # Example robot: 4-motor X-drive. Omni wheels at the corners, turned 45 degrees,
 # each on its own motor, so the robot drives in any direction while turning.
 #

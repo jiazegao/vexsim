@@ -265,15 +265,15 @@ def test_a_python_programs_motions_are_told_to_the_run():
     assert sim.run_until_finished(40)
     rows = sim.motions.rows()
     assert [(r["label"], r["result"], r["end"]) for r in rows] == [
-        ("move_to_point (24, 0)", "done", "settled"),
-        ("turn_to_heading 90°", "done", "settled"),  # (as the program wrote it: from +x)
-        ("drive 12 in", "done", "settled"),
-        ("turn_to_point to face (0, 0)", "timeout", "gave up"),
-        ("turn_to_heading 180°", "done", "settled"),
-        ("move_to_pose (0, 12) at 180°", "done", "settled"),
-        ("follow (pure_pursuit) (-24, 12)", "done", "settled"),
+        ("move_to_point (24, 0)", "SETTLED", "settled"),
+        ("turn_to_heading 90°", "SETTLED", "settled"),  # (as the program wrote it: from +x)
+        ("drive 12 in", "SETTLED", "settled"),
+        ("turn_to_point to face (0, 0)", "TIMEOUT", "gave up"),
+        ("turn_to_heading 180°", "SETTLED", "settled"),
+        ("move_to_pose (0, 12) at 180°", "SETTLED", "settled"),
+        ("follow (pure_pursuit) (-24, 12)", "SETTLED", "settled"),
         ("creep (6, 0) at 0°", "ran out", "gave up"),
-        ("turn_to_heading 180°", "cancelled", "gave up"),
+        ("turn_to_heading 180°", "CANCELLED", "gave up"),
     ]
     # targets are kept as every run's are: a heading clockwise from +y
     assert rows[1]["target"]["theta"] == 0.0 and rows[1]["target"]["tolerance_deg"] == 1.0

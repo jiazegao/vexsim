@@ -21,7 +21,7 @@ const FRONT_AS_LOGGED = [
 
 /** The CAD robot's text, its front sensor as logged and its name its own. */
 function occludedSixBar(): string {
-  const text = sixBarCad();
+  const text = sixBarCad().replace(/\r\n/g, "\n");
   if (!text.includes(FRONT)) throw new Error("examples/robots/1239e_six_bar_cad.yaml's front sensor isn't as this test knows it");
   return text.replace(FRONT, FRONT_AS_LOGGED).replace("\nname: 1239E six-bar (CAD)\n", "\nname: 1239E six-bar (CAD), its front sensor as logged\n");
 }
@@ -156,11 +156,15 @@ test("gives a robot 5.5 W motors from its Design view: one a side among the driv
     await cartridge.selectOption("5.5w");
     await expect(cartridge).toHaveValue("5.5w"); // as the YAML now says
     await expect(cartridge.locator("option:checked")).toHaveText("5.5 W motor (200 rpm)");
+    const rules = page.getByRole("combobox", { name: "Motor rules", exact: true });
+    await rules.selectOption("override");
+    await expect(rules).toHaveValue("override");
     await expect(mechanism.getByTestId(/motors_5_5w$/)).toHaveCount(0); // a 5.5 W motor alone: no box
     await expect(page.getByTestId("config-state")).toHaveText("no problems · unsaved changes");
     await page.getByTestId("save-config").click();
     await expect(page.getByTestId("config-notice")).toHaveText("Saved.");
     const saved = readFileSync(file, "utf-8");
+    expect(saved).toContain("rules: override");
     expect(saved).toMatch(/left: \{motors: \[1, 2, 3\], cartridge: blue, ratio: "36:48", wheels: \[lf, lm, lb\], motors_5_5w: \[3\]\}/);
     expect(saved).toMatch(/cartridge: 5\.5w/);
 
@@ -234,6 +238,10 @@ test("a distance sensor's readings besides the field: its bias, glancing walls, 
   await expect(page.getByTestId("config-notice")).toHaveText("A distance sensor's scale is between -0.5 and 0.5.");
   await commit("Occlusion reads this fraction of the distance (lowest, highest)", "0.9, 0.2");
   await expect(page.getByTestId("config-notice")).toHaveText("An occlusion's fractions: the lowest first.");
+  await commit("Occluder 1 reads (mm)", "15, 130");
+  await expect(occluder.getByLabel("Occluder 1 reads (mm)")).toHaveValue("15, 130");
+  await commit("Occluder 1 reads (mm)", "140");
+  await expect(occluder.getByLabel("Occluder 1 reads (mm)")).toHaveValue("140");
   // its offset gone (0: none), glancing walls never short (blank), a longer episode, the claw too
   await commit("Distance sensor offset (in)", "0");
   await expect(model.getByLabel("Distance sensor offset (in)")).toHaveValue("0");

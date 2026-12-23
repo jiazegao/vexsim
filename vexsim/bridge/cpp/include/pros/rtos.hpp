@@ -15,6 +15,8 @@
 #include "pros/rtos.h"
 #undef delay
 
+extern "C" void vexsim_task_origin(void* task, const char* signature);
+
 namespace pros {
 inline namespace rtos {
 
@@ -51,6 +53,7 @@ class Task {
 		          (*ptr)();
 	          },
 	          new std::function<void()>(std::forward<F>(function)), prio, stack_depth, name) {
+		if (!name || !*name) vexsim_task_origin(task, __PRETTY_FUNCTION__);
 		static_assert(std::is_invocable_r_v<void, F>);
 	}
 	template <class F>

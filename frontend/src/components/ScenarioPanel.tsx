@@ -1,3 +1,4 @@
+import { NOISE, noiseLabel } from "../runform";
 import type { KeyboardEvent } from "react";
 import { useRef, useState } from "react";
 import { shown } from "../design";
@@ -52,7 +53,6 @@ import { Entry, Row } from "./DesignPanel";
 type Act = (make: () => ConfigEdit[], done?: () => string | null) => Promise<void>;
 type Run = (make: () => ConfigEdit[], done?: () => string | null) => void;
 
-const NOISE = ["ideal", "default", "harsh"] as const;
 const DISTURBANCE_TITLES: Record<string, string> = { push: "Push", imu_bias_step: "IMU bias step", tracking_wheel_liftoff: "Tracking wheel liftoff" };
 
 /** A benchmark scenario's Design view: a form for each part of it (what it is, where the
@@ -143,6 +143,13 @@ export function ScenarioPanel(props: {
               ))}
             </select>
           </Row>
+          <Row label="Motor rules" title="Check this scenario with a different motor budget">
+            <select value={typeof w.rules === "string" ? w.rules : ""} onChange={(e) => run(() => (e.target.value ? [set("rules", e.target.value)] : cleared(w, "rules", "rules")))} aria-label="Motor rules" data-testid="scenario-rules">
+              <option value="">Use robot settings</option>
+                <option value="override">Override · 88 W total, 55 W drive</option>
+                <option value="pinnacle">Pinnacle · 99 W total</option>
+            </select>
+          </Row>
           <Row label="Field" title="The field it drives on, written from the scenario's folder (none: an empty field)">
             <select
               className="wide"
@@ -189,7 +196,7 @@ export function ScenarioPanel(props: {
               {!NOISE.includes(noise as (typeof NOISE)[number]) && noise && <option value={noise}>{noise}</option>}
               {NOISE.map((n) => (
                 <option key={n} value={n}>
-                  {n}
+                  {noiseLabel(n)}
                 </option>
               ))}
             </select>
@@ -305,6 +312,26 @@ export function ScenarioPanel(props: {
 
         <section className={flag("randomize")} data-testid="randomize">
           <h3>Each seed varies</h3>
+          {(["element_offset_in", "piece_offset_in"] as const).map((key) => (
+            <Row key={key} label={key === "element_offset_in" ? "Elements" : "Pieces"} unit="in" title="Maximum placement error. Blank uses the field tolerance. Zero fixes the positions.">
+              <NumberBox label={key === "element_offset_in" ? "Element offset (in)" : "Piece offset (in)"} value={randomize[key]} rule="nonnegative" placeholder="field" act={act} onSet={(v) => [set("randomize." + key, v)]} onClear={() => cleared(randomize, key, "randomize." + key)} testid={"randomize-" + key} />
+            </Row>
+          ))}
+          <Row label="Field side" unit="in" title="Inside wall span, or a uniform range written low, high">
+            <Entry
+              label="Field side (in)"
+              value={listOf(randomize.field_size_in)?.map(valueText).join(", ") ?? valueText(randomize.field_size_in)}
+              placeholder="field"
+              onCommit={(text) => act(() => {
+                if (!text) return cleared(randomize, "field_size_in", "randomize.field_size_in");
+                const size = Number(text);
+                const value = Number.isFinite(size) ? size : typedRange(text, "The field size");
+                if ((typeof value === "number" ? value : value[0]) <= 0) throw new Error("The field side must be positive.");
+                return [set("randomize.field_size_in", value)];
+              })}
+              testid="randomize-field_size_in"
+            />
+          </Row>
           <Row label="Start" unit="in" title="How far the robot really starts from where its odometry believes: a standard deviation (blank: 0)">
             <NumberBox label="Start error (in)" value={randomize.start_xy_in} rule="nonnegative" placeholder="0" act={act} onSet={(v) => [set("randomize.start_xy_in", v)]} onClear={() => cleared(randomize, "start_xy_in", "randomize.start_xy_in")} testid="randomize-start_xy_in" />
           </Row>

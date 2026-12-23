@@ -21,6 +21,11 @@ def robot_summary(cfg: RobotConfig) -> list[str]:
     lines = []
     if cfg.name:
         lines.append(f"  name        {cfg.name}")
+    if cfg.rules or cfg.unplugged_motors:
+        lines.append(
+            f"  power       {cfg.total_w:g} W total, {cfg.drive_w:g} W drive, "
+            f"{len(cfg.unplugged_motors)} unplugged, rules {cfg.rules or 'unspecified'}"
+        )
     if body.shape is None:
         inertia_note = "auto: uniform box" if body.inertia_kgm2 == "auto" else "explicit"
         size = f"footprint {body.footprint_in[0]:.1f} x {body.footprint_in[1]:.1f} in"
@@ -108,6 +113,9 @@ def robot_summary(cfg: RobotConfig) -> list[str]:
 
 def field_summary(cfg: FieldConfig) -> list[str]:
     lines = [f"  {cfg.name}, {cfg.size_in[0]:.1f} x {cfg.size_in[1]:.1f} in inside the walls"]
+    tape = Counter(e.role for e in cfg.elements if e.type == "autonomous_line")
+    if tape:
+        lines.append("  lines       " + ", ".join(f"{n} {role}" for role, n in tape.items()))
     obstacles, pieces = cfg.obstacles, cfg.pieces
     if obstacles or pieces:
         mass = sum(p.mass_kg for p in pieces)

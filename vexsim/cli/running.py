@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 
 from vexsim.cli.common import EXIT_INVALID, EXIT_OK, _load_config, _parse_start, _print_run_error
+from vexsim.config.robot import NOISE_PRESETS, RULES
 
 
 def cmd_run(args: argparse.Namespace) -> int:
@@ -23,11 +24,36 @@ def cmd_run(args: argparse.Namespace) -> int:
 
     try:
         prepared = check(RunSpec.from_args(args))
+        if args.motor_temp is not None:
+            import math
+
+            if not math.isfinite(args.motor_temp):
+                print("error: --motor-temp must be finite")
+                return EXIT_INVALID
+            prepared.config = prepared.config.model_copy(
+                update={
+                    "overrides": {
+                        **prepared.config.overrides,
+                        "thermal.initial_c": args.motor_temp,
+                        "thermal_5_5w.initial_c": args.motor_temp,
+                    }
+                }
+            )
         for warning in prepared.warnings:
             if warning.location == "start":
                 print(f"warning: {warning.message}")
+        from vexsim.bridge import cpu
+
+        try:
+            request = cpu.config(args)
+        except (ValueError, OSError) as exc:
+            print(f"error: {exc}")
+            return EXIT_INVALID
+        if request and prepared.project is None:
+            print("error: CPU profiling requires a PROS program")
+            return EXIT_INVALID
         executable = build(prepared, log=print) if prepared.project is not None else None
-        make_program, mode = program_factory(prepared, executable)
+        make_program, mode = program_factory(prepared, executable, cpu=request)
     except RunError as exc:
         _print_run_error(exc)
         return EXIT_INVALID
@@ -59,6 +85,7 @@ def cmd_run(args: argparse.Namespace) -> int:
             print(f"error: {exc}")
             return EXIT_INVALID
         sim.close()
+        print(f"motor derating: {sim.robot.derated_s:.3f} s (any motor)")
         true = Pose.from_si(sim.robot.pose)
         est = sim.estimated_pose
         print(f"{mode} finished at t = {sim.world.time:.2f} s")
@@ -105,6 +132,10 @@ def cmd_run(args: argparse.Namespace) -> int:
         finally:
             viewer.source.sim.close()
         sim = viewer.source.sim
+    if profile := getattr(sim.program, "cpu_report", None):
+        print(*cpu.describe(profile), sep="\n")
+        if args.cpu_out:
+            cpu.write(args.cpu_out, profile)
     if args.record and sim.recorder is not None:
         print(f"wrote {sim.recorder.write_csv(args.record)}")
     if args.robot_log and robot_logs:
@@ -151,7 +182,10 @@ def _print_motions(sim, path: str | None) -> None:
         import json
 
         with open(path, "w", encoding="utf-8") as file:
-            json.dump({"motions": rows, "periods": periods}, file, indent=1)
+            data = {"motions": rows, "periods": periods}
+            if profile := getattr(sim.program, "cpu_report", None):
+                data["cpu"] = profile
+            json.dump(data, file, indent=1)
             file.write("\n")
         print(f"wrote {path}")
 
@@ -244,7 +278,8 @@ def add_run(sub) -> None:
         "--routine sets its pose)",
     )
     p.add_argument("--seed", type=int, default=0)
-    p.add_argument("--noise", choices=["ideal", "default", "harsh"], help="sensor noise preset")
+    p.add_argument("--rules", choices=RULES, help="check the robot against this motor budget")
+    p.add_argument("--noise", choices=NOISE_PRESETS, help="sensor noise preset")
     p.add_argument(
         "--battery",
         type=float,
@@ -277,6 +312,9 @@ def add_run(sub) -> None:
         help="write a robot log: what the robot's own sensors read, as on a real robot "
         "(for vexsim calibrate, or to compare with a real robot's log)",
     )
+    from vexsim.bridge import cpu
+
+    cpu.options(p, run=True)
     p.add_argument(
         "--motions",
         metavar="FILE",
@@ -291,6 +329,7 @@ def add_run(sub) -> None:
     )
     p.add_argument("--headless", action="store_true", help="no window: run, print, save")
     p.add_argument("--seconds", type=float, help="headless: run exactly this long")
+    p.add_argument("--motor-temp", type=float, help="starting motor temperature in °C")
     p.add_argument("--max-seconds", type=float, default=180.0, help="headless: give up after")
     p.add_argument("--screenshot", help="headless: save the final frame as PNG")
     p.add_argument(

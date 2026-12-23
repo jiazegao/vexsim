@@ -27,6 +27,14 @@ export interface Limits {
   maxAccel: number;
   maxLateralAccel: number;
   trackWidth: number;
+  maxVolts?: number;
+  kS?: number;
+  kV?: number;
+  kA?: number;
+  kT?: number;
+  startVelocity?: number;
+  endVelocity?: number;
+  c2?: boolean;
 }
 
 const PI = 3.14159265358979323846;
@@ -55,8 +63,7 @@ function still(): State {
   return { t: 0, s: 0, x: 0, y: 0, heading: 0, v: 0, omega: 0, a: 0, alpha: 0 };
 }
 
-/** The path's samples timed: as fast as the limits let it go at each sample, from a
- * standstill to a standstill, with the states every `dt` seconds (and at the end). */
+/** The path's samples timed: as fast as the limits let it go at each sample, with the states every `dt` seconds (and at the end). */
 function profile(path: readonly Sample[], forwards: boolean, speed: number, limits: Limits, dt: number): State[] {
   const n = path.length;
   const side = forwards ? 1 : -1;
@@ -78,9 +85,37 @@ function profile(path: readonly Sample[], forwards: boolean, speed: number, limi
     if (bend > 1e-9) cap = Math.min(cap, Math.sqrt(limits.maxLateralAccel / bend));
     v[j] = cap;
   }
-  v[0] = v[n - 1] = 0;
-  for (let j = 1; j < n; j++) v[j] = Math.min(v[j], Math.sqrt(v[j - 1] * v[j - 1] + 2 * limits.maxAccel * (path[j].s - path[j - 1].s))); // speeding up
-  for (let j = n - 2; j >= 0; j--) v[j] = Math.min(v[j], Math.sqrt(v[j + 1] * v[j + 1] + 2 * limits.maxAccel * (path[j + 1].s - path[j].s))); // slowing down
+  const budget = (limits.maxVolts ?? 10.5) - (limits.kS ?? 0) - (limits.kT ?? 0);
+  if (!(budget > 0)) throw new RangeError("maxVolts must exceed kS + kT");
+  const half = limits.trackWidth / 2;
+  const ka = limits.kA ?? 0;
+  // Solve for the larger endpoint speed with both wheels inside the budget.
+  function reach(j: number, u?: number): number {
+    const p = path[j - 1], q = path[j];
+    const ds = q.s - p.s;
+    if (ds <= 1e-12) return u ?? Infinity;
+    const g = 1 + half * Math.max(Math.abs(p.curvature), Math.abs(q.curvature));
+    let a = (ka * half * Math.abs(q.curvature - p.curvature)) / ds;
+    const b = (limits.kV ?? 0) * g;
+    let c = budget, cap = Infinity;
+    if (u !== undefined) {
+      const r = (ka * g) / (2 * ds);
+      a += r;
+      c += r * u * u;
+      cap = Math.sqrt(u * u + 2 * limits.maxAccel * ds);
+    }
+    if (a > 0 || b > 0) cap = Math.min(cap, (2 * c) / (b + Math.sqrt(b * b + 4 * a * c)));
+    return cap;
+  }
+  v[0] = Math.min(v[0], Math.max(0, limits.startVelocity ?? 0));
+  v[n - 1] = Math.min(v[n - 1], Math.max(0, limits.endVelocity ?? 0));
+  for (let j = 1; j < n; j++) {
+    const cap = reach(j);
+    v[j - 1] = Math.min(v[j - 1], cap);
+    v[j] = Math.min(v[j], cap);
+  }
+  for (let j = 1; j < n; ++j) v[j] = Math.min(v[j], reach(j, v[j - 1]));
+  for (let j = n - 1; j > 0; --j) v[j - 1] = Math.min(v[j - 1], reach(j, v[j]));
   for (let j = 1; j < n; j++) {
     const ds = path[j].s - path[j - 1].s;
     const sum = v[j] + v[j - 1];
@@ -96,23 +131,25 @@ function profile(path: readonly Sample[], forwards: boolean, speed: number, limi
     const tau = time - t[j - 1];
     let s = path[j - 1].s + v[j - 1] * tau + 0.5 * accel[j] * tau * tau;
     s = Math.max(path[j - 1].s, Math.min(path[j].s, s));
-    const speedNow = Math.max(0, v[j - 1] + accel[j] * tau);
+    const speedNow = time >= end ? v[n - 1] : Math.max(0, v[j - 1] + accel[j] * tau);
     const ds = path[j].s - path[j - 1].s;
     const f = ds > 1e-12 ? (s - path[j - 1].s) / ds : 0;
     const p = path[j - 1];
     const q = path[j];
     const curvature = p.curvature + f * (q.curvature - p.curvature);
     const stopped = time >= end;
+    const slope = ds > 1e-12 ? (q.curvature - p.curvature) / ds : 0;
+    const a = stopped ? 0 : accel[j];
     states.push({
       t: time,
       s,
       x: p.x + f * (q.x - p.x),
       y: p.y + f * (q.y - p.y),
       heading: p.heading + f * (q.heading - p.heading) - (forwards ? 0 : PI),
-      v: stopped ? 0 : side * speedNow,
-      omega: stopped ? 0 : curvature * speedNow,
-      a: stopped ? 0 : side * accel[j],
-      alpha: stopped ? 0 : curvature * accel[j],
+      v: side * speedNow,
+      omega: curvature * speedNow,
+      a: side * a,
+      alpha: curvature * a + slope * speedNow * speedNow,
     });
     if (stopped) return states;
   }
@@ -122,7 +159,7 @@ function profile(path: readonly Sample[], forwards: boolean, speed: number, limi
  * (counter-clockwise positive), forwards or backwards, at most `speed` in/s. */
 export function planArc(x: number, y: number, heading: number, radius: number, turn: number, forwards: boolean, speed: number, limits: Limits, dt = 0.01): State[] {
   const length = Math.abs(radius * turn);
-  const count = Math.max(1, Math.ceil(length / STEP));
+  const count = Math.max(2, Math.ceil(length / STEP));
   const travel = heading + (forwards ? 0 : PI); // the way it goes
   const bend = length > 1e-12 ? turn / length : 0;
   const path: Sample[] = [];
@@ -145,7 +182,7 @@ export function planArc(x: number, y: number, heading: number, radius: number, t
  * Catmull-Rom curve does, and ends facing `endHeading` (the robot's, radians) or, if null,
  * the way the last stretch goes. At most `speed` in/s. */
 export function planPath(x: number, y: number, heading: number, points: readonly (readonly [number, number])[], forwards: boolean, endHeading: number | null, speed: number, limits: Limits, dt = 0.01): State[] {
-  return profile(pathSamples(x, y, heading, points, forwards, endHeading), forwards, speed, limits, dt);
+  return profile(pathSamples(x, y, heading, points, forwards, endHeading, limits.c2), forwards, speed, limits, dt);
 }
 
 /** The same path (driven forwards) as the points it goes through, about a quarter inch
@@ -157,7 +194,7 @@ export function pathPoints(x: number, y: number, heading: number, points: readon
 }
 
 /** The path's samples, about STEP inches apart (see `planPath`). */
-function pathSamples(x: number, y: number, heading: number, points: readonly (readonly [number, number])[], forwards: boolean, endHeading: number | null): Sample[] {
+function pathSamples(x: number, y: number, heading: number, points: readonly (readonly [number, number])[], forwards: boolean, endHeading: number | null, c2 = false): Sample[] {
   const q: [number, number][] = [[x, y]];
   for (const p of points) {
     const last = q[q.length - 1];
@@ -175,6 +212,17 @@ function pathSamples(x: number, y: number, heading: number, points: readonly (re
     const last = distance(q[m - 1][0], q[m - 1][1], q[m][0], q[m][1]);
     const end = endHeading + (forwards ? 0 : PI);
     tangent.push([Math.cos(end) * last, Math.sin(end) * last]);
+  }
+  if (c2) {
+    // Clamped cubic spline, solve for interior tangents.
+    const upper = new Array<number>(m).fill(0);
+    for (let i = 1; i < m; ++i) {
+      upper[i] = 1 / (4 - upper[i - 1]);
+      for (const j of [0, 1]) tangent[i][j] = (3 * (q[i + 1][j] - q[i - 1][j]) - tangent[i - 1][j]) * upper[i];
+    }
+    for (let i = m - 1; i > 0; --i) {
+      for (const j of [0, 1]) tangent[i][j] -= upper[i] * tangent[i + 1][j];
+    }
   }
   const path: Sample[] = [];
   let s = 0;

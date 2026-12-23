@@ -11,6 +11,12 @@ describe("the run form", () => {
     expect(formToSpec(emptyForm())).toEqual({ error: "Pick a robot" });
   });
 
+  it("preserves a motor rules override across saved runs", () => {
+    const spec = { robot: "bot.yaml", rules: "pinnacle" as const };
+    expect(formToSpec(specToForm(spec))).toMatchObject({ spec });
+    expect(sameRun(specToForm(spec), { ...spec, rules: "override" })).toBe(false);
+  });
+
   it("turns into a run spec, and back", () => {
     const form = {
       ...emptyForm(),

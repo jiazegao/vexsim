@@ -201,7 +201,7 @@ test("saves each analysis as its command does: a picture, and every sample as CS
   // odometry: the truth and each localizer, at every sample
   await page.getByTestId("tool-odometry").click();
   await page.getByTestId("run-odometry").click();
-  await expect(page.getByTestId("odometry-caption")).toHaveText("full_omni_6m.yaml: the aggressive drive, configured sensor noise, seed 0.");
+  await expect(page.getByTestId("odometry-caption")).toHaveText("full_omni_6m.yaml: the aggressive drive, default (legacy) sensor noise, seed 0.");
   csv = await saved(page, "odometry-csv");
   expect(csv.name).toBe("odometry-full_omni_6m-aggressive-seed0.csv");
   expect(lines(csv.bytes)[0]).toBe("time_s,source,x_in,y_in,heading_deg");

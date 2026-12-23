@@ -205,12 +205,16 @@ group("vexsim's own motions", () => {
     expect(describe(step("move_arc", [18, -45]))).toBe("Arc 45° counter-clockwise, radius 18 in · async");
   });
 
-  it("starts a new one off ahead of the robot, its timeout half a second more than its plan", () => {
+  it("starts a new one off ahead of the robot, with time for catch-up and settling", () => {
     const arc = newStep("move_arc", [0, 0, 90], undefined, undefined, DRIVE, 10);
     expect([arc.target, arc.options]).toEqual([[18, 90], { async: false }]);
     const seconds = plan(route([0, 0, 90], [arc]), [], 10, [], DRIVE)[0].seconds!;
-    expect(arc.timeout).toBe(Math.ceil((seconds + 0.5) * 10) * 100);
+    expect(arc.timeout).toBe(Math.ceil((seconds * 1250 + 750) / 100) * 100);
     expect(timeoutFor(arc, [0, 0, 90], 10, DRIVE)).toBe(arc.timeout);
+    const tuned = { ...arc, options: { b_bar: 1, zeta: 1, settle: false, time_scaling: false } };
+    expect(timeoutFor(tuned, [0, 0, 90], 10, DRIVE)).toBe(Math.ceil(seconds * 12.5) * 100);
+    expect(stepValue(tuned)).toMatchObject(tuned.options);
+    expect(describe(tuned)).toContain("no settle");
     const path = newStep("ramsete", [0, 0, 90], undefined, undefined, DRIVE, 10); // facing +x: off to its right, -y
     expect(path.target).toEqual([24, -12, 48, -24]);
     expect(newStep("ramsete", [0, 0, 0], undefined, [12, 36], DRIVE, 10).target).toEqual([12, 36]); // a click on the field

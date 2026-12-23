@@ -76,7 +76,7 @@ describe("an analysis's CSV and picture, as its command writes them", () => {
     const [drift] = fixture<Drift>("drift");
     expect(driftTitle(drift)).toBe("Arc at left 1 / right 0.4 of rated speed for 0.3 s: solid = true path, dashed = odometry");
     const [odometry] = fixture<Odometry>("odometry");
-    expect(odometryTitle(odometry)).toBe("Odometry baselines: aggressive drive, configured sensor noise, seed 0");
+    expect(odometryTitle(odometry)).toBe("Odometry baselines: aggressive drive, default (legacy) sensor noise, seed 0");
     expect(odometryTitle({ ...odometry, noise: "harsh", seed: 3 })).toBe("Odometry baselines: aggressive drive, harsh sensor noise, seed 3");
     expect(analysisFile(["drift", "full_omni_6m.yaml"], "csv")).toBe("drift-full_omni_6m.csv");
     expect(analysisFile(["motor-curves", "5.5w", "12.8V"], "png")).toBe("motor-curves-5.5w-12.8V.png");

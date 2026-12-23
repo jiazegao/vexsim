@@ -58,11 +58,27 @@ class DriveModel:
     r2: float
     turned: bool = True  # whether its log turned the robot: kT is 0 if it didn't
 
+    standard_errors: dict[str, float] = dataclasses.field(default_factory=dict)
+    velocity_rmse: float | None = None
+    arc_fitted: bool = False
+
     def describe(self) -> str:
         return (
             f"kS {self.kS:.3f} V, kV {self.kV:.4f} V per in/s, kA {self.kA:.4f} V per in/s^2, "
             f"kT {self.kT:.3f} V (fits {self.samples} samples, R² {self.r2:.3f}); top speed "
             f"{self.top_speed:.1f} in/s"
+            + (
+                f". Held-out one-step velocity RMSE {self.velocity_rmse:.3f} in/s"
+                if self.velocity_rmse is not None
+                else ""
+            )
+            + (
+                ". Standard errors "
+                + ", ".join(f"{k} {v:.3g}" for k, v in self.standard_errors.items())
+                if self.standard_errors
+                else ""
+            )
+            + (f". Arc limit {self.max_lateral_accel:g} in/s²" if self.arc_fitted else "")
         )
 
 
@@ -84,6 +100,36 @@ def sides(config: RobotConfig) -> dict[str, list[tuple[int, float]]]:
         per_rpm = group.speed_ratio * math.pi * diameter / 60.0
         out[name] = [(port, per_rpm / group.motor_gear(port)) for port in group.motors]
     return out
+
+
+def _slope(t, v):
+    """Centered five-sample local line fit. Drop missing or repeated timestamps."""
+    out = np.full(len(t), np.nan)
+    if len(t) >= 5:
+        times = np.lib.stride_tricks.sliding_window_view(t, 5)
+        values = np.lib.stride_tricks.sliding_window_view(v, 5)
+        ok = np.all(np.diff(times) > 0, axis=1)
+        u = times[ok] - times[ok].mean(axis=1, keepdims=True)
+        out[2:-2][ok] = (values[ok] * u).sum(axis=1) / (u * u).sum(axis=1)
+    return out
+
+
+def arc_limit(config: RobotConfig, logs: list[RobotLog]) -> float | None:
+    """Half the sustained |v ω| demonstrated on driven arcs with IMU-confirmed yaw."""
+    values = []
+    for log in logs:
+        ports = log.ports("imu")
+        samples = side_samples(config, log)
+        if not ports or len(samples) != 2:
+            continue
+        (t, _, left, _, dl), (_, _, right, _, dr) = samples
+        yaw = -_slope(t, np.radians(log[f"imu{ports[0]}_deg"]))
+        speed = (left + right) / 2
+        use = dl & dr & (left * right > 0) & (np.abs(speed) > 5)
+        use &= np.isfinite(yaw) & (np.abs(yaw) > 0.2) & ((right - left) * yaw > 0)
+        if use.sum() >= 10:
+            values.append(float(np.percentile(np.abs(speed[use] * yaw[use]), 75)))
+    return round(float(np.median(values)) * 0.5, 1) if values else None
 
 
 def side_samples(config: RobotConfig, log: RobotLog) -> list[tuple[np.ndarray, ...]]:
@@ -110,9 +156,7 @@ def side_samples(config: RobotConfig, log: RobotLog) -> list[tuple[np.ndarray, .
         if not volts:
             continue
         v = np.nanmean(speed, axis=0)
-        smooth = np.convolve(np.nan_to_num(v), np.ones(5) / 5, mode="same")  # readings jitter
-        with np.errstate(divide="ignore", invalid="ignore"):  # rows logged at the same time
-            a = np.gradient(smooth, t) if len(t) > 2 else np.zeros_like(v)
+        a = _slope(t, v)
         out.append((t, np.nanmean(volts, axis=0), v, a, np.all(driven, axis=0)))
     return out
 
@@ -132,7 +176,28 @@ def fit_logs(config: RobotConfig, logs: list[RobotLog]) -> DriveModel | None:
     rows = [r for part in parts for r in part[0]]
     targets = [t for part in parts for t in part[1]]
     turns = [t for part in parts for t in part[2]]
-    return _solve(config, rows, targets, turns)
+    result = _solve(config, rows, targets, turns)
+    if result is None:
+        return None
+    # Hold out the last fifth of usable timestamps in each log, cutting both
+    # sides at the same instant. Leave the derivative windows clear of the cut.
+    spans = [span for part in parts for span in part[3]]
+    train = [r[:stop] for r, (stop, _, _, _) in zip(rows, spans, strict=True)]
+    target = [r[: len(x)] for x, r in zip(train, targets, strict=True)]
+    flags = [r[: len(x)] for x, r in zip(train, turns, strict=True)]
+    held = _solve(config, train, target, flags)
+    if held is None or held.kA <= 0:
+        return result
+    errors = []
+    for x, y, (_, start, indices, t) in zip(rows, targets, spans, strict=True):
+        dt = np.diff(t[start:])
+        valid = (np.diff(indices[start:]) == 1) & (dt > 0) & (dt <= 0.05)
+        u = x[start:]
+        a = (y[start:] - u[:, 0] * held.kS - u[:, 1] * held.kV - u[:, 3] * held.kT) / held.kA
+        errors.extend((np.diff(u[:, 1]) - dt * a[:-1])[valid])
+    if errors:
+        return dataclasses.replace(result, velocity_rmse=float(np.sqrt(np.mean(np.square(errors)))))
+    return result
 
 
 def _rows(config: RobotConfig, log: RobotLog):
@@ -146,7 +211,7 @@ def _rows(config: RobotConfig, log: RobotLog):
     # turning harder than its wheels hold, the robot slides sideways, which takes more than
     # the model says: those samples are left out
     sliding = np.abs((left + right) / 2 * w) > turning_grip(config) * G_IN_S2
-    rows, targets, turns = [], [], []
+    rows, targets, turns, indices = [], [], [], []
     for side, (_, volts, v, a, driven) in zip((-1.0, 1.0), samples, strict=True):
         edge = np.zeros(len(v), dtype=bool)
         edge[2:-2] = True  # the smoothing's ends
@@ -156,7 +221,35 @@ def _rows(config: RobotConfig, log: RobotLog):
         rows.append(np.column_stack([np.sign(v[use]), v[use], a[use], side * turning(w[use])]))
         targets.append(volts[use])
         turns.append(np.abs(w[use]) > TURNED)
-    return rows, targets, turns
+        indices.append(np.flatnonzero(use))
+    used = np.union1d(*indices)
+    cut = used[len(used) * 4 // 5] if len(used) else 0
+    spans = [
+        (np.searchsorted(i, cut - 2), np.searchsorted(i, cut + 2), i, log.time_s[i])
+        for i in indices
+    ]
+    return rows, targets, turns, spans
+
+
+def _nnls(x, y):
+    # Only three or four columns. The constrained minimum lies on one of
+    # these faces. Refit every free coefficient whenever a bound is active.
+    best = np.zeros(x.shape[1])
+    minimum = y @ y
+    for mask in range((1 << len(best)) - 1, 0, -1):
+        cols = [i for i in range(len(best)) if mask & (1 << i)]
+        z = x[:, cols]
+        beta, *_ = np.linalg.lstsq(z, y, rcond=None)
+        if np.any(beta < 0):
+            continue
+        err = y - z @ beta
+        if err @ err < minimum:
+            best.fill(0)
+            best[cols] = beta
+            minimum = err @ err
+        if len(cols) == len(best):
+            break
+    return best
 
 
 def _solve(config: RobotConfig, rows, targets, turns) -> DriveModel | None:
@@ -166,15 +259,24 @@ def _solve(config: RobotConfig, rows, targets, turns) -> DriveModel | None:
     turned = bool(np.count_nonzero(np.concatenate(turns)) >= 20)
     if not turned:  # nothing to tell kT by
         x = x[:, :3]
-    found, *_ = np.linalg.lstsq(x, y, rcond=None)
+    found = _nnls(x, y)
     ks, kv, ka, kt = (*found, 0.0) if not turned else found
     if kv <= 0:
         return None
-    ks, ka, kt = (max(0.0, float(k)) for k in (ks, ka, kt))
+    ks, ka, kt = map(float, (ks, ka, kt))
     residual = y - x @ np.array([ks, kv, ka, kt][: x.shape[1]])
     total = float(np.sum((y - y.mean()) ** 2))
     r2 = 1.0 - float(np.sum(residual**2)) / total if total > 0 else 1.0
-    return dataclasses.replace(model(config, ks, float(kv), ka, kt, len(y), r2), turned=turned)
+    active = np.flatnonzero(found)
+    z = x[:, active]
+    se = {}
+    if np.linalg.matrix_rank(z) == len(active):
+        variance = residual @ residual / (len(y) - len(active))
+        errors = np.sqrt(variance * (np.linalg.pinv(z) ** 2).sum(axis=1))
+        se = {("kS", "kV", "kA", "kT")[i]: float(e) for i, e in zip(active, errors, strict=True)}
+    return dataclasses.replace(
+        model(config, ks, float(kv), ka, kt, len(y), r2), turned=turned, standard_errors=se
+    )
 
 
 def fit_log(config: RobotConfig, log: RobotLog) -> DriveModel | None:
@@ -188,6 +290,8 @@ def drive_section(found: DriveModel) -> str:
     """The model as a route's drive: section has it: its constants (kT only if its log turned
     the robot; the limits follow from them)."""
     keys = ("kS", "kV", "kA", *(("kT",) if found.turned else ()))
+    if found.arc_fitted:
+        keys += ("max_lateral_accel",)
     return "drive: {" + ", ".join(f"{k}: {getattr(found, k):g}" for k in keys) + "}"
 
 
@@ -217,8 +321,8 @@ def model(
     """A model from its constants, with the limits vexsim plans within for this robot: 80%
     of the top speed (headroom for the corrections; no faster than its motors' rated speed
     turns its wheels, where a log of slower driving can't tell), the acceleration a third of
-    the voltage at a standstill gives, and half the sideways grip a turn leaves it
-    (``turning_grip``)."""
+    the voltage at a standstill gives, and the configured turning limit or half the
+    sideways grip a turn leaves it (``turning_grip``)."""
     top = min((VOLTS - ks) / kv, rated_speed(config))
     accel = (VOLTS - ks) / (3 * ka) if ka > 0 else 120.0
     return DriveModel(
@@ -226,10 +330,11 @@ def model(
         kV=round(kv, 4),
         kA=round(ka, 4),
         kT=round(kt, 3),
-        kP=round(FEEDBACK * kv, 4),
+        kP=round(FEEDBACK * round(kv, 4), 4),
         max_velocity=round(0.8 * top, 1),
         max_accel=round(min(accel, 250.0), 1),
-        max_lateral_accel=round(0.5 * turning_grip(config) * G_IN_S2, 1),
+        max_lateral_accel=config.drivetrain.max_lateral_accel
+        or round(0.5 * turning_grip(config) * G_IN_S2, 1),
         top_speed=round(top, 1),
         samples=samples,
         r2=round(r2, 4),

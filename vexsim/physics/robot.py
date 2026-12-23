@@ -223,10 +223,18 @@ class Robot:
             self.footprint_radius = self.outline.reach()
         self.walls = walls
         self.wall_contacts: list[WallContact] = []  # this step's
+        self.contact_names: set[str] = set()
         self.wall_hits = 0  # times the robot started touching a wall
         # which step it takes, decided at its first: None until then, False for the Python
         # step, else its compiled one (the compiled package)
         self._compiled: Any = None
+        self._delayed = [m for m in self.motors.values() if m.spec.command_latency_ms]
+        for motor in self._delayed:
+            motor._managed_clock = True
+        self.derated_s = 0.0
+        self.first_derate_s: float | None = None
+        self._step_count = 0
+
 
     # --- construction helpers ---------------------------------------------------------
 
@@ -316,6 +324,17 @@ class Robot:
         self.advance(dt)
 
     def advance(self, dt: float) -> None:
+        if self._delayed:
+            for motor in self._delayed:
+                motor.advance_commands(dt)
+        # Sample the union of all derated motor intervals at 10 ms resolution.
+        if self._step_count % 10 == 0:
+            self._derated = any(m.over_temp for m in self.motors.values())
+            if self._derated and self.first_derate_s is None:
+                self.first_derate_s = self._step_count * dt
+        if self._derated:
+            self.derated_s += dt
+        self._step_count += 1
         step = self._compiled
         if step is None:  # the first step: the compiled one where there is one
             from vexsim.physics.compiled import engage
@@ -326,9 +345,11 @@ class Robot:
         else:
             self._step_python(dt)
         if self.walls is not None:
-            touching = bool(self.wall_contacts)
+            touching = any(c.hit == "wall" for c in self.wall_contacts)
             self.wall_contacts = self.walls.resolve(self)
-            self.wall_hits += bool(self.wall_contacts) and not touching
+            if self.wall_contacts:
+                self.contact_names.update(c.hit for c in self.wall_contacts)
+                self.wall_hits += not touching and any(c.hit == "wall" for c in self.wall_contacts)
 
     @property
     def step_name(self) -> str:

@@ -226,6 +226,15 @@ test("plans a RAMSETE path and an arc whole, shaded by speed: a point dragged, l
     // vexsim's own motions: a RAMSETE path curving off to the right, then an arc
     await addStep(editor, "ramsete", "ramsete");
     await expect(steps).toHaveCount(1);
+    await expect(editor.getByTestId("step-0-b_bar")).toHaveAttribute("placeholder", "2");
+    await expect(editor.getByTestId("step-0-zeta")).toHaveAttribute("placeholder", "0.7");
+    await expect(editor.getByTestId("step-0-time_scaling")).toBeChecked();
+    await expect(editor.getByTestId("step-0-c2")).not.toBeChecked();
+    await expect(editor.getByTestId("step-0-ltv")).not.toBeChecked();
+    await expect(editor.getByTestId("step-0-max_volts")).toHaveAttribute("placeholder", "10.5");
+    await expect(editor.getByTestId("step-0-start_velocity")).toHaveAttribute("placeholder", "auto");
+    await expect(editor.getByTestId("step-0-end_velocity")).toHaveAttribute("placeholder", "0");
+    await expect(editor.getByTestId("step-0-settle")).toBeChecked();
     await expect(steps.nth(0)).toHaveAttribute("data-planned", "0.00,-24.00,116.57"); // the way its last stretch goes
     await addStep(editor, "arc", "move_arc");
     await expect(steps).toHaveCount(2);
@@ -1101,7 +1110,8 @@ test("simulates a route with another seed and noise, and again on demand; shows 
   // as JSON, as vexsim route run --json prints it (15.0 and all): copied, and saved as a file
   await editor.getByTestId("route-run-copy").click();
   await expect(editor.getByTestId("route-notice")).toHaveText("Copied the simulated run as JSON.");
-  const printed = await page.evaluate(() => navigator.clipboard.readText());
+  // Windows can convert LF to CRLF when writing the system clipboard.
+  const printed = (await page.evaluate(() => navigator.clipboard.readText())).replace(/\r\n/g, "\n");
   expect(printed).toContain('\n  "period_s": 15.0,\n');
   const copied = JSON.parse(printed);
   expect(copied.name).toBe("Left start");

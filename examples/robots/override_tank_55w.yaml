@@ -1,0 +1,51 @@
+# Motor limits (55 W total, 55 W drive) — Override passes. Pinnacle passes.
+# Example robot: 6-motor full-omni tank drive with two tracking wheels and an IMU.
+#
+# Units: inches, degrees, kg, rpm. Robot frame: +x forward, +y left, origin at
+# the center of the footprint, angles counter-clockwise from +x.
+# See docs/conventions.md for the full reference.
+
+version: 1
+name: Override 55 W tank
+rules: override
+
+body:
+  mass_kg: 6.5
+  inertia_kgm2: auto            # auto = uniform box over the footprint, or a number in kg*m^2
+  footprint_in: [15, 15]        # length (x), width (y)
+  cg_in: [0, 0, 3.5]            # x, y, height above the floor
+  battery: v5_default
+
+drivetrain:
+  type: differential            # differential | xdrive | mecanum | hdrive (see the other examples)
+  wheels:                       # every wheel is listed explicitly, so any mix of types works
+    - {name: lf, pos_in: [ 5.5,  6.0], heading_deg: 0, type: omni, diameter_in: 3.25}
+    - {name: lm, pos_in: [ 0.0,  6.0], heading_deg: 0, type: omni, diameter_in: 3.25}
+    - {name: lb, pos_in: [-5.5,  6.0], heading_deg: 0, type: omni, diameter_in: 3.25}
+    - {name: rf, pos_in: [ 5.5, -6.0], heading_deg: 0, type: omni, diameter_in: 3.25}
+    - {name: rm, pos_in: [ 0.0, -6.0], heading_deg: 0, type: omni, diameter_in: 3.25}
+    - {name: rb, pos_in: [-5.5, -6.0], heading_deg: 0, type: omni, diameter_in: 3.25}
+  gearing:
+    # ratio "36:48" = 36-tooth gear on the motor driving 48 teeth on the wheel.
+    # Negative motor ports are reversed, exactly like PROS 4.
+    # Each 200 rpm motor is geared up 3:1 to match the blue motors at 600 rpm.
+    left:  {motors: [1, 2, 3], motors_5_5w: [3], cartridge: blue, ratio: "36:48", wheels: [lf, lm, lb]}
+    right: {motors: [-4, -5, -6], motors_5_5w: [6], cartridge: blue, ratio: "36:48", wheels: [rf, rm, rb]}
+
+sensors:
+  - {type: imu, port: 10, pos_in: [0, 0], mount_yaw_deg: 0, noise: default}
+  - type: rotation              # vertical (forward-tracking) wheel
+    port: 11
+    reversed: false
+    tracking_wheel: {pos_in: [0, -1.5], heading_deg: 0, diameter_in: 2.0}
+  - type: rotation              # horizontal (sideways-tracking) wheel
+    port: 12
+    reversed: false
+    tracking_wheel: {pos_in: [-3, 0], heading_deg: 90, diameter_in: 2.0}
+  - {type: distance, port: 13, pos_in: [7, 0], heading_deg: 0}
+
+# Optional model tuning (see docs/models.md for every parameter and how to measure it):
+# overrides:
+#   wheel.omni.lateral_mu: 0.25          # roller friction: lower = more drift
+#   wheel.omni.rolling_resistance: 0.08  # coast-down losses
+#   motor.free_current_a: 0.2

@@ -380,6 +380,17 @@ class Moment:
     speeds: tuple[float, float] | None = None
 
 
+@dataclass(frozen=True)
+class MotionResult:
+    """What the motion measured on the robot, independent of simulator ground truth."""
+
+    status: str
+    error_in: float
+    exit_speed_in_s: float
+    duration_ms: int
+    max_lag_in: float
+
+
 @dataclass
 class StepRecord:
     number: int
@@ -387,6 +398,7 @@ class StepRecord:
     called: Moment | None = None  # its call returned
     first_motion: int = 0  # the motions it started: first_motion up to (not with) last_motion
     last_motion: int | None = None
+    motion_result: MotionResult | None = None
 
     @property
     def motions(self) -> range:
@@ -463,6 +475,13 @@ class RouteRecord:
                 step.started, step.first_motion = Moment(time_s, pose), int(words[3])
             elif words[2] == "called":
                 step.called, step.last_motion = moment, int(words[3])
+            elif words[2:4] == ["motion", "ends"] and len(words) == 9:
+                try:
+                    step.motion_result = MotionResult(
+                        words[4], float(words[5]), float(words[6]), int(words[7]), float(words[8])
+                    )
+                except ValueError:
+                    return False
         elif len(words) >= 3 and words[0] == "motion" and words[1].isdigit():
             motion = self.motions.setdefault(int(words[1]), MotionRecord())
             if words[2] == "starts":
@@ -537,6 +556,9 @@ class RouteRecord:
     def step_result(self, number: int) -> str | None:
         """How step ``number``'s last motion ended, in its library's own word (FBLib's
         "settled", "stopped", "timeout"...), where the library says."""
+        step = self.steps.get(number)
+        if step and step.motion_result:
+            return step.motion_result.status
         ended = [m for m in self.step_motions(number) if m.ended is not None]
         return ended[-1].result if ended else None
 

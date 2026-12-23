@@ -350,7 +350,7 @@ def _scenario_files(data: Mapping, folder: Path, workspace: Path | None) -> _Sce
             continue
         if inside is not None:
             found.paths[key] = Path(os.path.relpath(path, inside)).as_posix()
-        report = validate(path)
+        report = validate(path, rules=data.get("rules")) if key == "robot" else validate(path)
         if errors := report.errors:
             where = f"{errors[0].location}: " if errors[0].location else ""
             more = f" (and {len(errors) - 1} more)" if len(errors) > 1 else ""
@@ -620,7 +620,7 @@ name: {name}
 description: ""
 robot: {robot}
 {field}start: {{x: 0, y: 0, heading: 0}}
-noise: default                  # every sensor's preset: ideal, default or harsh
+noise: default                  # sensor preset, e.g. uncalibrated or calibrated
 battery_soc: 1.0                # the battery's charge as a trial starts
 time_limit_s: 6                 # a trial's
 settle_window_s: 0.5            # how long it's watched after its controller finishes

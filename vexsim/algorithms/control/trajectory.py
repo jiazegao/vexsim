@@ -43,6 +43,14 @@ class Limits:
     max_accel: float = 120.0
     max_lateral_accel: float = 60.0
     track_width: float = 12.0
+    max_volts: float = 10.5
+    kS: float = 0.0
+    kV: float = 0.0
+    kA: float = 0.0
+    kT: float = 0.0
+    start_velocity: float = 0.0
+    end_velocity: float = 0.0
+    c2: bool = False
 
 
 @dataclass(frozen=True)
@@ -82,17 +90,42 @@ def _profile(
         if bend > 1e-9:
             cap = min(cap, math.sqrt(limits.max_lateral_accel / bend))
         v[j] = cap
-    v[0] = v[n - 1] = 0.0
-    for j in range(1, n):  # speeding up
-        v[j] = min(
-            v[j],
-            math.sqrt(v[j - 1] * v[j - 1] + 2 * limits.max_accel * (path[j].s - path[j - 1].s)),
-        )
-    for j in range(n - 2, -1, -1):  # slowing down
-        v[j] = min(
-            v[j],
-            math.sqrt(v[j + 1] * v[j + 1] + 2 * limits.max_accel * (path[j + 1].s - path[j].s)),
-        )
+    budget = limits.max_volts - limits.kS - limits.kT
+    if budget <= 0:
+        raise ValueError("max_volts must exceed kS + kT")
+    half = limits.track_width / 2
+
+    def reach(j: int, u: float | None = None) -> float:
+        # Bound both wheels throughout this interval using the larger endpoint
+        # speed w. |wheel acceleration| <= G |a| + half |dk/ds| w².
+        left, right = path[j - 1], path[j]
+        ds = right.s - left.s
+        if ds <= 1e-12:
+            return math.inf if u is None else u
+        g = 1 + half * max(abs(left.curvature), abs(right.curvature))
+        a = limits.kA * half * abs(right.curvature - left.curvature) / ds
+        b = limits.kV * g
+        c = budget
+        cap = math.inf
+        if u is not None:
+            # |a| = (w² - u²)/(2 ds). Solve A w² + B w <= C.
+            q = limits.kA * g / (2 * ds)
+            a += q
+            c += q * u * u
+            cap = math.sqrt(u * u + 2 * limits.max_accel * ds)
+        if a > 0 or b > 0:
+            cap = min(cap, 2 * c / (b + math.sqrt(b * b + 4 * a * c)))
+        return cap
+
+    v[0] = min(v[0], max(0.0, limits.start_velocity))
+    v[-1] = min(v[-1], max(0.0, limits.end_velocity))
+    for j in range(1, n):
+        cap = reach(j)  # coasting must be feasible on both adjacent intervals
+        v[j - 1], v[j] = min(v[j - 1], cap), min(v[j], cap)
+    for j in range(1, n):
+        v[j] = min(v[j], reach(j, v[j - 1]))
+    for j in range(n - 1, 0, -1):
+        v[j - 1] = min(v[j - 1], reach(j, v[j]))
     t = [0.0] * n
     accel = [0.0] * n
     for j in range(1, n):
@@ -117,6 +150,10 @@ def _profile(
         p, q = path[j - 1], path[j]
         curvature = p.curvature + f * (q.curvature - p.curvature)
         stopped = time >= end
+        if stopped:
+            speed_now = v[-1]
+        slope = (q.curvature - p.curvature) / ds if ds > 1e-12 else 0.0
+        a = 0.0 if stopped else accel[j]
         states.append(
             State(
                 t=time,
@@ -124,10 +161,10 @@ def _profile(
                 x=p.x + f * (q.x - p.x),
                 y=p.y + f * (q.y - p.y),
                 heading=p.heading + f * (q.heading - p.heading) - (0.0 if forwards else PI),
-                v=0.0 if stopped else side * speed_now,
-                omega=0.0 if stopped else curvature * speed_now,
-                a=0.0 if stopped else side * accel[j],
-                alpha=0.0 if stopped else curvature * accel[j],
+                v=side * speed_now,
+                omega=curvature * speed_now,
+                a=side * a,
+                alpha=curvature * a + slope * speed_now * speed_now,
             )
         )
         if stopped:
@@ -149,7 +186,7 @@ def plan_arc(
     """An arc from (x, y), facing ``heading``: ``radius`` inches, turning the robot ``turn``
     radians (counter-clockwise positive), forwards or backwards, at most ``speed`` in/s."""
     length = abs(radius * turn)
-    count = max(1, int(math.ceil(length / STEP)))
+    count = max(2, int(math.ceil(length / STEP)))
     travel = heading + (0.0 if forwards else PI)
     bend = turn / length if length > 1e-12 else 0.0
     path = []
@@ -179,7 +216,7 @@ def plan_path(
     the robot faces (backwards: the way it faces away from), bends through each point as a
     Catmull-Rom curve does, and ends facing ``end_heading`` (the robot's, radians) or, if
     None, the way the last stretch goes. At most ``speed`` in/s."""
-    path = _path(x, y, heading, points, forwards, end_heading)
+    path = _path(x, y, heading, points, forwards, end_heading, limits.c2)
     return _profile(path, forwards, speed, limits, dt)
 
 
@@ -222,6 +259,7 @@ def _path(
     points: Sequence[tuple[float, float]],
     forwards: bool,
     end_heading: float | None,
+    c2: bool = False,
 ) -> list[_Sample]:
     """The path's samples, about STEP inches apart (see ``plan_path``)."""
     q = [(x, y)]
@@ -242,6 +280,18 @@ def _path(
         last = _distance(q[m - 1][0], q[m - 1][1], q[m][0], q[m][1])
         end = end_heading + (0.0 if forwards else PI)
         tangent.append((math.cos(end) * last, math.sin(end) * last))
+    if c2:
+        # Match second derivatives at the knots. Eliminate the lower diagonal
+        # of the (1,4,1) system, retaining the two prescribed end tangents.
+        upper = [0.0] * m
+        for i in range(1, m):
+            scale = 1 / (4 - upper[i - 1])
+            upper[i] = scale
+            tangent[i] = tuple(
+                (3 * (q[i + 1][j] - q[i - 1][j]) - tangent[i - 1][j]) * scale for j in (0, 1)
+            )
+        for i in range(m - 1, 0, -1):
+            tangent[i] = tuple(tangent[i][j] - upper[i] * tangent[i + 1][j] for j in (0, 1))
     path: list[_Sample] = []
     s, previous = 0.0, travel
     for i in range(m):

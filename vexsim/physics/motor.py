@@ -27,6 +27,7 @@ All quantities are SI and refer to the output shaft unless named *_core.
 from __future__ import annotations
 
 import math
+from collections import deque
 from dataclasses import dataclass
 from enum import Enum
 from typing import ClassVar
@@ -99,6 +100,7 @@ class MotorSpec:
     # Voltage commands held to this fraction of the rated speed, as a firmware that caps
     # them would (0: not capped). A free spin at 12 V tells: capped motors stop at rated speed.
     voltage_cap: float = 0.0
+    command_latency_ms: float = 0.0  # delay of a motion command in whole plant ticks
     # The most voltage the motor puts on its windings, whatever the battery gives and the
     # command asks (inf: the battery's)
     max_drive_v: float = math.inf
@@ -121,10 +123,16 @@ class MotorSpec:
                     f"{group}.{name} must be one of {words}, got {getattr(self, name)!r}"
                 )
         for name, value in vars(self).items():
-            if name in ("coulomb_fraction", "voltage_cap", "max_drive_v") or name in self.choices:
+            if (
+                name in ("coulomb_fraction", "voltage_cap", "max_drive_v", "command_latency_ms")
+                or name in self.choices
+            ):
                 continue
             if not (math.isfinite(value) and value > 0):
                 raise ValueError(f"{group}.{name} must be positive, got {value}")
+        delay = self.command_latency_ms
+        if not (math.isfinite(delay) and delay >= 0 and delay == round(delay)):
+            raise ValueError(f"{group}.command_latency_ms must be a nonnegative whole number")
         if not 0.0 <= self.coulomb_fraction <= 1.0:
             raise ValueError(f"{group}.coulomb_fraction must be in [0, 1]")
         if self.free_current_a >= self.natural_stall_current_a:
@@ -249,6 +257,10 @@ class V5Motor:
         self.supply: Supply = supply or IdealSupply(self.spec.reference_voltage_v)
         self.supply_current_cap = math.inf  # set by PowerSystem when the brain shares current
 
+        self._delay_us = int(self.spec.command_latency_ms) * 1000
+        self._commands: deque = deque()
+        self._clock_us = 0
+        self._managed_clock = False
         self._brake_mode = BrakeMode.COAST  # PROS default
         self._current_limit = self.spec.current_limit_a
         self._mode = ControlMode.STOPPED
@@ -319,7 +331,26 @@ class V5Motor:
 
     # --- commands (PROS move_* semantics; a zero command stops with the brake mode) ---
 
+    def advance_commands(self, dt: float) -> None:
+        # Service the queue at the beginning of each physics step, before either
+        # implementation reads the motor state. Preserve ordering within a tick.
+        while self._commands and self._commands[0][0] <= self._clock_us:
+            _, apply, args = self._commands.popleft()
+            apply(*args)
+        self._clock_us += round(dt * 1e6)
+
+    def disable(self) -> None:
+        """Field disable is immediate. No stale command may survive it."""
+        self._commands.clear()
+        self._stop(zero_volts=False)
+
     def set_voltage(self, volts: float) -> None:
+        if self._delay_us:
+            self._commands.append((self._clock_us + self._delay_us, self._voltage, (volts,)))
+        else:
+            self._voltage(volts)
+
+    def _voltage(self, volts: float) -> None:
         if volts == 0:
             self._stop(zero_volts=True)
             return
@@ -328,21 +359,34 @@ class V5Motor:
         self._voltage_cmd = min(max(volts, -limit), limit)
 
     def set_velocity(self, rad_s: float) -> None:
+        if self._delay_us:
+            self._commands.append((self._clock_us + self._delay_us, self._velocity, (rad_s,)))
+        else:
+            self._velocity(rad_s)
+
+    def _velocity(self, rad_s: float) -> None:
         if rad_s == 0:
-            self.stop()
+            self._stop(zero_volts=False)
             return
         self._enter(ControlMode.VELOCITY)
         self._velocity_cmd = min(max(rad_s, -self.rated_speed), self.rated_speed)
 
     def set_position(self, target_rad: float, max_speed: float | None = None) -> None:
+        if self._delay_us:
+            args = (target_rad, max_speed)
+            self._commands.append((self._clock_us + self._delay_us, self._position, args))
+        else:
+            self._position(target_rad, max_speed)
+
+    def _position(self, target_rad: float, max_speed: float | None) -> None:
         self._enter(ControlMode.POSITION)
         self._position_cmd = target_rad
         cap = self.rated_speed if max_speed is None else abs(max_speed)
         self._max_speed = min(cap, self.rated_speed)
 
     def stop(self) -> None:
-        """Stop as the brake mode says: brake(), move_velocity(0), field control."""
-        self._stop(zero_volts=False)
+        """Stop in the selected brake mode."""
+        self.set_velocity(0.0)
 
     def _stop(self, zero_volts: bool) -> None:
         stopped = self._mode is ControlMode.STOPPED
@@ -367,6 +411,18 @@ class V5Motor:
     @property
     def mode(self) -> ControlMode:
         return self._mode
+
+    @property
+    def requested(self) -> tuple[ControlMode, float]:
+        """Most recent request, including commands still travelling to the motor."""
+        if self._commands:
+            _, fn, args = self._commands[-1]
+            if fn == self._voltage:
+                return ControlMode.VOLTAGE, args[0]
+            if fn == self._velocity:
+                return ControlMode.VELOCITY, args[0]
+            return ControlMode.POSITION, args[0]
+        return self.mode, self.command
 
     @property
     def command(self) -> float:
@@ -405,6 +461,8 @@ class V5Motor:
 
     def update(self, omega: float, dt: float) -> float:
         """Advance one step with the output shaft at ``omega`` rad/s. Returns output torque."""
+        if self._delay_us and not self._managed_clock:
+            self.advance_commands(dt)
         core = self.core
         self.velocity = omega
         self.position += omega * dt

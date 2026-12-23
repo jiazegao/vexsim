@@ -22,6 +22,7 @@ DERATE_FACTORS = (1.0, 0.5, 0.25, 0.125, 0.0)
 @dataclass(frozen=True)
 class ThermalSpec:
     ambient_c: float = 25.0
+    initial_c: float | None = None  # starting winding and housing temperature, else ambient
     winding_heat_capacity_j_per_k: float = 12.0
     housing_heat_capacity_j_per_k: float = 50.0
     winding_to_housing_k_per_w: float = 1.5
@@ -30,6 +31,8 @@ class ThermalSpec:
     derate_step_c: float = 5.0
 
     def __post_init__(self) -> None:
+        if self.initial_c is not None and not math.isfinite(self.initial_c):
+            raise ValueError("initial_c must be finite")
         for name in (
             "winding_heat_capacity_j_per_k",
             "housing_heat_capacity_j_per_k",
@@ -58,6 +61,8 @@ class Thermal55Spec(ThermalSpec):
 class MotorThermal:
     def __init__(self, spec: ThermalSpec | None = None, initial_c: float | None = None):
         self.spec = spec or ThermalSpec()
+        if initial_c is None:
+            initial_c = self.spec.initial_c
         start = self.spec.ambient_c if initial_c is None else initial_c
         self.winding_c = start
         self.housing_c = start

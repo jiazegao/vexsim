@@ -495,8 +495,8 @@ Calibration session calibration/2026-11-07: 19 runs of 1239E six-bar (CAD)
    sensors.9.tracking_wheel.diameter_in: 2.75 -> 2.74
 
 4. Drive: friction and rolling resistance
-   wheel.omni.longitudinal_mu: 0.9 -> 0.7504
-   wheel.omni.lateral_mu: 0.2 -> 0.25
+   wheel.omni.longitudinal_mu: 0.9 -> 0.7511
+   wheel.omni.lateral_mu: 0.2 -> 0.2504
    wheel.omni.rolling_resistance: 0.1 -> 0.1299
    ...
 
@@ -505,13 +505,13 @@ Calibration session calibration/2026-11-07: 19 runs of 1239E six-bar (CAD)
 
 6. Distance sweeps: the distance sensors
    ...
-   warning: the distance sensor on port 4 reads 9% off what it should: check its pos_in and heading_deg in the config, and the spot it swept from
+   sensor.distance.glancing_miss: 0 -> 0.85
 
 The held-out run (vexsim_0016_arc.csv) matches within the sensors' noise.
 
-Drive model for vexsim's own motions: kS 1.445 V, kV 0.1373 V per in/s, kA 0.0176 V per in/s^2, kT 0.980 V (fits 1548 samples, R² 0.998); top speed 63.6 in/s
+Drive model for vexsim's own motions: kS 1.476 V, kV 0.1368 V per in/s, kA 0.0170 V per in/s^2, kT 0.971 V (fits 1548 samples, R² 0.998); top speed 63.6 in/s
 For the robot's routes, add to them:
-  drive: {kS: 1.445, kV: 0.1373, kA: 0.0176, kT: 0.98}
+  drive: {kS: 1.476, kV: 0.1368, kA: 0.017, kT: 0.971, max_lateral_accel: 62.5}
 
 wrote calibration/2026-11-07/report/report.md (and changes.yaml, with the plots)
 17 change(s) to write: vexsim calibrate examples/robots/1239e_six_bar_cad.yaml calibration/2026-11-07 --apply
@@ -546,10 +546,10 @@ What to look for:
 | The held-out run *matches* | The calibrated simulator predicts a run it didn't see. | Apply it (below). |
 | The held-out run *DOESN'T match* | That run isn't like the others, or the robot does something vexsim doesn't model. | Look at `held_out.png`: where do they part? A bumped run: leave it out (`use: false`, [section 6.1](#61-collect-the-logs)) and fit again. Something rubbing, a loose wheel: fix the robot and run the driving tests again. |
 | A value isn't pinned down | The logs can't tell it well enough. | Nothing: `--apply` leaves it as it is. |
-| A sensor *off what it should* by more than a few percent | That distance sensor isn't where the config says, or doesn't point that way. Or the robot doesn't turn on its spot (below). | Measure its place and direction again ([section 3.5](#35-the-sensors)). |
+| A sensor reads more than 8% off near square | Its mount or the starting spot may differ from the config. The center may also move during the turn. | Check the spot, then [measure the sensor's position and direction](#35-the-sensors). Check the replay notes below. |
 | A wheel's size more than 3% from what it's sold as | Most likely the gear ratio or the wheel size in the config. | Check them. |
 
-**This session's warning.** The six-bar's report says the sensor on port 4 reads 9% off what it should, and lists the others 1 to 7% off. Its sensors are where its config says: here it's the turn. The sweeps' fit takes the robot to turn on its spot, but the six-bar, on four omni wheels with its weight 0.19 in behind their middle, turns slowly about a point some 3 in behind its middle, its middle going round a circle (with its weight on the middle, it would turn in place). So what each sensor should have read is off by up to a few inches, which the plot above shows where the readings leave the black line, and the sweeps' values come out a little off: the glancing misses most, 0.68 here, where the simulated robot's sensors miss 0.9. On a robot like that, check the sensors' places first; if they're right, the warning is the turn. The fit's other values don't use the sweeps.
+**When the center moves.** Look under *Distance sweeps* for a note saying the fit used drive replay. In this example the six-bar's center moved up to 6.70 in from the starting spot. The fitter used the logged motor commands to follow that movement and the IMU to aim the beams. The median error near square was 0.3% on each port, including port 4. The fit estimated that 85% of glancing beams missed past 45° and 1500 mm. The simulated sensors were set to miss 90%. If a turn has no replay note, the fit used a fixed center. For a robot that travels as it turns, check that the drive commands were recorded and that the drive passed the held-out check.
 
 *In the app:* the report is under step 5: the held-out run, what *Apply* writes, the drive model, and each test's values and plots. *report.md* and *changes.yaml*, above it, download the files. A session fitted with the command in section 6.2 shows there too, once you pick it.
 
@@ -561,14 +561,14 @@ It fits again (the same result) and writes the values into the robot's config, e
 ```yaml
 # Calibrated from session 2026-11-07 on 2026-11-07 (vexsim calibrate --apply)
 ```
-The wheels' sizes go into the wheels, the IMU's error into the IMU, the tracking wheel's size and place into the tracking wheel, and the rest into the config's `overrides:` section. VS Code's *Source Control* shows what changed.
+The fit writes wheel sizes to the wheels, IMU error to the IMU, tracking wheel size and position to the tracking wheel, and each distance sensor's latency to that sensor. The shared values go into `overrides:`. VS Code's *Source Control* shows what changed.
 
 *In the app:* under the report, click *Apply them to 1239e_six_bar_cad.yaml*. It opens the robot's config with the values written in, for you to look over; save it with Ctrl+S (⌘S on a Mac). It works on a session fitted with the command too.
 
 ### 7.2 For routes made in vexsim's maker
 The fit also measures how the real drive answers voltage, for the motions vexsim's autonomous maker drives (arcs and paths). If you make routes there, add the printed line to each route's file:
 ```yaml
-drive: {kS: 1.445, kV: 0.1373, kA: 0.0176, kT: 0.98}
+drive: {kS: 1.476, kV: 0.1368, kA: 0.017, kT: 0.971, max_lateral_accel: 62.5}
 ```
 
 *In the app:* the report under step 5 has the line, under its drive model, with *Copy*.
@@ -616,7 +616,8 @@ void autonomous() {
     vexsim_log::stop();  // saves the routine's log
 }
 ```
-- The log's name is the routine's: vexsim finds the routine by it, by the selector's name or the function's (`L_5P` is `left5pin()`).
+- Keep `runAuton()` active in the copy you log so the routine matches the selector's name. Calling a routine directly bypasses that choice. The guide generator and tests enable the selector in a separate copy.
+- The log's name is the routine's. vexsim finds the routine by its selector name or function name (`L_5P` is `left5pin()`).
 - `vexsim_log::Pose` is a pose as LemLib has them: inches, and degrees clockwise from +y. FBLib keeps its angle in radians counter-clockwise from +x; `FBLIB::stdRadToVexDeg` turns it into degrees clockwise from +y. In a LemLib project, the pose is LemLib's as it is, and the routine's log starts in `autonomous()` before it:
   ```cpp
   vexsim_log::pose("lemlib", [] {
@@ -654,25 +655,25 @@ It builds your code for the laptop, runs the routine in vexsim 12 times from whe
 ```
 Pass marks: 2 in, 4 degrees (.../vexsim/.vexsim/calibration.yaml)
   left5pin, from 57, 6.75, 0 deg; 12 seeds
-  seed 0: ended at 47.35, -15.68, 90.0 deg
-  seed 1: ended at 48.04, -15.58, 83.7 deg
-  seed 2: ended at 47.37, -15.66, 89.3 deg
-  seed 3: ended at 47.32, -15.67, 89.4 deg
-  seed 4: ended at 47.66, -15.66, 88.7 deg
-  seed 5: ended at 47.36, -15.68, 90.0 deg
-  seed 6: ended at 47.66, -15.66, 88.7 deg
-  seed 7: ended at 47.33, -15.65, 89.0 deg
-  seed 8: ended at 47.39, -15.68, 90.0 deg
-  seed 9: ended at 47.46, -15.68, 90.0 deg
-  seed 10: ended at 47.40, -15.68, 90.0 deg
-  seed 11: ended at 47.41, -15.67, 89.5 deg
+  seed 0: ended at 47.84, -15.57, 84.4 deg
+  seed 1: ended at 47.71, -15.58, 85.0 deg
+  seed 2: ended at 47.28, -15.68, 90.0 deg
+  seed 3: ended at 47.25, -15.68, 90.0 deg
+  seed 4: ended at 47.27, -15.68, 90.0 deg
+  seed 5: ended at 47.18, -15.68, 90.0 deg
+  seed 6: ended at 47.40, -15.68, 90.0 deg
+  seed 7: ended at 47.27, -15.68, 90.0 deg
+  seed 8: ended at 47.28, -15.68, 90.0 deg
+  seed 9: ended at 47.37, -15.68, 90.0 deg
+  seed 10: ended at 47.38, -15.68, 90.0 deg
+  seed 11: ended at 47.88, -15.58, 84.6 deg
 
-vexsim_0001_l_5p.csv: ended at 47.50, -15.63, 89.3 deg (measured); 0.04 in and +0.2 deg from the simulated end
-  through the run: 1.13 in from the simulated runs (RMS)
-vexsim_0002_l_5p.csv: ended at 47.50, -15.63, 89.3 deg (measured); 0.04 in and +0.2 deg from the simulated end
-  through the run: 1.56 in from the simulated runs (RMS); first over the mark at 5.7 s
-simulated: ended at 47.48, -15.66, 89.0 deg (the seeds' mean)
-warning: the simulated runs alone end up to 0.6 in and 5.3 degrees from their mean: marks tighter than that (2 in, 4 degrees) can fail a run vexsim can't tell from its own
+vexsim_0001_l_5p.csv: ended at 47.50, -15.63, 89.3 deg (measured); 0.08 in and +0.6 deg from the simulated end
+  through the run: 1.50 in from the simulated runs (RMS); first over the mark at 4.9 s
+vexsim_0002_l_5p.csv: ended at 47.50, -15.63, 89.3 deg (measured); 0.08 in and +0.6 deg from the simulated end
+  through the run: 1.44 in from the simulated runs (RMS); first over the mark at 7.2 s
+simulated: ended at 47.42, -15.65, 88.7 deg (the seeds' mean)
+warning: the simulated runs alone end up to 0.5 in and 4.2 degrees from their mean: marks tighter than that (2 in, 4 degrees) can fail a run vexsim can't tell from its own
 
 wrote calibration/auton/vexsim_0001_l_5p_check/report.md (with its plots)
 kept with the app's checks, as left5pin against 2 real runs (Calibrate, Autonomous check)
@@ -682,7 +683,7 @@ PASSED: the simulated left5pin matches the real one, within the marks.
 - the real robot stopped within the pass marks of where the simulated ones did (the real runs' end against the simulated runs', each on average): 2 in and 2 degrees, unless your team sets its own (below), as 1239E does;
 - and through the routine, the code's pose (FBLib's, on 1239E's) stayed on average within the distance mark of the simulated runs'.
 
-**Why 12 runs, and 4 degrees.** The warning is seed 1: like about one run of L_5P in 14, real or simulated, it went the other way round one of the routine's turns, and ended at 83.7 degrees, 5 or 6 from the others. Among the default 3 simulated runs, one such run pulls their mean end about 2 degrees round on its own, and one of two real runs going that way pulls the real runs' mean nearly 3, so a routine that can go two ways can fail a 2 degree mark with nothing wrong in the calibration. It needs more simulated runs (among 12, one such run is worth half a degree), and a heading mark of the team's that leaves room for a real run going the other way.
+**Why 12 runs and 4 degrees.** In this check, seeds 0, 1 and 11 took a turn the other way and finished around 85°. The other nine finished near 90°. That spread triggered the heading warning. In a group of three simulated runs, one such turn can move the average by nearly 2°. With 12 runs, it moves the average by less than half a degree. The team's 4° mark also allows for one of the two measured runs to turn the other way.
 
 Its report is in `calibration/auton/vexsim_0001_l_5p_check/`: `report.md`, and these plots. The check is kept with the app's checks too (in the vexsim folder's `.vexsim/checks/`), so the app's *Autonomous check* tab lists it.
 
@@ -690,7 +691,7 @@ Its report is in `calibration/auton/vexsim_0001_l_5p_check/`: `report.md`, and t
 
 ![How far apart the real and simulated runs were through the routine, against the 2 in mark](img/guide/check_apart.png)
 
-Here the second run is more than 2 in from the simulated ones on and off from 5.7 s to about 8.5 s, as L_5P goes for its third pin, 4.4 in at the most; the first, only for moments. There the simulated runs are as far from one another (the thin lines): no config brings the real runs closer than the routine's own runs come to each other. The runs are close the rest of the way, and through the whole routine the second is 1.56 in from the simulated ones on average and the first 1.13 in, under the 2 in mark.
+The first run crossed the 2 in mark for half a second at 4.9 s and the second at 7.2 s. Their largest differences were 3.1 and 3.3 in. Each was over the mark for 8% of the run. Their overall RMS distances were 1.50 and 1.44 in, both within the 2 in mark.
 
 Both runs end 0.04 in and 0.2 degrees from the simulated end: L_5P ends backed into a goal, which lines the robot up the same way each run. Here it's the run that shows what the calibration is worth. With the six-bar's config as it was before the session, the same two runs fail the check: through the run, their code's pose is 2.4 in from the simulated runs' (RMS), apart from about 1.9 s on. That's when L_5P's opening pivot ends, an open-loop `drive(-25, -127)`, which the uncalibrated config drives on the wrong wheels, grip and motors.
 
@@ -712,7 +713,7 @@ Read the report: when do the real and the simulated runs part?
 - **At a turn:** the IMU's turns (run *IMU, 10 turns by hand each way* again, lining up carefully), or how the wheels slide in a turn.
 - **When a mechanism moves, or the robot pushes a game element or a wall:** vexsim doesn't calibrate mechanisms, and its contacts are simpler than the real ones. That part of the routine may never match closely.
 - **The end is off, but the run is close all the way:** check the measurements: the tape corners, and the walls' names. A wall named wrong puts the end feet away, not inches.
-- **A warning says the simulated runs alone end further apart than the marks:** the marks are tighter than the routine itself repeats. If they all spread, loosen them. If one or two went another way, as L_5P's seed 1 does ([section 8.3](#83-check-it)), simulate more runs (`--seeds 12`) and leave room for such a run in the marks.
+- **A warning says the simulated runs alone end further apart than the marks:** the marks are tighter than the routine itself repeats. If they all spread, loosen them. If one or two went another way, as some L_5P seeds do ([section 8.3](#83-check-it)), simulate more runs (`--seeds 12`) and leave room for such a run in the marks.
 - **A warning says the real runs end further apart than the simulated ones:** something varies on the real robot that the simulation doesn't have: how it was placed at the start, the battery, the field. Place it carefully, with a charged battery, and run it again.
 
 ---

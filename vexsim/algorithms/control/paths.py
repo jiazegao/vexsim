@@ -8,6 +8,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from vexsim.algorithms.control.arrival import Arrival, correct
 from vexsim.algorithms.control.base import ChassisGeometry, DriveCommand, scale_to_limit
 from vexsim.algorithms.localization.base import Pose
 from vexsim.devices.frame import SensorFrame
@@ -67,14 +68,14 @@ def spline(waypoints: Sequence[Point], spacing_in: float = 0.5) -> np.ndarray:
 
 
 @dataclass
-class PurePursuit:
+class PurePursuit(Arrival):
     """Chase a point ``lookahead_in`` ahead on the path; slow down for curvature and the end."""
 
     waypoints: Sequence[Point]
     geometry: ChassisGeometry
     lookahead_in: float = 12.0
-    max_speed_fraction: float = 0.7
-    max_accel_in_s2: float = 120.0
+    max_speed_fraction: float | None = None
+    max_accel_in_s2: float | None = None
     turn_slowdown: float = 3.0  # higher = slower on tight curves
     end_tolerance_in: float = 1.5
 
@@ -82,8 +83,14 @@ class PurePursuit:
         self.path = spline(self.waypoints, 1.0)
         self._index = 0
         self._speed = 0.0
-        self._arrived = False
-        self._done = False
+        super().__post_init__()
+        if self.max_accel_in_s2 is None:
+            self.max_accel_in_s2 = self.geometry.limits.max_accel
+        self._v_max = (
+            self.geometry.limits.max_velocity
+            if self.max_speed_fraction is None
+            else (self.max_speed_fraction * self.geometry.max_speed_in_s)
+        )
 
     def step(self, pose: Pose, frame: SensorFrame, dt: float) -> DriveCommand:
         p = np.array([pose.x, pose.y])
@@ -92,14 +99,18 @@ class PurePursuit:
         self._index += int(np.argmin(np.hypot(*(window - p).T)))
         remaining = self.path[self._index :]
         end_distance = float(np.hypot(*(self.path[-1] - p)))
-        if end_distance < self.end_tolerance_in and self._index >= len(self.path) - 3:
-            self._arrived = True
-        if self._arrived:
-            # Brake to a standstill in a straight line, so the motion ends stopped
-            # rather than handing a still-moving robot to whatever comes next.
-            self._speed = max(0.0, self._speed - self.max_accel_in_s2 * dt)
-            self._done = self._speed == 0.0
-            return DriveCommand(self._speed, self._speed, mode="velocity")
+        near_end = self._index >= len(self.path) - 3
+        if self.check(
+            pose,
+            dt,
+            end_distance,
+            ready=near_end and end_distance < self.end_tolerance_in,
+            tolerance=min(0.5, self.end_tolerance_in),
+            large=self.end_tolerance_in,
+        ):
+            return DriveCommand.stop()
+        if self._since is not None:
+            return correct(pose, *self.path[-1], self.geometry)
 
         ahead = np.hypot(*(remaining - p).T)
         beyond = np.nonzero(ahead >= self.lookahead_in)[0]
@@ -110,16 +121,14 @@ class PurePursuit:
         chord2 = dx * dx + dy * dy
         curvature = 2.0 * local_y / chord2 if chord2 > 1e-9 else 0.0
 
-        v_max = self.max_speed_fraction * self.geometry.max_speed_in_s
-        target = v_max / (1.0 + self.turn_slowdown * abs(curvature) * self.geometry.track_width_in)
+        target = self._v_max / (
+            1.0 + self.turn_slowdown * abs(curvature) * self.geometry.track_width_in
+        )
         target = min(target, math.sqrt(2 * self.max_accel_in_s2 * end_distance))
         self._speed = min(target, self._speed + self.max_accel_in_s2 * dt)
         left, right = self.geometry.wheel_speeds(self._speed, self._speed * curvature)
         left, right = scale_to_limit(left, right, self.geometry.max_speed_in_s)
         return DriveCommand(left, right, mode="velocity")
-
-    def done(self) -> bool:
-        return self._done
 
 
 @dataclass(frozen=True)
@@ -142,9 +151,9 @@ def generate_trajectory(
     waypoints: Sequence[Point],
     geometry: ChassisGeometry,
     *,
-    max_speed_fraction: float = 0.7,
-    max_accel_in_s2: float = 100.0,
-    max_lateral_accel_in_s2: float = 40.0,
+    max_speed_fraction: float | None = None,
+    max_accel_in_s2: float | None = None,
+    max_lateral_accel_in_s2: float | None = None,
     dt: float = 0.01,
 ) -> Trajectory:
     """Time-parameterize a smoothed path under speed, acceleration and curvature limits.
@@ -158,7 +167,16 @@ def generate_trajectory(
     s = np.concatenate([[0.0], np.cumsum(seg)])
     heading = np.unwrap(np.arctan2(*np.gradient(pts, s, axis=0)[:, ::-1].T))
     curvature = np.gradient(heading, s)
-    v_max = max_speed_fraction * geometry.max_speed_in_s
+    limits = geometry.limits
+    v_max = (
+        limits.max_velocity
+        if max_speed_fraction is None
+        else max_speed_fraction * geometry.max_speed_in_s
+    )
+    if max_accel_in_s2 is None:
+        max_accel_in_s2 = limits.max_accel
+    if max_lateral_accel_in_s2 is None:
+        max_lateral_accel_in_s2 = limits.max_lateral_accel
     with np.errstate(divide="ignore"):
         v_limit = np.minimum(v_max, np.sqrt(max_lateral_accel_in_s2 / np.abs(curvature)))
     # Outer wheel speed v * (1 + |k| * track/2) must stay within the top speed.
@@ -186,28 +204,42 @@ def generate_trajectory(
 
 
 @dataclass
-class Ramsete:
+class Ramsete(Arrival):
     """RAMSETE trajectory tracking: a nonlinear feedback law around the planned speeds.
 
-    ``b`` (1/m^2) and ``zeta`` are the usual SI tuning constants. The textbook
-    b = 2 assumes a well-characterized feedforward drivetrain; here the motors'
-    own velocity loops lag, and b = 5 tracks better. Output is wheel speed.
+    The dimensionless b_bar is divided by the squared track width in metres.
+    Explicit b (1/m²) is the deprecated absolute override. Output is wheel speed.
     """
 
     trajectory: Trajectory
     geometry: ChassisGeometry
-    b: float = 5.0
+    b: float | None = None
     zeta: float = 0.7
     lead_s: float = 0.04  # feed forward speeds this far ahead, to cover the motors' velocity lag
     # Cap on speed x yaw rate (in/s^2). RAMSETE assumes wheels never slide sideways; on omni
     # wheels, catching up faster than this through a turn makes the robot slide out and spiral.
-    max_lateral_accel_in_s2: float = 50.0
+    max_lateral_accel_in_s2: float | None = None
+    b_bar: float = 2.0
 
     def __post_init__(self) -> None:
+        super().__post_init__()
+        if self.max_lateral_accel_in_s2 is None:
+            self.max_lateral_accel_in_s2 = self.geometry.limits.max_lateral_accel
+        if self.b is None:
+            self.b = self.b_bar / (self.geometry.track_width_in * M_PER_IN) ** 2
+        if not all(math.isfinite(x) and x > 0 for x in (self.b, self.zeta)):
+            raise ValueError("RAMSETE gains must be finite and positive")
         self._t = 0.0
 
     def step(self, pose: Pose, frame: SensorFrame, dt: float) -> DriveCommand:
+        x, y = self.trajectory.states[-1, :2]
+        finished = self._t >= self.trajectory.duration
+        if self.check(pose, dt, math.hypot(x - pose.x, y - pose.y), ready=finished):
+            return DriveCommand.stop()
+        if finished:
+            return correct(pose, x, y, self.geometry)
         xd, yd, hd, _, _ = self.trajectory.sample(self._t)
+        self.reference = (xd, yd)
         _, _, _, vd, wd = self.trajectory.sample(self._t + self.lead_s)
         self._t += dt
         m = M_PER_IN
@@ -228,5 +260,14 @@ class Ramsete:
         left, right = scale_to_limit(left, right, self.geometry.max_speed_in_s)
         return DriveCommand(left, right, mode="velocity")
 
-    def done(self) -> bool:
-        return self._t >= self.trajectory.duration + 0.25
+
+def make_ramsete(waypoints: Sequence[Point], geometry: ChassisGeometry, **options) -> Ramsete:
+    """The API and bench use the same planner and follower, including shared limits."""
+    plan = {
+        key: options.pop(key)
+        for key in ("max_speed_fraction", "max_accel_in_s2", "dt")
+        if key in options
+    }
+    if "max_lateral_accel_in_s2" in options:
+        plan["max_lateral_accel_in_s2"] = options["max_lateral_accel_in_s2"]
+    return Ramsete(generate_trajectory(waypoints, geometry, **plan), geometry, **options)

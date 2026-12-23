@@ -7,6 +7,17 @@
 // stands still while tasks run and only moves when the host is told to
 // (RUN <time>), so a run is deterministic at any wall-clock speed.
 
+#include <sstream>
+#include <map>
+#include "kernels.hpp"
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#else
+#include <time.h>
+#endif
 #include <algorithm>
 #include <cerrno>
 #include <chrono>
@@ -22,6 +33,11 @@ namespace vexsim {
 namespace {
 
 struct Sched {
+    bool profile = false, charge = false;
+    std::uint64_t horizon = 0;
+    double ns_per_tick = 1.0;
+    double kernels[vexsim_cpu::count]{};
+    std::map<unsigned, std::vector<std::uint64_t>> costs;
 	std::mutex m;
 	std::condition_variable host_cv;
 	Tcb* running = nullptr;  // the baton; nullptr while the host thread holds it
@@ -40,6 +56,42 @@ Sched& S() {
 }
 
 thread_local Tcb* t_current = nullptr;
+
+// Only the baton holder samples its CPU clock. No wall time enters the scheduler.
+std::uint64_t ticks() {
+#ifdef _WIN32
+    ULONG64 cycles = 0;
+    QueryThreadCycleTime(GetCurrentThread(), &cycles);
+    return cycles;
+#else
+    timespec ts{};
+    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts);
+    return std::uint64_t(ts.tv_sec)*1000000000 + ts.tv_nsec;
+#endif
+}
+
+void enter(Tcb* t) {
+    if (!S().profile) return;
+    t->calls = t->clocks = 0;
+    if (!S().charge) {
+        t->release = S().now_us;
+        t->clock_start = ticks();
+    }
+}
+
+void leave(Tcb* t) {
+    if (!S().profile) return;
+    auto ns = S().charge ? t->cost*1000 :
+        std::uint64_t((ticks() - t->clock_start)*S().ns_per_tick);
+    t->samples.push_back({t->release, ns, t->calls});
+}
+
+std::uint64_t task_time() {
+    // A recorded cost has no finer timestamps. The first clock read sees
+    // dispatch and later reads see completion (including any preemption).
+    if (S().charge && t_current && !t_current->clocks++) return t_current->release;
+    return S().now_us;
+}
 
 // The tasks the route runner follows: those a task creates while it holds `mutex` (LemLib
 // starts each async motion's task holding its chassis' motion mutex). Its callbacks run in
@@ -81,10 +133,12 @@ Tcb* pick_ready() {
 // A task deleted while parked is never handed the baton again.
 void park(Lock& lk) {
 	Tcb* self = t_current;
+	leave(self);
 	S().running = nullptr;
 	S().host_cv.notify_one();
 	self->cv.wait(lk, [self] { return S().running == self; });
 	self->spin = 0;
+	enter(self);
 }
 
 void block(Tcb* self, Wait wait, std::uint64_t wake_us) {
@@ -146,6 +200,7 @@ void thread_main(Tcb* t) {
 		t->cv.wait(lk, [t] { return S().running == t; });
 	}
 	t_current = t;
+	enter(t);
 	// Caught here, not left to std::terminate: on Windows an exception that leaves the
 	// thread reaches the OS crash filter first, without its message.
 	try {
@@ -156,6 +211,7 @@ void thread_main(Tcb* t) {
 	} catch (...) {
 		host_uncaught_exception(nullptr);
 	}
+	leave(t);
 	Lock lk(S().m);
 	mark_deleted(t);
 	S().running = nullptr;
@@ -214,6 +270,64 @@ void competition_entry(void* p) {
 
 }  // namespace
 
+void cpu_init(bool charge) {
+    S().profile = true;
+    S().charge = charge;
+    if (charge) return;  // replay never samples a live clock
+    vexsim_cpu::Kernels kernels;
+    const auto start = std::chrono::steady_clock::now();
+    const auto first = ticks();
+#ifdef _WIN32
+    // Estimate cycles per ns on a busy thread, not the nominal CPU frequency.
+    while (std::chrono::steady_clock::now()-start < std::chrono::milliseconds(4)) kernels.run(0);
+    const auto delta = ticks() - first;
+    if (delta) S().ns_per_tick =
+        std::chrono::duration<double, std::nano>(std::chrono::steady_clock::now()-start).count()/delta;
+#else
+    (void)first; (void)start;
+#endif
+    for (int k = 0; k < vexsim_cpu::count; ++k)
+        S().kernels[k] = kernels.time(k, 6500, []() -> std::uint64_t {return ticks()*S().ns_per_tick/1000;});
+}
+
+void cpu_cost(const char* line) {
+    std::istringstream input(line);
+    unsigned id;
+    std::uint64_t cost;
+    if (input >> id) while (input >> cost) S().costs[id].push_back(cost);
+}
+
+std::string cpu_profile() {
+    std::ostringstream out;
+    if (!S().charge) for (int k = 0; k < vexsim_cpu::count; ++k)
+        out << "K " << vexsim_cpu::keys[k] << ' ' << S().kernels[k] << '\n';
+    for (auto* t : S().tasks) {
+        if (t->samples.empty()) continue;
+        std::string label = t->label.empty() ? t->name : t->label;
+        for (char& c : label) if (c < 32) c = ' ';
+        out << "T " << t->id << ' ' << t->priority << ' ' << t->approximate << ' ' << label << '\n';
+        for (const auto& v : t->samples) out << v.at << ' ' << v.ns << ' ' << v.calls << '\n';
+    }
+    return out.str();
+}
+
+// A display label is separate from the name returned by task_get_name().
+extern "C" void vexsim_name_task(const char* label) {
+    if (t_current && label) t_current->label = std::string(label).substr(0, 96);
+}
+extern "C" void vexsim_task_origin(void* handle, const char* signature) {
+    // GCC includes the creating function for lambda-based PROS tasks.
+    auto* t = static_cast<Tcb*>(handle);
+    if (!t || !t->label.empty()) return;
+    std::string text(signature);
+    auto pos = text.find("F = ");
+    if (pos == std::string::npos) return;
+    text.erase(0, pos + 4);
+    auto end = text.find('(');
+    if (end != std::string::npos) text.resize(end);
+    t->label = text.substr(0, 96);
+}
+
 void sched_configure(std::uint32_t spin_calls_per_ms, std::uint32_t busy_timeout_ms) {
 	S().spin_limit = spin_calls_per_ms;
 	S().busy_timeout_ms = busy_timeout_ms;
@@ -223,8 +337,7 @@ std::uint64_t sched_now_us() { return S().now_us; }
 
 Tcb* current_task() { return t_current; }
 
-void sched_wake(std::uint64_t now_us) {
-	Lock lk(S().m);
+static void wake_due(std::uint64_t now_us) {
 	S().now_us = std::max(S().now_us, now_us);
 
 	// Wake due tasks in the order their wake times came up.
@@ -240,9 +353,64 @@ void sched_wake(std::uint64_t now_us) {
 	}
 }
 
+void sched_wake(std::uint64_t now_us) {
+    Lock lk(S().m);
+    S().horizon = now_us;
+    wake_due(S().charge ? S().now_us : now_us);
+}
+
 std::uint64_t sched_run() {
 	Lock lk(S().m);
-	while (Tcb* t = pick_ready()) {
+    // In replay, simulate the processor up to this RUN boundary. Accumulate
+    // sub-ms work exactly. Only dispatch the native slice when its CPU service
+    // has completed, so its writes and relative delays start at completion.
+    while (true) {
+        Tcb* t = pick_ready();
+        if (S().charge) {
+            if (!t) {
+                if (S().now_us >= S().horizon) break;
+                auto next = S().horizon;
+                for (auto* u : S().tasks)
+                    if (u->state == TaskState::blocked) next = std::min(next, u->wake_us);
+                wake_due(next);
+                continue;
+            }
+            if (!t->charging) {
+                t->charging = true;
+                t->release = S().now_us;
+                const auto it = S().costs.find(t->id);
+                if (it != S().costs.end()) {
+                    const auto& costs = it->second;
+                    t->cost = t->remaining = costs[std::min(t->samples.size(), costs.size()-1)];
+                }
+            }
+            if (t->remaining) {
+                if (S().now_us >= S().horizon) {
+                    // Return the next service boundary, including an earlier
+                    // release of higher priority work. The plant ticks at 1 ms.
+                    auto next = std::min(S().now_us+t->remaining, (S().now_us/1000+1)*1000);
+                    for (auto* u : S().tasks)
+                        if (u->state == TaskState::blocked && u->priority > t->priority)
+                            next = std::min(next, u->wake_us);
+                    return next;
+                }
+                auto end = std::min({S().horizon, S().now_us+t->remaining, (S().now_us/1000+1)*1000});
+                for (auto* u : S().tasks)
+                    if (u->state == TaskState::blocked && u->priority > t->priority &&
+                        u->wake_us < S().now_us + t->remaining && u->wake_us <= end) {
+                        t->approximate = true;
+                        end = u->wake_us;
+                    }
+                t->remaining -= end-S().now_us;
+                wake_due(end);
+                if (t->remaining) {
+                    if (end % 1000 == 0) t->seq = ++S().seq;
+                    continue;
+                }
+            }
+            t->charging = false;
+        }
+        if (!t) break;
 		t->state = TaskState::running;
 		S().running = t;
 		t->cv.notify_one();
@@ -266,6 +434,8 @@ std::uint64_t sched_run() {
 }
 
 void sched_start_competition_task(void (*fn)(), const char* task_name, std::uint32_t serial) {
+    // A new phase cannot spend the idle time before its MODE message.
+    if (S().charge && S().now_us < S().horizon) sched_run();
 	Lock lk(S().m);
 	if (S().competition && S().competition->state != TaskState::deleted) mark_deleted(S().competition);
 	S().competition = spawn(competition_entry, new CompetitionArg{fn, serial}, TASK_PRIORITY_DEFAULT, task_name);
@@ -273,6 +443,7 @@ void sched_start_competition_task(void (*fn)(), const char* task_name, std::uint
 
 void api_call() {
 	Tcb* self = t_current;
+	if (self && S().profile) ++self->calls;
 	if (!self || S().spin_limit == 0) return;
 	if (++self->spin < S().spin_limit) return;
 	// Busy for a simulated millisecond without blocking: charge it a tick.
@@ -289,12 +460,12 @@ namespace c {
 
 uint32_t millis(void) {
 	api_call();
-	return static_cast<uint32_t>(S().now_us / 1000);
+	return static_cast<uint32_t>(task_time() / 1000);
 }
 
 uint64_t micros(void) {
 	api_call();
-	return S().now_us;
+	return task_time();
 }
 
 task_t task_create(task_fn_t function, void* const parameters, uint32_t prio, const uint16_t stack_depth,
@@ -319,6 +490,7 @@ void task_delete(task_t task) {
 	if (t->state == TaskState::deleted) return;
 	mark_deleted(t);
 	if (t == t_current) {
+		leave(t);
 		S().running = nullptr;
 		S().host_cv.notify_one();
 		t->cv.wait(lk, [] { return false; });  // a deleted task never runs again

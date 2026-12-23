@@ -99,7 +99,9 @@ test("adds vexsim's logger to the competition code, and says what its main.cpp a
   await expect(logger.getByTestId("logger-wrote")).toHaveText("Added: include/vexsim_log.hpp (new), src/vexsim_log.cpp (new).");
   await expect(logger.getByTestId("logger-files").locator(".badge")).toHaveText(["already there", "already there"]);
   await expect(logger.getByTestId("logger-add")).toBeDisabled();
-  expect(readFileSync(join("..", AUTON, "src", "vexsim_log.cpp"), "utf-8")).toBe(readFileSync("../vexsim/bridge/cpp/logger/src/vexsim_log.cpp", "utf-8"));
+  // A Windows checkout can have CRLF while the logger writer emits LF.
+  const source = (path: string) => readFileSync(path, "utf-8").replace(/\r\n/g, "\n");
+  expect(source(join("..", AUTON, "src", "vexsim_log.cpp"))).toBe(source("../vexsim/bridge/cpp/logger/src/vexsim_log.cpp"));
   // the code doesn't start a log yet: it says so, until it does (read again when the window gets
   // the focus back from the editor it was changed in)
   await expect(logger.getByTestId("logger-says")).toContainText("its code never starts a log");

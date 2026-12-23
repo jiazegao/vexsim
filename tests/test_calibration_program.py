@@ -219,6 +219,72 @@ def test_the_program_goes_in_a_project_of_its_own(plan, tmp_path):
 # --- the session, in vexsim ---------------------------------------------------------------------
 
 
+def test_cpu_test_logs_seven_kernels_and_identifies_a_simulation(plan, program, tmp_path):
+    from vexsim.bridge.cpu import KEYS, brain_times
+    from vexsim.calibration.session import Session, add
+
+    run_session(plan, program, ["cpu"], tmp_path)
+    (log,) = logs(tmp_path)
+    assert log.info["cpu_source"] == "simulator"
+    assert log.info["ended"] == "finished"
+    assert all(float(log.info["cpu_" + k]) > 0 for k in KEYS)
+    folder = tmp_path / "test-session"
+    session = Session.open(folder)
+    data = next(tmp_path.glob("vexsim_*.csv")).read_bytes()
+    add(session, log, data, "host.csv")
+    session.save()
+    with pytest.raises(ValueError, match="V5 Brain"):
+        brain_times(folder)
+    # Exercise the hardware log format with a synthetic fixture inside the test only.
+    fixture = tmp_path / "fixture.csv"
+    fixture.write_bytes(data.replace(b"simulator", b"v5"))
+    add(session, RobotLog.read(fixture), fixture.read_bytes(), fixture.name)
+    session.save()
+    assert brain_times(folder) == {k: float(log.info["cpu_" + k]) for k in KEYS}
+
+
+def test_lifted_latency_test_recovers_hidden_delay(plan, program, tmp_path):
+    from vexsim.calibration.hardware import latency
+
+    robot = CONFIG.model_copy(
+        update={"overrides": {**CONFIG.overrides, "motor.command_latency_ms": 12}}
+    )
+    run_session(plan, program, ["latency"], tmp_path, real=robot)
+    (log,) = logs(tmp_path)
+    assert log.info["ended"] == "finished"
+    assert np.median(np.diff(log.time_ms)) == 2
+    assert latency([log], 10)["motor.command_latency_ms"] == pytest.approx(12, abs=2)
+
+
+def test_stop_comparison_keeps_field_mode_separate(plan, program, tmp_path):
+    run_session(plan, program, ["stops", "stops"], tmp_path)
+    first, second = logs(tmp_path)
+    for log, action in [(first, "zero"), (second, "brake")]:
+        assert log.info["mode"] == "driver"
+        assert log.info["stop_mode"] == "coast" and log.info["action"] == action
+        assert log.info["ended"] == "finished"
+        assert {name for _, name in log.marks} >= {"push", "stop"}
+
+
+def test_tape_survey_records_every_range_without_motion(plan, program, tmp_path):
+    run_session(plan, program, ["tape"], tmp_path)
+    (log,) = logs(tmp_path)
+    assert log.info["test"] == "tape" and log.info["ended"] == "finished"
+    assert len(log.ports("d")) == 6
+    assert log.time_ms[-1] >= 3000
+    for port in DRIVE:
+        assert np.all(log[f"m{port}_cmd_mv"] == 0)
+
+
+def test_heat_log_requires_manual_input_and_stops_on_cancel(plan, program, tmp_path):
+    run_session(plan, program, ["heat"], tmp_path, press_during={"heat": 0.5})
+    (log,) = logs(tmp_path)
+    assert log.info["test"] == "heat" and log.info["ended"] == "stopped: controller"
+    assert log.info["port"] == "14" and float(log.info["initial_c"]) == 25
+    for port in DRIVE:
+        assert np.all(log[f"m{port}_cmd_mv"] == 0)
+
+
 def test_every_test_runs_from_the_menu_and_logs(full):
     student, sim, sd = full
     found = logs(sd)

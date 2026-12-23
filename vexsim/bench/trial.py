@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import inspect
+import json
 import math
 import sys
 import types
@@ -13,6 +14,7 @@ from typing import Any
 
 import numpy as np
 
+from vexsim.algorithms.control.arrival import Arrival
 from vexsim.algorithms.control.base import ChassisGeometry, Controller
 from vexsim.algorithms.control.motions import (
     Boomerang,
@@ -20,12 +22,13 @@ from vexsim.algorithms.control.motions import (
     ProfiledDrive,
     TurnToHeading,
 )
-from vexsim.algorithms.control.paths import PurePursuit, Ramsete, generate_trajectory, spline
+from vexsim.algorithms.control.paths import PurePursuit, generate_trajectory, make_ramsete, spline
 from vexsim.algorithms.localization.base import Localizer, Pose
 from vexsim.algorithms.localization.baselines import baseline_localizers
 from vexsim.bench.metrics import TrialMetrics, score
 from vexsim.bench.motions import KIND as MOTIONS_KIND
 from vexsim.bench.motions import robot_options
+from vexsim.bench.placement import place_field
 from vexsim.bench.scenario import CONTROLLER_KINDS, ControllerSpec, LoadedScenario
 from vexsim.config.loader import load_field, load_robot
 from vexsim.config.robot import RobotConfig
@@ -95,8 +98,7 @@ def make_controller(
     if kind == "pure_pursuit":
         return PurePursuit(task.waypoints, geometry, **opts)
     if kind == "ramsete":
-        gains = {k: opts.pop(k) for k in _RAMSETE_GAINS if k in opts}
-        return Ramsete(generate_trajectory(task.waypoints, geometry, **opts), geometry, **gains)
+        return make_ramsete(task.waypoints, geometry, **opts)
     raise ValueError(f"unknown controller kind {kind!r}")
 
 
@@ -112,7 +114,15 @@ _BUILT_FROM = {
     "pure_pursuit": (PurePursuit, ("waypoints", "geometry")),
     "ramsete": (generate_trajectory, ("waypoints", "geometry")),
 }
-_RAMSETE_GAINS = ("b", "zeta", "lead_s")
+_RAMSETE_GAINS = (
+    "b",
+    "b_bar",
+    "zeta",
+    "lead_s",
+    "stop_speed_in_s",
+    "stop_yaw_deg_s",
+    "settle_timeout_s",
+)
 
 
 def builtin_options(kind: str) -> tuple[str, ...]:
@@ -122,7 +132,7 @@ def builtin_options(kind: str) -> tuple[str, ...]:
     numbers = tuple(
         name
         for name, parameter in inspect.signature(made).parameters.items()
-        if name not in given and parameter.annotation in (float, "float")
+        if name not in given and parameter.annotation in (float, "float", "float | None")
     )
     return (*_RAMSETE_GAINS, *numbers) if kind == "ramsete" else numbers
 
@@ -141,7 +151,32 @@ def check_builtin_options(kind: str, options: dict[str, Any]) -> list[tuple[str,
             isinstance(value, int | float) and math.isfinite(value)
         ):
             problems.append((key, f"{key} must be a number, got {value!r}"))
+        elif (
+            key
+            in (
+                "b",
+                "b_bar",
+                "zeta",
+                "dt",
+                "stop_speed_in_s",
+                "stop_yaw_deg_s",
+                "settle_timeout_s",
+                "max_accel_in_s2",
+                "max_speed_fraction",
+                "max_lateral_accel_in_s2",
+                "max_jerk_in_s3",
+            )
+            and value <= 0
+        ):
+            problems.append((key, f"{key} must be positive"))
+    if kind == "ramsete" and "b" in options and "b_bar" in options:
+        problems.append(("b_bar", "give b or b_bar, not both"))
     return problems
+
+
+def pair_id(robot: int, run: int) -> int:
+    """Stable negative pairing key, disjoint from ordinary single-seed trials."""
+    return -1 - (robot + run) * (robot + run + 1) // 2 - run
 
 
 @dataclass
@@ -157,14 +192,26 @@ class TrialResult:
     truth: np.ndarray = field(repr=False)
     estimate: np.ndarray = field(repr=False)
     telemetry: Simulation | None = field(default=None, repr=False)
+    robot_seed: int | None = None
+    cpu: dict | None = None
+    derated_s: float = 0.0
+    placement: dict = field(default_factory=dict)
 
     def row(self) -> dict[str, Any]:
         return {
-            "seed": self.seed,
+            "seed": self.seed if self.robot_seed is None else pair_id(self.robot_seed, self.seed),
+            **(
+                {"robot_seed": self.robot_seed, "run_seed": self.seed}
+                if self.robot_seed is not None
+                else {}
+            ),
             "localizer": self.localizer,
             "controller": self.controller,
             **self.metrics.as_dict(),
             "battery_soc": self.battery_soc,
+            "derated_s": self.derated_s,
+            **({"field_placement": json.dumps(self.placement, separators=(",", ":"))}
+               if self.placement else {}),
             "true_start_x": self.true_start[0],
             "true_start_y": self.true_start[1],
             "true_start_heading": self.true_start[2],
@@ -182,21 +229,27 @@ class _Setup:
     nominal: Pose  # where the robot believes it starts
     true_start: Pose
     params: dict[str, float]
+    placement: dict
 
 
-def _setup(loaded: LoadedScenario, seed: int) -> _Setup:
+def _setup(
+    loaded: LoadedScenario, seed: int, robot_seed: int | None = None, cap: str | None = None
+) -> _Setup:
     s = loaded.scenario
     rng = RngStreams(seed).stream("bench.randomize")
-    base_config = load_robot(loaded.path(s.robot))
+    base_config = load_robot(loaded.path(s.robot), rules=s.rules)
     params = {k: float(rng.uniform(lo, hi)) for k, (lo, hi) in s.randomize.params.items()}
+    if cap:
+        params["motor.voltage_cap"] = params["motor_5_5w.voltage_cap"] = float(cap == "rated")
     config = base_config.model_copy(update={"overrides": {**base_config.overrides, **params}})
     field_cfg = load_field(loaded.path(s.field)) if s.field else None
+    field_cfg, placement = place_field(field_cfg, s.randomize, seed, robot_seed)
     soc = float(rng.uniform(*s.randomize.battery_soc)) if s.randomize.battery_soc else s.battery_soc
     nominal = Pose(s.start.x, s.start.y, s.start.heading)
     dx, dy = rng.normal(0.0, s.randomize.start_xy_in, size=2) if s.randomize.start_xy_in else (0, 0)
     dh = rng.normal(0.0, s.randomize.start_heading_deg) if s.randomize.start_heading_deg else 0.0
     true_start = Pose(nominal.x + dx, nominal.y + dy, nominal.heading + dh)
-    return _Setup(config, field_cfg, soc, nominal, true_start, params)
+    return _Setup(config, field_cfg, soc, nominal, true_start, params, placement)
 
 
 def _lemlib(pose_x: float, pose_y: float, heading: float) -> str:
@@ -228,6 +281,26 @@ def encode_task(task, start: Pose, time_limit_s: float, options: dict[str, Any])
     return ";".join(fields)
 
 
+def _saturated(sim: Simulation) -> bool:
+    """Share of active samples with a drive motor at its voltage or current limit."""
+    bus = sim.robot.power.bus_voltage
+    return any(
+        motor.current_limited
+        or (bus > 0 and abs(motor.voltage) >= min(bus, motor.spec.max_drive_v) - 0.01)
+        for group in sim.robot.groups
+        for _, _, motor in group.motors
+    )
+
+
+def _field_result(sim: Simulation) -> dict:
+    period = sim.motions.autonomous
+    if period is None:
+        return {}
+    if period.awp_gap_in is None:
+        period.contacts.update(sim.robot.contact_names)
+    return period.field_result()
+
+
 def run_trial(
     loaded: LoadedScenario,
     seed: int,
@@ -236,14 +309,27 @@ def run_trial(
     *,
     record: bool = False,
     executable: str | Path | None = None,
+    cpu: dict | None = None,
+    robot_seed: int | None = None,
+    run_seed: int | None = None,
 ) -> TrialResult:
     """One trial. A PROS-project controller (kind: pros) needs its built ``executable``."""
+    if run_seed is not None:
+        seed = run_seed
     if controller.native:
         if executable is None:
             raise ValueError(f"controller {controller.name!r}: build its project first")
-        return _run_pros_trial(loaded, seed, controller, Path(executable), record=record)
+        return _run_pros_trial(
+            loaded,
+            seed,
+            controller,
+            Path(executable),
+            record=record,
+            robot_seed=robot_seed,
+            cpu=cpu,
+        )
     s = loaded.scenario
-    setup = _setup(loaded, seed)
+    setup = _setup(loaded, seed, robot_seed, loaded.cap_for(controller))
     config, field_cfg, soc = setup.config, setup.field, setup.soc
     nominal, true_start, params = setup.nominal, setup.true_start, setup.params
 
@@ -274,12 +360,23 @@ def run_trial(
                 state["peak"], max(m.temperature_c for m in sim.robot.motors.values())
             )
             samples.append(
-                (w.time - t0, truth.x, truth.y, truth.heading, est.x, est.y, est.heading)
+                (
+                    w.time - t0,
+                    truth.x,
+                    truth.y,
+                    truth.heading,
+                    est.x,
+                    est.y,
+                    est.heading,
+                    _saturated(sim),
+                )
             )
 
         handle = world.every(10, sample, priority=PRIORITY_RECORD)
         yield from bot.chassis.run(ctrl, timeout_ms=s.time_limit_s * 1000.0)
-        state["timed_out"] = not ctrl.done()
+        state["timed_out"] = not ctrl.done() or (
+            isinstance(ctrl, Arrival) and ctrl.result == "TIMEOUT"
+        )
         state["done_at"] = world.time - t0
         remaining = s.settle_window_s
         while remaining > 1e-9:
@@ -292,6 +389,7 @@ def run_trial(
         program=types.SimpleNamespace(autonomous=autonomous),
         field=field_cfg,
         seed=seed,
+        robot_seed=robot_seed,
         noise=s.noise,
         start=true_start,
         believed_start=nominal,
@@ -310,6 +408,9 @@ def run_trial(
         raise RuntimeError(f"seed {seed}: trial did not finish")
 
     data = np.array(samples)
+    gap, hits = _gap(sim), state["walls"] + sim.robot.wall_hits
+    if s.observes_awp:
+        sim.motions.observe_awp(math.inf)
     metrics = score(
         s.task,
         data[:, 0],
@@ -317,16 +418,22 @@ def run_trial(
         data[:, 4:7],
         completion_time_s=state["done_at"],
         timed_out=state["timed_out"],
+        reported=ctrl.result if isinstance(ctrl, Arrival) else "",
         energy_j=state["energy"],
         peak_motor_temp_c=state["peak"],
-        wall_contacts=state["walls"] + sim.robot.wall_hits,
-        perimeter_gap_in=_gap(sim),
+        plan=sim.motions.plan,
+        saturated=data[:, 7],
+        field_result=_field_result(sim),
+        wall_contacts=hits,
+        perimeter_gap_in=gap,
     )
     return TrialResult(
         seed=seed,
         localizer=localizer_ref if ":" in localizer_ref else localizer.name,
         controller=controller.name,
         metrics=metrics,
+        derated_s=sim.robot.derated_s,
+        placement=setup.placement,
         true_start=(true_start.x, true_start.y, true_start.heading),
         battery_soc=soc,
         params=params,
@@ -334,6 +441,7 @@ def run_trial(
         truth=data[:, 1:4],
         estimate=data[:, 4:7],
         telemetry=sim if record else None,
+        robot_seed=robot_seed,
     )
 
 
@@ -344,24 +452,27 @@ def _run_pros_trial(
     executable: Path,
     *,
     record: bool,
+    cpu: dict | None = None,
+    robot_seed: int | None = None,
 ) -> TrialResult:
     """The robot code runs initialize() (calibration) and then autonomous(), which reads
     the task; it localizes itself and the pose it reports is the estimate."""
     from vexsim.bridge.program import CppProgram
 
     s = loaded.scenario
-    setup = _setup(loaded, seed)
+    setup = _setup(loaded, seed, robot_seed, loaded.cap_for(controller))
     options = dict(controller.options)
     if controller.kind == MOTIONS_KIND:
         # what the robot is, as its config (not this seed's draw) has it, as an export would
-        robot = robot_options(load_robot(loaded.path(s.robot)))
+        robot = robot_options(load_robot(loaded.path(s.robot), rules=s.rules))
         options = {**robot, **options}
     env = {"VEXSIM_TASK": encode_task(s.task, setup.nominal, s.time_limit_s, options)}
     sim = Simulation(
         setup.config,
-        program=CppProgram(executable, env=env),
+        program=CppProgram(executable, env=env, cpu=cpu),
         field=setup.field,
         seed=seed,
+        robot_seed=robot_seed,
         noise=s.noise,
         start=setup.true_start,
         believed_start=setup.nominal,
@@ -386,20 +497,31 @@ def _run_pros_trial(
         state["energy"] += power.bus_voltage * power.battery_current_a * 0.01
         state["peak"] = max(state["peak"], max(m.temperature_c for m in sim.robot.motors.values()))
         t = w.time - state["t0"]
-        samples.append((t, truth.x, truth.y, truth.heading, est.x, est.y, est.heading))
+        samples.append(
+            (t, truth.x, truth.y, truth.heading, est.x, est.y, est.heading, _saturated(sim))
+        )
 
-    sim.world.every(10, sample, priority=PRIORITY_RECORD)
+    handle = sim.world.every(10, sample, priority=PRIORITY_RECORD)
     sim.start("autonomous", autonomous_limit_s=s.time_limit_s)
     try:
         if not sim.run_until_finished(s.time_limit_s + 30.0):
             raise RuntimeError(f"seed {seed}: trial did not finish")
         done_at = sim.world.time - state["t0"]
         sim.run_for(s.settle_window_s)
+        handle.cancel()
+        gap = _gap(sim)
+        hits = state["walls"] + sim.robot.wall_hits
+        if s.observes_awp:
+            sim.motions.observe_awp(math.inf)
     finally:
         sim.close()
 
     data = np.array(samples)
-    timed_out = done_at >= s.time_limit_s - 1e-6
+    reported = _reported(sim)
+    # The motion's settle budget can expire before the scenario's overall deadline.
+    timed_out = done_at >= s.time_limit_s - 1e-6 or (
+        controller.kind == MOTIONS_KIND and reported == "TIMEOUT"
+    )
     metrics = score(
         s.task,
         data[:, 0],
@@ -409,16 +531,22 @@ def _run_pros_trial(
         timed_out=timed_out,
         energy_j=state["energy"],
         peak_motor_temp_c=state["peak"],
-        wall_contacts=state["walls"] + sim.robot.wall_hits,
-        perimeter_gap_in=_gap(sim),
-        reported=_reported(sim),
+        plan=sim.motions.plan,
+        saturated=data[:, 7],
+        field_result=_field_result(sim),
+        wall_contacts=hits,
+        perimeter_gap_in=gap,
+        reported=reported,
     )
     true_start = setup.true_start
     return TrialResult(
         seed=seed,
         localizer=ROBOT_CODE,
+        cpu=sim.program.cpu_report,
         controller=controller.name,
         metrics=metrics,
+        derated_s=sim.robot.derated_s,
+        placement=setup.placement,
         true_start=(true_start.x, true_start.y, true_start.heading),
         battery_soc=setup.soc,
         params=setup.params,
@@ -426,6 +554,7 @@ def _run_pros_trial(
         truth=data[:, 1:4],
         estimate=data[:, 4:7],
         telemetry=sim if record else None,
+        robot_seed=robot_seed,
     )
 
 

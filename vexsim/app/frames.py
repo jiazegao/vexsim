@@ -72,6 +72,12 @@ def _obstacle(shape) -> dict[str, Any]:
     item: dict[str, Any] = {"name": shape.name, "color": shape.color, "solid": bool(shape.solid)}
     item["height"] = None if shape.height is None else _r(m_to_in(shape.height))
     item["bottom"] = _r(m_to_in(shape.bottom))
+    if shape.trajectory:
+        # Offsets from this scene's geometry, also when saved midway through a run.
+        item["motion"] = [
+            [t, m_to_in(x - shape.center[0]), m_to_in(y - shape.center[1])]
+            for t, x, y in shape.trajectory
+        ]
     if shape.circle:
         x, y = (m_to_in(v) for v in shape.center)
         item.update(shape="circle", x=_r(x), y=_r(y), radius=_r(m_to_in(shape.half[0])))

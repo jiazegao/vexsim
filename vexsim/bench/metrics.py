@@ -52,6 +52,14 @@ class TrialMetrics:
     perimeter_gap_in: float = NAN  # the robot's outline to the nearest wall at the end
     perimeter_clear: bool = True  # not touching one
     reported: str = ""  # how its own code says its motion ended, if it reports motions
+    plan_rms_in: float = NAN
+    sat_share: float = NAN
+    awp_perimeter_gap_in: float | None = None
+    awp_perimeter_clear: bool | None = None
+    contacts: str = ""
+    toggle_contact: bool = False
+    loader_contact: bool = False
+    line_crossed: bool | None = None
 
     def as_dict(self) -> dict:
         return asdict(self)
@@ -93,6 +101,9 @@ def score(
     wall_contacts: int = 0,
     perimeter_gap_in: float = NAN,
     reported: str = "",
+    plan=None,
+    saturated=None,
+    field_result: dict | None = None,
 ) -> TrialMetrics:
     """``truth``/``estimate``: (n, 3) arrays of x in, y in, heading deg, sampled at ``time``.
     ``perimeter_gap_in``: the robot's outline to the nearest wall at the end, where the
@@ -152,6 +163,21 @@ def score(
         while since > 0 and resting[since] and resting[since - 1]:
             since -= 1
         dwell = float(time[done] - time[since]) if resting[done] else 0.0
+    plan_rms = NAN
+    if plan is not None and len(plan):
+        # Time-aligned position error, including along-track lag. Neither
+        # extrapolate the plan nor charge the post-motion observation window.
+        t, x, y = np.asarray(plan, dtype=float).T
+        mask = (time >= t[0] - 1e-9) & (time <= t[-1] + 1e-9) & (time <= completion_time_s + 1e-9)
+        if mask.any():
+            dx = truth[mask, 0] - np.interp(time[mask], t, x)
+            dy = truth[mask, 1] - np.interp(time[mask], t, y)
+            plan_rms = float(np.sqrt(np.mean(dx**2 + dy**2)))
+    sat_share = NAN
+    if saturated is not None and done > 0:
+        sat_share = float(np.mean(saturated[1:done + 1]))
+    field_info = dict(field_result or {})
+    field_info["contacts"] = " | ".join(field_info.get("contacts", []))
     heading_ok = math.isnan(final_heading) or final_heading <= heading_tol
     return TrialMetrics(
         success=bool(not timed_out and position_error[-1] <= tolerance and heading_ok),
@@ -179,4 +205,7 @@ def score(
         perimeter_gap_in=perimeter_gap_in,
         perimeter_clear=bool(math.isnan(perimeter_gap_in) or perimeter_gap_in > TOUCHING_IN),
         reported=reported,
+        plan_rms_in=plan_rms,
+        sat_share=sat_share,
+        **field_info,
     )

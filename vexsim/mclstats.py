@@ -90,7 +90,17 @@ LOADERS = []
 for _sx, _sy in ((1, 1), (-1, 1), (-1, -1), (1, -1)):
     _a, _b, _y0, _y1 = 70.5 * _sx, 66.5 * _sx, 56.75 * _sy, 60.75 * _sy
     LOADERS += [(_a, _y0, _b, _y0), (_b, _y0, _b, _y1), (_b, _y1, _a, _y1)]
-TARGETS = ("wall", "stack", "loader", "neutral base", "alliance base", "pin", "pole", "none")
+TARGETS = (
+    "wall",
+    "stack",
+    "loader",
+    "neutral base",
+    "alliance base",
+    "pin",
+    "pole",
+    "none",
+    "center base",
+)
 
 
 @dataclass(frozen=True)
@@ -103,7 +113,7 @@ class TeamMap:
 
     def cast(
         self, x: np.ndarray, y: np.ndarray, angle: np.ndarray, pins_off: np.ndarray,
-        bases_scored: np.ndarray,
+        bases_scored: np.ndarray, *, height_sensor: np.ndarray | None = None,
     ) -> tuple[np.ndarray, np.ndarray]:  # fmt: skip
         """Each ray's distance (in, ``MAX_RANGE_IN`` for nothing) and what it hits (an index
         into ``TARGETS``), with the pins (12-bit) and scored bases (4-bit) masks of its update."""
@@ -116,6 +126,13 @@ class TeamMap:
         }  # fmt: skip
         alliance = np.stack([_cast_segments(x, y, dx, dy, _box(*c)) for c in ALLIANCE_CENTERS])
         scored = (bases_scored.astype(np.int64)[None, :] >> np.arange(4)[:, None]) & 1
+        if height_sensor is not None:
+            # Diagnostic only. Front, back, left and right pass through the low
+            # center base's height. Of those, all but front also see unscored bases.
+            # These are the six-bar's mounts and historical field, in log order.
+            scored = scored | np.isin(height_sensor, [1, 2, 3])
+            center = _cast_segments(x, y, dx, dy, _box(0, 0, 5.611 / 2))
+            groups["center base"] = np.where(height_sensor < 4, center, MAX_RANGE_IN)
         groups["alliance base"] = np.where(scored == 1, alliance, MAX_RANGE_IN).min(axis=0)
         pins = np.stack(
             [_cast_segments(x, y, dx, dy, [(cx - 2, cy, cx + 2, cy), (cx, cy - 2, cx, cy + 2)])
@@ -339,6 +356,98 @@ def _add(pool: _Pool, log: MclLog, team_map: TeamMap) -> None:
     pool.changing += ticks
     pool.changing_repeats += repeats
     pool.changing_ms += ms
+
+
+def used_residuals(
+    log: MclLog,
+    team_map: TeamMap = TeamMap(),
+    *,
+    truth: np.ndarray | None = None,
+    check_heights: bool = False,
+) -> dict[str, int | float | None]:
+    """Compare the same used rays from the reported pose and optional simulator truth.
+
+    Use simulated logs with sensor origins in the reported pose frame (FBLib).
+    Truth rows are (log seconds, x inches, y inches, heading degrees CCW). Subtract
+    the MCL start time from telemetry before calling. Use the update time, retaining
+    sensor lag as part of the error. Keep parked readings once in the logged frame.
+    """
+    if not log.updates:
+        raise ValueError("An MCL log needs at least one update")
+    poses = None
+    if truth is not None:
+        t = np.array([u.t for u in log.updates])
+        a = np.asarray(truth, dtype=float)
+        if (
+            a.ndim != 2
+            or a.shape[1] != 4
+            or len(a) < 2
+            or not np.isfinite(a).all()
+            or np.any(np.diff(a[:, 0]) <= 0)
+            or t.min() < a[0, 0]
+            or t.max() > a[-1, 0]
+        ):
+            raise ValueError(
+                "Truth must span the log with strictly increasing, finite t,x,y,heading rows"
+            )
+        poses = np.column_stack(
+            [np.interp(t, a[:, 0], v) for v in (a[:, 1], a[:, 2], np.unwrap(np.radians(a[:, 3])))]
+        )
+    last = {}
+    rays = []
+    used = ticks = 0
+    for j, u in enumerate(log.updates):
+        ticks += u.reading(0, "status") is not None
+        for i, row in enumerate(u.readings):
+            if u.reading(i, "status") != 0:
+                continue
+            used += 1
+            if not _counts(last, i, row):
+                continue
+            mm, x, y, angle = row[:4]
+            tx, ty, ta = x, y, angle
+            if poses is not None:
+                ex, ey, ea = u.estimate
+                px, py, pa = poses[j]
+                turn = pa - ea
+                c, s = math.cos(turn), math.sin(turn)
+                tx = px + c * (x - ex) - s * (y - ey)
+                ty = py + s * (x - ex) + c * (y - ey)
+                ta += turn
+            rays.append(
+                (
+                    x,
+                    y,
+                    angle,
+                    tx,
+                    ty,
+                    ta,
+                    u.stat("pins_off") or 0,
+                    u.stat("bases_scored") or 0,
+                    mm / MM_PER_IN,
+                    i,
+                )
+            )
+    data = np.array(rays).T
+
+    def fraction(start, heights=False):
+        if not rays:
+            return None
+        distance, _ = team_map.cast(
+            *data[start : start + 3], data[6], data[7], height_sensor=data[9] if heights else None
+        )
+        return float(100 * np.mean(np.abs(distance - data[8]) > OFF_IN))
+
+    result = {
+        "updates": ticks,
+        "counted": len(rays),
+        "used_per_update": used / ticks if ticks else None,
+        "off_pct": fraction(0),
+        "truth_off_pct": fraction(3) if poses is not None else None,
+    }
+    if check_heights:
+        result["height_off_pct"] = fraction(0, True)
+    return result
 
 
 def _counts(last: dict[int, tuple], sensor: int, row) -> bool:

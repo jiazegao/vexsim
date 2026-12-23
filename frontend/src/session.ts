@@ -128,7 +128,7 @@ export class SessionStore {
         this.following = message.start;
         break;
       case "motions":
-        this.motions = { steps: message.steps, periods: message.periods, route: message.route };
+        this.motions = { steps: message.steps, periods: message.periods, route: message.route, cpu: message.cpu };
         break;
       case "settings":
         this.settings = message.settings;

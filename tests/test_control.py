@@ -13,7 +13,7 @@ from vexsim.algorithms.control.base import (
     scale_to_limit,
     wrap_degrees,
 )
-from vexsim.algorithms.control.paths import generate_trajectory, spline
+from vexsim.algorithms.control.paths import Ramsete, generate_trajectory, spline
 from vexsim.algorithms.control.pid import PID, ExitCondition
 from vexsim.algorithms.control.profiles import SCurveProfile, TrapezoidProfile
 from vexsim.algorithms.localization.base import Pose
@@ -25,6 +25,17 @@ GEOMETRY = ChassisGeometry.from_config(CONFIG)
 
 
 # --- building blocks -------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("width", [10.0, 12.0])
+def test_ramsete_dimensionless_gain(width):
+    geometry = ChassisGeometry(width, 3.25, 60)
+    trajectory = generate_trajectory([(0, 0), (24, 0)], geometry)
+    controller = Ramsete(trajectory, geometry)
+    assert controller.b == pytest.approx(2 / (width * 0.0254) ** 2)
+    assert controller.zeta == 0.7
+    assert Ramsete(trajectory, geometry, b_bar=4).b == pytest.approx(2 * controller.b)
+    assert Ramsete(trajectory, geometry, b=5).b == 5
 
 
 def test_geometry_from_config():

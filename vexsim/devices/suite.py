@@ -23,8 +23,22 @@ from vexsim.physics.robot import Robot
 from vexsim.physics.world import PRIORITY_SENSOR, World
 
 STATIC = {  # each device's own errors, drawn once: not noise
-    "rotation": {"diameter_error": 0.0, "offset_error_in": 0.0},
-    "imu": {"scale_error": 0.0, "raw_bias_deg_s": 0.0},
+    "rotation": {
+        "diameter_error": 0.0,
+        "offset_error_in": 0.0,
+        "diameter_bias": 0.0,
+        "scrub_bias": 0.0,
+        "yaw_error_deg": 0.0,
+        "liftoff_over_elements": "off",
+        "liftoff_rate_hz": 0.0,
+    },
+    "distance": {"scale_error": 0.0, "offset_error_in": 0.0, "period_jitter_ms": 0.0},
+    "imu": {
+        "scale_error": 0.0,
+        "scale_error_mean": 0.0,
+        "scale_temp_per_c": 0.0,
+        "raw_bias_deg_s": 0.0,
+    },
 }
 
 
@@ -34,8 +48,8 @@ class SensorSuite:
     Add the robot to the world first, then ``attach`` the suite, so each tick
     runs: sample sensors -> controllers -> robot physics -> sensor integration.
 
-    ``noise`` overrides every sensor's configured preset (``ideal``, ``default``
-    or ``harsh``). Robot-config overrides like ``sensor.imu.scale_error`` apply
+    ``noise`` overrides every sensor's configured preset.
+    Robot-config overrides like ``sensor.imu.scale_error`` apply
     on top of the preset. ``noise_only`` reads every sensor every millisecond with no
     latency, as a replay does, and without per-device errors: only its noise.
     """
@@ -52,16 +66,16 @@ class SensorSuite:
     ):
         self.robot = robot
         field = field or FieldConfig()
-        overrides: Mapping[str, dict[str, float]] = robot.params.sensor_overrides
+        overrides: Mapping[str, dict[str, float | str]] = robot.params.sensor_overrides
         self.devices: dict[int, Device] = {}
         self._clocks: dict[int, np.random.Generator] = {}  # sensors on clocks of their own
 
         def spec(kind: str, preset: str):
             found = sensor_spec(kind, noise or preset, overrides.get(kind))
             if noise_only:  # a replay's timing and no per-device errors: the noise alone
-                found = replace(found, period_ms=1.0, latency_ms=0.0, **STATIC.get(kind, {}))
-                if kind == "distance":
-                    found = replace(found, period_jitter_ms=0.0, phase="together")
+                found = replace(
+                    found, period_ms=1.0, latency_ms=0.0, phase="together", **STATIC.get(kind, {})
+                )
             return found
 
         def streams(kind: str, port: int):
@@ -74,12 +88,20 @@ class SensorSuite:
             noisy, static = streams(cfg.type, cfg.port)
             if cfg.type == "rotation":
                 device = RotationDevice(cfg, robot, spec("rotation", cfg.noise), noisy, static)
+                if device.spec.liftoff_over_elements == "on":
+                    if arena is None and field.obstacles:
+                        from vexsim.physics.arena import Arena
+
+                        arena = Arena.of(field)
+                    device.arena = arena
             elif cfg.type == "imu":
                 device = ImuDevice(cfg, robot, spec("imu", cfg.noise), noisy, static)
             elif cfg.type == "gps":
                 device = GpsDevice(cfg, robot, field, spec("gps", cfg.noise), noisy, arena)
             else:
                 distance_spec = spec("distance", cfg.noise)
+                if cfg.latency_ms is not None and not noise_only and noise != "replay":
+                    distance_spec = replace(distance_spec, latency_ms=cfg.latency_ms)
                 unmapped = (  # (a stream only for a sensor that reads things off the field)
                     rng.stream(f"sensor.distance.{cfg.port}.unmapped")
                     if cfg.occlusion
@@ -89,23 +111,28 @@ class SensorSuite:
                     or distance_spec.object_size != "fixed"
                     else None
                 )
-                device = DistanceDevice(cfg, robot, field, distance_spec, noisy, arena, unmapped)
+                device = DistanceDevice(
+                    cfg, robot, field, distance_spec, noisy, arena, unmapped, static
+                )
                 if distance_spec.own_clock:  # (phase 25.3: drawn from a stream of its own)
                     self._clocks[cfg.port] = rng.stream(f"sensor.distance.{cfg.port}.timing")
             self.devices[cfg.port] = device
+        for port, device in self.devices.items():
+            if device.spec.phase == "random" and port not in self._clocks:
+                self._clocks[port] = rng.stream(f"sensor.{device.kind}.{port}.timing")
 
     def attach(self, world: World) -> SensorSuite:
         world.add_system(self)
         for port, device in self.devices.items():
-            if port in self._clocks:
+            if device.kind == "distance" and port in self._clocks:
                 self._on_its_own_clock(world, device, self._clocks[port])
                 continue
-            world.every(
-                device.period_ms,
-                lambda w, d=device: d.sample(w.clock.us),
-                priority=PRIORITY_SENSOR,
-                name=f"{device.kind}.{device.port}",
+            offset = (
+                int(self._clocks[port].integers(round(device.period_ms)))
+                if port in self._clocks
+                else 0
             )
+            device.attach(world, offset)
         return self
 
     @staticmethod

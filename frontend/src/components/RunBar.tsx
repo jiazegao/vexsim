@@ -4,7 +4,7 @@ import { lemlibTheta } from "../pose";
 import type { ProgramSetting, ProjectRoutines, RunConfiguration, WorkspaceInfo } from "../protocol";
 import type { RunForm } from "../runform";
 import { routineTitle } from "../routines";
-import { logsToFollow, MODES, NOISE, sameRun, settingsFile, settingsFileName, settingsGiven, STICKS } from "../runform";
+import { envValue, withEnv, logsToFollow, MODES, NOISE, noiseLabel, sameRun, settingsFile, settingsFileName, settingsGiven, STICKS } from "../runform";
 import { runFileLabel } from "../runfiles";
 import { SettingsForm } from "./SettingsForm";
 
@@ -285,12 +285,20 @@ export function RunBar(props: {
           <summary>More</summary>
           <div className="more-body">
             <label className="field">
+              <span>Motor rules</span>
+              <select value={form.rules} onChange={(e) => set("rules")(e.target.value as RunForm["rules"])}>
+                <option value="">Use robot settings</option>
+                <option value="override">Override · 88 W total, 55 W drive</option>
+                <option value="pinnacle">Pinnacle · 99 W total</option>
+              </select>
+            </label>
+            <label className="field">
               <span>Sensor noise</span>
               <select value={form.noise} onChange={(e) => set("noise")(e.target.value as RunForm["noise"])}>
                 <option value="">As configured</option>
                 {NOISE.map((noise) => (
                   <option key={noise} value={noise}>
-                    {noise}
+                    {noiseLabel(noise)}
                   </option>
                 ))}
               </select>
@@ -399,6 +407,13 @@ export function RunBar(props: {
               >
                 <input type="checkbox" checked={!!props.robotLog} onChange={(e) => props.onRobotLog?.(e.target.checked)} data-testid="robot-log" />
                 Log the robot's sensors (as vexsim's logger does)
+              </label>
+            )}
+            {project && (
+              <label className="check" title="After a run, see the Brain CPU estimates in Motions. Timing does not affect the simulation.">
+                <input type="checkbox" checked={envValue(form.env, "VEXSIM_CPU") === "measure"}
+                  onChange={(e) => set("env")(withEnv(form.env, "VEXSIM_CPU", e.target.checked ? "measure" : null))} />
+                Measure Brain CPU
               </label>
             )}
             <label className="field env">

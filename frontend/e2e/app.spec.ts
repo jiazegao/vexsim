@@ -148,6 +148,8 @@ test("runs the routine picked inside the project's autonomous(), from where it s
   const routine = page.getByTestId("routine");
   await expect(routine.locator("option")).toHaveText(["As the project picks", "alpha", "beta", "extra::gamma", "delta", "ghost (not found)"]);
   await expect(routine.locator("option", { hasText: "ghost" })).toHaveAttribute("disabled", "");
+  await page.locator("details.more:not(.settings) summary").click();
+  await page.getByLabel("Measure Brain CPU").check();
   await routine.selectOption("beta"); // its setPose(12, -36, 180): x, y and heading -90
   expect([await startValue(page, "x"), await startValue(page, "y"), await startValue(page, "heading")]).toEqual([12, -36, -90]);
   await page.getByTestId("run").click();
@@ -155,6 +157,10 @@ test("runs the routine picked inside the project's autonomous(), from where it s
   await expect(output).toContainText("vexsim: autonomous() called alpha(); running beta() instead", { timeout: 120_000 });
   await expect(output).toContainText("beta runs");
   await expect(output).toContainText("autonomous done");
+  await page.getByTestId("motions-tab").click();
+  const cpu = page.getByTestId("brain-cpu");
+  await expect(cpu).toContainText("uncalibrated");
+  await expect(cpu).toContainText("User Autonomous");
   await page.getByTestId("program").selectOption(PROGRAM); // a Python program: no routines
   await expect(routine).toHaveCount(0);
 });

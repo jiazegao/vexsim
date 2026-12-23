@@ -47,6 +47,8 @@ METRICS = (
     ("settle_time_s", "settle time", "s"),
     ("overshoot_in", "overshoot", "in"),
     ("path_rms_in", "path RMS error", "in"),
+    ("plan_rms_in", "time-aligned plan RMS error", "in"),
+    ("sat_share", "fraction of drive samples saturated", ""),
     ("loc_error_final_in", "localization error at the end", "in"),
     ("loc_error_max_in", "localization error at most", "in"),
     ("energy_j", "energy", "J"),

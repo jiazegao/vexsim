@@ -41,8 +41,8 @@ export const MOTION_INFO: Record<(typeof MOTIONS)[number], Omit<MotionInfo, "cal
   turn_to_point: { target: "point", options: ["forwards", "direction", "max_speed", "min_speed", "early_exit"], wholeSpeeds: true, title: "Turn to face a point" },
   swing_to_heading: { target: "heading", options: ["direction", "max_speed", "min_speed", "early_exit"], swing: true, title: "Swing to a heading" },
   swing_to_point: { target: "point", options: ["forwards", "direction", "max_speed", "min_speed", "early_exit"], swing: true, title: "Swing to face a point" },
-  move_arc: { target: "arc", options: ["forwards", "max_velocity", "max_accel"], own: true, title: "Arc" },
-  ramsete: { target: "path", options: ["forwards", "max_velocity", "max_accel", "end_heading"], own: true, title: "RAMSETE path" },
+  move_arc: { target: "arc", options: ["forwards", "max_velocity", "max_accel", "b_bar", "zeta", "settle", "time_scaling", "max_lateral_accel", "max_volts", "start_velocity", "end_velocity", "ltv"], own: true, title: "Arc" },
+  ramsete: { target: "path", options: ["forwards", "max_velocity", "max_accel", "end_heading", "b_bar", "zeta", "settle", "time_scaling", "max_lateral_accel", "max_volts", "start_velocity", "end_velocity", "c2", "ltv"], own: true, title: "RAMSETE path" },
 };
 
 // (their options are the routine's own, from FBLib's headers: the plan reads those it draws
@@ -98,6 +98,14 @@ export const OPTION_DEFAULTS: Record<string, number | boolean | string> = {
   min_speed: 0,
   early_exit: 0,
   async: true,
+  b_bar: 2,
+  zeta: 0.7,
+  settle: true,
+  time_scaling: true,
+  max_volts: 10.5,
+  end_velocity: 0,
+  c2: false,
+  ltv: false,
 };
 
 export function isMotion(kind: string, library: Library = "lemlib"): kind is Motion {
@@ -204,6 +212,9 @@ export function plan(
   const byName = new Map(functions.map((f) => [f.name, f]));
   let at: LemPose = route.start;
   return route.steps.map((step, k) => {
+    const entry = route.steps[k - 1]?.options.end_velocity;
+    if (typeof entry === "number" && entry > 0 && step.options.start_velocity == null)
+      step = { ...step, options: { ...step.options, start_velocity: entry } };
     const made = planStep(at, step, byName.get(step.function ?? ""), track, drive);
     let planned: Planned = { ...made, ran: false };
     const dry = own?.steps[k];
@@ -330,7 +341,15 @@ export function limitsOf(step: RouteStepData, track: number, drive: RouteDriveIn
   const limits: Limits = {
     maxVelocity: drive?.max_velocity ?? 60,
     maxAccel: own("max_accel") ?? drive?.max_accel ?? 120,
-    maxLateralAccel: drive?.max_lateral_accel ?? 20,
+    maxLateralAccel: own("max_lateral_accel") ?? drive?.max_lateral_accel ?? 20,
+    maxVolts: own("max_volts") ?? 10.5,
+    kS: drive?.kS ?? 0,
+    kV: drive?.kV ?? 0,
+    kA: drive?.kA ?? 0,
+    kT: drive?.kT ?? 0,
+    startVelocity: own("start_velocity") ?? 0,
+    endVelocity: own("end_velocity") ?? 0,
+    c2: step.options.c2 === true,
     trackWidth: track,
   };
   return { limits, speed: own("max_velocity") ?? limits.maxVelocity };
@@ -340,6 +359,8 @@ export function limitsOf(step: RouteStepData, track: number, drive: RouteDriveIn
  * and how fast, every 10 ms. */
 function planOwn(at: LemPose, step: RouteStepData, track: number, drive: RouteDriveInfo | null): Omit<Planned, "ran"> {
   const { limits, speed } = limitsOf(step, track, drive);
+  if ((limits.maxVolts ?? 10.5) <= (limits.kS ?? 0) + (limits.kT ?? 0))
+    return { pose: at, path: [], known: false };
   const forwards = option(step, "forwards") !== false;
   const heading = (90 - at[2]) * DEG; // radians counter-clockwise from +x
   const end = step.options.end_heading;
@@ -433,12 +454,12 @@ export function stepValue(step: RouteStepData): StepValue {
 }
 
 /** A timeout that leaves a motion from `at` room to finish: longer the farther it goes and
- * the more it turns, or for one of vexsim's own, half a second more than its plan takes
+ * the more it turns, or for one of vexsim's own, 25% extra for lag plus the settle timeout
  * (milliseconds, in hundreds). */
 export function timeoutFor(step: RouteStepData, at: LemPose, track = 12, drive: RouteDriveInfo | null = null): number {
   if (isOwn(step.kind, step.library ?? "lemlib")) {
     const seconds = planStep(at, step, undefined, track, drive).seconds ?? 0;
-    return Math.max(800, Math.ceil((seconds + 0.5) * 10) * 100);
+    return Math.ceil((seconds * 1250 + (step.options.settle === false ? 0 : 750)) / 100) * 100;
   }
   const made = planStep(at, step, undefined, track);
   const end = made.pose;
@@ -524,6 +545,12 @@ export function describe(step: RouteStepData): string {
   if (opt.lead !== undefined) extras.push(`lead ${opt.lead}`);
   if (opt.horizontal_drift !== undefined) extras.push(`drift ${opt.horizontal_drift}`);
   if (opt.direction !== undefined && opt.direction !== "auto" && opt.direction !== "shortest") extras.push(String(opt.direction));
+  if (infoOf(step)?.own) {
+    if (opt.b_bar !== undefined) extras.push(`b̄ ${opt.b_bar}`);
+    if (opt.zeta !== undefined) extras.push(`ζ ${opt.zeta}`);
+    if (opt.settle === false) extras.push("no settle");
+    if (opt.time_scaling === false) extras.push("fixed clock");
+  }
   if (opt.max_velocity !== undefined) extras.push(`max ${opt.max_velocity} in/s`);
   if (opt.max_accel !== undefined) extras.push(`accel ${opt.max_accel} in/s²`);
   if (opt.end_heading !== undefined) extras.push(`ends facing ${opt.end_heading}°`);

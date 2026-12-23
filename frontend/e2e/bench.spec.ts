@@ -55,7 +55,7 @@ test("opens a benchmark run at a terminal, and compares two of its combinations 
   await page.getByTestId("page-bench").click();
   const folder = page.getByTestId("bench-folders").getByTestId("result").filter({ hasText: S_CURVE });
   await expect(folder).toContainText("S-curve under a mid-path shove");
-  await expect(folder).toContainText("6 combinations x 100 seeds in 28 s");
+  await expect(folder).toContainText(/6 combinations x 100 seeds in \d+ s/);
   await expect(page.getByTestId("compare-a")).toHaveValue(""); // nothing open: nothing picked, nothing read
   await expect(page.getByTestId("bench-compare")).toContainText("Pick a benchmark to compare.");
   await folder.click();
@@ -63,9 +63,9 @@ test("opens a benchmark run at a terminal, and compares two of its combinations 
 
   // as a benchmark run here shows: its table, what it assumed, its files and report
   const result = page.getByTestId("bench-result");
-  await expect(result.locator(".result-head")).toContainText(`${S_CURVE} · 2 localizers x 4 controllers x 100 seeds: 600 trials in 28 s`);
+  await expect(result.locator(".result-head")).toContainText(`${S_CURVE} · 2 localizers x 4 controllers x 100 seeds: 600 trials in `);
   await expect(page.getByTestId("bench-summary").locator("tbody tr")).toHaveCount(6);
-  await expect(page.getByTestId("bench-summary").locator("tbody tr").first().locator("td").nth(1)).toHaveText("48%");
+  await expect(page.getByTestId("bench-summary").locator("tbody tr").first().locator("td").nth(1)).toHaveText("76%");
   await expect(page.getByTestId("bench-assumes")).toHaveText(ASSUMING);
   for (const name of ["bench.json", "summary.csv", "trials.csv"]) await expect(result.getByRole("link", { name, exact: true })).toBeVisible();
   const report = await page.getByTestId("bench-report").getAttribute("href");
@@ -84,17 +84,17 @@ test("opens a benchmark run at a terminal, and compares two of its combinations 
   await expect(page.getByTestId("compare-b-combo").locator("option:checked")).toHaveText("RAMSETE (its own localization)");
   await page.getByTestId("compare-run").click();
 
-  // docs/benchmarking.md: RAMSETE is 0.53 in closer and succeeds more, but is slower and hungrier
+  // docs/benchmarking.md: RAMSETE ties on success and uses more energy
   const compared = page.getByTestId("comparison");
   await expect(compared).toHaveCount(1);
   await expect(compared.getByTestId("compare-verdict")).toHaveText("Regression");
   await expect(compared.locator("dd")).toHaveText([`${PURE_PURSUIT} (${S_CURVE})`, `${RAMSETE} (${S_CURVE})`]);
   const first = compared.getByTestId("compare-metrics").locator("tbody tr").first();
-  await expect(first.locator("td")).toHaveText(["final position error (in)", "2.12", "1.59", "-0.53 [-0.81, -0.26]", "3.76 to 3.47 (-0.29)"]);
+  await expect(first.locator("td")).toHaveText(["final position error (in)", "1.39", "1.36", "-0.03 [-0.06, +0.00]", "2.86 to 2.79 (-0.08)"]);
   await expect(compared.getByTestId("compare-success")).toHaveText(
-    "Success: A 48% [38%, 58%], B 73% [64%, 81%] (Wilson 95%); 43 gained, 18 lost, McNemar p = 0.0019. Timeouts: A 0, B 0.",
+    "Success: A 76% [67%, 83%], B 76% [67%, 83%] (Wilson 95%); 2 gained, 2 lost, McNemar p = 1. Timeouts: A 0, B 0.",
   );
-  expect((await rules(page)).filter((rule) => rule.startsWith("FAILS"))).toEqual(["FAILS completion time up 0.10 s at most", "FAILS energy 10% worse at most"]);
+  expect((await rules(page)).filter((rule) => rule.startsWith("FAILS"))).toEqual(["FAILS energy 10% worse at most"]);
   expect(reads).toEqual([`/api/bench/folder?path=${encodeURIComponent(S_CURVE)}`]); // (Compare took its combinations from the page)
 
   // B trades time for accuracy: its time isn't judged, but its energy still is
@@ -111,7 +111,7 @@ test("opens a benchmark run at a terminal, and compares two of its combinations 
   const download = await downloading;
   expect(download.suggestedFilename()).toBe("comparison.json");
   const [written] = JSON.parse(readFileSync((await download.path())!, "utf-8"));
-  expect([written.verdict, written.trades_time, written.success.gained, written.b]).toEqual(["regression", true, 43, `${RAMSETE} (${S_CURVE})`]);
+  expect([written.verdict, written.trades_time, written.success.gained, written.b]).toEqual(["regression", true, 2, `${RAMSETE} (${S_CURVE})`]);
 
   // an answer that comes once the form has changed is for the form as it was: it isn't shown
   let answer = () => {};
@@ -132,12 +132,12 @@ test("opens a benchmark run at a terminal, and compares two of its combinations 
   await page.unroute("**/api/bench/compare");
   await page.getByTestId("compare-run").click(); // and the form's own, asked for, is
   await expect(compared.getByTestId("compare-verdict")).toHaveText("Regression");
-  expect(await rules(page)).toContain("FAILS completion time up 0.10 s at most");
+  expect(await rules(page)).toContain("holds completion time up 0.10 s at most");
 
   // its worst case plays on the field, with its scenario's robot
   await page.getByTestId("watch-worst").first().click();
   await expect(page.getByTestId("timeline")).toBeVisible({ timeout: 30_000 });
-  await expect(page.getByTestId("timeline")).toContainText(`S-curve under a mid-path shove: the worst of ${PURE_PURSUIT} (seed 80)`);
+  await expect(page.getByTestId("timeline")).toContainText(`S-curve under a mid-path shove: the worst of ${PURE_PURSUIT} (seed 44)`);
 });
 
 test("benchmarks a scenario: what it assumed, how its trials ended, its log; keeps it; compares it with a folder's", async ({ page }) => {
@@ -155,8 +155,10 @@ test("benchmarks a scenario: what it assumed, how its trials ended, its log; kee
 
   const result = page.getByTestId("bench-result");
   await expect(result).toBeVisible({ timeout: JOB });
-  await expect(page.getByTestId("bench-assumes")).toHaveText(ASSUMING);
-  await expect(page.getByTestId("bench-endings")).toContainText(`Reported done while the robot still moved (over 2 in/s or 10°/s): ${PURE_PURSUIT} in 2 of 2 trials`);
+  await expect(page.getByTestId("bench-assumes")).toHaveText(
+    "Assuming motor.zero_voltage: brake_mode, motor.hold_target: command, motor.voltage_cap: none (not measured on a robot)",
+  );
+  await expect(page.getByTestId("bench-endings")).toContainText("pure pursuit: SETTLED 2");
   await expect(result.getByRole("link", { name: "bench.json", exact: true })).toBeVisible();
   // the job's log, once it's done
   const log = page.getByTestId("job-log");
@@ -244,4 +246,33 @@ test("keeps a sweep's result from pruning, and its job's log once it's done", as
   await expect(saved.locator(".tag")).toHaveText("kept");
   const listed = (await (await page.request.get("/api/results/sweeps")).json()) as { title: string; kept?: boolean }[];
   expect(listed.find((r) => r.title === "Tour, kept")?.kept).toBe(true);
+});
+
+test("a scenario grid measures the spread for each robot and the pooled trials", async ({ page }) => {
+  test.setTimeout(JOB + 60_000);
+  await page.getByTestId("page-bench").click();
+  await page.getByTestId("bench-scenario").selectOption("examples/scenarios/robot_consistency.yaml");
+  await expect(page.getByTestId("bench-seeds")).toHaveValue("100");
+  await expect(page.getByTestId("bench-seeds")).toBeDisabled();
+  await page.getByTestId("bench-run").click();
+  const spread = page.getByTestId("robot-spread");
+  await expect(spread).toBeVisible({ timeout: JOB });
+  await expect(spread.locator("tbody tr")).toHaveCount(11);
+  await expect(spread.locator("tbody tr").first()).toContainText("Pooled");
+  await expect(page.getByTestId("bench-result").getByRole("link", { name: "robot_spread.csv" })).toBeVisible();
+});
+
+test("reports the measured CPU budget for PROS combinations", async ({ page }) => {
+  test.setTimeout(JOB + 60_000);
+  await page.getByTestId("page-bench").click();
+  await page.getByTestId("bench-scenario").selectOption("examples/scenarios/1239e_six_bar_fblib_turn_90.yaml");
+  await page.getByTestId("bench-seeds").fill("1");
+  await page.getByLabel("Measure Brain CPU for PROS runs").check();
+  await page.getByLabel("Keep the worst cases").uncheck();
+  await page.getByTestId("bench-run").click();
+  const result = page.getByTestId("cpu-budget");
+  await expect(result).toBeVisible({ timeout: JOB });
+  await expect(result.locator("tbody tr")).toHaveCount(3);
+  await expect(result).toContainText("cheapest near best");
+  await expect(page.getByTestId("bench-result").getByRole("link", { name: "cpu_trials.csv" })).toBeVisible();
 });

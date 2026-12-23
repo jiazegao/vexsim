@@ -47,6 +47,9 @@ class ObstacleConfig(_Model):
     or puts back together (``changes``) share a name."""
 
     type: Literal["obstacle"]
+    placement: Literal["element", "piece"] = "element"
+    placement_group: str | None = None  # several objects attached to the same support
+    wall: Literal["top", "bottom", "left", "right"] | None = None
     name: str | None = None
     shape: Literal["rect", "circle", "polygon"]
     pos_in: Vec2  # center (a polygon's: the point its corners are given from, and turn about)
@@ -68,6 +71,8 @@ class ObstacleConfig(_Model):
     seen_within_in: PositiveFloat | None = None
     present: StrictBool = True
     changes: StrictBool = False
+    # Scripted sensor targets. Interpolate from pos_in at simulation time zero.
+    trajectory: tuple[tuple[PositiveFloat, FiniteFloat, FiniteFloat], ...] = ()
     # How strongly it returns a distance sensor's light, against a field wall's (phase 25.7:
     # the object size the sensor reports)
     reflectivity: PositiveFloat = 1.0
@@ -84,6 +89,13 @@ class ObstacleConfig(_Model):
                 raise ValueError(f"a polygon obstacle's points_in: {problem}")
         if self.height_in is not None and self.bottom_in >= self.height_in:
             raise ValueError("an obstacle's bottom_in must be below its height_in (its top)")
+        if self.trajectory:
+            if self.solid:
+                raise ValueError("a scripted obstacle needs solid: false")
+            if any(
+                b[0] <= a[0] for a, b in zip(self.trajectory, self.trajectory[1:], strict=False)
+            ):
+                raise ValueError("trajectory times must increase strictly")
         if not self.present and not self.changes:
             raise ValueError("an obstacle that isn't there at the start needs changes: true")
         if self.changes and not self.name:
@@ -145,8 +157,23 @@ class PieceConfig(_Model):
     color: str | None = None
 
 
-ElementConfig = Annotated[ObstacleConfig | PieceConfig, Field(discriminator="type")]
-ELEMENT_TYPES = ("obstacle", "piece")
+class AutonomousLine(_Model):
+    """Nonphysical field divider through pos_in, directed along heading_deg."""
+
+    type: Literal["autonomous_line"]
+    name: str | None = None
+    pos_in: Vec2
+    heading_deg: FiniteFloat = 90.0
+    role: Literal["divider", "midfield", "load_zone"] = "divider"
+    length_in: PositiveFloat | None = None
+    width_in: PositiveFloat | None = None
+    color: str | None = None
+
+
+ElementConfig = Annotated[
+    ObstacleConfig | PieceConfig | AutonomousLine, Field(discriminator="type")
+]
+ELEMENT_TYPES = ("obstacle", "piece", "autonomous_line")
 
 
 class PushesConfig(_Model):
@@ -166,6 +193,8 @@ class FieldConfig(_Model):
     # Inside-wall dimensions. 144 in is the nominal 6x6 tile grid; real fields
     # measure slightly less between the walls, so measure yours for wall resets.
     size_in: tuple[PositiveFloat, PositiveFloat] = (144.0, 144.0)
+    placement_tolerance_in: NonNegative = 0.0  # default radius for benchmark offsets
+    gps_strip: StrictBool | None = None  # auto follows Skills mode, absent elsewhere
     elements: tuple[ElementConfig, ...] = ()
     pushes: PushesConfig | None = None  # other robots shoving yours (phase 25.10)
 
@@ -178,7 +207,13 @@ class FieldConfig(_Model):
         return [e for e in self.elements if e.type == "piece"]
 
 
-FIELD_MODELS: tuple[type[BaseModel], ...] = (FieldConfig, ObstacleConfig, PieceConfig, PushesConfig)
+FIELD_MODELS: tuple[type[BaseModel], ...] = (
+    FieldConfig,
+    ObstacleConfig,
+    PieceConfig,
+    AutonomousLine,
+    PushesConfig,
+)
 
 
 def check_field(cfg: FieldConfig) -> list[ConfigIssue]:
@@ -194,6 +229,16 @@ def check_field(cfg: FieldConfig) -> list[ConfigIssue]:
                     "error", f"elements[{i}].pos_in", f"({x:g}, {y:g}) is outside the walls"
                 )
             )
+        if element.type == "obstacle":
+            for j, (_, x, y) in enumerate(element.trajectory):
+                if abs(x) >= half_x or abs(y) >= half_y:
+                    issues.append(
+                        ConfigIssue(
+                            "error",
+                            f"elements[{i}].trajectory[{j}]",
+                            f"({x:g}, {y:g}) is outside the walls",
+                        )
+                    )
     issues += _changing_names(cfg)
     pieces = [(i, e) for i, e in enumerate(cfg.elements) if e.type == "piece"]
     for i, piece in pieces:
@@ -208,7 +253,7 @@ def check_field(cfg: FieldConfig) -> list[ConfigIssue]:
                 continue
             if other.type == "piece":
                 gap = math.dist((x, y), other.pos_in) - other.diameter_in / 2
-            elif not other.solid:
+            elif other.type == "autonomous_line" or not other.solid:
                 continue  # a piece may sit on a low element
             else:
                 gap = _distance_to(other, (x, y))

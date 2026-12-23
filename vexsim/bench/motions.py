@@ -24,7 +24,18 @@ DRIVE_FIELDS = {
     "max_accel": "maxAccel", "max_lateral_accel": "maxLateralAccel",
 }  # fmt: skip
 # What a scenario's options can say, besides the drive model's numbers
-OPTIONS = ("b", "b_bar", "zeta", "brake", "odometry")
+OPTIONS = (
+    "b",
+    "b_bar",
+    "zeta",
+    "brake",
+    "odometry",
+    "ltv",
+    "c2",
+    "maxVolts",
+    "split",
+    "endVelocity",
+)
 BRAKES = ("coast", "brake", "hold")
 ODOMETRY = ("tracking_wheels", "drive")
 
@@ -46,8 +57,6 @@ def why_not(config: RobotConfig) -> str | None:
             f"drivetrain is {drive.type}"
         )
     left, right = drive.gearing["left"], drive.gearing["right"]
-    if left.motors_5_5w or right.motors_5_5w:
-        return f"{KIND} takes one cartridge a side, and this drive has 5.5W motors among others"
     if (left.cartridge, left.speed_ratio) != (right.cartridge, right.speed_ratio):
         return f"{KIND} takes both sides geared alike, and this drive's aren't"
     for sensor in config.sensors:
@@ -79,6 +88,12 @@ def robot_options(config: RobotConfig) -> dict[str, str]:
         "wheel_diameter": _number(geometry.wheel_diameter_in),
         "rpm": _number(left.motor_free_rpm * left.speed_ratio),
     }
+    if left.motors_5_5w or right.motors_5_5w:
+        # The host knows every motor's physical gearing. Both LemLib and Motions
+        # convert each motor to wheel revolutions before taking the mean.
+        options["motors_5_5w"] = ",".join(
+            str(abs(port)) for group in (left, right) for port in group.motors_5_5w
+        )
     vertical, horizontal = [], []
     for sensor in config.sensors:
         if sensor.type == "imu" and "imu" not in options:
@@ -114,10 +129,21 @@ def check_options(options: dict[str, Any]) -> list[str]:
             problems.append(f"brake must be one of {', '.join(BRAKES)}, got {value!r}")
         elif key == "odometry" and value not in ODOMETRY:
             problems.append(f"odometry must be one of {', '.join(ODOMETRY)}, got {value!r}")
+        elif key in ("c2", "ltv"):
+            if not isinstance(value, bool):
+                problems.append(f"{key} must be a boolean")
         elif key not in ("brake", "odometry") and not (
             isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value)
         ):
             problems.append(f"{key} must be a number, got {value!r}")
+        elif key in ("b", "b_bar", "zeta", "maxLateralAccel", "maxVolts") and value <= 0:
+            problems.append(f"{key} must be positive")
+        elif key == "maxVolts" and value > 12:
+            problems.append("maxVolts must be at most 12 V")
+        elif key == "split" and (not isinstance(value, int) or value < 1):
+            problems.append("split must be a positive waypoint index")
+        elif key == "endVelocity" and (value < 0 or "split" not in options):
+            problems.append("endVelocity requires a split and a nonnegative speed")
     if "b" in options and "b_bar" in options:
         problems.append("give b or b_bar, not both")
     return problems

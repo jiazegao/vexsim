@@ -1,3 +1,4 @@
+# Motor limits (44 W total, 44 W drive) — Override passes. Pinnacle passes.
 # Example robot: 4-motor mecanum drive in the usual layout: looking down on the
 # robot, the rollers on top of the wheels form an "X". The rollers touching the
 # ground are their mirror image (a diamond): -45 degrees from the rolling direction

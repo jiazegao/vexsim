@@ -21,6 +21,7 @@ from vexsim.runtime.simulation import Simulation
 
 ROBOT = load_robot(EXAMPLE_ROBOT)
 DEFAULTS = {"motor.zero_voltage": "brake_mode", "motor.hold_target": "command"}
+HEADER = {**DEFAULTS, "motor.voltage_cap": "none"}
 COAST, BRAKE, HOLD = BrakeMode.COAST, BrakeMode.BRAKE, BrakeMode.HOLD
 
 
@@ -175,13 +176,14 @@ def test_the_settings_are_words_and_the_5_5w_motor_shares_them():
     params = resolve_params({"motor.zero_voltage": "no_hold", "motor_5_5w.hold_target": "rest"})
     assert params.motor.zero_voltage == params.motor_5_5w.zero_voltage == "no_hold"
     assert (params.motor.hold_target, params.motor_5_5w.hold_target) == ("command", "rest")
-    assert assumptions(params) == {"motor.zero_voltage": "no_hold", "motor.hold_target": "command"}
+    assert assumptions(params) == {**HEADER, "motor.zero_voltage": "no_hold"}
     assert assumptions(params, {"blue", "5.5w"}) == {
         "motor.zero_voltage": "no_hold",
         "motor.hold_target": "command",
         "motor_5_5w.hold_target": "rest",
+        "motor.voltage_cap": "none",
     }
-    assert config_assumptions(ROBOT) == DEFAULTS
+    assert config_assumptions(ROBOT) == HEADER
 
 
 # --- saying so ------------------------------------------------------------------------------------
@@ -189,7 +191,7 @@ def test_the_settings_are_words_and_the_5_5w_motor_shares_them():
 
 def test_the_console_says_once_what_0_v_in_hold_does():
     sim = sim_of()
-    assert sim.assumptions == DEFAULTS
+    assert sim.assumptions == {**HEADER, "sensor.preset": "ideal"}
     first, second, third = Motor(sim, 1), Motor(sim, 2), Motor(sim, 3)
     third.set_brake_mode("brake")
     third.move_voltage(0)
@@ -224,7 +226,7 @@ def test_a_run_record_keeps_what_it_assumed(tmp_path):
             "id": "20261204-120000-abcd", "name": "a run", "created": 0.0,
             "spec": {"robot": "r.yaml"}, "command": "vexsim run r.yaml", "mode": "autonomous",
             "robot": "r", "field": "empty", "duration": 1.0, "ended": "finished",
-            "message": None, "pose_error": None, "samples": 1, "assumes": DEFAULTS,
+            "message": None, "pose_error": None, "samples": 1, "assumes": HEADER,
         }
     )  # fmt: skip
-    assert json.loads(record.model_dump_json())["assumes"] == DEFAULTS
+    assert json.loads(record.model_dump_json())["assumes"] == HEADER

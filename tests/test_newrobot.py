@@ -202,7 +202,12 @@ def test_the_server_makes_robots_and_changes_them_as_the_design_view_does(tmp_pa
         # overrides: every key they take, its default and its words; a word and a number written
         # in place, where the check finds a motor's numbers that don't make a motor
         params = {p["key"]: p for p in client.get("/api/overrides").json()}
-        assert len(params) == 132 and params["motor.free_current_a"]["default"] == 0.15
+        assert len(params) == 151 and params["motor.free_current_a"]["default"] == 0.15
+        assert params["sensor.rotation.liftoff_over_elements"]["choices"] == ["off", "on"]
+        assert params["sensor.rotation.diameter_bias"]["default"] == 0
+        assert params["sensor.imu.scale_error_mean"]["default"] == 0
+        assert params["sensor.distance.offset_error_in"]["default"] == 0
+        assert params["sensor.gps.speed_noise"]["default"] == 0
         words = ["brake_mode", "no_hold", "short", "coast"]
         assert params["motor.zero_voltage"]["choices"] == words
         assert params["motor.max_drive_v"]["default"] is None  # no limit

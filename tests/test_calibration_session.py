@@ -732,3 +732,79 @@ def test_calibrate_finds_the_sessions_field_by_the_name_its_logs_give(tmp_path, 
     assert (
         _session_field(Session(tmp_path, field_name="No such field"), str(ROBOT_CAD), None) is None
     )
+
+
+def _sweep_with_translation(monkeypatch, *, yaw_error=0.0):
+    """A north-facing sweep with a programmed forward displacement in the replay."""
+    t = np.arange(51, dtype=float) * 10
+    x = np.linspace(0, 2, len(t))
+    measured = (72 - 7 - x) * 25.4
+    columns = {"time_ms": t, "imu10_deg": np.zeros_like(t), "d13_mm": measured}
+    for group in fits.drive_ports(CONFIG).values():
+        for port in group:
+            columns[f"m{port}_cmd_mv"] = np.full_like(t, 1000)
+    log = RobotLog(columns, info={"spot": "0 0 90", "imu_age_ms": "0"})
+    replay = RobotLog(
+        {
+            "time_ms": t,
+            "pose_replay_x_in": x,
+            "pose_replay_y_in": np.zeros_like(t),
+            "pose_replay_theta_deg": 90 - yaw_error * x / 2,
+        }
+    )
+    monkeypatch.setattr(fits, "simulate", lambda *args, **kwargs: replay)
+    return log
+
+
+def test_sweep_translates_in_the_start_frame_and_times_each_spot_separately(monkeypatch):
+    log = _sweep_with_translation(monkeypatch)
+    other = RobotLog(dict(log.columns), info={**log.info, "spot": "0 0 0"})
+    field = load_field({"size_in": [144, 144]})
+    beam = fits.sweep_readings(CONFIG, field, [(None, log), (None, other)], age_ms=10)[13]
+    expected = np.r_[log["d13_mm"][0], log["d13_mm"][:-1]]
+    for i in (0, 1):
+        assert beam.true_mm[beam.sweep == i] == pytest.approx(expected)
+
+
+@pytest.mark.parametrize("problem", ["yaw", "commands", "ranges", "sparse"])
+def test_sweep_requires_evidence_before_moving_the_survey_spot(monkeypatch, problem):
+    log = _sweep_with_translation(monkeypatch, yaw_error=20 if problem == "yaw" else 0)
+    if problem == "commands":
+        del log.columns[next(k for k in log.columns if k.endswith("_cmd_mv"))]
+    if problem == "ranges":
+        log.columns["d13_mm"] = (72 - 7) * 25.4 + np.sin(log.time_ms)
+    if problem == "sparse":
+        log.columns["d13_mm"][5:] = np.nan
+    beam = fits.sweep_readings(CONFIG, load_field({}), [(None, log)], age_ms=0)[13]
+    assert beam.true_mm == pytest.approx(np.full(len(log), (72 - 7) * 25.4))
+
+
+def test_moving_sweep_still_flags_a_biased_sensor(monkeypatch):
+    log = _sweep_with_translation(monkeypatch)
+    sensor = next(s for s in CONFIG.sensors if s.port == 13)
+    copies = tuple(sensor.model_copy(update={"port": p}) for p in (14, 15))
+    config = CONFIG.model_copy(update={"sensors": CONFIG.sensors + copies})
+    log.columns["d14_mm"] = log["d13_mm"].copy()
+    log.columns["d15_mm"] = 1.12 * log["d13_mm"]
+    run = types.SimpleNamespace(file="sweep.csv")
+    _, step = fits.fit_distance(config, load_field({}), [(run, log)])
+    assert any("used drive replay" in note for note in step.notes)
+    assert len(step.warnings) == 1 and "port 15 reads 12%" in step.warnings[0]
+
+
+def test_sweep_repeated_first_timestamp_keeps_the_command_row_and_preserves_input():
+    data = RobotLog(
+        {
+            "time_ms": np.array([0, 0, 10, 20]),
+            "imu10_deg": np.zeros(4),
+            "d13_mm": np.array([np.nan, 700, 700, 710]),
+        },
+        info={"spot": "0 0 0"},
+    )
+    beam = fits.sweep_readings(CONFIG, load_field({}), [(None, data)], age_ms=0)[13]
+    assert list(beam.time_ms) == [0, 10, 20]
+    assert list(beam.reading) == [700, 700, 710]
+    assert list(beam.new) == [True, False, True]
+    assert len(data) == 4
+    data.columns["time_ms"] = np.array([0, 10, 9, 20])
+    assert fits.sweep_readings(CONFIG, load_field({}), [(None, data)]) == {}

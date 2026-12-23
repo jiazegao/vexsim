@@ -1,3 +1,4 @@
+import { BrainCpu } from "./BrainCpu";
 import { doubts, fellShort, howEnded, periodsToTell, periodText, reallyOff, stepAt, stillMoving, thoughtOff } from "../motions";
 import type { Playhead } from "../playhead";
 import { usePlayhead } from "../playhead";
@@ -21,7 +22,7 @@ export function MotionsTable(props: { motions: RunMotions | null; playhead?: Pla
   usePlayhead(playhead); // (re-read as it moves)
   const onSeek = playhead ? (t: number) => playhead.seek(t) : undefined;
   const periods = motions ? periodsToTell(motions) : [];
-  if (!motions || (motions.steps.length === 0 && periods.length === 0)) {
+  if (!motions || (!motions.cpu && motions.steps.length === 0 && periods.length === 0)) {
     return (
       <div className="lines motions">
         <span className="muted">{NO_MOTIONS}</span>
@@ -31,6 +32,7 @@ export function MotionsTable(props: { motions: RunMotions | null; playhead?: Pla
   const now = playhead ? stepAt(motions, playhead.t) : null;
   return (
     <div className="lines motions" ref={box} role="group" aria-label="The run's motions" data-testid="motions">
+      {motions.cpu && <BrainCpu cpu={motions.cpu} />}
       {motions.steps.length > 0 && (
         <table className="data motions-table" data-testid="motions-table">
           <thead>

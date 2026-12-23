@@ -164,6 +164,9 @@ class Imu:
         self._device: ImuDevice = _device(sim, port, ImuDevice)
         self._offset = 0.0
 
+    def set_data_rate(self, ms: int) -> None:
+        self._device.set_data_rate(ms)
+
     def reset(self) -> None:
         """Start calibrating (~2 s; keep the robot still). Poll ``is_calibrating``."""
         self._device.calibrate(self._sim.world.clock.us)
@@ -205,6 +208,9 @@ class Rotation:
         self._device: RotationDevice = _device(sim, port, RotationDevice)
         self._sign = -1 if port < 0 else 1
         self._zero = 0
+
+    def set_data_rate(self, ms: int) -> None:
+        self._device.set_data_rate(ms)
 
     def get_position(self) -> int | float:
         r = self._device.value
@@ -291,7 +297,7 @@ class Gps:
         self._device.initial = (x, y, heading)
 
     def set_data_rate(self, ms: int) -> None:
-        """Accepted; the simulated GPS keeps its configured rate."""
+        self._device.set_data_rate(ms)
 
     def _state(self) -> tuple[float, float, float] | None:
         """(x, y, heading) of the robot's center, offset applied."""

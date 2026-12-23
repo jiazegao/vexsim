@@ -335,11 +335,32 @@ function drawFieldPlan(ctx: CanvasRenderingContext2D, view: View, colors: Palett
   const placed = picture.parts.flatMap((part) => {
     const element = elements[Number(/\[(\d+)\]/.exec(part.path)?.[1] ?? -1)];
     // (pieces over the obstacles, as on a run's field; obstacles lower ones first, as seen from above)
-    return element ? [{ part, element, height: element.type === "piece" ? Infinity : element.height_in }] : [];
+    return element ? [{ part, element, height: element.type === "obstacle" ? element.height_in : Infinity }] : [];
   });
+  for (const { part, element } of placed) {
+    if (element.type !== "autonomous_line") continue;
+    const [width, height] = field.size_in ?? [144, 144];
+    const [x, y] = toScreen(view, -width / 2, height / 2);
+    const angle = ((part.heading ?? 90) * Math.PI) / 180;
+    const length = element.length_in ? element.length_in / 2 : 2 * Math.hypot(width, height);
+    const dx = length * Math.cos(angle), dy = length * Math.sin(angle);
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(x, y, width * view.scale, height * view.scale);
+    ctx.clip();
+    ctx.beginPath();
+    ctx.moveTo(...toScreen(view, part.x - dx, part.y - dy));
+    ctx.lineTo(...toScreen(view, part.x + dx, part.y + dy));
+    if (!element.length_in) ctx.setLineDash([6, 4]);
+    if (element.width_in) ctx.lineWidth = Math.max(1, element.width_in * view.scale);
+    ctx.strokeStyle = element.color ?? colors.ink;
+    ctx.stroke();
+    ctx.restore();
+  }
   const pieces = placed.filter(({ element }) => element.type === "piece");
   for (const { part, element } of [...fromAbove(placed.filter(({ element }) => element.type === "obstacle")), ...pieces]) {
     const state = partState(part, picture);
+    if (element.type === "autonomous_line") continue;
     const color = element.color ?? (element.type === "piece" ? colors.piece : colors.obstacle);
     if (element.type === "obstacle" && element.shape === "rect") {
       const [length, width] = element.size_in ?? [1, 1];

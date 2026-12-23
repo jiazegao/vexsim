@@ -1,3 +1,4 @@
+import { CpuBudget } from "../components/CpuBudget";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
 import { comboLabel, ecdfCharts, endingNotes, finalError, meanP95, optionsText, percent, stillPicked, summaryOf, xUnitOf } from "../bench";
@@ -35,6 +36,7 @@ export function BenchPage(props: {
   const [seeds, setSeeds] = useState("20");
   const [firstSeed, setFirstSeed] = useState("0");
   const [workers, setWorkers] = useState("");
+  const [measureCpu, setMeasureCpu] = useState(false);
   const [localizers, setLocalizers] = useState<string[]>([]);
   const [controllers, setControllers] = useState<string[]>([]);
   const [worst, setWorst] = useState(true);
@@ -123,7 +125,8 @@ export function BenchPage(props: {
   }, [path, rescans]);
 
   const running = isActive(job.job?.state);
-  const count = Math.floor(Number(seeds));
+  const grid = info?.robot_seeds && info?.run_seeds ? { robots: info.robot_seeds, runs: info.run_seeds } : null;
+  const count = grid ? grid.robots.length * grid.runs.length : Math.floor(Number(seeds));
   const valid = info && count >= 1 && count <= 1000 && localizers.length > 0 && controllers.length > 0 && Number(firstSeed) >= 0;
   const run = async () => {
     if (!info) return;
@@ -141,6 +144,7 @@ export function BenchPage(props: {
           info.controllers.map((c) => c.name),
         ),
         worst_cases: worst,
+        measure_cpu: measureCpu,
       }),
     );
   };
@@ -188,6 +192,7 @@ export function BenchPage(props: {
                   <dd>
                     {info.robot}
                     {info.field ? ` on ${info.field}` : ""}
+                    {info.rules ? `, ${info.rules} motor rules` : ""}
                     {info.noise ? `, ${info.noise} sensor noise` : ""}
                   </dd>
                   {info.disturbances.length > 0 && (
@@ -237,17 +242,19 @@ export function BenchPage(props: {
                 </div>
                 <div className="form-row">
                   <label className="field narrow-ish">
-                    <span>Seeds</span>
-                    <input type="number" min={1} max={1000} value={seeds} onChange={(e) => setSeeds(e.target.value)} data-testid="bench-seeds" />
+                    <span>{grid ? "Seed pairs" : "Seeds"}</span>
+                    <input type="number" min={1} max={1000} disabled={!!grid} value={grid ? count : seeds} onChange={(e) => setSeeds(e.target.value)} data-testid="bench-seeds" />
                   </label>
                   <label className="field narrow-ish">
-                    <span>From seed</span>
-                    <input type="number" min={0} value={firstSeed} onChange={(e) => setFirstSeed(e.target.value)} />
+                    <span>{grid ? "Robot × run seeds" : "From seed"}</span>
+                    {grid ? <span>{grid.robots.length} × {grid.runs.length} (scenario)</span> :
+                      <input type="number" min={0} value={firstSeed} onChange={(e) => setFirstSeed(e.target.value)} />}
                   </label>
                   <label className="field narrow-ish" title="Worker processes (default: all but one of this computer's cores)">
                     <span>Workers</span>
                     <input type="number" min={1} max={64} placeholder={String(Math.max(1, (navigator.hardwareConcurrency || 2) - 1))} value={workers} onChange={(e) => setWorkers(e.target.value)} />
                   </label>
+                  <label className="check"><input type="checkbox" checked={measureCpu} onChange={e => setMeasureCpu(e.target.checked)} /> Measure Brain CPU for PROS runs</label>
                   <label className="check" title="Run each combination's worst trial again with full telemetry, to watch on the field">
                     <input type="checkbox" checked={worst} onChange={(e) => setWorst(e.target.checked)} /> Keep the worst cases
                   </label>
@@ -343,6 +350,7 @@ function BenchView(props: { result: BenchResult; onWorstCase: WatchWorstCase }) 
             </FileLink>
           ))}
       </header>
+      {result.rules && <p className="muted small">Motor rules · {result.rules}</p>}
       {assumptions && (
         <p className="muted small" data-testid="bench-assumes">
           {assumptions}
@@ -353,6 +361,7 @@ function BenchView(props: { result: BenchResult; onWorstCase: WatchWorstCase }) 
           No report: its charts need matplotlib, <code>python -m pip install -e ".[viz]"</code> in the vexsim folder, then run the benchmark again.
         </p>
       )}
+      {result.cpu && <CpuBudget result={result.cpu} />}
       <table className="data" data-testid="bench-summary">
         <thead>
           <tr>
@@ -366,6 +375,8 @@ function BenchView(props: { result: BenchResult; onWorstCase: WatchWorstCase }) 
             </th>
             <th className="num">Time (s)</th>
             <th className="num">Path RMS (in)</th>
+            <th className="num">Plan RMS (in)</th>
+            <th className="num">Saturated</th>
           </tr>
         </thead>
         <tbody>
@@ -385,11 +396,29 @@ function BenchView(props: { result: BenchResult; onWorstCase: WatchWorstCase }) 
                 <td className="num">{meanP95(s?.stats.loc_error_final_in)}</td>
                 <td className="num">{fixed(s?.stats.completion_time_s?.mean, 2)}</td>
                 <td className="num">{fixed(s?.stats.path_rms_in?.mean, 2)}</td>
+                <td className="num">{fixed(s?.stats.plan_rms_in?.mean, 2)}</td>
+                <td className="num">{s?.stats.sat_share ? percent(s.stats.sat_share.mean) : "–"}</td>
               </tr>
             );
           })}
         </tbody>
       </table>
+      {!!result.robot_spread?.length && (
+        <details open data-testid="robot-spread">
+          <summary>Run-to-run spread by robot</summary>
+          <p className="small muted">Sample standard deviations across runs. Pooled rows include differences between robots.</p>
+          <table className="data">
+            <thead><tr><th>Localizer / controller</th><th>Robot seed</th><th>Runs</th>
+              <th>Position (in)</th><th>Heading (°)</th><th>Time (s)</th><th>Control (in)</th></tr></thead>
+            <tbody>{result.robot_spread.map((row, index) => (
+              <tr key={index}><td>{row.localizer} / {row.controller}</td><td>{row.robot_seed ?? "Pooled"}</td><td>{row.trials}</td>
+                {["final_error_in_sd", "final_heading_error_deg_sd", "completion_time_s_sd", "control_error_in_sd"].map(key =>
+                  <td key={key} className="num">{typeof row[key] === "number" ? row[key].toFixed(3) : "–"}</td>)}
+              </tr>
+            ))}</tbody>
+          </table>
+        </details>
+      )}
       {notes.length > 0 && (
         <div className="small bench-endings" data-testid="bench-endings">
           How the trials ended:
@@ -423,7 +452,10 @@ function BenchView(props: { result: BenchResult; onWorstCase: WatchWorstCase }) 
               return (
                 <li key={key}>
                   <span>
-                    {comboLabel(w)}: seed {w.seed}
+                    {comboLabel(w)}: {w.seed < 0 ? (() => {
+                      const row = result.rows.find((r) => r.seed === w.seed);
+                      return "robot " + row?.robot_seed + ", run " + row?.run_seed;
+                    })() : "seed " + w.seed}
                   </span>
                   <button
                     type="button"

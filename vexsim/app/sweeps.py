@@ -409,7 +409,7 @@ def outcome(sim, prepared) -> dict[str, Any]:
 
 
 def run_trial(
-    index: int, spec_data: dict, root: str, executable: str | None, max_seconds: float
+    index: int, spec_data: dict, root: str, executable: str | None, max_seconds: float, cpu=None
 ) -> dict:
     """One trial (in a pool's worker): run the spec headless until its program finishes
     (and a motion it left going ends) or ``max_seconds`` pass, and measure it. Never raises:
@@ -422,15 +422,19 @@ def run_trial(
     environment = dict(os.environ)
     try:
         prepared = check(spec, root)
-        make_program, mode = program_factory(prepared, executable)
+        make_program, mode = program_factory(prepared, executable, cpu=cpu)
         sim = simulation_factory(prepared, make_program, mode, echo=None, drawings=False)()
         try:
             finished = run_to_the_end(sim, max_seconds)
+            stats = measure(sim.recorder.rows)
+            if finished and sim.mode == "autonomous":
+                sim.motions.observe_awp(max_seconds)
         finally:
             sim.close()
         result = {
-            "finished": finished, "error": None, **measure(sim.recorder.rows),
+            "finished": finished, "error": None, **stats,
             **outcome(sim, prepared),
+            **({"cpu": sim.program.cpu_report} if getattr(sim.program, "cpu_report", None) else {}),
         }  # fmt: skip
     except Exception as exc:  # the trial failed; the sweep goes on
         message = getattr(exc, "message", None) or str(exc) or type(exc).__name__
@@ -499,8 +503,12 @@ def run_sweep(params: dict, report: Report) -> dict:
             spec = t.spec
             which = built[(spec.robot, spec.field, spec.program, spec.input, spec.routine)]
             jobs.append((t.index, spec.model_dump(), str(root), executables.get(which)))
+        request = {"mode": "measure"} if params.get("measure_cpu") else params.get("cpu")
         with process_pool(workers) as pool:
-            futures = [pool.submit(_run_trial, (*job, sweep.max_seconds)) for job in jobs]
+            futures = [
+                pool.submit(_run_trial, (*job, sweep.max_seconds, request))
+                for job in jobs
+            ]
             for done, future in enumerate(as_completed(futures), start=1):
                 outcome = future.result()
                 trial = trials[outcome["index"]]
@@ -515,7 +523,7 @@ def run_sweep(params: dict, report: Report) -> dict:
                     **outcome,
                 }
                 rows[trial.index] = row
-                report.item(row)
+                report.item({k: v for k, v in row.items() if k != "cpu"})
                 report.progress(done, len(trials))
                 if outcome["error"]:
                     where = f"{trial.run}, {label(trial.variation)}, seed {trial.seed}"
@@ -525,6 +533,12 @@ def run_sweep(params: dict, report: Report) -> dict:
         unfinished = sum(not row["finished"] for row in finished)
         _write_csv(folder / "trials.csv", finished)
         _write_steps(folder / "steps.csv", finished)
+        from vexsim.bridge.cpu import write_trials
+        cpu = write_trials(folder, [
+            dict(run=r["run"], setting=r["variation"], seed=r["seed"],
+                 error_in=r["final_in"], profile=r.pop("cpu"))
+            for r in finished if "cpu" in r
+        ], **params.get("cpu_limits", {}))
         about = results.write_result(
             folder,
             "sweeps",
@@ -542,7 +556,9 @@ def run_sweep(params: dict, report: Report) -> dict:
                 "trials": finished,
                 "summary": summarize(finished),
                 "ranking": rank(finished),
-                "files": ["trials.csv", "steps.csv"],
+                **({"cpu": cpu} if cpu else {}),
+                "files": ["trials.csv", "steps.csv"]
+                + (["cpu_trials.csv", "cpu.json"] if cpu else []),
             },
         )
     except BaseException:
@@ -555,7 +571,8 @@ def run_sweep(params: dict, report: Report) -> dict:
 CSV_COLUMNS = [
     "run", "variation", "seed", "start_x_in", "start_y_in", "start_heading_deg", "finished",
     "seconds", "mean_in", "max_in", "final_in", "max_deg", "lost", "autonomous_s", "late",
-    "perimeter_gap_in", "perimeter_clear", "error",
+    "perimeter_gap_in", "perimeter_clear", "awp_perimeter_gap_in", "awp_perimeter_clear",
+    "line_crossed", "toggle_contact", "loader_contact", "contacts", "error",
 ]  # fmt: skip
 STEP_COLUMNS = [
     "number", "label", "result", "end", "started_s", "ended_s", "duration_s", "error_in",
@@ -579,6 +596,9 @@ def _write_csv(path: Path, rows: list[dict]) -> Path:
             values += [row[k] for k in ("seconds", "mean_in", "max_in", "final_in", "max_deg")]
             values += [row.get("lost"), period.get("seconds"), _late(row.get("autonomous"))]
             values += [period.get("perimeter_gap_in"), period.get("perimeter_clear")]
+            values += [period.get(k) for k in ("awp_perimeter_gap_in", "awp_perimeter_clear",
+                                               "line_crossed", "toggle_contact", "loader_contact")]
+            values.append(" | ".join(period.get("contacts", [])))
             values.append(row["error"] or "")
             writer.writerow(_cell(v) for v in values)
     return path
@@ -684,6 +704,12 @@ def summarize(rows: list[dict]) -> list[dict[str, Any]]:
                 "autonomous_s": _spread(p["seconds"] for p in periods),
                 "autonomous_limit_s": limit or AUTONOMOUS_S,
                 "late": sum(bool(_late(p)) for p in periods),
+                "awp_checked": sum(p.get("awp_perimeter_clear") is not None for p in periods),
+                "awp_perimeter_clear": sum(p.get("awp_perimeter_clear") is True for p in periods),
+                "line_checked": sum(p.get("line_crossed") is not None for p in periods),
+                "line_crossed": sum(p.get("line_crossed") is True for p in periods),
+                "toggle_contact": sum(bool(p.get("toggle_contact")) for p in periods),
+                "loader_contact": sum(bool(p.get("loader_contact")) for p in periods),
                 "perimeter_checked": len(gaps),
                 "perimeter_clear": sum(gap > TOUCHING_IN for gap in gaps),
                 "perimeter_gap_in": _spread(gaps),
@@ -791,6 +817,15 @@ def summary_lines(summary: list[dict]) -> list[str]:
                 f"  at its end: clear of the perimeter in {clear} of {checked} "
                 f"(the nearest wall {nearest:.2f} in away at the closest)"
             )
+        if group.get("awp_checked"):
+            lines.append(f"  clear of the walls at 15 s in {group['awp_perimeter_clear']} of "
+                         f"{group['awp_checked']}")
+        if group.get("line_checked"):
+            lines.append(f"  crossed the autonomous line in {group['line_crossed']} of "
+                         f"{group['line_checked']}")
+        if group.get("toggle_contact") or group.get("loader_contact"):
+            lines.append(f"  trials touching toggles {group['toggle_contact']}, "
+                         f"loaders {group['loader_contact']}")
         if group["estimated"]:
             lines.append(
                 f"  the code's position: off by {group['mean_in']['mean']:.2f} in on average, "

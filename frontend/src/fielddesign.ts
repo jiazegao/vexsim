@@ -10,8 +10,8 @@ import { elementName } from "./configdoc";
 import { shown } from "./design";
 import type { ConfigEdit, FieldConfig, ObstacleConfig, PieceConfig, PushesConfig } from "./protocol";
 
-export type Element = ObstacleConfig | PieceConfig;
-export type NewKind = "rect" | "circle" | "polygon" | "piece";
+export type Element = NonNullable<FieldConfig["elements"]>[number];
+export type NewKind = "rect" | "circle" | "polygon" | "piece" | "autonomous_line";
 type Outline = ObstacleConfig["shape"];
 
 const set = (location: string, value: unknown): ConfigEdit => ({ location, op: "set", value });
@@ -130,6 +130,7 @@ export function elementLabel(field: FieldConfig, index: number): string {
 export function describeElement(element: Element): string {
   const at = `at ${shown(element.pos_in[0])}, ${shown(element.pos_in[1])}`;
   if (element.type === "piece") return `piece ⌀ ${shown(element.diameter_in)} in, ${shown(element.mass_kg)} kg ${at}`;
+  if (element.type === "autonomous_line") return (element.role === "load_zone" ? "load zone " : element.role === "midfield" ? "midfield " : "autonomous line ") + at + ", " + (element.heading_deg ?? 90) + "°";
   const away = element.present === false ? ", away at the start" : "";
   const raised = element.bottom_in ? `, ${shown(element.bottom_in)} in up` : "";
   if (element.shape === "circle") return `circle ⌀ ${shown(element.diameter_in)} in ${at}${raised}${away}`;
@@ -160,6 +161,7 @@ export function cornersOf(element: ObstacleConfig): [number, number][] {
 /** How far a point is from an element's edge, inches (negative inside it), as field.py's
  * `_distance_to` has it for an obstacle; a piece is a disc. */
 export function distanceTo(element: Element, point: [number, number]): number {
+  if (element.type === "autonomous_line") return Infinity;
   const dx = point[0] - element.pos_in[0];
   const dy = point[1] - element.pos_in[1];
   if (element.type === "piece" || element.shape === "circle") return Math.hypot(dx, dy) - (element.diameter_in ?? 0) / 2;
@@ -246,6 +248,7 @@ export const NEW_POLYGON: [number, number][] = [
  * none, a 4 in disc of 0.1 kg ("piece 1"). As it's written: its type first, nothing at its
  * default. */
 export function newElement(field: FieldConfig, kind: NewKind): Record<string, unknown> {
+  if (kind === "autonomous_line") return { type: kind, pos_in: [0, 0] };
   const elements = field.elements ?? [];
   const taken = new Set([...elements.map((e) => e.name ?? ""), ...obstacleNames(elements).values()]);
   if (kind === "piece") {

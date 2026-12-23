@@ -55,6 +55,8 @@ void autonomous() {
 	pros::c::motor_set_encoder_units(4, pros::E_MOTOR_ENCODER_COUNTS);
 	vexsim_log::info("robot", "test bot");
 	vexsim_log::start("Left 40");
+	vexsim_log::localization_update_us(1200);
+	vexsim_log::localization_update_us(1600);
 	pros::c::motor_move_voltage(1, 6000);
 	pros::c::motor_move_voltage(4, 6000);
 	vexsim_log::command(1, 6000);
@@ -188,6 +190,8 @@ def test_the_logger_logs_every_device_and_the_codes_own_to_the_card(logging_proj
     assert (sd / "stream.txt").read_text() == "from a C++ stream\n"
     log = RobotLog.read(sd / "vexsim_0001_left_40.csv")
     info = log.info
+    assert info["localization_source"] == "simulator"
+    assert float(info["localization_us"]) == 1400 and info["localization_count"] == "2"
     assert (info["vexsim-log"], info["name"], info["mode"]) == ("2", "Left 40", "autonomous")
     assert info["devices"] == DEVICES and info["robot"] == "test bot"
     assert list(log.columns) == columns_for(CONFIG) + CODE_COLUMNS

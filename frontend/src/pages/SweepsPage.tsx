@@ -1,3 +1,4 @@
+import { CpuBudget } from "../components/CpuBudget";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
 import { FileLink } from "../components/FileLink";
@@ -23,6 +24,7 @@ const FILE_TITLES: Record<string, string> = {
 
 /** What's on show: a saved result, or the trials of the running sweep so far. */
 interface Shown {
+  cpu?: SweepResult["cpu"];
   sweep: Sweep;
   runs: string[]; // as they run: a run that replays logs once per log ("Replay: mcl_log1.1239e")
   variations: SweepVariation[];
@@ -48,6 +50,7 @@ export function SweepsPage(props: {
   const [picked, setPicked] = useState<string>(NEW);
   const [form, setForm] = useState<SweepForm>(emptyForm);
   const [workers, setWorkers] = useState("");
+  const [measureCpu, setMeasureCpu] = useState(false);
   const [filter, setFilter] = useState("");
   const [message, setMessage] = useState<{ text: string; bad: boolean } | null>(null);
   const [problem, setProblem] = useState<RunProblem | null>(null);
@@ -74,6 +77,7 @@ export function SweepsPage(props: {
         summary: result.summary ?? [],
         ranking: result.ranking ?? [],
         files: result.files,
+        cpu: result.cpu,
       });
     } catch (error) {
       setMessage({ text: `Couldn't open that sweep's result: ${(error as Error).message}`, bad: true });
@@ -169,7 +173,7 @@ export function SweepsPage(props: {
   const run = async () => {
     if (!draft) return;
     setShown(null);
-    setProblem(await job.start({ kind: "sweep", sweep: draft, workers: workers ? Math.max(1, Math.floor(Number(workers))) : null }));
+    setProblem(await job.start({ kind: "sweep", sweep: draft, measure_cpu: measureCpu, workers: workers ? Math.max(1, Math.floor(Number(workers))) : null }));
   };
 
   // the settings the chosen runs' programs say they read, to offer as the variables to vary:
@@ -414,6 +418,7 @@ export function SweepsPage(props: {
                 <input type="number" min={1} max={64} placeholder={String(Math.max(1, (navigator.hardwareConcurrency || 2) - 1))} value={workers} onChange={(e) => setWorkers(e.target.value)} />
               </label>
             </div>
+            <label className="check"><input type="checkbox" checked={measureCpu} onChange={e => setMeasureCpu(e.target.checked)} /> Measure Brain CPU for PROS runs</label>
             <div className="form-row actions-row">
               <span className={`small${draft && !waiting.length ? " muted" : " bad"}`} data-testid="sweep-count">
                 {"error" in checked ? checked.error : waiting.length ? waitingText(waiting) : countText(draft!)}
@@ -577,6 +582,7 @@ function SweepView(props: { shown: Shown; live: boolean; onWatch: (trial: SweepT
           </strong>
         </div>
       )}
+      {props.shown.cpu && <CpuBudget result={props.shown.cpu} />}
       {ranking.length > 1 && <Ranking sweep={sweep} ranking={ranking} />}
       <RoutineSteps sweep={sweep} runs={runs} labels={labels} summary={summary} />
       <div className="form-row">
@@ -794,6 +800,9 @@ function RoutineSteps(props: { sweep: Sweep; runs: string[]; labels: string[]; s
               <th className="num">Past its time</th>
               <th className="num">Clear of the perimeter at its end</th>
               <th className="num">Nearest wall (in)</th>
+              <th className="num">Clear at 15 s</th>
+              <th className="num">Crossed line</th>
+              <th className="num">Toggle / loader contacts</th>
               <th className="num">Lost</th>
             </tr>
           </thead>
@@ -806,6 +815,9 @@ function RoutineSteps(props: { sweep: Sweep; runs: string[]; labels: string[]; s
                   <td className="num">{g.autonomous_s ? `${g.late} of ${g.autonomous_s.n} (${fixed(g.autonomous_limit_s, 0)} s)` : "–"}</td>
                   <td className="num">{g.perimeter_checked ? `${g.perimeter_clear} of ${g.perimeter_checked}` : "–"}</td>
                   <td className="num">{g.perimeter_gap_in ? fixed(g.perimeter_gap_in.min, 2) : "–"}</td>
+                  <td className="num">{g.awp_checked ? g.awp_perimeter_clear + " of " + g.awp_checked : "–"}</td>
+                  <td className="num">{g.line_checked ? g.line_crossed + " of " + g.line_checked : "–"}</td>
+                  <td className="num">{g.toggle_contact ?? "–"} / {g.loader_contact ?? "–"}</td>
                   <td className="num">{g.estimated ? `${g.lost} of ${g.estimated}` : "–"}</td>
                 </tr>
               ),

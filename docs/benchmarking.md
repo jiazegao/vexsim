@@ -14,7 +14,35 @@ vexsim bench examples/scenarios/s_curve.yaml --seeds 100
 | `charts/*.png` | the report's charts as images |
 | `worst_<localizer>__<controller>.csv` | full telemetry of each combination's worst seed; watch it with `vexsim replay ROBOT.yaml worst_....csv` |
 
-**Determinism.** Trials are deterministic: the same seed gives the same result in one process or many, on any run. Any row of `trials.csv` can be reproduced exactly from its seed.
+**Determinism.** Trials are deterministic: the same seed gives the same result in one process or many, on any run. A single `seed` reproduces an ordinary trial. To repeat a grid trial, use both of its seed columns.
+
+### CPU budgets for PROS programs
+
+Select **Measure Brain CPU for PROS runs** on Bench or Sweeps, or pass `--cpu measure` on the command line. Each task's measurements go in `cpu_trials.csv`, keyed by run, setting and seed. `cpu.json` contains the profiles and the accuracy versus CPU comparison. Keeping these diagnostics separate leaves `trials.csv` byte-identical with measurement on or off. Python controllers have no PROS tasks to profile.
+
+```sh
+vexsim bench examples/scenarios/1239e_six_bar_fblib_turn_90.yaml --seeds 10 --cpu measure
+vexsim sweep "Particle budgets" --runs "1239E six-bar on FBLib: Skills" --vary FBLIB_TRACKING=rcl+mcl --vary FBLIB_MCL_PARTICLES=256,512,1024,2048 --seeds 5 --max-seconds 75 --cpu measure
+```
+
+For the second command, the team program's `autonomous()` must reach `runAuton()` for the chosen routine to run. Check the reported steps before interpreting a sweep. Use `--cpu-session` to supply [Brain timings](calibration.md#brain-cpu-calibration). Until then the default estimates use the plan's 25× assumption.
+
+The Pareto front minimizes mean total CPU utilization and the p95 final localization error across seeds of the same run. No other setting improves either value without worsening the other. The table shows mean MCL cost in Brain ms, or the highest periodic task mean when there is no MCL. The cheapest setting within `--cpu-epsilon` (default 0.1 in) of the best accuracy and the most accurate within budget are highlighted independently. Defaults are `--cpu-budget 60` percent and `--cpu-control-ms 2`. Give control tasks a name containing `control`, `motion` or `autonomous`. Unknown control response times cannot qualify.
+
+For periodic tasks, the estimate iterates R = C + Σ ceil(R / Tⱼ) Cⱼ over other tasks of equal or higher priority. C is p95 CPU service time and T is median release spacing. The estimate flags overruns and reports reading age as T + R. This is a workload estimate, not a hard deadline guarantee. Spare budget can fund more particles or beams up to the sensors' 33 ms cadence, precomputation or logging. Sampling controls faster than 10 ms cannot make fresh readings arrive sooner.
+
+### Repeated runs on one robot
+[`robot_consistency.yaml`](../examples/scenarios/robot_consistency.yaml) crosses `robot_seeds` with `run_seeds`. Set both lists in YAML or pass both on the command line.
+
+```sh
+vexsim bench examples/scenarios/robot_consistency.yaml --robot-seeds 0,1 --run-seeds 10,11,12
+```
+
+For an Override run, `vexsim bench examples/scenarios/override_field_drive.yaml --seeds 40 --rules override` checks the motor ratings before starting. See [competition profiles and placement](override.md) for `randomize.element_offset_in`, `piece_offset_in`, `field_size_in` and the `field_placement` JSON column. The 55 W scenario twins use the same tasks and seeds as their originals.
+
+The grid command above runs each of two robots three times. The robot seed fixes static sensor errors such as IMU scale and tracking-wheel diameter. The run seed selects placement, charge, varying physics parameters and sensor noise. To vary element positions, set `randomize.field_xy_in` to the standard deviation in inches per axis. Parts with the same name move together. Set `randomize.fix_field_offsets: true` to keep that layout for all runs of a robot.
+
+`trials.csv` records both seeds. Its negative `seed` is a unique key for pairing the same robot and run in comparisons. `robot_spread.csv` reports sample standard deviations by robot and across all trials (blank robot seed). The pooled result includes differences between robots. A single observation has no sample standard deviation. For example, the default 10 × 10 grid gave a pooled final error SD of 0.471 in and individual SDs of 0.461–0.525 in.
 
 **Options:** `--seeds N` and `--first-seed S` pick the seeds. `--workers` defaults to CPU cores - 1. `--localizers` and `--controllers` take comma-separated subsets of the scenario's lists. `--no-worst` skips the worst-case re-runs.
 
@@ -25,25 +53,29 @@ vexsim bench examples/scenarios/s_curve.yaml --seeds 100
 **Assumptions.** Every run prints what it assumed of what nobody has measured on a robot, and its report and `bench.json` say so too: what `move_voltage(0)` does in each brake mode, and where `HOLD` holds ([models.md](models.md#firmware-behavior-modeled)). Set them in the robot's config to see how much a result depends on them.
 
 ## Example result: S-curve under a mid-path shove (100 seeds, 600 trials)
+
+The saved charts and table below describe the Phase 18–19 benchmark. The same 600 trials after Phase 24 gave the exported controller 77% success with tracking wheels and 47% on drive encoders, with mean final errors of 1.39 and 2.31 in. The four Python results stayed the same to the displayed precision. See [Phase 24 in the plan](../PLAN.md#20-motion-control-the-way-the-research-measures-it-phases-1824) for the paired sweep and tracking comparisons.
+
 [`examples/scenarios/s_curve.yaml`](../examples/scenarios/s_curve.yaml): follow an S through four waypoints and get shoved sideways (25 N for 0.3 s) at 1.2 s. Each seed varies the robot's true start (σ 0.5 in, 1°; odometry believes it's exactly at the start), the battery charge (60–100%), and the omni roller friction (0.15–0.25). The followers: pure pursuit in Python; vexsim's own RAMSETE as an export runs it (`kind: vexsim_motions`), on the robot's tracking wheels and on its drive's encoders; and the textbook RAMSETE in Python.
 
 | localizer / controller | success (≤ 2 in) | final error mean / p95 | localization error mean / p95 |
 |---|---|---|---|
-| tracking wheels + IMU / pure pursuit | 48% | 2.12 / 3.76 in | 1.39 / 2.88 in |
-| drive encoders + IMU / pure pursuit | 18% | 3.58 / 6.52 in | 4.56 / 7.76 in |
-| robot code / RAMSETE | **73%** | **1.59 / 3.47 in** | **1.38 / 2.86 in** |
-| robot code / RAMSETE on drive encoders | 5% | 4.49 / 7.45 in | 4.34 / 7.47 in |
-| tracking wheels + IMU / textbook RAMSETE (Python) | 17% | 3.39 / 5.86 in | 1.40 / 2.88 in |
-| drive encoders + IMU / textbook RAMSETE (Python) | 18% | 3.07 / 5.12 in | 2.08 / 4.54 in |
+| tracking wheels + IMU / pure pursuit | 76% | 1.39 / 2.86 in | 1.38 / 2.85 in |
+| drive encoders + IMU / pure pursuit | 7% | 4.50 / 7.79 in | 4.65 / 7.96 in |
+| robot code / RAMSETE | 76% | 1.36 / 2.79 in | 1.38 / 2.85 in |
+| robot code / RAMSETE on drive encoders | 8% | 4.31 / 7.47 in | 4.07 / 7.25 in |
+| tracking wheels + IMU / textbook RAMSETE (Python) | 76% | 1.40 / 2.82 in | 1.38 / 2.85 in |
+| drive encoders + IMU / textbook RAMSETE (Python) | 74% | 1.55 / 3.54 in | 1.58 / 3.53 in |
 
 ![Final position error, all 600 trials](benchmarks/s_curve_100/charts/final_position_error.png)
 
 ![Final error against localization error](benchmarks/s_curve_100/charts/where_the_final_error_comes_from.png)
 
 **How to read this**
-- **Drive encoders never see the shove.** Their points lie along the diagonal of the scatter: the robot believed it was on the path, so its final error *is* its localization error. The horizontal tracking wheel measures the sideways slide, which cuts localization error by more than half, for vexsim's RAMSETE (LemLib's odometry) as for pure pursuit (vexsim's).
-- **vexsim's own RAMSETE ends closest.** On tracking wheels it succeeds 73% of the time, against pure pursuit's 48%, with the same localization error (1.38 in against 1.39): the difference is control. Paired by seed (`vexsim bench compare`, below), it ends 0.53 in closer (95% interval 0.26 to 0.81 in), and of the seeds where one succeeds and the other doesn't, it wins 43 and loses 18 (McNemar's p = 0.002). It pays for that in time and energy: it follows its plan's clock, so every trial ends at 4.40 s wherever the robot is, 0.19 s after pure pursuit's on average, on 42% more energy. Ending on arrival, with a settle, is [phase 18](../PLAN.md#20-motion-control-the-way-the-research-measures-it-phases-1824).
-- **The textbook RAMSETE in Python is another controller.** It's `vexsim.algorithms.control.paths.Ramsete`, what a Python program's `chassis.follow(method="ramsete")` runs, not what an export runs: its own path and limits, a gain of b = 5 (b̄ = b·W² = 0.46 on this 12 in track, against vexsim's motions' 0.19), and wheel speeds through the motors' velocity loops in place of a feedforward model of the drive. It also ends on its plan's clock, at 3.40 s, and succeeds 17% of the time. This page used to publish its result as "RAMSETE"; vexsim's motions are what a route exports.
+- **Drive encoders miss sideways slip.** For pure pursuit on drive encoders, the mean control error was only 0.19 in and the mean localization error was 4.65 in. Adding a horizontal tracking wheel brought the localization error down to 1.38 in. The exported follower showed a similar pattern.
+- **All three tracking-wheel combinations succeeded on 76 seeds.** Compared with pure pursuit, the export gained two successes and lost two (McNemar p = 1). Its paired mean final error changed by −0.03 in (95% CI −0.06 to +0.00 in). It finished sooner (4.47 vs 4.55 s). Only energy failed the regression rules (100.58 vs 71.58 J).
+- **Settling uses the robot's own estimate.** The exported motion slows its plan when behind and corrects its remaining error before braking. All 100 tracking-wheel runs reported `SETTLED` with mean control error 0.14 in. On 24 seeds the true position still missed the 2 in target. See [Phase 18](../PLAN.md#20-motion-control-the-way-the-research-measures-it-phases-1824) for the comparisons against the previous controller and the block tests.
+- **Python RAMSETE** uses the same default gains (b̄ = 2, ζ = 0.7), its own trajectory and wheel velocity control. It corrects its final position after the trajectory ends. With tracking wheels, its mean RMS error against its own timed plan was 2.99 in, compared with 1.63 in for the export. A Python program runs it with `chassis.follow(method="ramsete")`.
 - **Nothing reaches 100%** within a strict 2 in tolerance after a shove and a start-placement error. The ~1.4 in floor of tracking-wheel localization comes largely from start placement: 1° of heading error grows to about 1.7 in across this roughly 100 in path.
 
 Full report: [`benchmarks/s_curve_100/report.html`](benchmarks/s_curve_100/report.html). Download it and open it in a browser.
@@ -160,29 +192,41 @@ controllers:
 ```
 | Option | Meaning |
 |---|---|
-| `b`, or `b_bar` | RAMSETE's gain: `b` in 1/m² (the library's default, 2), or `b_bar`, the same without units (b = b̄ / W², W the track width in metres) |
+| `b_bar` or `b` | Dimensionless steering gain `b_bar` defaults to 2. Both RAMSETE controllers use b = b̄ / W² with track width W in metres. Explicit `b` is a deprecated override in 1/m². |
 | `zeta` | RAMSETE's damping (0.7) |
 | `brake` | the drive's brake mode: `coast` (PROS's default), `brake` or `hold` |
 | `odometry` | `tracking_wheels` (the robot's, where it has them; the default) or `drive`, LemLib's odometry from the drive's motor encoders. The IMU is used either way, where the robot has one |
 | `kS`, `kV`, `kA`, `kT`, `kP`, `maxVelocity`, `maxAccel`, `maxLateralAccel` | the drive model's numbers, in place of the ones vexsim works out from the robot's config |
+| `maxVolts` | Planning budget per wheel, default 10.5 V. Must exceed kS + kT and be at most 12 V. |
+| `c2` | Set `true` for continuous curvature at regular interior knots. |
+| `ltv` | Set `true` to build a time-varying unicycle gain table and use it in place of RAMSETE feedback. |
+| `split`, `endVelocity` | Split at this zero-based interior waypoint index. Use 0 in/s for a stop there or a positive handoff speed in in/s. The last segment always stops. |
 
 It takes `follow` tasks, on differential drives with both sides geared alike and tracking wheels that measure along or across the robot.
 
-**Example: LemLib's moveToPose against the Python boomerang** ([`examples/scenarios/lemlib_vs_python.yaml`](../examples/scenarios/lemlib_vs_python.yaml), 20 seeds). The task is the approach to (30, 30) facing 90°, on the example robot, with start placement error and varied roller friction:
+The autonomous maker and YAML routes use `max_volts`, `max_lateral_accel`, `start_velocity`, `end_velocity`, `ltv` and (on paths) `c2`. The corresponding C++ fields are `maxVolts`, `maxLateralAccel`, `startVelocity`, `endVelocity`, `ltv` and `c2`. A rolling handoff leaves the last command active. Follow it immediately with another motion in the same direction. The maker supplies the next entry automatically. Without an entry request the robot reads wheel speed and a preview from rest uses zero.
+
+```yaml
+steps:
+  - {ramsete: [[-10, -20], [0, -5]], timeout: 4000, end_velocity: 20, async: false}
+  - {ramsete: [[10, 10], [40, 10]], timeout: 4000, max_lateral_accel: 30, ltv: true, async: false}
+```
+
+**Example: LemLib's moveToPose against the Python boomerang** ([`examples/scenarios/lemlib_vs_python.yaml`](../examples/scenarios/lemlib_vs_python.yaml), 100 seeds). The task is the approach to (30, 30) facing 90°, on the example robot, with start placement error and varied roller friction:
 
 | localizer / controller | success (≤ 2 in, 3°) | final error mean / p95 | completion time mean / p95 | localization error mean |
 |---|---|---|---|---|
-| tracking wheels + IMU / Python boomerang | 65% (4 timeouts) | 1.37 / 2.41 in | 2.87 / 6.01 s | 0.91 in |
-| robot code / LemLib moveToPose | **95%** | **1.28 / 2.01 in** | 4.25 / 4.76 s | 0.92 in |
+| tracking wheels + IMU / Python boomerang | 59% (27 timeouts) | 1.51 / 2.80 in | 3.38 / 6.01 s | 0.93 in |
+| robot code / LemLib moveToPose | **88%** | **1.32 / 2.56 in** | 4.11 / 4.77 s | 0.91 in |
 
-- **LemLib is slower but more reliable.** With its example gains it takes about 1.4 s longer, but it never timed out.
-- **Its odometry is as good as vexsim's.** LemLib's tracking-wheel odometry matches the Python baseline's error almost exactly. The difference between the two rows is control, not localization.
+- LemLib took 0.73 s longer on average and never timed out.
+- Mean localization error differed by only 0.02 in.
 
 ## Metrics
 | Column | Meaning |
 |---|---|
 | `success` | finished within tolerance (and heading tolerance) before the time limit |
-| `timed_out` | the controller never reported done |
+| `timed_out` | the task reached its time limit or the motion reported a timeout |
 | `final_error_in`, `final_heading_error_deg` | true end pose against the target |
 | `completion_time_s` | when the controller reported done |
 | `settle_time_s` | from when the true pose stayed within tolerance to the end; empty if it never did |
@@ -204,7 +248,14 @@ A controller that says "done" while the robot still rolls, or 3 in from where it
 | `control_error_in` | the estimate's distance to the target at the end: what the controller left of the position it was given. With `loc_error_final_in` it bounds `final_error_in`, and `vexsim bench compare` reports it, since it resolves a controller change that the true error hides behind localization noise |
 | `lost` | the estimate was more than 6 in off at some point |
 | `perimeter_gap_in`, `perimeter_clear` | on a field with walls: from the robot's outline to the nearest wall at the end, and whether it was clear of it |
-| `reported` | robot code that [reports its motions](cpp.md): its own word for how the trial's motion ended (`settled`, `timeout`, ...) |
+| `reported` | Python built-ins report `SETTLED`, `TIMEOUT` or `CANCELLED`. Robot code that [reports its motions](cpp.md) supplies its own result. |
+| `plan_rms_in` | RMS position error against the time-interpolated reference over its reported span up to completion. Python profiles and RAMSETE supply one. C++ can call `vexsim::report_plan(t, x, y)` with elapsed seconds and field inches. Unavailable without a timed plan. |
+| `sat_share` | fraction of active 10 ms samples where a drive motor was current limited or within 0.01 V of its voltage limit. This measures the simulated motor output. |
+| `awp_perimeter_gap_in`, `awp_perimeter_clear` | wall gap and clearance at exactly 15 s of autonomous. Empty without a sample or walls. |
+| `contacts`, `toggle_contact`, `loader_contact` | what the robot hit, with named Toggle and Loader contacts flagged separately from the walls |
+| `line_crossed` | whether any of the robot's outline entered the opposite half during observation. Empty without an autonomous line. |
+
+The 15 s check is enabled by default for a `time_limit_s` of at least 15. Set `check_awp: true` on a short scenario to continue observing the robot after the trial. This leaves completion, final error and end-of-trial clearance at their original times. To define an autonomous boundary, add `- {type: autonomous_line, pos_in: [0, 0], heading_deg: 90}` to the field's `elements`. This example marks x = 0 and has no collision geometry. The simulator checks the outline every millisecond. A contact or crossing flag alone cannot establish the alliance's score.
 
 `vexsim bench` prints a note for each that happened ("reported done while the robot still moved … in 30 of 30 trials"), and `summary.csv` and the report count them per combination. The app's *Bench* page lists the same notes under its table.
 
