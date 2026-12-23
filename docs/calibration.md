@@ -266,8 +266,13 @@ def main():
     write_program(config, plan, "calibration_program")
     built = build_project("calibration_program")
     student = Student(plan, config, ["device_check", "free_spin", "straight"])
-    sim = Simulation(config, program=CppProgram(built.executable, env={"VEXSIM_SD_DIR": "/abs/sd"}),
-                     field=field, input_source=student, start=student.start)
+    sim = Simulation(
+        config,
+        program=CppProgram(built.executable, env={"VEXSIM_SD_DIR": "/abs/sd"}),
+        field=field,
+        input_source=student,
+        start=student.start,
+    )
     student.attach(sim)
     sim.start("driver")
     sim.run_until_finished(900)  # the logs are in /abs/sd; student.runs has each run's true path

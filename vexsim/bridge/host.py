@@ -113,7 +113,7 @@ class RobotHost:
             lines.append("CPU " + cpu["mode"])
             for task, costs in cpu.get("costs", {}).items():
                 for i in range(0, len(costs), 128):
-                    lines.append(f"COST {task} " + " ".join(map(str, costs[i:i+128])))
+                    lines.append(f"COST {task} " + " ".join(map(str, costs[i : i + 128])))
         lines += [f"DEV {port} {kind} {detail}".rstrip() for port, kind, detail in devices]
         lines.append("GO")
         self._send(lines)

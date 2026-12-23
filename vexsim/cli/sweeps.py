@@ -102,6 +102,7 @@ def cmd_sweep(args: argparse.Namespace) -> int:
         sweep = Sweep.model_validate(data)
         store = Path(args.out).resolve() if args.out else results.results_root(root, "sweeps")
         from vexsim.bridge import cpu
+
         done = run_sweep(
             {"sweep": sweep.model_dump(), "root": str(root), "results": str(store),
              "workers": args.workers, "cpu": cpu.config(args), "cpu_limits": cpu.limits(args)},
@@ -155,6 +156,7 @@ def add_sweeps(sub) -> None:
         ),
     )
     from vexsim.bridge import cpu
+
     cpu.options(p)
     p.add_argument("name", nargs="?", help="a saved sweep (.vexsim/sweeps.yaml); --list shows them")
     p.add_argument("--root", default=".", help="the workspace folder (default: this one)")

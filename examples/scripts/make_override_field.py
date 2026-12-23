@@ -503,16 +503,22 @@ def competition_text() -> str:
     """
     text = field_text(False).split("elements:\n", 1)[0]
     before, after = text.split("# - Left out:", 1)
-    text = before + (
-        "# - Four wall toggles and the tape markings are included. Match loads and preloads\n"
-        "#   start outside the field. See docs/override.md for the approximations.\n"
-    ) + after.split("\n", 2)[2]
+    text = (
+        before
+        + (
+            "# - Four wall toggles and the tape markings are included. Match loads and preloads\n"
+            "#   start outside the field. See docs/override.md for the approximations.\n"
+        )
+        + after.split("\n", 2)[2]
+    )
     text = text.replace(
         "name: V5RC Override (2026-27)", "name: Override 2026-27 with tape and toggles"
     )
-    text += ("# GPS strip follows Skills mode unless gps_strip is set explicitly.\n"
-             "placement_tolerance_in: 1.0\n"
-             "elements:\n")
+    text += (
+        "# GPS strip follows Skills mode unless gps_strip is set explicitly.\n"
+        "placement_tolerance_in: 1.0\n"
+        "elements:\n"
+    )
     supports = {at: name for name, at, _, _ in GOALS}
     for comment, parts in elements(False):
         text += f"  # {comment}\n"
@@ -532,26 +538,55 @@ def competition_text() -> str:
 
     # Represent the innermost 0.10 in of the brackets along the bar, above low sensors.
     text += "  # Mid-wall toggles, including their end brackets [A8, CAD]\n"
-    for wall, x, y, angle in (("left", -1, 0, 90), ("right", 1, 0, 90),
-                              ("bottom", 0, -1, 0), ("top", 0, 1, 0)):
+    for wall, x, y, angle in (
+        ("left", -1, 0, 90),
+        ("right", 1, 0, 90),
+        ("bottom", 0, -1, 0),
+        ("top", 0, 1, 0),
+    ):
         pos = (x * (WALL - 0.05), y * (WALL - 0.05))
-        text += line(dict(type="obstacle", name=f"{wall} toggle", wall=wall, shape="rect",
-                          pos_in=pos, size_in=(26, 0.10), heading_deg=angle,
-                          bottom_in=10.67, height_in=14.35, color=YELLOW)) + "\n"
+        text += (
+            line(
+                dict(
+                    type="obstacle",
+                    name=f"{wall} toggle",
+                    wall=wall,
+                    shape="rect",
+                    pos_in=pos,
+                    size_in=(26, 0.10),
+                    heading_deg=angle,
+                    bottom_in=10.67,
+                    height_in=14.35,
+                    color=YELLOW,
+                )
+            )
+            + "\n"
+        )
 
     def tape(name, role, a, b, color="#ffffff", width=1.0):
         dx, dy = b[0] - a[0], b[1] - a[1]
-        segment = dict(type="autonomous_line", name=name, role=role,
-                       pos_in=((a[0] + b[0]) / 2, (a[1] + b[1]) / 2),
-                       heading_deg=math.degrees(math.atan2(dy, dx)),
-                       length_in=math.hypot(dx, dy), width_in=width, color=color)
+        segment = dict(
+            type="autonomous_line",
+            name=name,
+            role=role,
+            pos_in=((a[0] + b[0]) / 2, (a[1] + b[1]) / 2),
+            heading_deg=math.degrees(math.atan2(dy, dx)),
+            length_in=math.hypot(dx, dy),
+            width_in=width,
+            color=color,
+        )
         # Obstacle headings default to zero, line headings to 90.
         return line(segment) + "\n"
 
     text += "  # Autonomous Line and Midfield [A11]. The divider runs to the diamond.\n"
     for side, name in ((1, "SE"), (-1, "NW")):
-        text += tape("autonomous line " + name, "divider",
-                     (side * T1 / 2, -side * T1 / 2), (side * WALL, -side * WALL), width=2.5)
+        text += tape(
+            "autonomous line " + name,
+            "divider",
+            (side * T1 / 2, -side * T1 / 2),
+            (side * WALL, -side * WALL),
+            width=2.5,
+        )
     corners = [(0, T1), (T1, 0), (0, -T1), (-T1, 0)]
     for i, a in enumerate(corners):
         text += tape(f"midfield {i + 1}", "midfield", a, corners[(i + 1) % 4])

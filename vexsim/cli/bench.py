@@ -62,8 +62,10 @@ def cmd_bench(args: argparse.Namespace) -> int:
     if result.cap_ranking():
         print(f"  {result.cap_ranking()}")
     if result.rules:
-        print(f"  motor rules: {result.rules} ({result.total_w:g} W total, "
-              f"{result.drive_w:g} W drive)")
+        print(
+            f"  motor rules: {result.rules} ({result.total_w:g} W total, "
+            f"{result.drive_w:g} W drive)"
+        )
     print(f"  sensor preset: {result.sensor_preset}")
     print(f"  assuming {describe_assumptions(result.assumes)} (not measured on a robot)")
     width = max(len(f"{e['localizer']} / {e['controller']}") for e in result.summary())
@@ -197,6 +199,7 @@ def add_bench(sub) -> None:
         ),
     )
     from vexsim.bridge import cpu
+
     cpu.options(p)
     p.add_argument("scenario", help="scenario YAML file")
     p.add_argument("--rules", choices=RULES, help="override the scenario or robot motor rules")

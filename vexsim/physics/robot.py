@@ -235,7 +235,6 @@ class Robot:
         self.first_derate_s: float | None = None
         self._step_count = 0
 
-
     # --- construction helpers ---------------------------------------------------------
 
     def _motor(self, cartridge: str, gear: float) -> V5Motor:

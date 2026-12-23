@@ -505,10 +505,7 @@ def run_sweep(params: dict, report: Report) -> dict:
             jobs.append((t.index, spec.model_dump(), str(root), executables.get(which)))
         request = {"mode": "measure"} if params.get("measure_cpu") else params.get("cpu")
         with process_pool(workers) as pool:
-            futures = [
-                pool.submit(_run_trial, (*job, sweep.max_seconds, request))
-                for job in jobs
-            ]
+            futures = [pool.submit(_run_trial, (*job, sweep.max_seconds, request)) for job in jobs]
             for done, future in enumerate(as_completed(futures), start=1):
                 outcome = future.result()
                 trial = trials[outcome["index"]]
@@ -534,11 +531,22 @@ def run_sweep(params: dict, report: Report) -> dict:
         _write_csv(folder / "trials.csv", finished)
         _write_steps(folder / "steps.csv", finished)
         from vexsim.bridge.cpu import write_trials
-        cpu = write_trials(folder, [
-            dict(run=r["run"], setting=r["variation"], seed=r["seed"],
-                 error_in=r["final_in"], profile=r.pop("cpu"))
-            for r in finished if "cpu" in r
-        ], **params.get("cpu_limits", {}))
+
+        cpu = write_trials(
+            folder,
+            [
+                dict(
+                    run=r["run"],
+                    setting=r["variation"],
+                    seed=r["seed"],
+                    error_in=r["final_in"],
+                    profile=r.pop("cpu"),
+                )
+                for r in finished
+                if "cpu" in r
+            ],
+            **params.get("cpu_limits", {}),
+        )
         about = results.write_result(
             folder,
             "sweeps",
@@ -596,8 +604,16 @@ def _write_csv(path: Path, rows: list[dict]) -> Path:
             values += [row[k] for k in ("seconds", "mean_in", "max_in", "final_in", "max_deg")]
             values += [row.get("lost"), period.get("seconds"), _late(row.get("autonomous"))]
             values += [period.get("perimeter_gap_in"), period.get("perimeter_clear")]
-            values += [period.get(k) for k in ("awp_perimeter_gap_in", "awp_perimeter_clear",
-                                               "line_crossed", "toggle_contact", "loader_contact")]
+            values += [
+                period.get(k)
+                for k in (
+                    "awp_perimeter_gap_in",
+                    "awp_perimeter_clear",
+                    "line_crossed",
+                    "toggle_contact",
+                    "loader_contact",
+                )
+            ]
             values.append(" | ".join(period.get("contacts", [])))
             values.append(row["error"] or "")
             writer.writerow(_cell(v) for v in values)
@@ -818,14 +834,20 @@ def summary_lines(summary: list[dict]) -> list[str]:
                 f"(the nearest wall {nearest:.2f} in away at the closest)"
             )
         if group.get("awp_checked"):
-            lines.append(f"  clear of the walls at 15 s in {group['awp_perimeter_clear']} of "
-                         f"{group['awp_checked']}")
+            lines.append(
+                f"  clear of the walls at 15 s in {group['awp_perimeter_clear']} of "
+                f"{group['awp_checked']}"
+            )
         if group.get("line_checked"):
-            lines.append(f"  crossed the autonomous line in {group['line_crossed']} of "
-                         f"{group['line_checked']}")
+            lines.append(
+                f"  crossed the autonomous line in {group['line_crossed']} of "
+                f"{group['line_checked']}"
+            )
         if group.get("toggle_contact") or group.get("loader_contact"):
-            lines.append(f"  trials touching toggles {group['toggle_contact']}, "
-                         f"loaders {group['loader_contact']}")
+            lines.append(
+                f"  trials touching toggles {group['toggle_contact']}, "
+                f"loaders {group['loader_contact']}"
+            )
         if group["estimated"]:
             lines.append(
                 f"  the code's position: off by {group['mean_in']['mean']:.2f} in on average, "
