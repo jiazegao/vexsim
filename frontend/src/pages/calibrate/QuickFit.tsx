@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../../api";
 import { calibrationCharts, fitList, parameterGroups, parameterValue, uncertainty, workersOf } from "../../calibration";
 import { FileLink } from "../../components/FileLink";
@@ -92,9 +92,12 @@ export function QuickFit(props: {
       .catch(() => {});
   }, [loadSaved, follow]);
 
+  const planAsked = useRef(0);
   const loadPlan = useCallback(async (write: boolean) => {
+    const mine = ++planAsked.current;
     if (!robot || !project) return;
     const found = await api.routine(robot, project, write).catch((error: Error) => ({ problem: { error: error.message, issues: [] } }));
+    if (mine !== planAsked.current) return; // (another robot or project picked meanwhile: its routine, not this one's)
     if ("problem" in found) {
       setPlan(null);
       setPlanProblem(found.problem);
