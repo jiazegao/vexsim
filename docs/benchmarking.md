@@ -54,7 +54,7 @@ The grid command above runs each of two robots three times. The robot seed fixes
 
 ## Example result: S-curve under a mid-path shove (100 seeds, 600 trials)
 
-The saved charts and table below describe the Phase 18–19 benchmark. The same 600 trials after Phase 24 gave the exported controller 77% success with tracking wheels and 47% on drive encoders, with mean final errors of 1.39 and 2.31 in. The four Python results stayed the same to the displayed precision. See [Phase 24 in the plan](../PLAN.md#20-motion-control-the-way-the-research-measures-it-phases-1824) for the paired sweep and tracking comparisons.
+Made again on 23 December 2026, with [Phase 24](../PLAN.md#20-motion-control-the-way-the-research-measures-it-phases-1824)'s planner and turning limit in the exported motions. Before them the exported RAMSETE took 4.47 s, and succeeded on 8% of the seeds on drive encoders. The four Python combinations haven't changed.
 
 [`examples/scenarios/s_curve.yaml`](../examples/scenarios/s_curve.yaml): follow an S through four waypoints and get shoved sideways (25 N for 0.3 s) at 1.2 s. Each seed varies the robot's true start (σ 0.5 in, 1°; odometry believes it's exactly at the start), the battery charge (60–100%), and the omni roller friction (0.15–0.25). The followers: pure pursuit in Python; vexsim's own RAMSETE as an export runs it (`kind: vexsim_motions`), on the robot's tracking wheels and on its drive's encoders; and the textbook RAMSETE in Python.
 
@@ -62,8 +62,8 @@ The saved charts and table below describe the Phase 18–19 benchmark. The same 
 |---|---|---|---|
 | tracking wheels + IMU / pure pursuit | 76% | 1.39 / 2.86 in | 1.38 / 2.85 in |
 | drive encoders + IMU / pure pursuit | 7% | 4.50 / 7.79 in | 4.65 / 7.96 in |
-| robot code / RAMSETE | 76% | 1.36 / 2.79 in | 1.38 / 2.85 in |
-| robot code / RAMSETE on drive encoders | 8% | 4.31 / 7.47 in | 4.07 / 7.25 in |
+| robot code / RAMSETE | 77% | 1.39 / 2.81 in | 1.39 / 2.84 in |
+| robot code / RAMSETE on drive encoders | 47% | 2.31 / 4.56 in | 2.28 / 4.50 in |
 | tracking wheels + IMU / textbook RAMSETE (Python) | 76% | 1.40 / 2.82 in | 1.38 / 2.85 in |
 | drive encoders + IMU / textbook RAMSETE (Python) | 74% | 1.55 / 3.54 in | 1.58 / 3.53 in |
 
@@ -72,10 +72,11 @@ The saved charts and table below describe the Phase 18–19 benchmark. The same 
 ![Final error against localization error](benchmarks/s_curve_100/charts/where_the_final_error_comes_from.png)
 
 **How to read this**
-- **Drive encoders miss sideways slip.** For pure pursuit on drive encoders, the mean control error was only 0.19 in and the mean localization error was 4.65 in. Adding a horizontal tracking wheel brought the localization error down to 1.38 in. The exported follower showed a similar pattern.
-- **All three tracking-wheel combinations succeeded on 76 seeds.** Compared with pure pursuit, the export gained two successes and lost two (McNemar p = 1). Its paired mean final error changed by −0.03 in (95% CI −0.06 to +0.00 in). It finished sooner (4.47 vs 4.55 s). Only energy failed the regression rules (100.58 vs 71.58 J).
-- **Settling uses the robot's own estimate.** The exported motion slows its plan when behind and corrects its remaining error before braking. All 100 tracking-wheel runs reported `SETTLED` with mean control error 0.14 in. On 24 seeds the true position still missed the 2 in target. See [Phase 18](../PLAN.md#20-motion-control-the-way-the-research-measures-it-phases-1824) for the comparisons against the previous controller and the block tests.
-- **Python RAMSETE** uses the same default gains (b̄ = 2, ζ = 0.7), its own trajectory and wheel velocity control. It corrects its final position after the trajectory ends. With tracking wheels, its mean RMS error against its own timed plan was 2.99 in, compared with 1.63 in for the export. A Python program runs it with `chassis.follow(method="ramsete")`.
+- **Drive encoders miss sideways slip.** For pure pursuit on drive encoders, the mean control error was only 0.19 in and the mean localization error was 4.65 in. Adding a horizontal tracking wheel brought the localization error down to 1.38 in. The exported follower showed the same, less strongly: 2.28 in on drive encoders and 1.39 in on tracking wheels.
+- **All three tracking-wheel combinations succeeded on 76 or 77 seeds.** Compared with pure pursuit, the export gained two successes and lost one (McNemar p = 1), and its mean final error was the same (95% CI of the paired difference −0.05 to +0.05 in). It finished 1.11 s sooner (3.44 vs 4.55 s). Only energy failed the regression rules (90.62 vs 71.58 J).
+- **The export works at its own limits.** Its tracker keeps each side's voltage within 5 V of the motors' back EMF, and under 11.5 V. One of the two held it back in 20% of its steps, mostly at launch and after the shove (`sat_share` 0.20, against 0.05 for the Python RAMSETE and 0.00 for pure pursuit).
+- **Settling uses the robot's own estimate.** The exported motion slows its plan when behind and corrects its remaining error before braking. All 100 tracking-wheel runs reported `SETTLED` with mean control error 0.17 in. On 23 seeds the true position still missed the 2 in target. See [Phase 18](../PLAN.md#20-motion-control-the-way-the-research-measures-it-phases-1824) for the comparisons against the previous controller and the block tests.
+- **Python RAMSETE** uses the same default gains (b̄ = 2, ζ = 0.7), its own trajectory and wheel velocity control. It corrects its final position after the trajectory ends. With tracking wheels, its mean RMS error against its own timed plan was 2.99 in, compared with 1.67 in for the export. A Python program runs it with `chassis.follow(method="ramsete")`.
 - **Nothing reaches 100%** within a strict 2 in tolerance after a shove and a start-placement error. The ~1.4 in floor of tracking-wheel localization comes largely from start placement: 1° of heading error grows to about 1.7 in across this roughly 100 in path.
 
 Full report: [`benchmarks/s_curve_100/report.html`](benchmarks/s_curve_100/report.html). Download it and open it in a browser.
@@ -216,17 +217,17 @@ steps:
 
 | localizer / controller | success (≤ 2 in, 3°) | final error mean / p95 | completion time mean / p95 | localization error mean |
 |---|---|---|---|---|
-| tracking wheels + IMU / Python boomerang | 59% (27 timeouts) | 1.51 / 2.80 in | 3.38 / 6.01 s | 0.93 in |
+| tracking wheels + IMU / Python boomerang | 60% (26 timed out, 1 gave up) | 1.51 / 2.80 in | 3.37 / 6.00 s | 0.93 in |
 | robot code / LemLib moveToPose | **88%** | **1.32 / 2.56 in** | 4.11 / 4.77 s | 0.91 in |
 
-- LemLib took 0.73 s longer on average and never timed out.
+- LemLib took 0.74 s longer on average and never timed out. The boomerang was still correcting at the 6 s limit in 26 trials. In one it gave up settling, though inside the tolerance, which counts as a success.
 - Mean localization error differed by only 0.02 in.
 
 ## Metrics
 | Column | Meaning |
 |---|---|
-| `success` | finished within tolerance (and heading tolerance) before the time limit |
-| `timed_out` | the task reached its time limit or the motion reported a timeout |
+| `success` | finished within tolerance (and heading tolerance) before the time limit. It's judged by where the robot really ended, for every kind of controller alike, whatever the controller said of it |
+| `timed_out` | the trial's time limit cut it off |
 | `final_error_in`, `final_heading_error_deg` | true end pose against the target |
 | `completion_time_s` | when the controller reported done |
 | `settle_time_s` | from when the true pose stayed within tolerance to the end; empty if it never did |
@@ -249,8 +250,9 @@ A controller that says "done" while the robot still rolls, or 3 in from where it
 | `lost` | the estimate was more than 6 in off at some point |
 | `perimeter_gap_in`, `perimeter_clear` | on a field with walls: from the robot's outline to the nearest wall at the end, and whether it was clear of it |
 | `reported` | Python built-ins report `SETTLED`, `TIMEOUT` or `CANCELLED`. Robot code that [reports its motions](cpp.md) supplies its own result. |
+| `gave_up` | by that account the controller ended its motion without arriving, before the time limit: its settling time ran out, it stalled. The trial still succeeds if the robot stopped inside the tolerance |
 | `plan_rms_in` | RMS position error against the time-interpolated reference over its reported span up to completion. Python profiles and RAMSETE supply one. C++ can call `vexsim::report_plan(t, x, y)` with elapsed seconds and field inches. Unavailable without a timed plan. |
-| `sat_share` | fraction of active 10 ms samples where a drive motor was current limited or within 0.01 V of its voltage limit. This measures the simulated motor output. |
+| `sat_share` | fraction of the run's 10 ms steps in which the controller could get no more out of the drive. A side counts when one of its motors is held to its current limit, gets less voltage than it was told, or was told all a command can ask (12 V). In a side with both kinds only its 11 W motors count, since a 5.5 W one is at its 8 V whenever they get more. A controller's own limits count too: a built-in's `max_volts`, and those robot code reports with [`vexsim::report_saturated()`](cpp.md), as vexsim's exported motions do |
 | `awp_perimeter_gap_in`, `awp_perimeter_clear` | wall gap and clearance at exactly 15 s of autonomous. Empty without a sample or walls. |
 | `contacts`, `toggle_contact`, `loader_contact` | what the robot hit, with named Toggle and Loader contacts flagged separately from the walls |
 | `line_crossed` | whether any of the robot's outline entered the opposite half during observation. Empty without an autonomous line. |
@@ -269,7 +271,7 @@ vexsim bench compare docs/benchmarks/s_curve_100 --a "tracking wheels + IMU / pu
 **Pairs, not summaries.** Trials pair by seed: the same seed starts the robot in the same place, with the same battery and the same drawn parameters, so a pair's difference is the change's alone, and pairs resolve far smaller changes than two summaries do. For each metric it prints the pairs' mean difference, B − A, with its 95% interval (Student's t), and the 95th percentile's change. For success: each side's rate with its Wilson 95% interval, and the seeds B gained and lost, with McNemar's exact p.
 
 **The verdict.** B regresses on A unless all of these hold:
-1. no new timeouts;
+1. no new timeouts: trials the time limit cut off, or whose controller gave up;
 2. final error: the mean difference's interval tops out at +0.15 in or less;
 3. final error's p95 is A's + 0.30 in or less;
 4. success is down 5 points at most, with no significant loss (McNemar p < 0.05);
@@ -277,7 +279,7 @@ vexsim bench compare docs/benchmarks/s_curve_100 --a "tracking wheels + IMU / pu
 6. localization error at the end: the interval tops out at +0.10 in or less, and no more trials are lost (an estimate more than 6 in off at some point);
 7. energy is 10% worse at most, and the motors' heat (their peak above the surroundings) 10% and 1 °C worse at most.
 
-It claims an improvement when, besides, final error's interval is wholly below 0, and McNemar's p is under 0.05 (more gained than lost) or success is up 5 points. `--json FILE` writes the comparisons out; `--fail-on-regression` exits with 1 when B regresses, for scripts and CI. Runs that assumed differently (`bench.json`) are compared all the same, and the output says so.
+It claims an improvement when, besides, final error's interval is wholly below 0, and McNemar's p is under 0.05 (more gained than lost) or success is up 5 points. `--json FILE` writes the comparisons out; `--fail-on-regression` exits with 1 when B regresses, for scripts and CI. Runs that assumed differently (`bench.json`) are compared all the same, and the output says so. Results saved before 23 December 2026 counted a controller's own timeout as `timed_out` and never as a success, and missed most saturation: run them again before comparing those.
 
 **In the app.** The *Bench* page's *Compare* (`vexsim ui`, [README section 7](../README.md#7-the-browser-app-vexsim-ui)) does the same for a benchmark run there or one in the folder (a `vexsim bench --out` folder, or `docs/benchmarks/s_curve_100`): A and B, each with its combination (B left as *A's benchmark*: two of A's; two benchmarks with no combination picked: each one they share), and *B trades time for accuracy* for `--trades-time`. It shows the same comparisons, rules and verdict, and *Download JSON* saves what `--json` writes.
 

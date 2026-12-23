@@ -13,7 +13,7 @@ const WORKSPACE = resolve(import.meta.dirname, "../.."); // what the test server
 const S_CURVE = "docs/benchmarks/s_curve_100";
 const PURE_PURSUIT = "tracking wheels + IMU / pure pursuit";
 const RAMSETE = "robot code / RAMSETE";
-const ASSUMING = "Assuming motor.zero_voltage: brake_mode, motor.hold_target: command (not measured on a robot)";
+const ASSUMING = "Assuming motor.zero_voltage: brake_mode, motor.hold_target: command, motor.voltage_cap: none (not measured on a robot)";
 const WORST = "worst_tracking_wheels_imu__pure_pursuit.csv"; // the docs benchmark's worst pure pursuit
 const JOB = 150_000; // ms: a benchmark or a sweep, on a slow machine
 
@@ -84,15 +84,15 @@ test("opens a benchmark run at a terminal, and compares two of its combinations 
   await expect(page.getByTestId("compare-b-combo").locator("option:checked")).toHaveText("RAMSETE (its own localization)");
   await page.getByTestId("compare-run").click();
 
-  // docs/benchmarking.md: RAMSETE ties on success and uses more energy
+  // docs/benchmarking.md: RAMSETE is as close, sooner, and uses more energy
   const compared = page.getByTestId("comparison");
   await expect(compared).toHaveCount(1);
   await expect(compared.getByTestId("compare-verdict")).toHaveText("Regression");
   await expect(compared.locator("dd")).toHaveText([`${PURE_PURSUIT} (${S_CURVE})`, `${RAMSETE} (${S_CURVE})`]);
   const first = compared.getByTestId("compare-metrics").locator("tbody tr").first();
-  await expect(first.locator("td")).toHaveText(["final position error (in)", "1.39", "1.36", "-0.03 [-0.06, +0.00]", "2.86 to 2.79 (-0.08)"]);
+  await expect(first.locator("td")).toHaveText(["final position error (in)", "1.39", "1.39", "+0.00 [-0.05, +0.05]", "2.86 to 2.81 (-0.05)"]);
   await expect(compared.getByTestId("compare-success")).toHaveText(
-    "Success: A 76% [67%, 83%], B 76% [67%, 83%] (Wilson 95%); 2 gained, 2 lost, McNemar p = 1. Timeouts: A 0, B 0.",
+    "Success: A 76% [67%, 83%], B 77% [68%, 84%] (Wilson 95%); 2 gained, 1 lost, McNemar p = 1. Cut off, or gave up: A 0, B 0.",
   );
   expect((await rules(page)).filter((rule) => rule.startsWith("FAILS"))).toEqual(["FAILS energy 10% worse at most"]);
   expect(reads).toEqual([`/api/bench/folder?path=${encodeURIComponent(S_CURVE)}`]); // (Compare took its combinations from the page)
@@ -155,9 +155,7 @@ test("benchmarks a scenario: what it assumed, how its trials ended, its log; kee
 
   const result = page.getByTestId("bench-result");
   await expect(result).toBeVisible({ timeout: JOB });
-  await expect(page.getByTestId("bench-assumes")).toHaveText(
-    "Assuming motor.zero_voltage: brake_mode, motor.hold_target: command, motor.voltage_cap: none (not measured on a robot)",
-  );
+  await expect(page.getByTestId("bench-assumes")).toHaveText(ASSUMING);
   await expect(page.getByTestId("bench-endings")).toContainText("pure pursuit: SETTLED 2");
   await expect(result.getByRole("link", { name: "bench.json", exact: true })).toBeVisible();
   // the job's log, once it's done

@@ -251,7 +251,8 @@ class Period:
 
     def field_result(self) -> dict[str, Any]:
         words = {
-            part for name in self.contacts
+            part
+            for name in self.contacts
             for part in name.casefold().replace("_", " ").replace("-", " ").split()
         }
         gap = self.awp_gap_in
@@ -303,6 +304,7 @@ class MotionLog:
         self.sim = sim
         self.motions: list[Motion] = []
         self.plan: list[tuple[float, float, float]] = []
+        self.saturated = False  # the code said it held its drive back, since last asked
         self.periods: list[Period] = []
         self.version = 0  # goes up whenever a motion or a period starts or ends
         self._open: dict[int, Motion] = {}
@@ -336,13 +338,22 @@ class MotionLog:
 
     # --- what the robot code says ----------------------------------------------------------
 
+    def take_saturated(self) -> bool:
+        """Whether the code said (``vexsim::report_saturated``) that it held its drive to a
+        limit of its own since this was last asked."""
+        said, self.saturated = self.saturated, False
+        return said
+
     def read(self, event: str) -> None:
         """One ``vexsim::motion_started`` or ``motion_ended``, as the robot host passes it
         on: ``start <id> <facing> <x> <y> <theta> <tol in> <tol deg> <name>`` or
-        ``end <id> <end> <result>``. One that doesn't read is left out."""
+        ``end <id> <end> <result>``; ``plan <t> <x> <y>`` (``report_plan``) or ``saturated``
+        (``report_saturated``). One that doesn't read is left out."""
         words = event.split(" ", 8)
         try:
-            if words[0] == "plan" and len(words) == 4:
+            if words[0] == "saturated":
+                self.saturated = True
+            elif words[0] == "plan" and len(words) == 4:
                 t, x, y = map(float, words[1:])
                 if t >= 0 and all(math.isfinite(n) for n in (t, x, y)):
                     if self.plan and t < self.plan[-1][0]:
@@ -410,7 +421,8 @@ class MotionLog:
         if name == "autonomous":
             self.plan.clear()
             lines = [
-                e for e in self.sim.field.elements
+                e
+                for e in self.sim.field.elements
                 if e.type == "autonomous_line" and e.role == "divider"
             ]
             if lines:
@@ -558,8 +570,9 @@ def _across(robot, nx, ny, offset, center=0.0, half=None) -> bool:
     )
 
 
-def awp_thresholds_met(event: str, pin_halves: int, goals_with_two: int,
-                       perimeter_clear: tuple[bool, bool]) -> bool:
+def awp_thresholds_met(
+    event: str, pin_halves: int, goals_with_two: int, perimeter_clear: tuple[bool, bool]
+) -> bool:
     """The event-dependent totals in PLAN.md. Callers supply both alliance robots."""
     thresholds = {"standard": (6, 2), "worlds_qualifier": (7, 3)}
     if event not in thresholds:

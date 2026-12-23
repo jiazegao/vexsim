@@ -531,7 +531,9 @@ def test_one_trial_of_the_exported_motions(in_cache):
     assert (row["localizer"], row["controller"]) == ("robot code", "RAMSETE")
     assert row["reported"] == "SETTLED"
     assert 0 < row["plan_rms_in"] < 5
-    assert 0 <= row["sat_share"] < 0.01
+    # its own limits hold it back at launch and after the shove (its +-5 V about the motors' back
+    # EMF), though no motor reaches one: it says so itself (vexsim::report_saturated)
+    assert 0.1 < row["sat_share"] < 0.4
     assert row["exit_speed_in_s"] < 2.0 and row["control_error_in"] <= 0.5
     assert row["final_error_in"] == pytest.approx(1.42, abs=0.25)
     assert row["completion_time_s"] == pytest.approx(3.35, abs=0.03)
@@ -549,3 +551,13 @@ def test_one_trial_of_the_exported_motions(in_cache):
         assert trial["control_error_in"] <= 0.5 and trial["exit_speed_in_s"] < 2
         if start_s == 3.0:
             assert trial["completion_time_s"] > row["completion_time_s"]
+
+    # Cut off by the time limit, it's timed out, as a Python controller is: it was counted as
+    # finished 2 ms before the limit, and as a success where it happened to be close enough.
+    for limit_s in (2.0, 3.3):
+        cut = run_trial(
+            scenario(time_limit_s=limit_s), 0, "robot code", ctrl,
+            executable=result.executables["RAMSETE"],
+        ).metrics  # fmt: skip
+        assert cut.timed_out and not cut.success and not cut.gave_up
+        assert cut.reported == "still going" and cut.completion_time_s == limit_s

@@ -832,7 +832,7 @@ The first three each have *Save picture*, their charts as one PNG under the titl
 - *Check the compiler* runs `vexsim doctor` on the g++ in *Compiler* under *Toolchain*, saved or not (`--cxx`; with none there, the one builds use): whether PROS projects build and run here, and which [physics step](#the-physics-step-python-or-compiled) the simulator takes. The app builds the compiled step as it starts, so the first run doesn't wait for it.
 - *Toolchain* holds this computer's settings, the same for every folder vexsim opens: *Compiler*, *LemLib source*, *LemLib version*, *Physics step* (automatic, Python, compiled, or check: both, compared at every step, which is several times slower and only for finding where the two differ) and *PROS CLI* (for *Over USB…*). Each is the environment variable shown beside it ([section 1](#1-install)), kept in `preferences.json` in vexsim's own folder (`%LOCALAPPDATA%\vexsim` on Windows, `~/.cache/vexsim` elsewhere; `VEXSIM_USER_DIR` moves it). *Save* checks each one (a program must be there to run, a LemLib source must be a LemLib checkout, a version must read as one) and saves none while one is wrong, saying why; *Revert* goes back to what's saved. Once saved, every build, job and run the app starts uses them (one already going keeps what it had); the commands at a terminal read only the variables. Another `vexsim ui` already open takes them up when it starts again, or when its *Build* page is first opened: the page reads them then, not each time you go back to it (reloading it reads them again). A variable set before vexsim started wins: its box shows its value and *set by* the variable, and can't be changed here. A program or folder saved for it that has gone since doesn't stop the others being saved.
 
-**Guide** is vexsim's own documents, to read without leaving the app: this guide, [the calibration guide](docs/calibration_guide.md), and the rest of `docs/` (programming, PROS projects, conventions, the models, benchmarking). The documents are listed on the left, with the sections of the one you're reading; their text, tables, code and pictures are on the right. Links between the documents go from one to the next in the app, each heading has an address (point at it and click its `#`), and Back returns to where you were reading. They're read from the files beside vexsim, so they're the ones for the version you have, and they work offline; a copy of vexsim installed without them (not from a clone) lists them as links to the repository's pages instead.
+**Guide** is vexsim's own documents, to read without leaving the app: this guide, [the calibration guide](docs/calibration_guide.md), and the rest of `docs/` (programming, PROS projects, conventions, the models and the sensors' presets, this season's rules and field, calibration, benchmarking, FBLib, replaying real logs). The documents are listed on the left, with the sections of the one you're reading; their text, tables, code and pictures are on the right. Links between the documents go from one to the next in the app, each heading has an address (point at it and click its `#`), and Back returns to where you were reading. They're read from the files beside vexsim, so they're the ones for the version you have, and they work offline; a copy of vexsim installed without them (not from a clone) lists them as links to the repository's pages instead.
 
 **vexsim's menu** (⋯, at the end of the top row) has what needed a terminal:
 - *Open folder…* opens another folder in place of this one, in this page (it loads again from its start, on the same server with the same key). It offers the folders vexsim was started on (from a terminal, a shortcut, VS Code or its window), and those inside this one that vexsim opens as folders of their own: a PROS project with robots, fields, scenarios or saved runs of its own (FBLib's checkout, say), or a folder with its own `.vexsim`. There's no path to type: a folder it doesn't offer (a plain folder, or a PROS project with nothing of vexsim's) is opened once from outside, `vexsim ui FOLDER`, a shortcut or VS Code, and it's offered from then on. It opens nothing while a run or a job is going, or an editor has changes not saved, and says which (*save it or close it first*). Another tab still on the folder left says so at its next request, with *Load it*, and does nothing to the new one. It isn't in VS Code's panel, which is its folder's: there, *Open in vexsim* on a folder in the Explorer opens it in a panel of its own.
@@ -900,10 +900,10 @@ A program can draw on the field in the browser app ([section 7](#7-the-browser-a
 ```python
 bot.draw.clear("plan")
 for x, y in waypoints:
-    bot.draw.point("plan", x, y, size=5)        # a dot, 5 pixels across at any zoom
+    bot.draw.point("plan", x, y, size=5)  # a dot, 5 pixels across at any zoom
 bot.draw.line("plan", 0, 0, 24, 24, color="orange")
-bot.draw.circle("plan", 24, 24, 3)               # inches
-bot.draw.ellipse("plan", 24, 24, 4, 2, 30)       # half-widths along x and y, then turned 30 degrees
+bot.draw.circle("plan", 24, 24, 3)  # inches
+bot.draw.ellipse("plan", 24, 24, 4, 2, 30)  # half-widths along x and y, then turned 30 degrees
 bot.draw.pose("plan", 24, 24, 90, color="blue")  # a dot with a heading tick
 bot.draw.text("plan", 26, 26, "target")
 ```
@@ -966,9 +966,9 @@ There are also `chassis.tank(l, r)` and `chassis.arcade(throttle, turn)` (-127..
 
 **Each motion is reported to the run,** as robot code's are: `vexsim run --headless` and the app's *Motions* tab list it with its target as you wrote it, how it ended (custom controllers use `done`, `timeout` or `cancelled`), how far the robot really was from the target, and how far the chassis thought it was ([section 6](#6-running-a-simulation-vexsim-run)). A `drive` aims for the point that far along the heading it started on; `chassis.run` with your own controller is listed under the `name=` you give it (its class's, if none) and against the `target=` you give it (a `vexsim.runtime.motions.Target`; none, and its end isn't measured). A program that drives the motors itself reports its own motion:
 ```python
-number = bot.motion_started("my turn", heading=90, tolerance_deg=2)   # or x=, y= for a point
+number = bot.motion_started("my turn", heading=90, tolerance_deg=2)  # or x=, y= for a point
 ...
-bot.motion_ended(number, "done")              # or (number, "timeout", "gave up")
+bot.motion_ended(number, "done")  # or (number, "timeout", "gave up")
 ```
 
 **Why the defaults are what they are** (measured on the full-omni example; `tests/test_control.py`): turning gets priority over forward speed, because a full-omni robot driving hard while turning slides out of the curve. Boomerang defaults to 9 V, because at 12 V it reaches the heading but ends 5–9 in to the side. RAMSETE trajectories are planned at 40 in/s² of sideways acceleration (about half the rollers' grip), since RAMSETE assumes wheels never slide. Turns add 1.5 V of static-friction feedforward, without which a P-only turn stalls about 7° short.
@@ -1328,17 +1328,18 @@ A benchmark runs one task many times (seeds) for every combination of the locali
 vexsim bench examples/scenarios/s_curve.yaml --seeds 100
 ```
 ```
-S-curve under a mid-path shove: 600 trials in 17 s
-  assuming motor.zero_voltage: brake_mode, motor.hold_target: command (not measured on a robot)
+S-curve under a mid-path shove: 600 trials in 14 s
+  sensor preset: default (legacy)
+  assuming motor.zero_voltage: brake_mode, motor.hold_target: command, motor.voltage_cap: none (not measured on a robot)
   localizer / controller                             success  final error mean/p95  loc error mean/p95
   tracking wheels + IMU / pure pursuit                   76%     1.39 /  2.86 in      1.38 /  2.85 in
   drive encoders + IMU / pure pursuit                     7%     4.50 /  7.79 in      4.65 /  7.96 in
-  robot code / RAMSETE                                   76%     1.36 /  2.79 in      1.38 /  2.85 in
-  robot code / RAMSETE on drive encoders                  8%     4.31 /  7.47 in      4.07 /  7.25 in
+  robot code / RAMSETE                                   77%     1.39 /  2.81 in      1.39 /  2.84 in
+  robot code / RAMSETE on drive encoders                 47%     2.31 /  4.56 in      2.28 /  4.50 in
   tracking wheels + IMU / textbook RAMSETE (Python)      76%     1.40 /  2.82 in      1.38 /  2.85 in
   drive encoders + IMU / textbook RAMSETE (Python)       74%     1.55 /  3.54 in      1.58 /  3.53 in
 ```
-`RAMSETE` is vexsim's own motions as an export runs them (`kind: vexsim_motions`, below); `textbook RAMSETE (Python)` is what a Python program's `chassis.follow(method="ramsete")` runs. The second line says what the trials assumed of what nobody has measured on a robot ([docs/models.md](docs/models.md#firmware-behavior-modeled)).
+`RAMSETE` is vexsim's own motions as an export runs them (`kind: vexsim_motions`, below); `textbook RAMSETE (Python)` is what a Python program's `chassis.follow(method="ramsete")` runs. The lines above the table say which [sensor preset](docs/sensor-presets.md) the trials used, and what they assumed of what nobody has measured on a robot ([docs/models.md](docs/models.md#firmware-behavior-modeled)).
 
 For repeated runs on the same simulated robots, try `vexsim bench examples/scenarios/robot_consistency.yaml`. The example crosses ten robot seeds with ten run seeds. Use `--robot-seeds 0,1 --run-seeds 10,11,12` for a smaller grid.
 
@@ -1443,8 +1444,9 @@ The project is built once, and each trial runs its `initialize()` and `autonomou
 ### Metrics
 | Column | Meaning |
 |---|---|
-| `success` | finished within tolerance (and heading tolerance) before the time limit |
-| `timed_out` | the task reached its time limit or the motion reported a timeout |
+| `success` | finished within tolerance (and heading tolerance) before the time limit, whatever the controller said of it |
+| `timed_out` | the trial's time limit cut it off |
+| `gave_up` | the controller ended its motion without arriving, by its own account: a timeout of its own, a stall |
 | `final_error_in`, `final_heading_error_deg` | the true end pose against the target |
 | `completion_time_s`, `settle_time_s` | when the controller reported done; how long the true pose had been within tolerance |
 | `overshoot_in` | point tasks: the furthest past the target along the approach |
@@ -1458,7 +1460,7 @@ The project is built once, and each trial runs its `initialize()` and `autonomou
 | `perimeter_gap_in`, `perimeter_clear` | on a field with walls: the robot's outline to the nearest wall at the end, and whether it was clear |
 | `reported` | Python built-ins report `SETTLED`, `TIMEOUT` or `CANCELLED`. Robot code supplies its own result when it reports a motion. |
 | `plan_rms_in` | RMS position error against the controller's timed reference, when available |
-| `sat_share` | fraction of active samples with at least one drive motor at its current or voltage limit |
+| `sat_share` | fraction of the run's 10 ms steps in which the drive had no more to give, or the controller was at a limit of its own ([how it's counted](docs/benchmarking.md#how-a-trial-ended)) |
 | `awp_perimeter_gap_in`, `awp_perimeter_clear` | wall gap and clearance at 15.000 s of autonomous. Use `check_awp: true` to observe this even for a short benchmark. |
 | `contacts`, `toggle_contact`, `loader_contact` | what the robot hit, including named toggles and loaders |
 | `line_crossed` | whether the outline crossed an `autonomous_line` in the field configuration, empty without one |
@@ -1852,7 +1854,7 @@ vexsim/
 | Folder | What it holds |
 |---|---|
 | `examples/` | robot and field configs, Python and C++ programs, inputs, scenarios, scripts ([the table above](#the-example-files)) |
-| `docs/` | deep dives: [models.md](docs/models.md) (every parameter's source, measurement experiments), [conventions.md](docs/conventions.md), [programming.md](docs/programming.md), [cpp.md](docs/cpp.md), [benchmarking.md](docs/benchmarking.md) (a worked 100-seed example), [calibration.md](docs/calibration.md), [calibration_guide.md](docs/calibration_guide.md) (calibrating, step by step, for students), [fblib.md](docs/fblib.md) (a library with its own motions and localization, measured and tuned in vexsim); images and an example report |
+| `docs/` | deep dives: [models.md](docs/models.md) (every parameter's source, measurement experiments), [conventions.md](docs/conventions.md), [programming.md](docs/programming.md), [cpp.md](docs/cpp.md), [benchmarking.md](docs/benchmarking.md) (a worked 100-seed example), [calibration.md](docs/calibration.md), [calibration_guide.md](docs/calibration_guide.md) (calibrating, step by step, for students), [fblib.md](docs/fblib.md) (a library with its own motions and localization, measured and tuned in vexsim), [sensor-presets.md](docs/sensor-presets.md), [override.md](docs/override.md) (this season's motor limits and field), [hardware.md](docs/hardware.md) (motor timing and heat, and the tests that measure them), [mcl-replay.md](docs/mcl-replay.md) (real robots' logs, replayed); images and an example report |
 | `frontend/` | the browser app's source (React and TypeScript, the field drawn on a canvas), its unit tests (`tests/`, Vitest) and its end-to-end tests (`e2e/`, Playwright). `src/App.tsx` is the shell (the header, the workspace list, the page on show); what each feature keeps is a hook in `src/app/` (`useWorkspace`, `useRunForm`, `useRuns`, `useRealLog`, `useEditors`, `useAddress`, `useKeys`), beside the Simulate page (`SimulatePage.tsx`); the other pages are in `src/pages/`, and what they're made of in `src/components/` |
 | `tests/` | the test suite, including a C++ test project for the bridge (`tests/cpp/bridge_test`) |
 | `PLAN.md` | the design plan and the phase history |

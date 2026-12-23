@@ -5,6 +5,7 @@ import {
   comboName,
   compareRequest,
   comparisonsJson,
+  cutShort,
   endingNotes,
   finalError,
   intervalText,
@@ -43,6 +44,15 @@ describe("how a benchmark's trials ended", () => {
 
   it("says nothing when nothing stands out, or the result was kept before it was measured", () => {
     expect(endingNotes([entry("a", "b"), entry("a", "c", { moving: 0, reported: {} })])).toEqual([]);
+  });
+});
+
+describe("the trials that were cut short", () => {
+  it("tells the time limit's from the controller's own giving up", () => {
+    expect(cutShort(entry("a", "b", { timeouts: 2, gave_up: 12 }))).toBe(" (2 timed out, 12 gave up)");
+    expect(cutShort(entry("a", "b", { gave_up: 1 }))).toBe(" (1 gave up)");
+    // none, or a result kept before they were told apart
+    expect([entry("a", "b", { gave_up: 0 }), entry("a", "b"), undefined].map(cutShort)).toEqual(["", "", ""]);
   });
 });
 

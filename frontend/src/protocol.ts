@@ -1798,6 +1798,7 @@ export interface BenchSummary {
   trials: number;
   success_rate: number | null;
   timeouts: number;
+  gave_up?: number;
   stats: Record<string, Stats | null>;
   awp_checked?: number;
   awp_perimeter_clear?: number;

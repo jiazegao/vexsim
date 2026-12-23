@@ -253,7 +253,8 @@ class BenchSummary(_Message):
     controller: str
     trials: int
     success_rate: float | None
-    timeouts: int
+    timeouts: int  # the time limit cut them off
+    gave_up: int = 0  # they ended without arriving, by the controller's own account
     stats: dict[str, Stats | None]  # by metric key; None when no trial has a value
     # how its trials ended (results kept before these were measured have none)
     awp_checked: int = 0

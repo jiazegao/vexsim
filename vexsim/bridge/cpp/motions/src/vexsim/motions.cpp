@@ -211,6 +211,8 @@ MotionResult Motions::follow(const Trajectory& plan, int timeout, bool settling,
 	const double half = d.trackWidth / 2;
 	const double kV = drive.kV > 0 ? drive.kV : 12 / top_speed(d);
 	const double kP = drive.kP > 0 ? drive.kP : 4 * kV;
+	// Whether a limit of the tracker's own held a side back on this tick (vexsim counts it)
+	[[maybe_unused]] bool clipped = false;
 	// A side's volts: the model, for its wheels at v (in/s) speeding up at a (in/s^2) while the
 	// robot turns at w (rad/s, `side` -1 left, 1 right), and how far its wheels are behind
 	auto volts = [&](double v, double a, double w, double side, double now) {
@@ -221,7 +223,9 @@ MotionResult Motions::follow(const Trajectory& plan, int timeout, bool settling,
 		// the voltage across the winding relative to estimated back EMF.
 		if (!std::isfinite(now)) return request;
 		const double emf = kV * now;
-		return std::clamp(request, emf - 5.0, emf + 5.0);
+		const double held = std::clamp(request, emf - 5.0, emf + 5.0);
+		if (held != request) clipped = true;
+		return held;
 	};
 	const double width = d.trackWidth * M_PER_IN;
 	const double beta = std::isfinite(b) ? b : (std::isfinite(gain) ? gain : bBar) / (width * width);
@@ -357,6 +361,7 @@ MotionResult Motions::follow(const Trajectory& plan, int timeout, bool settling,
 			if (std::fabs(v * w) > lateralLimit) v = std::copysign(lateralLimit / std::fabs(w), v);
 		}
 		demand = v;
+		clipped = false;
 		double left = volts(v - w * half, a - alpha * half, w, -1, wheel_speed(*d.leftMotors, d));
 		double right = volts(v + w * half, a + alpha * half, w, 1, wheel_speed(*d.rightMotors, d));
 		const double biggest = std::max(std::fabs(left), std::fabs(right));
@@ -364,7 +369,11 @@ MotionResult Motions::follow(const Trajectory& plan, int timeout, bool settling,
 		if (biggest > outputLimit) {
 			left *= outputLimit / biggest;
 			right *= outputLimit / biggest;
+			clipped = true;
 		}
+#ifdef VEXSIM
+		if (clipped) vexsim::report_saturated();
+#endif
 		d.leftMotors->move_voltage(static_cast<std::int32_t>(std::lround(left * 1000)));
 		d.rightMotors->move_voltage(static_cast<std::int32_t>(std::lround(right * 1000)));
 		pros::Task::delay_until(&previous, 10);

@@ -1,7 +1,7 @@
 import { CpuBudget } from "../components/CpuBudget";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
-import { comboLabel, ecdfCharts, endingNotes, finalError, meanP95, optionsText, percent, stillPicked, summaryOf, xUnitOf } from "../bench";
+import { comboLabel, cutShort, ecdfCharts, endingNotes, finalError, meanP95, optionsText, percent, stillPicked, summaryOf, xUnitOf } from "../bench";
 import { FileLink } from "../components/FileLink";
 import { JobLog, JobStatus, ProblemBox, ResultList } from "../components/JobPanel";
 import { LineChart } from "../components/LineChart";
@@ -390,7 +390,7 @@ function BenchView(props: { result: BenchResult; onWorstCase: WatchWorstCase }) 
                 </td>
                 <td className="num">
                   {percent(s?.success_rate)}
-                  {s && s.timeouts > 0 ? <span className="muted small"> ({s.timeouts} timed out)</span> : null}
+                  {cutShort(s) ? <span className="muted small">{cutShort(s)}</span> : null}
                 </td>
                 <td className="num">{meanP95(s?.stats[final.key])}</td>
                 <td className="num">{meanP95(s?.stats.loc_error_final_in)}</td>

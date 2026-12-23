@@ -92,6 +92,13 @@ export function summaryOf(result: BenchResult, c: Combination): BenchSummary | u
   return result.summary.find((s) => s.localizer === c.localizer && s.controller === c.controller);
 }
 
+/** Beside a combination's success: how many of its trials the time limit cut off, and in how many
+ * the controller gave up by its own account ("" when neither happened). */
+export function cutShort(s: BenchSummary | undefined): string {
+  const parts = [s?.timeouts ? `${s.timeouts} timed out` : "", s?.gave_up ? `${s.gave_up} gave up` : ""].filter(Boolean);
+  return parts.length ? ` (${parts.join(", ")})` : "";
+}
+
 /** What stands out in how a benchmark's trials ended, a line for each kind, as vexsim bench's
  * notes say it: the combinations whose controller reported done while the robot still moved,
  * whose estimate lost the robot, or that left it touching a wall; and, where the robot code

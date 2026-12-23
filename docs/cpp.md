@@ -194,6 +194,7 @@ vexsim::motion_ended(id, "settled", vexsim::MotionEnd::settled);
 - **`id`** is any number that is new for each motion. **The name** and **the result** are the code's own words, shown as they are.
 - **`MotionEnd`** says which kind of end it was: `settled` (arrived and stopped), `passed` (reached its target without stopping, chained into the next) or `gave_up` (a timeout, a stall, a cancel, stopped short).
 - For a timed path, call `vexsim::report_plan(t, x, y)` in the follower's update loop inside `#ifdef VEXSIM`. Use elapsed seconds since the benchmark motion started and the current reference in field inches. If the follower slows the plan, report the slowed reference at the actual elapsed time. The bench interpolates between samples to compute [`plan_rms_in`](benchmarking.md#how-a-trial-ended).
+- If your code holds its drive to a limit of its own, below what its control law asked for, call `vexsim::report_saturated()` in that update, inside `#ifdef VEXSIM` too. The bench counts it in [`sat_share`](benchmarking.md#how-a-trial-ended).
 - A report costs no simulated time, and without it nothing changes.
 
 `vexsim run --headless` then lists the motions (`--motions FILE` writes them as JSON), and `vexsim sweep` sums each one up over many runs:

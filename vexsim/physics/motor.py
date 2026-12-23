@@ -413,6 +413,20 @@ class V5Motor:
         return self._mode
 
     @property
+    def at_limit(self) -> bool:
+        """Whether it was giving all it can: held to its current limit, told as much as a
+        voltage command can ask (12 V), or getting every volt there is for it (the battery's, or
+        a 5.5W motor's 8) or less than it was told (its voltage cap)."""
+        if self.current_limited:
+            return True
+        given = abs(self.voltage) + 0.01
+        if self._mode is ControlMode.VOLTAGE:
+            told = abs(self._voltage_cmd)
+            return told >= self.spec.max_command_v - 0.01 or given < told
+        top = min(self.supply.bus_voltage, self.spec.max_drive_v)
+        return top > 0 and given >= top
+
+    @property
     def requested(self) -> tuple[ControlMode, float]:
         """Most recent request, including commands still travelling to the motor."""
         if self._commands:

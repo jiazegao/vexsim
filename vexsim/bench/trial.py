@@ -34,7 +34,9 @@ from vexsim.config.loader import load_field, load_robot
 from vexsim.config.robot import RobotConfig
 from vexsim.core.rng import RngStreams
 from vexsim.devices.devices import ImuDevice, RotationDevice
+from vexsim.physics.motor import ControlMode
 from vexsim.physics.world import PRIORITY_RECORD
+from vexsim.runtime.motions import GAVE_UP, SETTLED
 from vexsim.runtime.simulation import Simulation
 
 ROBOT_CODE = "robot code"  # the localizer of a PROS-project controller: its own
@@ -210,8 +212,11 @@ class TrialResult:
             **self.metrics.as_dict(),
             "battery_soc": self.battery_soc,
             "derated_s": self.derated_s,
-            **({"field_placement": json.dumps(self.placement, separators=(",", ":"))}
-               if self.placement else {}),
+            **(
+                {"field_placement": json.dumps(self.placement, separators=(",", ":"))}
+                if self.placement
+                else {}
+            ),
             "true_start_x": self.true_start[0],
             "true_start_y": self.true_start[1],
             "true_start_heading": self.true_start[2],
@@ -281,15 +286,32 @@ def encode_task(task, start: Pose, time_limit_s: float, options: dict[str, Any])
     return ";".join(fields)
 
 
-def _saturated(sim: Simulation) -> bool:
-    """Share of active samples with a drive motor at its voltage or current limit."""
-    bus = sim.robot.power.bus_voltage
-    return any(
-        motor.current_limited
-        or (bus > 0 and abs(motor.voltage) >= min(bus, motor.spec.max_drive_v) - 0.01)
-        for group in sim.robot.groups
-        for _, _, motor in group.motors
-    )
+def _saturated(sim: Simulation, max_volts: float | None = None) -> bool:
+    """Whether the drive had no more to give in the last 10 ms: a side's motors at their limit
+    (``V5Motor.at_limit``), the controller at a limit of its own (``max_volts``, a built-in's), or
+    robot code that said so (``vexsim::report_saturated``). In a side with both kinds its 11 W
+    motors decide: a 5.5 W one is at its 8 V whenever they get more."""
+    held_back = sim.motions.take_saturated()
+    for group in sim.robot.groups:
+        motors = [motor for _, _, motor in group.motors]
+        for motor in [m for m in motors if m.cartridge != "5.5w"] or motors:
+            mode, told = motor.requested
+            if motor.at_limit or (
+                max_volts is not None
+                and mode is ControlMode.VOLTAGE
+                and abs(told) >= max_volts - 0.01
+            ):
+                return True
+    return held_back
+
+
+def _last_motion(sim: Simulation) -> tuple[str, str | None]:
+    """How the controller says its motion ended, if it reports its motions: the last one's
+    word (or "still going"), and what kind of end that is (SETTLED, PASSED or GAVE_UP)."""
+    motions = sim.motions.motions
+    if not motions:
+        return "", None
+    return motions[-1].result or "still going", motions[-1].end
 
 
 def _field_result(sim: Simulation) -> dict:
@@ -336,9 +358,9 @@ def run_trial(
     localizer = make_localizer(localizer_ref, config, loaded.base_dir)
     geometry = ChassisGeometry.from_config(config)
     ctrl = make_controller(controller, s.task, geometry, loaded.base_dir)
+    max_volts = getattr(ctrl, "max_volts", None)  # (a built-in's own limit, below the motors')
     state: dict[str, Any] = {
         "done_at": None,
-        "timed_out": False,
         "energy": 0.0,
         "peak": 0.0,
         "walls": 0,
@@ -368,15 +390,12 @@ def run_trial(
                     est.x,
                     est.y,
                     est.heading,
-                    _saturated(sim),
+                    _saturated(sim, max_volts),
                 )
             )
 
         handle = world.every(10, sample, priority=PRIORITY_RECORD)
         yield from bot.chassis.run(ctrl, timeout_ms=s.time_limit_s * 1000.0)
-        state["timed_out"] = not ctrl.done() or (
-            isinstance(ctrl, Arrival) and ctrl.result == "TIMEOUT"
-        )
         state["done_at"] = world.time - t0
         remaining = s.settle_window_s
         while remaining > 1e-9:
@@ -408,6 +427,9 @@ def run_trial(
         raise RuntimeError(f"seed {seed}: trial did not finish")
 
     data = np.array(samples)
+    reported, end = _last_motion(sim)
+    # chassis.run stops it at the limit; a controller that arrives on the last tick has arrived
+    timed_out = end != SETTLED and state["done_at"] >= s.time_limit_s - 1e-6
     gap, hits = _gap(sim), state["walls"] + sim.robot.wall_hits
     if s.observes_awp:
         sim.motions.observe_awp(math.inf)
@@ -416,9 +438,10 @@ def run_trial(
         data[:, 0],
         data[:, 1:4],
         data[:, 4:7],
-        completion_time_s=state["done_at"],
-        timed_out=state["timed_out"],
-        reported=ctrl.result if isinstance(ctrl, Arrival) else "",
+        completion_time_s=s.time_limit_s if timed_out else state["done_at"],
+        timed_out=timed_out,
+        reported=reported if isinstance(ctrl, Arrival) else "",
+        gave_up=end == GAVE_UP and not timed_out,
         energy_j=state["energy"],
         peak_motor_temp_c=state["peak"],
         plan=sim.motions.plan,
@@ -506,7 +529,11 @@ def _run_pros_trial(
     try:
         if not sim.run_until_finished(s.time_limit_s + 30.0):
             raise RuntimeError(f"seed {seed}: trial did not finish")
-        done_at = sim.world.time - state["t0"]
+        # The period's own word for whether the limit ended it. (The clock can't tell: its
+        # first sample comes up to 10 ms after the code starts.)
+        period = sim.motions.autonomous
+        timed_out = period is not None and period.cut
+        done_at = s.time_limit_s if timed_out else sim.world.time - state["t0"]
         sim.run_for(s.settle_window_s)
         handle.cancel()
         gap = _gap(sim)
@@ -517,11 +544,7 @@ def _run_pros_trial(
         sim.close()
 
     data = np.array(samples)
-    reported = _reported(sim)
-    # The motion's settle budget can expire before the scenario's overall deadline.
-    timed_out = done_at >= s.time_limit_s - 1e-6 or (
-        controller.kind == MOTIONS_KIND and reported == "TIMEOUT"
-    )
+    reported, end = _last_motion(sim)
     metrics = score(
         s.task,
         data[:, 0],
@@ -537,6 +560,7 @@ def _run_pros_trial(
         wall_contacts=hits,
         perimeter_gap_in=gap,
         reported=reported,
+        gave_up=end == GAVE_UP and not timed_out,
     )
     true_start = setup.true_start
     return TrialResult(
@@ -564,15 +588,6 @@ def _gap(sim: Simulation) -> float:
 
     gap = perimeter_gap_in(sim)
     return math.nan if gap is None else gap
-
-
-def _reported(sim: Simulation) -> str:
-    """How the robot code says its motion ended (vexsim::motion_ended), if it reports its
-    motions: the last one's word, or "still going"."""
-    motions = sim.motions.motions
-    if not motions:
-        return ""
-    return motions[-1].result or "still going"
 
 
 def _schedule_disturbances(sim: Simulation, disturbances) -> None:

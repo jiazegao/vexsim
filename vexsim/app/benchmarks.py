@@ -222,7 +222,7 @@ def _summary(summary: list[dict]) -> list[dict]:
 
     return [
         {
-            **{k: e[k] for k in ("localizer", "controller", "trials", "timeouts")},
+            **{k: e[k] for k in ("localizer", "controller", "trials", "timeouts", "gave_up")},
             **{
                 k: e[k]
                 for k in (

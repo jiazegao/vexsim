@@ -1,6 +1,6 @@
 # VEX V5 Mechanics Simulator — Plan
 
-**Status:** v1.3, updated 2026-12-23. The [calibration and selector follow-up](#28-calibration-sweep-and-selector-reliability) closes the six-bar test failures and the simulated sweep discrepancy. Phases 1–19 and 25–31 are done, with the exceptions listed under 25. The [motion-control backlog](#20-motion-control-the-way-the-research-measures-it-phases-1824) has software and simulation checks through Phase 24. The Phase 22 results qualify the square’s directional error. Physical measurements remain open, including the V5 Brain reference (20.2 and T9) and the field survey (T10). Phase 24 passed its simulation checks. The LTV timing is an uncalibrated estimate. Phase 30 is the team's six-bar program in the tuning tools ([section 26](#26-the-teams-six-bar-program-in-the-tuning-tools-phase-30)). Phase 31, the game's field as it is and what FBLib's MCL does on it ([section 27](#27-the-games-field-as-it-is-and-what-mcl-does-on-it-phase-31)), is done: FBLib's pull requests #5 and #6 were merged on 12/10, and the examples were cut down to team 1239E's six-bar on FBLib (31.7).
+**Status:** v1.3, updated 2026-12-23. The [calibration and selector follow-up](#28-calibration-sweep-and-selector-reliability) closes the six-bar test failures and the simulated sweep discrepancy. Phases 1–19 and 25–31 are done, with the exceptions listed under 25. The [motion-control backlog](#20-motion-control-the-way-the-research-measures-it-phases-1824) has software and simulation checks through Phase 24. [Section 29](#29-one-meaning-of-success-and-phases-1825-made-ready-to-commit) judges every controller's trials alike, which leaves 24.1's saturation mark unmet. The Phase 22 results qualify the square’s directional error. Physical measurements remain open, including the V5 Brain reference (20.2 and T9) and the field survey (T10). Phase 24 passed its simulation checks. The LTV timing is an uncalibrated estimate. Phase 30 is the team's six-bar program in the tuning tools ([section 26](#26-the-teams-six-bar-program-in-the-tuning-tools-phase-30)). Phase 31, the game's field as it is and what FBLib's MCL does on it ([section 27](#27-the-games-field-as-it-is-and-what-mcl-does-on-it-phase-31)), is done: FBLib's pull requests #5 and #6 were merged on 12/10, and the examples were cut down to team 1239E's six-bar on FBLib (31.7).
 
 **v1.1:** Phase 7 runs robot code in a separate host process over pipes instead of a DLL loaded with `ctypes`, and compiles with g++ directly instead of CMake and Ninja. Sections 0, 2, 3 and 7 are updated.
 
@@ -371,7 +371,7 @@ Python algorithms use the same device and port model as C++. A C++ algorithm run
 | 22.4 | **[done]** GPS at speed and near walls, field strip | No fixes without codes or below 13.5 in. Noise increases near walls, at speed and when turning |
 | 23.1 | **[done]** Override and Pinnacle motor profiles and a 55 W reference robot | The 99 W example with a 66 W drive gives two errors and `full_omni_6m` one. Both historical 1239E robots and the holonomic examples pass. The current CAD files exceed the Override total. |
 | 23.2 | **[done]** The Override field: its elements, lines and offsets, and the GPS strip | It validates; per-seed offsets logged and within 1 in; with no strip, GPS never fixes |
-| 24.1 | **[done]** Plans the motors can follow at every speed | No planned state needs more than the planning voltage; under 1% of S5's ticks saturate, its final error no worse |
+| 24.1 | **[done, but for saturation: 20% of S5's ticks](#29-one-meaning-of-success-and-phases-1825-made-ready-to-commit)** Plans the motors can follow at every speed | No planned state needs more than the planning voltage; under 1% of S5's ticks saturate, its final error no worse |
 | 24.2 | **[done]** The turning limit, fitted and swept | S5 10% faster or more at equal final error, its paired table documented |
 | 24.3 | **[done]** Chaining: entry and exit speeds | Two chained S-curve halves 0.3 s faster than unchained at equal final error |
 | 24.4 | **[done]** The feedforward fit | kA within 10% and kV within 3% from a made-up log |
@@ -1437,13 +1437,15 @@ The [55 W tank](examples/robots/override_tank_55w.yaml) mixes four 11 W and two 
 
 `bench compare` flagged regressions in all six S-curve combinations, including those using drive encoders. With tracking wheels, pure pursuit lost 12 successes (paired p = 0.00049) and took 0.41 s longer on average. Native RAMSETE kept the same successful seeds, but mean simulated energy rose from 101.20 to 118.13 J (+16.7%), above the 10% comparison threshold. The examples retain the original gains so the effect of the drivetrain is visible. The 5.5 W motor response still needs hardware measurements.
 
+*Counted again* in [section 29](#29-one-meaning-of-success-and-phases-1825-made-ready-to-commit): 10 of pure pursuit's 12 lost successes had stopped inside the tolerance, and failed only for giving up. It keeps 29/40.
+
 **Verification.** The Python regression selection passed 846 tests, including all 14 Phase 23 checks. Windows skipped four symlink tests for missing privileges. The selection excluded 15 opt-in session tests. Frontend checks passed 425 unit tests and 24 Chromium tests covering robot, scenario and field design and the benchmark page. TypeScript, production build, Ruff and the field generator's `--check` passed. The production build retains a bundle-size warning.
 
 **Phase 24 — Feasible plans and faster routes.** Implemented and checked in simulation on 2026-12-22. Direct V5 timing still depends on the hardware calibration in 20.2.
 
 **24.1 Voltage and curvature.** The Python, C++ and TypeScript planners now cap coasting speed on both sides of every interval, then solve for reachable speed in each acceleration and braking pass. For half track width h, wheel acceleration is ±a plus or minus h(κa + κ′v²), where the direction of travel determines the linear term. The bound uses the larger endpoint bend and speed, reserves kS and kT and accounts for both kV and kA. With a drive model the default is 10.5 V, leaving 1.5 V for corrections. Bare geometry-only calls still work with zero coefficients. Optional C² knots use a clamped cubic spline. The tracker also limits feedback relative to estimated back EMF (±5 V) and scales paired outputs above 11.5 V. Those are simulator tuning choices.
 
-On S5 the largest planned wheel demand was **10.1742 V** at the selected limit and 9.7383 V at 12.9. Tests also exercise a 9 V budget, backwards travel and moving endpoints. Comparing all nine state fields over 40 plans (14,024 states, five limits, two directions, both knot types, stopped or rolling ends) gave a maximum absolute difference of 8.88 × 10⁻¹⁶ across all three languages. No tick saturated in the 100 shoved trials. The pre-change checkout measured 1.97% on those seeds.
+On S5 the largest planned wheel demand was **10.1742 V** at the selected limit and 9.7383 V at 12.9. Tests also exercise a 9 V budget, backwards travel and moving endpoints. Comparing all nine state fields over 40 plans (14,024 states, five limits, two directions, both knot types, stopped or rolling ends) gave a maximum absolute difference of 8.88 × 10⁻¹⁶ across all three languages. No tick saturated in the 100 shoved trials, as `sat_share` then counted them, and the pre-change checkout measured 1.97% on those seeds. That count missed the tracker's own limits: with them it's 20% ([section 29](#29-one-meaning-of-success-and-phases-1825-made-ready-to-commit)).
 
 **24.2 Turning limit.** All tables use the exported `vexsim_motions` controller with `full_omni_6m`, tracking wheels and IMU. Each row uses the same 100 seeds (0–99), with development checks from seed 1000. “No regression” uses 19.3 including both final position and control error. Ground-truth success means within 2 in after observation. A controller's own `SETTLED` status is measured in odometry.
 
@@ -2116,3 +2118,32 @@ A turn keeps the fixed-center model if drive commands are missing, replay is neg
 Every replayed pair recovered 45° and 2300 mm range. Seed 7 estimated the distance edge at 1400 mm, the other 15 at 1500 mm. Seed 14 estimated a miss rate of 0.75, outside tolerance. The largest per-port median error across all 16 pairs was 0.54%. These are simulated repeatability checks. A physical robot may turn or slip differently.
 
 **Verification.** The regression selection covered calibration, sensors, hardware, autonomous checks, routes and the six-bar port. It passed 314 tests, with the additional injected-bias check passing separately. All 25 opt-in cases passed with `pytest -m session tests/test_calibration_sessions.py tests/test_hardware.py tests/test_sensor_presets.py`. The guide was regenerated with `python examples/scripts/calibration_guide_pictures.py --workers 4`. Ruff checks and formatting passed for all seven changed Python files.
+
+## 29. One meaning of success, and phases 18–25 made ready to commit
+
+**2026-12-23.** A review of phases 18–25 and section 28 before their first commit. It fixed what kept the tests from passing and what the published benchmark hung on. What it found besides is left for later.
+
+**How a trial is judged** (19.2, 19.4). Three measures didn't mean the same thing for every controller:
+- *Timed out.* Robot code cut off by the time limit was recorded as finished: the bench's clock started with its first 10 ms sample, so it read 2 ms under the limit. With a 3.3 s limit, 19 of 20 exported S-curves were cut off, and 14 of the 19 counted as successes. The competition period now says whether the limit ended it.
+- *Success.* A Python controller whose time to settle ran out failed wherever it had stopped, and a PROS program that gave up didn't. Success is now where the robot really ended, and whether the time limit had to end it. That the controller gave up, by its own account, is a column of its own (`gave_up`) for every kind, and `bench compare`'s "no new timeouts" counts both.
+- *Saturation.* `sat_share` looked for a motor at the battery's voltage. That's above the 12 V a command can ask, and the export's own 11.5 V cap never reaches it. It now counts a side whose motors can give no more (`V5Motor.at_limit`: at the current limit, told 12 V, or given less than they were told), and a controller at a limit of its own. The exported motions say when they are (`vexsim::report_saturated`). Checked against the commanded voltages and the wheel speeds on three seeds: 17–23% where the motions report 21–25%.
+
+**What that changes.** The S-curve is published again ([report](docs/benchmarks/s_curve_100/report.html), 600 trials), with phase 24's planner: the exported RAMSETE succeeds on 77% of the seeds on tracking wheels, in 3.44 s, and on 47% on drive encoders. The Python controllers' results are the same to the digit. The export is held back by its own limits in 20% of its steps, mostly at launch and after the shove, so 24.1's "under 1% of S5's ticks saturate" isn't met. The limit it meets most, 5 V about the motors' back EMF, isn't one the planner knows of.
+
+23.2's comparison of the 66 W and 55 W robots, counted again on the same 40 seeds with phase 24's motions:
+
+| Tracking wheels + IMU | 66 W successes | 55 W successes | Mean final error, 66 W → 55 W | Mean time (s) |
+|---|---:|---:|---:|---:|
+| Pure pursuit | 31/40 | 29/40 | 1.379 → 1.424 in | 4.56 → 4.97 |
+| RAMSETE (robot code) | 30/40 | 30/40 | 1.438 → 1.444 in | 3.47 → 4.55 |
+| RAMSETE (Python) | 30/40 | 29/40 | 1.448 → 1.429 in | 3.57 → 3.61 |
+
+All three still regress by the rules: each on energy, the first two on time, and pure pursuit on giving up 12 times. On drive encoders the exported RAMSETE falls from 18 successes to 1.
+
+**The tests.**
+- The app's Guide lists the four documents phases 21–25 added.
+- Five tests read and write UTF-8 whatever the system's encoding: the robot files have more than ASCII in them now.
+- Two browser tests expected the words from before 19.4 and 21.4.
+- Two flaky ones had kept CI red since 12/11. The Toolchain card went on saying "Saved" after a further change, so a test read the settings before they were saved; the word now goes with the change. The compiler check has 180 s, since a CI runner took over 60.
+- `autonomous()` of the six-bar port calls `runAuton()` again, so a run's routine is the one picked.
+- Found on the way: on Windows, a LemLib download cut short (the maker cancels a simulation when the route changes again) left git's read-only files behind, and no later build could clear them. They're deleted now.

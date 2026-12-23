@@ -238,7 +238,7 @@ class BenchResult:
 
 
 def summarize(rows: list[dict], combos: list[tuple[str, str]]) -> list[dict]:
-    """Each combination's trials summed up: how many succeeded and timed out, how they
+    """Each combination's trials summed up: how many succeeded, timed out and gave up, how they
     ended, and each metric's mean, median, p95 and max (None where no trial has one)."""
     out = []
     for loc, ctrl in combos:
@@ -249,6 +249,7 @@ def summarize(rows: list[dict], combos: list[tuple[str, str]]) -> list[dict]:
             "trials": len(mine),
             "success_rate": float(np.mean([r["success"] for r in mine])) if mine else math.nan,
             "timeouts": int(sum(r["timed_out"] for r in mine)),
+            "gave_up": int(sum(bool(r.get("gave_up")) for r in mine)),
             # how they ended: done while still moving, an estimate lost, a wall touched
             "moving": int(sum(bool(r.get("settled_while_moving")) for r in mine)),
             "lost": int(sum(bool(r.get("lost")) for r in mine)),

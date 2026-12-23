@@ -22,8 +22,8 @@ NAN = float("nan")
 
 @dataclass
 class TrialMetrics:
-    success: bool
-    timed_out: bool
+    success: bool  # it ended by the time limit, and within tolerance: whatever it reported
+    timed_out: bool  # the time limit cut it off
     final_error_in: float  # true end position vs. the target
     final_heading_error_deg: float  # NaN when the task has no heading target
     completion_time_s: float  # controller reported done (time limit if it never did)
@@ -52,6 +52,7 @@ class TrialMetrics:
     perimeter_gap_in: float = NAN  # the robot's outline to the nearest wall at the end
     perimeter_clear: bool = True  # not touching one
     reported: str = ""  # how its own code says its motion ended, if it reports motions
+    gave_up: bool = False  # by that account it ended without arriving: its own timeout, a stall
     plan_rms_in: float = NAN
     sat_share: float = NAN
     awp_perimeter_gap_in: float | None = None
@@ -101,13 +102,16 @@ def score(
     wall_contacts: int = 0,
     perimeter_gap_in: float = NAN,
     reported: str = "",
+    gave_up: bool = False,
     plan=None,
     saturated=None,
     field_result: dict | None = None,
 ) -> TrialMetrics:
     """``truth``/``estimate``: (n, 3) arrays of x in, y in, heading deg, sampled at ``time``.
     ``perimeter_gap_in``: the robot's outline to the nearest wall at the end, where the
-    field has walls; ``reported``: the robot code's own word for how its motion ended."""
+    field has walls; ``reported``: the controller's own word for how its motion ended, and
+    ``gave_up`` whether that means it ended without arriving. Neither decides success: that is
+    where the robot ended, and whether the time limit had to cut it off."""
     start = tuple(truth[0])
     tx, ty, th = target_of(task, start)
     tolerance = getattr(task, "tolerance_in", 1.0)
@@ -155,7 +159,8 @@ def score(
     done = int(np.searchsorted(time, completion_time_s + 1e-9, side="right")) - 1
     done = min(max(done, 0), len(time) - 1)  # the last sample by the time it reported done
     stopped = (speed <= MOVING_IN_S) & (yaw <= MOVING_DEG_S)
-    moving = bool(not timed_out and not stopped[done])
+    claims = not (timed_out or gave_up)  # it says it arrived
+    moving = bool(claims and not stopped[done])
     dwell = NAN
     if not timed_out:
         resting = inside & stopped
@@ -175,7 +180,7 @@ def score(
             plan_rms = float(np.sqrt(np.mean(dx**2 + dy**2)))
     sat_share = NAN
     if saturated is not None and done > 0:
-        sat_share = float(np.mean(saturated[1:done + 1]))
+        sat_share = float(np.mean(saturated[1 : done + 1]))
     field_info = dict(field_result or {})
     field_info["contacts"] = " | ".join(field_info.get("contacts", []))
     heading_ok = math.isnan(final_heading) or final_heading <= heading_tol
@@ -205,6 +210,7 @@ def score(
         perimeter_gap_in=perimeter_gap_in,
         perimeter_clear=bool(math.isnan(perimeter_gap_in) or perimeter_gap_in > TOUCHING_IN),
         reported=reported,
+        gave_up=gave_up,
         plan_rms_in=plan_rms,
         sat_share=sat_share,
         **field_info,

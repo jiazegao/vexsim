@@ -27,8 +27,11 @@ TOKEN = "test-token"
 S_CURVE = "docs/benchmarks/s_curve_100"  # vexsim bench examples/scenarios/s_curve.yaml --seeds 100
 PURE_PURSUIT = "tracking wheels + IMU / pure pursuit"
 RAMSETE = "robot code / RAMSETE"
-ARCHIVED = {"motor.zero_voltage": "brake_mode", "motor.hold_target": "command"}
-ASSUMED = {**ARCHIVED, "motor.voltage_cap": "none"}
+ASSUMED = {
+    "motor.zero_voltage": "brake_mode",
+    "motor.hold_target": "command",
+    "motor.voltage_cap": "none",
+}
 WORST = "worst_tracking_wheels_imu__pure_pursuit.csv"
 
 
@@ -112,14 +115,14 @@ def test_the_page_compares_two_combinations_of_a_benchmark_as_the_command_does(
         answer = client.post("/api/bench/compare", json=request)
         assert answer.status_code == 200, answer.text
         assert answer.json() == as_the_page_names(said, S_CURVE)
-    # (docs/benchmarking.md: RAMSETE is slightly closer and uses more energy)
+    # (docs/benchmarking.md: RAMSETE is as close, sooner, and uses more energy)
     (compared,) = [BenchComparison.model_validate(c) for c in answer.json()]
     assert compared.a == f"{PURE_PURSUIT} ({S_CURVE})" and compared.verdict == "regression"
     assert [r.name for r in compared.rules if not r.holds] == ["energy 10% worse at most"]
     error = compared.metrics[0]
-    assert error.metric == "final_error_in" and round(error.diff, 2) == -0.03
-    assert (compared.success.gained, compared.success.lost) == (2, 2)
-    assert compared.assumes.a == compared.assumes.b == ARCHIVED
+    assert error.metric == "final_error_in" and abs(error.diff) < 0.005
+    assert (compared.success.gained, compared.success.lost) == (2, 1)
+    assert compared.assumes.a == compared.assumes.b == ASSUMED
 
 
 def test_the_page_compares_two_kept_results_as_the_command_does(client, tmp_path):
@@ -264,14 +267,15 @@ def test_the_server_opens_a_benchmark_run_at_a_terminal(client):
     assert result.folder == result.about.id == S_CURVE and result.about.kind == "bench"
     assert result.scenario.robot == "examples/robots/full_omni_6m.yaml"  # its scenario, read
     assert (result.seeds, result.first_seed, len(result.rows)) == (100, 0, 600)
-    # summed up as vexsim bench sums them (README: 76%, 7%, 76%, 8%, 76%, 74%)
-    assert [s.success_rate for s in result.summary] == [0.76, 0.07, 0.76, 0.08, 0.76, 0.74]
+    # summed up as vexsim bench sums them (README: 76%, 7%, 77%, 47%, 76%, 74%)
+    assert [s.success_rate for s in result.summary] == [0.76, 0.07, 0.77, 0.47, 0.76, 0.74]
+    assert [(s.timeouts, s.gave_up) for s in result.summary] == [(0, 0)] * 6
     with open(ROOT / S_CURVE / "summary.csv", newline="", encoding="utf-8") as f:
         written = list(csv.DictReader(f))
     for entry, line in zip(result.summary, written, strict=True):
         mean = float(line["final_error_in_mean"])
         assert entry.stats["final_error_in"].mean == pytest.approx(mean, abs=1e-3)
-    assert result.assumes == ARCHIVED and result.ambient_c == 25.0
+    assert result.assumes == ASSUMED and result.ambient_c == 25.0
     assert result.report == "report.html" and "bench.json" in result.files
     worst = sorted(w.file for w in result.worst)
     assert worst == [name for name in result.files if name.startswith("worst_")]

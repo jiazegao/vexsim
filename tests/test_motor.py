@@ -162,6 +162,35 @@ def test_voltage_command_is_clamped():
     assert rig.motor.voltage <= 12.0 + 1e-9
 
 
+def test_a_motor_is_at_its_limit_when_it_has_no_more_to_give():
+    """What a benchmark counts as saturated: told all a command can ask, given less than it was
+    told, held to its current limit, or, in its own velocity loop, given the whole battery."""
+
+    def running(cartridge="blue", bus=12.8, volts=None, speed=1.0, **spec):
+        motor = V5Motor(cartridge, supply=IdealSupply(bus), spec=spec.pop("spec", None))
+        motor.set_voltage(volts)
+        for _ in range(300):  # (its own loop's estimate of its speed settles)
+            motor.update(speed * motor.rated_speed, 0.001)
+        return motor
+
+    # 12 V is the most a command can ask, though the battery has more (12.8 V)
+    full = running(volts=12.0)
+    assert full.voltage == 12.0 and full.at_limit
+    assert not running(volts=11.5).at_limit and not running(volts=-6.0, speed=-0.5).at_limit
+    assert running(volts=11.5, bus=11.0).at_limit  # a sagging battery gives it less
+    stalled = running(volts=9.0, speed=0.0)
+    assert stalled.current_limited and stalled.at_limit
+    capped = running(volts=11.0, spec=MotorSpec(voltage_cap=1.0))  # held to its rated speed
+    assert capped.voltage < 10.9 and not capped.current_limited and capped.at_limit
+    small = running("5.5w", volts=9.0)  # it gets 8 V at most
+    assert small.voltage == 8.0 and small.at_limit
+    loop = V5Motor("blue", supply=IdealSupply(11.0))  # its velocity loop, on a low battery
+    loop.set_velocity(loop.rated_speed)
+    loop.update(0.8 * loop.rated_speed, 0.001)
+    assert loop.voltage == 11.0 and not loop.current_limited and loop.at_limit
+    assert not V5Motor("blue", supply=IdealSupply(12.8)).at_limit  # stopped
+
+
 def test_brake_stops_faster_than_coast():
     final = {}
     for mode in (BrakeMode.COAST, BrakeMode.BRAKE):

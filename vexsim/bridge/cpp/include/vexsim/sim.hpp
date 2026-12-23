@@ -325,6 +325,10 @@ inline void report_plan(double t, double x, double y) {
 	vexsim_motion(buf);
 }
 
+/* In this update the code held its drive to a limit of its own, below what its control law
+ * asked for. A benchmark's sat_share counts it beside the motors' own limits. */
+inline void report_saturated() { vexsim_motion("saturated"); }
+
 /* A motion started. `id` tells it from the others (any number, new for each motion). */
 inline void motion_started(int id, const std::string& name, const MotionTarget& target = {}) {
 	char buf[200];

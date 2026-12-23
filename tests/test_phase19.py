@@ -19,7 +19,7 @@ from vexsim.bench.metrics import score
 from vexsim.bench.report import write_report
 from vexsim.bench.runner import robot_spread, run_bench
 from vexsim.bench.scenario import DriveTask, load_scenario, validate_scenario
-from vexsim.bench.trial import _setup
+from vexsim.bench.trial import _saturated, _setup, run_trial
 from vexsim.config.field import FieldConfig
 from vexsim.config.loader import load_robot
 from vexsim.devices.devices import ImuDevice, RotationDevice
@@ -81,6 +81,71 @@ def test_plan_uses_its_own_clock_and_saturation_excludes_coasting():
     )
     assert metrics.plan_rms_in == pytest.approx(math.sqrt(5 / 3))
     assert metrics.sat_share == pytest.approx(1 / 3)
+
+
+def test_success_is_where_the_robot_ended_whatever_its_controller_said():
+    """A controller that gave up inside the tolerance succeeded; one the time limit cut off
+    didn't, wherever it was. The two are told apart, and neither claims to have settled."""
+    time = np.arange(0, 1.01, 0.1)
+    pose = np.zeros((11, 3))
+    pose[:, 0] = np.minimum(np.arange(11), 9.5)  # half an inch short of 10 in, within 1
+
+    def ended(**how):
+        kinds = {"timed_out": False, **how}
+        task = DriveTask(type="drive", distance_in=10)
+        common = dict(completion_time_s=1.0, energy_j=0, peak_motor_temp_c=25)
+        return score(task, time, pose, pose, **common, **kinds)
+
+    settled, gave_up = ended(reported="SETTLED"), ended(reported="TIMEOUT", gave_up=True)
+    assert settled.success and gave_up.success and gave_up.gave_up and not gave_up.timed_out
+    assert settled.settled_while_moving and not gave_up.settled_while_moving  # it claims nothing
+    cut = ended(timed_out=True)
+    assert not cut.success and not cut.gave_up and math.isnan(cut.dwell_s)
+
+
+def test_a_python_controller_that_gives_up_is_told_from_one_that_is_cut_off():
+    loaded = load_scenario(ROOT / "examples/scenarios/s_curve.yaml")
+    follower = next(c for c in loaded.controllers if c.kind == "pure_pursuit")
+
+    def trial(limit=10.0, **options):
+        loaded.scenario = loaded.scenario.model_copy(
+            update={"time_limit_s": limit, "disturbances": []}
+        )
+        given = follower.model_copy(update={"options": options})
+        return run_trial(loaded, 0, "tracking wheels + IMU", given).metrics
+
+    # The gyro's noise alone turns faster than this lets it: it never calls the robot stopped,
+    # and gives up on it when its 0.75 s to settle are over, at rest and within 2 in
+    fussy = trial(stop_yaw_deg_s=1e-6)
+    assert fussy.reported == "TIMEOUT" and fussy.gave_up and not fussy.timed_out
+    assert fussy.final_error_in < 2 and fussy.success and fussy.completion_time_s < 6
+    assert fussy.exit_speed_in_s < 0.1 and fussy.dwell_s > 0.3 and not fussy.settled_while_moving
+    cut = trial(limit=1.0)
+    assert cut.timed_out and not cut.gave_up and not cut.success
+    assert cut.completion_time_s == 1.0
+    assert trial().reported == "SETTLED"
+
+
+def test_saturation_counts_what_the_controller_was_told_and_its_own_limits():
+    """The drive's 12 V is a command's most, under a fresh battery's; a mixed side's 5.5 W motor
+    at its 8 V isn't the side at its limit; a controller's own cap, or its word, is."""
+    tank = load_robot(ROOT / "examples/robots/override_tank_55w.yaml")
+    sim = Simulation(tank, noise="ideal", walls=False)
+
+    def drive(volts):
+        for group in sim.robot.groups:
+            group.set_voltage(volts)
+        sim.world.run_for(0.8)  # up to speed: no motor held to its current limit
+        return sim.robot.power.bus_voltage
+
+    assert drive(9.0) > 12 and not _saturated(sim)
+    small = [m for g in sim.robot.groups for _, _, m in g.motors if m.cartridge == "5.5w"]
+    assert len(small) == 2 and all(m.at_limit for m in small)
+    assert _saturated(sim, max_volts=9.0) and not _saturated(sim, max_volts=12.0)
+    assert drive(12.0) > 12.0 and _saturated(sim)
+    drive(9.0)
+    sim.motions.read("saturated")  # vexsim::report_saturated
+    assert _saturated(sim) and not _saturated(sim)  # once: until the code says so again
 
 
 def test_fixed_robot_and_different_runs_keep_only_static_errors():
