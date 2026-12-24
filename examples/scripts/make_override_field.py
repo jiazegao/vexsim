@@ -377,7 +377,27 @@ def elements(skills: bool) -> list[tuple[str | None, list[dict]]]:
     sections.append(("A pin scored on each alliance goal, once the code says so: by MCL's "
                      "alliance_bases' order (0 leftmost, 1 downmost, 2 rightmost, 3 upmost)",
                      scored))  # fmt: skip
+    for _, parts in sections:
+        for part in parts:
+            part.update(moves_with(part["name"]))
     return sections
+
+
+def moves_with(name: str) -> dict:
+    """What an object moves with when a benchmark varies the layout (docs/override.md): the wall
+    it's on, the goal it stands on, or its own as a game object."""
+    supports = {at: goal_name for goal_name, at, _, _ in GOALS}
+    if name.startswith("pin on "):
+        return {"placement_group": name.removeprefix("pin on ")}
+    if name.startswith("scored alliance base "):
+        return {"placement_group": supports[SCORED[int(name.split()[-1])]]}
+    if name.startswith("pin or cup "):
+        return {"placement": "piece"}
+    if "wall stack" in name:
+        return {"placement": "piece", "wall": name.split()[0]}
+    if "loader" in name:
+        return {"wall": "left" if name.startswith("red") else "right"}
+    return {}
 
 
 def _kind(kind: str) -> str:
@@ -519,22 +539,9 @@ def competition_text() -> str:
         "placement_tolerance_in: 1.0\n"
         "elements:\n"
     )
-    supports = {at: name for name, at, _, _ in GOALS}
     for comment, parts in elements(False):
         text += f"  # {comment}\n"
-        for obj in parts:
-            name = obj["name"]
-            if name.startswith("pin on "):
-                obj["placement_group"] = name.removeprefix("pin on ")
-            elif name.startswith("scored alliance base "):
-                obj["placement_group"] = supports[SCORED[int(name.split()[-1])]]
-            elif name.startswith("pin or cup ") or "wall stack" in name:
-                obj["placement"] = "piece"
-                if "wall stack" in name:
-                    obj["wall"] = name.split()[0]
-            elif "loader" in name:
-                obj["wall"] = "left" if name.startswith("red") else "right"
-            text += line(obj) + "\n"
+        text += "".join(line(part) + "\n" for part in parts)
 
     # Represent the innermost 0.10 in of the brackets along the bar, above low sensors.
     text += "  # Mid-wall toggles, including their end brackets [A8, CAD]\n"

@@ -18,6 +18,7 @@ import numpy as np
 from vexsim.bench.motions import KIND as MOTIONS_KIND
 from vexsim.bench.motions import PROJECT as MOTIONS_PROJECT
 from vexsim.bench.motions import robot_options, why_not
+from vexsim.bench.placement import placement_problems
 from vexsim.bench.scenario import CONTROLLER_KINDS, LoadedScenario, load_scenario
 from vexsim.bench.trial import (
     ROBOT_CODE,
@@ -29,6 +30,7 @@ from vexsim.bench.trial import (
     pair_id,
     run_trial,
 )
+from vexsim.config.issues import ConfigError
 from vexsim.config.loader import load_field, load_robot
 from vexsim.config.robot import Rules
 from vexsim.devices.specs import preset_label
@@ -440,7 +442,8 @@ def run_bench(
     to ``isolate`` it: a trial can then crash hard without ending this one. A trial that stops
     with an error is a row with that ``error`` and no numbers, and the others go on: ``log``
     hears each error as a combination first meets it. Raises ConfigError when the robot or the
-    field doesn't load (before any trial runs), and BenchError when there's nothing to show."""
+    field doesn't load, or the scenario can't vary the field as it asks (before any trial runs),
+    and BenchError when there's nothing to show."""
     path = str(Path(scenario_path).resolve())
     # Give every worker the same validated scenario, including a CLI profile override.
     loaded = load_scenario(path)
@@ -468,6 +471,11 @@ def run_bench(
         where = loaded.path(loaded.scenario.field)
         field_config = load_field(where)
         tolerance, field_used = field_config.placement_tolerance_in, _used(where, field_config)
+        problems = placement_problems(field_config, loaded.scenario.randomize)
+        if any(problem.severity == "error" for problem in problems):
+            raise ConfigError(path, problems)
+        for problem in problems if log else ():
+            log(str(problem))
     all_locs = available_localizers(loaded, config)
     locs = list(localizers) if localizers else all_locs
     unknown = set(locs) - set(all_locs)

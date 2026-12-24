@@ -294,14 +294,18 @@ def _scenario_checked(
 ) -> CheckedConfig:
     """A scenario checked as ``vexsim bench`` loads it (``bench.scenario.validate_scenario``,
     and its robot and field, found from ``folder``), each issue where it's written, with what
-    a trial would fail on: a parameter to vary that no robot has, and (its robot loaded) a
-    localizer or a sensor its robot hasn't. With what it says, and what its forms offer."""
+    a trial would fail on: a parameter to vary that no robot has, and (its robot and field
+    loaded) a localizer or a sensor its robot hasn't, or a layout its field can't have. With what
+    it says, and what its forms offer."""
+    from vexsim.bench.placement import placement_problems
     from vexsim.bench.scenario import validate_scenario
 
     report = validate_scenario(data)
     found = list(report.issues) + _unknown_params(data)
     files = _ScenarioFiles() if folder is None else _scenario_files(data, folder, workspace)
     found += files.issues
+    if report.config is not None:
+        found += placement_problems(files.field, report.config.randomize)
     issues = [
         _located(ConfigIssue(i.severity, _untagged(i.location), i.message), root, text)
         for i in found
@@ -318,8 +322,9 @@ class _ScenarioFiles:
     """A scenario's robot and field, as they were found from its folder."""
 
     issues: list[ConfigIssue] = field(default_factory=list)
-    robot: RobotConfig | None = None  # its robot, when it loads
     paths: dict[str, str] = field(default_factory=dict)  # "robot", "field": workspace paths
+    robot: RobotConfig | None = None  # each, when it loads
+    field: FieldConfig | None = None  # (last: it hides dataclasses' field)
 
 
 def _scenario_files(data: Mapping, folder: Path, workspace: Path | None) -> _ScenarioFiles:
@@ -356,8 +361,8 @@ def _scenario_files(data: Mapping, folder: Path, workspace: Path | None) -> _Sce
             more = f" (and {len(errors) - 1} more)" if len(errors) > 1 else ""
             message = f"{written} isn't a {key} config that loads: {where}{errors[0].message}"
             issues.append(ConfigIssue("error", key, message + more))
-        elif key == "robot":
-            found.robot = report.config
+        else:
+            setattr(found, key, report.config)
     if found.robot is not None:
         issues += _robot_problems(data, found.robot)
     return found

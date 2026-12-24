@@ -34,7 +34,7 @@ The two current 1239E six-bar files have 55 W drives and 99 W mounted. In the ma
 
 ## Field geometry and placement
 
-[override_2026-27.yaml](../examples/fields/override_2026-27.yaml) starts from the [CAD-based match geometry](research/v5rc_override_field.md). It uses 140.4 in between the walls, nine tiered goals, four lowered loaders, the placed pins, twelve interior groups of pins and cups, and eight wall stacks. The older match and Skills files retain their original geometry for replay. Regenerate all three with `python examples/scripts/make_override_field.py` or check them with `--check`.
+[override_2026-27.yaml](../examples/fields/override_2026-27.yaml) starts from the [CAD-based match geometry](research/v5rc_override_field.md). It uses 140.4 in between the walls, nine tiered goals, four lowered loaders, the placed pins, twelve interior groups of pins and cups, and eight wall stacks. The older match and Skills files retain their original geometry for replay. They take the same placement options as the new one. Regenerate all three with `python examples/scripts/make_override_field.py` or check them with `--check`.
 
 - Each Toggle is a solid 26 in by 0.10 in strip along the inside of the wall, spanning heights 10.67–14.35 in. This approximates the bracket projection along the bar. The plan-view contact model tests the robot outline, while low distance beams pass underneath. The robot stops at it, 0.10 in from the wall, however fast it comes. Toggle, loader and wall contacts are reported separately.
 - Floor markings use finite `autonomous_line` segments. Only `role: divider` participates in the outline crossing metric. The two diagonal sections stop at the central diamond. A 2.5 in band represents the line pair. The four Midfield edges join the tile intersections at ±23.55 in. The four Load Zones each have two legs along the corner tiles. Their centerlines at |x| = 47.09 and |y| = 35.32 in and the 1 in display width approximate tape placement. See the [Appendix A11 tape drawing](https://manuals.vex.com/pdf/vex-v5-override-game-manual-v2.2.pdf?v=860f770d#page=139). Crossing is a geometric observation, independent of referee judgments about interactions.
@@ -52,7 +52,18 @@ randomize:
   fix_field_offsets: false
 ```
 
-Each offset is a maximum radial displacement in inches. Both default to the field's `placement_tolerance_in`, which is 1 on the new field and 0 on earlier fields. An explicit zero disables that type of variation. The 1 in bound comes from the plan's T5 tolerance. A uniform distribution over a disk is a simulation choice. Wall-attached groups slide along their wall. A single draw moves every band of a named assembly. Pins supported by goals follow their support via `placement_group`. Free objects marked `placement: piece` use the piece tolerance, as do movable discs.
+Each offset is a maximum radial displacement in inches. Both default to the field's `placement_tolerance_in`, which is 1 on the new field and 0 on earlier fields. An explicit zero disables that type of variation. The 1 in bound comes from the plan's T5 tolerance. A uniform distribution over a disk is a simulation choice. Wall-attached groups slide along their wall. A single draw moves every band of a named assembly. Pins supported by goals follow their support via `placement_group`. Free objects marked `placement: piece` use the piece tolerance, as do movable discs. A scripted obstacle's whole `trajectory` moves with its start.
+
+In a field of your own, say what's on what, or it comes apart:
+
+```yaml
+elements:
+  - {type: obstacle, name: loader, wall: right, shape: rect, pos_in: [69.55, 40], size_in: [1.3, 4.66]}
+  - {type: obstacle, name: goal, shape: circle, pos_in: [20, 20], diameter_in: 6, height_in: 5}
+  - {type: obstacle, name: pin, placement_group: goal, shape: circle, pos_in: [20, 20], diameter_in: 2, bottom_in: 5, height_in: 9, solid: false}
+```
+
+A scenario that could put something outside the walls, on any seed, is refused before its first trial, with what and why. One that would only pull something off its wall, or off what it stands on, is warned of and runs. The app's scenario editor says the same.
 
 `field_size_in` is either a fixed inside side length or a uniform range for the square perimeter. Omit it to preserve the field dimensions. Resizing moves the wall-mounted objects with the walls and keeps the nominal floor layout in field coordinates. Tape is fixed. `fix_field_offsets: true` ties placement and size to the robot seed in a two-seed grid. The older `field_xy_in` uses a Gaussian per axis and cannot be combined with explicit bounded offsets.
 

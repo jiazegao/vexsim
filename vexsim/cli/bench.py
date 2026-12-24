@@ -53,8 +53,9 @@ def cmd_bench(args: argparse.Namespace) -> int:
             isolate=True,
             cpu=cpu.config(args),
         )
-    except ConfigError as exc:  # its robot or its field
-        print(f"error: {exc.source} doesn't load")
+    except ConfigError as exc:  # its robot or its field, or how it varies the field
+        same = Path(exc.source) == Path(args.scenario).resolve()
+        print(f"Scenario  {report.source}" if same else f"error: {exc.source} doesn't load")
         _print_issues(exc.issues)
         return EXIT_INVALID
     except (ValueError, OSError, BenchError) as exc:

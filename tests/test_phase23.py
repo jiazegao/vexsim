@@ -3,6 +3,7 @@
 import csv
 import json
 import math
+import shutil
 from types import SimpleNamespace
 
 import pytest
@@ -10,7 +11,7 @@ import pytest
 from examples.scripts.override_checks import crossings
 from tests.conftest import ROOT
 from vexsim.bench.motions import robot_options
-from vexsim.bench.placement import place_field
+from vexsim.bench.placement import place_field, placement_problems
 from vexsim.bench.report import write_report
 from vexsim.bench.runner import run_bench
 from vexsim.bench.scenario import Randomize, load_scenario, validate_scenario
@@ -173,6 +174,138 @@ def test_real_piece_and_obstacle_offsets_are_independent():
         data = load_yaml_file(SCENARIOS / "override_field_drive.yaml")
         data["randomize"] = bad
         assert not validate_scenario(data).ok
+
+
+def test_a_scripted_robots_whole_path_moves_with_its_start():
+    """It started where it was moved to, then drifted to where the file has it as it waited, and
+    followed the path as written."""
+    field = load_field(ROOT / "examples/fields/scripted_match.yaml")
+    moved, layout = place_field(field, Randomize(element_offset_in=1), 3, None)
+    was, now = field.obstacles[0], moved.obstacles[0]
+    dx, dy = layout["offsets_in"][was.name]
+    assert math.hypot(dx, dy) > 0.5
+    assert len(now.trajectory) == len(was.trajectory) == 4
+    for (t, x, y), at in zip(was.trajectory, now.trajectory, strict=True):
+        assert at == pytest.approx((t, x + dx, y + dy))
+    assert now.trajectory[0][1:] == pytest.approx(now.pos_in)  # it waits where it starts
+
+
+@pytest.mark.parametrize("name", ["v5rc_override", "v5rc_override_skills"])
+def test_the_older_override_fields_take_offsets_and_other_sizes(name):
+    """They didn't say what's on a wall or on a goal: a seed in three put a loader outside, pins
+    came up to 1.8 in off their goals, and other walls left the loaders behind."""
+    field = load_field(ROOT / f"examples/fields/{name}.yaml")
+    goals = {o.pos_in: o.name for o in field.obstacles if "goal" in o.name and "pin" not in o.name}
+    changes = Randomize(element_offset_in=1, piece_offset_in=1, field_size_in=(138, 144))
+    assert placement_problems(field, changes) == []
+    for seed in range(12):
+        moved, layout = place_field(field, changes, seed, None)
+        half, on_goals = moved.size_in[0] / 2, 0
+        for a, b in zip(field.obstacles, moved.obstacles, strict=True):
+            dx, dy = (v - u for u, v in zip(a.pos_in, b.pos_in, strict=True))
+            if "loader" in a.name or "wall stack" in a.name:  # as far from its wall as before
+                out = 0 if abs(a.pos_in[0]) > abs(a.pos_in[1]) else 1
+                if "loader" in a.name:
+                    out = 0
+                assert half - abs(b.pos_in[out]) == pytest.approx(70.2 - abs(a.pos_in[out]))
+                assert abs((dy, dx)[out]) <= 1
+            elif a.name.startswith(("pin on", "scored")):  # with the goal it stands on
+                on_goals += 1
+                assert (dx, dy) == pytest.approx(layout["offsets_in"][goals[a.pos_in]])
+        assert on_goals >= 12
+    still, _ = place_field(field, Randomize(piece_offset_in=1), 0, None)
+    kept = {a.name for a, b in zip(field.obstacles, still.obstacles, strict=True) if a == b}
+    assert "neutral goal 1" in kept and "red loader 1" in kept
+    assert not any("wall stack" in n or n.startswith("pin or cup") for n in kept)
+
+
+# a field whose author said nothing of what's on what: a loader at the wall, a pin on a goal
+UNSAID = """\
+version: 1
+size_in: [140.4, 140.4]
+elements:
+  - {type: obstacle, name: loader, shape: rect, pos_in: [69.55, 40], size_in: [1.3, 4.66]}
+  - {type: obstacle, name: goal, shape: circle, pos_in: [20, 20], diameter_in: 6, height_in: 5}
+  - {type: obstacle, name: pin, shape: circle, pos_in: [20, 20], diameter_in: 2, bottom_in: 5,
+     height_in: 9, solid: false}
+"""
+
+
+def unsaid(tmp_path, randomize: str):
+    """A scenario on UNSAID, in ``tmp_path``."""
+    shutil.copy(TANK, tmp_path / "robot.yaml")
+    (tmp_path / "field.yaml").write_text(UNSAID, encoding="utf-8")
+    path = tmp_path / "scenario.yaml"
+    path.write_text(
+        "name: unsaid\nrobot: robot.yaml\nfield: field.yaml\ntime_limit_s: 1\n"
+        f"randomize: {randomize}\ntask: {{type: drive, distance_in: 6}}\n"
+        "localizers: [tracking wheels + IMU]\n",
+        encoding="utf-8",
+    )
+    return path
+
+
+@pytest.mark.parametrize(
+    ("randomize", "where", "said"),
+    [
+        ("{element_offset_in: 1}", "randomize.element_offset_in", "an offset of up to 1 in can"),
+        ("{field_size_in: [138, 140]}", "randomize.field_size_in", "with the walls 138 in apart"),
+    ],
+)
+def test_a_layout_no_seed_should_have_is_refused_before_the_first_trial(
+    tmp_path, capsys, monkeypatch, randomize, where, said
+):
+    from vexsim.app.benchmarks import ScenarioProblem, describe_scenario
+    from vexsim.app.configs import check_text
+    from vexsim.bench import runner
+
+    monkeypatch.setattr(runner, "run_trial", None)  # none is asked for
+    path = unsaid(tmp_path, randomize)
+    with pytest.raises(ConfigError) as refused:
+        run_bench(path, range(3), workers=1)
+    (error,) = [i for i in refused.value.issues if i.severity == "error"]
+    assert error.location == where and said in error.message
+    assert "'loader'" in error.message and "wall: left, right, top or bottom" in error.message
+    assert main(["bench", str(path), "--seeds", "3", "--out", str(tmp_path / "out")]) == 1
+    out = capsys.readouterr().out
+    assert said in out and "doesn't load" not in out and not (tmp_path / "out").exists()
+    # the app: on its Bench page, and at the option's line in its editor
+    with pytest.raises(ScenarioProblem) as refused:
+        describe_scenario(path, tmp_path)
+    assert error in refused.value.issues
+    checked = check_text(path.read_text(encoding="utf-8"), "scenario", tmp_path, tmp_path)
+    (issue,) = [i for i in checked.issues if i.severity == "error"]
+    assert (issue.location, issue.span.line) == (where, 5)
+
+
+def test_what_would_come_apart_is_said_and_runs(tmp_path):
+    said = []
+    result = run_bench(
+        unsaid(tmp_path, "{element_offset_in: 0.5}"), [0], workers=1, log=said.append
+    )
+    assert not result.rows[0]["error"]
+    assert len(said) == 2 and all(line.startswith("warning: field: ") for line in said)
+    assert "'loader' will come away from the wall" in said[0]
+    assert "'pin' will move apart" in said[1] and "('goal', for 'pin')" in said[1]
+    text = UNSAID.replace("name: loader,", "name: loader, wall: right,")
+    text = text.replace("name: pin,", "name: pin, placement_group: goal,")
+    (tmp_path / "field.yaml").write_text(text, encoding="utf-8")
+    for changes in ({"element_offset_in": 5}, {"field_size_in": [138, 144]}):
+        field = load_field(tmp_path / "field.yaml")
+        assert placement_problems(field, Randomize(**changes)) == []
+
+
+def test_a_fields_own_tolerance_is_checked_too():
+    field = load_field(
+        {
+            "placement_tolerance_in": 3,
+            "elements": [dict(type="piece", pos_in=[70, 0], mass_kg=0.1, diameter_in=3)],
+        }
+    )
+    (problem,) = placement_problems(field, Randomize())
+    assert problem.severity == "error" and problem.location == "field"
+    assert "placement_tolerance_in, an offset of up to 3 in, can put '#0'" in problem.message
+    assert placement_problems(field, Randomize(piece_offset_in=0)) == []
 
 
 def test_layouts_survive_csv_and_report_and_are_paired(tmp_path):
