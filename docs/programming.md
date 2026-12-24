@@ -129,7 +129,7 @@ A built-in motion ends in one of three ways, by where the chassis thinks it is (
 
 **Near the target.** `move_to_point` doesn't turn any more inside 0.5 in: it stops. Further out, it turns until driving straight would take it well inside, then drives there, forwards or backwards. So it can end facing another way than it came.
 
-`drive`, `follow` and `move_to_pose` end facing the way they should: the way the drive started, the way the path ends, the pose's heading. A miss of up to 0.75 in to the side is left. For a larger one the robot turns to the target, drives there and turns back, four times at most. That takes 0.1–0.4 s on average, and 0.4–0.8 s after a hard shove.
+`drive`, `follow` and `move_to_pose` end facing the way they should: the way the drive started, the way the path ends, the pose's heading. A miss of up to 0.75 in to the side is left. For a larger one the robot turns to the target, drives there and turns back, four times at most. (One that another robot leans on all the while can't always do both: then it goes for the point alone, and ends in `TIMEOUT`.) That takes 0.1–0.4 s on average, and 0.4–0.8 s after a hard shove.
 
 A robot with its weight or its grippy wheels at one end doesn't turn about its middle, where its pose is: turning to a target close by swings the pose round, or even away from it. The motions measure how far off that point is as the robot turns on the spot, and bring that into line instead, to where the last turn leaves the pose on the target. (`move_to_pose` can still spin out on the way, on a robot whose only grippy wheels are at the front.)
 
@@ -143,11 +143,11 @@ $ vexsim run examples/robots/full_omni_6m.yaml --program examples/programs/tour.
       1     0.95    0.95  move_to_point (30, 0)             SETTLED       0.29 in           0.07 in           0.0 in/s, 0°/s
       2     1.48    0.53  turn_to_heading 90°               SETTLED       0.3°              0.5°              0.0 in/s, 0°/s
       3     2.86    1.38  drive 24 in                       SETTLED       0.35 in, 0.2°     0.12 in, 0.0°     0.5 in/s, 0°/s
-      4     5.08    2.22  move_to_pose (0, 40) at 180°      SETTLED       0.33 in, 1.1°     0.34 in, 1.4°     0.5 in/s, 0°/s
+      4     5.19    2.33  move_to_pose (0, 40) at 180°      SETTLED       0.20 in, 1.0°     0.22 in, 1.4°     0.5 in/s, 0°/s
      ...
-      7    12.90    2.85  follow (ramsete) (0, 0)           SETTLED       0.53 in, 3.0°     0.50 in, 2.0°     0.0 in/s, 7°/s
-      8    13.49    0.59  turn_to_heading 0°                SETTLED       1.1°              0.4°              0.0 in/s, 0°/s  (outside its tolerance)
-  autonomous took 13.69 s; when it ended the robot was 63.98 in from the nearest wall (clear of the perimeter)
+      7    13.02    2.86  follow (ramsete) (0, 0)           SETTLED       0.53 in, 2.9°     0.50 in, 2.0°     0.0 in/s, 7°/s
+      8    13.61    0.59  turn_to_heading 0°                SETTLED       1.1°              0.4°              0.0 in/s, 0°/s  (outside its tolerance)
+  autonomous took 13.81 s; when it ended the robot was 63.98 in from the nearest wall (clear of the perimeter)
 ```
 - A `drive(d)` aims for the point that far along the heading it started on, and that heading. `follow` aims for its last waypoint, facing the way the path ends.
 - `chassis.run(my_controller, timeout_ms, name="my motion", target=...)` lists your own controller under that name (its class's, if none), against a `vexsim.runtime.motions.Target` if you give one.

@@ -1061,7 +1061,7 @@ A motion's options are LemLib's (each left out keeps LemLib's default): `forward
 
 **The team's own functions.** `functions:` lists headers, relative to the project. Every function they declare that returns `void` and takes numbers, `bool`s or values of an enum (the project's own, or LemLib's `DriveSide` and `AngularDirection`) can be a step, its arguments given by parameter name (an enum's by its value's name: `{call: setLift, args: {target: SECOND_STACK}}`). An argument left out takes its default; when a later one is given, a default that isn't a plain value (a number, `true`, an enum's value) must be given too. `vexsim route check --functions` lists them all, and why each other one can't be a step (it's overloaded, or takes a pointer, a reference, a class...); the maker lists those under *The team's functions*, as *Can't be steps*.
 
-**How it runs.** vexsim's build of the project (in its cache, beside its other builds) adds a runner: the route's headers, a table of their functions, and the project's chassis, found by its declaration (`lemlib::Chassis chassis(...);` in a header or a source file). The runner reads the steps when the run starts, so a changed step reruns at once, without a rebuild; only changing the headers rebuilds. In a project with routines ([above](#picking-an-autonomous-routine)) it runs in place of the first routine `autonomous()` calls, after the project's own setup, and the console says `vexsim: autonomous() called left40(); running the route instead`; in a project without, or where nothing calls one yet (as just after a first export), it runs in place of `autonomous()`. A function a header declares but no file defines is left out of the table, and a route that calls it can't run.
+**How it runs.** vexsim's build of the project (in its cache, beside its other builds) adds a runner: the route's headers, a table of their functions, and the project's chassis, found by its declaration (`lemlib::Chassis chassis(...);` in a header or a source file). The runner reads the steps when the run starts, so a changed step reruns at once, without a rebuild; only changing the headers rebuilds. In a project with routines ([above](#picking-an-autonomous-routine)) it runs in place of the first routine `autonomous()` calls, after the project's own setup, and the console says `vexsim: autonomous() called left40(); running the route instead`; in a project without, or where `autonomous()` has no way to call one yet (as just after a first export, or with only a button in `opcontrol()` for it), it runs in place of `autonomous()`. A call in the file that defines the routine doesn't count: the route can't take its place there. A function a header declares but no file defines is left out of the table, and a route that calls it can't run.
 
 **Where each step ended.** A step ends when its call has returned and every LemLib motion it started has ended, so an async motion's step ends where the robot was when that motion finished, although the route went on. `vexsim route run` prints, for each step, when it ended (seconds into the autonomous period), how long it took, where the robot really was and where LemLib's odometry put it, and whether a motion used up its timeout:
 ```
@@ -1363,13 +1363,13 @@ S-curve under a mid-path shove: 700 trials in 14 s
   sensor preset: default (legacy)
   assuming motor.zero_voltage: brake_mode, motor.hold_target: command, motor.voltage_cap: none (not measured on a robot)
   localizer / controller                             success  final error mean/p95  loc error mean/p95
-  tracking wheels + IMU / pure pursuit                   75%     1.47 /  3.17 in      1.44 /  3.23 in
-  drive encoders + IMU / pure pursuit                     7%     4.25 /  6.73 in      4.44 /  6.92 in
+  tracking wheels + IMU / pure pursuit                   77%     1.48 /  3.22 in      1.43 /  3.22 in
+  drive encoders + IMU / pure pursuit                     7%     4.12 /  6.60 in      4.22 /  6.70 in
   robot code / LTV                                       76%     1.50 /  3.12 in      1.43 /  3.22 in
   robot code / LTV on drive encoders                     65%     1.80 /  3.51 in      1.76 /  3.53 in
   robot code / RAMSETE                                   77%     1.46 /  3.19 in      1.44 /  3.23 in
-  tracking wheels + IMU / textbook RAMSETE (Python)      78%     1.47 /  3.06 in      1.44 /  3.22 in
-  drive encoders + IMU / textbook RAMSETE (Python)       77%     1.45 /  3.45 in      1.52 /  3.48 in
+  tracking wheels + IMU / textbook RAMSETE (Python)      76%     1.49 /  3.07 in      1.43 /  3.23 in
+  drive encoders + IMU / textbook RAMSETE (Python)       77%     1.43 /  3.42 in      1.52 /  3.49 in
 ```
 `LTV` and `RAMSETE` are vexsim's own motions as an export runs them (`kind: vexsim_motions`, below), with either of their trackers; `textbook RAMSETE (Python)` is what a Python program's `chassis.follow(method="ramsete")` runs. The lines above the table say which [sensor preset](docs/sensor-presets.md) the trials used, and what they assumed of what nobody has measured on a robot ([docs/models.md](docs/models.md#firmware-behavior-modeled)).
 

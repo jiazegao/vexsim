@@ -58,31 +58,31 @@ The grid command above runs each of two robots three times. The robot seed fixes
 
 ## Example result: S-curve under a mid-path shove (100 seeds, 700 trials)
 
-Made again on 23 December 2026, with the exported motions as [section 30 of the plan](../PLAN.md#30-motion-control-and-comparisons-finished) leaves them. A seed draws its start, battery and friction differently since then, so these trials don't pair with older ones.
+Made again on 24 December 2026, with the exported motions as [section 30 of the plan](../PLAN.md#30-motion-control-and-comparisons-finished) leaves them and the Python ones as [section 31](../PLAN.md#31-what-section-30-left-open) does. Since 23 December a seed draws its start, battery and friction differently, so these trials don't pair with older ones.
 
 [`examples/scenarios/s_curve.yaml`](../examples/scenarios/s_curve.yaml): follow an S through four waypoints and get shoved sideways (25 N for 0.3 s) at 1.2 s. Each seed varies the robot's true start (σ 0.5 in, 1°; odometry believes it's exactly at the start), the battery charge (60–100%), and the omni roller friction (0.15–0.25). The followers: pure pursuit in Python; vexsim's own motions as an export runs them (`kind: vexsim_motions`), with LTV, their default, on the robot's tracking wheels and on its drive's encoders, and with RAMSETE; and the textbook RAMSETE in Python.
 
 | localizer / controller | success (≤ 2 in) | final error mean / p95 | localization error mean / p95 | mean time |
 |---|---|---|---|---|
-| tracking wheels + IMU / pure pursuit | 75% | 1.47 / 3.17 in | 1.44 / 3.23 in | 4.34 s |
-| drive encoders + IMU / pure pursuit | 7% | 4.25 / 6.73 in | 4.44 / 6.92 in | 4.59 s |
+| tracking wheels + IMU / pure pursuit | 77% | 1.48 / 3.22 in | 1.43 / 3.22 in | 4.60 s |
+| drive encoders + IMU / pure pursuit | 7% | 4.12 / 6.60 in | 4.22 / 6.70 in | 4.84 s |
 | robot code / LTV | 76% | 1.50 / 3.12 in | 1.43 / 3.22 in | 3.35 s |
 | robot code / LTV on drive encoders | 65% | 1.80 / 3.51 in | 1.76 / 3.53 in | 3.32 s |
 | robot code / RAMSETE | 77% | 1.46 / 3.19 in | 1.44 / 3.23 in | 4.19 s |
-| tracking wheels + IMU / textbook RAMSETE (Python) | 78% | 1.47 / 3.06 in | 1.44 / 3.22 in | 3.50 s |
-| drive encoders + IMU / textbook RAMSETE (Python) | 77% | 1.45 / 3.45 in | 1.52 / 3.48 in | 3.50 s |
+| tracking wheels + IMU / textbook RAMSETE (Python) | 76% | 1.49 / 3.07 in | 1.43 / 3.23 in | 3.50 s |
+| drive encoders + IMU / textbook RAMSETE (Python) | 77% | 1.43 / 3.42 in | 1.52 / 3.49 in | 3.50 s |
 
 ![Final position error, all 700 trials](benchmarks/s_curve_100/charts/final_position_error.png)
 
 ![Final error against localization error](benchmarks/s_curve_100/charts/where_the_final_error_comes_from.png)
 
 **How to read this**
-- **Drive encoders miss sideways slip.** For pure pursuit on drive encoders, the mean control error was only 0.23 in and the mean localization error was 4.44 in. Adding a horizontal tracking wheel brought the localization error down to 1.44 in. The exported LTV showed the same, less strongly: 1.76 in on drive encoders and 1.43 in on tracking wheels.
-- **All four tracking-wheel combinations succeeded on 75 to 78 seeds.** Compared with pure pursuit, LTV gained three successes and lost two (McNemar p = 1), and its mean final error was the same (95% CI of the paired difference −0.01 to +0.07 in). It finished 1.00 s sooner (3.35 vs 4.34 s). Only energy failed the regression rules (79.36 vs 68.78 J).
+- **Drive encoders miss sideways slip.** For pure pursuit on drive encoders, the mean control error was only 0.11 in and the mean localization error was 4.22 in. Adding a horizontal tracking wheel brought the localization error down to 1.43 in. The exported LTV showed the same, less strongly: 1.76 in on drive encoders and 1.43 in on tracking wheels.
+- **All four tracking-wheel combinations succeeded on 76 or 77 seeds.** Compared with pure pursuit, LTV gained one success and lost two (McNemar p = 1), and its mean final error was the same (95% CI of the paired difference 0.00 to +0.05 in). It finished 1.25 s sooner (3.35 vs 4.60 s), for 10% more energy (79 vs 72 J). `bench compare` finds no regression.
 - **LTV is quicker than RAMSETE, and stops a little further off.** It took 0.84 s less (3.35 vs 4.19 s) and a quarter less energy (79 vs 107 J). RAMSETE comes in further beside the path's end, so it turns to put that right, then turns back. That leaves it 0.17 in from its target by its own account, against LTV's 0.32 in. Both are within the 0.5 in the motions settle in, but the rules allow control error to grow by 0.15 in, and here the interval tops out at 0.17, so `bench compare` calls LTV a regression from RAMSETE. The true errors differ by 0.04 in, since most of either is localization. On other paths the two stop equally close ([below](#vexsims-own-motions-as-an-export-runs-them)).
 - **The plan keeps to what the motors can do.** It holds each side's voltage within 5 V of the motors' back EMF, as well as under 10.5 V. The tracker allows its corrections 6.5 V, and 11.5 V in all. Those limits held LTV back in 2.5% of its steps (`sat_share`). It was 20% when the plan didn't know of the first one. The Python RAMSETE's share was 5.2%, and pure pursuit's 0.
 - **Settling uses the robot's own estimate.** The exported motion slows its plan when behind, corrects what's left before braking, and ends facing the way its path does. All 100 LTV runs on tracking wheels reported `SETTLED`. On 24 seeds the true position still missed the 2 in target.
-- **Python RAMSETE** uses the same default gains (b̄ = 2, ζ = 0.7), its own trajectory and wheel velocity control. It corrects its final position and heading after the trajectory ends. With tracking wheels, its mean RMS error against its own timed plan was 2.93 in, compared with 1.87 in for the exported RAMSETE and 1.63 in for LTV. A Python program runs it with `chassis.follow(method="ramsete")`.
+- **Python RAMSETE** uses the same default gains (b̄ = 2, ζ = 0.7), its own trajectory and wheel velocity control. It corrects its final position and heading after the trajectory ends. With tracking wheels, its mean RMS error against its own timed plan was 2.94 in, compared with 1.87 in for the exported RAMSETE and 1.63 in for LTV. A Python program runs it with `chassis.follow(method="ramsete")`.
 - **Nothing reaches 100%** within a strict 2 in tolerance after a shove and a start-placement error. The ~1.4 in floor of tracking-wheel localization comes largely from start placement: 1° of heading error grows to about 1.7 in across this roughly 100 in path.
 
 Full report: [`benchmarks/s_curve_100/report.html`](benchmarks/s_curve_100/report.html). Download it and open it in a browser.
@@ -224,10 +224,10 @@ steps:
 
 | localizer / controller | success (≤ 2 in, 3°) | final error mean / p95 | completion time mean / p95 | localization error mean |
 |---|---|---|---|---|
-| tracking wheels + IMU / Python boomerang | **99%** | **0.92 / 1.87 in** | 2.86 / 3.59 s | 0.91 in |
+| tracking wheels + IMU / Python boomerang | **95%** | **0.93 / 1.90 in** | 2.88 / 3.56 s | 0.91 in |
 | robot code / LemLib moveToPose | 86% | 1.28 / 2.28 in | 4.16 / 4.72 s | 0.90 in |
 
-- Neither ever timed out, and LemLib took 1.30 s longer on average. LemLib's boomerang ends where it came in. The Python one turns aside, drives and turns back if that's over 0.75 in to the side. Before it did, it waited out the 6 s limit in 28 of these trials.
+- Neither ever timed out, and LemLib took 1.28 s longer on average. LemLib's boomerang ends where it came in. The Python one turns aside, drives and turns back if that's over 0.75 in to the side. Before it did, it waited out the 6 s limit in 28 of these trials.
 - Mean localization error differed by only 0.01 in.
 
 ## Metrics
