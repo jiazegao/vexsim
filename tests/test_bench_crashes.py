@@ -44,7 +44,8 @@ class Breaks(MoveToPoint):
 
     def step(self, pose, frame, dt):
         self.steps += 1
-        if self.steps == 30 and (self.how == "always" or frame.imu[10].gyro_z_deg_s > 0):
+        breaks = self.how == "always" or frame.imu[10].gyro_z_deg_s > 0
+        if self.steps == 30 and breaks and self.how != "dies the third time":
             if self.how == "dies":
                 os._exit(3)  # as a crash in compiled code ends it
             if self.how == "finds nothing":
@@ -52,13 +53,27 @@ class Breaks(MoveToPoint):
             if self.how == "says more":
                 raise ValueError(f"no path from {pose.x:.4f}\\nlast console lines:\\n  | hello")
             1 / 0
+        if self.steps == 40 and self.how == "dies the third time":
+            with open(__file__ + ".runs", "a+", encoding="utf-8") as runs:
+                runs.write("x")
+                runs.seek(0)
+                if len(runs.read()) > 2:
+                    os._exit(3)
         return super().step(pose, frame, dt)
 
 
 def make(task, geometry, how="sometimes"):
     return Breaks(task.x, task.y, how)
 """
-LINE = next(i for i, line in enumerate(ALGOS.splitlines(), start=1) if line.strip() == "1 / 0")
+
+
+def line_of(start: str) -> int:
+    """The line of ALGOS that starts so."""
+    lines = enumerate(ALGOS.splitlines(), start=1)
+    return next(i for i, line in lines if line.strip().startswith(start))
+
+
+LINE = line_of("1 / 0")
 
 
 def scenario(folder: Path, *controllers: dict, **changes) -> Path:
@@ -195,7 +210,8 @@ def test_the_errors_of_many_trials_are_said_once_each(tmp_path):
     assert f"in {len(crashed)} of {len(SEEDS)} trials" in more and "hello" not in more
     (whole,) = [line for line in heard if "says more" in line]
     assert f"seed {crashed[0]}, stopped with an error: ValueError: no path from " in whole
-    assert whole.endswith(" (algos.py, line 19)\nlast console lines:\n  | hello")
+    where = f" (algos.py, line {line_of('raise ValueError')})"
+    assert whole.endswith(f"{where}\nlast console lines:\n  | hello")
     with pytest.raises(BenchError) as failed:
         run_bench(path, crashed[:1], workers=1, controllers=["says more", "always"])
     _, first, *last, second = str(failed.value).splitlines()
@@ -318,6 +334,20 @@ def test_a_worst_case_that_doesnt_run_again_costs_only_itself(tmp_path, monkeypa
     # and none did
     monkeypatch.setattr(report, "run_trial", lambda *args, **kw: 1 / 0)
     assert write_report(result, tmp_path / "none").is_file()
+
+
+def test_a_worst_case_that_kills_its_process_costs_only_itself(tmp_path):
+    """It took the command with it: the trials were done, and there was no report."""
+    pytest.importorskip("matplotlib")
+    path, out = scenario(tmp_path, GOOD, breaks("dies the third time")), tmp_path / "out"
+    args = [str(path), "--seeds", "2", "--workers", "2", "--out", str(out)]
+    command = [sys.executable, "-m", "vexsim", "bench", *args]
+    done = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", timeout=120)
+    assert done.returncode == 0, done.stderr
+    said = f"the worst trial of {LOCALIZER} / dies the third time didn't run again: seed "
+    assert said in done.stdout and "its process died" in done.stdout
+    assert (out / "report.html").is_file() and "4 trials in" in done.stdout
+    assert [p.name for p in out.glob("worst_*")] == ["worst_tracking_wheels_imu__good.csv"]
 
 
 def test_the_reports_curves_count_the_trials_that_crashed(tmp_path, monkeypatch):

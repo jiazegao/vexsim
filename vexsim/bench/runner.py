@@ -180,6 +180,7 @@ class BenchResult:
     rerun_errors: dict[tuple[str, str], str] = field(default_factory=dict)
     wall_time_s: float = 0.0
     workers: int = 1
+    isolated: bool = False  # its trials ran in worker processes, even with one worker
     executables: dict[str, str] = field(default_factory=dict)  # PROS-project controllers, built
     pairs: list[tuple[str, str]] | None = None  # (localizer, controller) combinations run
     # what its trials assumed of what nobody has measured (motor.zero_voltage, ...)
@@ -509,7 +510,8 @@ def run_bench(
         if progress:
             progress(len(found), len(jobs))
 
-    if workers == 1 and not isolate:
+    isolate = isolate or workers > 1
+    if not isolate:
         for index, job in enumerate(jobs):
             done(index, _job(job))
     else:
@@ -548,6 +550,7 @@ def run_bench(
         rows=rows,
         wall_time_s=time.perf_counter() - started,
         workers=workers,
+        isolated=isolate,
         executables=executables,
         pairs=pairs,
         assumes=assumes,

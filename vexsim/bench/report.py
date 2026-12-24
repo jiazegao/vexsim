@@ -10,6 +10,7 @@ import json
 import math
 import os
 import re
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -23,7 +24,8 @@ from vexsim.bench.runner import (
     robot_spread,
     trial_name,
 )
-from vexsim.bench.trial import describe_error, run_trial
+from vexsim.bench.trial import TrialResult, describe_error, run_trial
+from vexsim.workers import WorkerDied, run_jobs
 
 # Reference palette (dataviz skill): categorical slots in fixed order, light surface.
 SERIES = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300", "#6250d6", "#e34948"]
@@ -328,31 +330,53 @@ def write_worst_cases(result: BenchResult, out: Path) -> dict:
     """Re-run each combination's worst trial with full telemetry (runs are deterministic)
     and write its log; returns the trials by (localizer, controller): none for a combination
     whose every trial crashed, or whose worst one crashes now, as code that doesn't depend on its
-    seed alone can (``result.rerun_errors``)."""
-    trials = {}
+    seed alone can (``result.rerun_errors``). They run in worker processes where the benchmark's
+    trials did: one that kills its process costs only itself."""
     controllers = {c.name: c for c in result.loaded.controllers}
-    for loc, ctrl in result.combos():
-        row = result.worst(loc, ctrl)
-        if row is None:
-            continue
-        try:
-            trial = run_trial(
-                result.loaded,
-                row.get("run_seed", row["seed"]),
-                loc,
-                controllers[ctrl],
-                robot_seed=row.get("robot_seed"),
-                record=True,
-                executable=result.executables.get(ctrl),
-            )
-        except KeyboardInterrupt:
-            raise
-        except BaseException as exc:
-            result.rerun_errors[(loc, ctrl)] = f"{trial_name(row)}: {describe_error(exc)}"
-            continue
-        trials[(loc, ctrl)] = trial
-        trial.telemetry.recorder.write_csv(out / worst_case_name(loc, ctrl))
+    worst = [(combo, row) for combo in result.combos() if (row := result.worst(*combo))]
+    jobs = [
+        (result.loaded, row, loc, controllers[ctrl], result.executables.get(ctrl), out)
+        for (loc, ctrl), row in worst
+    ]
+    found: dict[int, TrialResult | str] = {}
+
+    def done(index: int, trial: TrialResult | str | WorkerDied) -> None:
+        found[index] = str(trial) if isinstance(trial, WorkerDied) else trial
+
+    if result.isolated:
+        run_jobs(_rerun, jobs, min(result.workers, max(1, len(jobs))), done)
+    else:
+        for index, job in enumerate(jobs):
+            done(index, _rerun(job))
+    trials = {}
+    for index, (combo, row) in enumerate(worst):
+        if isinstance(found[index], str):
+            result.rerun_errors[combo] = f"{trial_name(row)}: {found[index]}"
+        else:
+            trials[combo] = found[index]
     return trials
+
+
+def _rerun(args: tuple) -> TrialResult | str:
+    """A trial run again, its log written: the trial without its telemetry, or why it stopped.
+    Top-level so it pickles for worker processes."""
+    loaded, row, localizer, controller, executable, out = args
+    try:
+        trial = run_trial(
+            loaded,
+            row.get("run_seed", row["seed"]),
+            localizer,
+            controller,
+            robot_seed=row.get("robot_seed"),
+            record=True,
+            executable=executable,
+        )
+    except KeyboardInterrupt:
+        raise
+    except BaseException as exc:
+        return describe_error(exc)
+    trial.telemetry.recorder.write_csv(out / worst_case_name(localizer, controller.name))
+    return replace(trial, telemetry=None)
 
 
 def rerun_notes(result: BenchResult) -> list[str]:
