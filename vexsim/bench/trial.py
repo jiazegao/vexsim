@@ -36,6 +36,7 @@ from vexsim.config.robot import RobotConfig
 from vexsim.core.rng import RngStreams
 from vexsim.devices.devices import ImuDevice, RotationDevice
 from vexsim.physics.motor import ControlMode
+from vexsim.physics.params import is_whole
 from vexsim.physics.world import PRIORITY_RECORD
 from vexsim.runtime.motions import GAVE_UP, SETTLED
 from vexsim.runtime.simulation import Simulation
@@ -253,8 +254,14 @@ def _setup(
         # others as it was, so the seed is still the same trial.
         return streams.stream(f"bench.{what}")
 
+    def number(key: str, lo: float, hi: float) -> float:
+        rng = draw(f"params.{key}")
+        if is_whole(key):  # any whole number in the range, each as likely
+            return float(rng.integers(math.ceil(lo), math.floor(hi), endpoint=True))
+        return float(rng.uniform(lo, hi))
+
     base_config = load_robot(loaded.path(s.robot), rules=s.rules)
-    params = {k: float(draw(f"params.{k}").uniform(lo, hi)) for k, (lo, hi) in r.params.items()}
+    params = {key: number(key, *ends) for key, ends in r.params.items()}
     if cap:
         params["motor.voltage_cap"] = params["motor_5_5w.voltage_cap"] = float(cap == "rated")
     config = base_config.model_copy(update={"overrides": {**base_config.overrides, **params}})

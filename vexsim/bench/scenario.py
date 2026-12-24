@@ -138,6 +138,7 @@ class Randomize(_Model):
     start_xy_in: NonNegative = 0.0  # true start differs from where odometry believes it is
     start_heading_deg: NonNegative = 0.0
     battery_soc: tuple[Fraction, Fraction] | None = None
+    # a setting that's a whole number (motor.command_latency_ms) is drawn as one
     params: dict[OverrideKey, tuple[FiniteFloat, FiniteFloat]] = Field(default_factory=dict)
 
     def describe_placement(self, tolerance: float = 0.0) -> list[str]:
@@ -270,6 +271,7 @@ def load_scenario(path: str | os.PathLike[str]) -> LoadedScenario:
 
 def _check_scenario(s: Scenario) -> list:
     from vexsim.config.issues import ConfigIssue
+    from vexsim.physics.params import check_overrides, is_whole
 
     issues = []
     r = s.randomize
@@ -358,8 +360,15 @@ def _check_scenario(s: Scenario) -> list:
     if s.randomize.battery_soc and s.randomize.battery_soc[0] > s.randomize.battery_soc[1]:
         issues.append(ConfigIssue("error", "randomize.battery_soc", "range must be [low, high]"))
     for key, (lo, hi) in s.randomize.params.items():
+        where = f"randomize.params.{key}"
         if lo > hi:
-            issues.append(
-                ConfigIssue("error", f"randomize.params.{key}", "range must be [low, high]")
-            )
+            issues.append(ConfigIssue("error", where, "range must be [low, high]"))
+        elif is_whole(key):  # (drawn as one: trial.py)
+            first, last = math.ceil(lo), math.floor(hi)
+            if first > last:
+                said = f"it's a whole number, and there's none from {lo:g} to {hi:g}"
+                issues.append(ConfigIssue("error", where, said))
+            else:
+                bad = [p for end in {first, last} for p in check_overrides({key: end})]
+                issues += [ConfigIssue("error", where, message) for _, _, message in bad]
     return issues

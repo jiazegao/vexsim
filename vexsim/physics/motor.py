@@ -113,6 +113,7 @@ class MotorSpec:
         "zero_voltage": ZERO_VOLTAGE,
         "hold_target": HOLD_TARGET,
     }
+    whole: ClassVar[tuple[str, ...]] = ("command_latency_ms",)  # and those in whole numbers
 
     def __post_init__(self) -> None:
         group = self.group

@@ -64,6 +64,53 @@ def test_scenario_errors_are_reported():
     assert locations == {"controllers[0].kind", "controllers[1].name", "randomize.battery_soc"}
 
 
+def test_a_whole_number_setting_is_drawn_as_one():
+    """``motor.command_latency_ms: [5, 8]`` passed the check, then every trial failed on a
+    fraction. Each whole number in the range comes up, the ends too."""
+    from vexsim.bench.trial import _setup
+
+    data = copy.deepcopy(load_yaml_file(POSE))
+    data["randomize"] = {
+        "params": {
+            "motor.command_latency_ms": [5, 8],
+            "sensor.imu.period_ms": [4.5, 6.5],
+            "sensor.imu.latency_ms": [4, 5],
+        }
+    }
+    loaded = LoadedScenario(validate_scenario(data).raise_for_errors(), SCENARIO_DIR)
+    drawn = [_setup(loaded, seed).params for seed in range(40)]
+    assert {d["motor.command_latency_ms"] for d in drawn} == {5, 6, 7, 8}
+    assert {d["sensor.imu.period_ms"] for d in drawn} == {5, 6}
+    assert len({d["sensor.imu.latency_ms"] for d in drawn}) == 40  # any number, as before
+    trial = run_trial(loaded, 0, "tracking wheels + IMU", loaded.controllers[0])
+    assert trial.params == drawn[0]
+
+
+def test_a_range_without_a_whole_number_a_trial_can_use_is_refused():
+    def errors(key, low, high):
+        data = copy.deepcopy(load_yaml_file(POSE))
+        data["randomize"] = {"params": {key: [low, high]}}
+        issues = validate_scenario(data).errors
+        assert all(i.location == f"randomize.params.{key}" for i in issues)
+        return [i.message for i in issues]
+
+    latency = "motor.command_latency_ms"
+    assert errors(latency, 5.2, 5.8) == ["it's a whole number, and there's none from 5.2 to 5.8"]
+    assert errors(latency, -5, 5) == [f"{latency} must be a nonnegative whole number"]
+    assert "whole number of ms, got 0" in errors("sensor.imu.period_ms", 0, 20)[0]
+    assert errors(latency, 0, 12.5) == [] == errors("sensor.distance.beam_rays", 2, 25)
+
+
+def test_the_whole_number_settings_are_the_ones_the_models_take_no_fraction_for():
+    from vexsim.physics.params import PARAM_GROUPS, check_overrides, is_whole, scalar_fields
+
+    for group in PARAM_GROUPS:
+        for name in scalar_fields(group):
+            key = f"{group}.{name}"
+            said = [message for _, _, message in check_overrides({key: 10.5})]
+            assert any("whole number" in message for message in said) == is_whole(key), key
+
+
 def test_default_controller_per_task():
     loaded = LoadedScenario(
         Scenario(

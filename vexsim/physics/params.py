@@ -53,6 +53,12 @@ def choice_fields(group: str) -> dict[str, tuple[str, ...]]:
     return dict(getattr(PARAM_GROUPS[group], "choices", {}))
 
 
+def is_whole(key: str) -> bool:
+    """Whether the setting a dotted key names is a whole number (``motor.command_latency_ms``)."""
+    group, _, name = key.rpartition(".")
+    return name in getattr(PARAM_GROUPS.get(group), "whole", ())
+
+
 @dataclass(frozen=True)
 class OverrideParam:
     """One key ``overrides`` takes: its group and name, what it is when it isn't overridden
