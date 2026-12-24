@@ -28,10 +28,22 @@ class WorkerDied(RuntimeError):
         super().__init__("its process died: a crash in compiled code, or no memory left")
 
 
+class _Pool(ProcessPoolExecutor):
+    """One that ends even if a process of its own won't. When a process dies the pool is broken: it
+    asks the others to end (SIGTERM) and, from Python 3.12 on, waits until they have. One that
+    was started with that signal ignored, as whatever started vexsim may have it, never does."""
+
+    def shutdown(self, wait: bool = True, *, cancel_futures: bool = False) -> None:
+        if self._broken:
+            for process in list((self._processes or {}).values()):
+                process.kill()
+        super().shutdown(wait, cancel_futures=cancel_futures)
+
+
 def process_pool(workers: int, context: BaseContext | None = None) -> ProcessPoolExecutor:
     """A pool of ``workers`` processes that exit when this process does, started the
     ``multiprocessing`` context's way (the default's, if None)."""
-    return ProcessPoolExecutor(
+    return _Pool(
         max_workers=workers,
         mp_context=context,
         initializer=_watch_parent,

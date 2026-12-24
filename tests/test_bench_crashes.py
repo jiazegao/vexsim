@@ -13,6 +13,7 @@ import threading
 import time
 from concurrent.futures import ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
+from multiprocessing.process import BaseProcess
 from pathlib import Path
 
 import pytest
@@ -434,6 +435,15 @@ def test_a_process_that_dies_late_isnt_blamed_on_the_job_it_ran_next():
     assert len(results) == len(jobs)
     blamed = [i for i, result in results.items() if isinstance(result, WorkerDied)]
     assert blamed == [0]
+
+
+def test_a_process_that_wont_end_when_asked_is_killed(monkeypatch):
+    """A pool one process died in asks the others to end, and waited for good on one that had the
+    signal ignored (a benchmark on Linux, with Python 3.13)."""
+    monkeypatch.setattr(BaseProcess, "terminate", lambda self: None)
+    results = {}
+    run_jobs(_spoil, ["now", *["fine"] * 3], 2, results.__setitem__)
+    assert isinstance(results.pop(0), WorkerDied) and results == dict.fromkeys((1, 2, 3), "fine")
 
 
 def test_processes_that_cant_start_are_no_jobs_doing(monkeypatch):
