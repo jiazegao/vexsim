@@ -202,10 +202,10 @@ class _MotorCommands:
         if brake == brake and int(brake) in BRAKE_MODES:  # not NaN
             motor.brake_mode = BRAKE_MODES[int(brake)]
         mv, rpm = self.cmd_mv[k], self.cmd_rpm[k]
-        if mv == mv:
-            motor.set_voltage(mv / 1000.0)  # 0 stops with the brake mode
-        elif rpm == rpm:
-            motor.set_velocity(rpm_to_rad_s(rpm))
+        if rpm == rpm:
+            motor.set_velocity(rpm_to_rad_s(rpm))  # 0: brake()
+        elif mv == mv:
+            motor.set_voltage(mv / 1000.0)
         else:
             measured = self.mv[k]
             if measured == measured:

@@ -152,8 +152,8 @@ def test_replay_reproduces_a_log_with_the_same_parameters(real_log):
 
 def test_replay_without_logged_commands_uses_measured_voltages(real_log):
     blind = RobotLog({k: v.copy() for k, v in real_log.columns.items()})
-    for port in blind.ports("m"):
-        blind.columns[f"m{port}_cmd_mv"][:] = np.nan  # e.g. the background logger
+    for port in blind.ports("m"):  # e.g. the background logger, told nothing
+        blind.columns[f"m{port}_cmd_mv"][:] = blind.columns[f"m{port}_cmd_rpm"][:] = np.nan
     rms, _ = compare(CONFIG, blind, TRUTH)
     assert rms["motor velocity"] < 6 and rms["heading rate"] < 2
 
@@ -215,6 +215,7 @@ def test_cpp_routine_logs_what_the_python_routine_logs(build, tmp_path):
     expected = run_routine(CONFIG)
     assert len(log) == len(expected)
     np.testing.assert_array_equal(log["m1_cmd_mv"], expected["m1_cmd_mv"])
+    np.testing.assert_array_equal(log["m1_cmd_rpm"], expected["m1_cmd_rpm"])  # 0: its brake()s
     np.testing.assert_array_equal(log["m4_brake"], expected["m4_brake"])
     rms, _ = compare(CONFIG, log)  # the C++ code ran on the default model
     assert rms["motor velocity"] < 5 and rms["motor current"] < 0.01

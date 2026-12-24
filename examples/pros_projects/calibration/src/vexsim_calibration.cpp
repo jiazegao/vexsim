@@ -40,10 +40,11 @@ void apply(const Step& step) {
 		pros::c::motor_set_brake_mode(port, brake);
 		if (step.mv[i] != 0) {
 			pros::c::motor_move_voltage(port, step.mv[i]);
+			vexsim_log::command(port, step.mv[i]);
 		} else {
 			pros::c::motor_brake(port);  // stops with the brake mode
+			vexsim_log::command_velocity(port, 0);
 		}
-		vexsim_log::command(port, step.mv[i]);
 	}
 }
 

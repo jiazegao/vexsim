@@ -66,10 +66,12 @@ class RobotLogger:
             mode, command = motor.requested
             if mode is ControlMode.VOLTAGE:
                 cmd_mv = round(command * 1000)
-            elif mode is ControlMode.VELOCITY:
+            elif mode is ControlMode.VELOCITY and command:
                 cmd_rpm = rad_s_to_rpm(command)
-            elif mode is ControlMode.STOPPED:
+            elif mode is not ControlMode.POSITION:  # stopped: by brake(), or by 0 V
                 cmd_mv = 0
+                if mode is ControlMode.VELOCITY or not motor.told_zero_volts:
+                    cmd_rpm = 0
             r = device.value
             if r is None:
                 values += [cmd_mv, cmd_rpm, BRAKE_CODE[motor.brake_mode], NAN, NAN, NAN, NAN, NAN]

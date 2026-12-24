@@ -157,7 +157,7 @@ void stop_motors(bool brake) {
 		int port = MOTORS[i].port;
 		pros::c::motor_set_brake_mode(port, brake ? pros::E_MOTOR_BRAKE_BRAKE : pros::E_MOTOR_BRAKE_COAST);
 		pros::c::motor_brake(port);
-		vexsim_log::command(port, 0);
+		vexsim_log::command_velocity(port, 0);
 	}
 }
 
@@ -288,7 +288,7 @@ void log_start(const char* log_name, const char* test, int run, bool stopped = f
 	vexsim_log::start(name, vexsim_log::Sampling::manual);
 	// start() clears the command record. Restore known stops before the first sample.
 	if (stopped) {
-		for (int i = 0; i < MOTOR_COUNT; ++i) vexsim_log::command(MOTORS[i].port, 0);
+		for (int i = 0; i < MOTOR_COUNT; ++i) vexsim_log::command_velocity(MOTORS[i].port, 0);
 	}
 	vexsim_log::sample();
 	say("log %s %s %d", name, test, run);
@@ -472,10 +472,11 @@ void apply(const cal::Step& step) {
 		pros::c::motor_set_brake_mode(port, step.brake ? pros::E_MOTOR_BRAKE_BRAKE : pros::E_MOTOR_BRAKE_COAST);
 		if (step.mv[i] != 0) {
 			pros::c::motor_move_voltage(port, step.mv[i]);
+			vexsim_log::command(port, step.mv[i]);
 		} else {
 			pros::c::motor_brake(port);
+			vexsim_log::command_velocity(port, 0);
 		}
-		vexsim_log::command(port, step.mv[i]);
 	}
 }
 
@@ -630,7 +631,7 @@ bool spin_check(int g, int only, double speeds[]) {
 			command(i, CHECK_MV * MOTORS[i].direction);
 		} else {
 			pros::c::motor_brake(MOTORS[i].port);
-			vexsim_log::command(MOTORS[i].port, 0);
+			vexsim_log::command_velocity(MOTORS[i].port, 0);
 		}
 	}
 	std::uint32_t now = pros::c::millis();
@@ -1169,7 +1170,7 @@ void stops_test(Item& item) {
 				if (zero) command(i, 0);
 				else {
 					pros::c::motor_brake(MOTORS[i].port);
-					vexsim_log::command(MOTORS[i].port, 0);
+					vexsim_log::command_velocity(MOTORS[i].port, 0);
 				}
 			}
 		}

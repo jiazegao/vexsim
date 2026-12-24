@@ -79,10 +79,11 @@ void apply(const Step& step) {
 \t\tpros::c::motor_set_brake_mode(port, brake);
 \t\tif (step.mv[i] != 0) {
 \t\t\tpros::c::motor_move_voltage(port, step.mv[i]);
+\t\t\tvexsim_log::command(port, step.mv[i]);
 \t\t} else {
 \t\t\tpros::c::motor_brake(port);  // stops with the brake mode
+\t\t\tvexsim_log::command_velocity(port, 0);
 \t\t}
-\t\tvexsim_log::command(port, step.mv[i]);
 \t}
 }
 

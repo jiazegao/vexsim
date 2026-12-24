@@ -264,6 +264,12 @@ def test_stop_comparison_keeps_field_mode_separate(plan, program, tmp_path):
         assert log.info["stop_mode"] == "coast" and log.info["action"] == action
         assert log.info["ended"] == "finished"
         assert {name for _, name in log.marks} >= {"push", "stop"}
+        at = next(t for t, name in log.marks if name == "stop")
+        for port in DRIVE:  # stopped either way; its velocity command says which
+            stopped = log.time_ms > at
+            assert np.all(log[f"m{port}_cmd_mv"][stopped] == 0)
+            rpm = log[f"m{port}_cmd_rpm"]
+            assert np.all(rpm[stopped] == 0) if action == "brake" else np.isnan(rpm[stopped]).all()
 
 
 def test_tape_survey_records_every_range_without_motion(plan, program, tmp_path):

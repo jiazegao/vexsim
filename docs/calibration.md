@@ -100,7 +100,7 @@ vexsim calibrate ROBOT.yaml another_run.csv --fit none
 ```
 This replays the log with the robot config's current parameters and prints the RMS differences, with no fitting. The tests do exactly this with simulated "real" robots (`tests/test_calibration.py`). The fitted model must reproduce a run it never saw within 3° of total turn and about 0.2 in of tracking-wheel travel.
 
-Any program can make such a log with vexsim's logger: `vexsim logger add MY_PROS_PROJECT` copies it in, then `vexsim_log::start("name")` begins a log and `vexsim_log::stop()` saves it (the README's [vexsim's logger](../README.md#vexsims-logger) has the rest). It samples every 10 ms in its own task. It doesn't know what your code commanded (unless the code tells it, with `vexsim_log::command`), so the replay drives each motor with the voltage the motor reported (see [How the replay works](#how-the-replay-works)).
+Any program can make such a log with vexsim's logger: `vexsim logger add MY_PROS_PROJECT` copies it in, then `vexsim_log::start("name")` begins a log and `vexsim_log::stop()` saves it (the README's [vexsim's logger](../README.md#vexsims-logger) has the rest). It samples every 10 ms in its own task. It doesn't know what your code commanded (unless the code tells it, with `vexsim_log::command`, or `command_velocity`: 0 for a `brake()`), so the replay drives each motor with the voltage the motor reported (see [How the replay works](#how-the-replay-works)).
 
 To compare a program's simulated run with its real one, log the simulated run too: run it with a folder standing in for the SD card, and its own logger writes the same file there,
 ```
@@ -144,8 +144,8 @@ Motors come first, every one of them (the drive's and the mechanisms'), then the
 |---|---|
 | `time_ms` | since the log started |
 | `battery_mv`, `battery_ma` | `pros::battery` |
-| `m<p>_cmd_mv` | the voltage command the code gave, raw direction; 0 = stopped with the brake mode; empty if unknown |
-| `m<p>_cmd_rpm` | velocity command (`move_velocity`); empty if unknown |
+| `m<p>_cmd_mv` | the voltage command the code gave, raw direction; 0 when it's stopped; empty if unknown, or it was a velocity |
+| `m<p>_cmd_rpm` | velocity command (`move_velocity`); empty if unknown, or it was a voltage. For a stopped motor, 0 says by `brake()`, and empty by 0 V (or, in a log from before December 2026, by either) |
 | `m<p>_brake` | brake mode: 0 coast, 1 brake, 2 hold |
 | `m<p>_deg`, `m<p>_rpm`, `m<p>_ma`, `m<p>_mv`, `m<p>_temp` | position (degrees, whatever encoder units the code set), actual velocity, current, voltage, temperature |
 | `r<p>_cdeg` | rotation sensor position (centidegrees) |

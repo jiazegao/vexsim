@@ -455,6 +455,12 @@ class V5Motor:
         return self.mode, self.command
 
     @property
+    def told_zero_volts(self) -> bool:
+        """Whether it's stopped by a 0 V command, not by ``brake()``, ``move_velocity(0)`` or
+        field control."""
+        return self._mode is ControlMode.STOPPED and self._zero_volt_stop
+
+    @property
     def command(self) -> float:
         """The active command: volts (voltage mode), rad/s (velocity), rad (position), else 0."""
         if self._mode is ControlMode.VOLTAGE:

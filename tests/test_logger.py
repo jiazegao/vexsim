@@ -60,6 +60,9 @@ void autonomous() {
 	pros::c::motor_move_voltage(1, 6000);
 	pros::c::motor_move_voltage(4, 6000);
 	vexsim_log::command(1, 6000);
+	vexsim_log::command(2, 0);
+	vexsim_log::command_velocity(3, 0);  // as for a brake()
+	vexsim_log::command_velocity(5, 120);
 	pros::delay(500);
 	vexsim_log::mark("half way");
 	g_count = 1;
@@ -203,6 +206,8 @@ def test_the_logger_logs_every_device_and_the_codes_own_to_the_card(logging_proj
     commands = log["m1_cmd_mv"]
     assert math.isnan(commands[0]) and set(commands[1:]) == {6000}  # known once it's given
     assert np.isnan(log["m4_cmd_mv"]).all() and log["m4_mv"][-1] == 6000  # only measured
+    told = [(log[f"m{p}_cmd_mv"][-1], log[f"m{p}_cmd_rpm"][-1]) for p in (1, 2, 3, 5)]
+    np.testing.assert_equal(told, [(6000, np.nan), (0, np.nan), (0, 0), (np.nan, 120)])
     assert log["m1_rpm"][-1] > 50 and log["imu10_deg"][-1] != 0
 
     run(logging_project, VEXSIM_SD_DIR=sd)  # numbered on: the next log

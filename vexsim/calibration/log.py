@@ -19,8 +19,10 @@ its distance sensors only ``d<p>_mm``; both read. Columns (``<p>`` is the smart 
   time_ms                    since the log started
   battery_mv, battery_ma     pros::battery
   m<p>_cmd_mv                voltage command the code gave (move_voltage), raw direction;
-                             0 means stopped with the brake mode; empty if unknown
-  m<p>_cmd_rpm               velocity command (move_velocity); empty if unknown
+                             0 when it's stopped; empty if unknown, or it was a velocity
+  m<p>_cmd_rpm               velocity command (move_velocity); empty if unknown, or it was a
+                             voltage. Stopped, 0 says by brake(), which is move_velocity(0),
+                             and empty by 0 V (or, in a log from before December 2026, by either)
   m<p>_brake                 brake mode: 0 coast, 1 brake, 2 hold
   m<p>_deg m<p>_rpm m<p>_ma m<p>_mv m<p>_temp
                              position, actual velocity, current, voltage, temperature
