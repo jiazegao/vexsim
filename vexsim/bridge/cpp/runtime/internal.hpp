@@ -55,6 +55,9 @@ struct Tcb {
 	SimMutex* waiting_on = nullptr;
 	Tcb* joining = nullptr;
 	bool timed_out = false;
+	// how often it let its equals go first (delay(0)) at one moment, and which that was
+	std::uint32_t turns = 0;
+	std::uint64_t turns_us = 0;
 	std::uint32_t notify_value = 0;
 	bool notify_pending = false;
 	std::uint32_t spin = 0;  // PROS calls since the task last blocked

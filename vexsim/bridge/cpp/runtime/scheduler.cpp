@@ -584,6 +584,35 @@ void sleep_until(Lock& lk, std::uint64_t wake_us) {
 	wait(lk);
 }
 
+// The calling task has made so many PROS calls without a wait that it's in a loop until some time
+// comes. On a Brain it would, so a millisecond goes by.
+void stay_busy(Lock& lk) {
+	Tcb* self = t_current;
+	if (S().replay && !S().over) {
+		// It has the processor all this time, for a tick at least, and it's still its turn
+		spend_rest(lk);
+		if (self->charged < TICK_US) spend(lk, TICK_US - self->charged);
+		self->spin = 0;
+		next_slice(S().now_us);
+		return;
+	}
+	sleep_until(lk, S().now_us + TICK_US);
+}
+
+// The calling task lets its equals go first, with nothing to wait for. A loop of that is one of
+// the above, too.
+void give_turn(Lock& lk) {
+	Tcb* self = t_current;
+	if (self->turns_us != S().now_us) self->turns = 0;
+	self->turns_us = S().now_us;
+	if (S().spin_limit == 0 || ++self->turns < S().spin_limit) {
+		yield(lk);
+	} else {
+		self->turns = 0;
+		stay_busy(lk);
+	}
+}
+
 struct CompetitionArg {
 	void (*fn)();
 	std::uint32_t serial;
@@ -825,16 +854,7 @@ void api_call() {
 	++self->slice.calls;
 	if (S().spin_limit == 0 || ++self->spin < S().spin_limit) return;
 	Lock lk(S().m);
-	if (S().replay && !S().over) {
-		// Busy, as on a Brain it would be all this time: a tick at least, and still its turn
-		spend_rest(lk);
-		if (self->charged < TICK_US) spend(lk, TICK_US - self->charged);
-		self->spin = 0;
-		next_slice(S().now_us);
-		return;
-	}
-	// Busy for a simulated millisecond without blocking: charge it a tick.
-	sleep_until(lk, S().now_us + TICK_US);
+	stay_busy(lk);
 }
 
 }  // namespace vexsim
@@ -893,8 +913,8 @@ void task_delay(const uint32_t milliseconds) {
 	if (!can_wait()) return;
 	point();
 	Lock lk(S().m);
-	if (milliseconds == 0) {  // let other ready tasks of this priority run first
-		yield(lk);
+	if (milliseconds == 0) {
+		give_turn(lk);
 		return;
 	}
 	spend_rest(lk);
@@ -919,7 +939,7 @@ void task_delay_until(uint32_t* const prev_time, const uint32_t delta) {
 		// Already late: FreeRTOS lets its equals in, but doesn't block. In a replay it's late for
 		// the work it goes on with (measured, all of that is at the same moment).
 		next_slice(S().replay ? std::uint64_t(wake_ms) * TICK_US : S().now_us);
-		if (S().replay) yield(lk);
+		if (S().replay) give_turn(lk);
 	} else if (std::uint64_t(wake_ms) * TICK_US > S().now_us) {
 		can_wait();  // (it can't)
 		return;

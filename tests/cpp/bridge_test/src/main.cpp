@@ -119,6 +119,14 @@ static void scheduler_scenarios() {
 		while (pros::millis() < 25) {
 		}
 		printf("spun until %u\n", now());
+	} else if (is("give_turns")) {  // loops that only let their equals go first, until some time comes
+		pros::Task equal([] { while (true) { pros::delay(1); printf("equal %u\n", now()); } }, "equal");
+		int turns = 0;
+		for (; now() < 5 && turns < 20000; ++turns) pros::delay(0);
+		printf("%s %u\n", now() < 5 ? "stuck" : "delay(0)", now());
+		std::uint32_t due = 0;
+		for (turns = 0; now() < 10 && turns < 20000; ++turns) pros::c::task_delay_until(&due, 0);
+		printf("%s %u\n", now() < 10 ? "stuck" : "delay_until", now());
 	} else if (is("busy")) {
 		volatile unsigned long x = 0;
 		while (true) x = x + 1;
