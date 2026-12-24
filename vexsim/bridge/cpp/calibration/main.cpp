@@ -1292,10 +1292,10 @@ void heat_test(Item& item) {
 	if (HEAT_MOTOR < 0 || !ready()) return;
 	const int port = MOTORS[HEAT_MOTOR].port;
 	stop_motors(true);
-	page("Heat log (manual)", {f("Motor %d only. Fixed load required.", port),
-	     "After countdown, hold left stick forward.",
-	     "Release or press any button to stop.", "Stops on motion, heat or timeout."},
-	     "A: ready   B: back", "Heat log: fixed load", "A:ready B:back");
+	page(f("Heat log: motor %d alone", port),
+	     {"Lock that side's wheels: they must not turn.", "After the countdown, hold the left stick all",
+	      "the way forward, up to 5 minutes. Letting go", "stops it, and so does any button."},
+	     "A: start  B: back", f("Heat log: motor %d", port), "A:start B:back");
 	say("ask flat");
 	if (wait_for({A, B}) == B) return;
 	wait_still();
@@ -1307,8 +1307,8 @@ void heat_test(Item& item) {
 	log_start("heat", "heat", item.done + 1, true);
 	vexsim_log::info("port", f("%d", port));
 	vexsim_log::info("initial_c", f("%.2f", start));
-	page(f("Motor %d heat log", port), {"Hold left stick forward. Release to stop."},
-	     "Any button stops", "Heat: left stick", "Release to stop");
+	page(f("Heat log: motor %d", port), {"Hold the left stick all the way forward.", ""}, "Let go to stop",
+	     "Left stick forward", "Let go to stop");
 	const char* ended = "stopped: timeout";
 	bool powered = false;
 	auto now = pros::c::millis();
@@ -1343,6 +1343,11 @@ void heat_test(Item& item) {
 			powered = true;
 		} else if (pros::c::millis() - began >= 10000) break;
 		if (k % 10 == 0) vexsim_log::sample();
+		if (k % 100 == 0) {  // how it's going, as it takes minutes
+			status();
+			brain(4, f("%d s: it reads %.0f C, of 55.", k / 100, temp));
+		}
+		pad_flush();
 		pros::c::task_delay_until(&now, 10);
 	}
 	stop_motors(true);

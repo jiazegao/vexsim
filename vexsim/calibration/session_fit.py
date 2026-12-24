@@ -1147,39 +1147,50 @@ def _readings(swept: Swept) -> dict[int, Readings]:
     }
 
 
-def _range(readings: Sequence[Readings], spec) -> tuple[float | None, str]:
-    """The sensors' range (mm): beams near square came back out to here, and no further."""
+RANGE_SD_MM = 25.0  # how well a sensor's range is known at best: some come back a little further
+
+
+def _range(readings: Sequence[Readings], spec) -> tuple[float | None, float, str]:
+    """The sensors' range (mm), how well it's known, and what showed it: beams near square came
+    back out to here, and no further. Anywhere between the last of those and the first that
+    didn't is as likely."""
     true = np.concatenate([r.true_mm[r.angle < SQUARE_DEG] for r in readings])
     seen = np.concatenate([np.isfinite(r.reading[r.angle < SQUARE_DEG]) for r in readings])
     keep = np.isfinite(true)
     true, seen = true[keep], seen[keep]
     if not seen.any():
-        return None, "no beam near square came back: is the field config the real field?"
+        return None, math.inf, "no beam near square came back: is the field config the real field?"
     longest = float(true[seen].max())
     beyond = true[~seen & (true > longest)]
     if len(beyond) < 5:
         if longest > spec.max_range_mm:
-            return round(
-                longest, -1
-            ), f"readings came back out to {longest:.0f} mm, all the sweeps reached"
-        return None, (
+            how = f"readings came back out to {longest:.0f} mm, all the sweeps reached"
+            return round(longest, -1), RANGE_SD_MM, how
+        return (
+            None,
+            math.inf,
             f"every beam near square came back, out to {longest:.0f} mm: the range stays "
-            f"{spec.max_range_mm:g} mm"
+            f"{spec.max_range_mm:g} mm",
         )
     order = np.argsort(true)
     t, s = true[order], seen[order]
     # the cut with the fewest beams on the wrong side of it: back within it, none past it
     wrong = np.cumsum(~s)[:-1] + (np.sum(s) - np.cumsum(s)[:-1])
     cut = int(np.argmin(wrong))
-    found = 0.5 * (t[cut] + t[cut + 1])
-    return round(
-        found, -1
-    ), f"beams near square came back to {t[cut]:.0f} mm and none past {t[cut + 1]:.0f} mm"
+    found = round(0.5 * (t[cut] + t[cut + 1]), -1)
+    sd = max(RANGE_SD_MM, (t[cut + 1] - t[cut]) / math.sqrt(12))
+    how = f"beams near square came back to {t[cut]:.0f} mm and none past {t[cut + 1]:.0f} mm"
+    return found, float(sd), how
 
 
 def _glancing(readings: Sequence[Readings], max_range: float) -> dict | None:
     """Misses at glancing angles: the angle and the distance past which a beam misses this
-    often (the best split, by likelihood), or None if there are too few readings to tell."""
+    often (the best split, by likelihood), or None if there are too few readings to tell. A
+    sensor's last beam is in every row until its next, so rows count for as many beams as they
+    really are."""
+    rows = sum(int(np.isfinite(r.reading).sum()) for r in readings)
+    beams = sum(int((r.new & np.isfinite(r.reading)).sum()) for r in readings)
+    held = max(rows / max(beams, 1), 1.0)  # rows a beam
     true = np.concatenate([r.true_mm for r in readings])
     angle = np.concatenate([r.angle for r in readings])
     seen = np.concatenate([np.isfinite(r.reading) for r in readings])
@@ -1192,7 +1203,7 @@ def _glancing(readings: Sequence[Readings], max_range: float) -> dict | None:
         if n == 0 or k == 0 or k == n:
             return 0.0
         p = k / n
-        return k * math.log(p) + (n - k) * math.log(1 - p)
+        return (k * math.log(p) + (n - k) * math.log(1 - p)) / held
 
     base = loglik(int(missed.sum()), len(missed))
     grid = []
@@ -1219,7 +1230,7 @@ def _glancing(readings: Sequence[Readings], max_range: float) -> dict | None:
             "mm": math.nan,
             "n": n,
             "outside": float(missed.mean()),
-            "sd": (1 / math.sqrt(n), math.nan, math.nan),
+            "sd": (math.sqrt(held / n), math.nan, math.nan),
         }
     near = [g for g in grid if g[0] >= ll - 0.5]  # within one standard deviation
     sd_deg = max(np.ptp([g[1] for g in near]) / 2, 1.25)
@@ -1229,12 +1240,12 @@ def _glancing(readings: Sequence[Readings], max_range: float) -> dict | None:
     deep = (angle > deg + INSIDE_DEG) & (true > mm + INSIDE_MM)
     if deep.sum() >= FEW:
         p_in, n_in = float(missed[deep].mean()), int(deep.sum())
-    sd_p = math.sqrt(max(p_in * (1 - p_in), 0.01) / n_in)
+    sd_p = math.sqrt(max(p_in * (1 - p_in), 0.01) * held / n_in)
     return {
         "miss": p_in,
         "deg": deg,
         "mm": mm,
-        "n": n_in,
+        "n": round(n_in / held),
         "outside": p_out,
         "sd": (sd_p, sd_deg, sd_mm),
     }
@@ -1418,10 +1429,10 @@ def fit_distance(
         put(key, value, sigma, 4 if key.endswith("fraction") else 2, f"{n} readings")
     if "sensor.distance.short_noise_mm" not in found:
         step.notes.append("too few readings under 200 mm to tell short_noise_mm: it stays as it is")
-    reach, how = _range(readings.values(), spec)
+    reach, known, how = _range(readings.values(), spec)
     step.notes.append(how)
     if reach is not None:
-        put("sensor.distance.max_range_mm", reach, 25.0, 0)
+        put("sensor.distance.max_range_mm", reach, known, 0)
     max_range = found.get("sensor.distance.max_range_mm", spec.max_range_mm)
     glancing = _glancing(readings.values(), max_range)
     if glancing is None:
@@ -1433,7 +1444,7 @@ def fit_distance(
             glancing["miss"],
             sd_p,
             2,
-            f"of {glancing['n']} readings",
+            f"of about {glancing['n']} beams",
         )
         if glancing["miss"] > 0:
             put("sensor.distance.glancing_deg", glancing["deg"], sd_deg, 1)

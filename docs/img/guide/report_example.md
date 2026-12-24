@@ -19,25 +19,25 @@ The held-out run (vexsim_0016_arc.csv), which the fit didn't use, matches within
 | `overrides["wheel.omni.lateral_mu"]` | 0.2504 |
 | `overrides["wheel.omni.rolling_resistance"]` | 0.1299 |
 | `sensors[1].tracking_wheel.pos_in` | [0.14, -0.108] |
-| `sensors[2].latency_ms` | 14 |
-| `sensors[3].latency_ms` | 12 |
-| `sensors[4].latency_ms` | 17 |
-| `sensors[5].latency_ms` | 16 |
-| `sensors[6].latency_ms` | 16 |
-| `sensors[7].latency_ms` | 14 |
-| `overrides["sensor.distance.long_noise_fraction"]` | 0.0034 |
+| `sensors[2].latency_ms` | 10 |
+| `sensors[3].latency_ms` | 9 |
+| `sensors[4].latency_ms` | 11 |
+| `sensors[5].latency_ms` | 8 |
+| `sensors[6].latency_ms` | 9 |
+| `sensors[7].latency_ms` | 11 |
+| `overrides["sensor.distance.long_noise_fraction"]` | 0.0032 |
 | `overrides["sensor.distance.max_range_mm"]` | 2300 |
-| `overrides["sensor.distance.glancing_miss"]` | 0.85 |
+| `overrides["sensor.distance.glancing_miss"]` | 0.9 |
 | `overrides["sensor.distance.confidence_per_m"]` | 8.004 |
-| `overrides["sensor.distance.confidence_per_deg"]` | 0.248 |
+| `overrides["sensor.distance.confidence_per_deg"]` | 0.25 |
 
 Write them into the robot config with `vexsim calibrate ROBOT.yaml SESSION --apply` (its comments stay).
 
 ## The drive model, for the robot's routes
 
-kS 1.476 V, kV 0.1368 V per in/s, kA 0.0170 V per in/s^2, kT 0.971 V (fits 1548 samples, R² 0.998); top speed 63.6 in/s. Held-out one-step velocity RMSE 0.268 in/s. Standard errors kS 0.0471, kV 0.00114, kA 0.000149, kT 0.0181. Arc limit 62.5 in/s². Add to the robot's routes:
+kS 1.476 V, kV 0.1368 V per in/s, kA 0.0170 V per in/s^2, kT 0.971 V (fits 1548 samples, R² 0.998); top speed 63.6 in/s. Held-out one-step velocity RMSE 0.268 in/s. Standard errors kS 0.104, kV 0.00249, kA 0.000318, kT 0.0458. The arc test turned it at 125 in/s², sliding: no limit for a route to plan with. Add to the robot's routes:
 
-    drive: {kS: 1.476, kV: 0.1368, kA: 0.017, kT: 0.971, max_lateral_accel: 62.5}
+    drive: {kS: 1.476, kV: 0.1368, kA: 0.017, kT: 0.971}
 
 ## 1. Free spin: the motors
 
@@ -46,7 +46,7 @@ From `vexsim_0002_free_spin.csv`.
 | Value | Before | After | Known to | Pinned down | |
 |---|---:|---:|---:|:---:|---|
 | `motor.voltage_cap` | 0 | 1 | ±0 | yes |  |
-| `motor.natural_free_rpm` | 121 | 121 | ±0.01894 | yes | not written: the same as the config's, as near as the logs tell |
+| `motor.natural_free_rpm` | 121 | 121 | ±0.02984 | yes | not written: the same as the config's, as near as the logs tell |
 | `motor.free_current_a` | 0.15 | 0.15 | ±0.001152 | yes | not written: the same as the config's, as near as the logs tell |
 | `motor.coulomb_fraction` | 0.3 | 0.3024 | ±0.005091 | yes | not written: the same as the config's, as near as the logs tell |
 | `motor.velocity_kp` | 2 | 1.979 | ±0.009982 | yes | not written: the same as the config's, as near as the logs tell |
@@ -89,9 +89,9 @@ From `vexsim_0008_straight.csv`, `vexsim_0009_straight.csv`, `vexsim_0010_straig
 
 | Value | Before | After | Known to | Pinned down | |
 |---|---:|---:|---:|:---:|---|
-| `wheel.omni.longitudinal_mu` | 0.9 | 0.7511 | ±0.000286 | yes |  |
-| `wheel.omni.lateral_mu` | 0.2 | 0.2504 | ±3.44e-05 | yes |  |
-| `wheel.omni.rolling_resistance` | 0.1 | 0.1299 | ±1.625e-05 | yes |  |
+| `wheel.omni.longitudinal_mu` | 0.9 | 0.7511 | ±0.0004218 | yes |  |
+| `wheel.omni.lateral_mu` | 0.2 | 0.2504 | ±0.0002036 | yes |  |
+| `wheel.omni.rolling_resistance` | 0.1 | 0.1299 | ±2.912e-05 | yes |  |
 | `battery.internal_resistance_ohm` | 0.1 | 0.0998 | ±0.00499 | yes | not written: the same as the config's, as near as the logs tell; voltage vs current |
 
 Simulated against logged (RMS), before → after: motor velocity 23.55 → 2.507 rpm, motor current 0.06274 → 0.0005308 A, tracking wheels 105 → 1.537 deg/s, heading rate 17.81 → 0.4914 deg/s.
@@ -114,35 +114,35 @@ From `vexsim_0018_sweep_1.csv`, `vexsim_0019_sweep_2.csv`.
 
 | Value | Before | After | Known to | Pinned down | |
 |---|---:|---:|---:|:---:|---|
-| `sensors.2.scale` | 0 | -0.000855 | ±0.0002331 | yes | not written: the same as the config's, as near as the logs tell; 237 fresh returns, IMU-referenced |
-| `sensors.2.latency_ms` | ? | 14 | ±0.5 | yes | 237 fresh returns, IMU-referenced |
-| `sensors.21.scale` | 0 | -0.000135 | ±0.0002618 | yes | not written: the same as the config's, as near as the logs tell; 254 fresh returns, IMU-referenced |
-| `sensors.21.latency_ms` | ? | 12 | ±0.5 | yes | 254 fresh returns, IMU-referenced |
-| `sensors.3.scale` | 0 | -0.000675 | ±0.0002534 | yes | not written: the same as the config's, as near as the logs tell; 278 fresh returns, IMU-referenced |
-| `sensors.3.latency_ms` | ? | 17 | ±0.5 | yes | 278 fresh returns, IMU-referenced |
-| `sensors.5.scale` | 0 | 0.00103 | ±0.0002668 | yes | not written: the same as the config's, as near as the logs tell; 248 fresh returns, IMU-referenced |
-| `sensors.5.latency_ms` | ? | 16 | ±0.5 | yes | 248 fresh returns, IMU-referenced |
-| `sensors.4.scale` | 0 | -0.000905 | ±0.0002401 | yes | not written: the same as the config's, as near as the logs tell; 277 fresh returns, IMU-referenced |
-| `sensors.4.latency_ms` | ? | 16 | ±0.5 | yes | 277 fresh returns, IMU-referenced |
-| `sensors.11.scale` | 0 | 0.000235 | ±0.0002775 | yes | not written: the same as the config's, as near as the logs tell; 240 fresh returns, IMU-referenced |
-| `sensors.11.latency_ms` | ? | 14 | ±0.5 | yes | 240 fresh returns, IMU-referenced |
-| `sensor.distance.long_noise_fraction` | 0.025 | 0.0034 | ±0.0001187 | yes | 1161 readings |
+| `sensors.2.scale` | 0 | 0.000227 | ±0.001093 | yes | not written: the same as the config's, as near as the logs tell; 447 new readings |
+| `sensors.2.latency_ms` | ? | 10 | ±2.986 | yes | 447 new readings |
+| `sensors.21.scale` | 0 | -8.7e-05 | ±0.0008852 | yes | not written: the same as the config's, as near as the logs tell; 580 new readings |
+| `sensors.21.latency_ms` | ? | 9 | ±2.985 | yes | 580 new readings |
+| `sensors.3.scale` | 0 | 0.000424 | ±0.00113 | yes | not written: the same as the config's, as near as the logs tell; 596 new readings |
+| `sensors.3.latency_ms` | ? | 11 | ±2.99 | yes | 596 new readings |
+| `sensors.5.scale` | 0 | 0.000519 | ±0.001129 | yes | not written: the same as the config's, as near as the logs tell; 607 new readings |
+| `sensors.5.latency_ms` | ? | 8 | ±2.978 | yes | 607 new readings |
+| `sensors.4.scale` | 0 | -0.000165 | ±0.000921 | yes | not written: the same as the config's, as near as the logs tell; 602 new readings |
+| `sensors.4.latency_ms` | ? | 9 | ±3.028 | yes | 602 new readings |
+| `sensors.11.scale` | 0 | 0.000296 | ±0.001071 | yes | not written: the same as the config's, as near as the logs tell; 599 new readings |
+| `sensors.11.latency_ms` | ? | 11 | ±2.984 | yes | 599 new readings |
+| `sensor.distance.long_noise_fraction` | 0.025 | 0.0032 | ±7.446e-05 | yes | 2612 readings |
 | `sensor.distance.max_range_mm` | 2000 | 2300 | ±25 | yes |  |
-| `sensor.distance.glancing_miss` | 0 | 0.85 | ±0.02889 | yes | of 150 readings |
+| `sensor.distance.glancing_miss` | 0 | 0.9 | ±0.01749 | yes | of 297 readings |
 | `sensor.distance.glancing_deg` | 45 | 45 | ±1.25 | yes | not written: the same as the config's, as near as the logs tell |
 | `sensor.distance.glancing_mm` | 1500 | 1500 | ±50 | yes | not written: the same as the config's, as near as the logs tell |
-| `sensor.distance.confidence_per_m` | 0 | 8.004 | ±0.02494 | yes |  |
-| `sensor.distance.confidence_per_deg` | 0 | 0.248 | ±0.0008263 | yes |  |
+| `sensor.distance.confidence_per_m` | 0 | 8.004 | ±0.00895 | yes |  |
+| `sensor.distance.confidence_per_deg` | 0 | 0.25 | ±0.0003564 | yes |  |
 
-- sweep 1 used drive replay, up to 6.70 in from its starting spot
-- sweep 2 used drive replay, up to 6.70 in from its starting spot
-- port 2: 173 readings near square, 0.3% off what it should
-- port 21: 198 readings near square, 0.3% off what it should
-- port 3: 215 readings near square, 0.3% off what it should
-- port 5: 180 readings near square, 0.3% off what it should
-- port 4: 141 readings near square, 0.3% off what it should
-- port 11: 139 readings near square, 0.3% off what it should
+- sweep 1: the robot's center moved up to 6.6 in as it turned (known to about 0.1 in)
+- sweep 2: the robot's center moved up to 6.8 in as it turned (known to about 0.1 in)
+- port 2: 311 readings near square, 0.2% off what it should
+- port 21: 449 readings near square, 0.2% off what it should
+- port 3: 465 readings near square, 0.3% off what it should
+- port 5: 473 readings near square, 0.2% off what it should
+- port 4: 320 readings near square, 0.2% off what it should
+- port 11: 312 readings near square, 0.2% off what it should
 - too few readings under 200 mm to tell short_noise_mm: it stays as it is
-- beams near square came back to 2300 mm and none past 2301 mm
+- beams near square came back to 2297 mm and none past 2297 mm
 
 ![6. distance readings against what each should have read](report_distance.png)

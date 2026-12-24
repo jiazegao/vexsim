@@ -556,8 +556,14 @@ def made_readings(rng, n=6000) -> Readings:
 def test_the_distance_fits_find_the_noise_range_misses_and_confidence():
     r = made_readings(np.random.default_rng(5))
     spec = sensor_spec("distance")
-    reach, _ = fits._range([r], spec)
-    assert reach == pytest.approx(2300.0, abs=50)
+    reach, known, _ = fits._range([r], spec)
+    assert reach == pytest.approx(2300.0, abs=50) and known == fits.RANGE_SD_MM
+    # with nothing read or missed near where it ends, that's as well as it's known
+    gap = (r.true_mm < 2150) | (r.true_mm > 2550)
+    kept = {k: getattr(r, k)[gap] for k in ("time_ms", "reading", "confidence", "true_mm")}
+    some = Readings(1, **kept, angle=r.angle[gap], new=r.new[gap], sweep=r.sweep[gap])
+    reach, known, _ = fits._range([some], spec)
+    assert 2150 < reach < 2550 and known == pytest.approx(400 / math.sqrt(12), abs=5)
     glancing = fits._glancing([r], reach)
     assert glancing["miss"] == pytest.approx(0.9, abs=0.05)
     assert glancing["deg"] == pytest.approx(45.0, abs=2.5)
@@ -565,6 +571,18 @@ def test_the_distance_fits_find_the_noise_range_misses_and_confidence():
     confidence = fits._confidence([r])
     assert confidence["sensor.distance.confidence_per_m"][0] == pytest.approx(8.0, rel=0.05)
     assert confidence["sensor.distance.confidence_per_deg"][0] == pytest.approx(0.25, rel=0.05)
+
+
+def test_a_miss_logged_in_several_rows_is_one_miss():
+    """The program logs every 10 ms and a sensor reads every 33: each beam, missed or not, is in
+    three rows or four. Taken as that many beams, a rate looked twice as sure as it was."""
+    r = made_readings(np.random.default_rng(5), n=1500)
+    held = {k: np.repeat(v, 3) for k, v in vars(r).items() if isinstance(v, np.ndarray)}
+    held["new"] = np.tile([True, False, False], 1500)
+    once, thrice = fits._glancing([r], 2300.0), fits._glancing([Readings(1, **held)], 2300.0)
+    assert (thrice["miss"], thrice["deg"], thrice["mm"]) == (once["miss"], once["deg"], once["mm"])
+    assert thrice["sd"] == pytest.approx(once["sd"], rel=0.02)
+    assert thrice["n"] == pytest.approx(once["n"], abs=2)
 
 
 def test_the_noise_comes_from_neighbouring_readings():

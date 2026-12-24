@@ -406,11 +406,16 @@ def test_six_bar_apply_writes_the_config_with_its_comments(
 
 def test_omni_session_recovers_each_hidden_value(fit_omni, omni):
     forward, sideways = omni.truth[11], omni.truth[12]
+    # its one distance sensor, in one sweep, meets few glancing beams: the rate of misses is
+    # given for what it is, and pinned down only if that's enough
+    rate = found(fit_omni)["sensor.distance.glancing_miss"]
+    assert abs(rate.after - REAL[rate.key]) < 3 * rate.uncertainty
+    assert not rate.pinned or abs(rate.after - REAL[rate.key]) <= rate.tolerance
     check_values(
         fit_omni,
         {
             **common(omni.config, 3.21, 0.004),
-            **DISTANCE,
+            **{k: v for k, v in DISTANCE.items() if k != rate.key},
             "sensors.11.tracking_wheel.diameter_in": forward["diameter_in"],
             "sensors.11.tracking_wheel.pos_in": forward["pos_in"][1],  # across its wheel: y
             "sensors.12.tracking_wheel.pos_in": sideways["pos_in"][0],  # x

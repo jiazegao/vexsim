@@ -2,13 +2,14 @@
 on team 1239E's six-bar as its CAD has it (examples/robots/1239e_six_bar_cad.yaml), its
 session on vexsim's empty field:
 
-- the plan's maps (``vexsim calibration plan``): the push lane, a driving test's spot and a
-  distance sweep's;
+- the plan's maps (``vexsim calibration plan``): the push lane, a driving test's spot, a
+  distance sweep's and the stop comparison's lane;
 - the calibration program's screens, the brain's and the controller's, as a simulated
   student (vexsim/calibration/student.py) meets each step of a whole session, on a "real"
   six-bar that isn't quite what its config says (the tests' hidden changes: wheels 2.70 in,
   its IMU further off, slipperier omni wheels, voltage commands capped at rated speed, the
-  real distance sensors); and the device check of a robot wired other than its config says;
+  real distance sensors); the device check of a robot wired other than its config says; and
+  the optional hardware tests' screens;
 - that session's report (``vexsim calibrate --apply``): the free spin, the held-out run, the
   distance sweeps;
 - the autonomous check of L_5P against the calibrated config (``vexsim calibration
@@ -114,6 +115,11 @@ SCREENS = [
     ("screen_countdown", "countdown", "ask place straight"),
     ("screen_saved", "ask next", "log straight"),
     ("screen_sweep", "ask place sweep_1", None),
+]
+HARDWARE_SCREENS = [  # and the optional tests', from a run of their own
+    ("screen_stops", "ask place stops", None),
+    ("screen_stops_push", "push", None),
+    ("screen_heat", "ask flat", "menu heat"),
 ]
 
 
@@ -256,9 +262,9 @@ def draw_screens(brain: list[str], pad: list[str], path: Path) -> Path:
     return path
 
 
-def screen_pictures(student, out: Path, failed=None) -> list[Path]:
+def screen_pictures(student, out: Path, failed=None, screens=SCREENS) -> list[Path]:
     made = []
-    for name, event, after in SCREENS:
+    for name, event, after in screens:
         shots = student.shots
         if after is not None:
             at = next((k for k, s in enumerate(shots) if s["event"].startswith(after)), len(shots))
@@ -403,6 +409,7 @@ def main() -> None:
             ("push", "map_push"),
             ("straight", "map_straight"),
             ("sweep_1", "map_sweep"),
+            ("stops", "map_stops"),
         ):
             found = next(p for p in maps if p.stem.endswith(f"_{key}"))
             shutil.copy(found, out / f"{name}.png")
@@ -412,7 +419,10 @@ def main() -> None:
         student = run_session(plan, executable, config, real, session_field, work / "card", None)
         wired = run_session(plan, executable, config, miswired(real), session_field,
                             work / "card_miswired", ["device_check"])  # fmt: skip
-        for path in screen_pictures(student, out, wired):
+        hardware = run_session(plan, executable, config, real, session_field,
+                               work / "card_hardware", ["stops", "heat"])  # fmt: skip
+        made = screen_pictures(student, out, wired)
+        for path in made + screen_pictures(hardware, out, screens=HARDWARE_SCREENS):
             print(f"  {path.name}")
         print("collecting and fitting it")
         session = Session.open(work / "sessions" / DAY)
