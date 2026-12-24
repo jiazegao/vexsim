@@ -453,7 +453,7 @@ def convert(route_path: str | os.PathLike[str], write: bool = True) -> Conversio
     found = find_fblib_routines(project)
     rel = found.auton_file
     path = project / rel
-    before = path.read_text(encoding="utf-8") if path.is_file() else None
+    before = _read(path)
     try:
         text = _with_headers(project, rel, before, route.functions)
         made = cppedit.new_routine(project, rel, text, route.name, start=route.start)

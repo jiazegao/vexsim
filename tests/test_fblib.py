@@ -499,6 +499,25 @@ def test_a_converted_route_is_a_routine_its_selector_runs(tmp_path, in_cache):
         assert row["ended_s"] == pytest.approx(step["ended_s"], abs=0.05)
 
 
+def test_a_converted_route_keeps_the_auton_files_line_endings(tmp_path):
+    """A file with Windows' (CRLF) came back with LF: every line of it changed in the team's Git."""
+    from vexsim.app.autons import convert
+
+    texts = {}
+    for newline in (b"\n", b"\r\n"):
+        project = copy_of_fblib(tmp_path / ("lf" if newline == b"\n" else "crlf"))
+        autons = project / AUTONS
+        lines = autons.read_bytes().replace(b"\r\n", b"\n")
+        autons.write_bytes(lines.replace(b"\n", newline))
+        route = project / "routes" / "every.yaml"
+        route.parent.mkdir(exist_ok=True)
+        route.write_text(EVERY)
+        done = convert(route)
+        texts[newline] = autons.read_bytes()
+        assert "\n-" not in done.file.diff().split("\n", 1)[1]  # (nothing goes: it's added)
+    assert texts[b"\r\n"] == texts[b"\n"].replace(b"\n", b"\r\n")
+
+
 # A path through two points, steered harder than FBLib's default for this robot's reluctant
 # turns, and with a tolerance it meets where it comes off a bend
 A_PATH = """\
