@@ -33,6 +33,19 @@ class _Pool(ProcessPoolExecutor):
     asks the others to end (SIGTERM) and, from Python 3.12 on, waits until they have. One that
     was started with that signal ignored, as whatever started vexsim may have it, never does."""
 
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        # Broken, it closes the queue to its processes. On Windows Python 3.11 prints a traceback
+        # of that, from the queue's own thread, as if it were an error of the program's
+        queue = self._call_queue
+        said = queue._on_queue_feeder_error
+
+        def quiet(error: Exception, item: Any) -> None:
+            if not (self._broken and isinstance(error, OSError)):
+                said(error, item)
+
+        queue._on_queue_feeder_error = quiet
+
     def shutdown(self, wait: bool = True, *, cancel_futures: bool = False) -> None:
         if self._broken:
             for process in list((self._processes or {}).values()):

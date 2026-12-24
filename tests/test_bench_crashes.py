@@ -344,6 +344,7 @@ def test_a_worst_case_that_kills_its_process_costs_only_itself(tmp_path):
     command = [sys.executable, "-m", "vexsim", "bench", *args]
     done = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", timeout=120)
     assert done.returncode == 0, done.stderr
+    assert "Traceback" not in done.stderr  # (Python 3.11's own, of the pool it broke)
     said = f"the worst trial of {LOCALIZER} / dies the third time didn't run again: seed "
     assert said in done.stdout and "its process died" in done.stdout
     assert (out / "report.html").is_file() and "4 trials in" in done.stdout
