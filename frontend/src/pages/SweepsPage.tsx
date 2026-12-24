@@ -5,7 +5,7 @@ import { FileLink } from "../components/FileLink";
 import { JobLog, JobStatus, ProblemBox, ResultList } from "../components/JobPanel";
 import { LineChart } from "../components/LineChart";
 import { RunLogPicker } from "../components/RunLogPicker";
-import { isActive, latest, useJob } from "../jobs";
+import { isActive, latest, poolWorkers, useJob } from "../jobs";
 import { fixed } from "../pose";
 import type { ProgramSetting, ResultAbout, RunConfiguration, RunProblem, RunRecord, StepSummary, Sweep, SweepRank, SweepResult, SweepSummary, SweepTrial, SweepVariation, SweepsFile, WorkspaceInfo } from "../protocol";
 import { when } from "../recording";
@@ -180,6 +180,8 @@ export function SweepsPage(props: {
   // what each said the last time it ran, or, for one that hasn't run here, what it says when
   // the server asks it (once: one that can't be asked isn't asked again)
   const programs = useMemo(() => programRuns(form.runs, props.configurations), [form.runs, props.configurations]);
+  // (a saved run may ask to be measured itself)
+  const measuring = measureCpu || props.configurations.some((c) => form.runs.includes(c.name) && c.env?.VEXSIM_CPU === "measure");
   const [known, setKnown] = useState<ProgramSetting[]>([]);
   const refused = useRef(new Set<string>());
   useEffect(() => {
@@ -413,9 +415,9 @@ export function SweepsPage(props: {
                 <span>Time limit (s)</span>
                 <input type="number" min={1} max={3600} value={form.maxSeconds} onChange={(e) => set({ maxSeconds: e.target.value })} data-testid="sweep-seconds" />
               </label>
-              <label className="field narrow-ish" title="Worker processes (default: all but one of this computer's cores)">
+              <label className="field narrow-ish" title="Worker processes (default: all but one of this computer's cores, or half of them to measure Brain CPU)">
                 <span>Workers</span>
-                <input type="number" min={1} max={64} placeholder={String(Math.max(1, (navigator.hardwareConcurrency || 2) - 1))} value={workers} onChange={(e) => setWorkers(e.target.value)} />
+                <input type="number" min={1} max={64} placeholder={String(poolWorkers(measuring))} value={workers} onChange={(e) => setWorkers(e.target.value)} />
               </label>
             </div>
             <label className="check"><input type="checkbox" checked={measureCpu} onChange={e => setMeasureCpu(e.target.checked)} /> Measure Brain CPU for PROS runs</label>
@@ -606,7 +608,10 @@ function SweepView(props: { shown: Shown; live: boolean; onWatch: (trial: SweepT
       <details className="trials">
         <summary>
           Every trial ({trials.length}){" "}
-          <span className="muted small">— watch one on the field: it runs again exactly, with its seed and placement</span>
+          <span className="muted small">
+            — watch one on the field: it runs again exactly, with its seed and placement
+            {props.shown.cpu?.mode === "charge" && ", but for the CPU time these were charged"}
+          </span>
         </summary>
         <div className="table-scroll">
           <table className="data" data-testid="sweep-trials">

@@ -333,12 +333,17 @@ test("reports the measured CPU budget for PROS combinations", async ({ page }) =
   await page.getByTestId("page-bench").click();
   await page.getByTestId("bench-scenario").selectOption("examples/scenarios/1239e_six_bar_fblib_turn_90.yaml");
   await page.getByTestId("bench-seeds").fill("1");
+  const workers = page.getByLabel("Workers");
+  const usual = Number(await workers.getAttribute("placeholder"));
   await page.getByLabel("Measure Brain CPU for PROS runs").check();
+  expect(Number(await workers.getAttribute("placeholder"))).toBeLessThanOrEqual(usual); // half the cores
   await page.getByLabel("Keep the worst cases").uncheck();
   await page.getByTestId("bench-run").click();
   const result = page.getByTestId("cpu-budget");
   await expect(result).toBeVisible({ timeout: JOB });
   await expect(result.locator("tbody tr")).toHaveCount(3);
   await expect(result).toContainText("cheapest near best");
+  await expect(result).toContainText("In brackets: for a Brain 15 and 35 times slower than this computer, in place of 25.");
+  await expect(result.locator("tbody tr").first().locator("td").nth(1)).toHaveText(/^[\d.]+ \[[\d.]+,\s[\d.]+\]$/);
   await expect(page.getByTestId("bench-result").getByRole("link", { name: "cpu_trials.csv" })).toBeVisible();
 });

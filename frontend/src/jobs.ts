@@ -52,6 +52,12 @@ export function merge(known: JobView | null, info: JobInfo, since: number, items
   };
 }
 
+/** How many processes a benchmark or a sweep takes when no number is typed (vexsim's workers.py):
+ * all but one of this computer's cores, or half of them for one that times its programs. */
+export function poolWorkers(measuring: boolean, cores: number | undefined = navigator.hardwareConcurrency): number {
+  return Math.max(1, measuring ? Math.floor((cores || 2) / 2) : (cores || 2) - 1);
+}
+
 /** The newest job of a kind (to pick up after the page was reloaded), active ones first. */
 export function latest(jobs: JobInfo[], kind: string, onlyActive = false): JobInfo | null {
   const mine = jobs.filter((j) => j.kind === kind && (!onlyActive || isActive(j.state)));
