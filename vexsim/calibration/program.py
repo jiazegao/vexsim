@@ -329,12 +329,14 @@ def _tests(config: RobotConfig, plan: Plan, motors: list) -> list[str]:
         f"constexpr double PUSH_IN = {_num(push.length_in if push else 0.0)};",
         f"constexpr Spot PUSH_SPOT = {_spot(push) if push else NO_SPOT};",
         "",
-        "// Spins in place, by the IMU: how many turns, how fast (deg/s), where.",
+        "// Spins in place, by the IMU: how many turns, how fast (deg/s), whether it turns back",
+        "// again (the distance sweeps: a late reading is off the other way then), where.",
         "struct Spin {",
         "\tconst char* key;",
         "\tconst char* title;",
         "\tdouble turns;",
         "\tdouble deg_per_s;",
+        "\tbool back;",
         "\tSpot spot;",
         "};",
     ]
@@ -347,10 +349,11 @@ def _tests(config: RobotConfig, plan: Plan, motors: list) -> list[str]:
         speed = SPIN_DEG_S.get(test.key, SWEEP_DEG_S)
         title = test.title.split(",")[0]
         lines.append(
-            f"\t{{{_c(test.key)}, {_c(title)}, {_num(test.turns)}, {_num(speed)}, {_spot(test)}}},"
+            f"\t{{{_c(test.key)}, {_c(title)}, {_num(test.turns)}, {_num(speed)}, "
+            f"{'false' if test.key == 'slow_spin' else 'true'}, {_spot(test)}}},"
         )
     lines += [
-        f'\t{{"", "", 0.0, 0.0, {NO_SPOT}}},',
+        f'\t{{"", "", 0.0, 0.0, false, {NO_SPOT}}},',
         "};",
         "",
         "constexpr int FREE_SPIN_MV[] = {" + ", ".join(map(str, FREE_SPIN_MV)) + "};",

@@ -39,7 +39,7 @@ from pathlib import Path
 
 import numpy as np
 
-from vexsim.calibration import feedforward
+from vexsim.calibration import feedforward, sweep_fit
 from vexsim.calibration import fit as fit_module
 from vexsim.calibration.fit import (
     FitResult,
@@ -107,6 +107,10 @@ SQUARE_DEG = 30.0  # beams this close to square never miss for being glancing
 NOISE_DEG = 40.0  # nor do their readings curve much from one to the next
 FEW = 30  # fewer samples than this tell nothing
 INSIDE_DEG, INSIDE_MM = 7.5, 150.0  # well inside where beams glance off: how far past
+# Further off than the sweeps' fit allows for (three of what it takes to be likely)
+MOUNT_FAR_IN, MOUNT_FAR_DEG = 3 * sweep_fit.BELIEF.mount_in, 3 * sweep_fit.BELIEF.mount_deg
+SPOT_FAR_IN, SPOT_FAR_DEG = 3 * sweep_fit.BELIEF.spot_in, 3 * sweep_fit.BELIEF.spot_deg
+SCALE_FAR = 0.08  # and no sensor's own error is this large: it's set up wrong
 
 
 class SessionError(Exception):
@@ -987,32 +991,15 @@ def _sweep_headings(log: RobotLog, imu) -> np.ndarray | None:
     return np.interp(t, t[ok], turned[ok])
 
 
-@dataclass
-class _Sweep:
-    index: int
-    log: RobotLog
-    x: np.ndarray  # center at each IMU sample, field frame in meters
-    y: np.ndarray
-    heading: np.ndarray  # measured, degrees CCW from +x
-
-    def poses(self, age_ms: float) -> np.ndarray:
-        """Shift position and heading together. Never interpolate between spots."""
-        t = self.log.time_ms
-        return np.column_stack(
-            [np.interp(t - age_ms, t, v) for v in (self.x, self.y, self.heading)]
-        )
-
-
-def _cast(device: DistanceDevice, robot, poses: np.ndarray, angles: bool):
-    """Distances (mm) and incidence angles (degrees) along one sweep."""
+def _cast(device: DistanceDevice, robot, poses: np.ndarray):
+    """What a sensor should read (mm), and how far off square its beam meets that (deg), with
+    the robot at each pose (m, m, deg)."""
     true, angle = np.full(len(poses), np.nan), np.full(len(poses), np.nan)
     for row, (x, y, h) in enumerate(poses):
         robot.pose = (x, y, math.radians(h))
         mm = device.true_distance_mm()
         if mm is not None:
-            true[row] = mm
-            if angles:
-                angle[row] = device.incidence_deg(mm)
+            true[row], angle[row] = mm, device.incidence_deg(mm)
     return true, angle
 
 
@@ -1024,73 +1011,11 @@ def _unique_samples(log: RobotLog) -> RobotLog:
     return RobotLog({k: v[keep] for k, v in log.columns.items()}, info=log.info, marks=log.marks)
 
 
-def _moving_sweep(config, sweep: _Sweep, imu_age_ms: float) -> _Sweep | None:
-    """Replay the drive commands with the fitted wheels and grip to recover translation.
-
-    Only use a replay when it follows the measured spin. The IMU still supplies
-    the beam heading. Logs without commands retain the stationary-spot model.
-    """
-    log = sweep.log
-    t = log.time_ms - log.time_ms[0]
-    # RobotLogger caps ordinary logs at three minutes. Never expand a damaged
-    # timestamp into an arbitrarily long millisecond replay.
-    if t[-1] > 180_000 or not math.isfinite(imu_age_ms):
-        return None
-    ports = [p for group in drive_ports(config).values() for p in group]
-    if not ports or not all(
-        any(k in log and np.isfinite(log[k]).any() for k in (f"m{p}_cmd_mv", f"m{p}_cmd_rpm"))
-        for p in ports
-    ):
-        return None
-    model = simulate(config, log, distance=False, record_pose=True)
-    dx, dy, vex = model.pose("replay")
-    x, y, spin = [np.interp(t - imu_age_ms, model.time_ms, v) for v in (dx, dy, 90 - vex)]
-    error = spin - (sweep.heading - sweep.heading[0])
-    travel = np.hypot(x, y)
-    if not np.isfinite(travel).all() or np.max(travel) < 0.1:
-        return None
-    if not np.isfinite(error).all() or np.max(abs(error)) > 10:
-        return None
-    h = math.radians(sweep.heading[0])
-    c, s = math.cos(h), math.sin(h)
-    return _Sweep(
-        sweep.index,
-        log,
-        sweep.x + in_to_m(c * x - s * y),
-        sweep.y + in_to_m(s * x + c * y),
-        sweep.heading,
-    )
-
-
-def _improves_ranges(fixed, moving, devices, robot):
-    """Require independent evidence for the predicted displacement from fresh returns.
-
-    Use a common set of near-normal rays so glancing misses cannot select their
-    own model. Score the median to limit the effect of bad mounts and clutter.
-    """
-    before, after = [], []
-    for port, device in devices.items():
-        key = f"d{port}_mm"
-        if key not in fixed.log:
-            continue
-        mm = fixed.log[key]
-        take = (mm > 200) & (mm < 9999) & np.r_[True, np.diff(mm) != 0]
-        if not take.any():
-            continue
-        initial, angle = _cast(device, robot, fixed.poses(0)[take], angles=True)
-        moved, _ = _cast(device, robot, moving.poses(0)[take], angles=False)
-        ok = (angle < SQUARE_DEG) & np.isfinite(moved)
-        measured = (mm[take][ok] - device.offset_mm) / (1 + device.scale)
-        before.extend(abs(initial[ok] - measured))
-        after.extend(abs(moved[ok] - measured))
-    return len(before) >= FEW and np.median(after) < 0.8 * np.median(before)
-
-
-def _sweep_paths(config, sweeps, imu, devices, robot, notes):
-    """Model each turn separately, once for both range and per-port timing fits."""
+def _logged_sweeps(config, sweeps, imu) -> dict[int, sweep_fit.Sweep]:
+    """The sweeps whose logs say where they were and how far the robot turned, by which each is."""
     params = resolve_params(config.overrides)
     spec = sensor_spec("imu", imu.noise, params.sensor_overrides.get("imu"))
-    paths = []
+    found = {}
     for k, (_, log) in enumerate(sweeps):
         try:
             x_in, y_in, h_deg = (float(v) for v in log.info["spot"].split())
@@ -1102,78 +1027,83 @@ def _sweep_paths(config, sweeps, imu, devices, robot, notes):
         if not all(math.isfinite(v) for v in (x_in, y_in, h_deg, age)):
             continue
         log = _unique_samples(log)
-        turned = _sweep_headings(log, imu)
-        if turned is None:
-            continue
-        fixed = _Sweep(
-            k,
-            log,
-            np.full(len(log), in_to_m(x_in)),
-            np.full(len(log), in_to_m(y_in)),
-            turned + h_deg,
-        )
-        moving = _moving_sweep(config, fixed, age)
-        if moving is not None and _improves_ranges(fixed, moving, devices, robot):
-            paths.append(moving)
-            if notes is not None:
-                travel = np.max(np.hypot(moving.x - fixed.x, moving.y - fixed.y))
-                notes.append(
-                    f"sweep {k + 1} used drive replay, up to "
-                    f"{travel / in_to_m(1):.2f} in from its starting spot"
-                )
-        else:
-            paths.append(fixed)
-    return paths
+        turned = _sweep_headings(log, imu) if len(log) > 1 else None
+        if turned is not None:
+            found[k] = sweep_fit.Sweep(log, (x_in, y_in, h_deg), turned, age)
+    return found
 
 
-def _prepare_sweeps(config, field, sweeps, notes=None):
-    """Share the same paths for age selection, range fitting and timing calibration."""
+@dataclass
+class Swept:
+    """The sweeps, followed: where the robot was in each (by which it is), what they say of each
+    distance sensor (by port), and the field's sensors to read along the way."""
+
+    turns: dict[int, sweep_fit.Turn]
+    beams: dict[int, sweep_fit.Beam]
+    devices: dict[int, DistanceDevice]  # each where its readings say it is
+    robot: types.SimpleNamespace  # what the devices are on: its pose is theirs
+
+
+def follow_sweeps(config, field, sweeps) -> Swept:
+    """Where the robot was as it turned in each sweep, and what each distance sensor's readings
+    make its scale, its delay and its place (calibration/sweep_fit.py)."""
     bare = _field_without_pieces(field)
     arena = Arena.of(bare)
     imu = next((s for s in config.sensors if s.type == "imu"), None)
-    if imu is None:
-        return [], {}, None
+    logged = {} if imu is None else _logged_sweeps(config, sweeps, imu)
+    turns, beams = sweep_fit.locate(config, bare, list(logged.values())) if logged else ([], {})
     spec = sensor_spec("distance", "ideal")
     rng = np.random.default_rng(0)
     robot = types.SimpleNamespace(pose=(0.0, 0.0, 0.0))
-    devices = {
-        s.port: DistanceDevice(s, robot, bare, spec, rng, arena, unmapped=rng)
-        for s in config.sensors
-        if s.type == "distance"
-    }
-    paths = _sweep_paths(config, sweeps, imu, devices, robot, notes)
-    return paths, devices, robot
+    devices = {}
+    for s in config.sensors:
+        if s.type == "distance":
+            placed = s if s.port not in beams else beams[s.port].placed(s)
+            devices[s.port] = DistanceDevice(placed, robot, bare, spec, rng, arena, unmapped=rng)
+    return Swept(dict(zip(logged, turns, strict=True)), beams, devices, robot)
+
+
+def _taken_ms(turn: sweep_fit.Turn, reading: np.ndarray, new: np.ndarray, delay_ms: float):
+    """When each row's reading was taken (ms, by the log's clock): the sensor's delay before the
+    reading came, which was in the row where it's new; one that was there already as the log
+    began, or a miss (which doesn't say when it's new), that long before, on average."""
+    t = turn.log.time_ms
+    since = np.maximum.accumulate(np.where(new, np.arange(len(t)), 0))
+    held = t - (t - np.diff(t, prepend=t[0]) / 2)[since]
+    known = np.isfinite(reading) & (since > 0)
+    held = np.where(known, held, np.mean(held[known]) if known.any() else 0.0)
+    return t - held - delay_ms
 
 
 def sweep_readings(
-    config: RobotConfig,
-    field: FieldConfig,
-    sweeps: Sequence[tuple[Run, RobotLog]],
-    *,
-    age_ms: float | None = None,
+    config: RobotConfig, field: FieldConfig, sweeps: Sequence[tuple[Run, RobotLog]]
 ) -> dict[int, Readings]:
-    """Cast the measured sweep headings along the best supported center path."""
-    return _readings_at_age(*_prepare_sweeps(config, field, sweeps), age_ms)
+    """Each distance sensor's readings in the sweeps, and what each should have been from where
+    the robot was."""
+    return _readings(follow_sweeps(config, field, sweeps))
 
 
-def _readings_at_age(paths, devices, robot, age_ms):
-    if age_ms is None:
-        age_ms = sweep_age(paths, devices, robot)
+def _readings(swept: Swept) -> dict[int, Readings]:
     parts: dict[int, list[dict]] = {}
-    for path in paths:
-        k, log = path.index, path.log
+    delays = [beam.delay_ms for beam in swept.beams.values()]
+    for k, turn in swept.turns.items():
+        log = turn.log
         t = log.time_ms
-        poses = path.poses(age_ms)
-        for port, device in devices.items():
+        places = in_to_m(turn.x), in_to_m(turn.y), turn.heading
+        for port, device in swept.devices.items():
             if f"d{port}_mm" not in log:
                 continue
-            true, angle = _cast(device, robot, poses, angles=True)
             reading = log[f"d{port}_mm"]
             confidence = log[f"d{port}_conf"] if f"d{port}_conf" in log else np.full(len(t), 63.0)
             same = np.zeros(len(t), dtype=bool)
             same[1:] = (reading[1:] == reading[:-1]) | (
                 np.isnan(reading[1:]) & np.isnan(reading[:-1])
             )
+            beam = swept.beams.get(port)  # (one too few readings told: as the others are)
+            delay = beam.delay_ms if beam else float(np.mean(delays)) if delays else 0.0
+            taken = _taken_ms(turn, reading, ~same, delay) + turn.imu_age_ms
+            poses = np.column_stack([np.interp(taken, t, v) for v in places])
+            true, angle = _cast(device, swept.robot, poses)
             parts.setdefault(port, []).append(
                 {
                     "time_ms": t,
@@ -1189,35 +1119,6 @@ def _readings_at_age(paths, devices, robot, age_ms):
         port: Readings(port, **{key: np.concatenate([p[key] for p in ps]) for key in ps[0]})
         for port, ps in parts.items()
     }
-
-
-AGES_MS = tuple(range(-40, 61, 10))  # how much older a distance reading may be than the IMU's
-
-
-def sweep_age(paths, devices, robot) -> float:
-    """How much older the distance readings are than the IMU's beside them (ms): the age at
-    which what they read best matches what they should have, where the beam meets things
-    at a slant (and so reads differently as the robot turns). Every other row, coarse then
-    fine."""
-
-    def misfit(age: float) -> float:
-        errors = []
-        for path in paths:
-            log = path.log
-            rows = np.arange(0, len(log), 2)
-            poses = path.poses(age)[rows]
-            for port, device in devices.items():
-                if f"d{port}_mm" not in log:
-                    continue
-                true, _ = _cast(device, robot, poses, angles=False)
-                reading = log[f"d{port}_mm"][rows]
-                ok = np.isfinite(true) & np.isfinite(reading) & (true > 200)
-                errors.append(np.abs(reading[ok] - true[ok]) / true[ok])
-        joined = np.concatenate(errors) if errors else np.zeros(0)
-        return float(np.mean(np.minimum(joined, 0.2))) if len(joined) else math.inf
-
-    coarse = min(AGES_MS, key=misfit)
-    return float(min((coarse - 5, coarse, coarse + 5), key=misfit))
 
 
 def _range(readings: Sequence[Readings], spec) -> tuple[float | None, str]:
@@ -1381,95 +1282,73 @@ def _confidence(readings: Sequence[Readings]) -> dict[str, tuple[float, float]] 
     }
 
 
-def beam_calibration(config, field, sweeps, *, readings=None) -> list[Value]:
-    """Fit gain and latency from fresh returns, independently for each beam.
+def _mount_off(beam: sweep_fit.Beam) -> str:
+    """How far a sensor is from where the config has it, if that's further than a ruler's error
+    could be ('' if not): its scale and delay lean on where it is."""
+    off = []
+    along, across = beam.along_in, beam.across_in
+    if math.hypot(along, across) > MOUNT_FAR_IN:
+        off.append(f"{math.hypot(along, across):.1f} in away")
+    if abs(beam.turned_deg) > MOUNT_FAR_DEG:
+        way = "counterclockwise" if beam.turned_deg > 0 else "clockwise"
+        off.append(f"turned {abs(beam.turned_deg):.0f} degrees {way}")
+    return " and ".join(off)
 
-    Cast the recorded heading trace once. Shift each sweep in time separately so
-    interpolating a candidate delay can never cross a move between survey spots.
-    The two slopes must be distinguishable to write either parameter.
-    """
-    imu = next((s for s in config.sensors if s.type == "imu"), None)
-    if imu is None or not sweeps:
-        return []
+
+def beam_values(config: RobotConfig, swept: Swept) -> list[Value]:
+    """Each distance sensor's scale and delay, as the sweeps tell them."""
     params = resolve_params(config.overrides)
-    spec = sensor_spec("imu", imu.noise, params.sensor_overrides.get("imu"))
-    if readings is None:
-        readings = sweep_readings(config, field, sweeps, age_ms=0)
-    age = spec.latency_ms + spec.period_ms / 2
+    imu = next((s for s in config.sensors if s.type == "imu"), None)
     values = []
     for sensor in config.sensors:
-        r = readings.get(sensor.port)
-        if r is None:
+        beam = swept.beams.get(sensor.port)
+        if beam is None:
             continue
-        traces = []
-        for k, (_, log) in enumerate(sweeps):
-            rows = r.sweep == k
-            t = r.time_ms[rows]
-            if len(t) < 3 or np.any(np.diff(t) <= 0):
-                continue
-            reference = float(log.info.get("imu_age_ms", age))
-            # The first copy of a return is used. The IMU's own sample
-            # latency is part of the time reference, not the distance delay.
-            take = rows & r.new & np.isfinite(r.reading) & (r.reading > 0) & (r.reading < 9999)
-            take &= (r.angle < 55) & (r.true_mm > 250)
-            if take.any():
-                traces.append((t, r.true_mm[rows], r.time_ms[take] + reference, r.reading[take]))
-        if not traces:
-            continue
-        observed = np.concatenate([x[3] for x in traces]) - sensor.offset_in * 25.4
-
-        def predicted(delay, traces=traces):
-            return np.concatenate(
-                [
-                    np.interp(fresh - delay, t, truth, left=np.nan, right=np.nan)
-                    for t, truth, fresh, _ in traces
-                ]
-            )
-
-        best = None
-        for delay in range(81):
-            truth = predicted(delay)
-            ok = np.isfinite(truth) & (truth > 250)
-            if ok.sum() < 30 or np.ptp(truth[ok]) < 150:
-                continue
-            ratios = observed[ok] / truth[ok]
-            gain = float(np.median(ratios))
-            mad = float(np.median(abs(ratios - gain)))
-            if 0.92 < gain < 1.08 and mad < (best[0] if best else 0.04):
-                best = mad, delay, gain
-        if best is None:
-            continue
-        mad, delay, gain = best
-        truth = predicted(delay)
-        slope = (predicted(delay + 1) - predicted(delay - 1)) * gain / 2
-        ok = np.isfinite(slope) & np.isfinite(truth) & (truth > 250)
-        # Trim gross range outliers and surface transitions before estimating
-        # uncertainty from the fractional residuals and delay sensitivity.
-        ok &= abs(observed - truth * gain) < max(0.003, 5 * mad) * truth
-        if ok.sum() < 30:
-            continue
-        rate = slope[ok] / truth[ok]
-        if np.std(rate) < 1e-5:
-            continue
-        spread = max(0.0005, 1.4826 * mad) / math.sqrt(len(rate))
-        time_sigma = spread / float(np.std(rate))
-        scale_sigma = math.hypot(spread, time_sigma * float(np.mean(rate)))
-        note = f"{len(rate)} fresh returns, IMU-referenced"
+        # a delay is told by the IMU's readings, whose own age is known to one of its periods
+        period = sensor_spec("imu", imu.noise, params.sensor_overrides.get("imu")).period_ms
+        measured = all("imu_age_ms" in turn.log.info for turn in swept.turns.values())
+        clock = 0.0 if measured else period / math.sqrt(12)
+        note, trust = f"{beam.returns} new readings", 1.0
+        if _mount_off(beam) or abs(beam.scale) > SCALE_FAR:
+            note, trust = f"{note}, but its place in the config looks wrong", math.inf
         key = f"sensors.{sensor.port}"
-        values.extend(
-            [
-                Value(f"{key}.scale", sensor.scale, round(gain - 1, 6), scale_sigma, 0.003, note),
-                Value(
-                    f"{key}.latency_ms",
-                    sensor.latency_ms if sensor.latency_ms is not None else math.nan,
-                    delay,
-                    max(0.5, time_sigma),
-                    5.0,
-                    note,
-                ),
-            ]
-        )
+        late = sensor.latency_ms if sensor.latency_ms is not None else math.nan
+        sd = math.hypot(beam.delay_sd, clock)
+        values += [
+            Value(f"{key}.scale", sensor.scale, round(beam.scale, 6), beam.scale_sd * trust, 0.003),
+            Value(f"{key}.latency_ms", late, round(beam.delay_ms), sd * trust, 5.0),
+        ]
+        for value in values[-2:]:
+            value.note = note
     return values
+
+
+def beam_calibration(config, field, sweeps) -> list[Value]:
+    """Each distance sensor's scale and delay, from the sweeps alone."""
+    return beam_values(config, follow_sweeps(config, field, sweeps))
+
+
+def _say_where(step: Step, swept: Swept) -> None:
+    """Where the robot was in each sweep, and what isn't where it should be."""
+    for k, turn in swept.turns.items():
+        if math.isfinite(turn.known_in):
+            step.notes.append(
+                f"sweep {k + 1}: the robot's center moved up to {turn.moved_in:.1f} in as it "
+                f"turned (known to about {turn.known_in:.1f} in)"
+            )
+        x, y, heading = turn.put
+        if math.hypot(x, y) > SPOT_FAR_IN or abs(heading) > SPOT_FAR_DEG:
+            step.warnings.append(
+                f"sweep {k + 1} looks to have begun {math.hypot(x, y):.1f} in and "
+                f"{abs(heading):.0f} degrees from its spot: was the robot put where the map says, "
+                "and is the field's size right in its config?"
+            )
+    for port, beam in swept.beams.items():
+        if off := _mount_off(beam):
+            step.warnings.append(
+                f"the distance sensor on port {port} looks to be {off} from where the config has "
+                "it: check its pos_in and heading_deg"
+            )
 
 
 def fit_distance(
@@ -1482,15 +1361,15 @@ def fit_distance(
     step = Step("Distance sweeps: the distance sensors", runs=[r.file for r, _ in sweeps])
     params = resolve_params(config.overrides)
     spec = sensor_spec("distance", "default", params.sensor_overrides.get("distance"))
-    prepared = _prepare_sweeps(config, field, sweeps, step.notes)
-    readings = _readings_at_age(*prepared, age_ms=None)
+    swept = follow_sweeps(config, field, sweeps)
+    readings = _readings(swept)
     step.readings = readings
     found: dict[str, float] = {}
     if not readings:
         step.skipped = "no sweep has a spot and both IMU and distance readings"
         return found, step
-    at_imu = _readings_at_age(*prepared, age_ms=0)
-    step.values.extend(beam_calibration(config, field, sweeps, readings=at_imu))
+    _say_where(step, swept)
+    step.values.extend(beam_values(config, swept))
     for r in readings.values():  # a sensor that reads far from what it should is set up wrong
         both = np.isfinite(r.reading) & np.isfinite(r.true_mm) & (r.angle < SQUARE_DEG) & r.new
         if both.sum() >= FEW:
@@ -1498,7 +1377,7 @@ def fit_distance(
             step.notes.append(
                 f"port {r.port}: {both.sum()} readings near square, {off:.1%} off what it should"
             )
-            if off > 0.08:
+            if off > SCALE_FAR:
                 step.warnings.append(
                     f"the distance sensor on port {r.port} reads {off:.0%} off what it should: "
                     "check its pos_in and heading_deg in the config, and the spot it swept from"

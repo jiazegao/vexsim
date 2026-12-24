@@ -534,8 +534,9 @@ Outcome run_steps(const cal::Step* steps, int count, double max_motor_deg, doubl
 	return out;
 }
 
-// Turns in place counter-clockwise by `degrees`, at about deg_per_s, guided by the IMU.
-Outcome turn_in_place(double degrees, double deg_per_s) {
+// Turns in place by `degrees` (counter-clockwise; way -1: clockwise), at about deg_per_s, guided
+// by the IMU.
+Outcome turn_in_place(double degrees, double deg_per_s, int way = 1) {
 	Outcome out;
 	double start[MOTOR_COUNT];
 	for (int i = 0; i < MOTOR_COUNT; i++) start[i] = position(i);
@@ -550,15 +551,15 @@ Outcome turn_in_place(double degrees, double deg_per_s) {
 	for (int i = 0; i < MOTOR_COUNT; i++) {
 		pros::c::motor_set_brake_mode(MOTORS[i].port, pros::E_MOTOR_BRAKE_BRAKE);
 	}
-	while (r0 - rotation() < degrees) {  // counter-clockwise: PROS's rotation goes down
+	while (way * (r0 - rotation()) < degrees) {  // counter-clockwise: PROS's rotation goes down
 		history[k % 11] = rotation();
 		if (k >= 10) {
-			double rate = (history[(k - 10) % 11] - history[k % 11]) / 0.1;
+			double rate = way * (history[(k - 10) % 11] - history[k % 11]) / 0.1;
 			fraction += 0.00004 * (deg_per_s - rate);  // toward the rate, slowly
 			fraction = std::fmin(std::fmax(fraction, 0.03), 1.0);
 		}
 		k++;
-		for (int i = 0; i < MOTOR_COUNT; i++) command(i, static_cast<int>(std::lround(MIX[i][2] * fraction)));
+		for (int i = 0; i < MOTOR_COUNT; i++) command(i, static_cast<int>(std::lround(MIX[i][2] * fraction * way)));
 		vexsim_log::sample();
 		pros::c::task_delay_until(&now, 10);
 		out.top_in_s = std::fmax(out.top_in_s, wheel_speed());
@@ -1072,6 +1073,7 @@ void spin_test(Item& item, const cal::Spin& spin) {
 	log_spot(spin.spot);
 	vexsim_log::info("turns", f("%g", spin.turns));
 	Outcome out = turn_in_place(spin.turns * 360, spin.deg_per_s);
+	if (spin.back && !out.stopped) out = turn_in_place(spin.turns * 360, spin.deg_per_s, -1);
 	log_stop(out.stopped ? f("stopped: %s", out.stopped) : "finished");
 	if (!out.stopped) item.done = 1;
 	show_outcome(f("%s: %s", spin.title, out.stopped ? "stopped" : "saved"), out);

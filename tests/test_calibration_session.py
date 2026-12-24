@@ -16,7 +16,7 @@ import yaml
 from tests.conftest import EXAMPLE_ROBOT, ROOT
 from vexsim.app.configs import parse_location
 from vexsim.app.yamledit import Change, apply
-from vexsim.calibration import feedforward
+from vexsim.calibration import feedforward, sweep_fit
 from vexsim.calibration import fit as fit_module
 from vexsim.calibration import session as sessions
 from vexsim.calibration import session_fit as fits
@@ -734,62 +734,211 @@ def test_calibrate_finds_the_sessions_field_by_the_name_its_logs_give(tmp_path, 
     )
 
 
-def _sweep_with_translation(monkeypatch, *, yaw_error=0.0):
-    """A north-facing sweep with a programmed forward displacement in the replay."""
-    t = np.arange(51, dtype=float) * 10
-    x = np.linspace(0, 2, len(t))
-    measured = (72 - 7 - x) * 25.4
-    columns = {"time_ms": t, "imu10_deg": np.zeros_like(t), "d13_mm": measured}
-    for group in fits.drive_ports(CONFIG).values():
-        for port in group:
-            columns[f"m{port}_cmd_mv"] = np.full_like(t, 1000)
-    log = RobotLog(columns, info={"spot": "0 0 90", "imu_age_ms": "0"})
-    replay = RobotLog(
-        {
-            "time_ms": t,
-            "pose_replay_x_in": x,
-            "pose_replay_y_in": np.zeros_like(t),
-            "pose_replay_theta_deg": 90 - yaw_error * x / 2,
+# --- the distance sweeps: where the robot was, and each sensor's scale and delay --------------
+
+SIX_BAR = load_robot(ROBOT_CAD)
+EMPTY = load_field(ROOT / "examples" / "fields" / "v5rc_empty.yaml")
+SPOTS = ((-48.0, 24.0, 0.0), (6.0, 48.0, 0.0))
+IMU_AGE_MS = 10.0  # its latency and half its period, as the fit takes it
+
+
+def turning(back: bool = True) -> tuple[np.ndarray, np.ndarray]:
+    """A sweep's heading (deg from where it began) at each ms: up to 60 deg/s, one turn
+    counterclockwise, half a second still, and back the same way (``back``)."""
+    rate = np.r_[np.linspace(0, 60, 300), np.full(5_700, 60.0), np.linspace(60, 0, 300)]
+    parts = [rate, np.zeros(500)]
+    if back:
+        parts += [-rate, np.zeros(500)]
+    turned = np.cumsum(np.concatenate(parts)) / 1000.0
+    return np.arange(len(turned), dtype=float), turned
+
+
+def made_sweep(
+    config,
+    spot,
+    *,
+    about=(-3.4, 0.3),
+    beams=None,
+    put=(0.0, 0.0, 0.0),
+    moved=None,
+    back=True,
+    field=EMPTY,
+    seed=0,
+):
+    """A sweep as the calibration program logs it, of a robot that comes to turn about the point
+    ``about`` (in, its own frame), an inch from its middle at first. ``beams``: a sensor's scale
+    and delay (ms) by its port; ``put``: how far from its spot the robot was put (in, in, deg);
+    ``moved``: sensors that aren't where the config says (by port: in, in, deg). The log, and the
+    robot's true center at each of its rows."""
+    rng = np.random.default_rng(seed)
+    ms, turned = turning(back)
+    way = np.cumsum(np.abs(np.gradient(turned)))
+    settled = 1 - 0.7 * np.exp(-way / 60.0)
+    h = np.radians(spot[2] + put[2] + turned)
+    dh = np.gradient(h)
+    px, py = about[0] * settled, about[1] * settled
+    x = spot[0] + put[0] + np.cumsum((np.sin(h) * px + np.cos(h) * py) * dh)
+    y = spot[1] + put[1] + np.cumsum((-np.cos(h) * px + np.sin(h) * py) * dh)
+    rows = np.arange(0, len(ms), 10)
+    imu = next(s for s in config.sensors if s.type == "imu")
+    reads = turned * (1 + (imu.scale_error or 0.0)) + 0.01 * ms / 1000.0  # and it drifts a little
+    columns = {
+        "time_ms": ms[rows],
+        f"imu{imu.port}_deg": -np.interp(ms[rows] - IMU_AGE_MS, ms, reads),
+    }
+    for sensor in config.sensors:
+        if sensor.type != "distance":
+            continue
+        scale, delay = (beams or {}).get(sensor.port, (0.0, 10))
+        dx, dy, dheading = (moved or {}).get(sensor.port, (0.0, 0.0, 0.0))
+        real = sensor.model_copy(
+            update={
+                "pos_in": (sensor.pos_in[0] + dx, sensor.pos_in[1] + dy),
+                "heading_deg": sensor.heading_deg + dheading,
+            }
+        )
+        taken = np.arange(int(rng.integers(0, 33)), len(ms) - delay, 33)
+        mm = 25.4 * sweep_fit.ranges_in(field, real, x[taken], y[taken], h[taken])
+        mm = np.round(mm * (1 + scale) * (1 + rng.normal(0.0, 0.003, len(taken))))
+        last = np.searchsorted(taken + delay, ms[rows], side="right") - 1
+        columns[f"d{sensor.port}_mm"] = np.where(last >= 0, mm[np.maximum(last, 0)], np.nan)
+    log = RobotLog(columns, info={"spot": " ".join(str(v) for v in spot)})
+    return log, np.column_stack([x, y])[rows]
+
+
+def swept(config, made, field=EMPTY):
+    """The distance step of a session with these sweeps."""
+    runs = [(types.SimpleNamespace(file=f"sweep_{k}.csv"), log) for k, (log, _) in enumerate(made)]
+    return fits.fit_distance(config, field, runs)[1]
+
+
+HIDDEN = {
+    2: (0.02, 25),
+    21: (-0.015, 12),
+    3: (0.0, 31),
+    5: (0.01, 8),
+    4: (-0.02, 19),
+    11: (0.005, 36),
+}
+
+
+def test_the_sweeps_say_where_the_robot_turned_and_each_sensors_scale_and_delay():
+    """A robot whose weight is over its back axle turns about a point there, several inches from
+    its middle: nothing in the config says so, or how grippy its wheels are, and the readings do."""
+    made = [made_sweep(SIX_BAR, spot, beams=HIDDEN, seed=k) for k, spot in enumerate(SPOTS)]
+    runs = [(None, log) for log, _ in made]
+    found = fits.follow_sweeps(SIX_BAR, EMPTY, runs)
+    for turn, (_, truth) in zip(found.turns.values(), made, strict=True):
+        went = np.max(np.hypot(*(truth - truth[0]).T))
+        assert went > 5.5 and turn.moved_in == pytest.approx(went, abs=0.5)
+        at = np.interp(turn.log.time_ms - IMU_AGE_MS, turn.log.time_ms, np.arange(len(truth)))
+        there = truth[np.round(at).astype(int)]
+        assert np.sqrt(np.mean((turn.x - there[:, 0]) ** 2 + (turn.y - there[:, 1]) ** 2)) < 0.4
+    step = swept(SIX_BAR, made)
+    assert not step.warnings
+    assert sum("center moved up to" in note for note in step.notes) == 2
+    for port, (scale, delay) in HIDDEN.items():
+        s, late = step.value(f"sensors.{port}.scale"), step.value(f"sensors.{port}.latency_ms")
+        assert s.pinned and s.after == pytest.approx(scale, abs=s.tolerance), port
+        assert late.pinned and late.after == pytest.approx(delay, abs=late.tolerance), port
+
+
+def test_a_robot_put_down_by_hand_is_found_where_it_was():
+    """Half an inch and a degree off its spot, its sensors measured with a ruler, its IMU's scale
+    never measured: none of it goes into the sensors' scales."""
+    made = [
+        made_sweep(
+            SIX_BAR,
+            spot,
+            beams=HIDDEN,
+            put=put,
+            moved={2: (0.2, -0.1, 0.8), 3: (0.0, 0.2, -1.0), 11: (-0.15, 0.1, 0.5)},
+            seed=k,
+        )
+        for k, (spot, put) in enumerate(
+            zip(SPOTS, ((0.5, -0.3, 0.9), (-0.4, 0.4, -0.7)), strict=True)
+        )
+    ]
+    imu = next(s for s in SIX_BAR.sensors if s.type == "imu")
+    unmeasured = SIX_BAR.model_copy(
+        update={
+            "sensors": tuple(
+                s.model_copy(update={"scale_error": imu.scale_error + 0.008}) if s is imu else s
+                for s in SIX_BAR.sensors
+            )
         }
     )
-    monkeypatch.setattr(fits, "simulate", lambda *args, **kwargs: replay)
-    return log
+    step = swept(unmeasured, made)
+    assert not step.warnings
+    for port, (scale, delay) in HIDDEN.items():
+        s, late = step.value(f"sensors.{port}.scale"), step.value(f"sensors.{port}.latency_ms")
+        assert s.after == pytest.approx(scale, abs=0.004), port
+        assert late.after == pytest.approx(delay, abs=6), port
 
 
-def test_sweep_translates_in_the_start_frame_and_times_each_spot_separately(monkeypatch):
-    log = _sweep_with_translation(monkeypatch)
-    other = RobotLog(dict(log.columns), info={**log.info, "spot": "0 0 0"})
-    field = load_field({"size_in": [144, 144]})
-    beam = fits.sweep_readings(CONFIG, field, [(None, log), (None, other)], age_ms=10)[13]
-    expected = np.r_[log["d13_mm"][0], log["d13_mm"][:-1]]
-    for i in (0, 1):
-        assert beam.true_mm[beam.sweep == i] == pytest.approx(expected)
+def one_sensor():
+    kept = tuple(s for s in SIX_BAR.sensors if s.type != "distance" or s.port == 2)
+    return SIX_BAR.model_copy(update={"sensors": kept})
 
 
-@pytest.mark.parametrize("problem", ["yaw", "commands", "ranges", "sparse"])
-def test_sweep_requires_evidence_before_moving_the_survey_spot(monkeypatch, problem):
-    log = _sweep_with_translation(monkeypatch, yaw_error=20 if problem == "yaw" else 0)
-    if problem == "commands":
-        del log.columns[next(k for k in log.columns if k.endswith("_cmd_mv"))]
-    if problem == "ranges":
-        log.columns["d13_mm"] = (72 - 7) * 25.4 + np.sin(log.time_ms)
-    if problem == "sparse":
-        log.columns["d13_mm"][5:] = np.nan
-    beam = fits.sweep_readings(CONFIG, load_field({}), [(None, log)], age_ms=0)[13]
-    assert beam.true_mm == pytest.approx(np.full(len(log), (72 - 7) * 25.4))
+def test_a_sweep_one_way_cant_tell_a_late_sensor_from_a_crooked_one():
+    """Turning one way, a sensor mounted a degree off reads as one 17 ms late. A session from
+    before the sweeps turned back still gives its scales; its delays aren't written."""
+    config = one_sensor()
+    both, one_way = (
+        swept(config, [made_sweep(config, spot, beams=HIDDEN, back=back) for spot in SPOTS])
+        for back in (True, False)
+    )
+    late = both.value("sensors.2.latency_ms")
+    assert late.pinned and late.after == pytest.approx(25, abs=late.tolerance)
+    unsure = one_way.value("sensors.2.latency_ms")
+    assert not unsure.pinned and unsure.uncertainty > 2 * late.uncertainty
 
 
-def test_moving_sweep_still_flags_a_biased_sensor(monkeypatch):
-    log = _sweep_with_translation(monkeypatch)
-    sensor = next(s for s in CONFIG.sensors if s.port == 13)
-    copies = tuple(sensor.model_copy(update={"port": p}) for p in (14, 15))
-    config = CONFIG.model_copy(update={"sensors": CONFIG.sensors + copies})
-    log.columns["d14_mm"] = log["d13_mm"].copy()
-    log.columns["d15_mm"] = 1.12 * log["d13_mm"]
-    run = types.SimpleNamespace(file="sweep.csv")
-    _, step = fits.fit_distance(config, load_field({}), [(run, log)])
-    assert any("used drive replay" in note for note in step.notes)
-    assert len(step.warnings) == 1 and "port 15 reads 12%" in step.warnings[0]
+def test_a_sensor_that_isnt_where_the_config_says_is_named_and_not_written():
+    made = [
+        made_sweep(
+            SIX_BAR, spot, beams=HIDDEN, moved={5: (0.0, 1.5, 0.0), 4: (0.0, 0.0, 6.0)}, seed=k
+        )
+        for k, spot in enumerate(SPOTS)
+    ]
+    step = swept(SIX_BAR, made)
+    assert len(step.warnings) == 2, step.warnings
+    assert any("port 5 looks to be" in w and "in away" in w for w in step.warnings)
+    assert any("port 4 looks to be turned" in w and "counterclockwise" in w for w in step.warnings)
+    for port in HIDDEN:
+        crooked = port in (4, 5)
+        assert step.value(f"sensors.{port}.scale").pinned is not crooked, port
+        assert step.value(f"sensors.{port}.latency_ms").pinned is not crooked, port
+
+
+def test_a_robot_that_wasnt_on_its_spot_is_named():
+    made = [
+        made_sweep(SIX_BAR, spot, beams=HIDDEN, put=put, seed=k)
+        for k, (spot, put) in enumerate(zip(SPOTS, ((3.0, 0.0, 0.0), (0.0, 0.0, 0.0)), strict=True))
+    ]
+    (warning,) = swept(SIX_BAR, made).warnings
+    assert warning.startswith("sweep 1 looks to have begun") and "from its spot" in warning
+
+
+def test_a_biased_sensor_is_flagged_and_its_scale_not_written():
+    made = [
+        made_sweep(SIX_BAR, spot, beams={**HIDDEN, 4: (0.12, 19)}, seed=k)
+        for k, spot in enumerate(SPOTS)
+    ]
+    step = swept(SIX_BAR, made)
+    assert any("port 4 reads 12% off" in w for w in step.warnings), step.warnings
+    assert not step.value("sensors.4.scale").pinned
+    others = [w for w in step.warnings if "port 4" not in w]
+    assert not others and step.value("sensors.2.scale").pinned
+
+
+def test_a_sweep_with_next_to_no_readings_leaves_the_sensors_as_they_are():
+    log, _ = made_sweep(SIX_BAR, SPOTS[0])
+    for port in HIDDEN:
+        log.columns[f"d{port}_mm"][20:] = np.nan
+    step = swept(SIX_BAR, [(log, None)])
+    assert not any(v.key.startswith("sensors.") for v in step.values)
 
 
 def test_sweep_repeated_first_timestamp_keeps_the_command_row_and_preserves_input():
@@ -801,7 +950,7 @@ def test_sweep_repeated_first_timestamp_keeps_the_command_row_and_preserves_inpu
         },
         info={"spot": "0 0 0"},
     )
-    beam = fits.sweep_readings(CONFIG, load_field({}), [(None, data)], age_ms=0)[13]
+    beam = fits.sweep_readings(CONFIG, load_field({}), [(None, data)])[13]
     assert list(beam.time_ms) == [0, 10, 20]
     assert list(beam.reading) == [700, 700, 710]
     assert list(beam.new) == [True, False, True]
