@@ -101,45 +101,119 @@ def test_seeded_phases_do_not_share_a_clock():
     assert len(set(sample(8)[:6])) > 1
 
 
-def test_rate_rounds_to_five_but_copies_only_every_ten():
-    world = World()
-    robot = world.add_system(Robot(load_robot(EXAMPLE_ROBOT)))
-    device = SensorSuite(robot, world.rng, noise="ideal").attach(world).device(11)
-    times = []
-    measure = device.measure
+RATED = (10, 11, 12)  # the example robot's IMU and rotation sensors
 
-    def record(us):
-        times.append(us)
-        return measure(us)
 
-    device.measure = record
-    device.set_data_rate(7)
-    world.run_for(0.009)
-    assert times == [5000] and device.value is None
-    world.run_for(0.01)
-    assert times == [5000, 10000, 15000] and device.published_at_us == 10000
-    device.set_data_rate(18)
-    assert device.period_ms == 15
-    world.run_for(0.016)
-    assert times[-1] == 34000 and len(times) == 4
+def rated(rate=None, at_ms=0, ms=80, noise=None, **overrides):
+    """Each of ``RATED``'s readings over ``ms``, the code calling ``set_data_rate(rate)`` on each
+    at ``at_ms``: when they were taken, and what it had after each ms, with when it got that."""
+    config = load_robot(EXAMPLE_ROBOT).model_copy(update={"overrides": overrides})
+    world = World(seed=3)
+    robot = world.add_system(Robot(config))
+    for group in robot.groups:
+        group.set_voltage(8.0)
+    suite = SensorSuite(robot, world.rng, noise=noise).attach(world)
+    taken, had = {p: [] for p in RATED}, {p: [] for p in RATED}
+    for port in RATED:
+        device = suite.device(port)
+
+        def measure(us, port=port, measure=device.measure):
+            taken[port].append(us // 1000)
+            return measure(us)
+
+        device.measure = measure
+    for k in range(ms):
+        for port in RATED:
+            if k == at_ms and rate is not None:
+                suite.device(port).set_data_rate(rate)
+        world.run_for(0.001)
+        for port in RATED:
+            had[port].append((suite.device(port).published_at_us, suite.device(port).value))
+    return taken, had
+
+
+APART = {"sensor.imu.phase": "random", "sensor.rotation.phase": "random"}
+
+
+@pytest.mark.parametrize("phases", [{}, APART], ids=["together", "random"])
+def test_a_data_rate_a_sensor_already_has_changes_nothing(phases):
+    """PROS's default is 10 ms. Asked for, it put every sensor in step, and made each reading
+    10 ms old when the code got it, not 5."""
+    assert rated(10, at_ms=23, **phases) == rated(**phases)
+
+
+def test_a_data_rate_keeps_each_sensors_own_clock():
+    before = rated(**APART)[0]
+    phases = {port: taken[0] for port, taken in before.items()}
+    assert len(set(phases.values())) > 1
+    for rate, period in ((3, 5), (18, 15), (20, 20)):  # in steps of 5 ms, 5 at least
+        taken, had = rated(rate, at_ms=33, ms=200, **APART)
+        for port, phase in phases.items():
+            last = max(t for t in before[port] if t < 33)
+            assert [t for t in taken[port] if t < 33] == [t for t in before[port] if t < 33]
+            after = [t for t in taken[port] if t >= 33]
+            assert set(np.diff(after)) == {period}  # on from its last reading...
+            assert (after[0] - last) % period == 0 and after[0] - 33 <= period
+            # ...and the code gets them when it did: every 10 ms, 5 ms after the sensor's own
+            got = {us // 1000 for us, _ in had[port][40:] if us}
+            assert {t % 10 for t in got} == {(phase + 5) % 10}
+            assert min(np.diff(sorted(got))) == (10 if period < 20 else 20)
+
+
+def test_a_reading_is_no_older_than_its_rate_and_latency_make_it():
+    for rate, most in ((5, 14), (10, 14), (20, 24)):
+        taken, had = rated(rate, ms=100)
+        for port in RATED:
+            arrivals = sorted({us // 1000 for us, _ in had[port] if us is not None})
+            oldest = 0
+            for ms in range(40, 100):
+                got = max(t for t in arrivals if t <= ms)
+                oldest = max(oldest, ms - max(t for t in taken[port] if t + 5 <= got))
+            assert oldest == most
+
+
+def test_a_speed_is_over_the_time_between_its_readings():
+    """The first reading after a change of rate can be longer after the last than the new rate."""
+    steady = rated(noise="ideal", ms=300)[1][11]
+    changed = rated(5, at_ms=207, noise="ideal", ms=300)[1][11]
+    for ms in range(200, 300):
+        a, b = steady[ms][1].velocity_cdeg_s, changed[ms][1].velocity_cdeg_s
+        assert b == pytest.approx(a, rel=0.05)
+
+
+def test_the_gps_data_rate_is_its_gyros():
+    """PROS: it "only applies to IMU on GPS". Its position comes as often as before."""
+    from tests.test_gps import STRIP, robot_with_gps
+
+    def positions(rate):
+        world = World(seed=3)
+        robot = world.add_system(Robot(robot_with_gps()))
+        device = SensorSuite(robot, world.rng, field=STRIP).attach(world).device(15)
+        if rate:
+            device.set_data_rate(rate)
+        found = []
+        for _ in range(100):
+            world.run_for(0.001)
+            found.append(device.value)
+        return found
+
+    assert positions(5) == positions(None)
 
 
 def test_cpp_device_rate_messages(build):
     from vexsim.bridge.host import RobotHost
 
     exe = build(Path(__file__).parent / "cpp/bridge_test").executable
-    host = RobotHost(
-        exe, [(10, "imu", ""), (11, "rotation", ""), (12, "gps", "")], env={"VEXSIM_TEST": "rates"}
-    )
-    try:
-        reply = host.run(0, ["MODE 1 initialize 0"])
-        assert [x for x in reply.commands if x[0] == "RATE"] == [
-            ["RATE", "10", "5"],
-            ["RATE", "11", "15"],
-            ["RATE", "12", "25"],
-        ]
-    finally:
-        host.close()
+    devices = [(10, "imu", ""), (11, "rotation", ""), (12, "gps", "")]
+    rates = [["RATE", "10", "5"], ["RATE", "11", "15"], ["RATE", "12", "25"]]
+    # (an IMU has no reading while it calibrates, when PROS refuses it a rate)
+    for readings, expected in ((["i 10 0 0"], rates), ([], rates[1:])):
+        host = RobotHost(exe, devices, env={"VEXSIM_TEST": "rates"})
+        try:
+            reply = host.run(0, [*readings, "MODE 1 initialize 0"])
+            assert [x for x in reply.commands if x[0] == "RATE"] == expected
+        finally:
+            host.close()
 
 
 def test_seeded_heat_and_temperature_resolution():

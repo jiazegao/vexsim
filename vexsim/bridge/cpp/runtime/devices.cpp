@@ -837,7 +837,7 @@ int32_t imu_reset_blocking(uint8_t port) {
 }
 
 int32_t imu_set_data_rate(uint8_t port, uint32_t rate) {
-	if (!imu(port)) return PROS_ERR;
+	if (!imu_ready(imu(port))) return PROS_ERR;  // (nor does PROS while it calibrates)
 	host_emit("RATE " + std::to_string(port) + " " + std::to_string(rate));
 	return PROS_SUCCESS;
 }
