@@ -22,11 +22,14 @@ from vexsim.physics.thermal import ThermalSpec
 from vexsim.physics.world import World
 
 FIELD = "examples/fields/v5rc_empty.yaml"
+ROOM_C = 22.0  # the practice room's temperature, for the heat fit (--room-c)
+STARTS_C = (27.3, 42.6)  # where the two heat logs start: their readings say 25 and 40
+TURNS_ABOUT = (-2.0, 0.3)  # the point the practice robot turns about in its sweep (in)
 
 
 def nominal():
     data = load_robot("examples/robots/full_omni_6m.yaml").model_dump(
-        mode="json", exclude_none=True
+        mode="json", exclude_unset=True
     )
     data["name"] = "Phase 21 mixed drive"
     for g in data["drivetrain"]["gearing"].values():
@@ -44,6 +47,7 @@ def hidden(config):
         "battery.internal_resistance_ohm": 0.16,
         "motor_5_5w.natural_free_rpm": 265,
         "motor_5_5w.natural_stall_current_a": 3.9,
+        "thermal.ambient_c": ROOM_C,
         **{"thermal." + k: 0.6 * getattr(ThermalSpec(), k) for k in THERMAL},
     }
     for s in truth["sensors"]:
@@ -60,7 +64,7 @@ def collect(folder):
     session = Session(Path(folder), practice=True)
     session.folder.mkdir(parents=True, exist_ok=False)
     (session.folder / "nominal.yaml").write_text(
-        yaml.safe_dump(config.model_dump(mode="json", exclude_none=True), sort_keys=False),
+        yaml.safe_dump(config.model_dump(mode="json", exclude_unset=True), sort_keys=False),
         encoding="utf8",
     )
 
@@ -79,6 +83,7 @@ def collect(folder):
         )
         add(session, log, log.to_csv().encode(), f"{len(session.runs) + 1:02}_{test}.csv")
 
+    save("device_check", ["m1_deg"], [[0, 0], [10, 0]], check="passed")
     for mode in BrakeMode:
         for action in ["zero", "brake"]:
             r = Robot(real)
@@ -144,7 +149,7 @@ def collect(folder):
                 soc=charge,
             )
 
-    for start in (25, 45):
+    for start in STARTS_C:
         from dataclasses import replace
 
         r = Robot(real)
@@ -157,7 +162,7 @@ def collect(folder):
                 break
             for _ in range(100):
                 m.update(0.0, 0.001)
-        save("heat", ["m1_ma", "m1_temp"], rows, initial_c=start, port=1)
+        save("heat", ["m1_ma", "m1_temp"], rows, initial_c=rows[0][2], port=1)
 
     r = Robot(real)
     r.lifted = True
@@ -182,17 +187,25 @@ def collect(folder):
                 rows.append([k * 10, imu.measure(k * 10000).rotation_deg])
             save("imu_turns", ["imu10_deg"], rows, condition=condition, turns=10)
 
+    # One slow turn and back, read as the program reads it: the heading by the robot's own IMU,
+    # its middle going round the point it turns about.
     r = Robot(real)
-    sensor = SensorSuite(r, World().rng, noise="ideal", field=load_field(FIELD)).device(13)
+    suite = SensorSuite(r, World().rng, noise="ideal", field=load_field(FIELD))
+    sensor, imu = suite.device(13), suite.device(10)
+    imu.finish_boot_calibration(0)
+    px, py = (v * 0.0254 for v in TURNS_ABOUT)
     rows = []
-    for ms in range(0, 8000, 2):
-        angle = ms * 0.09
-        r.heading = math.radians(angle)
+    for ms in range(0, 14000, 2):
+        turned = 60e-3 * (min(ms, 6000) - min(max(ms - 7000, 0), 6000))
+        h = math.radians(turned)
+        c, s = math.cos(h), math.sin(h)
+        r.place((px - c * px + s * py, py - s * px - c * py, h))
         if ms % 10 == 0:
             sensor.sample(ms * 1000)
+            heading = imu.measure(ms * 1000).rotation_deg
         sensor.publish(ms * 1000)
-        rows.append([ms, -angle, sensor.value if sensor.value is not None else math.nan])
-    save("sweep_1", ["imu10_deg", "d13_mm"], rows, spot="0 0 0", imu_age_ms=0)
+        rows.append([ms, heading, sensor.value if sensor.value is not None else math.nan])
+    save("sweep_1", ["imu10_deg", "d13_mm"], rows, spot="0 0 0", imu_age_ms=4)
     session.save()
     return config, session
 
@@ -213,6 +226,18 @@ def collect_survey(folder):
     devices = SensorSuite(robot, World().rng, noise="ideal", field=field)
     session = Session(Path(folder), practice=True)
     session.folder.mkdir(parents=True, exist_ok=False)
+    checked = RobotLog.from_rows(
+        ["time_ms", "m1_deg"],
+        [[0, 0], [10, 0]],
+        dict(
+            program=PROGRAM,
+            robot=nominal_robot.name,
+            test="device_check",
+            ended="finished",
+            check="passed",
+        ),
+    )
+    add(session, checked, checked.to_csv().encode(), "device_check.csv")
     tape = {"x_in": [143.68, 143.7, 143.72], "y_in": [143.18, 143.2, 143.22], "spots": []}
     poses = [
         (62, 6.5),

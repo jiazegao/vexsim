@@ -102,6 +102,7 @@ TOLERANCE_OF = {  # in the value's units
     "sensor.distance.glancing_mm": 250.0,
 }
 TURN_LINEUP_DEG = 1.0  # how well a robot turned by hand lines up on its tape again
+SPLIT_SD = 2.0  # an IMU's two directions differ if they're this many standard deviations apart
 NOISE_MARGIN = 1.5  # a held-out run matches if each group is within this many times its noise
 SQUARE_DEG = 30.0  # beams this close to square never miss for being glancing
 NOISE_DEG = 40.0  # nor do their readings curve much from one to the next
@@ -217,6 +218,17 @@ def device_check(session: Session) -> tuple[Run, list[str]]:
     if not problems:
         problems = [f"the device check {run.ended if run.ended != 'finished' else 'failed'}"]
     return run, problems
+
+
+def passed_device_check(session: Session) -> None:
+    """Raises SessionError, saying what to fix, unless the session's last device check passed."""
+    check, problems = device_check(session)
+    if problems:
+        raise SessionError(
+            f"the device check ({check.file}) found what to fix first:\n"
+            + "\n".join(f"  - {p}" for p in problems)
+            + "\nFix the config (or the wiring), run the device check again and collect it."
+        )
 
 
 # --- the free spin: the motors ----------------------------------------------------------------
@@ -454,6 +466,58 @@ def imu_noise(theta: np.ndarray, dt: float, period_s: float) -> dict[str, tuple[
     }
 
 
+@dataclass
+class Scale:
+    """An IMU's scale error by turns of a known number, and how well it's known (one standard
+    deviation): turning each way (cw, ccw), and shared."""
+
+    ways: dict[str, tuple[float, float]]  # its mean, by the way the robot turned
+    value: float
+    sd: float
+
+    @property
+    def gap(self) -> tuple[float, float]:
+        """How far apart the two ways are, and how well that's known."""
+        (a, sa), (b, sb) = self.ways["cw"], self.ways["ccw"]
+        return abs(a - b), math.hypot(sa, sb)
+
+    @property
+    def split(self) -> bool:
+        """Whether each way has a scale of its own: only where they're further apart than
+        lining the robot up can explain."""
+        return len(self.ways) == 2 and self.gap[0] > SPLIT_SD * self.gap[1]
+
+
+def imu_scale(logs: Sequence[tuple[str, RobotLog]], port: int) -> tuple[Scale | None, list[str]]:
+    """An IMU's scale error from its logs of turns by hand (each with its name), and the names
+    of those left out: more than 5% off, so not the turns they say."""
+    samples: dict[str, list[tuple[float, float]]] = {"cw": [], "ccw": []}
+    miscounted = []
+    for name, log in logs:
+        turned = _turned(log, port)
+        angle = 360 * abs(float(log.info.get("turns") or 10))
+        if turned is None or not angle:
+            continue
+        error = abs(turned) / angle - 1
+        if not math.isfinite(error) or abs(error) > 0.05:
+            miscounted.append(name)
+            continue
+        side = "cw" if turned > 0 else "ccw"  # PROS: clockwise is positive
+        samples[side].append((error, TURN_LINEUP_DEG / angle))
+    ways = {}
+    for side, found in samples.items():
+        if found:
+            values, lineup = np.asarray(found).T
+            scatter = values.std(ddof=1) if len(values) > 1 else 0.0
+            sd = max(scatter, math.sqrt(np.mean(lineup**2))) / math.sqrt(len(values))
+            ways[side] = (float(values.mean()), float(sd))
+    if not ways:
+        return None, miscounted
+    means, errors = np.asarray(list(ways.values())).T
+    shared = Scale(ways, float(means.mean()), float(np.linalg.norm(errors)) / len(means))
+    return shared, miscounted
+
+
 def fit_imu(
     config: RobotConfig,
     still: Sequence[tuple[Run, RobotLog]],
@@ -468,79 +532,41 @@ def fit_imu(
     imus = [s for s in config.sensors if s.type == "imu"]
     for sensor in imus:
         port = sensor.port
-        directions = {"cw": [], "ccw": []}
-        for run, log in turns:
-            turned = _turned(log, port)
-            turns_count = abs(float(log.info.get("turns") or 10))
-            if turned is None or not turns_count:
-                continue
-            angle = 360 * turns_count
-            error = abs(turned) / angle - 1
-            if not math.isfinite(error) or abs(error) > 0.05:
-                step.warnings.append(f"IMU {port} skipped {run.file}, check the turn count")
-                continue
-            side = "cw" if turned > 0 else "ccw"  # PROS clockwise positive
-            directions[side].append((error, TURN_LINEUP_DEG / angle))
-        estimates = {}
-        for side, samples in directions.items():
-            if not samples:
-                continue
-            values, lineup = np.asarray(samples).T
-            scatter = values.std(ddof=1) if len(values) > 1 else 0
-            sigma = max(scatter, np.sqrt(np.mean(lineup**2))) / math.sqrt(len(values))
-            estimates[side] = (float(values.mean()), float(sigma))
-        if not estimates:
+        scale, miscounted = imu_scale([(run.file, log) for run, log in turns], port)
+        for name in miscounted:
+            step.warnings.append(f"IMU {port} skipped {name}, check the turn count")
+        if scale is None:
             continue
-        means, errors = np.asarray(list(estimates.values())).T
-        scale = round(float(means.mean()), 6)
-        scales[port] = scale
-        combined = float(np.linalg.norm(errors))
-        note = ", ".join(f"{side} {v:+.3%}" for side, (v, _) in estimates.items())
-        step.values.append(
-            Value(
-                f"sensors.{port}.scale_error",
-                sensor.scale_error if sensor.scale_error is not None else math.nan,
-                scale,
-                combined / len(means),
-                TOLERANCE_OF["scale_error"],
-                note,
-            )
-        )
-        # A one-degree tape error on each turn sequence limits the resolution.
-        # Update old individual gains when a new pair resolves only a shared gain.
-        split = len(estimates) == 2 and np.ptp(means) > combined
-        if len(estimates) == 2 and not split:
-            for side in estimates:
-                key = f"scale_error_{side}"
-                before = getattr(sensor, key)
-                if before is not None:
-                    step.values.append(
-                        Value(
-                            f"sensors.{port}.{key}",
-                            before,
-                            scale,
-                            combined / len(means),
-                            TOLERANCE_OF["scale_error"],
-                            "shared gain within line-up uncertainty",
-                        )
-                    )
-        if split:
-            for side, (value, uncertainty) in estimates.items():
-                key = f"scale_error_{side}"
-                before = getattr(sensor, key)
-                step.values.append(
-                    Value(
-                        f"sensors.{port}.{key}",
-                        before if before is not None else math.nan,
-                        round(value, 6),
-                        uncertainty,
-                        TOLERANCE_OF["scale_error"],
-                        f"{len(directions[side])} {side} run(s)",
-                    )
+        scales[port] = round(scale.value, 6)
+        note = ", ".join(f"{side} {v:+.3%}" for side, (v, _) in scale.ways.items())
+
+        def put(
+            name: str, value: float, sd: float, note: str, sensor=sensor, port: int = port
+        ) -> None:
+            before = getattr(sensor, name)
+            step.values.append(
+                Value(
+                    f"sensors.{port}.{name}",
+                    before if before is not None else math.nan,
+                    round(value, 6),
+                    sd,
+                    TOLERANCE_OF["scale_error"],
+                    note,
                 )
+            )
+
+        put("scale_error", scale.value, scale.sd, note)
+        for side, (value, sd) in scale.ways.items():
+            if scale.split:
+                put(f"scale_error_{side}", value, sd, "its own: the two ways differ")
+            elif len(scale.ways) == 2 and getattr(sensor, f"scale_error_{side}") is not None:
+                # each way had its own, and these turns say they're one
+                put(f"scale_error_{side}", scale.value, scale.sd, "shared: the two ways agree")
+        if scale.split:
+            gap, sd = scale.gap
             step.notes.append(
-                f"IMU {port} direction difference {np.ptp(means):.3%} exceeds "
-                f"line-up uncertainty {combined:.3%}"
+                f"IMU {port} reads the two ways {gap:.3%} apart, {gap / sd:.1f} times what lining "
+                "the robot up can explain: each way gets a scale of its own"
             )
     period = sensor_spec("imu").period_ms / 1000.0
     noises: dict[str, list[tuple[float, float]]] = {}
@@ -1328,7 +1354,7 @@ def beam_calibration(config, field, sweeps) -> list[Value]:
     return beam_values(config, follow_sweeps(config, field, sweeps))
 
 
-def _say_where(step: Step, swept: Swept) -> None:
+def say_where(step: Step, swept: Swept) -> None:
     """Where the robot was in each sweep, and what isn't where it should be."""
     for k, turn in swept.turns.items():
         if math.isfinite(turn.known_in):
@@ -1368,7 +1394,7 @@ def fit_distance(
     if not readings:
         step.skipped = "no sweep has a spot and both IMU and distance readings"
         return found, step
-    _say_where(step, swept)
+    say_where(step, swept)
     step.values.extend(beam_values(config, swept))
     for r in readings.values():  # a sensor that reads far from what it should is set up wrong
         both = np.isfinite(r.reading) & np.isfinite(r.true_mm) & (r.angle < SQUARE_DEG) & r.new
@@ -1486,13 +1512,7 @@ def calibrate(
 ) -> Calibration:
     """Fit the whole session, test by test (the module says in which order and why).
     Raises SessionError if it can't: a failed device check, or a test the fit needs missing."""
-    check, problems = device_check(session)
-    if problems:
-        raise SessionError(
-            f"the device check ({check.file}) found what to fix first:\n"
-            + "\n".join(f"  - {p}" for p in problems)
-            + "\nFix the config (or the wiring), run the device check again and collect it."
-        )
+    passed_device_check(session)
     if session.robot and config.name and session.robot != config.name:
         raise SessionError(
             f"the session is {session.robot}'s, and the config is {config.name}'s: "

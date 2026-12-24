@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import math
 from pathlib import Path
 
@@ -9,17 +10,19 @@ import numpy as np
 import pytest
 
 from examples.scripts import hardware_checks as checks
-from examples.scripts.hardware_session import FIELD, collect, hidden
-from tests.conftest import EXAMPLE_ROBOT
+from examples.scripts.hardware_session import FIELD, ROOM_C, STARTS_C, collect, hidden
+from tests.conftest import EXAMPLE_ROBOT, ROOT
 from vexsim.bridge import cpu
-from vexsim.calibration import hardware
+from vexsim.calibration import hardware, session_fit
 from vexsim.calibration.log import RobotLog
-from vexsim.calibration.session import Session
+from vexsim.calibration.session import PROGRAM, Session, add
+from vexsim.cli import main
 from vexsim.config import load_field, load_robot
 from vexsim.devices.suite import SensorSuite
 from vexsim.physics import compiled
 from vexsim.physics.motor import BrakeMode, ControlMode, MotorSpec, V5Motor
 from vexsim.physics.robot import Robot
+from vexsim.physics.thermal import MotorThermal, ThermalSpec
 from vexsim.physics.world import World
 
 
@@ -261,7 +264,9 @@ def test_documented_replacement_turn_and_shuttle():
 @pytest.fixture(scope="module")
 def practice(tmp_path_factory):
     config, session = collect(tmp_path_factory.mktemp("hw") / "session")
-    report, robot = hardware.identify(config, Session.open(session.folder), field=load_field(FIELD))
+    report, robot = hardware.identify(
+        config, Session.open(session.folder), field=load_field(FIELD), room_c=ROOM_C
+    )
     return config, report, robot
 
 
@@ -291,7 +296,9 @@ def test_hidden_hardware(practice, test):
             elif test == 4:
                 assert value == pytest.approx(target, abs=2)
             else:
-                assert value == pytest.approx(target, rel=0.15 if test == 3 else 0.03)
+                assert value == pytest.approx(target, rel=0.03)
+    if test == 3:
+        assert report["heat"]["starts_c"] == pytest.approx(STARTS_C, abs=0.5)
     assert report["missing"] == ["T9", "T10"]
 
 
@@ -390,13 +397,11 @@ def test_request_log_precedes_the_actual_current():
 
 
 def test_small_samples_cannot_set_latency_or_heat():
-    from vexsim.physics.thermal import ThermalSpec
-
     log = RobotLog.from_rows(
         ["time_ms", "m1_cmd_mv", "m1_ma"], [[0, 0, 0], [10, 6000, 1000], [20, 6000, 1000]]
     )
     assert hardware.latency([log], 5) == {}
-    assert hardware.heat([log], ThermalSpec(), MotorSpec()) == {}
+    assert hardware.heat([log], ThermalSpec(), MotorSpec(), 25.0) == ({}, {})
 
 
 def test_temperature_draw_is_stable_across_paired_trials(tmp_path):
@@ -421,6 +426,164 @@ randomize:
 
     assert 40 <= draw(1) == draw(1) <= 50
     assert draw(1) != draw(2)
+
+
+def warming(start_c: float, room_c: float, factor: float = 1.0) -> RobotLog:
+    """A held motor at 6 V from ``start_c``, as the Heat log records it: the thermal model's
+    constants times ``factor``, its temperature read in 5 degree steps, until it reads 55."""
+    base, motor = ThermalSpec(), MotorSpec()
+    scaled = {k: factor * getattr(base, k) for k in hardware.THERMAL}
+    held = MotorThermal(dataclasses.replace(base, ambient_c=room_c, initial_c=start_c, **scaled))
+    amps = 6.0 / 12.0 * motor.natural_stall_current_a
+    heat_w = amps**2 * motor.reference_voltage_v / motor.natural_stall_current_a
+    rows = []
+    for ms in range(0, 300_000, 100):
+        rows.append([ms, 1000 * amps, 5 * math.floor(held.housing_c / 5)])
+        if held.housing_c >= 55:
+            break
+        for _ in range(10):
+            held.step(heat_w, 0.01)
+    info = {"port": "1", "initial_c": str(rows[0][2])}
+    return RobotLog.from_rows(["time_ms", "m1_ma", "m1_temp"], rows, info)
+
+
+@pytest.mark.parametrize("factor", [0.6, 1.0])
+@pytest.mark.parametrize(
+    ("starts", "room"), [((27, 42), 25), ((29.9, 44.9), 25), ((21, 39.9), 20), ((25, 45), 20)]
+)
+def test_the_heat_fit_finds_where_in_its_step_each_log_started(starts, room, factor):
+    """A motor at 27 C reads 25, as one at 29.9 does: taken as where it starts, a true factor of
+    1.0 came back as 0.87, or as nothing."""
+    logs = [warming(start, room, factor) for start in starts]
+    found, about = hardware.heat(logs, ThermalSpec(), MotorSpec(), room)
+    assert found, about
+    assert about["factor"] == pytest.approx(factor, abs=2 * about["sd"])
+    assert about["factor"] == pytest.approx(factor, rel=0.02)
+    assert about["starts_c"] == pytest.approx(starts, abs=0.5)
+    for key in hardware.THERMAL:
+        assert found[f"thermal.{key}"] == pytest.approx(factor * getattr(ThermalSpec(), key), 0.02)
+
+
+def test_the_heat_fit_needs_the_rooms_temperature():
+    """In a 20 C room, motors taken to be in one of 25 seem to have 1.2 times the heat constants."""
+    logs = [warming(start, 20.0) for start in (25, 45)]
+    found, about = hardware.heat(logs, ThermalSpec(), MotorSpec(), None)
+    assert not found and "room's temperature" in about["note"]
+    _, wrong = hardware.heat(logs, ThermalSpec(), MotorSpec(), 25.0)
+    assert wrong["factor"] > 1.15
+    assert wrong["sd"] > 0.03  # a degree of room is 4 or 5% of the factor
+
+
+def checked(tmp_path, *logs, check="passed", config=None):
+    """A session with a device check (none, if ``check`` is) and these logs."""
+    config = config or load_robot(EXAMPLE_ROBOT)
+    session = Session(tmp_path / "session")
+    if check:
+        info = {"test": "device_check", "check": check}
+        first = RobotLog.from_rows(["time_ms", "m1_deg"], [[0, 0], [10, 0]], info)
+        if check == "failed":
+            first.marks.append((0.0, "to fix: ports 1 and 8 are swapped"))
+        logs = (first, *logs)
+    for k, log in enumerate(logs):
+        log.info = {"program": PROGRAM, "robot": config.name, "ended": "finished", **log.info}
+        assert add(session, log, log.to_csv().encode(), f"{k:02}_{log.info['test']}.csv")
+    session.save()
+    return config, session
+
+
+@pytest.mark.parametrize(("check", "says"), [("failed", "are swapped"), (None, "no device check")])
+def test_a_session_whose_device_check_didnt_pass_is_refused(tmp_path, capsys, check, says):
+    """Swapped sensors, or a motor wired backward, would be fitted as if they were right."""
+    log = warming(27, 25)
+    log.info["test"] = "heat"
+    _, session = checked(tmp_path, log, check=check)
+    args = ["calibration", "hardware", str(EXAMPLE_ROBOT), str(session.folder), "--room-c", "25"]
+    out = tmp_path / "out"
+    assert main([*args, "--out", str(out)]) == 1
+    said = capsys.readouterr().out
+    assert says in said and "T3" not in said and not out.exists()
+
+
+def turns(port: int, cw: float, ccw: float) -> list[RobotLog]:
+    """Ten turns by hand each way, an IMU reading each way this much more than it turned."""
+    return [
+        RobotLog.from_rows(
+            ["time_ms", f"imu{port}_deg"],
+            [[0, 0], [5000, way * 3600 * (1 + error)]],
+            {"test": "imu_turns", "turns": "10", "condition": "cold"},
+        )
+        for way, error in ((1, cw), (-1, ccw))
+    ]
+
+
+@pytest.mark.parametrize(
+    ("cw", "ccw", "split"), [(-0.0085, -0.0080, False), (-0.009, -0.007, True)]
+)
+def test_both_commands_split_an_imus_scale_by_the_same_rule(tmp_path, cw, ccw, split):
+    """Lining the robot up again is good to about a degree, 0.03% of ten turns: two ways 0.05%
+    apart are one scale. (``hardware`` wrote each its own however near, and ``calibrate`` when
+    they were one standard deviation apart.)"""
+    config, session = checked(tmp_path, *turns(10, cw, ccw))
+    report, robot = hardware.identify(config, session)
+    runs = session.logs("imu_turns")
+    _, _, step = session_fit.fit_imu(config, [], runs)
+    fitted = session_fit.with_sensor_values(config, step)
+    for one in (robot, fitted):
+        imu = next(s for s in one.sensors if s.port == 10)
+        ways = (imu.scale_error_cw, imu.scale_error_ccw)
+        if split:
+            assert ways == pytest.approx((cw, ccw), abs=1e-6)
+        else:
+            assert ways == (None, None)
+            assert imu.scale_error == pytest.approx((cw + ccw) / 2, abs=1e-6)
+    assert set(report["imu_by_condition"]) == {"10.cw.cold", "10.ccw.cold"}
+
+
+def test_what_nobody_measured_stays_unsaid(tmp_path):
+    """The six-bar's distance sensors have no scale or offset in its file, so a preset that
+    draws each device's error draws theirs. The fitted robot said 0 for each: measured, and
+    perfect."""
+    config = load_robot(ROOT / "examples" / "robots" / "1239e_six_bar_cad.yaml")
+    config, session = checked(tmp_path, *turns(6, -0.018, -0.018), config=config)
+    _, robot = hardware.identify(config, session)
+    assert next(s for s in robot.sensors if s.type == "imu").scale_error == -0.018
+    before, after = (
+        {s.port: s.model_fields_set for s in c.sensors if s.type == "distance"}
+        for c in (config, robot)
+    )
+    assert before == after and not any("scale" in said for said in after.values())
+    drawn = [
+        SensorSuite(Robot(c), World(seed=3).rng, noise="uncalibrated").device(2).scale
+        for c in (config, robot)
+    ]
+    assert drawn[0] == drawn[1] != 0
+
+
+def test_apply_writes_what_was_found_and_keeps_every_comment(tmp_path, capsys):
+    robot = tmp_path / "robot.yaml"
+    robot.write_text(EXAMPLE_ROBOT.read_text(encoding="utf-8"), encoding="utf-8")
+    comments = [line for line in robot.read_text(encoding="utf-8").splitlines() if "#" in line]
+    _, session = checked(tmp_path, *turns(10, -0.009, -0.007))
+    args = ["calibration", "hardware", str(robot), str(session.folder)]
+    assert main(args) == 0
+    assert "2 change(s) to write" in capsys.readouterr().out
+    assert "scale_error_cw" not in robot.read_text(encoding="utf-8")
+    assert main([*args, "--out", str(tmp_path / "out"), "--apply"]) == 0
+    text = robot.read_text(encoding="utf-8")
+    assert all(line in text for line in comments) and hardware.STAMP + "session on" in text
+    assert (tmp_path / "out" / "robot.yaml").read_text(encoding="utf-8") == text
+    imu = next(s for s in load_robot(robot).sensors if s.type == "imu")
+    assert (imu.scale_error_cw, imu.scale_error_ccw) == (-0.009, -0.007)
+    capsys.readouterr()
+    assert main([*args, "--apply"]) == 0  # again: it says so already
+    assert "Nothing to write" in capsys.readouterr().out
+    assert robot.read_text(encoding="utf-8") == text
+
+
+def test_a_session_that_tells_nothing_isnt_a_success(tmp_path, capsys):
+    _, session = checked(tmp_path)
+    assert main(["calibration", "hardware", str(EXAMPLE_ROBOT), str(session.folder)]) == 1
+    assert "none of the tests" in capsys.readouterr().out
 
 
 @pytest.mark.session

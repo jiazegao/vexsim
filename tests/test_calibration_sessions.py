@@ -39,7 +39,7 @@ import pytest
 
 from tests.conftest import ROOT, practice_field
 from vexsim.bridge.program import CppProgram
-from vexsim.calibration import session_fit
+from vexsim.calibration import hardware, session_fit
 from vexsim.calibration.plan import make_plan
 from vexsim.calibration.program import write_program
 from vexsim.calibration.report import STAMP
@@ -345,6 +345,21 @@ def test_the_sweeps_need_no_drive_to_say_where_the_robot_was(way, six_bar_progra
         assert delay.pinned and abs(delay.after - late) <= 6, (port, delay)
     for key, truth in DISTANCE.items():
         assert abs(found[key] - truth) <= step.value(key).tolerance, (key, found[key])
+
+
+def test_the_hardware_fit_needs_no_calibrated_drive_for_the_distance_sensors(six_bar):
+    """``vexsim calibration hardware`` on the same session, with the robot's config as it was
+    before any fit: it found nothing of the distance sensors there, or, with an IMU's scale off,
+    delays of 30 to 54 ms for 18, all certain."""
+    session = Session.open(six_bar.session)
+    report, robot = hardware.identify(six_bar.config, session, field=six_bar.field)
+    assert report["tests"]["T7"] == {6: {"scale_error": pytest.approx(SIX_BAR_IMU, abs=0.0005)}}
+    found = report["tests"]["T8"]
+    assert set(found) == {2, 3, 4, 5, 11, 21} and "T8" not in report["notes"]
+    for port, beam in found.items():
+        assert abs(beam["scale"]) <= 0.003 and abs(beam["latency_ms"] - 10) <= 5, port
+    imu = next(s for s in robot.sensors if s.port == 6)
+    assert imu.scale_error == report["tests"]["T7"][6]["scale_error"]
 
 
 def test_six_bar_held_out_run_matches_within_the_sensors_noise(fit_six_bar):

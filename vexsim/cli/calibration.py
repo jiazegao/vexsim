@@ -23,14 +23,38 @@ def add_calibration(sub) -> None:
     actions = p.add_subparsers(dest="action", required=True)
     from vexsim.calibration.hardware import command as hardware_command
 
-    hardware = actions.add_parser("hardware", help="fit T1–T10 from enabled hardware logs")
-    hardware.add_argument("robot")
-    hardware.add_argument("session")
+    hardware = actions.add_parser(
+        "hardware",
+        help="fit T1–T10 from enabled hardware logs",
+        description=(
+            "Fit the optional hardware tests of a session (docs/hardware.md): what 0 V does, the "
+            "battery's resistance, heat, command latency, the voltage cap, 5.5 W motors, the "
+            "IMU's scale each way, each distance sensor's scale and delay, and a taped field. "
+            "Its device check must have passed. Says what it found and what's still open."
+        ),
+    )
+    hardware.add_argument("robot", help="robot YAML file")
+    hardware.add_argument("session", help="the session's folder")
     hardware.add_argument("--tape", help="T10 survey YAML with inside spans and parked poses")
     hardware.add_argument("--field", help="field YAML used for the distance sweeps")
     hardware.add_argument("--profile", help="CPU JSON recorded on the host")
     hardware.add_argument("--localization-log", help="V5 team logger CSV for the CPU cross-check")
-    hardware.add_argument("--out", help="new folder for hardware.json and candidate robot.yaml")
+    hardware.add_argument(
+        "--room-c",
+        type=float,
+        metavar="DEGREES",
+        help="the room's temperature (Celsius) as the heat logs ran: T3 needs it",
+    )
+    hardware.add_argument(
+        "--out",
+        help="new folder for hardware.json, and robot.yaml: a copy of the robot's with what was "
+        "found written in",
+    )
+    hardware.add_argument(
+        "--apply",
+        action="store_true",
+        help="write what it found into the robot YAML, its comments kept",
+    )
     hardware.set_defaults(func=hardware_command)
     plan = actions.add_parser(
         "plan",
