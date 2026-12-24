@@ -83,6 +83,17 @@ def _used(path: Path, config) -> dict:
     return {"path": str(path), "digest": hashlib.blake2b(text, digest_size=6).hexdigest()}
 
 
+def _charged(request: dict | None) -> dict:
+    """What bench.json says of the CPU time its trials were charged (``--cpu charge``): the
+    recording's file, how many times slower than the PC it takes a Brain to be, and a digest of
+    its costs. Nothing where they weren't."""
+    if not request or request["mode"] != "charge":
+        return {}
+    text = json.dumps(request["costs"], sort_keys=True).encode()
+    digest = hashlib.blake2b(text, digest_size=6).hexdigest()
+    return {"cpu_charged": {"path": request["file"], "factor": request["factor"], "digest": digest}}
+
+
 def _version() -> str:
     from importlib.metadata import PackageNotFoundError, version
 
@@ -229,6 +240,7 @@ class BenchResult:
             "assumes": self.assumes,
             "sensor_preset": self.sensor_preset,
             "rules": self.rules,
+            **_charged(self.cpu_request),
             "drive_w": self.drive_w,
             "total_w": self.total_w,
             "placement_tolerance_in": self.placement_tolerance_in,

@@ -624,6 +624,7 @@ CONDITIONS = (
     ("disturbances", "disturbances"),
     ("time_limit_s", "time limit"),
     ("settle_window_s", "time watched after it's done"),
+    ("cpu_charged", "CPU time charged"),  # (named only by a benchmark that was)
 )
 
 # What every benchmark says it assumed; one that doesn't is from before it was recorded
@@ -640,13 +641,14 @@ def assumed_differently(a: dict, b: dict) -> bool:
 def _conditions(a: dict, b: dict) -> tuple[list[Difference], list[str]]:
     """What two benchmarks' settings differ in, and what one of them doesn't record."""
     differs, unrecorded = [], []
+    a, b = ({"cpu_charged": None, **settings} for settings in (a, b))
     for key, what in CONDITIONS:
         if key not in a or key not in b:
             unrecorded.append(what)
             continue
         said = [_condition(key, settings[key]) for settings in (a, b)]
         files = [v if isinstance(v, dict) else {} for v in (a[key], b[key])]
-        if files[0] and files[1]:  # a robot or a field: the same by what it holds, not by name
+        if files[0] and files[1]:  # a file: the same by what it holds, not by name
             if files[0].get("digest") == files[1].get("digest"):
                 continue
             if said[0] == said[1]:
@@ -663,7 +665,8 @@ def _condition(key: str, value: Any) -> str:
     if not value:
         return "none"
     if isinstance(value, dict):
-        return str(value.get("path"))
+        factor = f" at {value['factor']:g}×" if "factor" in value else ""
+        return f"{value.get('path')}{factor}"
     if key == "disturbances":
         from pydantic import TypeAdapter
 

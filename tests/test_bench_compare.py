@@ -620,6 +620,10 @@ def test_bench_compare_says_what_two_runs_differ_in(tmp_path, capsys):
     # the same file, edited between the two
     _, printed, _ = compared("edited", robot={**RAN["robot"], "digest": "cc"})
     assert "differ in robot: A robots/clawbot.yaml, B the same file, changed" in printed
+    # charged for its CPU time, which only a benchmark that was says
+    charged = {"path": "cpu.json", "factor": 25.0, "digest": "ee"}
+    _, printed, _ = compared("charged", cpu_charged=charged)
+    assert "note: the two differ in CPU time charged: A none, B cpu.json at 25×\n" in printed
 
     # an older one doesn't say: unknown, which isn't different
     write_run(tmp_path / "old", rows("RAMSETE"), rules=None, sensor_preset="default (legacy)")

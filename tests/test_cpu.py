@@ -239,6 +239,17 @@ def test_a_busy_loop_keeps_the_processor(host_exe):
     assert [int(words[1]) for _, words in said if words[0] == "below"][0] == 1000
 
 
+def test_a_loop_that_lets_others_go_first_takes_time_too(host_exe):
+    """What its turns cost is spent, and then it's as busy as one that never waits."""
+    for cost in (0, 300):
+        request = recording((INIT, [[cost, 1, cost]]), ("equal", [0]))
+        said, _, _ = run(host_exe, "give_turns", request, until=16)
+        loops = [(words[0], int(words[1])) for _, words in said if words[0] != "equal"]
+        assert [name for name, _ in loops] == ["delay(0)", "delay_until"]
+        assert loops[0][1] == 5 and loops[1][1] == 10
+        assert sum(words[0] == "equal" for _, words in said) >= 8
+
+
 def random_program(seed):
     """Tasks that each go through a list of PROS calls, as kernel_model.py has them, the mutexes
     they use (True: a recursive one), and a request to replay costs for them."""
@@ -957,6 +968,10 @@ def test_a_charged_trial_that_runs_again_is_charged_again(tmp_path, in_cache):
     charged = bench(cpu.charge({**profile, "costs": slow}))
     (again,) = write_worst_cases(charged, tmp_path).values()
     errors = [charged.rows[0]["final_error_in"], measured.rows[0]["final_error_in"]]
+    # bench.json says so, for a comparison with one that wasn't
+    said = charged.settings()["cpu_charged"]
+    assert (said["path"], said["factor"]) == ("the cost table", 25) and said["digest"]
+    assert "cpu_charged" not in measured.settings()
     assert again.row()["final_error_in"] == errors[0] != errors[1]
 
 
