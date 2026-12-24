@@ -213,17 +213,24 @@ def _practice_plan(folder: Path) -> SimpleNamespace:
         plan = json.loads((folder / "plan" / "plan.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         raise ValueError(f"{folder.name} has no plan: write the program first") from None
-    tests = [
-        SimpleNamespace(
-            key=entry["key"],
-            spot=SimpleNamespace(
-                pose=(entry["spot"]["x_in"], entry["spot"]["y_in"], entry["spot"]["heading_deg"])
-            ),
-        )
-        for entry in plan["session"]
-        if entry.get("spot")
-    ]
-    return SimpleNamespace(tests=tests, keys=[entry["key"] for entry in plan["session"]])
+
+    def spots(entries: list[dict]) -> list[SimpleNamespace]:
+        return [
+            SimpleNamespace(
+                key=entry["key"],
+                spot=SimpleNamespace(
+                    pose=tuple(entry["spot"][k] for k in ("x_in", "y_in", "heading_deg"))
+                ),
+            )
+            for entry in entries
+            if entry.get("spot")
+        ]
+
+    return SimpleNamespace(
+        tests=spots(plan["session"]),
+        optional=spots(plan.get("optional", [])),
+        keys=[entry["key"] for entry in plan["session"]],
+    )
 
 
 def practice_job(params: dict, report: Report) -> dict:

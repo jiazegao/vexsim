@@ -94,6 +94,7 @@ struct GpsPort {
 };
 
 struct Controller {
+	bool connected = true;
 	std::array<std::int32_t, 4> analog{};
 	std::uint32_t buttons = 0;
 	std::array<bool, 13> pressed{};
@@ -417,8 +418,11 @@ void devices_reading(const char* line) {
 		case 'c': {
 			Controller& c = D().controller;
 			unsigned buttons;
-			std::sscanf(line + 1, "%d %d %d %d %u", &c.analog[0], &c.analog[1], &c.analog[2], &c.analog[3], &buttons);
+			int connected;
+			std::sscanf(line + 1, "%d %d %d %d %u %d", &c.analog[0], &c.analog[1], &c.analog[2], &c.analog[3], &buttons,
+			            &connected);
 			c.buttons = buttons;
+			c.connected = connected != 0;
 			return;
 		}
 		case 'b': {
@@ -1175,7 +1179,7 @@ double gps_get_accel_z(uint8_t port) { return gps_get_accel(port).z; }
 
 int32_t controller_is_connected(controller_id_e_t id) {
 	if (!controller_ok(id)) return PROS_ERR;
-	return id == E_CONTROLLER_MASTER;
+	return id == E_CONTROLLER_MASTER && D().controller.connected;
 }
 
 int32_t controller_get_analog(controller_id_e_t id, controller_analog_e_t channel) {

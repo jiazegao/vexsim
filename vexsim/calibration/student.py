@@ -43,6 +43,8 @@ HOLD_S = 1.0  # how long the hand holds it there, lining it up, before letting g
 COVER_MM = 30.0  # a hand over a distance sensor reads this
 TURN_S = 2.0  # seconds a turn by hand takes
 PUSH_IN_S = 12.0  # how fast a hand pushes (in/s)
+GENTLY = (20.0, 100.0)  # a gentle push, to feel what holds the robot: N, and how it gives, N s/m
+GENTLY_IN, GENTLY_S = 4.0, 2.5  # no further than this, nor longer
 MAX_MENU_PRESSES = 40  # looking for a test the menu doesn't have
 MAX_STOPPED = 2  # runs of a test stopped in a row: back to the menu, as a student would
 HOT_TRIES = 20  # times it waits for a hot motor to cool
@@ -78,7 +80,8 @@ class Run:
 class Student:
     """An input source for a Simulation running the calibration program (see the module).
     ``tests`` are the menu's keys to run, in order; ``press_during`` presses B that many
-    seconds into a test's first run (a test's key to seconds), to stop it."""
+    seconds into a test's first run (a test's key to seconds), to stop it, and ``gone_during``
+    has the controller disconnect then, for as many seconds as its second number."""
 
     def __init__(
         self,
@@ -87,10 +90,12 @@ class Student:
         tests: Sequence[str],
         *,
         press_during: dict[str, float] | None = None,
+        gone_during: dict[str, tuple[float, float]] | None = None,
     ):
         self.plan, self.config = plan, config
         self.todo = list(tests)
         self.press_during = dict(press_during or {})
+        self.gone_during = dict(gone_during or {})
         self.sim = None
         self.done = False  # Simulation.finished reads it
         self.error: str | None = None
@@ -98,6 +103,7 @@ class Student:
         self.runs: list[Run] = []
         self.problems: list[str] = []  # what the device check said to fix
         self.pressed: list[tuple[float, str]] = []  # every button press, and when
+        self.dropouts: list[tuple[float, bool]] = []  # when its controller went, and came back
         self.screens: list[tuple[float, str, list[str]]] = []  # the brain's screen at each ask
         self.now = 0.0
         self._seen = 0
@@ -110,6 +116,7 @@ class Student:
         self._release_at = 0.0
         self._free_at = 0.0
         self._hand: Hand | None = None
+        self._pushing: tuple[float, tuple[float, float, float]] | None = None  # when, from where
         self._watching: list[str] = []  # the robot's drive groups it watches spin
         self._turned = 0.0  # how far they turned (motor rad, forward +)
 
@@ -187,10 +194,18 @@ class Student:
             self.runs.append(Run(name, test, self.now))
             if test in self.press_during:
                 self._at(self.now + self.press_during.pop(test), lambda t: self._hold("B", t))
+            if test in self.gone_during:
+                after, seconds = self.gone_during.pop(test)
+                back = self.now + after + seconds
+                self._at(self.now + after, lambda t: self._connected(False))
+                self._at(back, lambda t: self._connected(True))
+                self._free_at = back + REACT_S  # nothing it presses before then arrives
         elif kind == "saved" and self.runs:
             self.runs[-1].ended, self.runs[-1].how = self.now, " ".join(args)
         elif kind == "problem":
             self.problems.append(" ".join(args))
+        elif kind == "push":
+            self._at(self.now + REACT_S, self._push)
         elif kind == "drive":
             self._press("B")
 
@@ -273,13 +288,18 @@ class Student:
         x, y, heading = (pose.x, pose.y, pose.heading) if isinstance(pose, Pose) else pose
         return in_to_m(x), in_to_m(y), math.radians(heading)
 
+    def _connected(self, connected: bool) -> None:
+        self.sim.controller.connected = connected
+        self.dropouts.append((self.now, connected))
+
     def _spot(self, key: str):
-        for test in self.plan.tests:
+        for test in [*self.plan.tests, *self.plan.optional]:
             if test.key == key and test.spot is not None:
                 return test.spot
         raise KeyError(f"the plan has no spot for {key}")
 
     def _place(self, key: str) -> None:
+        self.sim.robot.lifted = False  # on its wheels
         self.sim.robot.place(self._si(self._spot(key).pose))
 
     def _watch(self, args: list[str]) -> None:
@@ -318,8 +338,28 @@ class Student:
 
         self._at(self.now + 0.5, begin)
 
+    def _push(self, t: float) -> None:
+        self._pushing = (t, self.sim.robot.pose)
+
+    def _push_step(self, t: float) -> None:
+        """A gentle push back, by the frame: as hard, and no further than the hand reaches."""
+        robot = self.sim.robot
+        began, (x0, y0, h) = self._pushing
+        x, y, _ = robot.pose
+        back = -np.array([math.cos(h), math.sin(h)])
+        gone = float(back @ (x - x0, y - y0))
+        force, give = GENTLY
+        pushing = t - began < GENTLY_S and gone < in_to_m(GENTLY_IN)
+        speed = float(back @ np.array(robot.field_velocity))
+        robot.external_force = back * ((force if pushing else 0.0) - give * speed)
+        if t - began > GENTLY_S + HOLD_S:
+            robot.external_force = np.zeros(2)
+            self._pushing = None
+
     def _hand_step(self, world) -> None:
         hand = self._hand
+        if self._pushing is not None:
+            self._push_step(world.time)
         if hand is None:
             return
         robot, t = self.sim.robot, world.time

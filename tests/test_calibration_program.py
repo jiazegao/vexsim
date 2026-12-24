@@ -161,9 +161,15 @@ def test_the_header_holds_the_robot_and_the_plan(plan):
         "constexpr int TRACKING_COUNT = 1;",
         "\t{9, -1, 0},",  # its tracking wheel, reversed: counts down pushed forward
         "constexpr double PUSH_IN = 96.0;",
-        "constexpr int MENU_COUNT = 11;",
+        "constexpr int MENU_COUNT = 17;",
         '\t{"straight", "Straight (3 runs)", 3},',
         '\t{"slow_spin", "Slow spin, 5 turns (tracking wheels)", 1},',
+        # then Drive mode and the optional tests, on their numbers too
+        '\t{"drive", "Drive mode (move it between spots)", 0},',
+        '\t{"stops", "Stop comparison (6 runs)", 6},',
+        '\t{"heat", "Heat log (by hand, fixed load)", 2},',
+        '\t{"sweep_1", "Distance sweep 1", 1.0, 60.0, true, ',  # there and back
+        '\t{"slow_spin", "Slow spin", 5.0, 120.0, false, ',
     ):
         assert line in header
     straight = next(t for t in plan.drive if t.key == "straight")
@@ -173,6 +179,42 @@ def test_the_header_holds_the_robot_and_the_plan(plan):
         brake = int(step.brake == "brake")
         assert f'\t{{"{step.name}", {end - start}, {brake}, {{{volts}}}}},' in header
     assert "{-29.45, -0.11, 0.0, {" in header  # the straight test's spot
+
+
+def test_the_stop_comparison_has_a_lane_and_an_envelope_of_its_own(plan):
+    """It launches at 30 in/s and rolls as far as 35 in: simulated over the plan's spread, placed
+    clear of everything, and stopped if it goes further. Its screen only said to clear a lane."""
+    stops = plan.stops
+    far = max(np.max(np.hypot(*t.poses[:, :2].T)) for t in stops.paths)
+    assert 25 < far < 45 and stops.scale == 1.0
+    assert stops.spot.clearance_in > MARGIN_IN
+    inches = 6.47953 / 360  # a blue motor's degrees, in inches of its wheels
+    assert far < stops.max_motor_deg * inches < 1.3 * far
+    header = header_text(CONFIG, plan)
+    lane = f"constexpr StopLane STOPS = {{30.0, {stops.max_motor_deg:.0f}.0, 15.0, {{"
+    assert lane in header
+    assert "Optional, for vexsim calibration hardware:" in plan.text()
+    assert "15. Stop comparison (6 runs)" in plan.text()  # as the menu numbers it
+
+
+def test_a_field_with_no_room_for_the_stop_comparison_leaves_it_out_of_the_menu():
+    box = load_field({"size_in": [40, 40]})
+    small = make_plan(CONFIG, box, workers=4)
+    assert small.stops.spot is None and small.optional == []
+    assert "stops" not in [key for key, _, _ in small.menu()]
+    assert '"stops"' not in header_text(CONFIG, small)
+    assert "Left out: Stop comparison (6 runs)" in small.text()
+
+
+def test_a_spin_keeps_room_for_how_far_the_robot_wanders(plan):
+    """In a sweep the six-bar turns about a point 3.4 in behind its middle, and with its weight
+    a little forward, as far ahead: its middle goes 7 in or more, where the plan allowed 3."""
+    assert 7 < planning.wander(CONFIG) < 10
+    omni = load_robot(ROOT / "examples" / "robots" / "full_omni_6m.yaml")
+    assert planning.wander(omni) < 2  # its middle wheels hold it there
+    for test in [plan.slow_spin, *plan.sweeps]:
+        covered = np.max(np.hypot(*test.points.T))
+        assert covered > CONFIG.body.outline.reach() + 7
 
 
 def test_tracking_wheels_count_the_way_their_config_says():
@@ -256,20 +298,35 @@ def test_lifted_latency_test_recovers_hidden_delay(plan, program, tmp_path):
     assert latency([log], 10)["motor.command_latency_ms"] == pytest.approx(12, abs=2)
 
 
-def test_stop_comparison_keeps_field_mode_separate(plan, program, tmp_path):
-    run_session(plan, program, ["stops", "stops"], tmp_path)
-    first, second = logs(tmp_path)
-    for log, action in [(first, "zero"), (second, "brake")]:
-        assert log.info["mode"] == "driver"
-        assert log.info["stop_mode"] == "coast" and log.info["action"] == action
-        assert log.info["ended"] == "finished"
-        assert {name for _, name in log.marks} >= {"push", "stop"}
+@pytest.mark.parametrize(
+    ("zero", "hold"), [("brake_mode", "command"), ("coast", "rest"), ("short", "command")]
+)
+def test_the_stop_comparison_tells_what_0_v_does(plan, program, tmp_path, zero, hold):
+    """Its six runs from the plan's spot, one after another, a student pushing when it says so."""
+    from vexsim.calibration.hardware import stops
+
+    firmware = {"motor.zero_voltage": zero, "motor.hold_target": hold}
+    real = CONFIG.model_copy(update={"overrides": {**CONFIG.overrides, **firmware}})
+    student, _ = run_session(plan, program, ["stops"], tmp_path, real=real)
+    found = logs(tmp_path)
+    ways = [(log.info["stop_mode"], log.info["action"]) for log in found]
+    assert ways == [(m, a) for m in ("coast", "brake", "hold") for a in ("zero", "brake")]
+    for log in found:
+        assert log.info["mode"] == "driver" and log.info["ended"] == "finished"
+        assert [name for _, name in log.marks] == ["stop", "push"]
+        assert log.info["spot"].startswith(f"{plan.stops.spot.pose[0]:.2f} ")
         at = next(t for t, name in log.marks if name == "stop")
         for port in DRIVE:  # stopped either way; its velocity command says which
-            stopped = log.time_ms > at
-            assert np.all(log[f"m{port}_cmd_mv"][stopped] == 0)
-            rpm = log[f"m{port}_cmd_rpm"]
-            assert np.all(rpm[stopped] == 0) if action == "brake" else np.isnan(rpm[stopped]).all()
+            assert np.all(log[f"m{port}_cmd_mv"][log.time_ms > at] == 0)
+            rpm = log[f"m{port}_cmd_rpm"][log.time_ms > at]
+            assert np.all(rpm == 0) if log.info["action"] == "brake" else np.isnan(rpm).all()
+    assert stops(found) == (firmware, "")
+    for run in student.runs:
+        assert clearance(CONFIG, run.poses[::5]) >= MARGIN_IN
+    # the push is asked for on both screens
+    asked = [text for _, text in student.events if text == "push"]
+    assert len(asked) == 6
+    assert stops(found[:-1])[1] == "no whole run of hold with brake()"
 
 
 def test_tape_survey_records_every_range_without_motion(plan, program, tmp_path):
@@ -417,6 +474,84 @@ def test_the_device_check_shows_each_problem_whole(plan, program, tmp_path):
     assert screen[2] == "Device check: 3 to fix"
     assert screen[3:5] == ["the sensor at the front left, facing forward is", "on port 5, not 2"]
     assert screen[5:7] == ["", "...and 2 more (see the log)"]
+
+
+MOVING = {  # when each test that turns the wheels is turning them (s into its log)
+    "device_check": 3.7,
+    "free_spin": 3.0,
+    "straight": 0.8,
+    "slow_spin": 5.0,
+    "sweep_1": 9.0,  # on its way back
+    "latency": 0.45,
+    "stops": 0.5,
+}
+
+
+@pytest.mark.parametrize("test", MOVING)
+def test_a_controller_that_disconnects_stops_every_test_that_moves(plan, program, tmp_path, test):
+    """A controller that isn't connected reads as one nobody touches: "any button stops it" can't
+    be true then."""
+    gone = {test: (MOVING[test], 1.0)}
+    student, _ = run_session(plan, program, [test], tmp_path, gone_during=gone)
+    log, run = logs(tmp_path)[0], student.runs[0]
+    says = "cancelled" if test == "device_check" else "the controller disconnected"
+    assert log.info["ended"] == run.how == f"stopped: {says}"
+    left, connected = student.dropouts[0]
+    assert not connected
+    t = log.time_ms - (left * 1000 - float(log.info["started_ms"]))  # ms after it went
+    driven = np.zeros(len(t), dtype=bool)
+    for port in DRIVE:
+        for what in ("cmd_mv", "cmd_rpm"):
+            driven |= np.nan_to_num(log[f"m{port}_{what}"]) != 0
+    assert driven[(t > -30) & (t < 0)].any()  # it was driving
+    assert not driven[t >= 30].any()  # and was told to stop within 30 ms
+
+
+def test_a_robot_disabled_in_a_test_doesnt_go_on_nor_does_its_log(plan, program, tmp_path):
+    """Field control (or a competition switch) disables the robot half a second into a run, then
+    driver control starts again. The next test merged into the first one's log, as finished."""
+    student = Student(plan, CONFIG, ["straight", "tape"])
+    sim = Simulation(
+        CONFIG,
+        program=CppProgram(program.executable, env={"VEXSIM_SD_DIR": str(tmp_path)}),
+        field=FIELD_CONFIG,
+        input_source=student,
+        start=student.start,
+        echo=None,
+    )
+    student.attach(sim)
+    sim.start("driver")
+    try:
+        assert sim.world.run_until(lambda w: bool(student.runs), timeout_s=60)
+        sim.run_for(0.9)
+        motor = sim.robot.motors[14]
+        assert abs(motor.velocity) > 10
+        sim._current.stop()  # the program's task is deleted, and disabled() starts
+        sim._disable()
+        sim._current = None
+        sim.run_for(1.0)
+        (cut,) = logs(tmp_path)
+        assert cut.info["test"] == "straight"
+        assert cut.info["ended"] == "stopped: the robot was disabled"
+        student.todo, student._current = ["tape"], None  # back at the menu
+        sim._phases = [("opcontrol", None, False)]
+        assert sim.run_until_finished(120.0)
+        assert abs(motor.velocity) < 0.1
+    finally:
+        sim.close()
+    first, second = logs(tmp_path)
+    assert len(first) == len(cut) and second.info["test"] == "tape"
+    assert second.info["ended"] == "finished"
+    assert np.all(second["m14_cmd_mv"] == 0)
+
+
+def test_the_stop_comparison_stops_past_its_lane(plan, program, tmp_path):
+    rolls = {"wheel.omni.rolling_resistance": 0.01, "motor.coulomb_fraction": 0.02}
+    real = CONFIG.model_copy(update={"overrides": {**CONFIG.overrides, **rolls}})
+    student, _ = run_session(plan, program, ["stops"], tmp_path, real=real)
+    assert [r.how for r in student.runs] == ["stopped: went further than planned"] * 2
+    for run in student.runs:
+        assert clearance(real, run.poses[::5]) > MARGIN_IN / 2
 
 
 def test_going_further_than_the_plan_stops_the_robot(plan, program, tmp_path):

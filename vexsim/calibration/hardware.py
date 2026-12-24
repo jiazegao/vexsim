@@ -39,8 +39,9 @@ SENSOR_TOLERANCE = {  # how close each is known, at best: nearer the config's is
 STAMP = "# Hardware tests from session "  # the comment --apply leaves (one, the latest)
 
 
-def stops(logs):
-    """Classify 0 V against three brake() references on this same robot.
+def stops(logs) -> tuple[dict, str]:
+    """Classify 0 V against three brake() references on this same robot: what it found, and if
+    it can't tell, why.
 
     The features are runout, rest position and displacement under the push.
     A hold at rest is distinguishable from a short only with the push.
@@ -63,12 +64,20 @@ def stops(logs):
             if np.all(np.isfinite(x)) and np.all(np.isfinite(movement)):
                 traces[action, mode].append([max(x), x[-1], max(movement)])
     modes = ("coast", "brake", "hold")
-    if not all(traces[a, m] for a in ("zero", "brake") for m in modes):
-        return {}
+    missing = [
+        f"{m} with {'0 V' if a == 'zero' else 'brake()'}"
+        for m in modes
+        for a in ("zero", "brake")
+        if not traces[a, m]
+    ]
+    if missing:
+        return {}, f"no whole run of {', '.join(missing)}" if len(missing) < 6 else ""
     ref = np.array([np.median(traces["brake", m], axis=0) for m in modes])
     observed = np.array([np.median(traces["zero", m], axis=0) for m in modes])
-    if ref[0, 0] <= ref[1, 0] or ref[1, 2] <= 2 * ref[2, 2]:
-        return {}
+    if ref[0, 0] <= ref[1, 0]:
+        return {}, "it rolled no further coasting than braking"
+    if ref[1, 2] <= 2 * ref[2, 2]:
+        return {}, "it was as hard to push braking as holding: push it when the controller says so"
     scale = np.maximum(np.ptp(ref, axis=0), 1)
     candidates = {
         "brake_mode": [0, 1, 2],
@@ -81,11 +90,11 @@ def stops(logs):
         for rule, order in candidates.items()
     )
     if scores[0][0] >= 0.8 * scores[1][0]:
-        return {}
+        return {}, f"0 V stops it as much like {scores[0][1]} as like {scores[1][1]}"
     return {
         "motor.zero_voltage": scores[0][1],
         "motor.hold_target": "rest" if ref[2, 1] > 0.5 * ref[1, 1] else "command",
-    }
+    }, ""
 
 
 def rail(logs):
@@ -480,7 +489,9 @@ def identify(
         cap, _ = sf.voltage_cap(config, free[-1])
         if cap is not None:
             report["T5"] = {"motor.voltage_cap": cap}
-    report["T1"] = stops(grouped["stops"])
+    report["T1"], unclear = stops(grouped["stops"])
+    if unclear:
+        notes["T1"] = unclear
     report["T2"] = rail(free + grouped["launch"] + grouped["straight"])
     report["T3"], heated = heat(grouped["heat"], params.thermal, params.motor, room_c)
     report["T4"] = latency(grouped["latency"], motor.latency_ms + motor.period_ms / 2)

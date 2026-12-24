@@ -362,6 +362,7 @@ class Controller:
         self.analog = dict.fromkeys(ANALOG, 0)
         self.digital: set[str] = set()
         self._previous: set[str] = set()
+        self.connected = True  # an input source may have it drop out (pros' is_connected)
 
     def update(self, analog: dict[str, float], digital: set[str]) -> None:
         self._previous = self.digital

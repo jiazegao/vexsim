@@ -8,9 +8,12 @@
 // slot: pros upload --slot 8) and runs unchanged in vexsim.
 //
 // Safety: a test that turns the wheels starts once the robot is still, after a 3 s countdown
-// with a rumble. Any button, or a stick past 20%, stops every motor at once; so does a driving
-// test going further than the plan's simulations did (its envelope: by the IMU and the motor
-// encoders). A stopped run's log is kept, marked as stopped.
+// with a rumble. Any button, or a stick past 20%, stops every motor at once; so does the
+// controller disconnecting, and a driving test or stop comparison going further than the plan's
+// simulations did (its envelope: by the IMU and the motor encoders). In the Heat log the left
+// stick is the throttle: letting it go stops the motor, as anything else touched does. A robot
+// disabled in the middle of a test stops there: nothing goes on when it's enabled again. A
+// stopped run's log is kept, marked as stopped.
 //
 // At each step it also prints a "#vexsim-cal" line to the terminal, saying what it does or
 // waits for: for vexsim's simulated student (vexsim/calibration/student.py) and the laptop.
@@ -246,6 +249,13 @@ bool any_input() {
 	return false;
 }
 
+// What stops a run, if anything does: a button or stick; or the controller gone, as one that
+// isn't connected reads like one nobody touches, and none of its buttons could stop anything.
+const char* halted() {
+	if (pros::c::controller_is_connected(MASTER) != 1) return "the controller disconnected";
+	return any_input() ? "a button or stick" : nullptr;
+}
+
 // 10 ms, keeping the screens fresh (and logging, if a test waiting on the student does).
 void tick() {
 	static std::uint32_t next_status = 0;
@@ -275,7 +285,10 @@ Button wait_for(std::initializer_list<Button> buttons) {
 
 // ---- logs --------------------------------------------------------------------------------------
 
+void log_stop(const char* ended);
+
 void log_start(const char* log_name, const char* test, int run, bool stopped = false) {
+	if (vexsim_log::running()) log_stop("stopped: another test began");  // never two in one log
 	char name[64];
 	std::snprintf(name, sizeof name, "%s", log_name);
 	vexsim_log::info("robot", ROBOT);
@@ -382,7 +395,7 @@ void wait_still() {
 }
 
 // Hands off the controller, then 3, 2, 1 with a rumble each second. False if a button or
-// a stick moved during the countdown.
+// a stick moved during the countdown, or the controller disconnected.
 bool go() {
 	while (any_input()) {
 		brain(5, "Let go of the controller");
@@ -395,9 +408,9 @@ bool go() {
 		pros::c::controller_rumble(MASTER, ".");
 		g_pad_next = pros::c::millis() + 60;  // the controller takes one thing at a time
 		for (int t = 0; t < 1000; t += 10) {
-			if (any_input()) {
+			if (const char* why = halted()) {
 				stop_motors(true);
-				brain(5, "Cancelled.");
+				brain(5, f("Cancelled: %s.", why));
 				say("cancelled");
 				return false;
 			}
@@ -442,11 +455,11 @@ struct Outcome {
 	int low_mv = 100000;  // the battery's lowest
 };
 
-// What stops a run: a button or stick, or going further than the plan's envelope, braking
-// included: a motor's distance from where it started, plus how far it turns braking from its
-// speed if it's moving away.
+// What stops a run: a button or stick, the controller gone, or going further than the plan's
+// envelope, braking included: a motor's distance from where it started, plus how far it turns
+// braking from its speed if it's moving away.
 const char* stop_reason(const double start[], double start_turn, double max_motor_deg, double max_turn_deg) {
-	if (any_input()) return "a button or stick";
+	if (const char* why = halted()) return why;
 	for (int i = 0; i < MOTOR_COUNT; i++) {
 		double from = position(i) - start[i];
 		double v = pros::c::motor_get_actual_velocity(MOTORS[i].port) * 6;  // deg/s
@@ -563,8 +576,7 @@ Outcome turn_in_place(double degrees, double deg_per_s, int way = 1) {
 		vexsim_log::sample();
 		pros::c::task_delay_until(&now, 10);
 		out.top_in_s = std::fmax(out.top_in_s, wheel_speed());
-		if (any_input()) {
-			out.stopped = "a button or stick";
+		if ((out.stopped = halted())) {
 		} else if ((pros::c::millis() - began) / 1000.0 > limit_s) {
 			out.stopped = "too slow: is it stuck?";
 		} else {
@@ -641,7 +653,7 @@ bool spin_check(int g, int only, double speeds[]) {
 	for (int t = 0; t < 1500 && !stopped; t += 10) {
 		vexsim_log::sample();
 		pros::c::task_delay_until(&now, 10);
-		if (any_input()) stopped = true;
+		if (halted()) stopped = true;
 		if (t >= 1000) {
 			for (int i = 0; i < MOTOR_COUNT; i++) speeds[i] += speed(i);
 			n++;
@@ -872,7 +884,7 @@ void free_spin(Item& item) {
 		for (int t = 0; t < ms && !stopped; t += 10) {
 			vexsim_log::sample();
 			pros::c::task_delay_until(&now, 10);
-			if (any_input()) stopped = "a button or stick";
+			stopped = halted();
 		}
 	};
 	stop_motors(false);
@@ -1089,6 +1101,11 @@ void drive_mode() {
 	say("drive");
 	pros::c::controller_get_digital_new_press(MASTER, B);
 	while (pros::c::controller_get_digital_new_press(MASTER, B) != 1) {
+		if (pros::c::controller_is_connected(MASTER) != 1) {  // nobody's driving
+			stop_motors(true);
+			tick();
+			continue;
+		}
 		double left_y = pros::c::controller_get_analog(MASTER, pros::E_CONTROLLER_ANALOG_LEFT_Y) / 127.0;
 		double right_y = pros::c::controller_get_analog(MASTER, pros::E_CONTROLLER_ANALOG_RIGHT_Y) / 127.0;
 		double side = (pros::c::controller_get_analog(MASTER, pros::E_CONTROLLER_ANALOG_LEFT_X) +
@@ -1133,65 +1150,91 @@ void cpu_test(Item& item) {
     item.done = 1;
 }
 
-// Short, individually acknowledged comparisons. Never chain physical runs.
+// What 0 V does, against brake(), in each brake mode: up to speed along the plan's lane, then
+// stopped, then pushed gently by hand. Each run starts when the student says the robot is back on
+// its spot. Never chain physical runs.
 void stops_test(Item& item) {
-	if (!ready()) return;
 	const char* modes[] = {"coast", "brake", "hold"};
-	int trial = item.done % 6, mode = trial / 2;
-	bool zero = trial % 2 == 0;
-	page("Stop comparison", {f("%s / %s", modes[mode], zero ? "0 V" : "brake()"),
-		"Clear a straight lane. Launch at 30 in/s.", "After the stop, wait for the push prompt."},
-		"A: ready   B: back", "Stop comparison", "A:ready B:back");
-	say("ask flat");
-	if (wait_for({A, B}) == B) return;
-	wait_still();
-	if (!go()) return;
-	log_start("stops", "stops", trial + 1);
-	vexsim_log::info("stop_mode", modes[mode]);
-	vexsim_log::info("action", zero ? "zero" : "brake");
-	for (int i = 0; i < MOTOR_COUNT; i++) {
-		int port = MOTORS[i].port;
-		auto brake = mode == 0 ? pros::E_MOTOR_BRAKE_COAST :
-			mode == 1 ? pros::E_MOTOR_BRAKE_BRAKE : pros::E_MOTOR_BRAKE_HOLD;
-		pros::c::motor_set_brake_mode(port, brake);
-		int rpm = static_cast<int>(std::lround(1800.0 / MOTORS[i].in_per_rev));
-		rpm = MIX[i][0] == 0 ? 0 : (MIX[i][0] < 0 ? -rpm : rpm);
-		pros::c::motor_move_velocity(port, rpm);
-		vexsim_log::command_velocity(port, rpm);
-	}
-	auto now = pros::c::millis();
-	bool abort = false;
-	for (int elapsed = 0; elapsed < 5250; elapsed += 10) {
-		if (any_input()) {
-			abort = true;
-			break;
+	while (item.done < item.runs) {
+		int trial = item.done, mode = trial / 2;
+		bool zero = trial % 2 == 0;
+		if (!ready()) return;
+		page(f("Stops, run %d of %d: %s, %s (map %d)", trial + 1, item.runs, modes[mode], zero ? "0 V" : "brake()", item.number),
+		     {"Put the robot on its spot:", STOPS.spot.place[0], STOPS.spot.place[1], STOPS.spot.place[2]},
+		     "A: start  B: back", f("Stops %d/%d", trial + 1, item.runs), "A:start B:back");
+		say("ask place stops");
+		if (wait_for({A, B}) == B) return;
+		wait_still();
+		if (!go()) continue;
+		log_start("stops", "stops", trial + 1);
+		log_spot(STOPS.spot);
+		vexsim_log::info("stop_mode", modes[mode]);
+		vexsim_log::info("action", zero ? "zero" : "brake");
+		double start[MOTOR_COUNT];
+		double start_turn = rotation();
+		for (int i = 0; i < MOTOR_COUNT; i++) {
+			int port = MOTORS[i].port;
+			start[i] = position(i);
+			auto brake = mode == 0   ? pros::E_MOTOR_BRAKE_COAST
+			             : mode == 1 ? pros::E_MOTOR_BRAKE_BRAKE
+			                         : pros::E_MOTOR_BRAKE_HOLD;
+			pros::c::motor_set_brake_mode(port, brake);
+			int rpm = static_cast<int>(std::lround(60.0 * STOPS.in_per_s / MOTORS[i].in_per_rev));
+			rpm = MIX[i][0] == 0 ? 0 : (MIX[i][0] < 0 ? -rpm : rpm);
+			pros::c::motor_move_velocity(port, rpm);
+			vexsim_log::command_velocity(port, rpm);
 		}
-		if (elapsed == 750) {
-			vexsim_log::mark("stop");
-			for (int i = 0; i < MOTOR_COUNT; i++) {
-				if (zero) command(i, 0);
-				else {
-					pros::c::motor_brake(MOTORS[i].port);
-					vexsim_log::command_velocity(MOTORS[i].port, 0);
+		auto now = pros::c::millis();
+		const char* stopped = nullptr;
+		for (int elapsed = 0; elapsed < STOPS_PUSH_MS + 3000; elapsed += 10) {
+			// (from the push on nothing drives it, and how far it goes is the hand's)
+			stopped = elapsed < STOPS_PUSH_MS ? stop_reason(start, start_turn, STOPS.max_motor_deg, STOPS.max_turn_deg)
+			                                  : halted();
+			if (stopped) break;
+			if (elapsed == STOPS_LAUNCH_MS) {
+				vexsim_log::mark("stop");
+				for (int i = 0; i < MOTOR_COUNT; i++) {
+					if (zero) command(i, 0);
+					else {
+						pros::c::motor_brake(MOTORS[i].port);
+						vexsim_log::command_velocity(MOTORS[i].port, 0);
+					}
 				}
 			}
+			if (elapsed == STOPS_PUSH_MS) {
+				vexsim_log::mark("push");
+				say("push");
+				page("Now push it gently, ahead or back", {"For 3 seconds, by its frame: how hard is it", "to move? Any button stops."}, "",
+				     "Push it gently", "for 3 s");
+				pros::c::controller_rumble(MASTER, "-");
+				g_pad_next = pros::c::millis() + 60;
+			}
+			vexsim_log::sample();
+			pad_flush();
+			pros::c::task_delay_until(&now, 10);
 		}
-		if (elapsed == 2250) {
-			vexsim_log::mark("push");
-			brain(5, "Stopped. Check resistance to a gentle push.");
+		stop_motors(true);
+		if (stopped) {
+			vexsim_log::mark(f("stopped: %s", stopped));
+			say("stopped %s", stopped);
+			settle(&now);
 		}
-		vexsim_log::sample();
-		pros::c::task_delay_until(&now, 10);
+		log_stop(stopped ? f("stopped: %s", stopped) : "finished");
+		if (!stopped) item.done++;
+		page(f("Stops, run %d: %s", trial + 1, stopped ? "stopped" : "saved"),
+		     {stopped ? f("Stopped: %s.", stopped) : "Put it back on its spot for the next run."}, "A: next  B: menu",
+		     stopped ? "Stopped" : "Saved", "A:next B:menu");
+		say("ask next");
+		if (wait_for({A, B}) == B) return;
 	}
-	stop_motors(true);
-	log_stop(abort ? "stopped: a button or stick" : "finished");
-	if (!abort) item.done = trial + 1;
 }
 
 void latency_test(Item& item) {
 	if (!ready()) return;
-	page("Command latency", {"Lift the wheels as for Free spin.", "Five short voltage steps. Log every 2 ms."},
-		 "A: ready   B: back", "Wheels clear", "A:ready B:back");
+	page("Command latency, on its side",
+	     {"Lay the robot on its side, its wheels off the", "ground and nothing touching them. The",
+	      "wheels jump five times, for 2 s in all."},
+	     "A: start  B: back", "Lay it on its side", "A:start B:back");
 	say("ask side");
 	if (wait_for({A, B}) == B) return;
 	wait_still();
@@ -1199,13 +1242,10 @@ void latency_test(Item& item) {
 	stop_motors(false);
 	log_start("latency", "latency", 1, true);
 	auto now = pros::c::millis();
-	bool abort = false;
+	const char* stopped = nullptr;
 	// Rotate through the sensor's 10 ms copy window in increments of 2 ms.
 	for (int ms = 0; ms < 2010; ms += 2) {
-		if (any_input()) {
-			abort = true;
-			break;
-		}
+		if ((stopped = halted())) break;
 		int t = ms % 402;
 		if (t == 40 || t == 150) {
 			for (int i = 0; i < MOTOR_COUNT; i++) command(i, t == 40 ? 6000 * MOTORS[i].direction : 0);
@@ -1214,8 +1254,12 @@ void latency_test(Item& item) {
 		pros::c::task_delay_until(&now, 2);
 	}
 	stop_motors(true);
-	log_stop(abort ? "stopped: a button or stick" : "finished");
-	if (!abort) item.done = 1;
+	log_stop(stopped ? f("stopped: %s", stopped) : "finished");
+	page(stopped ? "Latency: stopped" : "Latency: saved", {"Stand the robot back on its wheels, then", "press A."},
+	     "A: done", "Stand it up", "A:done");
+	say("ask flat");
+	wait_for({A});
+	if (!stopped) item.done = 1;
 }
 
 // Three seconds parked at a taped pose. The survey file links each
@@ -1307,8 +1351,8 @@ void heat_test(Item& item) {
 	if (!std::strcmp(ended, "finished")) ++item.done;
 }
 
-Item g_items[MENU_COUNT + 6];
-int g_count = 0;
+Item g_items[MENU_COUNT];
+constexpr int g_count = MENU_COUNT;
 
 void run_item(Item& item) {
 	const char* key = item.key;
@@ -1366,26 +1410,24 @@ void initialize() {
 		pros::c::motor_brake(MOTORS[i].port);
 	}
 	for (int k = 0; k < TRACKING_COUNT; k++) pros::c::rotation_set_reversed(TRACKING[k].port, false);  // raw counts
-	for (int k = 0; k < MENU_COUNT; k++) g_items[g_count++] = {MENU[k].key, MENU[k].title, k + 1, MENU[k].runs, 0};
-	g_items[g_count] = {"drive", "Drive mode (move it between spots)", g_count + 1, 0, 0};
-	g_count++;
-    g_items[g_count] = {"cpu", "CPU (stationary, 5 seconds)", g_count + 1, 1, 0};
-    g_count++;
-	g_items[g_count] = {"latency", "Latency (wheels lifted)", g_count + 1, 1, 0};
-	g_count++;
-	g_items[g_count] = {"stops", "Stop comparison (6 runs)", g_count + 1, 6, 0};
-	g_count++;
-	g_items[g_count] = {"tape", "Tape survey (stationary)", g_count + 1, 0, 0};
-	g_count++;
-	if (HEAT_MOTOR >= 0) {
-		g_items[g_count] = {"heat", "Heat log (manual, fixed load)", g_count + 1, 2, 0};
-		g_count++;
-	}
+	for (int k = 0; k < MENU_COUNT; k++) g_items[k] = {MENU[k].key, MENU[k].title, k + 1, MENU[k].runs, 0};
 	status();
 	calibrate_imu();
 }
 
-void disabled() {}
+// A robot disabled in the middle of a test ends it there: the task that ran it is gone, its
+// motors must not go on when the robot is enabled again, nor its log into the next test's.
+void end_interrupted() {
+	for (const auto& motor : MOTORS) {  // first of all, whatever the logger is up to
+		pros::c::motor_set_brake_mode(motor.port, pros::E_MOTOR_BRAKE_BRAKE);
+		pros::c::motor_brake(motor.port);
+	}
+	g_sample_ms = 0;
+	if (vexsim_log::running()) log_stop("stopped: the robot was disabled");
+	vexsim_log::set_limit_s(180);
+}
+
+void disabled() { end_interrupted(); }
 
 void competition_initialize() {}
 
@@ -1393,6 +1435,7 @@ void competition_initialize() {}
 void autonomous() {}
 
 void opcontrol() {
+	end_interrupted();
 	int cursor = 0;
 	while (true) {
 		show_menu(cursor);
