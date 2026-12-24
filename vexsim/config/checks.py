@@ -296,6 +296,14 @@ def check_robot(cfg: RobotConfig) -> list[ConfigIssue]:
             f"{n_motors} drive motors ({cfg.drive_w:g} W) exceed the usual "
             f"{MOTOR_POWER_BUDGET_W:g} W V5RC motor budget; check this season's game manual",
         )
+    elif cfg.total_w > MOTOR_POWER_BUDGET_W + _EPS:
+        unplugged = ", unplugged ones included" if cfg.unplugged_motors else ""
+        add(
+            "warning",
+            "mechanisms" if cfg.mechanisms else "unplugged_motors",
+            f"all its motors together ({cfg.total_w:g} W{unplugged}) exceed the usual "
+            f"{MOTOR_POWER_BUDGET_W:g} W V5RC motor budget; check this season's game manual",
+        )
 
     # Model parameter overrides
     # Imported here: vexsim.physics.params imports vexsim.config, so a module-level import

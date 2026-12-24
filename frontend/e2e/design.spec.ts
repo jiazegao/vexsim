@@ -11,6 +11,7 @@ const MADE = "examples/robots/designed_bot.yaml"; // beside the other robots; ta
 // waits for the lift). Made in a folder of its own, then taken away.
 const HERE = "design-e2e";
 const OCCLUDED = `${HERE}/occluded_six_bar.yaml`;
+const ONLY_ITS_WATTS = "0 errors, 1 warning · unsaved changes"; // (99 W of motors, with no `rules:`)
 const FRONT = "  - {type: distance, port: 2,  pos_in: [ 2.754921,  6.500079], heading_deg: 0,    height_in: 3.327301}  # front\n";
 const FRONT_AS_LOGGED = [
   "  - {type: distance, port: 2,  pos_in: [ 2.754921,  6.500079], heading_deg: 0,    height_in: 3.327301,  # front",
@@ -192,7 +193,7 @@ test("renaming a mechanism renames it in the occluders that wait for it; one the
   await name.fill("arm");
   await name.press("Enter");
   await expect(page.getByTestId("mechanism-arm")).toBeVisible();
-  await expect(page.getByTestId("config-state")).toHaveText("no problems · unsaved changes"); // not "no mechanism named 'lift'"
+  await expect(page.getByTestId("config-state")).toHaveText(ONLY_ITS_WATTS); // not "no mechanism named 'lift'"
   await page.getByTestId("mechanism-arm").getByRole("button", { name: "Remove mechanism arm" }).click();
   await expect(page.getByTestId("config-notice")).toHaveText(
     "Mechanism arm can't go yet: the distance sensor on port 2's occluder 1 is there while arm is in its range. Take that occluder out, or give it another mechanism, first.",
@@ -257,7 +258,7 @@ test("a distance sensor's readings besides the field: its bias, glancing walls, 
   await expect(model.getByTestId("occluder-1")).toBeVisible();
   await model.getByRole("button", { name: "Remove occluder 2" }).click();
   await expect(model.getByTestId("occluder-1")).toHaveCount(0);
-  await expect(page.getByTestId("config-state")).toHaveText("no problems · unsaved changes");
+  await expect(page.getByTestId("config-state")).toHaveText(ONLY_ITS_WATTS);
 
   await page.getByTestId("view-yaml").click();
   await page.locator(".cm-content").click();
@@ -290,7 +291,7 @@ test("a box left just as its write comes back is written once", async ({ page })
   await scaled;
   expect(written).toEqual([[{ location: "sensors[2].offset_in", op: "remove" }], [{ location: "sensors[2].scale", op: "set", value: 0.03 }]]);
   await expect(offset).toHaveValue("0");
-  await expect(page.getByTestId("config-state")).toHaveText("no problems · unsaved changes");
+  await expect(page.getByTestId("config-state")).toHaveText(ONLY_ITS_WATTS);
 });
 
 test("overrides the model's numbers and words from the Design view, and says what doesn't make a motor", async ({ page }) => {

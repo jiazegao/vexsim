@@ -249,13 +249,14 @@ def test_size_mass_and_motor_budget_warnings(robot_data):
 
 
 @pytest.mark.parametrize(
-    "name",
-    ["traction_6m", "xdrive_4m", "mecanum_4m", "hdrive_5m", "lemlib_example", "1239e_six_bar_cad"],
+    "path", sorted((EXAMPLES / "robots").glob("*.yaml")), ids=lambda path: path.stem
 )
-def test_every_example_robot_is_clean(name):
-    report = validate_robot(EXAMPLES / "robots" / f"{name}.yaml")
+def test_every_example_robot_is_clean(path):
+    report = validate_robot(path)
     assert report.ok, messages(report)
-    assert report.warnings == []
+    # but for 1239E's six-bar, as its CAD has it: 99 W of motors, and no `rules:` to allow them
+    over = path.stem.startswith("1239e_six_bar_cad")
+    assert [issue.location for issue in report.warnings] == (["mechanisms"] if over else [])
 
 
 def test_roller_angles_belong_to_mecanum_wheels(robot_data):

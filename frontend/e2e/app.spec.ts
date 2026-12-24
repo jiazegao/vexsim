@@ -429,7 +429,7 @@ test("drags a sensor of the 1239E robot: its number changes and the comments sta
   try {
     await page.getByTestId(`item-${path}`).click({ button: "right" }); // its menu
     await page.getByTestId(`edit-${path}`).click();
-    await expect(page.getByTestId("config-state")).toHaveText("no problems");
+    await expect(page.getByTestId("config-state")).toHaveText("0 errors, 1 warning"); // its 99 W of motors
     // front, the distance sensor on port 2: about an inch further forward, along x only
     const from = await onPage(page, 2.754921, 6.500079, "diagram");
     const to = await onPage(page, 3.75, 6.500079, "diagram");
@@ -438,7 +438,7 @@ test("drags a sensor of the 1239E robot: its number changes and the comments sta
     await page.mouse.move(...to, { steps: 8 });
     await expect(page.getByTestId("drag-readout")).toHaveText(/^D2: x 3\.75\s+y 6\.500079 in$/);
     await page.mouse.up();
-    await expect(page.getByTestId("config-state")).toHaveText("no problems · unsaved changes");
+    await expect(page.getByTestId("config-state")).toHaveText("0 errors, 1 warning · unsaved changes");
     await expect(page.getByTestId(`page-${path}`)).toContainText("●");
     await page.keyboard.press("Control+s"); // the diagram has the focus
     await expect(page.getByTestId("config-notice")).toHaveText("Saved.");

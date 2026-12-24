@@ -170,7 +170,8 @@ def test_the_1239e_robot_keeps_its_comments_when_a_sensor_moves():
     assert before.endswith("# front") and after.endswith("# front")
     assert "pos_in: [ 3.25,  6.500079]" in after
     checked = check_text(moved, "robot")
-    assert checked.issues == [] and checked.config.sensors[2].pos_in == (3.25, 6.500079)
+    assert [i.location for i in checked.issues] == ["mechanisms"]  # (its 99 W of motors, as before)
+    assert checked.config.sensors[2].pos_in == (3.25, 6.500079)
 
 
 def test_robots_fields_and_scenarios_are_told_apart_even_when_broken():

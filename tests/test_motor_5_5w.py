@@ -188,11 +188,8 @@ def test_the_summary_and_the_motor_budget_count_them():
     assert not [i for i in check_robot(config) if "budget" in i.message]
     # 8 drive motors of 11 W are the budget; 7 and two 5.5 W ones are over it
     eight = {"motors": [-15, -14, -13, -12], "motors_5_5w": None}
-    assert not [
-        i
-        for i in check_robot(mixed(**{f"drivetrain.gearing.left.{k}": v for k, v in eight.items()}))
-        if "budget" in i.message
-    ]  # noqa: E501
+    drive = {f"drivetrain.gearing.left.{k}": v for k, v in eight.items()}
+    assert not [i for i in check_robot(mixed(mechanisms=None, **drive)) if "budget" in i.message]
     over = mixed(**{
         "drivetrain.gearing.left.motors": [-15, -14, -13, -12, -11],
         "drivetrain.gearing.left.motors_5_5w": [-11],

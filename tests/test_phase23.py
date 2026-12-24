@@ -71,6 +71,36 @@ def test_mounted_six_bar_lift_motor_counts_even_when_unplugged():
         assert validate_robot(ROBOTS / f"{name}.yaml", rules="override").ok
 
 
+def test_too_much_motor_power_is_said_without_rules_too():
+    """Only the drive's motors were added up: 1239E's six-bar, 99 W, checked clean."""
+
+    def said(rules=None, drive=(), **data):
+        text = {**load_yaml_file(OMNI), **data}  # six 11 W motors on its drive
+        text["drivetrain"]["gearing"]["left"]["motors"] += drive
+        report = validate_robot(text, rules=rules)
+        return [(i.severity, i.location, i.message) for i in report.issues]
+
+    def lift(*motors):
+        return {"lift": {"motors": list(motors), "cartridge": "red"}}
+
+    assert said(mechanisms=lift(7, 8)) == []  # 88 W: all of the usual budget
+    ((severity, where, message),) = said(mechanisms=lift(7, 8, 9))
+    assert (severity, where) == ("warning", "mechanisms")
+    assert "all its motors together (99 W) exceed the usual 88 W" in message
+    unplugged = {"mechanisms": lift(7, 8), "unplugged_motors": [{"power_w": 5.5}]}
+    ((severity, where, message),) = said(**unplugged)
+    assert (severity, where) == ("warning", "mechanisms")
+    assert "(93.5 W, unplugged ones included)" in message
+    # the drive over it on its own is said once, of the drive; a season's rules have their own say
+    ((_, where, message),) = said(drive=[7, 8, 9], mechanisms=lift(14))
+    assert where == "drivetrain.gearing" and "9 drive motors (99 W)" in message
+    assert said("pinnacle", mechanisms=lift(7, 8, 9)) == []
+    assert [where for _, where, _ in said("override", mechanisms=lift(7, 8, 9))] == [
+        "rules",
+        "drivetrain.gearing",
+    ]
+
+
 def test_reference_drive_and_export_use_the_actual_mixed_gearing():
     tank = load_robot(TANK)
     assert tank.rules == "override" and tank.drive_w == tank.total_w == 55
