@@ -15,7 +15,8 @@ class Arrival:
     """Measure travel (including reversals) and absolute rotation over the last 30 ms.
 
     Call every tick, with ready=False while tracking. The final correction has
-    its own budget within the caller's overall timeout.
+    its own budget within the caller's overall timeout. It runs while the robot is
+    near its target or stands still, not while it's still on its way in.
     """
 
     stop_speed_in_s: float = 2.0
@@ -31,6 +32,7 @@ class Arrival:
         self._since: float | None = None
         self._small: float | None = None
         self._large: float | None = None
+        self._arriving = False  # ready has been true: only the target is left
 
     def done(self) -> bool:
         return self.result is not None
@@ -59,10 +61,6 @@ class Arrival:
         start = t - 0.03
         while len(self._samples) > 1 and self._samples[1][0] <= start + 1e-10:
             self._samples.popleft()
-        if self._since is None:
-            if not ready:
-                return False
-            self._since = t
         a, distance, yaw = self._samples[0]
         quiet = False
         if a <= start + 1e-10 and len(self._samples) >= 2:
@@ -72,6 +70,13 @@ class Arrival:
                 self._travel - distance - f * (d - distance) < self.stop_speed_in_s * 0.03
                 and self._rotation - yaw - f * (y - yaw) < self.stop_yaw_deg_s * 0.03
             )
+        self._arriving = self._arriving or ready
+        if not self._arriving or (error >= large and not quiet):
+            # Tracking, or still on its way in (or carried off again)
+            self._since = self._small = self._large = None
+            return False
+        if self._since is None:
+            self._since = t
         if quiet and heading_ok and error <= tolerance:
             if self._small is None:
                 self._small = t
@@ -91,18 +96,34 @@ class Arrival:
         return self.done()
 
 
-def correct(pose: Pose, x: float, y: float, geometry: ChassisGeometry) -> DriveCommand:
-    """Finish a path on signed point distance, turning first for a sideways miss."""
+def aim(pose: Pose, x: float, y: float, tolerance: float) -> tuple[float, float]:
+    """What gets a robot at ``pose`` within ``tolerance`` of a point: how far to drive along its
+    heading (in, signed), and how far to turn first (degrees), in whichever gear is nearer.
+
+    Nothing to turn once it's inside, and outside only until driving straight passes half the
+    tolerance from the point. So near it, the bearing to the point itself swings with every
+    tenth of an inch: a robot that follows it turns on the spot until its time is up.
+    """
     dx, dy = x - pose.x, y - pose.y
     distance = math.hypot(dx, dy)
-    v = w = 0.0
-    if distance > 0.35:
-        angle = wrap_degrees(math.degrees(math.atan2(dy, dx)) - pose.heading)
-        reverse = abs(angle) > 90
-        if reverse:
-            angle -= math.copysign(180, angle)
-        bearing = math.radians(angle)
-        w = max(-4.0, min(4.0, 8 * bearing))
-        if abs(angle) < 30:
-            v = min(24.0, 8 * distance) * math.cos(3 * bearing) * (-1 if reverse else 1)
+    angle = wrap_degrees(math.degrees(math.atan2(dy, dx)) - pose.heading)
+    along = distance * math.cos(math.radians(angle))
+    if distance <= tolerance:
+        return along, 0.0
+    if abs(angle) > 90:
+        angle -= math.copysign(180, angle)
+    enough = math.degrees(math.asin(0.5 * tolerance / distance))
+    return along, math.copysign(max(0.0, abs(angle) - enough), angle)
+
+
+def correct(
+    pose: Pose, x: float, y: float, geometry: ChassisGeometry, tolerance: float
+) -> DriveCommand:
+    """Finish a path at its end point, turning first for a sideways miss."""
+    along, turn = aim(pose, x, y, tolerance)
+    bearing = math.radians(turn)
+    w = max(-6.0, min(6.0, 12 * bearing))
+    v = 0.0
+    if abs(turn) < 30 and abs(along) > 0.1 * tolerance:  # (then it's at rest, not creeping)
+        v = max(-24.0, min(24.0, 8 * along)) * math.cos(3 * bearing)
     return DriveCommand(*geometry.wheel_speeds(v, w), mode="velocity")

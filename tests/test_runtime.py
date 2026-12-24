@@ -223,6 +223,7 @@ def test_example_tour_program_runs():
     assert any("autonomous done" in line for line in sim.console)
     end = Pose.from_si(sim.robot.pose)
     assert math.hypot(end.x, end.y) < 6  # the tour ends near where it started
+    assert [m.result for m in sim.motions.motions] == ["SETTLED"] * 8
 
 
 def test_cli_run_headless(tmp_path, capsys):

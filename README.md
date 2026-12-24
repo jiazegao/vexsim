@@ -948,13 +948,13 @@ Readings come from the simulated sensors, so they lag, quantize and carry noise.
 ### Chassis motions: `bot.chassis`
 The chassis drives the `left` and `right` gear groups, so it exists on differential drives and H-drives (X-drive and mecanum robots use `bot.drive`). It localizes with the best baseline the robot's sensors allow. Poses are inches and degrees counter-clockwise; `chassis.set_pose(x, y, heading)` re-zeros odometry, and `chassis.pose` reads it.
 
-Each motion runs as `yield from chassis.<motion>(...)`. Each built-in stops the drive and records `SETTLED`, `TIMEOUT` or `CANCELLED`. Settling requires low travel and turn rates over 30 ms, by default below 2 in/s and 10°/s. Position moves normally hold within 0.5 in for 60 ms or within 1.5 in for 200 ms. Turns and poses also check their angle. Use `stop_speed_in_s`, `stop_yaw_deg_s` and `settle_timeout_s` (default 0.75) to change the stop test and final correction budget. `timeout_ms` caps the whole motion.
+Each motion runs as `yield from chassis.<motion>(...)`. Each built-in stops the drive and records `SETTLED`, `TIMEOUT` or `CANCELLED`. Settling requires low travel and turn rates over 30 ms, by default below 2 in/s and 10°/s. Position moves normally hold within 0.5 in for 60 ms or within 1.5 in for 200 ms. Turns and poses also check their angle. Within 0.5 in the robot stops. Further out, `move_to_point`, `drive` and `follow` turn it only as far as it must to end inside, then drive it there, so putting a miss to the side right can change its heading ([how a motion ends](docs/programming.md#how-a-motion-ends)). A robot that is near its target for 0.75 s without settling, or stands still that long short of it once its plan is over, gives up with `TIMEOUT`. Use `stop_speed_in_s`, `stop_yaw_deg_s` and `settle_timeout_s` (default 0.75) to change the stop test and that time. `timeout_ms` caps the whole motion.
 
 | Motion | What it does | Key options |
 |---|---|---|
 | `turn_to_heading(h)` | PID turn in place, with a small static-friction term | `max_volts`, `static_volts`, `pid`, `exit` |
 | `turn_to_point(x, y)` | turn to face a point | as above |
-| `move_to_point(x, y)` | LemLib `moveToPoint`: turning has priority over forward output; it stops turning near the target and may back up to settle | `forwards`, `max_volts`, `slew_volts_per_s`, `lateral`, `angular` |
+| `move_to_point(x, y)` | LemLib `moveToPoint`: turning has priority over forward output; near the target it turns only as far as it must, and may back up to settle | `forwards`, `max_volts`, `slew_volts_per_s`, `lateral`, `angular` |
 | `move_to_pose(x, y, h)` | boomerang (LemLib `moveToPose`): chase a carrot point `lead` × distance behind the target, then square up | `lead` (0.6), `max_volts` (9 V), `settle_radius_in` |
 | `drive(d)` | a straight line on a trapezoid or S-curve (jerk-limited) profile, with heading hold | `profile`, `max_speed_fraction`, `max_accel_in_s2`, `max_jerk_in_s3` |
 | `follow(waypoints, method="pure_pursuit")` | pure pursuit along a Catmull-Rom spline through the waypoints | `lookahead_in`, `max_speed_fraction` |
@@ -971,7 +971,7 @@ number = bot.motion_started("my turn", heading=90, tolerance_deg=2)  # or x=, y=
 bot.motion_ended(number, "done")  # or (number, "timeout", "gave up")
 ```
 
-**Why the defaults are what they are** (measured on the full-omni example; `tests/test_control.py`): turning gets priority over forward speed, because a full-omni robot driving hard while turning slides out of the curve. Boomerang defaults to 9 V, because at 12 V it reaches the heading but ends 5–9 in to the side. RAMSETE trajectories are planned at 40 in/s² of sideways acceleration (about half the rollers' grip), since RAMSETE assumes wheels never slide. Turns add 1.5 V of static-friction feedforward, without which a P-only turn stalls about 7° short.
+**Why the defaults are what they are** (measured on the full-omni example; `tests/test_control.py`): turning gets priority over forward speed, because a full-omni robot driving hard while turning slides out of the curve. Boomerang defaults to 9 V, because at 12 V it reaches the heading but ends 5–9 in to the side. RAMSETE trajectories are planned at 40 in/s² of sideways acceleration (about half the rollers' grip), since RAMSETE assumes wheels never slide. Turns add 1.5 V of static-friction feedforward, without which a P-only turn stalls about 7° short; `move_to_point` steers with it too, or it arrives about 0.6 in to the side.
 
 ---
 

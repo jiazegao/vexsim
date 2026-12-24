@@ -99,18 +99,19 @@ class PurePursuit(Arrival):
         self._index += int(np.argmin(np.hypot(*(window - p).T)))
         remaining = self.path[self._index :]
         end_distance = float(np.hypot(*(self.path[-1] - p)))
+        tolerance = min(0.5, self.end_tolerance_in)
         near_end = self._index >= len(self.path) - 3
         if self.check(
             pose,
             dt,
             end_distance,
             ready=near_end and end_distance < self.end_tolerance_in,
-            tolerance=min(0.5, self.end_tolerance_in),
+            tolerance=tolerance,
             large=self.end_tolerance_in,
         ):
             return DriveCommand.stop()
-        if self._since is not None:
-            return correct(pose, *self.path[-1], self.geometry)
+        if self._arriving:
+            return correct(pose, *self.path[-1], self.geometry, tolerance)
 
         ahead = np.hypot(*(remaining - p).T)
         beyond = np.nonzero(ahead >= self.lookahead_in)[0]
@@ -237,7 +238,7 @@ class Ramsete(Arrival):
         if self.check(pose, dt, math.hypot(x - pose.x, y - pose.y), ready=finished):
             return DriveCommand.stop()
         if finished:
-            return correct(pose, x, y, self.geometry)
+            return correct(pose, x, y, self.geometry, 0.5)
         xd, yd, hd, _, _ = self.trajectory.sample(self._t)
         self.reference = (xd, yd)
         _, _, _, vd, wd = self.trajectory.sample(self._t + self.lead_s)
