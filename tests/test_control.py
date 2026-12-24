@@ -269,10 +269,11 @@ def test_a_motion_whose_tries_are_used_up_goes_for_the_point_alone():
     """With another robot leaning on it, it can't be there and face the way it should as well."""
     beside, near = Pose(0, 3, 0), Pose(0, 1, 40)
     assert Arrival().approach(near, 0, 0, 0)[1] != -40  # (it turns aside for that, at first)
-    spent = Arrival()
-    spent._tries = TRIES
+    spent, there = Arrival(), Arrival()
+    spent._tries = there._tries = TRIES
+    assert there.approach(near, 0, 0, 0)[1] == -40  # near enough: it faces the way it should
     assert spent.approach(beside, 0, 0, 0) == aim(beside, 0, 0, 0.5)
-    assert spent.approach(near, 0, 0, 0)[1] == -40  # near enough: it faces the way it should
+    assert spent.approach(near, 0, 0, 0) == aim(near, 0, 0, 0.5)  # and doesn't go back and forth
 
 
 # --- motions on the simulated robot -------------------------------------------------------------

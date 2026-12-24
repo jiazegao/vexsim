@@ -54,6 +54,7 @@ class Arrival:
         self._left: float | None = None  # what's left to drive and to turn (in)
         self._aside, self._tries = False, 0  # on its way to a point beside it, and how often it was
         self._reverse = False  # ...backwards
+        self._astray = False  # its tries were in vain: it goes for the point alone
         self._quiet = False
         self._swing = self._turning = 0.0  # sideways travel by rotation, and rotation squared
 
@@ -168,8 +169,10 @@ class Arrival:
         self._goal = x, y, heading
         dx, dy, first, last = self._to_go(pose)
         away, was, enough = math.hypot(dx, dy), self._aside, max(tolerance, large)
-        if self._tries == TRIES and not was and math.hypot(x - pose.x, y - pose.y) > enough:
-            self._left = None  # (its distance)
+        if self._tries == TRIES and not was and not self._astray and away > enough:
+            self._astray, self._left = True, None  # (what's left is its distance now)
+            self._nearest, self._since = math.inf, self._elapsed
+        if self._astray:
             return aim(pose, x, y, tolerance, self.ahead)
         if was and (away < 0.6 * tolerance or (away <= tolerance and self._quiet)):
             self._aside = False
