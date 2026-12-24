@@ -160,6 +160,7 @@ test("runs the routine picked inside the project's autonomous(), from where it s
   await page.getByTestId("motions-tab").click();
   const cpu = page.getByTestId("brain-cpu");
   await expect(cpu).toContainText("uncalibrated");
+  await expect(cpu).toContainText("Estimated Brain times use 25.00× host CPU, with a 15.00–35.00× range.");
   await expect(cpu).toContainText("User Autonomous");
   await page.getByTestId("program").selectOption(PROGRAM); // a Python program: no routines
   await expect(routine).toHaveCount(0);

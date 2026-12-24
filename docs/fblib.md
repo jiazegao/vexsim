@@ -84,7 +84,7 @@ FBLib's own tests can't rank its filter's constants: their distance sensor is to
 | the sensors' sample period | 35.7 ms | 36.1 ms | 35.6 ms |
 | readings behind the tracking wheel | 21.6 ms | 20.3 ms | 20.0 ms |
 
-The filter's own timing isn't comparable: computing is free in the simulator (the robot's updates took 4.5 ms at the median and 20 at worst).
+The filter's own timing isn't comparable: computing took no time in these runs (the robot's updates took 4.5 ms at the median and 20 at worst). [`--cpu charge`](cpp.md#charging) gives it an estimate of what it takes on a Brain.
 
 **Ranked** (the routes: both, 6 seeds each; the replays: the nine logs, twice each, with the left route's exclusion lines):
 
@@ -96,7 +96,7 @@ The filter's own timing isn't comparable: computing is free in the simulator (th
 | `syncPropDriving` | 0.1 to 0.8: 1.03-1.13 in, within noise | not run |
 | MCL on or off | on: 0.95-1.12 in. Off: 6.4-7.9 in, lost in 16 of 16 | on: 0.96 in, lost in 3 of 18. Off: 3.59 in, 6 of 18 |
 
-The team found 20-25 ms of sensor lag on the robot; the simulator, whose sensors trail the tracking wheel by 20-25 ms because the logs' do, agrees. Fewer particles cost accuracy here, and what the Brain can afford is a separate question: the simulator doesn't charge for computing (PLAN.md, phase 20).
+The team found 20-25 ms of sensor lag on the robot; the simulator, whose sensors trail the tracking wheel by 20-25 ms because the logs' do, agrees. Fewer particles cost accuracy here, and what the Brain can afford is a separate question: these runs weren't charged for computing. A sweep with `--cpu measure` [compares the two](benchmarking.md#cpu-budgets-for-pros-programs).
 
 "Lost" counts the runs that were ever 6 in off. For the template's own settings that sits on a line: its worst moment on a route is 5.4 to 6.6 in. These tables are from FBLib `3efaf79`; since then FBLib finishes its selector's first preview before a simulated autonomous starts ([below](#routines-drawn-on-the-field)), which moves the start by a few hundredths of a second and changes a run as another seed does. On 8 placements each, the routes' average error is 1.02 and 1.14 in where it was 0.95 and 1.12, and 1 run of 8 on each crosses 6 in where none did. So read "never lost" as "about 6 in off at its worst", and trust the averages and the large counts (half the runs lost at 128 particles, or with `faultTolerance` 0.05).
 

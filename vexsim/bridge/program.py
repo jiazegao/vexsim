@@ -8,6 +8,8 @@ every task the code creates keeps running across phases, as on the V5.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import math
 import os
 import tempfile
@@ -16,6 +18,7 @@ from typing import TYPE_CHECKING
 
 from vexsim.algorithms.localization.base import Pose
 from vexsim.api.devices import ANALOG, DIGITAL
+from vexsim.bridge import cpu as cpu_accounts
 from vexsim.bridge import routines, runner
 from vexsim.bridge.build import BuildResult, build_project
 from vexsim.bridge.host import HostError, Reply, RobotHost
@@ -45,6 +48,9 @@ CONNECTION = {
     "match": CONNECTED | FIELD,
     "skills": CONNECTED | FIELD,
 }
+
+# What a run's environment has for vexsim, not for the robot's code (and paths of this computer)
+NOT_SETTINGS = ("VEXSIM_CPU", "VEXSIM_SD_DIR")
 
 _CARTRIDGES = {36: "red", 18: "green", 6: "blue"}
 _BRAKES = {"coast": BrakeMode.COAST, "brake": BrakeMode.BRAKE, "hold": BrakeMode.HOLD}
@@ -115,6 +121,7 @@ class CppProgram:
         does; ``route_record`` says how they went, and ``plan`` plans it."""
         self.cpu = cpu
         self.cpu_report = None
+        self._built: dict[str, str] = {}  # what `cpu`'s costs are of (bridge/cpu.py's built)
         self.executable = Path(executable)
         self.env = env
         self.routine = routine
@@ -138,6 +145,8 @@ class CppProgram:
         self.sim: Simulation | None = None
         self.finished_serials: set[int] = set()
         self._serial = 0
+        self._pose: Pose | None = None  # the code's own estimate, as it last said it
+        self._beginning = False  # (start_phase)
         self._pending: list[str] = []
         self._next_wake: int | None = 0
         self._sent: dict[object, object] = {}
@@ -199,6 +208,10 @@ class CppProgram:
                 env[runner.PLAN_ENV] = "1"
         if self.steps and self.plan:
             env[runner.PLAN_ENV] = "1"
+        if self.cpu and self.executable.is_file():
+            if why := cpu_accounts.refusal(self.cpu, self.executable):
+                raise HostError(why)
+            self._built = cpu_accounts.built(self.executable)  # (it may be built anew meanwhile)
         self.host = RobotHost(
             self.executable,
             devices,
@@ -221,6 +234,10 @@ class CppProgram:
         else:
             status = connection
         self._pending.append(f"MODE {self._serial} {name} {status}")
+        if name in ("autonomous", "opcontrol") and self.autonomous_us is None:
+            # The run's first period, whose function may have to say where the robot starts. In a
+            # replay that takes it some time, and what the code thought before is no estimate
+            self._beginning = bool(self.cpu and self.cpu["mode"] == "charge")
         if name == "autonomous" and self.autonomous_us is None:
             self.autonomous_us = now_us
         return HostPhase(self, name, self._serial, now_us, limit_s)
@@ -257,9 +274,9 @@ class CppProgram:
         ``at_stop`` False: nothing runs as it stops (``RobotHost.close``)."""
         if self.host is not None:
             if self.cpu and self.host.alive and self.sim is not None and at_stop:
-                from vexsim.bridge.cpu import summarize
-
-                self.cpu_report = summarize(self.host.profile(), self.sim.world.time, self.cpu)
+                self.cpu_report = cpu_accounts.summarize(
+                    self.host.profile(), self.sim.world.time, self.cpu, self._made_from()
+                )
             said = self.host.close(at_stop=at_stop)
             if self.sim is not None:
                 for text in said:
@@ -267,6 +284,26 @@ class CppProgram:
         if self._route_file is not None:
             self._route_file.unlink(missing_ok=True)
             self._route_file = None
+
+    def _made_from(self) -> dict:
+        """What this run's CPU costs are the costs of: its program and that one's build, the
+        robot (what's on it, not its physics), the mode, and what the run told the program."""
+        robot = self.sim.config.model_dump(
+            mode="json", exclude_defaults=True, exclude={"name", "rules", "overrides"}
+        )
+        text = json.dumps(robot, sort_keys=True).encode()
+        settings = {k: v for k, v in (self.env or {}).items() if k not in NOT_SETTINGS}
+        if self.routine:
+            settings["routine"] = self.routine
+        if self.route is not None:
+            route = self.route.encode()
+            settings["route"] = hashlib.blake2b(route, digest_size=6).hexdigest()
+        return {
+            **self._built,
+            "robot": f"{self.sim.config.name} {hashlib.blake2b(text, digest_size=6).hexdigest()}",
+            "mode": self.sim.mode,
+            "settings": settings,
+        }
 
     # --- each millisecond ---------------------------------------------------------------------
 
@@ -389,7 +426,10 @@ class CppProgram:
         sim.controller_screen.update(reply.controller_screen)
         if reply.pose is not None:
             x, y, theta = reply.pose
-            sim.reported_pose = Pose(x, y, 90.0 - theta)
+            self._pose = Pose(x, y, 90.0 - theta)
+        if reply.began == self._serial:
+            self._beginning = False
+        sim.reported_pose = None if self._beginning else self._pose
         for event in reply.motions:  # (after the pose: what the code thought as it said so)
             sim.motions.read(event)
             if event.startswith("plan "):

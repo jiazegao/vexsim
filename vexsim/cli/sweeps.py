@@ -192,7 +192,11 @@ def add_sweeps(sub) -> None:
         help="how far off its start a hand puts the robot: standard deviations (in, in, deg)",
     )
     p.add_argument("--max-seconds", type=float, help="a trial's time limit (default 60)")
-    p.add_argument("--workers", type=int, help="worker processes (default: all but one core)")
+    p.add_argument(
+        "--workers",
+        type=int,
+        help="worker processes (default: all but one core, or half of them with --cpu measure)",
+    )
     p.add_argument("--out", help="keep the result in this folder, not in .vexsim/sweeps")
     p.add_argument("--json", action="store_true", help="print the summary as JSON, nothing else")
     p.set_defaults(func=cmd_sweep)

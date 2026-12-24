@@ -5,7 +5,7 @@ import { FileLink } from "../components/FileLink";
 import { JobLog, JobStatus, ProblemBox, ResultList } from "../components/JobPanel";
 import { LineChart } from "../components/LineChart";
 import { RunLogPicker } from "../components/RunLogPicker";
-import { isActive, latest, useJob } from "../jobs";
+import { isActive, latest, poolWorkers, useJob } from "../jobs";
 import { fixed } from "../pose";
 import type { ProgramSetting, ResultAbout, RunConfiguration, RunProblem, RunRecord, StepSummary, Sweep, SweepRank, SweepResult, SweepSummary, SweepTrial, SweepVariation, SweepsFile, WorkspaceInfo } from "../protocol";
 import { when } from "../recording";
@@ -180,6 +180,8 @@ export function SweepsPage(props: {
   // what each said the last time it ran, or, for one that hasn't run here, what it says when
   // the server asks it (once: one that can't be asked isn't asked again)
   const programs = useMemo(() => programRuns(form.runs, props.configurations), [form.runs, props.configurations]);
+  // (a saved run may ask to be measured itself)
+  const measuring = measureCpu || props.configurations.some((c) => form.runs.includes(c.name) && c.env?.VEXSIM_CPU === "measure");
   const [known, setKnown] = useState<ProgramSetting[]>([]);
   const refused = useRef(new Set<string>());
   useEffect(() => {
@@ -413,9 +415,9 @@ export function SweepsPage(props: {
                 <span>Time limit (s)</span>
                 <input type="number" min={1} max={3600} value={form.maxSeconds} onChange={(e) => set({ maxSeconds: e.target.value })} data-testid="sweep-seconds" />
               </label>
-              <label className="field narrow-ish" title="Worker processes (default: all but one of this computer's cores)">
+              <label className="field narrow-ish" title="Worker processes (default: all but one of this computer's cores, or half of them to measure Brain CPU)">
                 <span>Workers</span>
-                <input type="number" min={1} max={64} placeholder={String(Math.max(1, (navigator.hardwareConcurrency || 2) - 1))} value={workers} onChange={(e) => setWorkers(e.target.value)} />
+                <input type="number" min={1} max={64} placeholder={String(poolWorkers(measuring))} value={workers} onChange={(e) => setWorkers(e.target.value)} />
               </label>
             </div>
             <label className="check"><input type="checkbox" checked={measureCpu} onChange={e => setMeasureCpu(e.target.checked)} /> Measure Brain CPU for PROS runs</label>
@@ -606,7 +608,10 @@ function SweepView(props: { shown: Shown; live: boolean; onWatch: (trial: SweepT
       <details className="trials">
         <summary>
           Every trial ({trials.length}){" "}
-          <span className="muted small">— watch one on the field: it runs again exactly, with its seed and placement</span>
+          <span className="muted small">
+            — watch one on the field: it runs again exactly, with its seed and placement
+            {props.shown.cpu?.mode === "charge" && ", but for the CPU time these were charged"}
+          </span>
         </summary>
         <div className="table-scroll">
           <table className="data" data-testid="sweep-trials">
@@ -652,7 +657,8 @@ function SweepView(props: { shown: Shown; live: boolean; onWatch: (trial: SweepT
 }
 
 /** A sweep's variations, best first: by how far the code's position was from the truth over
- * every run and seed (vexsim/app/sweeps.py's ``rank``, as `vexsim sweep` prints it). */
+ * every run and seed (vexsim/app/sweeps.py's ``rank``, as `vexsim sweep` prints it). One without
+ * a position in a trial that another has one in comes last, without a place. */
 function Ranking(props: { sweep: Sweep; ranking: SweepRank[] }) {
   const { sweep, ranking } = props;
   const failed = ranking.some((r) => r.failed > 0);
@@ -662,6 +668,7 @@ function Ranking(props: { sweep: Sweep; ranking: SweepRank[] }) {
       <p className="muted small">
         The variations, best first by how far the robot code's position was from the truth on average, each over its {ranking[0].trials} trial{ranking[0].trials === 1 ? "" : "s"} ({ranking[0].runs} saved run
         {ranking[0].runs === 1 ? "" : "s"}). “Lost” counts the trials in which it was over 6 in off at some point.
+        {ranking.some((r) => r.missed) && " One with no result in a trial that another has one in isn't ranked: it may have failed on the hard ones."}
       </p>
       <div className="table-scroll">
         <table className="data" data-testid="sweep-ranking">
@@ -679,15 +686,15 @@ function Ranking(props: { sweep: Sweep; ranking: SweepRank[] }) {
           <tbody>
             {ranking.map((r, i) => (
               <tr key={r.variation}>
-                <td className="num">{i + 1}</td>
-                <td className={i === 0 && r.mean_in !== null ? "best" : ""}>{r.variation}</td>
+                <td className="num">{r.missed ? "–" : i + 1}</td>
+                <td className={i === 0 && !r.missed && r.mean_in !== null ? "best" : ""}>{r.variation}</td>
                 {r.mean_in === null ? (
                   <td colSpan={4} className="muted">
                     its code reported no position
                   </td>
                 ) : (
                   <>
-                    <td className={`num${i === 0 ? " best" : ""}`}>{fixed(r.mean_in, 2)}</td>
+                    <td className={`num${i === 0 && !r.missed ? " best" : ""}`}>{fixed(r.mean_in, 2)}</td>
                     <td className="num">{fixed(r.final_in, 2)}</td>
                     <td className="num">{fixed(r.max_in, 2)}</td>
                     <td className="num">

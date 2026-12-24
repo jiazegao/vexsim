@@ -226,6 +226,41 @@ def test_each_rule_catches_its_regression():
     assert failing(peak_motor_temp_c=2.0) == ["motor heat 10% worse at most (and 1 C)"]
 
 
+def turned(change=0.0, n=40, **more) -> list[dict]:
+    """Trials of a task with a heading to end at, each ``change`` degrees further off it (a
+    number, or a function of the seed)."""
+    made = rows(n=n, **more)
+    for row in made:
+        off = 1.0 + 0.6 * math.sin(row["seed"] * 2.3)
+        off += change(row["seed"]) if callable(change) else change
+        row["final_heading_error_deg"] = off
+    return made
+
+
+def test_a_task_with_a_heading_to_end_at_is_judged_on_it():
+    """A turn that ended 2 degrees further off than before passed, so long as it was in
+    tolerance."""
+    said = ["final heading error up 0.5 deg at most", "final heading error's p95 up 1 deg at most"]
+
+    def judged(change):
+        c = compare(turned(), turned(change))
+        return c.verdict, [rule.name for rule in c.rules if not rule.holds]
+
+    assert judged(0.3) == ("no regression", [])
+    assert judged(0.7) == ("regression", said[:1])
+    assert judged(2.0) == ("regression", said)
+    # the worst seeds alone further off: the mean hardly moves
+    assert judged(lambda seed: 2.5 if seed in (0, 5, 14) else 0.0) == ("regression", said[1:])
+    # nearer, with more successes, is an improvement, and says in what
+    better = compare(turned(), turned(-0.3, success=lambda seed, row: True))
+    assert (better.verdict, better.improved) == ("improvement", ["final heading error"])
+    # a task with none isn't asked for one
+    assert not [rule for rule in compare(rows(), rows()).rules if "heading" in rule.name]
+    # and too few trials to say so aren't called worse
+    few = compare(turned(n=3), turned(lambda seed: 2.0 if seed == 1 else -1.0, n=3))
+    assert "too few trials to tell" in rule(few, said[0]).detail
+
+
 def test_a_change_that_trades_time_for_accuracy_says_so():
     slower = rows(completion_time_s=0.5)
     assert compare(rows(), slower).verdict == "regression"
@@ -585,6 +620,10 @@ def test_bench_compare_says_what_two_runs_differ_in(tmp_path, capsys):
     # the same file, edited between the two
     _, printed, _ = compared("edited", robot={**RAN["robot"], "digest": "cc"})
     assert "differ in robot: A robots/clawbot.yaml, B the same file, changed" in printed
+    # charged for its CPU time, which only a benchmark that was says
+    charged = {"path": "cpu.json", "factor": 25.0, "digest": "ee"}
+    _, printed, _ = compared("charged", cpu_charged=charged)
+    assert "note: the two differ in CPU time charged: A none, B cpu.json at 25×\n" in printed
 
     # an older one doesn't say: unknown, which isn't different
     write_run(tmp_path / "old", rows("RAMSETE"), rules=None, sensor_preset="default (legacy)")

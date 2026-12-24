@@ -135,7 +135,12 @@ def cmd_run(args: argparse.Namespace) -> int:
     if profile := getattr(sim.program, "cpu_report", None):
         print(*cpu.describe(profile), sep="\n")
         if args.cpu_out:
-            cpu.write(args.cpu_out, profile)
+            try:
+                cpu.write(args.cpu_out, profile)
+            except OSError as exc:
+                print(f"error: couldn't write {args.cpu_out}: {exc}")
+                return EXIT_INVALID
+            print(f"wrote {args.cpu_out}")
     if args.record and sim.recorder is not None:
         print(f"wrote {sim.recorder.write_csv(args.record)}")
     if args.robot_log and robot_logs:

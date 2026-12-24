@@ -238,6 +238,15 @@ def test_busy_wait_on_the_clock_advances_time(test_exe):
     assert lines(out) == ["spun until 25"]
 
 
+def test_a_loop_that_lets_others_go_first_advances_time(test_exe):
+    """delay(0) waits for nothing, so time stood still for a loop of it, and the run never ended."""
+    out, _ = run_host(test_exe, "give_turns", until_ms=12)
+    assert [line for line in lines(out) if not line.startswith("equal")] == [
+        "delay(0) 5", "delay_until 10",
+    ]  # fmt: skip
+    assert [t for t, line in out if line.startswith("equal")] == list(range(1, 13))
+
+
 def test_infinite_loop_is_reported(test_exe):
     with pytest.raises(HostError, match=r"hung: task 'User Initialization \(PROS\)'"):
         run_host(test_exe, "busy", busy_timeout_s=0.5)

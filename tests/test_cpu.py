@@ -1,15 +1,28 @@
 """Exercise live accounting and deterministic replay in the real robot host."""
 
+import argparse
+import itertools
 import json
+import math
+import random
+import statistics
+import subprocess
+import time
 from pathlib import Path
 
 import pytest
 
+from tests.kernel_model import FOREVER, Kernel
 from vexsim.bridge import cpu
-from vexsim.bridge.host import RobotHost
-from vexsim.ui.protocol import CpuFront
+from vexsim.bridge.host import HostError, RobotHost
+from vexsim.cli import main
+from vexsim.ui.protocol import CpuFront, CpuProfile
 
+ROOT = Path(__file__).parents[1]
 PROJECT = Path(__file__).parent / "cpp/bridge_test"
+OMNI = ROOT / "examples" / "robots" / "full_omni_6m.yaml"
+MOTOR = [(1, "motor", "green")]
+INIT = "User Initialization (PROS)"
 
 
 @pytest.fixture(scope="module")
@@ -17,36 +30,130 @@ def host_exe(build):
     return build(PROJECT).executable
 
 
+def recording(*tasks, loop=1, factor=25, band=(15, 35)):
+    """A request to replay costs: (name, slices) by task. A slice is its microseconds, or a list
+    of them, then for some of its PROS calls which one it was and the microseconds gone by then."""
+    costs = [
+        {"name": name, "loop": loop, "slices": [[c] if isinstance(c, int) else c for c in slices]}
+        for name, slices in tasks
+    ]
+    table = {"costs": costs, "factor": factor, "band": list(band), "source": "test"}
+    return cpu.charge({**table, "made_from": {}})
+
+
+def run(exe, scenario, request=None, until=100, *, devices=(), modes=None, readings=None, env=None):
+    """A scenario in a bare host, asked to run each millisecond it wants to: what it printed,
+    [(ms, words)], its commands, [(ms, command)], and its profile."""
+    modes = {0: "initialize 0"} if modes is None else modes
+    env = {"VEXSIM_TEST": scenario, **(env or {})}
+    host = RobotHost(exe, list(devices), cpu=request, env=env)
+    said, commands, wake = [], [], 0
+    try:
+        for ms in range(until + 1):
+            if ms not in modes and (wake is None or ms * 1000 < wake):
+                continue
+            lines = [f"MODE {ms + 1} {modes[ms]}"] if ms in modes else []
+            reply = host.run(ms * 1000, lines + (readings(ms) if readings else []))
+            said += [(ms, line.split()) for line in reply.console]
+            commands += [(ms, command) for command in reply.commands]
+            wake = reply.next_wake_us
+        profile = cpu.summarize(host.profile(), until / 1000, request) if request else None
+    finally:
+        host.close()
+    return said, commands, profile
+
+
+def task_of(profile, name):
+    return next(t for t in profile["tasks"] if t["name"] == name)
+
+
+# --- measuring ---------------------------------------------------------------------------------
+
+
 def test_load_and_observer_do_not_move_the_clock(host_exe):
-    def run(config):
-        host = RobotHost(host_exe, [], cpu=config, env={"VEXSIM_TEST": "cpu_load"})
+    def times(request):
+        host = RobotHost(host_exe, [], cpu=request, env={"VEXSIM_TEST": "cpu_load"})
         try:
             t = 0
             wake = []
             while t is not None:
                 wake.append(t)
                 t = host.run(t, ["MODE 1 initialize 0"] if t == 0 else []).next_wake_us
-            if config:
-                profile = cpu.summarize(host.profile(), 1, config)
+            if request:
+                profile = cpu.summarize(host.profile(), 1, request)
                 assert set(profile["host_kernels_us"]) == set(cpu.KEYS)
                 (task,) = profile["tasks"]
                 assert task["name"] == "control"
                 assert task["period_ms"] == 10
                 print(f"Synthetic 2 ms every 10 ms: {task['utilization_pct']:.3f}%")
-                assert 18 <= task["utilization_pct"] <= 22
+                # (it works for 2 ms by the wall's clock: on a busy PC, less by its own)
+                slices = [cost[0] / 25e3 for cost in profile["costs"][0]["slices"][:100]]
+                assert 1 < statistics.median(slices) < 2.2
             return wake
         finally:
             host.close()
 
-    assert run(None) == run({"mode": "measure"}) == list(range(0, 1000001, 10000))
+    assert times(None) == times({"mode": "measure"}) == list(range(0, 1000001, 10000))
+
+
+def test_a_busy_pc_does_not_stretch_the_clock(host_exe):
+    """The thread clock's scale came from one 4 ms stretch of the wall's. With another program
+    taking the processor half of that time, 2 ms of work read as 4."""
+    _, _, profile = run(host_exe, "cpu_rival", {"mode": "measure"}, until=250)
+    slices = [cost[0] / 25e3 for cost in profile["costs"][0]["slices"][:20]]
+    # (the PC may well be busy now too, and give the work less than its 2 ms; never more)
+    assert 0.2 < statistics.median(slices) < 2.4
+
+
+def test_measuring_leaves_itself_out(host_exe):
+    """It looks at a clock at each PROS call, which takes longer than most calls. So 900 calls
+    would read as more than 900 looks at a clock; they take a third of it."""
+    _, _, profile = run(host_exe, "cpu_calls", {"mode": "measure"}, until=600)
+    costs = profile["costs"][0]["slices"][:50]
+    assert all(cpu._is_slice(cost) for cost in costs)  # (no mark is past its slice's end)
+    slices = [cost[0] / 25 for cost in costs]
+    calls, looks = statistics.median(slices[::2]), statistics.median(slices[1::2])
+    print(f"900 calls: {calls:.1f} us; 900 looks at a clock: {looks:.1f} us")
+    assert calls < looks
+
+
+def test_a_slice_is_marked_where_its_time_went(host_exe):
+    _, _, profile = run(host_exe, "cpu_marks", {"mode": "measure"}, until=250, devices=MOTOR)
+    (task,) = profile["costs"]
+    slices = [cost for cost in task["slices"][:20] if len(cost) >= 5]
+    assert len(slices) >= 15 and all(cpu._is_slice(cost) for cost in slices)
+    assert all(cost[1] == 1 and cost[3] == 2 for cost in slices)  # the reading, the command
+    assert 0.2 < statistics.median(cost[2] / cost[0] for cost in slices) < 0.8
+    assert statistics.median(cost[4] / cost[0] for cost in slices) > 0.9
+
+
+def test_slices_with_no_wait_between_them_are_one(host_exe):
+    """Three of 1 ms in a period counted as one ms."""
+    _, _, profile = run(host_exe, "cpu_yields", {"mode": "measure"}, until=250)
+    (task,) = profile["tasks"]
+    assert task["period_ms"] == 10 and task["slices"] <= 21
+    # (as it goes on after each yield, the task may find the PC busy: more than two, of three)
+    work = statistics.median(cost[0] / 25e3 for cost in profile["costs"][0]["slices"][:20])
+    assert 1 < work < 3.3
+    assert task["response_ms"] == task["work_ms"] > work * 24
+
+
+def test_task_names_come_through_whole(host_exe):
+    _, _, profile = run(host_exe, "cpu_names", {"mode": "measure"}, until=20)
+    unnamed = "cpu_scenarios"  # the function that creates them
+    assert [t["name"] for t in profile["tasks"]] == [
+        INIT, "contrôle 控制", unnamed, unnamed, "r?glage", "0123456789012345678901234567890",
+    ]  # fmt: skip
+    assert CpuProfile.model_validate(profile).costs[1].name == "contrôle 控制"
+
+
+# --- replaying ---------------------------------------------------------------------------------
 
 
 def test_charge_clocks_motor_and_relative_delay(host_exe):
-    request = {"mode": "charge", "costs": {"1": [2000, 0]}}
+    request = recording(("control", [[2000, 2, 2000], 0]))
     for _ in range(2):
-        host = RobotHost(
-            host_exe, [(1, "motor", "green")], cpu=request, env={"VEXSIM_TEST": "cpu_clock"}
-        )
+        host = RobotHost(host_exe, MOTOR, cpu=request, env={"VEXSIM_TEST": "cpu_clock"})
         try:
             assert not host.run(0, ["MODE 1 initialize 0"]).commands
             assert not host.run(1000).commands
@@ -63,10 +170,8 @@ def test_charge_clocks_motor_and_relative_delay(host_exe):
 
 
 def test_replay_cannot_spend_time_before_a_phase_starts(host_exe):
-    request = {"mode": "charge", "costs": {"1": [500, 0]}}
-    host = RobotHost(
-        host_exe, [(1, "motor", "green")], cpu=request, env={"VEXSIM_TEST": "cpu_clock"}
-    )
+    request = recording(("control", [[500, 2, 500], 0]))
+    host = RobotHost(host_exe, MOTOR, cpu=request, env={"VEXSIM_TEST": "cpu_clock"})
     try:
         reply = host.run(7000, ["MODE 1 initialize 0"])
         assert not reply.commands and reply.next_wake_us == 7500
@@ -75,23 +180,483 @@ def test_replay_cannot_spend_time_before_a_phase_starts(host_exe):
         host.close()
 
 
+def test_a_slice_reads_its_sensors_as_it_starts(host_exe):
+    """And acts once it has had its time: that's the lag a slow control loop has."""
+    request = recording(("control", [[4500, 2, 4400]]))
+    _, commands, _ = run(
+        host_exe, "cpu_lag", request, 40, devices=MOTOR, readings=lambda ms: [f"b {ms} 0 100"]
+    )
+    # (its voltage command is the millisecond at which the battery read what it goes by)
+    assert [(ms, int(c[3])) for ms, c in commands] == [(5, 0), (19, 14), (33, 28)]
+    # with nothing to do in between, it acts on what it reads at once, as it does uncharged
+    _, commands, _ = run(
+        host_exe, "cpu_lag", None, 40, devices=MOTOR, readings=lambda ms: [f"b {ms} 0 100"]
+    )
+    assert [(ms, int(c[3])) for ms, c in commands] == [(t, t) for t in range(0, 41, 10)]
+
+
+def test_no_task_sees_a_time_that_is_yet_to_come(host_exe):
+    """A slice's first look at the clock showed when it began, whatever had run since: the time
+    another task had left behind could be later than its own."""
+    request = recording(("slow", [[2700, 2, 2700]]), ("quick", [[300, 2, 300]]))
+    said, _, _ = run(host_exe, "cpu_order", request, until=60)
+    assert {words[0] for _, words in said} == {"slow", "quick"} and len(said) > 50
+    assert all(int(at) >= int(other) for _, (_, at, other) in said)
+
+
+def test_waits_end_on_a_tick(host_exe):
+    """FreeRTOS counts whole ticks from the last one, so a wait is up to one shorter than asked."""
+    request = recording(("control", [300, 300, 300, 300, 300, 0]))
+    said, _, _ = run(host_exe, "cpu_ticks", request, until=100)
+    assert [(words[0], int(words[1])) for _, words in said] == [
+        ("delay", 10_000), ("notify", 20_000), ("mutex", 30_000), ("until", 40_000),
+    ]  # fmt: skip
+
+
 def test_charged_slices_share_ticks_and_wait_for_high_priority(host_exe):
-    request = {
-        "mode": "charge",
-        "costs": {"1": [0], "2": [3000], "3": [1000], "4": [0], "5": [0, 1000]},
-    }
-    host = RobotHost(host_exe, [], cpu=request, env={"VEXSIM_TEST": "cpu_priority"})
+    request = recording(
+        (INIT, [0]), ("a", [[3000, 1, 3000]]), ("b", [[900, 1, 900]]), ("low", [0]),
+        ("high", [0, [1000, 1, 1000]]),
+    )  # fmt: skip
+    said, _, result = run(host_exe, "cpu_priority", request, until=6)
+    # `a` has the first tick, `high` the next, `b` most of the third: each prints when it's done
+    assert [(ms, words[0]) for ms, words in said] == [(2, "high"), (3, "b"), (5, "a"), (5, "low")]
+    assert task_of(result, "a")["approximate"] and task_of(result, "a")["max_ms"] == 3
+    assert "response_ms" not in task_of(result, "a")  # (it runs once: it has no period)
+
+
+def test_a_busy_loop_keeps_the_processor(host_exe):
+    """Its equals get their ticks; what's below it waits until it's over, as on a Brain."""
+    request = recording((INIT, [0]), ("spins", [0]), ("equal", [0]), ("below", [0]))
+    said, _, _ = run(host_exe, "cpu_busy", request, until=14)
+    at = {name: [int(words[1]) for _, words in said if words[0] == name] for name in
+          ("spun", "equal", "below")}  # fmt: skip
+    assert at["spun"] == [10_000]
+    assert at["equal"][:9] == list(range(2000, 11_000, 1000))  # (it begins its waits at 1 ms)
+    assert at["below"][0] == 11_000
+    # uncharged, the loop is let off each tick, and what's below it runs too
+    said, _, _ = run(host_exe, "cpu_busy", None, until=14)
+    assert [int(words[1]) for _, words in said if words[0] == "below"][0] == 1000
+
+
+def test_a_loop_that_lets_others_go_first_takes_time_too(host_exe):
+    """What its turns cost is spent, and then it's as busy as one that never waits."""
+    for cost in (0, 300):
+        request = recording((INIT, [[cost, 1, cost]]), ("equal", [0]))
+        said, _, _ = run(host_exe, "give_turns", request, until=16)
+        loops = [(words[0], int(words[1])) for _, words in said if words[0] != "equal"]
+        assert [name for name, _ in loops] == ["delay(0)", "delay_until"]
+        assert loops[0][1] == 5 and loops[1][1] == 10
+        assert sum(words[0] == "equal" for _, words in said) >= 8
+
+
+def random_program(seed):
+    """Tasks that each go through a list of PROS calls, as kernel_model.py has them, the mutexes
+    they use (True: a recursive one), and a request to replay costs for them."""
+    r = random.Random(seed)
+    count = r.randint(2, 7)
+    mutexes = [r.random() < 0.4 for _ in range(r.randint(1, 3))]
+    priorities = r.choice([[8], [7, 8], [6, 8, 10], [7, 8, 8, 9], [3, 8, 12]])
+
+    def calls():
+        for _ in range(r.randint(2, 10)):
+            letter = r.choice("dddduummkkknnwwcxsrrp")
+            other, mutex = r.randrange(count), r.randrange(len(mutexes))
+            wait = r.choice([0, 1, 2, 3, 5, 10, FOREVER])
+            if letter in "du":
+                yield letter, r.choice([0, 1, 2, 3, 5, 10] if letter == "d" else [1, 2, 5, 10])
+            elif letter == "k":
+                yield "k", mutex, wait
+                if r.random() < 0.3:
+                    yield "d", 2
+                if r.random() < 0.9:
+                    yield "g", mutex
+            elif letter == "w":
+                yield "w", r.randrange(2), wait
+            elif letter == "p":
+                yield "p", other, r.choice([*priorities, r.randint(2, 13)])
+            else:
+                yield ("m",) if letter == "m" else (letter, other)
+
+    def cost():
+        marks, spent = [], 0
+        for call in range(1, r.randint(1, 8)):
+            if r.random() < 0.7:
+                spent += r.choice([0, 500, 1000, r.randint(1, 900), r.randint(1000, 4000)])
+                marks += [call, spent]
+        return [spent + r.choice([0, 500, r.randint(1, 3000)]), *marks]
+
+    scripts = [
+        {"name": f"t{k}", "priority": r.choice(priorities), "repeat": r.choice([1, 2, 5]),
+         "start": "i" if k < 2 or r.random() < 0.7 else "c", "calls": list(calls())}
+        for k in range(count)
+    ]  # fmt: skip
+    costs = [(s["name"], [cost() for _ in range(r.randint(1, 12))]) for s in scripts]
+    return scripts, mutexes, recording(*costs)
+
+
+def run_scripts(exe, scripts, mutexes, request, until=100):
+    parts = [["M", *(int(recursive) for recursive in mutexes)]]
+    for s in scripts:
+        calls = [letter + ",".join(map(str, arguments)) for letter, *arguments in s["calls"]]
+        parts.append(["T", s["name"], s["priority"], s["repeat"], s["start"], *calls])
+    env = {"VEXSIM_TEST_SCRIPTS": ";".join(" ".join(map(str, part)) for part in parts)}
+    said, commands, profile = run(exe, "cpu_scripts", request, until, env=env)
+    calls = [(int(w[0]), int(w[1]), w[2], *map(int, w[3:])) for _, w in said]
+    return calls, commands, profile
+
+
+def run_kernel(scripts, mutexes, request, until=100):
+    costs = {task["name"]: task["slices"] for task in request["costs"]}
+    return Kernel(scripts, mutexes, costs).run(until)
+
+
+def test_a_replay_runs_tasks_as_the_kernel_would(host_exe):
+    """Random programs, call by call: which task runs when, what its call gives, and its priority.
+    So equals take turns in the kernel's order, a mutex goes to whoever is there first once it's
+    given, and tasks that wait for it lend their priority as long as they do."""
+    compared = 0
+    for seed in range(60):
+        program = random_program(seed)
+        calls, _, _ = run_scripts(host_exe, *program)
+        assert calls == run_kernel(*program), f"program {seed}"
+        compared += len(calls)
+    assert compared > 1500
+
+
+def test_a_task_with_a_mutex_runs_at_the_priority_of_the_one_that_waits_for_it(host_exe):
+    """Without that, `middle` (8 ms of work) kept `low` from giving `high` its mutex."""
+    request = recording(
+        (INIT, [0]), ("low", [[3000, 2, 3000]]), ("middle", [0, [8000, 1, 8000]]), ("high", [0])
+    )
+    said, _, _ = run(host_exe, "cpu_inherit", request, until=20)
+    at = {" ".join(words[:-1]): int(words[-1]) for _, words in said}
+    assert at["high has it"] == 3000  # as soon as low's 3 ms are done
+    assert at["middle"] == 11_000 and at["low gave"] == 11_000  # low is itself again
+
+
+def test_the_competition_status_changes_when_the_clock_gets_there(host_exe):
+    modes = {0: "initialize 0", 5: "disabled 1"}
+    request = recording((INIT, [0]), ("watch", [[300, 3, 300]]))
+    said, _, _ = run(host_exe, "cpu_status", request, until=8, modes=modes)
+    seen = [(int(words[1]), int(words[2])) for _, words in said if words[0] == "status"]
+    assert len(seen) >= 7
+    assert all(status == (1 if at >= 5000 else 0) for status, at in seen)
+
+
+def test_a_pose_counts_once_the_period_has_said_where_it_starts(host_exe):
+    """That takes this autonomous() 25 ms. The pose it had before was 62 in off, so every charged
+    trial of a sweep had lost its position."""
+    from vexsim.algorithms.localization.base import Pose
+    from vexsim.bridge.program import CppProgram
+    from vexsim.config import load_robot
+    from vexsim.runtime.simulation import Simulation
+
+    request = recording(("User Autonomous (PROS)", [[25_000, 2, 25_000], 0]))
+    request["made_from"] = cpu.built(host_exe)
+
+    def recorded(charge, mode="autonomous", **limit):
+        program = CppProgram(host_exe, env={"VEXSIM_TEST": "cpu_pose"}, cpu=charge)
+        sim = Simulation(load_robot(OMNI), program=program, start=Pose(62, 0, 0), echo=None)
+        try:
+            sim.start(mode, **limit)
+            sim.run_for(0.2)
+        finally:
+            sim.close()
+        return sim.recorder
+
+    def unknown(recorder, phase):  # (a row each 10 ms)
+        return [math.isnan(row[5]) for row in recorder.rows if row[1] == phase]
+
+    for charge, rows in ((None, 0), (request, 3)):
+        found = recorded(charge)
+        assert found.pose_error("autonomous").max_in < 0.1
+        assert abs(sum(unknown(found, "autonomous")) - rows) <= bool(rows)
+    # a period that's over before that doesn't leave the next without one
+    cut = unknown(recorded(request, "match", autonomous_limit_s=0.02), "opcontrol")
+    assert len(cut) > 10 and not any(cut)
+
+
+def test_the_time_of_a_deleted_task_is_counted(host_exe):
+    request = recording((INIT, [0]), ("victim", [20_000]))
+    _, _, profile = run(host_exe, "cpu_deleted", request, until=50)
+    victim = task_of(profile, "victim")
+    assert victim["max_ms"] == pytest.approx(5) and victim["utilization_pct"] == pytest.approx(10)
+
+
+def test_costs_are_matched_by_name(host_exe):
+    """Not by the order of creation, which a new task in the program changes."""
+    request = recording(
+        ("contrôle 控制", [600]), ("r?glage", [500]), ("cpu_scenarios", [100]),
+        ("0123456789012345678901234567890", [400]), ("cpu_scenarios", [200]), ("not in it", [7]),
+    )  # fmt: skip
+    _, _, profile = run(host_exe, "cpu_names", request, until=20)
+    first, *rest = profile["tasks"]
+    assert first["name"] == INIT and first["missing_cost"] and first["max_ms"] == 0
+    # (the first went by its creator's name too, until it gave itself one)
+    assert [round(t["max_ms"] * 1000) for t in rest] == [600, 100, 200, 500, 400]
+    assert not any(t.get("missing_cost") for t in rest)
+    # one more of a name than was recorded costs what the last of them did
+    request = recording(("cpu_scenarios", [100]))
+    _, _, profile = run(host_exe, "cpu_names", request, until=20)
+    assert [round(t["max_ms"] * 1000) for t in profile["tasks"][2:4]] == [100, 100]
+
+
+def test_a_task_goes_by_the_function_that_creates_it(host_exe):
+    """Creating it is a PROS call, which another task's may come before: that one had the name."""
+    request = recording((INIT, [[3000, 2, 3000]]))
+    _, _, profile = run(host_exe, "cpu_origin", request, until=20)
+    assert [t["name"] for t in profile["tasks"]] == [
+        INIT, "other", "task 3", "cpu_scenarios", "task 5",
+    ]  # fmt: skip
+
+
+def one_task(exe, calls, slices, until, **changes):
+    """A task of a list of calls (kernel_model.py), alone: when each was done, and its profile."""
+    script = {"name": "t0", "priority": 8, "repeat": 1, "start": "i", "calls": calls}
+    said, _, profile = run_scripts(exe, [script], [], recording(("t0", slices), **changes), until)
+    return [us / 1000 for *_, us in said], task_of(profile, "t0")
+
+
+def test_a_task_that_outlasts_its_recording_costs_what_it_did_each_time(host_exe):
+    """Not what its last slice did, which may be an odd one: this one's was."""
+    done, task = one_task(host_exe, [("d", 10)] * 5, [1000, 1000, 5000], 70)
+    assert done == [11, 22, 37, 48, 59] and task["slices"] == 6
+
+
+def test_a_loop_that_cant_keep_up_says_so(host_exe):
+    """It has no wait between one time round and the next, and they counted as one."""
+    done, task = one_task(host_exe, [("u", 10)] * 20, [12_000], 250)
+    assert done == [12 * (n + 1) for n in range(20)]
+    assert task["period_ms"] == 10 and task["overrun"] and task["response_ms"] > 40
+
+
+def test_a_replays_loops_are_as_they_were_recorded(host_exe):
+    """Its waits are longer or shorter with what else there is to do."""
+    calls = [("d", 1), ("d", 1), ("d", 8)] * 40
+    work = [round(900 * abs(math.sin(k))) for k in range(120)]
+    for loop, period in ((3, 11), (1, 2)):
+        _, task = one_task(host_exe, calls, work, 500, loop=loop)
+        assert task["period_ms"] == pytest.approx(period, abs=1)
+
+
+def test_a_program_built_by_another_vexsim_is_refused_at_once(tmp_path):
+    """It says nothing of the CPU time it's asked for, and the end of the run waited for good for
+    what it would never send."""
+    from vexsim.bridge.build import BuildError, find_toolchain
+
+    source = tmp_path / "old.cpp"
+    source.write_text(
+        """#include <iostream>
+#include <string>
+int main() {
+	for (std::string line; std::getline(std::cin, line);) {
+		if (line == "GO") std::cout << "READY" << std::endl;
+		if (line.rfind("RUN", 0) == 0) std::cout << "W -1" << std::endl;
+		if (line == "STOP") return 0;
+	}
+}
+"""
+    )
+    old = tmp_path / "old.exe"
     try:
-        events = []
-        for tick in range(7):
-            reply = host.run(tick * 1000, ["MODE 1 initialize 0"] if not tick else [])
-            events.extend((tick, text) for text in reply.console)
-        assert events == [(2, "high"), (3, "b"), (5, "a"), (5, "low")]
-        result = cpu.summarize(host.profile(), 0.006, request)
-        a = next(t for t in result["tasks"] if t["name"] == "a")
-        assert a["approximate"] and a["max_ms"] == 3
-    finally:
-        host.close()
+        tools = find_toolchain()
+    except BuildError as exc:
+        pytest.skip(str(exc))
+    static = ["-static"] if tools.windows else []  # (no DLLs to find)
+    subprocess.run([tools.cxx, *static, "-o", str(old), str(source)], check=True)
+    host = RobotHost(old, [])
+    assert host.run(0).next_wake_us is None  # it still runs, with nothing asked of its CPU time
+    host.close()
+    with pytest.raises(HostError, match="built by another version of vexsim.*build it again"):
+        RobotHost(old, [], cpu={"mode": "measure"})
+
+
+# --- what a table was made from ------------------------------------------------------------------
+
+
+def arguments(*args, run=True):
+    parser = argparse.ArgumentParser()
+    cpu.options(parser, run=run)
+    return parser.parse_args(args)
+
+
+def table(**changes):
+    made_from = {"program": "bot", "build": "1", "robot": "r", "mode": "skills", "settings": {}}
+    costs = [{"name": "control", "loop": 1, "slices": [[100, 1, 50], [30]]}]
+    return {"factor": 25, "band": [15, 35], "source": "s", "costs": costs, "made_from": made_from,
+            **changes}  # fmt: skip
+
+
+def test_a_table_is_read_or_refused_with_what_to_do(tmp_path):
+    file = tmp_path / "cpu.json"
+
+    def read(content, *more):
+        file.write_text(content if isinstance(content, str) else json.dumps(content), "utf-8")
+        return cpu.config(arguments("--cpu", "charge", "--cpu-costs", str(file), *more))
+
+    request = read(table())  # (with a slice for a task that goes on after its last)
+    assert request["costs"] == [{**table()["costs"][0], "slices": [[100, 1, 50], [30], [30]]}]
+    assert request["factor"] == 25 and request["file"] == "cpu.json"
+    # at another ratio, its costs are as much longer; the calls they're marked at aren't
+    slower = read(table(), "--cpu-factor", "35")
+    assert slower["costs"][0]["slices"] == [[140, 1, 70], [42], [42]] and slower["factor"] == 35
+    assert slower["band"] == [15, 35]
+    # one outside the recording's range is what the Brain is taken to be, then
+    assert read(table(), "--cpu-factor", "40")["band"] == [40, 40]
+    assert read(table(band=[25, 25]), "--cpu-factor", "35")["band"] == [35, 35]
+    again = r"record one with vexsim run --cpu measure --cpu-out FILE"
+    for bad, why in (
+        ({"costs_us": {"1": [100]}, "factor": 25, "band": [15, 35]}, "an older vexsim"),
+        ({"source": "s", "points": [], "trials": []}, "a benchmark's or a sweep's"),
+        (table(costs=[]), "no recorded costs"),
+        (table(made_from=None), "no recorded costs"),
+        (table(made_from={"program": "bot", "settings": ["AUTON"]}), "no recorded costs"),
+        *(
+            (table(costs=[{"name": "x", "loop": 1, "slices": [[100]], **wrong}]), "isn't one")
+            for wrong in (
+                {"slices": [[-1]]}, {"slices": [[100, 1]]}, {"slices": [[100, 2, 50, 1, 60]]},
+                {"slices": [[100, 1, 200]]}, {"slices": []}, {"name": 1}, {"loop": None},
+                {"loop": 0},
+            )
+        ),
+    ):  # fmt: skip
+        with pytest.raises(ValueError, match=f"{why}.*{again}"):
+            read(bad)
+    for bad in ("nothing", "[]", table(band=None), table(factor=0)):
+        with pytest.raises(ValueError):
+            read(bad)
+    with pytest.raises(ValueError, match="requires --cpu-costs"):
+        cpu.config(arguments("--cpu", "charge"))
+    with pytest.raises(ValueError, match="measure with a session"):
+        cpu.config(arguments("--cpu", "measure", "--cpu-costs", str(file)))
+
+
+def test_a_build_under_another_name_is_still_the_program(tmp_path):
+    """A project's folder may be renamed, or be a copy."""
+    exe = tmp_path / "bot" / "robot_host.exe"
+    exe.parent.mkdir()
+    exe.write_bytes(b"a program")
+    now = cpu.built(exe)
+    for made_from, refused in (
+        ({"program": "bot", "build": "1"}, False),
+        ({"program": "copy of bot", "build": now["build"]}, False),
+        ({"program": "other", "build": "1"}, True),
+        ({}, True),
+    ):
+        assert bool(cpu.refusal(cpu.charge(table(made_from=made_from)), exe)) == refused
+
+
+def test_building_the_same_code_again_gives_the_same_build(build, host_exe):
+    """Windows' linker wrote the time in it, and every build was another."""
+    before = cpu.built(host_exe)
+    time.sleep(1.1)  # (that time had whole seconds)
+    host_exe.unlink()
+    assert build(PROJECT).executable == host_exe and cpu.built(host_exe) == before
+
+
+def test_what_has_changed_since_a_recording_is_said():
+    before = {"program": "bot", "build": "1", "robot": "r", "mode": "skills",
+              "settings": {"PARTICLES": "2048", "GONE": "1"}}  # fmt: skip
+    now = {**before, "settings": {"PARTICLES": "512", "NEW": "1"}}
+    assert cpu.differences(before, before) == []
+    assert cpu.differences(before, now) == ["GONE was 1", "NEW wasn't set", "PARTICLES was 2048"]
+    assert cpu.differences(before, {**before, "build": "2", "robot": "s", "mode": "match"}) == [
+        "the program was another build", "the robot was another", "the mode was skills",
+    ]  # fmt: skip
+
+
+@pytest.fixture(scope="module")
+def recorded(in_cache, tmp_path_factory):
+    """The example project's run at the command line, measured: its folder and what it printed.
+    Its table goes in a folder that isn't there yet."""
+    folder = tmp_path_factory.mktemp("recorded")
+
+    def go(name, *args, project=ROOT / "examples" / "pros_projects" / "minimal_pros4"):
+        args = ["run", str(OMNI), "--program", str(project), "--headless", "--start", "0,0,90",
+                "--record", str(folder / f"{name}.csv"), *args]  # fmt: skip
+        with in_cache():
+            return main(args)
+
+    assert go("off") == 0
+    assert go("measured", "--cpu", "measure", "--cpu-out", str(folder / "new" / "cpu.json")) == 0
+    return folder, go
+
+
+def test_a_recording_replays_alike_every_time(recorded, capsys):
+    folder, go = recorded
+    file = folder / "new" / "cpu.json"  # (the folder was made for it)
+    profile = CpuProfile.model_validate(json.loads(file.read_text(encoding="utf-8")))
+    assert profile.made_from.program == "minimal_pros4" and profile.made_from.mode == "autonomous"
+    assert {t.name for t in profile.costs} >= {"odometry", "User Autonomous (PROS)"}
+    assert (folder / "off.csv").read_bytes() == (folder / "measured.csv").read_bytes()
+    charge = ("--cpu", "charge", "--cpu-costs", str(file))
+    sd = ("--sd", str(folder / "card"))  # (where a run's files go is no setting of the program's)
+    assert go("once", *charge, *sd, "--cpu-out", str(folder / "once.json")) == 0
+    said = capsys.readouterr().out
+    assert "recorded • uncalibrated estimate" in said and "--cpu-factor replays them" in said
+    assert "since it was recorded" not in said and "no recorded cost" not in said
+    assert go("twice", *charge, "--cpu-out", str(folder / "twice.json")) == 0
+    for name in ("csv", "json"):
+        assert (folder / f"once.{name}").read_bytes() == (folder / f"twice.{name}").read_bytes()
+    assert (folder / "once.csv").read_bytes() != (folder / "off.csv").read_bytes()  # (it's slower)
+    # the same program told something else: said, and charged all the same
+    capsys.readouterr()
+    assert go("told", *charge, "--env", "AUTON=left", "--cpu-factor", "35") == 0
+    said = capsys.readouterr().out
+    assert "since it was recorded: AUTON wasn't set" in said and "k=35.00" in said
+
+
+def test_work_that_costs_nothing_changes_nothing(recorded):
+    """A replay's processor with nothing to do runs the code as it runs uncharged."""
+    folder, go = recorded
+    free = json.loads((folder / "new" / "cpu.json").read_text(encoding="utf-8"))
+    for task in free["costs"]:
+        task["slices"] = [[0 for _ in cost[:1]] for cost in task["slices"]]
+    file = folder / "free.json"
+    file.write_text(json.dumps(free), encoding="utf-8")
+    assert go("free", "--cpu", "charge", "--cpu-costs", str(file)) == 0
+    assert (folder / "free.csv").read_bytes() == (folder / "off.csv").read_bytes()
+
+
+def test_another_programs_table_is_refused_before_anything_runs(
+    recorded, in_cache, tmp_path, capsys
+):
+    folder, go = recorded
+    charge = ("--cpu", "charge", "--cpu-costs", str(folder / "new" / "cpu.json"))
+    refused = "cpu.json was recorded from minimal_pros4, and this is "
+
+    def said():
+        return capsys.readouterr().out
+
+    said()
+    assert go("other", *charge, project=PROJECT) == 1
+    assert f"{refused}bridge_test: record one with vexsim run" in said()
+    assert not (folder / "other.csv").exists()
+    out = tmp_path / "out"
+    with in_cache():
+        args = ["bench", str(ROOT / "examples" / "scenarios" / "s_curve.yaml"), "--seeds", "1"]
+        args += ["--controllers", "RAMSETE", "--workers", "1", "--out", str(out)]
+        assert main([*args, *charge]) == 1
+    assert f"error: controller 'RAMSETE': {refused}bench_motions" in said() and not out.exists()
+    (tmp_path / ".vexsim").mkdir()
+    run = f"{{name: It, robot: '{OMNI.as_posix()}', program: '{PROJECT.as_posix()}'}}"
+    (tmp_path / ".vexsim" / "launch.yaml").write_text(f"configurations:\n  - {run}\n", "utf-8")
+    with in_cache():
+        args = ["sweep", "--root", str(tmp_path), "--runs", "It", "--out", str(out)]
+        assert main([*args, *charge]) == 1
+    assert f"error: It: {refused}bridge_test" in said() and not out.exists()
+
+
+def test_a_table_that_cant_be_written_is_an_error_not_a_traceback(recorded, tmp_path, capsys):
+    _, go = recorded
+    in_the_way = tmp_path / "file"
+    in_the_way.write_text("")
+    assert go("unwritten", "--cpu", "measure", "--cpu-out", str(in_the_way / "cpu.json")) == 1
+    assert "error: couldn't write" in capsys.readouterr().out
+
+
+# --- what it comes to ----------------------------------------------------------------------------
 
 
 def test_calibration_band_and_response():
@@ -102,22 +667,144 @@ def test_calibration_band_and_response():
     assert k == pytest.approx(4)
     assert (low, high, len(ratios), source) == (2, 8, 7, "V5 session")
     tasks = [
-        dict(priority=p, period_ms=t, brain_p95_ms=c)
-        for p, t, c in [(8, 10, 3), (8, 10, 2), (9, 4, 1)]
+        dict(priority=p, period_ms=t, work_ms=c) for p, t, c in [(8, 10, 3), (8, 10, 2), (9, 4, 1)]
     ]
-    cpu.responses(tasks)
+    cpu.responses(tasks, (0.5, 2))
     assert [t["response_ms"] for t in tasks] == [7, 7, 1]
     assert tasks[0]["reading_age_ms"] == 17
-    tasks[0]["brain_p95_ms"] = 10
+    # at half and at twice the costs, when the three ask for one and a half times what there is
+    assert [t["response_low_ms"] for t in tasks] == [3, 3, 0.5]
+    assert [t["response_high_ms"] for t in tasks] == [60, None, 2]
+    tasks[0]["work_ms"] = 10
     cpu.responses(tasks)
     assert tasks[0]["overrun"]
+
+
+def test_an_equal_only_gets_a_tick_for_each_of_the_tasks_own():
+    """FreeRTOS shares the processor out by ticks: MCL's 10 ms don't all go before the control
+    loop's tenth of one."""
+    control = dict(priority=8, period_ms=10, work_ms=0.1)
+    mcl = dict(priority=8, period_ms=30, work_ms=10)
+    cpu.responses([control, mcl])
+    assert control["response_ms"] == pytest.approx(1.1) and not control["overrun"]
+    assert mcl["response_ms"] == pytest.approx(10.2)  # (two of control's fit in that)
+    above = dict(mcl, priority=9)
+    cpu.responses([control, above])
+    assert control["response_ms"] == pytest.approx(10.1) and control["overrun"]
+
+
+def test_a_response_is_the_longest_the_kernel_could_make_it():
+    """Tasks that are all due at once, in every order they may come in. An estimate without the
+    turns that begin late in a tick is too short for two of these, and one with a turn more for
+    everything is for one of them."""
+    r = random.Random(21)
+
+    def work():  # (as good as never exactly a tick's)
+        return round(r.choice([0.02, 0.1, 0.4, 0.9, 1.2, 2.3, 4, 8]) * r.uniform(0.9, 1.1), 3)
+
+    exact = sets = 0
+    while sets < 30:
+        tasks = [
+            dict(priority=r.choice([8, 8, 8, 9]), period_ms=r.choice([5, 10, 10, 20, 30]),
+                 work_ms=work())
+            for _ in range(r.randint(2, 4))
+        ]  # fmt: skip
+        if sum(t["work_ms"] / t["period_ms"] for t in tasks) > 0.85:
+            continue
+        sets += 1
+        scripts, costs = [], {}
+        for k, t in enumerate(tasks):
+            # all wait for 30 ms; then each does its work, up to a look at the clock, every period
+            calls = [("u", 30), *[("m",), ("u", t["period_ms"])] * 9]
+            scripts.append({"name": f"t{k}", "priority": t["priority"], "repeat": 1, "start": "i",
+                            "calls": calls})  # fmt: skip
+            costs[f"t{k}"] = [[0], [round(t["work_ms"] * 1000), 1, round(t["work_ms"] * 1000)]]
+        longest = 0
+        for order in itertools.permutations(range(len(tasks))):
+            said = Kernel([scripts[k] for k in order], [], costs).run(100)
+            done = next(us for k, _, letter, *_, us in said if order[k] == 0 and letter == "m")
+            longest = max(longest, done / 1000 - 30)
+        cpu.responses(tasks)
+        assert longest <= tasks[0]["response_ms"] + 1e-6
+        exact += longest == pytest.approx(tasks[0]["response_ms"])
+    assert exact >= 20
+
+
+def lines(*tasks):
+    """A measured host's profile: (name, [(at_ms, ms of work)]) by task."""
+    yield from (f"K {key} 1" for key in cpu.KEYS)
+    for number, (name, slices) in enumerate(tasks, 1):
+        yield f"T {number} 8 0 {name}"
+        yield from (f"{at * 1000:.0f} {at * 1000:.0f} {ms * 1e6:.0f} 1" for at, ms in slices)
+
+
+def test_a_tasks_loop_is_added_up():
+    """Its period is the loop's, and its work all it does in one, however often it waits there."""
+    measure = {"mode": "measure", "factor": 1}
+    waits = [(10 * k + at, 1) for k in range(50) for at in (0, 1, 2)]  # delays of 1, 1 and 8 ms
+    at_once = [(10 * k, 1) for k in range(50) for _ in range(3)]  # (as after a notification)
+    for slices in (waits, at_once):
+        (task,) = cpu.summarize(lines(("three", slices)), 0.5, measure)["tasks"]
+        assert (task["period_ms"], task["work_ms"], task["response_ms"]) == (10, 3, 3)
+        assert task["utilization_pct"] == pytest.approx(30) and not task["overrun"]
+    # one whose period varies has a loop of one: MCL's, 25 ms while it drives and 35 at rest,
+    # even if the two should come in a pattern
+    for rest in (range(20, 40), range(0, 60, 5)):
+        times = [sum(35 if k in rest else 25 for k in range(n)) for n in range(60)]
+        (task,) = cpu.summarize(lines(("mcl", [(t, 5) for t in times])), 2, measure)["tasks"]
+        assert (task["period_ms"], task["work_ms"]) == (25, 5)
+
+
+def test_tasks_that_never_met_dont_wait_for_each_other():
+    """LemLib makes a task for each motion, one after another. Nor does a task that's there all
+    along wait for more of them than there are at a time."""
+    motions = [(f"motion {n}", [(100 * n + 10 * k, 1) for k in range(10)]) for n in range(5)]
+    odometry = ("odometry", [(10 * k, 0.5) for k in range(50)])
+    profile = cpu.summarize(lines(*motions, odometry), 0.5, {"mode": "measure", "factor": 1})
+    assert [t["response_ms"] for t in profile["tasks"]] == [1.5] * 6
+
+
+def test_a_profile_has_its_numbers_at_both_ends_of_the_range():
+    """A Brain is 15 to 35 times slower than the PC, taken to be 25."""
+    work = (
+        ("control", [(10 * k, 0.13) for k in range(50)]),
+        ("mcl", [(20 * k, 0.4) for k in range(25)]),
+    )
+    profile = cpu.summarize(lines(*work), 0.5, {"mode": "measure"})
+    assert (profile["factor"], profile["band"]) == (25, [15, 35])
+    ends = [profile[f"total{end}_pct"] for end in ("_low", "", "_high")]
+    assert ends == pytest.approx([(1.3 + 2) * k for k in (15, 25, 35)])
+    control, mcl = profile["tasks"]
+    ends = [mcl[f"brain_{end}_ms"] for end in ("low", "mean", "high")]
+    assert ends == pytest.approx([6, 10, 14])
+    # (MCL has a tick for each of control's: 1.95, 3.25 and 4.55 ms of work take 2, 4 and 5)
+    ends = [control[f"response{end}_ms"] for end in ("_low", "", "_high")]
+    assert ends == pytest.approx([1.95 + 2, 3.25 + 4, 4.55 + 5])
+
+
+def test_a_replays_response_is_what_its_processor_gave():
+    request = recording(("slow", [1]))
+    said = ["T 1 8 0 slow", *(f"{10000 * k} {10000 * k + 4000} 1000000 1" for k in range(20))]
+    (task,) = cpu.summarize(said, 0.2, request)["tasks"]
+    assert (task["work_ms"], task["response_ms"], task["reading_age_ms"]) == (1, 4, 14)
+    assert task["response_low_ms"] is None and task["response_high_ms"] is None
+
+
+def profiled(used, name="motion control", *, response=1.0, brain=1.0, band=(25, 25)):
+    """A trial's profile with one task, its numbers as they are at 25 times the PC's time."""
+    low, high = band[0] / 25, band[1] / 25
+    times = {"brain_mean_ms": brain, "brain_low_ms": brain * low, "brain_high_ms": brain * high}
+    for key, by in (("response_ms", 1), ("response_low_ms", low), ("response_high_ms", high)):
+        times[key] = None if response is None else response * by
+    return dict(mode="measure", source="test", factor=25, band=list(band), total_pct=used,
+                total_low_pct=used * low, total_high_pct=used * high,
+                tasks=[dict(name=name, period_ms=10, **times)])  # fmt: skip
 
 
 def test_front_includes_near_best_and_budget_choice(tmp_path):
     trials = []
     for setting, cost, error in [("a", 20, 1.08), ("b", 35, 1.04), ("c", 65, 1), ("d", 45, 1.1)]:
-        t = dict(period_ms=10, name="motion control", response_ms=1, brain_mean_ms=1)
-        profile = dict(source="test", total_pct=cost, tasks=[t])
+        profile = profiled(cost)
         trials.append(dict(run="A", setting=setting, seed=0, error_in=error, profile=profile))
     report = cpu.write_trials(tmp_path, trials, budget=60, epsilon=0.1, control_ms=2)
     a, b, c, d = report["points"]
@@ -128,12 +815,44 @@ def test_front_includes_near_best_and_budget_choice(tmp_path):
     )
 
 
+def test_a_choice_says_at_which_costs_it_holds():
+    """The Brain's speed is a guess, 15 to 35 times the PC's: a setting that fits the budget at
+    25 may not at 35."""
+
+    def trial(setting, used, error):
+        profile = profiled(used, response=used / 20, brain=used / 10, band=(15, 35))
+        return dict(run="A", setting=setting, seed=0, error_in=error, profile=profile)
+
+    def said(*settings):
+        trials = [trial(*s) for s in settings]
+        limits = dict(budget=60, epsilon=0.1, control_ms=2)
+        report = dict(source="a guess", factor=25, band=[15, 35], advice="",
+                      points=cpu.frontier(trials, **limits), **limits)  # fmt: skip
+        CpuFront.model_validate(report)
+        return cpu.summary_lines(report)
+
+    # by their control loop's response, 256 particles fit at any of them, 512 up to 25 times and
+    # 1024 only at 15
+    settings = ("256", 20, 3.0), ("512", 32, 2.0), ("1024", 60, 1.0)
+    head, small, middle, large, *_ = said(*settings)
+    assert "k=25, range 15–35" in head
+    assert small.endswith("best in budget at 35×") and middle.endswith("best in budget at 25×")
+    assert large.endswith("best in budget at 15×")
+    assert "32.00% [19.20, 44.80]" in middle and "control R 1.600 [0.960, 2.240] ms" in middle
+    endless = dict(cpu.frontier([trial(*settings[1])])[0], control_high_ms=None)  # (at 35 times)
+    limits = dict(budget=60, epsilon=0.1, control_ms=2)
+    report = dict(source="a guess", factor=25, band=[15, 35], points=[endless], **limits)
+    assert "control R 1.600 [0.960, –] ms" in cpu.summary_lines(report)[1]
+    assert said(settings[0])[1].endswith("best in budget over the whole range")
+    _, only, nothing, _ = said(settings[2])
+    assert only.endswith("best in budget at 15×") and nothing.endswith("both limits at 25×.")
+
+
 def test_a_setting_that_lost_seeds_isnt_compared():
     """One that finished 1 seed of 5, its easiest, was called the best."""
-    control = dict(name="motion control", period_ms=10, response_ms=1, brain_mean_ms=1)
 
     def trial(setting, seed, cost, error):
-        profile = dict(source="test", total_pct=cost, tasks=[control])
+        profile = profiled(cost)
         return dict(run="A", setting=setting, seed=seed, error_in=error, profile=profile)
 
     whole = [trial("512", seed, 20, 1 + seed / 10) for seed in range(5)]
@@ -163,6 +882,25 @@ def test_a_setting_that_lost_seeds_isnt_compared():
     CpuFront(source="test", points=points, advice="", **limits)  # (as the page takes them)
 
 
+def test_results_kept_from_before_still_open():
+    """A run and a benchmark the app kept before the range, the names and the marks came."""
+    task = dict(id=1, name="control", priority=8, approximate=False, slices=2, period_ms=10.0,
+                period_p95_ms=10.0, calls_per_s=1.0, mean_ms=1.0, p95_ms=1.0, max_ms=1.0,
+                utilization_pct=1.0, brain_mean_ms=1.0, brain_low_ms=1.0, brain_high_ms=1.0,
+                brain_p95_ms=1.0, brain_pct=1.0, response_ms=1.0, reading_age_ms=11.0,
+                overrun=False)  # fmt: skip
+    CpuProfile.model_validate(
+        dict(mode="measure", source="s", factor=25, band=[15, 35], ratios={}, host_kernels_us={},
+             duration_s=1.0, tasks=[task], total_pct=1.0, costs_us={"1": [100, 90]})
+    )  # fmt: skip
+    point = dict(run="A", setting="a", utilization_pct=1.0, p95_in=1.0, control_ms=1.0,
+                 brain_ms=1.0, within_budget=True, trials=1, asked=1, complete=True, front=True,
+                 cheapest_near_best=True, best_in_budget=True)  # fmt: skip
+    front = dict(source="s", points=[point], advice="", budget=60, epsilon=0.1, control_ms=2)
+    CpuFront.model_validate(front)
+    assert cpu.summary_lines(front)[1].endswith("front, cheapest near best, best in budget")
+
+
 def test_p95_is_the_one_the_benchmarks_have():
     from vexsim.bench.compare import paired
 
@@ -171,46 +909,36 @@ def test_p95_is_the_one_the_benchmarks_have():
 
 
 def test_unknown_control_response_in_one_seed_excludes_the_setting():
-    control = dict(name="motion control", period_ms=10, response_ms=1, brain_mean_ms=0.4)
-
-    def trial(seed, tasks):
-        profile = dict(total_pct=25, tasks=tasks)
+    def trial(seed, profile):
         return dict(run="A", setting="a", seed=seed, error_in=1, profile=profile)
 
-    for unknown in ([], [dict(control, response_ms=None)], [dict(control, name="logging")]):
-        (point,) = cpu.frontier([trial(0, [control]), trial(1, unknown)])
+    for unknown in (
+        {**profiled(25), "tasks": []},
+        profiled(25, response=None),
+        profiled(25, "logging"),
+    ):
+        (point,) = cpu.frontier([trial(0, profiled(25)), trial(1, unknown)])
         assert point["control_ms"] is None
         assert not point["within_budget"] and not point["best_in_budget"]
 
 
-def test_replay_rejects_missing_and_malformed_tables(tmp_path):
-    import argparse
-
-    parser = argparse.ArgumentParser()
-    cpu.options(parser, run=True)
-    with pytest.raises(ValueError):
-        cpu.config(parser.parse_args(["--cpu", "charge"]))
-    f = tmp_path / "bad.json"
-    f.write_text('{"costs_us":{"1":[-1]}}')
-    with pytest.raises(ValueError):
-        cpu.config(parser.parse_args(["--cpu", "charge", "--cpu-costs", str(f)]))
-
-
-def test_observing_a_cpp_benchmark_leaves_the_trial_file_identical(tmp_path, in_cache):
+def test_observing_a_cpp_benchmark_leaves_the_trial_file_identical(tmp_path, in_cache, monkeypatch):
     from vexsim.bench.report import write_csv, write_report
     from vexsim.bench.runner import run_bench
 
-    path = Path(__file__).parents[1] / "examples/scenarios/s_curve.yaml"
+    path = ROOT / "examples/scenarios/s_curve.yaml"
+    monkeypatch.setattr("os.cpu_count", lambda: 2)
     with in_cache():
-        off = run_bench(path, [0], controllers=["RAMSETE"], workers=1)
-        measured = run_bench(path, [0], controllers=["RAMSETE"], workers=1, cpu={"mode": "measure"})
+        off = run_bench(path, [0], controllers=["RAMSETE"])
+        measured = run_bench(path, [0], controllers=["RAMSETE"], cpu={"mode": "measure"})
     assert (
         write_csv(tmp_path / "off.csv", off.rows).read_bytes()
         == write_csv(tmp_path / "on.csv", measured.rows).read_bytes()
     )
     assert not off.cpu_trials
     (trial,) = measured.cpu_trials
-    assert trial["profile"]["costs_us"]
+    assert trial["profile"]["costs"]
+    assert trial["profile"]["made_from"]["program"] == "bench_motions"
     assert any(task["period_ms"] for task in trial["profile"]["tasks"])
     # the budget's table knows how many seeds were asked for: had another crashed, it would say so
     pytest.importorskip("matplotlib")
@@ -219,5 +947,95 @@ def test_observing_a_cpp_benchmark_leaves_the_trial_file_identical(tmp_path, in_
         write_report(measured, tmp_path / "out", worst_cases=False)
         (point,) = measured.cpu_summary["points"]
         assert (point["complete"], point["asked"]) == (complete, len(seeds))
+    kept = json.loads((tmp_path / "out" / "cpu.json").read_text(encoding="utf-8"))
+    assert kept["trials"][0]["profile"] == json.loads(json.dumps(trial["profile"]))
     measured.cpu_trials = [{**trial, "setting": "another"}]
     assert [p["trials"] for p in measured.write_cpu(tmp_path)["points"]] == [0, 1]
+
+
+def test_a_charged_trial_that_runs_again_is_charged_again(tmp_path, in_cache):
+    """The log of a benchmark's worst trial was of another run, one without the costs."""
+    from vexsim.bench.report import write_worst_cases
+    from vexsim.bench.runner import run_bench
+
+    path = ROOT / "examples/scenarios/s_curve.yaml"
+
+    def bench(request):
+        with in_cache():
+            return run_bench(path, [0], controllers=["RAMSETE"], workers=1, cpu=request)
+
+    measured = bench({"mode": "measure"})
+    profile = measured.cpu_trials[0]["profile"]
+    slow = [{**task, "slices": [[2000]] * len(task["slices"])} for task in profile["costs"]]
+    charged = bench(cpu.charge({**profile, "costs": slow}))
+    (again,) = write_worst_cases(charged, tmp_path).values()
+    errors = [charged.rows[0]["final_error_in"], measured.rows[0]["final_error_in"]]
+    # bench.json says so, for a comparison with one that wasn't
+    said = charged.settings()["cpu_charged"]
+    assert (said["path"], said["factor"]) == ("the cost table", 25) and said["digest"]
+    assert "cpu_charged" not in measured.settings()
+    assert again.row()["final_error_in"] == errors[0] != errors[1]
+
+
+def test_a_sweep_measures_the_runs_that_ask_for_it_and_can_charge_all(
+    tmp_path, in_cache, monkeypatch
+):
+    """The app's check box for it is a run's own, and is saved with it. Any trial's profile is a
+    recording to charge others with."""
+    from vexsim.app import results
+    from vexsim.workers import default_workers
+
+    asked = []
+
+    def workers(measuring=False):
+        asked.append(measuring)
+        return min(2, default_workers(measuring))
+
+    monkeypatch.setattr("vexsim.workers.default_workers", workers)
+    (tmp_path / ".vexsim").mkdir()
+    run = f"robot: '{OMNI.as_posix()}', program: '{PROJECT.as_posix()}'"
+    (tmp_path / ".vexsim" / "launch.yaml").write_text(
+        f"configurations:\n  - {{name: It, {run}, env: {{VEXSIM_CPU: measure}}}}\n"
+        f"  - {{name: Other, {run}}}\n",
+        "utf-8",
+    )
+
+    def sweep(name, *more):
+        out = tmp_path / f"{name}{len(asked)}"
+        args = ["--root", str(tmp_path), "--runs", name, "--seeds", "1", "--max-seconds", "0.1"]
+        with in_cache():
+            assert main(["sweep", *args, "--out", str(out), *more]) == 0
+        (about,) = results.list_results(out)
+        result = results.read_result(out, about["id"])
+        return result.get("cpu"), results.result_dir(out, about["id"])
+
+    said, folder = sweep("It")
+    assert said["mode"] == "measure"
+    assert sweep("Other")[0] is None
+    (trial,) = json.loads((folder / "cpu.json").read_text(encoding="utf-8"))["trials"]
+    recorded = tmp_path / "recorded.json"
+    recorded.write_text(json.dumps(trial["profile"]), encoding="utf-8")
+    said, _ = sweep("Other", "--cpu", "charge", "--cpu-costs", str(recorded))
+    assert said["mode"] == "charge" and said["source"].startswith("recorded")
+    assert asked == [True, False, False]
+
+
+def test_the_page_gets_a_profile_without_its_costs(monkeypatch):
+    """They're for the file, and may be hundreds of kilobytes."""
+    from types import SimpleNamespace
+
+    from vexsim.app.worker import Worker
+
+    monkeypatch.setattr("vexsim.app.frames.routine_of", lambda sim, route: {"steps": []})
+    program = SimpleNamespace(cpu_report={"tasks": [], "costs": [{"name": "control"}]})
+    worker = SimpleNamespace(sim=SimpleNamespace(program=program), route=None)
+    assert Worker.routine_now(worker) == {"steps": [], "cpu": {"tasks": []}}
+
+
+def test_trials_that_are_timed_run_on_half_the_processors(monkeypatch):
+    """Two threads that share a core each take longer over the same work."""
+    from vexsim.workers import default_workers
+
+    for processors, usual, measuring in ((32, 31, 16), (2, 1, 1), (1, 1, 1)):
+        monkeypatch.setattr("os.cpu_count", lambda count=processors: count)
+        assert (default_workers(), default_workers(measuring=True)) == (usual, measuring)

@@ -369,10 +369,10 @@ def test_a_sweeps_variations_are_ranked_by_the_codes_position_error():
     """Best first, each variation over every run and seed that has an estimate; one with no
     estimate last; nothing to rank with one variation."""
 
-    def row(run, variation, mean, final, worst, lost=False, error=None):
+    def row(run, variation, mean, final, worst, lost=False, error=None, seed=0):
         return {
-            "run": run, "variation": variation, "mean_in": mean, "final_in": final,
-            "max_in": worst, "lost": lost, "error": error,
+            "run": run, "seed": seed, "variation": variation, "mean_in": mean,
+            "final_in": final, "max_in": worst, "lost": lost, "error": error,
         }  # fmt: skip
 
     rows = [
@@ -385,8 +385,8 @@ def test_a_sweeps_variations_are_ranked_by_the_codes_position_error():
     assert [r["variation"] for r in ranking] == ["20", "40", "0", "off"]  # (1.5, 1.5, 3.0, none)
     best, _, worst, none = ranking
     assert best == {
-        "variation": "20", "runs": 2, "trials": 2, "failed": 0, "estimated": 2, "lost": 0,
-        "mean_in": 1.5, "final_in": 1.0, "max_in": 4.0,
+        "variation": "20", "runs": 2, "trials": 2, "failed": 0, "estimated": 2, "missed": 0,
+        "lost": 0, "mean_in": 1.5, "final_in": 1.0, "max_in": 4.0,
     }  # fmt: skip
     assert worst["lost"] == 1 and worst["max_in"] == 9.0
     assert none["mean_in"] is None and none["estimated"] == 0 and none["failed"] == 1
@@ -394,8 +394,29 @@ def test_a_sweeps_variations_are_ranked_by_the_codes_position_error():
     assert lines[0].startswith("ranked by how far the code's position was from the truth")
     assert "each over 2 trials (2 runs)" in lines[0] and "LAG_MS" in lines[1]
     assert lines[2].split()[:4] == ["1", "20", "1.50", "in"] and lines[2].endswith("0 of 2")
-    assert lines[-1].split()[:2] == ["4", "off"] and "no estimate" in lines[-1]
+    assert lines[-1].split()[:2] == ["-", "off"] and "no estimate" in lines[-1]
     assert rank(rows[:2]) == [] and ranking_lines([]) == []
+
+
+def test_a_variation_that_failed_on_the_hard_trials_isnt_ranked():
+    """One that only got through the easy seed led the ranking. A seed that nothing got through is
+    held against none of them."""
+
+    def row(variation, seed, mean):
+        error = None if mean else "it stopped"
+        return {
+            "run": "left", "seed": seed, "variation": variation, "mean_in": mean,
+            "final_in": mean, "max_in": mean, "lost": False, "error": error,
+        }  # fmt: skip
+
+    means = {"a": (1.0, 3.0, None), "b": (0.8, None, None), "c": (1.2, 3.2, None)}
+    ranking = rank([row(v, k, mean) for v in means for k, mean in enumerate(means[v])])
+    assert [(r["variation"], r["missed"], r["failed"]) for r in ranking] == [
+        ("a", 0, 1), ("c", 0, 1), ("b", 1, 2),
+    ]  # fmt: skip
+    lines = ranking_lines(ranking)
+    assert [line.split()[0] for line in lines[2:]] == ["1", "2", "-"]
+    assert lines[-1].endswith("(2 failed; not ranked: no estimate in 1 trial others have)")
 
 
 def test_a_sweep_replays_logs_through_its_runs(tmp_path, in_cache, capsys):

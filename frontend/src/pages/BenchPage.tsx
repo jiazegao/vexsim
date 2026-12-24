@@ -6,7 +6,7 @@ import { FileLink } from "../components/FileLink";
 import { JobLog, JobStatus, ProblemBox, ResultList } from "../components/JobPanel";
 import { LineChart } from "../components/LineChart";
 import { openInBrowser } from "../host";
-import { isActive, latest, useJob } from "../jobs";
+import { isActive, latest, poolWorkers, useJob } from "../jobs";
 import { MAX_SERIES } from "../plots";
 import { fixed } from "../pose";
 import type { BenchFolder, BenchResult, ResultAbout, RunProblem, ScenarioInfo, WorkspaceInfo } from "../protocol";
@@ -251,9 +251,9 @@ export function BenchPage(props: {
                     {grid ? <span>{grid.robots.length} × {grid.runs.length} (scenario)</span> :
                       <input type="number" min={0} value={firstSeed} onChange={(e) => setFirstSeed(e.target.value)} />}
                   </label>
-                  <label className="field narrow-ish" title="Worker processes (default: all but one of this computer's cores)">
+                  <label className="field narrow-ish" title="Worker processes (default: all but one of this computer's cores, or half of them to measure Brain CPU)">
                     <span>Workers</span>
-                    <input type="number" min={1} max={64} placeholder={String(Math.max(1, (navigator.hardwareConcurrency || 2) - 1))} value={workers} onChange={(e) => setWorkers(e.target.value)} />
+                    <input type="number" min={1} max={64} placeholder={String(poolWorkers(measureCpu))} value={workers} onChange={(e) => setWorkers(e.target.value)} />
                   </label>
                   <label className="check"><input type="checkbox" checked={measureCpu} onChange={e => setMeasureCpu(e.target.checked)} /> Measure Brain CPU for PROS runs</label>
                   <label className="check" title="Run each combination's worst trial again with full telemetry, to watch on the field">

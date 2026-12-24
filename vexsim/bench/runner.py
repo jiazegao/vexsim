@@ -83,6 +83,17 @@ def _used(path: Path, config) -> dict:
     return {"path": str(path), "digest": hashlib.blake2b(text, digest_size=6).hexdigest()}
 
 
+def _charged(request: dict | None) -> dict:
+    """What bench.json says of the CPU time its trials were charged (``--cpu charge``): the
+    recording's file, how many times slower than the PC it takes a Brain to be, and a digest of
+    its costs. Nothing where they weren't."""
+    if not request or request["mode"] != "charge":
+        return {}
+    text = json.dumps(request["costs"], sort_keys=True).encode()
+    digest = hashlib.blake2b(text, digest_size=6).hexdigest()
+    return {"cpu_charged": {"path": request["file"], "factor": request["factor"], "digest": digest}}
+
+
 def _version() -> str:
     from importlib.metadata import PackageNotFoundError, version
 
@@ -173,6 +184,7 @@ class BenchResult:
     localizers: list[str]
     controllers: list[str]
     rows: list[dict] = field(default_factory=list)
+    cpu_request: dict | None = None  # (a charged trial that runs again is charged again)
     cpu_trials: list[dict] = field(default_factory=list)
     cpu_summary: dict = field(default_factory=dict)
     cpu_limits: dict = field(default_factory=dict)
@@ -180,6 +192,7 @@ class BenchResult:
     rerun_errors: dict[tuple[str, str], str] = field(default_factory=dict)
     wall_time_s: float = 0.0
     workers: int = 1
+    isolated: bool = False  # its trials ran in worker processes, even with one worker
     executables: dict[str, str] = field(default_factory=dict)  # PROS-project controllers, built
     pairs: list[tuple[str, str]] | None = None  # (localizer, controller) combinations run
     # what its trials assumed of what nobody has measured (motor.zero_voltage, ...)
@@ -227,6 +240,7 @@ class BenchResult:
             "assumes": self.assumes,
             "sensor_preset": self.sensor_preset,
             "rules": self.rules,
+            **_charged(self.cpu_request),
             "drive_w": self.drive_w,
             "total_w": self.total_w,
             "placement_tolerance_in": self.placement_tolerance_in,
@@ -472,6 +486,7 @@ def run_bench(
     for c in loaded.controllers:
         if c.native and c.name in ctrls:
             from vexsim.bridge.build import BuildError, build_project
+            from vexsim.bridge.cpu import refusal
 
             try:
                 if c.kind == MOTIONS_KIND:
@@ -484,6 +499,8 @@ def run_bench(
             except BuildError as exc:  # none of its trials could run
                 raise BenchError(f"controller {c.name!r} doesn't build: {exc}") from None
             executables[c.name] = str(built.executable)
+            if why := refusal(cpu, built.executable):
+                raise BenchError(f"controller {c.name!r}: {why}")
     pairs = []
     for c in ctrls:
         pairs += [(ROBOT_CODE, c)] if c in executables else [(loc, c) for loc in locs]
@@ -492,7 +509,7 @@ def run_bench(
         for robot, run in cases
         for loc, c in pairs
     ]
-    workers = workers or default_workers()
+    workers = workers or default_workers(bool(executables and cpu and cpu["mode"] == "measure"))
     started = time.perf_counter()
     found: dict[int, dict] = {}
     told = set()
@@ -509,7 +526,8 @@ def run_bench(
         if progress:
             progress(len(found), len(jobs))
 
-    if workers == 1 and not isolate:
+    isolate = isolate or workers > 1
+    if not isolate:
         for index, job in enumerate(jobs):
             done(index, _job(job))
     else:
@@ -536,6 +554,7 @@ def run_bench(
         assumes["motor.voltage_cap"] = " / ".join(loaded.scenario.assume.voltage_cap)
         assumes.pop("motor_5_5w.voltage_cap", None)
     return BenchResult(
+        cpu_request=cpu,
         cpu_trials=cpu_trials,
         scenario_path=Path(path),
         loaded=loaded,
@@ -548,6 +567,7 @@ def run_bench(
         rows=rows,
         wall_time_s=time.perf_counter() - started,
         workers=workers,
+        isolated=isolate,
         executables=executables,
         pairs=pairs,
         assumes=assumes,

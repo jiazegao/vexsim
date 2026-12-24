@@ -453,7 +453,7 @@ def convert(route_path: str | os.PathLike[str], write: bool = True) -> Conversio
     found = find_fblib_routines(project)
     rel = found.auton_file
     path = project / rel
-    before = path.read_text(encoding="utf-8") if path.is_file() else None
+    before = _read(path)
     try:
         text = _with_headers(project, rel, before, route.functions)
         made = cppedit.new_routine(project, rel, text, route.name, start=route.start)
@@ -483,24 +483,24 @@ def convert(route_path: str | os.PathLike[str], write: bool = True) -> Conversio
 def _with_headers(project: Path, rel: str, text: str | None, headers) -> str | None:
     """The auton file including the headers a route's functions come from, where it doesn't
     already (after its last #include)."""
+    from vexsim.app.cppedit import _new_file, newline_of
     from vexsim.bridge.functions import included
 
     if text is None:
-        from vexsim.app.cppedit import _new_file
-
         text = _new_file(project)
-    newline = "\r\n" if "\r\n" in text else "\n"
+    newline = newline_of(text)
     have = {p.resolve() for p in included(project, _includes_of(project, rel, text))}
     missing = [h for h in headers if (project / h).resolve() not in have]
     if not missing:
         return text
-    lines = text.split(newline)
+    lines = text.splitlines(keepends=True)  # each with the ending it has
     last = max(
         (k for k, line in enumerate(lines) if line.lstrip().startswith("#include")), default=-1
     )
-    added = [f'#include "{_include_from(h, rel)}"' for h in missing]
-    lines[last + 1 : last + 1] = added
-    return newline.join(lines)
+    if last >= 0 and not lines[last].endswith("\n"):  # (the file's last line)
+        lines[last] += newline
+    lines[last + 1 : last + 1] = [f'#include "{_include_from(h, rel)}"{newline}' for h in missing]
+    return "".join(lines)
 
 
 def _includes_of(project: Path, rel: str, text: str) -> list[str]:

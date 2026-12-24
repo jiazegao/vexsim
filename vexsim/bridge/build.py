@@ -763,18 +763,28 @@ def _build_project(
             obj.with_suffix(".flags").write_text(key)
         return objs, compiled, count
 
+    switch = generated / "vexsim_routines.cpp"
     while True:
         switched = [r for r in switchable if r.name not in left_out]
-        first = _routine_files(switched, generated, stage)
-        units = sources + ([generated / "vexsim_routines.cpp"] if switched else [])
-        objs, compiled, count = compile_units(units, first)
+        first = _routine_files(switched, generated)
+        units, last = list(sources), []
+        if switched and runner is None:
+            _write_if_changed(switch, routines.switch_source(switched))
+            units.append(switch)
+        objs, compiled, count = compile_units(units, {stage / rel: h for rel, h in first.items()})
         compiled_user += count
         undefined: dict[str, str] = {}
-        if runner is not None:  # the team's functions that some file defines (or the header)
+        if runner is not None:  # what's made from what the project's own files define and call
             user_objs = [o for o in objs if "generated" not in o.parts]
-            defined = _defined_names(tc, user_objs + libraries)
+            if switched:  # a route waits for autonomous() to call one, if it may
+                called = _may_call(tc, user_objs, switched)
+                _write_if_changed(switch, routines.switch_source(switched, called))
+                last.append(switch)
+            # (the team's functions that some file defines, or the header; the switch has the
+            # routines' own names)
+            defined = _defined_names(tc, user_objs + libraries) | {r.name for r in switched}
             source, undefined = _runner_file(runner, defined, generated, stage)
-            more, recompiled, _ = compile_units([source], {})
+            more, recompiled, _ = compile_units([*last, source], {})
             objs, compiled = objs + more, compiled or recompiled
         result = BuildResult(
             exe, compiled_user, len(user_sources), 0.0, kernel=kernel, notes=notes,
@@ -821,6 +831,8 @@ def _link(
     link = [tc.cxx, "-o", str(_linked(exe)), *map(str, inputs), "-pthread"]
     if tc.windows:
         link.append("-static")  # no MinGW DLLs needed at run time
+        # the same code makes the same file, by which a CPU cost table knows its build
+        link.append("-Wl,--no-insert-timestamp")
         link.append("-Wl,--wrap=fopen,--wrap=fopen64")  # /usd/ files (runtime/usd.cpp)
     else:
         link.append("-ldl")  # dlsym, for runtime/usd.cpp's fopen
@@ -965,9 +977,46 @@ def _defined_names(tc: Toolchain, files: list[Path]) -> set[str]:
     return names
 
 
-def _routine_files(switched: list[Routine], generated: Path, stage: Path) -> dict[Path, Path]:
-    """Write the routine switch's sources (routines.py) for ``switched``: a header for each
-    file that defines some, and the switch itself. Returns {staged source: its header}."""
+_FUNCTION = re.compile(r"[0-9a-f]+ <(.+)>:$")  # in objdump's listing: where one starts
+_SECTION = re.compile(r"RELOCATION RECORDS FOR \[(.+)\]:$")
+_RELOCATION = re.compile(r"\s*[0-9a-f]+:?\s+\S*(?:R_|REL|ADDR)\S*\s+([^\s+-]+)")  # ...what it needs
+
+
+def _may_call(tc: Toolchain, objs: list[Path], switched: list[Routine]) -> bool:
+    """Whether autonomous() may get to one of the project's routines: something of its ``objs``
+    calls one or takes its address (a selector's table), other than the routines themselves and
+    opcontrol(), which has a button to try one. It's in what each function needs from other
+    files, and each table."""
+
+    def plain(symbol: str) -> str:  # without macOS's underscore, or a part of a function's name
+        symbol = symbol.removeprefix("_") if sys.platform == "darwin" else symbol
+        return symbol.split(".")[0]
+
+    wanted = {r.symbol for r in switched}
+    others = {r.renamed for r in switched} | {"opcontrol"}
+    for obj in objs:
+        needs = _run([_tool(tc, "nm"), "--undefined-only", str(obj)]).stdout.splitlines()
+        if wanted.isdisjoint(plain(line.split()[-1]) for line in needs if line.strip()):
+            continue
+        code = _run([_tool(tc, "objdump"), "-dr", "--no-show-raw-insn", str(obj)])
+        tables = _run([_tool(tc, "objdump"), "-r", str(obj)])
+        if code.returncode or tables.returncode:
+            return True  # (can't tell)
+        for listing, where in ((code, _FUNCTION), (tables, _SECTION)):
+            inside = None
+            for line in listing.stdout.splitlines():
+                if found := where.match(line):
+                    inside = plain(found[1]) if where is _FUNCTION else found[1]
+                elif (found := _RELOCATION.match(line)) and plain(found[1]) in wanted:
+                    in_code = where is _SECTION and inside.startswith((".text", "__text"))
+                    if inside not in others and not in_code:
+                        return True
+    return False
+
+
+def _routine_files(switched: list[Routine], generated: Path) -> dict[str, Path]:
+    """Write the headers of the routine switch (routines.py) for ``switched``, one for each
+    file that defines some: {source, relative to the project: its header}."""
     by_source: dict[str, list[Routine]] = {}
     for routine in switched:
         by_source.setdefault(routine.source, []).append(routine)
@@ -975,9 +1024,7 @@ def _routine_files(switched: list[Routine], generated: Path, stage: Path) -> dic
     for rel, defined in by_source.items():
         header = generated / "routines" / f"{rel}.h"
         _write_if_changed(header, routines.rename_header(defined))
-        first[stage / rel] = header
-    if switched:
-        _write_if_changed(generated / "vexsim_routines.cpp", routines.switch_source(switched))
+        first[rel] = header
     return first
 
 

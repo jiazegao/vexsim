@@ -246,7 +246,11 @@ def add_bench(sub) -> None:
     )
     p.add_argument("--run-seeds", help="comma-separated run seeds, crossed with every robot seed")
     p.add_argument("--first-seed", type=int, help="the first of them (default 0)")
-    p.add_argument("--workers", type=int, help="worker processes (default: CPU cores - 1)")
+    p.add_argument(
+        "--workers",
+        type=int,
+        help="worker processes (default: CPU cores - 1, or half of them with --cpu measure)",
+    )
     p.add_argument("--localizers", help="comma-separated subset of the scenario's localizers")
     p.add_argument("--controllers", help="comma-separated subset of the scenario's controllers")
     p.add_argument("--out", help="output directory (default: bench_<scenario name>)")

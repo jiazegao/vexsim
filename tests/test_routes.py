@@ -18,6 +18,7 @@ import yaml
 
 from tests.conftest import ROOT, practice_field
 from tests.teamproject import team_workspace
+from vexsim.app.autons import export
 from vexsim.app.fblibroutes import READABLE
 from vexsim.app.fblibroutes import ROUTES as FBLIB_ROUTES
 from vexsim.app.routes import (
@@ -35,6 +36,7 @@ from vexsim.app.routes import (
 from vexsim.app.runspec import RunError, RunSpec, check
 from vexsim.app.workspace import Workspace
 from vexsim.bridge.functions import Hint, find_functions
+from vexsim.bridge.routines import find_routines
 from vexsim.bridge.runner import (
     FBLIB_HEADER,
     Chassis,
@@ -1009,6 +1011,57 @@ def test_a_route_runs_in_place_of_autonomous_in_a_project_without_routines(
     assert until["ended_s"] < back["ended_s"]
     assert done["ended_s"] == pytest.approx(back["ended_s"], abs=0.02)  # it looks every 10 ms
     assert back["lemlib"][1] == pytest.approx(back["pose"][1], abs=2)
+
+    def runs_as_before() -> None:
+        with in_cache():
+            again = run_route(route)
+        assert again["error"] is None and again["finished"], again
+        assert [(s["ended_s"], s["pose"]) for s in again["steps"]] == [
+            (s["ended_s"], s["pose"]) for s in result["steps"]
+        ]
+
+    # Exported, the project has routines, which its autonomous() doesn't call yet: vexsim waited
+    # for it to, and no route ran any more. So it did where only something else calls one: a
+    # button in opcontrol(), another routine, or a step of another route the export wrote
+    main, header = project / "src" / "main.cpp", project / "include" / "custom" / "auton.hpp"
+    text = main.read_text(encoding="utf-8").replace(
+        "void autonomous() {", '#include "custom/auton.hpp"\nvoid autonomous() {'
+    )
+    export(project)
+    assert find_routines(project).named("square").source == "src/vexsim_autons.cpp"
+    runs_as_before()
+    spin = "void spin() { chassis.turnToHeading(90, 1000); chassis.waitUntilDone(); }\n"
+    skills = '#include "main.h"\n#include "custom/auton.hpp"\nvoid skills() { square(); }\n'
+    (project / "src" / "skills.cpp").write_text(skills, encoding="utf-8")
+    header.write_text(header.read_text(encoding="utf-8") + "void skills();\nvoid spin();\n")
+    there = "// get joystick positions\n"  # (in opcontrol()'s loop)
+    assert text.count(there) == 1
+    button = "if (controller.get_digital(pros::E_CONTROLLER_DIGITAL_A)) square();\n"
+    tried = text.replace(there, there + button) + spin
+    main.write_text(tried, encoding="utf-8")
+    combo = route_file(
+        project,
+        "version: 1\nname: Combo\nrobot: ../../robot.yaml\nstart: [0, 0, 0]\n"
+        "functions: [include/custom/auton.hpp]\nsteps:\n"
+        "  - {move_to_point: [0, 12], timeout: 1500}\n  - {call: spin}\n",
+        "combo.yaml",
+    )
+    export(project)
+    assert "spin();" in (project / "src" / "vexsim_autons.cpp").read_text(encoding="utf-8")
+    runs_as_before()
+    with in_cache():  # a routine of the team's own as a step
+        turned = run_route(combo)
+    assert turned["error"] is None and turned["finished"], turned
+    assert turned["steps"][1]["pose"][2] == pytest.approx(90, abs=5)
+
+    # Once it does call one, the route runs there, after what it does first
+    calls = "void autonomous() { pros::delay(500); square(); return;"
+    main.write_text(tried.replace("void autonomous() {", calls), encoding="utf-8")
+    with in_cache():
+        called = run_route(route)
+    assert called["error"] is None and called["finished"], called
+    first, before = called["steps"][0], result["steps"][0]
+    assert first["ended_s"] - before["ended_s"] == pytest.approx(0.5, abs=0.05)
 
 
 def test_the_cli_runs_a_route(left_start, route_build, in_cache, capsys):

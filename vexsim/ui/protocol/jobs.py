@@ -101,7 +101,7 @@ class BenchJob(_Message):
     scenario: str
     seeds: Annotated[int, Field(ge=1, le=1000)] = 20
     first_seed: Annotated[int, Field(ge=0)] = 0
-    workers: Workers | None = None  # None: all but one core
+    workers: Workers | None = None  # None: all but one core, or half of them to measure CPU
     localizers: list[str] | None = None  # None: all of the scenario's
     controllers: list[str] | None = None
     worst_cases: bool = True  # re-run each combination's worst trial with full telemetry

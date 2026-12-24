@@ -17,11 +17,12 @@ import subprocess
 import threading
 import weakref
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from vexsim.bridge.build import NO_CONSOLE
+from vexsim.bridge.cpu import PROTOCOL
 
 STOP_S = 10.0  # how long a program may take to stop (saving a long log) before it's ended
 
@@ -55,6 +56,8 @@ class Reply:
     finished: list[int] = field(
         default_factory=list
     )  # serials of competition functions that returned
+    began: int | None = None  # ...of the one that got to its first wait, in a replay (--cpu charge)
+    cpu: str | None = None  # the accounting it was asked for, as it does it (its protocol)
     next_wake_us: int | None = None
 
 
@@ -111,13 +114,21 @@ class RobotHost:
         lines = [f"INIT {int(spin_calls_per_ms)} {round(busy_timeout_s * 1000)}"]
         if cpu:
             lines.append("CPU " + cpu["mode"])
-            for task, costs in cpu.get("costs", {}).items():
+            for task in cpu.get("costs", ()):
+                lines.append("TASK " + task["name"])
+                costs = [",".join(map(str, cost)) for cost in task["slices"]]
                 for i in range(0, len(costs), 128):
-                    lines.append(f"COST {task} " + " ".join(map(str, costs[i : i + 128])))
+                    lines.append("COST " + " ".join(costs[i : i + 128]))
         lines += [f"DEV {port} {kind} {detail}".rstrip() for port, kind, detail in devices]
         lines.append("GO")
         self._send(lines)
         self.startup = self._read_reply(until="READY")
+        if cpu and self.startup.cpu != PROTOCOL:
+            self._finalizer()
+            raise HostError(
+                f"{self.executable} was built by another version of vexsim, which accounts for CPU "
+                "time in another way or not at all: build it again (vexsim build)"
+            )
 
     # --- protocol ---------------------------------------------------------------------------
 
@@ -126,15 +137,17 @@ class RobotHost:
         self._send([*(lines or []), f"RUN {int(now_us)}"])
         return self._read_reply(until="W")
 
-    def profile(self):
+    def profile(self) -> Iterator[str]:
+        """The CPU time its tasks took so far (``CppProgram(cpu=...)``), for ``cpu.summarize``."""
         self._send(["PROFILE"])
         while True:
             raw = self.proc.stdout.readline()
             if not raw:
                 self._died()
-            if raw.strip() == b"PROFILED":
+            line = raw.decode("utf-8", errors="replace").rstrip("\r\n")
+            if line == "PROFILED":
                 return
-            yield raw.decode("utf8", errors="replace").rstrip()
+            yield line
 
     def close(self, *, at_stop: bool = True) -> list[str]:
         """Stop the program, its run over, and end the process. What the code asked to run
@@ -211,6 +224,10 @@ class RobotHost:
                 reply.settings.append(rest)
             elif verb == "F":
                 reply.finished.append(int(rest))
+            elif verb == "BEGAN":
+                reply.began = int(rest)
+            elif verb == "CPU":
+                reply.cpu = rest
             elif verb in ("LCD", "CTRL"):
                 number, _, text = rest.partition(" ")
                 target = reply.lcd if verb == "LCD" else reply.controller_screen

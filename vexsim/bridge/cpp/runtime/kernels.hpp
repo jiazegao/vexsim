@@ -56,18 +56,20 @@ struct Kernels {
         }
         sink = total;
     }
-    // Microseconds per complete invocation. Exclude setup and the warmup pass.
+    // Microseconds a run takes: the quickest of the batches the budget has time for, after a run
+    // that isn't timed. Whatever else the computer does can only make a batch slower.
     template<class Clock>
-    double time(int k, uint32_t budget_us, Clock clock) {
+    double time(int k, double budget_us, Clock clock) {
         run(k);
-        const auto start = clock();
-        uint64_t elapsed = 0, runs = 0;
+        double least = 0, all = 0;
         do {
+            const auto start = clock();
             for (int i = 0; i < 4; ++i) run(k);
-            runs += 4;
-            elapsed = clock() - start;
-        } while (elapsed < budget_us);
-        return double(elapsed) / runs;
+            const double us = double(clock() - start);
+            if (all == 0 || us < least) least = us;
+            all += us;
+        } while (all < budget_us);
+        return least / 4;
     }
 };
 } // namespace vexsim_cpu

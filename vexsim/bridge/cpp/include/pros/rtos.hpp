@@ -15,7 +15,7 @@
 #include "pros/rtos.h"
 #undef delay
 
-extern "C" void vexsim_task_origin(void* task, const char* signature);
+extern "C" void vexsim_task_origin(const char* signature);
 
 namespace pros {
 inline namespace rtos {
@@ -32,6 +32,7 @@ class Task {
 	static task_t create(F&& function, std::uint32_t prio = TASK_PRIORITY_DEFAULT,
 	                     std::uint16_t stack_depth = TASK_STACK_DEPTH_DEFAULT, const char* name = "") {
 		static_assert(std::is_invocable_r_v<void, F>);
+		origin<F>(name);
 		return pros::c::task_create(
 		    [](void* parameters) {
 			    std::unique_ptr<std::function<void()>> ptr{static_cast<std::function<void()>*>(parameters)};
@@ -47,15 +48,7 @@ class Task {
 	template <class F>
 	explicit Task(F&& function, std::uint32_t prio = TASK_PRIORITY_DEFAULT,
 	              std::uint16_t stack_depth = TASK_STACK_DEPTH_DEFAULT, const char* name = "")
-	    : Task(
-	          [](void* parameters) {
-		          std::unique_ptr<std::function<void()>> ptr{static_cast<std::function<void()>*>(parameters)};
-		          (*ptr)();
-	          },
-	          new std::function<void()>(std::forward<F>(function)), prio, stack_depth, name) {
-		if (!name || !*name) vexsim_task_origin(task, __PRETTY_FUNCTION__);
-		static_assert(std::is_invocable_r_v<void, F>);
-	}
+	    : Task(create(std::forward<F>(function), prio, stack_depth, name)) {}
 	template <class F>
 	Task(F&& function, const char* name)
 	    : Task(std::forward<F>(function), TASK_PRIORITY_DEFAULT, TASK_STACK_DEPTH_DEFAULT, name) {}
@@ -91,6 +84,11 @@ class Task {
 	static std::uint32_t get_count() { return pros::c::task_get_count(); }
 
 	private:
+	// A task without a name goes by the function that creates it, in vexsim's CPU reports.
+	template <class F>
+	static void origin(const char* name) {
+		if (!name || !*name) vexsim_task_origin(__PRETTY_FUNCTION__);
+	}
 	task_t task{};
 };
 

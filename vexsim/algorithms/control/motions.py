@@ -10,7 +10,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 
-from vexsim.algorithms.control.arrival import Arrival, aim, correct
+from vexsim.algorithms.control.arrival import HEADING_TOLERANCE, Arrival, aim, faces, go
 from vexsim.algorithms.control.base import (
     ChassisGeometry,
     DriveCommand,
@@ -167,7 +167,8 @@ class Boomerang(Arrival):
     The carrot sits ``lead`` x distance behind the target along the target
     heading, so the robot curves in and arrives already facing the right way.
     Within ``settle_radius_in`` the carrot locks onto the target and the
-    angular output squares up to the target heading.
+    angular output squares up to the target heading. Once level with the target, a robot
+    that came in to the side of it turns to it, drives there and turns back (``approach``).
     """
 
     x: float
@@ -180,7 +181,7 @@ class Boomerang(Arrival):
     angular: PID = field(default_factory=default_angular)
     settle_radius_in: float = 4.0
     position_tolerance_in: float = 1.5
-    heading_tolerance_deg: float = 3.0
+    heading_tolerance_deg: float = HEADING_TOLERANCE
 
     def __post_init__(self) -> None:
         super().__post_init__()
@@ -191,19 +192,31 @@ class Boomerang(Arrival):
         dx, dy = self.x - pose.x, self.y - pose.y
         distance = math.hypot(dx, dy)
         heading_error = wrap_degrees(self.heading - pose.heading)
+        h = math.radians(self.heading)
+        self._close = self._close or distance < self.settle_radius_in
+        tolerance = min(0.5, self.position_tolerance_in)
+        # Level with the target it has nothing left to chase. Until it has slowed down as well, it
+        # slides, which looks like a robot that turns about a point off its middle
+        level = abs(dx * math.cos(h) + dy * math.sin(h)) < self.position_tolerance_in
+        ready = self._close and level and self.speed < 10
+        if ready or self._arriving:
+            along, turn = self.approach(
+                pose, self.x, self.y, self.heading, tolerance,
+                self.position_tolerance_in, self.heading_tolerance_deg,
+            )  # fmt: skip
         if self.check(
             pose,
             dt,
             distance,
-            ready=distance < self.position_tolerance_in,
-            heading_ok=abs(heading_error) < self.heading_tolerance_deg,
-            tolerance=min(0.5, self.position_tolerance_in),
+            ready=ready,
+            heading_ok=faces(pose, self.heading, self.heading_tolerance_deg),
+            tolerance=tolerance,
             large=self.position_tolerance_in,
         ):
             return DriveCommand.stop()
+        if self._arriving:
+            return self._settle(along, turn, dt)
 
-        h = math.radians(self.heading)
-        self._close = self._close or distance < self.settle_radius_in
         if self._close:
             cx, cy = self.x, self.y
         else:
@@ -223,10 +236,25 @@ class Boomerang(Arrival):
         left, right = _prioritize_turning(lateral, angular, self.max_volts)
         return DriveCommand(left, right)
 
+    def _settle(self, along: float, turn: float, dt: float) -> DriveCommand:
+        """Drive ``along`` inches and turn ``turn`` degrees, the turn first, with what friction
+        takes on top of the PIDs: without it the robot creeps the last inch."""
+        lateral, angular = self.lateral.update(along, dt), 0.0
+        lateral += ROLL_VOLTS * max(-1.0, min(1.0, 4 * along))
+        lateral *= math.cos(math.radians(3 * turn)) if abs(turn) < 30 else 0.0
+        if turn:  # (what it turns to changes: the robot's own spin is what's to be damped)
+            angular = self.angular.kp * turn - self.angular.kd * math.degrees(self.spin)
+            angular += STATIC_VOLTS * max(-1.0, min(1.0, turn))
+        most = min(self.max_volts, max(4.5, self.max_volts / 2))  # (less hardly turns a robot)
+        angular = max(-most, min(most, angular))
+        lateral = self._slew(lateral, dt)
+        return DriveCommand(*_prioritize_turning(lateral, angular, self.max_volts))
+
 
 @dataclass
 class ProfiledDrive(Arrival):
-    """Drive straight a distance (in) along a motion profile, with heading hold.
+    """Drive straight a distance (in) along a motion profile, with heading hold: it ends
+    facing the way it started.
 
     Velocity mode: wheel speed = profile velocity + kp * position error; the
     motors' own velocity loops track it. ``profile`` is "trapezoid" or "scurve".
@@ -280,15 +308,18 @@ class ProfiledDrive(Arrival):
         x = start.x + self.distance * math.cos(h)
         y = start.y + self.distance * math.sin(h)
         finished = self._t - dt >= self._profile.duration
+        if finished:
+            along, to_turn = self.approach(pose, x, y, start.heading, self.tolerance_in)
         if self.check(
             pose,
             dt,
             math.hypot(x - pose.x, y - pose.y),
             ready=finished,
+            heading_ok=faces(pose, start.heading),
             tolerance=self.tolerance_in,
         ):
             return DriveCommand.stop()
         if finished:
-            return correct(pose, x, y, self.geometry, self.tolerance_in, self.ahead)
+            return go(along, to_turn, self.geometry, self.tolerance_in, self.spin)
         left, right = self.geometry.wheel_speeds(speed, turn)
         return DriveCommand(left, right, mode="velocity")

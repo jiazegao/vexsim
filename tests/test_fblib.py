@@ -499,6 +499,38 @@ def test_a_converted_route_is_a_routine_its_selector_runs(tmp_path, in_cache):
         assert row["ended_s"] == pytest.approx(step["ended_s"], abs=0.05)
 
 
+def test_a_converted_route_keeps_the_auton_files_line_endings(tmp_path):
+    """A file with Windows' (CRLF) came back with LF: every line of it changed in the team's Git."""
+    from vexsim.app.autons import convert
+
+    texts = {}
+    for newline in (b"\n", b"\r\n"):
+        project = copy_of_fblib(tmp_path / ("lf" if newline == b"\n" else "crlf"))
+        autons = project / AUTONS
+        lines = autons.read_bytes().replace(b"\r\n", b"\n")
+        autons.write_bytes(lines.replace(b"\n", newline))
+        route = project / "routes" / "every.yaml"
+        route.parent.mkdir(exist_ok=True)
+        route.write_text(EVERY)
+        done = convert(route)
+        texts[newline] = autons.read_bytes()
+        assert "\n-" not in done.file.diff().split("\n", 1)[1]  # (nothing goes: it's added)
+    assert texts[b"\r\n"] == texts[b"\n"].replace(b"\n", b"\r\n")
+
+
+def test_a_header_goes_with_the_others_in_a_file_of_mixed_line_endings(tmp_path):
+    """One CRLF line among LF ones had it put after that line, inside a routine."""
+    from vexsim.app.autons import _with_headers
+
+    (tmp_path / "include").mkdir()
+    (tmp_path / "include" / "arm.hpp").write_text("void raiseArm();\n")
+    text = '#include "main.h"\n\nvoid left() {\n    one();\r\n    two();\n}\n'
+    after = _with_headers(tmp_path, "src/autons.cpp", text, ["include/arm.hpp"])
+    assert after == text.replace('"main.h"\n', '"main.h"\n#include "arm.hpp"\n')
+    bare = _with_headers(tmp_path, "src/autons.cpp", '#include "main.h"', ["include/arm.hpp"])
+    assert bare == '#include "main.h"\n#include "arm.hpp"\n'
+
+
 # A path through two points, steered harder than FBLib's default for this robot's reluctant
 # turns, and with a tolerance it meets where it comes off a bend
 A_PATH = """\

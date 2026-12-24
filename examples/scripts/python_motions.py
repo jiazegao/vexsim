@@ -1,4 +1,4 @@
-"""The Python chassis' motions to twenty targets each: how many settle, and how soon.
+"""The Python chassis' motions to twenty targets each: how many settle, how soon, and how near.
 
     python examples/scripts/python_motions.py
     python examples/scripts/python_motions.py --shove
@@ -27,6 +27,8 @@ from pathlib import Path
 import numpy as np
 from exported_motions import ROBOTS, off_centre
 
+from vexsim.algorithms.control.base import wrap_degrees
+from vexsim.algorithms.control.paths import spline
 from vexsim.config import load_robot
 from vexsim.runtime.simulation import Simulation
 from vexsim.workers import default_workers
@@ -39,13 +41,38 @@ AHEAD, BEHIND = (
 )
 
 
+SIDE = [round(draw.uniform(-90, 90)) for _ in range(20)]  # how far off its bearing a pose faces
+
+
 def bend(x: float, y: float) -> list[tuple[float, float]]:
     return [(0, 0), (0.6 * x, 0.2 * y), (x, y)]
 
 
+def way(k: int) -> float:
+    """The heading a pose at the k-th point ahead has."""
+    x, y = AHEAD[k]
+    return round(math.degrees(math.atan2(y, x))) + SIDE[k]
+
+
+def end_of(path: list[tuple[float, float]]) -> float:
+    """The way a path goes at its end."""
+    (x0, y0), (x1, y1) = spline(path, 0.5)[-2:]
+    return math.degrees(math.atan2(y1 - y0, x1 - x0))
+
+
+FACING = {  # the heading each motion should end at, where it has one
+    "move_to_pose": way,
+    "drive": lambda k: 0,
+    "follow, RAMSETE": lambda k: end_of(bend(*AHEAD[k])),
+    "follow, RAMSETE, straight": lambda k: end_of([(0, 0), AHEAD[k]]),
+    "follow, RAMSETE, behind": lambda k: end_of([(0, 0), BEHIND[k]]),
+    "follow, pure pursuit": lambda k: end_of(bend(*AHEAD[k])),
+    "follow, pure pursuit, behind": lambda k: end_of([(0, 0), BEHIND[k]]),
+}
 MOTIONS = {  # each from (0, 0), facing +x
     "move_to_point": lambda c, to, _: c.move_to_point(*to),
     "move_to_point, backwards": lambda c, _, to: c.move_to_point(*to, forwards=False),
+    "move_to_pose": lambda c, to, _: c.move_to_pose(*to, way(AHEAD.index(to))),
     "drive": lambda c, to, _: c.drive(to[0]),
     "follow, RAMSETE": lambda c, to, _: c.follow(bend(*to), method="ramsete"),
     "follow, RAMSETE, straight": lambda c, to, _: c.follow([(0, 0), to], method="ramsete"),
@@ -57,11 +84,12 @@ MOTIONS = {  # each from (0, 0), facing +x
 
 def trial(job: tuple) -> dict:
     robot, motion, k, shove = job
-    began = [math.inf]
+    began, facing = [math.inf], [math.nan]
 
     def autonomous(bot):
         began[0] = sim.world.time
         yield from MOTIONS[motion](bot.chassis, AHEAD[k], BEHIND[k])
+        facing[0] = bot.chassis.pose.heading
 
     def push(world):
         pushed = shove and 1.0 <= world.time - began[0] < 1.35
@@ -74,11 +102,13 @@ def trial(job: tuple) -> dict:
     sim.run_until_finished(13)
     row = sim.motions.rows()[-1]
     keep = ("result", "duration_s", "believed_in", "error_in")
+    off = abs(wrap_degrees(FACING[motion](k) - facing[0])) if motion in FACING else math.nan
     return {
         "robot": Path(robot).stem,
         "motion": motion,
         "target": k,
         **{key: row[key] for key in keep},
+        "off_heading_deg": off,
     }
 
 
@@ -105,13 +135,16 @@ def main() -> None:
             writer.writerows(rows)
 
     print(f"{len(rows)} trials in {time.perf_counter() - started:.0f} s; the mean, and the most:")
-    print(f"{'':30}{'settled':>12}{'time (s)':>14}{'off target (in)':>18}")
+    print(f"{'':30}{'settled':>13}{'time (s)':>14}{'off target (in)':>18}{'and heading (deg)':>20}")
     for motion in [*MOTIONS, "all of them"]:
         mine = [row for row in rows if motion in (row["motion"], "all of them")]
         settled = f"{sum(row['result'] == 'SETTLED' for row in mine)} of {len(mine)}"
-        times, off = ([row[key] for row in mine] for key in ("duration_s", "believed_in"))
-        said = [f"{statistics.mean(values):.2f}, {max(values):.2f}" for values in (times, off)]
-        print(f"{motion:30}{settled:>12}{said[0]:>14}{said[1]:>18}")
+        said = [f"{motion:30}{settled:>13}"]
+        for key, width in (("duration_s", 14), ("believed_in", 18), ("off_heading_deg", 20)):
+            values = [row[key] for row in mine if not math.isnan(row[key])]
+            both = f"{statistics.mean(values):.2f}, {max(values):.2f}" if values else ""
+            said.append(f"{both:>{width}}")
+        print("".join(said).rstrip())
 
 
 if __name__ == "__main__":

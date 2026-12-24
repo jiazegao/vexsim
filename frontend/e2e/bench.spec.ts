@@ -12,6 +12,7 @@ import { TOKEN } from "../playwright.config";
 const WORKSPACE = resolve(import.meta.dirname, "../.."); // what the test server opened
 const S_CURVE = "docs/benchmarks/s_curve_100";
 const PURE_PURSUIT = "tracking wheels + IMU / pure pursuit";
+const RAMSETE = "robot code / RAMSETE";
 const LTV = "robot code / LTV";
 const ASSUMING = "Assuming motor.zero_voltage: brake_mode, motor.hold_target: command, motor.voltage_cap: none (not measured on a robot)";
 const WORST = "worst_tracking_wheels_imu__pure_pursuit.csv"; // the docs benchmark's worst pure pursuit
@@ -65,7 +66,7 @@ test("opens a benchmark run at a terminal, and compares two of its combinations 
   const result = page.getByTestId("bench-result");
   await expect(result.locator(".result-head")).toContainText(`${S_CURVE} · 2 localizers x 5 controllers x 100 seeds: 700 trials in `);
   await expect(page.getByTestId("bench-summary").locator("tbody tr")).toHaveCount(7);
-  await expect(page.getByTestId("bench-summary").locator("tbody tr").first().locator("td").nth(1)).toHaveText("75%");
+  await expect(page.getByTestId("bench-summary").locator("tbody tr").first().locator("td").nth(1)).toHaveText("77%");
   await expect(page.getByTestId("bench-assumes")).toHaveText(ASSUMING);
   for (const name of ["bench.json", "summary.csv", "trials.csv"]) await expect(result.getByRole("link", { name, exact: true })).toBeVisible();
   const report = await page.getByTestId("bench-report").getAttribute("href");
@@ -79,31 +80,31 @@ test("opens a benchmark run at a terminal, and compares two of its combinations 
   await expect(page.getByTestId("compare-b")).toHaveValue("");
   await expect(page.getByTestId("compare-run")).toBeDisabled();
   await expect(compare).toContainText("Pick two of its combinations to compare.");
-  await page.getByTestId("compare-a-combo").selectOption(PURE_PURSUIT);
+  await page.getByTestId("compare-a-combo").selectOption(RAMSETE);
   await page.getByTestId("compare-b-combo").selectOption(LTV);
   await expect(page.getByTestId("compare-b-combo").locator("option:checked")).toHaveText("LTV (its own localization)");
   await page.getByTestId("compare-run").click();
 
-  // docs/benchmarking.md: LTV is as close, sooner, and uses more energy
+  // docs/benchmarking.md: LTV is sooner, and stops further from its target by its own account
   const compared = page.getByTestId("comparison");
   await expect(compared).toHaveCount(1);
   await expect(compared.getByTestId("compare-verdict")).toHaveText("Regression");
-  await expect(compared.locator("dd")).toHaveText([`${PURE_PURSUIT} (${S_CURVE})`, `${LTV} (${S_CURVE})`]);
+  await expect(compared.locator("dd")).toHaveText([`${RAMSETE} (${S_CURVE})`, `${LTV} (${S_CURVE})`]);
   const first = compared.getByTestId("compare-metrics").locator("tbody tr").first();
-  await expect(first.locator("td")).toHaveText(["final position error (in)", "1.47", "1.50", "+0.03 [-0.01, +0.07]", "3.17 to 3.12 (-0.05)"]);
+  await expect(first.locator("td")).toHaveText(["final position error (in)", "1.46", "1.50", "+0.04 [+0.00, +0.07]", "3.19 to 3.12 (-0.07)"]);
   await expect(compared.getByTestId("compare-success")).toHaveText(
-    "Success: A 75% [66%, 82%], B 76% [67%, 83%] (Wilson 95%); 3 gained, 2 lost, McNemar p = 1. Cut off, or gave up: A 0, B 0.",
+    "Success: A 77% [68%, 84%], B 76% [67%, 83%] (Wilson 95%); 1 gained, 2 lost, McNemar p = 1. Cut off, or gave up: A 0, B 0.",
   );
-  expect((await rules(page)).filter((rule) => rule.startsWith("FAILS"))).toEqual(["FAILS energy 10% worse at most"]);
+  expect((await rules(page)).filter((rule) => rule.startsWith("FAILS"))).toEqual(["FAILS control error up 0.15 in at most"]);
   expect(reads).toEqual([`/api/bench/folder?path=${encodeURIComponent(S_CURVE)}`]); // (Compare took its combinations from the page)
 
-  // B trades time for accuracy: its time isn't judged, but its energy still is
+  // B trades time for accuracy: its time isn't judged, but the rest still is
   await page.getByTestId("compare-trades-time").check();
   await expect(compared).toHaveCount(0); // (what's shown was for the form as it was)
   await page.getByTestId("compare-run").click();
   await expect(compared.getByTestId("compare-verdict")).toHaveText("Regression");
   expect(await rules(page)).toContain("holds completion time (B trades it for accuracy)");
-  expect((await rules(page)).filter((rule) => rule.startsWith("FAILS"))).toEqual(["FAILS energy 10% worse at most"]);
+  expect((await rules(page)).filter((rule) => rule.startsWith("FAILS"))).toEqual(["FAILS control error up 0.15 in at most"]);
 
   // the comparisons as vexsim bench compare --json writes them
   const downloading = page.waitForEvent("download");
@@ -111,7 +112,7 @@ test("opens a benchmark run at a terminal, and compares two of its combinations 
   const download = await downloading;
   expect(download.suggestedFilename()).toBe("comparison.json");
   const [written] = JSON.parse(readFileSync((await download.path())!, "utf-8"));
-  expect([written.verdict, written.trades_time, written.success.gained, written.b]).toEqual(["regression", true, 3, `${LTV} (${S_CURVE})`]);
+  expect([written.verdict, written.trades_time, written.success.gained, written.b]).toEqual(["regression", true, 1, `${LTV} (${S_CURVE})`]);
 
   // an answer that comes once the form has changed is for the form as it was: it isn't shown
   let answer = () => {};
@@ -332,12 +333,17 @@ test("reports the measured CPU budget for PROS combinations", async ({ page }) =
   await page.getByTestId("page-bench").click();
   await page.getByTestId("bench-scenario").selectOption("examples/scenarios/1239e_six_bar_fblib_turn_90.yaml");
   await page.getByTestId("bench-seeds").fill("1");
+  const workers = page.getByLabel("Workers");
+  const usual = Number(await workers.getAttribute("placeholder"));
   await page.getByLabel("Measure Brain CPU for PROS runs").check();
+  expect(Number(await workers.getAttribute("placeholder"))).toBeLessThanOrEqual(usual); // half the cores
   await page.getByLabel("Keep the worst cases").uncheck();
   await page.getByTestId("bench-run").click();
   const result = page.getByTestId("cpu-budget");
   await expect(result).toBeVisible({ timeout: JOB });
   await expect(result.locator("tbody tr")).toHaveCount(3);
   await expect(result).toContainText("cheapest near best");
+  await expect(result).toContainText("In brackets: for a Brain 15 and 35 times slower than this computer, in place of 25.");
+  await expect(result.locator("tbody tr").first().locator("td").nth(1)).toHaveText(/^[\d.]+ \[[\d.]+,\s[\d.]+\]$/);
   await expect(page.getByTestId("bench-result").getByRole("link", { name: "cpu_trials.csv" })).toBeVisible();
 });

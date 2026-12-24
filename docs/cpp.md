@@ -100,26 +100,60 @@ vexsim run examples/robots/lemlib_example.yaml --program examples/pros_projects/
 
 ## Measuring and replaying PROS CPU time
 
-`--cpu measure` records the executing thread's CPU time between scheduler handoffs. Timing never changes task dispatch in this mode. For a task without a descriptive name, call `vexsim::name_task("control")` from its body inside `#ifdef VEXSIM`. This changes only its label in the report. For unnamed C++ lambda tasks the shim also uses the creating function where the compiler identifies it.
+`--cpu measure` times what each task's code takes on this computer, estimates what that is on a Brain, and saves it if asked. `--cpu charge` replays what was saved, so that the code takes that long in the simulation.
 
 ```sh
 vexsim run examples/robots/1239e_six_bar_cad.yaml --program examples/pros_projects/1239e_six_bar_fblib --headless --cpu measure --cpu-out cpu.json
 vexsim run examples/robots/1239e_six_bar_cad.yaml --program examples/pros_projects/1239e_six_bar_fblib --headless --cpu charge --cpu-costs cpu.json
 ```
 
-In the app, choose **Measure Brain CPU** in the PROS run's additional settings. After it ends, open **Motions** for the per-task table. The run keeps the report in `reported.json`. The CLI includes it in `--motions FILE` too. The console lists the median and p95 start interval, mean, p95 and longest slice, instrumented PROS calls per second, utilization and the response and reading age estimates. A slice is the work from dispatch until the task blocks, yields, is preempted or exits. A task with fewer than two positive intervals lacks a periodic response estimate.
+### Measuring
 
-By default the report labels the 25× factor and 15–35× band from the plan **uncalibrated**. `--cpu-factor K` sets an explicit assumption. With `--cpu-session FOLDER`, the latest complete enabled [Brain CPU test](calibration.md#brain-cpu-calibration) supplies the seven V5 timings. The host runs the same kernels at initialization. For each kernel, k is Brain time divided by host time. The report gives their geometric mean and the smallest and largest ratio. The band measures variation by workload. No physical V5 kernel measurements are bundled yet.
+Measuring never changes the run. It times *slices*: a slice is the work a task does between two waits (`delay`, `delay_until`, a notification, `join`). Giving way to a task of a higher priority, or waiting for a mutex, doesn't end one. Each is timed on its thread's own clock, which stops while another program has the processor, and what the timing itself takes is left out. Tasks that were deleted are counted too.
 
-**Charge** accepts a previously measured `cpu.json` from a single run. Match the program, settings and task creation order. The table maps numeric task IDs to lists of Brain microseconds per slice. It reuses the last value if a task outlasts its recording. Missing task IDs receive zero cost and a warning. Keep the same table to reproduce a charged run. Live host timings are never consulted during replay.
+For a task without a descriptive name, call `vexsim::name_task("control")` from its body inside `#ifdef VEXSIM`. This changes only its label in the report. For unnamed C++ lambda tasks the shim also uses the creating function where the compiler identifies it.
 
-The replay scheduler spends CPU time before delivering each slice's effects. It holds lower priorities, rotates equal priorities on 1 ms ticks and lets higher priorities run when due. The first clock read in a slice sees dispatch and subsequent reads see completion. Relative delays and motor commands take effect at completion, observed at the next simulation tick. This models whole slices, so the exact order of reads and writes inside them is approximate. A task interrupted by a higher priority release is marked `approximate`. A zero-cost run keeps the normal busy-loop guard.
+In the app, choose **Measure Brain CPU** in the PROS run's additional settings. After it ends, open **Motions** for the per-task table. The run keeps the report in `reported.json`. The CLI includes it in `--motions FILE` too. The console lists each task's period (median and p95), its mean, p95 and longest slice, instrumented PROS calls per second, utilization, and [how long its work can take to be done](benchmarking.md#cpu-budgets-for-pros-programs) from when it's due (*response*) and how old its readings are by then (*age*). A task that doesn't come round at least three times lacks a period, and with it a response.
+
+**A quiet PC measures best.** Time that other programs take isn't counted, but the same work does take longer on a core that another thread shares, or with caches that others use. In a sweep of the six-bar example's Skills run, an MCL update read 0.19 ms with one trial at a time, 0.26 with trials on half the processors and 0.27 on all but one. Beside another program's threads that never pause, a piece of work can read four times as long. So a benchmark or a sweep that measures runs on half the processors, unless `--workers` says otherwise: with 1, it reads the least.
+
+### From the PC to a Brain
+
+By default the report labels the 25× factor and 15–35× range from the plan **uncalibrated**. `--cpu-factor K` sets an explicit assumption. With `--cpu-session FOLDER`, the latest complete enabled [Brain CPU test](calibration.md#brain-cpu-calibration) supplies the seven V5 timings. The host runs the same kernels at initialization, and takes the quickest of several goes at each. For each kernel, k is Brain time divided by host time. The report gives their geometric mean and the smallest and largest ratio. The range measures variation by workload. No physical V5 kernel measurements are bundled yet.
+
+The range goes with the numbers: the report has each task's Brain mean and response, and the total, at both ends of it, and [a benchmark's recommendations](benchmarking.md#cpu-budgets-for-pros-programs) say at which end they hold.
+
+### Charging
+
+**Charge** takes the `cpu.json` of a single run (`--cpu-out`).
+- **What's in it.** Each task's slices, by the task's name: the microseconds each takes on a Brain, with how many were gone at its PROS calls (marks at least some 50 µs apart). Also how many waits its loop has, and what it was all recorded from: the program and its build, the robot, the mode, and the settings the run gave the program.
+- **What it fits.** Another program's table is refused, unless it's the same build in a folder of another name. Another build, robot, mode or setting is said, and charged as recorded: record again if it changes what the code has to do. Tasks are matched by name, those of one name in the order they're created. A task the recording doesn't have costs nothing, and the report says *no recorded cost*. One more of a name than was recorded costs what the last of them did. A task that goes on after its last recorded slice costs what its median one did, each time.
+- **At another speed.** `--cpu-factor 35` replays the same recording as if a Brain were 35 times slower than the PC, not 25. Until a Brain is measured, try both ends of the range.
+- **Older tables are refused,** those with `costs_us`. They don't say which program their costs are of, or where in a slice its time went, and a busy PC could make them many times too long. Record them again.
+
+**When it takes the time.** The code still runs at once, up to its next PROS call. If time was gone by then in the recording, a simulated processor first does that work, and only then does the call take place. So a slice reads its sensors as it starts, drives its motors once it has had the time to work out how (from the next millisecond on, which is the simulation's step), and sees with `pros::micros()` what it took. The processor goes by PROS 4's FreeRTOS (its kernel's `src/rtos` and `FreeRTOSConfig.h`, read at 4.2.3):
+- The ready task of the highest priority has it. Equal priorities take turns of a 1 ms tick, in the order FreeRTOS lists them.
+- Delays and timeouts end on a tick, counting from the last one: `delay(10)` takes between 9 and 10 ms.
+- A task that holds a mutex has the priority of the highest one waiting for it, until it has given back every mutex it holds. One it gives is free until the task that waited for it has the processor. So a loop that gives it and takes it again at once can keep out others of its priority.
+- A loop that never waits keeps the processor. Its equals get their ticks, and lower priorities nothing.
+- The competition status changes at its moment, whatever a task is in the middle of. A period's end cuts its function short there.
+
+The run's first period has to get to its first wait before the code's pose is compared with the true one. Its function may take some milliseconds to say where the robot starts, and what the code thought before that is no estimate.
+
+**What isn't as on a Brain:**
+- Between two PROS calls the code runs at the time of the first. What it leaves in a plain variable can be read before its time by a task that has the processor meanwhile: an equal in its turn, or one of a higher priority (then the task is marked `approximate`). What it hands over with a mutex or a notification can't.
+- PROS's own tasks take no time. Its daemon runs every 2 ms, above all of the program's, and passes on readings and commands.
+- A PROS call costs what vexsim's stand-in for it does.
+- `join` on a task that has already ended returns at once. PROS's takes 20 ms.
+- Costs go by order. Where a run takes another turn than the recording did, a slice can get its neighbor's.
+
+Replays of a table are the same every time. No live timing is ever consulted in one.
 
 ## How simulated time works
 The robot code runs in its own process, in **lockstep** with the physics:
 - **By default, code takes no simulated time.** Only one task runs at a time. Simulated time stands still while a task runs, and moves on only once every task is blocked in `pros::delay`, `Task::delay_until`, a mutex or a notification wait. So a run is identical every time with the same seed, at any speed, console output included.
 - **Scheduling follows FreeRTOS.** The highest-priority ready task runs first. Among equal priorities, the one that became ready first goes first. A task that makes a higher-priority task ready (by giving a mutex, notifying it, or creating it) is switched out at once.
-- **Busy loops.** A task that keeps calling PROS functions without blocking is charged 1 ms of simulated time per 1000 calls, as a busy CPU would be. So `while (pros::millis() < t) {}` works. A loop that calls nothing at all (`while (true) {}`) can never advance time. It is stopped after 5 s of real time with the task's name (`--busy-timeout`; 0 turns this off, for example while paused in a debugger).
+- **Busy loops.** A task that keeps calling PROS functions without blocking is charged 1 ms of simulated time per 1000 calls, as a busy CPU would be. So `while (pros::millis() < t) {}` works, and so does the same loop around `pros::delay(0)`. (Other tasks run meanwhile, lower priorities included, unless [CPU time is charged](#charging).) A loop that calls nothing at all (`while (true) {}`) can never advance time. It is stopped after 5 s of real time with the task's name (`--busy-timeout`; 0 turns this off, for example while paused in a debugger).
 - **Crashes don't take the simulator down.** An invalid memory access, an uncaught exception or an `abort` ends the run with the task's name and its last console lines:
   ```
   error: robot code crashed in task 'User Autonomous (PROS)': segmentation fault (invalid memory access)
@@ -226,9 +260,9 @@ const char* kp = std::getenv("LATERAL_KP");  // the run's value, if it gives one
 The run bar's *Settings* then has them, each box showing the code's value; what is filled in becomes the run's `NAME=value` lines. vexsim keeps what a program said the last time it ran, and asks a program that hasn't run here yet: the app builds it and runs it until its `initialize()` is over, so the form is there before a first run. `vexsim run --headless --settings FILE` writes them as JSON (so does the form's *JSON*), and the Sweeps page offers them as the variables to vary. `VEXSIM_SETTINGS` is defined when the header has `vexsim::setting`, for code that builds with older ones too.
 
 ## Differences from the robot
-- **Compute time is free.** A long calculation takes no simulated time. On the robot it delays everything at its priority and below.
+- **Compute time is free, unless you charge it.** By default a long calculation takes no simulated time. On the robot it delays everything at its priority and below. [`--cpu charge`](#charging) replays what a recorded run's code took, estimated for a Brain.
 - **Integer sizes.** `int` is 4 bytes everywhere. On the V5 `long` and pointers are 4 bytes. On 64-bit Windows `long` is 4 bytes and pointers 8; on 64-bit Linux and macOS both are 8. Code that assumes `sizeof(long) == 4` or stores pointers in `int` needs fixing.
-- **Not modeled:** time slicing among equal-priority busy tasks (busy tasks are charged per call instead), mutex priority inheritance, and the slight delay before the IMU's calibrating flag appears (vexsim waits 5 ms, as PROS's `reset` does).
+- **Not modeled:** time slicing among equal-priority busy tasks (busy tasks are charged per call instead) and mutex priority inheritance, unless [CPU time is charged](#charging); and the slight delay before the IMU's calibrating flag appears (vexsim waits 5 ms, as PROS's `reset` does).
 - **Libraries that ship precompiled for the V5's ARM CPU won't link,** because they are machine code for another processor. LemLib is built from source instead; others, such as OkapiLib, aren't supported.
 - **newlib extras.** The V5's C library (newlib) has a few functions PC C libraries lack. vexsim provides the ones robot code and LemLib use (`infinity()`, `infinityf()`, and on Windows `isnanf()`, `isinff()`, `finitef()`). The V5's `<cmath>` also has `std::sqrtf`, `std::sinf` and the other float and long double functions, which libstdc++ before g++ 14 lacks; vexsim adds them.
 - **Wall-clock time isn't the robot's time.** `std::chrono` clocks (and `time()`) read your PC's clock, which has nothing to do with simulated time. Time things with `pros::millis()` or `pros::micros()`, which work the same on the robot.
