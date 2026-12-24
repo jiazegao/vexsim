@@ -18,21 +18,24 @@ Then the verdict, on the research's rules, B against A, all of which must hold:
 1. no new timeouts or crashes;
 2. final error: the mean difference's interval tops out at +0.15 in or less;
 3. final error's p95 is A's + 0.30 in or less;
-4. control error (the estimate to the target): the interval tops out at +0.15 in or less, where
+4. final heading error, where the task has a heading to end at: the interval tops out at +0.5
+   degrees or less, and the p95 is A's + 1 degree or less (the research has no rule for it: half
+   a degree is 0.2 in after the next 24 in);
+5. control error (the estimate to the target): the interval tops out at +0.15 in or less, where
    the two localize alike;
-5. success is down 5 points at most, with no significant loss (McNemar p < 0.05);
-6. completion time: the interval tops out at +0.10 s or less, unless B trades time for
+6. success is down 5 points at most, with no significant loss (McNemar p < 0.05);
+7. completion time: the interval tops out at +0.10 s or less, unless B trades time for
    accuracy (``trades_time``);
-7. localization error at the end: the interval tops out at +0.10 in or less, and no more
+8. localization error at the end: the interval tops out at +0.10 in or less, and no more
    trials are lost (an estimate more than 6 in off at some point);
-8. energy is 10% worse at most, and the motors' heat (their peak temperature above the
+9. energy is 10% worse at most, and the motors' heat (their peak temperature above the
    surroundings) 10% and 1 C worse at most.
 
-An improvement needs more, either of: final error's interval wholly below 0, and McNemar's p
-under 0.05 (more gained than lost) or 5 points more success; or, where the two localize alike,
-control error's interval wholly below 0 and its mean 0.15 in better, with the robot neither
-surely further off nor succeeding less often. A rule that fails for a wide interval, not for a B
-that's clearly worse, says so.
+An improvement needs more, either of: final error's interval (or final heading error's) wholly
+below 0, and McNemar's p under 0.05 (more gained than lost) or 5 points more success; or, where
+the two localize alike, control error's interval wholly below 0 and its mean 0.15 in better,
+with the robot neither surely further off nor succeeding less often. A rule that fails for a wide
+interval, not for a B that's clearly worse, says so.
 """
 
 from __future__ import annotations
@@ -51,16 +54,18 @@ import numpy as np
 from vexsim.bench.stats import Grid, change_p, fewest, half_width, rate_interval
 
 CONTROL = "control_error_in"
+HEADING = "final_heading_error_deg"
 ROBOT_CODE = "robot code"  # bench/trial.py's: the localizer of robot code, which has its own
 LOST_IN = 6.0  # an estimate further off than this, at some point, is lost
 HEAT_C = 1.0  # heat this much worse (as well as 10%) is worse: a degree is in the noise
 ERROR_IN = 0.15  # a final or control error this much worse is worse
+HEADING_DEG = 0.5  # and a final heading error this much
 LOCALIZATION_IN = 0.10  # and a localization error this much
 # (metric, how it reads, its unit): compared in this order where either side has numbers
 METRICS = (
     ("final_error_in", "final position error", "in"),
     ("control_error_in", "control error (the estimate to the target)", "in"),
-    ("final_heading_error_deg", "final heading error", "deg"),
+    (HEADING, "final heading error", "deg"),
     ("completion_time_s", "completion time", "s"),
     ("settle_time_s", "settle time", "s"),
     ("overshoot_in", "overshoot", "in"),
@@ -230,19 +235,19 @@ class Comparison:
 
     @property
     def improved(self) -> list[str]:
-        """What B is better in: "final error", when its interval is wholly below 0, with
-        McNemar's p under 0.05 (more gained than lost) or 5 points more success; "control
-        error", when its interval is and its mean is 0.15 in better, which localization noise can
-        hide from the other. But it can't hide the opposite: not if the robot surely ends further
-        off, or succeeds less often. Nothing, for a B that regresses."""
+        """What B is better in: "final error" or "final heading error", when its interval is
+        wholly below 0, with McNemar's p under 0.05 (more gained than lost) or 5 points more
+        success; "control error", when its interval is and its mean is 0.15 in better, which
+        localization noise can hide from the others. But it can't hide the opposite: not if the
+        robot surely ends further off, or succeeds less often. Nothing, for a B that regresses."""
         if self.regresses:
             return []
-        error, control, s = self.metric("final_error_in"), self.metric(CONTROL), self.success
+        control, s = self.metric(CONTROL), self.success
+        ends = [("final error", "final_error_in"), ("final heading error", HEADING)]
+        ends = [(what, self.metric(name)) for what, name in ends if self.metric(name) is not None]
         more = s.rate_b - s.rate_a >= 0.05 or (s.p < 0.05 and s.gained > s.lost)
-        found = []
-        if error is not None and error.high < 0 and more:
-            found.append("final error")
-        contradicted = (error is not None and error.low > 0) or s.lost > s.gained
+        found = [what for what, error in ends if error.high < 0 and more]
+        contradicted = any(error.low > 0 for _, error in ends) or s.lost > s.gained
         sure = control is not None and control.high < 0 and self.localize_alike
         if sure and control.diff <= -ERROR_IN and not contradicted:
             found.append("control error")
@@ -483,17 +488,24 @@ def _rules(c: Comparison, lost: tuple[int, int]) -> list[Rule]:
     late, crashed = c.timeouts[2], c.crashes[2]
     counted = f"{late} new" if not any(c.crashes) else f"{late} new timeouts, {crashed} new crashes"
     rules = [Rule("no new timeouts or crashes", late == crashed == 0, counted)]
-    error = get("final_error_in")
-    holds, detail = top(error, ERROR_IN, "in")
-    rules.append(Rule("final error up 0.15 in at most", holds, detail))
-    if error is not None and math.isfinite(error.p95_b):
-        rules.append(
-            Rule(
-                "final error's p95 up 0.30 in at most",
-                error.p95_change <= 0.30,
-                f"{error.p95_a:.2f} to {error.p95_b:.2f} in ({error.p95_change:+.2f})",
+    for name, what, limit, said, twice in (
+        ("final_error_in", "final error", ERROR_IN, "0.15 in", "0.30 in"),
+        (HEADING, "final heading error", HEADING_DEG, "0.5 deg", "1 deg"),
+    ):
+        error = get(name)
+        if name == HEADING and error is None:  # the task has no heading to end at
+            continue
+        unit = "in" if error is None else error.unit
+        holds, detail = top(error, limit, unit)
+        rules.append(Rule(f"{what} up {said} at most", holds, detail))
+        if error is not None and math.isfinite(error.p95_b):
+            rules.append(
+                Rule(
+                    f"{what}'s p95 up {twice} at most",
+                    error.p95_change <= 2 * limit,
+                    f"{error.p95_a:.2f} to {error.p95_b:.2f} {unit} ({error.p95_change:+.2f})",
+                )
             )
-        )
     if c.localize_alike:
         holds, detail = top(get(CONTROL), ERROR_IN, "in")
     else:

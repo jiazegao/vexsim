@@ -284,14 +284,15 @@ vexsim bench compare docs/benchmarks/s_curve_100 --a "tracking wheels + IMU / pu
 1. no new timeouts or crashes: trials the time limit cut off, whose controller gave up, or that stopped with an error;
 2. final error: the mean difference's interval tops out at +0.15 in or less;
 3. final error's p95 is A's + 0.30 in or less;
-4. control error: the interval tops out at +0.15 in or less, where the two localize alike;
-5. success is down 5 points at most, with no significant loss (McNemar p < 0.05);
-6. completion time: the interval tops out at +0.10 s or less, unless `--trades-time` says B trades time for accuracy;
-7. localization error at the end: the interval tops out at +0.10 in or less, and no more trials are lost (an estimate more than 6 in off at some point);
-8. energy is 10% worse at most, and the motors' heat (their peak above the surroundings) 10% and 1 °C worse at most.
+4. final heading error, for a turn or a pose: the interval tops out at +0.5° or less, and the p95 is A's + 1° or less;
+5. control error: the interval tops out at +0.15 in or less, where the two localize alike;
+6. success is down 5 points at most, with no significant loss (McNemar p < 0.05);
+7. completion time: the interval tops out at +0.10 s or less, unless `--trades-time` says B trades time for accuracy;
+8. localization error at the end: the interval tops out at +0.10 in or less, and no more trials are lost (an estimate more than 6 in off at some point);
+9. energy is 10% worse at most, and the motors' heat (their peak above the surroundings) 10% and 1 °C worse at most.
 
 It claims an improvement when, besides, one of these holds, and says which:
-- *final error:* its interval is wholly below 0, and McNemar's p is under 0.05 (more gained than lost) or success is up 5 points;
+- *final error* or *final heading error:* its interval is wholly below 0, and McNemar's p is under 0.05 (more gained than lost) or success is up 5 points;
 - *control error:* its interval is wholly below 0 and its mean at least 0.15 in better, where the two localize alike, and the robot neither surely ends further off nor succeeds less often.
 
 "Regression" means that B can't be cleared, not always that it's worse. A rule that fails only because its interval is wide says so (*too few trials to tell*): run more seeds.
@@ -309,7 +310,7 @@ A small grid's intervals are wide, since a few robots say little of the next one
 
 **In the app.** The *Bench* page's *Compare* (`vexsim ui`, [README section 7](../README.md#7-the-browser-app-vexsim-ui)) does the same for a benchmark run there or one in the folder (a `vexsim bench --out` folder, or `docs/benchmarks/s_curve_100`): A and B, each with its combination (B left as *A's benchmark*: two of A's; two benchmarks with no combination picked: each one they share), and *B trades time for accuracy* for `--trades-time`. It shows the same comparisons, notes, rules and verdict, or why the two don't pair, and *Download JSON* saves what `--json` writes.
 
-**How many seeds.** 100 seeds for development and 300 for a release; tune on seeds from 1000 up (`--first-seed 1000`) and check on 0–99. [PLAN.md section 20](../PLAN.md#20-motion-control-the-way-the-research-measures-it-phases-1824) has where these rules come from.
+**How many seeds.** 100 seeds for development and 300 for a release; tune on seeds from 1000 up (`--first-seed 1000`) and check on 0–99. [PLAN.md section 20](../PLAN.md#20-motion-control-the-way-the-research-measures-it-phases-1824) has where these rules come from, but for the heading's, which is ours: half a degree is 0.2 in after the next 24 in.
 
 ## Drivetrains
 The built-in Python controllers drive the `left` and `right` sides, so they work on differential drives and H-drives. To benchmark an X-drive or mecanum robot, use a PROS project controller (`kind: pros`), which drives whatever motors its code drives, or your own Python controller (`file.py:factory`).
