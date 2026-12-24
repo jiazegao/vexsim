@@ -14,6 +14,7 @@ import pytest
 
 from tests.conftest import ROOT
 from vexsim.algorithms.localization.base import Pose
+from vexsim.bridge import cpu as brain
 from vexsim.bridge.program import CppProgram
 from vexsim.config import load_field, load_robot
 from vexsim.mcllog import MclLog
@@ -272,13 +273,14 @@ def port_exe(build, selector_project):
 
 
 def _run(
-    executable, env, start=LEFT_START, *, seconds=None, seed=1, mode="autonomous", robot=ROBOT
-):
-    program = CppProgram(executable, env=env)
+    executable, env, start=LEFT_START, *, seconds=None, seed=1, mode="autonomous", robot=ROBOT,
+    limit_s=None, cpu=None,
+):  # fmt: skip
+    program = CppProgram(executable, env=env, cpu=cpu)
     sim = Simulation(load_robot(robot), program=program, field=load_field(FIELD), seed=seed,
                      start=Pose(*start), echo=None)  # fmt: skip
     try:
-        sim.start(mode)
+        sim.start(mode, autonomous_limit_s=limit_s)
         if seconds is None:
             assert sim.run_until_finished(30.0)
         else:
@@ -493,6 +495,27 @@ def test_a_seed_repeats_a_run_and_tracking_picks_the_localization(port_exe):
     odom = _run(port_exe, {"FBLIB_AUTON": "L_5P", "FBLIB_TRACKING": "odom"}, seconds=2.3)
     assert reset.reported_pose.x == pytest.approx(62, abs=1.0)  # where the front sensor put it
     assert odom.reported_pose.x == pytest.approx(57, abs=0.3)
+
+
+def test_a_match_is_charged_what_it_was_measured_to_cost(port_exe):
+    """Its mutexes, MCL, the change of period and the tasks that ends: measuring it changes
+    nothing, every task finds its costs, and a replay is the same each time."""
+
+    def match(cpu=None):
+        sim = _run(port_exe, {"FBLIB_AUTON": "L_5P"}, seconds=10.0, mode="match", limit_s=5.0,
+                   robot=MATCH_ROBOT, cpu=cpu)  # fmt: skip
+        return sim.recorder.rows, sim.program.cpu_report
+
+    (rows, _), (measured, profile) = match(), match({"mode": "measure"})
+    assert measured == rows
+    names = {task["name"] for task in profile["tasks"]}
+    assert {"User Autonomous (PROS)", "User Operator Control (PROS)"} <= names
+    assert any("MclTracking" in name for name in names)
+    request = brain.charge(profile)
+    (charged, report), again = match(request), match(request)
+    assert (charged, report) == again and charged != rows
+    assert report["changed"] == [] and report["total_pct"] > 1
+    assert not [task["name"] for task in report["tasks"] if task.get("missing_cost")]
 
 
 def test_a_log_replays_through_its_mcl(port_exe, left, tmp_path):

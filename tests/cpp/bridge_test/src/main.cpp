@@ -458,6 +458,8 @@ static void cpu_scenarios() {
 			pros::c::task_create([](void*) {}, nullptr, TASK_PRIORITY_DEFAULT, TASK_STACK_DEPTH_DEFAULT, nullptr);
 		}, TASK_PRIORITY_DEFAULT + 1, TASK_STACK_DEPTH_DEFAULT, "other");
 		pros::Task unnamed([] {});
+		vexsim_task_origin("[with F = <lambda()>]");  // one made as the program starts
+		pros::c::task_create([](void*) {}, nullptr, TASK_PRIORITY_DEFAULT, TASK_STACK_DEPTH_DEFAULT, "");
 	} else if (is("cpu_pose")) {  // autonomous() says where it starts
 		pros::Task odometry([] {
 			while (true) {

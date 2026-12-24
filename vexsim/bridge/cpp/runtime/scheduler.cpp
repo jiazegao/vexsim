@@ -718,12 +718,13 @@ extern "C" void vexsim_name_task(const char* label) {
 }
 
 // The next task is created for a function with this signature, and has no name to go by. GCC puts
-// the function that creates it there, for a lambda.
+// the function that creates it there, for a lambda ("<lambda()>" for one made outside any).
 extern "C" void vexsim_task_origin(const char* signature) {
 	const std::string text(signature);
 	const auto at = text.find("F = ");
 	S().origin.clear();
-	if (at != std::string::npos) S().origin = text.substr(at + 4, text.find('(', at + 4) - at - 4).substr(0, 96);
+	if (at == std::string::npos || text[at + 4] == '<') return;
+	S().origin = text.substr(at + 4, text.find('(', at + 4) - at - 4).substr(0, 96);
 }
 
 void sched_configure(std::uint32_t spin_calls_per_ms, std::uint32_t busy_timeout_ms) {

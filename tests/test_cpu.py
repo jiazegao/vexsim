@@ -406,7 +406,9 @@ def test_a_task_goes_by_the_function_that_creates_it(host_exe):
     """Creating it is a PROS call, which another task's may come before: that one had the name."""
     request = recording((INIT, [[3000, 2, 3000]]))
     _, _, profile = run(host_exe, "cpu_origin", request, until=20)
-    assert [t["name"] for t in profile["tasks"]] == [INIT, "other", "task 3", "cpu_scenarios"]
+    assert [t["name"] for t in profile["tasks"]] == [
+        INIT, "other", "task 3", "cpu_scenarios", "task 5",
+    ]  # fmt: skip
 
 
 def one_task(exe, calls, slices, until, **changes):
