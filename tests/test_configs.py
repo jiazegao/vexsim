@@ -305,6 +305,7 @@ def test_a_scenario_s_check_has_what_its_forms_show_and_offer(tmp_path):
     keys = [f"{group}.{name}" for group in PARAM_GROUPS for name in scalar_fields(group)]
     assert list(choices["params"]) == keys  # every number a robot's overrides set
     assert choices["params"]["wheel.omni.lateral_mu"] > 0  # the model's own
+    assert choices["params"]["thermal.initial_c"] == 25  # the room's: a range to vary starts there
     assert choices["robot_path"] == "robots/full_omni_6m.yaml" and choices["field_path"] is None
     assert choices["robot"] == {
         "localizers": ["drive encoders", "drive encoders + IMU", "tracking wheels + IMU"],

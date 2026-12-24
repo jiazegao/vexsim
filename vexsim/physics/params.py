@@ -103,7 +103,7 @@ def _notes(cls: type) -> dict[str, str]:
                 continue
             if above:
                 blocks.append(" ".join(above))
-            found = re.match(r"(\w+)\s*:\s*[\w.\[\], ]+=\s*[^#]*?(?:#\s*(.*))?$", text)
+            found = re.match(r"(\w+)\s*:\s*[\w.\[\], |]+=\s*[^#]*?(?:#\s*(.*))?$", text)
             if found:
                 name, inline = found.group(1), found.group(2)
                 naming = re.compile(rf"\b{re.escape(name)}\b", re.IGNORECASE)
@@ -122,7 +122,9 @@ def override_catalog() -> list[OverrideParam]:
         choices = choice_fields(group)
         for name in [*scalar_fields(group), *choices]:
             value = getattr(defaults, name)
-            if isinstance(value, float) and not math.isfinite(value):
+            if value is None:  # initial_c: a motor starts at the room's temperature
+                value = defaults.ambient_c
+            elif isinstance(value, float) and not math.isfinite(value):
                 value = None
             words, about = choices.get(name, ()), notes.get(name, "")
             if group == "motor_5_5w" and name in FIRMWARE:

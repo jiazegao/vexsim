@@ -22,7 +22,9 @@ DERATE_FACTORS = (1.0, 0.5, 0.25, 0.125, 0.0)
 @dataclass(frozen=True)
 class ThermalSpec:
     ambient_c: float = 25.0
-    initial_c: float | None = None  # starting winding and housing temperature, else ambient
+    # A motor's temperature at the start, winding and housing: unless it's set, the room's
+    # temperature, ambient_c
+    initial_c: float | None = None
     winding_heat_capacity_j_per_k: float = 12.0
     housing_heat_capacity_j_per_k: float = 50.0
     winding_to_housing_k_per_w: float = 1.5
