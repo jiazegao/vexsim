@@ -16,8 +16,14 @@ import numpy as np
 
 from vexsim.algorithms.control.paths import spline
 from vexsim.bench.metrics import target_of
-from vexsim.bench.runner import SUMMARY_METRICS, BenchResult, robot_spread
-from vexsim.bench.trial import run_trial
+from vexsim.bench.runner import (
+    SUMMARY_METRICS,
+    BenchResult,
+    crash_notes,
+    robot_spread,
+    trial_name,
+)
+from vexsim.bench.trial import describe_error, run_trial
 
 # Reference palette (dataviz skill): categorical slots in fixed order, light surface.
 SERIES = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300", "#6250d6", "#e34948"]
@@ -45,8 +51,15 @@ def write_csv(path: Path, rows: list[dict]) -> Path:
         writer = csv.DictWriter(f, fieldnames=keys)
         writer.writeheader()
         for r in rows:
-            writer.writerow({k: (f"{v:.4f}" if isinstance(v, float) else v) for k, v in r.items()})
+            writer.writerow({k: _cell(k, v) for k, v in r.items()})
     return path
+
+
+def _cell(column: str, value):
+    """Numbers to 4 decimals, but a parameter's to 9 digits, however small it is."""
+    if not isinstance(value, float):
+        return value
+    return f"{value:.9g}" if column.startswith("param:") else f"{value:.4f}"
 
 
 def _flat_summary(result: BenchResult) -> list[dict]:
@@ -56,6 +69,7 @@ def _flat_summary(result: BenchResult) -> list[dict]:
             k: entry[k]
             for k in ("localizer", "controller", "trials", "success_rate", "timeouts", "gave_up")
         }
+        row["crashed"] = entry["crashed"]
         for key in (
             "moving",
             "lost",
@@ -97,6 +111,33 @@ def _legend_below(ax) -> None:
     )  # fmt: skip
 
 
+def _panels(result: BenchResult, height: float) -> tuple:
+    """A figure for a chart of every combination, and for each of its panels, one under another
+    on one scale, the combinations to draw in it with their colors: no more than there are
+    colors, since two that shared one couldn't be told apart."""
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    combos, most = result.combos(), len(SERIES)
+    parts = [combos[at : at + most] for at in range(0, len(combos), most)]
+    fig, axes = plt.subplots(
+        len(parts), 1, figsize=(7.2, height * len(parts)), facecolor=SURFACE,
+        squeeze=False, sharex=True, sharey=True,
+    )  # fmt: skip
+    panels = []
+    for ax, part in zip(axes.flat, parts, strict=True):
+        _style(ax)
+        ax.tick_params(labelbottom=True)
+        if len(parts) > 1:
+            first, last = combos.index(part[0]) + 1, combos.index(part[-1]) + 1
+            which = f"combination {first}" if first == last else f"combinations {first} to {last}"
+            ax.set_title(f"{which} of {len(combos)}", color=TEXT_SECONDARY, fontsize=9, loc="left")
+        panels.append((ax, list(zip(part, SERIES, strict=False))))
+    return fig, panels
+
+
 def _png(fig) -> bytes:
     buffer = io.BytesIO()
     fig.savefig(buffer, format="png", dpi=120, facecolor=SURFACE)
@@ -109,60 +150,51 @@ def _png(fig) -> bytes:
 def _ecdf_chart(
     result: BenchResult, key: str, label: str, threshold: float | None = None
 ) -> bytes | None:
-    import matplotlib
-
-    matplotlib.use("Agg")
-    import matplotlib.pyplot as plt
-
-    fig, ax = plt.subplots(figsize=(7.2, 4.2), facecolor=SURFACE)
-    _style(ax)
-    drawn = False
-    for (loc, ctrl), color in zip(result.combos(), SERIES, strict=False):
-        values = np.sort([r[key] for r in result.rows_for(loc, ctrl)])
-        values = values[~np.isnan(values)]
-        if len(values) == 0:
-            continue
-        drawn = True
-        ys = np.arange(1, len(values) + 1) / len(values)
-        ax.step(values, ys, where="post", color=color, linewidth=2, label=f"{loc} / {ctrl}")
-    if not drawn:
-        plt.close(fig)
+    if all(np.isnan(r[key]) for r in result.rows):
         return None
-    if threshold is not None:
-        ax.axvline(threshold, color=TEXT_SECONDARY, linewidth=1, linestyle=(0, (4, 3)))
-        ax.annotate("tolerance", xy=(threshold, 0.02), xytext=(4, 0), textcoords="offset points",
-                    color=TEXT_SECONDARY, fontsize=8)  # fmt: skip
-    ax.set_xlabel(label, color=TEXT_SECONDARY)
-    ax.set_ylabel("share of trials at or below", color=TEXT_SECONDARY)
-    ax.set_ylim(0, 1.02)
-    _legend_below(ax)
+    fig, panels = _panels(result, 4.2)
+    for ax, combos in panels:
+        for (loc, ctrl), color in combos:
+            rows = result.rows_for(loc, ctrl)
+            values = np.sort([r[key] for r in rows])
+            values = values[~np.isnan(values)]
+            if len(values) == 0:
+                ax.plot([], [], color=color, linewidth=2, label=f"{loc} / {ctrl} (no numbers)")
+                continue
+            ys = np.arange(1, len(values) + 1) / len(rows)  # (one that crashed never got there)
+            ax.step(values, ys, where="post", color=color, linewidth=2, label=f"{loc} / {ctrl}")
+        if threshold is not None:
+            ax.axvline(threshold, color=TEXT_SECONDARY, linewidth=1, linestyle=(0, (4, 3)))
+            ax.annotate("tolerance", xy=(threshold, 0.02), xytext=(4, 0),
+                        textcoords="offset points", color=TEXT_SECONDARY, fontsize=8)  # fmt: skip
+        ax.set_xlabel(label, color=TEXT_SECONDARY)
+        ax.set_ylabel("share of trials at or below", color=TEXT_SECONDARY)
+        ax.set_ylim(0, 1.02)
+        _legend_below(ax)
     fig.tight_layout()
     return _png(fig)
 
 
 def _scatter_chart(result: BenchResult) -> bytes:
-    import matplotlib
-
-    matplotlib.use("Agg")
-    import matplotlib.pyplot as plt
-
-    fig, ax = plt.subplots(figsize=(7.2, 4.4), facecolor=SURFACE)
-    _style(ax)
-    for (loc, ctrl), color in zip(result.combos(), SERIES, strict=False):
-        rows = result.rows_for(loc, ctrl)
-        ax.scatter(
-            [r["loc_error_final_in"] for r in rows],
-            [r["final_error_in"] for r in rows],
-            s=14, color=color, alpha=0.75, edgecolors=SURFACE, linewidths=0.5,
-            label=f"{loc} / {ctrl}",
-        )  # fmt: skip
-    lim = max(ax.get_xlim()[1], ax.get_ylim()[1])
-    ax.plot([0, lim], [0, lim], color=TEXT_SECONDARY, linewidth=1, linestyle=(0, (4, 3)))
-    ax.annotate("final error = localization error", xy=(lim * 0.55, lim * 0.55), xytext=(6, -12),
-                textcoords="offset points", color=TEXT_SECONDARY, fontsize=8)  # fmt: skip
-    ax.set_xlabel("localization error at end (in)", color=TEXT_SECONDARY)
-    ax.set_ylabel("final position error (in)", color=TEXT_SECONDARY)
-    _legend_below(ax)
+    fig, panels = _panels(result, 4.4)
+    for ax, combos in panels:
+        for (loc, ctrl), color in combos:
+            rows = result.rows_for(loc, ctrl)
+            ax.scatter(
+                [r["loc_error_final_in"] for r in rows],
+                [r["final_error_in"] for r in rows],
+                s=14, color=color, alpha=0.75, edgecolors=SURFACE, linewidths=0.5,
+                label=f"{loc} / {ctrl}",
+            )  # fmt: skip
+    lim = max(ax.get_xlim()[1], ax.get_ylim()[1])  # (the panels share theirs)
+    for ax, _ in panels:
+        ax.plot([0, lim], [0, lim], color=TEXT_SECONDARY, linewidth=1, linestyle=(0, (4, 3)))
+        ax.annotate("final error = localization error", xy=(lim * 0.55, lim * 0.55),
+                    xytext=(6, -12), textcoords="offset points",
+                    color=TEXT_SECONDARY, fontsize=8)  # fmt: skip
+        ax.set_xlabel("localization error at end (in)", color=TEXT_SECONDARY)
+        ax.set_ylabel("final position error (in)", color=TEXT_SECONDARY)
+        _legend_below(ax)
     fig.tight_layout()
     return _png(fig)
 
@@ -173,7 +205,7 @@ def _worst_case_chart(result: BenchResult, trials: dict) -> bytes:
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
-    combos = result.combos()
+    combos = list(trials)
     cols = min(len(combos), 2)
     rows = math.ceil(len(combos) / cols)
     fig, axes = plt.subplots(
@@ -224,6 +256,9 @@ def write_settings(path: Path, result: BenchResult) -> Path:
     """bench.json: how the trials beside it were run (the scenario, seeds, assumptions), a
     setting a line."""
     settings = {**result.settings(), "scenario_path": _display(result.scenario_path)}
+    for used in ("robot", "field"):
+        if settings[used]:
+            settings[used] = {**settings[used], "path": _display(settings[used]["path"])}
     lines = [f"  {json.dumps(key)}: {json.dumps(value)}" for key, value in settings.items()]
     path.write_text("{\n" + ",\n".join(lines) + "\n}\n", encoding="utf-8")
     return path
@@ -233,10 +268,7 @@ def write_report(result: BenchResult, out_dir: str | Path, *, worst_cases: bool 
     """Write trials.csv, summary.csv, worst-case telemetry, charts/*.png and report.html."""
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
-    if result.cpu_trials:
-        from vexsim.bridge.cpu import write_trials
-
-        result.cpu_summary = write_trials(out, result.cpu_trials, **result.cpu_limits)
+    result.write_cpu(out)
     write_csv(out / "trials.csv", result.rows)
     spread = robot_spread(result.rows, result.combos())
     if spread:
@@ -267,13 +299,15 @@ def write_report(result: BenchResult, out_dir: str | Path, *, worst_cases: bool 
             )
             for (loc, ctrl), trial in trials.items()
         ]
-        charts.append(("Worst case of each combination", _worst_case_chart(result, trials)))
+        if trials:
+            charts.append(("Worst case of each combination", _worst_case_chart(result, trials)))
         robot = _display(result.loaded.path(s.robot))
         items = "".join(
             f"<li><b>{html.escape(loc)} / {html.escape(ctrl)}</b>: seed {seed}. "
             f"<code>vexsim replay {html.escape(robot)} {html.escape(_display(out / name))}</code></li>"
             for loc, ctrl, seed, name in replays
         )
+        items += "".join(f"<li>{html.escape(note)}</li>" for note in rerun_notes(result))
         worst_html = f"<h2>Worst cases</h2><p>Re-run with full telemetry (runs are deterministic):</p><ul>{items}</ul>"
 
     chart_dir = out / "charts"
@@ -292,30 +326,48 @@ def worst_case_name(localizer: str, controller: str) -> str:
 
 def write_worst_cases(result: BenchResult, out: Path) -> dict:
     """Re-run each combination's worst trial with full telemetry (runs are deterministic)
-    and write its log; returns the trials by (localizer, controller)."""
+    and write its log; returns the trials by (localizer, controller): none for a combination
+    whose every trial crashed, or whose worst one crashes now, as code that doesn't depend on its
+    seed alone can (``result.rerun_errors``)."""
     trials = {}
     controllers = {c.name: c for c in result.loaded.controllers}
     for loc, ctrl in result.combos():
         row = result.worst(loc, ctrl)
-        trial = run_trial(
-            result.loaded,
-            row.get("run_seed", row["seed"]),
-            loc,
-            controllers[ctrl],
-            robot_seed=row.get("robot_seed"),
-            record=True,
-            executable=result.executables.get(ctrl),
-        )
+        if row is None:
+            continue
+        try:
+            trial = run_trial(
+                result.loaded,
+                row.get("run_seed", row["seed"]),
+                loc,
+                controllers[ctrl],
+                robot_seed=row.get("robot_seed"),
+                record=True,
+                executable=result.executables.get(ctrl),
+            )
+        except KeyboardInterrupt:
+            raise
+        except BaseException as exc:
+            result.rerun_errors[(loc, ctrl)] = f"{trial_name(row)}: {describe_error(exc)}"
+            continue
         trials[(loc, ctrl)] = trial
         trial.telemetry.recorder.write_csv(out / worst_case_name(loc, ctrl))
     return trials
 
 
-def ending_notes(summary: list[dict]) -> list[str]:
-    """What stands out in how the trials ended (phase 19.2), a line for each kind: the
-    combinations whose controller reported done while the robot still moved, whose estimate
-    lost the robot, or that left the robot touching a wall; and, where the robot code
-    reports its motions, its own words for how they ended."""
+def rerun_notes(result: BenchResult) -> list[str]:
+    """The worst cases there's no telemetry of, since they didn't run again."""
+    return [
+        f"the worst trial of {loc} / {ctrl} didn't run again: {why.splitlines()[0]}"
+        for (loc, ctrl), why in result.rerun_errors.items()
+    ]
+
+
+def ending_notes(summary: list[dict], rows: list[dict]) -> list[str]:
+    """What stands out in how the trials ended (phase 19.2), a line for each kind: the trials
+    that stopped with an error; the combinations whose controller reported done while the robot
+    still moved, whose estimate lost the robot, or that left the robot touching a wall; and,
+    where the robot code reports its motions, its own words for how they ended."""
 
     def which(key: str) -> str:
         found = [
@@ -325,7 +377,7 @@ def ending_notes(summary: list[dict]) -> list[str]:
         ]
         return "; ".join(found)
 
-    notes = []
+    notes = [f"stopped with an error: {note}" for note in crash_notes(rows)]
     for key, what in (
         ("moving", "reported done while the robot still moved (over 2 in/s or 10 deg/s)"),
         ("lost", "the estimate was over 6 in off at some point"),
@@ -366,6 +418,7 @@ def _wall_contacts(entry: dict) -> str:
 def _html(result: BenchResult, charts: list[tuple[str, bytes | None]], worst_html: str) -> str:
     s = result.loaded.scenario
     summary = result.summary()
+    any_crashed = any(e["crashed"] for e in summary)  # (the column is there only then)
     columns = [
         ("success", lambda e: f"{e['success_rate'] * 100:.0f}%"),
         ("final error mean / p95 (in)", lambda e: _pair(e, "final_error_in")),
@@ -387,6 +440,7 @@ def _html(result: BenchResult, charts: list[tuple[str, bytes | None]], worst_htm
         ("wall contacts mean", _wall_contacts),
         ("timeouts", lambda e: str(e["timeouts"])),
         ("gave up", lambda e: str(e["gave_up"])),
+        ("crashed", lambda e: str(e["crashed"]) if any_crashed else "&ndash;"),
     ]
     columns = [(c, fn) for c, fn in columns if any(fn(e) != "&ndash;" for e in summary)]
     head = "".join(f"<th>{html.escape(c)}</th>" for c, _ in columns)
@@ -396,7 +450,7 @@ def _html(result: BenchResult, charts: list[tuple[str, bytes | None]], worst_htm
         + "</tr>"
         for e in summary
     )
-    notes = ending_notes(summary)
+    notes = ending_notes(summary, result.rows)
     endings = ""
     if notes:
         items = "".join(f"<li>{html.escape(note)}</li>" for note in notes)

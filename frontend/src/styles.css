@@ -1065,6 +1065,10 @@ section.console {
   padding-left: 18px;
 }
 
+.job .problem {
+  white-space: pre-line; /* an error of several lines: a compiler's, or a trial's of each kind */
+}
+
 .badge {
   display: inline-block;
   margin-right: 6px;

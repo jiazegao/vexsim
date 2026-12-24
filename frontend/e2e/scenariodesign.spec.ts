@@ -157,7 +157,7 @@ test("a scenario's Design view writes its forms into the YAML beside them, which
 
   // a vexsim_motions controller's options are checked as vexsim bench checks them, at their line
   await put(editor.getByTestId("controller-2-option-odometry-value"), "tracking");
-  await expect(line(editor, "{name: RAMSETE on drive encoders, kind: vexsim_motions, options: {odometry: tracking}}")).toHaveCount(1);
+  await expect(line(editor, "{name: LTV on drive encoders, kind: vexsim_motions, options: {odometry: tracking}}")).toHaveCount(1);
   await expect(editor.getByTestId("controller-2")).toContainText("odometry must be one of tracking_wheels, drive, got 'tracking'");
   await expect(state).toHaveText("1 error, 0 warnings · unsaved changes");
   await put(editor.getByTestId("controller-2-option-odometry-value"), "tracking_wheels");
@@ -170,8 +170,8 @@ test("a scenario's Design view writes its forms into the YAML beside them, which
   await expect(line(editor, /^ {2}x: 70$/)).toHaveCount(1); // the path's end
   await expect(line(editor, /^ {2}y: 10$/)).toHaveCount(1);
   await expect(line(editor, /^ {2}heading: 17\.8$/)).toHaveCount(1); // facing the way there from the start
-  await expect(notice).toHaveText("pure pursuit, RAMSETE, RAMSETE on drive encoders and textbook RAMSETE (Python) can't do a move_to_pose task: give each a kind that can (boomerang), or your own.");
-  await expect(state).toHaveText("4 errors, 0 warnings · unsaved changes");
+  await expect(notice).toHaveText("pure pursuit, LTV, LTV on drive encoders, RAMSETE and textbook RAMSETE (Python) can't do a move_to_pose task: give each a kind that can (boomerang), or your own.");
+  await expect(state).toHaveText("5 errors, 0 warnings · unsaved changes");
   await expect(editor.getByTestId("controller-1-kind").locator("option:checked")).toHaveText("vexsim_motions: not one a move_to_pose task has");
   await expect(editor.getByTestId("controller-1")).toContainText("'vexsim_motions' can't do a move_to_pose task");
   await put(editor.getByTestId("task-heading"), "90");
@@ -180,7 +180,7 @@ test("a scenario's Design view writes its forms into the YAML beside them, which
   await expect(line(editor, /^ {2}heading_tolerance_deg: 4$/)).toHaveCount(1);
   await editor.getByTestId("controller-0-kind").selectOption("boomerang");
   await expect(line(editor, "- {name: pure pursuit, kind: boomerang}")).toHaveCount(1);
-  await expect(state).toHaveText("3 errors, 0 warnings · unsaved changes");
+  await expect(state).toHaveText("4 errors, 0 warnings · unsaved changes");
   await editor.getByTestId("task-type").selectOption("move_to_point");
   await expect(line(editor, /^ {2}heading/)).toHaveCount(0);
   const forwards = editor.getByTestId("task-forwards"); // (as the YAML says: it changes once that's written)

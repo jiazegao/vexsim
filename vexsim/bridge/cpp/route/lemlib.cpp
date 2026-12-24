@@ -51,39 +51,36 @@ lemlib::DriveSide side(const std::string& word) {
 	return word == "right" ? lemlib::DriveSide::RIGHT : lemlib::DriveSide::LEFT;
 }
 
+// The options of vexsim's own motions. A project's own copy of the library may be from before
+// one of them: a route that gives it doesn't run (the route's check says so first, in the
+// same words: app/routes.py).
+#define TRACKING_OPTION(key, field)                                                                                   \
+	if constexpr (requires { p.field; }) set(s, key, p.field);                                                        \
+	else if (s.option(key)) return "the project's copy of vexsim's motion library has no " key
+
 template <typename Params>
 const char* tracking(const Step& s, Params& p, vexsim::Motions& motions) {
-	set(s, "forwards", p.forwards);
-	set(s, "max_velocity", p.maxVelocity);
-	set(s, "max_accel", p.maxAccel);
-#ifdef VEXSIM_HAS_PROFILE_OPTIONS
-	set(s, "max_lateral_accel", p.maxLateralAccel);
-	set(s, "max_volts", p.maxVolts);
-	set(s, "start_velocity", p.startVelocity);
-	set(s, "end_velocity", p.endVelocity);
-	set(s, "c2", p.c2);
-	set(s, "ltv", p.ltv);
-#else
-	if (s.option("max_lateral_accel") || s.option("max_volts") || s.option("start_velocity") ||
-	    s.option("end_velocity") || s.option("c2") || s.option("ltv"))
-		return "update the project's vexsim motions library to use these profile options";
-#endif
+	TRACKING_OPTION("forwards", forwards);
+	TRACKING_OPTION("max_velocity", maxVelocity);
+	TRACKING_OPTION("max_accel", maxAccel);
+	TRACKING_OPTION("end_heading", endHeading);
+	TRACKING_OPTION("b_bar", bBar);
+	TRACKING_OPTION("zeta", zeta);
+	TRACKING_OPTION("settle", settle);
+	TRACKING_OPTION("time_scaling", timeScaling);
+	TRACKING_OPTION("max_lateral_accel", maxLateralAccel);
+	TRACKING_OPTION("max_volts", maxVolts);
+	TRACKING_OPTION("start_velocity", startVelocity);
+	TRACKING_OPTION("end_velocity", endVelocity);
+	TRACKING_OPTION("c2", c2);
+	TRACKING_OPTION("ltv", ltv);
 #ifdef VEXSIM_HAS_MOTION_RESULTS
-	set(s, "b_bar", p.bBar);
-	set(s, "zeta", p.zeta);
-	set(s, "settle", p.settle);
-	set(s, "time_scaling", p.timeScaling);
 	// An async call copies this callback. Keep the original step number even if another
 	// motion has since been queued, or its caller has already returned.
 	motions.onEnd = [number = s.number](const vexsim::MotionResult& result) {
 		note("step %d motion ends %s %.6f %.6f %u %.6f", number, result.name(), result.errorIn,
 		     result.exitSpeedInS, static_cast<unsigned>(result.durationMs), result.maxLagIn);
 	};
-#else
-	// An export never overwrites a project's own library. Existing routes still use
-	// its original behaviour, but don't silently ignore options that it can't honour.
-	if (s.option("b_bar") || s.option("zeta") || s.option("settle") || s.option("time_scaling"))
-		return "update the project's vexsim motions library to use these tracking options";
 #endif
 	return nullptr;
 }
@@ -143,7 +140,6 @@ const char* run_step(const Step& s, lemlib::Chassis& c, vexsim::Motions& motions
 	} else if (s.kind == "ramsete") {
 		vexsim::PathParams p;
 		if (const char* why = tracking(s, p, motions)) return why;
-		set(s, "end_heading", p.endHeading);
 		if (s.words.size() < 3) return "no points to go through";
 		std::vector<vexsim::Waypoint> points;
 		for (std::size_t k = 0; k + 2 < s.words.size(); k += 2) points.push_back({s.number_at(k), s.number_at(k + 1)});

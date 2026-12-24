@@ -28,6 +28,7 @@ export interface Limits {
   maxLateralAccel: number;
   trackWidth: number;
   maxVolts?: number;
+  maxDrop?: number; // volts over the motors' back EMF (they drive the current)
   kS?: number;
   kV?: number;
   kA?: number;
@@ -39,6 +40,11 @@ export interface Limits {
 
 const PI = 3.14159265358979323846;
 const STEP = 0.25; // inches between the samples a path is timed at
+export const MERGE = 0.5; // inches: a point nearer than this to the one before is the same point
+export const MERGE_START = 1.5; // ...and one nearer than this to where the robot stands: it's there
+const MOST_STATES = 6000; // a minute's: a longer plan has them further apart
+const SAME_TIME = 1e-9; // s: a state this near the end is the end, however the last bit rounds
+const TURNING = 0.15; // rad/s: turning faster than this, the scrub is all there
 
 interface Sample {
   s: number;
@@ -85,26 +91,32 @@ function profile(path: readonly Sample[], forwards: boolean, speed: number, limi
     if (bend > 1e-9) cap = Math.min(cap, Math.sqrt(limits.maxLateralAccel / bend));
     v[j] = cap;
   }
-  const budget = (limits.maxVolts ?? 10.5) - (limits.kS ?? 0) - (limits.kT ?? 0);
+  const kS = limits.kS ?? 0, kT = limits.kT ?? 0;
+  const budget = (limits.maxVolts ?? 10.5) - kS - kT;
   if (!(budget > 0)) throw new RangeError("maxVolts must exceed kS + kT");
   const half = limits.trackWidth / 2;
   const ka = limits.kA ?? 0;
-  // Solve for the larger endpoint speed with both wheels inside the budget.
+  // Solve for the larger endpoint speed with both wheels inside both budgets: their volts, and
+  // those of them over the back EMF. Friction takes its share of the second too, scrub only in a
+  // bend. A drive that scrubs hard always keeps a volt to go with.
   function reach(j: number, u?: number): number {
     const p = path[j - 1], q = path[j];
     const ds = q.s - p.s;
     if (ds <= 1e-12) return u ?? Infinity;
-    const g = 1 + half * Math.max(Math.abs(p.curvature), Math.abs(q.curvature));
+    const bend = Math.max(Math.abs(p.curvature), Math.abs(q.curvature)), g = 1 + half * bend;
     let a = (ka * half * Math.abs(q.curvature - p.curvature)) / ds;
     const b = (limits.kV ?? 0) * g;
-    let c = budget, cap = Infinity;
+    const scrub = kT * Math.tanh((bend * Math.max(v[j - 1], v[j])) / TURNING);
+    let c = budget, d = Math.max(1, (limits.maxDrop ?? 5) - kS - scrub), cap = Infinity;
     if (u !== undefined) {
       const r = (ka * g) / (2 * ds);
       a += r;
       c += r * u * u;
+      d += r * u * u;
       cap = Math.sqrt(u * u + 2 * limits.maxAccel * ds);
     }
     if (a > 0 || b > 0) cap = Math.min(cap, (2 * c) / (b + Math.sqrt(b * b + 4 * a * c)));
+    if (a > 0) cap = Math.min(cap, Math.sqrt(d / a));
     return cap;
   }
   v[0] = Math.min(v[0], Math.max(0, limits.startVelocity ?? 0));
@@ -124,10 +136,11 @@ function profile(path: readonly Sample[], forwards: boolean, speed: number, limi
   }
   const states: State[] = [];
   const end = t[n - 1];
+  dt = Math.max(dt, end / MOST_STATES);
   let j = 1; // the samples j - 1 and j bracket the time
   for (let k = 0; ; k++) {
-    const time = Math.min(k * dt, end);
-    while (j < n - 1 && t[j] < time) j++;
+    const time = k * dt > end - SAME_TIME ? end : k * dt;
+    while (j < n - 1 && t[j] < time + SAME_TIME) j++; // (at a sample, what comes after it)
     const tau = time - t[j - 1];
     let s = path[j - 1].s + v[j - 1] * tau + 0.5 * accel[j] * tau * tau;
     s = Math.max(path[j - 1].s, Math.min(path[j].s, s));
@@ -180,15 +193,40 @@ export function planArc(x: number, y: number, heading: number, radius: number, t
 /** A smooth path from (x, y), facing `heading`, through `points`: it sets off the way the
  * robot faces (backwards: the way it faces away from), bends through each point as a
  * Catmull-Rom curve does, and ends facing `endHeading` (the robot's, radians) or, if null,
- * the way the last stretch goes. At most `speed` in/s. */
+ * the way the last stretch goes. At most `speed` in/s.
+ *
+ * Points that all but coincide are one point (`merged`): a curve between two of them would be a
+ * tight little loop, driven at a crawl. The path always ends at its last point. */
 export function planPath(x: number, y: number, heading: number, points: readonly (readonly [number, number])[], forwards: boolean, endHeading: number | null, speed: number, limits: Limits, dt = 0.01): State[] {
-  return profile(pathSamples(x, y, heading, points, forwards, endHeading, limits.c2), forwards, speed, limits, dt);
+  const kept = merged(x, y, points);
+  if (points.length && !kept.length) {
+    // nowhere to go but the last fraction of an inch: no curve for that
+    const [tx, ty] = points[points.length - 1];
+    return [{ ...still(), x: tx, y: ty, heading: endHeading ?? heading }];
+  }
+  return profile(pathSamples(x, y, heading, kept, forwards, endHeading, limits.c2), forwards, speed, limits, dt);
+}
+
+/** The points a path from (x, y) goes through: those that aren't as good as at the one before
+ * (MERGE) or, at the start, where the robot stands already (MERGE_START). Its last point always
+ * counts: the ones just before it go instead. None are left if that's as good as where the robot
+ * stands. */
+export function merged(x: number, y: number, points: readonly (readonly [number, number])[]): (readonly [number, number])[] {
+  const q: (readonly [number, number])[] = [[x, y]];
+  const apart = (p: readonly [number, number]) => distance(q[q.length - 1][0], q[q.length - 1][1], p[0], p[1]);
+  for (const p of points.slice(0, -1)) if (apart(p) >= (q.length < 2 ? MERGE_START : MERGE)) q.push(p);
+  if (points.length) {
+    const target = points[points.length - 1];
+    while (q.length > 1 && apart(target) < MERGE) q.pop();
+    if (apart(target) >= MERGE) q.push(target);
+  }
+  return q.slice(1);
 }
 
 /** The same path (driven forwards) as the points it goes through, about a quarter inch
  * apart, each with the way the path goes there (radians counter-clockwise from +x): what a
  * path that's followed as it's drawn is, whatever speed it's driven at (the curve FBLib's
- * pathThrough makes for moveThrough). */
+ * pathThrough makes for moveThrough, so it goes through every point, near the last one or not). */
 export function pathPoints(x: number, y: number, heading: number, points: readonly (readonly [number, number])[], endHeading: number | null): { x: number; y: number; heading: number; s: number }[] {
   return pathSamples(x, y, heading, points, true, endHeading).map(({ x, y, heading, s }) => ({ x, y, heading, s }));
 }
@@ -213,12 +251,22 @@ function pathSamples(x: number, y: number, heading: number, points: readonly (re
     const end = endHeading + (forwards ? 0 : PI);
     tangent.push([Math.cos(end) * last, Math.sin(end) * last]);
   }
+  let length = new Array<number>(m).fill(1); // what each piece's tangents are per: C²'s are per inch
   if (c2) {
-    // Clamped cubic spline, solve for interior tangents.
+    // Clamped cubic spline over the straight distance between its points (over their number, a
+    // short piece between long ones would loop): solve for the interior tangents.
+    length = length.map((_, i) => distance(q[i][0], q[i][1], q[i + 1][0], q[i + 1][1]));
+    for (const j of [0, 1]) {
+      tangent[0][j] /= length[0];
+      tangent[m][j] /= length[m - 1];
+    }
     const upper = new Array<number>(m).fill(0);
     for (let i = 1; i < m; ++i) {
-      upper[i] = 1 / (4 - upper[i - 1]);
-      for (const j of [0, 1]) tangent[i][j] = (3 * (q[i + 1][j] - q[i - 1][j]) - tangent[i - 1][j]) * upper[i];
+      const before = length[i - 1], after = length[i];
+      const scale = 1 / (2 * (before + after) - after * upper[i - 1]);
+      upper[i] = before * scale;
+      for (const j of [0, 1])
+        tangent[i][j] = (3 * ((after / before) * (q[i][j] - q[i - 1][j]) + (before / after) * (q[i + 1][j] - q[i][j])) - after * tangent[i - 1][j]) * scale;
     }
     for (let i = m - 1; i > 0; --i) {
       for (const j of [0, 1]) tangent[i][j] -= upper[i] * tangent[i + 1][j];
@@ -230,8 +278,8 @@ function pathSamples(x: number, y: number, heading: number, points: readonly (re
   for (let i = 0; i < m; i++) {
     const [p0x, p0y] = q[i];
     const [p1x, p1y] = q[i + 1];
-    const [m0x, m0y] = tangent[i];
-    const [m1x, m1y] = tangent[i + 1];
+    const [m0x, m0y] = tangent[i].map((v) => v * length[i]);
+    const [m1x, m1y] = tangent[i + 1].map((v) => v * length[i]);
     const count = Math.max(4, Math.ceil(distance(p0x, p0y, p1x, p1y) / STEP));
     for (let k = i === 0 ? 0 : 1; k <= count; k++) {
       const u = k / count;

@@ -374,8 +374,8 @@ export const api = {
   /** A mirrored copy of a route beside it (across x = 0 or y = 0): its path, and what it couldn't mirror. */
   mirrorRoute: (path: string, text: string, axis: "x" | "y", routine: string | null = null) => request<MirroredRoute>("/api/routes/mirror", post({ path, text, axis, routine })),
   /** What exporting a project's routes into it as routines would write; and writing it. */
-  planExport: (project: string) => request<RoutesExport>(`/api/routes/export?project=${encodeURIComponent(project)}`),
-  exportRoutes: (project: string) => request<RoutesExport>("/api/routes/export", post({ project })),
+  planExport: (project: string, updateLibrary = false) => request<RoutesExport>(`/api/routes/export?project=${encodeURIComponent(project)}${updateLibrary ? "&update_library=true" : ""}`),
+  exportRoutes: (project: string, updateLibrary = false) => request<RoutesExport>("/api/routes/export", post({ project, update_library: updateLibrary })),
   duplicateFile: (path: string) => request<WorkspaceFile>("/api/files/duplicate", { method: "POST", body: JSON.stringify({ path }) }),
   /** A first program written into the folder (never over a file): its path. */
   starterProgram: () => request<WorkspaceFile>("/api/programs/starter", { method: "POST" }),

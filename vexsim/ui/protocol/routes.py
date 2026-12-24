@@ -204,7 +204,7 @@ class RouteData(_Message):
 
 
 class RouteDriveInfo(_Message):
-    """The model of the drive a route's arcs and RAMSETE paths drive with, and the limits
+    """The model of the drive a route's arcs and smooth paths drive with, and the limits
     they're planned within (``vexsim.calibration.feedforward.DriveModel``): what the route's
     drive: section gives, and vexsim's for the rest, from its robot's config."""
 
@@ -279,7 +279,7 @@ class RouteCheck(_Message):
     headers: list[str]  # the project's own headers, any of which `functions` can list
     preview: Preview | None
     track: float | None  # the drive's track width (in): a swing turns about one side
-    drive: RouteDriveInfo | None = None  # what its arcs and RAMSETE paths drive with (or would)
+    drive: RouteDriveInfo | None = None  # what its arcs and smooth paths drive with (or would)
     # the motion libraries its project holds, LemLib first
     libraries: list[Literal["lemlib", "fblib"]] = []
     places: dict[str, TextSpan]
@@ -287,6 +287,9 @@ class RouteCheck(_Message):
     robot_path: str | None
     field_path: str | None
     api: FblibApiInfo | None = None  # an FBLib routine's: its project's FBLib
+    # its arcs and paths run with a copy of vexsim's motion library, in its project, that isn't
+    # this vexsim's: they plan and end as that copy has it, and only `issues` can say how
+    own_library: bool = False
 
 
 class FblibRoutineMade(_Message):
@@ -386,9 +389,12 @@ class MirroredRoute(_Message):
 
 
 class RoutesExportRequest(_Message):
-    """Write a PROS project's routes into it as routines (``POST /api/routes/export``)."""
+    """Write a PROS project's routes into it as routines (``POST /api/routes/export``).
+    ``update_library``: and update its copy of vexsim's motion library, if it's an older one
+    that nobody has changed."""
 
     project: str
+    update_library: bool = False
 
 
 class ExportedRoutine(_Message):
@@ -408,12 +414,24 @@ class ExportedFile(_Message):
     diff: str
 
 
+class ExportedLibrary(_Message):
+    """The project's own copy of vexsim's motion library (`vexsim.bridge.motionlib`), where its
+    routes need it: what it is, whether an export can update it, and whether this one does."""
+
+    state: Literal["current", "older", "newer", "changed"]
+    says: str
+    can_update: bool
+    updated: bool
+
+
 class RoutesExport(_Message):
     """A project's routes as routines (`vexsim.app.autons`): what an export would write
-    (``GET``), or wrote (``POST``); the routes it leaves out, and why."""
+    (``GET``), or wrote (``POST``); the routes it leaves out, and why. No routines: none can
+    be exported until the project's motion library is updated."""
 
     project: str
     routines: list[ExportedRoutine]
     files: list[ExportedFile]
     left_out: list[str]
     notes: list[str]
+    library: ExportedLibrary | None = None

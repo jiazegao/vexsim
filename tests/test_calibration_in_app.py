@@ -522,21 +522,13 @@ def test_the_cards_logs_are_listed_and_copied_in(client, workspace, tmp_path, mo
     assert not (tmp_path / "outside").exists()
 
 
-def test_the_cards_logs_are_listed_from_another_drive(client, workspace, tmp_path, monkeypatch):
+def test_the_cards_logs_are_listed_from_another_drive(
+    client, workspace, workspace_on_its_own_drive, tmp_path, monkeypatch
+):
     """On Windows the card is a drive of its own (E:\\), which no path from the workspace's
     (C:\\...) leads to: os.path.relpath raises there, and the card's listing answered 500."""
-    from vexsim.app import workspace as workspaces
     from vexsim.calibration import session
 
-    relative = workspaces.Workspace.relative
-
-    def on_its_own_drive(self, path):  # as ntpath.relpath does for a path on another drive
-        found = Path(path).resolve()
-        if found != self.root and self.root not in found.parents:
-            raise ValueError(f"path is on mount {found}, start on mount {self.root}")
-        return relative(self, path)
-
-    monkeypatch.setattr(workspaces.Workspace, "relative", on_its_own_drive)
     card = tmp_path / "card"  # (not in the workspace: the drive the card is)
     card.mkdir()
     card_log(card / "vexsim_0001_left_40.csv", "Left 40")

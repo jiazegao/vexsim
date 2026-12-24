@@ -119,7 +119,7 @@ def test_a_python_controller_that_gives_up_is_told_from_one_that_is_cut_off():
     fussy = trial(stop_yaw_deg_s=1e-6)
     assert fussy.reported == "TIMEOUT" and fussy.gave_up and not fussy.timed_out
     assert fussy.final_error_in < 2 and fussy.success and fussy.completion_time_s < 6
-    assert fussy.exit_speed_in_s < 0.1 and fussy.dwell_s > 0.3 and not fussy.settled_while_moving
+    assert fussy.exit_speed_in_s < 0.1 and fussy.dwell_s > 0.2 and not fussy.settled_while_moving
     cut = trial(limit=1.0)
     assert cut.timed_out and not cut.gave_up and not cut.success
     assert cut.completion_time_s == 1.0

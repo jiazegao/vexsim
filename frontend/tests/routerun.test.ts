@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { RouteRun, RouteStepEnd } from "../src/protocol";
-import { planText, poseText, runFileName, runJson, runRows, runSummary } from "../src/routerun";
+import { planText, poseText, resultText, runFileName, runJson, runRows, runSummary } from "../src/routerun";
 
 function end(number: number, extra: Partial<RouteStepEnd> = {}): RouteStepEnd {
   return {
@@ -54,6 +54,12 @@ describe("a route's simulated run", () => {
       ["—", "didn't start", true],
     ]);
     expect([rows[3].started, rows[3].took, rows[3].robot]).toEqual(["—", "—", "—"]);
+  });
+
+  it("says a motion that couldn't start gave up, and what that means", () => {
+    const [row] = runRows(run([end(1, { result: "IMPOSSIBLE" })]));
+    expect([row.how, row.short]).toEqual(["IMPOSSIBLE: its voltage limit leaves nothing to drive with", true]);
+    expect(resultText("SETTLED")).toBe("SETTLED");
   });
 
   it("puts FBLib's own plan of each step beside the run", () => {

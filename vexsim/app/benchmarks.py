@@ -25,6 +25,7 @@ from vexsim.app.workspace import MAX_DEPTH, PROJECT_DIRS, SKIP_DIRS, Workspace
 
 if TYPE_CHECKING:
     from vexsim.app.jobs import Report
+    from vexsim.bench.compare import Run
 
 
 class ScenarioProblem(ValueError):
@@ -49,6 +50,13 @@ def describe_scenario(path: Path, root: Path) -> dict:
     from vexsim.config.loader import validate_field, validate_robot
 
     workspace = Workspace(root)
+
+    def named(config: Path) -> str:
+        try:
+            return workspace.relative(config)
+        except ValueError:  # on another drive (Windows): no path leads there from the workspace
+            return config.as_posix()
+
     checked = validate_scenario(path)
     if not checked.ok or checked.config is None:
         raise ScenarioProblem(f"{workspace.relative(path)}: invalid scenario", checked.issues)
@@ -56,19 +64,19 @@ def describe_scenario(path: Path, root: Path) -> dict:
     s = loaded.scenario
     robot = validate_robot(loaded.path(s.robot), rules=s.rules)
     if not robot.ok or robot.config is None:
-        message = f"{workspace.relative(loaded.path(s.robot))}: invalid robot config"
+        message = f"{named(loaded.path(s.robot))}: invalid robot config"
         raise ScenarioProblem(message, robot.issues)
     field = validate_field(loaded.path(s.field)) if s.field else None
     if field is not None and not field.ok:  # each trial loads it: none would run
-        message = f"{workspace.relative(loaded.path(s.field))}: invalid field config"
+        message = f"{named(loaded.path(s.field))}: invalid field config"
         raise ScenarioProblem(message, field.issues)
     default_kind = CONTROLLER_KINDS[s.task.type][0]
     return {
         "name": s.name,
         "description": s.description,
         "path": workspace.relative(path),
-        "robot": workspace.relative(loaded.path(s.robot)),
-        "field": workspace.relative(loaded.path(s.field)) if s.field else None,
+        "robot": named(loaded.path(s.robot)),
+        "field": named(loaded.path(s.field)) if s.field else None,
         "task": html.unescape(describe_task(s.task)),
         "tolerance_in": getattr(s.task, "tolerance_in", None),
         "time_limit_s": s.time_limit_s,
@@ -118,6 +126,7 @@ def run_benchmark(params: dict, report: Report) -> dict:
     ``seeds``, ``first_seed``, ``workers``, ``localizers``, ``controllers``, ``worst_cases``."""
     from vexsim.app import results
     from vexsim.bench.report import (
+        rerun_notes,
         worst_case_name,
         write_csv,
         write_report,
@@ -143,6 +152,8 @@ def run_benchmark(params: dict, report: Report) -> dict:
             controllers=params.get("controllers") or None,
             workers=params.get("workers") or None,
             progress=report.progress,
+            log=report,
+            isolate=True,
             cpu={"mode": "measure"} if params.get("measure_cpu") else None,
         )
         if bench.robot_seeds is not None:
@@ -156,9 +167,7 @@ def run_benchmark(params: dict, report: Report) -> dict:
         if has_charts:
             write_report(bench, folder, worst_cases=worst_cases)
         else:  # (as vexsim bench writes it: bench.json too, for vexsim bench compare)
-            from vexsim.bridge.cpu import write_trials
-
-            bench.cpu_summary = write_trials(folder, bench.cpu_trials)
+            bench.write_cpu(folder)
             write_csv(folder / "trials.csv", bench.rows)
             if bench.robot_seeds is not None:
                 write_csv(folder / "robot_spread.csv", robot_spread(bench.rows, bench.combos()))
@@ -166,15 +175,18 @@ def run_benchmark(params: dict, report: Report) -> dict:
             if worst_cases:
                 write_worst_cases(bench, folder)
             report('The HTML report needs matplotlib: pip install -e ".[viz]"')
+        for line in rerun_notes(bench):
+            report(line)
         combos = bench.combos()
         worst = [
             {
                 "localizer": loc,
                 "controller": ctrl,
-                "seed": bench.worst(loc, ctrl)["seed"],
+                "seed": row["seed"],
                 "file": worst_case_name(loc, ctrl),
             }
             for loc, ctrl in combos
+            if (row := bench.worst(loc, ctrl)) and (loc, ctrl) not in bench.rerun_errors
         ]
         files = _files(folder)
         trials = len(bench.rows)
@@ -184,7 +196,7 @@ def run_benchmark(params: dict, report: Report) -> dict:
             scenario["name"],
             f"{_count(len(bench.localizers), 'localizer')} x "
             f"{_count(len(bench.controllers), 'controller')} x {_count(count, 'seed')}: "
-            f"{trials} trials in {bench.wall_time_s:.0f} s",
+            f"{trials} trials{_crashed(bench.rows)} in {bench.wall_time_s:.0f} s",
             {
                 "scenario": scenario,
                 "first_seed": first,
@@ -222,7 +234,10 @@ def _summary(summary: list[dict]) -> list[dict]:
 
     return [
         {
-            **{k: e[k] for k in ("localizer", "controller", "trials", "timeouts", "gave_up")},
+            **{
+                k: e[k]
+                for k in ("localizer", "controller", "trials", "timeouts", "gave_up", "crashed")
+            },
             **{
                 k: e[k]
                 for k in (
@@ -292,6 +307,12 @@ def _command(scenario: str, first: int, count: int, params: dict) -> str:
     return " ".join(quote_arg(a) for a in args)
 
 
+def _crashed(rows: list[dict]) -> str:
+    """How many of a benchmark's trials stopped with an error, for its summary line."""
+    n = sum(bool(row.get("error")) for row in rows)
+    return f" ({n} crashed)" if n else ""
+
+
 def _count(n: int, noun: str) -> str:
     return f"{n} {noun}{'' if n == 1 else 's'}"
 
@@ -300,7 +321,7 @@ def _count(n: int, noun: str) -> str:
 
 TRIALS_FILE = "trials.csv"
 BENCH_FILE = "bench.json"  # how its trials were run (bench.report.write_settings)
-_TEXT = {"localizer", "controller", "reported", "contacts", "field_placement"}
+_TEXT = {"localizer", "controller", "reported", "contacts", "field_placement", "error"}
 _WHOLE = re.compile(r"^-?\d+$")
 
 
@@ -411,15 +432,17 @@ def read_bench_folder(folder: Path, root: Path) -> dict:
     settings = run.settings
     if settings.get("robot_seeds"):
         first = 0
-    scenario = _scenario_of(settings, workspace)
+    scenario = _scenario_of(run, workspace)
     worst = []
     for loc, ctrl in combos:
         name = worst_case_name(loc, ctrl)
         if _own(folder, name):
             mine = [r for r in rows if r["localizer"] == loc and r["controller"] == ctrl]
-            worst.append(
-                {"localizer": loc, "controller": ctrl, "seed": worst_of(mine)["seed"], "file": name}
-            )
+            found = worst_of(mine)
+            if found:
+                worst.append(
+                    {"localizer": loc, "controller": ctrl, "seed": found["seed"], "file": name}
+                )
     localizers = list(dict.fromkeys(loc for loc, _ in combos if loc != ROBOT_CODE))
     controllers = list(dict.fromkeys(ctrl for _, ctrl in combos))
     every = scenario["controllers"] and scenario["localizers"]  # (the scenario was read)
@@ -437,7 +460,8 @@ def read_bench_folder(folder: Path, root: Path) -> dict:
     wall = float(wall) if isinstance(wall, int | float) and math.isfinite(wall) else 0.0
     parts = [_count(len(localizers), "localizer")] if localizers else []
     parts += [_count(len(controllers), "controller"), _count(count, "seed")]
-    summary = " x ".join(parts) + f": {len(rows)} trials" + (f" in {wall:.0f} s" if wall else "")
+    summary = " x ".join(parts) + f": {len(rows)} trials{_crashed(rows)}"
+    summary += f" in {wall:.0f} s" if wall else ""
     ambient = settings.get("ambient_c")
     return {
         "about": {
@@ -468,12 +492,13 @@ def read_bench_folder(folder: Path, root: Path) -> dict:
     }
 
 
-def _scenario_of(settings: dict, workspace: Workspace) -> dict:
+def _scenario_of(run: Run, workspace: Workspace) -> dict:
     """The scenario a benchmark ran, described (``describe_scenario``), where bench.json
     names one the workspace has (its path as the command was given it, from the folder
     the command ran in: the workspace's, mostly); else what bench.json and the trials say."""
     from vexsim.bench.report import describe_task
 
+    settings, task = run.settings, run.task
     named = settings.get("scenario_path")
     if isinstance(named, str) and named:
         try:
@@ -482,7 +507,6 @@ def _scenario_of(settings: dict, workspace: Workspace) -> dict:
                 return describe_scenario(path, workspace.root)
         except (ValueError, OSError):  # (a ScenarioProblem too: as it is now, it doesn't load)
             pass
-    task = _task_of(settings)
     return {
         "name": str(settings.get("scenario") or ""),
         "description": "",
@@ -499,19 +523,6 @@ def _scenario_of(settings: dict, workspace: Workspace) -> dict:
         "localizers": [],
         "controllers": [],
     }
-
-
-def _task_of(settings: dict):
-    """The task bench.json says the trials ran (``BenchResult.settings``), or None where it
-    doesn't say: one written before it did, or edited by hand."""
-    from pydantic import TypeAdapter, ValidationError
-
-    from vexsim.bench.scenario import Task
-
-    try:
-        return TypeAdapter(Task).validate_python(settings.get("task"))
-    except ValidationError:
-        return None
 
 
 def compare_benchmarks(

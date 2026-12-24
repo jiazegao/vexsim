@@ -460,7 +460,7 @@ function CalibrationView(props: {
   );
 }
 
-/** The model of the drive fitted to the log, for vexsim's own motions (its arcs and RAMSETE
+/** The model of the drive fitted to the log, for vexsim's own motions (its arcs and smooth
  * paths, PLAN.md 13.4): the line a route's drive: section takes, to copy. */
 function DriveFit(props: { drive: FittedDrive; routes: WorkspaceItem[]; onWrite: (route: string, values: Record<string, number>) => void }) {
   const { drive } = props;
@@ -475,7 +475,7 @@ function DriveFit(props: { drive: FittedDrive; routes: WorkspaceItem[]; onWrite:
   };
   return (
     <div className="drive-fit" data-testid="drive-fit">
-      <h3>Drive model, for vexsim's arcs and RAMSETE paths</h3>
+      <h3>Drive model, for vexsim's arcs and smooth paths</h3>
       <p className="muted small" data-testid="drive-diagnostics">
         Held-out one-step velocity RMSE {drive.velocity_rmse == null ? "unavailable" : fixed(drive.velocity_rmse, 3) + " in/s"}.
         {" "}Coefficient standard errors {Object.entries(drive.standard_errors ?? {}).map(([key, value]) => key + " " + value.toPrecision(3)).join(", ") || "unavailable"}.

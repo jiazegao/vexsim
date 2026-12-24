@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 
 from tests.conftest import EXAMPLE_ROBOT
+from vexsim.algorithms.control.arrival import Arrival, aim
 from vexsim.algorithms.control.base import (
     ChassisGeometry,
     DriveCommand,
@@ -18,6 +19,7 @@ from vexsim.algorithms.control.pid import PID, ExitCondition
 from vexsim.algorithms.control.profiles import SCurveProfile, TrapezoidProfile
 from vexsim.algorithms.localization.base import Pose
 from vexsim.config import load_robot
+from vexsim.config.robot import RobotConfig
 from vexsim.runtime.simulation import ORIGIN, Simulation
 
 CONFIG = load_robot(EXAMPLE_ROBOT)
@@ -115,10 +117,90 @@ def test_trajectory_respects_limits():
     assert outer.max() <= GEOMETRY.max_speed_in_s * 1.01
 
 
+def test_aim_turns_no_further_than_it_must():
+    rng = np.random.default_rng(3)
+    for _ in range(300):
+        pose = Pose(*rng.uniform(-3, 3, 2), rng.uniform(-180, 180))
+        away = math.hypot(pose.x, pose.y)
+        along, turn = aim(pose, 0, 0, 0.5)
+        h = math.radians(pose.heading + turn)
+        passes = abs(pose.x * math.sin(h) - pose.y * math.cos(h))  # driving straight from there
+        assert passes <= 0.5 + 1e-9 and abs(turn) <= 90
+        if turn:  # a real miss: it aims well inside the tolerance, not at the point itself
+            assert away > 0.5 and passes == pytest.approx(0.25)
+        # and which way to drive then: along the heading it has now
+        assert along == pytest.approx(
+            -pose.x * math.cos(math.radians(pose.heading))
+            - pose.y * math.sin(math.radians(pose.heading))
+        )
+    assert aim(Pose(0.3, 0.3, 0), 0, 0, 0.5)[1] == 0  # inside: nothing to turn for
+
+
+def test_aim_lines_up_the_point_the_robot_turns_about():
+    """It may be inches behind the pose, or ahead of it, and then turning to a near target swings
+    the pose away from it."""
+    rng = np.random.default_rng(5)
+    for _ in range(300):
+        pose, ahead = Pose(*rng.uniform(-3, 3, 2), rng.uniform(-180, 180)), rng.uniform(-5, 5)
+        _, turn = aim(pose, 0, 0, 0.5, ahead)
+        h = math.radians(pose.heading)
+        x, y = pose.x - ahead * math.cos(h), pose.y - ahead * math.sin(h)  # it stays there
+        h += math.radians(turn)
+        passes = abs(x * math.sin(h) - y * math.cos(h))
+        assert passes <= 0.5 + 1e-9 and abs(turn) <= 90
+        assert not turn or passes == pytest.approx(0.25)
+
+
+@pytest.mark.parametrize("ahead", [2.0, -3.0])
+def test_a_motion_measures_the_point_the_robot_turns_about(ahead):
+    turning, driving = Arrival(), Arrival()
+    for i in range(50):
+        h = 0.03 * i  # 3 rad/s
+        c, s = math.cos(h), math.sin(h)
+        turning.check(Pose(5 + ahead * c, ahead * s, math.degrees(h)), 0.01, 9, ready=False)
+        driving.check(Pose(8 * s, -8 * c, math.degrees(h)), 0.01, 9, ready=False)  # round a bend
+    assert turning.ahead == pytest.approx(ahead, abs=0.01)
+    assert driving.ahead == 0
+
+
+def test_a_motion_gives_up_once_the_robot_comes_no_nearer():
+    """One that went round its target used up its whole timeout. One that's carried off has the time
+    to come back."""
+    circling, shoved = Arrival(), Arrival()
+    for i in range(400):
+        circling.check(Pose(0, 0, 3.0 * i), 0.01, 6 + 0.2 * math.sin(0.1 * i))
+        if circling.done():
+            break
+    assert circling.result == "TIMEOUT" and 0.75 <= i * 0.01 < 3.5
+
+    way = [*np.arange(4, 0.4, -0.2), *np.arange(0.4, 12, 0.13), *[12.0] * 50]  # in, off, turning
+    way += [*np.arange(12, 0.2, -0.2), *[0.2] * 12]
+    ended = next(i for i, away in enumerate(way, 1) if shoved.check(Pose(away, 0, 0), 0.01, away))
+    assert shoved.result == "SETTLED" and ended > len(way) - 12
+
+
+def test_the_time_to_settle_waits_for_a_robot_on_its_way_in_not_for_one_that_stands():
+    coming, stuck = Arrival(), Arrival()
+    for i in range(150):
+        away = 16 - 0.1 * i  # 10 in/s: 16 in out when its plan is over
+        assert not coming.check(Pose(away, 0, 0), 0.01, away)
+        stuck.check(Pose(16, 0, 0), 0.01, 16)
+        assert stuck.done() == (i * 0.01 >= 0.75 - 1e-9)
+    assert stuck.result == "TIMEOUT"
+    for _ in range(12):
+        coming.check(Pose(0.3, 0, 0), 0.01, 0.3)
+    assert coming.result == "SETTLED"
+
+
 # --- motions on the simulated robot -------------------------------------------------------------
 
 
 def run_motion(make, noise="ideal", start=ORIGIN, timeout_s=10.0):
+    sim, ms = run_chassis(make, noise=noise, start=start, timeout_s=timeout_s)
+    return Pose.from_si(sim.robot.pose), ms
+
+
+def run_chassis(make, noise="ideal", start=ORIGIN, timeout_s=10.0, config=CONFIG):
     result = {}
 
     def autonomous(bot):
@@ -127,7 +209,7 @@ def run_motion(make, noise="ideal", start=ORIGIN, timeout_s=10.0):
         result["ms"] = bot.millis() - t0
 
     sim = Simulation(
-        CONFIG,
+        config,
         program=types.SimpleNamespace(autonomous=autonomous),
         seed=0,
         noise=noise,
@@ -136,7 +218,7 @@ def run_motion(make, noise="ideal", start=ORIGIN, timeout_s=10.0):
     )
     sim.start("autonomous")
     assert sim.run_until_finished(timeout_s + 3)
-    return Pose.from_si(sim.robot.pose), result["ms"]
+    return sim, result["ms"]
 
 
 @pytest.mark.parametrize("target", [90, -170, 30])
@@ -191,3 +273,123 @@ def test_motion_timeout_stops_the_robot():
     pose, ms = run_motion(lambda c: c.move_to_point(200, 0, timeout_ms=500))
     assert ms == pytest.approx(500, abs=20)
     assert pose.x < 60
+
+
+def moved_aside(motion, chassis, target, inches=1.5, away=5.0):
+    """Run ``motion``; ``away`` in from ``target`` the chassis learns that it's really ``inches``
+    further to the left, as when a landmark corrects its odometry."""
+    told = False
+    for _ in motion:
+        p = chassis.pose
+        if not told and math.hypot(p.x - target[0], p.y - target[1]) < away:
+            told, h = True, math.radians(p.heading)
+            chassis.set_pose(p.x - inches * math.sin(h), p.y + inches * math.cos(h), p.heading)
+        yield
+    assert told
+
+
+ORDINARY = [
+    ("move_to_point", (24, 6)),
+    ("move_to_point", (0, 24)),
+    ("move_to_point", (12, -40)),
+    ("move_to_point", (-24, 12)),
+    ("backwards", (24, 12)),
+    ("pure_pursuit", [(0, 0), (60, 10)]),
+    ("pure_pursuit", [(0, 0), (24, 0), (36, -24)]),
+    ("pure_pursuit", [(0, 0), (24, 0), (48, 24), (48, 48)]),
+    ("ramsete", [(0, 0), (0, 24)]),
+    ("ramsete", [(0, 0), (4, 14)]),
+    ("ramsete", [(0, 0), (12, -40)]),
+    ("ramsete", [(0, 0), (-20, -20)]),
+]
+
+
+def ordinary(chassis, how, where):
+    if how == "move_to_point":
+        return chassis.move_to_point(*where)
+    if how == "backwards":
+        return chassis.move_to_point(*where, forwards=False)
+    return chassis.follow(where, method=how)
+
+
+@pytest.mark.parametrize(("how", "where"), ORDINARY, ids=str)
+def test_ordinary_motions_settle(how, where):
+    """Each of these turned on the spot by its target until its time to settle ran out."""
+    sim, _ = run_chassis(lambda c: ordinary(c, how, where), noise="default")
+    motion = sim.motions.motions[-1]
+    assert motion.result == "SETTLED" and not motion.moving
+    assert motion.believed_in < 0.6 and motion.error_in < 1.5
+
+
+def off_centre(how):
+    """The example robot with its weight 1.5 in back or ahead, or with grippy wheels at the back:
+    it doesn't turn about its middle, which is what its odometry follows."""
+    robot = CONFIG.model_dump(mode="json")
+    if how == "grip at the back":
+        for wheel in robot["drivetrain"]["wheels"]:
+            if wheel["pos_in"][0] < -1:
+                wheel["type"] = "traction"
+    else:
+        robot["body"]["cg_in"][0] = {"weight at the back": -1.5, "weight ahead": 1.5}[how]
+    return RobotConfig.model_validate(robot)
+
+
+@pytest.mark.parametrize("robot", ["weight at the back", "weight ahead", "grip at the back"])
+@pytest.mark.parametrize(
+    ("how", "where"),
+    [
+        ("backwards", (-24, 14)),
+        ("ramsete", [(0, 0), (12, 4), (20, 20)]),
+        ("ramsete", [(0, 0), (12, -24)]),
+        ("pure_pursuit", [(0, 0), (12, 4), (20, 20)]),
+    ],
+    ids=str,
+)
+def test_motions_settle_on_a_robot_that_turns_about_a_point_off_its_middle(robot, how, where):
+    """They went round their target until their 10 s were up."""
+    sim, ms = run_chassis(
+        lambda c: ordinary(c, how, where), noise="default", config=off_centre(robot)
+    )
+    motion = sim.motions.motions[-1]
+    assert motion.result == "SETTLED" and motion.believed_in < 0.6 and ms < 4500
+
+
+def test_pure_pursuit_turns_round_for_a_point_behind_it():
+    """Straight behind, it's neither to the left nor to the right: the robot drove off the other
+    way."""
+    sim, ms = run_chassis(lambda c: c.follow([(0, 0), (-30, 0)]), noise="default")
+    motion = sim.motions.motions[-1]
+    assert motion.result == "SETTLED" and motion.error_in < 1.5 and ms < 8000
+
+
+@pytest.mark.parametrize("how", ["move_to_point", "drive", "pure_pursuit", "ramsete"])
+def test_a_real_sideways_miss_is_put_right_and_settles(how):
+    """1.5 in to the side of a point 36 in ahead: that isn't there yet, and it isn't given up."""
+
+    def make(chassis):
+        if how == "drive":
+            motion = chassis.drive(36)
+        else:
+            motion = ordinary(
+                chassis, how, (36, 0) if how == "move_to_point" else [(0, 0), (36, 0)]
+            )
+        return moved_aside(motion, chassis, (36, 0))
+
+    sim, ms = run_chassis(make)
+    motion = sim.motions.motions[-1]
+    assert motion.result == "SETTLED" and not motion.moving and motion.believed_in < 0.6
+    assert ms < 3500
+
+
+@pytest.mark.parametrize("how", ["drive", "ramsete"])
+def test_a_robot_held_off_its_target_gives_up_soon(how):
+    """The wall is 5.5 in short of the target: it stands there, and doesn't push for 10 s."""
+
+    def make(chassis):
+        if how == "drive":
+            return chassis.drive(40)
+        return chassis.follow([(30, 0), (70, 0)], method=how)
+
+    sim, ms = run_chassis(make, start=Pose(30, 0, 0))
+    motion = sim.motions.motions[-1]
+    assert motion.result == "TIMEOUT" and 5 < motion.error_in < 6 and ms < 3000

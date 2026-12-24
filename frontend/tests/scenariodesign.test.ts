@@ -44,8 +44,9 @@ const S_CURVE: Written = {
   localizers: ["tracking wheels + IMU", "drive encoders + IMU"],
   controllers: [
     { name: "pure pursuit", kind: "pure_pursuit" },
-    { name: "RAMSETE", kind: "vexsim_motions" },
-    { name: "RAMSETE on drive encoders", kind: "vexsim_motions", options: { odometry: "drive" } },
+    { name: "LTV", kind: "vexsim_motions" },
+    { name: "LTV on drive encoders", kind: "vexsim_motions", options: { odometry: "drive" } },
+    { name: "RAMSETE", kind: "vexsim_motions", options: { ltv: false } },
     { name: "textbook RAMSETE (Python)", kind: "ramsete" },
   ],
 };

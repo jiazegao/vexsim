@@ -5,7 +5,11 @@ import {
   comboName,
   compareRequest,
   comparisonsJson,
+  crashNotes,
   cutShort,
+  differenceNotes,
+  ecdfCharts,
+  endedEarlyText,
   endingNotes,
   finalError,
   intervalText,
@@ -20,6 +24,7 @@ import {
   sourceKey,
   sourceOf,
   successText,
+  xUnitOf,
 } from "../src/bench";
 import type { BenchComparison, BenchResult, BenchSummary, Combination, ComparedMetric } from "../src/protocol";
 
@@ -47,8 +52,66 @@ describe("how a benchmark's trials ended", () => {
   });
 });
 
+describe("the trials that stopped with an error", () => {
+  const why = "robot code crashed in task 'autonomous': segmentation fault";
+  const row = (localizer: string, controller: string, seed: number, error = "") => ({ seed, localizer, controller, error, final_error_in: error ? null : seed });
+  const code = [0, 1, 2, 3, 4, 5, 6, 7].map((seed) => row("robot code", "RAMSETE", seed, seed ? `${why}\nlast console lines:\n  | hello` : ""));
+
+  it("are named with why, a line for each combination and error, as vexsim bench's notes do", () => {
+    const python = [row("tracking wheels", "mine", 3, "ZeroDivisionError: division by zero (algos.py, line 9)"), row("tracking wheels", "mine", 4)];
+    expect(crashNotes([...code, ...python])).toEqual([
+      `Stopped with an error: RAMSETE (its own localization) in 7 of 8 trials (seed 1, seed 2, seed 3, seed 4, seed 5 and 2 more): ${why}`,
+      "Stopped with an error: tracking wheels / mine in 1 of 2 trials (seed 3): ZeroDivisionError: division by zero (algos.py, line 9)",
+    ]);
+    expect(crashNotes([{ ...row("a", "b", -11, "E: no"), robot_seed: 2, run_seed: 3 }])).toEqual(["Stopped with an error: a / b in 1 of 1 trials (robot 2 run 3): E: no"]);
+    // errors that differ only in their numbers are one
+    const lost = [1, 2, 3].map((seed) => row("a", "b", seed, `no path from (0.${seed}5, ${2 - seed}) (algos.py, line 7)`));
+    lost.push(row("a", "b", 4, "no path from (0.15, 1) (algos.py, line 9)")); // (from elsewhere: another)
+    expect(crashNotes(lost)).toEqual([
+      "Stopped with an error: a / b in 3 of 4 trials (seed 1, seed 2, seed 3): no path from (0.15, 1) (algos.py, line 7)",
+      "Stopped with an error: a / b in 1 of 4 trials (seed 4): no path from (0.15, 1) (algos.py, line 9)",
+    ]);
+    expect(crashNotes([row("a", "b", 0), { seed: 1, localizer: "a", controller: "b" }])).toEqual([]); // (a result from before there was an error column)
+  });
+
+  it("are trials all the same in the charts' shares", () => {
+    const result = { scenario: { task: "drive 24 in", tolerance_in: 1 }, combos: [{ localizer: "robot code", controller: "RAMSETE" }], rows: code } as unknown as BenchResult;
+    const [final] = ecdfCharts(result);
+    expect(final.series[0].values).toEqual([1 / 8]); // one trial in eight got as close
+  });
+});
+
+describe("a benchmark's charts", () => {
+  const combos = Array.from({ length: 11 }, (_, i) => ({ localizer: "loc", controller: `c${i}` }));
+  const rows = combos.flatMap((c, i) => [0, 1].map((seed) => ({ ...c, seed, final_error_in: i + seed, completion_time_s: 4 })));
+  const result = (n: number) => ({ scenario: { task: "drive 24 in", tolerance_in: 1 }, combos: combos.slice(0, n), rows: rows.slice(0, 2 * n) }) as unknown as BenchResult;
+
+  it("draw every combination, eight to a chart, on one scale", () => {
+    const charts = ecdfCharts(result(11));
+    expect(charts.map((c) => [c.id, c.title, c.series.length, xUnitOf(c)])).toEqual([
+      ["final_error_in-1", "Final position error, combinations 1 to 8", 8, "in"],
+      ["final_error_in-2", "Final position error, combinations 9 to 11", 3, "in"],
+      ["completion_time_s-1", "Completion time, combinations 1 to 8", 8, "s"],
+      ["completion_time_s-2", "Completion time, combinations 9 to 11", 3, "s"],
+    ]);
+    expect(charts[1].series.map((s) => [s.label, s.slot])).toEqual([["loc / c8", 1], ["loc / c9", 2], ["loc / c10", 3]]);
+    expect(charts[1].x).toEqual(charts[0].x); // (0 to 11, though its own begin at 8)
+    expect(charts[1].series[0].values).toEqual([0, 0, 0, 0, 0, 0, 0, 0, 0.5, 1, 1, 1]);
+    expect(charts[1].refs).toEqual(charts[0].refs);
+    expect(ecdfCharts(result(9))[1].title).toBe("Final position error, loc / c8");
+  });
+
+  it("are one to a metric for as many as there are colors", () => {
+    expect(ecdfCharts(result(8)).map((c) => [c.id, c.title])).toEqual([
+      ["final_error_in", "Final position error"],
+      ["completion_time_s", "Completion time"],
+    ]);
+  });
+});
+
 describe("the trials that were cut short", () => {
   it("tells the time limit's from the controller's own giving up", () => {
+    expect(cutShort(entry("a", "b", { timeouts: 2, crashed: 3 }))).toBe(" (2 timed out, 3 crashed)");
     expect(cutShort(entry("a", "b", { timeouts: 2, gave_up: 12 }))).toBe(" (2 timed out, 12 gave up)");
     expect(cutShort(entry("a", "b", { gave_up: 1 }))).toBe(" (1 gave up)");
     // none, or a result kept before they were told apart
@@ -156,9 +219,14 @@ const COMPARED: BenchComparison = {
   only_b: [3],
   metrics: [METRIC],
   success: { n: 100, a: 48, b: 73, gained: 43, lost: 18, rate_a: 0.48, rate_b: 0.73, interval_a: [0.3839, 0.5776], interval_b: [0.6357, 0.8073], mcnemar_p: 0.0019 },
+  grid: null,
   timeouts: { a: 0, b: 0, new: 0 },
-  rules: [{ name: "no new timeouts", holds: true, detail: "0 new" }],
+  crashes: { a: 0, b: 0, new: 0 },
+  rules: [{ name: "no new timeouts or crashes", holds: true, detail: "0 new" }],
   trades_time: false,
+  differs: [],
+  unrecorded: [],
+  improved: [],
   assumes: { a: { "motor.zero_voltage": "brake_mode" }, b: { "motor.zero_voltage": "brake_mode" } },
   verdict: "regression",
 };
@@ -181,12 +249,31 @@ describe("a comparison, as the command says it", () => {
     expect(successText(COMPARED.success)).toBe("A 48% [38%, 58%], B 73% [64%, 81%] (Wilson 95%); 43 gained, 18 lost, McNemar p = 0.0019");
     expect(seedsText(COMPARED)).toBe("3 seeds paired (1 that only one side has, left out)");
     expect(seedsText({ ...COMPARED, only_b: [] })).toBe("3 seeds paired");
+    expect(seedsText({ ...COMPARED, only_b: [], seeds: [-1, -2, -3, -4], grid: { robots: 2, runs: 2 } })).toBe("4 trials paired, 2 robots × 2 runs");
+  });
+
+  it("says what else the two differ in, and what an older one doesn't record", () => {
+    expect(differenceNotes(COMPARED)).toEqual([]);
+    const differs = [{ what: "robot", a: "robots/a.yaml", b: "robots/b.yaml" }];
+    expect(differenceNotes({ ...COMPARED, differs, unrecorded: ["field", "time limit"] })).toEqual([
+      "The two differ in robot: A robots/a.yaml, B robots/b.yaml.",
+      "Not recorded, so not checked: field, time limit.",
+    ]);
+  });
+
+  it("counts the trials that ended early, and those that crashed where any did", () => {
+    expect(endedEarlyText({ ...COMPARED, timeouts: { a: 1, b: 2, new: 1 } })).toBe("Cut off, or gave up: A 1, B 2.");
+    expect(endedEarlyText({ ...COMPARED, crashes: { a: 0, b: 3, new: 3 } })).toBe("Cut off, or gave up: A 0, B 0. Stopped with an error: A 0, B 3.");
   });
 
   it("tells when the two assumed differently", () => {
     expect(assumedDifferently(COMPARED)).toBe(false);
     expect(assumedDifferently({ ...COMPARED, assumes: { a: COMPARED.assumes.a, b: { "motor.zero_voltage": "no_hold" } } })).toBe(true);
-    expect(assumedDifferently({ ...COMPARED, assumes: { a: {}, b: COMPARED.assumes.b } })).toBe(true);
+    const latency = { ...COMPARED.assumes.b, "motor.command_latency_ms": "12" }; // (said where there is one)
+    expect(assumedDifferently({ ...COMPARED, assumes: { a: COMPARED.assumes.a, b: latency } })).toBe(true);
+    // one saved before an assumption was recorded doesn't say: that isn't a difference
+    expect(assumedDifferently({ ...COMPARED, assumes: { a: COMPARED.assumes.a, b: { ...COMPARED.assumes.b, "motor.voltage_cap": "none" } } })).toBe(false);
+    expect(assumedDifferently({ ...COMPARED, assumes: { a: {}, b: COMPARED.assumes.b } })).toBe(false);
   });
 
   it("writes the comparisons as vexsim bench compare --json does", () => {

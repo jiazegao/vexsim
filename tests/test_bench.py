@@ -4,13 +4,14 @@ import copy
 import csv
 import json
 import math
+import re
 
 import numpy as np
 import pytest
 
 from tests.conftest import ROOT
 from vexsim.bench.metrics import score
-from vexsim.bench.runner import run_bench
+from vexsim.bench.runner import BenchResult, run_bench
 from vexsim.bench.scenario import (
     ControllerSpec,
     FollowTask,
@@ -21,7 +22,7 @@ from vexsim.bench.scenario import (
     load_scenario,
     validate_scenario,
 )
-from vexsim.bench.trial import run_trial
+from vexsim.bench.trial import _setup, run_trial
 from vexsim.cli import main
 from vexsim.config.yaml_io import load_yaml_file
 
@@ -226,6 +227,28 @@ def test_trials_are_deterministic_and_seeds_differ():
     assert 0.15 <= a["param:wheel.omni.lateral_mu"] <= 0.25 and 0.6 <= a["battery_soc"] <= 1.0
 
 
+def test_what_a_seed_draws_doesnt_depend_on_what_else_is_varied():
+    """One more thing to vary changed every seed's start, since everything came from one stream
+    in turn: two scenarios that share a seed weren't on the same trial."""
+    few = {"start_xy_in": 0.5, "start_heading_deg": 1.0, "battery_soc": [0.6, 1.0]}
+    mu, drag = {"wheel.omni.lateral_mu": [0.15, 0.25]}, {"motor.coulomb_fraction": [0.02, 0.06]}
+    plain = scenario(randomize={**few, "params": mu})
+    for more in ({**drag, **mu}, {**mu, **drag}, {}):
+        varied = scenario(randomize={**few, "params": more})
+        for seed in range(3):
+            a, b = _setup(plain, seed), _setup(varied, seed)
+            assert a.true_start == b.true_start and a.soc == b.soc
+            assert all(b.params[k] == v for k, v in a.params.items() if k in more)
+    no_battery = scenario(randomize={"start_heading_deg": 1.0})
+    assert _setup(no_battery, 0).true_start.heading == _setup(plain, 0).true_start.heading
+    # and each is a draw of its own: not one number scaled to every range
+    a, b = _setup(plain, 0), _setup(plain, 1)
+    assert a.true_start != b.true_start and a.soc != b.soc and a.params != b.params
+    both = scenario(randomize={"battery_soc": [0, 1], "params": {k: [0, 1] for k in (*mu, *drag)}})
+    drawn = _setup(both, 0)
+    assert len({drawn.soc, *drawn.params.values()}) == 3
+
+
 def test_start_error_shows_up_as_localization_error():
     still = scenario(randomize={}, disturbances=[])
     off = scenario(randomize={"start_xy_in": 3.0}, disturbances=[])
@@ -233,6 +256,25 @@ def test_start_error_shows_up_as_localization_error():
     exact = run_trial(still, 1, "tracking wheels + IMU", ctrl).metrics.loc_error_final_in
     shifted = run_trial(off, 1, "tracking wheels + IMU", ctrl).metrics.loc_error_final_in
     assert shifted > exact + 1.0
+
+
+def test_a_drives_control_error_is_the_controllers_not_the_starts():
+    """A drive's target is a distance from where the robot starts. By its own estimate that's
+    where it was put to start, and the controller can't see how far off the hand was: a control
+    error from the true start was mostly that, and hid what the controller did."""
+    data = copy.deepcopy(load_yaml_file(POSE))
+    data.update(
+        robot=str(SCENARIO_DIR / ".." / "robots" / "full_omni_6m.yaml"),
+        task={"type": "drive", "distance_in": 24},
+        randomize={"start_xy_in": 3.0},
+        controllers=[{"name": "drive", "kind": "profiled_trapezoid"}],
+        disturbances=[],
+    )
+    loaded = LoadedScenario(validate_scenario(data).raise_for_errors(), SCENARIO_DIR)
+    for seed in range(3):
+        m = run_trial(loaded, seed, "tracking wheels + IMU", loaded.controllers[0]).metrics
+        assert m.loc_error_final_in > 0.9  # the hand's error: it's in the estimate throughout
+        assert m.control_error_in < 0.5 and m.final_error_in < 0.6
 
 
 def test_push_disturbance_moves_the_robot_and_fools_drive_encoders():
@@ -247,6 +289,17 @@ def test_push_disturbance_moves_the_robot_and_fools_drive_encoders():
     tracked = run_trial(shoved, 0, "tracking wheels + IMU", ctrl).metrics.loc_error_final_in
     assert shoved_loc > calm_loc + 2.0  # the encoders never saw the shove...
     assert tracked < shoved_loc / 2  # ...the horizontal tracking wheel did
+
+
+def test_derating_counts_within_the_trial_only():
+    """Motors too hot from the start are derated throughout: from the controller's start to the
+    end of what's watched, not while the IMU calibrated before it, nor on to 15 s for the
+    perimeter check after it."""
+    hot = {"params": {"thermal.initial_c": [70, 70]}}
+    loaded = scenario(randomize=hot, disturbances=[], check_awp=True, time_limit_s=1.0)
+    trial = run_trial(loaded, 0, "tracking wheels + IMU", loaded.controllers[0])
+    assert trial.metrics.awp_perimeter_gap_in is not None  # (it was watched for 15 s)
+    assert trial.derated_s == pytest.approx(1.0 + loaded.scenario.settle_window_s, abs=0.03)
 
 
 def test_imu_bias_step_and_liftoff_disturbances():
@@ -434,6 +487,102 @@ def test_report_and_cli(tmp_path, capsys):
                  str(next(out.glob("worst_*.csv"))), "--headless"]) == 0  # fmt: skip
 
 
+def test_bench_json_says_what_the_trials_ran_under(tmp_path):
+    """Its robot and field too, by what they hold: two benchmarks are of the same robot wherever
+    its file is, and not once it's been changed (vexsim bench compare tells them apart by it)."""
+    robot = (SCENARIO_DIR / ".." / "robots" / "full_omni_6m.yaml").resolve()
+    field = (SCENARIO_DIR / ".." / "fields" / "v5rc_empty.yaml").resolve()
+
+    def ran(robot_file, **changes) -> dict:
+        data = copy.deepcopy(load_yaml_file(POSE))
+        data.update(robot=str(robot_file), task={"type": "drive", "distance_in": 3}, **changes)
+        data.update(controllers=[], randomize={}, time_limit_s=2)
+        path = tmp_path / "s.yaml"
+        path.write_text(json.dumps(data), encoding="utf-8")
+        return run_bench(path, [0], workers=1).settings()
+
+    first = ran(robot, field=str(field))
+    assert first["robot"]["path"] == str(robot) and first["field"]["path"] == str(field)
+    assert (first["time_limit_s"], first["settle_window_s"]) == (2.0, 0.5)
+    assert first["disturbances"][0]["type"] == "imu_bias_step"
+    text = robot.read_text(encoding="utf-8")
+    copied, changed = tmp_path / "copy.yaml", tmp_path / "changed.yaml"
+    copied.write_text("# a copy\n" + text, encoding="utf-8")
+    assert "max_lateral_accel: 30" in text
+    changed.write_text(text.replace("max_lateral_accel: 30", "max_lateral_accel: 31"), "utf-8")
+    second, third = ran(copied, disturbances=[]), ran(changed)
+    assert second["robot"]["digest"] == first["robot"]["digest"] != third["robot"]["digest"]
+    # its name isn't what it holds, and the rules it's checked by are said apart
+    renamed = tmp_path / "renamed.yaml"
+    renamed.write_text(re.sub("(?m)^name:.*$", "name: Another", text), encoding="utf-8")
+    fourth = ran(renamed, rules="pinnacle")
+    assert (fourth["rules"], first["rules"]) == ("pinnacle", None)
+    assert fourth["robot"]["digest"] == first["robot"]["digest"]
+    assert second["field"] is None and second["disturbances"] == []
+
+
+def test_the_reports_charts_draw_every_combination(monkeypatch):
+    """The palette has eight colors, and the charts stopped there: the ninth combination on wasn't
+    drawn, and nothing said so. They go on in another panel, on the same scale."""
+    pytest.importorskip("matplotlib")
+    from vexsim.bench import report
+
+    names = [f"controller {i}" for i in range(11)]
+    rows = [
+        {"seed": seed, "localizer": "loc", "controller": name, "final_error_in": 0.1 * i + seed,
+         "loc_error_final_in": 0.5 * i, "path_rms_in": math.nan}
+        for i, name in enumerate(names) for seed in range(3)
+    ]  # fmt: skip
+    loaded = load_scenario(S_CURVE)
+    result = BenchResult(S_CURVE, loaded, [0, 1, 2], ["loc"], names, rows=rows)
+    figures = []
+    monkeypatch.setattr(report, "_png", lambda fig: figures.append(fig) or b"png")
+    assert report._ecdf_chart(result, "final_error_in", "final error (in)", 2.0) == b"png"
+    assert report._scatter_chart(result) == b"png"
+    assert report._ecdf_chart(result, "path_rms_in", "path error (in)") is None  # nobody has one
+    for fig in figures:
+        first, second = fig.axes
+        labels = [ax.get_legend_handles_labels() for ax in fig.axes]
+        assert [text for _, texts in labels for text in texts] == [f"loc / {n}" for n in names]
+        assert first.get_xlim() == second.get_xlim() and first.get_ylim() == second.get_ylim()
+        for handles, _ in labels:  # no two alike in a panel
+            colors = [
+                h.get_color() if hasattr(h, "get_color") else str(h.get_facecolor())
+                for h in handles
+            ]
+            assert len(set(colors)) == len(colors) <= len(report.SERIES)
+    six = BenchResult(S_CURVE, loaded, [0, 1, 2], ["loc"], names[:6], rows=rows[:18])
+    report._scatter_chart(six)
+    (only,) = figures[-1].axes
+    assert only.get_title(loc="left") == ""
+
+
+def test_the_command_says_a_grids_seeds_are_its_own(tmp_path, capsys):
+    """--seeds 50 on a scenario with a grid ran the grid, and didn't say so."""
+    data = copy.deepcopy(load_yaml_file(POSE))
+    data.update(robot=str(SCENARIO_DIR / ".." / "robots" / "full_omni_6m.yaml"), controllers=[])
+    data.update(task={"type": "drive", "distance_in": 3}, robot_seeds=[1, 2], run_seeds=[3])
+    path = tmp_path / "grid.yaml"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    args = ["bench", str(path), "--workers", "1", "--no-worst", "--out", str(tmp_path / "out")]
+
+    def said(*more: str) -> str:
+        assert main([*args, *more]) == 0
+        printed = capsys.readouterr().out
+        assert f"{len(more[1].split(',')) if '--robot-seeds' in more else 2} trials in" in printed
+        return printed
+
+    whose = "the scenario's robot_seeds and run_seeds are a grid of robots by runs, 2 x 1"
+    assert f"note: --seeds ignored: {whose}\n" in said("--seeds", "50")
+    assert f"note: --seeds and --first-seed ignored: {whose}\n" in said(
+        "--seeds", "5", "--first-seed", "0"
+    )
+    assert "ignored" not in said()  # (20 is only the default)
+    whose = "--robot-seeds and --run-seeds give a grid of robots by runs, 3 x 1"
+    printed = said("--robot-seeds", "4,5,6", "--run-seeds", "7", "--seeds", "5")
+    assert f"note: --seeds ignored: {whose}\n" in printed
+
+
 def test_cli_rejects_bad_scenarios(tmp_path, capsys):
     bad = tmp_path / "bad.yaml"
     bad.write_text("name: x\nrobot: r.yaml\ntask: {type: fly}\n")
@@ -524,40 +673,50 @@ def test_a_scenario_checks_the_exported_motions_options():
 
 
 def test_one_trial_of_the_exported_motions(in_cache):
-    """vexsim's motions library, built into vexsim's bench project, on the S-curve's seed 0."""
+    """vexsim's motions library, built into vexsim's bench project, on the S-curve's seed 0:
+    LTV tracks the path, unless it's told to use RAMSETE."""
     with in_cache():
-        result = run_bench(S_CURVE, [0], controllers=["RAMSETE"], workers=1)
-    [row] = result.rows
-    assert (row["localizer"], row["controller"]) == ("robot code", "RAMSETE")
-    assert row["reported"] == "SETTLED"
-    assert 0 < row["plan_rms_in"] < 5
-    # its own limits hold it back at launch and after the shove (its +-5 V about the motors' back
-    # EMF), though no motor reaches one: it says so itself (vexsim::report_saturated)
-    assert 0.1 < row["sat_share"] < 0.4
-    assert row["exit_speed_in_s"] < 2.0 and row["control_error_in"] <= 0.5
-    assert row["final_error_in"] == pytest.approx(1.42, abs=0.25)
-    assert row["completion_time_s"] == pytest.approx(3.35, abs=0.03)
+        result = run_bench(S_CURVE, [0], controllers=["LTV", "RAMSETE"], workers=1)
+    ltv, ramsete = result.rows
+    named = [(row["localizer"], row["controller"]) for row in result.rows]
+    assert named == [("robot code", "LTV"), ("robot code", "RAMSETE")]
+    for row in result.rows:
+        assert row["reported"] == "SETTLED"
+        assert 0 < row["plan_rms_in"] < 5
+        # The plan keeps to what the motors can do, so the tracker's own limits hold back only its
+        # corrections (it says so itself: vexsim::report_saturated). It was 20% of the steps.
+        assert 0 < row["sat_share"] < 0.1
+        assert row["exit_speed_in_s"] < 2.0 and row["control_error_in"] <= 0.5
+    assert ltv["final_error_in"] == pytest.approx(1.10, abs=0.25)
+    assert ltv["completion_time_s"] == pytest.approx(3.31, abs=0.03)
+    # RAMSETE comes in further beside the path's end: it turns to put that right, and turns back
+    assert 3.8 < ramsete["completion_time_s"] < 4.8
 
     # A one-second block used to leave the late trial about nine inches short.
-    for start_s, seed in ((0.5, 0), (3.0, 0), (3.0, 71)):
+    ctrl = next(c for c in result.loaded.controllers if c.name == "LTV")
+    executable = result.executables["LTV"]
+    for start_s, seed in ((0.5, 0), (2.2, 0), (2.2, 71)):
         loaded = scenario(
             disturbances=[dict(type="push", at_s=start_s, duration_s=1.0, force_n=[-50, 0])]
         )
-        ctrl = next(c for c in loaded.controllers if c.name == "RAMSETE")
-        trial = run_trial(
-            loaded, seed, "robot code", ctrl, executable=result.executables["RAMSETE"]
-        ).row()
+        trial = run_trial(loaded, seed, "robot code", ctrl, executable=executable).row()
         assert trial["reported"] == "SETTLED" and not trial["settled_while_moving"]
         assert trial["control_error_in"] <= 0.5 and trial["exit_speed_in_s"] < 2
-        if start_s == 3.0:
-            assert trial["completion_time_s"] > row["completion_time_s"]
+        assert trial["completion_time_s"] > ltv["completion_time_s"]
+
+    # Too hot from the start, its motors are derated throughout: that's counted within the trial,
+    # as a Python controller's is, and not from the calibration in initialize() on
+    hot = scenario(
+        randomize={"params": {"thermal.initial_c": [70, 70]}}, time_limit_s=1.0, check_awp=True
+    )
+    trial = run_trial(hot, 0, "robot code", ctrl, executable=result.executables["RAMSETE"])
+    assert trial.derated_s == pytest.approx(1.5, abs=0.03)
 
     # Cut off by the time limit, it's timed out, as a Python controller is: it was counted as
     # finished 2 ms before the limit, and as a success where it happened to be close enough.
     for limit_s in (2.0, 3.3):
         cut = run_trial(
-            scenario(time_limit_s=limit_s), 0, "robot code", ctrl,
-            executable=result.executables["RAMSETE"],
-        ).metrics  # fmt: skip
+            scenario(time_limit_s=limit_s), 0, "robot code", ctrl, executable=executable
+        ).metrics
         assert cut.timed_out and not cut.success and not cut.gave_up
         assert cut.reported == "still going" and cut.completion_time_s == limit_s

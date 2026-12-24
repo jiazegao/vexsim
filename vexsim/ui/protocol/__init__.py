@@ -157,6 +157,8 @@ from vexsim.ui.protocol.results import (
     BenchSummary,
     Combination,
     ComparedAssumptions,
+    ComparedDifference,
+    ComparedGrid,
     ComparedMetric,
     ComparedSuccess,
     ComparedTimeouts,
@@ -205,6 +207,7 @@ from vexsim.ui.protocol.results import (
 )
 from vexsim.ui.protocol.routes import (
     ExportedFile,
+    ExportedLibrary,
     ExportedRoutine,
     FblibApiInfo,
     FblibFieldInfo,
@@ -477,6 +480,8 @@ __all__ = [
     "ComparedTimeouts",
     "CompareRule",
     "ComparedAssumptions",
+    "ComparedDifference",
+    "ComparedGrid",
     "BenchComparison",
     "SweepsFile",
     "SaveSweeps",
@@ -576,6 +581,7 @@ __all__ = [
     "RoutesExportRequest",
     "ExportedRoutine",
     "ExportedFile",
+    "ExportedLibrary",
     "RoutesExport",
     "Preferences",
     "PreferencesInfo",

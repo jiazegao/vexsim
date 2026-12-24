@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 from tests.conftest import ROOT
-from tests.test_bench_compare import FIELDS, rows
+from tests.test_bench_compare import DRIVE, FIELDS, RAN, rows
 from vexsim.app import results
 from vexsim.app.benchmarks import read_bench_folder, run_benchmark
 from vexsim.app.jsonsafe import finite
@@ -26,7 +26,7 @@ from vexsim.ui.protocol import BenchComparison, BenchResult, ResultAbout
 TOKEN = "test-token"
 S_CURVE = "docs/benchmarks/s_curve_100"  # vexsim bench examples/scenarios/s_curve.yaml --seeds 100
 PURE_PURSUIT = "tracking wheels + IMU / pure pursuit"
-RAMSETE = "robot code / RAMSETE"
+LTV = "robot code / LTV"
 ASSUMED = {
     "motor.zero_voltage": "brake_mode",
     "motor.hold_target": "command",
@@ -62,9 +62,10 @@ def client():
         yield test_client
 
 
-def kept_result(*sides: list[dict], assumes: dict | None = None) -> str:
+def kept_result(*sides: list[dict], assumes: dict | None = None, **ran) -> str:
     """A benchmark the app keeps, as its job writes one (trials.csv, bench.json and
-    result.json): made-up trials (``test_bench_compare.rows``); its id."""
+    result.json): made-up trials (``test_bench_compare.rows``), and what they ``ran`` under;
+    its id."""
     store = results.results_root(ROOT, "bench")
     result_id, folder = results.new_result(store)
     with open(folder / "trials.csv", "w", newline="", encoding="utf-8") as f:
@@ -72,7 +73,7 @@ def kept_result(*sides: list[dict], assumes: dict | None = None) -> str:
         writer.writeheader()
         for side in sides:
             writer.writerows(side)
-    settings = {"vexsim-bench": 1, "assumes": assumes or ASSUMED, "ambient_c": 25.0}
+    settings = {"vexsim-bench": 1, "assumes": assumes or ASSUMED, "ambient_c": 25.0, **ran}
     (folder / "bench.json").write_text(json.dumps(settings), encoding="utf-8")
     results.write_result(folder, "bench", "Made up", f"{len(sides)} combinations", {})
     return result_id
@@ -105,23 +106,23 @@ def test_the_page_compares_two_combinations_of_a_benchmark_as_the_command_does(
     monkeypatch.chdir(ROOT)  # (the command names the folder as the page does: from the workspace)
     for trades in (False, True):
         flags = ["--trades-time"] if trades else []
-        said = command_json(tmp_path, S_CURVE, "--a", PURE_PURSUIT, "--b", RAMSETE, *flags)
+        said = command_json(tmp_path, S_CURVE, "--a", PURE_PURSUIT, "--b", LTV, *flags)
         request = {
             "a": {"folder": S_CURVE},
             "a_combination": PURE_PURSUIT,
-            "b_combination": RAMSETE,
+            "b_combination": LTV,
             "trades_time": trades,
         }
         answer = client.post("/api/bench/compare", json=request)
         assert answer.status_code == 200, answer.text
         assert answer.json() == as_the_page_names(said, S_CURVE)
-    # (docs/benchmarking.md: RAMSETE is as close, sooner, and uses more energy)
+    # (docs/benchmarking.md: LTV is as close, sooner, and uses more energy)
     (compared,) = [BenchComparison.model_validate(c) for c in answer.json()]
     assert compared.a == f"{PURE_PURSUIT} ({S_CURVE})" and compared.verdict == "regression"
     assert [r.name for r in compared.rules if not r.holds] == ["energy 10% worse at most"]
     error = compared.metrics[0]
-    assert error.metric == "final_error_in" and abs(error.diff) < 0.005
-    assert (compared.success.gained, compared.success.lost) == (2, 1)
+    assert error.metric == "final_error_in" and error.low < 0 < error.high < 0.1
+    assert (compared.success.gained, compared.success.lost) == (3, 2)
     assert compared.assumes.a == compared.assumes.b == ASSUMED
 
 
@@ -163,6 +164,30 @@ def test_the_page_compares_two_kept_results_as_the_command_does(client, tmp_path
     assert status == 404 and "outside the workspace" in why
     assert refused({"a": {"folder": "docs"}})[0] == 404  # no benchmark's there
     assert refused({"a": {}})[0] == 422  # a result or a folder
+
+
+def test_the_page_says_what_two_benchmarks_differ_in_or_why_they_cant_pair(client, tmp_path):
+    ours, theirs, longer = (
+        kept_result(rows("RAMSETE"), **{**RAN, **changed})
+        for changed in (
+            {},
+            {"robot": {"path": "robots/tank.yaml", "digest": "bb"}},
+            {"task": {**DRIVE, "distance_in": 48.0}},
+        )
+    )
+    request = {"a": {"result": ours}, "b": {"result": theirs}}
+    answer = client.post("/api/bench/compare", json=request)
+    (compared,) = [BenchComparison.model_validate(c) for c in answer.json()]
+    (differs,) = compared.differs
+    assert (differs.what, differs.a, differs.b) == (
+        "robot", "robots/clawbot.yaml", "robots/tank.yaml",
+    )  # fmt: skip
+    store = results.results_root(ROOT, "bench")
+    folders = [str(results.result_dir(store, i)) for i in (ours, theirs)]
+    assert answer.json() == command_json(tmp_path, *folders)
+    refused = client.post("/api/bench/compare", json={**request, "b": {"result": longer}})
+    assert refused.status_code == 422
+    assert "A and B ran different tasks" in refused.json()["detail"]
 
 
 # --- results kept ----------------------------------------------------------------------------
@@ -250,8 +275,35 @@ def test_a_scenarios_controllers_say_their_options(client):
     path = "examples/scenarios/s_curve.yaml"
     info = client.get(f"/api/bench/scenario?path={path}").json()
     options = {c["name"]: c["options"] for c in info["controllers"]}
-    assert options["RAMSETE on drive encoders"] == {"odometry": "drive"}
-    assert options["pure pursuit"] == {}
+    assert options["LTV on drive encoders"] == {"odometry": "drive"}
+    assert options["RAMSETE"] == {"ltv": False} and options["LTV"] == options["pure pursuit"] == {}
+
+
+def test_a_scenario_whose_robot_is_on_another_drive(tmp_path, workspace_on_its_own_drive):
+    """On Windows no path leads there from the workspace's, which was all the page said of a
+    scenario that vexsim bench runs: the robot and the field are named by their whole paths."""
+    robot = (ROOT / "examples" / "robots" / "full_omni_6m.yaml").as_posix()
+    field = (ROOT / "examples" / "fields" / "v5rc_empty.yaml").as_posix()
+    broken = tmp_path / "robot.yaml"
+    broken.write_text("name: nothing else\n", encoding="utf-8")
+    project = tmp_path / "project"
+    project.mkdir()
+    for name, config in (("scenario", robot), ("broken", broken.as_posix())):
+        data = {
+            "name": "Elsewhere",
+            "robot": config,
+            "field": field,
+            "task": {"type": "move_to_point", "x": 24, "y": 0},
+            "controllers": [{"name": "there", "kind": "move_to_point"}],
+        }
+        (project / f"{name}.yaml").write_text(json.dumps(data), encoding="utf-8")  # (is YAML)
+    with serve(project) as client:
+        shown = client.get("/api/bench/scenario?path=scenario.yaml")
+        assert shown.status_code == 200, shown.text
+        assert (shown.json()["robot"], shown.json()["field"]) == (robot, field)
+        refused = client.get("/api/bench/scenario?path=broken.yaml")
+        assert refused.status_code == 422
+        assert refused.json()["error"] == f"{broken.as_posix()}: invalid robot config"
 
 
 def test_the_server_opens_a_benchmark_run_at_a_terminal(client):
@@ -259,17 +311,18 @@ def test_the_server_opens_a_benchmark_run_at_a_terminal(client):
     (s_curve,) = [f for f in listed if f["path"] == S_CURVE]
     assert s_curve["title"] == "S-curve under a mid-path shove"
     settings = json.loads((ROOT / S_CURVE / "bench.json").read_text(encoding="utf-8"))
-    assert s_curve["summary"] == f"6 combinations x 100 seeds in {settings['wall_time_s']:.0f} s"
+    assert s_curve["summary"] == f"7 combinations x 100 seeds in {settings['wall_time_s']:.0f} s"
 
     answer = client.get(f"/api/bench/folder?path={S_CURVE}")
     assert answer.status_code == 200, answer.text
     result = BenchResult.model_validate(answer.json())
     assert result.folder == result.about.id == S_CURVE and result.about.kind == "bench"
     assert result.scenario.robot == "examples/robots/full_omni_6m.yaml"  # its scenario, read
-    assert (result.seeds, result.first_seed, len(result.rows)) == (100, 0, 600)
-    # summed up as vexsim bench sums them (README: 76%, 7%, 77%, 47%, 76%, 74%)
-    assert [s.success_rate for s in result.summary] == [0.76, 0.07, 0.77, 0.47, 0.76, 0.74]
-    assert [(s.timeouts, s.gave_up) for s in result.summary] == [(0, 0)] * 6
+    assert (result.seeds, result.first_seed, len(result.rows)) == (100, 0, 700)
+    # summed up as vexsim bench sums them (README: 75%, 7%, 76%, 65%, 77%, 78%, 77%)
+    rates = [0.75, 0.07, 0.76, 0.65, 0.77, 0.78, 0.77]
+    assert [s.success_rate for s in result.summary] == rates
+    assert [(s.timeouts, s.gave_up) for s in result.summary] == [(0, 0)] * 7
     with open(ROOT / S_CURVE / "summary.csv", newline="", encoding="utf-8") as f:
         written = list(csv.DictReader(f))
     for entry, line in zip(result.summary, written, strict=True):
@@ -339,7 +392,7 @@ def test_benchmark_folders_are_found_where_the_workspace_keeps_its_files(tmp_pat
         # the same trials: no change
         same = {"a": {"folder": "bench_s_curve"}, "b": {"folder": "bench_s_curve"}}
         compared = client.post("/api/bench/compare", json=same).json()
-        assert [c["verdict"] for c in compared] == ["no regression"] * 6
+        assert [c["verdict"] for c in compared] == ["no regression"] * 7
     with pytest.raises(ValueError, match="isn't a benchmark's folder"):
         read_bench_folder(tmp_path / "sweep", tmp_path)
     # a trials.csv mangled by hand says so
@@ -365,20 +418,20 @@ def test_benchmark_folders_edited_by_hand_are_listed_and_say_why_they_cant_compa
     lines[1] = ",".join(lines[1].split(",")[:10])  # (pure pursuit's seed 0: no temperature)
     trials.write_text("\n".join(lines) + "\n", encoding="utf-8")
     settings = json.loads((ROOT / S_CURVE / "bench.json").read_text(encoding="utf-8"))
-    edits = {"seeds": {"seeds": 100}, "neither": {"seeds": None, "combinations": 6}}
+    edits = {"seeds": {"seeds": 100}, "neither": {"seeds": None, "combinations": 7}}
     for name, edited in edits.items():
         said = json.dumps({**settings, **edited})
         (tmp_path / name / "bench.json").write_text(said, encoding="utf-8")
 
     with serve(tmp_path) as client:
         request = {"a": {"folder": "short"}, "a_combination": PURE_PURSUIT}
-        answer = client.post("/api/bench/compare", json={**request, "b_combination": RAMSETE})
+        answer = client.post("/api/bench/compare", json={**request, "b_combination": LTV})
         assert answer.status_code == 422 and answer.json()["detail"]
         listed = {f["path"]: f["summary"] for f in client.get("/api/bench/folders").json()}
         elapsed = f"{settings['wall_time_s']:.0f} s"
         assert listed == {
-            "short": f"6 combinations x 100 seeds in {elapsed}",
-            "seeds": f"6 combinations in {elapsed}",
+            "short": f"7 combinations x 100 seeds in {elapsed}",
+            "seeds": f"7 combinations in {elapsed}",
             "neither": f"a benchmark in {elapsed}",
         }
 

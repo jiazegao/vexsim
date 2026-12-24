@@ -95,7 +95,7 @@ class CalibrationPanel(_Message):
 
 class FittedDrive(_Message):
     """The model of the drive fitted to a robot's log (``vexsim.calibration.feedforward``):
-    what a route's arcs and RAMSETE paths drive with on that robot, as its drive: section."""
+    what a route's arcs and smooth paths drive with on that robot, as its drive: section."""
 
     kS: float  # V
     kV: float  # V per in/s

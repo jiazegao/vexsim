@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import math
 import os
+import re
 import time
 from collections.abc import Callable, Sequence
-from concurrent.futures import as_completed
 from dataclasses import asdict, dataclass, field
 from itertools import product
 from pathlib import Path
@@ -21,6 +23,8 @@ from vexsim.bench.trial import (
     ROBOT_CODE,
     available_localizers,
     builtin_options,
+    crashed_trial,
+    describe_error,
     make_controller,
     pair_id,
     run_trial,
@@ -29,7 +33,7 @@ from vexsim.config.loader import load_field, load_robot
 from vexsim.config.robot import Rules
 from vexsim.devices.specs import preset_label
 from vexsim.physics.params import config_assumptions, resolve_params
-from vexsim.workers import default_workers, process_pool
+from vexsim.workers import WorkerDied, default_workers, run_jobs
 
 # Metrics summarized per combination, with how to read them.
 SUMMARY_METRICS = [
@@ -56,6 +60,11 @@ SUMMARY_METRICS = [
 ]
 
 
+class BenchError(RuntimeError):
+    """A benchmark with nothing to show: a controller's project doesn't build, or every trial
+    stopped with an error."""
+
+
 def _counts(words) -> dict[str, int]:
     """How often each word came up (none of the empty ones), the commonest first."""
     found: dict[str, int] = {}
@@ -63,6 +72,15 @@ def _counts(words) -> dict[str, int]:
         if word:
             found[word] = found.get(word, 0) + 1
     return dict(sorted(found.items(), key=lambda item: -item[1]))
+
+
+def _used(path: Path, config) -> dict:
+    """A robot or a field as bench.json names it: its file, and a digest of what it holds (but
+    its name, and the rules, which are said apart), which tells whether two benchmarks used the
+    same one."""
+    held = config.model_dump(mode="json", exclude_defaults=True, exclude={"name", "rules"})
+    text = json.dumps(held, sort_keys=True).encode()
+    return {"path": str(path), "digest": hashlib.blake2b(text, digest_size=6).hexdigest()}
 
 
 def _version() -> str:
@@ -75,16 +93,35 @@ def _version() -> str:
 
 
 def _job(args: tuple) -> dict:
-    """Run one trial in a worker. Top-level so it pickles for spawned processes (Windows)."""
+    """Run one trial in a worker. Top-level so it pickles for spawned processes (Windows). A
+    trial that stops with an error is a row that says so: the others go on, as a sweep's do."""
     loaded, seed, localizer, controller_index, executable, robot_seed, cpu = args
     controller = loaded.controllers[controller_index]
-    trial = run_trial(
-        loaded, seed, localizer, controller, executable=executable, robot_seed=robot_seed, cpu=cpu
-    )
+    try:
+        trial = run_trial(
+            loaded,
+            seed,
+            localizer,
+            controller,
+            executable=executable,
+            robot_seed=robot_seed,
+            cpu=cpu,
+        )
+    except KeyboardInterrupt:  # Ctrl+C: it ends the benchmark
+        raise
+    except BaseException as exc:
+        return _crashed(args, exc)
     row = trial.row()
     if trial.cpu:
         row["_cpu"] = trial.cpu
     return row
+
+
+def _crashed(args: tuple, exc: BaseException) -> dict:
+    loaded, seed, localizer, controller_index, _, robot_seed, _ = args
+    controller = loaded.controllers[controller_index]
+    why = describe_error(exc)
+    return crashed_trial(loaded, seed, localizer, controller, why, robot_seed).row()
 
 
 def _settings(loaded, config, controllers) -> list[dict]:
@@ -139,6 +176,8 @@ class BenchResult:
     cpu_trials: list[dict] = field(default_factory=list)
     cpu_summary: dict = field(default_factory=dict)
     cpu_limits: dict = field(default_factory=dict)
+    # the combinations whose worst trial didn't run again (report.write_worst_cases), and why
+    rerun_errors: dict[tuple[str, str], str] = field(default_factory=dict)
     wall_time_s: float = 0.0
     workers: int = 1
     executables: dict[str, str] = field(default_factory=dict)  # PROS-project controllers, built
@@ -147,6 +186,8 @@ class BenchResult:
     assumes: dict[str, str] = field(default_factory=dict)
     ambient_c: float = math.nan  # the motors' surroundings, as the robot's config has them
 
+    robot_used: dict = field(default_factory=dict)  # the robot's file, and the field's (``_used``)
+    field_used: dict | None = None
     rules: Rules | None = None
     drive_w: float = 0
     total_w: float = 0
@@ -176,6 +217,13 @@ class BenchResult:
             "check_awp": s.observes_awp,
             "randomize": s.randomize.model_dump(mode="json"),
             "combinations": [list(c) for c in self.combos()],
+            # what else decides how the trials went: two benchmarks that differ here are compared
+            # with a note of it (bench/compare.py's CONDITIONS)
+            "robot": self.robot_used,
+            "field": self.field_used,
+            "disturbances": [d.model_dump(mode="json") for d in s.disturbances],
+            "time_limit_s": s.time_limit_s,
+            "settle_window_s": s.settle_window_s,
             "assumes": self.assumes,
             "sensor_preset": self.sensor_preset,
             "rules": self.rules,
@@ -202,12 +250,13 @@ class BenchResult:
                 if not ctrl.endswith(suffix):
                     continue
                 rows = self.rows_for(loc, ctrl)
-                if rows:
+                ran = [r for r in rows if not r.get("error")]
+                if ran:
                     ranked.append(
                         (
                             -sum(r["success"] for r in rows) / len(rows),
-                            np.mean([r["final_error_in"] for r in rows]),
-                            np.mean([r["completion_time_s"] for r in rows]),
+                            np.mean([r["final_error_in"] for r in ran]),
+                            np.mean([r["completion_time_s"] for r in ran]),
                             f"{loc} / {ctrl.removesuffix(suffix)}",
                         )
                     )
@@ -218,6 +267,16 @@ class BenchResult:
         return f"Ranking {status} by success, mean final error and mean time. " + " | ".join(
             f"{cap}: " + " > ".join(names) for cap, names in orders.items()
         )
+
+    def write_cpu(self, folder: Path) -> dict:
+        """Its PROS programs' CPU measurements beside trials.csv, and what they come to."""
+        from vexsim.bridge.cpu import write_trials
+
+        asked = [combo for combo in self.combos() if combo[1] in self.executables]
+        self.cpu_summary = write_trials(
+            folder, self.cpu_trials, asked=asked, seeds=self.seeds, **self.cpu_limits
+        )
+        return self.cpu_summary
 
     def combos(self) -> list[tuple[str, str]]:
         if self.pairs is not None:
@@ -232,14 +291,15 @@ class BenchResult:
     def summary(self) -> list[dict]:
         return summarize(self.rows, self.combos())
 
-    def worst(self, localizer: str, controller: str) -> dict:
+    def worst(self, localizer: str, controller: str) -> dict | None:
         """The worst trial of a combination: failures first, then the largest final error."""
         return worst_of(self.rows_for(localizer, controller))
 
 
 def summarize(rows: list[dict], combos: list[tuple[str, str]]) -> list[dict]:
-    """Each combination's trials summed up: how many succeeded, timed out and gave up, how they
-    ended, and each metric's mean, median, p95 and max (None where no trial has one)."""
+    """Each combination's trials summed up: how many succeeded, timed out, gave up and crashed
+    (stopped with an error: no success either), how they ended, and each metric's mean, median,
+    p95 and max over the trials that have one (None where none does)."""
     out = []
     for loc, ctrl in combos:
         mine = [r for r in rows if r["localizer"] == loc and r["controller"] == ctrl]
@@ -250,6 +310,7 @@ def summarize(rows: list[dict], combos: list[tuple[str, str]]) -> list[dict]:
             "success_rate": float(np.mean([r["success"] for r in mine])) if mine else math.nan,
             "timeouts": int(sum(r["timed_out"] for r in mine)),
             "gave_up": int(sum(bool(r.get("gave_up")) for r in mine)),
+            "crashed": int(sum(bool(r.get("error")) for r in mine)),
             # how they ended: done while still moving, an estimate lost, a wall touched
             "moving": int(sum(bool(r.get("settled_while_moving")) for r in mine)),
             "lost": int(sum(bool(r.get("lost")) for r in mine)),
@@ -308,9 +369,41 @@ def robot_spread(rows: list[dict], combos: list[tuple[str, str]]) -> list[dict]:
     return out
 
 
-def worst_of(rows: list[dict]) -> dict:
-    """The worst of a combination's trials: failures first, then the largest final error."""
-    return max(rows, key=lambda r: (not r["success"], r["final_error_in"]))
+def worst_of(rows: list[dict]) -> dict | None:
+    """The worst of a combination's trials: failures first, then the largest final error. Of
+    those that ran to their end: one that crashed would only crash again (None: all did)."""
+    ran = [r for r in rows if not r.get("error")]
+    return max(ran, key=lambda r: (not r["success"], r["final_error_in"]), default=None)
+
+
+def trial_name(row: dict) -> str:
+    """Which of its combination's trials a row is: its seed, or in a grid its robot's and run's."""
+    if row.get("robot_seed") is None:
+        return f"seed {row['seed']}"
+    return f"robot {row['robot_seed']} run {row['run_seed']}"
+
+
+def _kind(error: str) -> str:
+    """An error but for its numbers (not its line's), which may be this one trial's."""
+    number = r"(line )?[-+]?\d[\d.]*"
+    return re.sub(number, lambda m: m[0] if m[1] else "#", error.splitlines()[0])
+
+
+def crash_notes(rows: list[dict]) -> list[str]:
+    """The trials that stopped with an error, a line for each combination and kind of error: how
+    many, which ones, and why (the first one's first line: trials.csv has the rest)."""
+    found: dict[tuple[str, str, str], tuple[str, list[str]]] = {}
+    for row in rows:
+        if row.get("error"):
+            key = row["localizer"], row["controller"], _kind(row["error"])
+            first = row["error"].splitlines()[0]
+            found.setdefault(key, (first, []))[1].append(trial_name(row))
+    notes = []
+    for (loc, ctrl, _), (why, which) in found.items():
+        trials = sum((r["localizer"], r["controller"]) == (loc, ctrl) for r in rows)
+        some = ", ".join(which[:5]) + (f" and {len(which) - 5} more" if len(which) > 5 else "")
+        notes.append(f"{loc} / {ctrl} in {len(which)} of {trials} trials ({some}): {why}")
+    return notes
 
 
 def run_bench(
@@ -325,9 +418,15 @@ def run_bench(
     controllers: Sequence[str] | None = None,
     workers: int | None = None,
     progress: Callable[[int, int], None] | None = None,
+    log: Callable[[str], None] | None = None,
+    isolate: bool = False,
 ) -> BenchResult:
-    """Run every seed x localizer x controller. ``workers=1`` runs in this process. Raises
-    ConfigError when the robot or the field doesn't load (before any trial runs)."""
+    """Run every seed x localizer x controller. A grid, ``robot_seeds`` by ``run_seeds`` or the
+    scenario's own, runs in place of ``seeds``. ``workers=1`` runs in this process, unless told
+    to ``isolate`` it: a trial can then crash hard without ending this one. A trial that stops
+    with an error is a row with that ``error`` and no numbers, and the others go on: ``log``
+    hears each error as a combination first meets it. Raises ConfigError when the robot or the
+    field doesn't load (before any trial runs), and BenchError when there's nothing to show."""
     path = str(Path(scenario_path).resolve())
     # Give every worker the same validated scenario, including a CLI profile override.
     loaded = load_scenario(path)
@@ -350,9 +449,11 @@ def run_bench(
             raise ValueError("give seeds or a robot_seeds by run_seeds grid")
         cases = [(None, seed) for seed in seeds]
     config = load_robot(loaded.path(loaded.scenario.robot), rules=loaded.scenario.rules)
-    tolerance = 0.0
+    tolerance, field_used = 0.0, None
     if loaded.scenario.field:  # each trial loads it: its errors here, not in a worker
-        tolerance = load_field(loaded.path(loaded.scenario.field)).placement_tolerance_in
+        where = loaded.path(loaded.scenario.field)
+        field_config = load_field(where)
+        tolerance, field_used = field_config.placement_tolerance_in, _used(where, field_config)
     all_locs = available_localizers(loaded, config)
     locs = list(localizers) if localizers else all_locs
     unknown = set(locs) - set(all_locs)
@@ -370,15 +471,18 @@ def run_bench(
     executables = {}
     for c in loaded.controllers:
         if c.native and c.name in ctrls:
-            from vexsim.bridge.build import build_project
+            from vexsim.bridge.build import BuildError, build_project
 
-            if c.kind == MOTIONS_KIND:
-                why = why_not(config)
-                if why:
-                    raise ValueError(f"controller {c.name!r}: {why}")
-                built = build_project(MOTIONS_PROJECT, motions=True)
-            else:
-                built = build_project(loaded.path(c.project))
+            try:
+                if c.kind == MOTIONS_KIND:
+                    why = why_not(config)
+                    if why:
+                        raise ValueError(f"controller {c.name!r}: {why}")
+                    built = build_project(MOTIONS_PROJECT, motions=True)
+                else:
+                    built = build_project(loaded.path(c.project))
+            except BuildError as exc:  # none of its trials could run
+                raise BenchError(f"controller {c.name!r} doesn't build: {exc}") from None
             executables[c.name] = str(built.executable)
     pairs = []
     for c in ctrls:
@@ -390,21 +494,32 @@ def run_bench(
     ]
     workers = workers or default_workers()
     started = time.perf_counter()
-    rows: list[dict] = []
-    if workers == 1:
-        for i, job in enumerate(jobs):
-            rows.append(_job(job))
-            if progress:
-                progress(i + 1, len(jobs))
+    found: dict[int, dict] = {}
+    told = set()
+
+    def done(index: int, row: dict | WorkerDied) -> None:
+        if isinstance(row, WorkerDied):
+            row = _crashed(jobs[index], row)
+        found[index] = row
+        if row["error"] and log:
+            combo = f"{row['localizer']} / {row['controller']}"
+            if (combo, _kind(row["error"])) not in told:
+                told.add((combo, _kind(row["error"])))
+                log(f"{combo}, {trial_name(row)}, stopped with an error: {row['error']}")
+        if progress:
+            progress(len(found), len(jobs))
+
+    if workers == 1 and not isolate:
+        for index, job in enumerate(jobs):
+            done(index, _job(job))
     else:
-        with process_pool(workers) as pool:
-            futures = [pool.submit(_job, job) for job in jobs]
-            for i, future in enumerate(as_completed(futures)):
-                rows.append(future.result())
-                if progress:
-                    progress(i + 1, len(jobs))
-    order = {(s, loc, c): k for k, (s, (loc, c)) in enumerate(product(seeds, pairs))}
-    rows.sort(key=lambda r: order[(r["seed"], r["localizer"], r["controller"])])
+        run_jobs(_job, jobs, workers, done)
+    rows = [found[index] for index in range(len(jobs))]
+    if all(row["error"] for row in rows):
+        first, *others = crash_notes(rows)
+        last_lines = rows[0]["error"].splitlines()[1:]  # (robot code's: of the first)
+        said = ["every trial stopped with an error:", first, *last_lines, *others]
+        raise BenchError("\n".join(said))
     cpu_trials = [
         dict(
             run=row["localizer"],
@@ -436,6 +551,8 @@ def run_bench(
         executables=executables,
         pairs=pairs,
         assumes=assumes,
+        robot_used=_used(loaded.path(loaded.scenario.robot), config),
+        field_used=field_used,
         sensor_preset=preset_label(config, loaded.scenario.noise),
         rules=config.rules,
         total_w=config.total_w,

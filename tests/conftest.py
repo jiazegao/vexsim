@@ -62,6 +62,23 @@ def practice(tmp_path) -> Path:
 
 
 @pytest.fixture
+def workspace_on_its_own_drive(monkeypatch):
+    """The app's workspace as on a drive of its own on Windows: from there no path leads to a file
+    outside it (os.path.relpath raises)."""
+    from vexsim.app.workspace import Workspace
+
+    relative = Workspace.relative
+
+    def on_its_own_drive(self, path):  # as ntpath.relpath does for a path on another drive
+        found = Path(path).resolve()
+        if found != self.root and self.root not in found.parents:
+            raise ValueError(f"path is on mount {found}, start on mount {self.root}")
+        return relative(self, path)
+
+    monkeypatch.setattr(Workspace, "relative", on_its_own_drive)
+
+
+@pytest.fixture
 def robot_data():
     """A fresh, mutable copy of the example robot as plain data."""
     return copy.deepcopy(_EXAMPLE_DATA)

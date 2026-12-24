@@ -34,6 +34,8 @@ if TYPE_CHECKING:
 
 SETTLED, PASSED, GAVE_UP = "settled", "passed", "gave up"  # how the code says a motion ended
 ENDS = (SETTLED, PASSED, GAVE_UP)  # as vexsim::MotionEnd numbers them
+# What the word a motion of vexsim's own ends with means, where the word alone doesn't say
+SAYS = {"IMPOSSIBLE": "its voltage limit leaves nothing to drive with"}
 MOVING_IN_S = 2.0  # a robot "settled" faster than this, or turning faster than
 MOVING_DEG_S = 10.0  # this, is still moving
 SPEED_WINDOW_MS = 30  # speeds are the travel over this long, as motion libraries measure them
@@ -573,7 +575,12 @@ def _across(robot, nx, ny, offset, center=0.0, half=None) -> bool:
 def awp_thresholds_met(
     event: str, pin_halves: int, goals_with_two: int, perimeter_clear: tuple[bool, bool]
 ) -> bool:
-    """The event-dependent totals in PLAN.md. Callers supply both alliance robots."""
+    """Whether an alliance meets the autonomous win point's thresholds: a helper for your own
+    scripts, which nothing in vexsim calls, since it doesn't score the field. ``event`` is
+    "standard" or "worlds_qualifier" (one that qualifies directly to Worlds); you count the
+    alliance's pin halves and its goals with at least two of them; ``perimeter_clear`` is what
+    ``awp_perimeter_clear`` says of each of its two robots at 15 s. (Override's rule SC8, as
+    PLAN.md 19.2 has it.)"""
     thresholds = {"standard": (6, 2), "worlds_qualifier": (7, 3)}
     if event not in thresholds:
         raise ValueError("event must be standard or worlds_qualifier")
@@ -627,6 +634,8 @@ def motion_lines(rows: list[dict[str, Any]]) -> list[str]:
             notes.append("called settled while moving")
         if row["missed"]:
             notes.append("outside its tolerance")
+        if row["result"] in SAYS:
+            notes.append(SAYS[row["result"]])
         lines.append(
             f"  {row['number']:>3}  {ended:>7}  {took:>6}  {row['label'][:width]:<{width}}  "
             f"{(row['result'] or 'still going'):<{results}}  "

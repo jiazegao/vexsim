@@ -12,7 +12,7 @@ import { TOKEN } from "../playwright.config";
 const WORKSPACE = resolve(import.meta.dirname, "../.."); // what the test server opened
 const S_CURVE = "docs/benchmarks/s_curve_100";
 const PURE_PURSUIT = "tracking wheels + IMU / pure pursuit";
-const RAMSETE = "robot code / RAMSETE";
+const LTV = "robot code / LTV";
 const ASSUMING = "Assuming motor.zero_voltage: brake_mode, motor.hold_target: command, motor.voltage_cap: none (not measured on a robot)";
 const WORST = "worst_tracking_wheels_imu__pure_pursuit.csv"; // the docs benchmark's worst pure pursuit
 const JOB = 150_000; // ms: a benchmark or a sweep, on a slow machine
@@ -55,7 +55,7 @@ test("opens a benchmark run at a terminal, and compares two of its combinations 
   await page.getByTestId("page-bench").click();
   const folder = page.getByTestId("bench-folders").getByTestId("result").filter({ hasText: S_CURVE });
   await expect(folder).toContainText("S-curve under a mid-path shove");
-  await expect(folder).toContainText(/6 combinations x 100 seeds in \d+ s/);
+  await expect(folder).toContainText(/7 combinations x 100 seeds in \d+ s/);
   await expect(page.getByTestId("compare-a")).toHaveValue(""); // nothing open: nothing picked, nothing read
   await expect(page.getByTestId("bench-compare")).toContainText("Pick a benchmark to compare.");
   await folder.click();
@@ -63,9 +63,9 @@ test("opens a benchmark run at a terminal, and compares two of its combinations 
 
   // as a benchmark run here shows: its table, what it assumed, its files and report
   const result = page.getByTestId("bench-result");
-  await expect(result.locator(".result-head")).toContainText(`${S_CURVE} · 2 localizers x 4 controllers x 100 seeds: 600 trials in `);
-  await expect(page.getByTestId("bench-summary").locator("tbody tr")).toHaveCount(6);
-  await expect(page.getByTestId("bench-summary").locator("tbody tr").first().locator("td").nth(1)).toHaveText("76%");
+  await expect(result.locator(".result-head")).toContainText(`${S_CURVE} · 2 localizers x 5 controllers x 100 seeds: 700 trials in `);
+  await expect(page.getByTestId("bench-summary").locator("tbody tr")).toHaveCount(7);
+  await expect(page.getByTestId("bench-summary").locator("tbody tr").first().locator("td").nth(1)).toHaveText("75%");
   await expect(page.getByTestId("bench-assumes")).toHaveText(ASSUMING);
   for (const name of ["bench.json", "summary.csv", "trials.csv"]) await expect(result.getByRole("link", { name, exact: true })).toBeVisible();
   const report = await page.getByTestId("bench-report").getAttribute("href");
@@ -80,19 +80,19 @@ test("opens a benchmark run at a terminal, and compares two of its combinations 
   await expect(page.getByTestId("compare-run")).toBeDisabled();
   await expect(compare).toContainText("Pick two of its combinations to compare.");
   await page.getByTestId("compare-a-combo").selectOption(PURE_PURSUIT);
-  await page.getByTestId("compare-b-combo").selectOption(RAMSETE);
-  await expect(page.getByTestId("compare-b-combo").locator("option:checked")).toHaveText("RAMSETE (its own localization)");
+  await page.getByTestId("compare-b-combo").selectOption(LTV);
+  await expect(page.getByTestId("compare-b-combo").locator("option:checked")).toHaveText("LTV (its own localization)");
   await page.getByTestId("compare-run").click();
 
-  // docs/benchmarking.md: RAMSETE is as close, sooner, and uses more energy
+  // docs/benchmarking.md: LTV is as close, sooner, and uses more energy
   const compared = page.getByTestId("comparison");
   await expect(compared).toHaveCount(1);
   await expect(compared.getByTestId("compare-verdict")).toHaveText("Regression");
-  await expect(compared.locator("dd")).toHaveText([`${PURE_PURSUIT} (${S_CURVE})`, `${RAMSETE} (${S_CURVE})`]);
+  await expect(compared.locator("dd")).toHaveText([`${PURE_PURSUIT} (${S_CURVE})`, `${LTV} (${S_CURVE})`]);
   const first = compared.getByTestId("compare-metrics").locator("tbody tr").first();
-  await expect(first.locator("td")).toHaveText(["final position error (in)", "1.39", "1.39", "+0.00 [-0.05, +0.05]", "2.86 to 2.81 (-0.05)"]);
+  await expect(first.locator("td")).toHaveText(["final position error (in)", "1.47", "1.50", "+0.03 [-0.01, +0.07]", "3.17 to 3.12 (-0.05)"]);
   await expect(compared.getByTestId("compare-success")).toHaveText(
-    "Success: A 76% [67%, 83%], B 77% [68%, 84%] (Wilson 95%); 2 gained, 1 lost, McNemar p = 1. Cut off, or gave up: A 0, B 0.",
+    "Success: A 75% [66%, 82%], B 76% [67%, 83%] (Wilson 95%); 3 gained, 2 lost, McNemar p = 1. Cut off, or gave up: A 0, B 0.",
   );
   expect((await rules(page)).filter((rule) => rule.startsWith("FAILS"))).toEqual(["FAILS energy 10% worse at most"]);
   expect(reads).toEqual([`/api/bench/folder?path=${encodeURIComponent(S_CURVE)}`]); // (Compare took its combinations from the page)
@@ -111,7 +111,7 @@ test("opens a benchmark run at a terminal, and compares two of its combinations 
   const download = await downloading;
   expect(download.suggestedFilename()).toBe("comparison.json");
   const [written] = JSON.parse(readFileSync((await download.path())!, "utf-8"));
-  expect([written.verdict, written.trades_time, written.success.gained, written.b]).toEqual(["regression", true, 2, `${RAMSETE} (${S_CURVE})`]);
+  expect([written.verdict, written.trades_time, written.success.gained, written.b]).toEqual(["regression", true, 3, `${LTV} (${S_CURVE})`]);
 
   // an answer that comes once the form has changed is for the form as it was: it isn't shown
   let answer = () => {};
@@ -137,7 +137,7 @@ test("opens a benchmark run at a terminal, and compares two of its combinations 
   // its worst case plays on the field, with its scenario's robot
   await page.getByTestId("watch-worst").first().click();
   await expect(page.getByTestId("timeline")).toBeVisible({ timeout: 30_000 });
-  await expect(page.getByTestId("timeline")).toContainText(`S-curve under a mid-path shove: the worst of ${PURE_PURSUIT} (seed 44)`);
+  await expect(page.getByTestId("timeline")).toContainText(`S-curve under a mid-path shove: the worst of ${PURE_PURSUIT} (seed 96)`);
 });
 
 test("benchmarks a scenario: what it assumed, how its trials ended, its log; keeps it; compares it with a folder's", async ({ page }) => {
@@ -145,9 +145,9 @@ test("benchmarks a scenario: what it assumed, how its trials ended, its log; kee
   await page.getByTestId("page-bench").click();
   await page.getByTestId("bench-scenario").selectOption("examples/scenarios/s_curve.yaml");
   const scenario = page.getByTestId("scenario-info");
-  await expect(page.getByTestId("controller-options")).toHaveText("RAMSETE on drive encoders: odometry = drive"); // (the others have none)
+  await expect(page.getByTestId("controller-options").locator("div")).toHaveText(["LTV on drive encoders: odometry = drive", "RAMSETE: ltv = false"]); // (the others have none)
   await scenario.getByLabel("drive encoders + IMU").uncheck();
-  for (const name of ["RAMSETE", "RAMSETE on drive encoders", "textbook RAMSETE (Python)"]) await scenario.getByLabel(name, { exact: true }).uncheck();
+  for (const name of ["LTV", "LTV on drive encoders", "RAMSETE", "textbook RAMSETE (Python)"]) await scenario.getByLabel(name, { exact: true }).uncheck();
   await page.getByTestId("bench-seeds").fill("2");
   await scenario.getByLabel("Keep the worst cases").uncheck();
   await expect(scenario).toContainText("2 trials");
@@ -196,7 +196,7 @@ test("benchmarks a scenario: what it assumed, how its trials ended, its log; kee
   const here = await page.getByTestId("compare-a").inputValue();
   await page.getByTestId("compare-a").selectOption(`folder:${S_CURVE}`);
   await page.getByTestId("compare-b").selectOption(here);
-  await expect(page.getByTestId("compare-a-combo").locator("option")).toHaveCount(7); // each one B has too, or one of its six
+  await expect(page.getByTestId("compare-a-combo").locator("option")).toHaveCount(8); // each one B has too, or one of its seven
   await page.getByTestId("compare-run").click();
   await expect(compared).toHaveCount(1);
   await expect(compared.locator("dd").first()).toHaveText(`${PURE_PURSUIT} (${S_CURVE})`);
@@ -220,6 +220,73 @@ test("a benchmark run at a terminal whose scenario isn't in the folder says why 
     await expect(page.getByTestId("watch-worst")).toBeDisabled();
   } finally {
     rmSync(made, { recursive: true, force: true });
+  }
+});
+
+/** A benchmark run at a terminal, made up: ten trials of a drive, one of which may have crashed. */
+function madeUp(folder: string, ran: { distance?: number; robot?: string; crashed?: number }) {
+  rmSync(folder, { recursive: true, force: true });
+  mkdirSync(folder);
+  const columns = "seed,localizer,controller,success,timed_out,final_error_in,completion_time_s,loc_error_final_in,loc_error_max_in,energy_j,peak_motor_temp_c,error";
+  const trials = Array.from({ length: 10 }, (_, seed) =>
+    seed === ran.crashed
+      ? `${seed},robot code,mine,False,False,nan,nan,nan,nan,nan,nan,"robot code crashed in task 'autonomous': segmentation fault\nlast console lines:\n  | hello"`
+      : `${seed},robot code,mine,True,False,0.${seed}5,1.${seed},0.${seed}2,0.${seed}4,3${seed}.5,26.${seed},`,
+  );
+  writeFileSync(join(folder, "trials.csv"), `${[columns, ...trials].join("\r\n")}\r\n`);
+  const settings = {
+    "vexsim-bench": 1,
+    scenario: "Made up",
+    task: { type: "drive", distance_in: ran.distance ?? 24, tolerance_in: 1 },
+    seeds: trials.map((_, seed) => seed),
+    combinations: [["robot code", "mine"]],
+    robot: { path: `robots/${ran.robot ?? "clawbot"}.yaml`, digest: ran.robot ?? "clawbot" },
+    field: null,
+    rules: null,
+    sensor_preset: "default (legacy)",
+    disturbances: [],
+    time_limit_s: 10,
+    settle_window_s: 0.5,
+  };
+  writeFileSync(join(folder, "bench.json"), JSON.stringify(settings));
+}
+
+test("says which trials crashed, what two benchmarks differ in, and why two don't pair", async ({ page }) => {
+  // in the repository, made by the test and taken away after
+  const folder = (name: string) => resolve(WORKSPACE, `bench-e2e-${name}`);
+  try {
+    madeUp(folder("a"), {});
+    madeUp(folder("b"), { robot: "tank", crashed: 3 });
+    madeUp(folder("c"), { distance: 48 });
+    await page.getByTestId("page-bench").click();
+    await page.getByTestId("bench-folders").getByTestId("result").filter({ hasText: "bench-e2e-b" }).click();
+    const row = page.getByTestId("bench-summary").locator("tbody tr").first();
+    await expect(row.locator("td").nth(1)).toHaveText("90% (1 crashed)");
+    await expect(page.getByTestId("bench-result")).toContainText("10 trials (1 crashed)");
+    await expect(page.getByTestId("bench-endings").locator("li")).toHaveText([
+      "Stopped with an error: mine (its own localization) in 1 of 10 trials (seed 3): robot code crashed in task 'autonomous': segmentation fault",
+    ]);
+
+    // against the same trials on another robot: compared, and both said
+    await page.getByTestId("compare-a").selectOption("folder:bench-e2e-a");
+    await page.getByTestId("compare-b").selectOption("folder:bench-e2e-b");
+    await page.getByTestId("compare-run").click();
+    const compared = page.getByTestId("comparison");
+    await expect(compared.getByTestId("compare-verdict")).toHaveText("Regression");
+    await expect(compared.getByTestId("compare-differs")).toHaveText("The two differ in robot: A robots/clawbot.yaml, B robots/tank.yaml.");
+    await expect(compared.getByTestId("compare-success")).toContainText("Stopped with an error: A 0, B 1.");
+    expect(await rules(page)).toContain("FAILS no new timeouts or crashes");
+
+    // against another task: not compared, and why
+    await page.getByTestId("compare-b").selectOption("folder:bench-e2e-c");
+    await page.getByTestId("compare-run").click();
+    await expect(page.getByTestId("bench-compare")).toContainText(
+      "Couldn't compare them: A and B ran different tasks: A to drive 24 in, tolerance 1 in; B to drive 48 in, tolerance 1 in",
+    );
+    await expect(compared).toHaveCount(0);
+    problems = problems.filter((problem) => !problem.includes("status of 422")); // (the refusal, as the browser notes it)
+  } finally {
+    for (const name of ["a", "b", "c"]) rmSync(folder(name), { recursive: true, force: true });
   }
 });
 

@@ -1,18 +1,22 @@
 """Phase 13.3: a project's routes exported into it as C++ routines (vexsim/app/autons.py):
 each step written as the route runner makes its call, the routines declared in auton.hpp
-between two marker comments, what can't be exported said; and a team's route
+between two marker comments, what can't be exported said; a project's old copy of vexsim's
+motion library recognised and updated when that's asked for; and a team's route
 (tests/teamproject.py), exported, builds, is listed as a routine, and runs from there as it
-ran as a route. The run builds a PROS project that uses LemLib, so it needs g++ and LemLib's
+ran as a route. The builds are of PROS projects that use LemLib, so they need g++ and LemLib's
 source."""
 
 from __future__ import annotations
 
 import math
+import os
 import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
 
+from tests.conftest import ROOT
 from tests.teamproject import team_workspace
 from tests.test_routes import FB_HEAD, FB_STEPS, HEAD, fblib_project, route_file, team_project
 from vexsim.app.autons import (
@@ -26,6 +30,7 @@ from vexsim.app.autons import (
     routine_name,
 )
 from vexsim.app.routes import load_route, run_route
+from vexsim.bridge.motionlib import FILES as LIBRARY
 from vexsim.bridge.routines import AUTON_HEADER, find_routines
 from vexsim.cli import main
 
@@ -207,6 +212,316 @@ def test_the_cli_and_the_server_export_a_projects_routes(tmp_path, capsys):
         assert refused.status_code == 422 and "isn't a PROS project" in refused.json()["detail"]
     assert main(["route", "export", str(project)]) == 0
     assert "Up to date: nothing to write." in capsys.readouterr().out
+
+
+def test_files_keep_their_line_endings(tmp_path):
+    """git gives a Windows checkout CRLF: the files an export changes keep it, and exporting the
+    same routes again still changes nothing."""
+    project = team_project(tmp_path)
+    a_route(project, "test.yaml", HEAD + "  - {wait: 10}\n")
+    header = project / AUTON_HEADER
+    header.parent.mkdir(parents=True)
+    header.write_bytes(b"#pragma once\r\nvoid left40();\r\n")
+    made = export(project)
+    assert header.read_bytes().count(b"\n") == header.read_bytes().count(b"\r\n") == 6
+    assert "\r" not in made.files[1].diff() and "-#pragma once" not in made.files[1].diff()
+    source = project / GENERATED
+    source.write_bytes(source.read_bytes().replace(b"\n", b"\r\n"))
+    assert not plan_export(project).changes
+
+
+# --- a project's own copy of vexsim's motion library ----------------------------------------------
+
+# The library as exports wrote it until December 2026 (commit a5de6d9), when its motions had no
+# options but the speeds and a path's last heading
+OLD = ROOT / "tests" / "cpp" / "motions_13_4"
+PLAIN = "  - {move_arc: [18, 90], timeout: 3200, async: false}\n"
+OPTIONS = (
+    "  - {move_arc: [18, 90], timeout: 3200, settle: false, async: false}\n"
+    "  - {ramsete: [[-24, 24], [0, 24]], timeout: 8000, settle: false, max_volts: 9}\n"
+)
+
+
+def old_library(project: Path, crlf: bool = False) -> dict[str, bytes]:
+    """Put the old library into ``project``: its files as they are there."""
+    files = {}
+    for rel in LIBRARY:
+        text = (OLD / rel).read_text(encoding="utf-8").encode("utf-8")
+        files[rel] = text.replace(b"\n", b"\r\n") if crlf else text
+        (project / rel).parent.mkdir(parents=True, exist_ok=True)
+        (project / rel).write_bytes(files[rel])
+    return files
+
+
+def as_there(project: Path) -> dict[str, bytes]:
+    return {rel: (project / rel).read_bytes() for rel in LIBRARY if (project / rel).is_file()}
+
+
+@pytest.mark.parametrize("crlf", [False, True])
+def test_an_old_copy_of_the_motion_library_is_updated_when_asked(tmp_path, crlf):
+    """A route that needs what the copy hasn't wouldn't compile, so it's left out, saying what
+    it needs; the copy is updated only when the person says so, its three files together."""
+    project = team_project(tmp_path)
+    a_route(project, "plain.yaml", HEAD.replace("Test route", "Plain") + PLAIN)
+    a_route(project, "test.yaml", HEAD + OPTIONS)
+    old = old_library(project, crlf)
+    made = export(project)
+    assert [r.name for r in made.routines] == ["plain"]
+    assert made.left_out == [
+        "routes/test.yaml: the project's copy of vexsim's motion library has no settle (steps 1 "
+        "and 2) and max_volts (step 2)"
+    ]
+    assert made.library.state == "older" and made.library.can_update and not made.updated
+    assert "Nobody has changed it, so an export can update it." in made.library.describe()
+    assert [f.path for f in made.files] == [GENERATED, AUTON_HEADER]
+    assert as_there(project) == old  # left as it was
+
+    plan = plan_export(project, update_library=True)
+    assert [r.name for r in plan.routines] == ["plain", "test_route"] and not plan.left_out
+    assert [(f.path, f.state) for f in plan.files[2:]] == [(rel, "changed") for rel in LIBRARY]
+    assert "+\tbool settle = true;" in plan.files[2].diff()
+    assert "-#pragma once" not in plan.files[2].diff()  # (the change alone, not its line endings)
+    assert as_there(project) == old  # (only planned)
+    export(project, update_library=True)
+    new = as_there(project)
+    assert all(b"\r\n" in text if crlf else b"\r" not in text for text in new.values())
+    again = plan_export(project)  # vexsim's now, so there's nothing to ask
+    assert not again.changes and again.library.state == "current" and not again.left_out
+    assert [f.path for f in again.files[2:]] == list(LIBRARY)
+
+    # only routes that can't be exported as it is: nothing to write, and why is still said
+    old_library(project)
+    (project / "routes" / "plain.yaml").unlink()
+    plan = plan_export(project)
+    assert not plan.routines and not plan.files and plan.left_out and plan.library.can_update
+
+
+def test_an_export_writes_every_file_or_none(tmp_path, capsys):
+    """One read-only file left the library half updated, behind a traceback."""
+    project = team_project(tmp_path)
+    a_route(project, "test.yaml", HEAD + OPTIONS)
+    old = old_library(project)
+    locked = project / LIBRARY[1]
+    locked.chmod(0o444)
+    try:
+        if os.access(locked, os.W_OK):
+            pytest.skip("it can write read-only files (root)")
+        assert main(["route", "export", str(project), "--update-library"]) == 1
+    finally:
+        locked.chmod(0o644)
+    assert f"error: can't write {LIBRARY[1]}: read-only. Nothing" in capsys.readouterr().out
+    assert as_there(project) == old and not (project / GENERATED).exists()
+    assert main(["route", "export", str(project), "--update-library"]) == 0
+
+
+def test_an_old_copy_says_nothing_of_ltv_with_a_gain(tmp_path):
+    """There, LTV tracks a motion that asks for it, whatever gains it's given."""
+    from vexsim.bridge import motionlib
+
+    project = team_project(tmp_path)
+    both = "  - {ramsete: [[0, -24]], timeout: 5000, ltv: true, b_bar: 2}\n"
+    route = a_route(project, "test.yaml", HEAD + both)
+    said = [str(issue) for issue in load_route(route).issues]
+    assert any("RAMSETE tracks this motion in place of LTV" in line for line in said)
+    files = {
+        rel: text.replace("VERSION 3", "VERSION 2") for rel, text in motionlib.library().items()
+    }
+    for rel, text in files.items():
+        (project / rel).parent.mkdir(parents=True, exist_ok=True)
+        (project / rel).write_text(text, encoding="utf-8")
+    assert not any("in place of LTV" in str(issue) for issue in load_route(route).issues)
+
+
+def test_a_copy_the_team_changed_stays_as_it_is(tmp_path):
+    project = team_project(tmp_path)
+    a_route(project, "plain.yaml", HEAD.replace("Test route", "Plain") + PLAIN)
+    route = a_route(project, "test.yaml", HEAD + OPTIONS)
+    old_library(project)
+    header = project / LIBRARY[0]
+    header.write_text(header.read_text(encoding="utf-8") + "// ours\n", encoding="utf-8")
+    theirs = as_there(project)
+    made = export(project, update_library=True)
+    assert as_there(project) == theirs and not made.updated
+    assert [r.name for r in made.routines] == ["plain"]
+    assert "has no settle (steps 1 and 2) and max_volts (step 2)" in made.left_out[0]
+    says = made.library.describe()
+    assert says.startswith(f"{LIBRARY[0]} is changed from vexsim's") and "delete its files" in says
+    # and the simulation, which runs that copy, says the same before it builds anything
+    errors = [(i.location, i.message) for i in load_route(route).errors]
+    assert [where for where, _ in errors] == [
+        "steps[0].settle", "steps[1].settle", "steps[1].max_volts",
+    ]  # fmt: skip
+    assert errors[0][1].startswith("the project's copy of vexsim's motion library has no settle:")
+    # one that has the options runs and exports, changed or not
+    header.write_text(
+        header.read_text(encoding="utf-8").replace(
+            "float maxAccel = 0;",
+            "float maxAccel = 0;\n\tbool settle = true;\n\tfloat maxVolts = 10.5;",
+        ),
+        encoding="utf-8",
+    )
+    assert not load_route(route).errors and not plan_export(project).left_out
+    # nothing but such routes: refused
+    (project / "routes" / "plain.yaml").unlink()
+    header.write_bytes(theirs[LIBRARY[0]])
+    with pytest.raises(ExportError, match="no route can be exported: routes/test.yaml: the proj"):
+        plan_export(project, update_library=True)
+
+
+def test_the_checks_are_of_the_copy_a_route_runs_with(tmp_path):
+    """The old library's motions end with their plan, so a timeout has no settling to cover; and
+    it plans every point of a path, however near the one before."""
+    project = team_project(tmp_path)
+    text = HEAD + "  - {move_arc: [18, 90], timeout: 900}\n"
+    text += "  - {ramsete: [[0, 24], [0, 24.1], [24, 24]], timeout: 9000}\n"
+    route = a_route(project, "test.yaml", text)
+    found = {i.location: i.message for i in load_route(route).issues}
+    assert list(found) == ["steps[0].timeout", "steps[1].ramsete[1]"]
+    assert "so point 1 stands for both" in found["steps[1].ramsete[1]"]
+    old_library(project)
+    found = {i.location: i.message for i in load_route(route).issues}
+    assert list(found) == ["steps[1].ramsete[1]"]
+    assert "the robot slows to a crawl there" in found["steps[1].ramsete[1]"]
+
+
+def test_which_version_a_projects_copy_is(tmp_path, monkeypatch):
+    """vexsim's files are known by their text, whoever's git changed their line endings, and by
+    the stamp an export gives them, whatever later versions of vexsim are."""
+    from vexsim.bridge import motionlib
+
+    def found() -> tuple[str, str]:
+        copy = motionlib.project_copy(tmp_path)
+        return copy.state, copy.broken
+
+    assert found() == ("none", "")
+    old_library(tmp_path)
+    assert found() == ("older", "")
+    # one of its files deleted, or one of another version: they don't compile together
+    (tmp_path / LIBRARY[0]).unlink()
+    assert found() == ("older", f"{LIBRARY[0]} is missing")
+    stamped = motionlib.stamped()
+    (tmp_path / LIBRARY[0]).write_text(stamped[LIBRARY[0]], encoding="utf-8")
+    assert found() == ("older", "its files are from different versions")
+    for rel, text in stamped.items():
+        (tmp_path / rel).write_text(text, encoding="utf-8", newline="\r\n")
+    assert found() == ("current", "")
+    (tmp_path / LIBRARY[1]).unlink()  # the rest are vexsim's as they are: only it is written
+    assert found() == ("current", "")
+    (tmp_path / LIBRARY[1]).write_text(stamped[LIBRARY[1]], encoding="utf-8")
+
+    ours = motionlib.library()  # a later vexsim, which knows this version by its stamps alone
+    later = {**ours, LIBRARY[2]: ours[LIBRARY[2]] + "// later\n"}
+    monkeypatch.setattr(motionlib, "library", lambda: later)
+    assert found() == ("older", "")
+    (tmp_path / LIBRARY[1]).write_text(stamped[LIBRARY[1]].replace("STEP", "STEPS"), "utf-8")
+    assert found() == ("changed", "") and motionlib.project_copy(tmp_path).changed == LIBRARY[1:2]
+    (tmp_path / LIBRARY[1]).write_text(stamped[LIBRARY[1]], encoding="utf-8")
+    version = f"#define VEXSIM_MOTIONS_VERSION {motionlib.project_copy(tmp_path).version}"
+    before = {**later, LIBRARY[0]: ours[LIBRARY[0]].replace(version, version[:-1] + "0")}
+    monkeypatch.setattr(motionlib, "library", lambda: before)  # an earlier vexsim than wrote it
+    copy = motionlib.project_copy(tmp_path)
+    assert copy.state == "newer" and not copy.can_update and "update vexsim" in copy.describe()
+
+
+def test_the_copies_exported_before_they_were_stamped_are_known(tmp_path):
+    from vexsim.bridge import motionlib
+
+    for commit in ("8dd7c1e", "a5de6d9", "be13c35", "8ef7dce"):
+        for rel in LIBRARY:
+            shown = subprocess.run(
+                ["git", "show", f"{commit}:vexsim/bridge/cpp/motions/{rel}"],
+                cwd=ROOT, capture_output=True,
+            )  # fmt: skip
+            if shown.returncode:
+                pytest.skip("this checkout doesn't have the repository's history")
+            (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+            (tmp_path / rel).write_bytes(shown.stdout)
+        copy = motionlib.project_copy(tmp_path)
+        assert (copy.state, copy.broken, copy.version) == ("older", "", 0), commit
+
+
+def test_the_cli_and_the_server_update_the_library_when_asked(tmp_path, capsys):
+    pytest.importorskip("fastapi")
+    from fastapi.testclient import TestClient
+
+    from tests.test_pages import TOKEN
+    from vexsim.ui.server import create_app
+
+    project = team_project(tmp_path)
+    route = a_route(project, "test.yaml", HEAD + OPTIONS)
+    old = old_library(project)
+    assert main(["route", "export", str(project)]) == 1
+    out = capsys.readouterr().out
+    assert "left out: routes/test.yaml: the project's copy of vexsim's motion library has no" in out
+    assert "--update-library updates it" in out and "no route can be exported until" in out
+    assert as_there(project) == old and not (project / GENERATED).exists()
+    assert main(["route", "check", str(route)]) == 1
+    assert "steps[0].settle: the project's copy of vexsim's" in capsys.readouterr().out
+    app = create_app(
+        tmp_path, token=TOKEN, port=8642, hosts={"testserver"}, origins={"http://testserver"}
+    )
+    with TestClient(app) as client:
+        client.headers["authorization"] = f"Bearer {TOKEN}"
+        where = {"project": "project"}
+        planned = client.get("/api/routes/export", params=where).json()
+        assert planned["routines"] == [] and planned["files"] == []
+        assert planned["library"]["can_update"] and not planned["library"]["updated"]
+        asked = {**where, "update_library": True}
+        planned = client.get("/api/routes/export", params=asked).json()
+        states = {f["path"]: f["state"] for f in planned["files"]}
+        assert [states[rel] for rel in LIBRARY] == ["changed"] * 3 and as_there(project) == old
+        checked = {"path": "project/routes/test.yaml", "text": route.read_text()}
+        assert client.post("/api/route/check", json=checked).json()["own_library"]
+        done = client.post("/api/routes/export", json=asked).json()
+        assert done["library"]["updated"] and len(done["routines"]) == 1
+        check = client.post("/api/route/check", json=checked).json()
+        assert not check["own_library"] and check["issues"] == []
+    old_library(project)
+    assert main(["route", "export", str(project), "--update-library"]) == 0
+    assert "simulate the routes that use it again" in capsys.readouterr().out
+    # with no route that uses it, the copy is nothing to the export
+    old = old_library(project)
+    route.write_text(HEAD + "  - {wait: 10}\n")
+    assert main(["route", "export", str(project), "--update-library"]) == 0
+    assert "motion library: nothing to update" in capsys.readouterr().out
+    assert as_there(project) == old
+
+
+def test_an_export_into_a_project_with_an_old_copy_compiles(tmp_path, lemlib_build, in_cache):
+    """Without the update (a route the old copy can run), and with it (one it can't)."""
+    from vexsim.bridge.build import BuildError
+
+    project = tmp_path / "template"
+    template = ROOT / "examples" / "pros_projects" / "lemlib_template"
+    shutil.copytree(template, project, ignore=shutil.ignore_patterns(".vexsim"))
+    (project / "routes").mkdir()
+    shutil.copy(ROOT / "examples" / "robots" / "lemlib_example.yaml", tmp_path / "robot.yaml")
+    old_library(project)
+    head = "version: 1\nname: NAME\nrobot: ../../robot.yaml\nstart: [-48, -24, 0]\nsteps:\n"
+    a_route(project, "plain.yaml", head.replace("NAME", "Plain") + PLAIN)
+    route = a_route(project, "options.yaml", head.replace("NAME", "Options") + OPTIONS)
+    assert [r.name for r in export(project).routines] == ["plain"]
+    lemlib_build(project)
+    source = project / GENERATED
+    wanted = plan_export(project, update_library=True).files[0].after
+    source.write_text(wanted, encoding="utf-8")  # what the export would write without asking
+    with pytest.raises(BuildError, match="ArcParams"):
+        lemlib_build(project)
+    export(project, update_library=True)
+    assert source.read_text(encoding="utf-8") == wanted
+    main_cpp = project / "src" / "main.cpp"
+    text = main_cpp.read_text(encoding="utf-8")
+    main_cpp.write_text(
+        '#include "custom/auton.hpp"\n'
+        + text.replace(
+            "void autonomous() {", "void autonomous() {\n    options();\n    return;", 1
+        ),
+        encoding="utf-8",
+    )
+    lemlib_build(project)
+    with in_cache():
+        ran = run_route(route)  # and the simulation runs the project's copy, updated
+    assert ran["error"] is None and [s["result"] for s in ran["steps"]] == ["PASSED"] * 2, ran
 
 
 # --- a team's route, exported, runs as it ran -----------------------------------------------------

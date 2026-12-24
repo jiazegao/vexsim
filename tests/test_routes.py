@@ -296,6 +296,175 @@ def test_a_route_is_checked_against_its_project_robot_and_field(tmp_path):
     )
 
 
+def warned(project: Path, *steps: str, head: str = HEAD) -> dict[str, str]:
+    """What the check of a route of ``steps`` warns of, by its place."""
+    text = head + "".join(f"  - {step}\n" for step in steps)
+    checked = load_route(route_file(project, text))
+    assert not checked.errors, checked.errors
+    return {i.location: i.message for i in checked.issues}
+
+
+def test_a_timeout_that_ends_before_a_motion_has_settled_is_warned_about(tmp_path):
+    """The maker gave vexsim's own motions their plan's time and half a second until December
+    2026, from when they settle on their target for up to 0.75 s more: a route from before can
+    say TIMEOUT though the robot got there. The check says what would do, and changes nothing."""
+    from vexsim.app import routeplan
+
+    project = team_project(tmp_path)
+    checked = load_route(route_file(project, HEAD + "  - {move_arc: [18, 90], timeout: 9000}\n"))
+    track = 2 * abs(checked.robot.drivetrain.wheels[0].pos_in[1])
+    arc = checked.route.steps[0]
+    seconds = routeplan.own_plan(arc, (0, 0, 0), routeplan.limits(arc, checked.drive, track)).t
+    assert 1 < seconds < 4 and not checked.issues
+    then = math.ceil((seconds + 0.5) * 10) * 100  # the timeout the maker gave it then
+    now = math.ceil((seconds * 1250 + 750) / 100) * 100
+    assert warned(project, f"{{move_arc: [18, 90], timeout: {then}}}") == {
+        "steps[0].timeout": f"the plan takes {seconds:.2f} s, and settling up to 0.75 s more, so "
+        f"the step can end as a TIMEOUT though the robot got there: {now} ms would do"
+    }
+    short = f"the plan takes {seconds:.2f} s, so this stops the robot before it's there: {now} ms"
+    assert warned(project, "{move_arc: [18, 90], timeout: 900}") == {
+        "steps[0].timeout": f"{short} would do"
+    }
+    # what it says would do does, and the least that covers both; and a motion that doesn't
+    # settle can be cut short on purpose
+    least = math.ceil((seconds + 0.75) * 1000)
+    fine = [
+        f"{{move_arc: [18, 90], timeout: {now}}}",
+        f"{{move_arc: [18, -90], timeout: {least}}}",
+        f"{{move_arc: [18, 90], timeout: {then}, settle: false}}",
+        "{move_arc: [18, 90], timeout: 900, end_velocity: 10}",
+        "{move_arc: [18, 90], timeout: 9000}",
+    ]
+    assert warned(project, *fine) == {}
+    # a path's plan starts where the robot is, so it says nothing where that isn't known
+    path = "{ramsete: [[-24, 12], [0, 24]], timeout: 900}"
+    assert list(warned(project, path)) == ["steps[0].timeout"]
+    assert list(warned(project, "{wait: 10}", path)) == ["steps[1].timeout"]
+    assert warned(project, "{call: startIntake}", path) == {}
+
+
+def test_a_paths_points_planned_as_one_are_said(tmp_path):
+    from vexsim.app.routeplan import MERGE, MERGE_START, merged_points
+
+    assert (MERGE, MERGE_START) == (0.5, 1.5)
+    # one less than half an inch from the point before it goes; the path's last point stays,
+    # and the one before it goes instead
+    points = [(0, 10), (0, 10.3), (0, 20), (10, 20), (10, 20.4)]
+    assert merged_points(points) == {
+        1: "0.3 in from point 1 (less than 0.5), so point 1 stands for both",
+        3: "0.4 in from point 5 (less than 0.5), so point 5 stands for both",
+    }
+    assert merged_points([(0, 10), (0, 10.5), (0, 11)]) == {}
+    assert list(merged_points([(0, 10), (0, 10.2), (0, 10.4)])) == [0, 1]
+    # where the robot already is, but for a path's only point left
+    start = {0: "0.1 in from where the robot is then (less than 1.5), so it's left out"}
+    assert merged_points([(0, 0.1), (0, 24)], (0, 0)) == start
+    assert list(merged_points([(0, 0.1), (0, 1.4), (0, 1.5)], (0, 0))) == [0, 1]
+    assert merged_points([(0, 0.1)], (0, 0)) == {} == merged_points([(0, 1.5), (0, 24)], (0, 0))
+    assert list(merged_points([(0, 0.1), (0, 0.2)], (0, 0))) == [0]
+
+    project = team_project(tmp_path)
+    path = "{ramsete: [[-48.1, -24], [-24, 0], [-24, 0.2], [0, 24]], timeout: 9000}"
+    found = warned(project, path)
+    assert list(found) == ["steps[0].ramsete[0]", "steps[0].ramsete[2]"]
+    assert found["steps[0].ramsete[0]"] == start[0]
+    # its first point needs to know where the robot is: where the steps before it leave it
+    here = "{ramsete: [[-24, 24.5], [0, 24]], timeout: 9000}"
+    said = {"steps[1].ramsete[0]": start[0].replace("0.1", "0.5")}
+    for before in (
+        "{move_to_point: [-24, 24], timeout: 1000}",
+        "{move_to_pose: [-24, 24, 90], timeout: 1000}",
+        "{ramsete: [[-24, 24]], timeout: 9000}",
+    ):
+        assert warned(project, before, here) == said, before
+        assert list(warned(project, before, "wait_until_done", here)) == ["steps[2].ramsete[0]"]
+    for before in (
+        "{move_to_point: [-24, 24], timeout: 1000, early_exit: 3}",  # only passes it
+        "{swing_to_heading: 90, locked_side: left, timeout: 1000}",
+        "{call: startIntake}",  # nothing says where it goes
+    ):
+        assert warned(project, before, here) == {}, before
+
+
+def test_where_the_robot_is_before_each_step(tmp_path):
+    """As the autonomous maker plans it (frontend/tests/route.test.ts), for what the check says
+    about paths."""
+    from vexsim.app.routeplan import poses_before
+
+    project = team_project(tmp_path)
+    (project / "include" / "moves.hpp").write_text(
+        "// vexsim: drive(inches)\nvoid ahead(float inches);\n"
+        "// vexsim: turn_by(-90)\nvoid left(int timeout = 5);\n"
+        "// vexsim: arc(18, degrees)\nvoid sweep(float degrees = 90);\n"
+        "// vexsim: point(x, 12)\nvoid go(float x);\n"
+        "// vexsim: none\nvoid lift();\n"
+    )
+    head = HEAD.replace("start: [-48, -24, 0]", "start: [0, 0, 90]").replace("team", "moves")
+    steps = [
+        ("{call: ahead, args: {inches: 10}}", (10, 0, 90)),
+        ("{call: left}", (10, 0, 0)),
+        ("{call: sweep}", (28, 18, 90)),
+        ("{call: lift}", (28, 18, 90)),
+        ("{call: go, args: {x: 28}}", (28, 12, 180)),
+        ("{turn_to_point: [38, 12], timeout: 500}", (28, 12, 90)),
+        ("{move_to_point: [28, 0], timeout: 500, forwards: false}", (28, 0, 0)),
+        ("{move_arc: [10, -90], timeout: 9000, forwards: false}", (38, -10, -90)),
+        ("{ramsete: [[30, -10]], timeout: 9000, forwards: false}", (30, -10, 90)),
+        ("{ramsete: [[0, 0]], timeout: 9000, end_heading: 45}", (0, 0, 45)),
+        ("{swing_to_point: [5, 5], locked_side: left, timeout: 500}", (None, None, None)),
+        ("{turn_to_heading: 30, timeout: 500}", (None, None, 30)),
+        ("{move_to_pose: [1, 2, 3], timeout: 500}", (1, 2, 3)),
+    ]
+    text = head + "".join(f"  - {step}\n" for step, _ in steps) + "  - {wait: 1}\n"
+    checked = load_route(route_file(project, text))
+    assert not checked.errors
+    places = poses_before(checked.route, checked.functions)
+    assert places[0] == (0, 0, 90)
+    for (step, want), at in zip(steps, places[1:], strict=True):
+        assert at == pytest.approx(want, abs=1e-6), step
+
+
+def test_a_voltage_that_leaves_nothing_to_drive_with_is_an_error(tmp_path):
+    """And if one runs all the same (C++ written by hand), how the motion ended is said."""
+    from vexsim.app.routes import endpoints, step_rows
+    from vexsim.runtime.motions import motion_lines
+
+    project = team_project(tmp_path)
+    arc = "  - {move_arc: [18, 90], timeout: 9000, max_volts: VOLTS}\n"
+    head = HEAD + "drive: {kS: 1.1, kT: 1.3}\n"
+    head = head.replace(
+        "steps:\ndrive: {kS: 1.1, kT: 1.3}\n", "drive: {kS: 1.1, kT: 1.3}\nsteps:\n"
+    )
+
+    def errors(volts: str) -> list[str]:
+        path = route_file(project, head + arc.replace("VOLTS", volts))
+        assert main(["route", "check", str(path)]) == (0 if volts == "9" else 1)
+        found = load_route(path).errors
+        assert all(i.location == "steps[0].max_volts" for i in found)
+        return [i.message for i in found]
+
+    assert errors("2.4") == [
+        "2.4 V leaves nothing to drive with: getting the robot moving and turning takes 2.40 V "
+        "(kS + kT) of it, so it must be more than that"
+    ]
+    assert errors("12.5") == ["must be at most 12 V, all a battery gives"] and errors("9") == []
+
+    route = load_route(route_file(project, head + arc.replace("VOLTS", "9"))).route
+    record = RouteRecord()
+    here = (-48.0, -24.0, 0.0)
+    for text, time_s in (
+        ("starts", 0.0), ("step 1 starts 0", 0.0), ("step 1 called 1 -48 -24 0", 0.01),
+        ("motion 0 starts", 0.01), ("step 1 motion ends IMPOSSIBLE 25.4 0 0 0", 0.01),
+        ("motion 0 ends -48 -24 0", 0.01), ("ends", 0.02),
+    ):  # fmt: skip
+        assert record.read("vexsim: route " + text, time_s, here, (0.0, 0.0))
+    rows = step_rows(route, record)
+    assert (rows[0]["result"], rows[0]["end"]) == ("IMPOSSIBLE", "gave up")
+    assert "its voltage limit leaves nothing to drive with" in motion_lines(rows)[1]
+    assert endpoints(route, record)["steps"][0]["result"] == "IMPOSSIBLE"
+
+
 def test_the_runner_reads_the_steps_as_written(tmp_path):
     project = team_project(tmp_path)
     text = HEAD + (

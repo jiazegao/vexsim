@@ -20,16 +20,18 @@ export function join(series: { x: readonly number[]; y: readonly (number | null)
   return { x, ys };
 }
 
-/** Empirical cumulative distributions on one x axis: for each series, the fraction of
- * its values at or below each x (NaN and null values left out). */
-export function ecdf(series: readonly (readonly (number | null | undefined)[])[]): { x: number[]; ys: number[][] } {
+/** Empirical cumulative distributions on one x axis: for each series, how many of its values are
+ * at or below each x (NaN and null values left out), as a share of `of` (its values, if not
+ * given: a trial that crashed has no value, and is a trial all the same). */
+export function ecdf(series: readonly (readonly (number | null | undefined)[])[], of?: readonly number[]): { x: number[]; ys: number[][] } {
   const finite = series.map((values) => values.filter((v): v is number => typeof v === "number" && Number.isFinite(v)).sort((a, b) => a - b));
   const x = [...new Set(finite.flat())].sort((a, b) => a - b);
-  const ys = finite.map((values) => {
+  const ys = finite.map((values, i) => {
+    const total = of?.[i] ?? values.length;
     let at = 0;
     return x.map((v) => {
       while (at < values.length && values[at] <= v) at++;
-      return values.length ? at / values.length : 0;
+      return values.length ? at / total : 0;
     });
   });
   return { x, ys };

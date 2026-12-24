@@ -10,7 +10,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 
-from vexsim.algorithms.control.arrival import Arrival, correct
+from vexsim.algorithms.control.arrival import Arrival, aim, correct
 from vexsim.algorithms.control.base import (
     ChassisGeometry,
     DriveCommand,
@@ -31,6 +31,13 @@ def default_angular() -> PID:
     return PID(kp=0.25, kd=0.015, ki=0.0)
 
 
+# What friction takes before the robot moves at all: about 1.7 V to turn the example robot on
+# the spot (rollers drag sideways), of which a turn gets this much beyond its PID, and 0.9 V to
+# drive it straight
+STATIC_VOLTS = 1.5
+ROLL_VOLTS = 1.0
+
+
 @dataclass
 class TurnToHeading(Arrival):
     """Turn in place to a field heading (degrees, counter-clockwise).
@@ -42,7 +49,7 @@ class TurnToHeading(Arrival):
 
     heading: float
     max_volts: float = 12.0
-    static_volts: float = 1.5
+    static_volts: float = STATIC_VOLTS
     pid: PID = field(default_factory=lambda: PID(kp=0.35, kd=0.03, ki=0.05, integral_zone=5))
     exit: ExitCondition = field(default_factory=lambda: ExitCondition(tolerance=1.0, hold_s=0.06))
 
@@ -91,8 +98,11 @@ class MoveToPoint(Arrival):
 
     Lateral output follows the signed distance along the robot's heading;
     angular output points the robot at the target and takes priority over
-    lateral. Within ``settle_radius_in`` the angular correction is switched off,
-    so the robot doesn't spin around the point, and it may back up to settle.
+    lateral. Within ``settle_radius_in`` it may back up, and it turns only as far as
+    it must to end inside the tolerance (``aim``), so it doesn't spin around the point.
+    The PIDs' outputs for a few degrees or the last inch are under the drive's
+    friction, so both get help: without it the robot passes the point to a side, or
+    stops short of it.
     """
 
     x: float
@@ -127,17 +137,22 @@ class MoveToPoint(Arrival):
         self._close = self._close or distance < self.settle_radius_in
         lateral = self.lateral.update(along, dt)
         angular = 0.0
-        if self._close and distance > self.exit.tolerance:
-            bearing = wrap_degrees(math.degrees(math.atan2(dy, dx) - facing))
-            if abs(bearing) > 90:
-                bearing -= math.copysign(180, bearing)
-            if abs(bearing) > 30:
-                angular = self.angular.update(bearing, dt)
-                lateral = 0.0
-        elif not self._close:
+        if self._close:
+            _, turn = aim(pose, self.x, self.y, self.exit.tolerance, self.ahead)
+        else:
             lateral = max(lateral, 0.0)  # keep driving towards it; turning does the rest
-            bearing = wrap_degrees(math.degrees(math.atan2(dy, dx) - facing))
-            angular = self.angular.update(bearing, dt)
+            turn = wrap_degrees(math.degrees(math.atan2(dy, dx) - facing))
+        if turn:
+            angular = self.angular.update(turn, dt)
+            angular += STATIC_VOLTS * max(-1.0, min(1.0, turn))  # (all of it from 1 degree)
+        if self._close:
+            # A hard turn on the spot slides the robot off the point
+            angular = max(-self.max_volts / 2, min(self.max_volts / 2, angular))
+            if abs(turn) > 30:
+                lateral = 0.0
+            elif not turn and distance > self.exit.tolerance and lateral * along > 0:
+                # Lined up: enough volts to get there, or it stops just short
+                lateral = math.copysign(max(ROLL_VOLTS, abs(lateral)), along)
         lateral = self._slew(lateral, dt)
         if not self.forwards:
             lateral = -lateral
@@ -274,6 +289,6 @@ class ProfiledDrive(Arrival):
         ):
             return DriveCommand.stop()
         if finished:
-            return correct(pose, x, y, self.geometry)
+            return correct(pose, x, y, self.geometry, self.tolerance_in, self.ahead)
         left, right = self.geometry.wheel_speeds(speed, turn)
         return DriveCommand(left, right, mode="velocity")

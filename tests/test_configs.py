@@ -535,7 +535,7 @@ def test_the_server_opens_scenarios_in_their_editor_and_makes_new_ones(tmp_path)
         request = {"kind": "scenario", "text": text, "edits": [edit]}
         patched = client.post("/api/config/patch", json=request).json()
         (issue,) = patched["check"]["issues"]
-        assert issue["location"] == "controllers[2].options" and issue["span"]["line"] == 32
+        assert issue["location"] == "controllers[2].options" and issue["span"]["line"] == 33
         assert "odometry must be one of tracking_wheels, drive" in issue["message"]
         edit["value"] = "tracking_wheels"
         patched = client.post("/api/config/patch", json=request).json()

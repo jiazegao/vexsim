@@ -22,6 +22,7 @@ from vexsim.bridge import lemlib
 from vexsim.bridge.build import BuildError, _stage, asset_symbol, project_templates
 from vexsim.bridge.program import CppProgram
 from vexsim.config import load_robot
+from vexsim.config.yaml_io import parse_yaml
 from vexsim.runtime.simulation import Simulation
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -263,3 +264,13 @@ def test_lemlib_controller_in_the_bench(lemlib_build, in_cache, tmp_path):
         assert not row["timed_out"] and row["final_error_in"] < 3.0
         assert 0.5 < row["completion_time_s"] < 6.0
     json.dumps(result.summary())  # serializable for the report
+
+    # A drive of its own length from wherever it was put down: 3 in off, say, which its odometry
+    # can't know. What it left of the drive, by its own account, isn't that.
+    data = parse_yaml(source)
+    data.update(task={"type": "drive", "distance_in": 24}, randomize={"start_xy_in": 3.0})
+    data["controllers"] = data["controllers"][1:]
+    scenario.write_text(json.dumps(data), encoding="utf-8")
+    with in_cache():
+        for row in run_bench(scenario, [0, 1], workers=1).rows:
+            assert row["loc_error_final_in"] > 2 and row["control_error_in"] < 1

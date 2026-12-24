@@ -110,6 +110,7 @@ def cmd_route(args: argparse.Namespace) -> int:
     route check|run PROJECT ROUTINE``: an FBLib project's routine likewise."""
     from vexsim.app.routes import label, load_route, run_json, run_route, run_routine
     from vexsim.app.runspec import RunError
+    from vexsim.runtime.motions import SAYS
 
     routine = getattr(args, "routine", None)
     if routine:
@@ -221,7 +222,8 @@ def cmd_route(args: argparse.Namespace) -> int:
             continue
         flag = " (used up its timeout)" if step["timed_out"] else ""
         if step.get("result") and not step["timed_out"]:
-            flag = f" ({step['result']})"  # its library's own word for how it ended
+            says = SAYS.get(step["result"])  # its library's own word for how it ended
+            flag = f" ({step['result']}{f': {says}' if says else ''})"
         ended, took = f"{step['ended_s']:.3f}", f"{step['duration_s']:.3f}"
         cells = [step["number"], ended, took, spot(step["pose"]), spot(step["lemlib"])]
         print(row.format(*cells, there, step["label"] + flag))
@@ -263,7 +265,7 @@ def cmd_route_export(args: argparse.Namespace) -> int:
     from vexsim.app.autons import ExportError, export, plan_export
 
     try:
-        done = (plan_export if args.dry_run else export)(args.project)
+        done = (plan_export if args.dry_run else export)(args.project, args.update_library)
     except ExportError as exc:
         print(f"error: {exc}")
         return EXIT_INVALID
@@ -279,8 +281,20 @@ def cmd_route_export(args: argparse.Namespace) -> int:
             print(
                 "".join("    " + line for line in change.diff().splitlines(keepends=True)), end=""
             )
+    library = done.library
+    if library is not None and library.state != "current" and not done.updated:
+        print(f"  motion library: {library.describe()}")
+        if library.can_update:
+            print("    --update-library updates it (--dry-run --diff shows what changes)")
+    elif args.update_library and not done.updated:
+        print("  motion library: nothing to update")
     for note in done.notes:
         print(f"  note: {note}")
+    if not done.routines:
+        print("error: no route can be exported until the motion library is updated")
+        return EXIT_INVALID
+    if done.updated:
+        print("  The motion library changes: simulate the routes that use it again.")
     if not done.changes:
         print("Up to date: nothing to write.")
     elif args.dry_run:
@@ -382,7 +396,10 @@ def add_projects(sub) -> None:
             "Write each of a PROS project's routes as a C++ routine into src/vexsim_autons.cpp "
             "(rewritten whole each time) and declare them in include/custom/auton.hpp, between "
             "the comments // vexsim routes: begin and // vexsim routes: end, so the routine "
-            "list and the team's selector can call them. Only files that change are written."
+            "list and the team's selector can call them. Only files that change are written. "
+            "Routes with vexsim's own motions (move_arc, ramsete) bring its motion library "
+            "along. The project's copy of it stays as it is, and a route that needs something "
+            "that copy hasn't is left out, until --update-library updates it."
         ),
     )
     export.add_argument("project", help="PROS project folder (its routes are in routes/)")
@@ -390,6 +407,12 @@ def add_projects(sub) -> None:
         "--dry-run", action="store_true", help="say what would change; write nothing"
     )
     export.add_argument("--diff", action="store_true", help="show each change as a diff")
+    export.add_argument(
+        "--update-library",
+        action="store_true",
+        help="update the project's copy of vexsim's motion library, if it's an older one that "
+        "nobody has changed",
+    )
     export.set_defaults(func=cmd_route_export)
 
     p = sub.add_parser(
