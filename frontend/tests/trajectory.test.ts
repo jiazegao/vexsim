@@ -144,6 +144,18 @@ describe("vexsim's own motions plan as the Python does", () => {
     }
   });
 
+  it("doesn't hang on the last bit of a number where the acceleration changes", () => {
+    const line = (speed: number, maxAccel: number) => planPath(0, 0, 0, [[24, 0]], true, null, speed, { maxVelocity: 64.1, maxAccel, maxLateralAccel: 30, trackWidth: 10 });
+    for (const speed of [5, 10, 20, 25, 40, 50]) {
+      for (const accel of [50, 100, 200]) {
+        const plan = line(speed, accel);
+        const nudged = line(speed, accel * (1 - Number.EPSILON));
+        expect(nudged.length).toBe(plan.length);
+        nudged.forEach((state, i) => expect(Math.abs(state.a - plan[i].a)).toBeLessThan(1e-6));
+      }
+    }
+  });
+
   it("ends where it's going, at a standstill", () => {
     const arc = planArc(0, 0, Math.PI / 2, 18, -Math.PI / 2, true, 64.1, LIMITS); // 90° clockwise, from facing +y
     const end = arc[arc.length - 1];

@@ -140,7 +140,7 @@ function profile(path: readonly Sample[], forwards: boolean, speed: number, limi
   let j = 1; // the samples j - 1 and j bracket the time
   for (let k = 0; ; k++) {
     const time = k * dt > end - SAME_TIME ? end : k * dt;
-    while (j < n - 1 && t[j] < time) j++;
+    while (j < n - 1 && t[j] < time + SAME_TIME) j++; // (at a sample, what comes after it)
     const tau = time - t[j - 1];
     let s = path[j - 1].s + v[j - 1] * tau + 0.5 * accel[j] * tau * tau;
     s = Math.max(path[j - 1].s, Math.min(path[j].s, s));

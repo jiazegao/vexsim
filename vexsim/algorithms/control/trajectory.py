@@ -157,7 +157,7 @@ def _profile(
         time = k * dt
         if time > end - SAME_TIME:
             time = end
-        while j < n - 1 and t[j] < time:
+        while j < n - 1 and t[j] < time + SAME_TIME:  # (at a sample, what comes after it)
             j += 1
         tau = time - t[j - 1]
         s = path[j - 1].s + v[j - 1] * tau + 0.5 * accel[j] * tau * tau

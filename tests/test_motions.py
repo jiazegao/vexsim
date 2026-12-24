@@ -156,6 +156,30 @@ def test_a_plan_has_one_state_at_its_end():
         assert (plan[-1].x, plan[-1].v, plan[-1].a) == (12, 0, 0)
 
 
+def test_a_plan_doesnt_hang_on_the_last_bit_of_a_number():
+    """Where a state fell right on a change of acceleration, how that bit rounded chose the one
+    before it or the one after: the same path planned differently on Linux and on Windows."""
+
+    def same(one, two):
+        assert len(one) == len(two)
+        for p, q in zip(one, two, strict=True):
+            assert (p.t, p.s, p.v, p.a) == pytest.approx((q.t, q.s, q.v, q.a), abs=1e-6)
+
+    def line(speed, accel):
+        limits = Limits(64.1, accel, 30, 10)
+        return plan_path(0, 0, 0, [(24, 0)], True, None, speed, limits)
+
+    def arc(turn, speed):
+        return plan_arc(0, 0, 0, 12, turn, True, speed, Limits(64.1, 100, 30, 10))
+
+    for speed in (5, 10, 20, 25, 40, 50):
+        for accel in (50, 100, 200):
+            same(line(speed, accel), line(math.nextafter(speed, 99), accel))
+            same(line(speed, accel), line(speed, math.nextafter(accel, 0)))
+        for turn in (0.5, 1.0, 2.0):
+            same(arc(turn, speed), arc(math.nextafter(turn, 0), speed))
+
+
 def test_smoother_joins_bend_evenly_through_uneven_points():
     """``c2``: the bend is the same just before a point as just after it, however near the next."""
     points = [(20.0, 0.0), (23.0, 2.0), (50.0, 20.0), (56.0, 22.0)]
@@ -204,6 +228,13 @@ def test_the_cpp_plans_as_the_python_does(cache_dir, tmp_path):
                 f"64.1 221.3 30 10 9 .8 .14 .016 .75 7 9 {int(c2)} {words}"
             )
             expected.append(plan_path(x, y, h, points, forwards, end, speed, drive))
+    # round numbers, whose states fall right where the robot stops speeding up or slows down
+    for speed, accel in ((5, 50), (5, 100), (10, 100), (25, 50), (40, 200)):
+        sharp, words = Limits(64.1, accel, 30, 10), f"64.1 {accel} 30 10"
+        lines.append(f"path 0 0 0 1 nan {speed} {words} 24 0")
+        expected.append(plan_path(0, 0, 0, [(24, 0)], True, None, speed, sharp))
+        lines.append(f"arc 0 0 0 12 0.5 1 {speed} {words}")
+        expected.append(plan_arc(0, 0, 0, 12, 0.5, True, speed, sharp))
     out = subprocess.run(
         [str(exe)], input="\n".join(lines) + "\n", capture_output=True, text=True, check=True
     ).stdout.splitlines()

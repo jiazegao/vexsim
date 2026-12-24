@@ -177,7 +177,7 @@ inline Trajectory profile(const std::vector<Sample>& path, bool forwards, double
 	for (long k = 0;; k++) {
 		double time = k * dt;
 		if (time > end - SAME_TIME) time = end;
-		while (j < n - 1 && t[j] < time) j++;
+		while (j < n - 1 && t[j] < time + SAME_TIME) j++;  // (at a sample, what comes after it)
 		double tau = time - t[j - 1];
 		double s = path[j - 1].s + v[j - 1] * tau + 0.5 * accel[j] * tau * tau;
 		s = std::max(path[j - 1].s, std::min(path[j].s, s));
