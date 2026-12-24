@@ -255,6 +255,7 @@ class BenchSummary(_Message):
     success_rate: float | None
     timeouts: int  # the time limit cut them off
     gave_up: int = 0  # they ended without arriving, by the controller's own account
+    crashed: int = 0  # they stopped with an error (their rows say which), with no numbers
     stats: dict[str, Stats | None]  # by metric key; None when no trial has a value
     # how its trials ended (results kept before these were measured have none)
     awp_checked: int = 0
@@ -279,12 +280,14 @@ class WorstCase(_Message):
 class CpuPoint(_Message):
     run: str
     setting: str
-    utilization_pct: float
-    p95_in: float
+    utilization_pct: float | None  # None: no trial of it gave a result
+    p95_in: float | None
     control_ms: float | None
-    brain_ms: float
+    brain_ms: float | None
     within_budget: bool
-    trials: int
+    trials: int  # those that gave a result
+    asked: int = 0  # of these many seeds; fewer: it isn't compared with the others
+    complete: bool = True  # (results kept before these were counted have neither)
     front: bool
     cheapest_near_best: bool
     best_in_budget: bool
@@ -410,9 +413,18 @@ class ComparedSuccess(_Message):
 
 
 class ComparedTimeouts(_Message):
+    """How many trials timed out (or crashed) on each side."""
+
     a: int
     b: int
-    new: int  # B's on seeds A didn't time out on
+    new: int  # B's on seeds A's didn't
+
+
+class ComparedGrid(_Message):
+    """A grid's trials: they share robots and runs, and the intervals and p allow for both."""
+
+    robots: int
+    runs: int
 
 
 class CompareRule(_Message):
@@ -426,6 +438,14 @@ class ComparedAssumptions(_Message):
     b: dict[str, str]
 
 
+class ComparedDifference(_Message):
+    """Something the two sides ran under that isn't the same: the robot, its rules, the noise."""
+
+    what: str
+    a: str
+    b: str
+
+
 class BenchComparison(_Message):
     """Two combinations compared (``vexsim.bench.compare.Comparison.as_dict``, what ``vexsim
     bench compare --json`` writes): each metric, success and timeouts, each rule B must keep
@@ -436,13 +456,18 @@ class BenchComparison(_Message):
     seeds: list[int]  # the paired ones
     only_a: list[int]  # seeds one side has and the other doesn't (left out)
     only_b: list[int]
+    grid: ComparedGrid | None  # None: a list of seeds, each with a robot and a run of its own
     metrics: list[ComparedMetric]
     success: ComparedSuccess
     timeouts: ComparedTimeouts
+    crashes: ComparedTimeouts  # trials that stopped with an error
     rules: list[CompareRule]
     trades_time: bool
     assumes: ComparedAssumptions
+    differs: list[ComparedDifference]
+    unrecorded: list[str]  # what an older benchmark doesn't say, so couldn't be checked
     verdict: Literal["regression", "improvement", "no regression"]
+    improved: list[str]  # an improvement: in "final error", "control error" or both
 
 
 class SweepsFile(_Message):

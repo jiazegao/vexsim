@@ -42,7 +42,6 @@ import math
 import os
 import shutil
 import time
-from concurrent.futures import as_completed
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any
@@ -436,13 +435,19 @@ def run_trial(
             **outcome(sim, prepared),
             **({"cpu": sim.program.cpu_report} if getattr(sim.program, "cpu_report", None) else {}),
         }  # fmt: skip
+    except SystemExit:
+        result = _failed("the program called sys.exit()")
     except Exception as exc:  # the trial failed; the sweep goes on
-        message = getattr(exc, "message", None) or str(exc) or type(exc).__name__
-        result = {"finished": False, "error": message, **measure([]), **NO_OUTCOME}
+        result = _failed(getattr(exc, "message", None) or str(exc) or type(exc).__name__)
     finally:  # a Python program's environment variables don't outlive its trial
         os.environ.clear()
         os.environ.update(environment)
     return {"index": index, "wall_s": round(time.perf_counter() - started, 2), **result}
+
+
+def _failed(message: str) -> dict[str, Any]:
+    """What a trial that failed leaves: why, and no numbers."""
+    return {"finished": False, "error": message, **measure([]), **NO_OUTCOME}
 
 
 def _run_trial(args: tuple) -> dict:
@@ -458,7 +463,7 @@ def run_sweep(params: dict, report: Report) -> dict:
     ``replays``), ``root`` (the workspace), ``results`` (where results go), ``workers``."""
     from vexsim.app import results
     from vexsim.app.runspec import RunError, build, check
-    from vexsim.workers import default_workers, process_pool
+    from vexsim.workers import WorkerDied, default_workers, run_jobs
 
     root = Path(params["root"])
     sweep = Sweep.model_validate(params["sweep"])
@@ -499,32 +504,37 @@ def run_sweep(params: dict, report: Report) -> dict:
         report.progress(0, len(trials))
         rows: list[dict | None] = [None] * len(trials)
         jobs = []
+        measured = {}  # each run and variation of a PROS program
         for t in trials:
             spec = t.spec
             which = built[(spec.robot, spec.field, spec.program, spec.input, spec.routine)]
             jobs.append((t.index, spec.model_dump(), str(root), executables.get(which)))
+            if which in executables:
+                measured[t.run, label(t.variation)] = None
         request = {"mode": "measure"} if params.get("measure_cpu") else params.get("cpu")
-        with process_pool(workers) as pool:
-            futures = [pool.submit(_run_trial, (*job, sweep.max_seconds, request)) for job in jobs]
-            for done, future in enumerate(as_completed(futures), start=1):
-                outcome = future.result()
-                trial = trials[outcome["index"]]
-                row = {
-                    "index": trial.index,
-                    "run": trial.run,
-                    "variation": label(trial.variation),
-                    "env": trial.variation,
-                    "seed": trial.seed,
-                    "start": list(trial.spec.start),
-                    "spec": trial.spec.model_dump(),
-                    **outcome,
-                }
-                rows[trial.index] = row
-                report.item({k: v for k, v in row.items() if k != "cpu"})
-                report.progress(done, len(trials))
-                if outcome["error"]:
-                    where = f"{trial.run}, {label(trial.variation)}, seed {trial.seed}"
-                    report(f"{where}: {outcome['error']}")
+
+        def done(index: int, outcome: dict | WorkerDied) -> None:
+            if isinstance(outcome, WorkerDied):
+                outcome = {"wall_s": 0.0, **_failed(str(outcome))}
+            trial = trials[index]
+            row = {
+                "index": trial.index,
+                "run": trial.run,
+                "variation": label(trial.variation),
+                "env": trial.variation,
+                "seed": trial.seed,
+                "start": list(trial.spec.start),
+                "spec": trial.spec.model_dump(),
+                **outcome,
+            }
+            rows[index] = row
+            report.item({k: v for k, v in row.items() if k != "cpu"})
+            report.progress(sum(r is not None for r in rows), len(trials))
+            if outcome["error"]:
+                where = f"{trial.run}, {label(trial.variation)}, seed {trial.seed}"
+                report(f"{where}: {outcome['error']}")
+
+        run_jobs(_run_trial, [(*job, sweep.max_seconds, request) for job in jobs], workers, done)
         wall = time.perf_counter() - started
         finished = [row for row in rows if row is not None]
         unfinished = sum(not row["finished"] for row in finished)
@@ -545,6 +555,8 @@ def run_sweep(params: dict, report: Report) -> dict:
                 for r in finished
                 if "cpu" in r
             ],
+            asked=list(measured),
+            seeds=range(sweep.first_seed, sweep.first_seed + sweep.seeds),
             **params.get("cpu_limits", {}),
         )
         about = results.write_result(

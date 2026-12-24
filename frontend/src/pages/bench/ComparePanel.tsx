@@ -1,7 +1,23 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../../api";
 import type { CompareForm } from "../../bench";
-import { assumedDifferently, comboLabel, comboName, compareRequest, comparisonsJson, intervalText, metricName, p95Text, resultKey, SAME, seedsText, sourceOf, successText } from "../../bench";
+import {
+  assumedDifferently,
+  comboLabel,
+  comboName,
+  compareRequest,
+  comparisonsJson,
+  differenceNotes,
+  endedEarlyText,
+  intervalText,
+  metricName,
+  p95Text,
+  resultKey,
+  SAME,
+  seedsText,
+  sourceOf,
+  successText,
+} from "../../bench";
 import { ProblemBox } from "../../components/JobPanel";
 import { saveFile } from "../../host";
 import { fixed } from "../../pose";
@@ -207,6 +223,7 @@ function ComparisonView(props: { comparison: BenchComparison }) {
         <span className={`chip ${verdict.chip}`} data-testid="compare-verdict">
           {verdict.label}
         </span>
+        {c.improved.length > 0 && <span className="small">in {c.improved.join(" and ")}</span>}
         <span className="muted small">
           {seedsText(c)}
           {c.trades_time ? "; B trades time for accuracy" : ""}
@@ -221,6 +238,16 @@ function ComparisonView(props: { comparison: BenchComparison }) {
       {assumedDifferently(c) && (
         <p className="small warning-text" data-testid="compare-assumed">
           The two assumed differently of what nobody has measured on a robot: A {assumedText(c.assumes.a)}; B {assumedText(c.assumes.b)}.
+        </p>
+      )}
+      {differenceNotes(c).map((note) => (
+        <p key={note} className="small warning-text" data-testid="compare-differs">
+          {note}
+        </p>
+      ))}
+      {c.grid && (
+        <p className="small muted" data-testid="compare-grid">
+          Trials that share a robot or a run aren't independent: the intervals and p allow for both.
         </p>
       )}
       <div className="table-scroll" ref={box} role="group" aria-label="Each metric, B against A">
@@ -250,7 +277,7 @@ function ComparisonView(props: { comparison: BenchComparison }) {
         </table>
       </div>
       <p className="small" data-testid="compare-success">
-        Success: {successText(c.success)}. Cut off, or gave up: A {c.timeouts.a}, B {c.timeouts.b}.
+        Success: {successText(c.success)}. {endedEarlyText(c)}
       </p>
       <ul className="rules small" data-testid="compare-rules" aria-label="The rules, B against A">
         {c.rules.map((rule) => (

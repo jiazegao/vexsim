@@ -24,6 +24,8 @@ describe("series on one axis", () => {
     expect(ys[0]).toEqual([0.25, 0.75, 1, 1]);
     expect(ys[1]).toEqual([0, 0.5, 0.5, 1]); // its two numbers only
     expect(ecdf([[]]).ys).toEqual([[]]);
+    // of four trials, two of which crashed: it never gets past half
+    expect(ecdf([[2, null, null, 5]], [4]).ys).toEqual([[0.25, 0.5]]);
   });
 });
 

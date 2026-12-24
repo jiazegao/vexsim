@@ -1,12 +1,13 @@
 import { CpuBudget } from "../components/CpuBudget";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
-import { comboLabel, cutShort, ecdfCharts, endingNotes, finalError, meanP95, optionsText, percent, stillPicked, summaryOf, xUnitOf } from "../bench";
+import { comboLabel, crashNotes, cutShort, ecdfCharts, endingNotes, finalError, meanP95, optionsText, percent, stillPicked, summaryOf, trialName, xUnitOf } from "../bench";
 import { FileLink } from "../components/FileLink";
 import { JobLog, JobStatus, ProblemBox, ResultList } from "../components/JobPanel";
 import { LineChart } from "../components/LineChart";
 import { openInBrowser } from "../host";
 import { isActive, latest, useJob } from "../jobs";
+import { MAX_SERIES } from "../plots";
 import { fixed } from "../pose";
 import type { BenchFolder, BenchResult, ResultAbout, RunProblem, ScenarioInfo, WorkspaceInfo } from "../protocol";
 import { assumed, when } from "../recording";
@@ -311,7 +312,7 @@ function BenchView(props: { result: BenchResult; onWorstCase: WatchWorstCase }) 
   const { result } = props;
   const charts = useMemo(() => ecdfCharts(result), [result]);
   const final = finalError(result); // a turn's is its heading
-  const notes = useMemo(() => endingNotes(result.summary), [result]);
+  const notes = useMemo(() => [...crashNotes(result.rows), ...endingNotes(result.summary)], [result]);
   const [watching, setWatching] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   // a benchmark run at a terminal: its files are its folder's
@@ -385,7 +386,7 @@ function BenchView(props: { result: BenchResult; onWorstCase: WatchWorstCase }) 
             return (
               <tr key={comboLabel(c)}>
                 <td>
-                  {i < 8 && <span className="dot" style={{ background: `var(--series-${i + 1})` }} aria-hidden="true" />}
+                  <span className="dot" style={{ background: `var(--series-${(i % MAX_SERIES) + 1})` }} aria-hidden="true" />
                   {comboLabel(c)}
                 </td>
                 <td className="num">
@@ -452,10 +453,7 @@ function BenchView(props: { result: BenchResult; onWorstCase: WatchWorstCase }) 
               return (
                 <li key={key}>
                   <span>
-                    {comboLabel(w)}: {w.seed < 0 ? (() => {
-                      const row = result.rows.find((r) => r.seed === w.seed);
-                      return "robot " + row?.robot_seed + ", run " + row?.run_seed;
-                    })() : "seed " + w.seed}
+                    {comboLabel(w)}: {trialName(result.rows.find((r) => r.seed === w.seed) ?? { seed: w.seed })}
                   </span>
                   <button
                     type="button"

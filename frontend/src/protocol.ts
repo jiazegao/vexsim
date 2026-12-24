@@ -1810,6 +1810,7 @@ export interface BenchSummary {
   success_rate: number | null;
   timeouts: number;
   gave_up?: number;
+  crashed?: number;
   stats: Record<string, Stats | null>;
   awp_checked?: number;
   awp_perimeter_clear?: number;
@@ -1833,12 +1834,14 @@ export interface WorstCase {
 export interface CpuPoint {
   run: string;
   setting: string;
-  utilization_pct: number;
-  p95_in: number;
+  utilization_pct: number | null;
+  p95_in: number | null;
   control_ms: number | null;
-  brain_ms: number;
+  brain_ms: number | null;
   within_budget: boolean;
   trials: number;
+  asked?: number;
+  complete?: boolean;
   front: boolean;
   cheapest_near_best: boolean;
   best_in_budget: boolean;
@@ -1940,6 +1943,7 @@ export interface ComparedSuccess {
   mcnemar_p: number;
 }
 
+/** How many trials timed out (or crashed) on each side. */
 export interface ComparedTimeouts {
   a: number;
   b: number;
@@ -1957,6 +1961,19 @@ export interface ComparedAssumptions {
   b: Record<string, string>;
 }
 
+/** Something the two sides ran under that isn't the same: the robot, its rules, the noise. */
+export interface ComparedDifference {
+  what: string;
+  a: string;
+  b: string;
+}
+
+/** A grid's trials: they share robots and runs, and the intervals and p allow for both. */
+export interface ComparedGrid {
+  robots: number;
+  runs: number;
+}
+
 /** Two combinations compared (`vexsim.bench.compare.Comparison.as_dict`, what `vexsim bench compare --json` writes): each metric, success and timeouts, each rule B must keep to, and the verdict. */
 export interface BenchComparison {
   a: string;
@@ -1964,13 +1981,18 @@ export interface BenchComparison {
   seeds: number[];
   only_a: number[];
   only_b: number[];
+  grid: ComparedGrid | null;
   metrics: ComparedMetric[];
   success: ComparedSuccess;
   timeouts: ComparedTimeouts;
+  crashes: ComparedTimeouts;
   rules: CompareRule[];
   trades_time: boolean;
   assumes: ComparedAssumptions;
+  differs: ComparedDifference[];
+  unrecorded: string[];
   verdict: "regression" | "improvement" | "no regression";
+  improved: string[];
 }
 
 /** The workspace's sweeps (`.vexsim/sweeps.yaml`); `error` if that file can't be read. */

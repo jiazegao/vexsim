@@ -626,6 +626,60 @@ def test_a_failed_trial_is_its_rows_error():
     assert outcome["finished"] is False and outcome["mean_in"] is None
 
 
+def test_a_trial_that_kills_its_process_fails_alone(tmp_path, capsys):
+    """One process that died lost the whole sweep: the pool breaks for every trial left."""
+    robot = (ROOT / "examples" / "robots" / "full_omni_6m.yaml").as_posix()
+    (tmp_path / "dies.py").write_text(
+        "import os\nimport sys\n\n\ndef autonomous(bot):\n"
+        "    if os.environ['HOW'] == 'dies':\n        os._exit(3)\n"
+        "    if os.environ['HOW'] == 'quits':\n        sys.exit()\n    yield\n",
+        encoding="utf-8",
+    )
+    (tmp_path / ".vexsim").mkdir()
+    run = f"{{name: It, robot: '{robot}', program: dies.py, mode: autonomous}}"
+    (tmp_path / ".vexsim" / "launch.yaml").write_text(f"configurations:\n  - {run}\n", "utf-8")
+    out = tmp_path / "kept"
+    args = ["sweep", "--root", str(tmp_path), "--runs", "It", "--vary", "HOW=lives,dies,quits"]
+    args += ["--seeds", "2", "--workers", "2", "--max-seconds", "5", "--out", str(out)]
+    assert main(args) == 1  # (a trial failed)
+    assert "It, dies, seed 1: its process died" in capsys.readouterr().out
+    (kept,) = results.list_results(out)
+    result = SweepResult.model_validate(results.read_result(out, kept["id"]))
+    died = "its process died: a crash in compiled code, or no memory left"
+    quits = "the program called sys.exit()"  # (that ended the sweep, with no word and exit 0)
+    assert [t.error for t in result.trials] == [None, None, died, died, quits, quits]
+    assert [s.failed for s in result.summary] == [0, 2, 2]
+
+
+def test_a_sweeps_cpu_table_has_a_variation_that_crashed_every_time(tmp_path, in_cache, capsys):
+    """It left no measurement to say it was run: the sweep knows what it asked for."""
+    from tests.test_bridge import TEST_PROJECT
+
+    examples = ROOT / "examples"
+    (tmp_path / ".vexsim").mkdir()
+    (tmp_path / ".vexsim" / "launch.yaml").write_text(
+        MOTIONS_WORKSPACE.format(
+            robot=(examples / "robots" / "full_omni_6m.yaml").as_posix(),
+            project=TEST_PROJECT.as_posix(),
+            field=(examples / "fields" / "v5rc_empty.yaml").as_posix(),
+        ),
+        encoding="utf-8",
+    )
+    args = ["sweep", "--root", str(tmp_path), "--runs", "Motions", "--seeds", "2", "--cpu"]
+    args += ["measure", "--vary", "VEXSIM_TEST=motions,throw", "--max-seconds", "20"]
+    with in_cache():
+        assert main([*args, "--workers", "2", "--out", str(tmp_path / "kept")]) == 1
+    printed = capsys.readouterr().out
+    assert "  Motions / throw  not compared: 0 of its 2 seeds gave a result" in printed
+    assert "  Motions / motions  " in printed
+    (kept,) = results.list_results(tmp_path / "kept")
+    result = SweepResult.model_validate(results.read_result(tmp_path / "kept", kept["id"]))
+    assert [(p.setting, p.trials, p.complete) for p in result.cpu.points] == [
+        ("motions", 2, True),
+        ("throw", 0, False),
+    ]
+
+
 # --- through the server ---------------------------------------------------------------------
 
 

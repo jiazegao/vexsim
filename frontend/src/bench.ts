@@ -41,10 +41,11 @@ export function finalError(result: BenchResult): Metric {
   return turn ? HEADING : POSITION;
 }
 
-/** For each metric, the share of trials at or below each value, a line per combination
- * (the first MAX_SERIES of them): how often a combination does at least this well. */
+/** For each metric, the share of trials at or below each value, a line per combination: how often
+ * a combination does at least this well. MAX_SERIES to a chart, on one scale: with more, a metric
+ * has several, as the report's have. */
 export function ecdfCharts(result: BenchResult): ChartData[] {
-  const combos = result.combos.slice(0, MAX_SERIES);
+  const { combos } = result;
   const charts: ChartData[] = [];
   const final = finalError(result);
   for (const metric of ECDF_METRICS.map((m) => (m === POSITION ? final : m))) {
@@ -52,23 +53,31 @@ export function ecdfCharts(result: BenchResult): ChartData[] {
       result.rows.filter((r) => r.localizer === c.localizer && r.controller === c.controller).map((r) => r[metric.key] as number | null),
     );
     if (values.every((v) => v.every((x) => x === null || x === undefined))) continue;
-    const { x, ys } = ecdf(values);
+    const { x, ys } = ecdf(
+      values,
+      values.map((v) => v.length),
+    );
     const tolerance = result.scenario.tolerance_in;
-    charts.push({
-      id: metric.key,
-      title: metric.title,
-      unit: "share of trials",
-      digits: 2,
-      x,
-      series: combos.map((c, i) => ({ label: comboLabel(c), values: ys[i], slot: i + 1 })),
-      refs: metric.key === "final_error_in" && tolerance ? [{ axis: "x", value: tolerance, label: `tolerance ${tolerance} in` }] : undefined,
-    });
+    for (let at = 0; at < combos.length; at += MAX_SERIES) {
+      const part = combos.slice(at, at + MAX_SERIES);
+      const split = combos.length > MAX_SERIES;
+      const which = part.length === 1 ? comboLabel(part[0]) : `combinations ${at + 1} to ${at + part.length}`; // (one line has no key)
+      charts.push({
+        id: split ? `${metric.key}-${at / MAX_SERIES + 1}` : metric.key,
+        title: split ? `${metric.title}, ${which}` : metric.title,
+        unit: "share of trials",
+        digits: 2,
+        x,
+        series: part.map((c, k) => ({ label: comboLabel(c), values: ys[at + k], slot: k + 1 })),
+        refs: metric.key === "final_error_in" && tolerance ? [{ axis: "x", value: tolerance, label: `tolerance ${tolerance} in` }] : undefined,
+      });
+    }
   }
   return charts;
 }
 
 export function xUnitOf(chart: ChartData): string {
-  return [...ECDF_METRICS, HEADING].find((m) => m.key === chart.id)?.unit ?? "";
+  return [...ECDF_METRICS, HEADING].find((m) => m.key === chart.id.split("-")[0])?.unit ?? "";
 }
 
 /** A metric's mean and 95th percentile, as the table shows them. */
@@ -92,11 +101,40 @@ export function summaryOf(result: BenchResult, c: Combination): BenchSummary | u
   return result.summary.find((s) => s.localizer === c.localizer && s.controller === c.controller);
 }
 
-/** Beside a combination's success: how many of its trials the time limit cut off, and in how many
- * the controller gave up by its own account ("" when neither happened). */
+/** Beside a combination's success: how many of its trials the time limit cut off, in how many
+ * the controller gave up by its own account, and how many stopped with an error ("" when none of
+ * it happened). */
 export function cutShort(s: BenchSummary | undefined): string {
-  const parts = [s?.timeouts ? `${s.timeouts} timed out` : "", s?.gave_up ? `${s.gave_up} gave up` : ""].filter(Boolean);
+  const parts = [s?.timeouts ? `${s.timeouts} timed out` : "", s?.gave_up ? `${s.gave_up} gave up` : "", s?.crashed ? `${s.crashed} crashed` : ""].filter(Boolean);
   return parts.length ? ` (${parts.join(", ")})` : "";
+}
+
+/** The trials that stopped with an error, as vexsim bench's notes say them: a line for each
+ * combination and kind of error (the same but for its numbers), with how many, which ones, and
+ * why (the first one's first line). */
+export function crashNotes(rows: BenchResult["rows"]): string[] {
+  const found = new Map<string, { combo: string; why: string; which: string[] }>();
+  const trials = new Map<string, number>();
+  for (const row of rows) {
+    const combo = comboLabel({ localizer: String(row.localizer), controller: String(row.controller) });
+    trials.set(combo, (trials.get(combo) ?? 0) + 1);
+    if (!row.error) continue;
+    const why = String(row.error).split("\n")[0];
+    const key = JSON.stringify([combo, why.replace(/(?<!line )(?<![\d.])[-+]?\d[\d.]*/g, "#")]);
+    const crash = found.get(key) ?? { combo, why, which: [] };
+    crash.which.push(trialName(row));
+    found.set(key, crash);
+  }
+  return [...found.values()].map(({ combo, why, which }) => {
+    const some = which.slice(0, 5).join(", ") + (which.length > 5 ? ` and ${which.length - 5} more` : "");
+    return `Stopped with an error: ${combo} in ${which.length} of ${trials.get(combo)} trials (${some}): ${why}`;
+  });
+}
+
+/** Which of its combination's trials a row is: its seed, or in a grid its robot's and run's. */
+export function trialName(row: Record<string, unknown> | undefined): string {
+  if (!row) return "";
+  return typeof row.robot_seed === "number" ? `robot ${row.robot_seed} run ${row.run_seed}` : `seed ${row.seed}`;
 }
 
 /** What stands out in how a benchmark's trials ended, a line for each kind, as vexsim bench's
@@ -231,17 +269,38 @@ export function successText(s: ComparedSuccess): string {
   );
 }
 
-/** Whether the two sides assumed differently of what nobody has measured (bench.json). */
-export function assumedDifferently(c: BenchComparison): boolean {
-  const [a, b] = [c.assumes.a, c.assumes.b];
-  const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
-  return [...keys].some((key) => a[key] !== b[key]);
+/** What else the two ran under that isn't the same (the robot, its rules, the noise), and what an
+ * older benchmark doesn't record, a line each, as the command's notes say it. */
+export function differenceNotes(c: BenchComparison): string[] {
+  const notes = c.differs.map((d) => `The two differ in ${d.what}: A ${d.a}, B ${d.b}.`);
+  if (c.unrecorded.length) notes.push(`Not recorded, so not checked: ${c.unrecorded.join(", ")}.`);
+  return notes;
 }
 
-/** The seeds compared, and those only one side has (left out). */
+// what every benchmark says it assumed; one that doesn't is from before it was recorded
+const ALWAYS_ASSUMED = ["motor.zero_voltage", "motor.hold_target", "motor.voltage_cap"];
+
+/** Whether the two sides assumed differently of what nobody has measured (bench.json), as far as
+ * both say. */
+export function assumedDifferently(c: BenchComparison): boolean {
+  const [a, b] = [c.assumes.a, c.assumes.b];
+  if (!Object.keys(a).length || !Object.keys(b).length) return false;
+  const unknown = ALWAYS_ASSUMED.filter((key) => !(key in a && key in b));
+  const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
+  return [...keys].some((key) => a[key] !== b[key] && !unknown.includes(key));
+}
+
+/** The seeds compared, and those only one side has (left out); a grid's trials, by robot and run. */
 export function seedsText(c: BenchComparison): string {
   const left = c.only_a.length + c.only_b.length;
-  return `${c.seeds.length} seeds paired${left ? ` (${left} that only one side has, left out)` : ""}`;
+  const what = c.grid ? `trials paired, ${c.grid.robots} robots × ${c.grid.runs} runs` : "seeds paired";
+  return `${c.seeds.length} ${what}${left ? ` (${left} that only one side has, left out)` : ""}`;
+}
+
+/** The trials that ended early on each side: cut off or given up, and stopped with an error. */
+export function endedEarlyText(c: BenchComparison): string {
+  const crashes = c.crashes.a || c.crashes.b ? ` Stopped with an error: A ${c.crashes.a}, B ${c.crashes.b}.` : "";
+  return `Cut off, or gave up: A ${c.timeouts.a}, B ${c.timeouts.b}.${crashes}`;
 }
 
 /** The comparisons as vexsim bench compare --json writes them. */

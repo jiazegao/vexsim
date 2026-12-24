@@ -3,41 +3,59 @@ A, how sure that is, and whether it makes anything worse (PLAN.md section 20, 19
 
 Trials pair by seed. The same seed starts the robot in the same place, with the same battery and
 the same drawn parameters, so a pair's difference is the change's alone, and pairs resolve far
-smaller changes than two runs' summaries do. Per metric: the pairs' mean difference, B - A,
-with its 95% interval (Student's t), and the 95th percentile's change. For success: each side's
-rate with its Wilson 95% interval, and the seeds B gained and lost, with McNemar's exact p.
+smaller changes than two runs' summaries do. That's checked: another task, or a seed that isn't
+the same trial on both sides, is refused, and whatever else the two ran under that differs (the
+robot, its rules, the noise, a battery each fixed...) is said. Per metric: the pairs' mean
+difference, B - A, with its 95% interval (Student's t), and the 95th percentile's change. For
+success: each side's rate with its Wilson 95% interval, and the seeds B gained and lost, with
+McNemar's exact p.
+
+A grid's trials (``robot_seeds`` by ``run_seeds``) aren't independent: they share a robot along
+one side and a run along the other. Its intervals and p's allow for both (stats.py).
 
 Then the verdict, on the research's rules, B against A, all of which must hold:
 
-1. no new timeouts;
+1. no new timeouts or crashes;
 2. final error: the mean difference's interval tops out at +0.15 in or less;
 3. final error's p95 is A's + 0.30 in or less;
-4. success is down 5 points at most, with no significant loss (McNemar p < 0.05);
-5. completion time: the interval tops out at +0.10 s or less, unless B trades time for
+4. control error (the estimate to the target): the interval tops out at +0.15 in or less, where
+   the two localize alike;
+5. success is down 5 points at most, with no significant loss (McNemar p < 0.05);
+6. completion time: the interval tops out at +0.10 s or less, unless B trades time for
    accuracy (``trades_time``);
-6. localization error at the end: the interval tops out at +0.10 in or less, and no more
+7. localization error at the end: the interval tops out at +0.10 in or less, and no more
    trials are lost (an estimate more than 6 in off at some point);
-7. energy is 10% worse at most, and the motors' heat (their peak temperature above the
+8. energy is 10% worse at most, and the motors' heat (their peak temperature above the
    surroundings) 10% and 1 C worse at most.
 
-An improvement needs more: final error's interval wholly below 0, and McNemar's p under 0.05
-(more gained than lost) or 5 points more success.
+An improvement needs more, either of: final error's interval wholly below 0, and McNemar's p
+under 0.05 (more gained than lost) or 5 points more success; or, where the two localize alike,
+control error's interval wholly below 0 and its mean 0.15 in better, with the robot neither
+surely further off nor succeeding less often. A rule that fails for a wide interval, not for a B
+that's clearly worse, says so.
 """
 
 from __future__ import annotations
 
 import csv
+import html
 import json
 import math
+from collections.abc import Sequence
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 
-Z95 = 1.959963984540054  # the normal distribution's 97.5th percentile
+from vexsim.bench.stats import Grid, change_p, fewest, half_width, rate_interval
+
+CONTROL = "control_error_in"
+ROBOT_CODE = "robot code"  # bench/trial.py's: the localizer of robot code, which has its own
 LOST_IN = 6.0  # an estimate further off than this, at some point, is lost
 HEAT_C = 1.0  # heat this much worse (as well as 10%) is worse: a degree is in the noise
+ERROR_IN = 0.15  # a final or control error this much worse is worse
+LOCALIZATION_IN = 0.10  # and a localization error this much
 # (metric, how it reads, its unit): compared in this order where either side has numbers
 METRICS = (
     ("final_error_in", "final position error", "in"),
@@ -55,87 +73,6 @@ METRICS = (
     ("heat_c", "motor heat above ambient", "C"),
     ("wall_contacts", "wall contacts", ""),
 )
-
-
-# --- statistics ----------------------------------------------------------------------------------
-
-
-def _beta_fraction(a: float, b: float, x: float) -> float:
-    """The incomplete beta function's continued fraction (modified Lentz)."""
-    tiny = 1e-300
-    c, d = 1.0, 1.0 - (a + b) * x / (a + 1.0)
-    d = 1.0 / (d if abs(d) > tiny else tiny)
-    h = d
-    for m in range(1, 400):
-        for numerator in (
-            m * (b - m) * x / ((a + 2 * m - 1.0) * (a + 2 * m)),
-            -(a + m) * (a + b + m) * x / ((a + 2 * m) * (a + 2 * m + 1.0)),
-        ):
-            d = 1.0 + numerator * d
-            d = 1.0 / (d if abs(d) > tiny else tiny)
-            c = 1.0 + numerator / c
-            c = c if abs(c) > tiny else tiny
-            h *= c * d
-        if abs(c * d - 1.0) < 1e-15:
-            break
-    return h
-
-
-def _beta(a: float, b: float, x: float) -> float:
-    """The regularized incomplete beta function, I_x(a, b)."""
-    if x <= 0.0:
-        return 0.0
-    if x >= 1.0:
-        return 1.0
-    log_front = (
-        math.lgamma(a + b) - math.lgamma(a) - math.lgamma(b) + a * math.log(x) + b * math.log1p(-x)
-    )
-    front = math.exp(log_front)
-    if x < (a + 1.0) / (a + b + 2.0):
-        return front * _beta_fraction(a, b, x) / a
-    return 1.0 - front * _beta_fraction(b, a, 1.0 - x) / b
-
-
-def t_cdf(t: float, dof: float) -> float:
-    """Student's t distribution with ``dof`` degrees of freedom: P(T <= t)."""
-    tail = 0.5 * _beta(dof / 2.0, 0.5, dof / (dof + t * t))
-    return 1.0 - tail if t > 0 else tail
-
-
-def t_quantile(p: float, dof: float) -> float:
-    """The t with P(T <= t) = ``p``, by bisection: to 1e-12."""
-    if not 0.0 < p < 1.0:
-        raise ValueError(f"p must be in (0, 1), got {p}")
-    if p < 0.5:
-        return -t_quantile(1.0 - p, dof)
-    low, high = 0.0, 1.0
-    while t_cdf(high, dof) < p:
-        low, high = high, high * 2.0
-    while high - low > 1e-12 * max(1.0, high):
-        middle = 0.5 * (low + high)
-        low, high = (middle, high) if t_cdf(middle, dof) < p else (low, middle)
-    return 0.5 * (low + high)
-
-
-def wilson(successes: int, n: int, z: float = Z95) -> tuple[float, float]:
-    """The Wilson score interval of a success rate (95% by default)."""
-    if n == 0:
-        return (math.nan, math.nan)
-    rate = successes / n
-    scale = 1.0 + z * z / n
-    center = (rate + z * z / (2 * n)) / scale
-    half = z * math.sqrt(rate * (1.0 - rate) / n + z * z / (4 * n * n)) / scale
-    return (max(0.0, center - half), min(1.0, center + half))
-
-
-def mcnemar(gained: int, lost: int) -> float:
-    """McNemar's exact two-sided p for paired successes: of the pairs that differ, ``gained``
-    went one way and ``lost`` the other; under no change each way is a coin's toss."""
-    n = gained + lost
-    if n == 0:
-        return 1.0
-    tail = sum(math.comb(n, k) for k in range(min(gained, lost) + 1))
-    return min(1.0, 2 * tail / 2**n)
 
 
 # --- one metric, paired ------------------------------------------------------------------------
@@ -162,19 +99,29 @@ class Paired:
         return self.p95_b - self.p95_a
 
 
-def paired(metric: str, a: list[float], b: list[float], label: str = "", unit: str = "") -> Paired:
-    """``a`` and ``b`` are the same seeds' values; a pair with a NaN on either side is left out."""
+def paired(
+    metric: str,
+    a: list[float],
+    b: list[float],
+    label: str = "",
+    unit: str = "",
+    grid: Grid = None,
+) -> Paired:
+    """``a`` and ``b`` are the same seeds' values; a pair with a NaN on either side is left out.
+    ``grid``: the robot and the run each is of, where they're a grid's."""
     x, y = np.asarray(a, dtype=float), np.asarray(b, dtype=float)
     keep = np.isfinite(x) & np.isfinite(y)
     x, y = x[keep], y[keep]
     n = len(x)
+    if grid is not None:
+        grid = _table(*(np.asarray(seeds)[keep] for seeds in grid))
     if n == 0:
         nan = math.nan
         return Paired(metric, label or metric, unit, 0, nan, nan, nan, nan, nan, nan, nan)
     d = y - x
     diff = float(d.mean())
     if n > 1:
-        half = t_quantile(0.975, n - 1) * float(d.std(ddof=1)) / math.sqrt(n)
+        half = half_width(d, grid)
         low, high = diff - half, diff + half
     else:
         low = high = math.nan
@@ -193,6 +140,9 @@ class Successes:
     b: int
     gained: int  # failed in A, succeeded in B
     lost: int  # succeeded in A, failed in B
+    interval_a: tuple[float, float]  # each rate's Wilson 95% interval
+    interval_b: tuple[float, float]
+    p: float  # McNemar's exact p
 
     @property
     def rate_a(self) -> float:
@@ -202,17 +152,20 @@ class Successes:
     def rate_b(self) -> float:
         return self.b / self.n if self.n else math.nan
 
-    @property
-    def interval_a(self) -> tuple[float, float]:
-        return wilson(self.a, self.n)
 
-    @property
-    def interval_b(self) -> tuple[float, float]:
-        return wilson(self.b, self.n)
-
-    @property
-    def p(self) -> float:
-        return mcnemar(self.gained, self.lost)
+def successes(a: list[bool], b: list[bool], grid: Grid = None) -> Successes:
+    """``a`` and ``b``: whether each of the same seeds succeeded; ``grid`` as ``paired`` has it."""
+    x, y = np.asarray(a, dtype=float), np.asarray(b, dtype=float)
+    return Successes(
+        n=len(x),
+        a=int(x.sum()),
+        b=int(y.sum()),
+        gained=int((y > x).sum()),
+        lost=int((y < x).sum()),
+        interval_a=rate_interval(x, grid),
+        interval_b=rate_interval(y, grid),
+        p=change_p(y - x, grid),
+    )
 
 
 # --- the comparison ------------------------------------------------------------------------------
@@ -225,6 +178,15 @@ class Rule:
     detail: str
 
 
+@dataclass(frozen=True)
+class Difference:
+    """Something the two sides ran under that isn't the same."""
+
+    what: str
+    a: str
+    b: str
+
+
 @dataclass
 class Comparison:
     a: str  # what each side is
@@ -235,55 +197,94 @@ class Comparison:
     metrics: list[Paired]
     success: Successes
     # Trials the time limit cut off or whose controller gave up: A's, B's, and B's on seeds
-    # A's didn't
+    # A's didn't; and those that stopped with an error, the same way
     timeouts: tuple[int, int, int]
+    crashes: tuple[int, int, int]
     rules: list[Rule]
     trades_time: bool = False
     assumes: tuple[dict, dict] = field(default_factory=lambda: ({}, {}))
+    # what else the two ran under that differs (``Difference``), and what can't be told, since
+    # one of them doesn't record it
+    differs: list[Difference] = field(default_factory=list)
+    unrecorded: list[str] = field(default_factory=list)
+    grid: tuple[int, int] | None = None  # how many robots and runs, where the trials are a grid's
+    localizers: tuple[str, str] = ("", "")
 
-    def metric(self, name: str) -> Paired:
-        return next(m for m in self.metrics if m.metric == name)
+    def metric(self, name: str) -> Paired | None:
+        return next((m for m in self.metrics if m.metric == name), None)
 
     @property
     def regresses(self) -> bool:
         return not all(rule.holds for rule in self.rules)
 
     @property
-    def improves(self) -> bool:
-        """Final error's interval wholly below 0, with McNemar's p under 0.05 (more gained
-        than lost) or 5 points more success."""
-        error, s = self.metric("final_error_in"), self.success
-        significant = s.p < 0.05 and s.gained > s.lost
-        return error.high < 0 and (significant or s.rate_b - s.rate_a >= 0.05)
+    def localize_alike(self) -> bool:
+        """Whether control error can compare the two's controllers, each side's being measured from
+        its own estimate: the same localizer (or robot code, which doesn't say how it localizes),
+        and nothing that says one localizes better, by over 0.10 in at the end and not by
+        chance."""
+        named = set(self.localizers) - {ROBOT_CODE}
+        m = self.metric("loc_error_final_in")
+        surely = m is not None and (m.low > 0 or m.high < 0) and abs(m.diff) > LOCALIZATION_IN
+        return len(named) < 2 and not surely
+
+    @property
+    def improved(self) -> list[str]:
+        """What B is better in: "final error", when its interval is wholly below 0, with
+        McNemar's p under 0.05 (more gained than lost) or 5 points more success; "control
+        error", when its interval is and its mean is 0.15 in better, which localization noise can
+        hide from the other. But it can't hide the opposite: not if the robot surely ends further
+        off, or succeeds less often. Nothing, for a B that regresses."""
+        if self.regresses:
+            return []
+        error, control, s = self.metric("final_error_in"), self.metric(CONTROL), self.success
+        more = s.rate_b - s.rate_a >= 0.05 or (s.p < 0.05 and s.gained > s.lost)
+        found = []
+        if error is not None and error.high < 0 and more:
+            found.append("final error")
+        contradicted = (error is not None and error.low > 0) or s.lost > s.gained
+        sure = control is not None and control.high < 0 and self.localize_alike
+        if sure and control.diff <= -ERROR_IN and not contradicted:
+            found.append("control error")
+        return found
 
     @property
     def verdict(self) -> str:
         if self.regresses:
             return "regression"
-        return "improvement" if self.improves else "no regression"
+        return "improvement" if self.improved else "no regression"
 
     def as_dict(self) -> dict:
-        s = self.success
+        s, sides = self.success, ("a", "b", "new")
         return {
             "a": self.a,
             "b": self.b,
             "seeds": self.seeds,
             "only_a": self.only_a,
             "only_b": self.only_b,
+            "grid": {"robots": self.grid[0], "runs": self.grid[1]} if self.grid else None,
             "metrics": [{**asdict(m), "p95_change": m.p95_change} for m in self.metrics],
             "success": {
-                **asdict(s),
+                "n": s.n,
+                "a": s.a,
+                "b": s.b,
+                "gained": s.gained,
+                "lost": s.lost,
                 "rate_a": s.rate_a,
                 "rate_b": s.rate_b,
                 "interval_a": list(s.interval_a),
                 "interval_b": list(s.interval_b),
                 "mcnemar_p": s.p,
             },
-            "timeouts": {"a": self.timeouts[0], "b": self.timeouts[1], "new": self.timeouts[2]},
+            "timeouts": dict(zip(sides, self.timeouts, strict=True)),
+            "crashes": dict(zip(sides, self.crashes, strict=True)),
             "rules": [asdict(r) for r in self.rules],
             "trades_time": self.trades_time,
             "assumes": {"a": self.assumes[0], "b": self.assumes[1]},
+            "differs": [asdict(d) for d in self.differs],
+            "unrecorded": self.unrecorded,
             "verdict": self.verdict,
+            "improved": self.improved,
         }
 
 
@@ -298,6 +299,98 @@ def _value(row: dict, metric: str, ambient: float) -> float:
     return math.nan if value in ("", None) else float(value)
 
 
+def _table(robots: Sequence[int], runs: Sequence[int]) -> Grid:
+    """A grid; None when it has one robot or one run, and so is a list of seeds."""
+    return (robots, runs) if fewest((robots, runs)) > 1 else None
+
+
+def _grid(rows: list[dict]) -> Grid:
+    """The grid the trials make, or None."""
+    if any(row.get("robot_seed") in (None, "") for row in rows):
+        return None
+    return _table([int(r["robot_seed"]) for r in rows], [int(r["run_seed"]) for r in rows])
+
+
+BATTERY = "battery_soc"
+# What the scenario sets for a whole combination (``assume: {voltage_cap: ...}``), no seed's draw
+_ASSUMED = ("param:motor.voltage_cap", "param:motor_5_5w.voltage_cap")
+
+
+def _varied(pair: tuple[dict, dict], drawn: list[dict[str, str]]) -> list[Difference]:
+    """What only one side's seeds draw, and a battery both sides fix, but not at the same charge."""
+
+    def said(column: str, side: int) -> str | None:
+        if column in drawn[side]:
+            return "drawn per seed"
+        if column != BATTERY:
+            return "the robot's own"
+        charge = _value(pair[side], BATTERY, 0)
+        return f"{charge:.0%}" if math.isfinite(charge) else None  # (None: it doesn't say)
+
+    found = []
+    for column, name in {**drawn[0], **drawn[1], BATTERY: "battery charge"}.items():
+        a, b = said(column, 0), said(column, 1)
+        if a and b and a != b:
+            found.append(Difference(name, a, b))
+    return found
+
+
+def _drawn(rows: list[dict]) -> dict[str, str]:
+    """What the trials' seeds draw besides the start and the field, by its column: the robot's
+    parameters, and the battery's charge unless every trial has the same."""
+    columns = {c for row in rows for c in row if c and c.startswith("param:")}
+    drawn = {c: c.removeprefix("param:") for c in sorted(columns.difference(_ASSUMED))}
+    if len({v for row in rows if math.isfinite(v := _value(row, BATTERY, 0))}) > 1:
+        drawn[BATTERY] = "battery charge"
+    return drawn
+
+
+def _close(x: float, y: float) -> bool:
+    """The same number, as far as both are written: trials.csv keeps 4 decimals of most."""
+    return math.isclose(x, y, rel_tol=1e-6) or round(x, 4) == y or round(y, 4) == x
+
+
+def _unlike(a: dict, b: dict, drawn: dict[str, str], same_field: bool) -> str | None:
+    """How a seed's two trials differ in what the seed decides (``drawn``: what both sides draw),
+    in words; None when they're the same trial, as far as the rows say (a number one of them
+    lacks says nothing)."""
+
+    def differ(column: str) -> bool:
+        x, y = _value(a, column, 0), _value(b, column, 0)
+        return math.isfinite(x) and math.isfinite(y) and not _close(x, y)
+
+    start = [f"true_start_{axis}" for axis in ("x", "y", "heading")]
+    if any(differ(column) for column in start):
+        at = "({:.2f}, {:.2f}) facing {:.1f}°"
+        x, y = (at.format(*(float(row[column]) for column in start)) for row in (a, b))
+        return f"starts at {x} in A and at {y} in B"
+    for column, name in drawn.items():
+        if differ(column):
+            x, y = (float(row[column]) for row in (a, b))
+            return f"has {name} {x:.4g} in A and {y:.4g} in B"
+    if same_field and a.get("field_placement") and b.get("field_placement"):
+        x, y = json.loads(a["field_placement"]), json.loads(b["field_placement"])
+        if x != y:
+            return "has its field laid out differently in A and B"
+    return None
+
+
+def _check_pairs(pairs: list[tuple[dict, dict]], drawn: dict[str, str], same_field: bool) -> None:
+    """Raises ValueError when a seed isn't the same trial on both sides: its difference wouldn't
+    be the change's, nor its timeout new."""
+    unlike = [(a, how) for a, b in pairs if (how := _unlike(a, b, drawn, same_field))]
+    if unlike:
+        row, how = unlike[0]
+        which = f"seed {row['seed']}"
+        if row.get("robot_seed") not in (None, ""):
+            which = f"robot {row['robot_seed']} run {row['run_seed']}"
+        raise ValueError(
+            f"these trials don't pair: {which} {how} ({len(unlike)} of {len(pairs)} differ so). "
+            "Run both with the same start and randomize, on the same vexsim: an older one may have "
+            "drawn a seed's trial differently"
+        )
+
+
 def compare(
     a_rows: list[dict],
     b_rows: list[dict],
@@ -307,9 +400,12 @@ def compare(
     trades_time: bool = False,
     ambient: tuple[float, float] = (25.0, 25.0),
     assumes: tuple[dict, dict] = ({}, {}),
+    differs: Sequence[Difference] = (),
+    unrecorded: Sequence[str] = (),
 ) -> Comparison:
     """B's trials against A's, paired by seed: rows as trials.csv has them (or as
-    ``TrialResult.row()`` makes them), one combination each."""
+    ``TrialResult.row()`` makes them), one combination each. Raises ValueError when they don't
+    pair: no seed in common, or one that isn't the same trial on both sides."""
     by_a = {int(r["seed"]): r for r in a_rows}
     by_b = {int(r["seed"]): r for r in b_rows}
     if len(by_a) != len(a_rows) or len(by_b) != len(b_rows):
@@ -318,6 +414,11 @@ def compare(
     if not seeds:
         raise ValueError("the two sides have no seed in common")
     pairs = [(by_a[s], by_b[s]) for s in seeds]
+    drawn = [_drawn(rows) for rows in (a_rows, b_rows)]
+    both = {column: name for column, name in drawn[0].items() if column in drawn[1]}
+    _check_pairs(pairs, both, same_field=not any(d.what == "field" for d in differs))
+    differs = [*differs, *_varied(pairs[0], drawn)]
+    grid = _grid([ra for ra, _ in pairs])
     metrics = []
     for metric, label, unit in METRICS:
         if metric != "heat_c" and metric not in a_rows[0]:
@@ -325,24 +426,26 @@ def compare(
         x = [_value(ra, metric, ambient[0]) for ra, _ in pairs]
         y = [_value(rb, metric, ambient[1]) for _, rb in pairs]
         if any(math.isfinite(v) and v != 0 for v in (*x, *y)):  # (all 0: nothing to say)
-            metrics.append(paired(metric, x, y, label, unit))
+            metrics.append(paired(metric, x, y, label, unit, grid))
     won = [(_flag(ra["success"]), _flag(rb["success"])) for ra, rb in pairs]
-    success = Successes(
-        n=len(won),
-        a=sum(x for x, _ in won),
-        b=sum(y for _, y in won),
-        gained=sum(not x and y for x, y in won),
-        lost=sum(x and not y for x, y in won),
-    )
-    late = [tuple(_flag(r["timed_out"]) or _flag(r.get("gave_up")) for r in pair) for pair in pairs]
-    timeouts = (
-        sum(x for x, _ in late),
-        sum(y for _, y in late),
-        sum(y and not x for x, y in late),
-    )
-    lost = (
-        sum(_value(ra, "loc_error_max_in", 0) > LOST_IN for ra, _ in pairs),
-        sum(_value(rb, "loc_error_max_in", 0) > LOST_IN for _, rb in pairs),
+    success = successes([x for x, _ in won], [y for _, y in won], grid)
+
+    def crashed(row: dict) -> bool:
+        return bool(row.get("error"))
+
+    def late(row: dict) -> bool:
+        return _flag(row["timed_out"]) or _flag(row.get("gave_up"))
+
+    def count(happened, but=crashed) -> tuple[int, int, int]:  # in A's trials, in B's, and in B's
+        both = [(happened(ra), happened(rb), but(ra)) for ra, rb in pairs]  # but not in A's
+        new = sum(y and not (x or spared) for x, y, spared in both)
+        return sum(x for x, _, _ in both), sum(y for _, y, _ in both), new
+
+    # (B gets no worse a mark for finishing late, or lost, a trial that A crashed in)
+    timeouts, crashes = count(late), count(crashed)
+    ran = [(ra, rb) for ra, rb in pairs if not crashed(ra)]
+    lost = tuple(
+        sum(_value(pair[side], "loc_error_max_in", 0) > LOST_IN for pair in ran) for side in (0, 1)
     )
     comparison = Comparison(
         a=a,
@@ -353,26 +456,35 @@ def compare(
         metrics=metrics,
         success=success,
         timeouts=timeouts,
+        crashes=crashes,
         rules=[],
         trades_time=trades_time,
         assumes=assumes,
+        differs=differs,
+        unrecorded=list(unrecorded),
+        grid=(len(set(grid[0])), len(set(grid[1]))) if grid else None,
+        localizers=(str(a_rows[0].get("localizer", "")), str(b_rows[0].get("localizer", ""))),
     )
     comparison.rules = _rules(comparison, lost)
     return comparison
 
 
 def _rules(c: Comparison, lost: tuple[int, int]) -> list[Rule]:
-    def get(name: str) -> Paired | None:
-        return next((m for m in c.metrics if m.metric == name), None)
+    get = c.metric
 
     def top(m: Paired | None, limit: float, unit: str) -> tuple[bool, str]:
         if m is None or not math.isfinite(m.high):
             return True, "no numbers to judge"
-        return m.high <= limit, f"the difference's interval tops out at {m.high:+.2f} {unit}"
+        said = f"the difference's interval tops out at {m.high:+.2f} {unit}"
+        if m.high > limit and m.low <= 0:
+            said += ", but has 0 in it: too few trials to tell"
+        return m.high <= limit, said
 
-    rules = [Rule("no new timeouts", c.timeouts[2] == 0, f"{c.timeouts[2]} new")]
+    late, crashed = c.timeouts[2], c.crashes[2]
+    counted = f"{late} new" if not any(c.crashes) else f"{late} new timeouts, {crashed} new crashes"
+    rules = [Rule("no new timeouts or crashes", late == crashed == 0, counted)]
     error = get("final_error_in")
-    holds, detail = top(error, 0.15, "in")
+    holds, detail = top(error, ERROR_IN, "in")
     rules.append(Rule("final error up 0.15 in at most", holds, detail))
     if error is not None and math.isfinite(error.p95_b):
         rules.append(
@@ -382,6 +494,11 @@ def _rules(c: Comparison, lost: tuple[int, int]) -> list[Rule]:
                 f"{error.p95_a:.2f} to {error.p95_b:.2f} in ({error.p95_change:+.2f})",
             )
         )
+    if c.localize_alike:
+        holds, detail = top(get(CONTROL), ERROR_IN, "in")
+    else:
+        holds, detail = True, "not judged: the two localize differently"
+    rules.append(Rule("control error up 0.15 in at most", holds, detail))
     s = c.success
     drop = s.rate_a - s.rate_b
     significant = s.p < 0.05 and s.lost > s.gained
@@ -398,7 +515,7 @@ def _rules(c: Comparison, lost: tuple[int, int]) -> list[Rule]:
     else:
         holds, detail = top(get("completion_time_s"), 0.10, "s")
         rules.append(Rule("completion time up 0.10 s at most", holds, detail))
-    holds, detail = top(get("loc_error_final_in"), 0.10, "in")
+    holds, detail = top(get("loc_error_final_in"), LOCALIZATION_IN, "in")
     rules.append(
         Rule(
             "localization error up 0.10 in at most, with no more trials lost",
@@ -471,6 +588,94 @@ class Run:
     def assumes(self) -> dict:
         return dict(self.settings.get("assumes") or {})
 
+    @property
+    def task(self):
+        """The scenario's task (``bench.scenario``'s), or None where bench.json doesn't say: one
+        written before it did, or edited by hand."""
+        from pydantic import TypeAdapter, ValidationError
+
+        from vexsim.bench.scenario import Task
+
+        try:
+            return TypeAdapter(Task).validate_python(self.settings.get("task"))
+        except ValidationError:
+            return None
+
+
+# What a benchmark ran under, beside its task and what its seeds draw: bench.json's name for each,
+# and ours. Two that differ in one are compared, and the comparison says so.
+CONDITIONS = (
+    ("robot", "robot"),
+    ("rules", "motor rules"),
+    ("field", "field"),
+    ("sensor_preset", "sensor noise"),
+    ("disturbances", "disturbances"),
+    ("time_limit_s", "time limit"),
+    ("settle_window_s", "time watched after it's done"),
+)
+
+# What every benchmark says it assumed; one that doesn't is from before it was recorded
+_ALWAYS = ("motor.zero_voltage", "motor.hold_target", "motor.voltage_cap")
+
+
+def assumed_differently(a: dict, b: dict) -> bool:
+    """Whether two benchmarks' assumptions differ, as far as both say."""
+    unknown = {k for k in _ALWAYS if k not in a or k not in b}
+    known = (a.keys() | b.keys()) - unknown if a and b else set()
+    return any(a.get(k) != b.get(k) for k in known)
+
+
+def _conditions(a: dict, b: dict) -> tuple[list[Difference], list[str]]:
+    """What two benchmarks' settings differ in, and what one of them doesn't record."""
+    differs, unrecorded = [], []
+    for key, what in CONDITIONS:
+        if key not in a or key not in b:
+            unrecorded.append(what)
+            continue
+        said = [_condition(key, settings[key]) for settings in (a, b)]
+        files = [v if isinstance(v, dict) else {} for v in (a[key], b[key])]
+        if files[0] and files[1]:  # a robot or a field: the same by what it holds, not by name
+            if files[0].get("digest") == files[1].get("digest"):
+                continue
+            if said[0] == said[1]:
+                said[1] = "the same file, changed"
+        if said[0] != said[1]:
+            differs.append(Difference(what, *said))
+    return differs, unrecorded
+
+
+def _condition(key: str, value: Any) -> str:
+    """A setting of bench.json's in words."""
+    if isinstance(value, int | float):
+        return f"{value:g} s"
+    if not value:
+        return "none"
+    if isinstance(value, dict):
+        return str(value.get("path"))
+    if key == "disturbances":
+        from pydantic import TypeAdapter
+
+        from vexsim.bench.report import describe_disturbance
+        from vexsim.bench.scenario import Disturbance
+
+        parsed = TypeAdapter(list[Disturbance]).validate_python(value)
+        return html.unescape("; ".join(describe_disturbance(d) for d in parsed))
+    return str(value)
+
+
+def _check_task(run_a: Run, run_b: Run) -> bool:
+    """Whether both say what their robot was told to do. Raises ValueError when it isn't the
+    same: how near one task's target a robot ends says nothing of another's."""
+    a, b = run_a.task, run_b.task
+    if a is None or b is None:
+        return False
+    if a != b:
+        from vexsim.bench.report import describe_task
+
+        said = [html.unescape(describe_task(task)) for task in (a, b)]
+        raise ValueError(f"A and B ran different tasks: A to {said[0]}; B to {said[1]}")
+    return True
+
 
 def _listed(combos: list[tuple[str, str]]) -> str:
     return "; ".join(f"{loc} / {ctrl}" for loc, ctrl in combos)
@@ -493,7 +698,8 @@ def compare_runs(
     """What ``vexsim bench compare`` compares: run B's combination ``b`` against run A's
     ``a`` (``Run.pick``: one left out is its run's only one), or, with neither named, each
     combination the two runs share against itself. Two combinations of one run: ``run_b``
-    is ``run_a``, with both named. Raises ValueError (KeyError for rows without a column)."""
+    is ``run_a``, with both named. Raises ValueError, also for trials that don't pair (KeyError
+    for rows without a column)."""
     if a or b:
         sides = [(run_a.pick(a), run_b.pick(b))]
     else:
@@ -501,6 +707,12 @@ def compare_runs(
         if not shared:
             raise ValueError("the two runs share no combination: say which of each to compare")
         sides = [(run_a.pick(name), run_b.pick(name)) for name in shared]
+    differs: list[Difference] = []
+    unrecorded: list[str] = []
+    if run_a is not run_b:
+        known = _check_task(run_a, run_b)
+        differs, unrecorded = _conditions(run_a.settings, run_b.settings)
+        unrecorded = unrecorded if known else ["task", *unrecorded]
     return [
         compare(
             rows_a,
@@ -510,6 +722,8 @@ def compare_runs(
             trades_time=trades_time,
             ambient=(run_a.ambient_c, run_b.ambient_c),
             assumes=(run_a.assumes, run_b.assumes),
+            differs=differs,
+            unrecorded=unrecorded,
         )
         for (combo_a, rows_a), (combo_b, rows_b) in sides
     ]
@@ -554,10 +768,22 @@ def describe(c: Comparison) -> str:
     """The comparison as text: the metrics, success, each rule, and the verdict."""
     lines = [f"A: {c.a}", f"B: {c.b}"]
     left_out = f" ({len(c.only_a) + len(c.only_b)} seeds only one side has, left out)"
-    lines.append(f"{len(c.seeds)} seeds paired{left_out if c.only_a or c.only_b else ''}")
-    if c.assumes[0] != c.assumes[1]:
+    paired_up = f"{len(c.seeds)} seeds paired"
+    if c.grid:
+        paired_up = f"{len(c.seeds)} trials paired, {c.grid[0]} robots x {c.grid[1]} runs"
+    lines.append(f"{paired_up}{left_out if c.only_a or c.only_b else ''}")
+    if c.grid:
+        lines.append(
+            "note: trials that share a robot or a run aren't independent: the intervals and p "
+            "allow for both"
+        )
+    if assumed_differently(*c.assumes):
         lines.append(f"note: the runs assumed differently: A {c.assumes[0]}, B {c.assumes[1]}")
-    width = max(len(f"{m.label} ({m.unit})" if m.unit else m.label) for m in c.metrics)
+    lines += [f"note: the two differ in {d.what}: A {d.a}, B {d.b}" for d in c.differs]
+    if c.unrecorded:
+        lines.append(f"note: not recorded, so not checked: {', '.join(c.unrecorded)}")
+    names = [f"{m.label} ({m.unit})" if m.unit else m.label for m in c.metrics]
+    width = max(map(len, names), default=0)
     head = f"{'':<{width}}  {'A mean':>8}  {'B mean':>8}  {'B - A [95% CI]':<24}  p95 A to B"
     lines += ["", head]
     for m in c.metrics:
@@ -575,10 +801,11 @@ def describe(c: Comparison) -> str:
         f"B {s.rate_b:.0%} [{b_low:.0%}, {b_high:.0%}] (Wilson 95%); "
         f"{s.gained} gained, {s.lost} lost, McNemar p = {s.p:.2g}",
         f"timeouts (cut off, or gave up): A {c.timeouts[0]}, B {c.timeouts[1]}",
-        "",
-        "rules, B against A:",
     ]
+    if any(c.crashes):
+        lines.append(f"stopped with an error: A {c.crashes[0]}, B {c.crashes[1]}")
+    lines += ["", "rules, B against A:"]
     for rule in c.rules:
         lines.append(f"  {'holds' if rule.holds else 'FAILS':<5}  {rule.name}: {rule.detail}")
-    lines += ["", f"verdict: {c.verdict}"]
+    lines += ["", f"verdict: {c.verdict}{' in ' + ' and '.join(c.improved) if c.improved else ''}"]
     return "\n".join(lines)

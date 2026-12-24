@@ -223,6 +223,73 @@ test("a benchmark run at a terminal whose scenario isn't in the folder says why 
   }
 });
 
+/** A benchmark run at a terminal, made up: ten trials of a drive, one of which may have crashed. */
+function madeUp(folder: string, ran: { distance?: number; robot?: string; crashed?: number }) {
+  rmSync(folder, { recursive: true, force: true });
+  mkdirSync(folder);
+  const columns = "seed,localizer,controller,success,timed_out,final_error_in,completion_time_s,loc_error_final_in,loc_error_max_in,energy_j,peak_motor_temp_c,error";
+  const trials = Array.from({ length: 10 }, (_, seed) =>
+    seed === ran.crashed
+      ? `${seed},robot code,mine,False,False,nan,nan,nan,nan,nan,nan,"robot code crashed in task 'autonomous': segmentation fault\nlast console lines:\n  | hello"`
+      : `${seed},robot code,mine,True,False,0.${seed}5,1.${seed},0.${seed}2,0.${seed}4,3${seed}.5,26.${seed},`,
+  );
+  writeFileSync(join(folder, "trials.csv"), `${[columns, ...trials].join("\r\n")}\r\n`);
+  const settings = {
+    "vexsim-bench": 1,
+    scenario: "Made up",
+    task: { type: "drive", distance_in: ran.distance ?? 24, tolerance_in: 1 },
+    seeds: trials.map((_, seed) => seed),
+    combinations: [["robot code", "mine"]],
+    robot: { path: `robots/${ran.robot ?? "clawbot"}.yaml`, digest: ran.robot ?? "clawbot" },
+    field: null,
+    rules: null,
+    sensor_preset: "default (legacy)",
+    disturbances: [],
+    time_limit_s: 10,
+    settle_window_s: 0.5,
+  };
+  writeFileSync(join(folder, "bench.json"), JSON.stringify(settings));
+}
+
+test("says which trials crashed, what two benchmarks differ in, and why two don't pair", async ({ page }) => {
+  // in the repository, made by the test and taken away after
+  const folder = (name: string) => resolve(WORKSPACE, `bench-e2e-${name}`);
+  try {
+    madeUp(folder("a"), {});
+    madeUp(folder("b"), { robot: "tank", crashed: 3 });
+    madeUp(folder("c"), { distance: 48 });
+    await page.getByTestId("page-bench").click();
+    await page.getByTestId("bench-folders").getByTestId("result").filter({ hasText: "bench-e2e-b" }).click();
+    const row = page.getByTestId("bench-summary").locator("tbody tr").first();
+    await expect(row.locator("td").nth(1)).toHaveText("90% (1 crashed)");
+    await expect(page.getByTestId("bench-result")).toContainText("10 trials (1 crashed)");
+    await expect(page.getByTestId("bench-endings").locator("li")).toHaveText([
+      "Stopped with an error: mine (its own localization) in 1 of 10 trials (seed 3): robot code crashed in task 'autonomous': segmentation fault",
+    ]);
+
+    // against the same trials on another robot: compared, and both said
+    await page.getByTestId("compare-a").selectOption("folder:bench-e2e-a");
+    await page.getByTestId("compare-b").selectOption("folder:bench-e2e-b");
+    await page.getByTestId("compare-run").click();
+    const compared = page.getByTestId("comparison");
+    await expect(compared.getByTestId("compare-verdict")).toHaveText("Regression");
+    await expect(compared.getByTestId("compare-differs")).toHaveText("The two differ in robot: A robots/clawbot.yaml, B robots/tank.yaml.");
+    await expect(compared.getByTestId("compare-success")).toContainText("Stopped with an error: A 0, B 1.");
+    expect(await rules(page)).toContain("FAILS no new timeouts or crashes");
+
+    // against another task: not compared, and why
+    await page.getByTestId("compare-b").selectOption("folder:bench-e2e-c");
+    await page.getByTestId("compare-run").click();
+    await expect(page.getByTestId("bench-compare")).toContainText(
+      "Couldn't compare them: A and B ran different tasks: A to drive 24 in, tolerance 1 in; B to drive 48 in, tolerance 1 in",
+    );
+    await expect(compared).toHaveCount(0);
+    problems = problems.filter((problem) => !problem.includes("status of 422")); // (the refusal, as the browser notes it)
+  } finally {
+    for (const name of ["a", "b", "c"]) rmSync(folder(name), { recursive: true, force: true });
+  }
+});
+
 test("keeps a sweep's result from pruning, and its job's log once it's done", async ({ page }) => {
   test.setTimeout(JOB + 60_000);
   await page.getByTestId("page-sweeps").click();

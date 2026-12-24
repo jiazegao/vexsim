@@ -12,6 +12,8 @@ import math
 import statistics
 from pathlib import Path
 
+import numpy as np
+
 KEYS = ("trig", "rays", "branch", "stream64", "stream1024", "mat2", "mat3")
 ADVICE = (
     "Use spare CPU for localization particles and beams up to the sensors' 33 ms "
@@ -126,7 +128,8 @@ def scale(host, brain=None, factor=None):
 
 
 def p95(values):
-    return sorted(values)[math.ceil(len(values) * 0.95) - 1]
+    """The 95th percentile, as benchmarks, comparisons and sweeps have it (numpy's)."""
+    return float(np.percentile(values, 95))
 
 
 def responses(tasks):
@@ -266,14 +269,32 @@ def limits(args):
     }
 
 
-def frontier(trials, *, budget=60, epsilon=0.1, control_ms=2):
-    """Minimize localization p95 and Brain utilization within a single task."""
-    groups = {}
+def frontier(trials, *, asked=(), seeds=None, budget=60, epsilon=0.1, control_ms=2):
+    """Minimize localization p95 and Brain utilization within a single task. ``asked`` are the
+    (run, setting) pairs to compare, and ``seeds`` those each was to run (what's left out is
+    taken from ``trials``). A setting is compared with the others only if all of its seeds gave
+    a result: one that crashed on the hard ones looks its best."""
+    seeds = {t["seed"] for t in trials} if seeds is None else set(seeds)
+    groups = {pair: [] for pair in (*asked, *((t["run"], t["setting"]) for t in trials))}
     for t in trials:
         if t.get("error_in") is not None and math.isfinite(t["error_in"]):
-            groups.setdefault((t["run"], t["setting"]), []).append(t)
+            groups[t["run"], t["setting"]].append(t)
     points = []
     for (run, setting), rows in groups.items():
+        if not rows:
+            unknown = dict.fromkeys(("utilization_pct", "p95_in", "control_ms", "brain_ms"))
+            points.append(
+                dict(
+                    run=run,
+                    setting=setting,
+                    **unknown,
+                    within_budget=False,
+                    trials=0,
+                    asked=len(seeds),
+                    complete=False,
+                )
+            )
+            continue
         profiles = [r["profile"] for r in rows]
         periodic = [t for p in profiles for t in p["tasks"] if t["period_ms"]]
         mcl = [t for t in periodic if "mcl" in t["name"].lower()]
@@ -294,8 +315,10 @@ def frontier(trials, *, budget=60, epsilon=0.1, control_ms=2):
             else None
         )
         utilization = statistics.mean(p["total_pct"] for p in profiles)
+        complete = seeds <= {r["seed"] for r in rows}
         eligible = (
-            utilization <= budget
+            complete
+            and utilization <= budget
             and worst is not None
             and worst < control_ms
             and not any(t.get("missing_cost") for p in profiles for t in p["tasks"])
@@ -312,10 +335,14 @@ def frontier(trials, *, budget=60, epsilon=0.1, control_ms=2):
                 else max((t["brain_mean_ms"] for t in periodic), default=0),
                 within_budget=eligible,
                 trials=len(rows),
+                asked=len(seeds),
+                complete=complete,
             )
         )
     for point in points:
-        group = [p for p in points if p["run"] == point["run"]]
+        point.update(front=False, cheapest_near_best=False, best_in_budget=False)
+    for point in (p for p in points if p["complete"]):
+        group = [p for p in points if p["run"] == point["run"] and p["complete"]]
         point["front"] = not any(
             p["utilization_pct"] <= point["utilization_pct"]
             and p["p95_in"] <= point["p95_in"]
@@ -358,6 +385,11 @@ def summary_lines(result):
             )
             if p[key]
         ]
+        if not p["complete"]:
+            flags = [f"not compared: {p['trials']} of its {p['asked']} seeds gave a result"]
+        if not p["trials"]:
+            lines.append(f"  {p['run']} / {p['setting']}  " + flags[0])
+            continue
         control = f"{p['control_ms']:.3f}" if p["control_ms"] is not None else "unknown"
         lines.append(
             f"  {p['run']} / {p['setting']}  {p['brain_ms']:.3f} Brain ms  "
@@ -365,19 +397,23 @@ def summary_lines(result):
             f"{p['p95_in']:.3f} in  " + ", ".join(flags)
         )
     if not any(p["best_in_budget"] for p in result["points"]):
-        lines.append("  No setting with a known control response met both limits.")
+        lines.append(
+            "  No setting with every seed's result and a known control response met both limits."
+        )
     lines.append(ADVICE)
     return lines
 
 
-def write_trials(folder, trials, *, budget=60, epsilon=0.1, control_ms=2):
-    """Separate timing rows keep trials.csv byte-identical with profiling on and off."""
+def write_trials(folder, trials, *, asked=(), seeds=None, budget=60, epsilon=0.1, control_ms=2):
+    """Separate timing rows keep trials.csv byte-identical with profiling on and off. ``asked``
+    and ``seeds`` as ``frontier`` has them: a trial that crashed left no profile to say it was
+    run."""
     if not trials:
         return {}
     kwargs = dict(budget=budget, epsilon=epsilon, control_ms=control_ms)
     report = dict(
         source=trials[0]["profile"]["source"],
-        points=frontier(trials, **kwargs),
+        points=frontier(trials, asked=asked, seeds=seeds, **kwargs),
         advice=ADVICE,
         **kwargs,
     )

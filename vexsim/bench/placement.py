@@ -69,7 +69,7 @@ def place_field(
         if not r.field_xy_in and any(
             abs(v) >= side / 2 for v, side in zip(pos, dimensions, strict=True)
         ):
-            raise ValueError(f"field placement puts {key!r} outside the walls at seed {seed}")
+            raise ValueError(f"field placement puts {key!r} outside the walls")
         elements.append(obj.model_copy(update={"pos_in": pos}))
 
     result = field.model_copy(update={"size_in": dimensions, "elements": tuple(elements)})

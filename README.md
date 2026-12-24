@@ -162,7 +162,7 @@ vexsim bench examples/scenarios/s_curve.yaml --seeds 20
 | `examples/inputs/` | `strafe_square.csv`: scripted controller input |
 | `examples/pros_projects/` | `minimal_pros4` (its own tracking-wheel odometry, driving a square), `lemlib_template` (LemLib's own example program), `lemlib_bench` (LemLib motions as benchmark controllers), `calibration` (the calibration routine for `full_omni_6m`), `1239e_six_bar_fblib` (team 1239E's program for its six-bar robot, on [FBLib](docs/fblib.md): FBLib's `six-bar` branch, with its support for the simulator) |
 | `examples/scenarios/` | benchmark scenarios: `s_curve`, `pose_approach`, `lemlib_vs_python`, `1239e_six_bar_fblib_turn_90` (the six-bar program's own turn, its gains varied) |
-| `examples/scripts/` | `calibration_guide_pictures.py`: makes [the calibration guide](docs/calibration_guide.md)'s pictures, from a whole session on a simulated 1239E six-bar; `fetch_fblib.py`: gets [FBLib](docs/fblib.md) as vexsim runs it; `make_override_field.py`: writes the game's field from its drawings and CAD |
+| `examples/scripts/` | `calibration_guide_pictures.py`: makes [the calibration guide](docs/calibration_guide.md)'s pictures, from a whole session on a simulated 1239E six-bar; `fetch_fblib.py`: gets [FBLib](docs/fblib.md) as vexsim runs it; `make_override_field.py`: writes the game's field from its drawings and CAD; `exported_motions.py`: runs vexsim's own motions, as an export has them, on many paths and robots, shoved and blocked, and says how they end |
 | `examples/fblib/` | how [FBLib](docs/fblib.md), which is another repository, is fetched and tested here ([section 9](#another-library-fblib)) |
 | `examples/logs/` | `full_omni_routine.csv`: the calibration routine as a robot logs it, recorded in the simulator by `full_omni_6m` with its wheels' friction and its battery changed, to fit the parameters back ([section 12](#12-calibrating-to-your-robot)); `left40_simulated.1239e`: an MCL log in 1239E's format, written in the simulator by the team's 2026-27 robot running its Left 40 (that robot and its code are no longer among the examples), to play and replay ([section 7](#7-the-browser-app-vexsim-ui)) |
 | `.vexsim/` | for `vexsim ui` ([section 7](#7-the-browser-app-vexsim-ui)): `launch.yaml`, the saved runs (the examples, the six-bar program's routines among them, and two that replay MCL logs), and `sweeps.yaml`, one sweep: the six-bar program's localization against odometry alone |
@@ -780,11 +780,11 @@ The tabs along the top hold the pages for the other commands, *Sweeps*, *Bench*,
 - **A finished sweep says how the routine went too:** *Ranked* orders the variations, best first by how far the code's position was from the truth over every run and seed (with more than one variation). *The routine, step by step* has, for one saved run at a time, each variation's autonomous time, how many trials ran past it, the perimeter check and the trials in which the code was lost; then each step of a route, or each motion the code reports, with a column per variation: how far the robot really was from the step's target when it ended, mean / worst, the nearest in bold, and how it ended where that wasn't as a motion should. *Each step in full* has one variation's steps with when each ended, how long it took, what the code believed and how fast the robot still moved.
 
 **Bench: benchmarks** (`vexsim bench`, [section 11](#11-benchmarking-algorithms-vexsim-bench)). Pick a scenario (or click one in the workspace list) and the page describes it: the task, the robot, what goes wrong, what each seed changes, and each controller's options (to change them, *Edit* the scenario: above). It reads the scenario again whenever the workspace list is read again (a save in the app, the window getting the focus back after a change, *Refresh*), keeping out the localizers and controllers you left out, and says before *Run* when its robot or field config doesn't load. Choose the localizers and controllers to compare, the seeds and the workers, and *Run*; a bar counts the trials, and once it's done, what the job said stays under *Log*.
-- **The result:** each combination's success rate, final position error (for a turn on the spot, its final heading error) and localization error at the end (mean and 95th percentile), completion time and path error. Above the table, what the trials assumed of what nobody has measured (`motor.zero_voltage`, `motor.hold_target`); under it, how they ended, as `vexsim bench` notes it: done while the robot still moved, the estimate lost, ended touching a wall, and the robot code's own words for how its motion ended (FBLib's, say). Then a chart per metric of how often each combination does at least that well, and each combination's worst trial, which *Watch on the field* plays back on the *Simulate* page with the scenario's robot and field, plots and all. The command line that runs the same benchmark is at the bottom.
+- **The result:** each combination's success rate, final position error (for a turn on the spot, its final heading error) and localization error at the end (mean and 95th percentile), completion time and path error. Above the table, what the trials assumed of what nobody has measured (`motor.zero_voltage`, `motor.hold_target`); under it, how they ended, as `vexsim bench` notes it: stopped with an error (how many trials, which and why), done while the robot still moved, the estimate lost, ended touching a wall, and the robot code's own words for how its motion ended (FBLib's, say). Then a chart per metric of how often each combination does at least that well, and each combination's worst trial, which *Watch on the field* plays back on the *Simulate* page with the scenario's robot and field, plots and all. The command line that runs the same benchmark is at the bottom.
 - **Its files:** *Open the report* opens the HTML report `vexsim bench` writes, and the CSVs and `bench.json` download beside it. The report needs matplotlib (`pip install -e ".[viz]"`): without it the page says there's none, and `trials.csv` and `bench.json` are written all the same.
 - **Kept:** *Benchmarks*, beside the page, lists those run here: the newest 20 stay, and any you *Keep*. Its × deletes one, once you say *Delete* (or *Cancel*), as on *Sweeps* and *Calibrate*.
 - **Run at a terminal:** *In the folder*, below it, lists the benchmarks run at a terminal into the folder: each folder with a `trials.csv` and a `bench.json` of its own, such as a `vexsim bench --out` folder or `docs/benchmarks/s_curve_100`. One opens as one run here does: its report, CSVs and `bench.json`, and its worst cases on the field when the workspace has its scenario where `bench.json` names it (the path `vexsim bench` was given, from the folder it ran in). Without the scenario, *Worst cases* says why they can't be watched, and the final error is still the task's where `bench.json` names the task (a turn's is its heading); an older `bench.json` doesn't, and shows the position's. A folder's files must be its own: a link to a file elsewhere isn't read. It can be compared, but not deleted or kept.
-- **Comparing two:** *Compare* is `vexsim bench compare` ([section 11](#11-benchmarking-algorithms-vexsim-bench)). A and B are each a benchmark run here or one in the folder, with its combination: A is the benchmark open until you pick another, and none is read until it's picked or opened. Left as *A's benchmark*, B compares two of A's combinations, both picked; two benchmarks with no combination picked compare each one they share. *B trades time for accuracy* is `--trades-time`. *Compare* shows the verdict (*Regression*, *No regression* or *Improvement*), each metric's mean difference with its 95% interval and the 95th percentile's change, success with its Wilson intervals and McNemar's p, the timeouts, and each rule, *holds* or *FAILS*; it names each side as the command does (a benchmark run here by its folder, `.vexsim/bench/<id>`), and says so when the two assumed differently. An answer shows only while the form still asks what it answers. *Download JSON* saves what `--json` writes.
+- **Comparing two:** *Compare* is `vexsim bench compare` ([section 11](#11-benchmarking-algorithms-vexsim-bench)). A and B are each a benchmark run here or one in the folder, with its combination: A is the benchmark open until you pick another, and none is read until it's picked or opened. Left as *A's benchmark*, B compares two of A's combinations, both picked; two benchmarks with no combination picked compare each one they share. *B trades time for accuracy* is `--trades-time`. *Compare* shows the verdict (*Regression*, *No regression* or *Improvement*, and in what), each metric's mean difference with its 95% interval and the 95th percentile's change, success with its Wilson intervals and McNemar's p, the timeouts and crashes, and each rule, *holds* or *FAILS*; it names each side as the command does (a benchmark run here by its folder, `.vexsim/bench/<id>`), and says so when the two assumed differently or ran under something else that differs (the robot, its rules, the noise). Two whose trials don't pair aren't compared, and it says why. An answer shows only while the form still asks what it answers. *Download JSON* saves what `--json` writes.
 
 **Calibrate** ([section 12](#12-calibrating-to-your-robot); [the calibration guide](docs/calibration_guide.md) walks through it) makes the simulated robot behave like the real one. It has three tabs.
 
@@ -1359,30 +1359,31 @@ A benchmark runs one task many times (seeds) for every combination of the locali
 vexsim bench examples/scenarios/s_curve.yaml --seeds 100
 ```
 ```
-S-curve under a mid-path shove: 600 trials in 14 s
+S-curve under a mid-path shove: 700 trials in 15 s
   sensor preset: default (legacy)
   assuming motor.zero_voltage: brake_mode, motor.hold_target: command, motor.voltage_cap: none (not measured on a robot)
   localizer / controller                             success  final error mean/p95  loc error mean/p95
-  tracking wheels + IMU / pure pursuit                   76%     1.39 /  2.86 in      1.38 /  2.85 in
-  drive encoders + IMU / pure pursuit                     7%     4.50 /  7.79 in      4.65 /  7.96 in
-  robot code / RAMSETE                                   77%     1.39 /  2.81 in      1.39 /  2.84 in
-  robot code / RAMSETE on drive encoders                 47%     2.31 /  4.56 in      2.28 /  4.50 in
-  tracking wheels + IMU / textbook RAMSETE (Python)      76%     1.40 /  2.82 in      1.38 /  2.85 in
-  drive encoders + IMU / textbook RAMSETE (Python)       74%     1.55 /  3.54 in      1.58 /  3.53 in
+  tracking wheels + IMU / pure pursuit                   75%     1.47 /  3.17 in      1.44 /  3.23 in
+  drive encoders + IMU / pure pursuit                     7%     4.25 /  6.73 in      4.44 /  6.92 in
+  robot code / LTV                                       76%     1.50 /  3.12 in      1.43 /  3.22 in
+  robot code / LTV on drive encoders                     64%     1.80 /  3.46 in      1.75 /  3.48 in
+  robot code / RAMSETE                                   79%     1.45 /  3.16 in      1.44 /  3.23 in
+  tracking wheels + IMU / textbook RAMSETE (Python)      78%     1.47 /  3.06 in      1.44 /  3.22 in
+  drive encoders + IMU / textbook RAMSETE (Python)       77%     1.45 /  3.45 in      1.52 /  3.48 in
 ```
-`RAMSETE` is vexsim's own motions as an export runs them (`kind: vexsim_motions`, below); `textbook RAMSETE (Python)` is what a Python program's `chassis.follow(method="ramsete")` runs. The lines above the table say which [sensor preset](docs/sensor-presets.md) the trials used, and what they assumed of what nobody has measured on a robot ([docs/models.md](docs/models.md#firmware-behavior-modeled)).
+`LTV` and `RAMSETE` are vexsim's own motions as an export runs them (`kind: vexsim_motions`, below), with either of their trackers; `textbook RAMSETE (Python)` is what a Python program's `chassis.follow(method="ramsete")` runs. The lines above the table say which [sensor preset](docs/sensor-presets.md) the trials used, and what they assumed of what nobody has measured on a robot ([docs/models.md](docs/models.md#firmware-behavior-modeled)).
 
-For repeated runs on the same simulated robots, try `vexsim bench examples/scenarios/robot_consistency.yaml`. The example crosses ten robot seeds with ten run seeds. Use `--robot-seeds 0,1 --run-seeds 10,11,12` for a smaller grid.
+For repeated runs on the same simulated robots, try `vexsim bench examples/scenarios/robot_consistency.yaml`. The example crosses ten robot seeds with ten run seeds. Use `--robot-seeds 0,1 --run-seeds 10,11,12` for a smaller grid. A grid runs in place of `--seeds`.
 
-Options: `--seeds N` and `--first-seed S` for a flat list of trials; `--workers` (default CPU cores − 1); `--localizers` and `--controllers` (comma-separated subsets of the scenario's); `--out DIR` (default `bench_<scenario>`; the app's *Bench* page lists such a folder in the workspace under *In the folder*); `--no-worst` (don't re-run the worst cases). The scenario's robot and field are loaded before any trial runs: one that doesn't load is named, with why, and the command exits with 1.
+Options: `--seeds N` and `--first-seed S` for a flat list of trials; `--workers` (default CPU cores − 1); `--localizers` and `--controllers` (comma-separated subsets of the scenario's); `--out DIR` (default `bench_<scenario>`; the app's *Bench* page lists such a folder in the workspace under *In the folder*); `--no-worst` (don't re-run the worst cases). The scenario's robot and field are loaded before any trial runs: one that doesn't load is named, with why, and the command exits with 1. A trial that crashes doesn't stop the others: its row says why, it counts as no success, and the command exits with 1 once it has written the rest.
 
 | Output | Contents |
 |---|---|
 | `report.html` | settings, summary table, distribution charts, worst cases; opens offline in any browser |
-| `trials.csv` | one row per trial: every metric, and what was randomized |
+| `trials.csv` | one row per trial: every metric, what was randomized, and why it stopped, if it crashed |
 | `robot_spread.csv` | for a grid, sample standard deviations for each robot and for all runs pooled |
-| `summary.csv` | per combination: success rate, timeouts, and the mean / median / p95 / max of every metric |
-| `bench.json` | how the trials were run: the scenario, the task, the seeds, the combinations, and what they assumed |
+| `summary.csv` | per combination: success rate, timeouts, crashes, and the mean / median / p95 / max of every metric |
+| `bench.json` | how the trials were run: the scenario, the task, the robot and field, the seeds, the combinations, and what they assumed |
 | `charts/*.png` | the report's charts |
 | `worst_<localizer>__<controller>.csv` | the telemetry of each combination's worst seed; watch it with `vexsim replay` |
 
@@ -1390,11 +1391,11 @@ Without matplotlib (the `viz` extra) there's no report or charts; `trials.csv` a
 
 Trials are deterministic: any row of `trials.csv` reproduces from its seed (both `robot_seed` and `run_seed` for a grid), in one process or many. [docs/benchmarking.md](docs/benchmarking.md) discusses an example 100-seed result, and its full report is [docs/benchmarks/s_curve_100/report.html](docs/benchmarks/s_curve_100/report.html).
 
-![Final position error, all 600 trials](docs/benchmarks/s_curve_100/charts/final_position_error.png)
+![Final position error, all 700 trials](docs/benchmarks/s_curve_100/charts/final_position_error.png)
 
-**Comparing two runs.** `vexsim bench compare A B` pairs two runs' trials by seed (A and B are output folders; with one folder, `--a` and `--b` pick two of its combinations) and prints, for each metric, the mean difference with its 95% interval and the p95's change; for success, each side's Wilson interval and the seeds gained and lost with McNemar's exact p; and a verdict, `regression`, `no regression` or `improvement`, on rules for final error, success, completion time, localization, energy and heat ([docs/benchmarking.md](docs/benchmarking.md#comparing-two-runs-vexsim-bench-compare)). `--trades-time`, `--json FILE` and `--fail-on-regression` (exit 1, for CI) as needed:
+**Comparing two runs.** `vexsim bench compare A B` pairs two runs' trials by seed (A and B are output folders; with one folder, `--a` and `--b` pick two of its combinations) and prints, for each metric, the mean difference with its 95% interval and the p95's change; for success, each side's Wilson interval and the seeds gained and lost with McNemar's exact p; and a verdict, `regression`, `no regression` or `improvement`, on rules for timeouts and crashes, final error, control error, success, completion time, localization, energy and heat ([docs/benchmarking.md](docs/benchmarking.md#comparing-two-runs-vexsim-bench-compare)). Two runs of different tasks, or whose seeds aren't the same trials, are refused. Another robot, rule set or noise is compared, and said. `--trades-time`, `--json FILE` and `--fail-on-regression` (exit 1, for CI) as needed:
 ```
-vexsim bench compare docs/benchmarks/s_curve_100 --a "tracking wheels + IMU / pure pursuit" --b "robot code / RAMSETE"
+vexsim bench compare docs/benchmarks/s_curve_100 --a "tracking wheels + IMU / pure pursuit" --b "robot code / LTV"
 ```
 On the *Bench* page, *Compare* does the same, for a benchmark run there or one in the folder ([section 7](#7-the-browser-app-vexsim-ui)).
 
@@ -1483,7 +1484,8 @@ The project is built once, and each trial runs its `initialize()` and `autonomou
 | `overshoot_in` | point tasks: the furthest past the target along the approach |
 | `path_rms_in`, `path_max_in` | follow tasks: the true path's distance to the reference |
 | `loc_error_final_in`, `loc_error_max_in`, `loc_error_per_100in` | the estimate against the truth |
-| `energy_j`, `peak_motor_temp_c`, `wall_contacts` | battery energy used, the hottest motor, wall hits |
+| `energy_j`, `peak_motor_temp_c`, `wall_contacts` | battery energy used, the hottest motor, hits on the field's walls (not on obstacles: `contacts` names those) |
+| `error` | why the trial stopped, if it crashed; it has no numbers then |
 | `exit_speed_in_s`, `exit_yaw_deg_s`, `settled_while_moving` | how fast the robot truly moved and turned (over 30 ms) when the controller reported done, and whether that was above 2 in/s or 10°/s |
 | `dwell_s` | how long the robot had been stopped inside the tolerance by then |
 | `control_error_in` | the estimate's distance to the target at the end: the controller's share of the final error, apart from the localizer's |
@@ -1710,7 +1712,7 @@ vexsim/
 | `geometry.py` | Robot shapes: `Outline`, the union of rectangles, circles and polygons. Its outside edge exactly (segments and arcs, holes included), inside tests, signed distances, the contacts of discs (`discs`: a circle in a notch touches both sides), how far it reaches, bounds, area and moments (Green's theorem), overlap with a convex polygon, and loops to draw. `polygon_problem` says what's wrong with an outline. |
 | `mcllog.py` | MCL logs as 1239E's code writes them: `parse` reads the updates (each sensor's reading and ray, the particles, the time, the estimate and its spread; a particle line of NaNs, as the six-bar program on FBLib writes, is none, and a last line cut off is left out), `MclLog` gives a log's path to follow (each estimate with its own time, told by the chassis's pose logged with it where the log has one, else by the rays), its summary, and each update as drawings. |
 | `mclstats.py` | The MCL review's numbers over 1239E's MCL logs (`vexsim mcl-stats`): `stats` pools the logs' sensor readings and filter updates (a parked robot's readings once), and `TeamMap` casts their rays on the team's map as its MCL does (walls, wall stacks, loaders, the bases, the pins and the pole, with what's scored or picked up) to find the readings it can't explain; the readings by confidence, and each sensor's delay behind the tracking wheel from dead-reckoned runs off a bare wall. A log without the odometry step (the six-bar program on FBLib's, NaN there) has no jitter, lag or delay. |
-| `workers.py` | `process_pool`: worker processes for the benchmark, the calibration fit and sweeps, each of which exits when the process that made the pool ends (a cancelled job's workers don't go on simulating for nobody). |
+| `workers.py` | `process_pool`: worker processes for the benchmark, the calibration fit and sweeps, each of which exits when the process that made the pool ends (a cancelled job's workers don't go on simulating for nobody). `run_jobs` runs a benchmark's or a sweep's trials in them: one that kills its process is told from those beside it, which still run, and Ctrl+C waits only for those under way. |
 
 ### `config/`: robot and field configs
 | Module | What it does |
@@ -1816,10 +1818,11 @@ vexsim/
 | `scenario.py` | The scenario YAML schema: tasks, disturbances, randomization and controllers; `load_scenario`. |
 | `trial.py` | One trial: builds the robot with the seed's randomization, runs the localizer and controller (or the PROS project), applies disturbances, and records. |
 | `metrics.py` | `score`: the metrics, from a trial's true and estimated poses. |
-| `runner.py` | `run_bench`: every seed × localizer × controller in parallel processes, then the worst-case re-runs; what the trials assumed. |
+| `runner.py` | `run_bench`: every seed × localizer × controller in parallel processes (a trial that crashes is a row with its error); the trials summed up; what they ran under and assumed. |
 | `motions.py` | `kind: vexsim_motions`: what vexsim's bench project (`bridge/cpp/bench_motions`) is told of the robot, from its config (`robot_options`), and which robots it can drive. |
 | `report.py` | `trials.csv`, `summary.csv`, `bench.json`, the charts, and the self-contained `report.html`. |
-| `compare.py` | `vexsim bench compare`: two runs' trials paired by seed (`read_run`); each metric's mean difference with its t interval, success's Wilson intervals and McNemar's exact p, and the verdict on the no-regression rules. `compare_runs` is the command's choice of what to compare (the combination named on each side, or each one the two runs share), which the app's *Compare* calls too. |
+| `compare.py` | `vexsim bench compare`: two runs' trials paired by seed (`read_run`), checked to be the same trials on both sides; what else the two ran under that differs; each metric's mean difference with its interval, success, and the verdict on the no-regression rules. `compare_runs` is the command's choice of what to compare (the combination named on each side, or each one the two runs share), which the app's *Compare* calls too. |
+| `stats.py` | What the comparison rests on: Student's t, a success rate's Wilson interval, McNemar's exact test, and the same for a grid of robots by runs, whose trials aren't independent. |
 
 ### `calibration/`: fitting the model to a robot
 | Module | What it does |

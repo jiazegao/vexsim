@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 from tests.conftest import ROOT
-from tests.test_bench_compare import FIELDS, rows
+from tests.test_bench_compare import DRIVE, FIELDS, RAN, rows
 from vexsim.app import results
 from vexsim.app.benchmarks import read_bench_folder, run_benchmark
 from vexsim.app.jsonsafe import finite
@@ -62,9 +62,10 @@ def client():
         yield test_client
 
 
-def kept_result(*sides: list[dict], assumes: dict | None = None) -> str:
+def kept_result(*sides: list[dict], assumes: dict | None = None, **ran) -> str:
     """A benchmark the app keeps, as its job writes one (trials.csv, bench.json and
-    result.json): made-up trials (``test_bench_compare.rows``); its id."""
+    result.json): made-up trials (``test_bench_compare.rows``), and what they ``ran`` under;
+    its id."""
     store = results.results_root(ROOT, "bench")
     result_id, folder = results.new_result(store)
     with open(folder / "trials.csv", "w", newline="", encoding="utf-8") as f:
@@ -72,7 +73,7 @@ def kept_result(*sides: list[dict], assumes: dict | None = None) -> str:
         writer.writeheader()
         for side in sides:
             writer.writerows(side)
-    settings = {"vexsim-bench": 1, "assumes": assumes or ASSUMED, "ambient_c": 25.0}
+    settings = {"vexsim-bench": 1, "assumes": assumes or ASSUMED, "ambient_c": 25.0, **ran}
     (folder / "bench.json").write_text(json.dumps(settings), encoding="utf-8")
     results.write_result(folder, "bench", "Made up", f"{len(sides)} combinations", {})
     return result_id
@@ -163,6 +164,30 @@ def test_the_page_compares_two_kept_results_as_the_command_does(client, tmp_path
     assert status == 404 and "outside the workspace" in why
     assert refused({"a": {"folder": "docs"}})[0] == 404  # no benchmark's there
     assert refused({"a": {}})[0] == 422  # a result or a folder
+
+
+def test_the_page_says_what_two_benchmarks_differ_in_or_why_they_cant_pair(client, tmp_path):
+    ours, theirs, longer = (
+        kept_result(rows("RAMSETE"), **{**RAN, **changed})
+        for changed in (
+            {},
+            {"robot": {"path": "robots/tank.yaml", "digest": "bb"}},
+            {"task": {**DRIVE, "distance_in": 48.0}},
+        )
+    )
+    request = {"a": {"result": ours}, "b": {"result": theirs}}
+    answer = client.post("/api/bench/compare", json=request)
+    (compared,) = [BenchComparison.model_validate(c) for c in answer.json()]
+    (differs,) = compared.differs
+    assert (differs.what, differs.a, differs.b) == (
+        "robot", "robots/clawbot.yaml", "robots/tank.yaml",
+    )  # fmt: skip
+    store = results.results_root(ROOT, "bench")
+    folders = [str(results.result_dir(store, i)) for i in (ours, theirs)]
+    assert answer.json() == command_json(tmp_path, *folders)
+    refused = client.post("/api/bench/compare", json={**request, "b": {"result": longer}})
+    assert refused.status_code == 422
+    assert "A and B ran different tasks" in refused.json()["detail"]
 
 
 # --- results kept ----------------------------------------------------------------------------

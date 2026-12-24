@@ -12,10 +12,20 @@ import os
 import sys
 import threading
 import time
-from concurrent.futures import ProcessPoolExecutor
+from collections.abc import Callable, Sequence
+from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, as_completed, wait
+from concurrent.futures.process import BrokenProcessPool
 from multiprocessing.context import BaseContext
+from typing import Any
 
 POLL_S = 0.5
+
+
+class WorkerDied(RuntimeError):
+    """A job took its worker process down with it."""
+
+    def __init__(self) -> None:
+        super().__init__("its process died: a crash in compiled code, or no memory left")
 
 
 def process_pool(workers: int, context: BaseContext | None = None) -> ProcessPoolExecutor:
@@ -27,6 +37,79 @@ def process_pool(workers: int, context: BaseContext | None = None) -> ProcessPoo
         initializer=_watch_parent,
         initargs=(os.getpid(),),
     )
+
+
+def run_jobs(
+    function: Callable[[Any], Any],
+    jobs: Sequence[Any],
+    workers: int,
+    done: Callable[[int, Any], None],
+) -> None:
+    """``function(job)`` of every job, in worker processes: ``done(index, result)`` as each ends.
+    What a job raises is raised here. One that kills its process is done with a ``WorkerDied``,
+    and the others still run: that breaks the pool, which can't say whose doing it was, so what
+    was left runs again with a process to each job. Once anything is raised (Ctrl+C too), it
+    waits only for the jobs its processes already have."""
+    left = []
+    pool = process_pool(workers)
+    try:
+        futures = {}
+        for index, job in enumerate(jobs):
+            try:
+                futures[pool.submit(function, job)] = index
+            except BrokenProcessPool:
+                left.append(index)
+        for future in as_completed(futures):
+            try:
+                result = future.result()
+            except BrokenProcessPool:
+                left.append(futures[future])
+                continue
+            done(futures[future], result)
+    finally:
+        pool.shutdown(cancel_futures=True)
+    if left:
+        _run_apart(function, jobs, sorted(left), workers, done)
+
+
+def _run_apart(function, jobs, left: list[int], workers: int, done) -> None:
+    """``run_jobs`` for the jobs ``left``, each alone in a pool of one process while it runs. The
+    process may die of the job it ran before (memory that one spoiled), so only the first job of
+    a process is taken to have killed it: another runs again, in a new process."""
+    context = clean_start()  # (the other pools have threads)
+    idle = [(process_pool(1, context), False)]  # and whether it has run a job
+    again: set[int] = set()
+    running: dict[Any, tuple[int, ProcessPoolExecutor, bool]] = {}
+    try:
+        # (processes that can't even start are no job's doing: raises BrokenProcessPool)
+        idle[0][0].submit(os.getpid).result()
+        while left or running:
+            while left and len(running) < workers:
+                index = left.pop(0)
+                new = not idle or index in again
+                pool, used = (process_pool(1, context), False) if new else idle.pop()
+                try:
+                    running[pool.submit(function, jobs[index])] = index, pool, used
+                except BrokenProcessPool:  # it died after its last job
+                    pool.shutdown()
+                    left.insert(0, index)
+            for future in wait(running, return_when=FIRST_COMPLETED).done:
+                index, pool, used = running.pop(future)
+                try:
+                    result = future.result()
+                except BrokenProcessPool:
+                    pool.shutdown()
+                    if used:
+                        again.add(index)
+                        left.insert(0, index)
+                        continue
+                    result = WorkerDied()
+                else:
+                    idle.append((pool, True))
+                done(index, result)
+    finally:
+        for pool in (*(pool for pool, _ in idle), *(pool for _, pool, _ in running.values())):
+            pool.shutdown(cancel_futures=True)
 
 
 def clean_start() -> BaseContext:

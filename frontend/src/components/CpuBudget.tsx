@@ -15,14 +15,18 @@ export function CpuBudget({ result }: { result: CpuFront }) {
           <tr key={JSON.stringify([p.run, p.setting])}>
             <td>{p.run} / {p.setting}</td>
             <td>{fixed(p.brain_ms, 3)}</td>
-            <td>{fixed(p.utilization_pct, 2)}%</td>
+            <td>{p.utilization_pct == null ? "—" : `${fixed(p.utilization_pct, 2)}%`}</td>
             <td>{p.control_ms == null ? "unknown" : fixed(p.control_ms, 3)}</td>
-            <td>{fixed(p.p95_in, 3)} in</td>
-            <td>{[p.front && "Pareto front", p.cheapest_near_best && "cheapest near best", p.best_in_budget && "best in budget"].filter(Boolean).join(" · ") || "–"}</td>
+            <td>{p.p95_in == null ? "—" : `${fixed(p.p95_in, 3)} in`}</td>
+            <td>
+              {p.complete === false
+                ? `not compared: ${p.trials} of its ${p.asked} seeds gave a result`
+                : [p.front && "Pareto front", p.cheapest_near_best && "cheapest near best", p.best_in_budget && "best in budget"].filter(Boolean).join(" · ") || "–"}
+            </td>
           </tr>
         ))}</tbody>
       </table>
-      {!result.points.some(p => p.best_in_budget) && <p>No setting with a known control response met both limits.</p>}
+      {!result.points.some(p => p.best_in_budget) && <p>No setting with every seed's result and a known control response met both limits.</p>}
       <p className="small">{result.advice}</p>
     </section>
   );

@@ -7,6 +7,7 @@ import inspect
 import json
 import math
 import sys
+import traceback
 import types
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -25,7 +26,7 @@ from vexsim.algorithms.control.motions import (
 from vexsim.algorithms.control.paths import PurePursuit, generate_trajectory, make_ramsete, spline
 from vexsim.algorithms.localization.base import Localizer, Pose
 from vexsim.algorithms.localization.baselines import baseline_localizers
-from vexsim.bench.metrics import TrialMetrics, score
+from vexsim.bench.metrics import TrialMetrics, no_metrics, score
 from vexsim.bench.motions import KIND as MOTIONS_KIND
 from vexsim.bench.motions import robot_options
 from vexsim.bench.placement import place_field
@@ -40,12 +41,14 @@ from vexsim.runtime.motions import GAVE_UP, SETTLED
 from vexsim.runtime.simulation import Simulation
 
 ROBOT_CODE = "robot code"  # the localizer of a PROS-project controller: its own
+_factory_files: set[str] = set()  # the scenarios' own Python files, loaded
 
 
 def _load_factory(ref: str, base_dir: Path):
     """``path/to/file.py:name`` -> the callable ``name`` from that file."""
     file, _, name = ref.rpartition(":")
     path = (base_dir / file).resolve()
+    _factory_files.add(str(path))
     module_name = f"vexsim_bench_{path.stem}_{abs(hash(str(path)))}"
     module = sys.modules.get(module_name)
     if module is None:
@@ -198,6 +201,7 @@ class TrialResult:
     cpu: dict | None = None
     derated_s: float = 0.0
     placement: dict = field(default_factory=dict)
+    error: str = ""  # why it stopped, if it crashed: it measured nothing then
 
     def row(self) -> dict[str, Any]:
         return {
@@ -221,6 +225,7 @@ class TrialResult:
             "true_start_y": self.true_start[1],
             "true_start_heading": self.true_start[2],
             **{f"param:{k}": v for k, v in self.params.items()},
+            "error": self.error,
         }
 
 
@@ -241,18 +246,24 @@ def _setup(
     loaded: LoadedScenario, seed: int, robot_seed: int | None = None, cap: str | None = None
 ) -> _Setup:
     s = loaded.scenario
-    rng = RngStreams(seed).stream("bench.randomize")
+    r, streams = s.randomize, RngStreams(seed)
+
+    def draw(what: str) -> np.random.Generator:
+        # Each from a stream of its own: one more thing to vary leaves what a seed draws for the
+        # others as it was, so the seed is still the same trial.
+        return streams.stream(f"bench.{what}")
+
     base_config = load_robot(loaded.path(s.robot), rules=s.rules)
-    params = {k: float(rng.uniform(lo, hi)) for k, (lo, hi) in s.randomize.params.items()}
+    params = {k: float(draw(f"params.{k}").uniform(lo, hi)) for k, (lo, hi) in r.params.items()}
     if cap:
         params["motor.voltage_cap"] = params["motor_5_5w.voltage_cap"] = float(cap == "rated")
     config = base_config.model_copy(update={"overrides": {**base_config.overrides, **params}})
     field_cfg = load_field(loaded.path(s.field)) if s.field else None
-    field_cfg, placement = place_field(field_cfg, s.randomize, seed, robot_seed)
-    soc = float(rng.uniform(*s.randomize.battery_soc)) if s.randomize.battery_soc else s.battery_soc
+    field_cfg, placement = place_field(field_cfg, r, seed, robot_seed)
+    soc = float(draw("battery_soc").uniform(*r.battery_soc)) if r.battery_soc else s.battery_soc
     nominal = Pose(s.start.x, s.start.y, s.start.heading)
-    dx, dy = rng.normal(0.0, s.randomize.start_xy_in, size=2) if s.randomize.start_xy_in else (0, 0)
-    dh = rng.normal(0.0, s.randomize.start_heading_deg) if s.randomize.start_heading_deg else 0.0
+    dx, dy = draw("start_xy").normal(0.0, r.start_xy_in, size=2) if r.start_xy_in else (0, 0)
+    dh = draw("start_heading").normal(0.0, r.start_heading_deg) if r.start_heading_deg else 0.0
     true_start = Pose(nominal.x + dx, nominal.y + dy, nominal.heading + dh)
     return _Setup(config, field_cfg, soc, nominal, true_start, params, placement)
 
@@ -364,6 +375,7 @@ def run_trial(
         "energy": 0.0,
         "peak": 0.0,
         "walls": 0,
+        "derated": 0.0,
     }
     samples: list[tuple] = []
 
@@ -371,6 +383,7 @@ def run_trial(
         world = bot._sim.world
         t0 = world.time
         state["walls"] = -sim.robot.wall_hits  # count from here on
+        state["derated"] = -sim.robot.derated_s
         _schedule_disturbances(sim, s.disturbances)
 
         def sample(w):
@@ -424,13 +437,14 @@ def run_trial(
         default=0,
     )
     if not sim.run_until_finished(calibration + s.time_limit_s + s.settle_window_s + 5.0):
-        raise RuntimeError(f"seed {seed}: trial did not finish")
+        raise RuntimeError("the trial did not finish")
 
     data = np.array(samples)
     reported, end = _last_motion(sim)
     # chassis.run stops it at the limit; a controller that arrives on the last tick has arrived
     timed_out = end != SETTLED and state["done_at"] >= s.time_limit_s - 1e-6
     gap, hits = _gap(sim), state["walls"] + sim.robot.wall_hits
+    derated_s = state["derated"] + sim.robot.derated_s
     if s.observes_awp:
         sim.motions.observe_awp(math.inf)
     metrics = score(
@@ -440,6 +454,7 @@ def run_trial(
         data[:, 4:7],
         completion_time_s=s.time_limit_s if timed_out else state["done_at"],
         timed_out=timed_out,
+        believed_start=(nominal.x, nominal.y, nominal.heading),
         reported=reported if isinstance(ctrl, Arrival) else "",
         gave_up=end == GAVE_UP and not timed_out,
         energy_j=state["energy"],
@@ -455,7 +470,7 @@ def run_trial(
         localizer=localizer_ref if ":" in localizer_ref else localizer.name,
         controller=controller.name,
         metrics=metrics,
-        derated_s=sim.robot.derated_s,
+        derated_s=derated_s,
         placement=setup.placement,
         true_start=(true_start.x, true_start.y, true_start.heading),
         battery_soc=soc,
@@ -466,6 +481,56 @@ def run_trial(
         telemetry=sim if record else None,
         robot_seed=robot_seed,
     )
+
+
+def crashed_trial(
+    loaded: LoadedScenario,
+    seed: int,
+    localizer_ref: str,
+    controller: ControllerSpec,
+    error: str,
+    robot_seed: int | None = None,
+) -> TrialResult:
+    """What a trial that stopped with an error leaves: where it started, if it got that far,
+    why it stopped, and no numbers."""
+    try:
+        setup = _setup(loaded, seed, robot_seed, loaded.cap_for(controller))
+    except Exception:  # (it's what stopped it)
+        setup = None
+    start = setup.true_start if setup else Pose(math.nan, math.nan, math.nan)
+    nothing = np.empty((0, 3))
+    return TrialResult(
+        seed=seed,
+        localizer=localizer_ref,
+        controller=controller.name,
+        metrics=no_metrics(),
+        true_start=(start.x, start.y, start.heading),
+        battery_soc=setup.soc if setup else math.nan,
+        params=setup.params if setup else {},
+        placement=setup.placement if setup else {},
+        derated_s=math.nan,
+        time=np.empty(0),
+        truth=nothing,
+        estimate=nothing,
+        robot_seed=robot_seed,
+        error=error,
+    )
+
+
+def describe_error(exc: BaseException) -> str:
+    """Why a trial stopped. What vexsim raises itself says it (what the robot code did, with its
+    last lines). Any other error, and one from the scenario's own Python, is named with the line
+    it came from: there's no traceback to read, since the benchmark goes on."""
+    if isinstance(exc.__cause__, StopIteration):  # (a next() that found nothing)
+        exc = exc.__cause__
+    said = str(exc)
+    frames = traceback.extract_tb(exc.__traceback__)
+    own = [frame for frame in frames if frame.filename in _factory_files]
+    if said and not own and (not frames or (frames[-1].line or "").startswith("raise ")):
+        return said
+    at = "".join(f" ({Path(f.filename).name}, line {f.lineno})" for f in (own or frames)[-1:])
+    first, *more = said.splitlines() or [""]
+    return "\n".join([f"{type(exc).__name__}{': ' if first else ''}{first}{at}", *more])
 
 
 def _run_pros_trial(
@@ -504,7 +569,7 @@ def _run_pros_trial(
         echo=None,
         drawings=False,
     )
-    state: dict[str, Any] = {"t0": None, "energy": 0.0, "peak": 0.0, "walls": 0}
+    state: dict[str, Any] = {"t0": None, "energy": 0.0, "peak": 0.0, "walls": 0, "derated": 0.0}
     samples: list[tuple] = []
 
     def sample(w):
@@ -513,6 +578,7 @@ def _run_pros_trial(
                 return
             state["t0"] = w.time
             state["walls"] = -sim.robot.wall_hits
+            state["derated"] = -sim.robot.derated_s
             _schedule_disturbances(sim, s.disturbances)
         truth = Pose.from_si(sim.robot.pose)
         est = sim.estimated_pose
@@ -525,10 +591,12 @@ def _run_pros_trial(
         )
 
     handle = sim.world.every(10, sample, priority=PRIORITY_RECORD)
-    sim.start("autonomous", autonomous_limit_s=s.time_limit_s)
     try:
+        sim.start("autonomous", autonomous_limit_s=s.time_limit_s)
         if not sim.run_until_finished(s.time_limit_s + 30.0):
-            raise RuntimeError(f"seed {seed}: trial did not finish")
+            raise RuntimeError("the trial did not finish")
+        if state["t0"] is None:
+            raise RuntimeError("the robot code's autonomous() returned at once: no task was run")
         # The period's own word for whether the limit ended it. (The clock can't tell: its
         # first sample comes up to 10 ms after the code starts.)
         period = sim.motions.autonomous
@@ -538,6 +606,7 @@ def _run_pros_trial(
         handle.cancel()
         gap = _gap(sim)
         hits = state["walls"] + sim.robot.wall_hits
+        derated_s = state["derated"] + sim.robot.derated_s
         if s.observes_awp:
             sim.motions.observe_awp(math.inf)
     finally:
@@ -552,6 +621,7 @@ def _run_pros_trial(
         data[:, 4:7],
         completion_time_s=done_at,
         timed_out=timed_out,
+        believed_start=(setup.nominal.x, setup.nominal.y, setup.nominal.heading),
         energy_j=state["energy"],
         peak_motor_temp_c=state["peak"],
         plan=sim.motions.plan,
@@ -569,7 +639,7 @@ def _run_pros_trial(
         cpu=sim.program.cpu_report,
         controller=controller.name,
         metrics=metrics,
-        derated_s=sim.robot.derated_s,
+        derated_s=derated_s,
         placement=setup.placement,
         true_start=(true_start.x, true_start.y, true_start.heading),
         battery_soc=setup.soc,

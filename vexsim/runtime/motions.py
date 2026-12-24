@@ -575,7 +575,12 @@ def _across(robot, nx, ny, offset, center=0.0, half=None) -> bool:
 def awp_thresholds_met(
     event: str, pin_halves: int, goals_with_two: int, perimeter_clear: tuple[bool, bool]
 ) -> bool:
-    """The event-dependent totals in PLAN.md. Callers supply both alliance robots."""
+    """Whether an alliance meets the autonomous win point's thresholds: a helper for your own
+    scripts, which nothing in vexsim calls, since it doesn't score the field. ``event`` is
+    "standard" or "worlds_qualifier" (one that qualifies directly to Worlds); you count the
+    alliance's pin halves and its goals with at least two of them; ``perimeter_clear`` is what
+    ``awp_perimeter_clear`` says of each of its two robots at 15 s. (Override's rule SC8, as
+    PLAN.md 19.2 has it.)"""
     thresholds = {"standard": (6, 2), "worlds_qualifier": (7, 3)}
     if event not in thresholds:
         raise ValueError("event must be standard or worlds_qualifier")

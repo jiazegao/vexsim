@@ -10,6 +10,7 @@ from vexsim.config.loader import validate_robot
 
 EXIT_OK = 0
 EXIT_INVALID = 1
+EXIT_STOPPED = 130  # by Ctrl+C, as shells have it
 
 
 def _print_issues(issues: list[ConfigIssue]) -> None:

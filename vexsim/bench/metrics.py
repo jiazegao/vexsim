@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from dataclasses import asdict, dataclass
+from dataclasses import MISSING, asdict, dataclass, fields
 
 import numpy as np
 
@@ -46,7 +46,8 @@ class TrialMetrics:
     settled_while_moving: bool = False
     dwell_s: float = NAN  # NaN: it timed out
     # the estimate's distance to the target at the end: what the controller left of the
-    # position it was given. With the localization error it bounds the final error.
+    # position it was given. With the localization error it bounds the final error, where the
+    # target is a place; a drive's or a turn's is from where the robot believed it started.
     control_error_in: float = NAN
     lost: bool = False  # the estimate was more than 6 in off at some point
     perimeter_gap_in: float = NAN  # the robot's outline to the nearest wall at the end
@@ -64,6 +65,12 @@ class TrialMetrics:
 
     def as_dict(self) -> dict:
         return asdict(self)
+
+
+def no_metrics() -> TrialMetrics:
+    """A trial that stopped with an error: it didn't succeed, and measured nothing."""
+    measured = [f.name for f in fields(TrialMetrics) if f.default is MISSING]
+    return TrialMetrics(**{**dict.fromkeys(measured, NAN), "success": False, "timed_out": False})
 
 
 def target_of(task, start: tuple[float, float, float]) -> tuple[float, float, float | None]:
@@ -97,6 +104,7 @@ def score(
     *,
     completion_time_s: float,
     timed_out: bool,
+    believed_start: tuple[float, float, float] | None = None,
     energy_j: float,
     peak_motor_temp_c: float,
     wall_contacts: int = 0,
@@ -108,12 +116,14 @@ def score(
     field_result: dict | None = None,
 ) -> TrialMetrics:
     """``truth``/``estimate``: (n, 3) arrays of x in, y in, heading deg, sampled at ``time``.
+    ``believed_start``: where the robot was told it starts (None: where it does).
     ``perimeter_gap_in``: the robot's outline to the nearest wall at the end, where the
     field has walls; ``reported``: the controller's own word for how its motion ended, and
     ``gave_up`` whether that means it ended without arriving. Neither decides success: that is
     where the robot ended, and whether the time limit had to cut it off."""
     start = tuple(truth[0])
     tx, ty, th = target_of(task, start)
+    aim_x, aim_y, _ = target_of(task, believed_start or start)  # as the controller has it
     tolerance = getattr(task, "tolerance_in", 1.0)
     heading_tol = getattr(task, "heading_tolerance_deg", math.inf)
 
@@ -205,7 +215,7 @@ def score(
         exit_yaw_deg_s=float(yaw[done]),
         settled_while_moving=moving,
         dwell_s=dwell,
-        control_error_in=float(math.hypot(estimate[-1, 0] - tx, estimate[-1, 1] - ty)),
+        control_error_in=float(math.hypot(estimate[-1, 0] - aim_x, estimate[-1, 1] - aim_y)),
         lost=bool(loc.max() > LOST_IN),
         perimeter_gap_in=perimeter_gap_in,
         perimeter_clear=bool(math.isnan(perimeter_gap_in) or perimeter_gap_in > TOUCHING_IN),
