@@ -13,6 +13,12 @@ goal or a piece in a notch touches both sides. An obstacle inside another in
 plan (a goal's upper tiers, inside its base) touches nothing the other doesn't
 first, so only the outer one is checked.
 
+A corner inside an obstacle goes back out by its nearest side. Of one thinner than
+two steps' travel (``THIN_M``) that may be the far side, or the corner may be right
+through it. Those remember where the robot was the step before, and a corner goes
+back out by the side it came in by (``_Thin``), before the walls are looked at: the
+robot may have reached the one behind. A side that lies along a wall is no way out.
+
 Distance sensors see the obstacles their beam's height passes through. Those
 are kept for each height a beam has, until the field changes, with the circle
 around each, so that a ray is only tested against the few whose circle it meets.
@@ -59,6 +65,9 @@ if TYPE_CHECKING:
 G = 9.81
 PINNED = -0.5  # a fixed contact opposing the robot's push this much (cosine) pins a piece
 ROOM_SLACK_M = 1e-9  # taken off a robot's room, so rounding can't skip a check that'd find one
+# An obstacle this thick or thicker is never crossed to its middle in a step: that takes a
+# corner moving at 250 in/s, twice what the fastest drives do
+THIN_M = in_to_m(0.5)
 
 
 @dataclass
@@ -126,6 +135,24 @@ class Shape:
         if height is None:
             return True
         return self.bottom <= height and (self.height is None or self.height > height)
+
+    def sides(self) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """A rectangle's or a polygon's sides, counter-clockwise: the corner each starts at, its
+        outward normal n, and n . p for a point p on it."""
+        if self.points is not None:
+            return self._corners, self._normals, self._offsets
+        corners = self.corners()
+        c, s = math.cos(self.heading), math.sin(self.heading)
+        normals = np.array([[-s, c], [-c, -s], [s, -c], [c, s]])  # (in corners()'s order)
+        return corners, normals, np.einsum("ij,ij->i", normals, corners)
+
+    @property
+    def thickness(self) -> float:
+        """Where it's thinnest, in plan."""
+        if self.circle:
+            return 2 * self.half[0]
+        corners, normals, offsets = self.sides()
+        return float((offsets - (corners @ normals.T).min(axis=0)).min())
 
     def corners(self) -> np.ndarray:
         if self.points is not None:
@@ -281,6 +308,66 @@ class _Seen:
         return cls(shapes, centers, radii)
 
 
+class _Thin:
+    """A solid rectangle or polygon thinner than ``THIN_M``: by which side a point of the robot
+    that got into it, or right through it, goes back out."""
+
+    def __init__(self, shape: Shape, half_size: tuple[float, float]):
+        self.shape = shape
+        self.half = shape.thickness / 2
+        corners, self.normals, self.offsets = shape.sides()
+        self.opposite = (self.normals @ self.normals.T < 0.0).tolist()  # sides facing away
+        closed = np.zeros(len(corners), dtype=bool)  # no way out: they lie along a wall
+        ends = np.stack((corners, np.roll(corners, -1, axis=0)))
+        for axis in (0, 1):
+            for sign in (1.0, -1.0):
+                gap = half_size[axis] - (sign * ends[..., axis]).min(axis=0)
+                closed |= (gap < THIN_M) & (sign * self.normals[:, axis] > 0.7)
+        self.open = [k for k in range(len(corners)) if closed.all() or not closed[k]]
+
+    def past(self, points: np.ndarray) -> np.ndarray:
+        """How far each point is past each side's line, outward: (points, sides)."""
+        return points @ self.normals.T - self.offsets
+
+    def way_out(self, now: list[float], before: list[float] | None) -> int | None:
+        """The side a point goes back out by, or None if it's neither in it nor right through.
+        ``now``: how far it's past each side; ``before``: how far it was once the last step was
+        settled (None: it wasn't in the field then)."""
+
+        def nearest(past: list[float]) -> int:
+            return max(self.open, key=lambda k: past[k])
+
+        inside = max(now) < 0.0
+        came = left = None  # the sides it came in by, and went out by again, in this step
+        if before is not None:
+            enters, leaves, beside = (-math.inf, 0), (math.inf, 0), False
+            for k, (is_, was) in enumerate(zip(now, before, strict=True)):
+                if is_ == was:
+                    beside |= was > 0.0
+                    continue
+                when = was / (was - is_)  # when it was on that side's line: 0 before, 1 now
+                if is_ < was:
+                    enters = max(enters, (when, k))
+                else:
+                    leaves = min(leaves, (when, k))
+            if max(before) <= 0.0:  # in it, or up against it
+                came = nearest(before)
+            elif not beside and 0.0 <= leaves[0] and enters[0] <= min(leaves[0], 1.0):
+                came = enters[1]
+                if came not in self.open:  # out from between it and the wall
+                    came = nearest(now)
+            if came is not None and not inside and leaves[0] <= 1.0:
+                left = leaves[1]
+        if inside:
+            by = max(range(len(now)), key=now.__getitem__)
+            if by in self.open and (came is None or not self.opposite[came][by]):
+                return by
+            return nearest(now) if came is None else came
+        if left is not None and (left not in self.open or self.opposite[came][left]):
+            return came  # right through
+        return None
+
+
 class Arena:
     """The field the robot drives in: perimeter walls, obstacles and pieces.
 
@@ -376,6 +463,11 @@ class Arena:
         # (the circle around each, to find those within reach of a robot all at once)
         self._solid_centers = np.array([o.center for o in self.solid], dtype=float).reshape(-1, 2)
         self._solid_radii = np.array([o.radius for o in self.solid], dtype=float)
+        self._thin = {
+            id(o): _Thin(o, self.half_size)
+            for o in self.solid
+            if not o.circle and o.thickness < THIN_M
+        }
         self._room.clear()  # (what's in reach of each robot changed)
 
     def seen(self, height: float | None) -> _Seen:
@@ -401,20 +493,44 @@ class Arena:
     # --- the robot's fixed contacts (called by Robot.advance) ---------------------------------
 
     def resolve(self, robot: Robot) -> list[WallContact]:
-        contacts = self.walls.resolve(robot)
+        contacts = self._crossed_obstacles(robot) if self._thin else []
+        contacts += self.walls.resolve(robot)
         if self.solid:
             contacts += self._robot_obstacles(robot)
+        robot.settled = (*robot.cg_position.tolist(), robot.heading)
         return contacts
 
-    def _robot_obstacles(self, robot: Robot) -> list[WallContact]:
-        # The obstacles stand still, so none can be touched until the robot has moved as far
-        # as it had room at its last check. Within that, the check would find nothing: most
-        # steps of most runs, skipped for the price of one distance.
+    def _has_room(self, robot: Robot) -> bool:
+        """The obstacles stand still, so none can be touched until the robot has moved as far
+        as it had room at its last check. Within that, the check would find nothing: most
+        steps of most runs, skipped for the price of one distance."""
         room = self._room.get(robot)
-        if room is not None:
-            x, y = robot.cg_position.tolist()
-            if math.hypot(x - room[0], y - room[1]) < room[2]:
-                return []
+        if room is None:
+            return False
+        x, y = robot.cg_position.tolist()
+        return math.hypot(x - room[0], y - room[1]) < room[2]
+
+    def _crossed_obstacles(self, robot: Robot) -> list[WallContact]:
+        """The contacts with each thin obstacle that the robot is past the middle of, or right
+        through. They come before the walls: the robot met them first."""
+        if self._has_room(robot):
+            return []
+        found = []
+        for shape in self._within(robot.cg_position, robot.footprint_radius):
+            thin = self._thin.get(id(shape))
+            if thin is None:
+                continue
+            # by the robot's own corners, or if none of them met it, by the obstacle's: after a
+            # shove those can be so deep in the robot that they'd leave it by another side
+            own, its = self._thin_contacts(robot, thin)
+            hits = own or its
+            if any(depth > thin.half for _, _, depth, _ in hits):
+                found += hits
+        return self._settle(robot, found) if found else []
+
+    def _robot_obstacles(self, robot: Robot) -> list[WallContact]:
+        if self._has_room(robot):
+            return []
         if robot.outline is None:
             found = self._footprint_obstacles(robot)
         else:
@@ -422,6 +538,10 @@ class Arena:
         if not found:
             self._remember_room(robot)
             return []
+        return self._settle(robot, found)
+
+    def _settle(self, robot: Robot, found: list) -> list[WallContact]:
+        """Push the robot out of what it touches: its contacts' impulses, then its position."""
         self._room.pop(robot, None)
         c, s = math.cos(robot.heading), math.sin(robot.heading)
         points = []
@@ -472,6 +592,9 @@ class Arena:
         footprint = _footprint(robot)
         found = []
         for shape in self._within(footprint.center, footprint.radius):
+            if id(shape) in self._thin:
+                found += sum(self._thin_contacts(robot, self._thin[id(shape)]), [])
+                continue
             if shape.circle:
                 distance, normal, point = footprint.signed_distance(shape.center)
                 if distance < shape.half[0]:
@@ -500,6 +623,9 @@ class Arena:
         corners = None
         found = []
         for shape in self._within(cg, robot.footprint_radius):
+            if id(shape) in self._thin:
+                found += sum(self._thin_contacts(robot, self._thin[id(shape)]), [])
+                continue
             if shape.circle:
                 local = (shape.center - cg) @ rotate.T
                 for _, depth, normal, point in outline.discs(local, shape.half[0]):
@@ -523,6 +649,55 @@ class Arena:
             for k, depth, normal, _ in inside:
                 found.append((shape.corners()[k], -(normal @ rotate), depth, shape.name))
         return found
+
+    def _thin_contacts(self, robot: Robot, thin: _Thin) -> tuple[list[tuple], list[tuple]]:
+        """The robot's contacts with a thin obstacle, as with any other but for the side its
+        corners go back out by: those of its own corners and the round pieces of its edge, and
+        those of the obstacle's corners."""
+        shape, name, cg = thin.shape, thin.shape.name, robot.cg_position
+        rotate, corners = _rotation(robot.heading), robot.footprint_corners
+        points, reach = corners, 0.0
+        if robot.footprint_arcs:
+            points = np.vstack((corners, [arc.center for arc in robot.footprint_arcs]))
+            reach = np.array([[0.0]] * len(corners) + [[a.radius] for a in robot.footprint_arcs])
+        now_at = cg + points @ rotate
+        now = thin.past(now_at)
+        outside = now >= reach
+        before = None
+        if robot.settled is not None:
+            x, y, heading = robot.settled
+            before = thin.past(np.array([x, y]) + points @ _rotation(heading))
+            outside &= before >= 0.0
+        if outside.all(axis=0).any():
+            return [], []  # one side's line has kept them apart (the usual case)
+
+        own = []
+        for k in np.flatnonzero(~outside.any(axis=1)):
+            past = now[k].tolist()
+            side = thin.way_out(past, None if before is None else before[k].tolist())
+            if k < len(corners):
+                if side is not None:
+                    own.append((now_at[k], thin.normals[side], -past[side], name))
+                continue
+            arc = robot.footprint_arcs[k - len(corners)]
+            if side is None:
+                distance, normal, _ = shape.signed_distance(now_at[k])
+            else:
+                distance, normal = past[side], thin.normals[side]
+            facing = -normal @ rotate.T  # body frame: from the arc's center to the obstacle
+            if distance < arc.radius and arc.covers(math.atan2(facing[1], facing[0])):
+                own.append((now_at[k] - normal * arc.radius, normal, arc.radius - distance, name))
+        its = []
+        if robot.outline is None:
+            footprint = _footprint(robot)
+            for corner in shape.corners():
+                distance, normal, _ = footprint.signed_distance(corner)
+                if distance < 0:
+                    its.append((corner, -normal, -distance, name))
+        else:
+            for k, depth, normal, _ in robot.outline.discs((shape.corners() - cg) @ rotate.T, 0.0):
+                its.append((shape.corners()[k], -(normal @ rotate), depth, name))
+        return own, its
 
     # --- pieces (a physics system, stepped after the robots) ----------------------------------
 
@@ -958,6 +1133,12 @@ def _shape(o: ObstacleConfig, name: str) -> Shape:
         else (),
         points=points,
     )
+
+
+def _rotation(heading: float) -> np.ndarray:
+    """Body frame @ this: field frame."""
+    c, s = math.cos(heading), math.sin(heading)
+    return np.array([[c, s], [-s, c]])
 
 
 def _footprint(robot: Robot) -> Shape:

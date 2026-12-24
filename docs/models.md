@@ -335,6 +335,8 @@ A field config can list elements ([conventions.md](conventions.md#field-elements
 
 So the robot stops flush against a barrier, squares up against its face, and pivots onto the nearer face when it meets a corner off center.
 
+**Thin obstacles.** A corner inside an obstacle goes back out by its nearest side. In a step a corner moves up to 0.15 in or so, so in something as thin as a Toggle (0.10 in) the nearest side can be the far one, or the corner can be right through. By an obstacle under half an inch thick, a corner goes back out by the side it came in by, from where the robot was a step before, and that's settled before the walls. A side that lies along a wall is no way out: a robot that starts against the wall under a Toggle is moved off the Toggle, into the field. A shove (below) is stopped by a thin obstacle on its way too.
+
 **A robot with a shape** (`body.shape`, [conventions.md](conventions.md#robot-config-semantics)) collides by its outside edge, which `vexsim.geometry.Outline` finds exactly: the pieces of its parts' edges (segments and arcs) that no other part covers. Where parts overlap, the edge inside doesn't count. A contact is any of:
 - a corner of the edge inside an obstacle, or the point where a round piece of the edge reaches deepest into it;
 - an obstacle corner inside the shape (pushed out the nearest way);
@@ -360,6 +362,7 @@ Pieces don't spin. Robots can't drive over or pick them up: intakes and scoring 
 
 **What the tests check** (`tests/test_elements.py`):
 - the robot stops flush at a barrier and squares up, at a round goal, and against a corner
+- it never goes through an obstacle 0.10 in thick, at up to 150 in/s, at any heading or shoved into it, and at a Toggle it never touches the wall behind
 - a pushed piece moves ahead of the robot; pushed into a wall, both stop, without overlap or creep
 - a sliding piece stops after `v^2 / (2 mu g)`, bounces off a wall with its restitution, and two equal elastic pieces swap velocities
 - a field whose pieces are out of reach drives exactly like an empty one

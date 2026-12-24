@@ -5,11 +5,12 @@ import math
 import numpy as np
 import pytest
 
-from tests.conftest import EXAMPLE_ROBOT
+from tests.conftest import EXAMPLE_ROBOT, ROOT
 from vexsim.algorithms.localization.base import Pose
 from vexsim.config import load_field, load_robot, validate_field
 from vexsim.config.yaml_io import load_yaml_file
-from vexsim.physics.arena import Shape
+from vexsim.physics.arena import Arena, Shape
+from vexsim.physics.robot import Robot
 from vexsim.runtime.simulation import Simulation
 from vexsim.units import in_to_m, m_to_in
 
@@ -142,6 +143,109 @@ def test_robot_meeting_a_corner_turns_flat_against_a_face():
         + [diamond.signed_distance(c)[0] for c in footprint.corners()]
     )
     assert deepest > -0.002  # m: never more than a step's travel inside
+
+
+# --- thin obstacles ----------------------------------------------------------------------------
+
+SHAPED = load_robot(ROOT / "examples" / "robots" / "shaped_6m.yaml")  # round at the back
+OVERRIDE = load_field(ROOT / "examples" / "fields" / "override_2026-27.yaml")
+
+
+def thrown(config, fld, start, speed, push_n=200.0, shove_in=0.0, seconds=0.25):
+    """A robot moving at ``speed`` (in/s, x and y) from ``start``, pushed on the way it goes and,
+    a tenth of a second in, moved ``shove_in`` that way at once: (what it touched, the corners of
+    its edge (in)) after each step."""
+    arena = Arena.of(fld)
+    pose = in_to_m(start[0]), in_to_m(start[1]), math.radians(start[2])
+    robot = Robot(config, pose=pose, walls=arena)
+    way = np.array(speed, dtype=float) / math.hypot(*speed)
+    c, s = math.cos(robot.heading), math.sin(robot.heading)
+    robot.qdot[:2] = np.array([[c, s], [-s, c]]) @ (in_to_m(1.0) * np.array(speed, dtype=float))
+    for k in range(round(seconds / 0.001)):
+        if k == 100 and shove_in:
+            robot.cg_position = robot.cg_position + way * in_to_m(shove_in)
+        robot.external_force = way * push_n
+        robot.advance(0.001)
+        c, s = math.cos(robot.heading), math.sin(robot.heading)
+        corners = robot.cg_position + robot.footprint_corners @ np.array([[c, s], [-s, c]])
+        yield {contact.hit for contact in robot.wall_contacts}, m_to_in(1.0) * corners
+
+
+@pytest.mark.parametrize("config", [CONFIG, SHAPED], ids=["footprint", "shape"])
+@pytest.mark.parametrize("speed", [56, 81, 130])
+def test_a_toggle_keeps_the_robot_off_the_wall(config, speed):
+    """A Toggle is 0.10 in thick. A corner past its middle in one step went back out by the
+    nearest side, the wall's: the run then said the robot had touched the wall."""
+    for k, heading in enumerate((0, 180, 0, 90, 30, -45, 200)):
+        start = (55 + 0.017 * k, 1.0 - k / 2, heading)
+        met = set()
+        for touched, corners in thrown(config, OVERRIDE, start, (speed, 0)):
+            assert corners[:, 0].max() < 70.2 - 0.1 + 1e-6
+            met |= touched
+        assert met == {"right toggle"}
+
+
+def test_a_robot_set_against_the_wall_under_a_toggle_drives_away():
+    """Its back is in the Toggle, nearer the wall's side of it, which there's no way out by: it
+    was held there, whatever its motors did."""
+    for gap in (0.0, 0.03):
+        sim = sim_on(OVERRIDE, Pose(70.2 - 7.5 - gap, 0, 180))
+        drive(sim)
+        sim.run_for(0.6)
+        assert pose_in(sim)[0] < 60 and not sim.robot.wall_hits
+
+
+@pytest.mark.parametrize("config", [CONFIG, SHAPED], ids=["footprint", "shape"])
+@pytest.mark.parametrize("shape", ["rect", "polygon"])
+def test_nothing_goes_through_a_thin_barrier(config, shape):
+    """From either side, straight and at an angle, faster than it's thick in a step, and shoved
+    4 in at once."""
+    half = 0.06
+    size = (
+        {"size_in": [2 * half, 140]}
+        if shape == "rect"
+        else {"points_in": [[-half, -70], [half, -70], [half, 70], [-half, 70]]}
+    )
+    barrier = field({"type": "obstacle", "shape": shape, "pos_in": [0, 0], "name": "net", **size})
+    for side in (1, -1):
+        for speed, heading, shove in ((70, 0, 0), (150, 0, 0), (110, 35, 0), (60, 180, 4)):
+            start = (side * -14, 3, heading)
+            met = set()
+            for touched, corners in thrown(config, barrier, start, (side * speed, 9), 200, shove):
+                assert (side * corners[:, 0]).max() < -half + 1e-6
+                met |= touched
+            assert met == {"net"}
+
+
+def test_a_robot_between_a_thin_barrier_and_the_wall_stays_there():
+    barrier = field({"type": "obstacle", "shape": "rect", "pos_in": [56, 0], "size_in": [0.1, 90]})
+    sim = sim_on(barrier, Pose(64, 0, 0))  # 15 in long, in 15.95
+    for push in (1.0, -1.0, 1.0, -1.0):
+        for _ in range(20):
+            sim.robot.external_force = np.array([400.0 * push, 0.0])
+            sim.run_for(0.01)
+            x, _, heading = pose_in(sim)
+            assert 56.05 + 7.5 - 1e-6 < x < 72 - 7.5 + 1e-6 and abs(heading) < 2
+
+
+def test_a_robot_carried_over_a_thin_barrier_did_not_go_through_it():
+    barrier = field({"type": "obstacle", "shape": "rect", "pos_in": [0, 0], "size_in": [0.1, 90]})
+    sim = sim_on(barrier, Pose(-20, 0, 0))
+    sim.run_for(0.01)
+    sim.robot.place((in_to_m(20), 0, 0))
+    sim.run_for(0.01)
+    assert pose_in(sim)[0] == pytest.approx(20) and not sim.robot.contact_names
+
+
+def test_a_piece_pushed_into_a_toggle_stops_there():
+    ball = {**BALL, "pos_in": [58, 0]}
+    toggle = {"type": "obstacle", "shape": "rect", "pos_in": [71.95, 0], "size_in": [0.1, 26]}
+    sim = sim_on(field(ball, toggle), Pose(30, 0, 0))
+    drive(sim, 1.0, 1.0)
+    for _ in range(250):
+        sim.run_for(0.01)
+        assert piece_in(sim)[0] < 72 - 0.1 - 3.5 + 1e-6
+    assert pose_in(sim)[0] == pytest.approx(72 - 0.1 - 7 - 7.5, abs=0.05)
 
 
 # --- pieces ----------------------------------------------------------------------------------

@@ -223,6 +223,9 @@ class Robot:
             self.footprint_radius = self.outline.reach()
         self.walls = walls
         self.wall_contacts: list[WallContact] = []  # this step's
+        # where the last step's contacts left it (CG x and y, heading; the arena says), or None
+        # if it got here some other way: just built, or carried
+        self.settled: tuple[float, float, float] | None = None
         self.contact_names: set[str] = set()
         self.wall_hits = 0  # times the robot started touching a wall
         # which step it takes, decided at its first: None until then, False for the Python
@@ -293,6 +296,7 @@ class Robot:
         self.heading = heading
         self.cg_position = np.array([x, y]) + self._rotate(self.cg_offset, heading)
         self.qdot[:3] = 0.0
+        self.settled = None
 
     @property
     def body_velocity(self) -> tuple[float, float, float]:
