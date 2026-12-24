@@ -776,14 +776,13 @@ def _build_project(
         undefined: dict[str, str] = {}
         if runner is not None:  # what's made from what the project's own files define and call
             user_objs = [o for o in objs if "generated" not in o.parts]
-            if switched:  # a route waits for autonomous() to call one, if anything ever does
-                called = not _undefined_symbols(tc, user_objs).isdisjoint(
-                    r.symbol for r in switched
-                )
+            if switched:  # a route waits for autonomous() to call one, if it may
+                called = _may_call(tc, user_objs, switched)
                 _write_if_changed(switch, routines.switch_source(switched, called))
                 last.append(switch)
-            # (the team's functions that some file defines, or the header)
-            defined = _defined_names(tc, user_objs + libraries)
+            # (the team's functions that some file defines, or the header; the switch has the
+            # routines' own names)
+            defined = _defined_names(tc, user_objs + libraries) | {r.name for r in switched}
             source, undefined = _runner_file(runner, defined, generated, stage)
             more, recompiled, _ = compile_units([*last, source], {})
             objs, compiled = objs + more, compiled or recompiled
@@ -976,12 +975,41 @@ def _defined_names(tc: Toolchain, files: list[Path]) -> set[str]:
     return names
 
 
-def _undefined_symbols(tc: Toolchain, files: list[Path]) -> set[str]:
-    """What ``files`` (objects) call or take the address of that they don't define, as object
-    files name it."""
-    result = _run([_tool(tc, "nm"), "--undefined-only", *map(str, files)])
-    names = {line.split()[-1] for line in result.stdout.splitlines() if line.strip()}
-    return {n.removeprefix("_") for n in names} if sys.platform == "darwin" else names
+_FUNCTION = re.compile(r"[0-9a-f]+ <(.+)>:$")  # in objdump's listing: where one starts
+_SECTION = re.compile(r"RELOCATION RECORDS FOR \[(.+)\]:$")
+_RELOCATION = re.compile(r"\s*[0-9a-f]+:?\s+\S*(?:R_|REL|ADDR)\S*\s+([^\s+-]+)")  # ...what it needs
+
+
+def _may_call(tc: Toolchain, objs: list[Path], switched: list[Routine]) -> bool:
+    """Whether autonomous() may get to one of the project's routines: something of its ``objs``
+    calls one or takes its address (a selector's table), other than the routines themselves and
+    opcontrol(), which has a button to try one. It's in what each function needs from other
+    files, and each table."""
+
+    def plain(symbol: str) -> str:  # without macOS's underscore, or a part of a function's name
+        symbol = symbol.removeprefix("_") if sys.platform == "darwin" else symbol
+        return symbol.split(".")[0]
+
+    wanted = {r.symbol for r in switched}
+    others = {r.renamed for r in switched} | {"opcontrol"}
+    for obj in objs:
+        needs = _run([_tool(tc, "nm"), "--undefined-only", str(obj)]).stdout.splitlines()
+        if wanted.isdisjoint(plain(line.split()[-1]) for line in needs if line.strip()):
+            continue
+        code = _run([_tool(tc, "objdump"), "-dr", "--no-show-raw-insn", str(obj)])
+        tables = _run([_tool(tc, "objdump"), "-r", str(obj)])
+        if code.returncode or tables.returncode:
+            return True  # (can't tell)
+        for listing, where in ((code, _FUNCTION), (tables, _SECTION)):
+            inside = None
+            for line in listing.stdout.splitlines():
+                if found := where.match(line):
+                    inside = plain(found[1]) if where is _FUNCTION else found[1]
+                elif (found := _RELOCATION.match(line)) and plain(found[1]) in wanted:
+                    code_section = where is _SECTION and inside.startswith((".text", "__TEXT"))
+                    if inside not in others and not code_section:
+                        return True
+    return False
 
 
 def _routine_files(switched: list[Routine], generated: Path) -> dict[str, Path]:

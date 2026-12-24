@@ -95,7 +95,7 @@ class _Edit:
     def __init__(self, read: CppRoutine):
         self.read = read
         self.text = read.text
-        self.newline = "\r\n" if "\r\n" in read.text else "\n"
+        self.newline = newline_of(read.text)
         self.style = _style(read)
 
     def replace(self, start: int, end: int, new: str) -> str:
@@ -867,6 +867,12 @@ def _edits(text: str, edits: list[tuple[int, int, str]]) -> str:
     return text
 
 
+def newline_of(text: str) -> str:
+    """The line ending most of ``text``'s lines have: what's added to it gets the same."""
+    windows = text.count("\r\n")
+    return "\r\n" if windows > text.count("\n") - windows else "\n"
+
+
 def _line_end(text: str, index: int) -> int:
     end = text.find("\n", index)
     end = len(text) if end < 0 else end
@@ -1109,7 +1115,7 @@ def new_routine(
     api = fblib_api.read_api(project)
     if api.missing:
         raise PatchError(api.missing)
-    newline = "\r\n" if text and "\r\n" in text else "\n"
+    newline = newline_of(text or "")
     created = text is None
     if created:
         text = _new_file(project)

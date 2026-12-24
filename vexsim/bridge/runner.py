@@ -11,8 +11,8 @@ without a rebuild, and only a change to the headers rebuilds.
 
 A route runs as 12.1's routines do, inside autonomous(): the routine switch (routines.py)
 runs it in place of the first routine autonomous() calls. In a project without routines, or
-where nothing calls one yet (as after a first export), the robot host runs it in place of
-autonomous(). It says what it does on the console (each
+where autonomous() has no way to call one yet (as after a first export), the robot host runs it
+in place of autonomous(). It says what it does on the console (each
 step as it starts and as its call returns, each LemLib motion as it starts and ends), which
 ``RouteRecord`` reads into where, and when, each step ended.
 
