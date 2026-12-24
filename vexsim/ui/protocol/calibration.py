@@ -160,6 +160,7 @@ class ProgramPlan(_Message):
     field: str
     margin_in: float
     tests: list[ProgramTest]
+    optional: list[ProgramTest] = []  # the hardware tests that need a spot (the stop comparison)
     missing: list[MissingTest]
 
 

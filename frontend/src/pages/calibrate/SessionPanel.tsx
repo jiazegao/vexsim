@@ -597,6 +597,7 @@ function ProgramSteps(props: { program: CalibrationProgram }) {
 /** The session's tests as the program's menu has them: what each takes, where it goes, its map. */
 function PlanView(props: { plan: ProgramPlan; files: string[]; version: number }) {
   const { plan } = props;
+  const optional = plan.optional ?? []; // (a plan made before there were any)
   return (
     <div className="plan" data-testid="plan">
       <p className="muted small">
@@ -629,11 +630,17 @@ function PlanView(props: { plan: ProgramPlan; files: string[]; version: number }
           </tr>
         </thead>
         <tbody>
-          {plan.tests.map((t) => (
+          {[...plan.tests, ...optional].map((t) => (
             <tr key={t.key}>
               <td className="num">{t.number}</td>
               <td>
                 {t.title}
+                {optional.includes(t) && (
+                  <span className="muted small" title="The session doesn't need it: vexsim calibration hardware fits it">
+                    {" "}
+                    (optional)
+                  </span>
+                )}
                 {t.scale !== null && <span className="muted small"> (at {Math.round(t.scale * 100)}% speed: there's less room)</span>}
               </td>
               <td className="num">{t.runs}</td>
@@ -652,7 +659,7 @@ function PlanView(props: { plan: ProgramPlan; files: string[]; version: number }
           ))}
         </tbody>
       </table>
-      {plan.tests.some((t) => t.place.length > 0 && !t.map) && <NeedsMatplotlib what="The maps" then="plan and write the program again" />}
+      {[...plan.tests, ...optional].some((t) => t.place.length > 0 && !t.map) && <NeedsMatplotlib what="The maps" then="plan and write the program again" />}
       {plan.missing.length > 0 && (
         <div className="problem" role="alert">
           <strong>Left out, with no room on this field:</strong>{" "}
@@ -678,7 +685,7 @@ function RunsTable(props: {
   if (runs.length === 0 && tests.length === 0) return <p className="muted">No runs yet: collect them above.</p>;
   // the plan's order, then any test it doesn't have
   const keys = [...tests.map((t) => t.key), ...runs.map((r) => r.test).filter((k, i, all) => all.indexOf(k) === i && !tests.some((t) => t.key === k))];
-  const title = (key: string) => tests.find((t) => t.key === key)?.title ?? key.replace(/_/g, " ");
+  const title = (key: string) => [...tests, ...(plan?.optional ?? [])].find((t) => t.key === key)?.title ?? key.replace(/_/g, " ");
   const kind = (key: string) => tests.find((t) => t.key === key)?.kind ?? (key === "device_check" || key.startsWith("imu") || key === "free_spin" ? "on_hand" : "drive");
   return (
     <table className="data compact" data-testid="runs-table">

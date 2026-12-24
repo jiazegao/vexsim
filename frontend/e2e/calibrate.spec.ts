@@ -64,8 +64,9 @@ test("runs a whole calibration session in the app: planned, practiced, fitted an
   await page.getByTestId("program-folder").fill(`${HERE}/vexsim_calibration`);
   await page.getByTestId("program-write").click();
   const tests = page.getByTestId("plan-tests").locator("tbody tr");
-  await expect(tests).toHaveCount(11, { timeout: 5 * MINUTE }); // its tracking wheel's slow spin among them
-  await expect(page.getByTestId("plan-tests").locator("img.map-thumb")).toHaveCount(7);
+  // its tracking wheel's slow spin among them, and the stop comparison's lane after them
+  await expect(tests).toHaveCount(12, { timeout: 5 * MINUTE });
+  await expect(page.getByTestId("plan-tests").locator("img.map-thumb")).toHaveCount(8);
   await expect(page.getByTestId("not-pros")).toContainText(`pros c n ${HERE}/vexsim_calibration`);
   await expect(page.getByTestId("program-steps")).toContainText("pros upload --slot 8");
 

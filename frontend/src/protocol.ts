@@ -2406,6 +2406,7 @@ export interface ProgramPlan {
   field: string;
   margin_in: number;
   tests: ProgramTest[];
+  optional?: ProgramTest[];
   missing: MissingTest[];
 }
 

@@ -178,29 +178,29 @@ def program_info(root: Path, folder: Path) -> dict:
         plan = json.loads((folder / "plan" / "plan.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return out
-    tests = []
-    for entry in plan.get("session", []):
+
+    def shown(entry: dict) -> dict:
         key, kind = entry["key"], entry.get("kind", "on_hand")
         spot = entry.get("spot")
         image = folder / "plan" / entry["map"] if entry.get("map") else None
-        tests.append(
-            {
-                "number": entry["number"],
-                "key": key,
-                "title": entry["title"],
-                "kind": kind,
-                "runs": RUNS.get(key, DRIVE_RUNS if kind == "drive" else 1),
-                "place": spot["place"] if spot else [],
-                "clearance_in": spot["clearance_in"] if spot else None,
-                "map": _relative(root, image) if image is not None and image.is_file() else None,
-                "scale": entry.get("scale"),
-            }
-        )
+        return {
+            "number": entry["number"],
+            "key": key,
+            "title": entry["title"],
+            "kind": kind,
+            "runs": RUNS.get(key, DRIVE_RUNS if kind == "drive" else 1),
+            "place": spot["place"] if spot else [],
+            "clearance_in": spot["clearance_in"] if spot else None,
+            "map": _relative(root, image) if image is not None and image.is_file() else None,
+            "scale": entry.get("scale"),
+        }
+
     out["plan"] = {
         "robot": plan.get("robot", ""),
         "field": plan.get("field", ""),
         "margin_in": plan.get("margin_in", 0.0),
-        "tests": tests,
+        "tests": [shown(entry) for entry in plan.get("session", [])],
+        "optional": [shown(entry) for entry in plan.get("optional", [])],
         "missing": plan.get("missing", []),
     }
     return out
