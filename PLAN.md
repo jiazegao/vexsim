@@ -1,6 +1,6 @@
 # VEX V5 Mechanics Simulator — Plan
 
-**Status:** v1.3, updated 2026-12-23. The [calibration and selector follow-up](#28-calibration-sweep-and-selector-reliability) closes the six-bar test failures and the simulated sweep discrepancy. Phases 1–19 and 25–31 are done, with the exceptions listed under 25. The [motion-control backlog](#20-motion-control-the-way-the-research-measures-it-phases-1824) has software and simulation checks through Phase 24. [Section 29](#29-one-meaning-of-success-and-phases-1825-made-ready-to-commit) judges every controller's trials alike, which leaves 24.1's saturation mark unmet. The Phase 22 results qualify the square’s directional error. Physical measurements remain open, including the V5 Brain reference (20.2 and T9) and the field survey (T10). Phase 24 passed its simulation checks. The LTV timing is an uncalibrated estimate. Phase 30 is the team's six-bar program in the tuning tools ([section 26](#26-the-teams-six-bar-program-in-the-tuning-tools-phase-30)). Phase 31, the game's field as it is and what FBLib's MCL does on it ([section 27](#27-the-games-field-as-it-is-and-what-mcl-does-on-it-phase-31)), is done: FBLib's pull requests #5 and #6 were merged on 12/10, and the examples were cut down to team 1239E's six-bar on FBLib (31.7).
+**Status:** v1.3, updated 2026-12-23. The [calibration and selector follow-up](#28-calibration-sweep-and-selector-reliability) closes the six-bar test failures and the simulated sweep discrepancy. Phases 1–19 and 25–31 are done, with the exceptions listed under 25. The [motion-control backlog](#20-motion-control-the-way-the-research-measures-it-phases-1824) has software and simulation checks through Phase 24. [Section 29](#29-one-meaning-of-success-and-phases-1825-made-ready-to-commit) judges every controller's trials alike, and [section 30](#30-motion-control-and-comparisons-finished) finishes motion control and comparisons, with 24.1's saturation mark still unmet (2.5% of the S-curve's steps, for under 1%). The Phase 22 results qualify the square’s directional error. Physical measurements remain open, including the V5 Brain reference (20.2 and T9) and the field survey (T10). Phase 24 passed its simulation checks. The LTV timing is an uncalibrated estimate. Phase 30 is the team's six-bar program in the tuning tools ([section 26](#26-the-teams-six-bar-program-in-the-tuning-tools-phase-30)). Phase 31, the game's field as it is and what FBLib's MCL does on it ([section 27](#27-the-games-field-as-it-is-and-what-mcl-does-on-it-phase-31)), is done: FBLib's pull requests #5 and #6 were merged on 12/10, and the examples were cut down to team 1239E's six-bar on FBLib (31.7).
 
 **v1.1:** Phase 7 runs robot code in a separate host process over pipes instead of a DLL loaded with `ctypes`, and compiles with g++ directly instead of CMake and Ninja. Sections 0, 2, 3 and 7 are updated.
 
@@ -371,7 +371,7 @@ Python algorithms use the same device and port model as C++. A C++ algorithm run
 | 22.4 | **[done]** GPS at speed and near walls, field strip | No fixes without codes or below 13.5 in. Noise increases near walls, at speed and when turning |
 | 23.1 | **[done]** Override and Pinnacle motor profiles and a 55 W reference robot | The 99 W example with a 66 W drive gives two errors and `full_omni_6m` one. Both historical 1239E robots and the holonomic examples pass. The current CAD files exceed the Override total. |
 | 23.2 | **[done]** The Override field: its elements, lines and offsets, and the GPS strip | It validates; per-seed offsets logged and within 1 in; with no strip, GPS never fixes |
-| 24.1 | **[done, but for saturation: 20% of S5's ticks](#29-one-meaning-of-success-and-phases-1825-made-ready-to-commit)** Plans the motors can follow at every speed | No planned state needs more than the planning voltage; under 1% of S5's ticks saturate, its final error no worse |
+| 24.1 | **[done, but for saturation: 2.5% of S5's ticks](#30-motion-control-and-comparisons-finished)** Plans the motors can follow at every speed | No planned state needs more than the planning voltage; under 1% of S5's ticks saturate, its final error no worse |
 | 24.2 | **[done]** The turning limit, fitted and swept | S5 10% faster or more at equal final error, its paired table documented |
 | 24.3 | **[done]** Chaining: entry and exit speeds | Two chained S-curve halves 0.3 s faster than unchained at equal final error |
 | 24.4 | **[done]** The feedforward fit | kA within 10% and kV within 3% from a made-up log |
@@ -1445,7 +1445,7 @@ The [55 W tank](examples/robots/override_tank_55w.yaml) mixes four 11 W and two 
 
 **24.1 Voltage and curvature.** The Python, C++ and TypeScript planners now cap coasting speed on both sides of every interval, then solve for reachable speed in each acceleration and braking pass. For half track width h, wheel acceleration is ±a plus or minus h(κa + κ′v²), where the direction of travel determines the linear term. The bound uses the larger endpoint bend and speed, reserves kS and kT and accounts for both kV and kA. With a drive model the default is 10.5 V, leaving 1.5 V for corrections. Bare geometry-only calls still work with zero coefficients. Optional C² knots use a clamped cubic spline. The tracker also limits feedback relative to estimated back EMF (±5 V) and scales paired outputs above 11.5 V. Those are simulator tuning choices.
 
-On S5 the largest planned wheel demand was **10.1742 V** at the selected limit and 9.7383 V at 12.9. Tests also exercise a 9 V budget, backwards travel and moving endpoints. Comparing all nine state fields over 40 plans (14,024 states, five limits, two directions, both knot types, stopped or rolling ends) gave a maximum absolute difference of 8.88 × 10⁻¹⁶ across all three languages. No tick saturated in the 100 shoved trials, as `sat_share` then counted them, and the pre-change checkout measured 1.97% on those seeds. That count missed the tracker's own limits: with them it's 20% ([section 29](#29-one-meaning-of-success-and-phases-1825-made-ready-to-commit)).
+On S5 the largest planned wheel demand was **10.1742 V** at the selected limit and 9.7383 V at 12.9. Tests also exercise a 9 V budget, backwards travel and moving endpoints. Comparing all nine state fields over 40 plans (14,024 states, five limits, two directions, both knot types, stopped or rolling ends) gave a maximum absolute difference of 8.88 × 10⁻¹⁶ across all three languages. No tick saturated in the 100 shoved trials, as `sat_share` then counted them, and the pre-change checkout measured 1.97% on those seeds. That count missed the tracker's own limits: with them it's 20% ([section 29](#29-one-meaning-of-success-and-phases-1825-made-ready-to-commit)), and 2.5% since the planner knows of them ([section 30](#30-motion-control-and-comparisons-finished)).
 
 **24.2 Turning limit.** All tables use the exported `vexsim_motions` controller with `full_omni_6m`, tracking wheels and IMU. Each row uses the same 100 seeds (0–99), with development checks from seed 1000. “No regression” uses 19.3 including both final position and control error. Ground-truth success means within 2 in after observation. A controller's own `SETTLED` status is measured in odometry.
 
@@ -1463,7 +1463,7 @@ Run `vexsim bench examples/scenarios/s_curve.yaml --controllers RAMSETE --seeds 
 
 Against the actual pre-24 checkout the shoved run took 4.473 → 3.438 s, mean error 1.358 → 1.388 in (change CI −0.018 to +0.078), success 76 → 77%. Without a shove the time was 4.473 → 3.875 s and error 1.361 → 1.408 in (CI +0.009 to +0.083), success 77 → 75%. Both passed 19.3. The clean course showed a small increase in true error and energy (104.67 → 113.11 J).
 
-**24.3 Chaining.** `startVelocity` defaults to measured mean wheel speed in the commanded direction. Speeds are unsigned in/s and the profile caps both ends to what is reachable. A moving exit returns `PASSED`, skips settling and retains the last command. Cancellation, stall, timeout and stopped exits still brake. The maker passes the requested exit to the adjacent arc or path, rejecting a gap, reversal, conflicting entry or missing successor. Tests check command voltage at the handoff and that the second segment settles. For time-scaled tracking, a push that leaves the target far away is recovered under the overall motion deadline. The 750 ms stop test starts on entering the small tolerance and resets on leaving the large one. Both trackers trim along-track error inside tolerance and reserve a 10% stop-speed margin at exit.
+**24.3 Chaining.** `startVelocity` defaults to measured mean wheel speed in the commanded direction. Speeds are unsigned in/s and the profile caps both ends to what is reachable. A moving exit returns `PASSED`, skips settling and retains the last command (until [section 30](#30-motion-control-and-comparisons-finished): 50 ms, if nothing follows). Cancellation, stall, timeout and stopped exits still brake. The maker passes the requested exit to the adjacent arc or path, rejecting a gap, reversal, conflicting entry or missing successor. Tests check command voltage at the handoff and that the second segment settles. For time-scaled tracking, a push that leaves the target far away is recovered under the overall motion deadline. The 750 ms stop test starts on entering the small tolerance and resets on leaving the large one. Both trackers trim along-track error inside tolerance and reserve a 10% stop-speed margin at exit.
 
 The two halves use S5 with the midpoint (0, −5) inserted between (−10, −20) and (10, 10). Compare `split: 2` with `endVelocity` 0 and 20. Both comparisons passed 19.3.
 
@@ -1476,7 +1476,7 @@ Mean control error rose by 0.069 in clean and 0.127 in shoved. The shoved upper 
 
 **24.4 Drive identification.** A centered five-sample slope on the logged timestamps replaces the smoothed gradient. Nonnegative least squares refits the free coefficients on each candidate face. Calibrate reports residual-based standard errors for identifiable free coefficients and one-step velocity RMSE on the last fifth of usable timestamps per log. Both sides share the cut, with derivative windows kept clear and no predictions across missing rows. The exported fit uses all usable rows. The independent noisy sinusoid in `tests/test_phase24.py` recovered kA 0.0180 and kV 0.1400 (both exact at export precision), with standard errors 0.00000577 and 0.0000220 and held-out RMSE 0.01854 in/s.
 
-**24.5 LTV tracker.** `ltv: true` selects a finite-horizon unicycle regulator. A backward Riccati pass builds six gains per sample before tracking, using the same feedforward, corrections for slip and yaw, timing and settle as b̄-RAMSETE. RAMSETE remains the default. Clean removes the S5 shove. The two blocks replace it with a 50 N push in −x for one second starting at 0.5 or 3.0 s. Every comparison passed 19.3. All 800 motions settled without a moving exit.
+**24.5 LTV tracker.** `ltv: true` selects a finite-horizon unicycle regulator. A backward Riccati pass builds six gains per sample before tracking, using the same feedforward, corrections for slip and yaw, timing and settle as b̄-RAMSETE. RAMSETE remained the default until [section 30](#30-motion-control-and-comparisons-finished). Clean removes the S5 shove. The two blocks replace it with a 50 N push in −x for one second starting at 0.5 or 3.0 s. Every comparison passed 19.3. All 800 motions settled without a moving exit.
 
 | Case | Success, RAMSETE → LTV | Time (s) | Mean final error (in) | Mean control error (in) |
 |---|---|---|---|---|
@@ -2150,3 +2150,108 @@ All three still regress by the rules: each on energy, the first two on time, and
 - One browser test in 25 failed here, and CI's second try had hidden it. On the Calibrate page, the answer about the session picked before could come after the one about the session picked now, and stayed on show under its name. A session's, a program folder's and the quick fit's routine's answers are shown only if nothing was asked since, and logs collected into a session picked before don't replace the runs on show.
 - CI's Windows tests ended 3 s under their 25 minutes on a slow runner, and the browser job 6 s under its 30. They have 40 and 45. The physics step takes the time it did before these phases.
 - Found on the way: on Windows, a LemLib download cut short (the maker cancels a simulation when the route changes again) left git's read-only files behind, and no later build could clear them. They're deleted now.
+
+## 30. Motion control and comparisons finished
+
+**2026-12-23.** What the review in section 29 left open of the motions vexsim runs and exports (18.1, 19.4, 24.1 and 24.5) and of its benchmarks and comparisons (19.3, 19.6 and 20.3).
+
+### The exported motions
+
+**What they plan,** in the C++, Python and TypeScript planners alike.
+- *Points that nearly coincide are one.* A first point 0.1 in from the robot made a plan of 442 s, so the robot sat still until its timeout, and one closer than that asked for more memory than a Brain has. A point under 0.5 in from the one before is left out (never the last one), and so is one under 1.5 in from where the robot starts. No plan has more than 6,000 states. `vexsim route check` says which points it leaves out.
+- *The plan fits the motors.* The tracker holds each side within a few volts of its motors' back EMF, for the current's sake. The planner didn't know that, so it planned what the tracker then clipped: 20% of the S-curve's steps. `Limits::maxDrop` (5 V) is now a budget of the plan's beside `maxVolts`, and the tracker allows 6.5 V, just under where the motors' own current limit starts, so corrections have some room. Scrub (kT) counts against it only where the path bends. A drive that scrubs hard, all of it traction wheels under 8 kg say, takes 5.2 V just to turn: its plans always have a volt more than friction takes.
+
+**How they track.**
+- *LTV is the default,* for arcs and paths. `ltv: false` picks RAMSETE, and so does giving either of its gains, so a route that sets them keeps the tracker it was tuned for. The maker has a *Tracker* choice.
+- *They measure their slide.* Omni wheels slide before the robot follows its nose round a bend, so it has to face the way the path goes a moment later. How much later is measured in hard bends, from the odometry's sideways speed, and kept for the motions after.
+- *Thrown far off, they come back.* LTV's regulator is worked out for small errors. After a hard shove it could turn the robot right round, or stop where its terms cancelled: 4 of 48 blocked runs never finished. Its turn back towards the path is held to 1.2 rad now.
+
+**How they end.**
+- *Facing the way the plan does,* within 3°. A motion could report `SETTLED` facing as much as 158° off in the runs below, and the next one set off that way. The S-curve benchmark judges position alone, so it never showed. A miss of up to 0.75 in to the side is left; for a larger one the robot turns to the point, drives there and turns back, four times at most.
+- *About the point the robot turns about.* With its weight or its grippy wheels at one end, a robot doesn't turn about its middle, which is what its odometry follows. Turning to a target close by swung the middle round it, or away from it, and the robot went round its target until its time was up. Each motion measures how far off that point is, from how fast the middle goes sideways as the robot turns on the spot, and puts it where the last turn leaves the middle on its target. While it turns it isn't driven harder than its wheels hold it.
+- *A chained motion that nothing follows stops.* After `PASSED` the last voltage stayed on: 24 in of travel in 1.2 s. If neither a motion nor the team's code takes the drive over within 50 ms, it's braked, after a second look 20 ms later.
+- *`IMPOSSIBLE`* is a motion whose voltage budget can't move the robot. It said `CANCELLED`.
+
+**On many paths.** `python examples/scripts/exported_motions.py`: eight paths on four robots, 96 trials a row, with the library before (`0f80030`, RAMSETE) and now (LTV). Every one of them settles.
+
+| | Later than planned | Facing off the path's end, mean (most) | Held back by the tracker's own limits |
+|---|---|---|---|
+| Left alone | 0.27 → 0.07 s | 22.5° (84.7) → 0.3° (1.4) | 19.6 → 2.0% |
+| Shoved half way | 0.48 → 0.31 s | 41.9° (152.6) → 0.5° (1.3) | 20.7 → 5.4% |
+| Shoved as it ends | 1.03 → 1.34 s | 60.2° (157.8) → 1.0° (1.4) | 21.4 → 5.8% |
+| Blocked | 0.87 → 0.98 s | 20.8° (92.1) → 0.7° (1.4) | 44.9 → 24.2% |
+
+The plans take 0.06 s more (2.71 s on average), as they keep to the motors, and the runs left alone 0.14 s less.
+
+**Off balance.** None of the example robots shows the point about turning: their weight is within 0.2 in of their middle. `--off-centre` runs seven that do, with their weight 1.5 to 2.5 in back or ahead, or traction wheels at one end only, 168 trials a row:
+
+| | Settled | Later than planned |
+|---|---|---|
+| Left alone | 133 → 168 | 2.09 → 0.35 s |
+| Shoved half way | 120 → 160 | 3.06 → 0.94 s |
+| Shoved as it ends | 121 → 165 | 3.35 → 2.76 s |
+| Blocked | 133 → 164 | 2.52 → 1.60 s |
+
+A review found this once everything else here was done. Till then this section's settle did worse on them than the one before it (490 of the 672 settled, against 507), since facing the way a plan ends takes one more turn.
+
+**On the S-curve,** 100 seeds, against the exported RAMSETE before (`0f80030`), both on the seeds as they drew then:
+
+| S5 case | Success | Mean time (s) | Mean final error (in) | Mean control error (in) | Energy (J) |
+|---|---|---|---|---|---|
+| Clean | 75 → 76% | 3.875 → 3.329 | 1.408 → 1.403 | 0.152 → 0.329 | 113 → 90 |
+| Shove | 77 → 74% | 3.438 → 3.364 | 1.388 → 1.419 | 0.172 → 0.364 | 91 → 79 |
+| Early block, 0.5–1.5 s | 75 → 79% | 4.178 → 4.572 | 1.384 → 1.414 | 0.159 → 0.156 | 179 → 239 |
+| Late block, 2.2–3.2 s | 76 → 75% | 4.552 → 4.914 | 1.396 → 1.382 | 0.172 → 0.180 | 177 → 235 |
+
+(18's late block starts at 3 s, when these runs are all but over.) Clean and shoved, RAMSETE takes 4.242 and 4.158 s now: it comes in further beside the end, and turns aside and back to put that right. That's why LTV is the default.
+
+What the rules of 19.3 say against it, B being the motions now: control error is up by 0.18 in clean and 0.19 in shoved, over the 0.15 in allowed, though within the 0.5 in they settle in. It's the S-curve's last bend: on the eight paths above it's the same as before (0.18 against 0.19 in). A blocked run takes 0.4 s and a third more energy, for ending the way it should face. And 24.1's "under 1% of S5's ticks saturate" isn't met: 2.4–2.6%, all of it corrections after the launch and the shove.
+
+On other drives, clean and then shoved:
+
+| | Seeds | Mean time (s) | Success |
+|---|---|---|---|
+| `full_omni_6m`, by its drive's encoders | 100 | 3.685 → 3.319, 3.685 → 3.321 | 76 → 73%, 47 → 63% |
+| `traction_6m` | 50 | 3.205 → 2.869, 3.203 → 2.869 | 78 → 78%, 78 → 78% |
+| `override_tank_55w` | 50 | 4.549 → 4.625, 4.549 → 4.617 | 78 → 84%, 78 → 82% |
+
+Every run settles with a drive model that's wrong, too: kV 10% off either way, no kS, kA by half or 1.6 times, no kT or 1.8 times it, or kP by half, 24 runs each on three robots. So does every run with uncalibrated sensors.
+
+### The library in a team's project
+
+- *An old copy is found before it breaks a build.* A route could be exported, without a word, into a project whose copy of the library lacks an option it uses, and then not compile. The library has a version now, and the files an export writes end with a stamp. A route that needs what the project's copy lacks is left out, with which option of which step it is. `--update-library`, or a box in the maker's dialog, brings a copy up to date if nobody has changed it. A copy the team has changed is never touched, and an export writes all of its files or none.
+- *A timeout too short to settle in is said,* with the plan's time and what it would take.
+- *It couldn't be built for a robot.* `PROS_ERR_F` is in `pros/error.h`, which only vexsim's own headers brought in, so from its first version (13.4, October) the library built in the simulator and failed in a PROS project: any exported route with an arc or a smooth path would have. It includes the header now. Checked by compiling the library, a call with every option, and the logger with the PROS toolchain (GCC 14.3.1) against PROS 4.2.2's and LemLib 0.5.6's headers. No test does that yet.
+
+### The Python motions
+
+The last correction steered at the target itself until 0.35 in from it, though 0.5 in is enough. So near, the direction to a point swings with every tenth of an inch, so the robot turned on the spot until its 0.75 s ran out. It turns now only until driving straight on would end well inside (`aim` in arrival.py), about the point the robot really turns about, as above, and gets what friction takes on top of its PIDs, without which it passed the target 0.6 in to the side.
+
+A motion gives up once the robot hasn't come nearer for 0.75 s, not counting time in which it's carried off. Pure pursuit goes for its end itself once it's past it, which it used to go round for ever, and turns round for a point straight behind it, from which it used to drive off.
+
+`python examples/scripts/python_motions.py`: eight motions to twenty targets each, on four robots, and with `--off-centre` on the seven above. How many settled, before (`0f80030`) and now:
+
+| | Undisturbed | Shoved after a second |
+|---|---|---|
+| The four robots, of 640 | 430 → 640 | 224 → 622 |
+| Off balance, of 1,120 | 621 → 1,120 | 304 → 1,114 |
+
+`bench compare` finds no regression in any of their scenarios, and `tour.py` settles all eight of its motions. A `follow` still ends facing where its last correction left it, about 20° off its path on average (34–39° before): turn to a heading after it if that matters.
+
+### Benchmarks and comparisons
+
+**A trial that fails doesn't take the others with it.** One exception threw the whole benchmark away, so "no new crashes" (19.3) could never see one. A trial that crashes is a row now, with its error, where it started and no numbers, and it counts as no success. The command, the report and the page say how many did, which and why, with the line of the scenario's own Python it came from or the robot code's last words. The command exits with 1. A trial that takes its process down is told from the ones that ran beside it, which run again. A benchmark whose every trial crashes, or whose project doesn't build, fails and says why. Ctrl+C stops one once the trials under way are done, and says nothing was written: it took 23 s and ended in a traceback. Sweeps do the same.
+
+**A seed is the same trial, whatever else is varied.** The start, the battery and each parameter came from one random stream in turn, so one more entry under `randomize` changed every seed's start. Each has a stream of its own now. Every seed draws anew for that, once, and results from before don't pair with new ones.
+
+**`vexsim bench compare`** paired trials by seed and asked nothing. Now:
+- *It checks the pairs.* Another task, or a seed that isn't the same trial on both sides, is refused with why. Another robot, rule set, noise, field, disturbance, battery or time limit is compared, and said. `bench.json` records what that needs, with a digest of the robot and the field, so a file changed between two benchmarks isn't taken for the same one.
+- *A grid's intervals are honest.* A robot × run grid's trials share robots and runs, and taken as independent their intervals were up to four times too narrow. Each is now worked out from the spread between the robots, between the runs, and from both at once, and the widest is given (bench/stats.py). In simulations of grids from 2 × 3 to 20 × 5 they held the truth 94–99% of the time for a mean difference and 91–99% for a success rate, where the old ones held it as little as 27%. Very lopsided numbers or grids can fall under 90%. A list of seeds compares as before, to the last digit.
+- *Control error is judged* (19.3), where the two sides localize alike: up 0.15 in at most, and 0.15 in better counts as an improvement, which localization noise can hide in the true error. It's measured from where the robot believed it started, for a drive's or a turn's target is relative to that: a drive's read 0.72 in where the controller had left 0.19.
+- *It says when it can't tell.* A rule that fails because its interval is wide, not because B is clearly worse, says there are too few trials.
+
+**CPU budgets** (20.3) compare a setting only if every seed it was asked for gave a result. One that finished 1 seed of 5, its easiest, was called the cheapest, the best in budget and on the front.
+
+**Smaller:** the charts draw every combination, eight to a panel (they stopped at eight without a word). `derated_s` counts within the trial only. `--seeds` is said to be ignored when a scenario has a grid. There's one p95, numpy's. `awp_thresholds_met` is a helper for a team's own scripts, and `wall_contacts` has counted only the walls since section 29: the documents say so. On Windows, a scenario whose robot or field is on another drive than the project can be shown and run from the page, which only said that the drives differ.
+
+**The S-curve is published again** ([report](docs/benchmarks/s_curve_100/report.html), 700 trials) on the new draws, with the two trackers side by side. On tracking wheels, LTV succeeds on 76% of the seeds in 3.35 s and RAMSETE on 77% in 4.19 s, and LTV on 65% on the drive's encoders. The scenario's controllers are named for what tracks them, so what was `RAMSETE` is `LTV`, and `RAMSETE` is one of its own.
