@@ -31,7 +31,7 @@ overrides:
   sensor.rotation.diameter_bias: -0.01
   sensor.rotation.yaw_error_deg: 1
   sensor.rotation.scrub_bias: -0.008
-  sensor.rotation.liftoff_over_elements: "on"
+  sensor.rotation.liftoff_over_elements: on
   sensor.rotation.liftoff_duration_s: 0.05
   sensor.imu.scale_error_mean: -0.008
   sensor.imu.scale_temp_per_c: -0.0001

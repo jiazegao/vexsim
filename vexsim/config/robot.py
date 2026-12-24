@@ -21,6 +21,7 @@ from pydantic import (
     FiniteFloat,
     StrictBool,
     StrictInt,
+    field_validator,
     model_validator,
 )
 
@@ -499,6 +500,14 @@ class RobotConfig(_Model):
     sensors: tuple[SensorConfig, ...] = ()
     # Dotted model-parameter overrides, e.g. "wheel.omni.lateral_mu" (docs/models.md).
     overrides: dict[OverrideKey, bool | int | float | str] = Field(default_factory=dict)
+
+    @field_validator("overrides")
+    @classmethod
+    def _on_and_off_are_words(cls, overrides: dict) -> dict:
+        # Imported here: vexsim.physics.params imports vexsim.config
+        from vexsim.physics.params import as_word
+
+        return {key: as_word(key, value) for key, value in overrides.items()}
 
     @property
     def drive_w(self) -> float:

@@ -58,6 +58,16 @@ def choice_fields(group: str) -> dict[str, tuple[str, ...]]:
     return dict(getattr(PARAM_GROUPS[group], "choices", {}))
 
 
+def as_word(key: str, value: Any) -> Any:
+    """An override's value as a file gives it, but for a setting that's ``on`` or ``off``
+    (``sensor.rotation.liftoff_over_elements``), where YAML reads either word as true or false
+    unless it's in quotes: the word."""
+    group, _, name = key.rpartition(".")
+    words = getattr(PARAM_GROUPS.get(group), "choices", {}).get(name, ())
+    word = ("off", "on")[value] if isinstance(value, bool) else value
+    return word if word in words else value
+
+
 def is_whole(key: str) -> bool:
     """Whether the setting a dotted key names is a whole number (``motor.command_latency_ms``)."""
     group, _, name = key.rpartition(".")

@@ -351,7 +351,7 @@ Odometry offsets are measured from the footprint center: a vertical wheel by its
 | `wheel.mecanum` | `grip_mu` 0.8, `slip_velocity_m_s` 0.03, `roller_mu` 0.15, `roller_velocity_m_s` 0.02, `rolling_resistance` 0.12, `rolling_velocity_m_s` 0.02, `mass_kg` 0.15 |
 | `field` | `wall_restitution` 0.2, `wall_friction` 0.3 |
 | `sensor.motor` | `period_ms` 10, `latency_ms` 5, `counts_per_core_rev` 50, `velocity_noise` 0.005 |
-| `sensor.rotation` | `period_ms` 10, `latency_ms` 5, `resolution_deg` 0.088, `noise_deg` 0.02, `diameter_bias` 0, `diameter_error` 0.005, `yaw_error_deg` 0, `scrub_bias` 0, `liftoff_over_elements` `"off"`, `offset_error_in` 0.05, `scrub` 0.01, `liftoff_rate_hz` 0, `liftoff_duration_s` 0.05 |
+| `sensor.rotation` | `period_ms` 10, `latency_ms` 5, `resolution_deg` 0.088, `noise_deg` 0.02, `diameter_bias` 0, `diameter_error` 0.005, `yaw_error_deg` 0, `scrub_bias` 0, `liftoff_over_elements` `off` (or `on`), `offset_error_in` 0.05, `scrub` 0.01, `liftoff_rate_hz` 0, `liftoff_duration_s` 0.05 |
 | `sensor.imu` | `period_ms` 10, `latency_ms` 5, `calibration_s` 2, `raw_bias_deg_s` 0.3, `rate_noise_deg_s` 0.05, `bias_walk_deg_s` 0.0005, `scale_error_mean` 0, `scale_error` 0.005, `scale_temp_per_c` 0, `heading_noise_deg` 0.01 |
 | `sensor.distance` | `period_ms` 33, `latency_ms` 10, `min_range_mm` 20, `max_range_mm` 2000, `short_noise_mm` 7.5, `long_noise_fraction` 0.025, `scale_error` 0, `offset_error_in` 0 |
 | `sensor.gps` | `period_ms` 20, `latency_ms` 20, `position_noise_m` 0.005, `range_noise` 0.004, `heading_noise_deg` 0.3, `min_range_m` 0.3, `max_range_m` 4, `near_range_m` 0, `speed_noise` 0, `turn_noise` 0, `gyro_noise_deg_s` 0.1, `error_growth_m_s` 0.05 |
