@@ -116,7 +116,7 @@ test("benchmarks a scenario, then plays its worst case back on the field", async
   // vexsim's own motions are robot code, one combination each whatever the localizers: 2 more
   await page.getByTestId("bench-seeds").fill("2");
   await expect(scenario).toContainText("8 trials");
-  for (const native of ["RAMSETE", "RAMSETE on drive encoders"]) await scenario.getByLabel(native, { exact: true }).uncheck();
+  for (const native of ["LTV", "LTV on drive encoders", "RAMSETE"]) await scenario.getByLabel(native, { exact: true }).uncheck();
   await expect(scenario).toContainText("4 trials");
   await page.getByTestId("bench-run").click();
 

@@ -144,7 +144,7 @@ test("the Bench page: a benchmark run here, what it assumed and how its trials e
   await page.getByTestId("bench-scenario").selectOption("examples/scenarios/s_curve.yaml");
   const scenario = page.getByTestId("scenario-info");
   await scenario.getByLabel("drive encoders + IMU").uncheck();
-  for (const name of ["RAMSETE", "RAMSETE on drive encoders", "textbook RAMSETE (Python)"]) await scenario.getByLabel(name, { exact: true }).uncheck();
+  for (const name of ["LTV", "LTV on drive encoders", "RAMSETE", "textbook RAMSETE (Python)"]) await scenario.getByLabel(name, { exact: true }).uncheck();
   await page.getByTestId("bench-seeds").fill("2");
   await scenario.getByLabel("Keep the worst cases").uncheck();
   await page.getByTestId("bench-run").click();

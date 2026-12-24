@@ -697,10 +697,11 @@ def test_the_server_benchmarks_a_scenario_and_keeps_it(client):
     scenario = "examples/scenarios/s_curve.yaml"
     info = ScenarioInfo.model_validate(client.get(f"/api/bench/scenario?path={scenario}").json())
     assert info.localizers == ["tracking wheels + IMU", "drive encoders + IMU"]
-    names = ["pure pursuit", "RAMSETE", "RAMSETE on drive encoders", "textbook RAMSETE (Python)"]
+    exported = ["LTV", "LTV on drive encoders", "RAMSETE"]
+    names = ["pure pursuit", *exported, "textbook RAMSETE (Python)"]
     assert [c.name for c in info.controllers] == names
     # vexsim's own motions are robot code: one combination each, however many localizers
-    assert [c.native for c in info.controllers] == [False, True, True, False]
+    assert [c.name for c in info.controllers if c.native] == exported
     assert "→" in info.task and info.disturbances == ["push (0, 25) N for 0.3 s at 1.2 s"]
 
     request = {"kind": "bench", "scenario": scenario, "seeds": 2, "workers": 1}
