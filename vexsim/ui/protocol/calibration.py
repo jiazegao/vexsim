@@ -111,7 +111,7 @@ class FittedDrive(_Message):
     turned: bool  # whether the log turned the robot: kT is 0 if it didn't
     velocity_rmse: float | None = None
     standard_errors: dict[str, float] = {}
-    arc_fitted: bool = False
+    arc_accel: float | None = None  # in/s^2: how hard a session's arc turned it, sliding
     section: str  # the route's drive: line
 
 

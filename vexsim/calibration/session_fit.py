@@ -1465,10 +1465,10 @@ def drive_model(
     from dataclasses import replace
 
     fitted = feedforward.fit_logs(config, [log for _, log in runs])
-    limit = feedforward.arc_limit(config, [log for run, log in runs if run.test == "arc"])
-    if fitted is not None and limit is not None:
-        return replace(fitted, max_lateral_accel=limit, arc_fitted=True)
-    return fitted
+    arcs = [log for run, log in runs if run.test == "arc"]
+    return (
+        None if fitted is None else replace(fitted, arc_accel=feedforward.arc_accel(config, arcs))
+    )
 
 
 # --- the whole session ------------------------------------------------------------------------

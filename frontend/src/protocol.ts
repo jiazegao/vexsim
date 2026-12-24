@@ -2360,7 +2360,7 @@ export interface FittedDrive {
   turned: boolean;
   velocity_rmse?: number | null;
   standard_errors?: Record<string, number>;
-  arc_fitted?: boolean;
+  arc_accel?: number | null;
   section: string;
 }
 

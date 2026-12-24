@@ -93,6 +93,26 @@ def columns_for(config: RobotConfig) -> list[str]:
     return columns
 
 
+BLOCK_ROWS = 50  # half a second of a log: what a model gets wrong, it gets wrong that long
+
+
+def standard_errors(slope: np.ndarray, miss: np.ndarray, block: np.ndarray) -> np.ndarray:
+    """One standard deviation of each value a least-squares fit found. ``slope``: what each miss
+    changes by with each value; ``miss``: what the fit left; ``block``: which stretch of which log
+    each is from. A log's misses in a row err together (its noise is filtered, and a model that's
+    a little off is off the same way all through a maneuver), so a stretch of them counts as one,
+    and no value is known better than if each stood alone."""
+    n, p = slope.shape
+    inverse = np.linalg.inv(slope.T @ slope)
+    _, which = np.unique(block, return_inverse=True)
+    blocks = int(which.max()) + 1
+    pulls = np.zeros((blocks, p))
+    np.add.at(pulls, which, slope * miss[:, None])
+    alone = inverse * float(miss @ miss) / max(n - p, 1)
+    together = inverse @ (pulls.T @ pulls) @ inverse * blocks / max(blocks - 1, 1)
+    return np.sqrt(np.maximum(np.maximum(np.diag(alone), np.diag(together)), 0.0))
+
+
 @dataclass
 class RobotLog:
     """Columns of floats (NaN where a reading was empty), one row per sample."""
