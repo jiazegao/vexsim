@@ -335,7 +335,15 @@ def write_worst_cases(result: BenchResult, out: Path) -> dict:
     controllers = {c.name: c for c in result.loaded.controllers}
     worst = [(combo, row) for combo in result.combos() if (row := result.worst(*combo))]
     jobs = [
-        (result.loaded, row, loc, controllers[ctrl], result.executables.get(ctrl), out)
+        (
+            result.loaded,
+            row,
+            loc,
+            controllers[ctrl],
+            result.executables.get(ctrl),
+            result.cpu_request,
+            out,
+        )
         for (loc, ctrl), row in worst
     ]
     found: dict[int, TrialResult | str] = {}
@@ -360,7 +368,7 @@ def write_worst_cases(result: BenchResult, out: Path) -> dict:
 def _rerun(args: tuple) -> TrialResult | str:
     """A trial run again, its log written: the trial without its telemetry, or why it stopped.
     Top-level so it pickles for worker processes."""
-    loaded, row, localizer, controller, executable, out = args
+    loaded, row, localizer, controller, executable, cpu, out = args
     try:
         trial = run_trial(
             loaded,
@@ -370,6 +378,7 @@ def _rerun(args: tuple) -> TrialResult | str:
             robot_seed=row.get("robot_seed"),
             record=True,
             executable=executable,
+            cpu=cpu,
         )
     except KeyboardInterrupt:
         raise

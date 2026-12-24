@@ -940,6 +940,26 @@ def test_observing_a_cpp_benchmark_leaves_the_trial_file_identical(tmp_path, in_
     assert [p["trials"] for p in measured.write_cpu(tmp_path)["points"]] == [0, 1]
 
 
+def test_a_charged_trial_that_runs_again_is_charged_again(tmp_path, in_cache):
+    """The log of a benchmark's worst trial was of another run, one without the costs."""
+    from vexsim.bench.report import write_worst_cases
+    from vexsim.bench.runner import run_bench
+
+    path = ROOT / "examples/scenarios/s_curve.yaml"
+
+    def bench(request):
+        with in_cache():
+            return run_bench(path, [0], controllers=["RAMSETE"], workers=1, cpu=request)
+
+    measured = bench({"mode": "measure"})
+    profile = measured.cpu_trials[0]["profile"]
+    slow = [{**task, "slices": [[2000]] * len(task["slices"])} for task in profile["costs"]]
+    charged = bench(cpu.charge({**profile, "costs": slow}))
+    (again,) = write_worst_cases(charged, tmp_path).values()
+    errors = [charged.rows[0]["final_error_in"], measured.rows[0]["final_error_in"]]
+    assert again.row()["final_error_in"] == errors[0] != errors[1]
+
+
 def test_a_sweep_measures_the_runs_that_ask_for_it_and_can_charge_all(
     tmp_path, in_cache, monkeypatch
 ):

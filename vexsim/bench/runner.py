@@ -173,6 +173,7 @@ class BenchResult:
     localizers: list[str]
     controllers: list[str]
     rows: list[dict] = field(default_factory=list)
+    cpu_request: dict | None = None  # (a charged trial that runs again is charged again)
     cpu_trials: list[dict] = field(default_factory=list)
     cpu_summary: dict = field(default_factory=dict)
     cpu_limits: dict = field(default_factory=dict)
@@ -541,6 +542,7 @@ def run_bench(
         assumes["motor.voltage_cap"] = " / ".join(loaded.scenario.assume.voltage_cap)
         assumes.pop("motor_5_5w.voltage_cap", None)
     return BenchResult(
+        cpu_request=cpu,
         cpu_trials=cpu_trials,
         scenario_path=Path(path),
         loaded=loaded,
