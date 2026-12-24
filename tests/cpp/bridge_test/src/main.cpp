@@ -3,6 +3,7 @@
 
 #include "main.h"
 
+#include <atomic>
 #include <cerrno>
 #include <chrono>
 #include <cstdlib>
@@ -297,6 +298,170 @@ static void device_scenarios() {
 	}
 }
 
+// --- CPU accounting (tests/test_cpu.py) -------------------------------------------------------
+
+static void busy_for(double ms) {  // on the wall clock: with the PC to itself, as long on the thread's
+	const auto end = std::chrono::steady_clock::now() + std::chrono::duration<double, std::milli>(ms);
+	while (std::chrono::steady_clock::now() < end) {
+	}
+}
+
+static unsigned long long us() { return pros::micros(); }
+
+void rival_ends();   // rival.cpp
+void run_scripts();  // scripts.cpp
+
+static std::atomic<double> thought_x{0};  // where its odometry has the robot
+
+static void cpu_scenarios() {
+	static pros::Mutex mutex;
+	static std::atomic<unsigned long long> said{0};
+	if (is("cpu_load") || is("cpu_rival")) {
+		rival_ends();
+		vexsim::name_task("control");
+		for (int i = 0; i < (is("cpu_load") ? 100 : 20); ++i) {
+			busy_for(2);
+			pros::delay(10);
+		}
+	} else if (is("cpu_calls")) {  // by turns: a lot of PROS calls, and as many looks at a clock
+		vexsim::name_task("control");
+		volatile long long sink = 0;
+		for (int i = 0; i < 50; ++i) {
+			for (int k = 0; k < 900; ++k) {
+				sink = i % 2 ? std::chrono::steady_clock::now().time_since_epoch().count() : pros::millis();
+			}
+			pros::delay(10);
+		}
+	} else if (is("cpu_marks")) {
+		vexsim::name_task("control");
+		for (int i = 0; i < 20; ++i) {
+			busy_for(1);
+			pros::battery::get_voltage();
+			busy_for(1);
+			pros::c::motor_move_voltage(1, 6000);
+			pros::delay(10);
+		}
+	} else if (is("cpu_yields")) {  // three slices to a period, as a task that lets its equals in has
+		vexsim::name_task("control");
+		for (int i = 0; i < 20; ++i) {
+			for (int k = 0; k < 3; ++k) {
+				busy_for(1);
+				if (k < 2) pros::delay(0);
+			}
+			pros::delay(10);
+		}
+	} else if (is("cpu_priority")) {
+		pros::Task a([] { us(); printf("a\n"); }, "a");
+		pros::Task b([] { us(); printf("b\n"); }, "b");
+		pros::Task low([] { us(); printf("low\n"); }, TASK_PRIORITY_DEFAULT - 1, TASK_STACK_DEPTH_DEFAULT, "low");
+		pros::Task high([] { pros::delay(1); us(); printf("high\n"); }, TASK_PRIORITY_DEFAULT + 1,
+		                TASK_STACK_DEPTH_DEFAULT, "high");
+	} else if (is("cpu_clock")) {
+		vexsim::name_task("control");
+		auto start = us();
+		pros::c::motor_move_voltage(1, 6000);
+		auto end = us();
+		printf("clock %llu %llu\n", start, end);
+		pros::delay(10);
+		printf("wake %u\n", now());
+	} else if (is("cpu_lag")) {  // drives a motor with what the battery reads
+		vexsim::name_task("control");
+		while (true) {
+			const int read = pros::battery::get_voltage();
+			pros::c::motor_move_voltage(1, read);
+			pros::delay(10);
+		}
+	} else if (is("cpu_order")) {  // tasks that tell each other the time
+		pros::Task slow([] {
+			while (true) {
+				const auto at = us(), other = said.load();
+				printf("slow %llu %llu\n", at, other);
+				said = us();
+				pros::delay(10);
+			}
+		}, TASK_PRIORITY_DEFAULT - 1, TASK_STACK_DEPTH_DEFAULT, "slow");
+		pros::Task quick([] {
+			while (true) {
+				const auto at = us(), other = said.load();
+				printf("quick %llu %llu\n", at, other);
+				said = us();
+				pros::delay(1);
+			}
+		}, TASK_PRIORITY_DEFAULT + 1, TASK_STACK_DEPTH_DEFAULT, "quick");
+	} else if (is("cpu_ticks")) {  // each wait begins 0.3 ms into a tick
+		vexsim::name_task("control");
+		pros::delay(10);
+		printf("delay %llu\n", us());
+		pros::Task::notify_take(true, 10);
+		printf("notify %llu\n", us());
+		pros::Task holder([] { mutex.take(); pros::delay(100); }, TASK_PRIORITY_DEFAULT + 1, TASK_STACK_DEPTH_DEFAULT, "holder");
+		mutex.take(10);
+		printf("mutex %llu\n", us());
+		uint32_t last = pros::millis();
+		pros::delay(3);
+		pros::Task::delay_until(&last, 10);
+		printf("until %llu\n", us());
+	} else if (is("cpu_busy")) {  // one that never waits, an equal and one below it
+		pros::Task spins([] { while (pros::millis() < 10) {} printf("spun %llu\n", us()); }, "spins");
+		pros::Task equal([] { while (true) { pros::delay(1); printf("equal %llu\n", us()); } }, "equal");
+		pros::Task below([] { while (true) { pros::delay(1); printf("below %llu\n", us()); } },
+		                 TASK_PRIORITY_DEFAULT - 1, TASK_STACK_DEPTH_DEFAULT, "below");
+	} else if (is("cpu_inherit")) {  // `low` has the mutex `high` wants, and `middle` a lot to do
+		pros::Task low([] {
+			mutex.take();
+			us();
+			mutex.give();
+			printf("low gave %llu\n", us());
+		}, TASK_PRIORITY_DEFAULT - 2, TASK_STACK_DEPTH_DEFAULT, "low");
+		pros::Task middle([] { pros::delay(2); us(); printf("middle %llu\n", us()); }, TASK_PRIORITY_DEFAULT - 1,
+		                  TASK_STACK_DEPTH_DEFAULT, "middle");
+		pros::Task high([] {
+			pros::delay(1);
+			mutex.take();
+			printf("high has it %llu\n", us());
+			mutex.give();
+		}, TASK_PRIORITY_DEFAULT + 1, TASK_STACK_DEPTH_DEFAULT, "high");
+	} else if (is("cpu_status")) {
+		pros::Task watch([] {
+			while (true) {
+				us();
+				printf("status %d %llu\n", pros::competition::get_status(), us());
+				pros::delay(1);
+			}
+		}, "watch");
+	} else if (is("cpu_deleted")) {
+		pros::Task victim([] { pros::delay(100); }, TASK_PRIORITY_DEFAULT - 1, TASK_STACK_DEPTH_DEFAULT, "victim");
+		pros::delay(5);
+		victim.remove();
+		pros::delay(5);
+	} else if (is("cpu_names")) {
+		pros::Task renamed([] {
+			vexsim::name_task("contr\xc3\xb4le \xe6\x8e\xa7\xe5\x88\xb6");  // UTF-8, as this file would be
+			pros::delay(1);
+		});
+		pros::Task unnamed([] { pros::delay(1); });
+		pros::Task again([] { pros::delay(1); });
+		pros::Task old([] { pros::delay(1); }, "r\xe9glage");  // saved as Windows-1252
+		// 33 bytes, of which PROS keeps 32: the last character doesn't fit
+		pros::Task cut([] { pros::delay(1); }, "0123456789012345678901234567890\xc3\xa9");
+	} else if (is("cpu_origin")) {  // one of a higher priority creates a task as this one does
+		pros::Task other([] {
+			pros::delay(1);
+			pros::c::task_create([](void*) {}, nullptr, TASK_PRIORITY_DEFAULT, TASK_STACK_DEPTH_DEFAULT, nullptr);
+		}, TASK_PRIORITY_DEFAULT + 1, TASK_STACK_DEPTH_DEFAULT, "other");
+		pros::Task unnamed([] {});
+	} else if (is("cpu_pose")) {  // autonomous() says where it starts
+		pros::Task odometry([] {
+			while (true) {
+				vexsim::report_pose(thought_x, 0, 90);
+				pros::delay(10);
+			}
+		}, "odometry");
+	} else if (is("cpu_scripts")) {
+		run_scripts();
+	}
+}
+
 void initialize() {
     if (is("rates")) {
         pros::c::imu_set_data_rate(10, 5);
@@ -304,36 +469,9 @@ void initialize() {
         pros::c::gps_set_data_rate(12, 25);
         return;
     }
-    if (is("cpu_load")) {
-        vexsim::name_task("control");
-        for (int i = 0; i < 100; ++i) {
-            auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(2);
-            while (std::chrono::steady_clock::now() < end) {}
-            pros::delay(10);
-        }
-        return;
-    }
-    if (is("cpu_priority")) {
-        pros::Task a([] { printf("a\n"); }, "a");
-        pros::Task b([] { printf("b\n"); }, "b");
-        pros::Task low([] { printf("low\n"); }, TASK_PRIORITY_DEFAULT - 1,
-                       TASK_STACK_DEPTH_DEFAULT, "low");
-        pros::Task high([] { pros::delay(1); printf("high\n"); }, TASK_PRIORITY_DEFAULT + 1,
-                        TASK_STACK_DEPTH_DEFAULT, "high");
-        return;
-    }
-    if (is("cpu_clock")) {
-        vexsim::name_task("control");
-        auto start = pros::micros();
-        pros::c::motor_move_voltage(1, 6000);
-        auto end = pros::micros();
-        std::printf("clock %llu %llu\n", (unsigned long long)start, (unsigned long long)end);
-        pros::delay(10);
-        std::printf("wake %u\n", now());
-        return;
-    }
 	scheduler_scenarios();
 	device_scenarios();
+	cpu_scenarios();
 	if (is("settings")) {
 		vexsim::setting("TEST_MCL", true, {.group = "Localization"});
 		vexsim::setting("TEST_AUTON", "", {.label = "Routine", .choices = {"Left 5 pin", "Right\t5 pin"}});
@@ -402,6 +540,13 @@ static void motion_reports() {
 
 void autonomous() {
 	if (is("motions")) motion_reports();
+	if (is("cpu_pose")) {
+		us();
+		us();  // (with the work it does before)
+		thought_x = 62;
+		vexsim::report_pose(thought_x, 0, 90);
+		pros::delay(100);
+	}
 	if (is("hold")) {
 		// As a library with a motion task of its own leaves things: a task that goes on driving
 		// after autonomous() has returned. Under field control the period lasts its time.

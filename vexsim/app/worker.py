@@ -536,7 +536,7 @@ class Worker:
             return None
         routine = routine_of(sim, self.route)
         if profile := getattr(sim.program, "cpu_report", None):
-            routine["cpu"] = {k: v for k, v in profile.items() if k != "costs_us"}
+            routine["cpu"] = {k: v for k, v in profile.items() if k != "costs"}
             return routine
         ended = any(  # (as cli/running.py's _print_motions tells it)
             period["name"] == "autonomous" and period["perimeter_gap_in"] is not None

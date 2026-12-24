@@ -188,7 +188,7 @@ The [T1–T10 guide](hardware.md#measurements-for-t1t10) covers the supplementar
 
 ### Brain CPU calibration
 
-The generated program includes the optional **CPU** menu item after Drive mode. It keeps the motors stopped. On a V5 Brain, allow about five seconds for seven workloads built with the project's PROS flags. They cover float trigonometry, casts against 40 segments, branchy integer arithmetic, 64 KiB and 1 MiB streaming reads, and 2 × 2 and 3 × 3 matrix multiplication. Each log records microseconds per invocation after warmup.
+The generated program includes the optional **CPU** menu item after Drive mode. It keeps the motors stopped. On a V5 Brain, allow about five seconds for seven workloads built with the project's PROS flags. They cover float trigonometry, casts against 40 segments, branchy integer arithmetic, 64 KiB and 1 MiB streaming reads, and 2 × 2 and 3 × 3 matrix multiplication. Each log records microseconds per invocation after warmup, in the quickest batch of the time each has: PROS's own tasks can only make one slower.
 
 Collect the log with `vexsim calibration collect SESSION --from FOLDER` and pass `--cpu measure --cpu-session SESSION` to `vexsim run`, `bench` or `sweep`. Use the CPU test from the same kernel version as the host. A simulator session exercises the menu and logger but is explicitly excluded from hardware calibration. [CPU reports and replay](cpp.md#measuring-and-replaying-pros-cpu-time) explain the factor and its range.
 

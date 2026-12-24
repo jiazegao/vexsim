@@ -96,11 +96,11 @@ def logging_project(build, tmp_path_factory):
     return Built(project, build(project).executable)
 
 
-def run(built, mode="autonomous", seconds=None, robot_log=False, **env):
+def run(built, mode="autonomous", seconds=None, robot_log=False, cpu=None, **env):
     """Run the program: its console lines, and if asked, the simulator's own robot log
     (``RobotLogger``'s columns), every millisecond of the run."""
     lines, rows = [], []
-    program = CppProgram(built.executable, env={k: str(v) for k, v in env.items()})
+    program = CppProgram(built.executable, env={k: str(v) for k, v in env.items()}, cpu=cpu)
     sim = Simulation(CONFIG, program=program, start=Pose(0, 0, 0), echo=lines.append)
     logger = RobotLogger(sim.robot, sim.sensors)
     if robot_log:
@@ -274,6 +274,43 @@ def test_a_log_still_running_when_the_run_ends_is_saved_then(logging_project, tm
     log = running / "vexsim_0001_left_40.csv"
     assert log.read_bytes() == (stopped / "vexsim_0001_left_40.csv").read_bytes()
     assert lines[-1].endswith("] vexsim_log: saved 101 rows to /usd/vexsim_0001_left_40.csv")
+
+
+def test_a_log_still_running_when_a_charged_run_ends_is_saved_too(logging_project, tmp_path):
+    """Saving it would have taken time (`vexsim run --cpu charge`), and the run had none left: the
+    log was lost without a word."""
+    from vexsim.bridge import cpu
+
+    # a row takes 6 ms of every 10, most of it with the log's lock held
+    costs = [
+        {"name": name, "loop": 1, "slices": slices}
+        for name, slices in (
+            ("vexsim_log", [[6000, 1, 0, 2, 5000]]),
+            ("vexsim_log save", [[0], [20_000, 1, 10_000]]),
+            ("User Autonomous (PROS)", [[2000, 5, 1000], [100]]),
+        )
+    ]
+    charge = cpu.charge(
+        {"costs": costs, "made_from": cpu.built(logging_project.executable), "factor": 25,
+         "band": [15, 35], "source": "test"}
+    )  # fmt: skip
+    # the run ends in the middle of a row, or between two
+    for ms in range(751, 761, 3):
+        sd = tmp_path / str(ms)
+        lines, _ = run(
+            logging_project, seconds=ms / 1000, VEXSIM_SD_DIR=sd, KEEP_GOING=1, cpu=charge
+        )
+        log = RobotLog.read(sd / "vexsim_0001_left_40.csv")
+        assert len(log) >= 70 and log.marks[0][1] == "half way"
+        saved = f"] vexsim_log: saved {len(log)} rows to /usd/vexsim_0001_left_40.csv"
+        assert lines[-1].endswith(saved)
+    # or with the log on its way to the card, after autonomous has ended
+    lines, _ = run(
+        logging_project, mode="match", seconds=1.012, VEXSIM_SD_DIR=tmp_path / "saving",
+        KEEP_GOING=1, cpu=charge,
+    )  # fmt: skip
+    log = RobotLog.read(tmp_path / "saving" / "vexsim_0001_left_40.csv")
+    assert log.marks[-1][1].startswith("mode: ") and "vexsim_log: saved" in lines[-1]
 
 
 def test_a_log_the_code_stops_is_saved_once(logging_project, tmp_path):

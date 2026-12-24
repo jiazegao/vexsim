@@ -1845,10 +1845,24 @@ export interface CpuPoint {
   front: boolean;
   cheapest_near_best: boolean;
   best_in_budget: boolean;
+  utilization_low_pct?: number | null;
+  utilization_high_pct?: number | null;
+  control_low_ms?: number | null;
+  control_high_ms?: number | null;
+  brain_low_ms?: number | null;
+  brain_high_ms?: number | null;
+  within_budget_low?: boolean;
+  within_budget_high?: boolean;
+  best_in_budget_low?: boolean;
+  best_in_budget_high?: boolean;
 }
 
 export interface CpuFront {
+  mode?: string | null;
   source: string;
+  factor?: number | null;
+  band?: number[] | null;
+  changed?: string[];
   points: CpuPoint[];
   advice: string;
   budget: number;
@@ -2087,9 +2101,28 @@ export interface CpuTask {
   brain_high_ms: number;
   brain_p95_ms: number;
   brain_pct: number;
+  work_ms?: number | null;
   response_ms?: number | null;
+  response_low_ms?: number | null;
+  response_high_ms?: number | null;
   reading_age_ms?: number | null;
   overrun?: boolean;
+}
+
+/** What a run's CPU costs are the costs of. */
+export interface CpuSource {
+  program: string;
+  build: string;
+  robot: string;
+  mode?: string | null;
+  settings?: Record<string, string>;
+}
+
+/** A recorded task's costs: how many waits its loop has, and each slice's microseconds on a Brain, then for some of its PROS calls which one it was and how many were gone by then. */
+export interface CpuCosts {
+  name: string;
+  loop: number;
+  slices: number[][];
 }
 
 export interface CpuProfile {
@@ -2102,6 +2135,11 @@ export interface CpuProfile {
   duration_s: number;
   tasks: CpuTask[];
   total_pct: number;
+  total_low_pct?: number | null;
+  total_high_pct?: number | null;
+  made_from?: CpuSource | null;
+  changed?: string[];
+  costs?: CpuCosts[] | null;
   costs_us?: Record<string, number[]> | null;
 }
 

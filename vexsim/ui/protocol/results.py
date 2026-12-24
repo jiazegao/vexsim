@@ -291,10 +291,26 @@ class CpuPoint(_Message):
     front: bool
     cheapest_near_best: bool
     best_in_budget: bool
+    # the same at the least and the most the costs may be (results from before have neither)
+    utilization_low_pct: float | None = None
+    utilization_high_pct: float | None = None
+    control_low_ms: float | None = None
+    control_high_ms: float | None = None
+    brain_low_ms: float | None = None
+    brain_high_ms: float | None = None
+    within_budget_low: bool = False
+    within_budget_high: bool = False
+    best_in_budget_low: bool = False
+    best_in_budget_high: bool = False
 
 
 class CpuFront(_Message):
+    mode: str | None = None  # charge: its trials ran with a recording's costs (results from
+    # before have none)
     source: str
+    factor: float | None = None  # how many times slower than the PC a Brain is taken to be,
+    band: list[float] | None = None  # and the least and the most it may be
+    changed: list[str] = []  # a replay: what isn't as it was when its costs were recorded
     points: list[CpuPoint]
     advice: str
     budget: float
@@ -575,9 +591,31 @@ class CpuTask(_Message):
     brain_high_ms: float
     brain_p95_ms: float
     brain_pct: float
+    work_ms: float | None = None  # what it does each time round its loop (p95, on the Brain)
     response_ms: float | None = None
+    response_low_ms: float | None = None  # at the ends of the profile's band
+    response_high_ms: float | None = None
     reading_age_ms: float | None = None
     overrun: bool = False
+
+
+class CpuSource(_Message):
+    """What a run's CPU costs are the costs of."""
+
+    program: str
+    build: str  # changes with the program's code
+    robot: str
+    mode: str | None = None
+    settings: dict[str, str] = {}  # what the run told the program
+
+
+class CpuCosts(_Message):
+    """A recorded task's costs: how many waits its loop has, and each slice's microseconds on a
+    Brain, then for some of its PROS calls which one it was and how many were gone by then."""
+
+    name: str
+    loop: int
+    slices: list[list[int]]
 
 
 class CpuProfile(_Message):
@@ -590,7 +628,12 @@ class CpuProfile(_Message):
     duration_s: float
     tasks: list[CpuTask]
     total_pct: float
-    costs_us: dict[str, list[int]] | None = None
+    total_low_pct: float | None = None  # (none of the rest in runs recorded before them)
+    total_high_pct: float | None = None
+    made_from: CpuSource | None = None
+    changed: list[str] = []  # a replay: what isn't as it was when its costs were recorded
+    costs: list[CpuCosts] | None = None
+    costs_us: dict[str, list[int]] | None = None  # as runs recorded before `costs` have them
 
 
 class RunMotions(_Message):

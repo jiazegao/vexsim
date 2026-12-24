@@ -831,6 +831,8 @@ def _link(
     link = [tc.cxx, "-o", str(_linked(exe)), *map(str, inputs), "-pthread"]
     if tc.windows:
         link.append("-static")  # no MinGW DLLs needed at run time
+        # the same code makes the same file, by which a CPU cost table knows its build
+        link.append("-Wl,--no-insert-timestamp")
         link.append("-Wl,--wrap=fopen,--wrap=fopen64")  # /usd/ files (runtime/usd.cpp)
     else:
         link.append("-ldl")  # dlsym, for runtime/usd.cpp's fopen

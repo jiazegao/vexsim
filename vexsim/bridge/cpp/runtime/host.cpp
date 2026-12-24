@@ -8,13 +8,17 @@
 //
 // Protocol (text lines): the simulator sends
 //   INIT <spin_calls_per_ms> <busy_timeout_ms>, DEV <port> <kind> [cartridge] ..., GO
-// and the host answers READY. Then, repeatedly:
+// and the host answers READY. To account for the tasks' CPU time (scheduler.cpp), CPU measure or
+// CPU charge comes before that, answered with CPU <protocol's version>, and for a charge the
+// recorded costs: TASK <name>, then its slices' in COST lines. PROFILE asks for what it came to.
+// Then, repeatedly:
 //   [MODE <serial> <phase> <status bits>] [readings: m/i/r/d/c/b lines] RUN <time_us>
 // and the host runs every due task until all are blocked, then answers with
 // commands (M, B, L, I), console text (T), screens (LCD, CTRL), poses (P),
 // drawings (D), field elements (X), the distance sensors the localizer used (U 3=used ...),
 // motions (MOTION start|end ...), settings (SETTING), warnings (E), finished competition
-// functions (F <serial>) and finally W <next wake time in us, or -1>. STOP ends the process:
+// functions (F <serial>; in a replay, BEGAN <serial> for one that has got to its first wait) and
+// finally W <next wake time in us, or -1>. STOP ends the process:
 // the run is over, so what the code asked to run then (vexsim_at_stop) runs first, and what it
 // printed is sent before the process exits. Fatal problems end the process after a BUSY or
 // CRASH line.
@@ -379,13 +383,21 @@ int main() {
 		crash("uncaught C++ exception");
 	});
 
+	std::vector<std::string> readings;  // a replay's, for when its processor gets to their time
 	const Phase* pending_phase = nullptr;
 	std::uint8_t pending_status = 0;
 	std::uint32_t pending_serial = 0;
 	std::string line;
 	while (read_line(line)) {
 		if (line.empty()) continue;
-		if (devices_reading(line.c_str())) continue;
+		if (is_reading(line)) {
+			if (sched_replays()) {
+				readings.push_back(line);
+			} else {
+				devices_reading(line.c_str());
+			}
+			continue;
+		}
 		char word[32] = {0};
 		std::sscanf(line.c_str(), "%31s", word);
 		std::string cmd = word;
@@ -395,6 +407,8 @@ int main() {
 			// Tasks due now become ready before a competition task started now, as when the
 			// PROS daemon notices a mode change after the tick that woke them.
 			sched_wake(now);
+			for (const std::string& reading : readings) devices_reading(reading.c_str());
+			readings.clear();
 			if (pending_phase) {
 				devices_set_competition(pending_status);
 				sched_start_competition_task(phase_function(*pending_phase), pending_phase->task_name,
@@ -426,18 +440,21 @@ int main() {
 			std::sscanf(line.c_str() + 4, "%u %u", &spin, &busy);
 			sched_configure(spin, busy);
 		} else if (cmd == "CPU") {
-            cpu_init(line == "CPU charge");
-        } else if (cmd == "COST") {
-            cpu_cost(line.c_str() + 5);
-        } else if (cmd == "PROFILE") {
-            send(cpu_profile() + "PROFILED\n");
-        } else if (cmd == "GO") {
+			cpu_init(line == "CPU charge");
+		} else if (cmd == "TASK") {
+			cpu_task(line.size() > 5 ? line.c_str() + 5 : "");
+		} else if (cmd == "COST") {
+			cpu_costs(line.c_str() + 4);
+		} else if (cmd == "PROFILE") {
+			send(cpu_profile() + "PROFILED\n");
+		} else if (cmd == "GO") {
 			devices_ready();
 			send(take_reply() + "READY\n");  // with output from global constructors
 		} else if (cmd == "STOP") {
 			// The run is over: what the code asked to run then (vexsim's logger saves a log still
 			// running) runs now, outside any task, and so do the tasks that wakes, until each
 			// waits again. Simulated time doesn't move on, so nothing else runs.
+			sched_stop();
 			const std::vector<void (*)(void)> functions = at_stop();  // (a copy: one may add another)
 			for (void (*run)(void) : functions) run();
 			if (!functions.empty()) sched_run();

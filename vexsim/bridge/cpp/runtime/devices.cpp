@@ -353,7 +353,9 @@ void devices_ready() {
 
 void devices_set_competition(std::uint8_t status) { D().competition = status; }
 
-bool devices_reading(const char* line) {
+bool is_reading(const std::string& line) { return std::strchr("mirdgcb", line[0]) != nullptr; }
+
+void devices_reading(const char* line) {
 	int port = 0;
 	switch (line[0]) {
 		case 'm': {
@@ -362,13 +364,13 @@ bool devices_reading(const char* line) {
 			if (std::sscanf(line + 1, "%d %lf %lf %d %d %lf %lf %lf %d", &port, &deg, &rpm, &ma, &mv, &temp, &torque,
 			                &power, &flags) != 9 ||
 			    port < 1 || port > 21)
-				return true;
+				return;
 			MotorPort& m = D().motor[port];
 			m.raw_deg = deg, m.raw_rpm = rpm, m.cur_ma = ma, m.volt_mv = mv;
 			m.temp = temp, m.torque = torque, m.power = power;
 			m.over_temp = flags & 1, m.over_current = flags & 2;
 			m.read_us = sched_now_us();
-			return true;
+			return;
 		}
 		case 'i': {
 			double rot, gyro;
@@ -379,7 +381,7 @@ bool devices_reading(const char* line) {
 			} else if (std::sscanf(line + 1, "%d %7s", &port, word) == 2 && port >= 1 && port <= 21) {
 				D().imu[port].calibrating = true;
 			}
-			return true;
+			return;
 		}
 		case 'r': {
 			long long cdeg;
@@ -388,7 +390,7 @@ bool devices_reading(const char* line) {
 				D().rotation[port].raw = cdeg;
 				D().rotation[port].vel = static_cast<std::int32_t>(std::lround(vel));
 			}
-			return true;
+			return;
 		}
 		case 'd': {  // d port mm [confidence [size [velocity]]]
 			int mm, confidence = 63, size = 400;
@@ -399,7 +401,7 @@ bool devices_reading(const char* line) {
 				d.mm = mm, d.confidence = confidence, d.velocity = velocity;
 				d.size = mm < 0 ? -1 : size;
 			}
-			return true;
+			return;
 		}
 		case 'g': {
 			double x, y, heading, rotation, error, gyro;
@@ -410,23 +412,23 @@ bool devices_reading(const char* line) {
 				g.have = true, g.x = x, g.y = y, g.heading = heading, g.rotation = rotation;
 				g.error = error, g.gyro = gyro;
 			}
-			return true;
+			return;
 		}
 		case 'c': {
 			Controller& c = D().controller;
 			unsigned buttons;
 			std::sscanf(line + 1, "%d %d %d %d %u", &c.analog[0], &c.analog[1], &c.analog[2], &c.analog[3], &buttons);
 			c.buttons = buttons;
-			return true;
+			return;
 		}
 		case 'b': {
 			double pct;
 			std::sscanf(line + 1, "%d %d %lf", &D().battery_mv, &D().battery_ma, &pct);
 			D().battery_pct = pct;
-			return true;
+			return;
 		}
 		default:
-			return false;
+			return;
 	}
 }
 
