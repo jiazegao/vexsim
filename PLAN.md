@@ -1,6 +1,6 @@
 # VEX V5 Mechanics Simulator — Plan
 
-**Status:** v1.3, updated 2026-12-23. The [calibration and selector follow-up](#28-calibration-sweep-and-selector-reliability) closes the six-bar test failures and the simulated sweep discrepancy. Phases 1–19 and 25–31 are done, with the exceptions listed under 25. The [motion-control backlog](#20-motion-control-the-way-the-research-measures-it-phases-1824) has software and simulation checks through Phase 24. [Section 29](#29-one-meaning-of-success-and-phases-1825-made-ready-to-commit) judges every controller's trials alike, and [section 30](#30-motion-control-and-comparisons-finished) finishes motion control and comparisons, with 24.1's saturation mark still unmet (2.5% of the S-curve's steps, for under 1%). The Phase 22 results qualify the square’s directional error. Physical measurements remain open, including the V5 Brain reference (20.2 and T9) and the field survey (T10). Phase 24 passed its simulation checks. The LTV timing is an uncalibrated estimate. Phase 30 is the team's six-bar program in the tuning tools ([section 26](#26-the-teams-six-bar-program-in-the-tuning-tools-phase-30)). Phase 31, the game's field as it is and what FBLib's MCL does on it ([section 27](#27-the-games-field-as-it-is-and-what-mcl-does-on-it-phase-31)), is done: FBLib's pull requests #5 and #6 were merged on 12/10, and the examples were cut down to team 1239E's six-bar on FBLib (31.7).
+**Status:** v1.3, updated 2026-12-24. The [calibration and selector follow-up](#28-calibration-sweep-and-selector-reliability) closes the six-bar test failures and the simulated sweep discrepancy. Phases 1–19 and 25–31 are done, with the exceptions listed under 25. The [motion-control backlog](#20-motion-control-the-way-the-research-measures-it-phases-1824) has software and simulation checks through Phase 24. [Section 29](#29-one-meaning-of-success-and-phases-1825-made-ready-to-commit) judges every controller's trials alike, and [section 30](#30-motion-control-and-comparisons-finished) finishes motion control and comparisons, with 24.1's saturation mark still unmet (2.5% of the S-curve's steps, for under 1%). [Section 31](#31-what-section-30-left-open) has the Python motions end facing the way they should, and [section 32](#32-cpu-time-that-can-be-trusted) makes measured and charged CPU time hold up. The Phase 22 results qualify the square’s directional error. Physical measurements remain open, including the V5 Brain reference (20.2 and T9) and the field survey (T10). Phase 24 passed its simulation checks. The LTV timing is an uncalibrated estimate. Phase 30 is the team's six-bar program in the tuning tools ([section 26](#26-the-teams-six-bar-program-in-the-tuning-tools-phase-30)). Phase 31, the game's field as it is and what FBLib's MCL does on it ([section 27](#27-the-games-field-as-it-is-and-what-mcl-does-on-it-phase-31)), is done: FBLib's pull requests #5 and #6 were merged on 12/10, and the examples were cut down to team 1239E's six-bar on FBLib (31.7).
 
 **v1.1:** Phase 7 runs robot code in a separate host process over pipes instead of a DLL loaded with `ctypes`, and compiles with g++ directly instead of CMake and Ninja. Sections 0, 2, 3 and 7 are updated.
 
@@ -1211,7 +1211,7 @@ Before Phase 20, simulated time stood still during robot code execution, except 
 
 ### Phase 20 implementation and checks (2026-12-20)
 
-**20.1 and 20.4.** CPU accounting is off by default. [Measurement and replay](docs/cpp.md#measuring-and-replaying-pros-cpu-time) cover task names, clock behavior and file formats. Measurement times each dispatched slice on the executing thread (`QueryThreadCycleTime` on Windows). The CLI, run JSON and the app's Brain CPU table report task periods, costs, utilization and PROS call rates. For benchmarks and sweeps, `cpu_trials.csv` holds per-task results keyed by run, setting and seed. This keeps `trials.csv` byte-identical with profiling on and off. `cpu.json` retains the detailed profiles and cost tables.
+**20.1 and 20.4.** CPU accounting is off by default. [Measurement and replay](docs/cpp.md#measuring-and-replaying-pros-cpu-time) cover task names, clock behavior and file formats. Measurement times each dispatched slice on the executing thread (`QueryThreadCycleTime` on Windows). The CLI, run JSON and the app's Brain CPU table report task periods, costs, utilization and PROS call rates. For benchmarks and sweeps, `cpu_trials.csv` holds per-task results keyed by run, setting and seed. This keeps `trials.csv` byte-identical with profiling on and off. `cpu.json` retains the detailed profiles and cost tables. *[Section 32](#32-cpu-time-that-can-be-trusted) has since redone the clock's scale, the replay below and the response estimate of 20.3. Times measured on a busy PC before it may be too long, and cost tables from before it are refused.*
 
 `--cpu charge --cpu-costs FILE` replays recorded Brain microseconds by task ID and dispatch order. The scheduler accounts for priority and 1 ms round robin among equals. Delays and motor writes take effect at slice completion. The first clock read sees dispatch, later reads see completion. Whole-slice replay approximates the ordering of operations within a slice and flags higher-priority interruptions.
 
@@ -2255,3 +2255,94 @@ A motion gives up once the robot hasn't come nearer for 0.75 s, not counting tim
 **Smaller:** the charts draw every combination, eight to a panel (they stopped at eight without a word). `derated_s` counts within the trial only. `--seeds` is said to be ignored when a scenario has a grid. There's one p95, numpy's. `awp_thresholds_met` is a helper for a team's own scripts, and `wall_contacts` has counted only the walls since section 29: the documents say so. On Windows, a scenario whose robot or field is on another drive than the project can be shown and run from the page, which only said that the drives differ.
 
 **The S-curve is published again** ([report](docs/benchmarks/s_curve_100/report.html), 700 trials) on the new draws, with the two trackers side by side. On tracking wheels, LTV succeeds on 76% of the seeds in 3.35 s and RAMSETE on 77% in 4.19 s, and LTV on 65% on the drive's encoders. The scenario's controllers are named for what tracks them, so what was `RAMSETE` is `LTV`, and `RAMSETE` is one of its own.
+
+## 31. What section 30 left open
+
+**2026-12-24.** Seven things found while doing section 30, each fixed with a test that fails on the code before.
+
+### The Python motions end facing the way they should
+
+`follow` settled about 20° off the way its path ends, `drive` about 55° off after a shove, and `move_to_pose` couldn't put a miss to the side right: over 1.5 in, it waited its timeout out. They share the exported motions' settle now (`Arrival.approach`). A miss of up to 0.75 in to the side is left; for a larger one the robot turns to the target, drives there and turns back, four times at most. The point it turns about goes to where that last turn leaves the robot on its target. The turns are held to 3.5 rad/s and damped: faster ones slid robots with their grip at one end past the heading, and round again.
+
+`python examples/scripts/python_motions.py`, before (`0e7aecf`) and now:
+
+| | Settled | Facing off, mean (the motions with a heading to end at) | Time, mean |
+|---|---|---|---|
+| Four robots, of 720 | 714 → 720 | 18.5 → 1.1° | 1.86 → 2.01 s |
+| ...shoved after a second | 684 → 718 | 47.4 → 1.3° | 2.47 → 2.82 s |
+| Off balance, of 1,260 | 1,177 → 1,233 | 23.7 → 2.2° | 2.11 → 2.44 s |
+| ...shoved | 1,172 → 1,220 | 44.7 → 3.1° | 2.55 → 3.23 s |
+
+In the LemLib comparison the Python boomerang succeeds on 95% of the seeds (63% before), in 2.88 s (3.39).
+
+A review of it found five more, all fixed:
+- A path whose last point is given twice had the robot turn right round. Points under 0.5 in apart are one now, as the exported planners have it.
+- A robot that slid up to its target was taken for one that turns about a point 8 in off its middle, and `move_to_pose` ran up to 15 in past (14 of 150 trials of the pose scenarios). It waits until the robot has slowed to 10 in/s now, and overshoots no more than it did before.
+- With a tolerance of the team's own, a motion left more than it had to meet, and timed out.
+- With a low voltage limit it hadn't the volts to turn back.
+- Leaned on by another robot all the while, it can't be at its target and face the way it should. Its tries used up, it goes for the point alone, and ends in `TIMEOUT`.
+
+**Still so:** on a robot whose only grippy wheels are at the front, `move_to_pose` spins out on the way in, as it did (17 of the 27 runs that didn't settle off balance). With the weight far back it can use up its four tries.
+
+### The rest
+
+**A route runs after a project's first export.** The export makes `auton.hpp`, and a project with routines ran a route only where `autonomous()` calls one. A route build looks now, in the compiled files, for whether it may: whether anything but another routine or `opcontrol()` calls one or has it in a table. Where nothing does yet, the route runs in place of `autonomous()`, as it did before the export. A route's step can call a routine of the project's, too, which was refused as one no file defines.
+
+**`bench compare` judges the heading,** where the task has one: up 0.5° at most on average (the interval's top), and 1° at the 95th percentile. The research has no rule for it. Half a degree is 0.2 in after the next 24 in, and 20 seeds resolve it between two versions of a controller.
+
+**Smaller:** a sweep's variation with no result in a trial that another has one in isn't ranked. A benchmark's worst cases are run again in worker processes, so one that kills its process costs only itself. `vexsim route convert` keeps the auton file's line endings.
+
+**The S-curve is published again** (700 trials): the exported motions' rows are the same, and the Python ones take longer for facing the path's end (pure pursuit 4.34 → 4.60 s).
+
+## 32. CPU time that can be trusted
+
+**2026-12-24.** What was left open of phase 20: how long robot code takes on this computer, what that is on a Brain, and runs that take that long ([docs/cpp.md](docs/cpp.md#measuring-and-replaying-pros-cpu-time)). With accounting off nothing changed: seven programs' runs (FBLib's and LemLib's among them) are the same to the byte.
+
+### Measuring
+
+**A busy computer doesn't stretch the clock.** Windows counts a thread's cycles and doesn't say how long one is. The robot host found that out against the wall's clock, once, over 4 ms, and whatever else had the processor in them went into every number of the run. It times 41 stretches of 0.1 ms now and takes one of the shortest. One piece of work, over 40 starts of the program (least, median and most):
+
+| | Computer at rest | Every processor busy |
+|---|---|---|
+| Before | 0.108 / 0.125 / 0.157 ms | 0.433 / 0.464 / **8.423** ms |
+| Now | 0.107 / 0.108 / 0.124 ms | 0.116 / 0.158 / 0.474 ms |
+
+What's left is real: beside a thread that never pauses, a core gives another as little as a quarter of its speed. Trials that measure run on half the processors, where MCL reads 0.26 ms an update against 0.19 with the computer to itself.
+
+**What counts.** The slices of a loop that waits several times are added up before its response is worked out: three of them in 10 ms counted as one, which made the response 5 ms where it's 14. Looking at the clock is left out, tasks that were deleted are in, and a task's name comes through whole. Skills with 2,048 particles takes no longer measured than not (14.50 s against 14.73).
+
+### Charging
+
+**A simulated processor does the work,** by PROS 4.2.3's own rules. The code still runs at once, but only up to its next PROS call: what it had taken by then is spent first. A slice's cost came at its end before, all in one.
+
+| | Before | Now |
+|---|---|---|
+| A slow task starts; a quick one has said it's 2.6 ms | reads 0.2 ms | the clock never runs back |
+| A motor told what a sensor reads, after 5 ms of work | follows the reading of that moment | follows the one from 5 ms before |
+| `delay(10)` at 2.3 ms | ends at 12.3 | at 12.0, on a tick |
+| A task waits for a mutex that one of low priority has, and one between them has 8 ms to do | has it at 10.5 ms | at 2.0 |
+| The match changes to disabled at 5 ms | seen at 4.2 | at 5.3 |
+| The run ends with a log still going | lost, without a word | saved |
+
+`tests/kernel_model.py` is a model of the kernel's scheduler, written from its source. 5,000 random programs (227,000 PROS calls by up to seven tasks, with mutexes, notifications and changes of priority) go call by call as it says.
+
+**A recording says what it's of:** the program and its build, the robot, the mode and the settings. Another program's is refused before anything runs, and what else has changed is said. Tasks are matched by name, not by the order they start in. Recordings from before are refused: they don't say which program they're of, and their clock may have been wrong.
+
+### What it comes to
+
+**The range goes with the numbers.** Until a Brain is measured its speed is a guess, 15 to 35 times slower than this computer. Reports have every Brain time and response at both ends, and a sweep says at which a setting is the best in budget. `--cpu-factor` replays a recording at another.
+
+**Responses** allow for turns: a task of the same priority has a 1 ms tick for each of the control loop's, where MCL's whole update counted before. In 1,600 random sets of tasks none took longer than the estimate, in any order. The Skills sweep of 20.3 again (seeds 0–4, five workers):
+
+| Particles | Mean MCL cost, 25× (15–35×), Brain ms | Mean total CPU | Control response, 25× (15–35×), ms | p95 final localization error (in) |
+|---:|---:|---:|---:|---:|
+| 256 | 1.23 (0.74–1.72) | 8.0% | 1.84 (1.50–3.17) | 2.374 |
+| 512 | 2.05 (1.23–2.87) | 10.5% | 1.76 (1.45–3.06) | 4.267 |
+| 1,024 | 3.51 (2.10–4.91) | 15.4% | 1.76 (1.46–3.07) | 3.718 |
+| 2,048 | 6.59 (3.96–9.23) | 25.8% | 1.79 (1.48–3.11) | 3.411 |
+
+256 particles is the cheapest of them and the most accurate, so it's the best in budget at 15× and 25×. At 35× none is: the control loop's response is over 2 ms. MCL can only hold it up by a tick or two, whatever it costs, so fewer particles don't help there. A higher priority for the control task does: 0.2 ms at 35×, by the same estimate.
+
+**Smaller:** a loop of `delay(0)` that waits for a time to come gets there now, as a loop of any other PROS call does. Time stood still for it, charged or not, and the run never ended. `bench.json` says what CPU time its trials were charged, and `bench compare` says where two benchmarks differ in it.
+
+**Still open.** A real Brain's seven timings (20.2). Between two PROS calls the code runs at the moment of the first, so what it leaves in a plain variable can be read too soon. PROS's own tasks take no time, and a PROS call costs what vexsim's stand-in for it does.
