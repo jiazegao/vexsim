@@ -510,7 +510,7 @@ Here the six-bar program's moves into a goal (step 5, to (47, 23)) time out 8.6 
 
 `result.json` has everything, `trials.csv` a row per trial and `steps.csv` a row per step of every trial. `--vary FBLIB_ANGULAR_KP=120,171.9,240` (repeatable; every combination runs) tries values without a rebuild, for code that reads its settings from the environment.
 
-**Ranked.** A sweep with more than one variation ends with them ranked, best first by how far the code's position was from the truth, each over all of its runs and seeds:
+**Ranked.** A sweep with more than one variation ends with them ranked, best first by how far the code's position was from the truth, each over all of its runs and seeds. One with no result in a trial that another has one in, because its program stopped there, say, is listed last without a place: it may have failed on the hard ones.
 ```
 ranked by how far the code's position was from the truth, each over 12 trials (2 runs):
    #  FBLIB_MCL_SENSOR_LAG_MS  on average  at the end   at worst  lost (over 6 in off)

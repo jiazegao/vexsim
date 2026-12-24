@@ -666,7 +666,7 @@ class SweepSummary(_Message):
 
 class SweepRank(_Message):
     """A variation of a sweep over all its trials, as ``vexsim.app.sweeps.rank`` orders them:
-    best first by how far the code's pose was from the truth."""
+    best first by how far the code's pose was from the truth, then those that aren't ranked."""
 
     variation: str
     runs: int
@@ -674,6 +674,9 @@ class SweepRank(_Message):
     failed: int
     estimated: int  # trials whose code reported a pose
     lost: int  # of those, the ones more than 6 in off at some point
+    # trials another variation has a pose for and this one doesn't: with any, it isn't ranked (0
+    # in a result from before they were counted)
+    missed: int = 0
     mean_in: float | None  # the position error, averaged over the trials' means
     final_in: float | None  # ... at the end
     max_in: float | None  # the worst moment of any trial

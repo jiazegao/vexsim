@@ -652,7 +652,8 @@ function SweepView(props: { shown: Shown; live: boolean; onWatch: (trial: SweepT
 }
 
 /** A sweep's variations, best first: by how far the code's position was from the truth over
- * every run and seed (vexsim/app/sweeps.py's ``rank``, as `vexsim sweep` prints it). */
+ * every run and seed (vexsim/app/sweeps.py's ``rank``, as `vexsim sweep` prints it). One without
+ * a position in a trial that another has one in comes last, without a place. */
 function Ranking(props: { sweep: Sweep; ranking: SweepRank[] }) {
   const { sweep, ranking } = props;
   const failed = ranking.some((r) => r.failed > 0);
@@ -662,6 +663,7 @@ function Ranking(props: { sweep: Sweep; ranking: SweepRank[] }) {
       <p className="muted small">
         The variations, best first by how far the robot code's position was from the truth on average, each over its {ranking[0].trials} trial{ranking[0].trials === 1 ? "" : "s"} ({ranking[0].runs} saved run
         {ranking[0].runs === 1 ? "" : "s"}). “Lost” counts the trials in which it was over 6 in off at some point.
+        {ranking.some((r) => r.missed) && " One with no result in a trial that another has one in isn't ranked: it may have failed on the hard ones."}
       </p>
       <div className="table-scroll">
         <table className="data" data-testid="sweep-ranking">
@@ -679,15 +681,15 @@ function Ranking(props: { sweep: Sweep; ranking: SweepRank[] }) {
           <tbody>
             {ranking.map((r, i) => (
               <tr key={r.variation}>
-                <td className="num">{i + 1}</td>
-                <td className={i === 0 && r.mean_in !== null ? "best" : ""}>{r.variation}</td>
+                <td className="num">{r.missed ? "–" : i + 1}</td>
+                <td className={i === 0 && !r.missed && r.mean_in !== null ? "best" : ""}>{r.variation}</td>
                 {r.mean_in === null ? (
                   <td colSpan={4} className="muted">
                     its code reported no position
                   </td>
                 ) : (
                   <>
-                    <td className={`num${i === 0 ? " best" : ""}`}>{fixed(r.mean_in, 2)}</td>
+                    <td className={`num${i === 0 && !r.missed ? " best" : ""}`}>{fixed(r.mean_in, 2)}</td>
                     <td className="num">{fixed(r.final_in, 2)}</td>
                     <td className="num">{fixed(r.max_in, 2)}</td>
                     <td className="num">

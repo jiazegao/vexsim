@@ -755,13 +755,19 @@ def summarize(rows: list[dict]) -> list[dict[str, Any]]:
 def rank(rows: list[dict]) -> list[dict[str, Any]]:
     """A sweep's variations, best first by how far the code's pose was from the truth: each
     over all of its trials (every run, every seed) that have an estimate. The order is by the
-    mean error, then the error at the end; a variation with no estimate at all comes last.
-    Empty for a sweep with one variation: there is nothing to rank."""
+    mean error, then the error at the end. One with no estimate for some trial that another has
+    one for (``missed``) isn't ranked, and comes after those that are: it may have failed on the
+    hard ones. Empty for a sweep with one variation: there is nothing to rank."""
     groups: dict[str, list[dict]] = {}
     for row in rows:
         groups.setdefault(row["variation"], []).append(row)
     if len(groups) < 2:
         return []
+
+    def done(trials: list[dict]) -> set[tuple]:
+        return {(t["run"], t["seed"]) for t in trials if t["mean_in"] is not None}
+
+    some = done(rows)
     out = []
     for variation, trials in groups.items():
         estimated = [t for t in trials if t["mean_in"] is not None]
@@ -775,6 +781,7 @@ def rank(rows: list[dict]) -> list[dict[str, Any]]:
                 "trials": len(trials),
                 "failed": sum(bool(t["error"]) for t in trials),
                 "estimated": len(estimated),
+                "missed": len(some - done(trials)),
                 "lost": sum(bool(t.get("lost")) for t in estimated),
                 "mean_in": None if mean is None else mean["mean"],
                 "final_in": None if final is None else final["mean"],
@@ -782,7 +789,7 @@ def rank(rows: list[dict]) -> list[dict[str, Any]]:
             }
         )
     inf = float("inf")
-    out.sort(key=lambda r: (r["mean_in"] is None, r["mean_in"] or inf, r["final_in"] or inf))
+    out.sort(key=lambda r: (r["missed"] > 0, r["mean_in"] or inf, r["final_in"] or inf))
     return out
 
 
@@ -801,13 +808,17 @@ def ranking_lines(ranking: list[dict], varied: list[str] | tuple[str, ...] = ())
         f"{'at worst':>9}  lost (over {LOST_IN:g} in off)",
     ]
     for place, r in enumerate(ranking, start=1):
+        place = "-" if r["missed"] else place
         if r["mean_in"] is None:
             lines.append(f"  {place:>2}  {r['variation']:<{width}}  no estimate")
             continue
+        notes = [f"{r['failed']} failed"] if r["failed"] else []
+        if r["missed"]:
+            notes.append(f"not ranked: no estimate in {_count(r['missed'], 'trial')} others have")
         lines.append(
             f"  {place:>2}  {r['variation']:<{width}}  {r['mean_in']:>7.2f} in  "
             f"{r['final_in']:>7.2f} in  {r['max_in']:>6.2f} in  {r['lost']} of {r['estimated']}"
-            + (f"  ({r['failed']} failed)" if r["failed"] else "")
+            + (f"  ({'; '.join(notes)})" if notes else "")
         )
     return lines
 
