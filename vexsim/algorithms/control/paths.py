@@ -8,8 +8,13 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from vexsim.algorithms.control.arrival import Arrival, correct
-from vexsim.algorithms.control.base import ChassisGeometry, DriveCommand, scale_to_limit
+from vexsim.algorithms.control.arrival import HEADING_TOLERANCE, Arrival, go
+from vexsim.algorithms.control.base import (
+    ChassisGeometry,
+    DriveCommand,
+    scale_to_limit,
+    wrap_degrees,
+)
 from vexsim.algorithms.localization.base import Pose
 from vexsim.devices.frame import SensorFrame
 from vexsim.units import M_PER_IN
@@ -69,7 +74,8 @@ def spline(waypoints: Sequence[Point], spacing_in: float = 0.5) -> np.ndarray:
 
 @dataclass
 class PurePursuit(Arrival):
-    """Chase a point ``lookahead_in`` ahead on the path; slow down for curvature and the end."""
+    """Chase a point ``lookahead_in`` ahead on the path; slow down for curvature and the end,
+    and end facing the way the path does."""
 
     waypoints: Sequence[Point]
     geometry: ChassisGeometry
@@ -81,6 +87,8 @@ class PurePursuit(Arrival):
 
     def __post_init__(self) -> None:
         self.path = spline(self.waypoints, 1.0)
+        (x0, y0), (x1, y1) = spline(self.waypoints, 0.5)[-2:]
+        self.heading = math.degrees(math.atan2(y1 - y0, x1 - x0))  # the way it ends facing
         self._index = 0
         self._speed = 0.0
         self._nearest_end = math.inf
@@ -106,17 +114,21 @@ class PurePursuit(Arrival):
             self._nearest_end = min(self._nearest_end, end_distance)
         # Gone past its end, it has nothing left to pursue: it would go round it for ever
         passed = end_distance > self._nearest_end + 0.1
+        ready = near_end and (passed or end_distance < self.end_tolerance_in)
+        if ready or self._arriving:
+            along, turn = self.approach(pose, *self.path[-1], self.heading, tolerance)
         if self.check(
             pose,
             dt,
             end_distance,
-            ready=near_end and (passed or end_distance < self.end_tolerance_in),
+            ready=ready,
+            heading_ok=abs(wrap_degrees(self.heading - pose.heading)) < HEADING_TOLERANCE,
             tolerance=tolerance,
             large=self.end_tolerance_in,
         ):
             return DriveCommand.stop()
         if self._arriving:
-            return correct(pose, *self.path[-1], self.geometry, tolerance, self.ahead)
+            return go(along, turn, self.geometry, tolerance, self.spin)
 
         ahead = np.hypot(*(remaining - p).T)
         beyond = np.nonzero(ahead >= self.lookahead_in)[0]
@@ -217,6 +229,7 @@ class Ramsete(Arrival):
 
     The dimensionless b_bar is divided by the squared track width in metres.
     Explicit b (1/m²) is the deprecated absolute override. Output is wheel speed.
+    It ends facing the way the trajectory does.
     """
 
     trajectory: Trajectory
@@ -238,14 +251,23 @@ class Ramsete(Arrival):
         if not all(math.isfinite(x) and x > 0 for x in (self.b, self.zeta)):
             raise ValueError("RAMSETE gains must be finite and positive")
         self._t = 0.0
+        self.heading = math.degrees(self.trajectory.states[-1, 2])  # the way it ends facing
 
     def step(self, pose: Pose, frame: SensorFrame, dt: float) -> DriveCommand:
         x, y = self.trajectory.states[-1, :2]
         finished = self._t >= self.trajectory.duration
-        if self.check(pose, dt, math.hypot(x - pose.x, y - pose.y), ready=finished):
+        if finished:
+            along, turn = self.approach(pose, x, y, self.heading)
+        if self.check(
+            pose,
+            dt,
+            math.hypot(x - pose.x, y - pose.y),
+            ready=finished,
+            heading_ok=abs(wrap_degrees(self.heading - pose.heading)) < HEADING_TOLERANCE,
+        ):
             return DriveCommand.stop()
         if finished:
-            return correct(pose, x, y, self.geometry, 0.5, self.ahead)
+            return go(along, turn, self.geometry, 0.5, self.spin)
         xd, yd, hd, _, _ = self.trajectory.sample(self._t)
         self.reference = (xd, yd)
         _, _, _, vd, wd = self.trajectory.sample(self._t + self.lead_s)

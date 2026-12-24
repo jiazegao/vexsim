@@ -164,7 +164,7 @@ class Chassis:
             heading = math.radians(pose.heading)
             return Target(
                 pose.x + distance_in * math.cos(heading), pose.y + distance_in * math.sin(heading),
-                shown=f"{distance_in:g} in",
+                _theta(pose.heading), shown=f"{distance_in:g} in",
             )  # fmt: skip
 
         return self.run(
@@ -178,15 +178,16 @@ class Chassis:
         timeout_ms: float = 10000,
         **kw,
     ) -> Iterator[None]:
-        """Follow a path through ``waypoints`` with pure pursuit or RAMSETE."""
+        """Follow a path through ``waypoints`` with pure pursuit or RAMSETE, to end facing the
+        way it does."""
         if method == "pure_pursuit":
-            controller: Controller = PurePursuit(waypoints, self.geometry, **kw)
+            controller = PurePursuit(waypoints, self.geometry, **kw)
         elif method == "ramsete":
             controller = make_ramsete(waypoints, self.geometry, **kw)
         else:
             raise ValueError("method must be 'pure_pursuit' or 'ramsete'")
-        end = waypoints[-1] if len(waypoints) else None
-        aim = None if end is None else Target(float(end[0]), float(end[1]))
+        x, y = (float(v) for v in waypoints[-1])
+        aim = Target(x, y, _theta(controller.heading), shown=f"({x:g}, {y:g})")
         return self.run(controller, timeout_ms, name=f"follow ({method})", target=aim)
 
 
