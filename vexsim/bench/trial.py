@@ -9,6 +9,7 @@ import math
 import sys
 import traceback
 import types
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -25,16 +26,18 @@ from vexsim.algorithms.control.motions import (
 )
 from vexsim.algorithms.control.paths import PurePursuit, generate_trajectory, make_ramsete, spline
 from vexsim.algorithms.localization.base import Localizer, Pose
-from vexsim.algorithms.localization.baselines import baseline_localizers
+from vexsim.algorithms.localization.baselines import GPS_BASELINE, baseline_localizers
 from vexsim.bench.metrics import TrialMetrics, no_metrics, score
 from vexsim.bench.motions import KIND as MOTIONS_KIND
 from vexsim.bench.motions import robot_options
 from vexsim.bench.placement import place_field
 from vexsim.bench.scenario import CONTROLLER_KINDS, ControllerSpec, LoadedScenario
+from vexsim.config.field import FieldConfig
 from vexsim.config.loader import load_field, load_robot
 from vexsim.config.robot import RobotConfig
 from vexsim.core.rng import RngStreams
 from vexsim.devices.devices import ImuDevice, RotationDevice
+from vexsim.devices.suite import gps_note
 from vexsim.physics.motor import ControlMode
 from vexsim.physics.params import is_whole
 from vexsim.physics.world import PRIORITY_RECORD
@@ -70,6 +73,20 @@ def available_localizers(loaded: LoadedScenario, config: RobotConfig) -> list[st
         else:
             names.append(ref)
     return list(dict.fromkeys(names))
+
+
+def blind_gps(
+    config: RobotConfig,
+    field: FieldConfig,
+    localizers: Iterable[str],
+    controllers: Iterable[ControllerSpec],
+) -> str | None:
+    """``gps_note`` for trials of these localizers and controllers, if any of them may read the
+    robot's GPS: the baseline that does, a scenario's own, or robot code."""
+    may = any(ref == GPS_BASELINE or ":" in ref for ref in localizers)
+    if may or any(controller.native for controller in controllers):
+        return gps_note(config, field, "autonomous")
+    return None
 
 
 def make_localizer(ref: str, config: RobotConfig, base_dir: Path) -> Localizer:

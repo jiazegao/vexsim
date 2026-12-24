@@ -306,6 +306,7 @@ def _scenario_checked(
     found += files.issues
     if report.config is not None:
         found += placement_problems(files.field, report.config.randomize)
+        found += _blind_gps(report.config, files)
     issues = [
         _located(ConfigIssue(i.severity, _untagged(i.location), i.message), root, text)
         for i in found
@@ -418,6 +419,19 @@ def _robot_problems(data: Mapping, robot: RobotConfig) -> list[ConfigIssue]:
             message = f"the robot has no IMU on port {port}, so nothing changes (its IMUs: {has})"
             issues.append(ConfigIssue("warning", f"disturbances[{i}].port", message))
     return issues
+
+
+def _blind_gps(scenario: Scenario, files: _ScenarioFiles) -> list[ConfigIssue]:
+    """A warning, if a trial would read the robot's GPS where it can't work."""
+    from vexsim.bench.scenario import LoadedScenario
+    from vexsim.bench.trial import available_localizers, blind_gps
+
+    if files.robot is None or (scenario.field and files.field is None):
+        return []
+    loaded, field_config = LoadedScenario(scenario, Path()), files.field or FieldConfig()
+    localizers = available_localizers(loaded, files.robot)
+    note = blind_gps(files.robot, field_config, localizers, loaded.controllers)
+    return [ConfigIssue("warning", "field" if scenario.field else "robot", note)] if note else []
 
 
 def _ports(robot: RobotConfig, kind: str) -> list[int]:

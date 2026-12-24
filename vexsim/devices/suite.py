@@ -8,6 +8,7 @@ from dataclasses import replace
 import numpy as np
 
 from vexsim.config.field import FieldConfig
+from vexsim.config.robot import RobotConfig
 from vexsim.core.rng import RngStreams
 from vexsim.devices.devices import (
     Device,
@@ -40,6 +41,26 @@ STATIC = {  # each device's own errors, drawn once: not noise
         "raw_bias_deg_s": 0.0,
     },
 }
+
+
+def gps_note(
+    robot: RobotConfig, field: FieldConfig, mode: str | None = None, remedy: str | None = None
+) -> str | None:
+    """What to say of a robot's GPS that can't work in this mode on this field, and how it could
+    (None: it can, or the robot has none)."""
+    ports = [str(sensor.port) for sensor in robot.sensors if sensor.type == "gps"]
+    if not ports or field.has_strip(mode):
+        return None
+    if remedy is None:
+        remedy = (
+            "only Skills has one, unless the field's file says gps_strip: true"
+            if field.gps_strip is None
+            else "its file says gps_strip: false"
+        )
+    return (
+        f"the GPS on port {' and '.join(ports)} gets no fix, with no code strip on the field's "
+        f"walls for it to read: {remedy}"
+    )
 
 
 class SensorSuite:

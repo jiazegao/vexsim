@@ -357,6 +357,11 @@ function BenchView(props: { result: BenchResult; onWorstCase: WatchWorstCase }) 
           {assumptions}
         </p>
       )}
+      {result.notes?.map((note) => (
+        <p key={note} className="warn small" data-testid="bench-scenario-note">
+          {note}
+        </p>
+      ))}
       {!result.report && (
         <p className="muted small" data-testid="needs-matplotlib">
           No report: its charts need matplotlib, <code>python -m pip install -e ".[viz]"</code> in the vexsim folder, then run the benchmark again.

@@ -71,6 +71,7 @@ class Odometry(_Message):
     script: str
     noise: str | None
     seed: int
+    note: str | None = None  # the robot's GPS couldn't work, and why
     time_s: list[float]
     truth: list[tuple[float, float, float]]
     estimates: list[OdometryEstimate]
@@ -342,6 +343,9 @@ class BenchResult(_Message):
     # motor.hold_target), and the motors' surroundings (results kept before have neither)
     rules: str | None = None
     assumes: dict[str, str] = {}
+    # what was said of the scenario before its first trial (a GPS with no code strip to read, a
+    # layout that comes apart), as ``vexsim bench`` prints it
+    notes: list[str] = []
     ambient_c: float | None = None
     # the workspace folder it was read from (a benchmark run at a terminal, ``vexsim bench
     # --out``: ``about.id`` is the same); None: a result the app keeps

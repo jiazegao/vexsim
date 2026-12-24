@@ -621,13 +621,19 @@ class DistanceDevice(Device):
             self.confidence, self.object_size, self.object_velocity = self._besides.popleft()
 
 
+# The middle of the code strip, above the tiles: its two rows of blocks are drawn from 9.16 to
+# 11.40 in up the walls on the manual's Toggle sheet ([A8], docs/research/v5rc_override_field.md)
+STRIP_HEIGHT_M = in_to_m(10.28)
+
+
 class GpsDevice(Device):
     """V5 GPS Sensor: a camera that reads the code strip around the field perimeter.
 
     It has a fix while its camera ray meets a wall between ``min_range_m`` and
     ``max_range_m`` away; position noise grows with that distance. Without a fix
     its internal gyro carries the heading, the position holds, and the error it
-    reports grows. Field elements (obstacles, not pieces) block its view.
+    reports grows. Field elements (obstacles, not pieces) as high as the strip block
+    its view: the camera is taken to be in line with it, as VEX says to mount it.
     Readings are for the sensor itself: the robot code applies its offset
     (``set_offset``), as PROS does.
     """
@@ -645,7 +651,7 @@ class GpsDevice(Device):
     ):
         super().__init__(cfg.port, spec.period_ms, spec.latency_ms)
         self.spec, self.rng, self.robot, self.arena = spec, rng, robot, arena
-        self.strip = bool(field.gps_strip)
+        self.strip = field.has_strip()  # until a run says its mode
         self.mount = (in_to_m(cfg.pos_in[0]), in_to_m(cfg.pos_in[1]))
         self.yaw = math.radians(cfg.mount_yaw_deg)
         self.half_size = (in_to_m(field.size_in[0]) / 2, in_to_m(field.size_in[1]) / 2)
@@ -676,7 +682,7 @@ class GpsDevice(Device):
         if mm is None:
             return None
         if self.arena is not None and self.arena.obstacles:
-            seen = self.arena.ray((x, y), yaw, pieces=False)
+            seen = self.arena.ray((x, y), yaw, pieces=False, height=STRIP_HEIGHT_M)
             if seen is not None and seen < mm / 1000.0 - 1e-6:
                 return None  # an obstacle hides the strip
         return mm / 1000.0

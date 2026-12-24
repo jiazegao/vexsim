@@ -23,6 +23,7 @@ from vexsim.bench.scenario import CONTROLLER_KINDS, LoadedScenario, load_scenari
 from vexsim.bench.trial import (
     ROBOT_CODE,
     available_localizers,
+    blind_gps,
     builtin_options,
     crashed_trial,
     describe_error,
@@ -30,6 +31,7 @@ from vexsim.bench.trial import (
     pair_id,
     run_trial,
 )
+from vexsim.config.field import FieldConfig
 from vexsim.config.issues import ConfigError
 from vexsim.config.loader import load_field, load_robot
 from vexsim.config.robot import Rules
@@ -199,6 +201,9 @@ class BenchResult:
     pairs: list[tuple[str, str]] | None = None  # (localizer, controller) combinations run
     # what its trials assumed of what nobody has measured (motor.zero_voltage, ...)
     assumes: dict[str, str] = field(default_factory=dict)
+    # what was said of the scenario before its first trial: a GPS that can't work, a layout that
+    # comes apart
+    notes: list[str] = field(default_factory=list)
     ambient_c: float = math.nan  # the motors' surroundings, as the robot's config has them
 
     robot_used: dict = field(default_factory=dict)  # the robot's file, and the field's (``_used``)
@@ -240,6 +245,7 @@ class BenchResult:
             "time_limit_s": s.time_limit_s,
             "settle_window_s": s.settle_window_s,
             "assumes": self.assumes,
+            **({"notes": self.notes} if self.notes else {}),
             "sensor_preset": self.sensor_preset,
             "rules": self.rules,
             **_charged(self.cpu_request),
@@ -466,7 +472,8 @@ def run_bench(
             raise ValueError("give seeds or a robot_seeds by run_seeds grid")
         cases = [(None, seed) for seed in seeds]
     config = load_robot(loaded.path(loaded.scenario.robot), rules=loaded.scenario.rules)
-    tolerance, field_used = 0.0, None
+    tolerance, field_used, field_config = 0.0, None, FieldConfig()
+    notes = []
     if loaded.scenario.field:  # each trial loads it: its errors here, not in a worker
         where = loaded.path(loaded.scenario.field)
         field_config = load_field(where)
@@ -474,8 +481,7 @@ def run_bench(
         problems = placement_problems(field_config, loaded.scenario.randomize)
         if any(problem.severity == "error" for problem in problems):
             raise ConfigError(path, problems)
-        for problem in problems if log else ():
-            log(str(problem))
+        notes = [problem.message for problem in problems]
     all_locs = available_localizers(loaded, config)
     locs = list(localizers) if localizers else all_locs
     unknown = set(locs) - set(all_locs)
@@ -486,6 +492,11 @@ def run_bench(
     unknown = set(ctrls) - set(names)
     if unknown:
         raise ValueError(f"unknown controllers {sorted(unknown)} (scenario has {names})")
+    asked = [c for c in loaded.controllers if c.name in ctrls]
+    if note := blind_gps(config, field_config, locs, asked):
+        notes.append(note)
+    for note in notes if log else ():
+        log(f"note: {note}")
 
     # PROS-project controllers localize themselves: one combination each, built once here
     # (the workers only run the executable). vexsim's own motions are vexsim's project, with
@@ -579,6 +590,7 @@ def run_bench(
         executables=executables,
         pairs=pairs,
         assumes=assumes,
+        notes=notes,
         robot_used=_used(loaded.path(loaded.scenario.robot), config),
         field_used=field_used,
         sensor_preset=preset_label(config, loaded.scenario.noise),

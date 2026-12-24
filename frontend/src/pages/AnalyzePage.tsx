@@ -365,11 +365,12 @@ function OdometryTool(props: { robots: WorkspaceInfo["items"]; robot: string; on
   const [script, setScript] = useState<"gentle" | "aggressive">("aggressive");
   const [noise, setNoise] = useState("");
   const [seed, setSeed] = useState("0");
+  const [strip, setStrip] = useState(false);
   const [problem, setProblem] = useState<RunProblem | null>(null);
   const job = useToolJob("odometry", props.jobs);
   const robot = props.robot;
   const run = async () =>
-    setProblem(await job.start({ kind: "odometry", robot, script, noise: (noise || null) as Noise | null, seed: Math.max(0, Math.floor(Number(seed) || 0)) }));
+    setProblem(await job.start({ kind: "odometry", robot, script, noise: (noise || null) as Noise | null, seed: Math.max(0, Math.floor(Number(seed) || 0)), gps_strip: strip }));
   const shown = job.job;
   const result = shown?.state === "succeeded" ? (shown.result as unknown as Odometry) : null;
   const paths = useMemo(() => (result ? odometryPaths(result) : []), [result]);
@@ -399,6 +400,9 @@ function OdometryTool(props: { robots: WorkspaceInfo["items"]; robot: string; on
           <span>Seed</span>
           <input type="number" min={0} step={1} value={seed} onChange={(e) => setSeed(e.target.value)} />
         </label>
+        <label className="check" title="The walls carry the code strip a GPS reads, as a Skills field's do">
+          <input type="checkbox" checked={strip} onChange={(e) => setStrip(e.target.checked)} data-testid="odometry-strip" /> GPS code strip
+        </label>
         <button type="button" className="primary" onClick={run} disabled={!robot || isActive(shown?.state)} data-testid="run-odometry">
           Drive
         </button>
@@ -419,6 +423,11 @@ function OdometryTool(props: { robots: WorkspaceInfo["items"]; robot: string; on
               testid="odometry"
             />
           </div>
+          {result.note && (
+            <p className="warn small" data-testid="odometry-note">
+              {result.note}
+            </p>
+          )}
           <div className="analysis" ref={box}>
             <PathChart title="Where it went, and where each localizer thinks it went" paths={paths} start={[result.truth[0][0], result.truth[0][1]]} testid="odometry-chart" />
             <div className="charts one">

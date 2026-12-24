@@ -80,6 +80,7 @@ class OdometryJob(_Message):
     script: Literal["gentle", "aggressive"] = "aggressive"
     noise: NoisePreset | None = None  # None: as configured
     seed: Annotated[int, Field(ge=0)] = 0
+    gps_strip: bool = False  # the walls carry the code strip a GPS reads, as in Skills
 
 
 class MclStatsJob(_Message):

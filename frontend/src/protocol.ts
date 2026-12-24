@@ -162,6 +162,7 @@ export interface OdometryJob {
   script?: "gentle" | "aggressive";
   noise?: "ideal" | "default" | "legacy" | "uncalibrated" | "calibrated" | "harsh" | "measured" | "spec" | null;
   seed?: number;
+  gps_strip?: boolean;
 }
 
 /** `vexsim mcl-stats`; its result is an `MclStats`, as the command's --json writes it. */
@@ -1646,6 +1647,7 @@ export interface Odometry {
   script: string;
   noise: string | null;
   seed: number;
+  note?: string | null;
   time_s: number[];
   truth: [number, number, number][];
   estimates: OdometryEstimate[];
@@ -1890,6 +1892,7 @@ export interface BenchResult {
   command: string;
   rules?: string | null;
   assumes?: Record<string, string>;
+  notes?: string[];
   ambient_c?: number | null;
   folder?: string | null;
 }

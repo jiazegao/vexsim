@@ -2,6 +2,7 @@
  "script": "aggressive",
  "noise": "default (legacy)",
  "seed": 0,
+ "note": null,
  "time_s": [
   0.0,
   0.01,

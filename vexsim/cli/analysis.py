@@ -98,14 +98,19 @@ def cmd_drift(args: argparse.Namespace) -> int:
 
 def cmd_odometry(args: argparse.Namespace) -> int:
     from vexsim.algorithms.localization.runner import run_odometry
+    from vexsim.config.field import FieldConfig
+    from vexsim.devices.suite import gps_note
     from vexsim.viz import odometry
 
     report = validate_robot(args.robot, rules=args.rules)
     if not report.ok or report.config is None:
         _print_issues(report.issues)
         return EXIT_INVALID
+    field = FieldConfig(gps_strip=args.gps_strip)
     try:
-        run = run_odometry(report.config, args.script, seed=args.seed, noise=args.noise)
+        run = run_odometry(
+            report.config, args.script, seed=args.seed, noise=args.noise, field=field
+        )
     except ValueError as exc:
         print(f"error: {exc}")
         return EXIT_INVALID
@@ -123,6 +128,8 @@ def cmd_odometry(args: argparse.Namespace) -> int:
             f"  {name:<{width}}  final error {position[-1]:6.2f} in {heading[-1]:6.2f} deg"
             f"   worst {position.max():6.2f} in"
         )
+    if note := gps_note(report.config, field, remedy="give --gps-strip for one, as in Skills"):
+        print(f"  note: {note}")
     if args.csv:
         sys.stdout.write(odometry.to_csv(run))
     if args.out:
@@ -283,7 +290,8 @@ def add_analysis(sub) -> None:
         help="drive a scripted path and compare the baseline localizers with the truth",
         description=(
             "Calibrate the IMU, drive a scripted path with the robot's motors, and run every "
-            "baseline localizer the robot's sensors allow (drive encoders, tracking wheels, IMU)."
+            "baseline localizer the robot's sensors allow (drive encoders, tracking wheels, IMU, "
+            "GPS)."
         ),
     )
     p.add_argument("robot", help="robot YAML file")
@@ -295,6 +303,11 @@ def add_analysis(sub) -> None:
         help="use this sensor noise preset for every sensor (default: as configured)",
     )
     p.add_argument("--seed", type=int, default=0)
+    p.add_argument(
+        "--gps-strip",
+        action="store_true",
+        help="put the code strip a GPS reads on the walls, as a Skills field has it",
+    )
     p.add_argument("--out", help="PNG file to write (needs the viz extra)")
     p.add_argument("--csv", action="store_true", help="print truth and estimates as CSV")
     p.set_defaults(func=cmd_odometry)

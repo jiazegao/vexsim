@@ -87,13 +87,16 @@ def odometry(params: dict, report: Report) -> dict:
     """A scripted drive, and every baseline localizer the robot's sensors allow, against
     the truth."""
     from vexsim.algorithms.localization.runner import run_odometry
+    from vexsim.config.field import FieldConfig
     from vexsim.devices.specs import preset_label
+    from vexsim.devices.suite import gps_note
 
     config = robot_config(params)
+    field = FieldConfig(gps_strip=bool(params.get("gps_strip", False)))
     script = params.get("script", "aggressive")
     noise = params.get("noise") or None
     seed = int(params.get("seed", 0))
-    run = run_odometry(config, script, seed=seed, noise=noise)
+    run = run_odometry(config, script, seed=seed, noise=noise, field=field)
     if not run.estimates:
         raise ValueError(f"{_name(params)} has no sensors any baseline localizer can use")
     keep = every(len(run.time), MAX_POINTS)
@@ -116,6 +119,7 @@ def odometry(params: dict, report: Report) -> dict:
         "script": script,
         "noise": preset_label(config, noise),
         "seed": seed,
+        "note": gps_note(config, field, remedy="tick GPS code strip for one, as in Skills"),
         "time_s": rounded(run.time[keep], 3),
         "truth": rounded(run.truth[keep], 3),
         "estimates": estimates,

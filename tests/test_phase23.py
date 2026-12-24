@@ -284,7 +284,7 @@ def test_what_would_come_apart_is_said_and_runs(tmp_path):
         unsaid(tmp_path, "{element_offset_in: 0.5}"), [0], workers=1, log=said.append
     )
     assert not result.rows[0]["error"]
-    assert len(said) == 2 and all(line.startswith("warning: field: ") for line in said)
+    assert said == [f"note: {note}" for note in result.notes] and len(said) == 2
     assert "'loader' will come away from the wall" in said[0]
     assert "'pin' will move apart" in said[1] and "('goal', for 'pin')" in said[1]
     text = UNSAID.replace("name: loader,", "name: loader, wall: right,")

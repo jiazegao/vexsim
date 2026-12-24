@@ -198,6 +198,11 @@ class FieldConfig(_Model):
     elements: tuple[ElementConfig, ...] = ()
     pushes: PushesConfig | None = None  # other robots shoving yours (phase 25.10)
 
+    def has_strip(self, mode: str | None = None) -> bool:
+        """Whether its walls carry the code strip a GPS reads: as ``gps_strip`` says, or where it
+        doesn't, in Skills only, whose rules ask for one."""
+        return mode == "skills" if self.gps_strip is None else self.gps_strip
+
     @property
     def obstacles(self) -> list[ObstacleConfig]:
         return [e for e in self.elements if e.type == "obstacle"]

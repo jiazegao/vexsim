@@ -488,6 +488,9 @@ def _html(result: BenchResult, charts: list[tuple[str, bytes | None]], worst_htm
     if notes:
         items = "".join(f"<li>{html.escape(note)}</li>" for note in notes)
         endings = f"<p>How the trials ended:</p><ul>{items}</ul>"
+    if result.notes:
+        items = "".join(f"<li>{html.escape(note)}</li>" for note in result.notes)
+        endings = f"<p>About the scenario:</p><ul>{items}</ul>{endings}"
     images = "".join(
         f"<figure><figcaption>{html.escape(title)}</figcaption>"
         f"<img alt='{html.escape(title)}' src='data:image/png;base64,{base64.b64encode(png).decode()}'></figure>"

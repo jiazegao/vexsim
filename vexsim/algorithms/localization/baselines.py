@@ -8,6 +8,8 @@ from vexsim.algorithms.localization.gps import GpsCorrected
 from vexsim.algorithms.localization.odometry import ArcOdometry, MotorTracker, RotationTracker
 from vexsim.config.robot import RobotConfig
 
+GPS_BASELINE = "tracking wheels + IMU + GPS"
+
 
 def drive_trackers(config: RobotConfig) -> list[MotorTracker]:
     """Left and right drive sides as motor-encoder trackers (differential drives only), each
@@ -74,5 +76,5 @@ def baseline_localizers(config: RobotConfig) -> list[ArcOdometry | GpsCorrected]
     gps = next((s for s in config.sensors if s.type == "gps"), None)
     if gps is not None and vertical and imu is not None:
         odometry = ArcOdometry("tracking wheels + IMU", vertical, horizontal, imu_port=imu)
-        out.append(GpsCorrected("tracking wheels + IMU + GPS", odometry, gps.port, gps.pos_in))
+        out.append(GpsCorrected(GPS_BASELINE, odometry, gps.port, gps.pos_in))
     return out

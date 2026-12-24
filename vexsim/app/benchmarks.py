@@ -222,6 +222,7 @@ def run_benchmark(params: dict, report: Report) -> dict:
                 # what its trials assumed of what nobody has measured (motor.zero_voltage, ...)
                 "rules": bench.rules,
                 "assumes": bench.assumes,
+                "notes": bench.notes,
                 "ambient_c": bench.ambient_c,
             },
         )
@@ -491,6 +492,7 @@ def read_bench_folder(folder: Path, root: Path) -> dict:
         "command": _command(scenario["path"] or "SCENARIO", first, count, {**settings, **params}),
         "rules": settings.get("rules"),
         "assumes": run.assumes,
+        "notes": [str(note) for note in settings.get("notes") or []],
         "ambient_c": float(ambient) if isinstance(ambient, int | float) else None,
         "folder": where,
     }
