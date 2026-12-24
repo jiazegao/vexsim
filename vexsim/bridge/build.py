@@ -1006,8 +1006,8 @@ def _may_call(tc: Toolchain, objs: list[Path], switched: list[Routine]) -> bool:
                 if found := where.match(line):
                     inside = plain(found[1]) if where is _FUNCTION else found[1]
                 elif (found := _RELOCATION.match(line)) and plain(found[1]) in wanted:
-                    code_section = where is _SECTION and inside.startswith((".text", "__TEXT"))
-                    if inside not in others and not code_section:
+                    in_code = where is _SECTION and inside.startswith((".text", "__text"))
+                    if inside not in others and not in_code:
                         return True
     return False
 

@@ -7,6 +7,7 @@ from __future__ import annotations
 import os
 import re
 import shutil
+import types
 from pathlib import Path
 
 import pytest
@@ -14,6 +15,7 @@ import pytest
 from tests.conftest import ROOT
 from vexsim.algorithms.localization.base import Pose
 from vexsim.app.runspec import RunError, RunSpec, check
+from vexsim.bridge import build as builder
 from vexsim.bridge.program import CppProgram
 from vexsim.bridge.routines import Routine, find_routines, rename_header, switch_source
 from vexsim.cli import main
@@ -202,6 +204,62 @@ def test_the_switch_is_generated_for_the_routines():
 
 
 # --- picking one for a run --------------------------------------------------------------------
+
+
+# What nm and objdump say of an object that needs _Z6squarev, on each system: in a function, and
+# in a table (the parts of their output that are read)
+LISTINGS = {
+    "linux": (
+        "                 U _Z6squarev\n",
+        "0000000000000000 <{}>:\n   0:\tendbr64\n   4:\tjmp    9 <{}+0x9>\n"
+        "\t\t\t5: R_X86_64_PLT32\t_Z6squarev-0x4\n",
+        "RELOCATION RECORDS FOR [.data.rel.ro.local]:\n"
+        "OFFSET           TYPE              VALUE\n"
+        "0000000000000000 R_X86_64_64       _Z6squarev\n",
+    ),
+    "win32": (
+        "                 U _Z6squarev\n",
+        "0000000000000000 <{}>:\n   0:\tjmp    5 <{}+0x5>\n"
+        "\t\t\t1: IMAGE_REL_AMD64_REL32\t_Z6squarev\n",
+        "RELOCATION RECORDS FOR [.rdata]:\nOFFSET           TYPE              VALUE\n"
+        "0000000000000000 IMAGE_REL_AMD64_ADDR64  _Z6squarev\n",
+    ),
+    "darwin": (
+        "                 U __Z6squarev\n",
+        "0000000000000000 <_{}>:\n       0:\tb\t0x0 <_{}>\n"
+        "\t\t0000000000000000:  ARM64_RELOC_BRANCH26\t__Z6squarev\n",
+        "RELOCATION RECORDS FOR [__const]:\nOFFSET           TYPE                     VALUE\n"
+        "0000000000000000 ARM64_RELOC_UNSIGNED     __Z6squarev\n",
+    ),
+}
+
+
+@pytest.mark.parametrize("system", LISTINGS)
+def test_who_may_call_a_routine_is_read_from_the_projects_objects(system, monkeypatch):
+    """autonomous() may, where anything but another routine or opcontrol() needs one: its own
+    code, a function it can call, or a selector's table."""
+    needs, code, table = LISTINGS[system]
+    square, skills = Routine("square", 1), Routine("skills", 2)
+
+    def may_call(function: str = "", tables: str = "") -> bool:
+        said = {"-dr": code.format(function, function) if function else "", "-r": tables}
+
+        def run(command):
+            out = needs if "--undefined-only" in command else said[command[1]]
+            return types.SimpleNamespace(stdout=out, returncode=0)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(builder, "_run", run)
+            patch.setattr(builder, "_tool", lambda tc, name: name)
+            patch.setattr(builder.sys, "platform", system)
+            return builder._may_call(None, [Path("main.cpp.o")], [square, skills])
+
+    assert may_call("autonomous") and may_call("_Z10selectAutov")
+    assert may_call("_GLOBAL__sub_I_selector")  # (a table filled in as the program starts)
+    assert may_call(tables=table)
+    assert not may_call("opcontrol") and not may_call("opcontrol.cold")
+    assert not may_call(skills.renamed)  # skills() starts with square()
+    assert not may_call()
 
 
 def test_a_run_picks_one_of_the_projects_routines(capsys):
