@@ -6,7 +6,8 @@ dataclass, e.g. ``motor.free_current_a: 0.2``, ``battery.internal_resistance_ohm
 settings that are words, e.g. ``motor.zero_voltage: no_hold``. Sensor keys
 (``sensor.imu.scale_error``) apply on top of each sensor's noise preset. ``motor`` and
 ``thermal`` are the 11W motor's; ``motor_5_5w`` and ``thermal_5_5w`` the 5.5W motor's,
-but for the motor's words, which are both motors' unless ``motor_5_5w``'s say otherwise.
+but for what the firmware does (``FIRMWARE``), which goes for both unless ``motor_5_5w``
+says otherwise.
 """
 
 from __future__ import annotations
@@ -38,6 +39,10 @@ PARAM_GROUPS: dict[str, type] = {
     "field": FieldSpec,
     **{f"sensor.{kind}": cls for kind, cls in SPEC_TYPES.items()},
 }
+
+# The motor's settings that are its firmware's doing, not its own (what 0 V does, how late
+# commands act, whether voltage commands are capped): the 11W motor's are the 5.5W motor's too
+FIRMWARE = (*MotorSpec.choices, "command_latency_ms", "voltage_cap")
 
 
 def scalar_fields(group: str) -> list[str]:
@@ -119,8 +124,10 @@ def override_catalog() -> list[OverrideParam]:
             value = getattr(defaults, name)
             if isinstance(value, float) and not math.isfinite(value):
                 value = None
-            words = choices.get(name, ())
-            found.append(OverrideParam(group, name, value, words, notes.get(name, "")))
+            words, about = choices.get(name, ()), notes.get(name, "")
+            if group == "motor_5_5w" and name in FIRMWARE:
+                about = f"{about.rstrip('.')}. Unless it's set, motor.{name}'s"
+            found.append(OverrideParam(group, name, value, words, about))
     return found
 
 
@@ -264,9 +271,7 @@ def resolve_params(overrides: Mapping[str, Any] | None = None) -> PhysicsParams:
         group, _, name = key.rpartition(".")
         if group in PARAM_GROUPS:
             values[group][name] = value if name in choice_fields(group) else float(value)
-    # What 0 V does is the firmware's: the 11W motor's settings are the 5.5W motor's too,
-    # unless its own say otherwise
-    for name in (*choice_fields("motor"), "command_latency_ms"):
+    for name in FIRMWARE:
         if name in values["motor"]:
             values["motor_5_5w"].setdefault(name, values["motor"][name])
     sensors = {

@@ -216,6 +216,12 @@ def test_the_server_makes_robots_and_changes_them_as_the_design_view_does(tmp_pa
         assert params["sensor.distance.beam_rays"]["about"].startswith("The beam (phase 25.5)")
         assert "HOLD_TARGET" in params["motor.hold_target"]["about"]
         assert params["thermal.ambient_c"]["about"] == ""
+        # what's the 11W motor's unless it's set says so
+        shared = {k for k, p in params.items() if "Unless it's set, motor." in p["about"]}
+        assert shared == {
+            f"motor_5_5w.{name}"
+            for name in ("zero_voltage", "hold_target", "command_latency_ms", "voltage_cap")
+        }
         overrides = [
             {"location": 'overrides["motor.zero_voltage"]', "op": "set", "value": "no_hold"},
             {"location": 'overrides["motor.free_current_a"]', "op": "set", "value": 9},

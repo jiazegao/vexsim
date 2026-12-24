@@ -186,6 +186,26 @@ def test_the_settings_are_words_and_the_5_5w_motor_shares_them():
     assert config_assumptions(ROBOT) == HEADER
 
 
+def test_what_the_firmware_does_goes_for_both_motors():
+    """A robot file with only ``motor.voltage_cap``, as a calibration writes it, left its 5.5W
+    motors uncapped. The rest is each motor's own."""
+    both = {"motor.voltage_cap": 1.0, "motor.command_latency_ms": 12, "motor.velocity_kp": 3.0}
+    params = resolve_params(both)
+    small, default = params.motor_5_5w, Motor55Spec()
+    assert (small.voltage_cap, small.command_latency_ms) == (1.0, 12)
+    assert small.velocity_kp == default.velocity_kp != params.motor.velocity_kp
+    said = assumptions(params, {"blue", "5.5w"})
+    assert said["motor.voltage_cap"] == "rated" and "motor_5_5w.voltage_cap" not in said
+
+    apart = resolve_params(
+        {**both, "motor_5_5w.voltage_cap": 0, "motor_5_5w.command_latency_ms": 5}
+    )
+    assert (apart.motor.voltage_cap, apart.motor_5_5w.voltage_cap) == (1.0, 0)
+    assert apart.motor_5_5w.command_latency_ms == 5
+    assert assumptions(apart, {"blue", "5.5w"})["motor_5_5w.voltage_cap"] == "none"
+    assert resolve_params({"motor_5_5w.voltage_cap": 1.0}).motor.voltage_cap == 0
+
+
 # --- saying so ------------------------------------------------------------------------------------
 
 
