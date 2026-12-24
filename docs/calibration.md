@@ -319,7 +319,7 @@ Each run is checked: it must be the calibration program's (`program: vexsim cali
 | Free spin | the free spin, replayed with the robot lifted | `motor.voltage_cap` (whether voltage commands are held to rated speed), `motor.natural_free_rpm`, `free_current_a`, `coulomb_fraction`, `velocity_kp`; `sensor.motor.velocity_noise` |
 | IMU | the 10 turns each way; the still log | the IMU's `scale_error` and resolved directional gains, `sensor.imu.heading_noise_deg`, `rate_noise_deg_s`, `bias_walk_deg_s` |
 | Push | the push each way, replayed | each drive group's wheels' `diameter_in`; a tracking wheel's that rolls along |
-| Slow spin | the slow spin, against its replay | each tracking wheel's `pos_in`, across its wheel |
+| Slow spin | the slow spin, against its replay and the drive's own wheels; the sweeps, for a wheel that rolls sideways | each tracking wheel's `pos_in`, across its wheel |
 | Drive | every driving run but the last, at once | the wheels' friction and rolling resistance (`wheel.omni.longitudinal_mu`, `lateral_mu`, `rolling_resistance`, or the traction or mecanum ones); `battery.internal_resistance_ohm` |
 | Again | | the push, the slow spin and the drive, with what the drive pinned down (a friction the runs can't tell apart, from straight runs alone, would skew the wheels' size) |
 | Distance sweeps | the sweeps, against what each sensor should have read | per-port `scale` and `latency_ms`, `sensor.distance.long_noise_fraction` (and `short_noise_mm`, with readings under 200 mm), `max_range_mm`, `glancing_miss`, `glancing_deg`, `glancing_mm`, `confidence_per_m`, `confidence_per_deg` |
@@ -330,7 +330,12 @@ How each works:
   - *With 5.5 W motors.* The free spin reads the drive's 11 W motors alone, each against its own rated speed, and fits their values (`motor.*`); the 5.5 W motors keep vexsim's (`motor_5_5w.*`), and the step says it left them out. Their drive is held to 8 V, so they run as fast at 9 V as at 12: among capped 11 W motors they'd read as uncapped ones, and alone as capped ones. A drive of 5.5 W motors alone fits theirs (`motor_5_5w.*`), and can't tell a cap.
 - **IMU.** Divide the absolute angle by the commanded angle and subtract one. Average the two directions for the common gain. When they differ by more than twice the combined uncertainty from alignment and repeatability (about 3 degrees in ten turns, with one run each way), the fit also gives `scale_error_cw` and `scale_error_ccw`. `vexsim calibration hardware` goes by the same rule. The noise comes from the still log's Allan variance: a reading's own noise falls as 1/τ², the rate's white noise as 1/τ, a wandering bias grows as τ; 60 s pins down the first, hardly the others (the report says so, and `--apply` leaves them).
 - **Push.** The push is replayed: the simulated robot, motors coasting, pushed along the lane by a hand as fast at each moment as the log's wheels say the real one went, until its wheels turn as far as the real ones did. A plain ratio of the lane's length to the wheels' travel would be off by how much coasting wheels creep (about 2% on team 1239E's 2026-27 robot), which depends on the friction: hence the second round, with the friction the drive found.
-- **Slow spin.** A tracking wheel rolls, per radian the robot turns, as far as it is from the center of the turn, across its wheel; the IMU says how far the robot turned (its scale error taken out). The replayed spin, with the wheel where the config says, rolls the same way about wherever the robot really turns about: the difference moves the wheel. A sideways wheel's diameter can't be measured by the push, so its position takes the config's diameter.
+- **Slow spin.** A tracking wheel rolls, per radian the robot turns, as far as it is from the center of the turn, across its wheel; the IMU says how far the robot turned (its scale error taken out). Where that center is comes from three places:
+  - *The spin replayed*, with the wheel where the config says. On its own it's only as good as the config's balance point (`cg_in`). A robot on four omni wheels turns about a point near its heavier axle: 0.4 in more weight forward and the six-bar turns about the other one, 6 in away. So the spin is replayed three times, with the balance point as configured and 1 in either way, and how much the wheel's place changes counts in its uncertainty.
+  - *The drive's own wheels.* How far each side's rolled per turn says how far to the side the center was, so each replay is put right by it. That places a wheel that rolls forward within about 0.05 in, whatever the balance point.
+  - *The distance sweeps*, whose readings say what point the robot turned about. That's what places a sideways wheel on such a drive: to 0.1 in with six distance sensors, less well with one, as it's measured from where the config has the sensors.
+
+  A wheel that none of them places keeps the config's place, the report says to go by a ruler, and the drive's fit leaves its readings out: a wheel an inch out would bend the friction until the replay turned about another point. A sideways wheel's diameter can't be measured by the push, so its position takes the config's diameter.
 - **Drive.** All the driving runs but the last are fitted at once (`fit.fit_logs`: each run its own replay and timing, each weighing the same). The last run, which the fit never saw, is replayed with what it found: it **matches** if each group of readings is within 1.5 times what the sensors' noise alone leaves. That floor is measured for the run itself: its commands simulated with each sensor's noise (as the config has it, without per-device errors) against the replay without any. So it counts everything the sensor models do, a tracking wheel's scrub as it rolls included; motor current, which vexsim doesn't make noisy, gets 0.1 A.
 - **Distance sweeps.** The robot's place at each reading comes from the readings themselves (`vexsim/calibration/sweep_fit.py`), not from a simulation of the drive. A robot turning in place wanders by several inches, as far as its friction and balance point make it, and a replay with friction 2% off already went wrong. Least squares over every new reading of every sensor finds, together:
   - for each sweep, where the robot was put (near its spot), the point it turned about as the turn went on, and how fast its IMU drifted;
@@ -355,7 +360,7 @@ Every value has an uncertainty (one standard deviation: from the fit's Jacobian,
 | wheel diameters (drive and tracking) | 0.5% |
 | IMU common and directional scale errors | 0.0005 (1.8 degrees in 10 turns) |
 | distance `scale` and `latency_ms` per port | 0.003 and 5 ms |
-| tracking wheel `pos_in` | 0.1 in |
+| tracking wheel `pos_in` | 0.15 in (odometry from it is off by twice that at the most, half a turn on) |
 | `motor.natural_free_rpm` | 1% |
 | `motor.free_current_a`, `coulomb_fraction`, `velocity_kp`, `battery.internal_resistance_ohm` | 10% |
 | wheel friction and rolling resistance | 5% |
@@ -382,7 +387,7 @@ The tests (`tests/test_calibration_sessions.py`, `pytest -m session`; CI runs th
 | IMU scale error | −0.01821 | 0.00398 | −0.0182, 0.0040 |
 | voltage cap | 1 | 1 | 1 |
 | longitudinal, lateral, rolling | 0.751, 0.250, 0.130 | 0.750, 0.250, 0.130 | 0.75, 0.25, 0.13 |
-| tracking wheels | 2.7404 in; y −0.108 in | 2.0444 in; y −1.759 in; x −3.322 in | as built: 2.7404; −0.112; and 2.0444; −1.759; −3.321 |
+| tracking wheels | 2.7404 in; y −0.112 in | 2.0444 in; y −1.759 in; x −3.323 ± 0.26 in (not pinned down: one distance sensor) | as built: 2.7404; −0.112; and 2.0444; −1.759; −3.321 |
 | distance noise, range | 0.32%, 2300 mm | 0.31%, 2290 mm | 0.3%, 2300 mm |
 | glancing misses | 90% past 45° and 1500 mm | 79% ± 13% (not pinned down: one sensor meets few) past 45° and 1500 mm | 90%, 45°, 1500 mm |
 | confidence per m, per degree | 8.004, 0.250 | 8.006, 0.250 | 8, 0.25 |

@@ -21,6 +21,7 @@ from vexsim.calibration import fit as fit_module
 from vexsim.calibration import session as sessions
 from vexsim.calibration import session_fit as fits
 from vexsim.calibration.log import BEGIN, END, RobotLog
+from vexsim.calibration.plan import balanced
 from vexsim.calibration.replay import simulate
 from vexsim.calibration.report import (
     STAMP,
@@ -30,6 +31,7 @@ from vexsim.calibration.report import (
     report_text,
     why_not,
 )
+from vexsim.calibration.routine import Step as Drive
 from vexsim.calibration.routine import run_routine, standard_routine
 from vexsim.calibration.session import Session, check, collect
 from vexsim.calibration.session_fit import (
@@ -892,6 +894,67 @@ def test_a_robot_put_down_by_hand_is_found_where_it_was():
         s, late = step.value(f"sensors.{port}.scale"), step.value(f"sensors.{port}.latency_ms")
         assert s.after == pytest.approx(scale, abs=0.004), port
         assert late.after == pytest.approx(delay, abs=6), port
+
+
+# --- the tracking wheels: placed by the point the robot turned about ---------------------------
+
+
+def with_wheels(across: float, back: float):
+    """The six-bar with a second tracking wheel, sideways, like most four-wheel robots that have
+    one: the forward one this far to the right of its middle, and the sideways one this far
+    behind it."""
+    text = SIX_BAR.model_dump(mode="json", exclude_unset=True)
+    forward = next(s for s in text["sensors"] if s["port"] == 9)["tracking_wheel"]
+    forward["pos_in"] = [forward["pos_in"][0], -across]
+    wheel = {"pos_in": [-back, 1.0], "heading_deg": 90, "diameter_in": 2.75}
+    text["sensors"].append({"type": "rotation", "port": 12, "tracking_wheel": wheel})
+    return load_robot(text)
+
+
+def carried(config, made, spot):
+    """A made sweep's log with each tracking wheel's reading, as the robot carried it."""
+    log, center = made
+    heading = np.radians(spot[2]) + np.radians(turning()[1][::10])
+    steps = np.diff(center, axis=0, prepend=center[:1])
+    turned = np.diff(heading, prepend=heading[:1])
+    columns = dict(log.columns)
+    for sensor in config.sensors:
+        if sensor.type != "rotation":
+            continue
+        wheel = sensor.tracking_wheel
+        way = heading + math.radians(wheel.heading_deg)
+        beta, (x, y) = math.radians(wheel.heading_deg), wheel.pos_in
+        rolled = steps[:, 0] * np.cos(way) + steps[:, 1] * np.sin(way)
+        rolled = np.cumsum(rolled + turned * (x * math.sin(beta) - y * math.cos(beta)))
+        turns = rolled / (math.pi * wheel.diameter_in) * (-1 if sensor.reversed else 1)
+        rows = np.maximum(np.arange(len(turns)) - round(IMU_AGE_MS / 10), 0)
+        columns[f"r{sensor.port}_cdeg"] = np.round(36000 * turns[rows])
+    return RobotLog(columns, info=log.info)
+
+
+def test_tracking_wheels_are_placed_whatever_the_configs_balance_point():
+    """A robot on four omni wheels turns about a point near the axle with more weight on it. With
+    its balance point 0.4 in from where its config says that's another axle, 6 in away, and the
+    spin replayed turns about the wrong one. The drive's own wheels still say how far to the side
+    it turned, which places a wheel that rolls forward; how far ahead it did takes the sweeps."""
+    config, built = with_wheels(0.0, 3.0), with_wheels(0.3, 3.3)
+    spin = run_routine(balanced(built, 0.4), [Drive("spin", 5.0, turn=0.3)], noise="ideal")
+    run = types.SimpleNamespace(file="slow_spin.csv")
+    found, step = fits.fit_tracking(config, (run, spin))
+    forward, sideways = step.values
+    assert forward.pinned and forward.after == pytest.approx(-0.3, abs=0.1)
+    assert found == {9: {"pos_in": (0.14, forward.after)}}  # (as far ahead as configured)
+    assert not sideways.pinned and abs(sideways.after + 3.3) > 1  # what the replay made of it
+    assert any("tracking wheel 12" in note and "balance point" in note for note in step.notes)
+
+    made = [made_sweep(SIX_BAR, spot, seed=k) for k, spot in enumerate(SPOTS)]
+    logs = [carried(built, m, spot) for m, spot in zip(made, SPOTS, strict=True)]
+    followed = fits.follow_sweeps(config, EMPTY, [(None, log) for log in logs])
+    found, step = fits.fit_tracking(config, (run, spin), swept=followed)
+    forward, sideways = step.values
+    assert forward.pinned and forward.after == pytest.approx(-0.3, abs=0.1)
+    assert sideways.pinned and sideways.after == pytest.approx(-3.3, abs=0.1)
+    assert found[12]["pos_in"] == (sideways.after, 1.0)
 
 
 def one_sensor():

@@ -62,6 +62,7 @@ SLOW_SPIN_TURNS = 5
 IMU_STILL_S = 60
 IMU_TURNS = 10
 SPIN_DRIFT_IN = 3.0  # how far a robot turning in place may wander, at the least
+BALANCE_IN = 1.0  # how far ahead of where its config says, or behind, a balance point may be
 SPIN_DEG_S = 60.0  # how fast the sweeps turn it
 SPIN_MARGIN_IN = 3.0  # and a slow turn needs less room than the driving tests, where there's less
 STOPS_IN_S = 30.0  # how fast the stop comparison launches
@@ -189,6 +190,12 @@ def simulate_stop(job: tuple[RobotConfig, Variant, float]) -> Trial:
     return Trial(variant.name, path, math.degrees(turned), turn)
 
 
+def balanced(config: RobotConfig, ahead: float) -> RobotConfig:
+    """The robot with its balance point this far (in) ahead of where its config says."""
+    cg = (config.body.cg_in[0] + ahead, *config.body.cg_in[1:])
+    return config.model_copy(update={"body": config.body.model_copy(update={"cg_in": cg})})
+
+
 def simulate_turn(job: tuple[RobotConfig, float]) -> Trial:
     """A slow turn in place (a job for a process pool), its balance point this far (in) ahead of
     where its config says, at about the sweeps' speed, as the program turns it: the true pose."""
@@ -198,8 +205,7 @@ def simulate_turn(job: tuple[RobotConfig, float]) -> Trial:
     from vexsim.units import m_to_in
 
     config, ahead = job
-    cg = (config.body.cg_in[0] + ahead, *config.body.cg_in[1:])
-    config = config.model_copy(update={"body": config.body.model_copy(update={"cg_in": cg})})
+    config = balanced(config, ahead)
     world = World(seed=0)
     robot = world.add_system(Robot(config, params=resolve_params(config.overrides)))
     kin = DriveKinematics.from_config(config)
@@ -222,7 +228,8 @@ def wander(config: RobotConfig, workers: int | None = 1) -> float:
     """How far the robot's middle goes from where it was as it turns in place, slowly. A drive
     whose wheels roll sideways turns about a point over the axle with more weight on it, which a
     balance point known to an inch doesn't tell: so with it an inch either way."""
-    turns = _run([(config, a) for a in (-1.0, 0.0, 1.0)], workers, simulate_turn)
+    ways = (-BALANCE_IN, 0.0, BALANCE_IN)
+    turns = _run([(config, ahead) for ahead in ways], workers, simulate_turn)
     return max(float(np.max(np.hypot(t.poses[:, 0], t.poses[:, 1]))) for t in turns)
 
 

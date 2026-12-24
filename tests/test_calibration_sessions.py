@@ -411,6 +411,12 @@ def test_omni_session_recovers_each_hidden_value(fit_omni, omni):
     rate = found(fit_omni)["sensor.distance.glancing_miss"]
     assert abs(rate.after - REAL[rate.key]) < 3 * rate.uncertainty
     assert not rate.pinned or abs(rate.after - REAL[rate.key]) <= rate.tolerance
+    # Nor does one sensor say well how far ahead of its middle the robot turned. That leaves the
+    # balance point in the config, right here but maybe not: the sideways wheel's place comes out
+    # right and isn't called certain, and the friction is fitted without it.
+    place = found(fit_omni)["sensors.12.tracking_wheel.pos_in"]  # x
+    assert not place.pinned and place.after == pytest.approx(sideways["pos_in"][0], abs=0.1)
+    assert "pos_in" not in fit_omni.tracking.get(12, {})
     check_values(
         fit_omni,
         {
@@ -418,11 +424,9 @@ def test_omni_session_recovers_each_hidden_value(fit_omni, omni):
             **{k: v for k, v in DISTANCE.items() if k != rate.key},
             "sensors.11.tracking_wheel.diameter_in": forward["diameter_in"],
             "sensors.11.tracking_wheel.pos_in": forward["pos_in"][1],  # across its wheel: y
-            "sensors.12.tracking_wheel.pos_in": sideways["pos_in"][0],  # x
         },
     )
     assert fit_omni.tracking[11]["pos_in"][1] == pytest.approx(forward["pos_in"][1], abs=0.1)
-    assert fit_omni.tracking[12]["pos_in"][0] == pytest.approx(sideways["pos_in"][0], abs=0.1)
 
 
 def test_omni_held_out_run_matches_within_the_sensors_noise(fit_omni):

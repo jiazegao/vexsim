@@ -15,8 +15,8 @@ the ones before found (``vexsim calibrate ROBOT.yaml SESSION``):
                   the push replayed, a hand moving the simulated robot as the log's wheels
                   say it went, until its wheels turn as far as the real ones did (coasting
                   motors drag, so wheels creep a little: a plain ratio would be off by that)
-  tracking wheels where each is, from the slow spin: its travel per turn, against the
-                  replay's for where the config says it is
+  tracking wheels where each is, by its travel per turn: from the distance sweeps, which say
+                  what point the robot turned about, or against the slow spin's replay
   drive           the wheels' friction and rolling resistance, from every driving run at once
                   but one, held out to check the result; the battery's resistance
   again           the push, the tracking wheels and the drive, with the friction found: how
@@ -34,7 +34,7 @@ from __future__ import annotations
 import math
 import types
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import numpy as np
@@ -51,8 +51,9 @@ from vexsim.calibration.fit import (
     rms_by_group,
 )
 from vexsim.calibration.log import RobotLog
+from vexsim.calibration.plan import BALANCE_IN, balanced
 from vexsim.calibration.replay import at_age, simulate
-from vexsim.calibration.routine import DRIVE_TESTS
+from vexsim.calibration.routine import DRIVE_TESTS, inches_per_rev
 from vexsim.calibration.session import Run, Session
 from vexsim.config.field import FieldConfig
 from vexsim.config.robot import RobotConfig
@@ -94,7 +95,7 @@ TOLERANCE = {  # how well a value must be known to count as pinned down, as a fr
 }
 TOLERANCE_OF = {  # in the value's units
     "scale_error": 0.0005,
-    "pos_in": 0.1,
+    "pos_in": 0.15,  # (odometry is never further off than twice this)
     "motor.voltage_cap": 0.02,
     "sensor.distance.max_range_mm": 100.0,
     "sensor.distance.glancing_miss": 0.1,
@@ -927,16 +928,89 @@ def _levers(
     return out
 
 
+def _by_drive_wheels(config: RobotConfig, log: RobotLog, imu: int, scale: float) -> np.ndarray:
+    """How far the robot's middle went per radian it turned (in: ahead, and to its left), as its
+    drive wheels had it roll. A way they all roll freely, as omni wheels do sideways, they say
+    nothing of: 0."""
+    device = next(s for s in config.sensors if s.port == imu)
+    theta = -np.radians(_corrected_turn(log[f"imu{imu}_deg"], device, scale))
+    theta = theta[np.isfinite(theta)]
+    turned = float(theta[-1] - theta[0]) if len(theta) else 0.0
+    if abs(turned) < math.pi:
+        return np.zeros(2)
+    per_rev = inches_per_rev(config)
+    grip, went = [], []
+    for gear in config.drivetrain.gearing.values():
+        rolled = []  # by each motor
+        for port in gear.motors:
+            degrees = log.columns.get(f"m{abs(port)}_deg", np.empty(0))
+            degrees = degrees[np.isfinite(degrees)]
+            if len(degrees):
+                turns = math.copysign(1.0, port) * float(degrees[-1] - degrees[0]) / 360.0
+                rolled.append(turns * per_rev[abs(port)])
+        for name in gear.wheels if rolled else ():
+            # it rolls as its place moves along its rollers' axis
+            wheel = config.drivetrain.wheel(name)
+            axis = math.radians(wheel.heading_deg + wheel.roller_angle)
+            way = np.array([math.cos(axis), math.sin(axis)])
+            x, y = wheel.pos_in
+            roll = float(np.mean(rolled)) / turned * math.cos(math.radians(wheel.roller_angle))
+            grip.append(way)
+            went.append(roll - float(way @ (-y, x)))
+    if not grip:
+        return np.zeros(2)
+    return np.linalg.lstsq(np.array(grip), np.array(went), rcond=1e-6)[0]
+
+
+def _swept_levers(config: RobotConfig, swept: Swept) -> dict[int, tuple[float, float]]:
+    """Each tracking wheel's distance from the robot's middle, across its wheel (in: as
+    ``_levers`` has it, by a turn about the middle), and how well that's known: how far it rolled
+    in the sweeps, less what the middle's own going round the point it turned about, which the
+    distance sensors told, had it roll."""
+    out = {}
+    for s in config.sensors:
+        if s.type != "rotation" or s.tracking_wheel is None:
+            continue
+        beam = math.radians(s.tracking_wheel.heading_deg)
+        across = np.array([-math.sin(beam), math.cos(beam)])
+        levers, variances = [], []
+        for turn in swept.turns.values():
+            cdeg = turn.log.columns.get(f"r{s.port}_cdeg")
+            if cdeg is None or turn.about_cov is None or not np.isfinite(cdeg).all():
+                continue
+            sign = -1.0 if s.reversed else 1.0
+            rolled = sign * cdeg / 36000.0 * math.pi * s.tracking_wheel.diameter_in
+            heading = np.radians(turn.heading)
+            way = np.sign(
+                np.diff(np.convolve(np.pad(heading, 2, mode="edge"), np.full(5, 0.2), "valid"))
+            )
+            turned = float(np.sum(np.abs(np.diff(heading))[way != 0]))
+            if turned < math.pi:
+                continue
+            levers.append(
+                float(np.sum(way * np.diff(rolled))) / turned - float(across @ turn.about)
+            )
+            variances.append(float(across @ turn.about_cov @ across))
+        if levers:  # (the sensors' places are the same in each sweep, and err alike)
+            out[s.port] = float(np.mean(levers)), math.sqrt(float(np.mean(variances)))
+    return out
+
+
 def fit_tracking(
     config: RobotConfig,
     spin: tuple[Run, RobotLog],
     *,
+    swept: Swept | None = None,
     original: RobotConfig | None = None,
     say: Say = _quiet,
 ) -> tuple[dict[int, dict], Step]:
-    """Where each tracking wheel is (by port: pos_in), from the slow spin: how far it rolls per
-    turn of the robot (by its IMU), against how far the replayed spin's rolls with it where
-    the config says (the replay knows where the robot turns about)."""
+    """Where each tracking wheel is (by port: pos_in, for those the logs pin down), from how far
+    it rolls per turn of the robot (by its IMU). What that says is how far it is from the point
+    the robot turns about. The spin replayed, with the wheel where the config says, finds that
+    point; and as far as the drive's own wheels say where it really was, that's put right. What
+    they can't say, how far ahead of its middle a tank drive on omni wheels turns, depends on
+    its balance point far more finely than that is known: there the distance sweeps, which
+    measured the point (``swept``), tell better."""
     original = original or config
     run, log = spin
     step = Step("Slow spin: where the tracking wheels are", runs=[run.file])
@@ -947,38 +1021,72 @@ def fit_tracking(
     imu = imus[0]
     scale = imu.scale_error or 0.0
     real = _levers(config, log, imu.port, scale)
+    middle = _by_drive_wheels(config, log, imu.port, scale)
     say("slow spin: replaying it")
-    sim = simulate(config, log, distance=False)
-    replayed = _levers(config, sim, imu.port, scale)
+    replays = []  # as configured, then with its balance point as far off as it may be
+    for ahead in (0.0, BALANCE_IN, -BALANCE_IN):
+        robot = balanced(config, ahead)
+        sim = simulate(robot, log, distance=False)
+        off = middle - _by_drive_wheels(robot, sim, imu.port, scale)
+        replays.append((_levers(robot, sim, imu.port, scale), off))
+    by_sweeps = {} if swept is None else _swept_levers(config, swept)
     found: dict[int, dict] = {}
     for s in config.sensors:
-        if s.port not in real or s.port not in replayed:
+        if s.port not in real or not all(s.port in levers for levers, _ in replays):
             continue
         lever, turns = real[s.port]
-        shift = lever - replayed[s.port][0]  # the wheel is this much further out than configured
         heading = math.radians(s.tracking_wheel.heading_deg)
+        rolls = np.array([math.cos(heading), math.sin(heading)])
         x, y = s.tracking_wheel.pos_in
-        pos = (round(x + shift * math.sin(heading), 3), round(y - shift * math.cos(heading), 3))
+        # the wheel is this much further out than configured, by each replay
+        shift, *others = (lever - levers[s.port][0] - float(rolls @ off) for levers, off in replays)
         spread = float(np.std(turns, ddof=1)) / math.sqrt(len(turns)) if len(turns) > 1 else 0.0
+        spread = math.hypot(spread, max(abs(other - shift) for other in others))
+        how = "the slow spin"
+        if s.port in by_sweeps and by_sweeps[s.port][1] < spread:
+            out, spread = by_sweeps[s.port]
+            shift = out - (x * math.sin(heading) - y * math.cos(heading))
+            how = "the point the sweeps turned about"
+        pos = (round(x + shift * math.sin(heading), 3), round(y - shift * math.cos(heading), 3))
         before = next(o.tracking_wheel.pos_in for o in original.sensors if o.port == s.port)
-        found[s.port] = {"pos_in": pos}
         across = "y" if abs(math.cos(heading)) >= abs(math.sin(heading)) else "x"
-        step.values.append(
-            Value(
-                f"sensors.{s.port}.tracking_wheel.pos_in",
-                before[1] if across == "y" else before[0],
-                pos[1] if across == "y" else pos[0],
-                spread,
-                TOLERANCE_OF["pos_in"],
-                note=f"{across}: how far it is from the turn's center, across its wheel",
-            )
+        value = Value(
+            f"sensors.{s.port}.tracking_wheel.pos_in",
+            before[1] if across == "y" else before[0],
+            pos[1] if across == "y" else pos[0],
+            spread,
+            TOLERANCE_OF["pos_in"],
+            note=f"{across}, across its wheel, by {how}",
         )
+        step.values.append(value)
+        if value.pinned:
+            found[s.port] = {"pos_in": pos}
+        else:
+            step.notes.append(
+                f"where tracking wheel {s.port} is depends on the robot's balance point (cg_in), "
+                f"which may be {BALANCE_IN:g} in off: keep the place you measured. The drive's "
+                "fit leaves its readings out"
+            )
         if abs(math.cos(heading)) < 0.7:
             step.notes.append(
                 f"tracking wheel {s.port} rolls sideways: the push can't measure its diameter, so "
                 "its position here takes the config's diameter"
             )
     return found, step
+
+
+def _unplaced(step: Step) -> set[int]:
+    """The tracking wheels (their ports) that ``fit_tracking`` couldn't place."""
+    return {int(v.key.split(".")[1]) for v in step.values if not v.pinned}
+
+
+def _without(runs: Sequence[tuple[Run, RobotLog]], ports: set[int]) -> list[tuple[Run, RobotLog]]:
+    """The runs without these rotation sensors' readings."""
+    names = {f"r{p}_cdeg" for p in ports}
+    return [
+        (run, replace(log, columns={k: v for k, v in log.columns.items() if k not in names}))
+        for run, log in runs
+    ]
 
 
 # --- the distance sensors ---------------------------------------------------------------------
@@ -1392,13 +1500,16 @@ def fit_distance(
     config: RobotConfig,
     field: FieldConfig,
     sweeps: Sequence[tuple[Run, RobotLog]],
+    *,
+    swept: Swept | None = None,
 ) -> tuple[dict[str, float], Step]:
     """The distance sensors' noise, range, glancing misses and confidence from the sweeps,
-    against what each should have read from where it was: the overrides and the step."""
+    against what each should have read from where it was: the overrides and the step.
+    ``swept``: the sweeps followed already (``follow_sweeps``)."""
     step = Step("Distance sweeps: the distance sensors", runs=[r.file for r, _ in sweeps])
     params = resolve_params(config.overrides)
     spec = sensor_spec("distance", "default", params.sensor_overrides.get("distance"))
-    swept = follow_sweeps(config, field, sweeps)
+    swept = swept or follow_sweeps(config, field, sweeps)
     readings = _readings(swept)
     step.readings = readings
     found: dict[str, float] = {}
@@ -1473,8 +1584,6 @@ def drive_model(
     (each side's voltage and wheel speed), with the wheels' measured diameters."""
     if config.drivetrain.type not in ("differential", "hdrive"):
         return None
-    from dataclasses import replace
-
     fitted = feedforward.fit_logs(config, [log for _, log in runs])
     arcs = [log for run, log in runs if run.test == "arc"]
     return (
@@ -1561,8 +1670,16 @@ def calibrate(
     diameters: dict[str, float] = {}
     tracking: dict[int, dict] = {}
     held, spin_step = None, None
+    used = runs
     spins = session.logs("slow_spin")
     has_tracking = any(s.type == "rotation" and s.tracking_wheel for s in config.sensors)
+    # The sweeps need nothing but the IMU, and say what point the robot turns about, which
+    # places the tracking wheels
+    sweeps = [(r, log) for test in _sweep_tests(session) for r, log in session.logs(test)]
+    swept = None
+    if sweeps and field is not None:
+        say("following the distance sweeps")
+        swept = follow_sweeps(config, field, sweeps)
     # The push replays with the friction the drive finds, so both go twice; the tracking
     # wheels go between, as the drive's fit compares their readings too.
     for round_ in (1, 2):
@@ -1573,14 +1690,19 @@ def calibrate(
         config = with_tracking(with_diameters(config, diameters), tracking)
         if spins and has_tracking:
             say(f"slow spin (round {round_} of 2)")
-            placed, spin_step = fit_tracking(config, spins[-1], original=original, say=say)
+            placed, spin_step = fit_tracking(
+                config, spins[-1], swept=swept, original=original, say=say
+            )
             for port, fields in placed.items():
                 tracking.setdefault(port, {}).update(fields)
             config = with_tracking(config, tracking)
+            # In a turn, a wheel's readings tell its place first: one that's an inch out would
+            # bend the friction until the robot turned about another point.
+            used = _without(runs, _unplaced(spin_step))
         say(f"drive (round {round_} of 2)")
         drive, drive_step, held = fit_drive(
             config,
-            runs,
+            used,
             original=original,
             max_iterations=12 if round_ == 1 else 6,
             workers=workers,
@@ -1597,7 +1719,6 @@ def calibrate(
     if spin_step is not None:
         steps.append(spin_step)
 
-    sweeps = [(r, log) for test in _sweep_tests(session) for r, log in session.logs(test)]
     if sweeps:
         if field is None:
             step = Step("Distance sweeps: the distance sensors", runs=[r.file for r, _ in sweeps])
@@ -1605,7 +1726,7 @@ def calibrate(
             steps.append(step)
         else:
             say("distance sweeps")
-            found, step = fit_distance(config, field, sweeps)
+            found, step = fit_distance(config, field, sweeps, swept=swept)
             steps.append(step)
             overrides.update(found)
             config = with_overrides(with_sensor_values(config, step), found)

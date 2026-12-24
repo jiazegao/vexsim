@@ -171,7 +171,7 @@ The outline is the robot seen from above: everything that can touch a wall or an
 - Under *Drive*, *Motor groups*, for each side: its motors' *Ports*, negative for a motor your code reverses (as PROS writes them); the cartridge (blue is 600 rpm); and the gear ratio from motor to wheel: `36:48` is a 36-tooth gear on the motor driving a 48-tooth gear on the wheel. If you aren't sure which motors are reversed, the device check ([section 5.1](#51-device-check)) tells you.
 - A 5.5 W motor among a side's 11 W ones: its port goes in the group's *5.5 W* box too, and vexsim gears it to turn the wheels as fast as the others. 1239E's six-bar has one a side, on ports 15 and 8.
 
-### 3.4 The center of gravity (optional, 10 minutes)
+### 3.4 The center of gravity (10 minutes)
 The center of gravity (the CG) is the point the robot's weight balances on. Its height sets how much weight shifts onto the back wheels as the robot speeds up, and its place front to back how the weight is shared between the wheels. You can find both by tipping the robot, with a phone's level app (on an iPhone, the Measure app's *Level*):
 1. Put the phone flat on a part of the robot that's level when the robot stands on the floor. It should read 0°.
 2. Lift the robot's front until it balances on its back wheels by itself: hold it lightly and feel for the angle where it pulls neither way. Read the angle: **A**.
@@ -184,7 +184,9 @@ Then, with a calculator:
 
 For example, with the six-bar's wheels 9.5 in apart, 2.75 in wheels (r = 1.375 in), A = 47.5° and B = 50°: tan 47.5° + tan 50° = 1.091 + 1.192 = 2.283, so the height is 1.375 + 9.5 ÷ 2.283 = 5.54 in, and x = -4.75 + 4.161 × 1.091 = -0.21 in.
 
-Type them into *Body*, *CG* (x, y and height). Most robots are balanced side to side: leave y at 0 unless one side is clearly heavier. If you skip this step, the config's guess stays.
+Type them into *Body*, *CG* (x, y and height). Most robots are balanced side to side: leave y at 0 unless one side is clearly heavier.
+
+If you skip this step, the config's guess stays, and everything else still fits. But x matters more than it looks on a robot with four omni wheels. It turns about a point near the axle with more weight on it, so x less than half an inch off can have the simulated robot turn about its front axle where the real one turns about its back one. Then the held-out run in [section 7](#7-read-the-report-and-apply-it) won't match.
 
 ### 3.5 The sensors
 Under *Sensors*, each sensor has its port and where it is:
@@ -537,7 +539,7 @@ Calibration session calibration/2026-11-07: 19 runs of 1239E six-bar (CAD)
    ...
 
 5. Slow spin: where the tracking wheels are
-   sensors.9.tracking_wheel.pos_in: 0 -> -0.108
+   sensors.9.tracking_wheel.pos_in: 0 -> -0.112
 
 6. Distance sweeps: the distance sensors
    ...
@@ -587,8 +589,8 @@ What to look for:
 | In the report | It means | What to do |
 |---|---|---|
 | The held-out run *matches* | The calibrated simulator predicts a run it didn't see. | Apply it (below). |
-| The held-out run *DOESN'T match* | That run isn't like the others, or the robot does something vexsim doesn't model. | Look at `held_out.png`: where do they part? A bumped run: leave it out (`use: false`, [section 6.1](#61-collect-the-logs)) and fit again. Something rubbing, a loose wheel: fix the robot and run the driving tests again. |
-| A value isn't pinned down | The logs can't tell it well enough. | Nothing: `--apply` leaves it as it is. |
+| The held-out run *DOESN'T match* | That run isn't like the others, or the robot does something vexsim doesn't model. | Look at `held_out.png`: where do they part? A bumped run: leave it out (`use: false`, [section 6.1](#61-collect-the-logs)) and fit again. Something rubbing, a loose wheel: fix the robot and run the driving tests again. If the turns are what differ, measure the [center of gravity](#34-the-center-of-gravity-10-minutes), correct the config, and fit again: no need to run the tests again. |
+| A value isn't pinned down | The logs can't tell it well enough. | Nothing: `--apply` leaves it as it is. A sideways tracking wheel's place often isn't on a robot with few distance sensors: go by a ruler. |
 | A sensor reads more than 8% off near square, or *looks to be 1.2 in away* or *turned 5 degrees* from where the config has it | It isn't where the config says, or faces another way. Its scale and delay aren't written. | [Measure the sensor's position and direction](#35-the-sensors), correct the config, and fit again: no need to run the tests again. |
 | A sweep *looks to have begun 2.1 in from its spot* | The robot wasn't put where the map says, or the field isn't the size its config says. | Check the walls' names and [the field's size](#37-check-the-fields-config-against-your-field). If the robot was off its spot, run that sweep again. |
 | A wheel's size more than 3% from what it's sold as | Most likely the gear ratio or the wheel size in the config. | Check them. |

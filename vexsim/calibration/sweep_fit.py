@@ -86,6 +86,10 @@ class Turn:
     imu_age_ms: float  # how long before its row each sample was
     known_in: float = math.nan  # how well its center is known (one standard deviation)
     put: tuple[float, float, float] = (0.0, 0.0, 0.0)  # how far from its spot (in, in, deg)
+    # the point it turned about, over all its turning, in the robot's frame (in: ahead of its
+    # middle, and left), and how well that's known: its covariance
+    about: tuple[float, float] = (0.0, 0.0)
+    about_cov: np.ndarray | None = None
 
     @property
     def moved_in(self) -> float:
@@ -379,9 +383,18 @@ def locate(
 
 def _turn(p: _Problem, u: np.ndarray, j: int, covariance: np.ndarray | None = None) -> Turn:
     x, y, h, gx, gy = p.path(u, j)
-    a, size = p.first[j], p.paths[j].size
-    known = math.nan
+    path = p.paths[j]
+    a, size = p.first[j], path.size
+    # each knot's part in all the turning there was
+    part = np.abs(np.diff(path.way)) @ path.hats / max(path.way[-1], 1e-9)
+    points = u[a + path.KNOTS : a + size].reshape(2, -1)
+    about = tuple(float(v) for v in points @ part)
+    known, about_cov = math.nan, None
     if covariance is not None:  # of the center at each row, from where it was put and its knots
+        of_about = np.zeros((2, len(u)))
+        of_about[0, a + path.KNOTS : a + path.KNOTS + path.knots] = part
+        of_about[1, a + path.KNOTS + path.knots : a + size] = part
+        about_cov = of_about @ covariance @ of_about.T
         c = covariance[a : a + size, a : a + size]
         ones, none = np.ones((len(x), 1)), np.zeros((len(x), 1))
         by_x = np.concatenate([ones, none, none, none, gx], axis=1)
@@ -390,4 +403,4 @@ def _turn(p: _Problem, u: np.ndarray, j: int, covariance: np.ndarray | None = No
     heading = np.degrees(h) - u[p.imu] * p.sweeps[j].turned
     put = (float(u[a]), float(u[a + 1]), math.degrees(u[a + 2]))
     sweep = p.sweeps[j]
-    return Turn(sweep.log, x, y, heading, sweep.imu_age_ms, known, put)
+    return Turn(sweep.log, x, y, heading, sweep.imu_age_ms, known, put, about, about_cov)
