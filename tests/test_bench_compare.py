@@ -90,6 +90,7 @@ def test_each_rule_catches_its_regression():
         return [rule.name for rule in c.rules if not rule.holds]
 
     assert failing(timed_out=lambda seed, row: seed == 3) == ["no new timeouts"]
+    assert failing(gave_up=lambda seed, row: seed == 3) == ["no new timeouts"]  # its own account
     assert failing(final_error_in=0.2) == ["final error up 0.15 in at most"]
     # the worst seeds alone (1, 12 and 23 are) 0.6 in worse: the mean hardly moves, the p95 does
     worst = failing(

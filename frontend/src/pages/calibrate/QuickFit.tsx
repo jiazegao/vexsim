@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../../api";
 import { calibrationCharts, fitList, parameterGroups, parameterValue, uncertainty, workersOf } from "../../calibration";
 import { FileLink } from "../../components/FileLink";
@@ -92,9 +92,12 @@ export function QuickFit(props: {
       .catch(() => {});
   }, [loadSaved, follow]);
 
+  const planAsked = useRef(0);
   const loadPlan = useCallback(async (write: boolean) => {
+    const mine = ++planAsked.current;
     if (!robot || !project) return;
     const found = await api.routine(robot, project, write).catch((error: Error) => ({ problem: { error: error.message, issues: [] } }));
+    if (mine !== planAsked.current) return; // (another robot or project picked meanwhile: its routine, not this one's)
     if ("problem" in found) {
       setPlan(null);
       setPlanProblem(found.problem);
@@ -473,6 +476,10 @@ function DriveFit(props: { drive: FittedDrive; routes: WorkspaceItem[]; onWrite:
   return (
     <div className="drive-fit" data-testid="drive-fit">
       <h3>Drive model, for vexsim's arcs and RAMSETE paths</h3>
+      <p className="muted small" data-testid="drive-diagnostics">
+        Held-out one-step velocity RMSE {drive.velocity_rmse == null ? "unavailable" : fixed(drive.velocity_rmse, 3) + " in/s"}.
+        {" "}Coefficient standard errors {Object.entries(drive.standard_errors ?? {}).map(([key, value]) => key + " " + value.toPrecision(3)).join(", ") || "unavailable"}.
+      </p>
       <p className="muted small">
         Fitted to the log's driving ({drive.samples} samples, R² {fixed(drive.r2, 3)}): each side gets kS {drive.kS} V, kV {drive.kV} V per in/s of its speed and kA {drive.kA} V per in/s² of its acceleration
         {drive.turned ? `, and kT ${drive.kT} V more on the outside of a turn` : " (the log doesn't turn the robot, so it says nothing of kT: vexsim's stays)"}; {drive.top_speed} in/s at 12 V. For a route to drive

@@ -111,7 +111,7 @@ test("lists a Python program's chassis motions as the run makes them", async ({ 
   await page.getByTestId("motions-tab").click();
   const rows = page.getByTestId("motions-table").locator("tbody tr");
   await expect(rows.first()).toContainText("move_to_point (30, 0)");
-  await expect(page.getByTestId("motion-1")).toHaveAttribute("data-result", "done");
+  await expect(page.getByTestId("motion-1")).toHaveAttribute("data-result", "SETTLED");
   await expect(rows.nth(1)).toContainText("turn_to_heading 90°");
   await expect(page.getByTestId("period-autonomous")).toContainText("autonomous took", { timeout: 60_000 });
   await expect(rows).toHaveCount(8);
@@ -148,6 +148,8 @@ test("runs the routine picked inside the project's autonomous(), from where it s
   const routine = page.getByTestId("routine");
   await expect(routine.locator("option")).toHaveText(["As the project picks", "alpha", "beta", "extra::gamma", "delta", "ghost (not found)"]);
   await expect(routine.locator("option", { hasText: "ghost" })).toHaveAttribute("disabled", "");
+  await page.locator("details.more:not(.settings) summary").click();
+  await page.getByLabel("Measure Brain CPU").check();
   await routine.selectOption("beta"); // its setPose(12, -36, 180): x, y and heading -90
   expect([await startValue(page, "x"), await startValue(page, "y"), await startValue(page, "heading")]).toEqual([12, -36, -90]);
   await page.getByTestId("run").click();
@@ -155,6 +157,10 @@ test("runs the routine picked inside the project's autonomous(), from where it s
   await expect(output).toContainText("vexsim: autonomous() called alpha(); running beta() instead", { timeout: 120_000 });
   await expect(output).toContainText("beta runs");
   await expect(output).toContainText("autonomous done");
+  await page.getByTestId("motions-tab").click();
+  const cpu = page.getByTestId("brain-cpu");
+  await expect(cpu).toContainText("uncalibrated");
+  await expect(cpu).toContainText("User Autonomous");
   await page.getByTestId("program").selectOption(PROGRAM); // a Python program: no routines
   await expect(routine).toHaveCount(0);
 });
@@ -437,8 +443,8 @@ test("drags a sensor of the 1239E robot: its number changes and the comments sta
     await expect(page.getByTestId("config-notice")).toHaveText("Saved.");
     await expect(page.getByTestId(`page-${path}`)).not.toContainText("●");
 
-    const before = original.split("\n");
-    const after = readFileSync(file, "utf-8").split("\n");
+    const before = original.split(/\r?\n/); // (a checkout on Windows can have CRLF)
+    const after = readFileSync(file, "utf-8").split(/\r?\n/);
     expect(after.length).toBe(before.length);
     const changed = before.map((line, i) => [line, after[i]]).filter(([a, b]) => a !== b);
     expect(changed).toEqual([
@@ -481,14 +487,15 @@ test("a recorded run says which physics step made it, and what it assumed", asyn
   await expect.poll(runCount, { timeout: 60_000 }).toBe(before + 1);
   // the test server's computer has a compiler (the Build page's check needs one), so the
   // run's worker took the compiled step; hovering over the run says so, with its command,
-  // and what it assumed of what 0 V does (unmeasured: the defaults, as nothing overrides them)
+  // and what it assumed of what 0 V does and of the voltage cap (unmeasured: the defaults, as
+  // nothing overrides them), with the sensors' preset
   const [newest] = (await (await page.request.get("/api/runs")).json()) as { physics: string; assumes: Record<string, string> }[];
   expect(newest.physics).toBe("compiled");
-  expect(newest.assumes).toEqual({ "motor.zero_voltage": "brake_mode", "motor.hold_target": "command" });
+  expect(newest.assumes).toEqual({ "motor.zero_voltage": "brake_mode", "motor.hold_target": "command", "motor.voltage_cap": "none", "sensor.preset": "default (legacy)" });
   await page.getByTestId("tab-runs").click();
   const run = page.getByTestId("open-run").first();
   await expect(run).toHaveAttribute(
     "title",
-    /^vexsim run .*\n\nSimulated with the compiled physics step\n\nAssuming motor\.zero_voltage: brake_mode, motor\.hold_target: command \(not measured on a robot\)\n\nOpen this run/s,
+    /^vexsim run .*\n\nSimulated with the compiled physics step\n\nAssuming motor\.zero_voltage: brake_mode, motor\.hold_target: command, motor\.voltage_cap: none, sensor\.preset: default \(legacy\) \(not measured on a robot\)\n\nOpen this run/s,
   );
 });

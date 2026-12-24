@@ -28,13 +28,13 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from vexsim.config.field import FieldConfig
 from vexsim.config.issues import ConfigIssue
-from vexsim.config.robot import RobotConfig
+from vexsim.config.robot import NOISE_PRESETS as NOISE_PRESETS
+from vexsim.config.robot import NoisePreset, RobotConfig, Rules
 
 Mode = Literal["autonomous", "driver", "match", "skills"]
-Noise = Literal["ideal", "default", "harsh"]
+Noise = NoisePreset
 Sticks = Literal["tank", "arcade"]
 MODES: tuple[str, ...] = ("autonomous", "driver", "match", "skills")
-NOISE_PRESETS: tuple[str, ...] = ("ideal", "default", "harsh")
 DEFAULT_BUSY_TIMEOUT_S = 5.0
 
 
@@ -84,6 +84,7 @@ class RunSpec(BaseModel):
     start: tuple[float, float, float] = (0.0, 0.0, 0.0)
     seed: int = 0
     noise: Noise | None = None
+    rules: Rules | None = None
     input: str | None = None
     follow: Follow | None = None
     env: dict[str, str] = Field(default_factory=dict)
@@ -130,6 +131,7 @@ class RunSpec(BaseModel):
             start=start,
             seed=args.seed,
             noise=args.noise,
+            rules=getattr(args, "rules", None),
             input=args.input,
             follow=follow,
             env=parse_env(args.env or ()),
@@ -155,6 +157,8 @@ class RunSpec(BaseModel):
             args.append("--start=" + ",".join(_number(v) for v in self.start))
         if self.seed:
             args += ["--seed", str(self.seed)]
+        if self.rules:
+            args += ["--rules", self.rules]
         if self.noise:
             args += ["--noise", self.noise]
         if self.input:
@@ -400,7 +404,7 @@ def check(
     from vexsim.config.loader import validate_field, validate_robot
 
     named, spec = spec, spec.resolved(base)  # messages name files as the spec does
-    robot = validate_robot(spec.robot)
+    robot = validate_robot(spec.robot, rules=spec.rules)
     if not robot.ok or robot.config is None:
         raise RunError(f"{named.robot}: invalid robot config", robot.issues, source=named.robot)
     warnings = list(robot.warnings)
@@ -728,7 +732,11 @@ def build(prepared: Prepared, log: Callable[[str], None] | None = print) -> Path
 
 
 def program_factory(
-    prepared: Prepared, executable: str | os.PathLike[str] | None = None, *, plan: bool = False
+    prepared: Prepared,
+    executable: str | os.PathLike[str] | None = None,
+    *,
+    plan: bool = False,
+    cpu: dict | None = None,
 ) -> tuple[Callable[[], Any], str]:
     """A function that makes the program for each simulation, and the competition mode.
 
@@ -760,11 +768,15 @@ def program_factory(
             folder.mkdir(parents=True, exist_ok=True)
             env["VEXSIM_SD_DIR"] = str(folder)
 
+        if cpu is None and env.get("VEXSIM_CPU") == "measure":
+            cpu = {"mode": "measure"}
+
         def make_cpp():
             return CppProgram(
                 executable,
                 name=name,
                 busy_timeout_s=spec.busy_timeout,
+                cpu=cpu,
                 env=env,
                 routine=None if steps else spec.routine,
                 route=route,

@@ -109,6 +109,9 @@ class FittedDrive(_Message):
     samples: int
     r2: float
     turned: bool  # whether the log turned the robot: kT is 0 if it didn't
+    velocity_rmse: float | None = None
+    standard_errors: dict[str, float] = {}
+    arc_fitted: bool = False
     section: str  # the route's drive: line
 
 

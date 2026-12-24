@@ -221,7 +221,8 @@ def test_the_server_keeps_a_runs_length_when_it_runs_it_again(tmp_path, monkeypa
             second = messages.until(lambda m: m["type"] == "recorded")["run"]
         assert first["duration"] == second["duration"] == 0.5 and second["id"] != first["id"]
         # its files changed: a new session in its place, as long
-        (workspace / "robot.yaml").write_text((workspace / "robot.yaml").read_text() + "\n")
+        robot = workspace / "robot.yaml"
+        robot.write_text(robot.read_text(encoding="utf-8") + "\n", encoding="utf-8")
         moved = client.post(f"/api/sessions/{started['id']}/restart", json={}).json()
         assert moved["id"] != started["id"]
         with client.websocket_connect(f"/api/sessions/{moved['id']}/ws") as socket:

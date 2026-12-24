@@ -300,8 +300,11 @@ def test_obstacles_hide_the_gps_code_strip():
     data["sensors"].append({"type": "gps", "port": 15, "pos_in": [0, 0], "mount_yaw_deg": 0})
     cfg = load_robot(data)
     wall = {"type": "obstacle", "shape": "rect", "pos_in": [0, 0], "size_in": [4, 140]}
-    open_sim = Simulation(cfg, start=Pose(-30, 0, 0), echo=None)
-    blocked = Simulation(cfg, field=field(wall), start=Pose(-30, 0, 0), echo=None)
+    strip = field(wall).model_copy(update={"gps_strip": True})
+    open_sim = Simulation(
+        cfg, field=strip.model_copy(update={"elements": ()}), start=Pose(-30, 0, 0), echo=None
+    )
+    blocked = Simulation(cfg, field=strip, start=Pose(-30, 0, 0), echo=None)
     for sim in (open_sim, blocked):
         sim.run_for(0.2)
     assert open_sim.sensors.devices[15].value.fix
@@ -321,3 +324,65 @@ def test_viewer_draws_elements(tmp_path, practice):
     viewer.draw(snap)
     viewer.save(str(tmp_path / "field.png"))
     assert (tmp_path / "field.png").stat().st_size > 5000
+
+
+@pytest.mark.parametrize(
+    "geometry",
+    [
+        {"shape": "circle", "diameter_in": 10},
+        {"shape": "rect", "size_in": [10, 10]},
+        {"shape": "polygon", "points_in": [[-5, -5], [5, -5], [5, 5], [-5, 5]]},
+    ],
+)
+def test_scripted_robot_crosses_a_beam_even_on_a_field_without_pieces(geometry):
+    from vexsim.app.frames import field_scene
+    from vexsim.physics.arena import Arena
+
+    cfg = field(
+        dict(
+            geometry,
+            type="obstacle",
+            pos_in=[30, -20],
+            solid=False,
+            name="blue",
+            changes=True,
+            trajectory=[[1, 30, 20], [2, 40, 0]],
+        )
+    )
+    arena = Arena.of(cfg)
+
+    def distance():
+        return m_to_in(arena.ray((0, 0), 0, height=0.1))
+
+    assert distance() == pytest.approx(72)
+    arena.advance(0.5)
+    assert distance() == pytest.approx(25)
+    motion = field_scene(cfg, arena)["obstacles"][0]["motion"]
+    assert np.allclose(motion, [[0, 0, -20], [1, 0, 20], [2, 10, 0]])
+    arena.set_present("blue", False)
+    arena.advance(3)
+    assert distance() == pytest.approx(72)
+    arena.set_present("blue", True)
+    assert distance() == pytest.approx(35)
+    assert not arena.solid
+
+
+def test_scripted_robot_validates_the_clock_and_field():
+    item = dict(type="obstacle", shape="circle", pos_in=[0, 0], diameter_in=10, solid=False)
+    for path in ([[0, 1, 1]], [[1, 1, 1], [1, 1, 2]], [[1, 75, 0]], [[1, 1, float("nan")]]):
+        assert not validate_field({"elements": [dict(item, trajectory=path)]}).ok
+    assert not validate_field({"elements": [dict(item, solid=True, trajectory=[[1, 2, 3]])]}).ok
+
+
+def test_scripted_match_example_moves_before_the_first_push():
+    cfg = load_field(EXAMPLE_ROBOT.parents[1] / "fields" / "scripted_match.yaml")
+    sim = sim_on(cfg, Pose(0, 0, 0), noise="ideal")
+    try:
+        sim.run_for(3)
+        assert sim.sensors.device(13).value == round((72 - 7) * 25.4)
+        sim.run_for(1)
+        assert sim.sensors.device(13).value == round((36 - 7.5 - 7) * 25.4)
+        sim.run_for(0.9)
+        assert sim.sensors.device(13).value == round((72 - 7) * 25.4)
+    finally:
+        sim.close()

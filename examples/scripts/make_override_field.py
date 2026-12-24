@@ -27,6 +27,7 @@ from pathlib import Path
 
 FIELDS = Path(__file__).resolve().parents[1] / "fields"
 HEAD_TO_HEAD = FIELDS / "v5rc_override.yaml"
+COMPETITION = FIELDS / "override_2026-27.yaml"
 SKILLS = FIELDS / "v5rc_override_skills.yaml"
 
 TOLERANCE = 0.15  # in: a band's outline from the real one, at any height in it, at most
@@ -393,7 +394,8 @@ DEFAULTS = {"heading_deg": 0.0, "bottom_in": 0.0, "solid": True, "present": True
             "changes": False, "reflectivity": 1.0}  # fmt: skip
 ORDER = ("type", "name", "shape", "pos_in", "size_in", "diameter_in", "points_in", "heading_deg",
          "bottom_in", "height_in", "solid", "present", "changes", "seen_within_in", "color",
-         "reflectivity")  # fmt: skip
+         "reflectivity", "placement", "placement_group", "wall", "role", "length_in",
+         "width_in")  # fmt: skip
 
 
 def number(value: float) -> str:
@@ -414,7 +416,8 @@ def written(value) -> str:
 
 
 def line(obstacle: dict) -> str:
-    keys = [k for k in ORDER if k in obstacle and obstacle[k] != DEFAULTS.get(k, object())]
+    defaults = {} if obstacle["type"] == "autonomous_line" else DEFAULTS
+    keys = [k for k in ORDER if k in obstacle and obstacle[k] != defaults.get(k, object())]
     return "  - {" + ", ".join(f"{k}: {written(obstacle[k])}" for k in keys) + "}"
 
 
@@ -493,9 +496,117 @@ def field_text(skills: bool) -> str:
     return text
 
 
+def competition_text() -> str:
+    """The match CAD with the Appendix A8/A11 perimeter and floor markings.
+
+    See docs/override.md for the plan-view approximations and placement model.
+    """
+    text = field_text(False).split("elements:\n", 1)[0]
+    before, after = text.split("# - Left out:", 1)
+    text = (
+        before
+        + (
+            "# - Four wall toggles and the tape markings are included. Match loads and preloads\n"
+            "#   start outside the field. See docs/override.md for the approximations.\n"
+        )
+        + after.split("\n", 2)[2]
+    )
+    text = text.replace(
+        "name: V5RC Override (2026-27)", "name: Override 2026-27 with tape and toggles"
+    )
+    text += (
+        "# GPS strip follows Skills mode unless gps_strip is set explicitly.\n"
+        "placement_tolerance_in: 1.0\n"
+        "elements:\n"
+    )
+    supports = {at: name for name, at, _, _ in GOALS}
+    for comment, parts in elements(False):
+        text += f"  # {comment}\n"
+        for obj in parts:
+            name = obj["name"]
+            if name.startswith("pin on "):
+                obj["placement_group"] = name.removeprefix("pin on ")
+            elif name.startswith("scored alliance base "):
+                obj["placement_group"] = supports[SCORED[int(name.split()[-1])]]
+            elif name.startswith("pin or cup ") or "wall stack" in name:
+                obj["placement"] = "piece"
+                if "wall stack" in name:
+                    obj["wall"] = name.split()[0]
+            elif "loader" in name:
+                obj["wall"] = "left" if name.startswith("red") else "right"
+            text += line(obj) + "\n"
+
+    # Represent the innermost 0.10 in of the brackets along the bar, above low sensors.
+    text += "  # Mid-wall toggles, including their end brackets [A8, CAD]\n"
+    for wall, x, y, angle in (
+        ("left", -1, 0, 90),
+        ("right", 1, 0, 90),
+        ("bottom", 0, -1, 0),
+        ("top", 0, 1, 0),
+    ):
+        pos = (x * (WALL - 0.05), y * (WALL - 0.05))
+        text += (
+            line(
+                dict(
+                    type="obstacle",
+                    name=f"{wall} toggle",
+                    wall=wall,
+                    shape="rect",
+                    pos_in=pos,
+                    size_in=(26, 0.10),
+                    heading_deg=angle,
+                    bottom_in=10.67,
+                    height_in=14.35,
+                    color=YELLOW,
+                )
+            )
+            + "\n"
+        )
+
+    def tape(name, role, a, b, color="#ffffff", width=1.0):
+        dx, dy = b[0] - a[0], b[1] - a[1]
+        segment = dict(
+            type="autonomous_line",
+            name=name,
+            role=role,
+            pos_in=((a[0] + b[0]) / 2, (a[1] + b[1]) / 2),
+            heading_deg=math.degrees(math.atan2(dy, dx)),
+            length_in=math.hypot(dx, dy),
+            width_in=width,
+            color=color,
+        )
+        # Obstacle headings default to zero, line headings to 90.
+        return line(segment) + "\n"
+
+    text += "  # Autonomous Line and Midfield [A11]. The divider runs to the diamond.\n"
+    for side, name in ((1, "SE"), (-1, "NW")):
+        text += tape(
+            "autonomous line " + name,
+            "divider",
+            (side * T1 / 2, -side * T1 / 2),
+            (side * WALL, -side * WALL),
+            width=2.5,
+        )
+    corners = [(0, T1), (T1, 0), (0, -T1), (-T1, 0)]
+    for i, a in enumerate(corners):
+        text += tape(f"midfield {i + 1}", "midfield", a, corners[(i + 1) % 4])
+    text += "  # Load Zone tape at each loader, two legs per corner [A11]\n"
+    for side, alliance, color in ((-1, "red", RED), (1, "blue", BLUE)):
+        for i, end in enumerate((-1, 1), start=1):
+            name = f"{alliance} load zone {i}"
+            x, y = side * T2, end * (T1 + T2) / 2
+            text += tape(name + " vertical", "load_zone", (x, y), (x, end * WALL), color)
+            text += tape(name + " horizontal", "load_zone", (x, y), (side * WALL, y), color)
+    return text
+
+
 def fields() -> dict[Path, str]:
     """Each field file and the text this writes for it."""
-    return {HEAD_TO_HEAD: field_text(False), SKILLS: field_text(True)}
+    return {
+        HEAD_TO_HEAD: field_text(False),
+        SKILLS: field_text(True),
+        COMPETITION: competition_text(),
+    }
 
 
 def main(argv: list[str]) -> int:

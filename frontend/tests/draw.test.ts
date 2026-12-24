@@ -226,3 +226,15 @@ describe("the beams of the distance sensors the robot code's localizer left out"
     expect(useText("constructor")).toBe("left out: constructor"); // (a word, not the table's own)
   });
 });
+
+it("moves a scripted robot on the run clock and rewinds without mutating the scene", () => {
+  const field: FieldScene = {
+    name: "match", size: [144, 144], pieces: [],
+    obstacles: [{ shape: "circle", name: "blue", x: 10, y: -20, radius: 7.5,
+      color: null, solid: false, motion: [[0, 0, 0], [1, 0, 20], [2, 10, 40]] }],
+  };
+  expect(elementsOn(field, { t: 1.5 })[0]).toMatchObject({ x: 15, y: 10 });
+  expect(elementsOn(field, { t: 4 })[0]).toMatchObject({ x: 20, y: 20 });
+  expect(elementsOn(field, { t: 0, off_field: ["blue"] })).toEqual([]);
+  expect(elementsOn(field, { t: 0 })[0]).toMatchObject({ x: 10, y: -20 });
+});

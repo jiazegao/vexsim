@@ -236,19 +236,27 @@ def rms_by_group(real: RobotLog, sim: RobotLog, chans: Sequence[Channel]) -> dic
     return out
 
 
-def best_age(log: RobotLog, states: RobotLog, chans: Sequence[Channel]) -> int:
-    """How old (ms) the log's readings are, judged by which age fits the replay best.
-
-    Motor current jumps the moment a command changes, whatever the wheel
-    parameters, so it shows the timing even before the fit; other readings
-    are used only when the log has no currents.
-    """
-    timing = [c for c in chans if c.group == "motor current"] or list(chans)
-    costs = []
+def best_age(log: RobotLog, states: RobotLog, chans: Sequence[Channel]) -> dict[str, int]:
+    """Fit one age per device. A motor's current edges also date its speed samples."""
+    groups = {}
+    for ch in chans:
+        groups.setdefault(ch.name.split("_")[0], []).append(ch)
+    costs = {name: [] for name in groups}
     for age in AGES_MS:
-        r = residuals(log, at_age(states, log, age), timing)
-        costs.append(float(r @ r))
-    return AGES_MS[int(np.argmin(costs))]
+        replayed = at_age(states, log, age)
+        for name, channels_for_port in groups.items():
+            current = [c for c in channels_for_port if c.group == "motor current"]
+            r = residuals(log, replayed, current or channels_for_port)
+            costs[name].append(float(r @ r))
+    return {name: AGES_MS[int(np.argmin(cost))] for name, cost in costs.items()}
+
+
+def _median_age(ages: dict[str, int]) -> int:
+    return int(round(float(np.median(list(ages.values()))))) if ages else 0
+
+
+def _show_ages(ages: Sequence[dict[str, int]]) -> str:
+    return "/".join(str(_median_age(a)) for a in ages)
 
 
 def timing(
@@ -257,7 +265,7 @@ def timing(
     overrides: dict[str, float],
     chans: Sequence[Channel],
     lifted: bool = False,
-) -> tuple[int, int, RobotLog]:
+) -> tuple[int, dict[str, int], RobotLog]:
     """(lead, age, states): when measured voltages stand in for commands, also how much
     earlier they were applied (one replay per candidate lead)."""
     leads = [0] if commands_logged(log) else list(LEADS_MS)
@@ -392,7 +400,7 @@ def fit_logs(
     # a fit may run beside threads (a simulation's, the app's): forking those can deadlock
     pool = process_pool(workers, clean_start()) if workers > 1 and names else None
     count = 0
-    ages = [10] * len(logs)
+    ages = [{} for _ in logs]
     leads = [0] * len(logs)
 
     def states_at(thetas: list[np.ndarray]) -> list[list[RobotLog]]:
@@ -428,10 +436,10 @@ def fit_logs(
             states.append(replayed)
             count += 1 if commands_logged(log) else len(LEADS_MS)
         if all(commands_logged(log) for log in logs):
-            say(f"timing: the log's readings are {'/'.join(map(str, ages))} ms old")
+            say(f"timing: median reading age {_show_ages(ages)} ms")
         else:
             say(
-                f"timing: readings {'/'.join(map(str, ages))} ms old; replaying measured "
+                f"timing: median age {_show_ages(ages)} ms, replaying measured "
                 f"voltages {'/'.join(map(str, leads))} ms early"
             )
         states_before = states
@@ -483,7 +491,7 @@ def fit_logs(
                 if new_ages == ages:
                     break
                 ages = new_ages
-                say(f"timing: the log's readings are {'/'.join(map(str, ages))} ms old")
+                say(f"timing: median reading age {_show_ages(ages)} ms")
                 r = resid(states)
                 cost = float(r @ r)
         sims = [at_age(st, log, age) for st, log, age in zip(states, logs, ages, strict=True)]
@@ -518,7 +526,7 @@ def fit_logs(
         rms_after=rms_over(logs, sims, chans),
         iterations=iterations,
         replays=count,
-        age_ms=ages[0],
+        age_ms=_median_age(ages[0]),
         lead_ms=leads[0],
         direct=direct,
         sim_before=sims_before[0],

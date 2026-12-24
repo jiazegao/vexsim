@@ -4,6 +4,7 @@
 #include "main.h"
 
 #include <cerrno>
+#include <chrono>
 #include <cstdlib>
 #include <cstring>
 #include <stdexcept>
@@ -297,6 +298,40 @@ static void device_scenarios() {
 }
 
 void initialize() {
+    if (is("rates")) {
+        pros::c::imu_set_data_rate(10, 5);
+        pros::c::rotation_set_data_rate(11, 15);
+        pros::c::gps_set_data_rate(12, 25);
+        return;
+    }
+    if (is("cpu_load")) {
+        vexsim::name_task("control");
+        for (int i = 0; i < 100; ++i) {
+            auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(2);
+            while (std::chrono::steady_clock::now() < end) {}
+            pros::delay(10);
+        }
+        return;
+    }
+    if (is("cpu_priority")) {
+        pros::Task a([] { printf("a\n"); }, "a");
+        pros::Task b([] { printf("b\n"); }, "b");
+        pros::Task low([] { printf("low\n"); }, TASK_PRIORITY_DEFAULT - 1,
+                       TASK_STACK_DEPTH_DEFAULT, "low");
+        pros::Task high([] { pros::delay(1); printf("high\n"); }, TASK_PRIORITY_DEFAULT + 1,
+                        TASK_STACK_DEPTH_DEFAULT, "high");
+        return;
+    }
+    if (is("cpu_clock")) {
+        vexsim::name_task("control");
+        auto start = pros::micros();
+        pros::c::motor_move_voltage(1, 6000);
+        auto end = pros::micros();
+        std::printf("clock %llu %llu\n", (unsigned long long)start, (unsigned long long)end);
+        pros::delay(10);
+        std::printf("wake %u\n", now());
+        return;
+    }
 	scheduler_scenarios();
 	device_scenarios();
 	if (is("settings")) {

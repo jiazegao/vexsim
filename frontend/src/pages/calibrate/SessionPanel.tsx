@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../../api";
 import { isSerialPort, workersOf } from "../../calibration";
 import { FileLink } from "../../components/FileLink";
@@ -90,11 +90,19 @@ export function SessionPanel(props: {
   const named = state?.field ? fields.find((f) => f.name === state.field)?.path : undefined;
   const fieldPath = field || named || fields[0]?.path || "";
 
+  // Answers can come in another order than they were asked for, and after another session, robot or
+  // folder is picked: the last one asked for is the one shown, and a change's (logs collected, a
+  // run left out) only while the session it changed is still the one picked
+  const asked = useRef({ program: 0, session: 0 });
+  const picked = useRef("");
+  picked.current = `${session}\n${robot}`;
   const loadProgram = useCallback(async () => {
+    const mine = ++asked.current.program;
     setForce(false);
     setConfirming(false);
     if (!folder.trim()) return setProgram(null);
     const found = await api.calibrationProgram(folder.trim()).catch((error) => ({ problem: problemOf(error) }));
+    if (mine !== asked.current.program) return;
     if ("ok" in found) setProgram(found.ok);
     else setProgram(null);
   }, [folder]);
@@ -103,7 +111,9 @@ export function SessionPanel(props: {
   }, [loadProgram]);
 
   const loadSession = useCallback(async () => {
+    const mine = ++asked.current.session;
     const found = await api.calibrationSession(session, robot).catch((error) => ({ problem: problemOf(error) }));
+    if (mine !== asked.current.session) return;
     if ("ok" in found) {
       setState(found.ok);
       setSessionProblem(null);
@@ -182,21 +192,24 @@ export function SessionPanel(props: {
     );
   };
   const collect = async (from: string | null) => {
+    const about = picked.current;
     setBusy(true);
     setCollected(null);
     try {
       const found = await api.collectSession(session, from, robot);
+      if ("ok" in found) onRescan();
+      if (about !== picked.current) return;
       if ("problem" in found) setSessionProblem(found.problem);
       else {
+        asked.current.session++; // (one still being read is from before them)
         setState(found.ok.state);
         setSessionProblem(null);
         const head = `${found.ok.added} new run${found.ok.added === 1 ? "" : "s"} from ${found.ok.card}`;
         setCollected([head, ...found.ok.messages]);
         if (!props.session) onSession(session);
-        onRescan();
       }
     } catch (error) {
-      setSessionProblem(problemOf(error));
+      if (about === picked.current) setSessionProblem(problemOf(error));
     } finally {
       setBusy(false);
     }
@@ -209,9 +222,13 @@ export function SessionPanel(props: {
     setSessionProblem(await fitJob.start({ kind: "calibration_fit", robot, session, field: fieldPath || null, workers: workersOf(fitWorkers) }));
   };
   const setUse = async (run: SessionRun, use: boolean) => {
+    const about = picked.current;
     const found = await api.setRunUse(session, run.file, use, robot).catch((error) => ({ problem: problemOf(error) }));
-    if ("ok" in found) setState(found.ok);
-    else setSessionProblem(found.problem);
+    if (about !== picked.current) return;
+    if ("ok" in found) {
+      asked.current.session++;
+      setState(found.ok);
+    } else setSessionProblem(found.problem);
   };
 
   const plan = program?.plan ?? null;

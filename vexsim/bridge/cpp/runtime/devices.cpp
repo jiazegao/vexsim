@@ -835,8 +835,9 @@ int32_t imu_reset_blocking(uint8_t port) {
 }
 
 int32_t imu_set_data_rate(uint8_t port, uint32_t rate) {
-	(void)rate;
-	return imu(port) ? PROS_SUCCESS : PROS_ERR;
+	if (!imu(port)) return PROS_ERR;
+	host_emit("RATE " + std::to_string(port) + " " + std::to_string(rate));
+	return PROS_SUCCESS;
 }
 
 double imu_get_rotation(uint8_t port) {
@@ -978,8 +979,9 @@ int32_t rotation_reset(uint8_t port) {
 }
 
 int32_t rotation_set_data_rate(uint8_t port, uint32_t rate) {
-	(void)rate;
-	return rotation(port) ? PROS_SUCCESS : PROS_ERR;
+	if (!rotation(port)) return PROS_ERR;
+	host_emit("RATE " + std::to_string(port) + " " + std::to_string(rate));
+	return PROS_SUCCESS;
 }
 
 int32_t rotation_set_position(uint8_t port, int32_t position) {
@@ -1081,8 +1083,9 @@ gps_position_s_t gps_get_offset(uint8_t port) {
 }
 
 int32_t gps_set_data_rate(uint8_t port, uint32_t rate) {
-	(void)rate;  // the simulated GPS keeps its configured rate
-	return gps(port) ? 1 : PROS_ERR;
+	if (!gps(port)) return PROS_ERR;
+	host_emit("RATE " + std::to_string(port) + " " + std::to_string(rate));
+	return PROS_SUCCESS;
 }
 
 double gps_get_error(uint8_t port) {

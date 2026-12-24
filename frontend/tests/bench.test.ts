@@ -5,6 +5,7 @@ import {
   comboName,
   compareRequest,
   comparisonsJson,
+  cutShort,
   endingNotes,
   finalError,
   intervalText,
@@ -37,12 +38,21 @@ describe("how a benchmark's trials ended", () => {
       "Reported done while the robot still moved (over 2 in/s or 10°/s): tracking wheels + IMU / pure pursuit in 3 of 30; drive encoders + IMU / pure pursuit in 30 of 30 trials",
       "The estimate was over 6 in off at some point: tracking wheels + IMU / pure pursuit in 1 of 30 trials",
       "Ended touching a wall: drive encoders + IMU / pure pursuit in 2 of 30 trials",
-      "How the robot code says its motion ended: turn (FBLib): Settled 28, Timeout 2",
+      "How each controller says its motion ended: turn (FBLib) (its own localization): Settled 28, Timeout 2",
     ]);
   });
 
   it("says nothing when nothing stands out, or the result was kept before it was measured", () => {
     expect(endingNotes([entry("a", "b"), entry("a", "c", { moving: 0, reported: {} })])).toEqual([]);
+  });
+});
+
+describe("the trials that were cut short", () => {
+  it("tells the time limit's from the controller's own giving up", () => {
+    expect(cutShort(entry("a", "b", { timeouts: 2, gave_up: 12 }))).toBe(" (2 timed out, 12 gave up)");
+    expect(cutShort(entry("a", "b", { gave_up: 1 }))).toBe(" (1 gave up)");
+    // none, or a result kept before they were told apart
+    expect([entry("a", "b", { gave_up: 0 }), entry("a", "b"), undefined].map(cutShort)).toEqual(["", "", ""]);
   });
 });
 

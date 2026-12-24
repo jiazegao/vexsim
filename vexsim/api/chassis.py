@@ -6,7 +6,7 @@ until the motion settles or times out, yielding every 10 ms like a PROS
 frame (see docs/conventions.md).
 
 Each motion tells the run of itself (``Simulation.motions``, runtime/motions.py): what it
-aims for when it starts, and how it ended ("done", "timeout", or "cancelled" if the program
+aims for when it starts, and how it ended (SETTLED, TIMEOUT, or CANCELLED if the program
 went on before either), so a run lists a Python program's motions against where the robot
 really was, as it lists the ones C++ code reports.
 """
@@ -17,9 +17,10 @@ import math
 from collections.abc import Callable, Iterator, Sequence
 from typing import TYPE_CHECKING
 
+from vexsim.algorithms.control.arrival import Arrival
 from vexsim.algorithms.control.base import ChassisGeometry, Controller, DriveCommand
 from vexsim.algorithms.control.motions import Boomerang, MoveToPoint, ProfiledDrive, TurnToHeading
-from vexsim.algorithms.control.paths import PurePursuit, Ramsete, generate_trajectory
+from vexsim.algorithms.control.paths import PurePursuit, make_ramsete
 from vexsim.algorithms.localization.base import Pose
 from vexsim.api.devices import MotorGroup
 from vexsim.runtime.motions import GAVE_UP, SETTLED, Target
@@ -114,11 +115,19 @@ class Chassis:
                     result = "timeout"
                     break
                 frame = self._sim.sensors.frame(self._sim.world.time)
-                self.apply(controller.step(self.pose, frame, CONTROL_DT))
+                command = controller.step(self.pose, frame, CONTROL_DT)
+                if isinstance(controller, Arrival) and controller.reference is not None:
+                    log.plan.append((elapsed, *controller.reference))
+                    controller.reference = None
+                self.apply(command)
                 elapsed += CONTROL_DT
                 yield
         finally:
             self.active = None
+            if isinstance(controller, Arrival):
+                controller.result = controller.result or result.upper()
+                result = controller.result
+                end = SETTLED if result == "SETTLED" else GAVE_UP
             self.stop()
             log.ended(number, result, end)
 
@@ -173,9 +182,7 @@ class Chassis:
         if method == "pure_pursuit":
             controller: Controller = PurePursuit(waypoints, self.geometry, **kw)
         elif method == "ramsete":
-            gains = {k: kw.pop(k) for k in ("b", "zeta") if k in kw}
-            trajectory = generate_trajectory(waypoints, self.geometry, **kw)
-            controller = Ramsete(trajectory, self.geometry, **gains)
+            controller = make_ramsete(waypoints, self.geometry, **kw)
         else:
             raise ValueError("method must be 'pure_pursuit' or 'ramsete'")
         end = waypoints[-1] if len(waypoints) else None

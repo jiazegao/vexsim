@@ -16,6 +16,9 @@
 // waits for: for vexsim's simulated student (vexsim/calibration/student.py) and the laptop.
 #include "main.h"
 
+#ifdef VEXSIM
+#include <chrono>
+#endif
 #include <cmath>
 #include <cstdarg>
 #include <cstdint>
@@ -272,16 +275,21 @@ Button wait_for(std::initializer_list<Button> buttons) {
 
 // ---- logs --------------------------------------------------------------------------------------
 
-void log_start(const char* log_name, const char* test, int run) {
+void log_start(const char* log_name, const char* test, int run, bool stopped = false) {
 	char name[64];
 	std::snprintf(name, sizeof name, "%s", log_name);
 	vexsim_log::info("robot", ROBOT);
 	vexsim_log::info("field", FIELD);
 	vexsim_log::info("program", "vexsim calibration");
+	vexsim_log::info("soc", f("%.4f", pros::c::battery_get_capacity() / 100.0));
 	vexsim_log::info("test", test);
 	vexsim_log::info("run", f("%d", run));
 	if (g_imu_moved) vexsim_log::info("warning", "the robot moved while the IMU calibrated");
 	vexsim_log::start(name, vexsim_log::Sampling::manual);
+	// start() clears the command record. Restore known stops before the first sample.
+	if (stopped) {
+		for (int i = 0; i < MOTOR_COUNT; ++i) vexsim_log::command(MOTORS[i].port, 0);
+	}
 	vexsim_log::sample();
 	say("log %s %s %d", name, test, run);
 }
@@ -937,6 +945,7 @@ void imu_still(Item& item) {
 }
 
 void imu_turns(Item& item) {
+	if (item.done >= 2) item.done = 0;  // allow a repeat at another temperature
 	while (item.done < 2) {
 		const char* way = item.done == 0 ? "left" : "right";
 		if (!ready()) return;
@@ -948,6 +957,8 @@ void imu_turns(Item& item) {
 		if (wait_for({A, B}) == B) return;
 		log_start(f("imu_turns_%s", way), "imu_turns", item.done + 1);
 		vexsim_log::info("direction", way);
+		int port = 0;
+		vexsim_log::info("condition", hottest(&port) >= 35 ? "warm" : "cold");
 		vexsim_log::info("turns", f("%d", IMU_TURNS));
 		double r0 = rotation();
 		page(f("Turn it %d times to the %s", IMU_TURNS, way),
@@ -1090,7 +1101,210 @@ void drive_mode() {
 	stop_motors(true);
 }
 
-Item g_items[MENU_COUNT + 1];
+// An optional stationary measurement. Keep the numbered field tests unchanged.
+void cpu_test(Item& item) {
+    stop_motors(true);
+    page("CPU", {"Timing seven kernels with the drive stopped."}, "About 5 seconds", "CPU", "Please wait");
+    vexsim_cpu::Kernels suite;
+    log_start("cpu", "cpu", 1);
+#ifdef VEXSIM
+    // The virtual PROS clock stands still here. Never accept a simulated log as a V5.
+    vexsim_log::info("cpu_source", "simulator");
+    auto clock = [] { return std::chrono::duration_cast<std::chrono::microseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count(); };
+    constexpr unsigned budget = 6500;
+#else
+    vexsim_log::info("cpu_source", "v5");
+    auto clock = [] { return pros::c::micros(); };
+    constexpr unsigned budget = 700000;
+#endif
+    for (int k = 0; k < vexsim_cpu::count; ++k) {
+        const double us = suite.time(k, budget, clock);
+        char key[32];
+        std::snprintf(key, sizeof key, "cpu_%s", vexsim_cpu::keys[k]);
+        vexsim_log::info(key, f("%.6f", us));
+        pros::delay(10);
+        vexsim_log::sample();
+    }
+    log_stop("finished");
+    item.done = 1;
+}
+
+// Short, individually acknowledged comparisons. Never chain physical runs.
+void stops_test(Item& item) {
+	if (!ready()) return;
+	const char* modes[] = {"coast", "brake", "hold"};
+	int trial = item.done % 6, mode = trial / 2;
+	bool zero = trial % 2 == 0;
+	page("Stop comparison", {f("%s / %s", modes[mode], zero ? "0 V" : "brake()"),
+		"Clear a straight lane. Launch at 30 in/s.", "After the stop, wait for the push prompt."},
+		"A: ready   B: back", "Stop comparison", "A:ready B:back");
+	say("ask flat");
+	if (wait_for({A, B}) == B) return;
+	wait_still();
+	if (!go()) return;
+	log_start("stops", "stops", trial + 1);
+	vexsim_log::info("stop_mode", modes[mode]);
+	vexsim_log::info("action", zero ? "zero" : "brake");
+	for (int i = 0; i < MOTOR_COUNT; i++) {
+		int port = MOTORS[i].port;
+		auto brake = mode == 0 ? pros::E_MOTOR_BRAKE_COAST :
+			mode == 1 ? pros::E_MOTOR_BRAKE_BRAKE : pros::E_MOTOR_BRAKE_HOLD;
+		pros::c::motor_set_brake_mode(port, brake);
+		int rpm = static_cast<int>(std::lround(1800.0 / MOTORS[i].in_per_rev));
+		rpm = MIX[i][0] == 0 ? 0 : (MIX[i][0] < 0 ? -rpm : rpm);
+		pros::c::motor_move_velocity(port, rpm);
+		vexsim_log::command_velocity(port, rpm);
+	}
+	auto now = pros::c::millis();
+	bool abort = false;
+	for (int elapsed = 0; elapsed < 5250; elapsed += 10) {
+		if (any_input()) {
+			abort = true;
+			break;
+		}
+		if (elapsed == 750) {
+			vexsim_log::mark("stop");
+			for (int i = 0; i < MOTOR_COUNT; i++) {
+				if (zero) command(i, 0);
+				else {
+					pros::c::motor_brake(MOTORS[i].port);
+					vexsim_log::command(MOTORS[i].port, 0);
+				}
+			}
+		}
+		if (elapsed == 2250) {
+			vexsim_log::mark("push");
+			brain(5, "Stopped. Check resistance to a gentle push.");
+		}
+		vexsim_log::sample();
+		pros::c::task_delay_until(&now, 10);
+	}
+	stop_motors(true);
+	log_stop(abort ? "stopped: a button or stick" : "finished");
+	if (!abort) item.done = trial + 1;
+}
+
+void latency_test(Item& item) {
+	if (!ready()) return;
+	page("Command latency", {"Lift the wheels as for Free spin.", "Five short voltage steps. Log every 2 ms."},
+		 "A: ready   B: back", "Wheels clear", "A:ready B:back");
+	say("ask side");
+	if (wait_for({A, B}) == B) return;
+	wait_still();
+	if (!go()) return;
+	stop_motors(false);
+	log_start("latency", "latency", 1, true);
+	auto now = pros::c::millis();
+	bool abort = false;
+	// Rotate through the sensor's 10 ms copy window in increments of 2 ms.
+	for (int ms = 0; ms < 2010; ms += 2) {
+		if (any_input()) {
+			abort = true;
+			break;
+		}
+		int t = ms % 402;
+		if (t == 40 || t == 150) {
+			for (int i = 0; i < MOTOR_COUNT; i++) command(i, t == 40 ? 6000 * MOTORS[i].direction : 0);
+		}
+		vexsim_log::sample();
+		pros::c::task_delay_until(&now, 2);
+	}
+	stop_motors(true);
+	log_stop(abort ? "stopped: a button or stick" : "finished");
+	if (!abort) item.done = 1;
+}
+
+// Three seconds parked at a taped pose. The survey file links each
+// numbered recording to its measured coordinates and wall spans.
+void tape_test(Item& item) {
+	if (!devices_answer()) return;
+	stop_motors(true);
+	page("Tape survey", {"Park at the measured position.", "Record wall ranges for 3 seconds."},
+		 "A: record   B: back", "Parked ranges", "A:record B:back");
+	say("ask flat");
+	if (wait_for({A, B}) == B) return;
+	while (any_input()) tick();
+	log_start("tape", "tape", item.done + 1, true);
+	auto now = pros::c::millis();
+	for (int ms = 0; ms < 3000; ms += 10) {
+		if (any_input()) {
+			log_stop("stopped: a button or stick");
+			return;
+		}
+		pros::c::task_delay_until(&now, 10);
+		vexsim_log::sample();
+	}
+	log_stop("finished");
+	++item.done;
+}
+
+// Supervised load measurement. Only the operator supplies power, using
+// the left stick. Stop at the first hot indication or any shaft motion.
+void heat_test(Item& item) {
+	if (HEAT_MOTOR < 0 || !ready()) return;
+	const int port = MOTORS[HEAT_MOTOR].port;
+	stop_motors(true);
+	page("Heat log (manual)", {f("Motor %d only. Fixed load required.", port),
+	     "After countdown, hold left stick forward.",
+	     "Release or press any button to stop.", "Stops on motion, heat or timeout."},
+	     "A: ready   B: back", "Heat log: fixed load", "A:ready B:back");
+	say("ask flat");
+	if (wait_for({A, B}) == B) return;
+	wait_still();
+	if (!go()) return;
+	const double start = pros::c::motor_get_temperature(port);
+	const double origin = position(HEAT_MOTOR);
+	if (!std::isfinite(start) || !std::isfinite(origin) || start > HOT_C) return;
+	vexsim_log::set_limit_s(320);
+	log_start("heat", "heat", item.done + 1, true);
+	vexsim_log::info("port", f("%d", port));
+	vexsim_log::info("initial_c", f("%.2f", start));
+	page(f("Motor %d heat log", port), {"Hold left stick forward. Release to stop."},
+	     "Any button stops", "Heat: left stick", "Release to stop");
+	const char* ended = "stopped: timeout";
+	bool powered = false;
+	auto now = pros::c::millis();
+	const auto began = now;
+	for (int k = 0; pros::c::millis() - began < 300000; ++k) {
+		bool cancel = pros::c::controller_is_connected(MASTER) != 1;
+		for (auto b : BUTTONS) cancel |= pros::c::controller_get_digital(MASTER, b) != 0;
+		for (auto s : STICKS) {
+			if (s != pros::E_CONTROLLER_ANALOG_LEFT_Y)
+				cancel |= std::abs(pros::c::controller_get_analog(MASTER, s)) > STICK_STOP;
+		}
+		int stick = pros::c::controller_get_analog(MASTER, pros::E_CONTROLLER_ANALOG_LEFT_Y);
+		double temp = pros::c::motor_get_temperature(port);
+		double moved = std::fabs(position(HEAT_MOTOR) - origin);
+		int hot = pros::c::motor_is_over_temp(port);
+		if (cancel || stick > 127 || stick < -STICK_STOP || (powered && stick <= STICK_STOP)) {
+			ended = "stopped: controller";
+			break;
+		}
+		if (!std::isfinite(moved) || moved > 5 || !std::isfinite(temp) || (hot != 0 && hot != 1)) {
+			ended = "stopped: movement or device error";
+			break;
+		}
+		if (hot || temp >= 55) {
+			stop_motors(true);
+			vexsim_log::sample();
+			ended = "finished";
+			break;
+		}
+		if (stick > STICK_STOP) {
+			command(HEAT_MOTOR, stick * 6000 / 127 * MOTORS[HEAT_MOTOR].direction);
+			powered = true;
+		} else if (pros::c::millis() - began >= 10000) break;
+		if (k % 10 == 0) vexsim_log::sample();
+		pros::c::task_delay_until(&now, 10);
+	}
+	stop_motors(true);
+	log_stop(ended);
+	vexsim_log::set_limit_s(180);
+	if (!std::strcmp(ended, "finished")) ++item.done;
+}
+
+Item g_items[MENU_COUNT + 6];
 int g_count = 0;
 
 void run_item(Item& item) {
@@ -1101,6 +1315,11 @@ void run_item(Item& item) {
 	if (!std::strcmp(key, "imu_turns")) return imu_turns(item);
 	if (!std::strcmp(key, "push")) return push(item);
 	if (!std::strcmp(key, "drive")) return drive_mode();
+    if (!std::strcmp(key, "cpu")) return cpu_test(item);
+	if (!std::strcmp(key, "latency")) return latency_test(item);
+	if (!std::strcmp(key, "stops")) return stops_test(item);
+	if (!std::strcmp(key, "tape")) return tape_test(item);
+	if (!std::strcmp(key, "heat")) return heat_test(item);
 	for (int k = 0; k < DRIVE_TEST_COUNT; k++) {
 		if (!std::strcmp(key, DRIVE_TESTS[k].key)) return drive_test(item, DRIVE_TESTS[k]);
 	}
@@ -1147,6 +1366,18 @@ void initialize() {
 	for (int k = 0; k < MENU_COUNT; k++) g_items[g_count++] = {MENU[k].key, MENU[k].title, k + 1, MENU[k].runs, 0};
 	g_items[g_count] = {"drive", "Drive mode (move it between spots)", g_count + 1, 0, 0};
 	g_count++;
+    g_items[g_count] = {"cpu", "CPU (stationary, 5 seconds)", g_count + 1, 1, 0};
+    g_count++;
+	g_items[g_count] = {"latency", "Latency (wheels lifted)", g_count + 1, 1, 0};
+	g_count++;
+	g_items[g_count] = {"stops", "Stop comparison (6 runs)", g_count + 1, 6, 0};
+	g_count++;
+	g_items[g_count] = {"tape", "Tape survey (stationary)", g_count + 1, 0, 0};
+	g_count++;
+	if (HEAT_MOTOR >= 0) {
+		g_items[g_count] = {"heat", "Heat log (manual, fixed load)", g_count + 1, 2, 0};
+		g_count++;
+	}
 	status();
 	calibrate_imu();
 }

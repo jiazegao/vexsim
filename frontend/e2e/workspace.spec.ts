@@ -121,6 +121,27 @@ test("a group of the list folds away by its heading, and the browser keeps it fo
   await expect(program).toBeVisible();
 });
 
+test("a group's New… stays on its heading's line and can be clicked, however wide the letters are", async ({ page }) => {
+  // Linux's letters are wider than Windows': after "Benchmark scenarios 15" there was no room for
+  // New…, and it fell to the list below, under the first item. Here, spaced out as a reader can ask.
+  const headings = page.locator("#sidebar .group h2");
+  await expect(page.getByTestId("new-scenario")).toBeAttached(); // listed
+  for (const letters of ["normal", "0.12em", "0.3em"]) {
+    await headings.locator(".group-fold").evaluateAll((all, spacing) => all.forEach((title) => ((title as HTMLElement).style.letterSpacing = spacing)), letters);
+    for (const kind of ["robot", "field", "scenario", "route"]) {
+      const add = page.getByTestId(`new-${kind}`);
+      await add.click({ trial: true, timeout: 5_000 }); // nothing covers it
+      const at = (await add.boundingBox())!;
+      const heading = (await headings.filter({ has: add }).boundingBox())!;
+      const middle = at.y + at.height / 2;
+      expect(middle, `${kind}, letters ${letters}`).toBeGreaterThan(heading.y);
+      expect(middle, `${kind}, letters ${letters}`).toBeLessThan(heading.y + heading.height);
+      const title = (await page.getByTestId(`fold-${kind}`).boundingBox())!;
+      expect(title.x + title.width, `${kind}, letters ${letters}`).toBeLessThanOrEqual(at.x + 0.5); // beside its title
+    }
+  }
+});
+
 test("from the keyboard, a group's heading is on the list's way down: Enter folds it, and Down passes its items by", async ({ page }) => {
   const heading = page.getByTestId("fold-robot");
   const focused = () => page.evaluate(() => document.activeElement?.getAttribute("data-testid") ?? "");

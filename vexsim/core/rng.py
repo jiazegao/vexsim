@@ -20,9 +20,12 @@ def _name_key(name: str) -> tuple[int, ...]:
 
 
 class RngStreams:
-    def __init__(self, seed: int):
+    def __init__(self, seed: int, *, robot_seed: int | None = None):
         if isinstance(seed, bool) or not isinstance(seed, int) or seed < 0:
             raise ValueError(f"seed must be a non-negative integer, got {seed!r}")
+        if robot_seed is not None and (type(robot_seed) is not int or robot_seed < 0):
+            raise ValueError("robot_seed must be a non-negative integer")
+        self.robot_seed = seed if robot_seed is None else robot_seed
         self._seed = seed
         self._streams: dict[str, np.random.Generator] = {}
 
@@ -36,7 +39,8 @@ class RngStreams:
             raise ValueError("stream name must be non-empty")
         gen = self._streams.get(name)
         if gen is None:
-            seq = np.random.SeedSequence(entropy=self._seed, spawn_key=_name_key(name))
+            seed = self.robot_seed if name.endswith(".static") else self._seed
+            seq = np.random.SeedSequence(entropy=seed, spawn_key=_name_key(name))
             gen = np.random.Generator(np.random.PCG64(seq))
             self._streams[name] = gen
         return gen

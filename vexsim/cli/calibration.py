@@ -21,6 +21,17 @@ def add_calibration(sub) -> None:
         ),
     )
     actions = p.add_subparsers(dest="action", required=True)
+    from vexsim.calibration.hardware import command as hardware_command
+
+    hardware = actions.add_parser("hardware", help="fit T1–T10 from enabled hardware logs")
+    hardware.add_argument("robot")
+    hardware.add_argument("session")
+    hardware.add_argument("--tape", help="T10 survey YAML with inside spans and parked poses")
+    hardware.add_argument("--field", help="field YAML used for the distance sweeps")
+    hardware.add_argument("--profile", help="CPU JSON recorded on the host")
+    hardware.add_argument("--localization-log", help="V5 team logger CSV for the CPU cross-check")
+    hardware.add_argument("--out", help="new folder for hardware.json and candidate robot.yaml")
+    hardware.set_defaults(func=hardware_command)
     plan = actions.add_parser(
         "plan",
         help="find where each test fits on the field; write the maps",

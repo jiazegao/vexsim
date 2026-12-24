@@ -1,10 +1,9 @@
 """Sensor timing and error parameters, with named presets.
 
-Every sensor in a robot config picks a preset (``noise: ideal | default | harsh``);
+Every sensor in a robot config picks a preset (``noise: uncalibrated`` for example);
 ``overrides`` such as ``sensor.imu.scale_error: 0.01`` then adjust one field for
 every sensor of that type. "Static" errors (diameter, mounting, scale factor)
-are drawn once per device as zero-mean normals with the given standard
-deviation; the rest are drawn every sample.
+are drawn once per device from a named static stream; the rest are drawn every sample.
 
 Sources and estimates are listed in docs/models.md.
 """
@@ -25,6 +24,10 @@ def _check(spec: Any, prefix: str) -> None:
                 words = ", ".join(choices[f.name])
                 raise ValueError(f"{prefix}.{f.name} must be one of {words}, got {value!r}")
             continue
+        if f.name in {"diameter_bias", "scrub_bias", "scale_error_mean", "scale_temp_per_c"}:
+            if not math.isfinite(value) or abs(value) >= 0.5:
+                raise ValueError(f"{prefix}.{f.name} must be between -0.5 and 0.5")
+            continue
         if not (math.isfinite(value) and value >= 0):
             raise ValueError(f"{prefix}.{f.name} must be >= 0, got {value}")
     period = getattr(spec, "period_ms", 1.0)
@@ -34,6 +37,8 @@ def _check(spec: Any, prefix: str) -> None:
 
 @dataclass(frozen=True)
 class MotorSensorSpec:
+    phase: str = "together"
+    choices: ClassVar[dict[str, tuple[str, ...]]] = {"phase": ("random", "together")}
     period_ms: float = 10.0  # motors report every 10 ms
     latency_ms: float = 5.0  # estimate
     counts_per_core_rev: float = (
@@ -47,10 +52,19 @@ class MotorSensorSpec:
 
 @dataclass(frozen=True)
 class RotationSensorSpec:
+    phase: str = "together"
+    liftoff_over_elements: str = "off"  # ignore wheel travel across low field elements
+    choices: ClassVar[dict[str, tuple[str, ...]]] = {
+        "phase": ("random", "together"),
+        "liftoff_over_elements": ("off", "on"),
+    }
     period_ms: float = 10.0  # PROS default data rate
     latency_ms: float = 5.0  # estimate
     resolution_deg: float = 0.088  # 4096 counts/rev; 0 = exact
     noise_deg: float = 0.02  # white noise on each reading (estimate)
+    diameter_bias: float = 0.0  # signed mean fractional change in rolling diameter
+    yaw_error_deg: float = 0.0  # per-device standard deviation of mounting yaw
+    scrub_bias: float = 0.0  # signed fraction of sideways travel counted as forward
     diameter_error: float = 0.005  # per device, fraction of diameter (estimate)
     offset_error_in: float = 0.05  # per device and axis, mounting position error (estimate)
     scrub: float = 0.01  # wheel rotation picked up per unit of sideways travel (estimate)
@@ -63,12 +77,16 @@ class RotationSensorSpec:
 
 @dataclass(frozen=True)
 class ImuSpec:
+    phase: str = "together"
+    choices: ClassVar[dict[str, tuple[str, ...]]] = {"phase": ("random", "together")}
     period_ms: float = 10.0
     latency_ms: float = 5.0  # estimate
     calibration_s: float = 2.0  # robot must stay still; heading reads PROS_ERR meanwhile
     raw_bias_deg_s: float = 0.3  # per device gyro bias before calibration removes it (estimate)
     rate_noise_deg_s: float = 0.05  # white noise per sample; sets post-calibration drift
     bias_walk_deg_s: float = 0.0005  # bias random walk per sqrt(second) (estimate)
+    scale_error_mean: float = 0.0  # mean fractional gyro gain error
+    scale_temp_per_c: float = 0.0  # fractional gain change per °C above 25 °C
     scale_error: float = 0.005  # per device, fraction; calibration does NOT remove it
     heading_noise_deg: float = 0.01  # white noise on each heading reading
 
@@ -82,6 +100,8 @@ class DistanceSensorSpec:
     latency_ms: float = 10.0  # estimate
     min_range_mm: float = 20.0
     max_range_mm: float = 2000.0
+    scale_error: float = 0.0  # per-device fractional standard deviation
+    offset_error_in: float = 0.0  # per-device offset standard deviation in inches
     short_noise_mm: float = 7.5  # std. dev. below 200 mm (VEX: about +/-15 mm)
     long_noise_fraction: float = 0.025  # std. dev. above 200 mm (VEX: about +/-5%)
     noise_floor_mm: float = 0.0  # above 200 mm, the std. dev. is at least this (phase 25.9)
@@ -157,12 +177,17 @@ class DistanceSensorSpec:
 
 @dataclass(frozen=True)
 class GpsSpec:
+    phase: str = "together"
+    choices: ClassVar[dict[str, tuple[str, ...]]] = {"phase": ("random", "together")}
     period_ms: float = 20.0  # PROS's default data rate (estimate)
     latency_ms: float = 20.0  # camera exposure and processing (estimate)
     position_noise_m: float = 0.005  # std. dev. close to the code strip (estimate)
     range_noise: float = 0.004  # extra std. dev. per meter to the strip it reads (estimate)
     heading_noise_deg: float = 0.3  # (estimate)
-    min_range_m: float = 0.3  # closer than this the camera sees too little strip (estimate)
+    min_range_m: float = 0.3  # minimum visible strip distance
+    near_range_m: float = 0.0  # extra uncertainty fades out here
+    speed_noise: float = 0.0  # fractional increase per m/s
+    turn_noise: float = 0.0  # fractional increase per rad/s
     max_range_m: float = 4.0  # farther than this the strip is too small to read (estimate)
     gyro_noise_deg_s: float = 0.1  # the internal gyro that carries heading between fixes
     error_growth_m_s: float = 0.05  # reported error growth while it has no fix (estimate)
@@ -232,15 +257,76 @@ _HARSH = {
         gyro_noise_deg_s=0.3,
     ),
 }
+# Default keeps the pre-22 estimates until real-robot measurements justify a switch.
+_LEGACY = {kind: cls() for kind, cls in SPEC_TYPES.items()}
+_MEASURED = DistanceSensorSpec(
+    period_ms=36,
+    period_jitter_ms=1,
+    phase="random",
+    latency_ms=4,
+    short_noise_mm=1.5,
+    long_noise_fraction=0.003,
+    noise_floor_mm=1.5,
+    confidence="table",
+    object_size="model",
+)
+_GPS = GpsSpec(
+    min_range_m=13.5 * 0.0254, near_range_m=20 * 0.0254, speed_noise=0.6, turn_noise=0.15
+)
+_UNCALIBRATED = {
+    **_LEGACY,
+    "rotation": RotationSensorSpec(
+        diameter_bias=-0.01,
+        diameter_error=0.01,
+        offset_error_in=0.08,
+        yaw_error_deg=1.0,
+        scrub_bias=-0.008,
+        liftoff_rate_hz=0.1,
+        liftoff_duration_s=0.15,
+    ),
+    "imu": ImuSpec(scale_error_mean=-0.0085, scale_error=0.005),
+    "distance": replace(_MEASURED, scale_error=0.025, offset_error_in=0.45),
+    "gps": _GPS,
+}
+_CALIBRATED = {
+    **_LEGACY,
+    "rotation": RotationSensorSpec(
+        diameter_error=0.001, offset_error_in=0.01, yaw_error_deg=0.1, scrub=0.003
+    ),
+    "imu": ImuSpec(scale_error=0.001),
+    "distance": _MEASURED,
+    "gps": _GPS,
+}
 PRESETS: dict[str, dict[str, Any]] = {
     "ideal": _IDEAL,
-    "default": {kind: cls() for kind, cls in SPEC_TYPES.items()},
+    "default": _LEGACY,
+    "legacy": _LEGACY,
+    "uncalibrated": _UNCALIBRATED,
+    "calibrated": _CALIBRATED,
+    "measured": {**_LEGACY, "distance": _MEASURED},
+    "spec": _LEGACY,
     "harsh": _HARSH,
     # Replaying a robot log (vexsim.calibration): the state every millisecond, no errors.
     "replay": {kind: replace(spec, period_ms=1.0) for kind, spec in _IDEAL.items()},
 }
 
 
-def sensor_spec(kind: str, preset: str = "default", overrides: dict[str, float] | None = None):
+def preset_label(config, noise: str | None) -> str:
+    """Name a global preset or the individual presets used by a mixed robot."""
+
+    def label(name):
+        return "default (legacy)" if name == "default" else name
+
+    if noise is not None:
+        return label(noise)
+    if all(s.noise == "default" for s in config.sensors):
+        return label("default")
+    ports = [f"{s.type} {s.port} {label(s.noise)}" for s in config.sensors]
+    return "motors default (legacy), " + ", ".join(ports)
+
+
+def sensor_spec(
+    kind: str, preset: str = "default", overrides: dict[str, float | str] | None = None
+):
     """The spec for one sensor type under a preset, with per-field overrides applied."""
     return replace(PRESETS[preset][kind], **(overrides or {}))

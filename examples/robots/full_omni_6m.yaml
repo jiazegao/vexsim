@@ -1,3 +1,4 @@
+# Motor limits (66 W total, 66 W drive) — Override exceeds 55 W drive. Pinnacle passes.
 # Example robot: 6-motor full-omni tank drive with two tracking wheels and an IMU.
 #
 # Units: inches, degrees, kg, rpm. Robot frame: +x forward, +y left, origin at
@@ -16,6 +17,7 @@ body:
 
 drivetrain:
   type: differential            # differential | xdrive | mecanum | hdrive (see the other examples)
+  max_lateral_accel: 30         # in/s², S-curve simulation sweep (PLAN.md 24.2)
   wheels:                       # every wheel is listed explicitly, so any mix of types works
     - {name: lf, pos_in: [ 5.5,  6.0], heading_deg: 0, type: omni, diameter_in: 3.25}
     - {name: lm, pos_in: [ 0.0,  6.0], heading_deg: 0, type: omni, diameter_in: 3.25}

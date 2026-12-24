@@ -27,7 +27,11 @@ TOKEN = "test-token"
 S_CURVE = "docs/benchmarks/s_curve_100"  # vexsim bench examples/scenarios/s_curve.yaml --seeds 100
 PURE_PURSUIT = "tracking wheels + IMU / pure pursuit"
 RAMSETE = "robot code / RAMSETE"
-ASSUMED = {"motor.zero_voltage": "brake_mode", "motor.hold_target": "command"}
+ASSUMED = {
+    "motor.zero_voltage": "brake_mode",
+    "motor.hold_target": "command",
+    "motor.voltage_cap": "none",
+}
 WORST = "worst_tracking_wheels_imu__pure_pursuit.csv"
 
 
@@ -111,13 +115,13 @@ def test_the_page_compares_two_combinations_of_a_benchmark_as_the_command_does(
         answer = client.post("/api/bench/compare", json=request)
         assert answer.status_code == 200, answer.text
         assert answer.json() == as_the_page_names(said, S_CURVE)
-    # (docs/benchmarking.md: RAMSETE is 0.53 in closer, but slower and hungrier)
+    # (docs/benchmarking.md: RAMSETE is as close, sooner, and uses more energy)
     (compared,) = [BenchComparison.model_validate(c) for c in answer.json()]
     assert compared.a == f"{PURE_PURSUIT} ({S_CURVE})" and compared.verdict == "regression"
     assert [r.name for r in compared.rules if not r.holds] == ["energy 10% worse at most"]
     error = compared.metrics[0]
-    assert error.metric == "final_error_in" and round(error.diff, 2) == -0.53
-    assert (compared.success.gained, compared.success.lost) == (43, 18)
+    assert error.metric == "final_error_in" and abs(error.diff) < 0.005
+    assert (compared.success.gained, compared.success.lost) == (2, 1)
     assert compared.assumes.a == compared.assumes.b == ASSUMED
 
 
@@ -254,7 +258,8 @@ def test_the_server_opens_a_benchmark_run_at_a_terminal(client):
     listed = client.get("/api/bench/folders").json()
     (s_curve,) = [f for f in listed if f["path"] == S_CURVE]
     assert s_curve["title"] == "S-curve under a mid-path shove"
-    assert s_curve["summary"] == "6 combinations x 100 seeds in 28 s"
+    settings = json.loads((ROOT / S_CURVE / "bench.json").read_text(encoding="utf-8"))
+    assert s_curve["summary"] == f"6 combinations x 100 seeds in {settings['wall_time_s']:.0f} s"
 
     answer = client.get(f"/api/bench/folder?path={S_CURVE}")
     assert answer.status_code == 200, answer.text
@@ -262,8 +267,9 @@ def test_the_server_opens_a_benchmark_run_at_a_terminal(client):
     assert result.folder == result.about.id == S_CURVE and result.about.kind == "bench"
     assert result.scenario.robot == "examples/robots/full_omni_6m.yaml"  # its scenario, read
     assert (result.seeds, result.first_seed, len(result.rows)) == (100, 0, 600)
-    # summed up as vexsim bench sums them (README: 48%, 18%, 73%, 5%, 17%, 18%)
-    assert [s.success_rate for s in result.summary] == [0.48, 0.18, 0.73, 0.05, 0.17, 0.18]
+    # summed up as vexsim bench sums them (README: 76%, 7%, 77%, 47%, 76%, 74%)
+    assert [s.success_rate for s in result.summary] == [0.76, 0.07, 0.77, 0.47, 0.76, 0.74]
+    assert [(s.timeouts, s.gave_up) for s in result.summary] == [(0, 0)] * 6
     with open(ROOT / S_CURVE / "summary.csv", newline="", encoding="utf-8") as f:
         written = list(csv.DictReader(f))
     for entry, line in zip(result.summary, written, strict=True):
@@ -369,10 +375,11 @@ def test_benchmark_folders_edited_by_hand_are_listed_and_say_why_they_cant_compa
         answer = client.post("/api/bench/compare", json={**request, "b_combination": RAMSETE})
         assert answer.status_code == 422 and answer.json()["detail"]
         listed = {f["path"]: f["summary"] for f in client.get("/api/bench/folders").json()}
+        elapsed = f"{settings['wall_time_s']:.0f} s"
         assert listed == {
-            "short": "6 combinations x 100 seeds in 28 s",
-            "seeds": "6 combinations in 28 s",
-            "neither": "a benchmark in 28 s",
+            "short": f"6 combinations x 100 seeds in {elapsed}",
+            "seeds": f"6 combinations in {elapsed}",
+            "neither": f"a benchmark in {elapsed}",
         }
 
 

@@ -1,3 +1,4 @@
+# Motor limits (66 W total, 66 W drive) — Override exceeds 55 W drive. Pinnacle passes.
 # Example robot: a 6-motor tank drive whose body isn't a rectangle. Seen from above it's a
 # drive base, a round bumper at the back and a clamp at the front with a notch that a goal
 # post or a ball settles into.

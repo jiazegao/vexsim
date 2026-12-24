@@ -291,9 +291,8 @@ def test_the_server_previews_a_shaped_robot():
         robot = "examples/robots/shaped_6m.yaml"
         preview = client.post("/api/preview", json={"robot": robot}).json()
         assert len(preview["robot"]["outline"][0]) > 40  # the bumper's arc, every 3 degrees
-        checked = client.post(
-            "/api/config/check", json={"kind": "robot", "text": SHAPED.read_text()}
-        )
+        text = SHAPED.read_text(encoding="utf-8")
+        checked = client.post("/api/config/check", json={"kind": "robot", "text": text})
         assert {"body.shape[0]", "body.shape[1]", "body.shape[2]"} <= set(checked.json()["places"])
 
 

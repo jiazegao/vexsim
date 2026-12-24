@@ -87,6 +87,7 @@ def odometry(params: dict, report: Report) -> dict:
     """A scripted drive, and every baseline localizer the robot's sensors allow, against
     the truth."""
     from vexsim.algorithms.localization.runner import run_odometry
+    from vexsim.devices.specs import preset_label
 
     config = robot_config(params)
     script = params.get("script", "aggressive")
@@ -113,7 +114,7 @@ def odometry(params: dict, report: Report) -> dict:
         )
     return {
         "script": script,
-        "noise": noise,
+        "noise": preset_label(config, noise),
         "seed": seed,
         "time_s": rounded(run.time[keep], 3),
         "truth": rounded(run.truth[keep], 3),

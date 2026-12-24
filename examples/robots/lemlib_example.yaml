@@ -1,3 +1,4 @@
+# Motor limits (66 W total, 66 W drive) — Override exceeds 55 W drive. Pinnacle passes.
 # The robot configured in LemLib's example program (examples/pros_projects/lemlib_template):
 # 6 blue motors geared 36:60 to 4 in omni wheels (360 rpm), 10 in track width,
 # an IMU, and two 2.75 in tracking wheels on rotation sensors.

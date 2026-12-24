@@ -24,6 +24,7 @@
 #include <utility>
 #include <vector>
 
+extern "C" void vexsim_name_task(const char* label);
 extern "C" void vexsim_report_pose(double x_in, double y_in, double theta_deg);
 extern "C" void vexsim_set_element(const char* name, int present);
 extern "C" void vexsim_sensor_use(const char* report);
@@ -45,6 +46,9 @@ extern "C" void vexsim_at_stop(void (*run)(void));
 #define VEXSIM_AT_STOP 1     // vexsim_at_stop(), for vexsim's logger
 
 namespace vexsim {
+// Label the calling task in CPU reports without changing its PROS name.
+inline void name_task(const char* label) { vexsim_name_task(label); }
+
 
 /*
  * The task `vexsim bench` asks this program to do, for scenarios whose
@@ -313,6 +317,17 @@ enum class MotionEnd {
 	passed,   // it reached its target without stopping (chained into what comes next)
 	gave_up,  // it ended without arriving: a timeout, a stall, a cancel, stopped short
 };
+
+/* The active reference at t seconds into the benchmark motion, in field inches. */
+inline void report_plan(double t, double x, double y) {
+	char buf[120];
+	std::snprintf(buf, sizeof buf, "plan %.12g %.12g %.12g", t, x, y);
+	vexsim_motion(buf);
+}
+
+/* In this update the code held its drive to a limit of its own, below what its control law
+ * asked for. A benchmark's sat_share counts it beside the motors' own limits. */
+inline void report_saturated() { vexsim_motion("saturated"); }
 
 /* A motion started. `id` tells it from the others (any number, new for each motion). */
 inline void motion_started(int id, const std::string& name, const MotionTarget& target = {}) {

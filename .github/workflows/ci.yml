@@ -59,10 +59,11 @@ jobs:
       # A test still running after 5 minutes dumps every thread's stack into the log (most
       # take seconds, a LemLib build a few minutes). One that hangs is stopped at the step's
       # timeout, and the next step turns its dump into annotations, which are easier to
-      # read than the log.
+      # read than the log. (That timeout leaves room for a slow machine: on Windows the same
+      # tests have taken from 12 to 18 minutes in one day's runs.)
       - name: Test
         shell: bash
-        timeout-minutes: 25
+        timeout-minutes: 40
         run: pytest --junitxml=pytest.xml -o faulthandler_timeout=300 2>&1 | tee pytest.log
         env:
           VEXSIM_REQUIRE_CXX: "1"  # fail, don't skip, the C++ bridge tests
@@ -279,7 +280,7 @@ jobs:
   frontend:
     name: Browser app
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45 # 23 when all passes; a test that fails can add 7, tried twice
     defaults:
       run:
         working-directory: frontend

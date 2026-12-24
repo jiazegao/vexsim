@@ -220,7 +220,7 @@ def test_the_compilers_check_takes_the_g_plus_plus_named(client):
     started = client.post("/api/jobs", json={"kind": "doctor", "cxx": "no-such-g++"}).json()
     assert started["params"] == {"cxx": "no-such-g++"}
     assert started["title"] == "Check the compiler: no-such-g++"
-    deadline = time.monotonic() + 60
+    deadline = time.monotonic() + 180  # (a busy CI runner has taken over a minute to start a job)
     job = started
     while job["state"] in ("queued", "running"):
         assert time.monotonic() < deadline

@@ -47,6 +47,8 @@ METRICS = (
     ("settle_time_s", "settle time", "s"),
     ("overshoot_in", "overshoot", "in"),
     ("path_rms_in", "path RMS error", "in"),
+    ("plan_rms_in", "time-aligned plan RMS error", "in"),
+    ("sat_share", "fraction of drive samples saturated", ""),
     ("loc_error_final_in", "localization error at the end", "in"),
     ("loc_error_max_in", "localization error at most", "in"),
     ("energy_j", "energy", "J"),
@@ -232,7 +234,9 @@ class Comparison:
     only_b: list[int]
     metrics: list[Paired]
     success: Successes
-    timeouts: tuple[int, int, int]  # A's, B's, and B's on seeds A didn't time out on
+    # Trials the time limit cut off or whose controller gave up: A's, B's, and B's on seeds
+    # A's didn't
+    timeouts: tuple[int, int, int]
     rules: list[Rule]
     trades_time: bool = False
     assumes: tuple[dict, dict] = field(default_factory=lambda: ({}, {}))
@@ -330,7 +334,7 @@ def compare(
         gained=sum(not x and y for x, y in won),
         lost=sum(x and not y for x, y in won),
     )
-    late = [(_flag(ra["timed_out"]), _flag(rb["timed_out"])) for ra, rb in pairs]
+    late = [tuple(_flag(r["timed_out"]) or _flag(r.get("gave_up")) for r in pair) for pair in pairs]
     timeouts = (
         sum(x for x, _ in late),
         sum(y for _, y in late),
@@ -570,7 +574,7 @@ def describe(c: Comparison) -> str:
         f"success: A {s.rate_a:.0%} [{a_low:.0%}, {a_high:.0%}], "
         f"B {s.rate_b:.0%} [{b_low:.0%}, {b_high:.0%}] (Wilson 95%); "
         f"{s.gained} gained, {s.lost} lost, McNemar p = {s.p:.2g}",
-        f"timeouts: A {c.timeouts[0]}, B {c.timeouts[1]}",
+        f"timeouts (cut off, or gave up): A {c.timeouts[0]}, B {c.timeouts[1]}",
         "",
         "rules, B against A:",
     ]

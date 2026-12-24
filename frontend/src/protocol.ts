@@ -29,7 +29,8 @@ export interface RunSpec {
   mode?: "autonomous" | "driver" | "match" | "skills" | null;
   start?: [number, number, number];
   seed?: number;
-  noise?: "ideal" | "default" | "harsh" | null;
+  noise?: "ideal" | "default" | "legacy" | "uncalibrated" | "calibrated" | "harsh" | "measured" | "spec" | null;
+  rules?: "override" | "pinnacle" | null;
   input?: string | null;
   follow?: Follow | null;
   env?: Record<string, string>;
@@ -159,7 +160,7 @@ export interface OdometryJob {
   kind: "odometry";
   robot: string;
   script?: "gentle" | "aggressive";
-  noise?: "ideal" | "default" | "harsh" | null;
+  noise?: "ideal" | "default" | "legacy" | "uncalibrated" | "calibrated" | "harsh" | "measured" | "spec" | null;
   seed?: number;
 }
 
@@ -173,6 +174,7 @@ export interface MclStatsJob {
 /** `vexsim bench`; its result is the id of a `BenchResult`. */
 export interface BenchJob {
   kind: "bench";
+  measure_cpu?: boolean;
   scenario: string;
   seeds?: number;
   first_seed?: number;
@@ -209,6 +211,7 @@ export interface Sweep {
 /** A sweep (saved or not); its result is the id of a `SweepResult`. */
 export interface SweepJob {
   kind: "sweep";
+  measure_cpu?: boolean;
   sweep: Sweep;
   workers?: number | null;
 }
@@ -218,7 +221,7 @@ export interface RouteJob {
   kind: "route";
   route: string;
   seed?: number;
-  noise?: "ideal" | "default" | "harsh" | null;
+  noise?: "ideal" | "default" | "legacy" | "uncalibrated" | "calibrated" | "harsh" | "measured" | "spec" | null;
   text?: string | null;
   routine?: string | null;
   robot?: string | null;
@@ -308,6 +311,15 @@ export interface RouteStepEnd {
   lemlib: [number, number, number] | null;
   timed_out: boolean | null;
   result?: string | null;
+  motion_result?: RouteMotionResult | null;
+}
+
+export interface RouteMotionResult {
+  status: string;
+  error_in: number;
+  exit_speed_in_s: number;
+  duration_ms: number;
+  max_lag_in: number;
 }
 
 /** A step in its library's own dry run of the route (same convention). */
@@ -617,7 +629,8 @@ export interface RunConfiguration {
   mode?: "autonomous" | "driver" | "match" | "skills" | null;
   start?: [number, number, number];
   seed?: number;
-  noise?: "ideal" | "default" | "harsh" | null;
+  noise?: "ideal" | "default" | "legacy" | "uncalibrated" | "calibrated" | "harsh" | "measured" | "spec" | null;
+  rules?: "override" | "pinnacle" | null;
   input?: string | null;
   follow?: Follow | null;
   env?: Record<string, string>;
@@ -679,6 +692,7 @@ export interface CircleObstacle {
   solid: boolean;
   height?: number | null;
   bottom?: number;
+  motion?: [number, number, number][] | null;
 }
 
 export interface PolygonObstacle {
@@ -689,6 +703,7 @@ export interface PolygonObstacle {
   solid: boolean;
   height?: number | null;
   bottom?: number;
+  motion?: [number, number, number][] | null;
 }
 
 export interface PieceStyle {
@@ -825,6 +840,7 @@ export interface FollowingMessage {
 export interface MotionsMessage {
   steps: MotionRow[];
   periods: PeriodRow[];
+  cpu?: CpuProfile | null;
   route: boolean;
   type: "motions";
 }
@@ -938,6 +954,7 @@ export interface RunDetails {
 
 /** What `vexsim run --motions FILE` writes, and a recorded run's `GET /api/runs/{id}/motions.json`: each motion the robot code reported, against where the robot really was, and how each period ended. */
 export interface MotionsReport {
+  cpu?: CpuProfile | null;
   motions: MotionRow[];
   periods: PeriodRow[];
 }
@@ -1079,7 +1096,15 @@ export interface ProjectRoutines {
   routes?: RouteInfo[];
 }
 
+/** A motor still mounted, with no active port or torque in the simulation. */
+export interface UnpluggedMotor {
+  power_w: 5.5 | 11;
+  drive?: boolean;
+}
+
 export interface RobotConfig {
+  rules?: "override" | "pinnacle" | null;
+  unplugged_motors?: UnpluggedMotor[];
   version?: 1;
   name?: string | null;
   body: BodyConfig;
@@ -1121,6 +1146,7 @@ export interface OutlinePart {
 
 export interface DrivetrainConfig {
   type: "differential" | "xdrive" | "mecanum" | "hdrive";
+  max_lateral_accel?: number | null;
   wheels: WheelConfig[];
   gearing: Record<string, GearGroupConfig>;
 }
@@ -1148,6 +1174,7 @@ export interface MechanismConfig {
   motors: number[];
   cartridge: "red" | "green" | "blue" | "5.5w";
   motors_5_5w?: number[];
+  powered_by_drive?: boolean;
   ratio?: string | number;
   inertia_kgm2?: number;
   load_torque_nm?: number;
@@ -1166,8 +1193,10 @@ export interface ImuConfig {
   port: number;
   pos_in?: [number, number];
   mount_yaw_deg?: number;
-  noise?: "ideal" | "default" | "harsh";
+  noise?: "ideal" | "default" | "legacy" | "uncalibrated" | "calibrated" | "harsh" | "measured" | "spec";
   scale_error?: number | null;
+  scale_error_cw?: number | null;
+  scale_error_ccw?: number | null;
 }
 
 export interface RotationConfig {
@@ -1175,7 +1204,7 @@ export interface RotationConfig {
   port: number;
   reversed?: boolean;
   tracking_wheel?: TrackingWheelConfig | null;
-  noise?: "ideal" | "default" | "harsh";
+  noise?: "ideal" | "default" | "legacy" | "uncalibrated" | "calibrated" | "harsh" | "measured" | "spec";
 }
 
 export interface DistanceConfig {
@@ -1184,11 +1213,12 @@ export interface DistanceConfig {
   pos_in: [number, number];
   heading_deg?: number;
   height_in?: number | null;
-  noise?: "ideal" | "default" | "harsh";
+  noise?: "ideal" | "default" | "legacy" | "uncalibrated" | "calibrated" | "harsh" | "measured" | "spec";
   occlusion?: OcclusionConfig | null;
   occluders?: OccluderConfig[];
   glancing_short?: [number, number] | null;
   size_gain?: number;
+  latency_ms?: number | null;
   scale?: number;
   offset_in?: number;
 }
@@ -1203,7 +1233,7 @@ export interface OcclusionConfig {
 /** Part of the robot that comes in front of a distance sensor (phase 25.1): while each mechanism `when` names is within its range of output angles (degrees from the start), the sensor reads `mm` away, with an object size from `size` (each reading's drawn between the two) and, if given, this `confidence`. */
 export interface OccluderConfig {
   when: Record<string, [number, number]>;
-  mm: number;
+  mm: number | [number, number];
   size?: [number, number];
   confidence?: number | null;
 }
@@ -1213,20 +1243,25 @@ export interface GpsConfig {
   port: number;
   pos_in: [number, number];
   mount_yaw_deg?: number;
-  noise?: "ideal" | "default" | "harsh";
+  noise?: "ideal" | "default" | "legacy" | "uncalibrated" | "calibrated" | "harsh" | "measured" | "spec";
 }
 
 export interface FieldConfig {
   version?: 1;
   name?: string;
   size_in?: [number, number];
-  elements?: (ObstacleConfig | PieceConfig)[];
+  placement_tolerance_in?: number;
+  gps_strip?: boolean | null;
+  elements?: (ObstacleConfig | PieceConfig | AutonomousLine)[];
   pushes?: PushesConfig | null;
 }
 
 /** A fixed field element. The robot and pieces can't pass through it unless it's low enough to drive over (`solid: false`); a distance sensor sees it unless the sensor's beam is above its `height_in` or below its `bottom_in`. A real object of several shapes (a goal's tiers, a cup with a pin in it) is several obstacles, each a band between its bottom and its top; those the robot code takes away or puts back together (`changes`) share a name. */
 export interface ObstacleConfig {
   type: "obstacle";
+  placement?: "element" | "piece";
+  placement_group?: string | null;
+  wall?: "top" | "bottom" | "left" | "right" | null;
   name?: string | null;
   shape: "rect" | "circle" | "polygon";
   pos_in: [number, number];
@@ -1241,6 +1276,7 @@ export interface ObstacleConfig {
   seen_within_in?: number | null;
   present?: boolean;
   changes?: boolean;
+  trajectory?: [number, number, number][];
   reflectivity?: number;
 }
 
@@ -1253,6 +1289,18 @@ export interface PieceConfig {
   mass_kg: number;
   friction?: number;
   restitution?: number;
+  color?: string | null;
+}
+
+/** Nonphysical field divider through pos_in, directed along heading_deg. */
+export interface AutonomousLine {
+  type: "autonomous_line";
+  name?: string | null;
+  pos_in: [number, number];
+  heading_deg?: number;
+  role?: "divider" | "midfield" | "load_zone";
+  length_in?: number | null;
+  width_in?: number | null;
   color?: string | null;
 }
 
@@ -1269,17 +1317,26 @@ export interface Scenario {
   name: string;
   description?: string;
   robot: string;
+  rules?: "override" | "pinnacle" | null;
   field?: string | null;
   start?: StartPose;
-  noise?: "ideal" | "default" | "harsh" | null;
+  noise?: "ideal" | "default" | "legacy" | "uncalibrated" | "calibrated" | "harsh" | "measured" | "spec" | null;
   battery_soc?: number;
   time_limit_s?: number;
+  check_awp?: boolean | null;
   settle_window_s?: number;
   task: MoveToPointTask | MoveToPoseTask | TurnTask | DriveTask | FollowTask;
   disturbances?: (PushDisturbance | ImuBiasStep | TrackingWheelLiftoff)[];
   randomize?: Randomize;
+  assume?: Assumptions;
+  robot_seeds?: number[] | null;
+  run_seeds?: number[] | null;
   localizers?: string[];
   controllers?: ControllerSpec[];
+}
+
+export interface Assumptions {
+  voltage_cap?: ("none" | "rated")[];
 }
 
 export interface StartPose {
@@ -1349,6 +1406,11 @@ export interface TrackingWheelLiftoff {
 
 /** Per-seed variation. Standard deviations for the start, uniform ranges otherwise. */
 export interface Randomize {
+  element_offset_in?: number | null;
+  piece_offset_in?: number | null;
+  field_size_in?: number | [number, number] | null;
+  field_xy_in?: number;
+  fix_field_offsets?: boolean;
   start_xy_in?: number;
   start_heading_deg?: number;
   battery_soc?: [number, number] | null;
@@ -1705,7 +1767,10 @@ export interface ScenarioInfo {
   time_limit_s: number;
   noise: string | null;
   disturbances: string[];
+  rules?: string | null;
   randomized: string[];
+  robot_seeds?: number[] | null;
+  run_seeds?: number[] | null;
   localizers: string[];
   controllers: ScenarioController[];
 }
@@ -1733,7 +1798,14 @@ export interface BenchSummary {
   trials: number;
   success_rate: number | null;
   timeouts: number;
+  gave_up?: number;
   stats: Record<string, Stats | null>;
+  awp_checked?: number;
+  awp_perimeter_clear?: number;
+  line_checked?: number;
+  line_crossed?: number;
+  toggle_contact?: number;
+  loader_contact?: number;
   moving?: number;
   lost?: number;
   touching?: number;
@@ -1747,8 +1819,32 @@ export interface WorstCase {
   file: string;
 }
 
+export interface CpuPoint {
+  run: string;
+  setting: string;
+  utilization_pct: number;
+  p95_in: number;
+  control_ms: number | null;
+  brain_ms: number;
+  within_budget: boolean;
+  trials: number;
+  front: boolean;
+  cheapest_near_best: boolean;
+  best_in_budget: boolean;
+}
+
+export interface CpuFront {
+  source: string;
+  points: CpuPoint[];
+  advice: string;
+  budget: number;
+  epsilon: number;
+  control_ms: number;
+}
+
 /** A benchmark's result (`GET /api/results/bench/{id}`). `rows` are the trials, as trials.csv has them. */
 export interface BenchResult {
+  cpu?: CpuFront | null;
   about: ResultAbout;
   scenario: ScenarioInfo;
   first_seed: number;
@@ -1758,11 +1854,13 @@ export interface BenchResult {
   metrics: Metric[];
   combos: Combination[];
   summary: BenchSummary[];
+  robot_spread?: (Record<string, string | number | null>)[];
   rows: Record<string, unknown>[];
   worst: WorstCase[];
   report: string | null;
   files: string[];
   command: string;
+  rules?: string | null;
   assumes?: Record<string, string>;
   ambient_c?: number | null;
   folder?: string | null;
@@ -1929,12 +2027,56 @@ export interface PeriodRow {
   estimate: [number, number, number] | null;
   perimeter_gap_in: number | null;
   perimeter_clear: boolean | null;
+  awp_perimeter_gap_in?: number | null;
+  awp_perimeter_clear?: boolean | null;
+  line_crossed?: boolean | null;
+  contacts?: string[];
+  toggle_contact?: boolean;
+  loader_contact?: boolean;
+}
+
+export interface CpuTask {
+  id: number;
+  name: string;
+  priority: number;
+  approximate: boolean;
+  missing_cost?: boolean;
+  slices: number;
+  period_ms: number | null;
+  period_p95_ms: number | null;
+  calls_per_s: number;
+  mean_ms: number;
+  p95_ms: number;
+  max_ms: number;
+  utilization_pct: number;
+  brain_mean_ms: number;
+  brain_low_ms: number;
+  brain_high_ms: number;
+  brain_p95_ms: number;
+  brain_pct: number;
+  response_ms?: number | null;
+  reading_age_ms?: number | null;
+  overrun?: boolean;
+}
+
+export interface CpuProfile {
+  mode: string;
+  source: string;
+  factor: number;
+  band: number[];
+  ratios: Record<string, number>;
+  host_kernels_us: Record<string, number>;
+  duration_s: number;
+  tasks: CpuTask[];
+  total_pct: number;
+  costs_us?: Record<string, number[]> | null;
 }
 
 /** How a run's routine went (`vexsim.app.frames.routine_of`): each step, against where the robot really was, and each competition period. */
 export interface RunMotions {
   steps: MotionRow[];
   periods: PeriodRow[];
+  cpu?: CpuProfile | null;
   route: boolean;
 }
 
@@ -1992,6 +2134,12 @@ export interface SweepSummary {
   autonomous_s: Spread | null;
   autonomous_limit_s: number;
   late: number;
+  awp_checked?: number;
+  awp_perimeter_clear?: number;
+  line_checked?: number;
+  line_crossed?: number;
+  toggle_contact?: number;
+  loader_contact?: number;
   perimeter_checked: number;
   perimeter_clear: number;
   perimeter_gap_in: Spread | null;
@@ -2030,6 +2178,7 @@ export interface SweepTrial {
 
 /** A sweep's result (`GET /api/results/sweeps/{id}`); live, its trials arrive one by one as the job's items. */
 export interface SweepResult {
+  cpu?: CpuFront | null;
   about: ResultAbout;
   sweep: Sweep;
   variations: SweepVariation[];
@@ -2134,6 +2283,9 @@ export interface FittedDrive {
   samples: number;
   r2: number;
   turned: boolean;
+  velocity_rmse?: number | null;
+  standard_errors?: Record<string, number>;
+  arc_fitted?: boolean;
   section: string;
 }
 

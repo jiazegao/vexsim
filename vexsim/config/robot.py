@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import math
 from functools import lru_cache
-from typing import Annotated, Literal
+from typing import Annotated, Literal, get_args
 
 from pydantic import (
     AfterValidator,
@@ -42,7 +42,12 @@ Name = Annotated[str, Field(pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")]
 Cartridge = Literal["red", "green", "blue", "5.5w"]
 WheelType = Literal["omni", "traction", "mecanum"]
 DrivetrainType = Literal["differential", "xdrive", "mecanum", "hdrive"]
-NoisePreset = Literal["ideal", "default", "harsh"]
+Rules = Literal["override", "pinnacle"]
+RULES = get_args(Rules)
+NoisePreset = Literal[
+    "ideal", "default", "legacy", "uncalibrated", "calibrated", "harsh", "measured", "spec"
+]
+NOISE_PRESETS = get_args(NoisePreset)
 BatteryPreset = Literal["v5_default"]
 
 
@@ -304,6 +309,7 @@ class GearGroupConfig(_MotorSet, _Model):
 
 class DrivetrainConfig(_Model):
     type: DrivetrainType
+    max_lateral_accel: PositiveFloat | None = None  # motion planning only, in/s²
     wheels: Annotated[tuple[WheelConfig, ...], Field(min_length=1)]
     gearing: Annotated[dict[Name, GearGroupConfig], Field(min_length=1)]
 
@@ -327,6 +333,7 @@ class MechanismConfig(_MotorSet, _Model):
 
     motors: Annotated[tuple[MotorPort, ...], Field(min_length=1)]
     cartridge: Cartridge
+    powered_by_drive: StrictBool = False  # mechanical link to the base, for rule R11b
     ratio: GearRatio = 1.0  # output speed / motor speed, e.g. "12:48" (a 4:1 reduction)
     inertia_kgm2: Annotated[float, Field(ge=0, allow_inf_nan=False)] = 0.0  # load, at the output
     # Constant torque pulling the output toward negative angles: a lift's weight
@@ -374,6 +381,8 @@ class ImuConfig(_Model):
     # 0.0025 for an IMU that reads 360.91 deg per real 360. Without it each simulated IMU
     # draws a random one (sensor.imu.scale_error).
     scale_error: Annotated[float, Field(gt=-0.5, lt=0.5, allow_inf_nan=False)] | None = None
+    scale_error_cw: Annotated[float, Field(gt=-0.5, lt=0.5, allow_inf_nan=False)] | None = None
+    scale_error_ccw: Annotated[float, Field(gt=-0.5, lt=0.5, allow_inf_nan=False)] | None = None
 
 
 class RotationConfig(_Model):
@@ -412,7 +421,8 @@ class OccluderConfig(_Model):
     between the two) and, if given, this ``confidence``."""
 
     when: dict[Name, tuple[FiniteFloat, FiniteFloat]] = Field(min_length=1)
-    mm: PositiveFloat
+    # A pair gives the distances at the two ends of a single mechanism's angle range.
+    mm: PositiveFloat | tuple[PositiveFloat, PositiveFloat]
     size: tuple[Annotated[int, Field(ge=-1, le=400)], Annotated[int, Field(ge=-1, le=400)]] = (
         400,
         400,
@@ -424,6 +434,9 @@ class OccluderConfig(_Model):
         for name, (low, high) in self.when.items():
             if low > high:
                 raise ValueError(f"when.{name} is [lowest, highest] degrees")
+        if isinstance(self.mm, tuple):
+            if len(self.when) != 1 or any(a == b for a, b in self.when.values()):
+                raise ValueError("paired mm needs one mechanism with a nonzero angular range")
         if self.size[0] > self.size[1]:
             raise ValueError("size is [smallest, largest]")
         return self
@@ -446,6 +459,7 @@ class DistanceConfig(_Model):
     glancing_short: tuple[Fraction, Fraction] | None = None
     # Its object sizes against the other sensors', for the same target (phase 25.7)
     size_gain: PositiveFloat = 1.0
+    latency_ms: Annotated[float, Field(ge=0, allow_inf_nan=False)] | None = None
     # Its own bias (phase 25.9): it reads (1 + scale) times the distance, plus offset_in
     scale: Annotated[float, Field(gt=-0.5, lt=0.5, allow_inf_nan=False)] = 0.0
     offset_in: Annotated[float, Field(ge=-12, le=12, allow_inf_nan=False)] = 0.0
@@ -467,7 +481,16 @@ SENSOR_TYPES = ("imu", "rotation", "distance", "gps")
 OverrideKey = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]*(\.[a-z0-9_]+)+$")]
 
 
+class UnpluggedMotor(_Model):
+    """A motor still mounted, with no active port or torque in the simulation."""
+
+    power_w: Literal[5.5, 11]
+    drive: StrictBool = False
+
+
 class RobotConfig(_Model):
+    rules: Rules | None = None
+    unplugged_motors: tuple[UnpluggedMotor, ...] = ()
     version: Literal[1] = 1
     name: str | None = None
     body: BodyConfig
@@ -477,8 +500,21 @@ class RobotConfig(_Model):
     # Dotted model-parameter overrides, e.g. "wheel.omni.lateral_mu" (docs/models.md).
     overrides: dict[OverrideKey, bool | int | float | str] = Field(default_factory=dict)
 
+    @property
+    def drive_w(self) -> float:
+        active = sum(g.power_w for g in self.drivetrain.gearing.values())
+        return active + sum(m.power_w for m in self.unplugged_motors if m.drive)
+
+    @property
+    def total_w(self) -> float:
+        mechanisms = sum(m.power_w for m in self.mechanisms.values())
+        return (
+            self.drive_w + mechanisms + sum(m.power_w for m in self.unplugged_motors if not m.drive)
+        )
+
 
 ROBOT_MODELS: tuple[type[BaseModel], ...] = (
+    UnpluggedMotor,
     RobotConfig,
     BodyConfig,
     RectPart,

@@ -26,13 +26,15 @@ int main() {
 			in >> x >> y >> h >> r >> turn >> forwards >> speed >> l.maxVelocity >> l.maxAccel >> l.maxLateralAccel >>
 			    l.trackWidth;
 			plan = vexsim::planArc(x, y, h, r, turn, forwards != 0, speed, l);
-		} else if (kind == "path") {
+		} else if (kind == "path" || kind == "profile") {
 			double x, y, h, speed;
 			std::string end;
 			int forwards;
 			vexsim::Limits l;
 			in >> x >> y >> h >> forwards >> end >> speed >> l.maxVelocity >> l.maxAccel >> l.maxLateralAccel >>
 			    l.trackWidth;
+			if (kind == "profile")
+				in >> l.maxVolts >> l.kS >> l.kV >> l.kA >> l.kT >> l.startVelocity >> l.endVelocity >> l.c2;
 			std::vector<vexsim::Waypoint> points;
 			double px, py;
 			while (in >> px >> py) points.push_back({px, py});

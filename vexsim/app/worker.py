@@ -332,12 +332,16 @@ class Worker:
         try:
             if sim.world.time > tape.samples[-1]["t"]:
                 self.record_sample()  # where it ended
+            if getattr(sim.program, "cpu_report", None):
+                self.routine = None  # one last update with the completed CPU profile
             self.send_routine()  # (how its last motion ended, for a viewer still watching)
             robot_log = logger.named(self.program) if logger is not None and logger.rows else None
             reported = {
                 "motions": sim.motions.rows(),
                 "periods": [period.row() for period in sim.motions.periods],
             }  # (as `vexsim run --motions` writes them)
+            if profile := getattr(sim.program, "cpu_report", None):
+                reported["cpu"] = profile
             record = tape.finish(
                 ended,
                 message,
@@ -531,6 +535,9 @@ class Worker:
         if sim is None:
             return None
         routine = routine_of(sim, self.route)
+        if profile := getattr(sim.program, "cpu_report", None):
+            routine["cpu"] = {k: v for k, v in profile.items() if k != "costs_us"}
+            return routine
         ended = any(  # (as cli/running.py's _print_motions tells it)
             period["name"] == "autonomous" and period["perimeter_gap_in"] is not None
             for period in routine["periods"]

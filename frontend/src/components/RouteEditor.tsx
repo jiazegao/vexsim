@@ -774,7 +774,7 @@ export function RouteEditor(props: {
                               {marks[i]?.length ? <span className="bad" title={`Its end hits ${marks[i].join(" and ")}`}>⚠</span> : null}
                               {end?.ended_s != null ? ` ${end.ended_s.toFixed(2)} s` : ""}
                               {off != null ? ` · ${off.toFixed(1)} in off` : ""}
-                              {end?.timed_out ? <span className="bad" title="It used up its timeout"> ⏱</span> : null}
+                              {end?.timed_out ? <span className="bad" title="It used up its timeout"> ⏱ TIMEOUT</span> : null}
                               {end?.result && !end.timed_out && end.result !== "settled" ? <span className={GAVE_UP.includes(end.result) ? "bad" : "muted"} title={`How ${LIBRARY_TITLE[library]} says its motion ended`}> {end.result}</span> : null}
                               {end?.ended_s == null && planned[i]?.seconds != null ? <span className="muted" title="How long its plan takes"> {planned[i].seconds!.toFixed(2)} s planned</span> : null}
                               {planned[i]?.own && planned[i].result && GAVE_UP.includes(planned[i].result!) ? <span className="bad" title={`${LIBRARY_TITLE[library]}'s own dry run of this step ends ${planned[i].result}, on an ideal drive: it doesn't reach its target as it is`}> plan: {planned[i].result}</span> : null}
@@ -1338,6 +1338,12 @@ function StepForm(props: {
     const owned: Record<string, [string, string, string, string]> = {
       max_velocity: ["Max speed", "in/s", drive ? `the drive's, ${drive.max_velocity}` : "the drive's", drive ? String(drive.max_velocity) : "auto"],
       max_accel: ["Max accel", "in/s²", drive ? `the drive's, ${drive.max_accel}` : "the drive's", drive ? String(drive.max_accel) : "auto"],
+      max_lateral_accel: ["Turn limit", "in/s²", "drive limit", String(drive?.max_lateral_accel ?? "auto")],
+      max_volts: ["Planning voltage", "V", "10.5", "10.5"],
+      start_velocity: ["Entry speed", "in/s", "previous exit or measured speed", "auto"],
+      end_velocity: ["Exit speed", "in/s", "stop and settle", "0"],
+      b_bar: ["Steering b̄", "", "2, scaled by track width", "2"],
+      zeta: ["Damping ζ", "", "0.7", "0.7"],
       end_heading: ["Ends facing", "°", "the way the path goes (degrees clockwise from +y)", "auto"],
     };
     const number = (key: string, label: string, whole = false) => {
@@ -1438,6 +1444,24 @@ function StepForm(props: {
           <NumberBox value={step.timeout} label="Timeout (ms)" whole onCommit={(v) => v !== null && props.onSet("timeout", v)} testid={id("timeout")} />
         </Row>
         {info.options.map((key) => {
+          if (key === "c2" || key === "ltv") {
+            const label = key === "c2" ? "Continuous curvature (C²)" : "Use LTV tracker";
+            return (
+              <Row key={key} label={label}>
+                <input type="checkbox" checked={option(key) === true} aria-label={label} data-testid={id(key)}
+                  onChange={(e) => e.target.checked ? props.onSet(key, true) : props.onUnset(key)} />
+              </Row>
+            );
+          }
+          if (key === "time_scaling" || key === "settle") {
+            const label = key === "settle" ? "Settle at target" : "Slow plan when behind";
+            return (
+              <Row key={key} label={label}>
+                <input type="checkbox" checked={option(key) !== false} aria-label={label} data-testid={id(key)}
+                  onChange={(e) => e.target.checked ? props.onUnset(key) : props.onSet(key, false)} />
+              </Row>
+            );
+          }
           if (key === "forwards")
             return (
               <Row label="Drives" key={key}>
@@ -1477,6 +1501,7 @@ function StepForm(props: {
             <option value="wait">waits until it's done</option>
           </select>
         </Row>
+        {Number(step.options.end_velocity) > 0 && <p className="muted small">This motion skips settling. Follow it immediately with an arc or path in the same direction.</p>}
         {seconds != null && !props.planned?.own && (
           <p className={`small ${short ? "bad" : "muted"}`} data-testid={id("plan")}>
             Its plan takes {seconds.toFixed(2)} s

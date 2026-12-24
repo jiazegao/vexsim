@@ -12,7 +12,7 @@ from pydantic import BaseModel, ValidationError
 from vexsim.config.checks import check_robot
 from vexsim.config.field import ELEMENT_TYPES, FIELD_MODELS, FieldConfig, check_field
 from vexsim.config.issues import ConfigError, ConfigIssue, ValidationReport
-from vexsim.config.robot import ROBOT_MODELS, SENSOR_TYPES, SHAPE_TYPES, RobotConfig
+from vexsim.config.robot import ROBOT_MODELS, SENSOR_TYPES, SHAPE_TYPES, RobotConfig, Rules
 from vexsim.config.yaml_io import load_yaml_file
 
 M = TypeVar("M", bound=BaseModel)
@@ -23,13 +23,13 @@ _KNOWN_KEYS = sorted(
 )
 
 
-def validate_robot(source: Source) -> ValidationReport[RobotConfig]:
-    return _validate(source, RobotConfig, check_robot)
+def validate_robot(source: Source, *, rules: Rules | None = None) -> ValidationReport[RobotConfig]:
+    return _validate(source, RobotConfig, check_robot, rules=rules)
 
 
-def load_robot(source: Source) -> RobotConfig:
+def load_robot(source: Source, *, rules: Rules | None = None) -> RobotConfig:
     """Load a robot config, raising ConfigError if it has any errors."""
-    return validate_robot(source).raise_for_errors()
+    return validate_robot(source, rules=rules).raise_for_errors()
 
 
 def validate_field(source: Source) -> ValidationReport[FieldConfig]:
@@ -47,6 +47,8 @@ def _validate(
     source: Source,
     model: type[M],
     checker: Callable[[M], list[ConfigIssue]] | None,
+    *,
+    rules: Rules | None = None,
 ) -> ValidationReport[M]:
     if isinstance(source, Mapping):
         label, data = "<mapping>", source
@@ -61,6 +63,8 @@ def _validate(
             return ValidationReport(label, None, [issue])
 
     try:
+        if rules is not None:
+            data = {**data, "rules": rules}
         config = model.model_validate(data)
     except ValidationError as exc:
         return ValidationReport(label, None, _issues_from_pydantic(exc))

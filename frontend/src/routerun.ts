@@ -7,7 +7,7 @@ import type { Library } from "./route";
 import { LIBRARY_TITLE } from "./route";
 
 // How a motion's own word says it ended short of what it was asked (FBLib's)
-export const GAVE_UP: readonly string[] = ["stopped", "stalled", "timeout", "cancelled"];
+export const GAVE_UP: readonly string[] = ["stopped", "stalled", "timeout", "cancelled", "STALLED", "TIMEOUT", "CANCELLED"];
 
 /** A step of the run, as its row shows it. */
 export interface RunRow {

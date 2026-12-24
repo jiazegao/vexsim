@@ -2,7 +2,7 @@
 # assembly "lift" (read 2026-12-08), for the team's program in
 # examples/pros_projects/1239e_six_bar_fblib. Where the team's code doesn't say (the drive's
 # wheels, the lift's cartridge, the robot's size), this takes it from the CAD.
-#
+# Motor limits (99 W total, 55 W drive) — Override exceeds 88 W total. Pinnacle passes.
 # From the CAD: wheel places and sizes, every gear ratio, which motors are 5.5 W, the
 # lift's cartridge, the tracking wheel, the robot's outline, mass and CG. The CAD has no
 # ports, IMU or distance sensors, so those come from the team's code

@@ -156,11 +156,28 @@ export function drawField(ctx: CanvasRenderingContext2D, view: View, colors: Pal
 /** The field's elements on it at a moment: those on it as the run started and those the robot
  * code can put on it, but the ones `frame` says are off it (vexsim::set_element). With no word
  * from a frame (none, or a recording made before frames said), those on it as the run started. */
-export function elementsOn(field: FieldScene, frame: Pick<FrameState, "off_field"> | null): FieldScene["obstacles"] {
+export function elementsOn(field: FieldScene, frame: Partial<Pick<FrameState, "off_field" | "t">> | null): FieldScene["obstacles"] {
   const off = frame?.off_field;
-  if (off === undefined || off === null) return field.obstacles;
-  const gone = new Set(off);
-  return [...field.obstacles, ...(field.off_field ?? [])].filter((element) => !gone.has(element.name));
+  let visible = field.obstacles;
+  if (off != null) {
+    const gone = new Set(off);
+    visible = [...visible, ...(field.off_field ?? [])].filter((element) => !gone.has(element.name));
+  }
+  const t = frame?.t;
+  if (t === undefined || !visible.some((element) => element.motion)) return visible;
+  return visible.map((element) => {
+    const path = element.motion;
+    if (!path?.length) return element;
+    let i = 0;
+    while (i + 1 < path.length && path[i + 1][0] <= t) i++;
+    const [start, x, y] = path[i];
+    const [end, u, v] = path[i + 1] ?? path[i];
+    const f = end > start ? Math.max(0, (t - start) / (end - start)) : 0;
+    const dx = x + f * (u - x), dy = y + f * (v - y);
+    if (element.shape === "circle") return { ...element, x: element.x + dx, y: element.y + dy };
+    const points = element.points.map(([a, b]): [number, number] => [a + dx, b + dy]);
+    return { ...element, points };
+  });
 }
 
 /** Elements in the order they're drawn: as the field looks from above, lower ones first and
@@ -196,7 +213,7 @@ function lightness(hex: string): number {
   return (0.299 * ((n >> 16) & 255) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255;
 }
 
-export function drawElements(ctx: CanvasRenderingContext2D, view: View, colors: Palette, scene: Shape, pieces: [number, number][], frame: Pick<FrameState, "off_field"> | null = null): void {
+export function drawElements(ctx: CanvasRenderingContext2D, view: View, colors: Palette, scene: Shape, pieces: [number, number][], frame: Partial<Pick<FrameState, "off_field" | "t">> | null = null): void {
   for (const element of fromAbove(elementsOn(scene.field, frame))) {
     const color = element.color ?? colors.obstacle;
     ctx.beginPath();

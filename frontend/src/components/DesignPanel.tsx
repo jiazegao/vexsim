@@ -1,3 +1,4 @@
+import { NOISE, noiseLabel } from "../runform";
 import type { ReactNode } from "react";
 import { useEffect, useRef, useState } from "react";
 import type { PortUser, ShapePart } from "../design";
@@ -62,7 +63,6 @@ const DRIVE_TYPES: readonly (readonly [RobotConfig["drivetrain"]["type"], string
 const WHEEL_TYPES: readonly WheelConfig["type"][] = ["omni", "traction", "mecanum"];
 const SIDES: readonly string[] = ["left", "right"]; // a tank drive's or an H-drive's motor groups
 const CARTRIDGES = ["red", "green", "blue", "5.5w"] as const;
-const NOISE = ["ideal", "default", "harsh"] as const;
 const SENSOR_TYPES: readonly (readonly [SensorType, string])[] = [
   ["imu", "IMU"],
   ["rotation", "Tracking wheel"],
@@ -144,6 +144,14 @@ export function DesignPanel(props: {
       <fieldset disabled={props.stale}>
         <section>
           <h3>Robot</h3>
+          <Row label="Motor rules">
+            <select aria-label="Motor rules" value={robot.rules ?? ""} onChange={(e) => run(() => e.target.value ? [set("rules", e.target.value)] : [remove("rules")])}>
+              <option value="">No profile</option>
+                <option value="override">Override · 88 W total, 55 W drive</option>
+                <option value="pinnacle">Pinnacle · 99 W total</option>
+            </select>
+          </Row>
+          {!!robot.unplugged_motors?.length && <p className="muted small">Mounted, unplugged motors add {robot.unplugged_motors.reduce((sum, m) => sum + m.power_w, 0)} W to the total. Edit the inventory in YAML.</p>}
           <Row label="Name">
             <Entry value={robot.name ?? ""} label="Robot name" wide onCommit={(text) => act(() => (text ? [set("name", text)] : [remove("name")]))} testid="robot-name" />
           </Row>
@@ -1067,10 +1075,10 @@ function SensorItem(props: {
           {turned("mount_yaw_deg", sensor.mount_yaw_deg, "Facing", "Which way its camera faces, degrees counter-clockwise from forward")}
         </>
       )}
-      <Row label="Noise" title="ideal: exact readings; default: like a real one; harsh: worse">
+      <Row label="Noise" title="Default preserves the legacy estimates. Choose uncalibrated or calibrated for realistic error models.">
         <select value={sensor.noise ?? "default"} onChange={(e) => props.run(() => [set(`${path}.noise`, e.target.value)])} aria-label={`${title} noise`}>
-          {NOISE.map((noise) => (
-            <option key={noise}>{noise}</option>
+          {NOISE.filter((n) => sensor.type === "distance" || (n !== "measured" && n !== "spec")).map((noise) => (
+            <option key={noise} value={noise}>{noiseLabel(noise)}</option>
           ))}
         </select>
       </Row>
@@ -1213,15 +1221,25 @@ function DistanceModel(props: { sensor: Distance; path: string; robot: RobotConf
                 )}
               </Row>
             ))}
-            {free.length > 0 && (
+            {free.length > 0 && !Array.isArray(occluder.mm) && (
               <Row label="">
                 <button type="button" className="ghost small" onClick={() => props.run(() => [set(`${at}.when.${free[0]}`, [0, 90])])} title="It's there only while another mechanism is in a range too" data-testid={`occluder-${j}-and`}>
                   And while {free[0]}…
                 </button>
               </Row>
             )}
-            <Row label="Reads" unit="mm">
-              <Num label={`${what} reads (mm)`} value={occluder.mm} positive act={act} onSet={(v) => [set(`${at}.mm`, v)]} />
+            <Row label="Reads" unit="mm" title="Enter one distance, or two distances at the low and high angles of one mechanism">
+              <Entry
+                label={`${what} reads (mm)`}
+                value={Array.isArray(occluder.mm) ? occluder.mm.map(shown).join(", ") : shown(occluder.mm)}
+                onCommit={(text) => act(() => {
+                  const value = Number(text);
+                  if (Number.isFinite(value) && value > 0) return [set(`${at}.mm`, value)];
+                  if (!text.trim() || entries.length !== 1) throw new Error(`${what} needs a positive distance.`);
+                  return pairEdits(`${at}.mm`, text, Array.isArray(occluder.mm) ? occluder.mm : null,
+                    null, what, (a, b) => a > 0 && b > 0 ? null : "both distances must be positive");
+                })}
+              />
             </Row>
             <Row label="Size" title="The object size it reports, drawn between the two (smallest, largest; each -1 to 400; blank: 400, 400)">
               <Entry

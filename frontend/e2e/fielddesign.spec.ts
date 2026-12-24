@@ -66,12 +66,29 @@ test.afterEach(() => {
   expect(problems).toEqual([]);
 });
 
+test("the GPS strip can follow Skills or be set explicitly", async ({ page }) => {
+  await design(page, PRACTICE);
+  const strip = page.getByLabel("GPS strip");
+  await expect(strip).toHaveValue("auto");
+  for (const value of ["true", "false"]) {
+    await strip.selectOption(value);
+    await expect(strip).toHaveValue(value);
+    await expect(await yamlLine(page, `gps_strip: ${value}`, true)).toHaveCount(1);
+    await page.getByTestId("view-design").click();
+  }
+  await strip.selectOption("auto");
+  await expect(strip).toHaveValue("auto");
+  await expect(await yamlLine(page, "gps_strip:", true)).toHaveCount(0);
+});
+
 test("a field's Design view writes its forms into the YAML, which Undo takes back", async ({ page }) => {
   const original = readFileSync(resolve(WORKSPACE, PRACTICE), "utf-8");
   await design(page, PRACTICE);
 
   // the elements are one stop for Tab; the arrow keys go along them, each picked as it's reached
   await page.getByLabel("Field width (y) (in)").focus();
+  await page.keyboard.press("Tab");
+  await expect(page.getByLabel("GPS strip")).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(page.getByTestId("element-0-pick")).toBeFocused();
   await expect(page.getByTestId("element-0-form")).toBeVisible();

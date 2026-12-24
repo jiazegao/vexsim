@@ -55,6 +55,13 @@ class ChassisGeometry:
             max_speed_in_s=rpm / 60.0 * math.pi * diameter,
         )
 
+    @property
+    def limits(self):
+        """Shared trajectory limits for built-ins unless explicitly overridden."""
+        from vexsim.algorithms.control.trajectory import Limits
+
+        return Limits(0.7 * self.max_speed_in_s, 100.0, 40.0, self.track_width_in)
+
     def wheel_speeds(self, linear_in_s: float, angular_rad_s: float) -> tuple[float, float]:
         """Left/right surface speeds for a body speed and yaw rate (CCW positive)."""
         half = self.track_width_in / 2.0

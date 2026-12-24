@@ -16,7 +16,7 @@ import numpy as np
 
 from vexsim.algorithms.control.paths import spline
 from vexsim.bench.metrics import target_of
-from vexsim.bench.runner import SUMMARY_METRICS, BenchResult
+from vexsim.bench.runner import SUMMARY_METRICS, BenchResult, robot_spread
 from vexsim.bench.trial import run_trial
 
 # Reference palette (dataviz skill): categorical slots in fixed order, light surface.
@@ -53,8 +53,21 @@ def _flat_summary(result: BenchResult) -> list[dict]:
     rows = []
     for entry in result.summary():
         row = {
-            k: entry[k] for k in ("localizer", "controller", "trials", "success_rate", "timeouts")
+            k: entry[k]
+            for k in ("localizer", "controller", "trials", "success_rate", "timeouts", "gave_up")
         }
+        for key in (
+            "moving",
+            "lost",
+            "touching",
+            "awp_checked",
+            "awp_perimeter_clear",
+            "line_checked",
+            "line_crossed",
+            "toggle_contact",
+            "loader_contact",
+        ):
+            row[key] = entry[key]
         for key, _ in SUMMARY_METRICS:
             stats = entry[key]
             for stat in ("mean", "median", "p95", "max"):
@@ -220,7 +233,14 @@ def write_report(result: BenchResult, out_dir: str | Path, *, worst_cases: bool 
     """Write trials.csv, summary.csv, worst-case telemetry, charts/*.png and report.html."""
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
+    if result.cpu_trials:
+        from vexsim.bridge.cpu import write_trials
+
+        result.cpu_summary = write_trials(out, result.cpu_trials, **result.cpu_limits)
     write_csv(out / "trials.csv", result.rows)
+    spread = robot_spread(result.rows, result.combos())
+    if spread:
+        write_csv(out / "robot_spread.csv", spread)
     write_csv(out / "summary.csv", _flat_summary(result))
     write_settings(out / "bench.json", result)
 
@@ -237,7 +257,14 @@ def write_report(result: BenchResult, out_dir: str | Path, *, worst_cases: bool 
     if worst_cases:
         trials = write_worst_cases(result, out)
         replays = [
-            (loc, ctrl, trial.seed, worst_case_name(loc, ctrl))
+            (
+                loc,
+                ctrl,
+                trial.seed
+                if trial.robot_seed is None
+                else f"{trial.robot_seed}, run seed {trial.seed}",
+                worst_case_name(loc, ctrl),
+            )
             for (loc, ctrl), trial in trials.items()
         ]
         charts.append(("Worst case of each combination", _worst_case_chart(result, trials)))
@@ -272,9 +299,10 @@ def write_worst_cases(result: BenchResult, out: Path) -> dict:
         row = result.worst(loc, ctrl)
         trial = run_trial(
             result.loaded,
-            row["seed"],
+            row.get("run_seed", row["seed"]),
             loc,
             controllers[ctrl],
+            robot_seed=row.get("robot_seed"),
             record=True,
             executable=result.executables.get(ctrl),
         )
@@ -302,16 +330,24 @@ def ending_notes(summary: list[dict]) -> list[str]:
         ("moving", "reported done while the robot still moved (over 2 in/s or 10 deg/s)"),
         ("lost", "the estimate was over 6 in off at some point"),
         ("touching", "ended touching a wall"),
+        ("line_crossed", "crossed the autonomous line"),
+        ("toggle_contact", "contacted a toggle"),
+        ("loader_contact", "contacted a loader"),
     ):
         if which(key):
             notes.append(f"{what}: {which(key)} trials")
     said = []
     for entry in summary:
+        if entry.get("awp_checked"):
+            notes.append(
+                f"{entry['localizer']} / {entry['controller']} clear of walls at 15 s "
+                f"in {entry['awp_perimeter_clear']} of {entry['awp_checked']} trials"
+            )
         if entry.get("reported"):
             words = ", ".join(f"{word} {count}" for word, count in entry["reported"].items())
-            said.append(f"{entry['controller']}: {words}")
+            said.append(f"{entry['localizer']} / {entry['controller']}: {words}")
     if said:
-        notes.append("how the robot code says its motion ended: " + "; ".join(said))
+        notes.append("how each controller says its motion ended: " + "; ".join(said))
     return notes
 
 
@@ -335,6 +371,14 @@ def _html(result: BenchResult, charts: list[tuple[str, bytes | None]], worst_htm
         ("final error mean / p95 (in)", lambda e: _pair(e, "final_error_in")),
         ("heading error p95 (deg)", lambda e: _fmt(_stat(e, "final_heading_error_deg", "p95"), 1)),
         ("completion median (s)", lambda e: _fmt(_stat(e, "completion_time_s", "median"))),
+        ("plan RMS mean (in)", lambda e: _fmt(_stat(e, "plan_rms_in", "mean"))),
+        ("drive saturation share", lambda e: _fmt(_stat(e, "sat_share", "mean"), 3)),
+        (
+            "clear at 15 s",
+            lambda e: (
+                f"{e['awp_perimeter_clear']}/{e['awp_checked']}" if e["awp_checked"] else "&ndash;"
+            ),
+        ),
         ("path RMS mean (in)", lambda e: _fmt(_stat(e, "path_rms_in", "mean"))),
         ("localization error mean / p95 (in)", lambda e: _pair(e, "loc_error_final_in")),
         ("control error mean / p95 (in)", lambda e: _pair(e, "control_error_in")),
@@ -342,6 +386,7 @@ def _html(result: BenchResult, charts: list[tuple[str, bytes | None]], worst_htm
         ("energy mean (J)", lambda e: _fmt(_stat(e, "energy_j", "mean"), 0)),
         ("wall contacts mean", _wall_contacts),
         ("timeouts", lambda e: str(e["timeouts"])),
+        ("gave up", lambda e: str(e["gave_up"])),
     ]
     columns = [(c, fn) for c, fn in columns if any(fn(e) != "&ndash;" for e in summary)]
     head = "".join(f"<th>{html.escape(c)}</th>" for c, _ in columns)
@@ -366,6 +411,10 @@ def _html(result: BenchResult, charts: list[tuple[str, bytes | None]], worst_htm
     randomized = [
         f"true start within &sigma; {r.start_xy_in:g} in, {r.start_heading_deg:g}&deg; of where odometry believes",
     ]
+    randomized.extend(r.describe_placement(result.placement_tolerance_in))
+    if r.field_xy_in:
+        scope = "robot" if r.fix_field_offsets else "run"
+        randomized.append(f"field placement per {scope}, &sigma; {r.field_xy_in:g} in")
     if r.battery_soc:
         randomized.append(f"battery charge {r.battery_soc[0]:.0%}&ndash;{r.battery_soc[1]:.0%}")
     randomized += [f"{html.escape(k)} {lo:g}&ndash;{hi:g}" for k, (lo, hi) in r.params.items()]
@@ -373,9 +422,18 @@ def _html(result: BenchResult, charts: list[tuple[str, bytes | None]], worst_htm
     seeds = result.seeds
     settings = [
         ("robot", html.escape(s.robot)),
+        (
+            "motor rules",
+            f"{result.rules or 'unspecified'}, {result.total_w:g} W total, {result.drive_w:g} W drive",
+        ),
         ("task", describe_task(s.task)),
-        ("sensor noise", s.noise or "as configured"),
-        ("seeds", f"{len(seeds)} ({seeds[0]}&ndash;{seeds[-1]})" if seeds else "none"),
+        ("sensor noise", html.escape(result.sensor_preset)),
+        (
+            "seeds",
+            f"{len(result.robot_seeds)} robots × {len(result.run_seeds)} runs"
+            if result.robot_seeds
+            else (f"{len(seeds)} ({seeds[0]}&ndash;{seeds[-1]})" if seeds else "none"),
+        ),
         (
             "trials",
             f"{len(result.rows)} on {result.workers} worker(s) in {result.wall_time_s:.0f} s",
@@ -385,11 +443,52 @@ def _html(result: BenchResult, charts: list[tuple[str, bytes | None]], worst_htm
         ("time limit", f"{s.time_limit_s:g} s"),
         ("assuming (not measured on a robot)", html.escape(describe_assumptions(result.assumes))),
     ]
+    if result.cap_ranking():
+        settings.append(("voltage cap ranking", html.escape(result.cap_ranking())))
+    settings.append(
+        ("controller settings", html.escape(json.dumps(result.settings()["controllers"])))
+    )
     settings_html = "".join(f"<tr><th>{k}</th><td>{v}</td></tr>" for k, v in settings)
     command = (
         f"vexsim bench {_display(result.scenario_path)} --seeds {len(seeds)} "
         f"--first-seed {seeds[0] if seeds else 0}"
     )
+    cpu_html = ""
+    if result.cpu_summary:
+        from vexsim.bridge.cpu import summary_lines
+
+        cpu_html = (
+            "<h2>Brain CPU</h2><div class='wrap'><pre>"
+            + html.escape("\n".join(summary_lines(result.cpu_summary)))
+            + "</pre></div>"
+        )
+    grid_html = ""
+    spread = robot_spread(result.rows, result.combos())
+    if spread:
+        command = (
+            f"vexsim bench {_display(result.scenario_path)} --robot-seeds "
+            + ",".join(map(str, result.robot_seeds))
+            + " --run-seeds "
+            + ",".join(map(str, result.run_seeds))
+        )
+        grid_html = (
+            "<h2>Run-to-run spread</h2><p>Sample standard deviations for each robot "
+            "and for all robots pooled. A single observation has no deviation.</p>"
+            "<div class='wrap'><table><tr><th>Combination</th><th>Robot seed</th>"
+            "<th>Trials</th><th>Final (in)</th><th>Heading (deg)</th>"
+            "<th>Time (s)</th><th>Control (in)</th></tr>"
+        )
+        for row in spread:
+            robot = row["robot_seed"] if row["robot_seed"] is not None else "Pooled"
+            label = html.escape(row["localizer"] + " / " + row["controller"])
+            grid_html += f"<tr><td>{label}</td><td>{robot}</td><td>{row['trials']}</td>"
+            grid_html += "".join(
+                f"<td>{_fmt(v, 3)}</td>" for k, v in row.items() if k.endswith("_sd")
+            )
+            grid_html += "</tr>"
+        grid_html += "</table></div>"
+    if result.rules:
+        command += f" --rules {result.rules}"
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{html.escape(s.name)} - vexsim benchmark</title>
@@ -416,6 +515,8 @@ code {{ background: var(--panel); padding: 1px 5px; border-radius: 4px; font-siz
 <p>A trial succeeds when the robot finishes within the task tolerance before the time limit. p95 = 95th percentile.</p>
 <div class="wrap"><table><thead><tr><th>localizer</th><th>controller</th>{head}</tr></thead><tbody>{body}</tbody></table></div>
 {endings}
+{cpu_html}
+{grid_html}
 <h2>Distributions</h2>
 <p>Each curve shows the share of trials (y) that did at least as well as x: further left and higher is better.
 In the scatter plot, points far above the diagonal missed the target even though the robot knew where it was
@@ -424,7 +525,7 @@ In the scatter plot, points far above the diagonal missed the target even though
 {worst_html}
 <h2>Reproduce</h2>
 <p><code>{html.escape(command)}</code></p>
-<p>Every trial in <code>trials.csv</code> can be re-run exactly from its seed.</p>
+<p>Replay a row of <code>trials.csv</code> with its seed or, for a grid, both its robot and run seeds.</p>
 </main></body></html>
 """
 

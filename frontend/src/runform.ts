@@ -6,7 +6,12 @@ import { isRunFile } from "./runfiles";
 import { formatStart } from "./startpose";
 
 export const MODES = ["autonomous", "driver", "match", "skills"] as const;
-export const NOISE = ["ideal", "default", "harsh"] as const;
+export const NOISE = ["ideal", "default", "legacy", "uncalibrated", "calibrated", "harsh", "measured", "spec"] as const;
+export function noiseLabel(name: string): string {
+  if (name === "default") return "default (legacy)";
+  if (name === "spec" || name === "measured") return `${name} (distance)`;
+  return name;
+}
 export const STICKS = ["tank", "arcade"] as const;
 export type Mode = (typeof MODES)[number];
 export type Noise = (typeof NOISE)[number];
@@ -24,6 +29,7 @@ export interface RunForm {
   y: string;
   heading: string;
   seed: string;
+  rules: "" | "override" | "pinnacle";
   noise: "" | Noise; // "" = as each sensor is configured
   input: string; // "" = none
   follow: string; // a log whose path a virtual driver follows; "" = none
@@ -53,6 +59,7 @@ export function emptyForm(): RunForm {
     y: "0",
     heading: "0",
     seed: "0",
+    rules: "",
     noise: "",
     input: "",
     follow: "",
@@ -115,6 +122,7 @@ export function formToSpec(form: RunForm): { spec: RunSpec } | { error: string }
       mode: form.mode || null,
       start: [number(form.x, "Start x"), number(form.y, "Start y"), number(form.heading, "Heading")],
       seed,
+      ...(form.rules ? { rules: form.rules } : {}),
       noise: form.noise || null,
       input: form.input || null,
       follow: following ? { log: form.follow || null, sticks: form.sticks, curve } : null,
@@ -143,6 +151,7 @@ export function specToForm(spec: RunSpec, config = ""): RunForm {
     y: String(y),
     heading: String(heading),
     seed: String(spec.seed ?? 0),
+    rules: spec.rules ?? "",
     noise: (spec.noise ?? "") as RunForm["noise"],
     input: spec.input ?? "",
     follow: spec.follow?.log ?? "",
@@ -199,6 +208,7 @@ function canonical(spec: RunSpec): string {
     mode: spec.mode || null,
     start: (spec.start ?? [0, 0, 0]).map(Number),
     seed: spec.seed ?? 0,
+    rules: spec.rules || null,
     noise: spec.noise || null,
     input: spec.input || null,
     follow: spec.follow ? [spec.follow.log || null, spec.follow.sticks ?? "tank", spec.follow.curve?.map(Number) ?? null] : null,

@@ -13,6 +13,7 @@ from vexsim.cli.common import (
     _print_issues,
     _print_run_error,
 )
+from vexsim.config.robot import NOISE_PRESETS
 
 
 def cmd_build(args: argparse.Namespace) -> int:
@@ -357,7 +358,7 @@ def add_projects(sub) -> None:
     run.add_argument("--field", help="a routine's field config")
     run.add_argument("--start", type=_parse_start, help="a routine's start: x,y,heading (in, deg)")
     run.add_argument("--seed", type=int, default=0)
-    run.add_argument("--noise", choices=["ideal", "default", "harsh"], help="sensor noise preset")
+    run.add_argument("--noise", choices=NOISE_PRESETS, help="sensor noise preset")
     run.add_argument("--json", action="store_true", help="print the endpoints as JSON")
     run.set_defaults(func=cmd_route)
     convert = actions.add_parser(

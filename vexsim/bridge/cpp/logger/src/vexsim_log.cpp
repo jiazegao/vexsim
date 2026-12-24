@@ -59,6 +59,8 @@ struct Mark {
 // A log: what start() found and set up, then what was recorded. Only the logger's lock
 // guards times, blocks and marks; the rest doesn't change once the log starts.
 struct Log {
+    double localization_total_us = 0;
+    std::uint64_t localization_count = 0;
 	std::string name;
 	Sampling sampling = Sampling::task;
 	std::uint32_t start_ms = 0;
@@ -366,6 +368,15 @@ void write_log(std::FILE* out, const Log& log, bool paced) {
 	if (std::isfinite(log.battery_pct)) line("# battery_pct: " + std::to_string(std::lround(log.battery_pct)));
 	line("# devices: " + log.devices_found);
 	for (const auto& [key, value] : log.info) line("# " + key + ": " + value);
+    if (log.localization_count) {
+#ifdef VEXSIM
+        line("# localization_source: simulator");
+#else
+        line("# localization_source: v5");
+#endif
+        line("# localization_count: " + std::to_string(log.localization_count));
+        line("# localization_us: " + std::to_string(log.localization_total_us/log.localization_count));
+    }
 	std::string header = "time_ms";
 	for (const Column& c : log.columns) header += "," + c.name;
 	line(header);
@@ -575,6 +586,14 @@ bool running() {
 void mark(const char* text) {
 	Locked lock;
 	if (g_log) g_log->marks.push_back({pros::c::millis() - g_log->start_ms, one_line(text)});
+}
+
+void localization_update_us(double elapsed) {
+    if (!(elapsed > 0 && std::isfinite(elapsed))) return;
+    Locked lock;
+    if (!g_log) return;
+    g_log->localization_total_us += elapsed;
+    ++g_log->localization_count;
 }
 
 void info(const char* key, const char* value) {

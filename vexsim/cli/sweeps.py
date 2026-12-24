@@ -101,22 +101,28 @@ def cmd_sweep(args: argparse.Namespace) -> int:
             data["max_seconds"] = replay_seconds(follow, data.get("max_seconds", 60.0), root)
         sweep = Sweep.model_validate(data)
         store = Path(args.out).resolve() if args.out else results.results_root(root, "sweeps")
+        from vexsim.bridge import cpu
+
         done = run_sweep(
             {"sweep": sweep.model_dump(), "root": str(root), "results": str(store),
-             "workers": args.workers},
+             "workers": args.workers, "cpu": cpu.config(args), "cpu_limits": cpu.limits(args)},
             _Console(args.json),
         )  # fmt: skip
-    except (SweepError, LaunchFileError, ValueError, ValidationError) as exc:
+    except (SweepError, LaunchFileError, ValueError, ValidationError, OSError) as exc:
         print(f"error: {exc}")
         return EXIT_INVALID
     result = results.read_result(store, done["id"])
     if args.json:
         said = {key: result[key] for key in ("about", "summary", "ranking")}
+        if "cpu" in result:
+            said["cpu"] = result["cpu"]
         print(json.dumps(said, indent=1))
     else:
         print(f"\n{result['about']['title']}: {result['about']['summary']}")
         ranking = ranking_lines(result["ranking"], list(result["sweep"]["vary"]))
         for line in summary_lines(result["summary"]) + ranking:
+            print(line)
+        for line in cpu.summary_lines(result.get("cpu")):
             print(line)
         folder = results.result_dir(store, done["id"])
         print(f"wrote {folder} (result.json, trials.csv, steps.csv)")
@@ -149,6 +155,9 @@ def add_sweeps(sub) -> None:
             "robot really was. The result is kept with the app's (the Sweeps page lists it)."
         ),
     )
+    from vexsim.bridge import cpu
+
+    cpu.options(p)
     p.add_argument("name", nargs="?", help="a saved sweep (.vexsim/sweeps.yaml); --list shows them")
     p.add_argument("--root", default=".", help="the workspace folder (default: this one)")
     p.add_argument("--list", action="store_true", help="list the folder's saved sweeps")

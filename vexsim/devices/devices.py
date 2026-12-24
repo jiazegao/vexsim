@@ -50,9 +50,38 @@ class Device:
         self._pending: deque[tuple[int, Any]] = deque()
         self.value: Any = None
         self.published_at_us: int | None = None
+        self._copy_ms = 0
+        self._event = None
+
+    def attach(self, world, offset_ms: int) -> None:
+        from vexsim.physics.world import PRIORITY_SENSOR
+
+        self._world = world
+        self.phase_ms = (world.clock.us // 1000 + offset_ms) % self.period_ms
+        self._event = world.every(
+            self.period_ms,
+            lambda w: self.sample(w.clock.us),
+            offset_ms=offset_ms,
+            priority=PRIORITY_SENSOR,
+            name=f"{self.kind}.{self.port}",
+        )
+
+    def set_data_rate(self, ms: int) -> None:
+        """Sensor transactions use 5 ms increments. The user copy refreshes every 10 ms."""
+        period = max(5, int(ms) // 5 * 5)
+        self._copy_ms = 10
+        if period != self.period_ms:
+            self.period_ms = period
+            if self._event is not None:
+                self._event.cancel()
+                self.attach(self._world, period)
 
     def sample(self, now_us: int) -> None:
-        self._pending.append((now_us + self._latency_us, self.measure(now_us)))
+        due = now_us + self._latency_us
+        if self._copy_ms:
+            tick = self._copy_ms * 1000
+            due = (due + tick - 1) // tick * tick
+        self._pending.append((due, self.measure(now_us)))
         self.publish(now_us)
 
     def publish(self, now_us: int) -> None:
@@ -94,7 +123,7 @@ class MotorDevice(Device):
             velocity_rpm=rad_s_to_rpm(m.velocity_estimate) + noise,
             current_ma=round(abs(m.current) * 1000),
             voltage_mv=round(m.voltage * 1000),
-            temperature_c=m.temperature_c,
+            temperature_c=5.0 * math.floor(m.temperature_c / 5.0),
             torque_nm=m.torque,
             power_w=m.power_out,
             over_temp=m.over_temp,
@@ -127,6 +156,7 @@ class RotationDevice(Device):
         self.angle = 0.0  # true wheel rotation, rad
         self._last_angle_deg = 0.0
         self._lifted_until = -1.0
+        self.arena = None
         self.tracking = self.integrates = cfg.tracking_wheel is not None
         if self.tracking:
             tw = cfg.tracking_wheel
@@ -135,12 +165,29 @@ class RotationDevice(Device):
             self.rel = mount - robot.cg_offset
             self.heading = math.radians(tw.heading_deg)
             self.radius = (
-                in_to_m(tw.diameter_in) / 2 * (1 + static_rng.normal(0.0, spec.diameter_error))
+                in_to_m(tw.diameter_in)
+                / 2
+                * (1 + static_rng.normal(spec.diameter_bias, spec.diameter_error))
             )
+
+            if self.radius <= 0:
+                raise ValueError("tracking wheel diameter must be positive after static errors")
+            if spec.yaw_error_deg:
+                self.heading += math.radians(static_rng.normal(0, spec.yaw_error_deg))
 
     def integrate(self, robot: Robot, dt: float) -> None:
         if not self.tracking:
             return
+        if self.arena is not None:
+            # Use the actual wheel contact point. A raised base that the chassis
+            # passes over can lift a wheel. An absent or hanging part cannot.
+            point = robot.cg_position + robot._rotate(self.rel, robot.heading)
+            if any(
+                not o.solid and o.bottom == 0 and o.height and o.signed_distance(point)[0] <= 0
+                for o in self.arena.obstacles
+            ):
+                self._lifted_until = robot.time + self.spec.liftoff_duration_s
+                return
         if robot.time < self._lifted_until:
             return
         spec = self.spec
@@ -155,7 +202,7 @@ class RotationDevice(Device):
         vx, vy = u - w * py, v + w * px
         c, s = math.cos(self.heading), math.sin(self.heading)
         along, across = c * vx + s * vy, -s * vx + c * vy
-        self.angle += along * dt / self.radius
+        self.angle += (along + spec.scrub_bias * across) * dt / self.radius
         if spec.scrub > 0:
             # Drawn every step, sideways travel or none. Drawn only when there is some, which
             # numbers the noise got hung on whether a speed came out exactly zero or a
@@ -194,8 +241,10 @@ class ImuDevice(Device):
     ):
         super().__init__(cfg.port, spec.period_ms, spec.latency_ms)
         self.spec, self.rng, self.robot = spec, rng, robot
-        drawn = static_rng.normal(0.0, spec.scale_error)
+        drawn = static_rng.normal(spec.scale_error_mean, spec.scale_error)
         self.scale = 1.0 + (drawn if cfg.scale_error is None else cfg.scale_error)
+        self.cw = cfg.scale_error_cw
+        self.ccw = cfg.scale_error_ccw
         self.bias = math.radians(static_rng.normal(0.0, spec.raw_bias_deg_s))  # rad/s
         self._last_true = robot.heading
         self._heading = 0.0  # integrated, CCW, rad
@@ -242,7 +291,14 @@ class ImuDevice(Device):
             if spec.rate_noise_deg_s
             else 0.0
         )
-        rate = self.scale * true_rate + self.bias + noise
+        directional = self.cw if true_rate < 0 else self.ccw
+        scale = self.scale if directional is None else 1 + directional
+        if spec.scale_temp_per_c:
+            # IMU temperature is not simulated. Use mean motor housing temperature as a proxy.
+            motors = self.robot.motors.values()
+            temp = sum(m.temperature_c for m in motors) / len(motors)
+            scale += spec.scale_temp_per_c * (temp - 25.0)
+        rate = scale * true_rate + self.bias + noise
 
         if self._calibration is not None:
             self._calibration.append(rate)
@@ -287,6 +343,7 @@ class DistanceDevice(Device):
         rng: np.random.Generator,
         arena=None,
         unmapped: np.random.Generator | None = None,
+        static_rng: np.random.Generator | None = None,
     ):
         super().__init__(cfg.port, spec.period_ms, spec.latency_ms)
         self.spec, self.rng, self.robot, self.arena = spec, rng, robot, arena
@@ -297,6 +354,13 @@ class DistanceDevice(Device):
         self._unmapped = unmapped
         self.size_gain = cfg.size_gain  # (phase 25.7)
         self.scale, self.offset_mm = cfg.scale, cfg.offset_in * 25.4  # (phase 25.9)
+        if static_rng is not None and (spec.scale_error or spec.offset_error_in):
+            # Always draw both to keep one parameter stable when the other is measured.
+            gain, offset = static_rng.standard_normal(2)
+            if "scale" not in cfg.model_fields_set:
+                self.scale = float(gain) * spec.scale_error
+            if "offset_in" not in cfg.model_fields_set:
+                self.offset_mm = float(offset) * spec.offset_error_in * 25.4
         drawn = self.occlusion or self.occluders or self.glancing_short
         modeled = spec.confidence != "linear" or spec.object_size != "fixed"
         if (drawn or modeled) and unmapped is None:
@@ -477,12 +541,19 @@ class DistanceDevice(Device):
         field_mm = None  # what it would read of the field alone (phase 25.4's confidence)
         if occluder is not None:
             true, unmapped = occluder.mm, True
+            if isinstance(true, tuple):
+                name, (low, high) = next(iter(occluder.when.items()))
+                angle_deg = self.robot.mechanisms[name].position_deg
+                true = true[0] + (true[1] - true[0]) * (angle_deg - low) / (high - low)
         else:
             true = field_mm = self.true_distance_mm()
             unmapped = episode is not None and true is not None and self.blocked_mm is None
             if unmapped:
                 true *= episode
-        if true is None or not spec.min_range_mm <= true <= spec.max_range_mm:
+        # An explicit close return from the robot itself can be below the
+        # field sensor's nominal minimum (15 mm in the claw observations).
+        minimum = 0.0 if occluder is not None else spec.min_range_mm
+        if true is None or not minimum <= true <= spec.max_range_mm:
             self._besides.append((0, NO_OBJECT_SIZE, 0.0))
             return None
         shaped = spec.glancing_miss or spec.confidence_per_m or spec.confidence_per_deg
@@ -556,6 +627,7 @@ class GpsDevice(Device):
     ):
         super().__init__(cfg.port, spec.period_ms, spec.latency_ms)
         self.spec, self.rng, self.robot, self.arena = spec, rng, robot, arena
+        self.strip = bool(field.gps_strip)
         self.mount = (in_to_m(cfg.pos_in[0]), in_to_m(cfg.pos_in[1]))
         self.yaw = math.radians(cfg.mount_yaw_deg)
         self.half_size = (in_to_m(field.size_in[0]) / 2, in_to_m(field.size_in[1]) / 2)
@@ -576,6 +648,8 @@ class GpsDevice(Device):
 
     def range_m(self) -> float | None:
         """Distance along the camera's line of sight to the code strip (m)."""
+        if not self.strip:
+            return None
         x, y, yaw = self.sensor_pose()
         mm = ray_to_walls(x, y, yaw, *self.half_size)
         if mm is None:
@@ -594,15 +668,24 @@ class GpsDevice(Device):
         self._last_true = true
         rate += rng.normal(0.0, spec.gyro_noise_deg_s) if spec.gyro_noise_deg_s else 0.0
         distance = self.range_m()
-        fix = distance is not None and spec.min_range_m <= distance <= spec.max_range_m
+        fix = distance is not None and spec.min_range_m - 1e-12 <= distance <= spec.max_range_m
         if fix:
             x, y, yaw = self.sensor_pose()
-            sigma = spec.position_noise_m + spec.range_noise * distance
+            multiplier = 1.0
+            if spec.speed_noise or spec.turn_noise:
+                vx, vy = self.robot.point_velocity(self.mount - self.robot.cg_offset)
+                multiplier += spec.speed_noise * math.hypot(vx, vy)
+                multiplier += spec.turn_noise * abs(self.robot.qdot[2])
+            if distance < spec.near_range_m and spec.near_range_m > spec.min_range_m:
+                multiplier *= 1 + 2 * (spec.near_range_m - distance) / (
+                    spec.near_range_m - spec.min_range_m
+                )
+            sigma = (spec.position_noise_m + spec.range_noise * distance) * multiplier
             if sigma:
                 x, y = x + rng.normal(0.0, sigma), y + rng.normal(0.0, sigma)
             heading = 90.0 - math.degrees(yaw)
             if spec.heading_noise_deg:
-                heading += rng.normal(0.0, spec.heading_noise_deg)
+                heading += rng.normal(0.0, spec.heading_noise_deg * multiplier)
             if self._heading is not None:  # keep the cumulative count continuous
                 heading = self._heading + (heading - self._heading + 180.0) % 360.0 - 180.0
             self._heading, self._position = heading, (x, y)

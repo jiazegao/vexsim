@@ -1,0 +1,22 @@
+# Sensor stress test. From (0,0) facing +x, a beam sees the crossing at 4 s.
+version: 1
+name: Scripted match practice
+size_in: [144, 144]
+elements:
+  - type: obstacle
+    name: Crossing robot
+    shape: rect
+    pos_in: [36, -36]
+    size_in: [15, 15]
+    solid: false
+    color: "#397ec1"
+    # Simulation seconds, x and y in inches. Wait, cross, then return.
+    trajectory: [[3, 36, -36], [5, 36, 36], [8, 36, 36], [10, 36, -36]]
+  - type: obstacle
+    name: Parked robot
+    shape: rect
+    pos_in: [-36, 24]
+    size_in: [15, 15]
+    solid: false
+    color: "#be4848"
+pushes: {count: 4, distance_in: 4, after_s: 5, within_s: 10}

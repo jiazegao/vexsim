@@ -12,6 +12,14 @@ from vexsim.ui.protocol.configs import PlacedIssue, TextSpan
 from vexsim.ui.protocol.workspace import Preview
 
 
+class RouteMotionResult(_Message):
+    status: str
+    error_in: float
+    exit_speed_in_s: float
+    duration_ms: int
+    max_lag_in: float
+
+
 class RouteStepEnd(_Message):
     """Where a step of a route ended in a run (LemLib's convention: x, y in inches, theta in
     degrees clockwise from +y); times are seconds into the autonomous period."""
@@ -28,6 +36,7 @@ class RouteStepEnd(_Message):
     # how its last motion ended in its library's own word, where the library says (FBLib's
     # settled, stopped, passed, timeout, stalled...)
     result: str | None = None
+    motion_result: RouteMotionResult | None = None
 
 
 class RoutePlanStep(_Message):

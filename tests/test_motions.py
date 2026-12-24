@@ -118,6 +118,13 @@ def test_the_cpp_plans_as_the_python_does(cache_dir, tmp_path):
         ends = "nan" if end is None else repr(end)
         lines.append(f"path {x!r} {y!r} {h!r} {int(forwards)} {ends} {speed!r} {limits} {words}")
         expected.append(plan_path(x, y, h, points, forwards, end, speed, LIMITS))
+        for c2 in (False, True):
+            drive = Limits(64.1, 221.3, 30, 10, 9, 0.8, 0.14, 0.016, 0.75, 7, 9, c2)
+            lines.append(
+                f"profile {x} {y} {h} {int(forwards)} {ends} {speed} "
+                f"64.1 221.3 30 10 9 .8 .14 .016 .75 7 9 {int(c2)} {words}"
+            )
+            expected.append(plan_path(x, y, h, points, forwards, end, speed, drive))
     out = subprocess.run(
         [str(exe)], input="\n".join(lines) + "\n", capture_output=True, text=True, check=True
     ).stdout.splitlines()
@@ -333,7 +340,8 @@ def test_the_server_checks_a_route_with_its_drive_model(tmp_path):
 
 def test_a_route_with_an_arc_and_a_path_exports_with_the_motion_library(tmp_path):
     project = team_project(tmp_path)
-    route_file(project, HEAD + STEPS)
+    options = "end_heading: 90, b_bar: 4, zeta: 1, settle: false, time_scaling: false"
+    route_file(project, HEAD + STEPS.replace("end_heading: 90", options))
     model = characterize(load_robot(tmp_path / "robot.yaml"))
     plan = plan_export(project)
     assert [(f.path, f.state) for f in plan.files] == [
@@ -353,7 +361,7 @@ def test_a_route_with_an_arc_and_a_path_exports_with_the_motion_library(tmp_path
         "    chassis.setPose(-48, -24, 0);",
         "    motions.moveArc(18, 90, 1500);",
         "    motions.ramsete({{24, 24}, {48, 0}}, 3000, {.forwards = false, .maxVelocity = 40, "
-        ".endHeading = 90});",
+        ".endHeading = 90, .bBar = 4, .zeta = 1, .settle = false, .timeScaling = false});",
     ]
     ours = {rel: change.after for rel, change in ((f.path, f) for f in plan.files[2:])}
     export(project)
@@ -415,6 +423,11 @@ def test_a_route_with_a_path_and_an_arc_runs_and_exported_drives_the_same(
     assert ran["error"] is None and ran["finished"], ran
     path, arc, done = ran["steps"]
     assert not path["timed_out"] and not arc["timed_out"]
+    for step in (path, arc):  # blocking and async calls both publish their own result
+        assert step["result"] == step["motion_result"]["status"] == "SETTLED"
+        assert step["motion_result"]["exit_speed_in_s"] < 2
+        assert step["motion_result"]["duration_ms"] > 0
+        assert step["motion_result"]["max_lag_in"] >= 0
     # each ends near where its plan does, from where it set off
     assert math.hypot(path["pose"][0] - 48, path["pose"][1]) < 2.5
     assert abs((path["pose"][2] - 135 + 180) % 360 - 180) < 6  # the way the last stretch goes
@@ -445,3 +458,67 @@ def test_a_route_with_a_path_and_an_arc_runs_and_exported_drives_the_same(
         at = min(drove, key=lambda p: abs(p[0] - t))
         assert abs(at[0] - t) < 0.001
         assert math.hypot(at[1] - pose[0], at[2] - pose[1]) < 0.25, (t, at, pose)
+
+
+def test_settling_and_cancellation_on_a_lemlib_chassis(tmp_path, build):
+    """A pure sideways miss requires turning and driving. Cancellation must release the queue."""
+    from tests.test_lemlib import console
+    from vexsim.bridge.program import CppProgram
+    from vexsim.runtime.simulation import Simulation
+
+    project = tmp_path / "settling"
+    shutil.copytree(TEMPLATE, project)
+    main = project / "src/main.cpp"
+    body = r"""
+    vexsim::Motions m(chassis, {.kS=0.806, .kV=0.1398, .kA=0.0169, .kT=1.107, .kP=0.5591});
+    auto show = [&](vexsim::MotionResult r) {
+        printf("outcome %s %s %.5f %.5f %u %.5f\n", r.name(), m.last().name(), r.errorIn,
+               r.exitSpeedInS, (unsigned)r.durationMs, r.maxLagIn);
+    };
+    chassis.setPose(0, 0, 0);
+    show(m.settle(1.5, 0));
+    m.ramsete({{24, 36}}, 4000);
+    pros::delay(120);
+    chassis.cancelMotion();
+    chassis.waitUntilDone();
+    show(m.last());
+    show(m.moveArc(18, 90, 50, {}, false));
+    show(m.moveArc(18, 5, 3000, {.settle=false}, false));
+    chassis.setPose(0, 0, 0);
+    show(m.ramsete({{0, 12}}, 2000, {.endVelocity=10, .ltv=true}, false));
+    printf("handoff %d %d\n", int(leftMotors.get_voltage()), int(rightMotors.get_voltage()));
+    show(m.ramsete({{0, 24}}, 2000, {}, false));
+    // Aim beyond the field wall. A persistent obstruction must end as a stall.
+    chassis.setPose(0, 0, 0);
+    show(m.ramsete({{0, 150}}, 4500, {}, false));
+    return;
+    """
+    source = main.read_text(encoding="utf-8")
+    main.write_text(
+        '#include "vexsim/motions.hpp"\n'
+        + source.replace("void autonomous() {", "void autonomous() {" + body, 1),
+        encoding="utf-8",
+    )
+    exe = build(project, motions=True).executable
+    sim = Simulation(
+        load_robot(ROBOTS / "lemlib_example.yaml"),
+        program=CppProgram(exe),
+        noise="ideal",
+        echo=None,
+    )
+    sim.start("autonomous")
+    try:
+        assert sim.run_until_finished(12)
+    finally:
+        sim.close()
+    rows = [line.split()[1:] for line in console(sim) if line.startswith("outcome ")]
+    handoff = next(line for line in console(sim) if line.startswith("handoff "))
+    assert all(abs(int(v)) > 100 for v in handoff.split()[1:])
+    assert float(rows[4][3]) > 2
+    statuses = ["SETTLED", "CANCELLED", "TIMEOUT", "PASSED", "PASSED", "SETTLED", "STALLED"]
+    assert [row[0] for row in rows] == statuses, rows
+    assert int(rows[-1][4]) == 4500 and float(rows[-1][5]) > 2
+    assert all(row[0] == row[1] for row in rows)
+    assert float(rows[0][2]) <= 0.5 and float(rows[0][3]) < 2
+    assert 60 <= int(rows[0][4]) <= 750
+    assert int(rows[2][4]) == 50

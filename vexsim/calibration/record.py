@@ -63,11 +63,12 @@ class RobotLogger:
         for port in self._motor_ports:
             motor, device = robot.motors[port], devices[port]
             cmd_mv = cmd_rpm = NAN
-            if motor.mode is ControlMode.VOLTAGE:
-                cmd_mv = round(motor.command * 1000)
-            elif motor.mode is ControlMode.VELOCITY:
-                cmd_rpm = rad_s_to_rpm(motor.command)
-            elif motor.mode is ControlMode.STOPPED:
+            mode, command = motor.requested
+            if mode is ControlMode.VOLTAGE:
+                cmd_mv = round(command * 1000)
+            elif mode is ControlMode.VELOCITY:
+                cmd_rpm = rad_s_to_rpm(command)
+            elif mode is ControlMode.STOPPED:
                 cmd_mv = 0
             r = device.value
             if r is None:

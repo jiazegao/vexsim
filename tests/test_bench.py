@@ -46,7 +46,7 @@ def same(a, b) -> bool:
 
 
 def test_example_scenarios_are_valid():
-    for path in (S_CURVE, POSE):
+    for path in (S_CURVE, POSE, S_CURVE.with_name("s_curve_gain_sweep.yaml")):
         report = validate_scenario(path)
         assert report.ok, report.issues
 
@@ -98,7 +98,7 @@ def test_a_scenario_checks_a_built_in_controllers_options():
     assert errors("pure_pursuit", lookahed_in=10) == {
         "controllers[0].options.lookahed_in": "pure_pursuit has no option 'lookahed_in' (its "
         "options: lookahead_in, max_speed_fraction, max_accel_in_s2, turn_slowdown, "
-        "end_tolerance_in)"
+        "end_tolerance_in, stop_speed_in_s, stop_yaw_deg_s, settle_timeout_s)"
     }
     assert errors("ramsete", zeta="soft", b=True) == {
         "controllers[0].options.zeta": "zeta must be a number, got 'soft'",
@@ -419,7 +419,7 @@ def test_report_and_cli(tmp_path, capsys):
     printed = capsys.readouterr().out
     assert "8 trials" in printed and "tracking wheels + IMU / textbook RAMSETE (Python)" in printed
     # what it assumed of what nobody has measured (21.1)
-    assumed = "motor.zero_voltage: brake_mode, motor.hold_target: command"
+    assumed = "motor.zero_voltage: brake_mode, motor.hold_target: command, motor.voltage_cap: none"
     assert f"assuming {assumed} (not measured on a robot)" in printed
     settings = json.loads((out / "bench.json").read_text(encoding="utf-8"))
     assert settings["assumes"] == dict(item.split(": ") for item in assumed.split(", "))
@@ -500,7 +500,7 @@ def test_the_exported_motions_take_tank_drives_they_can_drive():
     assert why_not(load_robot(robots / "full_omni_6m.yaml")) is None
     assert "drivetrain is xdrive" in why_not(load_robot(robots / "xdrive_4m.yaml"))
     six_bar = load_robot(robots / "1239e_six_bar_cad.yaml")  # 5.5 W motors among blue ones
-    assert "5.5W motors among others" in why_not(six_bar)
+    assert why_not(six_bar) is None
     data = load_robot(robots / "full_omni_6m.yaml").model_dump(mode="json")
     data["sensors"][1]["tracking_wheel"]["heading_deg"] = 45
     assert "measures at 45 degrees" in why_not(type(six_bar).model_validate(data))
@@ -529,8 +529,35 @@ def test_one_trial_of_the_exported_motions(in_cache):
         result = run_bench(S_CURVE, [0], controllers=["RAMSETE"], workers=1)
     [row] = result.rows
     assert (row["localizer"], row["controller"]) == ("robot code", "RAMSETE")
-    # as the research's check found it, with its own copy of this project: 2.05 in off, the
-    # motion over when its plan was, whatever the shove did (give or take what another
-    # compiler's maths library makes of the robot code's trigonometry)
-    assert row["final_error_in"] == pytest.approx(2.0536, abs=0.25)
-    assert row["completion_time_s"] == pytest.approx(4.40, abs=0.02)
+    assert row["reported"] == "SETTLED"
+    assert 0 < row["plan_rms_in"] < 5
+    # its own limits hold it back at launch and after the shove (its +-5 V about the motors' back
+    # EMF), though no motor reaches one: it says so itself (vexsim::report_saturated)
+    assert 0.1 < row["sat_share"] < 0.4
+    assert row["exit_speed_in_s"] < 2.0 and row["control_error_in"] <= 0.5
+    assert row["final_error_in"] == pytest.approx(1.42, abs=0.25)
+    assert row["completion_time_s"] == pytest.approx(3.35, abs=0.03)
+
+    # A one-second block used to leave the late trial about nine inches short.
+    for start_s, seed in ((0.5, 0), (3.0, 0), (3.0, 71)):
+        loaded = scenario(
+            disturbances=[dict(type="push", at_s=start_s, duration_s=1.0, force_n=[-50, 0])]
+        )
+        ctrl = next(c for c in loaded.controllers if c.name == "RAMSETE")
+        trial = run_trial(
+            loaded, seed, "robot code", ctrl, executable=result.executables["RAMSETE"]
+        ).row()
+        assert trial["reported"] == "SETTLED" and not trial["settled_while_moving"]
+        assert trial["control_error_in"] <= 0.5 and trial["exit_speed_in_s"] < 2
+        if start_s == 3.0:
+            assert trial["completion_time_s"] > row["completion_time_s"]
+
+    # Cut off by the time limit, it's timed out, as a Python controller is: it was counted as
+    # finished 2 ms before the limit, and as a success where it happened to be close enough.
+    for limit_s in (2.0, 3.3):
+        cut = run_trial(
+            scenario(time_limit_s=limit_s), 0, "robot code", ctrl,
+            executable=result.executables["RAMSETE"],
+        ).metrics  # fmt: skip
+        assert cut.timed_out and not cut.success and not cut.gave_up
+        assert cut.reported == "still going" and cut.completion_time_s == limit_s

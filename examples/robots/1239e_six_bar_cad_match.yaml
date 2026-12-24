@@ -1,3 +1,4 @@
+# Motor limits (99 W total, 55 W drive) — Override exceeds 88 W total. Pinnacle passes.
 # Team 1239E's six-bar robot as it plays a match: 1239e_six_bar_cad.yaml, the robot as its
 # CAD has it, with lift motor 20 unplugged. The team plugs it in for skills only, and with
 # it in the code halves every lift height (bothLiftMotorsInstalled(), lift_control.cpp).
@@ -27,6 +28,7 @@
 
 version: 1
 name: 1239E six-bar (CAD), match
+unplugged_motors: [{power_w: 11}]  # lift motor 20 is still mounted
 
 body:
   # The CAD's parts with a material weigh 4.88 kg. Its four 5.5 W motors have none: at

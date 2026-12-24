@@ -324,13 +324,13 @@ Motors that drive something other than the wheels. Each mechanism is one output 
 Mechanism motors are full V5 motors on their ports: robot code drives them like any motor, they draw from the battery, and telemetry records each output's angle (`lift_deg`). A mechanism doesn't push the chassis or pick anything up.
 
 ### Sensors
-Every sensor has a `type`, a `port` and a `noise` preset (`ideal`, `default` or `harsh`; see [Sensors](#sensors-1)).
+Every sensor has a `type`, a `port` and a [noise preset](docs/sensor-presets.md). Use `uncalibrated` to model a new build or `calibrated` to model residual errors. The default retains the legacy noise settings.
 
 | `type` | Keys |
 |---|---|
-| `imu` | `pos_in`, `mount_yaw_deg`; optional `scale_error`: this IMU's measured error, (reading − true) / true over a full turn, e.g. `0.002528` for one that reads 360.91° per real turn. Without it each simulated IMU draws a random one. |
+| `imu` | `pos_in`, `mount_yaw_deg`; optional `scale_error`: this IMU's measured error, (reading − true) / true over a full turn, e.g. `0.002528` for one that reads 360.91° per real turn. Without it each simulated IMU draws a random one. Optional `scale_error_cw` and `scale_error_ccw` take priority in their respective directions. |
 | `rotation` | `reversed`; optional `tracking_wheel: {pos_in, heading_deg, diameter_in}`. A tracking wheel's `heading_deg` is the direction of travel it measures: 0 for vertical (forward), 90 for horizontal (sideways). |
-| `distance` | `pos_in`, `heading_deg` (where the beam points); optional `height_in`: the beam's height above the floor, so field elements no taller than that pass under it; `occlusion` and `occluders`: what it reads that isn't on the field; `glancing_short`: how often it reads walls met 35–50° off square short; `size_gain`: its object sizes against the other sensors'; `scale` and `offset_in`: its own bias, reading (1 + scale) × distance + offset ([docs/models.md](docs/models.md#sensors-vexsimdevices)) |
+| `distance` | `pos_in`, `heading_deg` (where the beam points); optional `height_in`: the beam's height above the floor, so field elements no taller than that pass under it; `occlusion` and `occluders`: what it reads that isn't on the field; `glancing_short`: how often it reads walls met 35–50° off square short; `size_gain`: its object sizes against the other sensors'; `latency_ms` for this port and `scale` and `offset_in` for its bias, reading (1 + scale) × distance + offset ([docs/models.md](docs/models.md#sensors-vexsimdevices)) |
 | `gps` | `pos_in` (where the sensor sits), `mount_yaw_deg` (where its camera faces; 180 = backward) |
 
 Odometry offsets are measured from the footprint center: a vertical wheel by its `y` (+left), a horizontal wheel by its `x` (+forward).
@@ -351,18 +351,21 @@ Odometry offsets are measured from the footprint center: a vertical wheel by its
 | `wheel.mecanum` | `grip_mu` 0.8, `slip_velocity_m_s` 0.03, `roller_mu` 0.15, `roller_velocity_m_s` 0.02, `rolling_resistance` 0.12, `rolling_velocity_m_s` 0.02, `mass_kg` 0.15 |
 | `field` | `wall_restitution` 0.2, `wall_friction` 0.3 |
 | `sensor.motor` | `period_ms` 10, `latency_ms` 5, `counts_per_core_rev` 50, `velocity_noise` 0.005 |
-| `sensor.rotation` | `period_ms` 10, `latency_ms` 5, `resolution_deg` 0.088, `noise_deg` 0.02, `diameter_error` 0.005, `offset_error_in` 0.05, `scrub` 0.01, `liftoff_rate_hz` 0, `liftoff_duration_s` 0.05 |
-| `sensor.imu` | `period_ms` 10, `latency_ms` 5, `calibration_s` 2, `raw_bias_deg_s` 0.3, `rate_noise_deg_s` 0.05, `bias_walk_deg_s` 0.0005, `scale_error` 0.005, `heading_noise_deg` 0.01 |
-| `sensor.distance` | `period_ms` 33, `latency_ms` 10, `min_range_mm` 20, `max_range_mm` 2000, `short_noise_mm` 7.5, `long_noise_fraction` 0.025 |
-| `sensor.gps` | `period_ms` 20, `latency_ms` 20, `position_noise_m` 0.005, `range_noise` 0.004, `heading_noise_deg` 0.3, `min_range_m` 0.3, `max_range_m` 4, `gyro_noise_deg_s` 0.1, `error_growth_m_s` 0.05 |
+| `sensor.rotation` | `period_ms` 10, `latency_ms` 5, `resolution_deg` 0.088, `noise_deg` 0.02, `diameter_bias` 0, `diameter_error` 0.005, `yaw_error_deg` 0, `scrub_bias` 0, `liftoff_over_elements` `"off"`, `offset_error_in` 0.05, `scrub` 0.01, `liftoff_rate_hz` 0, `liftoff_duration_s` 0.05 |
+| `sensor.imu` | `period_ms` 10, `latency_ms` 5, `calibration_s` 2, `raw_bias_deg_s` 0.3, `rate_noise_deg_s` 0.05, `bias_walk_deg_s` 0.0005, `scale_error_mean` 0, `scale_error` 0.005, `scale_temp_per_c` 0, `heading_noise_deg` 0.01 |
+| `sensor.distance` | `period_ms` 33, `latency_ms` 10, `min_range_mm` 20, `max_range_mm` 2000, `short_noise_mm` 7.5, `long_noise_fraction` 0.025, `scale_error` 0, `offset_error_in` 0 |
+| `sensor.gps` | `period_ms` 20, `latency_ms` 20, `position_noise_m` 0.005, `range_noise` 0.004, `heading_noise_deg` 0.3, `min_range_m` 0.3, `max_range_m` 4, `near_range_m` 0, `speed_noise` 0, `turn_noise` 0, `gyro_noise_deg_s` 0.1, `error_growth_m_s` 0.05 |
 
 The `sensor.*` values shown are the `default` preset's; an override applies on top of each sensor's own preset. [docs/models.md](docs/models.md) gives the source of every value, and simple experiments to measure them.
 
 ### Validation
-`vexsim validate-config ROBOT.yaml [--field FIELD.yaml] [--strict] [-q]` prints what the simulator will build, and every problem. Exit code 0 means valid and 1 means errors; `--strict` fails on warnings too, and `-q` prints only problems. The browser app's editor ([section 7](#7-the-browser-app-vexsim-ui)) runs the same checks as you type and marks each problem at its line.
+
+Choose `rules: override` or `rules: pinnacle` to check mounted motor power, including mechanisms and disconnected motors. The [motor rules and field guide](docs/override.md) covers the 55 W [reference tank](examples/robots/override_tank_55w.yaml), the [competition field](examples/fields/override_2026-27.yaml) and the corresponding benchmark scenarios.
+
+`vexsim validate-config ROBOT.yaml [--rules override|pinnacle] [--field FIELD.yaml] [--strict] [-q]` prints what the simulator will build, and every problem. Exit code 0 means valid and 1 means errors; `--strict` fails on warnings too, and `-q` prints only problems. The browser app's editor ([section 7](#7-the-browser-app-vexsim-ui)) runs the same checks as you type and marks each problem at its line.
 - **Structure:** a misspelled key is an error that suggests the closest valid key, and duplicate keys are errors (plain YAML silently keeps the last one).
 - **Errors:** a port used twice (motors, mechanisms and sensors share ports 1–21); the CG, a wheel or a sensor outside the footprint (or the shape); both or neither of `footprint_in` and `shape`; an outline that crosses itself; wheels all in a line, or the CG outside the polygon they form (the robot would tip over); a wheel in no gear group, or in two; unknown wheel names; a mecanum wheel without `roller_angle_deg`, or roller angles on other wheels; a differential drive without exactly `left` and `right`; an X-drive, mecanum or H-drive that can't strafe independently; mechanism stops that don't contain the start; unknown or inconsistent overrides.
-- **Warnings:** a footprint or shape over the 18 in starting size; a part of a shape that touches no other part; more than 88 W of drive motors; wheels geared together with different diameters (they scrub); unusual wheel types for the drivetrain.
+- **Warnings:** a footprint or shape over the 18 in starting size; a part of a shape that touches no other part; more than 88 W of drive motors with no rules profile; wheels geared together with different diameters (they scrub); unusual wheel types for the drivetrain.
 
 ---
 
@@ -397,6 +400,8 @@ elements:
 
 Beside `elements`, a field can have `pushes: {count, distance_in, after_s, within_s}`: other robots shoving yours, `count` times at random moments between `after_s` (3) and `after_s + within_s` (12) seconds into the run, each moving it `distance_in` (4) sideways at once, which nothing on board feels but the sensors ([docs/models.md](docs/models.md#sensors-vexsimdevices)).
 
+**Competition layout.** [Override 2026–27](examples/fields/override_2026-27.yaml) adds mid-wall Toggles, finite tape segments and bounded placement offsets to the match geometry. Try `vexsim bench examples/scenarios/override_field_drive.yaml --seeds 40`.
+
 **A real field.** [`examples/fields/v5rc_override.yaml`](examples/fields/v5rc_override.yaml) is the 2026-27 game's (V5RC Override) as it starts head to head, and `v5rc_override_skills.yaml` as Skills starts (no pins in the goals), written by [`examples/scripts/make_override_field.py`](examples/scripts/make_override_field.py) from the game manual's drawings and the official field CAD ([docs/research/v5rc_override_field.md](docs/research/v5rc_override_field.md)): the nine octagonal goals on their stands, in bands within 0.15 in of the real goal at every height; the four loaders, lowered; the cups, pins and clusters inside the field and the wall stacks along it, each a few bands, which the robot drives through (vexsim's mechanisms can't pick them up) and the sensors see. Its notes say what's left out and what's approximated; `make_override_field.py --check` says whether the YAML is still what the script writes.
 
 Validation: elements must be inside the walls; a polygon's corners must go once round a convex shape; a part's bottom is below its top; a name the code changes is shared only by obstacles that change and start alike; a piece that starts overlapping a wall, a solid obstacle or another piece gets a warning. Without `--field`, the robot drives on an empty 144 × 144 in field.
@@ -418,7 +423,7 @@ Without `--program`, you drive the robot from the keyboard or a gamepad. To star
 | `--field FILE` | field YAML (default: an empty field) |
 | `--start x,y,heading` | the robot's true starting pose (in, deg CCW; default `0,0,0`). Write `--start=-12,12,0`, with `=`, when x is negative. |
 | `--seed N` | random seed (default 0) |
-| `--noise ideal\|default\|harsh` | one noise preset for every sensor |
+| `--noise PRESET` | one [preset](docs/sensor-presets.md) for every sensor (`ideal`, `default`, `legacy`, `uncalibrated`, `calibrated`, `measured`, `spec` or `harsh`) |
 | `--battery PERCENT` | the battery's charge as the run starts, in percent (default 100: full); a battery run down gives the motors less voltage |
 | `--speed X` | viewer speed, 0.1 to 8 (0 = as fast as possible) |
 | `--input FILE.csv` | scripted controller input |
@@ -827,7 +832,7 @@ The first three each have *Save picture*, their charts as one PNG under the titl
 - *Check the compiler* runs `vexsim doctor` on the g++ in *Compiler* under *Toolchain*, saved or not (`--cxx`; with none there, the one builds use): whether PROS projects build and run here, and which [physics step](#the-physics-step-python-or-compiled) the simulator takes. The app builds the compiled step as it starts, so the first run doesn't wait for it.
 - *Toolchain* holds this computer's settings, the same for every folder vexsim opens: *Compiler*, *LemLib source*, *LemLib version*, *Physics step* (automatic, Python, compiled, or check: both, compared at every step, which is several times slower and only for finding where the two differ) and *PROS CLI* (for *Over USB…*). Each is the environment variable shown beside it ([section 1](#1-install)), kept in `preferences.json` in vexsim's own folder (`%LOCALAPPDATA%\vexsim` on Windows, `~/.cache/vexsim` elsewhere; `VEXSIM_USER_DIR` moves it). *Save* checks each one (a program must be there to run, a LemLib source must be a LemLib checkout, a version must read as one) and saves none while one is wrong, saying why; *Revert* goes back to what's saved. Once saved, every build, job and run the app starts uses them (one already going keeps what it had); the commands at a terminal read only the variables. Another `vexsim ui` already open takes them up when it starts again, or when its *Build* page is first opened: the page reads them then, not each time you go back to it (reloading it reads them again). A variable set before vexsim started wins: its box shows its value and *set by* the variable, and can't be changed here. A program or folder saved for it that has gone since doesn't stop the others being saved.
 
-**Guide** is vexsim's own documents, to read without leaving the app: this guide, [the calibration guide](docs/calibration_guide.md), and the rest of `docs/` (programming, PROS projects, conventions, the models, benchmarking). The documents are listed on the left, with the sections of the one you're reading; their text, tables, code and pictures are on the right. Links between the documents go from one to the next in the app, each heading has an address (point at it and click its `#`), and Back returns to where you were reading. They're read from the files beside vexsim, so they're the ones for the version you have, and they work offline; a copy of vexsim installed without them (not from a clone) lists them as links to the repository's pages instead.
+**Guide** is vexsim's own documents, to read without leaving the app: this guide, [the calibration guide](docs/calibration_guide.md), and the rest of `docs/` (programming, PROS projects, conventions, the models and the sensors' presets, this season's rules and field, calibration, benchmarking, FBLib, replaying real logs). The documents are listed on the left, with the sections of the one you're reading; their text, tables, code and pictures are on the right. Links between the documents go from one to the next in the app, each heading has an address (point at it and click its `#`), and Back returns to where you were reading. They're read from the files beside vexsim, so they're the ones for the version you have, and they work offline; a copy of vexsim installed without them (not from a clone) lists them as links to the repository's pages instead.
 
 **vexsim's menu** (⋯, at the end of the top row) has what needed a terminal:
 - *Open folder…* opens another folder in place of this one, in this page (it loads again from its start, on the same server with the same key). It offers the folders vexsim was started on (from a terminal, a shortcut, VS Code or its window), and those inside this one that vexsim opens as folders of their own: a PROS project with robots, fields, scenarios or saved runs of its own (FBLib's checkout, say), or a folder with its own `.vexsim`. There's no path to type: a folder it doesn't offer (a plain folder, or a PROS project with nothing of vexsim's) is opened once from outside, `vexsim ui FOLDER`, a shortcut or VS Code, and it's offered from then on. It opens nothing while a run or a job is going, or an editor has changes not saved, and says which (*save it or close it first*). Another tab still on the folder left says so at its next request, with *Load it*, and does nothing to the new one. It isn't in VS Code's panel, which is its folder's: there, *Open in vexsim* on a folder in the Explorer opens it in a panel of its own.
@@ -895,10 +900,10 @@ A program can draw on the field in the browser app ([section 7](#7-the-browser-a
 ```python
 bot.draw.clear("plan")
 for x, y in waypoints:
-    bot.draw.point("plan", x, y, size=5)        # a dot, 5 pixels across at any zoom
+    bot.draw.point("plan", x, y, size=5)  # a dot, 5 pixels across at any zoom
 bot.draw.line("plan", 0, 0, 24, 24, color="orange")
-bot.draw.circle("plan", 24, 24, 3)               # inches
-bot.draw.ellipse("plan", 24, 24, 4, 2, 30)       # half-widths along x and y, then turned 30 degrees
+bot.draw.circle("plan", 24, 24, 3)  # inches
+bot.draw.ellipse("plan", 24, 24, 4, 2, 30)  # half-widths along x and y, then turned 30 degrees
 bot.draw.pose("plan", 24, 24, 90, color="blue")  # a dot with a heading tick
 bot.draw.text("plan", 26, 26, "target")
 ```
@@ -943,7 +948,7 @@ Readings come from the simulated sensors, so they lag, quantize and carry noise.
 ### Chassis motions: `bot.chassis`
 The chassis drives the `left` and `right` gear groups, so it exists on differential drives and H-drives (X-drive and mecanum robots use `bot.drive`). It localizes with the best baseline the robot's sensors allow. Poses are inches and degrees counter-clockwise; `chassis.set_pose(x, y, heading)` re-zeros odometry, and `chassis.pose` reads it.
 
-Each motion runs as `yield from chassis.<motion>(...)`. It returns when the motion settles or after `timeout_ms`, then stops the drive:
+Each motion runs as `yield from chassis.<motion>(...)`. Each built-in stops the drive and records `SETTLED`, `TIMEOUT` or `CANCELLED`. Settling requires low travel and turn rates over 30 ms, by default below 2 in/s and 10°/s. Position moves normally hold within 0.5 in for 60 ms or within 1.5 in for 200 ms. Turns and poses also check their angle. Use `stop_speed_in_s`, `stop_yaw_deg_s` and `settle_timeout_s` (default 0.75) to change the stop test and final correction budget. `timeout_ms` caps the whole motion.
 
 | Motion | What it does | Key options |
 |---|---|---|
@@ -953,17 +958,17 @@ Each motion runs as `yield from chassis.<motion>(...)`. It returns when the moti
 | `move_to_pose(x, y, h)` | boomerang (LemLib `moveToPose`): chase a carrot point `lead` × distance behind the target, then square up | `lead` (0.6), `max_volts` (9 V), `settle_radius_in` |
 | `drive(d)` | a straight line on a trapezoid or S-curve (jerk-limited) profile, with heading hold | `profile`, `max_speed_fraction`, `max_accel_in_s2`, `max_jerk_in_s3` |
 | `follow(waypoints, method="pure_pursuit")` | pure pursuit along a Catmull-Rom spline through the waypoints | `lookahead_in`, `max_speed_fraction` |
-| `follow(waypoints, method="ramsete")` | the textbook RAMSETE on a speed-, acceleration- and curvature-limited trajectory, commanding wheel speeds (not vexsim's own motions for robot code, which follow a feedforward model of the drive: [benchmarked apart](docs/benchmarking.md)) | `b` (1/m², 5), `zeta`, `max_lateral_accel_in_s2` |
+| `follow(waypoints, method="ramsete")` | the textbook RAMSETE on a speed-, acceleration- and curvature-limited trajectory, commanding wheel speeds (not vexsim's own motions for robot code, which follow a feedforward model of the drive: [benchmarked apart](docs/benchmarking.md)) | `b_bar` (2), `zeta` (0.7), deprecated `b` (1/m²), `max_speed_fraction`, `max_accel_in_s2`, `max_lateral_accel_in_s2`, `lead_s` |
 
 There are also `chassis.tank(l, r)` and `chassis.arcade(throttle, turn)` (-127..127, positive turn = clockwise, like LemLib), `chassis.apply(DriveCommand(...))` for raw volts or wheel speeds, and `chassis.stop()`.
 
 **Your own controller:** any object with `step(pose, frame, dt) -> DriveCommand` and `done()` runs with `yield from chassis.run(my_controller, timeout_ms)`. `frame` holds every sensor reading (see [Sensors](#sensors-1)).
 
-**Each motion is reported to the run,** as robot code's are: `vexsim run --headless` and the app's *Motions* tab list it with its target as you wrote it, how it ended (`done`, `timeout`, or `cancelled` when its period ended first), how far the robot really was from the target, and how far the chassis thought it was ([section 6](#6-running-a-simulation-vexsim-run)). A `drive` aims for the point that far along the heading it started on; `chassis.run` with your own controller is listed under the `name=` you give it (its class's, if none) and against the `target=` you give it (a `vexsim.runtime.motions.Target`; none, and its end isn't measured). A program that drives the motors itself reports its own motion:
+**Each motion is reported to the run,** as robot code's are: `vexsim run --headless` and the app's *Motions* tab list it with its target as you wrote it, how it ended (custom controllers use `done`, `timeout` or `cancelled`), how far the robot really was from the target, and how far the chassis thought it was ([section 6](#6-running-a-simulation-vexsim-run)). A `drive` aims for the point that far along the heading it started on; `chassis.run` with your own controller is listed under the `name=` you give it (its class's, if none) and against the `target=` you give it (a `vexsim.runtime.motions.Target`; none, and its end isn't measured). A program that drives the motors itself reports its own motion:
 ```python
-number = bot.motion_started("my turn", heading=90, tolerance_deg=2)   # or x=, y= for a point
+number = bot.motion_started("my turn", heading=90, tolerance_deg=2)  # or x=, y= for a point
 ...
-bot.motion_ended(number, "done")              # or (number, "timeout", "gave up")
+bot.motion_ended(number, "done")  # or (number, "timeout", "gave up")
 ```
 
 **Why the defaults are what they are** (measured on the full-omni example; `tests/test_control.py`): turning gets priority over forward speed, because a full-omni robot driving hard while turning slides out of the curve. Boomerang defaults to 9 V, because at 12 V it reaches the heading but ends 5–9 in to the side. RAMSETE trajectories are planned at 40 in/s² of sideways acceleration (about half the rollers' grip), since RAMSETE assumes wheels never slide. Turns add 1.5 V of static-friction feedforward, without which a P-only turn stalls about 7° short.
@@ -1101,7 +1106,13 @@ vexsim rewrites `src/vexsim_autons.cpp` whole on every export, so change the rou
 | `{move_arc: [radius, degrees], timeout: ms}` | `motions.moveArc(radius, degrees, ms, {...}, async)`: an arc of `radius` inches, turning the robot `degrees` (clockwise positive, as LemLib's θ; negative turns the other way) |
 | `{ramsete: [[x, y], ...], timeout: ms}` | `motions.ramsete({{x, y}, ...}, ms, {...}, async)`: a smooth path from where the robot is through the points: it sets off the way the robot faces and bends through each point (a Catmull-Rom curve), ending facing the way its last stretch goes, or `end_heading` |
 
-Their options: `forwards` (`false`: backwards, the path setting off the way the robot faces away from), `max_velocity` (in/s) and `max_accel` (in/s²), each left out taking the drive's, `end_heading` (`ramsete`) and `async`. A plan keeps each side's wheels under the drive's top speed, speeds up and slows down within its acceleration, and slows for bends so it doesn't turn harder than the wheels hold (its *lateral* limit: speed² × curvature). The robot then follows it with RAMSETE, from LemLib's odometry, driving each side with the voltage a model of the drive says, plus a correction from its motors' measured speeds. A motion is over when its plan is, or at its timeout. They queue with LemLib's motions, and `wait_until`, `wait_until_done` (`waitUntil()`, `waitUntilDone()`) and `cancelMotion()` work on them as on LemLib's.
+Their options: `forwards` (`false`: backwards, the path setting off the way the robot faces away from), `max_velocity` (in/s) and `max_accel` (in/s²), each left out taking the drive's, `end_heading` (`ramsete`) and `async`. A plan keeps each side's wheels under the drive's top speed, speeds up and slows down within its acceleration, and slows for bends so it doesn't turn harder than the wheels hold (its *lateral* limit: speed² × curvature). The robot then follows it with RAMSETE, from LemLib's odometry, driving each side with the voltage a model of the drive says, plus a correction from its motors' measured speeds. They queue with LemLib's motions, and `wait_until`, `wait_until_done` (`waitUntil()`, `waitUntilDone()`) and `cancelMotion()` work on them as on LemLib's.
+
+Both steps take `b_bar` (2) and `zeta` (0.7). The steering gain is `b_bar` divided by the square of the track width in metres. The Python controller uses the same units. An explicit `b` in Python or `motions.b` in C++ still overrides the gain in 1/m² and is deprecated. Async calls copy the gains and path at launch.
+
+With `time_scaling` on, the plan slows once the robot falls 2 in behind and pauses at 6 in or while stalled. With `settle` on, the robot then corrects the remaining distance to the point, turning first if needed. Both default to true. The settle allows up to 750 ms within the step's overall timeout. It requires travel below 2 in/s over 30 ms and a quiet turn rate at exit, with 60 ms inside 0.5 in or 200 ms inside 1.5 in. A final correction can change the heading. `motions.settle(x, y)` runs just that correction.
+
+A blocking call returns a `MotionResult`. Async calls return `RUNNING` and `motions.last()` gives the result after `chassis.waitUntilDone()`. The route's `motion_result` records the status, remaining distance from odometry, exit speed, duration and maximum lag. `SETTLED` means the robot met the stop conditions according to its sensors. With `settle: false` the plan ends with `PASSED`. A persistent blockage at the deadline gives `STALLED`, an expired time budget gives `TIMEOUT`, and cancellation gives `CANCELLED`. The motors brake on exit. Exports leave existing library files alone. Older copies keep their old motion behavior. Merge the updated motions headers and source before using the new options.
 
 **The drive model.** How each side of the drive answers voltage: `kS` volts to get it moving, `kV` volts per in/s and `kA` per in/s², `kT` more on the outside of a turn (against the scrub of wheels sliding sideways as the robot turns), and `kP` per in/s its wheels fall behind; and the limits plans keep within. vexsim works it out for the route's robot by driving its config in the simulator, and `vexsim route check` prints it. A route's `drive:` section gives its own numbers, each one left out being vexsim's: the limits follow from the constants given (`max_velocity` is 80% of the top speed `(12 - kS) / kV`, at most the speed the motors' rated rpm turns the wheels at; `max_accel` what a third of 12 V gives; `max_lateral_accel` half the grip of the wheels in the middle of the robot, the only ones a turn doesn't already slide sideways), unless they're given too:
 ```yaml
@@ -1111,7 +1122,7 @@ For the real robot, fit the model to its log: `vexsim calibrate ROBOT LOG` ([sec
 
 ![A route for team 1239E's earlier robot with a RAMSETE path (driven backwards) and an arc in the autonomous maker: the path's form open beside the field, where each planned trajectory is drawn whole, shaded by its speed, the path's first point a diamond to drag, and the simulated robot's path over them](docs/img/ui_maker_motions.png)
 
-**In the maker,** *Add a step* finds them (`arc`, `ramsete`; the list says *vexsim* beside them), and the *RAMSETE path* tool adds a path to wherever the field is clicked. Each one's planned trajectory is drawn whole, shaded by its speed (the key is in the field's corner); the selected path's points are diamonds to drag, and its form lists them (*Add a point* after the last; + puts one halfway between a point and the one before it, or where the step starts; ↑ and ↓ go through a point sooner or later; × takes one out), with the arc's radius and angle, the limits (empty: the drive's, as their boxes show) and how long its plan takes, which must fit its timeout. New ones get a timeout half a second longer than their plan. *Drive model* under its name shows the numbers they drive with, each one's box empty for vexsim's: in a LemLib route for a differential drive or an H-drive, before its first arc too (a number typed writes `drive:`). A route whose `drive:` its motions don't use (a robot with another drive) shows it too, saying why, and *Take drive: out* takes the section out of any route that has one.
+**In the maker,** *Add a step* finds them (`arc`, `ramsete`; the list says *vexsim* beside them), and the *RAMSETE path* tool adds a path to wherever the field is clicked. Each one's planned trajectory is drawn whole, shaded by its speed (the key is in the field's corner); the selected path's points are diamonds to drag, and its form lists them (*Add a point* after the last; + puts one halfway between a point and the one before it, or where the step starts; ↑ and ↓ go through a point sooner or later; × takes one out), with the arc's radius and angle, the limits (empty: the drive's, as their boxes show) and how long its plan takes, which must fit its timeout. New ones get 1.25 times the plan duration plus 750 ms for settling, rounded up to 100 ms. Existing timeouts stay as written. *Drive model* under its name shows the numbers they drive with, each one's box empty for vexsim's: in a LemLib route for a differential drive or an H-drive, before its first arc too (a number typed writes `drive:`). A route whose `drive:` its motions don't use (a robot with another drive) shows it too, saying why, and *Take drive: out* takes the section out of any route that has one.
 
 **On the robot.** Exported, a routine that uses them makes their `vexsim::Motions` first, with the drive model the route was simulated with, and the export copies vexsim's motion library into the project: `include/vexsim/motions.hpp`, `include/vexsim/trajectory.hpp` and `src/vexsim/motions.cpp`, plain C++ on LemLib's chassis, to read and change as you like:
 ```cpp
@@ -1148,8 +1159,10 @@ A copy the project already has is left as it is (the export says so, when it dif
 **PROS 4 behaviors reproduced, so they bite in the simulator too:** plain `MotorGroup` setters (`set_brake_mode`, `tare_position`) act on the first motor only, and the `_all` versions on every motor; `set_zero_position(p)` makes the current position read `p` and belongs to the port; declaring `green` on a `blue` cartridge makes `move_velocity(100)` spin 3× faster than meant (the console warns once); a 5.5 W motor is green whatever the code declares (`get_gearing()` says green, and the console says once that the code's gearing changes nothing), `get_type()` tells it from an 11 W one (`MotorType::exp`, `v5`), and its drive is held to 8 V, so `move_voltage(12000)` turns it as fast as `move_voltage(8000)`; reversal is per object, while brake mode, limits, units, gearing and zero belong to the port.
 
 ### How simulated time works for C++
-- **Lockstep.** Every PROS task is a thread, but only one runs at a time, and simulated time stands still while it runs. Time moves on only when every task is blocked in `pros::delay`, `delay_until`, a mutex or a notification wait. Runs are identical every time, at any speed.
+- **Lockstep by default.** Every PROS task is a thread, but only one runs at a time, and simulated time stands still while it runs. Time moves on only when every task is blocked in `pros::delay`, `delay_until`, a mutex or a notification wait. Runs are identical every time, at any speed.
 - **FreeRTOS scheduling:** the highest-priority ready task runs first; among equal priorities, the one that became ready first. Waking a higher-priority task switches to it at once.
+- **Hardware assumptions.** The [timing, heat and calibration guide](docs/hardware.md) covers `--motor-temp`, device clocks, delayed motor commands, comparing voltage caps and fitting the T1–T10 observations with `vexsim calibration hardware`.
+- **Brain CPU.** Use `--cpu measure --cpu-out cpu.json` on a headless PROS run or check *Measure Brain CPU* in the app and open *Motions* after the run. `--cpu charge --cpu-costs cpu.json` replays recorded slice costs. See [task timing and calibration](docs/cpp.md#measuring-and-replaying-pros-cpu-time) and [CPU budgets in benchmarks and sweeps](docs/benchmarking.md#cpu-budgets-for-pros-programs). Estimates stay labeled uncalibrated until a V5 session supplies measurements.
 - **Busy loops** are charged 1 ms of simulated time per 1000 PROS calls, so `while (pros::millis() < t) {}` works. A loop that calls nothing (`while (true) {}`) can't advance time; it is stopped after `--busy-timeout` seconds of real time, with the task's name.
 - **Crashes** (a bad memory access, an uncaught exception, `abort`) end the run with the task's name and its last console lines, instead of taking the simulator down.
 - **Competition functions** run in the PROS competition task. When a period ends, that task is deleted (no destructors run, and held mutexes stay held), while tasks your code created keep running. While the robot is disabled, motor commands are ignored.
@@ -1300,6 +1313,9 @@ Options: `--script gentle|aggressive`, `--noise`, `--seed`, `--out`, `--csv`.
 ```
 vexsim mcl-stats card/mcl_log*.1239e --json stats.json
 ```
+
+For an aligned simulator run, add `--truth telemetry.csv --mcl-start-s 2.1` using the run's actual MCL clock offset. [Replaying the six-bar field logs](docs/mcl-replay.md) covers the comparison, moving sensor targets, claw occlusion and paired trials.
+
 [FBLib](docs/fblib.md)'s MCL writes its log in the same format, so a library other than the team's is scored the same way, on a simulated robot or a real one. So does the six-bar program on FBLib ([its port](examples/pros_projects/1239e_six_bar_fblib/README.md#the-mcl-log)), with `nan` for what FBLib's MCL doesn't report: its particles, the odometry step it applied, its `set_pose()` count and the update's compute time. What needs those (the estimate's lag and jitter, each sensor's delay, the compute time) prints as `-` for its logs.
 
 A parked robot's readings count once, as the review counted them: a sensor's reading counts again only once the sensor has moved more than half an inch or turned more than 2° since the last one counted. The sample period is the time of the ticks on which a sensor's scene changed over the new samples among them, which holds for any loop quicker than the sensor (the team's has waited 25 ms driving and 35 ms not since 12/4). The delay is the review's measure: runs of ten or more ticks in which a sensor read one bare wall, the pose dead-reckoned from the logged wheel and heading increments, and the delay whose wall distances fit each run's readings best; it gives each sensor's median over its runs, and all but the left and right, which rarely look the way the robot drives, together. Logs from before 11/29 have no confidence, sizes or filter stats: those print as `-`. `--stack-face` moves the wall stacks' face in the map (68.0 for the code of logs 99–110; the app's *Wall stacks' face (in)* takes 60 to 72 in from the field's middle, the walls being at 72).
@@ -1312,24 +1328,28 @@ A benchmark runs one task many times (seeds) for every combination of the locali
 vexsim bench examples/scenarios/s_curve.yaml --seeds 100
 ```
 ```
-S-curve under a mid-path shove: 600 trials in 27 s
-  assuming motor.zero_voltage: brake_mode, motor.hold_target: command (not measured on a robot)
+S-curve under a mid-path shove: 600 trials in 14 s
+  sensor preset: default (legacy)
+  assuming motor.zero_voltage: brake_mode, motor.hold_target: command, motor.voltage_cap: none (not measured on a robot)
   localizer / controller                             success  final error mean/p95  loc error mean/p95
-  tracking wheels + IMU / pure pursuit                   48%     2.12 /  3.76 in      1.39 /  2.88 in
-  drive encoders + IMU / pure pursuit                    18%     3.58 /  6.52 in      4.56 /  7.76 in
-  robot code / RAMSETE                                   73%     1.59 /  3.47 in      1.38 /  2.86 in
-  robot code / RAMSETE on drive encoders                  5%     4.49 /  7.45 in      4.34 /  7.47 in
-  tracking wheels + IMU / textbook RAMSETE (Python)      17%     3.39 /  5.86 in      1.40 /  2.88 in
-  drive encoders + IMU / textbook RAMSETE (Python)       18%     3.07 /  5.12 in      2.08 /  4.54 in
+  tracking wheels + IMU / pure pursuit                   76%     1.39 /  2.86 in      1.38 /  2.85 in
+  drive encoders + IMU / pure pursuit                     7%     4.50 /  7.79 in      4.65 /  7.96 in
+  robot code / RAMSETE                                   77%     1.39 /  2.81 in      1.39 /  2.84 in
+  robot code / RAMSETE on drive encoders                 47%     2.31 /  4.56 in      2.28 /  4.50 in
+  tracking wheels + IMU / textbook RAMSETE (Python)      76%     1.40 /  2.82 in      1.38 /  2.85 in
+  drive encoders + IMU / textbook RAMSETE (Python)       74%     1.55 /  3.54 in      1.58 /  3.53 in
 ```
-`RAMSETE` is vexsim's own motions as an export runs them (`kind: vexsim_motions`, below); `textbook RAMSETE (Python)` is what a Python program's `chassis.follow(method="ramsete")` runs. The second line says what the trials assumed of what nobody has measured on a robot ([docs/models.md](docs/models.md#firmware-behavior-modeled)).
+`RAMSETE` is vexsim's own motions as an export runs them (`kind: vexsim_motions`, below); `textbook RAMSETE (Python)` is what a Python program's `chassis.follow(method="ramsete")` runs. The lines above the table say which [sensor preset](docs/sensor-presets.md) the trials used, and what they assumed of what nobody has measured on a robot ([docs/models.md](docs/models.md#firmware-behavior-modeled)).
 
-Options: `--seeds N` and `--first-seed S`; `--workers` (default CPU cores − 1); `--localizers` and `--controllers` (comma-separated subsets of the scenario's); `--out DIR` (default `bench_<scenario>`; the app's *Bench* page lists such a folder in the workspace under *In the folder*); `--no-worst` (don't re-run the worst cases). The scenario's robot and field are loaded before any trial runs: one that doesn't load is named, with why, and the command exits with 1.
+For repeated runs on the same simulated robots, try `vexsim bench examples/scenarios/robot_consistency.yaml`. The example crosses ten robot seeds with ten run seeds. Use `--robot-seeds 0,1 --run-seeds 10,11,12` for a smaller grid.
+
+Options: `--seeds N` and `--first-seed S` for a flat list of trials; `--workers` (default CPU cores − 1); `--localizers` and `--controllers` (comma-separated subsets of the scenario's); `--out DIR` (default `bench_<scenario>`; the app's *Bench* page lists such a folder in the workspace under *In the folder*); `--no-worst` (don't re-run the worst cases). The scenario's robot and field are loaded before any trial runs: one that doesn't load is named, with why, and the command exits with 1.
 
 | Output | Contents |
 |---|---|
 | `report.html` | settings, summary table, distribution charts, worst cases; opens offline in any browser |
 | `trials.csv` | one row per trial: every metric, and what was randomized |
+| `robot_spread.csv` | for a grid, sample standard deviations for each robot and for all runs pooled |
 | `summary.csv` | per combination: success rate, timeouts, and the mean / median / p95 / max of every metric |
 | `bench.json` | how the trials were run: the scenario, the task, the seeds, the combinations, and what they assumed |
 | `charts/*.png` | the report's charts |
@@ -1337,7 +1357,7 @@ Options: `--seeds N` and `--first-seed S`; `--workers` (default CPU cores − 1)
 
 Without matplotlib (the `viz` extra) there's no report or charts; `trials.csv` and `bench.json` are written all the same, so the run can still be compared (the command also leaves `summary.csv`, but no worst cases; the app's *Bench* page keeps the worst cases, to watch, but no `summary.csv`).
 
-Trials are deterministic: any row of `trials.csv` reproduces exactly from its seed, in one process or many. [docs/benchmarking.md](docs/benchmarking.md) discusses an example 100-seed result, and its full report is [docs/benchmarks/s_curve_100/report.html](docs/benchmarks/s_curve_100/report.html).
+Trials are deterministic: any row of `trials.csv` reproduces from its seed (both `robot_seed` and `run_seed` for a grid), in one process or many. [docs/benchmarking.md](docs/benchmarking.md) discusses an example 100-seed result, and its full report is [docs/benchmarks/s_curve_100/report.html](docs/benchmarks/s_curve_100/report.html).
 
 ![Final position error, all 600 trials](docs/benchmarks/s_curve_100/charts/final_position_error.png)
 
@@ -1419,13 +1439,14 @@ controllers:
 ```
 The project is built once, and each trial runs its `initialize()` and `autonomous()`. `vexsim::benchmark_task()` gives the task: its `type`, the start pose odometry should assume, the target, `forwards`, `distance`, `timeout_ms`, for `follow` the path as a LemLib path file and the `waypoints`, and the controller's options through `task.option(name, fallback)`. Poses use LemLib's convention. Completion is when `autonomous()` returns, and the code's own localization shows as the localizer `robot code`. `examples/pros_projects/lemlib_bench` maps every task type to a LemLib motion.
 
-**vexsim's own motions** (`kind: vexsim_motions`, for `follow` tasks) are robot code too: a PROS project that comes with vexsim runs the motions library exactly as an export copies it, on a LemLib chassis made from the robot's config (its drive, tracking wheels and IMU) with the drive model an export writes, and follows the waypoints with `Motions::ramsete`. Options: `b` or `b_bar`, and `zeta` (RAMSETE's gains); `brake` (`coast`, `brake` or `hold`); `odometry` (`tracking_wheels` or `drive`); and the drive model's numbers ([docs/benchmarking.md](docs/benchmarking.md#vexsims-own-motions-as-an-export-runs-them)).
+**vexsim's own motions** (`kind: vexsim_motions`, for `follow` tasks) are robot code too: a PROS project that comes with vexsim runs the motions library exactly as an export copies it, on a LemLib chassis made from the robot's config (its drive, tracking wheels and IMU) with the drive model an export writes, and follows the waypoints with `Motions::ramsete`. Options include `b_bar` (2) or the deprecated `b` override, and `zeta` (0.7); `brake` (`coast`, `brake` or `hold`); `odometry` (`tracking_wheels` or `drive`); and the drive model's numbers ([docs/benchmarking.md](docs/benchmarking.md#vexsims-own-motions-as-an-export-runs-them)).
 
 ### Metrics
 | Column | Meaning |
 |---|---|
-| `success` | finished within tolerance (and heading tolerance) before the time limit |
-| `timed_out` | the controller never reported done |
+| `success` | finished within tolerance (and heading tolerance) before the time limit, whatever the controller said of it |
+| `timed_out` | the trial's time limit cut it off |
+| `gave_up` | the controller ended its motion without arriving, by its own account: a timeout of its own, a stall |
 | `final_error_in`, `final_heading_error_deg` | the true end pose against the target |
 | `completion_time_s`, `settle_time_s` | when the controller reported done; how long the true pose had been within tolerance |
 | `overshoot_in` | point tasks: the furthest past the target along the approach |
@@ -1437,9 +1458,14 @@ The project is built once, and each trial runs its `initialize()` and `autonomou
 | `control_error_in` | the estimate's distance to the target at the end: the controller's share of the final error, apart from the localizer's |
 | `lost` | the estimate was more than 6 in off at some point |
 | `perimeter_gap_in`, `perimeter_clear` | on a field with walls: the robot's outline to the nearest wall at the end, and whether it was clear |
-| `reported` | robot code that reports its motions: its own word for how the motion ended |
+| `reported` | Python built-ins report `SETTLED`, `TIMEOUT` or `CANCELLED`. Robot code supplies its own result when it reports a motion. |
+| `plan_rms_in` | RMS position error against the controller's timed reference, when available |
+| `sat_share` | fraction of the run's 10 ms steps in which the drive had no more to give, or the controller was at a limit of its own ([how it's counted](docs/benchmarking.md#how-a-trial-ended)) |
+| `awp_perimeter_gap_in`, `awp_perimeter_clear` | wall gap and clearance at 15.000 s of autonomous. Use `check_awp: true` to observe this even for a short benchmark. |
+| `contacts`, `toggle_contact`, `loader_contact` | what the robot hit, including named toggles and loaders |
+| `line_crossed` | whether the outline crossed an `autonomous_line` in the field configuration, empty without one |
 
-`vexsim bench` prints a note for each of these that happened: which combinations reported done while the robot still moved, got lost, or ended touching a wall, and how the robot code says its motions ended. The app's *Bench* page lists the same notes under its table.
+`vexsim bench` prints a note for each of these that happened: which combinations reported done while the robot still moved, got lost, or ended touching a wall, and how each controller says its motions ended. The app's *Bench* page lists the same notes under its table.
 
 The built-in Python controllers drive the `left` and `right` sides (differential drives and H-drives). Benchmark X-drive and mecanum robots with a PROS project controller, or your own Python one.
 
@@ -1696,7 +1722,7 @@ vexsim/
 | Module | What it does |
 |---|---|
 | `devices.py` | One class per device: `MotorDevice` (encoder counts, velocity, current, ...), `RotationDevice` (a tracking wheel's true travel, with diameter, mounting and scrub errors), `ImuDevice` (gyro bias, noise, scale error, calibration), `DistanceDevice` (a ray to walls and elements), `GpsDevice` (fixes from the code strip, its gyro between fixes). Each samples the physics on its period and publishes after its latency. `ray_to_walls`. |
-| `specs.py` | Timing and error parameters per sensor type, and the `ideal`, `default`, `harsh` and `replay` presets; `sensor_spec(kind, preset, overrides)`. |
+| `specs.py` | Timing and error parameters per sensor type. `sensor_spec(kind, preset, overrides)` combines [presets](docs/sensor-presets.md) with explicit settings. |
 | `suite.py` | `SensorSuite`: one device per port from the config (motors included), wired into the world; `frame(time)` collects every reading. |
 | `frame.py` | `SensorFrame` and the reading types: what robot code sees, in PROS units and sign conventions. |
 
@@ -1748,7 +1774,7 @@ vexsim/
 | `cpp/route/` | The route runner, compiled into route builds, in two parts (`common.cpp`, then `lemlib.cpp`): it reads the steps from the file `VEXSIM_ROUTE` names, makes LemLib's calls, vexsim's own motions' and the team's, and says on the console as each step starts and its call returns, and as each motion starts and ends. `routine.cpp` runs an FBLib routine by its name where the robot's code runs its selected one (`vexsim::run_route()`), saying as each step starts and ends, and with `VEXSIM_ROUTE_PLAN` plans it in place of running it: FBLib's own dry run of it. |
 | `logger.py` | vexsim's logger: `logger_files` (its two files, as a project gets them), `add_logger` (`vexsim logger add`), `starts_a_log` (whether a project's code starts a log), and what `src/main.cpp` adds to log: `MAIN_CPP`, as the command prints it, and `MAIN_CPP_LEMLIB`, with LemLib's pose, for the app's *Autonomous check* on a LemLib project. |
 | `cpp/logger/` | vexsim's logger, `include/vexsim_log.hpp` and `src/vexsim_log.cpp`: finds the devices on every port, logs them every 10 ms with the code's own poses, numbers and marks, and saves the log to the next numbered file on the SD card or prints it. |
-| `cpp/motions/` | vexsim's own motions for a LemLib chassis: `include/vexsim/trajectory.hpp` (plans: an arc, or a smooth path through points, timed on a speed profile within the drive's limits), `include/vexsim/motions.hpp` and `src/vexsim/motions.cpp` (`vexsim::Motions`: `moveArc` and `ramsete`, followed with RAMSETE and a feedforward model of the drive, queued with LemLib's motions). A LemLib project's builds can include them, a route build and the bench's `vexsim_motions` build compile them (unless the project has its own copy), and an export copies them into the project. |
+| `cpp/motions/` | vexsim's own motions for a LemLib chassis: `include/vexsim/trajectory.hpp` (plans: an arc, or a smooth path through points, timed on a speed profile within the drive's limits), `include/vexsim/motions.hpp` and `src/vexsim/motions.cpp` (`vexsim::Motions`: `settle`, plus `moveArc` and `ramsete`, followed with RAMSETE and a feedforward model of the drive, queued with LemLib's motions). A LemLib project's builds can include them, a route build and the bench's `vexsim_motions` build compile them (unless the project has its own copy), and an export copies them into the project. |
 | `cpp/bench_motions/` | The PROS project behind `kind: vexsim_motions`: a LemLib chassis made from what the task says of the robot, following the task's waypoints with `vexsim::Motions::ramsete`. |
 | `cpp/runtime/` | The C++ side, linked into every build: `host.cpp` (process setup, the protocol loop, console capture, crash reports; a route build's runner in place of `autonomous()`), `scheduler.cpp` (the lockstep FreeRTOS-style scheduler: tasks, delays, mutexes, notifications, and the tasks the route runner follows: those LemLib starts for its async motions), `devices.cpp` (the PROS device C API over a device table), `lvgl.cpp` (the LVGL stand-in), `usd.cpp` (the `--sd` folder that stands in for the SD card: on Linux the robot host defines `fopen` and `fopen64` itself, on Windows the link wraps them), `defaults/` (empty competition functions, used only when the code has none, like PROS's weak defaults). |
 
@@ -1828,7 +1854,7 @@ vexsim/
 | Folder | What it holds |
 |---|---|
 | `examples/` | robot and field configs, Python and C++ programs, inputs, scenarios, scripts ([the table above](#the-example-files)) |
-| `docs/` | deep dives: [models.md](docs/models.md) (every parameter's source, measurement experiments), [conventions.md](docs/conventions.md), [programming.md](docs/programming.md), [cpp.md](docs/cpp.md), [benchmarking.md](docs/benchmarking.md) (a worked 100-seed example), [calibration.md](docs/calibration.md), [calibration_guide.md](docs/calibration_guide.md) (calibrating, step by step, for students), [fblib.md](docs/fblib.md) (a library with its own motions and localization, measured and tuned in vexsim); images and an example report |
+| `docs/` | deep dives: [models.md](docs/models.md) (every parameter's source, measurement experiments), [conventions.md](docs/conventions.md), [programming.md](docs/programming.md), [cpp.md](docs/cpp.md), [benchmarking.md](docs/benchmarking.md) (a worked 100-seed example), [calibration.md](docs/calibration.md), [calibration_guide.md](docs/calibration_guide.md) (calibrating, step by step, for students), [fblib.md](docs/fblib.md) (a library with its own motions and localization, measured and tuned in vexsim), [sensor-presets.md](docs/sensor-presets.md), [override.md](docs/override.md) (this season's motor limits and field), [hardware.md](docs/hardware.md) (motor timing and heat, and the tests that measure them), [mcl-replay.md](docs/mcl-replay.md) (real robots' logs, replayed); images and an example report |
 | `frontend/` | the browser app's source (React and TypeScript, the field drawn on a canvas), its unit tests (`tests/`, Vitest) and its end-to-end tests (`e2e/`, Playwright). `src/App.tsx` is the shell (the header, the workspace list, the page on show); what each feature keeps is a hook in `src/app/` (`useWorkspace`, `useRunForm`, `useRuns`, `useRealLog`, `useEditors`, `useAddress`, `useKeys`), beside the Simulate page (`SimulatePage.tsx`); the other pages are in `src/pages/`, and what they're made of in `src/components/` |
 | `tests/` | the test suite, including a C++ test project for the bridge (`tests/cpp/bridge_test`) |
 | `PLAN.md` | the design plan and the phase history |
@@ -1869,7 +1895,7 @@ Omni wheels grip along their rolling direction and roll freely across it, which 
 - **Mechanisms:** see [Mechanisms](#mechanisms). Friction is implicit (exact stiction), and hard stops are inelastic.
 
 ### Sensors
-Every device samples on its period and publishes after its latency, in PROS units. The noise presets are `ideal` (no noise, latency or quantization, for debugging algorithms), `default` and `harsh`; `replay` is for calibration. Static errors are drawn once per device.
+Every device samples on its period and publishes after its latency, in PROS units. See [sensor presets](docs/sensor-presets.md) for tracking wheel, IMU, distance and GPS options. GPS needs a code strip. Skills runs include one by default and field YAML can set `gps_strip` explicitly. Static errors are drawn once per device.
 
 | Sensor | Default model |
 |---|---|

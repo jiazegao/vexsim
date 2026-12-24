@@ -35,6 +35,7 @@ them or pick them up.
 from __future__ import annotations
 
 import math
+from bisect import bisect_left
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -79,8 +80,13 @@ class Shape:
     bottom: float = 0.0  # m above the floor: a beam below it passes under
     points: np.ndarray | None = None  # a polygon's corners (m, (n, 2)); None for the others
 
+    trajectory: tuple[tuple[float, float, float], ...] = ()  # (s, m, m), including start
+
     def __post_init__(self) -> None:
-        if self.points is not None:  # (fixed: its corners and edges on the field, once)
+        self._polygon_geometry()
+
+    def _polygon_geometry(self) -> None:
+        if self.points is not None:
             c, s = math.cos(self.heading), math.sin(self.heading)
             corners = self.center + self.points @ np.array([[c, s], [-s, c]])
             edges = np.roll(corners, -1, axis=0) - corners
@@ -88,6 +94,22 @@ class Shape:
             self._normals = np.column_stack((edges[:, 1], -edges[:, 0])) / lengths[:, None]
             self._offsets = np.einsum("ij,ij->i", self._normals, corners)  # n . p on each edge
             self._corners, self._edges = corners, edges
+
+    def move_to_time(self, t: float) -> bool:
+        """Interpolate a scripted target from its original waypoints, even while hidden."""
+        path = self.trajectory
+        if not path:
+            return False
+        i = min(bisect_left(path, (t,)), len(path) - 1)
+        a, x, y = path[max(i - 1, 0)]
+        b, u, v = path[i]
+        fraction = min(1.0, (t - a) / (b - a)) if i else 0
+        px, py = x + fraction * (u - x), y + fraction * (v - y)
+        if px == self.center[0] and py == self.center[1]:
+            return False
+        self.center[:] = px, py
+        self._polygon_geometry()
+        return True
 
     @property
     def polygon(self) -> bool:
@@ -276,6 +298,8 @@ class Arena:
         self.walls = walls
         self.spec: FieldSpec = walls.spec
         self.obstacles = obstacles or []
+        self._clock = 0.0
+        self._scripted: list[Shape] = []
         # by name, every part of an element the robot code may take away or put back
         self.changeable: dict[str, list[Shape]] = {}
         self.pieces = pieces or _no_pieces()
@@ -303,6 +327,7 @@ class Arena:
             colors=[p.color for p in cfgs],
         )
         arena = cls(Walls.of(field, spec), obstacles, pieces)
+        arena._scripted = [s for s in shapes if s.trajectory]
         for shape, o in zip(shapes, field.obstacles, strict=True):
             if o.changes:
                 arena.changeable.setdefault(shape.name, []).append(shape)
@@ -400,19 +425,19 @@ class Arena:
         self._room.pop(robot, None)
         c, s = math.cos(robot.heading), math.sin(robot.heading)
         points = []
-        for point, normal, _ in found:
+        for point, normal, _, _ in found:
             d = point - robot.cg_position
             points.append((c * d[0] + s * d[1], -s * d[0] + c * d[1], normal[0], normal[1]))
         impulses = robot_impulses(robot, points, self.spec)
         shift = np.zeros(2)
-        for _, normal, depth in found:
+        for _, normal, depth, _ in found:
             remaining = depth - shift @ normal
             if remaining > 0:
                 shift += normal * remaining
         robot.cg_position += shift
         return [
-            WallContact((float(p[0]), float(p[1])), (float(n[0]), float(n[1])), d, float(j))
-            for (p, n, d), j in zip(found, impulses, strict=True)
+            WallContact((float(p[0]), float(p[1])), (float(n[0]), float(n[1])), d, float(j), name)
+            for (p, n, d, name), j in zip(found, impulses, strict=True)
         ]
 
     def _remember_room(self, robot: Robot) -> None:
@@ -442,30 +467,30 @@ class Arena:
         near = self._gaps(center) <= self._solid_radii + radius + 1e-12
         return [self.solid[k] for k in np.flatnonzero(near)]
 
-    def _footprint_obstacles(self, robot: Robot) -> list[tuple[np.ndarray, np.ndarray, float]]:
-        """A footprint rectangle's contacts: (point, normal pushing the robot, depth)."""
+    def _footprint_obstacles(self, robot: Robot) -> list[tuple[np.ndarray, np.ndarray, float, str]]:
+        """A footprint rectangle's contacts: (point, normal pushing the robot, depth, name)."""
         footprint = _footprint(robot)
         found = []
         for shape in self._within(footprint.center, footprint.radius):
             if shape.circle:
                 distance, normal, point = footprint.signed_distance(shape.center)
                 if distance < shape.half[0]:
-                    found.append((point, -normal, shape.half[0] - distance))
+                    found.append((point, -normal, shape.half[0] - distance, shape.name))
                 continue
             if shape.polygon:
-                found += _polygon_footprint(shape, footprint)
+                found.extend((*hit, shape.name) for hit in _polygon_footprint(shape, footprint))
                 continue
             for corner in footprint.corners():
                 distance, normal, _ = shape.signed_distance(corner)
                 if distance < 0:
-                    found.append((corner, normal, -distance))
+                    found.append((corner, normal, -distance, shape.name))
             for corner in shape.corners():
                 distance, normal, _ = footprint.signed_distance(corner)
                 if distance < 0:
-                    found.append((corner, -normal, -distance))
+                    found.append((corner, -normal, -distance, shape.name))
         return found
 
-    def _shape_obstacles(self, robot: Robot) -> list[tuple[np.ndarray, np.ndarray, float]]:
+    def _shape_obstacles(self, robot: Robot) -> list[tuple[np.ndarray, np.ndarray, float, str]]:
         """A ``body.shape``'s contacts, as for the footprint: its corners inside an obstacle
         (and the deepest point of each round piece of its edge), obstacle corners inside the
         shape, and each piece of its edge a circle reaches into."""
@@ -478,23 +503,25 @@ class Arena:
             if shape.circle:
                 local = (shape.center - cg) @ rotate.T
                 for _, depth, normal, point in outline.discs(local, shape.half[0]):
-                    found.append((cg + point @ rotate, -(normal @ rotate), depth))
+                    found.append((cg + point @ rotate, -(normal @ rotate), depth, shape.name))
                 continue
             if corners is None:
                 corners = cg + outline.corners @ rotate
             for corner in corners[_maybe_inside(shape, corners)] if shape.polygon else corners:
                 distance, normal, _ = shape.signed_distance(corner)
                 if distance < 0:
-                    found.append((corner, normal, -distance))
+                    found.append((corner, normal, -distance, shape.name))
             for arc in robot.footprint_arcs:
                 center = cg + np.array(arc.center) @ rotate
                 distance, normal, _ = shape.signed_distance(center)
                 facing = -normal @ rotate.T  # body frame: from the arc's center to the obstacle
                 if distance < arc.radius and arc.covers(math.atan2(facing[1], facing[0])):
-                    found.append((center - normal * arc.radius, normal, arc.radius - distance))
+                    found.append(
+                        (center - normal * arc.radius, normal, arc.radius - distance, shape.name)
+                    )
             inside = outline.discs((shape.corners() - cg) @ rotate.T, 0.0)
             for k, depth, normal, _ in inside:
-                found.append((shape.corners()[k], -(normal @ rotate), depth))
+                found.append((shape.corners()[k], -(normal @ rotate), depth, shape.name))
         return found
 
     # --- pieces (a physics system, stepped after the robots) ----------------------------------
@@ -503,6 +530,13 @@ class Arena:
         self.advance(dt)
 
     def advance(self, dt: float) -> None:
+        if self._scripted:
+            self._clock += dt
+            moved = False
+            for shape in self._scripted:
+                moved |= shape.move_to_time(self._clock)
+            if moved:
+                self._changed(solid=False)
         pieces = self.pieces
         self.piece_contacts = []
         if not len(pieces):
@@ -540,6 +574,8 @@ class Arena:
         # 4. positions
         for c in robot_contacts:
             self.piece_contacts.append((c.point, c.a))
+            if c.robot is not None:
+                c.robot.contact_names.add(pieces.names[c.a])
         self._separate(fixed, pairs, robot_contacts)
 
     def _near(self, robot: Robot) -> bool:
@@ -915,6 +951,11 @@ def _shape(o: ObstacleConfig, name: str) -> Shape:
         seen_within=None if o.seen_within_in is None else in_to_m(o.seen_within_in),
         reflectivity=o.reflectivity,
         bottom=in_to_m(o.bottom_in),
+        trajectory=tuple(
+            (t, in_to_m(x), in_to_m(y)) for t, x, y in ((0.0, *o.pos_in), *o.trajectory)
+        )
+        if o.trajectory
+        else (),
         points=points,
     )
 

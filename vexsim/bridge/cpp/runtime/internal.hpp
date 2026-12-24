@@ -18,7 +18,17 @@ struct SimMutex;
 
 // One PROS task. Never freed, so task handles stay valid forever (as in PROS,
 // where a deleted task's handle reads as E_TASK_STATE_DELETED).
+struct Slice {
+    std::uint64_t at, ns;
+    std::uint32_t calls;
+};
 struct Tcb {
+    std::string label;
+    std::vector<Slice> samples;
+    std::vector<std::uint64_t> costs;
+    std::uint64_t clock_start = 0, release = 0, remaining = 0, cost = 0;
+    std::uint32_t calls = 0, clocks = 0;
+    bool charging = false, approximate = false;
 	std::uint32_t id = 0;
 	std::string name;
 	std::uint32_t priority = 8;
@@ -49,6 +59,9 @@ struct SimMutex {
 };
 
 // --- scheduler (scheduler.cpp) ---------------------------------------------------------
+void cpu_init(bool charge);
+void cpu_cost(const char* line);
+std::string cpu_profile();
 void sched_configure(std::uint32_t spin_calls_per_ms, std::uint32_t busy_timeout_ms);
 std::uint64_t sched_now_us();
 // Advance to `now_us` and make every task due by then ready.

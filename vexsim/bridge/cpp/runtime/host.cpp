@@ -425,7 +425,13 @@ int main() {
 			unsigned spin = 1000, busy = 5000;
 			std::sscanf(line.c_str() + 4, "%u %u", &spin, &busy);
 			sched_configure(spin, busy);
-		} else if (cmd == "GO") {
+		} else if (cmd == "CPU") {
+            cpu_init(line == "CPU charge");
+        } else if (cmd == "COST") {
+            cpu_cost(line.c_str() + 5);
+        } else if (cmd == "PROFILE") {
+            send(cpu_profile() + "PROFILED\n");
+        } else if (cmd == "GO") {
 			devices_ready();
 			send(take_reply() + "READY\n");  // with output from global constructors
 		} else if (cmd == "STOP") {

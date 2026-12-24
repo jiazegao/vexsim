@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import re
 import shutil
+import stat
 from pathlib import Path
 
 import numpy as np
@@ -17,6 +18,7 @@ import pytest
 from vexsim.algorithms.localization.base import Pose
 from vexsim.bench.scenario import load_scenario
 from vexsim.bench.trial import ROBOT_CODE, encode_task
+from vexsim.bridge import lemlib
 from vexsim.bridge.build import BuildError, _stage, asset_symbol, project_templates
 from vexsim.bridge.program import CppProgram
 from vexsim.config import load_robot
@@ -47,6 +49,25 @@ def test_template_system_files_come_from_project_pros():
     assert templates["LemLib"].version == "0.5.6"
     assert "include/lemlib/api.hpp" in templates["LemLib"].system_files
     assert "firmware/LemLib.a" in templates["LemLib"].system_files
+
+
+def test_a_download_cut_short_doesnt_stop_the_next(tmp_path, monkeypatch):
+    """A job cancelled while git was cloning leaves its folder, with git's read-only objects in
+    it. On Windows the next build couldn't delete them, nor could any after it."""
+    monkeypatch.setenv("VEXSIM_CACHE_DIR", str(tmp_path))
+    monkeypatch.delenv("VEXSIM_LEMLIB_SOURCE", raising=False)
+    work = tmp_path / "lemlib-src" / "0.5.6.download"
+    write(work / "repo" / ".git" / "objects" / "pack-1.idx", "half a clone").chmod(stat.S_IREAD)
+
+    def clone(version: str, dest: Path) -> None:
+        write(dest / "src" / "lemlib" / "pid.cpp", "// LemLib's")
+        write(dest / ".git" / "objects" / "pack-2.idx", "an object").chmod(stat.S_IREAD)
+
+    monkeypatch.setattr(lemlib, "_fetch_git", clone)
+    found = lemlib.source_dir("0.5.6")
+    assert found == tmp_path / "lemlib-src" / "0.5.6"
+    assert (found / "src" / "lemlib" / "pid.cpp").is_file()
+    assert not work.exists()  # nor does a finished one leave its own
 
 
 def test_staging_leaves_out_template_files(tmp_path):

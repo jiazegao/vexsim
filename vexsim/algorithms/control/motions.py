@@ -10,6 +10,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 
+from vexsim.algorithms.control.arrival import Arrival, correct
 from vexsim.algorithms.control.base import (
     ChassisGeometry,
     DriveCommand,
@@ -31,7 +32,7 @@ def default_angular() -> PID:
 
 
 @dataclass
-class TurnToHeading:
+class TurnToHeading(Arrival):
     """Turn in place to a field heading (degrees, counter-clockwise).
 
     ``static_volts`` is added in the direction of the error while it's larger
@@ -43,22 +44,21 @@ class TurnToHeading:
     max_volts: float = 12.0
     static_volts: float = 1.5
     pid: PID = field(default_factory=lambda: PID(kp=0.35, kd=0.03, ki=0.05, integral_zone=5))
-    exit: ExitCondition = field(default_factory=lambda: ExitCondition(tolerance=1.0, hold_s=0.08))
+    exit: ExitCondition = field(default_factory=lambda: ExitCondition(tolerance=1.0, hold_s=0.06))
 
     def __post_init__(self) -> None:
-        self._done = False
+        super().__post_init__()
 
     def step(self, pose: Pose, frame: SensorFrame, dt: float) -> DriveCommand:
         error = wrap_degrees(self.heading - pose.heading)
-        self._done = self.exit.update(error, dt)
+        inside = abs(error) <= self.exit.tolerance
+        if self.check(pose, dt, 0, ready=inside, heading_ok=inside, hold_s=self.exit.hold_s):
+            return DriveCommand.stop()
         out = self.pid.update(error, dt)
         if abs(error) > self.exit.tolerance:
             out += math.copysign(self.static_volts, error)
         out = max(-self.max_volts, min(self.max_volts, out))
         return DriveCommand(-out, out)
-
-    def done(self) -> bool:
-        return self._done
 
 
 def _prioritize_turning(lateral: float, angular: float, max_volts: float) -> tuple[float, float]:
@@ -86,7 +86,7 @@ class _Slew:
 
 
 @dataclass
-class MoveToPoint:
+class MoveToPoint(Arrival):
     """Drive to (x, y) without caring about the final heading (LemLib ``moveToPoint``).
 
     Lateral output follows the signed distance along the robot's heading;
@@ -102,24 +102,39 @@ class MoveToPoint:
     slew_volts_per_s: float = 60.0
     lateral: PID = field(default_factory=default_lateral)
     angular: PID = field(default_factory=default_angular)
-    exit: ExitCondition = field(default_factory=lambda: ExitCondition(tolerance=1.0, hold_s=0.1))
+    exit: ExitCondition = field(default_factory=lambda: ExitCondition(tolerance=0.5, hold_s=0.06))
     settle_radius_in: float = 7.5
 
     def __post_init__(self) -> None:
-        self._done = False
+        super().__post_init__()
         self._close = False
         self._slew = _Slew(self.slew_volts_per_s)
 
     def step(self, pose: Pose, frame: SensorFrame, dt: float) -> DriveCommand:
         dx, dy = self.x - pose.x, self.y - pose.y
         distance = math.hypot(dx, dy)
-        self._done = self.exit.update(distance, dt)
+        if self.check(
+            pose,
+            dt,
+            distance,
+            ready=distance < 1.5,
+            tolerance=self.exit.tolerance,
+            hold_s=self.exit.hold_s,
+        ):
+            return DriveCommand.stop()
         facing = math.radians(pose.heading) + (0.0 if self.forwards else math.pi)
         along = dx * math.cos(facing) + dy * math.sin(facing)  # signed, in the driving direction
         self._close = self._close or distance < self.settle_radius_in
         lateral = self.lateral.update(along, dt)
         angular = 0.0
-        if not self._close:
+        if self._close and distance > self.exit.tolerance:
+            bearing = wrap_degrees(math.degrees(math.atan2(dy, dx) - facing))
+            if abs(bearing) > 90:
+                bearing -= math.copysign(180, bearing)
+            if abs(bearing) > 30:
+                angular = self.angular.update(bearing, dt)
+                lateral = 0.0
+        elif not self._close:
             lateral = max(lateral, 0.0)  # keep driving towards it; turning does the rest
             bearing = wrap_degrees(math.degrees(math.atan2(dy, dx) - facing))
             angular = self.angular.update(bearing, dt)
@@ -129,12 +144,9 @@ class MoveToPoint:
         left, right = _prioritize_turning(lateral, angular, self.max_volts)
         return DriveCommand(left, right)
 
-    def done(self) -> bool:
-        return self._done
-
 
 @dataclass
-class Boomerang:
+class Boomerang(Arrival):
     """Drive to a pose (x, y, heading) by chasing a "carrot" point (LemLib ``moveToPose``).
 
     The carrot sits ``lead`` x distance behind the target along the target
@@ -156,21 +168,24 @@ class Boomerang:
     heading_tolerance_deg: float = 3.0
 
     def __post_init__(self) -> None:
-        self._done = False
+        super().__post_init__()
         self._close = False
-        self._held = 0.0
         self._slew = _Slew(self.slew_volts_per_s)
 
     def step(self, pose: Pose, frame: SensorFrame, dt: float) -> DriveCommand:
         dx, dy = self.x - pose.x, self.y - pose.y
         distance = math.hypot(dx, dy)
         heading_error = wrap_degrees(self.heading - pose.heading)
-        ok = (
-            distance < self.position_tolerance_in
-            and abs(heading_error) < self.heading_tolerance_deg
-        )
-        self._held = self._held + dt if ok else 0.0
-        self._done = self._held >= 0.1
+        if self.check(
+            pose,
+            dt,
+            distance,
+            ready=distance < self.position_tolerance_in,
+            heading_ok=abs(heading_error) < self.heading_tolerance_deg,
+            tolerance=min(0.5, self.position_tolerance_in),
+            large=self.position_tolerance_in,
+        ):
+            return DriveCommand.stop()
 
         h = math.radians(self.heading)
         self._close = self._close or distance < self.settle_radius_in
@@ -193,12 +208,9 @@ class Boomerang:
         left, right = _prioritize_turning(lateral, angular, self.max_volts)
         return DriveCommand(left, right)
 
-    def done(self) -> bool:
-        return self._done
-
 
 @dataclass
-class ProfiledDrive:
+class ProfiledDrive(Arrival):
     """Drive straight a distance (in) along a motion profile, with heading hold.
 
     Velocity mode: wheel speed = profile velocity + kp * position error; the
@@ -207,16 +219,23 @@ class ProfiledDrive:
 
     distance: float
     geometry: ChassisGeometry
-    max_speed_fraction: float = 0.8
-    max_accel_in_s2: float = 120.0
+    max_speed_fraction: float | None = None
+    max_accel_in_s2: float | None = None
     max_jerk_in_s3: float = 1200.0
     profile: str = "trapezoid"
     kp: float = 4.0  # in/s per inch of lag
     heading_kp: float = 0.05  # rad/s per degree
-    tolerance_in: float = 0.3
+    tolerance_in: float = 0.5
 
     def __post_init__(self) -> None:
-        v = self.max_speed_fraction * self.geometry.max_speed_in_s
+        limits = self.geometry.limits
+        v = (
+            limits.max_velocity
+            if self.max_speed_fraction is None
+            else (self.max_speed_fraction * self.geometry.max_speed_in_s)
+        )
+        if self.max_accel_in_s2 is None:
+            self.max_accel_in_s2 = limits.max_accel
         if self.profile == "scurve":
             self._profile = SCurveProfile(
                 self.distance, v, self.max_accel_in_s2, self.max_jerk_in_s3
@@ -227,7 +246,7 @@ class ProfiledDrive:
             raise ValueError("profile must be 'trapezoid' or 'scurve'")
         self._t = 0.0
         self._start: Pose | None = None
-        self._done = False
+        super().__post_init__()
 
     def step(self, pose: Pose, frame: SensorFrame, dt: float) -> DriveCommand:
         if self._start is None:
@@ -236,15 +255,25 @@ class ProfiledDrive:
         h = math.radians(start.heading)
         travelled = (pose.x - start.x) * math.cos(h) + (pose.y - start.y) * math.sin(h)
         target = self._profile.sample(self._t)
+        self.reference = (
+            start.x + target.position * math.cos(h),
+            start.y + target.position * math.sin(h),
+        )
         self._t += dt
         speed = target.velocity + self.kp * (target.position - travelled)
         turn = self.heading_kp * wrap_degrees(start.heading - pose.heading)
-        finished = self._t >= self._profile.duration
-        self._done = finished and abs(self.distance - travelled) < self.tolerance_in
-        if finished and not self._done and self._t > self._profile.duration + 1.0:
-            self._done = True  # give up rather than creep forever
+        x = start.x + self.distance * math.cos(h)
+        y = start.y + self.distance * math.sin(h)
+        finished = self._t - dt >= self._profile.duration
+        if self.check(
+            pose,
+            dt,
+            math.hypot(x - pose.x, y - pose.y),
+            ready=finished,
+            tolerance=self.tolerance_in,
+        ):
+            return DriveCommand.stop()
+        if finished:
+            return correct(pose, x, y, self.geometry)
         left, right = self.geometry.wheel_speeds(speed, turn)
         return DriveCommand(left, right, mode="velocity")
-
-    def done(self) -> bool:
-        return self._done

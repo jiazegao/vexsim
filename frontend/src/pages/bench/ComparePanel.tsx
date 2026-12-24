@@ -250,7 +250,7 @@ function ComparisonView(props: { comparison: BenchComparison }) {
         </table>
       </div>
       <p className="small" data-testid="compare-success">
-        Success: {successText(c.success)}. Timeouts: A {c.timeouts.a}, B {c.timeouts.b}.
+        Success: {successText(c.success)}. Cut off, or gave up: A {c.timeouts.a}, B {c.timeouts.b}.
       </p>
       <ul className="rules small" data-testid="compare-rules" aria-label="The rules, B against A">
         {c.rules.map((rule) => (

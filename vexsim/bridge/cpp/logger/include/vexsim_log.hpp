@@ -53,6 +53,10 @@ bool running();
 void mark(const char* text);
 void info(const char* key, const char* value);
 
+// Report the elapsed microseconds of one localization update, excluding its delay.
+// The log stores the count and mean, once per run.
+void localization_update_us(double elapsed);
+
 // What the code told a motor (its port, without the sign), for logs vexsim replays: a
 // voltage (0: stopped with its brake mode) or a velocity. Without these, vexsim replays
 // the voltage each motor measured.

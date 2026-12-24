@@ -7,6 +7,7 @@ from typing import Annotated, Any, Literal, Union
 from pydantic import Field
 
 from vexsim.app.sweeps import Sweep
+from vexsim.config.robot import NoisePreset
 from vexsim.ui.protocol.base import JobState, Workers, _Message
 
 
@@ -77,7 +78,7 @@ class OdometryJob(_Message):
     kind: Literal["odometry"]
     robot: str
     script: Literal["gentle", "aggressive"] = "aggressive"
-    noise: Literal["ideal", "default", "harsh"] | None = None  # None: as configured
+    noise: NoisePreset | None = None  # None: as configured
     seed: Annotated[int, Field(ge=0)] = 0
 
 
@@ -96,6 +97,7 @@ class BenchJob(_Message):
     """``vexsim bench``; its result is the id of a ``BenchResult``."""
 
     kind: Literal["bench"]
+    measure_cpu: bool = False
     scenario: str
     seeds: Annotated[int, Field(ge=1, le=1000)] = 20
     first_seed: Annotated[int, Field(ge=0)] = 0
@@ -121,6 +123,7 @@ class SweepJob(_Message):
     """A sweep (saved or not); its result is the id of a ``SweepResult``."""
 
     kind: Literal["sweep"]
+    measure_cpu: bool = False
     sweep: Sweep
     workers: Workers | None = None
 
@@ -131,7 +134,7 @@ class RouteJob(_Message):
     kind: Literal["route"]
     route: str  # its file, in the workspace
     seed: Annotated[int, Field(ge=0)] = 0
-    noise: Literal["ideal", "default", "harsh"] | None = None
+    noise: NoisePreset | None = None
     text: str | None = None  # the route as the editor has it, when that isn't saved
     # an FBLib routine of the file `route`, run by its name with the run bar's robot, field
     # and start (x, y, heading)

@@ -329,3 +329,9 @@ describe("pushes", () => {
     expect(describePushes({ count: 3, distance_in: 6.5, after_s: 0, within_s: 10 })).toBe("3 shoves of 6.5 in, at random from 0 s to 10 s into the run");
   });
 });
+
+it("adds an autonomous divider without reserving space for a physical object", () => {
+  const line = { type: "autonomous_line", pos_in: [0, 0] } as const;
+  expect(newElement({ elements: [] }, "autonomous_line")).toEqual(line);
+  expect(distanceTo({ ...line, pos_in: [0, 0] }, [0, 0])).toBe(Infinity);
+});

@@ -1,3 +1,4 @@
+# Motor limits (55 W total, 55 W drive) — Override passes. Pinnacle passes.
 # Example robot: 5-motor H-drive. A 4-omni tank drive plus a center omni wheel
 # turned sideways on its own motor, so the robot can strafe.
 #

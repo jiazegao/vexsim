@@ -7,13 +7,14 @@ import sys
 
 from vexsim.cli.common import EXIT_INVALID, EXIT_OK, _print_issues
 from vexsim.config.loader import validate_field, validate_robot
+from vexsim.config.robot import NOISE_PRESETS, RULES
 from vexsim.config.summary import field_summary, robot_summary
 
 
 def cmd_validate_config(args: argparse.Namespace) -> int:
     reports = []
 
-    robot = validate_robot(args.robot)
+    robot = validate_robot(args.robot, rules=args.rules)
     reports.append(robot)
     print(f"Robot  {robot.source}")
     if robot.config is not None and not args.quiet:
@@ -56,7 +57,7 @@ def cmd_motor_curves(args: argparse.Namespace) -> int:
 def cmd_drift(args: argparse.Namespace) -> int:
     from vexsim.viz import drift
 
-    report = validate_robot(args.robot)
+    report = validate_robot(args.robot, rules=args.rules)
     if not report.ok or report.config is None:
         _print_issues(report.issues)
         return EXIT_INVALID
@@ -99,7 +100,7 @@ def cmd_odometry(args: argparse.Namespace) -> int:
     from vexsim.algorithms.localization.runner import run_odometry
     from vexsim.viz import odometry
 
-    report = validate_robot(args.robot)
+    report = validate_robot(args.robot, rules=args.rules)
     if not report.ok or report.config is None:
         _print_issues(report.issues)
         return EXIT_INVALID
@@ -111,7 +112,9 @@ def cmd_odometry(args: argparse.Namespace) -> int:
     if not run.estimates:
         print("this robot has no sensors any baseline localizer can use")
         return EXIT_INVALID
-    noise = args.noise or "configured"
+    from vexsim.devices.specs import preset_label
+
+    noise = preset_label(report.config, args.noise)
     print(f"{args.script} drive, {noise} sensor noise, seed {args.seed}:")
     width = max(len(name) for name in run.estimates)
     for name in run.estimates:
@@ -145,7 +148,31 @@ def cmd_mcl_stats(args: argparse.Namespace) -> int:
     except MclLogError as exc:
         print(f"error: {exc}")
         return EXIT_INVALID
-    found = stats(logs, team_map=TeamMap(stack_face=args.stack_face))
+    team_map = TeamMap(stack_face=args.stack_face)
+    found = stats(logs, team_map=team_map)
+    if args.truth is not None or args.mcl_start_s is not None:
+        import numpy as np
+
+        from vexsim.mclstats import used_residuals
+        from vexsim.runtime.recorder import Log
+
+        if len(logs) != 1 or args.truth is None or args.mcl_start_s is None:
+            print("error: use one simulated log with both --truth and --mcl-start-s")
+            return EXIT_INVALID
+        try:
+            rec = Log.read(args.truth)
+            aligned = np.column_stack(
+                (rec["time_s"] - args.mcl_start_s, rec["x_in"], rec["y_in"], rec["heading_deg"])
+            )
+            comparison = used_residuals(logs[0], team_map, truth=aligned)
+        except (ValueError, OSError, IndexError, StopIteration) as exc:
+            print(f"error reading telemetry: {exc}")
+            return EXIT_INVALID
+        found["truth"] = comparison
+        print(
+            f"Used rays off map (%) from estimate {comparison['off_pct']}, "
+            f"from truth {comparison['truth_off_pct']}"
+        )
     pooled = found["pooled"]
     print(f"{found['logs']} log(s), {pooled['updates']} updates over {pooled['seconds']} s, "
           f"{pooled['readings']} readings (-: not in the logs)")  # fmt: skip
@@ -182,6 +209,7 @@ def add_analysis(sub) -> None:
         description="Check a robot config for errors and print what the simulator will build.",
     )
     p.add_argument("robot", help="robot YAML file")
+    p.add_argument("--rules", choices=RULES, help="check the robot against this motor budget")
     p.add_argument("--field", help="field YAML file to check as well")
     p.add_argument("--strict", action="store_true", help="treat warnings as failures")
     p.add_argument("-q", "--quiet", action="store_true", help="print only problems and the result")
@@ -203,6 +231,8 @@ def add_analysis(sub) -> None:
     p.add_argument("--stack-face", type=float, default=67.4,
                    help="the wall stacks' face in the map (68.0 for logs 99-110)")  # fmt: skip
     p.add_argument("--json", help="also write the numbers to this JSON file")
+    p.add_argument("--truth", help="simulator telemetry CSV for one simulated MCL log")
+    p.add_argument("--mcl-start-s", type=float, help="telemetry time at MCL clock zero (s)")
     p.set_defaults(func=cmd_mcl_stats)
 
     p = sub.add_parser(
@@ -237,6 +267,7 @@ def add_analysis(sub) -> None:
         ),
     )
     p.add_argument("robot", help="robot YAML file")
+    p.add_argument("--rules", choices=RULES, help="check the robot against this motor budget")
     p.add_argument("--left", type=float, default=1.0, help="left side, fraction of rated speed")
     p.add_argument("--right", type=float, default=0.4, help="right side, fraction of rated speed")
     p.add_argument("--seconds", type=float, default=1.5)
@@ -256,10 +287,11 @@ def add_analysis(sub) -> None:
         ),
     )
     p.add_argument("robot", help="robot YAML file")
+    p.add_argument("--rules", choices=RULES, help="check the robot against this motor budget")
     p.add_argument("--script", choices=["gentle", "aggressive"], default="aggressive")
     p.add_argument(
         "--noise",
-        choices=["ideal", "default", "harsh"],
+        choices=NOISE_PRESETS,
         help="use this sensor noise preset for every sensor (default: as configured)",
     )
     p.add_argument("--seed", type=int, default=0)

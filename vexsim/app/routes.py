@@ -109,6 +109,16 @@ OPTIONS: dict[str, Option] = {
     "max_velocity": Option("maxVelocity", "positive", None),
     "max_accel": Option("maxAccel", "positive", None),
     "end_heading": Option("endHeading", "angle", None),
+    "b_bar": Option("bBar", "positive", 2),
+    "zeta": Option("zeta", "positive", 0.7),
+    "settle": Option("settle", "bool", True),
+    "time_scaling": Option("timeScaling", "bool", True),
+    "max_lateral_accel": Option("maxLateralAccel", "positive", None),
+    "max_volts": Option("maxVolts", "positive", 10.5),
+    "start_velocity": Option("startVelocity", "number", None),
+    "end_velocity": Option("endVelocity", "number", 0),
+    "c2": Option("c2", "bool", False),
+    "ltv": Option("ltv", "bool", False),
 }
 DIRECTIONS = {"cw": "CW_CLOCKWISE", "ccw": "CCW_COUNTERCLOCKWISE", "auto": "AUTO"}
 SIDES = {"left": "LEFT", "right": "RIGHT"}
@@ -151,6 +161,7 @@ _SHAPES = {
 }  # fmt: skip
 
 
+_PROFILE = ("max_lateral_accel", "max_volts", "start_velocity", "end_velocity")
 _SPEEDS = ("max_speed", "min_speed", "early_exit")
 MOTIONS: dict[str, Motion] = {
     "move_to_point": Motion("moveToPoint", ("x", "y"), ("forwards", *_SPEEDS)),
@@ -171,10 +182,38 @@ MOTIONS: dict[str, Motion] = {
     # clockwise positive), and RAMSETE along a smooth path through points ([[x, y], ...],
     # kept as x1, y1, x2, y2...)
     "move_arc": Motion(
-        "moveArc", ("radius", "degrees"), ("forwards", "max_velocity", "max_accel"), own=True
+        "moveArc",
+        ("radius", "degrees"),
+        (
+            "forwards",
+            "max_velocity",
+            "max_accel",
+            "b_bar",
+            "zeta",
+            "settle",
+            "time_scaling",
+            *_PROFILE,
+            "ltv",
+        ),
+        own=True,
     ),
     "ramsete": Motion(
-        "ramsete", ("points",), ("forwards", "max_velocity", "max_accel", "end_heading"), own=True
+        "ramsete",
+        ("points",),
+        (
+            "forwards",
+            "max_velocity",
+            "max_accel",
+            "end_heading",
+            "b_bar",
+            "zeta",
+            "settle",
+            "time_scaling",
+            *_PROFILE,
+            "c2",
+            "ltv",
+        ),
+        own=True,
     ),
 }
 PAUSES = ("wait", "wait_until", "wait_until_done")
@@ -448,6 +487,30 @@ def read_route(
             steps.append(step if own is None else dataclasses.replace(step, lib=own))
         elif partial:
             steps.append(Step(INVALID, library=library))
+    # LemLib queues adjacent motions even when the caller continues asynchronously.
+    # Resolve the handoff here so the runner and the C++ export receive it alike.
+    for k, step in enumerate(steps):
+        velocity = step.option("end_velocity", 0)
+        if not velocity or not step.motion or not step.motion.own:
+            continue
+        after = steps[k + 1] if k + 1 < len(steps) else None
+        if (
+            not after
+            or not after.motion
+            or not after.motion.own
+            or after.option("forwards", True) != step.option("forwards", True)
+        ):
+            reader.error(
+                f"steps[{k}].end_velocity", "needs an adjacent arc or path in the same direction"
+            )
+        elif after.option("start_velocity", velocity) != velocity:
+            reader.error(f"steps[{k + 1}].start_velocity", "must match the preceding end_velocity")
+        # The editor previews inheritance itself. Keep an implicit entry out
+        # of the editable YAML so subsequent exit changes remain linked.
+        elif not partial and after.option("start_velocity") is None:
+            steps[k + 1] = dataclasses.replace(
+                after, options=(*after.options, ("start_velocity", velocity))
+            )
     errors = [i for i in reader.issues if i.severity == "error"]
     if partial:
         errors = [i for i in errors if not i.location.startswith("steps[")]
@@ -770,6 +833,10 @@ def _check_drive(checked: CheckedRoute, error) -> None:
             )
         return
     checked.drive = route_drive(route, checked.robot)
+    for k in own:
+        volts = route.steps[k].option("max_volts", 10.5)
+        if volts <= checked.drive.kS + checked.drive.kT or volts > 12:
+            error(f"steps[{k}].max_volts", "must exceed kS + kT and be at most 12 V")
 
 
 def route_drive(route: Route, robot) -> Any:
@@ -1293,7 +1360,7 @@ def endpoints(route: Route, record, period_s: float | None = None) -> dict:
             timed_out = None if moving is None or limit is None else round(moving * 1000) >= limit
             said = record.step_result(number)  # (FBLib says how each motion ended)
             if said is not None:
-                timed_out = said == "timeout"
+                timed_out = said.lower() == "timeout"
         steps.append(
             {
                 "number": number,
@@ -1308,6 +1375,11 @@ def endpoints(route: Route, record, period_s: float | None = None) -> dict:
                 "lemlib": pose(None if end is None else end.lemlib),
                 "timed_out": timed_out,
                 "result": record.step_result(number),
+                **(
+                    {"motion_result": dataclasses.asdict(seen.motion_result)}
+                    if seen and seen.motion_result
+                    else {}
+                ),
             }
         )
     ended = [s["ended_s"] for s in steps if s["ended_s"] is not None]
@@ -1401,6 +1473,11 @@ def step_rows(route: Route, record, started_s: float = 0.0) -> list[dict]:
                 ran = [m for m in record.step_motions(number) if m.ended is not None]
                 if ran and ran[-1].result:  # its library's own word for it (FBLib's)
                     motion.result, motion.end = ran[-1].result, ran[-1].end or motion.end
+                if seen.motion_result:
+                    motion.result = seen.motion_result.status
+                    motion.end = {"SETTLED": motions.SETTLED, "PASSED": motions.PASSED}.get(
+                        motion.result, motions.GAVE_UP
+                    )
         rows.append({**motion.row(), "label": label(step)})
     return rows
 

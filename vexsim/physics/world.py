@@ -30,12 +30,12 @@ class System(Protocol):
 
 
 class World:
-    def __init__(self, *, seed: int = 0, dt_ms: float = 1.0):
+    def __init__(self, *, seed: int = 0, robot_seed: int | None = None, dt_ms: float = 1.0):
         self.dt_us = ms_to_us(dt_ms)
         if self.dt_us <= 0:
             raise ValueError("physics step must be positive")
         self.clock = SimClock()
-        self.rng = RngStreams(seed)
+        self.rng = RngStreams(seed, robot_seed=robot_seed)
         self.steps = 0
         self._events = EventScheduler()
         self._systems: list[System] = []

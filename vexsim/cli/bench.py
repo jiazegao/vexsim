@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 
 from vexsim.cli.common import EXIT_INVALID, EXIT_OK, _print_issues
+from vexsim.config.robot import RULES
 
 
 def cmd_bench(args: argparse.Namespace) -> int:
@@ -12,6 +13,7 @@ def cmd_bench(args: argparse.Namespace) -> int:
 
     from vexsim.bench.runner import run_bench
     from vexsim.bench.scenario import validate_scenario
+    from vexsim.bridge import cpu
     from vexsim.config.issues import ConfigError
 
     report = validate_scenario(args.scenario)
@@ -36,16 +38,20 @@ def cmd_bench(args: argparse.Namespace) -> int:
         result = run_bench(
             args.scenario,
             seeds,
+            robot_seeds=[int(x) for x in args.robot_seeds.split(",")] if args.robot_seeds else None,
+            run_seeds=[int(x) for x in args.run_seeds.split(",")] if args.run_seeds else None,
             localizers=names(args.localizers),
             controllers=names(args.controllers),
             workers=args.workers,
+            rules=args.rules,
             progress=progress,
+            cpu=cpu.config(args),
         )
     except ConfigError as exc:  # its robot or its field
         print(f"error: {exc.source} doesn't load")
         _print_issues(exc.issues)
         return EXIT_INVALID
-    except ValueError as exc:
+    except (ValueError, OSError) as exc:
         print(f"error: {exc}")
         return EXIT_INVALID
     from vexsim.bench.report import describe_assumptions, ending_notes
@@ -53,12 +59,22 @@ def cmd_bench(args: argparse.Namespace) -> int:
     print(
         f"\n{result.loaded.scenario.name}: {len(result.rows)} trials in {result.wall_time_s:.0f} s"
     )
+    if result.cap_ranking():
+        print(f"  {result.cap_ranking()}")
+    if result.rules:
+        print(
+            f"  motor rules: {result.rules} ({result.total_w:g} W total, "
+            f"{result.drive_w:g} W drive)"
+        )
+    print(f"  sensor preset: {result.sensor_preset}")
     print(f"  assuming {describe_assumptions(result.assumes)} (not measured on a robot)")
     width = max(len(f"{e['localizer']} / {e['controller']}") for e in result.summary())
     # a turn's result is its heading, and how long it took: it has nowhere to drive to
     turn = result.loaded.scenario.task.type == "turn_to_heading"
-    columns = "heading error mean/p95  time mean/p95" if turn else (
-        "final error mean/p95  loc error mean/p95"
+    columns = (
+        "heading error mean/p95  time mean/p95"
+        if turn
+        else ("final error mean/p95  loc error mean/p95")
     )
     print(f"  {'localizer / controller':<{width}}  success  {columns}")
     for e in result.summary():
@@ -74,12 +90,23 @@ def cmd_bench(args: argparse.Namespace) -> int:
             f"{first['mean']:7.2f} / {first['p95']:5.2f} {units[0]:<3}   "
             f"{second['mean']:6.2f} / {second['p95']:5.2f} {units[1]}"
         )
+    if result.robot_seeds is not None:
+        from vexsim.bench.runner import robot_spread
+
+        print("  Run-to-run sample SD (robot_spread.csv)")
+        for row in robot_spread(result.rows, result.combos()):
+            robot = row["robot_seed"] if row["robot_seed"] is not None else "pooled"
+            key = "final_heading_error_deg_sd" if turn else "final_error_in_sd"
+            value = row[key]
+            spread = f"{value:.3f} {units[0]}" if value is not None else "n/a"
+            print(f"    {row['localizer']} / {row['controller']}  robot {robot}  {spread}")
     for line in ending_notes(result.summary()):
         print(f"  note: {line}")
     out = Path(args.out or f"bench_{Path(args.scenario).stem}")
     try:
         from vexsim.bench.report import write_report
 
+        result.cpu_limits = cpu.limits(args)
         path = write_report(result, out, worst_cases=not args.no_worst)
     except ModuleNotFoundError:
         from vexsim.bench.report import write_csv, write_settings
@@ -88,6 +115,14 @@ def cmd_bench(args: argparse.Namespace) -> int:
         path = write_csv(out / "trials.csv", result.rows)
         write_settings(out / "bench.json", result)
         print('note: install the viz extra for the HTML report: pip install -e ".[viz]"')
+    if args.cpu != "off":
+        if not result.cpu_trials:
+            print("No PROS controllers to profile.")
+        else:
+            report = result.cpu_summary or cpu.write_trials(
+                out, result.cpu_trials, **cpu.limits(args)
+            )
+            print(*cpu.summary_lines(report), sep="\n")
     print(f"wrote {path}")
     return EXIT_OK
 
@@ -163,8 +198,16 @@ def add_bench(sub) -> None:
             "(vexsim bench compare --help)."
         ),
     )
+    from vexsim.bridge import cpu
+
+    cpu.options(p)
     p.add_argument("scenario", help="scenario YAML file")
+    p.add_argument("--rules", choices=RULES, help="override the scenario or robot motor rules")
     p.add_argument("--seeds", type=int, default=20, help="number of seeds (default 20)")
+    p.add_argument(
+        "--robot-seeds", help="comma-separated static robot seeds, paired with --run-seeds"
+    )
+    p.add_argument("--run-seeds", help="comma-separated run seeds, crossed with every robot seed")
     p.add_argument("--first-seed", type=int, default=0)
     p.add_argument("--workers", type=int, help="worker processes (default: CPU cores - 1)")
     p.add_argument("--localizers", help="comma-separated subset of the scenario's localizers")

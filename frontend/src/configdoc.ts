@@ -121,6 +121,13 @@ export function fieldParts(field: FieldConfig): Part[] {
         size: element.diameter_in,
       };
     }
+    if (element.type === "autonomous_line") {
+      return {
+        path, place: path, kind: "obstacle", label: name,
+        x: element.pos_in[0], y: element.pos_in[1], heading: element.heading_deg ?? 90,
+        positionKey: "pos_in", headingKey: "heading_deg", extra: [], size: 4,
+      };
+    }
     const turns = element.shape === "rect" || element.shape === "polygon";
     const [length, width] = element.size_in ?? [0, 0];
     const reach = Math.max(0, ...(element.points_in ?? []).map(([x, y]) => Math.hypot(x, y)));

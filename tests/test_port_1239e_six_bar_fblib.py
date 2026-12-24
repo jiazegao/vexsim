@@ -117,6 +117,7 @@ def test_the_robot_has_every_device_the_code_uses():
     assert list(match.mechanisms["lift"].motors) == [-19]
     unplugged = robot.model_dump()
     unplugged["mechanisms"]["lift"]["motors"] = (-19,)
+    unplugged["unplugged_motors"] = ({"power_w": 11, "drive": False},)
     assert match.model_dump() | {"name": robot.name} == unplugged
     sensors = {s.port: s for s in robot.sensors}
     (imu,) = (int(p) for p in re.findall(r"FBLIB::ScaledIMU imu\((\d+), 360\.0, 354\.343\)", text))
@@ -257,8 +258,15 @@ def test_the_maker_reads_its_routines_moves_and_pauses():
 
 
 @pytest.fixture(scope="module")
-def port_exe(build):
-    result = build(PROJECT)  # no LemLib: FBLib is the project's own source
+def selector_project(tmp_path_factory):
+    from examples.scripts.calibration_guide_pictures import selector_program
+
+    return selector_program(tmp_path_factory.mktemp("selector"))
+
+
+@pytest.fixture(scope="module")
+def port_exe(build, selector_project):
+    result = build(selector_project)  # no LemLib: FBLib is the project's own source
     assert not any("lemlib" in note.lower() for note in result.notes)
     return str(result.executable)
 
@@ -524,13 +532,13 @@ def test_a_log_replays_through_its_mcl(port_exe, left, tmp_path):
 
 
 @pytest.fixture(scope="module")
-def by_name(in_cache) -> dict:
+def by_name(in_cache, selector_project) -> dict:
     """L_5P run by its name, step by step, as the autonomous maker runs it."""
     from vexsim.app.routes import run_routine
 
     with in_cache():
         return run_routine(
-            PROGRAM, "L_5P", ROOT, robot=str(ROBOT), field=str(FIELD), start=LEFT_START,
+            selector_project, "L_5P", ROOT, robot=str(ROBOT), field=str(FIELD), start=LEFT_START,
             seed=1,
         )  # fmt: skip
 
@@ -559,17 +567,23 @@ def test_a_routine_runs_by_its_name_step_by_step(by_name):
     assert math.hypot(by[30]["pose"][0] - 47.5, by[30]["pose"][1] + 23.5) < 1.5
 
 
-def test_each_routine_run_by_its_name_has_an_executable_of_its_own(build):
+def test_each_routine_run_by_its_name_has_an_executable_of_its_own(build, selector_project):
     """A routine run by its name is built with its own file's steps marked (a routine build):
     two routines of one project are two executables, so neither overwrites the other's while
     it runs (a sweep's trials, the maker's run beside a run bar's)."""
     from vexsim.app.cppread import read_routine
     from vexsim.app.runspec import routine_build
 
-    left5 = build(PROJECT, routine=routine_build(read_routine(PROJECT, "L_5P"))).executable
-    right5 = build(PROJECT, routine=routine_build(read_routine(PROJECT, "R_5P"))).executable
+    left5 = build(
+        selector_project, routine=routine_build(read_routine(selector_project, "L_5P"))
+    ).executable
+    right5 = build(
+        selector_project, routine=routine_build(read_routine(selector_project, "R_5P"))
+    ).executable
     assert left5 != right5 and left5.exists() and right5.exists()
-    again = build(PROJECT, routine=routine_build(read_routine(PROJECT, "L_5P"))).executable
+    again = build(
+        selector_project, routine=routine_build(read_routine(selector_project, "L_5P"))
+    ).executable
     assert again == left5
 
 
@@ -590,7 +604,9 @@ class _Report:
         self.items.append(data)
 
 
-def test_a_sweep_runs_each_routine_by_its_name_as_built_for_it(in_cache, tmp_path):
+def test_a_sweep_runs_each_routine_by_its_name_as_built_for_it(
+    in_cache, tmp_path, selector_project
+):
     """A sweep of two routines of one program, each run by its name: each trial runs its own
     routine's build. (With one build for the program, R_5P's trial ran L_5P from R_5P's start,
     and FBLib's position was some 80 in off. Each routine's own build keeps it within an inch or
@@ -602,7 +618,7 @@ def test_a_sweep_runs_each_routine_by_its_name_as_built_for_it(in_cache, tmp_pat
     runs = ["L_5P by name", "R_5P by name"]
     field = str(FIELD)
     write_configurations(root, [
-        RunConfiguration(name=f"{routine} by name", robot=str(ROBOT), program=str(PROJECT),
+        RunConfiguration(name=f"{routine} by name", robot=str(ROBOT), program=str(selector_project),
                          routine=routine, field=field, start=start)
         for routine, start in (("L_5P", LEFT_START), ("R_5P", RIGHT_START))
     ])  # fmt: skip

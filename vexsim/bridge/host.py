@@ -87,6 +87,7 @@ class RobotHost:
         spin_calls_per_ms: int = 1000,
         busy_timeout_s: float = 5.0,
         env: dict[str, str] | None = None,
+        cpu: dict | None = None,
     ):
         """``devices``: (port, kind, detail) with kind motor/imu/rotation/distance and,
         for motors, the cartridge name as detail. ``env`` adds environment variables
@@ -108,6 +109,11 @@ class RobotHost:
             raise HostError(f"cannot start the robot host {self.executable}: {exc}") from exc
         self._finalizer = weakref.finalize(self, _kill, self.proc)
         lines = [f"INIT {int(spin_calls_per_ms)} {round(busy_timeout_s * 1000)}"]
+        if cpu:
+            lines.append("CPU " + cpu["mode"])
+            for task, costs in cpu.get("costs", {}).items():
+                for i in range(0, len(costs), 128):
+                    lines.append(f"COST {task} " + " ".join(map(str, costs[i : i + 128])))
         lines += [f"DEV {port} {kind} {detail}".rstrip() for port, kind, detail in devices]
         lines.append("GO")
         self._send(lines)
@@ -119,6 +125,16 @@ class RobotHost:
         """Send readings/mode lines, run robot code at ``now_us``, return what it did."""
         self._send([*(lines or []), f"RUN {int(now_us)}"])
         return self._read_reply(until="W")
+
+    def profile(self):
+        self._send(["PROFILE"])
+        while True:
+            raw = self.proc.stdout.readline()
+            if not raw:
+                self._died()
+            if raw.strip() == b"PROFILED":
+                return
+            yield raw.decode("utf8", errors="replace").rstrip()
 
     def close(self, *, at_stop: bool = True) -> list[str]:
         """Stop the program, its run over, and end the process. What the code asked to run
@@ -173,7 +189,7 @@ class RobotHost:
             if verb == "T":
                 reply.console.append(rest)
                 self.console_tail.append(rest)
-            elif verb in ("M", "B", "L", "I"):
+            elif verb in ("M", "B", "L", "I", "RATE"):
                 reply.commands.append(line.split())
             elif verb == "E":
                 reply.warnings.append(rest)

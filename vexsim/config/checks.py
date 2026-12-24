@@ -263,14 +263,37 @@ def check_robot(cfg: RobotConfig) -> list[ConfigIssue]:
                 "the wheels; the robot would tip over",
             )
 
-    # Motor budget: the drive's motors, each by its power (11W, or a 5.5W motor's)
-    n_motors = sum(len(g.motors) for g in dt.gearing.values())
-    drive_w = sum(g.power_w for g in dt.gearing.values())
-    if drive_w > MOTOR_POWER_BUDGET_W + _EPS:
+    # Motor power is the mounted rating, independent of voltage, gearing or plugged state.
+    if cfg.rules is not None:
+        budget = MOTOR_POWER_BUDGET_W if cfg.rules == "override" else 99
+        if cfg.total_w > budget:
+            add(
+                "error",
+                "rules",
+                f"{cfg.rules} robot total {cfg.total_w:g} W exceeds {budget:g} W "
+                "including mechanisms and unplugged motors",
+            )
+        if cfg.rules == "override":
+            if cfg.drive_w > 55:
+                add(
+                    "error",
+                    "drivetrain.gearing",
+                    f"override R11a drive {cfg.drive_w:g} W exceeds 55 W",
+                )
+            for name, mechanism in cfg.mechanisms.items():
+                if mechanism.powered_by_drive:
+                    add(
+                        "error",
+                        f"mechanisms.{name}.powered_by_drive",
+                        "override R11b prohibits powering a mechanism from the drive",
+                    )
+    elif cfg.drive_w > MOTOR_POWER_BUDGET_W + _EPS:
+        n_motors = sum(len(g.motors) for g in dt.gearing.values())
+        n_motors += sum(m.drive for m in cfg.unplugged_motors)
         add(
             "warning",
             "drivetrain.gearing",
-            f"{n_motors} drive motors ({drive_w:g} W) exceed the usual "
+            f"{n_motors} drive motors ({cfg.drive_w:g} W) exceed the usual "
             f"{MOTOR_POWER_BUDGET_W:g} W V5RC motor budget; check this season's game manual",
         )
 

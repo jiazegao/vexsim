@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-import { expect, type Page, test } from "@playwright/test";
+import { join, resolve } from "node:path";
+import { expect, type Page, type Request, type Route, test } from "@playwright/test";
 import { RESULTS, TOKEN } from "../playwright.config";
 import { makeTeam, stopJobs, type Team } from "./fixtures";
 
@@ -39,6 +39,7 @@ test.beforeAll(() => {
   write(`${HERE}/team/src/main.cpp`, "void opcontrol() { drive(); }\n"); // another program's
   write(`${HERE}/competition/src/main.cpp`, "void opcontrol() { drive(); }\n"); // ...with code of its own
   write(`${HERE}/competition/src/autons.cpp`, "void left40() {}\n");
+  write(`${HERE}/written/src/main.cpp`, "// vexsim's calibration program\n"); // ...and one with the program already
   // a session with a run (its log isn't there: enough to start a fit)
   const run = "{file: vexsim_0001_device_check.csv, test: device_check, run: 1, name: device check, started_ms: 0, ended: finished, quality: good, use: true}";
   write(`${HERE}/session/session.yaml`, `robot: 1239E\nfield: null\nruns:\n- ${run}\n`);
@@ -99,7 +100,9 @@ test("adds vexsim's logger to the competition code, and says what its main.cpp a
   await expect(logger.getByTestId("logger-wrote")).toHaveText("Added: include/vexsim_log.hpp (new), src/vexsim_log.cpp (new).");
   await expect(logger.getByTestId("logger-files").locator(".badge")).toHaveText(["already there", "already there"]);
   await expect(logger.getByTestId("logger-add")).toBeDisabled();
-  expect(readFileSync(join("..", AUTON, "src", "vexsim_log.cpp"), "utf-8")).toBe(readFileSync("../vexsim/bridge/cpp/logger/src/vexsim_log.cpp", "utf-8"));
+  // A Windows checkout can have CRLF while the logger writer emits LF.
+  const source = (path: string) => readFileSync(path, "utf-8").replace(/\r\n/g, "\n");
+  expect(source(join("..", AUTON, "src", "vexsim_log.cpp"))).toBe(source("../vexsim/bridge/cpp/logger/src/vexsim_log.cpp"));
   // the code doesn't start a log yet: it says so, until it does (read again when the window gets
   // the focus back from the editor it was changed in)
   await expect(logger.getByTestId("logger-says")).toContainText("its code never starts a log");
@@ -269,6 +272,76 @@ test("listens over USB on the serial port named, and says what isn't one", async
   await expect(page.getByTestId("usb-port-problem")).toHaveCount(0);
   await page.getByTestId("usb-start").click(); // pros terminal /dev/ttyACM1 (no PROS here: it stops at once)
   await expect.poll(async () => (await newest(page, "calibration_usb"))?.params.port).toBe("/dev/ttyACM1");
+});
+
+test("an answer about the session, folder or project picked before isn't shown over the one picked since", async ({ page }) => {
+  type Which = (url: URL, request: Request) => boolean;
+  const answered = (which: Which) => page.waitForResponse((response) => which(new URL(response.url()), response.request()));
+  /** Ask, then ask for another: the first answer is held back until the second has come, as a
+   * busy computer can send them, and given as long as the page takes to show it. */
+  const late = async (first: Which, ask: () => Promise<unknown>, second: Which, another: () => Promise<unknown>) => {
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const hold = async (route: Route) => {
+      if (!first(new URL(route.request().url()), route.request())) return route.fallback();
+      const answer = await route.fetch();
+      await held;
+      await route.fulfill({ response: answer });
+    };
+    await page.route("**/api/calibrat*/**", hold);
+    await ask();
+    const next = answered(second);
+    await another();
+    await next;
+    const came = answered(first);
+    release();
+    await came;
+    await page.waitForTimeout(300);
+    await page.unroute("**/api/calibrat*/**", hold);
+  };
+  await page.getByTestId("page-calibrate").click();
+  await page.getByTestId("session-robot").selectOption(ROBOT);
+  const session = page.getByTestId("session-path");
+  const runs = page.getByTestId("session-run");
+  const about = (name: string, value: string): Which => (url) => url.searchParams.get(name) === `${HERE}/${value}`;
+  const driveSession = async () => {
+    await session.fill(`${HERE}/drive_session`);
+    await expect(runs).toHaveCount(2);
+  };
+
+  // a session: it stayed on the first one's run, under the second one's name
+  await late(about("path", "session"), () => session.fill(`${HERE}/session`), about("path", "drive_session"), driveSession);
+  await expect(runs).toHaveCount(2);
+  await expect(page.getByTestId("drive-write")).toBeVisible(); // its fit's report
+
+  // logs collected into a session, another picked while they're copied: its runs aren't theirs
+  const push = ["# vexsim-log: 2", "# program: vexsim calibration", "# test: push", "# run: 1", "time_ms,battery_mv,m1_velocity_rpm", "0,12800,0", "10,12800,0"];
+  write(`${HERE}/card-copy/vexsim_0001_push.csv`, push.join("\n") + "\n");
+  await session.fill(`${HERE}/collecting`);
+  await expect(runs).toHaveCount(0);
+  await page.getByTestId("collect-from").fill(resolve("..", HERE, "card-copy"));
+  const collect: Which = (url) => url.pathname === "/api/calibration/collect";
+  await late(collect, () => page.getByTestId("collect-folder").click(), about("path", "drive_session"), driveSession);
+  await expect(runs).toHaveCount(2);
+  await expect(page.getByTestId("collected")).toHaveCount(0);
+  await session.fill(`${HERE}/collecting`);
+  await expect(runs).toHaveCount(1); // where they went
+
+  // a program's folder: one that has the program, then one that hasn't
+  const folder = page.getByTestId("program-folder");
+  await late(about("folder", "written"), () => folder.fill(`${HERE}/written`), about("folder", "competition"), () => folder.fill(`${HERE}/competition`));
+  await expect(page.getByTestId("program-plan")).toBeEnabled(); // (not where the program is already)
+  await expect(page.getByTestId("program-steps")).toHaveCount(0);
+
+  // the quick fit's routine, for a project
+  await page.getByTestId("calibrate-tab-quick").click();
+  const project = page.getByTestId("calibrate-project");
+  const add = page.getByTestId("write-routine");
+  const routine = (of: string): Which => (url, request) => url.pathname === "/api/calibrate/routine" && (request.postDataJSON() as { project: string }).project === of;
+  await project.selectOption(team.project);
+  await expect(add).toHaveText(`Add the routine to ${team.project}`);
+  await late(routine(AUTON), () => project.selectOption(AUTON), routine(team.project), () => project.selectOption(team.project));
+  await expect(add).toHaveText(`Add the routine to ${team.project}`);
 });
 
 test("quick-fits a session's driving run, its log picked on the Quick fit tab", async ({ page }) => {

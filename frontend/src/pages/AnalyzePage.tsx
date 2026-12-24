@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
+import { NOISE, noiseLabel, type Noise } from "../runform";
 import {
   analysisFile,
   driftCsv,
@@ -368,7 +369,7 @@ function OdometryTool(props: { robots: WorkspaceInfo["items"]; robot: string; on
   const job = useToolJob("odometry", props.jobs);
   const robot = props.robot;
   const run = async () =>
-    setProblem(await job.start({ kind: "odometry", robot, script, noise: (noise || null) as "ideal" | null, seed: Math.max(0, Math.floor(Number(seed) || 0)) }));
+    setProblem(await job.start({ kind: "odometry", robot, script, noise: (noise || null) as Noise | null, seed: Math.max(0, Math.floor(Number(seed) || 0)) }));
   const shown = job.job;
   const result = shown?.state === "succeeded" ? (shown.result as unknown as Odometry) : null;
   const paths = useMemo(() => (result ? odometryPaths(result) : []), [result]);
@@ -391,9 +392,7 @@ function OdometryTool(props: { robots: WorkspaceInfo["items"]; robot: string; on
           <span>Sensor noise</span>
           <select value={noise} onChange={(e) => setNoise(e.target.value)}>
             <option value="">as configured</option>
-            <option value="ideal">ideal (none)</option>
-            <option value="default">default</option>
-            <option value="harsh">harsh</option>
+            {NOISE.map((n) => <option key={n} value={n}>{noiseLabel(n)}</option>)}
           </select>
         </label>
         <label className="field narrow-ish">

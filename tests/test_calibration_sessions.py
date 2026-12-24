@@ -11,11 +11,10 @@ value must come back within its tolerance, the held-out run must match within th
 noise, and ``--apply`` must write the robot config with its comments kept. The robot is team
 1239E's six-bar as its CAD has it (examples/robots/1239e_six_bar_cad.yaml: four omni wheels,
 two of its six drive motors 5.5 W ones, a tracking wheel, six distance sensors), on the empty
-field (examples/fields/v5rc_empty.yaml), as the calibration guide's session is; its distance
-sweeps can't tell its sensors' glancing misses yet, as the robot doesn't turn in place
-(SWEEPS_TURN_IN_PLACE). The same for ``full_omni_6m`` with its two tracking wheels, on a
-practice field with game elements. A robot wired other than its config says stops at the
-device check.
+field (examples/fields/v5rc_empty.yaml), as the calibration guide's session is. Its sweeps use
+the fitted drive to follow the moving center through each turn. The same tests cover
+``full_omni_6m`` with its two tracking wheels, on a practice field with game elements. A robot
+wired other than its config says stops at the device check.
 
 Then the autonomous check (14.5): the real six-bar runs L_5P twice on the game's field, from
 the team's program (examples/pros_projects/1239e_six_bar_fblib, copied, with vexsim's logger
@@ -33,6 +32,7 @@ import shutil
 from pathlib import Path
 from typing import NamedTuple
 
+import numpy as np
 import pytest
 
 from tests.conftest import ROOT, practice_field
@@ -249,38 +249,33 @@ DISTANCE = {
 
 # --- 1239E's six-bar ---------------------------------------------------------------------------
 
-# What the session can't yet tell of this robot. The distance sweeps' fit takes the robot to
-# turn on its spot, but the six-bar, on four omni wheels with its weight 0.19 in behind their
-# middle, turns slowly about a point some 3 in behind its middle (with its weight on the middle,
-# it turns in place): what each sensor should have read is off by up to inches, its glancing
-# misses come out at 0.68 for 0.9, and the report says the sensor on port 4 reads 9% off, where
-# it is just where the config says. The plan allows for the wander (plan.SPIN_DRIFT_IN); the
-# sweeps' fit doesn't follow it.
-SWEEPS_TURN_IN_PLACE = (
-    "the sweeps' fit takes the robot to turn on its spot, where the six-bar's middle wanders 3 in"
-)
-
 
 def test_six_bar_session_recovers_each_hidden_value(fit_six_bar, six_bar):
-    """Every value but the glancing misses (above): those the next test checks."""
     tracking = six_bar.truth[9]  # its one tracking wheel, forward: its size, and how far across
-    distance = {k: v for k, v in DISTANCE.items() if k != "sensor.distance.glancing_miss"}
     check_values(
         fit_six_bar,
         {
             **common(six_bar.config, SIX_BAR_WHEELS, SIX_BAR_IMU),
-            **distance,
+            **DISTANCE,
             "sensors.9.tracking_wheel.diameter_in": tracking["diameter_in"],
             "sensors.9.tracking_wheel.pos_in": tracking["pos_in"][1],  # across its wheel: y
         },
     )
-    assert [w for w in fit_six_bar.warnings if "distance sensor on port 4 " not in w] == []
+    assert not fit_six_bar.warnings
 
 
-@pytest.mark.xfail(strict=True, reason=SWEEPS_TURN_IN_PLACE)
 def test_six_bar_sweeps_recover_the_glancing_misses_and_every_sensor_reads_true(fit_six_bar):
-    glancing = "sensor.distance.glancing_miss"
-    check_values(fit_six_bar, {glancing: REAL[glancing]})
+    step = next(s for s in fit_six_bar.steps if s.readings)
+    assert sum("used drive replay" in note for note in step.notes) == len(step.runs) == 2
+    assert set(step.readings) == {2, 3, 4, 5, 11, 21}
+    for port, beam in step.readings.items():
+        use = beam.new & np.isfinite(beam.reading) & (beam.angle < session_fit.SQUARE_DEG)
+        assert use.sum() >= session_fit.FEW
+        assert np.median(abs(beam.reading[use] / beam.true_mm[use] - 1)) < 0.01, port
+        # The logger can write both the initial state and first command at t=0.
+        # This used to silently skip all six timing and scale estimates.
+        assert abs(step.value(f"sensors.{port}.scale").after) < 0.003
+        assert step.value(f"sensors.{port}.latency_ms").pinned
     assert not fit_six_bar.warnings
 
 
@@ -410,7 +405,6 @@ def test_tolerances_are_finite_for_every_value(fit_six_bar):
 
 # --- 14.5: the autonomous check ----------------------------------------------------------------
 
-PROGRAM = ROOT / "examples" / "pros_projects" / "1239e_six_bar_fblib"  # never edited: copied
 GAME_FIELD = FIELDS / "v5rc_override.yaml"  # the routine's: it scores on the goals
 ROUTINE = "L_5P"  # left5pin(), as the selector lists it
 # About one run of L_5P in fourteen, real or simulated, goes the other way round one of the
@@ -421,47 +415,6 @@ ROUTINE = "L_5P"  # left5pin(), as the selector lists it
 # the check doesn't simulate. The default config still fails, through the run.
 CHECK_SEEDS = 12
 REAL_SEEDS = (12, 13)
-# vexsim's logger in the team's src/main.cpp, as the calibration guide's section 8.1 adds it:
-# each addition after the line it follows. FBLib's pose is logged as LemLib has poses
-# (degrees clockwise from +y); the log is named as the selector names the routine it picked.
-LOGGER_LINES = (
-    ('#include "main.h"\n', '#include "vexsim_log.hpp"\n'),
-    (
-        '\tFBLIB::simulator::group("");\n',
-        "\n"
-        "\t// vexsim's logger: FBLib's pose, logged with everything else\n"
-        '\tvexsim_log::pose("fblib", [] {\n'
-        "\t\tFBLIB::Pose p = chassis.getPose();\n"
-        "\t\treturn vexsim_log::Pose{p.x, p.y, FBLIB::stdRadToVexDeg(p.theta)};\n"
-        "\t});\n",
-    ),
-    (
-        "\tif (FBLIB::simulator::runBenchmark(chassis)) return;\n",
-        "\n"
-        "\t// vexsim's logger: a log of the routine picked, named as the selector lists it\n"
-        '\tvexsim_log::start(selector.isSkills() ? "skills" : '
-        "selector.getSelected().name.c_str());\n",
-    ),
-    ("\t runAuton();\n", "\tvexsim_log::stop();  // saves the routine's log\n"),
-)
-
-
-def logged_program(folder: Path) -> Path:
-    """The team's program with vexsim's logger in it, as a team adds it (``vexsim logger add``,
-    then its src/main.cpp): a copy, in ``folder``."""
-    from vexsim.bridge.logger import add_logger, starts_a_log
-
-    project = folder / PROGRAM.name
-    shutil.copytree(PROGRAM, project)
-    add_logger(project)
-    main_cpp = project / "src" / "main.cpp"
-    text = main_cpp.read_text(encoding="utf-8")
-    for line, added in LOGGER_LINES:
-        assert text.count(line) == 1, line
-        text = text.replace(line, line + added)
-    main_cpp.write_text(text, encoding="utf-8", newline="\n")
-    assert starts_a_log(project)
-    return project
 
 
 def run_routine(real, project: Path, seed: int, card: Path, in_cache) -> tuple[float, float, float]:
@@ -504,6 +457,8 @@ def run_routine(real, project: Path, seed: int, card: Path, in_cache) -> tuple[f
 def test_six_bar_l_5p_passes_with_the_calibrated_config_and_fails_with_the_default(
     fit_six_bar, six_bar, in_cache, tmp_path, monkeypatch, capsys
 ):
+    from examples.scripts.calibration_guide_pictures import logged_program
+    from vexsim.bridge.logger import starts_a_log
     from vexsim.calibration.auton import tape_marks
     from vexsim.calibration.report import apply_changes, changes
 
@@ -516,6 +471,7 @@ def test_six_bar_l_5p_passes_with_the_calibrated_config_and_fails_with_the_defau
     )
     monkeypatch.chdir(team)
     project = logged_program(team)
+    assert starts_a_log(project)
     default = ROBOTS / SIX_BAR
     calibrated = team / "1239e_six_bar_calibrated.yaml"
     writes = changes(six_bar.config, fit_six_bar)
