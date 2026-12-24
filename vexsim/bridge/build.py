@@ -763,18 +763,29 @@ def _build_project(
             obj.with_suffix(".flags").write_text(key)
         return objs, compiled, count
 
+    switch = generated / "vexsim_routines.cpp"
     while True:
         switched = [r for r in switchable if r.name not in left_out]
-        first = _routine_files(switched, generated, stage)
-        units = sources + ([generated / "vexsim_routines.cpp"] if switched else [])
-        objs, compiled, count = compile_units(units, first)
+        first = _routine_files(switched, generated)
+        units, last = list(sources), []
+        if switched and runner is None:
+            _write_if_changed(switch, routines.switch_source(switched))
+            units.append(switch)
+        objs, compiled, count = compile_units(units, {stage / rel: h for rel, h in first.items()})
         compiled_user += count
         undefined: dict[str, str] = {}
-        if runner is not None:  # the team's functions that some file defines (or the header)
+        if runner is not None:  # what's made from what the project's own files define and call
             user_objs = [o for o in objs if "generated" not in o.parts]
+            if switched:  # a route waits for autonomous() to call one, if anything ever does
+                called = not _undefined_symbols(tc, user_objs).isdisjoint(
+                    r.symbol for r in switched
+                )
+                _write_if_changed(switch, routines.switch_source(switched, called))
+                last.append(switch)
+            # (the team's functions that some file defines, or the header)
             defined = _defined_names(tc, user_objs + libraries)
             source, undefined = _runner_file(runner, defined, generated, stage)
-            more, recompiled, _ = compile_units([source], {})
+            more, recompiled, _ = compile_units([*last, source], {})
             objs, compiled = objs + more, compiled or recompiled
         result = BuildResult(
             exe, compiled_user, len(user_sources), 0.0, kernel=kernel, notes=notes,
@@ -965,9 +976,17 @@ def _defined_names(tc: Toolchain, files: list[Path]) -> set[str]:
     return names
 
 
-def _routine_files(switched: list[Routine], generated: Path, stage: Path) -> dict[Path, Path]:
-    """Write the routine switch's sources (routines.py) for ``switched``: a header for each
-    file that defines some, and the switch itself. Returns {staged source: its header}."""
+def _undefined_symbols(tc: Toolchain, files: list[Path]) -> set[str]:
+    """What ``files`` (objects) call or take the address of that they don't define, as object
+    files name it."""
+    result = _run([_tool(tc, "nm"), "--undefined-only", *map(str, files)])
+    names = {line.split()[-1] for line in result.stdout.splitlines() if line.strip()}
+    return {n.removeprefix("_") for n in names} if sys.platform == "darwin" else names
+
+
+def _routine_files(switched: list[Routine], generated: Path) -> dict[str, Path]:
+    """Write the headers of the routine switch (routines.py) for ``switched``, one for each
+    file that defines some: {source, relative to the project: its header}."""
     by_source: dict[str, list[Routine]] = {}
     for routine in switched:
         by_source.setdefault(routine.source, []).append(routine)
@@ -975,9 +994,7 @@ def _routine_files(switched: list[Routine], generated: Path, stage: Path) -> dic
     for rel, defined in by_source.items():
         header = generated / "routines" / f"{rel}.h"
         _write_if_changed(header, routines.rename_header(defined))
-        first[stage / rel] = header
-    if switched:
-        _write_if_changed(generated / "vexsim_routines.cpp", routines.switch_source(switched))
+        first[rel] = header
     return first
 
 

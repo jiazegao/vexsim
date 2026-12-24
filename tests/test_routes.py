@@ -18,6 +18,7 @@ import yaml
 
 from tests.conftest import ROOT, practice_field
 from tests.teamproject import team_workspace
+from vexsim.app.autons import export
 from vexsim.app.fblibroutes import READABLE
 from vexsim.app.fblibroutes import ROUTES as FBLIB_ROUTES
 from vexsim.app.routes import (
@@ -35,6 +36,7 @@ from vexsim.app.routes import (
 from vexsim.app.runspec import RunError, RunSpec, check
 from vexsim.app.workspace import Workspace
 from vexsim.bridge.functions import Hint, find_functions
+from vexsim.bridge.routines import find_routines
 from vexsim.bridge.runner import (
     FBLIB_HEADER,
     Chassis,
@@ -1009,6 +1011,29 @@ def test_a_route_runs_in_place_of_autonomous_in_a_project_without_routines(
     assert until["ended_s"] < back["ended_s"]
     assert done["ended_s"] == pytest.approx(back["ended_s"], abs=0.02)  # it looks every 10 ms
     assert back["lemlib"][1] == pytest.approx(back["pose"][1], abs=2)
+
+    # Exported, the project has routines, which its autonomous() doesn't call yet: vexsim waited
+    # for it to, and no route ran any more
+    export(project)
+    assert find_routines(project).named("square").source == "src/vexsim_autons.cpp"
+    with in_cache():
+        again = run_route(route)
+    assert again["error"] is None and again["finished"], again
+    assert [(s["ended_s"], s["pose"]) for s in again["steps"]] == [
+        (s["ended_s"], s["pose"]) for s in result["steps"]
+    ]
+    # Once it does, the route runs where it calls one, after what it does first
+    main = project / "src" / "main.cpp"
+    text = main.read_text(encoding="utf-8")
+    start = "void autonomous() {"
+    assert text.count(start) == 1
+    calls = f'#include "custom/auton.hpp"\n{start} pros::delay(500); square(); return;'
+    main.write_text(text.replace(start, calls), encoding="utf-8")
+    with in_cache():
+        called = run_route(route)
+    assert called["error"] is None and called["finished"], called
+    first, before = called["steps"][0], result["steps"][0]
+    assert first["ended_s"] - before["ended_s"] == pytest.approx(0.5, abs=0.05)
 
 
 def test_the_cli_runs_a_route(left_start, route_build, in_cache, capsys):
