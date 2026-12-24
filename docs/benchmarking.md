@@ -16,7 +16,7 @@ vexsim bench examples/scenarios/s_curve.yaml --seeds 100
 
 **Determinism.** Trials are deterministic: the same seed gives the same result in one process or many, on any run. A single `seed` reproduces an ordinary trial. To repeat a grid trial, use both of its seed columns. What a seed draws for one thing (the start, the battery, each parameter) doesn't depend on what else the scenario varies, so a scenario with one more thing to vary still puts the robot down in the same places.
 
-**A trial that crashes** doesn't stop the others. Its row has why it stopped (`error`) and no numbers, and it counts as no success. The command says each error as it first happens and counts them at the end, with the line of your own Python file it came from, or your robot code's last words. It then exits with 1. A benchmark whose every trial crashed, or whose PROS project doesn't build, writes nothing and says why. Ctrl+C ends one once the trials under way are over, and nothing is written.
+**A trial that crashes** doesn't stop the others. Its row has why it stopped (`error`) and no numbers, and it counts as no success. The command says each error as it first happens and counts them at the end, with the line of your own Python file it came from, or your robot code's last words. It then exits with 1. A benchmark whose every trial crashed, or whose PROS project doesn't build, writes nothing and says why. The worst cases are run again the same way: one that crashes then, as code that doesn't depend on its seed alone can, has no telemetry, and the report says so. Ctrl+C ends one once the trials under way are over, and nothing is written.
 
 ### CPU budgets for PROS programs
 
@@ -82,7 +82,7 @@ Made again on 23 December 2026, with the exported motions as [section 30 of the 
 - **LTV is quicker than RAMSETE, and stops a little further off.** It took 0.84 s less (3.35 vs 4.19 s) and a quarter less energy (79 vs 107 J). RAMSETE comes in further beside the path's end, so it turns to put that right, then turns back. That leaves it 0.17 in from its target by its own account, against LTV's 0.32 in. Both are within the 0.5 in the motions settle in, but the rules allow control error to grow by 0.15 in, and here the interval tops out at 0.17, so `bench compare` calls LTV a regression from RAMSETE. The true errors differ by 0.04 in, since most of either is localization. On other paths the two stop equally close ([below](#vexsims-own-motions-as-an-export-runs-them)).
 - **The plan keeps to what the motors can do.** It holds each side's voltage within 5 V of the motors' back EMF, as well as under 10.5 V. The tracker allows its corrections 6.5 V, and 11.5 V in all. Those limits held LTV back in 2.5% of its steps (`sat_share`). It was 20% when the plan didn't know of the first one. The Python RAMSETE's share was 5.2%, and pure pursuit's 0.
 - **Settling uses the robot's own estimate.** The exported motion slows its plan when behind, corrects what's left before braking, and ends facing the way its path does. All 100 LTV runs on tracking wheels reported `SETTLED`. On 24 seeds the true position still missed the 2 in target.
-- **Python RAMSETE** uses the same default gains (b̄ = 2, ζ = 0.7), its own trajectory and wheel velocity control. It corrects its final position after the trajectory ends. With tracking wheels, its mean RMS error against its own timed plan was 2.93 in, compared with 1.87 in for the exported RAMSETE and 1.63 in for LTV. A Python program runs it with `chassis.follow(method="ramsete")`.
+- **Python RAMSETE** uses the same default gains (b̄ = 2, ζ = 0.7), its own trajectory and wheel velocity control. It corrects its final position and heading after the trajectory ends. With tracking wheels, its mean RMS error against its own timed plan was 2.93 in, compared with 1.87 in for the exported RAMSETE and 1.63 in for LTV. A Python program runs it with `chassis.follow(method="ramsete")`.
 - **Nothing reaches 100%** within a strict 2 in tolerance after a shove and a start-placement error. The ~1.4 in floor of tracking-wheel localization comes largely from start placement: 1° of heading error grows to about 1.7 in across this roughly 100 in path.
 
 Full report: [`benchmarks/s_curve_100/report.html`](benchmarks/s_curve_100/report.html). Download it and open it in a browser.
@@ -224,10 +224,10 @@ steps:
 
 | localizer / controller | success (≤ 2 in, 3°) | final error mean / p95 | completion time mean / p95 | localization error mean |
 |---|---|---|---|---|
-| tracking wheels + IMU / Python boomerang | 63% (28 timed out) | 1.47 / 2.95 in | 3.39 / 6.00 s | 0.91 in |
-| robot code / LemLib moveToPose | **86%** | **1.28 / 2.28 in** | 4.16 / 4.72 s | 0.90 in |
+| tracking wheels + IMU / Python boomerang | **99%** | **0.92 / 1.87 in** | 2.86 / 3.59 s | 0.91 in |
+| robot code / LemLib moveToPose | 86% | 1.28 / 2.28 in | 4.16 / 4.72 s | 0.90 in |
 
-- LemLib took 0.77 s longer on average and never timed out. The boomerang was still correcting at the 6 s limit in 28 trials: it keeps its heading at the end, so it can't put a miss to the side right.
+- Neither ever timed out, and LemLib took 1.30 s longer on average. LemLib's boomerang ends where it came in. The Python one turns aside, drives and turns back if that's over 0.75 in to the side. Before it did, it waited out the 6 s limit in 28 of these trials.
 - Mean localization error differed by only 0.01 in.
 
 ## Metrics
