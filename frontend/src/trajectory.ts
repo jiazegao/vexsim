@@ -43,6 +43,7 @@ const STEP = 0.25; // inches between the samples a path is timed at
 export const MERGE = 0.5; // inches: a point nearer than this to the one before is the same point
 export const MERGE_START = 1.5; // ...and one nearer than this to where the robot stands: it's there
 const MOST_STATES = 6000; // a minute's: a longer plan has them further apart
+const SAME_TIME = 1e-9; // s: a state this near the end is the end, however the last bit rounds
 const TURNING = 0.15; // rad/s: turning faster than this, the scrub is all there
 
 interface Sample {
@@ -138,7 +139,7 @@ function profile(path: readonly Sample[], forwards: boolean, speed: number, limi
   dt = Math.max(dt, end / MOST_STATES);
   let j = 1; // the samples j - 1 and j bracket the time
   for (let k = 0; ; k++) {
-    const time = Math.min(k * dt, end);
+    const time = k * dt > end - SAME_TIME ? end : k * dt;
     while (j < n - 1 && t[j] < time) j++;
     const tau = time - t[j - 1];
     let s = path[j - 1].s + v[j - 1] * tau + 0.5 * accel[j] * tau * tau;

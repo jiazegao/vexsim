@@ -80,6 +80,7 @@ PATHS = [  # x, y, heading, points, forwards, end heading, speed
     (0.0, 0.0, 0.5, [(0.3, 0.1)], False, 1.0, 64.1),  # ...but to face
     (0.0, 0.0, 0.0, [(24.0, 0.0), (26.0, 1.0), (60.0, 20.0)], True, None, 50.0),  # uneven
     (0.0, 0.0, 0.0, [(12.0, 0.0)], True, None, 0.05),  # four minutes long
+    (0.0, 0.0, 0.0, [(12.0, 0.0)], True, None, 0.053),
 ]  # fmt: skip
 
 
@@ -143,6 +144,16 @@ def test_points_that_all_but_coincide_are_one_point():
         > 49
         == len(path_poses(0, 0, 0, [(24.0, 0.0)]))
     )
+
+
+def test_a_plan_has_one_state_at_its_end():
+    """A plan whose last step comes out a rounding error short of its end had two there, and one
+    state more or less than the C++ made of the same path, where that rounded the other way."""
+    limits = Limits(64.1, 221.3, 30, 10)
+    for speed in (0.049, 0.05, 0.053, 0.06):  # minutes long: as many states as a plan has
+        plan = plan_path(0, 0, 0, [(12, 0)], True, None, speed, limits)
+        assert len(plan) == 6001 and plan[-1].t - plan[-2].t > 0.01
+        assert (plan[-1].x, plan[-1].v, plan[-1].a) == (12, 0, 0)
 
 
 def test_smoother_joins_bend_evenly_through_uneven_points():

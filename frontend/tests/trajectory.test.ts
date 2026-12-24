@@ -135,6 +135,15 @@ describe("vexsim's own motions plan as the Python does", () => {
     expect(planPath(0, 0, 0, [[48, 0]], true, null, 0.02, LIMITS).length).toBeLessThanOrEqual(6002);
   });
 
+  it("has one state at its end, however the last bit of its time rounds", () => {
+    for (const speed of [0.049, 0.05, 0.053, 0.06]) {
+      // minutes long: as many states as a plan has
+      const plan = planPath(0, 0, 0, [[12, 0]], true, null, speed, { maxVelocity: 64.1, maxAccel: 221.3, maxLateralAccel: 30, trackWidth: 10 });
+      expect(plan.length).toBe(6001);
+      expect(plan[6000].t - plan[5999].t).toBeGreaterThan(0.01);
+    }
+  });
+
   it("ends where it's going, at a standstill", () => {
     const arc = planArc(0, 0, Math.PI / 2, 18, -Math.PI / 2, true, 64.1, LIMITS); // 90° clockwise, from facing +y
     const end = arc[arc.length - 1];

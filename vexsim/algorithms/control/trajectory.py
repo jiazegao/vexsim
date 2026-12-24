@@ -18,6 +18,7 @@ STEP = 0.25  # inches between the samples a path is timed at
 MERGE = 0.5  # inches: a point nearer than this to the one before is the same point
 MERGE_START = 1.5  # ...and one nearer than this to where the robot stands: it's there
 MOST_STATES = 6000  # a minute's: a longer plan has them further apart
+SAME_TIME = 1e-9  # s: a state this near the end is the end, however the last bit rounds
 TURNING = 0.15  # rad/s: turning faster than this, the scrub is all there
 
 
@@ -153,7 +154,9 @@ def _profile(
     j = 1
     k = 0
     while True:
-        time = min(k * dt, end)
+        time = k * dt
+        if time > end - SAME_TIME:
+            time = end
         while j < n - 1 and t[j] < time:
             j += 1
         tau = time - t[j - 1]

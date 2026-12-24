@@ -89,6 +89,7 @@ constexpr double STEP = 0.25;  // inches between the samples a path is timed at
 constexpr double MERGE = 0.5;        // inches: a point nearer than this to the one before is the same point
 constexpr double MERGE_START = 1.5;  // ...and one nearer than this to where the robot stands: it's there
 constexpr double MOST_STATES = 6000;  // a minute's: a longer plan has them further apart
+constexpr double SAME_TIME = 1e-9;    // s: a state this near the end is the end, however the last bit rounds
 constexpr double TURNING = 0.15;     // rad/s: turning faster than this, the scrub is all there
 
 /** A point of a path: how far along it (in), where, which way it goes, and how it bends
@@ -174,7 +175,8 @@ inline Trajectory profile(const std::vector<Sample>& path, bool forwards, double
 	dt = std::max(dt, end / MOST_STATES);
 	std::size_t j = 1;  // the samples j - 1 and j bracket the time
 	for (long k = 0;; k++) {
-		double time = std::min(k * dt, end);
+		double time = k * dt;
+		if (time > end - SAME_TIME) time = end;
 		while (j < n - 1 && t[j] < time) j++;
 		double tau = time - t[j - 1];
 		double s = path[j - 1].s + v[j - 1] * tau + 0.5 * accel[j] * tau * tau;
