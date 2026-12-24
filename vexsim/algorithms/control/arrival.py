@@ -14,6 +14,7 @@ TURN_IN = 0.07  # in: what a degree left to turn counts for beside an inch left 
 # A turn on the spot faster than this, or not held back as it ends, slides a robot past the
 # heading it turns to, most of all one whose grippy wheels are at one end
 MAX_TURN, TURN_GAIN, SPIN_DAMPING = 3.5, 12.0, 0.3  # rad/s, (rad/s)/rad, (rad/s)/(rad/s)
+TRIES = 4  # how often it turns aside to its target before it goes for the point alone
 
 
 @dataclass(kw_only=True)
@@ -46,7 +47,7 @@ class Arrival:
         self._nearest = math.inf  # how near it has come since it was last carried off
         self._off, self._carried = False, 0  # whether it's being carried off now, and how often
         self.ahead = 0.0  # in
-        self.spin = 0.0  # rad/s, over the last 30 ms or so
+        self.spin = self.speed = 0.0  # rad/s and in/s, over the last 30 ms or so
         # Ending at a heading (``approach``)
         self._goal = (0.0, 0.0, 0.0)
         self._before: Pose | None = None
@@ -134,7 +135,9 @@ class Arrival:
         facing = math.radians(self._last.heading + turned / 2)
         forward = dx * math.cos(facing) + dy * math.sin(facing)
         sideways = dy * math.cos(facing) - dx * math.sin(facing)
-        self.spin += (1 - math.exp(-dt / 0.03)) * (math.radians(turned) / dt - self.spin)
+        weight = 1 - math.exp(-dt / 0.03)
+        self.spin += weight * (math.radians(turned) / dt - self.spin)
+        self.speed += weight * (math.hypot(dx, dy) / dt - self.speed)
         if abs(turned) > 60 * dt and abs(forward) < 4 * dt:  # (deg/s, in/s)
             angle, keep = math.radians(turned), math.exp(-dt / 0.1)
             self._swing = keep * self._swing + sideways * angle
@@ -142,24 +145,38 @@ class Arrival:
             self.ahead = max(-8.0, min(8.0, self._swing / self._turning))
 
     def approach(
-        self, pose: Pose, x: float, y: float, heading: float, tolerance: float = 0.5
+        self,
+        pose: Pose,
+        x: float,
+        y: float,
+        heading: float | None,
+        tolerance: float = 0.5,
+        large: float = 1.5,
+        heading_tolerance: float = HEADING_TOLERANCE,
     ) -> tuple[float, float]:
         """What gets a robot at ``pose`` to (x, y), facing ``heading``: how far to drive along
         its own heading (in, signed), and how far to turn (degrees). Once there's only that
-        left to do, call it every tick, before ``check``.
+        left to do, call it every tick, before ``check``, whose tolerances it's given.
 
         A miss to the side of the line it has to end along can't be driven out. One of up to 1.5
-        times the tolerance is left; for a larger one the robot turns to the point, drives there
-        and turns back, four times at most.
+        times the tolerance (and well inside what ``check`` takes) is left; for a larger one the
+        robot turns to the point, drives there and turns back, four times at most. One that still
+        isn't there, as with another robot leaning on it, goes for the point alone.
         """
+        if heading is None:  # (a path that goes nowhere)
+            return aim(pose, x, y, tolerance, self.ahead)
         self._goal = x, y, heading
         dx, dy, first, last = self._to_go(pose)
-        away, was = math.hypot(dx, dy), self._aside
+        away, was, enough = math.hypot(dx, dy), self._aside, max(tolerance, large)
+        if self._tries == TRIES and not was and math.hypot(x - pose.x, y - pose.y) > enough:
+            self._left = None  # (its distance)
+            return aim(pose, x, y, tolerance, self.ahead)
         if was and (away < 0.6 * tolerance or (away <= tolerance and self._quiet)):
             self._aside = False
-        elif not was and self._tries < 4:
+        elif not was and self._tries < TRIES:
             end = math.radians(heading)
-            self._aside = abs(dy * math.cos(end) - dx * math.sin(end)) > 1.5 * tolerance
+            beside = abs(dy * math.cos(end) - dx * math.sin(end))
+            self._aside = beside > min(1.5 * tolerance, 0.8 * enough)
             self._tries += self._aside
         other = wrap_degrees(first + 180)  # to turn there in the other gear, and then face
         more = [abs(turn) + abs(wrap_degrees(last - turn)) for turn in (first, other)]
@@ -181,7 +198,7 @@ class Arrival:
             return along, (first if away > tolerance else 0.0)
         if away <= 0.3 * tolerance:
             along = 0.0
-        return along, (last if abs(last) > HEADING_TOLERANCE / 2 else 0.0)
+        return along, (last if abs(last) > heading_tolerance / 2 else 0.0)
 
     def _to_go(self, pose: Pose) -> tuple[float, float, float, float]:
         """The way the point the robot turns about has yet to go (in), to where the last turn
@@ -201,6 +218,11 @@ class Arrival:
             return math.hypot(dx, dy) + TURN_IN * (abs(first) + abs(wrap_degrees(last - first)))
         facing = math.radians(pose.heading)
         return abs(dx * math.cos(facing) + dy * math.sin(facing)) + TURN_IN * abs(last)
+
+
+def faces(pose: Pose, heading: float | None, tolerance: float = HEADING_TOLERANCE) -> bool:
+    """Whether a robot at ``pose`` faces ``heading`` (None: any way does)."""
+    return heading is None or abs(wrap_degrees(heading - pose.heading)) < tolerance
 
 
 def aim(

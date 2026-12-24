@@ -10,7 +10,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 
-from vexsim.algorithms.control.arrival import HEADING_TOLERANCE, Arrival, aim, go
+from vexsim.algorithms.control.arrival import HEADING_TOLERANCE, Arrival, aim, faces, go
 from vexsim.algorithms.control.base import (
     ChassisGeometry,
     DriveCommand,
@@ -195,16 +195,21 @@ class Boomerang(Arrival):
         h = math.radians(self.heading)
         self._close = self._close or distance < self.settle_radius_in
         tolerance = min(0.5, self.position_tolerance_in)
+        # Level with the target it has nothing left to chase. Until it has slowed down as well, it
+        # slides, which looks like a robot that turns about a point off its middle
         level = abs(dx * math.cos(h) + dy * math.sin(h)) < self.position_tolerance_in
-        ready = self._close and level
+        ready = self._close and level and self.speed < 10
         if ready or self._arriving:
-            along, turn = self.approach(pose, self.x, self.y, self.heading, tolerance)
+            along, turn = self.approach(
+                pose, self.x, self.y, self.heading, tolerance,
+                self.position_tolerance_in, self.heading_tolerance_deg,
+            )  # fmt: skip
         if self.check(
             pose,
             dt,
             distance,
             ready=ready,
-            heading_ok=abs(heading_error) < self.heading_tolerance_deg,
+            heading_ok=faces(pose, self.heading, self.heading_tolerance_deg),
             tolerance=tolerance,
             large=self.position_tolerance_in,
         ):
@@ -240,7 +245,8 @@ class Boomerang(Arrival):
         if turn:  # (what it turns to changes: the robot's own spin is what's to be damped)
             angular = self.angular.kp * turn - self.angular.kd * math.degrees(self.spin)
             angular += STATIC_VOLTS * max(-1.0, min(1.0, turn))
-        angular = max(-self.max_volts / 2, min(self.max_volts / 2, angular))
+        most = min(self.max_volts, max(4.5, self.max_volts / 2))  # (less hardly turns a robot)
+        angular = max(-most, min(most, angular))
         lateral = self._slew(lateral, dt)
         return DriveCommand(*_prioritize_turning(lateral, angular, self.max_volts))
 
@@ -309,7 +315,7 @@ class ProfiledDrive(Arrival):
             dt,
             math.hypot(x - pose.x, y - pose.y),
             ready=finished,
-            heading_ok=abs(wrap_degrees(start.heading - pose.heading)) < HEADING_TOLERANCE,
+            heading_ok=faces(pose, start.heading),
             tolerance=self.tolerance_in,
         ):
             return DriveCommand.stop()

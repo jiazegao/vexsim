@@ -191,10 +191,10 @@ class Chassis:
         return self.run(controller, timeout_ms, name=f"follow ({method})", target=aim)
 
 
-def _theta(heading: float) -> float:
+def _theta(heading: float | None) -> float | None:
     """A heading of this API's (degrees counter-clockwise from +x) as the run's motion log has
-    one: LemLib's theta, clockwise from +y."""
-    return (90.0 - heading) % 360.0
+    one: LemLib's theta, clockwise from +y (None: none)."""
+    return None if heading is None else (90.0 - heading) % 360.0
 
 
 def _tolerance(controller: Controller) -> float | None:

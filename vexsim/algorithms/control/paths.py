@@ -8,13 +8,9 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from vexsim.algorithms.control.arrival import HEADING_TOLERANCE, Arrival, go
-from vexsim.algorithms.control.base import (
-    ChassisGeometry,
-    DriveCommand,
-    scale_to_limit,
-    wrap_degrees,
-)
+from vexsim.algorithms.control.arrival import Arrival, faces, go
+from vexsim.algorithms.control.base import ChassisGeometry, DriveCommand, scale_to_limit
+from vexsim.algorithms.control.trajectory import MERGE
 from vexsim.algorithms.localization.base import Pose
 from vexsim.devices.frame import SensorFrame
 from vexsim.units import M_PER_IN
@@ -42,15 +38,37 @@ def smooth(points: np.ndarray, weight: float = 0.25, iterations: int = 200) -> n
     return p
 
 
+def end_heading(points: np.ndarray) -> float | None:
+    """The way a path (its points) goes at its end, in degrees: from the last of them that isn't
+    where it ends. None for one that goes nowhere."""
+    way = points[-1] - points
+    apart = np.nonzero(np.hypot(*way.T) > 0.1)[0]
+    return math.degrees(math.atan2(*way[apart[-1]][::-1])) if len(apart) else None
+
+
+def merged(waypoints: Sequence[Point]) -> np.ndarray:
+    """``waypoints`` without those that all but coincide with the one before, as vexsim's own
+    motions merge them (trajectory.py): a curve between two such points is a loop, and the way
+    it ends is chance. The first and the last always stay."""
+    pts = np.asarray(waypoints, dtype=float)
+    if len(pts) < 2:
+        raise ValueError("a path needs at least two waypoints")
+    kept = [pts[0]]
+    for p in pts[1:-1]:
+        if np.hypot(*(p - kept[-1])) >= MERGE:
+            kept.append(p)
+    while len(kept) > 1 and np.hypot(*(pts[-1] - kept[-1])) < MERGE:
+        kept.pop()
+    return np.array([*kept, pts[-1]])
+
+
 def spline(waypoints: Sequence[Point], spacing_in: float = 0.5) -> np.ndarray:
     """A centripetal Catmull-Rom spline through every waypoint, sampled about every ``spacing_in``.
 
     Unlike corner smoothing, the curve bends gradually between waypoints, so
     its curvature stays within what a drivetrain can actually turn.
     """
-    pts = np.asarray(waypoints, dtype=float)
-    if len(pts) < 2:
-        raise ValueError("a path needs at least two waypoints")
+    pts = merged(waypoints)
     if len(pts) == 2:
         return densify(pts, spacing_in)
     ext = np.vstack([2 * pts[0] - pts[1], pts, 2 * pts[-1] - pts[-2]])
@@ -87,8 +105,7 @@ class PurePursuit(Arrival):
 
     def __post_init__(self) -> None:
         self.path = spline(self.waypoints, 1.0)
-        (x0, y0), (x1, y1) = spline(self.waypoints, 0.5)[-2:]
-        self.heading = math.degrees(math.atan2(y1 - y0, x1 - x0))  # the way it ends facing
+        self.heading = end_heading(self.path)  # the way it ends facing
         self._index = 0
         self._speed = 0.0
         self._nearest_end = math.inf
@@ -116,13 +133,15 @@ class PurePursuit(Arrival):
         passed = end_distance > self._nearest_end + 0.1
         ready = near_end and (passed or end_distance < self.end_tolerance_in)
         if ready or self._arriving:
-            along, turn = self.approach(pose, *self.path[-1], self.heading, tolerance)
+            along, turn = self.approach(
+                pose, *self.path[-1], self.heading, tolerance, self.end_tolerance_in
+            )
         if self.check(
             pose,
             dt,
             end_distance,
             ready=ready,
-            heading_ok=abs(wrap_degrees(self.heading - pose.heading)) < HEADING_TOLERANCE,
+            heading_ok=faces(pose, self.heading),
             tolerance=tolerance,
             large=self.end_tolerance_in,
         ):
@@ -185,6 +204,8 @@ def generate_trajectory(
     pts = spline(waypoints, 0.5)
     seg = np.hypot(*np.diff(pts, axis=0).T)
     s = np.concatenate([[0.0], np.cumsum(seg)])
+    if s[-1] < 1e-9:  # it goes nowhere
+        return Trajectory(dt, np.array([[*pts[-1], 0.0, 0.0, 0.0]]))
     heading = np.unwrap(np.arctan2(*np.gradient(pts, s, axis=0)[:, ::-1].T))
     curvature = np.gradient(heading, s)
     limits = geometry.limits
@@ -251,7 +272,7 @@ class Ramsete(Arrival):
         if not all(math.isfinite(x) and x > 0 for x in (self.b, self.zeta)):
             raise ValueError("RAMSETE gains must be finite and positive")
         self._t = 0.0
-        self.heading = math.degrees(self.trajectory.states[-1, 2])  # the way it ends facing
+        self.heading = end_heading(self.trajectory.states[:, :2])  # the way it ends facing
 
     def step(self, pose: Pose, frame: SensorFrame, dt: float) -> DriveCommand:
         x, y = self.trajectory.states[-1, :2]
@@ -263,7 +284,7 @@ class Ramsete(Arrival):
             dt,
             math.hypot(x - pose.x, y - pose.y),
             ready=finished,
-            heading_ok=abs(wrap_degrees(self.heading - pose.heading)) < HEADING_TOLERANCE,
+            heading_ok=faces(pose, self.heading),
         ):
             return DriveCommand.stop()
         if finished:

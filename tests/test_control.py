@@ -6,18 +6,27 @@ import types
 import numpy as np
 import pytest
 
-from tests.conftest import EXAMPLE_ROBOT
-from vexsim.algorithms.control.arrival import Arrival, aim, go
+from tests.conftest import EXAMPLE_ROBOT, ROOT
+from vexsim.algorithms.control.arrival import TRIES, Arrival, aim, go
 from vexsim.algorithms.control.base import (
     ChassisGeometry,
     DriveCommand,
     scale_to_limit,
     wrap_degrees,
 )
-from vexsim.algorithms.control.paths import Ramsete, generate_trajectory, spline
+from vexsim.algorithms.control.paths import (
+    PurePursuit,
+    Ramsete,
+    generate_trajectory,
+    make_ramsete,
+    merged,
+    spline,
+)
 from vexsim.algorithms.control.pid import PID, ExitCondition
 from vexsim.algorithms.control.profiles import SCurveProfile, TrapezoidProfile
 from vexsim.algorithms.localization.base import Pose
+from vexsim.bench.scenario import load_scenario
+from vexsim.bench.trial import run_trial
 from vexsim.config import load_robot
 from vexsim.config.robot import RobotConfig
 from vexsim.runtime.simulation import ORIGIN, Simulation
@@ -104,6 +113,24 @@ def test_spline_passes_through_waypoints_and_is_smooth():
         assert np.hypot(*(path - w).T).min() < 1e-6
     turning = np.abs(np.diff(np.unwrap(np.arctan2(*np.diff(path, axis=0)[:, ::-1].T))))
     assert np.degrees(turning).max() < 15  # no corners
+
+
+def test_points_that_all_but_coincide_dont_say_which_way_a_path_ends():
+    """A last point given twice had `follow` turn right round, and call that settled."""
+    for last in (
+        [(24, 24), (24, 24)],
+        [(24, 24), (24.2, 23.9)],
+        [(23.9, 24.2), (24.1, 24), (24, 24)],
+    ):
+        path = [(0, 0), *last]
+        ways = PurePursuit(path, GEOMETRY).heading, make_ramsete(path, GEOMETRY).heading
+        assert ways == pytest.approx((45, 45), abs=1), last
+    # one that goes nowhere has no way to face, and ends at once
+    nowhere = make_ramsete([(3, 4), (3, 4)], GEOMETRY)
+    assert nowhere.heading is None and nowhere.trajectory.duration == 0
+    assert PurePursuit([(3, 4), (3, 4)], GEOMETRY).heading is None
+    # points a team means are all gone through
+    assert len(merged([(0, 0), (1, 0), (1.5, 0), (30, 0)])) == 4
 
 
 def test_trajectory_respects_limits():
@@ -225,6 +252,27 @@ def test_a_motion_ends_at_a_point_facing_a_heading(ahead):
             x, y = x + v * math.cos(h) * 0.01, y + v * math.sin(h) * 0.01
         assert motion.result == "SETTLED"
         assert math.hypot(pose.x, pose.y) < 0.8 and abs(off) < 3
+
+
+def test_what_a_motion_leaves_is_within_what_it_settles_for():
+    """The tolerances a team sets, not the usual ones: left 0.3 in off with 0.2 in to meet, a
+    motion waited its time out."""
+    for tolerance, large in ((0.5, 1.5), (0.2, 0.2), (2.5, 1.5)):
+        beside = Pose(0, 1.01 * max(tolerance, large), 0)
+        assert abs(Arrival().approach(beside, 0, 0, 0, tolerance, large)[1]) > 80
+    for degrees in (3.0, 1.0, 0.5):
+        off = Pose(0, 0, 1.01 * degrees)
+        assert Arrival().approach(off, 0, 0, 0, heading_tolerance=degrees)[1] < 0
+
+
+def test_a_motion_whose_tries_are_used_up_goes_for_the_point_alone():
+    """With another robot leaning on it, it can't be there and face the way it should as well."""
+    beside, near = Pose(0, 3, 0), Pose(0, 1, 40)
+    assert Arrival().approach(near, 0, 0, 0)[1] != -40  # (it turns aside for that, at first)
+    spent = Arrival()
+    spent._tries = TRIES
+    assert spent.approach(beside, 0, 0, 0) == aim(beside, 0, 0, 0.5)
+    assert spent.approach(near, 0, 0, 0)[1] == -40  # near enough: it faces the way it should
 
 
 # --- motions on the simulated robot -------------------------------------------------------------
@@ -416,6 +464,28 @@ def test_move_to_pose_puts_a_sideways_miss_right(robot, inches):
     motion = sim.motions.motions[-1]
     assert motion.result == "SETTLED" and not motion.moving and ms < 4500
     assert motion.believed_in < 0.8 and motion.believed_deg < 3
+
+
+@pytest.mark.parametrize("options", [{"heading_tolerance_deg": 0.5}, {"max_volts": 4}], ids=str)
+def test_move_to_pose_settles_within_the_heading_and_the_volts_it_is_given(options):
+    """It stopped 1.5 degrees off, as by default, or hadn't the volts to turn back in time."""
+    robot = load_robot(ROOT / "examples" / "robots" / "override_tank_55w.yaml")
+
+    def make(chassis):
+        motion = chassis.move_to_pose(24, 0, 0, **options)
+        return moved_aside(motion, chassis, (24, 0), inches=2.2, away=6)
+
+    motion = run_chassis(make, noise="default", config=robot)[0].motions.motions[-1]
+    assert motion.result == "SETTLED" and motion.believed_in < 1.5
+
+
+def test_move_to_pose_doesnt_run_past_a_target_it_slides_up_to():
+    """Its slide looked like a turning point 8 in off its middle, and it drove 15 in past."""
+    loaded = load_scenario(ROOT / "examples" / "scenarios" / "lemlib_vs_python.yaml")
+    boomerang = loaded.controllers[0]
+    for seed in (27, 48, 70):
+        row = run_trial(loaded, seed, "tracking wheels + IMU", boomerang).row()
+        assert row["overshoot_in"] < 8, seed
 
 
 def test_pure_pursuit_turns_round_for_a_point_behind_it():
