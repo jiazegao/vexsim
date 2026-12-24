@@ -606,6 +606,35 @@ def test_work_that_costs_nothing_changes_nothing(recorded):
     assert (folder / "free.csv").read_bytes() == (folder / "off.csv").read_bytes()
 
 
+def test_another_programs_table_is_refused_before_anything_runs(
+    recorded, in_cache, tmp_path, capsys
+):
+    folder, go = recorded
+    charge = ("--cpu", "charge", "--cpu-costs", str(folder / "new" / "cpu.json"))
+    refused = "cpu.json was recorded from minimal_pros4, and this is "
+
+    def said():
+        return capsys.readouterr().out
+
+    said()
+    assert go("other", *charge, project=PROJECT) == 1
+    assert f"{refused}bridge_test: record one with vexsim run" in said()
+    assert not (folder / "other.csv").exists()
+    out = tmp_path / "out"
+    with in_cache():
+        args = ["bench", str(ROOT / "examples" / "scenarios" / "s_curve.yaml"), "--seeds", "1"]
+        args += ["--controllers", "RAMSETE", "--workers", "1", "--out", str(out)]
+        assert main([*args, *charge]) == 1
+    assert f"error: controller 'RAMSETE': {refused}bench_motions" in said() and not out.exists()
+    (tmp_path / ".vexsim").mkdir()
+    run = f"{{name: It, robot: '{OMNI.as_posix()}', program: '{PROJECT.as_posix()}'}}"
+    (tmp_path / ".vexsim" / "launch.yaml").write_text(f"configurations:\n  - {run}\n", "utf-8")
+    with in_cache():
+        args = ["sweep", "--root", str(tmp_path), "--runs", "It", "--out", str(out)]
+        assert main([*args, *charge]) == 1
+    assert f"error: It: {refused}bridge_test" in said() and not out.exists()
+
+
 def test_a_table_that_cant_be_written_is_an_error_not_a_traceback(recorded, tmp_path, capsys):
     _, go = recorded
     in_the_way = tmp_path / "file"
@@ -911,6 +940,49 @@ def test_observing_a_cpp_benchmark_leaves_the_trial_file_identical(tmp_path, in_
     assert [p["trials"] for p in measured.write_cpu(tmp_path)["points"]] == [0, 1]
 
 
+def test_a_sweep_measures_the_runs_that_ask_for_it_and_can_charge_all(
+    tmp_path, in_cache, monkeypatch
+):
+    """The app's check box for it is a run's own, and is saved with it. Any trial's profile is a
+    recording to charge others with."""
+    from vexsim.app import results
+    from vexsim.workers import default_workers
+
+    asked = []
+
+    def workers(measuring=False):
+        asked.append(measuring)
+        return min(2, default_workers(measuring))
+
+    monkeypatch.setattr("vexsim.workers.default_workers", workers)
+    (tmp_path / ".vexsim").mkdir()
+    run = f"robot: '{OMNI.as_posix()}', program: '{PROJECT.as_posix()}'"
+    (tmp_path / ".vexsim" / "launch.yaml").write_text(
+        f"configurations:\n  - {{name: It, {run}, env: {{VEXSIM_CPU: measure}}}}\n"
+        f"  - {{name: Other, {run}}}\n",
+        "utf-8",
+    )
+
+    def sweep(name, *more):
+        out = tmp_path / f"{name}{len(asked)}"
+        args = ["--root", str(tmp_path), "--runs", name, "--seeds", "1", "--max-seconds", "0.1"]
+        with in_cache():
+            assert main(["sweep", *args, "--out", str(out), *more]) == 0
+        (about,) = results.list_results(out)
+        result = results.read_result(out, about["id"])
+        return result.get("cpu"), results.result_dir(out, about["id"])
+
+    said, folder = sweep("It")
+    assert said["mode"] == "measure"
+    assert sweep("Other")[0] is None
+    (trial,) = json.loads((folder / "cpu.json").read_text(encoding="utf-8"))["trials"]
+    recorded = tmp_path / "recorded.json"
+    recorded.write_text(json.dumps(trial["profile"]), encoding="utf-8")
+    said, _ = sweep("Other", "--cpu", "charge", "--cpu-costs", str(recorded))
+    assert said["mode"] == "charge" and said["source"].startswith("recorded")
+    assert asked == [True, False, False]
+
+
 def test_the_page_gets_a_profile_without_its_costs(monkeypatch):
     """They're for the file, and may be hundreds of kilobytes."""
     from types import SimpleNamespace
@@ -921,3 +993,12 @@ def test_the_page_gets_a_profile_without_its_costs(monkeypatch):
     program = SimpleNamespace(cpu_report={"tasks": [], "costs": [{"name": "control"}]})
     worker = SimpleNamespace(sim=SimpleNamespace(program=program), route=None)
     assert Worker.routine_now(worker) == {"steps": [], "cpu": {"tasks": []}}
+
+
+def test_trials_that_are_timed_run_on_half_the_processors(monkeypatch):
+    """Two threads that share a core each take longer over the same work."""
+    from vexsim.workers import default_workers
+
+    for processors, usual, measuring in ((32, 31, 16), (2, 1, 1), (1, 1, 1)):
+        monkeypatch.setattr("os.cpu_count", lambda count=processors: count)
+        assert (default_workers(), default_workers(measuring=True)) == (usual, measuring)

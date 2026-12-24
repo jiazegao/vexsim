@@ -473,6 +473,7 @@ def run_bench(
     for c in loaded.controllers:
         if c.native and c.name in ctrls:
             from vexsim.bridge.build import BuildError, build_project
+            from vexsim.bridge.cpu import refusal
 
             try:
                 if c.kind == MOTIONS_KIND:
@@ -485,6 +486,8 @@ def run_bench(
             except BuildError as exc:  # none of its trials could run
                 raise BenchError(f"controller {c.name!r} doesn't build: {exc}") from None
             executables[c.name] = str(built.executable)
+            if why := refusal(cpu, built.executable):
+                raise BenchError(f"controller {c.name!r}: {why}")
     pairs = []
     for c in ctrls:
         pairs += [(ROBOT_CODE, c)] if c in executables else [(loc, c) for loc in locs]
@@ -493,7 +496,7 @@ def run_bench(
         for robot, run in cases
         for loc, c in pairs
     ]
-    workers = workers or default_workers()
+    workers = workers or default_workers(bool(executables and cpu and cpu["mode"] == "measure"))
     started = time.perf_counter()
     found: dict[int, dict] = {}
     told = set()

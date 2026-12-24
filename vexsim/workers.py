@@ -145,9 +145,11 @@ def clean_start() -> BaseContext:
     return multiprocessing.get_context("forkserver" if "forkserver" in methods else "spawn")
 
 
-def default_workers() -> int:
-    """All but one of the computer's cores."""
-    return max(1, (os.cpu_count() or 2) - 1)
+def default_workers(measuring: bool = False) -> int:
+    """All but one of the computer's processors; half of them for jobs whose code is timed
+    (``measuring``), as two threads on one core each take longer over the same work."""
+    processors = os.cpu_count() or 2
+    return max(1, processors // 2 if measuring else processors - 1)
 
 
 def _watch_parent(parent: int) -> None:

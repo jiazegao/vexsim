@@ -20,18 +20,26 @@ vexsim bench examples/scenarios/s_curve.yaml --seeds 100
 
 ### CPU budgets for PROS programs
 
-Select **Measure Brain CPU for PROS runs** on Bench or Sweeps, or pass `--cpu measure` on the command line. Each task's measurements go in `cpu_trials.csv`, keyed by run, setting and seed. `cpu.json` contains the profiles and the accuracy versus CPU comparison. Keeping these diagnostics separate leaves `trials.csv` byte-identical with measurement on or off. Python controllers have no PROS tasks to profile.
+Select **Measure Brain CPU for PROS runs** on Bench or Sweeps, or pass `--cpu measure` on the command line. Each task's measurements go in `cpu_trials.csv`, keyed by run, setting and seed. `cpu.json` contains the profiles and the accuracy versus CPU comparison. Keeping these diagnostics separate leaves `trials.csv` byte-identical with measurement on or off. Python controllers have no PROS tasks to profile. The trials run on half the processors unless `--workers` says otherwise, since code [reads slower on a busy PC](cpp.md#measuring).
 
 ```sh
 vexsim bench examples/scenarios/1239e_six_bar_fblib_turn_90.yaml --seeds 10 --cpu measure
 vexsim sweep "Particle budgets" --runs "1239E six-bar on FBLib: Skills" --vary FBLIB_TRACKING=rcl+mcl --vary FBLIB_MCL_PARTICLES=256,512,1024,2048 --seeds 5 --max-seconds 75 --cpu measure
 ```
 
-For the second command, the team program's `autonomous()` must reach `runAuton()` for the chosen routine to run. Check the reported steps before interpreting a sweep. Use `--cpu-session` to supply [Brain timings](calibration.md#brain-cpu-calibration). Until then the default estimates use the plan's 25× assumption.
+For the second command, the team program's `autonomous()` must reach `runAuton()` for the chosen routine to run. Check the reported steps before interpreting a sweep. Use `--cpu-session` to supply [Brain timings](calibration.md#brain-cpu-calibration). Until then the default estimates use the plan's 25× assumption, and its range of 15 to 35.
 
 The Pareto front minimizes mean total CPU utilization and the p95 final localization error across seeds of the same run. No other setting improves either value without worsening the other. The table shows mean MCL cost in Brain ms, or the highest periodic task mean when there is no MCL. The cheapest setting within `--cpu-epsilon` (default 0.1 in) of the best accuracy and the most accurate within budget are highlighted independently. Defaults are `--cpu-budget 60` percent and `--cpu-control-ms 2`. Give control tasks a name containing `control`, `motion` or `autonomous`. Unknown control response times cannot qualify. A setting is compared only if every seed it was asked to run gave a result: one that crashed on the hard seeds looks its best on the rest. The table says how many did.
 
-For periodic tasks, the estimate iterates R = C + Σ ceil(R / Tⱼ) Cⱼ over other tasks of equal or higher priority. C is p95 CPU service time and T is median release spacing. The estimate flags overruns and reports reading age as T + R. This is a workload estimate, not a hard deadline guarantee. Spare budget can fund more particles or beams up to the sensors' 33 ms cadence, precomputation or logging. Sampling controls faster than 10 ms cannot make fresh readings arrive sooner.
+**The range.** The table has its CPU numbers at both ends of the range too, in brackets, and the budget is judged at each: *best in budget at 15× and 25×* is a setting that a slower Brain would have no time for. A dash at the upper end is a response that never comes: more work than the processor has time for. The front and the cheapest setting are the same at any speed.
+
+**Response times.** For periodic tasks, the estimate iterates R = C + Σ ⌈R / Tⱼ⌉ Cⱼ over the other tasks that were there with it. Where they came and went, as LemLib's motions do with a task each, it's the longest it finds at any moment. C is the p95 of the work a task does each time round its loop, and T is the loop's median period. If the loop waits several times, as with two short delays before a long one, that's all of its slices together. A task of a higher priority goes first, whenever it's due. One of the same priority takes turns of a 1 ms tick with the task, so it only counts for as many ticks as the task has turns. (It may need more of those than it has milliseconds of work: one that begins as another's work is done is a short one.) So an MCL task of the control loop's own priority holds it up by a tick or two, however many particles it has. A higher priority for the loop is what helps there.
+
+The estimate flags overruns and reports reading age as T + R. It's the worst case for work of that size, with everything due at once, but not a hard deadline guarantee: a task's longest slices are longer than its p95, and waits for a mutex aren't in it. In a replay ([`--cpu charge`](cpp.md#charging)) the response is what the simulated processor gave each task, at p95, with those waits. It's usually much shorter: things seldom come due at once.
+
+Spare budget can fund more particles or beams up to the sensors' 33 ms cadence, precomputation or logging. Sampling controls faster than 10 ms cannot make fresh readings arrive sooner.
+
+**Charging trials.** `--cpu charge --cpu-costs cpu.json` charges one run's recording to every trial. All the PROS programs have to be the one it was recorded from. Trials that vary a setting are charged what the recorded one cost, and the command says so: for what each value costs, record a run with each.
 
 ### Repeated runs on one robot
 [`robot_consistency.yaml`](../examples/scenarios/robot_consistency.yaml) crosses `robot_seeds` with `run_seeds`. Set both lists in YAML or pass both on the command line.
@@ -48,7 +56,7 @@ The grid command above runs each of two robots three times. The robot seed fixes
 
 `trials.csv` records both seeds. Its negative `seed` is a unique key for pairing the same robot and run in comparisons. `robot_spread.csv` reports sample standard deviations by robot and across all trials (blank robot seed). The pooled result includes differences between robots. A single observation has no sample standard deviation. For example, the default 10 × 10 grid gave a pooled final error SD of 0.473 in and individual SDs of 0.458–0.526 in. A grid's trials aren't independent, which [comparing two](#a-grid-of-robots-by-runs) allows for.
 
-**Options:** `--seeds N` and `--first-seed S` pick the seeds (but a grid's are its own). `--workers` defaults to CPU cores - 1. `--localizers` and `--controllers` take comma-separated subsets of the scenario's lists. `--no-worst` skips the worst-case re-runs.
+**Options:** `--seeds N` and `--first-seed S` pick the seeds (but a grid's are its own). `--workers` defaults to CPU cores - 1, or half of them with `--cpu measure`. `--localizers` and `--controllers` take comma-separated subsets of the scenario's lists. `--no-worst` skips the worst-case re-runs.
 
 **The scenario's robot and field** are loaded before any trial runs: one that doesn't load is named, with why, and `vexsim bench` exits with 1.
 

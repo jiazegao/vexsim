@@ -463,8 +463,10 @@ def run_sweep(params: dict, report: Report) -> dict:
     ``replays``), ``root`` (the workspace), ``results`` (where results go), ``workers``."""
     from vexsim.app import results
     from vexsim.app.runspec import RunError, build, check
+    from vexsim.bridge.cpu import refusal
     from vexsim.workers import WorkerDied, default_workers, run_jobs
 
+    request = {"mode": "measure"} if params.get("measure_cpu") else params.get("cpu")
     root = Path(params["root"])
     sweep = Sweep.model_validate(params["sweep"])
     sweep, configurations = as_run(sweep, read_configurations(root), root)
@@ -495,11 +497,19 @@ def run_sweep(params: dict, report: Report) -> dict:
         if prepared.project is not None and built[key] not in executables:
             report(f"Building {spec.program}" + (f" for {spec.routine}" if by_name else ""))
             executables[built[key]] = str(build(prepared, log=report))
+            if why := refusal(request, executables[built[key]]):
+                raise SweepError(f"{trial.run}: {why}")
     store = Path(params["results"])
     result_id, folder = results.new_result(store)
     try:
         started = time.perf_counter()
-        workers = max(1, min(params.get("workers") or default_workers(), len(trials)))
+        # (a run may ask to be measured itself: app/runspec.py's program_factory)
+        measuring = bool(executables) and (
+            request["mode"] == "measure"
+            if request
+            else any(t.spec.env.get("VEXSIM_CPU") == "measure" for t in trials)
+        )
+        workers = max(1, min(params.get("workers") or default_workers(measuring), len(trials)))
         report(f"Running {_count(len(trials), 'trial')} on {_count(workers, 'worker')}")
         report.progress(0, len(trials))
         rows: list[dict | None] = [None] * len(trials)
@@ -511,7 +521,6 @@ def run_sweep(params: dict, report: Report) -> dict:
             jobs.append((t.index, spec.model_dump(), str(root), executables.get(which)))
             if which in executables:
                 measured[t.run, label(t.variation)] = None
-        request = {"mode": "measure"} if params.get("measure_cpu") else params.get("cpu")
 
         def done(index: int, outcome: dict | WorkerDied) -> None:
             if isinstance(outcome, WorkerDied):
