@@ -279,7 +279,7 @@ def cmd_calibrate(args: argparse.Namespace) -> int:
 
     drive = fit_log(config, log)  # for vexsim's own motions, on the real robot
     if drive is not None:
-        print(f"\nDrive model for vexsim's own motions (arcs, RAMSETE paths): {drive.describe()}")
+        print(f"\nDrive model for vexsim's own motions (arcs, smooth paths): {drive.describe()}")
         print(f"For the robot's routes, add to them:\n  {drive_section(drive)}")
     if args.out:
         out = Path(args.out)

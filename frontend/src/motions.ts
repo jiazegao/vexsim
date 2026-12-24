@@ -4,6 +4,7 @@
 // (vexsim/runtime/motions.py).
 
 import type { MotionRow, PeriodRow, RunMotions } from "./protocol";
+import { resultText } from "./routerun";
 
 const AUTONOMOUS_S = 15; // the autonomous period, where field control doesn't say
 
@@ -33,7 +34,7 @@ export function stillMoving(row: MotionRow): string {
 /** How a step ended, in its code's own word; what it's doing, if it hasn't. */
 export function howEnded(row: MotionRow): string {
   if (row.started_s === null) return "not reached";
-  return row.result || (row.ended_s === null ? "still going" : "done");
+  return resultText(row.result || (row.ended_s === null ? "still going" : "done"));
 }
 
 /** Whether a step ended short of what it was asked: it gave up (a timeout, a stall, stopped

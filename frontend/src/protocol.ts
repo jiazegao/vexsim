@@ -417,7 +417,7 @@ export interface RouteData {
   start_from?: string | null;
 }
 
-/** The model of the drive a route's arcs and RAMSETE paths drive with, and the limits they're planned within (`vexsim.calibration.feedforward.DriveModel`): what the route's drive: section gives, and vexsim's for the rest, from its robot's config. */
+/** The model of the drive a route's arcs and smooth paths drive with, and the limits they're planned within (`vexsim.calibration.feedforward.DriveModel`): what the route's drive: section gives, and vexsim's for the rest, from its robot's config. */
 export interface RouteDriveInfo {
   kS: number;
   kV: number;
@@ -488,6 +488,7 @@ export interface RouteCheck {
   robot_path: string | null;
   field_path: string | null;
   api?: FblibApiInfo | null;
+  own_library?: boolean;
 }
 
 /** A route, opened for editing. `version` is of the bytes on disk. */
@@ -573,9 +574,10 @@ export interface FblibRoutineMade {
   notes?: string[];
 }
 
-/** Write a PROS project's routes into it as routines (`POST /api/routes/export`). */
+/** Write a PROS project's routes into it as routines (`POST /api/routes/export`). `update_library`: and update its copy of vexsim's motion library, if it's an older one that nobody has changed. */
 export interface RoutesExportRequest {
   project: string;
+  update_library?: boolean;
 }
 
 /** A route as a routine: `name()`, from `route` (relative to the project), starting at LemLib's x, y, theta. */
@@ -592,13 +594,22 @@ export interface ExportedFile {
   diff: string;
 }
 
-/** A project's routes as routines (`vexsim.app.autons`): what an export would write (`GET`), or wrote (`POST`); the routes it leaves out, and why. */
+/** The project's own copy of vexsim's motion library (`vexsim.bridge.motionlib`), where its routes need it: what it is, whether an export can update it, and whether this one does. */
+export interface ExportedLibrary {
+  state: "current" | "older" | "newer" | "changed";
+  says: string;
+  can_update: boolean;
+  updated: boolean;
+}
+
+/** A project's routes as routines (`vexsim.app.autons`): what an export would write (`GET`), or wrote (`POST`); the routes it leaves out, and why. No routines: none can be exported until the project's motion library is updated. */
 export interface RoutesExport {
   project: string;
   routines: ExportedRoutine[];
   files: ExportedFile[];
   left_out: string[];
   notes: string[];
+  library?: ExportedLibrary | null;
 }
 
 /** Why a run can't start (HTTP 422). */
@@ -2269,7 +2280,7 @@ export interface CalibrationPanel {
   series: PanelSeries[];
 }
 
-/** The model of the drive fitted to a robot's log (`vexsim.calibration.feedforward`): what a route's arcs and RAMSETE paths drive with on that robot, as its drive: section. */
+/** The model of the drive fitted to a robot's log (`vexsim.calibration.feedforward`): what a route's arcs and smooth paths drive with on that robot, as its drive: section. */
 export interface FittedDrive {
   kS: number;
   kV: number;

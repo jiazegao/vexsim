@@ -32,6 +32,7 @@ describe("a run's motions, as the Motions tab says them", () => {
     const route = row(5, { result: null }); // (a step a route says nothing of: a pause, a function)
     expect([row(1), going, unreached, timeout, route].map(howEnded)).toEqual(["settled", "still going", "not reached", "timeout", "done"]);
     expect([row(1), going, unreached, timeout, row(6, { result: "passed", end: "passed" })].map(fellShort)).toEqual([false, true, true, true, false]);
+    expect(howEnded(row(7, { result: "IMPOSSIBLE", end: "gave up" }))).toBe("IMPOSSIBLE: its voltage limit leaves nothing to drive with");
     expect(doubts(row(1, { moving: true, missed: true }))).toEqual(["called settled while moving", "outside its tolerance"]);
     expect(doubts(row(1))).toEqual([]);
   });

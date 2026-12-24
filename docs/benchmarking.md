@@ -193,24 +193,23 @@ controllers:
 ```
 | Option | Meaning |
 |---|---|
-| `b_bar` or `b` | Dimensionless steering gain `b_bar` defaults to 2. Both RAMSETE controllers use b = b̄ / W² with track width W in metres. Explicit `b` is a deprecated override in 1/m². |
-| `zeta` | RAMSETE's damping (0.7) |
+| `ltv` | `false` has RAMSETE keep the robot on its plan, in place of a regulator worked out for each plan (LTV) |
+| `b_bar` or `b`, `zeta` | RAMSETE's gains, and giving one has RAMSETE track it. The steering gain is b = b̄ / W², with the track width W in metres (b̄ is 2 unless given; `b`, in 1/m², is deprecated). `zeta` is its damping (0.7) |
 | `brake` | the drive's brake mode: `coast` (PROS's default), `brake` or `hold` |
 | `odometry` | `tracking_wheels` (the robot's, where it has them; the default) or `drive`, LemLib's odometry from the drive's motor encoders. The IMU is used either way, where the robot has one |
 | `kS`, `kV`, `kA`, `kT`, `kP`, `maxVelocity`, `maxAccel`, `maxLateralAccel` | the drive model's numbers, in place of the ones vexsim works out from the robot's config |
 | `maxVolts` | Planning budget per wheel, default 10.5 V. Must exceed kS + kT and be at most 12 V. |
 | `c2` | Set `true` for continuous curvature at regular interior knots. |
-| `ltv` | Set `true` to build a time-varying unicycle gain table and use it in place of RAMSETE feedback. |
 | `split`, `endVelocity` | Split at this zero-based interior waypoint index. Use 0 in/s for a stop there or a positive handoff speed in in/s. The last segment always stops. |
 
 It takes `follow` tasks, on differential drives with both sides geared alike and tracking wheels that measure along or across the robot.
 
-The autonomous maker and YAML routes use `max_volts`, `max_lateral_accel`, `start_velocity`, `end_velocity`, `ltv` and (on paths) `c2`. The corresponding C++ fields are `maxVolts`, `maxLateralAccel`, `startVelocity`, `endVelocity`, `ltv` and `c2`. A rolling handoff leaves the last command active. Follow it immediately with another motion in the same direction. The maker supplies the next entry automatically. Without an entry request the robot reads wheel speed and a preview from rest uses zero.
+The autonomous maker and YAML routes use `max_volts`, `max_lateral_accel`, `start_velocity`, `end_velocity`, `ltv` and (on paths) `c2`. The corresponding C++ fields are `maxVolts`, `maxLateralAccel`, `startVelocity`, `endVelocity`, `ltv` and `c2`. A rolling handoff leaves the drive running. Follow it at once with another motion in the same direction: if nothing takes the drive over within 50 ms, it's stopped. The maker supplies the next entry automatically. Without an entry request the robot reads wheel speed and a preview from rest uses zero.
 
 ```yaml
 steps:
   - {ramsete: [[-10, -20], [0, -5]], timeout: 4000, end_velocity: 20, async: false}
-  - {ramsete: [[10, 10], [40, 10]], timeout: 4000, max_lateral_accel: 30, ltv: true, async: false}
+  - {ramsete: [[10, 10], [40, 10]], timeout: 4000, max_lateral_accel: 30, async: false}
 ```
 
 **Example: LemLib's moveToPose against the Python boomerang** ([`examples/scenarios/lemlib_vs_python.yaml`](../examples/scenarios/lemlib_vs_python.yaml), 100 seeds). The task is the approach to (30, 30) facing 90°, on the example robot, with start placement error and varied roller friction:

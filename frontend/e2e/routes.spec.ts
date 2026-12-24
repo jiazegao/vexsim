@@ -201,7 +201,7 @@ test("builds a route from scratch: a dragged end is planned at once and simulate
   }
 });
 
-test("plans a RAMSETE path and an arc whole, shaded by speed: a point dragged, limits set, simulated close", async ({ page }) => {
+test("plans a smooth path and an arc whole, shaded by speed: a point dragged, limits set, simulated close", async ({ page }) => {
   test.setTimeout(BUILD + 180_000);
   const route = `${PROJECT}/routes/e2e_motions.yaml`; // made, then deleted
   try {
@@ -223,14 +223,24 @@ test("plans a RAMSETE path and an arc whole, shaded by speed: a point dragged, l
     await expect(editor.getByTestId("route-start-x")).toHaveValue("-48"); // written in
     const steps = editor.locator("[data-testid^='step-'][data-planned]");
 
-    // vexsim's own motions: a RAMSETE path curving off to the right, then an arc
+    // vexsim's own motions: a smooth path curving off to the right, then an arc
     await addStep(editor, "ramsete", "ramsete");
     await expect(steps).toHaveCount(1);
-    await expect(editor.getByTestId("step-0-b_bar")).toHaveAttribute("placeholder", "2");
-    await expect(editor.getByTestId("step-0-zeta")).toHaveAttribute("placeholder", "0.7");
     await expect(editor.getByTestId("step-0-time_scaling")).toBeChecked();
     await expect(editor.getByTestId("step-0-c2")).not.toBeChecked();
-    await expect(editor.getByTestId("step-0-ltv")).not.toBeChecked();
+    // LTV follows it; RAMSETE has two gains to set, and going back to LTV takes them out
+    const tracker = editor.getByTestId("step-0-ltv");
+    await expect(tracker).toHaveValue("ltv");
+    await expect(editor.getByTestId("step-0-b_bar")).toHaveCount(0);
+    await tracker.selectOption("ramsete");
+    await expect(editor.getByTestId("step-0-b_bar")).toHaveAttribute("placeholder", "2");
+    await expect(editor.getByTestId("step-0-zeta")).toHaveAttribute("placeholder", "0.7");
+    await editor.getByTestId("step-0-b_bar").fill("4");
+    await editor.getByTestId("step-0-b_bar").press("Enter");
+    await expect(steps.nth(0).locator(".step-label")).toContainText("RAMSETE · b̄ 4");
+    await tracker.selectOption("ltv");
+    await expect(editor.getByTestId("step-0-b_bar")).toHaveCount(0);
+    await expect(steps.nth(0).locator(".step-label")).not.toContainText("RAMSETE");
     await expect(editor.getByTestId("step-0-max_volts")).toHaveAttribute("placeholder", "10.5");
     await expect(editor.getByTestId("step-0-start_velocity")).toHaveAttribute("placeholder", "auto");
     await expect(editor.getByTestId("step-0-end_velocity")).toHaveAttribute("placeholder", "0");
@@ -276,7 +286,7 @@ test("plans a RAMSETE path and an arc whole, shaded by speed: a point dragged, l
       await editor.getByTestId(box).fill(value);
       await editor.getByTestId(box).press("Enter");
     }
-    await expect(steps.locator(".step-label")).toHaveText(["RAMSETE path through (-24, 0), (0, -24) · max 40 in/s · waits", "Arc 90° counter-clockwise, radius 18 in · waits"]);
+    await expect(steps.locator(".step-label")).toHaveText(["Smooth path through (-24, 0), (0, -24) · max 40 in/s · waits", "Arc 90° counter-clockwise, radius 18 in · waits"]);
     await expect(drive).toContainText("its own numbers, and vexsim's for the rest");
 
     // simulated: each ends close to where it's planned to
@@ -308,7 +318,7 @@ test("a route's drive model is offered before its first arc, and a drive: writte
       "field: e2e_no_field.yaml   # (none: an error, so it isn't simulated here)",
       "start: [-48, -24, 90]",
       "functions: []",
-      "drive: {kS: 1.2}   # no arc or RAMSETE path uses it",
+      "drive: {kS: 1.2}   # no arc or smooth path uses it",
       "steps:",
       "  - {move_to_point: [-24, -24], timeout: 2000}",
       "",
@@ -321,10 +331,10 @@ test("a route's drive model is offered before its first arc, and a drive: writte
     const editor = page.locator('[data-testid="route-editor"]:not([hidden])');
     await expect(editor).toHaveAttribute("data-path", route);
     const panel = editor.getByTestId("route-drive");
-    await expect(panel.locator("summary")).toHaveText("Drive model for its arcs and RAMSETE paths: its own numbers, and vexsim's for the rest");
+    await expect(panel.locator("summary")).toHaveText("Drive model for its arcs and smooth paths: its own numbers, and vexsim's for the rest");
     await expect(editor.getByTestId("route-drive-kS")).toHaveValue("1.2");
     await editor.getByTestId("route-drive-remove").click(); // the drive: line goes
-    await expect(panel.locator("summary")).toHaveText("Drive model for its arcs and RAMSETE paths: vexsim's, from the robot (for an arc or a RAMSETE path, when it has one)");
+    await expect(panel.locator("summary")).toHaveText("Drive model for its arcs and smooth paths: vexsim's, from the robot (for an arc or a smooth path, when it has one)");
     await expect(editor.getByTestId("route-drive-remove")).toHaveCount(0);
     await expect(editor.getByTestId("route-drive-kS")).toHaveValue("");
     // a number before any arc: the section is written, ready for one
@@ -1201,6 +1211,115 @@ test("exports a project's routes from its row on the Build page and from its men
   } finally {
     writeFileSync(header, original);
     if (existsSync(generated)) rmSync(generated);
+  }
+});
+
+test("an old copy of vexsim's motion library: the maker says what it hasn't, and the export updates it when that's ticked", async ({ page, playwright }) => {
+  test.setTimeout(120_000);
+  // the library as exports wrote it until December 2026, whose motions have no settle or max_volts
+  const files = ["include/vexsim/motions.hpp", "include/vexsim/trajectory.hpp", "src/vexsim/motions.cpp"];
+  const old = resolve(import.meta.dirname, "../../tests/cpp/motions_13_4");
+  const at = (file: string) => resolve(WORKSPACE, PROJECT, file);
+  const theirs = () => files.map((file) => readFileSync(at(file), "utf-8").replaceAll("\r\n", "\n"));
+  const route = `${PROJECT}/routes/e2e_old_library.yaml`;
+  const generated = at("src/vexsim_autons.cpp");
+  const header = readFileSync(at("include/custom/auton.hpp"), "utf-8");
+  try {
+    for (const file of files) cpSync(resolve(old, file), at(file));
+    const before = theirs();
+    writeFileSync(
+      resolve(WORKSPACE, route),
+      "version: 1\nname: Old library\nrobot: ../../../robots/lemlib_example.yaml\nstart: [-48, 0, 90]\nsteps:\n  - {move_arc: [18, 90], timeout: 4000, settle: false, async: false}\n",
+    );
+    await page.reload(); // (the list has the new route)
+    await page.getByTestId(`item-${route}`).click({ button: "right" });
+    await page.getByTestId(`edit-${route}`).click();
+    const editor = page.locator('[data-testid="route-editor"]:not([hidden])');
+    await expect(editor).toHaveAttribute("data-path", route);
+    // the maker: the simulation runs the project's copy too, so it can't run the route
+    await expect(editor.getByTestId("route-problems")).toContainText("the project's copy of vexsim's motion library has no settle: update it as you export the routes");
+    await expect(editor.getByTestId("route-sim")).toHaveText("It runs once its errors are fixed.");
+
+    // the export: the route is left out, and the copy stays as it is
+    await editor.getByTestId("export").click();
+    const dialog = page.getByTestId("export-dialog");
+    await expect(dialog.getByTestId("export-left-out")).toHaveText("routes/e2e_old_library.yaml: the project's copy of vexsim's motion library has no settle (step 1)");
+    await expect(dialog.getByTestId("export-library")).toHaveText("The project's copy of vexsim's motion library is from an older vexsim. Nobody has changed it, so an export can update it.");
+    await expect(dialog.getByTestId("export-update-library")).not.toBeChecked();
+    await expect(dialog.getByTestId("export-routines").locator("li")).toHaveCount(1); // left_start, which doesn't use it
+    await expect(dialog.getByTestId(`export-file-${files[0]}`)).toHaveCount(0);
+
+    // ticked: the route goes too, and the library's files are among the changes, to look over
+    await dialog.getByTestId("export-update-library").check();
+    await expect(dialog.getByTestId("export-left-out")).toHaveCount(0);
+    await expect(dialog.getByTestId("export-routines")).toContainText("old_library() from routes/e2e_old_library.yaml");
+    for (const file of files) await expect(dialog.getByTestId(`export-file-${file}`)).toHaveAttribute("data-state", "changed");
+    await dialog.getByTestId(`export-file-${files[0]}`).locator("summary").click();
+    await expect(dialog.getByTestId(`export-file-${files[0]}`).locator(".added", { hasText: "bool settle = true;" }).first()).toBeVisible();
+    expect(theirs()).toEqual(before); // nothing's written yet
+    await dialog.getByTestId("export-write").click();
+    await expect(dialog).toHaveCount(0);
+    expect(readFileSync(at(files[0]), "utf-8")).toContain("bool settle = true;");
+    expect(readFileSync(generated, "utf-8")).toContain("{.settle = false}");
+    // the maker checks the route again: it runs now
+    await expect(editor.getByTestId("route-state")).toHaveText("no problems");
+
+    // a copy the team changed isn't offered: the dialog says why, and what to do
+    writeFileSync(at(files[0]), `${readFileSync(resolve(old, files[0]), "utf-8")}// ours\n`);
+    await editor.getByTestId("export").click();
+    await expect(dialog.getByTestId("export-library")).toContainText(`${files[0]} is changed from vexsim's, so the export leaves the project's motion library as it is`);
+    await expect(dialog.getByTestId("export-update-library")).toHaveCount(0);
+    await dialog.getByTestId("export-close").click();
+  } finally {
+    await stopJobs(playwright);
+    writeFileSync(at("include/custom/auton.hpp"), header);
+    for (const file of [...files.map(at), generated, resolve(WORKSPACE, route)]) if (existsSync(file)) rmSync(file);
+  }
+});
+
+test("says when a timeout doesn't cover the settling, and which points of a path are taken as one", async ({ page, playwright }) => {
+  test.setTimeout(120_000);
+  const route = `${PROJECT}/routes/e2e_advice.yaml`;
+  try {
+    writeFileSync(
+      resolve(WORKSPACE, route),
+      "version: 1\nname: Advice\nrobot: ../../../robots/lemlib_example.yaml\nstart: [-48, 0, 90]\nsteps:\n" +
+        "  - {ramsete: [[-47.9, 0], [-24, 12], [-24, 12.2], [0, 12]], timeout: 9000, async: false}\n" +
+        "  - {move_arc: [18, 90], timeout: 2400, async: false}\n  - {move_arc: [18, -90], timeout: 1000, settle: false, async: false}\n",
+    );
+    await page.reload(); // (the list has the new route)
+    await page.getByTestId(`item-${route}`).click({ button: "right" });
+    await page.getByTestId(`edit-${route}`).click();
+    const editor = page.locator('[data-testid="route-editor"]:not([hidden])');
+    await expect(editor).toHaveAttribute("data-path", route);
+    const problems = editor.getByTestId("route-problems");
+    await expect(problems.locator("li")).toHaveCount(3);
+    await expect(problems).toContainText("0.1 in from where the robot is then (less than 1.5), so it's left out");
+    await expect(problems).toContainText("0.2 in from point 2 (less than 0.5), so point 2 stands for both");
+    // on its step: said once, with a timeout that would do, which is the maker's own for a new one
+    const arc = editor.getByTestId("step-1");
+    await expect(arc).toHaveClass(/warning/);
+    await arc.locator(".design-item-head").click();
+    await expect(editor.getByTestId("step-1-plan")).toHaveText(/^Its plan takes \d\.\d\d s, then it settles on its target, for up to 0\.75 s\.$/);
+    const said = editor.getByTestId("step-form-1").getByText("settling up to 0.75 s more, so the step can end as a TIMEOUT");
+    await expect(said).toHaveCount(1);
+    const enough = /: (\d+) ms would do$/.exec((await said.textContent())!)![1];
+    await editor.getByTestId("step-1-timeout").fill(enough);
+    await editor.getByTestId("step-1-timeout").press("Enter");
+    await expect(said).toHaveCount(0);
+    await expect(arc).not.toHaveClass(/warning/);
+    // one that doesn't settle may be cut short on purpose: its form says so, and nothing warns
+    await expect(editor.getByTestId("step-2")).not.toHaveClass(/warning/);
+    await editor.getByTestId("step-2").locator(".design-item-head").click();
+    await expect(editor.getByTestId("step-2-plan")).toHaveText(/: more than its timeout, which stops it short \(\d+ ms would do\)\.$/);
+    // a voltage that leaves nothing to drive with is caught before it runs
+    await editor.getByTestId("step-2-max_volts").fill("1");
+    await editor.getByTestId("step-2-max_volts").press("Enter");
+    await expect(editor.getByTestId("step-form-2")).toContainText("1 V leaves nothing to drive with");
+    await expect(editor.getByTestId("route-sim")).toHaveText("It runs once its errors are fixed.");
+  } finally {
+    await stopJobs(playwright);
+    if (existsSync(resolve(WORKSPACE, route))) rmSync(resolve(WORKSPACE, route));
   }
 });
 

@@ -12,6 +12,7 @@ from vexsim.app import configs, yamledit
 from vexsim.app.runspec import RunError
 from vexsim.ui.protocol import (
     ExportedFile,
+    ExportedLibrary,
     ExportedRoutine,
     FblibRoutineMade,
     FblibRoutineRequest,
@@ -272,15 +273,18 @@ def add_routes(app: FastAPI, server: UIServer) -> None:
             return JSONResponse({"detail": str(exc)}, status_code=422)
         return MirroredRoute(path=server.workspace.relative(made), notes=notes)
 
-    def _routes_export(project: str, write: bool) -> RoutesExport | JSONResponse:
+    def _routes_export(
+        project: str, update_library: bool, write: bool
+    ) -> RoutesExport | JSONResponse:
         from vexsim.app import autons
 
         ws = server.workspace
         try:
             folder = ws.path(project)
-            done = (autons.export if write else autons.plan_export)(folder)
+            done = (autons.export if write else autons.plan_export)(folder, update_library)
         except (ValueError, OSError) as exc:  # ExportError is a ValueError
             return JSONResponse({"detail": str(exc)}, status_code=422)
+        library = done.library
         return RoutesExport(
             project=ws.relative(folder),
             routines=[
@@ -289,17 +293,23 @@ def add_routes(app: FastAPI, server: UIServer) -> None:
             files=[ExportedFile(path=f.path, state=f.state, diff=f.diff()) for f in done.files],
             left_out=done.left_out,
             notes=done.notes,
-        )
+            library=None
+            if library is None
+            else ExportedLibrary(
+                state=library.state, says=library.describe(), can_update=library.can_update,
+                updated=done.updated,
+            ),
+        )  # fmt: skip
 
     @app.get("/api/routes/export", responses={422: {}})
-    def plan_routes_export(project: str):
+    def plan_routes_export(project: str, update_library: bool = False):
         """What exporting a project's routes would write (``RoutesExport``), written nowhere."""
-        return _routes_export(project, write=False)
+        return _routes_export(project, update_library, write=False)
 
     @app.post("/api/routes/export", responses={422: {}})
     def routes_export(request: RoutesExportRequest):
         """A project's routes written into it as routines: only the files that change."""
-        return _routes_export(request.project, write=True)
+        return _routes_export(request.project, request.update_library, write=True)
 
 
 def add_routines(app: FastAPI, server: UIServer) -> None:

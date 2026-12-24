@@ -16,9 +16,12 @@ export function exportedText(done: RoutesExport): string {
  * file new, changed or as it is, with the change), then, on Export, written: only the files
  * that change. Once written it says what it did, unless `onExported` closes it. It reads the
  * routes' files: of `unsaved` (routes with changes not saved, in their tabs), it names the
- * project's. */
+ * project's. A project's copy of vexsim's motion library from an older vexsim is updated with
+ * the export if that's ticked: a route that needs what the copy hasn't is left out until then. */
 export function ExportDialog(props: { project: string; unsaved: readonly string[]; onClose: () => void; onExported: (done: RoutesExport) => void }) {
   const [plan, setPlan] = useState<RoutesExport | null>(null);
+  const [updateLibrary, setUpdateLibrary] = useState(false);
+  const [plannedFor, setPlannedFor] = useState(false); // the plan shown: whether it updates the library
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<string | null>(null);
@@ -27,20 +30,26 @@ export function ExportDialog(props: { project: string; unsaved: readonly string[
   useEffect(() => {
     let current = true;
     api
-      .planExport(props.project)
-      .then((found) => current && setPlan(found))
+      .planExport(props.project, updateLibrary)
+      .then((found) => {
+        if (!current) return;
+        setPlan(found);
+        setPlannedFor(updateLibrary);
+        setError(null);
+      })
       .catch((problem: Error) => current && setError(problem.message));
     return () => {
       current = false;
     };
-  }, [props.project]);
+  }, [props.project, updateLibrary]);
+  const library = plan?.library ?? null;
   const changes = plan?.files.some((f) => f.state !== "unchanged") ?? false;
   const notSaved = unsavedNote(unsavedRoutes(props.project, props.unsaved));
   const write = async () => {
     setBusy(true);
     setError(null);
     try {
-      const written = await api.exportRoutes(props.project);
+      const written = await api.exportRoutes(props.project, updateLibrary);
       setPlan(written);
       setDone(exportedText(written));
       props.onExported(written);
@@ -81,17 +90,21 @@ export function ExportDialog(props: { project: string; unsaved: readonly string[
         {!plan && !error && <p className="muted small">Looking at the project…</p>}
         {plan && (
           <>
-            <h3>Routines</h3>
-            <ul className="export-list" data-testid="export-routines">
-              {plan.routines.map((r) => (
-                <li key={r.name}>
-                  <code>{r.name}()</code>{" "}
-                  <span className="muted">
-                    from {r.route}, starts at ({r.start.map(plain).join(", ")})
-                  </span>
-                </li>
-              ))}
-            </ul>
+            {plan.routines.length > 0 && (
+              <>
+                <h3>Routines</h3>
+                <ul className="export-list" data-testid="export-routines">
+                  {plan.routines.map((r) => (
+                    <li key={r.name}>
+                      <code>{r.name}()</code>{" "}
+                      <span className="muted">
+                        from {r.route}, starts at ({r.start.map(plain).join(", ")})
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
             {plan.left_out.length > 0 && (
               <>
                 <h3>Left out</h3>
@@ -102,7 +115,21 @@ export function ExportDialog(props: { project: string; unsaved: readonly string[
                 </ul>
               </>
             )}
-            <h3>Files</h3>
+            {library && library.state !== "current" && !done && (
+              <>
+                <h3>Motion library</h3>
+                <p className="small" data-testid="export-library" data-state={library.state}>
+                  {library.says}
+                </p>
+                {library.can_update && (
+                  <label className="small check">
+                    <input type="checkbox" checked={updateLibrary} disabled={busy} onChange={(e) => setUpdateLibrary(e.target.checked)} data-testid="export-update-library" />
+                    <span>Update it with this export. The routes that use it drive as this vexsim's motions do from then on: simulate them again.</span>
+                  </label>
+                )}
+              </>
+            )}
+            {plan.files.length > 0 && <h3>Files</h3>}
             <ul className="export-list" data-testid="export-files">
               {plan.files.map((f) => (
                 <li key={f.path} data-testid={`export-file-${f.path}`} data-state={f.state}>
@@ -144,8 +171,8 @@ export function ExportDialog(props: { project: string; unsaved: readonly string[
           <button type="button" onClick={props.onClose} data-testid="export-close">
             {done ? "Close" : "Cancel"}
           </button>
-          <button type="button" className="primary" disabled={!plan || !changes || busy || !!done} onClick={write} data-testid="export-write">
-            {busy ? "Exporting…" : done ? "Exported" : plan && !changes ? "Up to date" : "Export"}
+          <button type="button" className="primary" disabled={!plan || plannedFor !== updateLibrary || !changes || busy || !!done} onClick={write} data-testid="export-write">
+            {busy ? "Exporting…" : done ? "Exported" : plan?.routines.length && !changes ? "Up to date" : "Export"}
           </button>
         </div>
       </div>

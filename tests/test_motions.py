@@ -12,13 +12,14 @@ import shutil
 import subprocess
 import sys
 
+import numpy as np
 import pytest
 
 from tests.conftest import ROOT
 from tests.test_autons import where_it_drove
 from tests.test_routes import HEAD, route_file, team_project
 from vexsim.algorithms.control.trajectory import Limits, path_poses, plan_arc, plan_path
-from vexsim.app.autons import GENERATED, LIBRARY, export, plan_export
+from vexsim.app.autons import GENERATED, export, plan_export
 from vexsim.app.routes import (
     label,
     load_route,
@@ -28,6 +29,7 @@ from vexsim.app.routes import (
     run_route,
     runner_input,
 )
+from vexsim.bridge.motionlib import FILES as LIBRARY
 from vexsim.calibration.feedforward import characterize, drive_section, fit, fit_log
 from vexsim.calibration.routine import Step, run_routine, standard_routine
 from vexsim.config.loader import load_robot
@@ -70,7 +72,14 @@ PATHS = [  # x, y, heading, points, forwards, end heading, speed
     (50.0, 0.0, 0.0, [(36.0, 12.0), (24.0, 36.0)], False, None, 64.1),
     (-48.0, -24.0, 0.3, [(0.0, -24.0), (24.0, 0.0), (24.0, 24.0)], True, math.pi, 40.0),
     (0.0, 0.0, 0.0, [(0.0, 0.0), (36.0, 0.0), (36.0, 0.0)], True, None, 64.1),  # repeats
-]
+    # points that all but coincide: with the robot, with each other, with the last one
+    (0.0, 0.0, 0.0,
+     [(0.05, 0.1), (24.0, 12.0), (24.1, 12.3), (47.8, 0.2), (48.0, 0.0)], True, None, 60.0),
+    (0.0, 0.0, 0.5, [(0.1, -0.2), (0.3, 0.1)], True, None, 64.1),  # nowhere to go
+    (0.0, 0.0, 0.5, [(0.3, 0.1)], False, 1.0, 64.1),  # ...but to face
+    (0.0, 0.0, 0.0, [(24.0, 0.0), (26.0, 1.0), (60.0, 20.0)], True, None, 50.0),  # uneven
+    (0.0, 0.0, 0.0, [(12.0, 0.0)], True, None, 0.05),  # four minutes long
+]  # fmt: skip
 
 
 def test_a_path_as_poses_is_the_one_fblib_makes():
@@ -94,6 +103,64 @@ def test_a_path_as_poses_is_the_one_fblib_makes():
     left = path_poses(47.0, 23.5, math.pi, [(40.0, 29.0), (38.0, 38.0)])
     assert len(left) == 38 and left[10][:2] == pytest.approx((42.6145, 25.6588), abs=5e-4)
     assert math.remainder(left[10][2] + 3.9138, math.tau) == pytest.approx(0.0, abs=5e-4)
+
+
+def test_points_that_all_but_coincide_are_one_point():
+    """A path whose first point is where the robot already stands, give or take a tenth of an inch,
+    took 442 s in place of 4: a curve between two such points is a tight little loop. With the
+    smoother joins (``c2``) points a few inches apart did it too."""
+    drive = {"max_lateral_accel": 20, "kS": 0.9, "kV": 0.156, "kA": 0.028, "kT": 0.5}
+    start, points = (-40.0, -20.0), [(-10.0, -20.0), (10.0, 10.0), (40.0, 10.0)]
+
+    def plan(through, c2=False):
+        limits = Limits(61, 120, track_width=12, c2=c2, **drive)
+        return plan_path(*start, 0.0, through, True, None, 61, limits)
+
+    for c2 in (False, True):
+        alone = plan(points, c2)
+        for gap in (0.001, 0.1, 0.4):
+            for way in range(4):
+                dx, dy = gap * math.cos(way * math.pi / 2), gap * math.sin(way * math.pi / 2)
+                where_it_stands = (start[0] + dx, start[1] + dy)
+                same = plan([where_it_stands, *points], c2)
+                assert (len(same), same[-1]) == (len(alone), alone[-1])
+                before_the_last = plan([*points[:2], (40 + dx, 10 + dy), points[2]], c2)
+                assert (len(before_the_last), before_the_last[-1]) == (len(alone), alone[-1])
+                middle = plan([points[0], (10 + dx, 10 + dy), *points[1:]], c2)
+                assert middle[-1].t == pytest.approx(alone[-1].t, abs=0.1)
+                assert (middle[-1].x, middle[-1].y) == pytest.approx(points[-1], abs=1e-9)
+        # further apart they're two points, and cost what a short stretch does
+        for gap in (2.0, 4.0):
+            split = plan([points[0], (10 - gap * 0.6, 10 - gap * 0.8), *points[1:]], c2)
+            assert split[-1].t < (1.05 if c2 else 1.6) * alone[-1].t
+    # the last fraction of an inch isn't worth a curve: it's settled, facing the way it was
+    (still,) = plan_path(0, 0, 0.7, [(0.2, 0.1)], True, None, 61, Limits())
+    assert (still.x, still.y, still.heading, still.v) == (0.2, 0.1, 0.7, 0.0)
+    # (the path FBLib follows is FBLib's own: it goes through every point it's given)
+    assert (
+        len(path_poses(0, 0, 0, [(0.3, 0.0), (24.0, 0.0)]))
+        > 49
+        == len(path_poses(0, 0, 0, [(24.0, 0.0)]))
+    )
+
+
+def test_smoother_joins_bend_evenly_through_uneven_points():
+    """``c2``: the bend is the same just before a point as just after it, however near the next."""
+    points = [(20.0, 0.0), (23.0, 2.0), (50.0, 20.0), (56.0, 22.0)]
+    limits = Limits(60, 120, 1e9, 12, c2=True)  # (its bends don't slow it: the speed says nothing)
+    plan = plan_path(0, 0, 0, points, True, None, 40, limits, dt=0.0005)
+    bends = [(s.s, s.omega / s.v) for s in plan if s.v > 1]
+    assert max(abs(k) for _, k in bends) < 0.12
+    steps = [
+        abs(b - a) / (t - s) for (s, a), (t, b) in zip(bends, bends[1:], strict=False) if t > s
+    ]
+    assert max(steps) < 0.12  # (per inch: with the joins of the plain path it jumps by 0.2 at once)
+
+
+def test_a_plan_is_never_too_long_to_hold():
+    plan = plan_path(0, 0, 0, [(48, 0)], True, None, 0.02, Limits())  # 40 minutes
+    assert plan[-1].t > 2000 and len(plan) <= 6002
+    assert (plan[-1].x, plan[-1].v) == pytest.approx((48, 0))
 
 
 def test_the_cpp_plans_as_the_python_does(cache_dir, tmp_path):
@@ -156,6 +223,13 @@ def test_a_plan_keeps_to_its_limits_and_ends_where_it_goes():
     back = plan_path(0, 0, 0, [(-24, 0)], False, None, 40, LIMITS)
     assert back[-1].x == pytest.approx(-24) and min(s.v for s in back) < -30
     assert back[-1].heading == pytest.approx(0, abs=1e-9)  # still facing +x
+
+
+def test_the_library_includes_the_headers_it_needs_on_a_robot():
+    """PROS's own headers don't bring ``PROS_ERR_F`` along, as vexsim's stand-ins for them do: an
+    exported library compiled in the simulator, and not for the robot."""
+    source = (ROOT / "vexsim/bridge/cpp/motions/src/vexsim/motions.cpp").read_text(encoding="utf-8")
+    assert "PROS_ERR" in source and '#include "pros/error.h"' in source
 
 
 # --- the drive model ------------------------------------------------------------------------------
@@ -256,8 +330,8 @@ def test_arcs_and_paths_are_checked_and_run_with_the_routes_drive_model(tmp_path
     project = team_project(tmp_path)
     path = route_file(project, HEAD + STEPS + "  - {ramsete: [[100, 0]], timeout: 2000}\n")
     checked = load_route(path)
-    assert [(i.location, i.message) for i in checked.issues] == [
-        ("steps[2].ramsete[0]", "(100, 0) is off the field")
+    assert [i.message for i in checked.issues if not i.location.endswith(".timeout")] == [
+        "(100, 0) is off the field"
     ]
     robot = checked.robot
     model = characterize(robot)
@@ -371,9 +445,9 @@ def test_a_route_with_an_arc_and_a_path_exports_with_the_motion_library(tmp_path
     header = project / LIBRARY[0]
     header.write_text(header.read_text(encoding="utf-8") + "// ours\n", encoding="utf-8")
     again = plan_export(project)
-    assert [f.path for f in again.files if f.path in LIBRARY] == list(LIBRARY[1:])
-    assert all(f.state == "unchanged" for f in again.files)
-    assert any(note.startswith(f"{LIBRARY[0]} isn't vexsim's") for note in again.notes)
+    assert not again.changes and not again.left_out
+    assert not [f.path for f in again.files if f.path in LIBRARY]
+    assert again.library.describe().startswith(f"{LIBRARY[0]} is changed from vexsim's")
 
 
 def test_a_calibration_fits_the_drive_model_to_its_log(tmp_path):
@@ -458,6 +532,173 @@ def test_a_route_with_a_path_and_an_arc_runs_and_exported_drives_the_same(
         at = min(drove, key=lambda p: abs(p[0] - t))
         assert abs(at[0] - t) < 0.001
         assert math.hypot(at[1] - pose[0], at[2] - pose[1]) < 0.25, (t, at, pose)
+
+
+def in_autonomous(tmp_path, build, body, *, robot="lemlib_example", seconds=12, push=None):
+    """What the console says of ``body`` run as the template's autonomous(), with vexsim's motions
+    on its chassis and ideal sensors: its lines, in words. The field is big enough to run several
+    motions from (0, 0), as setPose() has it. ``push``: a force on the robot (field frame, N) from
+    one time to another (s, from when it says "now")."""
+    from tests.test_lemlib import console
+    from vexsim.bridge.program import CppProgram
+    from vexsim.config.field import FieldConfig
+    from vexsim.runtime.simulation import Simulation
+
+    project = tmp_path / "motions"
+    shutil.copytree(TEMPLATE, project)
+    main = project / "src/main.cpp"
+    source = main.read_text(encoding="utf-8")
+    drive = "{.kS=0.806, .kV=0.1398, .kA=0.0169, .kT=1.107, .kP=0.5591}"
+    main.write_text(
+        '#include "vexsim/motions.hpp"\n'
+        + source.replace(
+            "void autonomous() {",
+            f"void autonomous() {{\n    vexsim::Motions m(chassis, {drive});\n{body}\n    return;",
+            1,
+        ),
+        encoding="utf-8",
+    )
+    sim = Simulation(
+        load_robot(ROBOTS / f"{robot}.yaml"),
+        program=CppProgram(build(project, motions=True).executable),
+        field=FieldConfig(name="big", size_in=(1200, 1200)),
+        noise="ideal",
+        echo=None,
+    )
+    if push:
+        (start, end, *force), body_of = push, sim.robot
+
+        def shove(w):
+            said = [line for line in console(sim) if line.startswith("now ")]
+            since = w.time - float(said[-1].split()[1]) / 1000 if said else -1.0
+            body_of.external_force = np.array(force if start <= since < end else (0.0, 0.0))
+
+        sim.world.every(10, shove)
+    sim.start("autonomous")
+    try:
+        assert sim.run_until_finished(seconds)
+    finally:
+        sim.close()
+    return [line.split() for line in console(sim)]
+
+
+SHOW = r"""
+    auto show = [&](vexsim::MotionResult r) {
+        lemlib::Pose p = chassis.getPose();
+        printf("outcome %s %.3f %u %.3f %.3f %.3f\n", r.name(), r.errorIn,
+               (unsigned)r.durationMs, p.x, p.y, p.theta);
+    };
+"""
+
+
+def off(theta, wanted):
+    return abs((float(theta) - wanted + 180) % 360 - 180)
+
+
+def test_every_motion_settles_facing_the_way_it_ends(tmp_path, build):
+    """SETTLED says where the robot is and which way it faces: the next arc or path sets off that
+    way. A path that ended a little to the side of its line was put right by turning, driving over
+    and stopping there, 40 to 100 degrees off, though nothing had pushed the robot."""
+    motions = [  # the call, from (0, 0) facing up the field, and the way it ends (LemLib's degrees)
+        ("m.ramsete({{0, 30}, {20, 50}, {50, 50}}, 6000, {}, false)", 90),
+        ("m.ramsete({{-24, 24}, {-24, 48}}, 6000, {}, false)", 0),
+        ("m.ramsete({{24, 24}, {48, 24}}, 6000, {.endHeading = 180}, false)", 180),
+        ("m.ramsete({{-20, -24}, {-48, -24}}, 6000, {.forwards = false}, false)", 90),
+        ("m.ramsete({{24, 24}, {48, 24}}, 6000, {.ltv = false}, false)", 90),
+        ("m.moveArc(18, 90, 3000, {}, false)", 90),
+        ("m.moveArc(14, -150, 4000, {.forwards = false}, false)", -150),
+        ("m.settle(1.5, 0, {.timeoutMs = 3000, .heading = 0})", 0),  # all of it to the side
+        ("m.settle(-3, -4, {.timeoutMs = 4000, .heading = 45})", 45),
+    ]
+    body = SHOW + "".join(
+        f"    chassis.setPose(0, 0, 0);\n    show({call});\n" for call, _ in motions
+    )
+    rows = [r for r in in_autonomous(tmp_path, build, body, seconds=60) if r[0] == "outcome"]
+    assert len(rows) == len(motions)
+    for (call, wanted), (_, status, error, _, _, _, theta) in zip(motions, rows, strict=True):
+        assert status == "SETTLED", (call, status)
+        assert off(theta, wanted) <= 3.5, (call, theta)
+        assert float(error) <= 0.75, (call, error)
+
+
+def test_a_shoved_robot_goes_back_to_its_point_and_its_heading(tmp_path, build):
+    body = (
+        SHOW
+        + r"""
+    chassis.setPose(0, 0, 0);
+    printf("now %u\n", (unsigned)pros::millis());
+    show(m.ramsete({{0, 36}}, 8000, {}, false));
+    """
+    )
+    # to its left as it stops (it faces +x on the field): it has to turn, drive back and turn again
+    lines = in_autonomous(tmp_path, build, body, seconds=20, push=(0.7, 1.0, 0.0, 40.0))
+    [(_, status, error, duration, _, _, theta)] = [r for r in lines if r[0] == "outcome"]
+    assert status == "SETTLED" and float(error) <= 0.75 and off(theta, 0) <= 3.5
+    assert 1500 < int(duration) < 5000
+
+
+def test_a_motion_left_moving_is_stopped_if_nothing_follows(tmp_path, build):
+    """A chained motion ends at speed for the next one to take over. With none, the drive went on
+    with its last voltage: 24 in in 1.2 s, and cancelAllMotions() didn't stop it."""
+    body = r"""
+    auto where = [&](const char* what) { printf("at %s %.2f\n", what, chassis.getPose().y); };
+    auto passing = [&] {
+        chassis.setPose(0, 0, 0);
+        return m.ramsete({{0, 30}}, 3000, {.endVelocity = 20}, false);
+    };
+    printf("ended %s\n", passing().name());
+    where("exit");
+    pros::delay(1200);
+    where("nothing");
+    // something takes over: vexsim's next motion, LemLib's (after a short pause), the code itself
+    passing();
+    m.ramsete({{0, 60}}, 3000, {.endVelocity = 20}, false);
+    where("vexsim");
+    pros::delay(500);
+    passing();
+    pros::delay(20);
+    chassis.moveToPoint(0, 60, 2500, {}, false);
+    where("lemlib");
+    passing();
+    leftMotors.move_voltage(9000);
+    rightMotors.move_voltage(9000);
+    pros::delay(400);
+    where("own");
+    leftMotors.brake();
+    rightMotors.brake();
+    pros::delay(500);
+    // queued behind it, as an export's motions are
+    chassis.setPose(0, 0, 0);
+    m.ramsete({{0, 30}}, 3000, {.endVelocity = 20});
+    m.ramsete({{0, 60}}, 3000);
+    chassis.waitUntilDone();
+    where("queued");
+    """
+    lines = in_autonomous(tmp_path, build, body, seconds=40)
+    assert [r[1] for r in lines if r[0] == "ended"] == ["PASSED"]
+    y = {r[1]: float(r[2]) for r in lines if r[0] == "at"}
+    assert y["exit"] == pytest.approx(30, abs=1.5)
+    assert y["nothing"] < y["exit"] + 4
+    assert y["vexsim"] == pytest.approx(60, abs=2) and y["queued"] == pytest.approx(60, abs=0.75)
+    assert y["lemlib"] == pytest.approx(60, abs=3)
+    assert y["own"] > 40  # (at 9 V it's 50 in/s and more)
+
+
+def test_a_motion_with_no_volts_to_drive_with_says_so(tmp_path, build):
+    body = (
+        SHOW
+        + r"""
+    chassis.setPose(0, 0, 0);
+    show(m.ramsete({{0, 24}}, 2000, {.maxVolts = 1.5}, false));
+    show(m.moveArc(18, 90, 2000, {.maxVolts = 1.5}));
+    chassis.waitUntilDone();
+    show(m.last());
+    show(m.ramsete({{0, 24}}, 3000, {}, false));  // and the queue goes on
+    """
+    )
+    rows = [r[1:] for r in in_autonomous(tmp_path, build, body, seconds=20) if r[0] == "outcome"]
+    assert [r[0] for r in rows] == ["IMPOSSIBLE", "RUNNING", "IMPOSSIBLE", "SETTLED"]
+    assert float(rows[2][4]) == pytest.approx(0, abs=0.01)  # it hadn't moved
 
 
 def test_settling_and_cancellation_on_a_lemlib_chassis(tmp_path, build):

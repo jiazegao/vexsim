@@ -6,12 +6,12 @@
 
 import type { MotionHintInfo, RouteData, RouteDriveInfo, RouteFunctionInfo, RoutePlan, RouteStepData } from "./protocol";
 import type { Limits } from "./trajectory";
-import { pathPoints, planArc, planPath } from "./trajectory";
+import { MERGE, MERGE_START, pathPoints, planArc, planPath } from "./trajectory";
 
 export type LemPose = readonly [number, number, number];
 export type Point = readonly [number, number];
 
-/** LemLib's motions, then vexsim's own (vexsim/motions.hpp): an arc, and a RAMSETE path. */
+/** LemLib's motions, then vexsim's own (vexsim/motions.hpp): an arc, and a smooth path. */
 export const MOTIONS = ["move_to_point", "move_to_pose", "turn_to_heading", "turn_to_point", "swing_to_heading", "swing_to_point", "move_arc", "ramsete"] as const;
 /** The shapes an FBLib routine's motions are drawn as (routine.ts's `drawnStep`), by what
  * their targets are and whether they move, turn or swing. */
@@ -42,7 +42,7 @@ export const MOTION_INFO: Record<(typeof MOTIONS)[number], Omit<MotionInfo, "cal
   swing_to_heading: { target: "heading", options: ["direction", "max_speed", "min_speed", "early_exit"], swing: true, title: "Swing to a heading" },
   swing_to_point: { target: "point", options: ["forwards", "direction", "max_speed", "min_speed", "early_exit"], swing: true, title: "Swing to face a point" },
   move_arc: { target: "arc", options: ["forwards", "max_velocity", "max_accel", "b_bar", "zeta", "settle", "time_scaling", "max_lateral_accel", "max_volts", "start_velocity", "end_velocity", "ltv"], own: true, title: "Arc" },
-  ramsete: { target: "path", options: ["forwards", "max_velocity", "max_accel", "end_heading", "b_bar", "zeta", "settle", "time_scaling", "max_lateral_accel", "max_volts", "start_velocity", "end_velocity", "c2", "ltv"], own: true, title: "RAMSETE path" },
+  ramsete: { target: "path", options: ["forwards", "max_velocity", "max_accel", "end_heading", "b_bar", "zeta", "settle", "time_scaling", "max_lateral_accel", "max_volts", "start_velocity", "end_velocity", "c2", "ltv"], own: true, title: "Smooth path" },
 };
 
 // (their options are the routine's own, from FBLib's headers: the plan reads those it draws
@@ -105,7 +105,7 @@ export const OPTION_DEFAULTS: Record<string, number | boolean | string> = {
   max_volts: 10.5,
   end_velocity: 0,
   c2: false,
-  ltv: false,
+  ltv: true,
 };
 
 export function isMotion(kind: string, library: Library = "lemlib"): kind is Motion {
@@ -118,7 +118,7 @@ export function isOwn(kind: string, library: Library = "lemlib"): boolean {
   return !!motionInfo(kind, library)?.own;
 }
 
-/** A path step's points (a RAMSETE path's), each (x, y): its target is them one after another. */
+/** A path step's points (a smooth path's), each (x, y): its target is them one after another. */
 export function pointsOf(step: RouteStepData): Point[] {
   const points: Point[] = [];
   for (let i = 0; i + 1 < step.target.length; i += 2) points.push([step.target[i], step.target[i + 1]]);
@@ -453,13 +453,94 @@ export function stepValue(step: RouteStepData): StepValue {
   return value;
 }
 
+// --- what to say about vexsim's own motions' plans ------------------------------------------------
+// vexsim route check says these too (vexsim/app/routeplan.py), in the same words. The maker works
+// them out itself as well: it knows where the last run's robot was, where the check can't tell.
+
+const SETTLE_MS = 750; // how long a motion may settle once it's there (vexsim::SettleParams)
+
+/** What follows the plan of one of vexsim's own motions: LTV, or RAMSETE where it's asked for or
+ * given a gain of its own (as vexsim::Motions has it). */
+export function tracker(step: RouteStepData): "ltv" | "ramsete" {
+  const { ltv, b_bar, zeta } = step.options;
+  return ltv === false || b_bar !== undefined || zeta !== undefined ? "ramsete" : "ltv";
+}
+
+/** Whether one of vexsim's own motions settles on its target once its plan is over. */
+export function settles(step: RouteStepData): boolean {
+  return step.options.settle !== false && !step.options.end_velocity;
+}
+
+/** A timeout (ms) that covers a plan of `seconds`: 25% more for the robot falling behind it, and
+ * the settling after it, if it settles. */
+export function enoughMs(seconds: number, settling: boolean): number {
+  return Math.ceil((seconds * 1250 + (settling ? SETTLE_MS : 0)) / 100) * 100;
+}
+
+/** What's wrong with the timeout of one of vexsim's own motions, whose plan takes `seconds`: it
+ * ends before the plan, or before the robot has settled; null if it covers them. */
+export function shortTimeout(step: RouteStepData, seconds: number): string | null {
+  const settling = settles(step);
+  if (step.timeout === null || step.timeout >= seconds * 1000 + (settling ? SETTLE_MS : 0)) return null;
+  const what =
+    step.timeout < seconds * 1000
+      ? `the plan takes ${seconds.toFixed(2)} s, so this stops the robot before it's there`
+      : `the plan takes ${seconds.toFixed(2)} s, and settling up to ${SETTLE_MS / 1000} s more, so the step can end as a TIMEOUT though the robot got there`;
+  return `${what}: ${enoughMs(seconds, settling)} ms would do`;
+}
+
+/** The points of a path that aren't planned on their own, by their place in it, and why. `from`:
+ * where the robot is then, if that's known. */
+export function mergedPoints(points: readonly Point[], from: readonly number[] | null): Map<number, string> {
+  const apart = (a: readonly number[], b: readonly number[]) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+  const found = new Map<number, string>();
+  const last = points.length - 1;
+  let first = 0;
+  for (; from && first < last && apart(points[first], from) < MERGE_START; first++) {
+    found.set(first, `${apart(points[first], from).toFixed(1)} in from where the robot is then (less than ${MERGE_START}), so it's left out`);
+  }
+  const one = (k: number, other: number) => found.set(k, `${apart(points[k], points[other]).toFixed(1)} in from point ${other + 1} (less than ${MERGE}), so point ${other + 1} stands for both`);
+  const kept = [first];
+  for (let k = first + 1; k < last; k++) {
+    const before = kept[kept.length - 1];
+    if (apart(points[k], points[before]) < MERGE) one(k, before);
+    else kept.push(k);
+  }
+  // (the path always ends at its last point)
+  while (first < last && kept.length && apart(points[last], points[kept[kept.length - 1]]) < MERGE) one(kept.pop()!, last);
+  return found;
+}
+
+/** Where the robot is when step `k` starts, if the steps before it say (or the last run did): not
+ * after a motion that only passes its target. */
+export function startsFrom(route: RouteData, planned: readonly Planned[], k: number): LemPose | null {
+  let j = k - 1;
+  while (j >= 0 && (PAUSES as readonly string[]).includes(route.steps[j].kind)) j--;
+  if (j < 0) return route.start;
+  const step = route.steps[j];
+  if (!planned[j] || !(planned[j].known || planned[j].ran)) return null;
+  return step.options.min_speed || step.options.early_exit ? null : planned[j].pose;
+}
+
+/** What to say about step `k`'s plan, if it's one of vexsim's own motions: each at its place in
+ * the step, as the route check has it (`timeout`, `ramsete[2]`). A timeout that's short of a
+ * motion that doesn't settle is meant, as far as anyone can tell: the step's form shows it. */
+export function planAdvice(route: RouteData, planned: readonly Planned[], k: number): { location: string; message: string }[] {
+  const step = route.steps[k];
+  if (!isOwn(step.kind, step.library ?? "lemlib")) return [];
+  const from = startsFrom(route, planned, k);
+  const found = infoOf(step)?.target === "path" ? [...mergedPoints(pointsOf(step), from)].map(([i, message]) => ({ location: `${step.kind}[${i}]`, message })) : [];
+  const seconds = planned[k]?.seconds;
+  const short = seconds != null && settles(step) && (from || step.kind === "move_arc") ? shortTimeout(step, seconds) : null;
+  return short ? [...found, { location: "timeout", message: short }] : found;
+}
+
 /** A timeout that leaves a motion from `at` room to finish: longer the farther it goes and
- * the more it turns, or for one of vexsim's own, 25% extra for lag plus the settle timeout
+ * the more it turns, or for one of vexsim's own, what its plan and its settling need
  * (milliseconds, in hundreds). */
 export function timeoutFor(step: RouteStepData, at: LemPose, track = 12, drive: RouteDriveInfo | null = null): number {
   if (isOwn(step.kind, step.library ?? "lemlib")) {
-    const seconds = planStep(at, step, undefined, track, drive).seconds ?? 0;
-    return Math.ceil((seconds * 1250 + (step.options.settle === false ? 0 : 750)) / 100) * 100;
+    return enoughMs(planStep(at, step, undefined, track, drive).seconds ?? 0, settles(step));
   }
   const made = planStep(at, step, undefined, track);
   const end = made.pose;
@@ -546,6 +627,7 @@ export function describe(step: RouteStepData): string {
   if (opt.horizontal_drift !== undefined) extras.push(`drift ${opt.horizontal_drift}`);
   if (opt.direction !== undefined && opt.direction !== "auto" && opt.direction !== "shortest") extras.push(String(opt.direction));
   if (infoOf(step)?.own) {
+    if (tracker(step) === "ramsete") extras.push("RAMSETE");
     if (opt.b_bar !== undefined) extras.push(`b̄ ${opt.b_bar}`);
     if (opt.zeta !== undefined) extras.push(`ζ ${opt.zeta}`);
     if (opt.settle === false) extras.push("no settle");
@@ -594,7 +676,7 @@ export function describe(step: RouteStepData): string {
       break;
     case "ramsete":
     case "move_through":
-      head = `${step.kind === "ramsete" ? "RAMSETE path" : "Path"} through ${pointsOf(step)
+      head = `${step.kind === "ramsete" ? "Smooth path" : "Path"} through ${pointsOf(step)
         .map(([x, y]) => `(${n(x)}, ${n(y)})`)
         .join(", ")}`;
       break;
@@ -633,7 +715,7 @@ export function copiedSteps(): StepValue[] | null {
 // --- dragging on the field ----------------------------------------------------------------------
 
 /** What a drag on the field holds: the start (or its heading), a step's target, its heading,
- * or one of a RAMSETE path's points. */
+ * or one of a smooth path's points. */
 export type Grip = { kind: "start" } | { kind: "start-heading" } | { kind: "target"; index: number } | { kind: "heading"; index: number } | { kind: "waypoint"; index: number; point: number };
 
 /** A drag's value: the start's pose, a target's x and y, or a heading. */

@@ -28,8 +28,8 @@ pause (``wait`` ms, ``wait_until`` inches or degrees along the motion before it,
 its arguments by parameter name.
 
 ```yaml
-  - {move_arc: [18, 90], timeout: 1500}           # 90 degrees clockwise, on an 18 in radius
-  - {ramsete: [[24, 24], [48, 0]], timeout: 3000, end_heading: 90, max_velocity: 50}
+  - {move_arc: [18, 90], timeout: 3200}           # 90 degrees clockwise, on an 18 in radius
+  - {ramsete: [[24, 24], [48, 0]], timeout: 5000, end_heading: 90, max_velocity: 50}
 ```
 
 A route's motions are LemLib's. In a project that holds FBLib a routine is C++, read into
@@ -118,7 +118,7 @@ OPTIONS: dict[str, Option] = {
     "start_velocity": Option("startVelocity", "number", None),
     "end_velocity": Option("endVelocity", "number", 0),
     "c2": Option("c2", "bool", False),
-    "ltv": Option("ltv", "bool", False),
+    "ltv": Option("ltv", "bool", True),  # (False, or a gain above: RAMSETE tracks it)
 }
 DIRECTIONS = {"cw": "CW_CLOCKWISE", "ccw": "CCW_COUNTERCLOCKWISE", "auto": "AUTO"}
 SIDES = {"left": "LEFT", "right": "RIGHT"}
@@ -132,7 +132,7 @@ class Motion:
     swing: bool = False  # it takes a locked side
     whole_speeds: bool = False  # its params struct takes speeds as ints
     own: bool = False  # one of vexsim's own (bridge/cpp/motions), not LemLib's
-    params: str = ""  # its params struct, where an export has to name it
+    params: str = ""  # its params struct (vexsim's own: a project's older copy can lack fields)
     # A motion read from FBLib's headers (bridge/fblib_api.py): its params structs' fields,
     # each by the name a step keeps it under, with its default for this motion (a turn's
     # tolerance isn't a move's); and whether it's a turn (to face its point)
@@ -179,7 +179,7 @@ MOTIONS: dict[str, Motion] = {
         "swingToPoint", ("x", "y"), ("forwards", "direction", *_SPEEDS), swing=True
     ),
     # vexsim's own, on a speed profile: an arc of a radius (in) through an angle (degrees,
-    # clockwise positive), and RAMSETE along a smooth path through points ([[x, y], ...],
+    # clockwise positive), and a smooth path through points ([[x, y], ...],
     # kept as x1, y1, x2, y2...)
     "move_arc": Motion(
         "moveArc",
@@ -196,6 +196,7 @@ MOTIONS: dict[str, Motion] = {
             "ltv",
         ),
         own=True,
+        params="ArcParams",
     ),
     "ramsete": Motion(
         "ramsete",
@@ -214,6 +215,7 @@ MOTIONS: dict[str, Motion] = {
             "ltv",
         ),
         own=True,
+        params="PathParams",
     ),
 }
 PAUSES = ("wait", "wait_until", "wait_until_done")
@@ -737,6 +739,10 @@ class CheckedRoute:
     field: Any = None  # FieldConfig, or None for the empty field
     drive: Any = None  # the DriveModel its own motions drive with (``route_drive``), if any
     routine: Any = None  # an FBLib routine's: where its parts are (app/cppread.CppRoutine)
+    # the project's copy of vexsim's motion library (bridge.motionlib.Copy), if a step is one of
+    # its motions; and the errors that are that copy's, which updating it does away with
+    library: Any = None
+    library_errors: list[ConfigIssue] = dataclasses.field(default_factory=list)
 
     @property
     def errors(self) -> list[ConfigIssue]:
@@ -813,7 +819,59 @@ def check_route(route: Route, path: str | os.PathLike[str]) -> CheckedRoute:
             )
             warning("start", message)
         _check_drive(checked, error)
+    if project is not None and route.own_motions:
+        from vexsim.app import routeplan
+        from vexsim.bridge.motionlib import project_copy
+
+        checked.library = project_copy(project)
+        checked.library_errors = _library_errors(route, checked.library)
+        issues += checked.library_errors
+        for where, why in routeplan.warnings(checked):
+            warning(where, why)
     return checked
+
+
+def missing_options(route: Route, copy) -> list[tuple[int, str]]:
+    """The options of ``route``'s steps that the project's ``copy`` of vexsim's motion library
+    doesn't have (each step's place, and the option), so that the route can't run or be
+    exported with it."""
+    missing: list[tuple[int, str]] = []
+    for k, step in enumerate(route.steps):
+        if step.motion is None or not step.motion.own:
+            continue
+        for name, _ in step.options:
+            if name == "async" or copy.has(step.motion.params, OPTIONS[name].field):
+                continue
+            if name == "start_velocity" and (k - 1, "end_velocity") in missing:
+                continue  # (what read_route passes on from the step before)
+            missing.append((k, name))
+    return missing
+
+
+def _library_errors(route: Route, copy) -> list[ConfigIssue]:
+    """Why ``route`` can't run with the project's own ``copy`` of vexsim's motion library
+    (bridge/motionlib.py)."""
+    from vexsim.bridge.motionlib import FILES
+
+    fix = {
+        "older": "update it as you export the routes (Export… in the app, or vexsim route "
+        "export --update-library)",
+        "newer": "update vexsim, which is older than it",
+        "changed": "merge vexsim's into it (the team has changed it, so an export leaves it as "
+        f"it is), or delete its files ({', '.join(FILES)}) and export again",
+    }.get(copy.state)
+    if copy.broken:
+        why = f"the project's copy of vexsim's motion library doesn't compile: {copy.broken}"
+        return [ConfigIssue("error", "", f"{why}. To fix it, {fix}")]
+    return [
+        ConfigIssue(
+            "error",
+            f"steps[{k}].{name}",
+            f"the project's copy of vexsim's motion library has no {name}: {fix}, or take "
+            f"{name} out",
+        )
+        for k, name in missing_options(route, copy)
+    ]
 
 
 def _check_drive(checked: CheckedRoute, error) -> None:
@@ -834,9 +892,16 @@ def _check_drive(checked: CheckedRoute, error) -> None:
         return
     checked.drive = route_drive(route, checked.robot)
     for k in own:
-        volts = route.steps[k].option("max_volts", 10.5)
-        if volts <= checked.drive.kS + checked.drive.kT or volts > 12:
-            error(f"steps[{k}].max_volts", "must exceed kS + kT and be at most 12 V")
+        volts = route.steps[k].option("max_volts", OPTIONS["max_volts"].default)
+        least = checked.drive.kS + checked.drive.kT
+        if volts <= least:
+            error(
+                f"steps[{k}].max_volts",
+                f"{volts:g} V leaves nothing to drive with: getting the robot moving and turning "
+                f"takes {least:.2f} V (kS + kT) of it, so it must be more than that",
+            )
+        elif volts > 12:
+            error(f"steps[{k}].max_volts", "must be at most 12 V, all a battery gives")
 
 
 def route_drive(route: Route, robot) -> Any:
@@ -1049,7 +1114,7 @@ def runner_input(route: Route, functions, drive=None) -> str:
     lines = [f"vexsim-route {VERSION}", "start " + " ".join(_text(v) for v in route.start)]
     if route.own_motions:
         if drive is None:
-            raise ValueError("a route's arcs and RAMSETE paths need the drive model to run")
+            raise ValueError("a route's arcs and smooth paths need the drive model to run")
         lines.append("drive " + " ".join(_text(getattr(drive, k)) for k in DRIVE))
     for number, step in enumerate(route.steps, 1):
         words = [str(number), step.kind]

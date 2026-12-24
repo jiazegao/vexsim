@@ -3,9 +3,11 @@ routine in ``src/vexsim_autons.cpp``, a file vexsim writes whole, declared in
 ``include/custom/auton.hpp`` between two marker comments, so vexsim's routine list (12.1)
 and the team's own selector can call them. Each step is written as the route runner makes
 its call (bridge/runner.py), so the routine drives as the route did; exporting the same
-routes again changes nothing. A route with vexsim's own motions (arcs, RAMSETE paths) brings
-their library along (``LIBRARY``), the same files the simulation ran, unless the project has
-its own copies.
+routes again changes nothing. A route with vexsim's own motions (arcs, smooth paths) brings
+their library along (bridge/motionlib.py), the same files the simulation ran,
+unless the project has its own copy. One an older vexsim wrote is updated when the person says
+so (``update_library``); one the team changed is theirs. Either way a route that needs something
+the project's copy hasn't is left out, since it wouldn't compile.
 
 A project that holds FBLib (github.com/jiazegao/FBLib) has nothing to export: its routines
 are C++ in its auton file, which the maker edits in place (app/cppedit.py). An FBLib route
@@ -32,6 +34,7 @@ from vexsim.app.routes import (
     load_route,
     project_headers,
 )
+from vexsim.bridge import motionlib
 from vexsim.bridge.routines import AUTON_HEADER
 
 GENERATED = "src/vexsim_autons.cpp"
@@ -39,8 +42,6 @@ BEGIN = "// vexsim routes: begin"
 END = "// vexsim routes: end"
 INDENT = "    "
 OWN_MOTIONS = "motions"  # the vexsim::Motions a routine with vexsim's own motions makes
-# vexsim's motion library (bridge/cpp/motions), where an export puts it in the project
-LIBRARY = ("include/vexsim/motions.hpp", "include/vexsim/trajectory.hpp", "src/vexsim/motions.cpp")
 
 # Words a routine can't be named (C++'s keywords, and the names PROS gives its own functions)
 _RESERVED = set(
@@ -83,10 +84,11 @@ class FileChange:
         """What changes, as a unified diff (the whole file, for a new one)."""
         if self.state == "unchanged":
             return ""
-        before = [] if self.before is None else self.before.splitlines(keepends=True)
-        lines = difflib.unified_diff(
-            before, self.after.splitlines(keepends=True), f"a/{self.path}", f"b/{self.path}"
+        before, after = (
+            (text or "").replace("\r\n", "\n").splitlines(keepends=True)
+            for text in (self.before, self.after)
         )
+        lines = difflib.unified_diff(before, after, f"a/{self.path}", f"b/{self.path}")
         return "".join(line if line.endswith("\n") else line + "\n" for line in lines)
 
 
@@ -99,6 +101,9 @@ class Export:
     files: list[FileChange] = field(default_factory=list)
     left_out: list[str] = field(default_factory=list)  # routes it can't export, and why
     notes: list[str] = field(default_factory=list)
+    # the project's copy of vexsim's motion library, if it has one and a route uses it
+    library: motionlib.Copy | None = None
+    updated: bool = False  # the export updates it
 
     @property
     def changes(self) -> bool:
@@ -118,8 +123,11 @@ def routine_name(route_name: str) -> str:
     return name + "_route" if name in _RESERVED else name
 
 
-def plan_export(project: str | os.PathLike[str]) -> Export:
-    """What exporting ``project``'s routes would write, without writing it."""
+def plan_export(project: str | os.PathLike[str], update_library: bool = False) -> Export:
+    """What exporting ``project``'s routes would write, without writing it.
+    ``update_library``: with the project's copy of vexsim's motion library brought up to date,
+    if it's an older one that nobody has changed. When only that keeps every route from being
+    exported, the plan has no routines and writes nothing: its ``library`` says why."""
     from vexsim.bridge.build import is_pros_project
     from vexsim.bridge.runner import find_chassis, project_library
 
@@ -146,9 +154,12 @@ def plan_export(project: str | os.PathLike[str]) -> Export:
         raise ExportError(chassis)
     plan = Export(project)
     header = project / AUTON_HEADER
-    before = header.read_text(encoding="utf-8") if header.is_file() else None
+    before = _read(header)
+    library_copy = motionlib.project_copy(project)
+    updating = update_library and library_copy.can_update
     theirs = _names_taken(project, before)
     exported: list[tuple[Routine, Route, object, object]] = []
+    too_old = False  # a route was left out that the library, updated, would do for
     for path in files:
         rel = path.relative_to(project).as_posix()
         checked = load_route(path)
@@ -158,8 +169,9 @@ def plan_export(project: str | os.PathLike[str]) -> Export:
                 f"routes export as {LIBRARIES[library].title}'s"
             )
             continue
-        if not checked.ok:
-            errors = checked.errors
+        lacks = checked.library_errors
+        errors = [e for e in checked.errors if e not in lacks]
+        if checked.route is None or errors:
             first = errors[0] if errors else None
             where = f"{first.location}: " if first and first.location else ""
             why = f"{where}{first.message}" if first else "it doesn't read"
@@ -167,6 +179,12 @@ def plan_export(project: str | os.PathLike[str]) -> Export:
             if more > 0:
                 why += f" (and {more} more error{'s' if more > 1 else ''})"
             plan.left_out.append(f"{rel}: {why}")
+            continue
+        if checked.route.own_motions and library_copy.state != "none":
+            plan.library = library_copy
+        if lacks and not updating:
+            too_old = library_copy.can_update
+            plan.left_out.append(f"{rel}: {library_lacks(checked.route, library_copy)}")
             continue
         name = routine_name(checked.route.name)
         twin = next((r for r in plan.routines if r.name == name), None)
@@ -185,13 +203,14 @@ def plan_export(project: str | os.PathLike[str]) -> Export:
         plan.routines.append(routine)
         exported.append((routine, checked.route, checked.functions, checked.drive))
     if not exported:
+        if too_old:
+            return plan  # (one can be, with the library updated)
         raise ExportError("no route can be exported: " + "; ".join(plan.left_out))
-    source = project / GENERATED
-    written = source.read_text(encoding="utf-8") if source.is_file() else None
-    plan.files.append(FileChange(GENERATED, written, generated_source(project, exported, chassis)))
+    plan.files.append(_change(project, GENERATED, generated_source(project, exported, chassis)))
     plan.files.append(FileChange(AUTON_HEADER, before, declarations(before, plan.routines)))
     if any(route.own_motions for _, route, _, _ in exported):
-        _library(plan)
+        plan.updated = updating
+        _library(plan, library_copy)
     if before is None:
         plan.notes.append(
             f"{AUTON_HEADER} is new: call the routines from autonomous() (or the team's "
@@ -201,9 +220,9 @@ def plan_export(project: str | os.PathLike[str]) -> Export:
     return plan
 
 
-def export(project: str | os.PathLike[str]) -> Export:
+def export(project: str | os.PathLike[str], update_library: bool = False) -> Export:
     """Write ``project``'s routes into it (``plan_export``): only the files that change."""
-    plan = plan_export(project)
+    plan = plan_export(project, update_library)
     for change in plan.files:
         if change.state == "unchanged":
             continue
@@ -217,23 +236,46 @@ def export(project: str | os.PathLike[str]) -> Export:
 # --- the generated file ---------------------------------------------------------------------------
 
 
-def _library(plan: Export) -> None:
-    """vexsim's motion library, copied into the project: a file it has already is left as it
-    is (and said so, when it differs from vexsim's)."""
-    from vexsim.bridge.build import CPP_DIR
+def _read(path: Path) -> str | None:
+    """A file's text with its own line endings (None if there's no such file)."""
+    if not path.is_file():
+        return None
+    with open(path, encoding="utf-8", newline="") as file:
+        return file.read()
 
-    for rel in LIBRARY:
-        where = "include" if rel.startswith("include/") else "src"
-        ours = (CPP_DIR / "motions" / where / rel.removeprefix(f"{where}/")).read_text("utf-8")
-        path = plan.project / rel
-        theirs = path.read_text(encoding="utf-8") if path.is_file() else None
-        if theirs is None or theirs == ours:
-            plan.files.append(FileChange(rel, theirs, ours))
-        else:
-            plan.notes.append(
-                f"{rel} isn't vexsim's: the export leaves it as it is, and the routines and the "
-                "simulation run it (to have vexsim's again, delete it and export again)"
-            )
+
+def _change(project: Path, rel: str, after: str) -> FileChange:
+    """``rel`` written with the text ``after``, in the line endings it has already."""
+    before = _read(project / rel)
+    if before is not None and "\r\n" in before:
+        after = after.replace("\n", "\r\n")
+    return FileChange(rel, before, after)
+
+
+def _library(plan: Export, copy: motionlib.Copy) -> None:
+    """vexsim's motion library, copied into the project: all three of its files, which are of
+    one version. A copy the project has already is left as it is, unless the export updates
+    it (or it's vexsim's as it is now, with a file missing)."""
+    if copy.ours and None not in copy.texts.values() and copy.state != "none":
+        plan.files += [FileChange(rel, text, text) for rel, text in copy.texts.items()]
+    elif copy.ours or plan.updated:
+        plan.files += [_change(plan.project, *file) for file in motionlib.stamped().items()]
+
+
+def library_lacks(route: Route, copy: motionlib.Copy) -> str:
+    """What ``route`` needs that the project's ``copy`` of vexsim's motion library hasn't."""
+    from vexsim.app.routes import missing_options
+
+    if copy.broken:
+        return f"the project's copy of vexsim's motion library doesn't compile: {copy.broken}"
+    steps: dict[str, list[str]] = {}
+    for k, name in missing_options(route, copy):
+        steps.setdefault(name, []).append(str(k + 1))
+    needs = [
+        f"{name} (step{'s' if len(at) > 1 else ''} {motionlib._and(at)})"
+        for name, at in steps.items()
+    ]
+    return f"the project's copy of vexsim's motion library has no {motionlib._and(needs)}"
 
 
 def generated_source(project: Path, exported: list, chassis) -> str:

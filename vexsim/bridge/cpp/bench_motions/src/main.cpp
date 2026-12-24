@@ -8,8 +8,9 @@
 // returns when that motion ends.
 //
 // Options (a scenario controller's `options:`):
-//   b (deprecated, 1/m^2) or b_bar (b = b_bar / W^2, W the track in metres), and zeta (0.7):
-//     RAMSETE's gains
+//   ltv: False has RAMSETE keep the robot on its plan, in place of the LTV regulator, as either of
+//     its gains does: b_bar (2; b = b_bar / W^2, W the track in metres; or b itself, in 1/m^2,
+//     deprecated) and zeta (0.7)
 //   brake: coast, brake or hold, the drive's brake mode (PROS's coast by default)
 //   odometry: tracking_wheels (the robot's, where it has them) or drive (its motors' encoders)
 //   kS, kV, kA, kT, kP, maxVelocity, maxAccel, maxLateralAccel: the drive model's, in place of
@@ -137,9 +138,9 @@ void initialize() {
 	drive.maxAccel = number(task, "maxAccel", 0);
 	drive.maxLateralAccel = number(task, "maxLateralAccel", 0);
 	motions = new vexsim::Motions(*chassis, drive);
-	motions->bBar = number(task, "b_bar", 2);
+	motions->bBar = number(task, "b_bar", NAN);
 	motions->b = number(task, "b", NAN);
-	motions->zeta = number(task, "zeta", 0.7);
+	motions->zeta = number(task, "zeta", NAN);
 }
 
 void disabled() {}
@@ -157,7 +158,7 @@ void autonomous() {
 	}
 	vexsim::motion_started(0, "ramsete", {.x = points.back().x, .y = points.back().y, .tolerance_in = 0.5});
 	vexsim::PathParams params;
-	params.ltv = word(task, "ltv") == "True";
+	params.ltv = word(task, "ltv", "True") == "True";
 	params.c2 = word(task, "c2") == "True";
 	params.maxVolts = number(task, "maxVolts", 10.5);
 	const auto cut = static_cast<std::size_t>(number(task, "split", 0));

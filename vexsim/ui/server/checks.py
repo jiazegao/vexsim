@@ -206,6 +206,7 @@ def _route_checked(ws: Workspace, file: Path, text: str) -> RouteCheck:
         libraries=project_libraries(project) if project is not None else [],
         preview=preview, track=track, drive=drive, places=places, project=listed(project),
         robot_path=listed(named["robot"]), field_path=listed(named["field"]),
+        own_library=checked.library is not None and not checked.library.ours,
     )  # fmt: skip
 
 

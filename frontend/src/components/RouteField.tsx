@@ -51,7 +51,7 @@ export function marksOf(planned: readonly Planned[], preview: Preview | null): s
 /** A route on its field: where the robot starts (drag it, and its round handle, to move and
  * turn it), each step's planned end (its outline, numbered, joined to the one before by the
  * way there: vexsim's own motions' trajectories shaded by their planned speed), the selected
- * step's target, heading or a RAMSETE path's points to drag, and the last run's path and
+ * step's target, heading or a smooth path's points to drag, and the last run's path and
  * ends beside the plan. With a motion tool, a click adds that step there. Wheel: zoom; drag
  * the background: pan; double-click: the whole field. */
 export function RouteField(props: {
@@ -547,7 +547,7 @@ export function RouteField(props: {
     <div className="diagram route-field" ref={box} data-testid="route-field">
       <canvas ref={canvas} tabIndex={0} aria-label="The route on its field: drag the start, and the selected step's target, heading or points" data-testid="route-canvas" />
       <div className="readout-tip" ref={readout} hidden aria-live="polite" data-testid="route-drag-readout" />
-      {p.tool && <div className="hint">Click the field to add {p.tool === "ramsete" ? "a RAMSETE path to" : p.tool === "move_through" || p.tool === "moveThrough" ? "a path to" : (p.toolTitle ?? p.tool).toLowerCase()} there (Esc: done)</div>}
+      {p.tool && <div className="hint">Click the field to add {p.tool === "ramsete" ? "a smooth path to" : p.tool === "move_through" || p.tool === "moveThrough" ? "a path to" : (p.toolTitle ?? p.tool).toLowerCase()} there (Esc: done)</div>}
       {!p.preview && <div className="hint">The robot or field doesn't read: fix the route's robot and field</div>}
     </div>
   );

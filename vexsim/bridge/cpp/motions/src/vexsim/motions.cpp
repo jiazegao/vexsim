@@ -4,8 +4,10 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <deque>
 
+#include "pros/error.h"
 #include "pros/rtos.hpp"
 #ifdef VEXSIM
 #include "vexsim/sim.hpp"
@@ -17,6 +19,7 @@ namespace {
 constexpr double PI = 3.14159265358979323846;
 constexpr double M_PER_IN = 0.0254;  // RAMSETE's gains are in SI units
 constexpr double TURNING = 0.15;     // rad/s: turning faster than this, the scrub is all there
+constexpr std::uint32_t HANDOVER_MS = 50;  // how long a chained motion's exit waits for the next one
 
 // LemLib keeps its chassis' motion queue, and the drivetrain it drives, protected: a class
 // derived from the chassis may name them, and the pointers to members it makes work on any
@@ -81,6 +84,7 @@ const char* MotionResult::name() const {
 		case MotionStatus::STALLED: return "STALLED";
 		case MotionStatus::TIMEOUT: return "TIMEOUT";
 		case MotionStatus::CANCELLED: return "CANCELLED";
+		case MotionStatus::IMPOSSIBLE: return "IMPOSSIBLE";
 		default: return "RUNNING";
 	}
 }
@@ -91,18 +95,37 @@ MotionResult Motions::last() const {
 }
 
 MotionResult Motions::finish(MotionResult result, bool passing) {
-	const auto& d = Access::wheels(chassis);
-	if (!passing || result.status != MotionStatus::PASSED) {
+	const lemlib::Drivetrain& d = Access::wheels(chassis);
+	const bool rolling = passing && result.status == MotionStatus::PASSED;
+	if (!rolling) {
 		d.leftMotors->brake();
 		d.rightMotors->brake();
 	}
+	std::uint32_t mine;
 	{
 		std::lock_guard<pros::Mutex> lock(history->mutex);
 		history->result = result;
+		mine = history->count;
 	}
 	if (onEnd) onEnd(result);
 	Access::travelled(chassis) = -1;
 	Access::release(chassis);
+	if (rolling) {
+		// It's left moving for the motion after it. If none takes over, it's stopped: the motors would
+		// go on with the last thing they were told, which cancelAllMotions() doesn't change either.
+		const std::int32_t left = d.leftMotors->get_voltage(), right = d.rightMotors->get_voltage();
+		pros::Task task([&chassis = chassis, history = history, mine, left, right] {
+			pros::delay(HANDOVER_MS);
+			const lemlib::Drivetrain& d = Access::wheels(chassis);
+			std::lock_guard<pros::Mutex> lock(history->mutex);
+			if (history->count != mine || Access::running(chassis)) return;  // vexsim's motion, or LemLib's
+			auto same = [](std::int32_t now, std::int32_t then) { return std::abs(now - then) < 700; };
+			if (!same(d.leftMotors->get_voltage(), left) || !same(d.rightMotors->get_voltage(), right))
+				return;  // the code drives it itself
+			d.leftMotors->brake();
+			d.rightMotors->brake();
+		});
+	}
 	return result;
 }
 
@@ -112,7 +135,7 @@ MotionResult Motions::settle(double x, double y, SettleParams params) {
 	State goal;
 	goal.x = x;
 	goal.y = y;
-	return follow({goal}, params.timeoutMs, true, false, bBar, zeta, params);
+	return follow({goal}, params.timeoutMs, true, false, NAN, NAN, true, params);
 }
 
 template <class Params>
@@ -127,6 +150,13 @@ static void configure(Limits& l, const Params& p, lemlib::Drivetrain& d) {
 		double mean = (wheel_speed(*d.leftMotors, d) + wheel_speed(*d.rightMotors, d)) / 2;
 		l.startVelocity = std::isfinite(mean) ? std::max(0.0, p.forwards ? mean : -mean) : 0;
 	}
+}
+
+// A plan is settled facing the way it ends
+static SettleParams ending(const Trajectory& plan) {
+	SettleParams params;
+	if (!plan.empty()) params.heading = 90 - plan.back().heading * 180 / PI;
+	return params;
 }
 
 MotionResult Motions::moveArc(float radius, float degrees, int timeout, ArcParams params, bool async) {
@@ -145,8 +175,8 @@ MotionResult Motions::moveArc(float radius, float degrees, int timeout, ArcParam
 	configure(l, params, Access::wheels(chassis));
 	double speed = params.maxVelocity > 0 ? params.maxVelocity : l.maxVelocity;
 	lemlib::Pose p = chassis.getPose(true, true);  // radians, counter-clockwise from +x
-	return follow(planArc(p.x, p.y, p.theta, std::fabs(radius), -radians(degrees), params.forwards, speed, l),
-	              timeout, params.settle, params.timeScaling, params.bBar, params.zeta, {}, params.ltv);
+	const Trajectory plan = planArc(p.x, p.y, p.theta, std::fabs(radius), -radians(degrees), params.forwards, speed, l);
+	return follow(plan, timeout, params.settle, params.timeScaling, params.bBar, params.zeta, params.ltv, ending(plan));
 }
 
 MotionResult Motions::ramsete(const std::vector<Waypoint>& points, int timeout, PathParams params, bool async) {
@@ -165,8 +195,8 @@ MotionResult Motions::ramsete(const std::vector<Waypoint>& points, int timeout, 
 	double speed = params.maxVelocity > 0 ? params.maxVelocity : l.maxVelocity;
 	double end = std::isnan(params.endHeading) ? std::nan("") : standard(params.endHeading);
 	lemlib::Pose p = chassis.getPose(true, true);
-	return follow(planPath(p.x, p.y, p.theta, points, params.forwards, end, speed, l),
-	              timeout, params.settle, params.timeScaling, params.bBar, params.zeta, {}, params.ltv);
+	const Trajectory plan = planPath(p.x, p.y, p.theta, points, params.forwards, end, speed, l);
+	return follow(plan, timeout, params.settle, params.timeScaling, params.bBar, params.zeta, params.ltv, ending(plan));
 }
 
 // A true time window, including a fractional oldest segment if a tick was late.
@@ -202,15 +232,18 @@ struct Window {
 }  // namespace
 
 MotionResult Motions::follow(const Trajectory& plan, int timeout, bool settling, bool scale,
-                             double gain, double damping, SettleParams params, bool ltv) {
-	if (plan.empty()) return finish({MotionStatus::CANCELLED});
-	const auto table = ltv ? ltvGains(plan) : std::vector<Gain>{};
+                             double gain, double damping, bool ltv, SettleParams params) {
+	if (plan.empty()) return finish({MotionStatus::IMPOSSIBLE});
+	const bool ramsete = !ltv || std::isfinite(gain) || std::isfinite(damping) || std::isfinite(b) ||
+	                     std::isfinite(bBar) || std::isfinite(zeta);
+	const auto table = ramsete ? std::vector<Gain>{} : ltvGains(plan);
 	const bool passing = std::fabs(plan.back().v) > 1e-6;
 	const bool tracking = plan.size() > 1;
+	const double step = tracking ? plan[1].t - plan[0].t : 0.01;  // between its states
 	lemlib::Drivetrain& d = Access::wheels(chassis);
+	const Limits l = limits();
 	const double half = d.trackWidth / 2;
-	const double kV = drive.kV > 0 ? drive.kV : 12 / top_speed(d);
-	const double kP = drive.kP > 0 ? drive.kP : 4 * kV;
+	const double kP = drive.kP > 0 ? drive.kP : 4 * l.kV;
 	// Whether a limit of the tracker's own held a side back on this tick (vexsim counts it)
 	[[maybe_unused]] bool clipped = false;
 	// A side's volts: the model, for its wheels at v (in/s) speeding up at a (in/s^2) while the
@@ -218,31 +251,50 @@ MotionResult Motions::follow(const Trajectory& plan, int timeout, bool settling,
 	auto volts = [&](double v, double a, double w, double side, double now) {
 		double sign = v > 1e-3 ? 1.0 : v < -1e-3 ? -1.0 : 0.0;
 		double behind = std::isfinite(now) ? v - now : 0.0;
-		double request = drive.kS * sign + kV * v + drive.kA * a + side * drive.kT * std::tanh(w / TURNING) + kP * behind;
-		// Reserve current for speed transients between encoder updates. Limit
-		// the voltage across the winding relative to estimated back EMF.
+		double request = drive.kS * sign + l.kV * v + drive.kA * a + side * drive.kT * std::tanh(w / TURNING) + kP * behind;
+		// Limit the voltage across the winding relative to estimated back EMF: it
+		// drives the motor's current, which its firmware limits (2.5 A, at about
+		// 6.8 V). The plan keeps to Limits::maxDrop, and the rest is for corrections.
 		if (!std::isfinite(now)) return request;
-		const double emf = kV * now;
-		const double held = std::clamp(request, emf - 5.0, emf + 5.0);
+		constexpr double dropLimit = 6.5;
+		const double emf = l.kV * now;
+		const double held = std::clamp(request, emf - dropLimit, emf + dropLimit);
 		if (held != request) clipped = true;
 		return held;
 	};
 	const double width = d.trackWidth * M_PER_IN;
-	const double beta = std::isfinite(b) ? b : (std::isfinite(gain) ? gain : bBar) / (width * width);
-	const double damp = std::isfinite(damping) ? damping : zeta;
-	const double lead = limits().maxLead;
-	// Feed forward one control cycle of wheel speed and eight of turn rate.
-	// The chassis starts rotating later than the wheels start moving. Keep the
-	// position and heading errors referenced to the current point in the plan.
-	constexpr double SPEED_LEAD = 0.010, TURN_LEAD = 0.080;
-	constexpr double SLIP_HORIZON = 0.40, YAW_HORIZON = 0.040;
-	double lateral = 0, spin = 0;
+	auto given = [](double motion, double all, double usual) {
+		return std::isfinite(motion) ? motion : std::isfinite(all) ? all : usual;
+	};
+	const double beta = std::isfinite(b) ? b : given(gain, bBar, 2.0) / (width * width);
+	const double damp = given(damping, zeta, 0.7);
+	// Feed forward one control cycle of wheel speed. Keep the position error
+	// referenced to the current point in the plan.
+	constexpr double SPEED_LEAD = 0.010, YAW_HORIZON = 0.040;
+	// In a bend, omni wheels slide before the robot follows its nose round, so it has to face the way
+	// the path goes a moment later. How much later is its sideways speed over its speed times its
+	// turning, which its odometry has: measured in hard bends (in gentle ones it hardly slides), and
+	// kept for the motions after this one. Odometry that can't see a slide measures none, which is
+	// right for it: by its account the robot goes where it points.
+	constexpr double MOST_SLIDE = 0.12, LEARNING = 0.25;  // s
+	double slide;
+	{
+		std::lock_guard<pros::Mutex> lock(history->mutex);
+		history->count++;
+		slide = history->slide;
+	}
+	// Drift that the bend doesn't account for is a push, met before it has moved the robot far
+	constexpr double PUSH_HORIZON = 0.40, UNSURE = 8;  // s, in/s
+	double forward = 0, lateral = 0, spin = 0;  // in/s, in/s, rad/s, in the robot's frame
 	const State& goal = plan.back();
+	const double facing = standard(params.heading);  // the way it has to face at the end, or NaN
+	const bool faces = std::isfinite(facing);
+	bool aiming = false, reverse = false;  // on its way to a point beside it, and in which gear
 	MotionResult result;
 	Window small, large, blocked;
 	Travel speed;
 	const std::uint32_t start = pros::millis();
-	std::uint32_t previous = start, settlingAt = 0;
+	std::uint32_t previous = start, restBy = 0;
 	bool atEnd = false, stalled = false;
 	double t = 0, rate = 1, demand = 0;
 	lemlib::Pose last = chassis.getPose(true, true);
@@ -252,16 +304,19 @@ MotionResult Motions::follow(const Trajectory& plan, int timeout, bool settling,
 		const std::uint32_t ms = pros::millis() - start;
 		const auto pose = chassis.getPose(true, true);
 		const double delta = pose.distance(last);
-		// Estimate lateral slip in the robot frame, independently of its yaw.
-		// A short low-pass filter smooths the odometry updates.
+		// How it moves, in its own frame. A short low-pass filter smooths the
+		// odometry updates.
 		const double dt = (ms - result.durationMs) * 0.001;
 		if (dt > 0) {
 			const double dh = std::remainder(pose.theta - last.theta, 2 * PI);
-			const double mid = last.theta + dh / 2;
-			const double sideways = (pose.y - last.y) * std::cos(mid) - (pose.x - last.x) * std::sin(mid);
+			const double mid = last.theta + dh / 2, dx = pose.x - last.x, dy = pose.y - last.y;
 			const double weight = 1 - std::exp(-dt / 0.030);
-			lateral += weight * (sideways / dt - lateral);
+			forward += weight * ((dx * std::cos(mid) + dy * std::sin(mid)) / dt - forward);
+			lateral += weight * ((dy * std::cos(mid) - dx * std::sin(mid)) / dt - lateral);
 			spin += weight * (dh / dt - spin);
+			const double bend = forward * spin;  // (a slide is out of it: a drift inwards is a push)
+			if (tracking && std::fabs(bend) > 0.7 * l.maxLateralAccel && bend * lateral <= 0)
+				slide += (1 - std::exp(-dt / LEARNING)) * (std::min(-lateral / bend, MOST_SLIDE) - slide);
 		}
 		last = pose;
 		travelled += delta;
@@ -280,8 +335,7 @@ MotionResult Motions::follow(const Trajectory& plan, int timeout, bool settling,
 		if (scale && result.errorIn > params.largeTolerance) atEnd = false;
 		const bool slow = ms >= 30 && result.exitSpeedInS < params.stopSpeed;
 		stalled = blocked.held(slow && std::fabs(demand) > 10, ms, 150);
-		if (ms >= static_cast<std::uint32_t>(std::max(0, timeout)) ||
-		    (atEnd && ms - settlingAt >= params.timeoutMs)) {
+		if (ms >= static_cast<std::uint32_t>(std::max(0, timeout)) || (atEnd && ms >= restBy)) {
 			result.status = stalled ? MotionStatus::STALLED : MotionStatus::TIMEOUT;
 			break;
 		}
@@ -291,16 +345,18 @@ MotionResult Motions::follow(const Trajectory& plan, int timeout, bool settling,
 				result.status = MotionStatus::PASSED;
 				break;
 			}
-			if (!atEnd && (!scale || result.errorIn <= params.tolerance)) {
-				atEnd = true;
-				settlingAt = ms;
-			}
 			const bool close = result.errorIn <= params.tolerance;
+			if (!atEnd && (!scale || close)) {
+				atEnd = true;
+				restBy = ms + params.timeoutMs;
+			}
+			const double turn = faces ? std::remainder(facing - pose.theta, 2 * PI) : 0;
+			const bool faced = std::fabs(turn) <= radians(params.headingTolerance);
 			// A sideways correction can rotate in place for longer than the
 			// large window. Don't count the turn itself as a stop.
 			const bool quiet = std::fabs(spin) < radians(10);
-			const bool precise = small.held(slow && close, ms, params.smallMs);
-			const bool near = large.held(slow && quiet && result.errorIn < params.largeTolerance,
+			const bool precise = small.held(slow && close && faced, ms, params.smallMs);
+			const bool near = large.held(slow && quiet && faced && result.errorIn < params.largeTolerance,
 			                             ms, params.largeMs);
 			// Allow for a small difference between the filtered tracking
 			// wheel estimate and chassis speed on the last tick.
@@ -308,21 +364,43 @@ MotionResult Motions::follow(const Trajectory& plan, int timeout, bool settling,
 				result.status = MotionStatus::SETTLED;
 				break;
 			}
-			if (!close || (tracking && result.errorIn > params.tolerance * 0.3)) {
-				// Face the point in the nearer gear. At large angles remove the
+			// Is the point beside the line it has to end along? Then it has to turn, go there and
+			// turn back: worth it for a miss that's clear of the tolerance. (With no way to face,
+			// any miss is one.)
+			const double yawLimit = tracking ? 3.5 : 5.0;
+			const double beside = faces ? std::fabs(gy * std::cos(facing) - gx * std::sin(facing)) : result.errorIn;
+			const double bearing0 = std::remainder(std::atan2(gy, gx) - pose.theta, 2 * PI);
+			// How far it would turn in all to go there in a gear, and then face the way it has to
+			auto turning = [&](bool back) {
+				const double first = std::remainder(bearing0 + (back ? PI : 0), 2 * PI);
+				return std::fabs(first) + (faces ? std::fabs(std::remainder(turn - first, 2 * PI)) : 0);
+			};
+			if (!aiming && beside > (faces ? 1.5 : 1) * params.tolerance) {
+				aiming = true;
+				reverse = turning(true) < turning(false);
+			} else if (aiming && (faces ? result.errorIn < 0.6 * params.tolerance || (close && slow) : close)) {
+				aiming = false;  // there: it has yet to turn back
+				restBy = ms + params.timeoutMs + static_cast<std::uint32_t>(std::fabs(turn) / yawLimit * 1000);
+			}
+			const double along = gx * std::cos(pose.theta) + gy * std::sin(pose.theta);
+			if (aiming) {
+				// Face the point in the gear that turns it least. At large angles remove the
 				// sideways error by turning first, never by projecting it away.
-				double bearing = std::remainder(std::atan2(gy, gx) - pose.theta, 2 * PI);
-				const bool reverse = std::fabs(bearing) > PI / 2;
-				if (reverse) bearing -= std::copysign(PI, bearing);
-				// Inside tolerance, trim remaining along-track error without
-				// turning in place for a fraction of an inch.
-				const double yawLimit = tracking ? 3.5 : 5.0;
+				if (turning(!reverse) + 0.35 < turning(reverse)) reverse = !reverse;
+				const double bearing = std::remainder(bearing0 + (reverse ? PI : 0), 2 * PI);
 				if (!close) w = std::clamp(9 * bearing - 0.2 * spin, -yawLimit, yawLimit);
 				// Taper smoothly to zero at 30 degrees. A full-speed step at that
 				// boundary can carry the chassis across the target before it turns.
-				if (close) v = 9 * (gx * std::cos(pose.theta) + gy * std::sin(pose.theta));
+				if (close) v = 9 * along;
 				else if (std::fabs(bearing) <= PI / 6)
 					v = (reverse ? -1 : 1) * std::min(24.0, 9 * result.errorIn) * std::cos(3 * bearing);
+			} else if (faces) {
+				// Turn the way it has to face, and take up what's left along that line
+				// (inside tolerance too, while it comes to rest).
+				if (std::fabs(turn) > radians(params.headingTolerance) / 2)
+					w = std::clamp(12 * turn - 0.2 * spin, -yawLimit, yawLimit);
+				if (std::fabs(turn) <= PI / 6 && result.errorIn > 0.3 * params.tolerance)
+					v = std::clamp(9 * along, -24.0, 24.0) * std::cos(3 * turn);
 			}
 		} else {
 			const State want = sample(plan, t);
@@ -334,24 +412,33 @@ MotionResult Motions::follow(const Trajectory& plan, int timeout, bool settling,
 			const double lag = (dx * std::cos(want.heading) + dy * std::sin(want.heading)) *
 			                   (want.v < 0 ? -1 : 1);
 			result.maxLagIn = std::max(result.maxLagIn, lag);
-			rate = !scale ? 1 : stalled ? 0 : std::clamp(1 - (lag - lead) / 4, 0.0, 1.0);
+			rate = !scale ? 1 : stalled ? 0 : std::clamp(1 - (lag - l.maxLead) / 4, 0.0, 1.0);
 			// Slow the reference clock, keeping drive authority to catch up even at zero rate.
 			const double c = std::cos(pose.theta), s = std::sin(pose.theta);
+			const State led = sample(plan, t + std::min(slide, 0.5 * t));  // (at rest it doesn't slide yet)
 			const double ex = (c * dx + s * dy) * M_PER_IN, ey = (-s * dx + c * dy) * M_PER_IN;
-			const double eh = std::remainder(want.heading - pose.theta, 2 * PI);
+			const double eh = std::remainder(led.heading - pose.theta, 2 * PI);
 			const double vd = sample(plan, t + SPEED_LEAD).v * M_PER_IN, wd = want.omega;
-			const double lateralError = ey - lateral * M_PER_IN * SLIP_HORIZON;
+			double push = lateral + slide * forward * spin;
+			const bool inwards = lateral * want.v * want.omega > 0;  // no bend slides it that way
+			push = std::copysign(std::max(0.0, std::fabs(push) - (inwards ? 0 : UNSURE)), push);
+			const double lateralError = ey - push * M_PER_IN * PUSH_HORIZON;
 			const double headingError = eh - (spin - wd) * YAW_HORIZON;
-			const double yaw = sample(plan, t + TURN_LEAD).omega;
-			if (ltv && tracking) {
-				const auto& u = table[std::min(table.size() - 2, static_cast<std::size_t>(t * 100))];
-				v = (vd * std::cos(eh) + u.vx * ex + u.vy * lateralError + u.vh * headingError) / M_PER_IN;
-				w = yaw + u.wx * ex + u.wy * lateralError + u.wh * headingError;
-			} else {
+			if (ramsete) {
 				const double k = 2 * damp * std::sqrt(wd * wd + beta * vd * vd);
 				const double sinc = std::fabs(eh) > 1e-6 ? std::sin(eh) / eh : 1.0;
 				v = (vd * std::cos(eh) + k * ex) / M_PER_IN;
-				w = yaw + k * headingError + beta * vd * sinc * lateralError;
+				w = led.omega + k * headingError + beta * vd * sinc * lateralError;
+			} else {
+				// The regulator is worked out for small errors. Thrown far off its path, the robot
+				// would turn right round, or stop where its terms cancel: it comes back to the path
+				// at most so steeply, and the rest is held to what the regulator is good for.
+				constexpr double STEEPEST = 1.2, FAR = 0.3;  // rad, m
+				const auto& u = table[std::min(table.size() - 2, static_cast<std::size_t>(t / step))];
+				const double back = STEEPEST * std::tanh(u.wy * lateralError / (u.wh * STEEPEST));
+				v = (vd * std::cos(eh) + u.vx * ex + u.vy * std::clamp(lateralError, -FAR, FAR) +
+				     u.vh * std::clamp(headingError, -1.0, 1.0)) / M_PER_IN;
+				w = led.omega + u.wx * std::clamp(ex, -FAR, FAR) + u.wh * (headingError + back);
 			}
 			a = want.a;
 			alpha = want.alpha;
@@ -377,6 +464,10 @@ MotionResult Motions::follow(const Trajectory& plan, int timeout, bool settling,
 		d.leftMotors->move_voltage(static_cast<std::int32_t>(std::lround(left * 1000)));
 		d.rightMotors->move_voltage(static_cast<std::int32_t>(std::lround(right * 1000)));
 		pros::Task::delay_until(&previous, 10);
+	}
+	{
+		std::lock_guard<pros::Mutex> lock(history->mutex);
+		history->slide = slide;
 	}
 	return finish(result, passing);
 }

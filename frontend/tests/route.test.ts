@@ -1,7 +1,8 @@
 import { describe as group, expect, it } from "vitest";
 import type { RouteData, RouteFunctionInfo, RouteStepData } from "../src/protocol";
 import type { RouteDriveInfo } from "../src/protocol";
-import { bearing, describe, dropEdit, infoOf, motionInfo, motionsOf, newRoutePath, newStep, numbersText, optionDefault, pathLength, plan, pointsOf, relativePath, rotateAbout, routeFileName, stepValue, timeoutFor, turnAmount, withDrag, wrap360 } from "../src/route";
+import { bearing, describe, dropEdit, infoOf, mergedPoints, motionInfo, motionsOf, newRoutePath, newStep, numbersText, optionDefault, pathLength, plan, planAdvice, pointsOf, relativePath, rotateAbout, routeFileName, shortTimeout, stepValue, timeoutFor, turnAmount, withDrag, wrap360, tracker } from "../src/route";
+import { MERGE, MERGE_START } from "../src/trajectory";
 
 function step(kind: string, target: number[], extra: Partial<RouteStepData> = {}): RouteStepData {
   return { kind, target, timeout: 1000, side: null, options: {}, function: null, args: {}, label: kind, ...extra };
@@ -158,7 +159,7 @@ group("a route's files", () => {
 const DRIVE: RouteDriveInfo = { kS: 0.8, kV: 0.14, kA: 0.017, kT: 1.1, kP: 0.56, max_velocity: 64, max_accel: 220, max_lateral_accel: 13, top_speed: 80 };
 
 group("vexsim's own motions", () => {
-  it("plans an arc and a RAMSETE path, with their speeds, from where the robot is", () => {
+  it("plans an arc and a smooth path, with their speeds, from where the robot is", () => {
     const planned = plan(
       route([0, 0, 0], [
         step("move_arc", [18, 90]), // facing +y: a quarter circle to the right
@@ -201,7 +202,12 @@ group("vexsim's own motions", () => {
     const dragged = { grip: { kind: "waypoint" as const, index: 0, point: 1 }, value: [50, 6] };
     expect(withDrag(r, dragged).steps[0].target).toEqual([24, 24, 50, 6]);
     expect(dropEdit(r, dragged)).toEqual({ op: "set", location: "steps[0].ramsete[1]", value: [50, 6] });
-    expect(describe(path)).toBe("RAMSETE path through (24, 24), (48, 0) · max 40 in/s · waits");
+    expect(describe(path)).toBe("Smooth path through (24, 24), (48, 0) · max 40 in/s · waits");
+    // LTV follows it, unless RAMSETE is asked for or given a gain
+    const by = (options: RouteStepData["options"]): RouteStepData => ({ ...path, options });
+    const given: RouteStepData["options"][] = [{}, { ltv: true }, { ltv: false }, { b_bar: 4 }, { zeta: 1 }];
+    expect(given.map((o) => tracker(by(o)))).toEqual(["ltv", "ltv", "ramsete", "ramsete", "ramsete"]);
+    expect(describe(by({ b_bar: 4 }))).toContain("RAMSETE · b̄ 4");
     expect(describe(step("move_arc", [18, -45]))).toBe("Arc 45° counter-clockwise, radius 18 in · async");
   });
 
@@ -218,6 +224,49 @@ group("vexsim's own motions", () => {
     const path = newStep("ramsete", [0, 0, 90], undefined, undefined, DRIVE, 10); // facing +x: off to its right, -y
     expect(path.target).toEqual([24, -12, 48, -24]);
     expect(newStep("ramsete", [0, 0, 0], undefined, [12, 36], DRIVE, 10).target).toEqual([12, 36]); // a click on the field
+  });
+
+  // In the words of vexsim route check (tests/test_routes.py holds them to the same)
+  it("says when a timeout ends before the motion has settled, and what would do", () => {
+    const arc = (timeout: number, options = {}) => step("move_arc", [18, 90], { timeout, options });
+    const settling = "the plan takes 1.93 s, and settling up to 0.75 s more, so the step can end as a TIMEOUT though the robot got there: 3200 ms would do";
+    expect(shortTimeout(arc(2500), 1.93)).toBe(settling); // what the maker gave it once: its plan and half a second
+    expect(shortTimeout(arc(1500), 1.93)).toBe("the plan takes 1.93 s, so this stops the robot before it's there: 3200 ms would do");
+    expect([arc(2680), arc(3200)].map((s) => shortTimeout(s, 1.93))).toEqual([null, null]);
+    // one that doesn't settle ends with its plan
+    expect(shortTimeout(arc(2000, { settle: false }), 1.93)).toBeNull();
+    expect(shortTimeout(arc(2000, { end_velocity: 10 }), 1.93)).toBeNull();
+  });
+
+  it("says which of a path's points are planned as one, or left out where the robot is", () => {
+    expect([MERGE, MERGE_START]).toEqual([0.5, 1.5]);
+    const merged = (points: [number, number][], from: number[] | null = null) => [...mergedPoints(points, from)];
+    expect(merged([[0, 10], [0, 10.3], [0, 20], [10, 20], [10, 20.4]])).toEqual([
+      [1, "0.3 in from point 1 (less than 0.5), so point 1 stands for both"],
+      [3, "0.4 in from point 5 (less than 0.5), so point 5 stands for both"], // (the path's last point stays)
+    ]);
+    expect(merged([[0, 10], [0, 10.5], [0, 11]])).toEqual([]);
+    expect(merged([[0, 0.1], [0, 24]], [0, 0])).toEqual([[0, "0.1 in from where the robot is then (less than 1.5), so it's left out"]]);
+    expect(merged([[0, 0.1], [0, 1.4], [0, 1.5]], [0, 0]).map(([k]) => k)).toEqual([0, 1]);
+    expect(merged([[0, 0.1]], [0, 0])).toEqual([]); // its only point
+  });
+
+  it("says them of a route's steps, by where the steps before leave the robot, or the last run did", () => {
+    const path = step("ramsete", [24, 24.5, 48, 0], { timeout: 900 });
+    const advice = (steps: RouteStepData[], ran: ([number, number, number] | null)[] = []) => {
+      const r = route([0, 0, 0], steps);
+      return planAdvice(r, plan(r, [], 10, ran, DRIVE), steps.length - 1).map((a) => a.location);
+    };
+    const there = step("move_to_point", [24, 24]);
+    expect(advice([there, path])).toEqual(["ramsete[0]", "timeout"]);
+    expect(advice([there, step("wait", [10], { timeout: null }), path])).toEqual(["ramsete[0]", "timeout"]);
+    // not where that isn't known: a motion that only passes its target, a function that doesn't say
+    expect(advice([{ ...there, options: { early_exit: 3 } }, path])).toEqual([]);
+    const mystery = step("call", [], { timeout: null, function: "mystery" });
+    expect(advice([mystery, path])).toEqual([]);
+    expect(advice([mystery, path], [[24, 24, 0], null])).toEqual(["ramsete[0]", "timeout"]); // the last run says
+    expect(advice([mystery, step("move_arc", [18, 90], { timeout: 900 })])).toEqual(["timeout"]); // as long from anywhere
+    expect(advice([there])).toEqual([]); // LemLib's own
   });
 });
 

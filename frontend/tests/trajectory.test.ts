@@ -3,7 +3,7 @@
 // expected numbers are the Python's.
 import { describe, expect, it } from "vitest";
 import type { Limits } from "../src/trajectory";
-import { planArc, planPath } from "../src/trajectory";
+import { merged, pathPoints, planArc, planPath } from "../src/trajectory";
 
 const LIMITS: Limits = { maxVelocity: 64.1, maxAccel: 221.3, maxLateralAccel: 12.9, trackWidth: 10 };
 const FIELDS = ["t", "s", "x", "y", "heading", "v", "omega", "a", "alpha"] as const;
@@ -80,21 +80,50 @@ describe("vexsim's own motions plan as the Python does", () => {
     }
   });
 
+  const DRIVE: Limits = { ...LIMITS, maxLateralAccel: 30, maxVolts: 9, kS: 0.8, kV: 0.14, kA: 0.016, kT: 0.75, startVelocity: 7, endVelocity: 9, c2: true };
+
   it("matches the voltage-limited C² Python plan at the joins and both boundaries", () => {
-    const limits = { ...LIMITS, maxLateralAccel: 30, maxVolts: 9, kS: .8, kV: .14, kA: .016, kT: .75, startVelocity: 7, endVelocity: 9, c2: true };
-    const plan = planPath(-40, -20, 0, [[-10,-20], [10,10], [40,10]], true, null, 64.1, limits);
-    expect(plan.length).toBe(324);
+    const plan = planPath(-40, -20, 0, [[-10,-20], [10,10], [40,10]], true, null, 64.1, DRIVE);
+    expect(plan.length).toBe(323);
     for (const [i, ...values] of [
-      [0, 0.0, 0.0, -40.0, -20.0, 0.0, 7.0, -0.28, 221.3, -8.580362258148],
-      [14, 0.14, 2.945024205989, -37.059975640175, -20.151134740218, -0.095406039591, 31.929219885885, -0.812815370166, 109.176544007311, 1.622119032937],
-      [90, 0.9, 27.459331570301, -12.869181242395, -21.604749858154, 0.37821635316, 19.691859401346, 1.523522318608, -9.614413269109, 0.747940312837],
-      [143, 1.43, 40.747992962941, -3.801432587734, -12.246588277651, 1.046463605099, 39.677057598994, 0.646696292297, 60.447247155943, -3.375536221666],
-      [235, 2.35, 70.776887513733, 13.216095349249, 11.737099226243, 0.349757876652, 19.891514693185, -1.508226438553, 11.985563683407, 0.892237201167],
-      [323, 3.224092902296, 97.864895177031, 40.0, 10.0, 0.0, 9.0, 0.36, 0.0, 0.449033818163]
+      [0, 0.0, 0.0, -40.0, -20.0, 0.0, 7.0, -0.215569004344, 184.078839288363, -5.446615700713],
+      [14, 0.14, 2.752469095724, -37.24996468868, -20.101942947073, -0.069034841092, 31.259622066673, -0.623523799612, 131.197359579637, 0.703630852012],
+      [90, 0.9, 28.416115116171, -11.835487381378, -20.913401488683, 0.3775223683, 19.627195126023, 1.528622715371, -17.666911773097, 1.35342497578],
+      [143, 1.43, 41.012730545862, -3.329432190365, -11.99005694849, 1.0771223031, 37.196197270127, 0.758622051204, 70.332273404842, -3.420552146167],
+      [235, 2.35, 69.568344801623, 12.275918239888, 11.078840349669, 0.341677107239, 20.070501529514, -1.494909152438, 20.068138375723, 1.483246270797],
+      [322, 3.21761061265, 97.513947854776, 40.0, 10.0, 0.0, 9.0, 0.277160148442, 0.0, 0.367306000858],
     ]) FIELDS.forEach((key, j) => expect(plan[i][key]).toBeCloseTo(values[j], 9));
     for (const { v, omega, a, alpha } of plan) {
-      for (const h of [-5, 5]) expect(.8 + .75 + .14*Math.abs(v+h*omega) + .016*Math.abs(a+h*alpha)).toBeLessThanOrEqual(9 + 1e-9);
+      for (const h of [-5, 5]) {
+        const drop = 0.8 + 0.75 + 0.016 * Math.abs(a + h * alpha); // over the motors' back EMF
+        expect(drop).toBeLessThanOrEqual(5 + 1e-9);
+        expect(drop + 0.14 * Math.abs(v + h * omega)).toBeLessThanOrEqual(9 + 1e-9);
+      }
     }
+  });
+
+  it("matches the Python through points an uneven way apart", () => {
+    const plan = planPath(0, 0, 0, [[24, 0], [26, 1], [60, 20]], true, null, 50, DRIVE);
+    expect(plan.length).toBe(184);
+    for (const [i, ...values] of [
+      [0, 0.0, 0.0, 0.0, 0.0, 0.0, 7.0, -0.231754303339, 182.066382118691, -5.78864752105],
+      [45, 0.45, 14.753538236284, 14.681583426934, -1.370878206833, -0.048127010647, 34.28488679363, 0.868998617301, -85.929692190094, 3.102223607694],
+      [91, 0.91, 26.266770872733, 25.798354598635, 0.892668255533, 0.488419327021, 28.111705647988, 0.236805452204, 82.706658777488, -21.451483274065],
+      [137, 1.37, 47.286127585953, 44.192829694559, 11.06276819258, 0.515204089895, 50.0, 0.020687670931, 0.0, -0.198876604259],
+      [183, 1.825898967881, 65.444925110368, 60.0, 20.0, 0.509592264809, 9.0, -0.009253876264, 0.0, -0.006346708979],
+    ]) FIELDS.forEach((key, j) => expect(plan[i][key]).toBeCloseTo(values[j], 9));
+  });
+
+  it("takes points that all but coincide as one, and always ends at the last", () => {
+    const near: [number, number][] = [[0.05, 0.1], [24, 12], [24.1, 12.3], [47.8, 0.2], [48, 0]];
+    expect(merged(0, 0, near)).toEqual([[24, 12], [48, 0]]);
+    expect(planPath(0, 0, 0, near, true, null, 60, LIMITS)).toEqual(planPath(0, 0, 0, [[24, 12], [48, 0]], true, null, 60, LIMITS));
+    // the last fraction of an inch isn't worth a curve
+    expect(planPath(0, 0, 0.5, [[0.1, -0.2], [0.3, 0.1]], true, null, 60, LIMITS)).toMatchObject([{ x: 0.3, y: 0.1, heading: 0.5, t: 0 }]);
+    // the path that's followed as it's drawn (FBLib's) goes through every point
+    expect(pathPoints(0, 0, 0, near, null).length).toBeGreaterThan(pathPoints(0, 0, 0, [[24, 12], [48, 0]], null).length);
+    // and however slow, a plan has no more states than a Brain can hold
+    expect(planPath(0, 0, 0, [[48, 0]], true, null, 0.02, LIMITS).length).toBeLessThanOrEqual(6002);
   });
 
   it("ends where it's going, at a standstill", () => {

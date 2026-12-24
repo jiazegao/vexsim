@@ -31,6 +31,7 @@ struct Limits {
 	double trackWidth = 12;       // in
 	double maxLead = 2;           // in, tracking clock starts slowing at this lag
 	double maxVolts = 10.5;
+	double maxDrop = 5;  // volts over the motors' back EMF: more draws too much current
 	double kS = 0, kV = 0, kA = 0, kT = 0;
 	double startVelocity = 0, endVelocity = 0;  // unsigned in/s
 	bool c2 = false;
@@ -85,6 +86,9 @@ namespace trajectory_detail {
 
 constexpr double PI = 3.14159265358979323846;
 constexpr double STEP = 0.25;  // inches between the samples a path is timed at
+constexpr double MERGE = 0.5;        // inches: a point nearer than this to the one before is the same point
+constexpr double MERGE_START = 1.5;  // ...and one nearer than this to where the robot stands: it's there
+constexpr double MOST_STATES = 6000;  // a minute's: a longer plan has them further apart
 
 /** A point of a path: how far along it (in), where, which way it goes, and how it bends
  * (radians per inch, counter-clockwise positive). */
@@ -123,24 +127,29 @@ inline Trajectory profile(const std::vector<Sample>& path, bool forwards, double
 		if (bend > 1e-9) cap = std::min(cap, std::sqrt(limits.maxLateralAccel / bend));
 		v[j] = cap;
 	}
-	const double budget = limits.maxVolts - limits.kS - limits.kT, half = limits.trackWidth / 2;
-	if (!(budget > 0)) return {};  // impossible drive model
+	const double lost = limits.kS + limits.kT, half = limits.trackWidth / 2;
+	const double budget = limits.maxVolts - lost, push = limits.maxDrop - lost;
+	if (!(budget > 0) || !(push > 0)) return {};  // no volts left to drive with
 	// Bound both wheels including the curvature derivative throughout each
 	// interval. For the faster end w and slower u, |a| = (w²-u²)/(2 ds).
+	// Two budgets: the volts a side gets, and those of them over its back EMF
+	// (kV v), which drive its current.
 	auto reach = [&](std::size_t j, double u = -1.0) {
 		const Sample &p = path[j - 1], &q = path[j];
 		double ds = q.s - p.s, cap = HUGE_VAL;
 		if (ds <= 1e-12) return u < 0 ? cap : u;
 		double g = 1 + half * std::max(std::fabs(p.curvature), std::fabs(q.curvature));
 		double a = limits.kA * half * std::fabs(q.curvature - p.curvature) / ds;
-		double b = limits.kV * g, c = budget;
+		double b = limits.kV * g, c = budget, d = push;
 		if (u >= 0) {
 			double r = limits.kA * g / (2 * ds);
 			a += r;
 			c += r * u * u;
+			d += r * u * u;
 			cap = std::sqrt(u * u + 2 * limits.maxAccel * ds);
 		}
 		if (a > 0 || b > 0) cap = std::min(cap, 2 * c / (b + std::sqrt(b * b + 4 * a * c)));
+		if (a > 0) cap = std::min(cap, std::sqrt(d / a));
 		return cap;
 	};
 	v.front() = std::min(v.front(), std::max(0.0, limits.startVelocity));
@@ -160,6 +169,7 @@ inline Trajectory profile(const std::vector<Sample>& path, bool forwards, double
 	}
 	Trajectory states;
 	const double end = t[n - 1];
+	dt = std::max(dt, end / MOST_STATES);
 	std::size_t j = 1;  // the samples j - 1 and j bracket the time
 	for (long k = 0;; k++) {
 		double time = std::min(k * dt, end);
@@ -220,15 +230,26 @@ inline Trajectory planArc(double x, double y, double heading, double radius, dou
 /** A smooth path from (x, y), facing `heading`, through `points`: it sets off the way the robot
  * faces (backwards: the way it faces away from), bends through each point (a Catmull-Rom curve's
  * tangent there), and ends facing `endHeading` (radians, the robot's), or, if that's NaN, the
- * way the last stretch goes. At most `speed` in/s. */
+ * way the last stretch goes. At most `speed` in/s.
+ *
+ * Points that all but coincide are one point (MERGE, MERGE_START): a curve between two of them would
+ * be a tight little loop, driven at a crawl. The path always ends at its last point. */
 inline Trajectory planPath(double x, double y, double heading, const std::vector<Waypoint>& points, bool forwards,
                            double endHeading, double speed, const Limits& limits, double dt = 0.01) {
 	using namespace trajectory_detail;
 	std::vector<Waypoint> q{{x, y}};
-	for (const Waypoint& p : points)
-		if (distance(q.back().x, q.back().y, p.x, p.y) > 1e-6) q.push_back(p);
+	auto apart = [&q](const Waypoint& p) { return distance(q.back().x, q.back().y, p.x, p.y); };
+	for (std::size_t i = 0; i + 1 < points.size(); i++)
+		if (apart(points[i]) >= (q.size() < 2 ? MERGE_START : MERGE)) q.push_back(points[i]);
 	const double travel = heading + (forwards ? 0 : PI);
-	if (q.size() < 2) return profile({{0, x, y, travel, 0}}, forwards, speed, limits, dt);
+	if (points.empty()) return profile({{0, x, y, travel, 0}}, forwards, speed, limits, dt);
+	const Waypoint& target = points.back();
+	while (q.size() > 1 && apart(target) < MERGE) q.pop_back();
+	if (apart(target) < MERGE) {  // nowhere to go but the last fraction of an inch: no curve for that
+		const double way = std::isnan(endHeading) ? travel : endHeading + (forwards ? 0 : PI);
+		return profile({{0, target.x, target.y, way, 0}}, forwards, speed, limits, dt);
+	}
+	q.push_back(target);
 	const std::size_t m = q.size() - 1;  // pieces, each a cubic Hermite curve
 	std::vector<Waypoint> tangent(q.size());
 	double first = distance(q[0].x, q[0].y, q[1].x, q[1].y);
@@ -242,13 +263,23 @@ inline Trajectory planPath(double x, double y, double heading, const std::vector
 		double end = endHeading + (forwards ? 0 : PI);
 		tangent[m] = {std::cos(end) * last, std::sin(end) * last};
 	}
+	std::vector<double> length(m, 1.0);  // what each piece's tangents are per: C²'s are per inch
 	if (limits.c2) {
-		// Clamped cubic spline, tridiagonal (1,4,1) solve for interior tangents.
+		// Clamped cubic spline over the straight distance between its points (over their number, a
+		// short piece between long ones would loop): a tridiagonal solve for the interior tangents.
+		for (std::size_t i = 0; i < m; ++i) length[i] = distance(q[i].x, q[i].y, q[i + 1].x, q[i + 1].y);
+		tangent[0] = {tangent[0].x / length[0], tangent[0].y / length[0]};
+		tangent[m] = {tangent[m].x / length[m - 1], tangent[m].y / length[m - 1]};
 		std::vector<double> upper(m);
 		for (std::size_t i = 1; i < m; ++i) {
-			const double r = upper[i] = 1 / (4 - upper[i - 1]);
-			tangent[i] = {(3 * (q[i + 1].x - q[i - 1].x) - tangent[i - 1].x) * r,
-			              (3 * (q[i + 1].y - q[i - 1].y) - tangent[i - 1].y) * r};
+			const double before = length[i - 1], after = length[i];
+			const double r = 1 / (2 * (before + after) - after * upper[i - 1]);
+			auto known = [&](double p, double at, double n, double last) {
+				return (3 * (after / before * (at - p) + before / after * (n - at)) - after * last) * r;
+			};
+			upper[i] = before * r;
+			tangent[i] = {known(q[i - 1].x, q[i].x, q[i + 1].x, tangent[i - 1].x),
+			              known(q[i - 1].y, q[i].y, q[i + 1].y, tangent[i - 1].y)};
 		}
 		for (std::size_t i = m - 1; i > 0; --i) {
 			tangent[i].x -= upper[i] * tangent[i + 1].x;
@@ -258,7 +289,9 @@ inline Trajectory planPath(double x, double y, double heading, const std::vector
 	std::vector<Sample> path;
 	double s = 0, previous = travel;
 	for (std::size_t i = 0; i < m; i++) {
-		const Waypoint &p0 = q[i], &p1 = q[i + 1], &m0 = tangent[i], &m1 = tangent[i + 1];
+		const Waypoint &p0 = q[i], &p1 = q[i + 1];
+		const Waypoint m0{tangent[i].x * length[i], tangent[i].y * length[i]};
+		const Waypoint m1{tangent[i + 1].x * length[i], tangent[i + 1].y * length[i]};
 		int count = std::max(4, static_cast<int>(std::ceil(distance(p0.x, p0.y, p1.x, p1.y) / STEP)));
 		for (int k = i == 0 ? 0 : 1; k <= count; k++) {
 			double u = static_cast<double>(k) / count, u2 = u * u, u3 = u2 * u;

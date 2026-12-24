@@ -6,8 +6,16 @@ import type { RouteRun, RouteStepEnd } from "./protocol";
 import type { Library } from "./route";
 import { LIBRARY_TITLE } from "./route";
 
-// How a motion's own word says it ended short of what it was asked (FBLib's)
-export const GAVE_UP: readonly string[] = ["stopped", "stalled", "timeout", "cancelled", "STALLED", "TIMEOUT", "CANCELLED"];
+// How a motion's own word says it ended short of what it was asked (FBLib's, and vexsim's own)
+export const GAVE_UP: readonly string[] = ["stopped", "stalled", "timeout", "cancelled", "STALLED", "TIMEOUT", "CANCELLED", "IMPOSSIBLE"];
+
+// What a motion's own word doesn't say by itself (vexsim/runtime/motions.py's SAYS)
+const SAYS: Record<string, string> = { IMPOSSIBLE: "its voltage limit leaves nothing to drive with" };
+
+/** A motion's own word for how it ended, with what it means where that isn't plain. */
+export function resultText(result: string): string {
+  return SAYS[result] ? `${result}: ${SAYS[result]}` : result;
+}
 
 /** A step of the run, as its row shows it. */
 export interface RunRow {
@@ -34,7 +42,7 @@ export function poseText(pose: readonly number[] | null | undefined): string {
 function howItEnded(step: RouteStepEnd): string {
   if (step.ended_s === null) return step.started_s === null ? "didn't start" : "didn't end";
   if (step.timed_out) return "used up its timeout";
-  return step.result || "done";
+  return resultText(step.result || "done");
 }
 
 /** Each step of a route's run, as its row in the maker's table. */

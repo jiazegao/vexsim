@@ -58,6 +58,8 @@ def test_voltage_budget_both_wheels(c2, forwards):
                     + sign * drive.kT * ff.turning(s.omega)
                 )
                 assert abs(volts) <= limits.max_volts + 1e-9
+                # ...and no more of them over the motors' back EMF than the tracker lets them have
+                assert abs(volts - drive.kV * v) <= limits.max_drop + 1e-9
     # Check the angular derivative independently, away from the interval edges.
     assert any(abs(s.alpha - s.omega * s.a / s.v) > 0.1 for s in path if abs(s.v) > 1)
     assert plan_arc(0, 0, 0, 1, 0.01, True, 50, Limits())[-1].t > 0

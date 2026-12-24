@@ -9,9 +9,9 @@ import { saveFile } from "../host";
 import { isActive, useJob } from "../jobs";
 import type { FblibApiInfo, NotRouteFunctionInfo, RouteCheck, RouteDriveInfo, RouteEdit, RouteFile, RouteFunctionInfo, RouteParamInfo, RouteRun, RoutesExport, RouteStepData, TextSpan, WorkspaceInfo } from "../protocol";
 import type { Dragged, LemPose, Library, Motion, Planned, Point, StepValue } from "../route";
-import { ahead, bearing, copiedSteps, copySteps, describe, dropEdit, infoOf, isOwn, LIBRARY_TITLE, motionInfo, newStep, optionDefault, plan, pointsOf, relativePath, stepValue, withDrag } from "../route";
+import { ahead, bearing, copiedSteps, copySteps, describe, dropEdit, enoughMs, infoOf, isOwn, LIBRARY_TITLE, motionInfo, newStep, optionDefault, plan, planAdvice, pointsOf, relativePath, settles, stepValue, tracker, withDrag } from "../route";
 import { callDropEdits, callTargets, drawnAs, drawnRoute, motionOf, motionsOf, motionTitle, newRoutineStep, routineDropEdit, routineKey, routineStepOptions, routineStepValue, splitKey, withCallDrag } from "../routine";
-import { GAVE_UP, planText, runFileName, runJson, runRows, runSummary } from "../routerun";
+import { GAVE_UP, planText, resultText, runFileName, runJson, runRows, runSummary } from "../routerun";
 import type { Noise } from "../runform";
 import { NOISE } from "../runform";
 import { useScrollFocus } from "../scrollfocus";
@@ -175,17 +175,29 @@ export function RouteEditor(props: {
       clearTimeout(timer);
     };
   }, [file, filePath, text, checked, take]);
+  /** The text checked again as it is: for a change to what it's checked against. */
+  const recheck = useCallback(() => {
+    const forText = textRef.current;
+    api
+      .checkRoute(filePath, forText, routineRef.current)
+      .then((result) => textRef.current === forText && take(forText, result))
+      .catch(() => {});
+  }, [filePath, take]);
+  // and when its tab is come back to: its project may have changed meanwhile (its headers, or
+  // its motion library, by an export from another page)
+  const shownBefore = useRef(props.active);
+  useEffect(() => {
+    if (props.active && !shownBefore.current && fileRef.current) recheck();
+    shownBefore.current = props.active;
+  }, [props.active, recheck]);
   // a routine is drawn with the run bar's robot and field: checked again when they change
   const placed = `${runRobot}|${runField}`;
   const placedRef = useRef(placed);
   useEffect(() => {
     if (!isRoutine || !file || placedRef.current === placed) return;
     placedRef.current = placed;
-    api
-      .checkRoute(filePath, textRef.current, routineRef.current)
-      .then((result) => take(textRef.current, result))
-      .catch(() => {});
-  }, [isRoutine, file, placed, filePath, take]);
+    recheck();
+  }, [isRoutine, file, placed, recheck]);
 
   const dirty = saved !== null && text !== saved.text;
   const { onDirty } = props;
@@ -537,6 +549,7 @@ export function RouteEditor(props: {
     setExporting(false);
     setNotice({ bad: false, text: exportedText(done) });
     props.onSaved(path); // the routine list picks them up
+    if (done.library?.updated) recheck(); // (it may have what the route needs now)
   };
   const mirror = async (axis: "x" | "y") => {
     try {
@@ -621,6 +634,15 @@ export function RouteEditor(props: {
   const robots = props.workspace?.items.filter((i) => i.kind === "robot") ?? [];
   const fields = props.workspace?.items.filter((i) => i.kind === "field") ?? [];
   const stepIssues = (index: number) => issues.filter((i) => i.location === `steps[${index}]` || i.location.startsWith(`steps[${index}].`));
+  /** What the plan says of a step beside its check's issues, which say the same where the check
+   * knows where the robot is. (A project with a copy of the motion library that isn't this
+   * vexsim's drives as that copy plans: only the check can say.) */
+  const stepAdvice = (index: number) =>
+    !drawn || isRoutine || shown?.own_library
+      ? []
+      : planAdvice(drawn, planned, index)
+          .map((a) => ({ severity: "warning", location: `steps[${index}].${a.location}`, message: a.message }))
+          .filter((a) => !issues.some((issue) => issue.location === a.location));
   /** The simulated run as `vexsim route run --json` prints it: copied, or saved as a file. */
   const copyRun = async (ran: RouteRun) => {
     try {
@@ -748,7 +770,7 @@ export function RouteEditor(props: {
                     {steps.map((step, i) => {
                       const end = simulated?.steps[i];
                       const off = end?.pose && planned[i] ? Math.hypot(end.pose[0] - planned[i].pose[0], end.pose[1] - planned[i].pose[1]) : null;
-                      const found = stepIssues(i);
+                      const found = [...stepIssues(i), ...stepAdvice(i)];
                       const level = found.some((x) => x.severity === "error") ? " error" : found.length || marks[i]?.length ? " warning" : "";
                       return (
                         <li
@@ -775,7 +797,7 @@ export function RouteEditor(props: {
                               {end?.ended_s != null ? ` ${end.ended_s.toFixed(2)} s` : ""}
                               {off != null ? ` · ${off.toFixed(1)} in off` : ""}
                               {end?.timed_out ? <span className="bad" title="It used up its timeout"> ⏱ TIMEOUT</span> : null}
-                              {end?.result && !end.timed_out && end.result !== "settled" ? <span className={GAVE_UP.includes(end.result) ? "bad" : "muted"} title={`How ${LIBRARY_TITLE[library]} says its motion ended`}> {end.result}</span> : null}
+                              {end?.result && !end.timed_out && end.result !== "settled" ? <span className={GAVE_UP.includes(end.result) ? "bad" : "muted"} title={`How ${LIBRARY_TITLE[library]} says its motion ended`}> {resultText(end.result)}</span> : null}
                               {end?.ended_s == null && planned[i]?.seconds != null ? <span className="muted" title="How long its plan takes"> {planned[i].seconds!.toFixed(2)} s planned</span> : null}
                               {planned[i]?.own && planned[i].result && GAVE_UP.includes(planned[i].result!) ? <span className="bad" title={`${LIBRARY_TITLE[library]}'s own dry run of this step ends ${planned[i].result}, on an ideal drive: it doesn't reach its target as it is`}> plan: {planned[i].result}</span> : null}
                             </span>
@@ -802,6 +824,7 @@ export function RouteEditor(props: {
                               from={before(i)}
                               planned={planned[i]}
                               drive={drive}
+                              settles={shown?.own_library ? null : settles(step)}
                               onSet={(key, value) => set(`steps[${i}].${key}`, value)}
                               onAdd={(key, value) => change([{ op: "add", location: `steps[${i}].${key}`, value }]).catch(() => {})}
                               onTakeOut={(key) => change([{ op: "remove", location: `steps[${i}].${key}` }]).catch(() => {})}
@@ -1156,9 +1179,9 @@ function CantBeSteps(props: { others: readonly NotRouteFunctionInfo[] }) {
   );
 }
 
-/** The model of the drive its arcs and RAMSETE paths drive with: each number the route's
+/** The model of the drive its arcs and smooth paths drive with: each number the route's
  * drive: section gives, or (empty) vexsim's. */
-/** The drive model its arcs and RAMSETE paths drive with (`drive:`): its own numbers, vexsim's
+/** The drive model its arcs and smooth paths drive with (`drive:`): its own numbers, vexsim's
  * (`drive`, from the robot) for the rest. Offered wherever they'd drive with it (a
  * differential drive or an H-drive), before the first arc too; and wherever `drive:` is
  * written, to change or take out. */
@@ -1172,15 +1195,15 @@ function DriveModel(props: {
 }) {
   const given = Object.keys(props.route).length;
   const said = !props.drive
-    ? "unused: vexsim's arcs and RAMSETE paths drive a differential drive or an H-drive's sides, and this robot has neither"
+    ? "unused: vexsim's arcs and smooth paths drive a differential drive or an H-drive's sides, and this robot has neither"
     : given
       ? "its own numbers, and vexsim's for the rest"
       : props.used
         ? "vexsim's, from the robot"
-        : "vexsim's, from the robot (for an arc or a RAMSETE path, when it has one)";
+        : "vexsim's, from the robot (for an arc or a smooth path, when it has one)";
   return (
     <details className="route-drive" open={given > 0 || (props.written && !props.drive)} data-testid="route-drive">
-      <summary className="small">Drive model for its arcs and RAMSETE paths: {said}</summary>
+      <summary className="small">Drive model for its arcs and smooth paths: {said}</summary>
       {DRIVE_FIELDS.map(([key, label, unit]) => (
         <Row key={key} label={label} unit={unit}>
           <NumberBox
@@ -1313,6 +1336,7 @@ function StepForm(props: {
   from: LemPose; // where the robot is before it, as planned
   planned: Planned | undefined;
   drive: RouteDriveInfo | null; // what vexsim's own motions drive with
+  settles: boolean | null; // whether one of vexsim's own settles after its plan (null: as the project's copy of them does)
   onSet: (key: string, value: unknown) => void;
   onAdd: (key: string, value: unknown) => void; // to the end of the list there
   onTakeOut: (key: string) => void; // a list's item
@@ -1376,7 +1400,8 @@ function StepForm(props: {
       return [Math.round(((before[0] + points[k][0]) / 2) * 10) / 10, Math.round(((before[1] + points[k][1]) / 2) * 10) / 10];
     };
     const seconds = props.planned?.seconds;
-    const short = seconds != null && step.timeout != null && step.timeout < seconds * 1000;
+    const short = !props.settles && seconds != null && step.timeout != null && step.timeout < seconds * 1000; // (one that settles has a warning)
+    const after = props.settles ? ", then it settles on its target, for up to 0.75 s." : props.settles === null ? "." : ", and it's over when the plan is.";
     body = (
       <>
         {info.target === "arc" && (
@@ -1444,8 +1469,8 @@ function StepForm(props: {
           <NumberBox value={step.timeout} label="Timeout (ms)" whole onCommit={(v) => v !== null && props.onSet("timeout", v)} testid={id("timeout")} />
         </Row>
         {info.options.map((key) => {
-          if (key === "c2" || key === "ltv") {
-            const label = key === "c2" ? "Continuous curvature (C²)" : "Use LTV tracker";
+          if (key === "c2") {
+            const label = "Continuous curvature (C²)";
             return (
               <Row key={key} label={label}>
                 <input type="checkbox" checked={option(key) === true} aria-label={label} data-testid={id(key)}
@@ -1453,6 +1478,18 @@ function StepForm(props: {
               </Row>
             );
           }
+          if (key === "ltv")
+            return (
+              <Row label="Tracker" key={key}>
+                <select value={tracker(step)} data-testid={id(key)} aria-label="Tracker"
+                  title="What keeps the robot on its plan. LTV's gains are worked out for each plan. RAMSETE's are two numbers of your own."
+                  onChange={(e) => (e.target.value === "ramsete" ? props.onSet("ltv", false) : ["ltv", "b_bar", "zeta"].forEach((k) => option(k) !== undefined && props.onUnset(k)))}>
+                  <option value="ltv">LTV</option>
+                  <option value="ramsete">RAMSETE</option>
+                </select>
+              </Row>
+            );
+          if ((key === "b_bar" || key === "zeta") && info.own && tracker(step) !== "ramsete") return null; // (RAMSETE's gains)
           if (key === "time_scaling" || key === "settle") {
             const label = key === "settle" ? "Settle at target" : "Slow plan when behind";
             return (
@@ -1505,7 +1542,7 @@ function StepForm(props: {
         {seconds != null && !props.planned?.own && (
           <p className={`small ${short ? "bad" : "muted"}`} data-testid={id("plan")}>
             Its plan takes {seconds.toFixed(2)} s
-            {short ? `: more than its timeout, which would stop it short (make the timeout ${Math.ceil((seconds + 0.5) * 10) * 100} ms or more)` : ", and it's over when the plan is."}
+            {short ? `: more than its timeout, which stops it short (${enoughMs(seconds, false)} ms would do).` : after}
           </p>
         )}
         {props.planned?.own && (

@@ -15,6 +15,9 @@ from dataclasses import dataclass
 
 PI = 3.14159265358979323846
 STEP = 0.25  # inches between the samples a path is timed at
+MERGE = 0.5  # inches: a point nearer than this to the one before is the same point
+MERGE_START = 1.5  # ...and one nearer than this to where the robot stands: it's there
+MOST_STATES = 6000  # a minute's: a longer plan has them further apart
 
 
 @dataclass(frozen=True)
@@ -37,7 +40,9 @@ class State:
 class Limits:
     """The fastest either side's wheels may go (in/s), how fast the robot may speed up and
     slow down along its way (in/s^2), how hard it may turn at speed (speed squared times
-    curvature, in/s^2), and how far apart its wheels are (in)."""
+    curvature, in/s^2), and how far apart its wheels are (in). With a drive model, the volts a
+    side may get, and those of them that may be over its motors' back EMF (they drive its
+    current)."""
 
     max_velocity: float = 60.0
     max_accel: float = 120.0
@@ -51,6 +56,7 @@ class Limits:
     start_velocity: float = 0.0
     end_velocity: float = 0.0
     c2: bool = False
+    max_drop: float = 5.0
 
 
 @dataclass(frozen=True)
@@ -90,8 +96,9 @@ def _profile(
         if bend > 1e-9:
             cap = min(cap, math.sqrt(limits.max_lateral_accel / bend))
         v[j] = cap
-    budget = limits.max_volts - limits.kS - limits.kT
-    if budget <= 0:
+    lost = limits.kS + limits.kT
+    budget, push = limits.max_volts - lost, limits.max_drop - lost
+    if budget <= 0 or push <= 0:
         raise ValueError("max_volts must exceed kS + kT")
     half = limits.track_width / 2
 
@@ -105,16 +112,19 @@ def _profile(
         g = 1 + half * max(abs(left.curvature), abs(right.curvature))
         a = limits.kA * half * abs(right.curvature - left.curvature) / ds
         b = limits.kV * g
-        c = budget
+        c, d = budget, push
         cap = math.inf
         if u is not None:
-            # |a| = (w² - u²)/(2 ds). Solve A w² + B w <= C.
+            # |a| = (w² - u²)/(2 ds). Solve A w² + B w <= C, and A w² <= D over the back EMF.
             q = limits.kA * g / (2 * ds)
             a += q
             c += q * u * u
+            d += q * u * u
             cap = math.sqrt(u * u + 2 * limits.max_accel * ds)
         if a > 0 or b > 0:
             cap = min(cap, 2 * c / (b + math.sqrt(b * b + 4 * a * c)))
+        if a > 0:
+            cap = min(cap, math.sqrt(d / a))
         return cap
 
     v[0] = min(v[0], max(0.0, limits.start_velocity))
@@ -135,6 +145,7 @@ def _profile(
         accel[j] = (v[j] * v[j] - v[j - 1] * v[j - 1]) / (2 * ds) if ds > 1e-12 else 0.0
     states: list[State] = []
     end = t[n - 1]
+    dt = max(dt, end / MOST_STATES)
     j = 1
     k = 0
     while True:
@@ -215,9 +226,38 @@ def plan_path(
     """A smooth path from (x, y), facing ``heading``, through ``points``: it sets off the way
     the robot faces (backwards: the way it faces away from), bends through each point as a
     Catmull-Rom curve does, and ends facing ``end_heading`` (the robot's, radians) or, if
-    None, the way the last stretch goes. At most ``speed`` in/s."""
-    path = _path(x, y, heading, points, forwards, end_heading, limits.c2)
+    None, the way the last stretch goes. At most ``speed`` in/s.
+
+    Points that all but coincide are one point (``merged``): a curve between two of them would be
+    a tight little loop, driven at a crawl. The path always ends at its last point."""
+    kept = merged(x, y, points)
+    if points and not kept:  # nowhere to go but the last fraction of an inch: no curve for that
+        tx, ty = points[-1]
+        way = heading if end_heading is None else end_heading
+        return [State(x=float(tx), y=float(ty), heading=way)]
+    path = _path(x, y, heading, kept, forwards, end_heading, limits.c2)
     return _profile(path, forwards, speed, limits, dt)
+
+
+def merged(x: float, y: float, points: Sequence[tuple[float, float]]) -> list[tuple[float, float]]:
+    """The points a path from (x, y) goes through: those of ``points`` that aren't as good as at
+    the one before (``MERGE``) or, at the start, where the robot stands already
+    (``MERGE_START``). Its last point always counts: the ones just before it go instead. None
+    are left if that's as good as where the robot stands."""
+
+    def apart(p) -> float:
+        return _distance(q[-1][0], q[-1][1], p[0], p[1])
+
+    q = [(x, y)]
+    for p in points[:-1]:
+        if apart(p) >= (MERGE_START if len(q) < 2 else MERGE):
+            q.append(p)
+    if points:
+        while len(q) > 1 and apart(points[-1]) < MERGE:
+            q.pop()
+        if apart(points[-1]) >= MERGE:
+            q.append(points[-1])
+    return q[1:]
 
 
 def path_poses(
@@ -232,7 +272,8 @@ def path_poses(
     x, y and the way the path goes there (radians counter-clockwise from +x), about every
     ``spacing`` inches, the first where it starts and the last where it ends. It is the path
     FBLib's ``pathThrough`` makes for ``Chassis::moveThrough`` (its tests hold it to these
-    numbers), which is how a route's path there is the one the maker draws."""
+    numbers), which is how a route's path there is the one the maker draws. (So it goes through
+    every point, near the last one or not.)"""
     path = _path(x, y, heading, points, True, end_heading)
     total = path[-1].s
     count = max(1, int(round(total / spacing))) if total > 1e-9 else 0
@@ -280,15 +321,30 @@ def _path(
         last = _distance(q[m - 1][0], q[m - 1][1], q[m][0], q[m][1])
         end = end_heading + (0.0 if forwards else PI)
         tangent.append((math.cos(end) * last, math.sin(end) * last))
+    length = [1.0] * m  # what each piece's tangents are per: C²'s are per inch
     if c2:
-        # Match second derivatives at the knots. Eliminate the lower diagonal
-        # of the (1,4,1) system, retaining the two prescribed end tangents.
+        # Match second derivatives at the knots, over the straight distance between the points
+        # (over their number, a short piece between long ones would loop). Eliminate the lower
+        # diagonal of the system, retaining the two prescribed end tangents.
+        length = [_distance(*q[i], *q[i + 1]) for i in range(m)]
+        tangent[0] = tuple(v / length[0] for v in tangent[0])
+        tangent[m] = tuple(v / length[m - 1] for v in tangent[m])
         upper = [0.0] * m
         for i in range(1, m):
-            scale = 1 / (4 - upper[i - 1])
-            upper[i] = scale
+            before, after = length[i - 1], length[i]
+            scale = 1 / (2 * (before + after) - after * upper[i - 1])
+            upper[i] = before * scale
             tangent[i] = tuple(
-                (3 * (q[i + 1][j] - q[i - 1][j]) - tangent[i - 1][j]) * scale for j in (0, 1)
+                (
+                    3
+                    * (
+                        after / before * (q[i][j] - q[i - 1][j])
+                        + before / after * (q[i + 1][j] - q[i][j])
+                    )
+                    - after * tangent[i - 1][j]
+                )
+                * scale
+                for j in (0, 1)
             )
         for i in range(m - 1, 0, -1):
             tangent[i] = tuple(tangent[i][j] - upper[i] * tangent[i + 1][j] for j in (0, 1))
@@ -296,7 +352,8 @@ def _path(
     s, previous = 0.0, travel
     for i in range(m):
         (p0x, p0y), (p1x, p1y) = q[i], q[i + 1]
-        (m0x, m0y), (m1x, m1y) = tangent[i], tangent[i + 1]
+        m0x, m0y = (v * length[i] for v in tangent[i])
+        m1x, m1y = (v * length[i] for v in tangent[i + 1])
         count = max(4, int(math.ceil(_distance(p0x, p0y, p1x, p1y) / STEP)))
         for k in range(0 if i == 0 else 1, count + 1):
             u = k / count

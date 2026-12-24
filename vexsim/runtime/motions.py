@@ -34,6 +34,8 @@ if TYPE_CHECKING:
 
 SETTLED, PASSED, GAVE_UP = "settled", "passed", "gave up"  # how the code says a motion ended
 ENDS = (SETTLED, PASSED, GAVE_UP)  # as vexsim::MotionEnd numbers them
+# What the word a motion of vexsim's own ends with means, where the word alone doesn't say
+SAYS = {"IMPOSSIBLE": "its voltage limit leaves nothing to drive with"}
 MOVING_IN_S = 2.0  # a robot "settled" faster than this, or turning faster than
 MOVING_DEG_S = 10.0  # this, is still moving
 SPEED_WINDOW_MS = 30  # speeds are the travel over this long, as motion libraries measure them
@@ -627,6 +629,8 @@ def motion_lines(rows: list[dict[str, Any]]) -> list[str]:
             notes.append("called settled while moving")
         if row["missed"]:
             notes.append("outside its tolerance")
+        if row["result"] in SAYS:
+            notes.append(SAYS[row["result"]])
         lines.append(
             f"  {row['number']:>3}  {ended:>7}  {took:>6}  {row['label'][:width]:<{width}}  "
             f"{(row['result'] or 'still going'):<{results}}  "
