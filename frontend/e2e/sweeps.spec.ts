@@ -121,6 +121,17 @@ test("replays logs, each chosen run once per log and named for both, and links e
   const steps = await page.request.get((await result.getByRole("link", { name: "steps.csv" }).getAttribute("href"))!);
   expect(await steps.text()).toMatch(/^run,variation,seed,number,label/);
   expect(await audit(page)).toEqual([]);
+
+  // a variation that didn't get through a trial the other did (as its result would say) has no place
+  const places = sweeps.getByTestId("sweep-ranking").locator("tbody tr td:first-child");
+  await expect(places).toHaveText(["1", "2"]);
+  const [best, other] = kept.ranking;
+  const failed = { ...kept, ranking: [best, { ...other, failed: 1, missed: 1 }] };
+  await page.route("**/api/results/sweeps/*", (route) => route.fulfill({ json: failed }));
+  await sweeps.getByTestId("result").filter({ hasText: "E2E: replays" }).first().click();
+  await expect(places).toHaveText(["1", "–"]);
+  await expect(sweeps).toContainText("One with no result in a trial that another has one in isn't ranked");
+  await page.unroute("**/api/results/sweeps/*");
 });
 
 test("names a replay's trials for their run and log as they come", async ({ page }) => {
