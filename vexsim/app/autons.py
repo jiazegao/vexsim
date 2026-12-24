@@ -221,12 +221,16 @@ def plan_export(project: str | os.PathLike[str], update_library: bool = False) -
 
 
 def export(project: str | os.PathLike[str], update_library: bool = False) -> Export:
-    """Write ``project``'s routes into it (``plan_export``): only the files that change."""
+    """Write ``project``'s routes into it (``plan_export``): only the files that change, and
+    none of them if one is read-only."""
     plan = plan_export(project, update_library)
-    for change in plan.files:
-        if change.state == "unchanged":
-            continue
-        path = plan.project / change.path
+    changes = [change for change in plan.files if change.state != "unchanged"]
+    paths = [plan.project / change.path for change in changes]
+    locked = [path for path in paths if path.exists() and not os.access(path, os.W_OK)]
+    if locked:
+        names = ", ".join(path.relative_to(plan.project).as_posix() for path in locked)
+        raise ExportError(f"can't write {names}: read-only. Nothing was changed")
+    for change, path in zip(changes, paths, strict=True):
         path.parent.mkdir(parents=True, exist_ok=True)
         with open(path, "w", encoding="utf-8", newline="") as out:
             out.write(change.after)

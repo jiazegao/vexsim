@@ -67,6 +67,22 @@ def test_voltage_budget_both_wheels(c2, forwards):
         plan_arc(0, 0, 0, 25, 1, True, 50, Limits(max_volts=1, kS=1))
 
 
+def test_scrub_takes_its_share_only_where_a_path_bends():
+    """A drive of traction wheels: kS + kT is over the 5 V a plan lets the motors have over their
+    back EMF."""
+    model = {"kS": 0.8, "kV": 0.14, "kA": 0.017, "max_volts": 12}
+    grippy, omni = (Limits(60, 200, 70, 12, kT=kT, **model) for kT in (4.4, 0.0))
+    hard, easy = (
+        plan_path(0, 0, 0, [(12, 0)], True, None, 60, limits) for limits in (grippy, omni)
+    )
+    assert hard[0].a == pytest.approx(easy[0].a) and hard[-1].t < 1.1 * easy[-1].t
+    bend = plan_arc(0, 0, 0, 18, math.pi / 2, True, 60, grippy)
+    assert bend[-1].t < 3
+    for s in bend:
+        push = 0.017 * max(abs(s.a + 6 * s.alpha), abs(s.a - 6 * s.alpha))
+        assert push <= 1 + 1e-9  # a volt over what friction takes
+
+
 def synthetic(robot):
     # Smooth velocity with an analytic derivative, independent of the fitter.
     t = np.arange(1000) * 0.01

@@ -2,6 +2,7 @@
 
     python examples/scripts/exported_motions.py
     python examples/scripts/exported_motions.py --ramsete --robots full_omni_6m
+    python examples/scripts/exported_motions.py --off-centre
 
 Eight paths on four robots, each left alone, shoved half way, shoved as it ends, and blocked, and
 every seed a start a little off (0.5 in, 1 degree) and another battery charge. It says how the
@@ -9,6 +10,9 @@ motions ended: how many settled, how much later than planned, how far from the p
 far off the way it ends they were by the robot's own account, and how much of the time the
 tracker's own limits held the drive back. (One that doesn't settle in 12 s was mostly thrown
 against a wall, where its odometry can't tell it isn't moving.)
+
+``--off-centre`` runs robots with their weight, or their only traction wheels, at one end. They
+don't turn about their middle, which is what the odometry follows, so each turn moves it aside.
 """
 
 from __future__ import annotations
@@ -17,11 +21,14 @@ import argparse
 import csv
 import math
 import statistics
+import tempfile
 import time
 from concurrent.futures import ProcessPoolExecutor
 from functools import lru_cache
 from itertools import product
 from pathlib import Path
+
+import yaml
 
 from vexsim.algorithms.control.base import ChassisGeometry
 from vexsim.algorithms.control.trajectory import Limits, plan_path
@@ -35,6 +42,16 @@ from vexsim.workers import default_workers
 
 ROBOTS = Path(__file__).resolve().parents[1] / "robots"
 NAMES = ("full_omni_6m", "traction_6m", "override_tank_55w", "1239e_six_bar_cad")
+# An example robot, and its weight so far ahead (in) or traction wheels at that end (1: in front)
+OFF_CENTRE = {
+    "full_omni_6m, weight back": ("full_omni_6m", -2, 0),
+    "full_omni_6m, weight ahead": ("full_omni_6m", 2, 0),
+    "lemlib_example, weight back": ("lemlib_example", -2.5, 0),
+    "override_tank_55w, weight back": ("override_tank_55w", -1.5, 0),
+    "full_omni_6m, grip behind": ("full_omni_6m", 0, -1),
+    "full_omni_6m, grip in front": ("full_omni_6m", 0, 1),
+    "lemlib_example, grip behind": ("lemlib_example", 0, -1),
+}
 START = (-40.0, -20.0)  # in, facing +x
 PATHS = {
     "S-curve": [(-10, -20), (10, 10), (40, 10)],
@@ -54,10 +71,25 @@ CASES = {
 }
 
 
+def off_centre(folder: Path) -> list[str]:
+    """Writes ``OFF_CENTRE``'s robots into ``folder``: their files."""
+    files = []
+    for name, (base, ahead, grip) in OFF_CENTRE.items():
+        robot = load_robot(ROBOTS / f"{base}.yaml").model_dump(mode="json")
+        robot["name"] = name
+        robot["body"]["cg_in"][0] += ahead
+        for wheel in robot["drivetrain"]["wheels"]:
+            if wheel["pos_in"][0] * grip > 1:
+                wheel["type"] = "traction"
+        files.append(folder / f"{name}.yaml")
+        files[-1].write_text(yaml.safe_dump(robot), encoding="utf-8")
+    return [str(file) for file in files]
+
+
 @lru_cache
 def plan(robot: str, path: str) -> tuple[float, float]:
     """How long the planned path takes, and the way it ends (radians)."""
-    config = load_robot(ROBOTS / f"{robot}.yaml")
+    config = load_robot(robot)
     model = characterize(config)
     limits = Limits(
         max_velocity=model.max_velocity,
@@ -91,7 +123,7 @@ def trial(job: tuple) -> dict:
     data = dict(
         version=1,
         name=path,
-        robot=str(ROBOTS / f"{robot}.yaml"),
+        robot=robot,
         start=dict(x=START[0], y=START[1], heading=0),
         noise="default",
         time_limit_s=12,
@@ -106,7 +138,7 @@ def trial(job: tuple) -> dict:
     done = min(round(m.completion_time_s / 0.01), len(ran.time) - 1)
     off = (ran.estimate[done, 2] - math.degrees(heading) + 180) % 360 - 180
     return dict(
-        robot=robot,
+        robot=Path(robot).stem,
         path=path,
         case=case,
         seed=seed,
@@ -122,6 +154,7 @@ def trial(job: tuple) -> dict:
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--robots", default=",".join(NAMES), help="files of examples/robots")
+    p.add_argument("--off-centre", action="store_true", help="robots off balance, instead")
     p.add_argument("--seeds", type=int, default=3)
     p.add_argument("--ramsete", action="store_true", help="RAMSETE tracks the paths, not LTV")
     p.add_argument("--workers", type=int, default=default_workers())
@@ -132,12 +165,13 @@ def main() -> None:
     options = {"ltv": False} if args.ramsete else {}
     executable = str(build_project(PROJECT, motions=True).executable)
     seeds = range(args.seeds)
-    jobs = [
-        (*what, options, executable)
-        for what in product(args.robots.split(","), PATHS, CASES, seeds)
-    ]
-    with ProcessPoolExecutor(args.workers) as pool:
-        rows = list(pool.map(trial, jobs, chunksize=4))
+    with tempfile.TemporaryDirectory() as folder:
+        robots = [str(ROBOTS / f"{name}.yaml") for name in args.robots.split(",")]
+        if args.off_centre:
+            robots = off_centre(Path(folder))
+        jobs = [(*what, options, executable) for what in product(robots, PATHS, CASES, seeds)]
+        with ProcessPoolExecutor(args.workers) as pool:
+            rows = list(pool.map(trial, jobs, chunksize=4))
     if args.csv:
         with open(args.csv, "w", newline="", encoding="utf-8") as f:
             writer = csv.DictWriter(f, rows[0])

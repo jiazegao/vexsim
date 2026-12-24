@@ -385,7 +385,8 @@ def trial_name(row: dict) -> str:
 
 def _kind(error: str) -> str:
     """An error but for its numbers (not its line's), which may be this one trial's."""
-    return re.sub(r"(?<!line )(?<![\d.])[-+]?\d[\d.]*", "#", error.splitlines()[0])
+    number = r"(line )?[-+]?\d[\d.]*"
+    return re.sub(number, lambda m: m[0] if m[1] else "#", error.splitlines()[0])
 
 
 def crash_notes(rows: list[dict]) -> list[str]:

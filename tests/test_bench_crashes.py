@@ -193,7 +193,7 @@ def test_the_errors_of_many_trials_are_said_once_each(tmp_path):
     assert len(notes) == len(heard) == 2 and len(crashed) > 1
     assert f"in {len(crashed)} of {len(SEEDS)} trials" in more and "hello" not in more
     (whole,) = [line for line in heard if "says more" in line]
-    assert "seed 3, stopped with an error: ValueError: no path from " in whole
+    assert f"seed {crashed[0]}, stopped with an error: ValueError: no path from " in whole
     assert whole.endswith(" (algos.py, line 19)\nlast console lines:\n  | hello")
     with pytest.raises(BenchError) as failed:
         run_bench(path, crashed[:1], workers=1, controllers=["says more", "always"])
@@ -421,9 +421,9 @@ def _spoil(how: str) -> str:
     if how == "now":
         os._exit(3)
     if how == "later":
-        threading.Timer(0.1, os._exit, args=(3,)).start()
+        threading.Timer(0.5, os._exit, args=(3,)).start()  # (its result is back long before)
     else:
-        time.sleep(0.3)
+        time.sleep(0.8)
     return how
 
 

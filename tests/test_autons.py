@@ -9,6 +9,7 @@ source."""
 from __future__ import annotations
 
 import math
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -293,6 +294,42 @@ def test_an_old_copy_of_the_motion_library_is_updated_when_asked(tmp_path, crlf)
     (project / "routes" / "plain.yaml").unlink()
     plan = plan_export(project)
     assert not plan.routines and not plan.files and plan.left_out and plan.library.can_update
+
+
+def test_an_export_writes_every_file_or_none(tmp_path, capsys):
+    """One read-only file left the library half updated, behind a traceback."""
+    project = team_project(tmp_path)
+    a_route(project, "test.yaml", HEAD + OPTIONS)
+    old = old_library(project)
+    locked = project / LIBRARY[1]
+    locked.chmod(0o444)
+    try:
+        if os.access(locked, os.W_OK):
+            pytest.skip("it can write read-only files (root)")
+        assert main(["route", "export", str(project), "--update-library"]) == 1
+    finally:
+        locked.chmod(0o644)
+    assert f"error: can't write {LIBRARY[1]}: read-only. Nothing" in capsys.readouterr().out
+    assert as_there(project) == old and not (project / GENERATED).exists()
+    assert main(["route", "export", str(project), "--update-library"]) == 0
+
+
+def test_an_old_copy_says_nothing_of_ltv_with_a_gain(tmp_path):
+    """There, LTV tracks a motion that asks for it, whatever gains it's given."""
+    from vexsim.bridge import motionlib
+
+    project = team_project(tmp_path)
+    both = "  - {ramsete: [[0, -24]], timeout: 5000, ltv: true, b_bar: 2}\n"
+    route = a_route(project, "test.yaml", HEAD + both)
+    said = [str(issue) for issue in load_route(route).issues]
+    assert any("RAMSETE tracks this motion in place of LTV" in line for line in said)
+    files = {
+        rel: text.replace("VERSION 3", "VERSION 2") for rel, text in motionlib.library().items()
+    }
+    for rel, text in files.items():
+        (project / rel).parent.mkdir(parents=True, exist_ok=True)
+        (project / rel).write_text(text, encoding="utf-8")
+    assert not any("in place of LTV" in str(issue) for issue in load_route(route).issues)
 
 
 def test_a_copy_the_team_changed_stays_as_it_is(tmp_path):

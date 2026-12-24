@@ -33,6 +33,7 @@ from vexsim.bridge.motionlib import FILES as LIBRARY
 from vexsim.calibration.feedforward import characterize, drive_section, fit, fit_log
 from vexsim.calibration.routine import Step, run_routine, standard_routine
 from vexsim.config.loader import load_robot
+from vexsim.config.robot import RobotConfig
 
 HARNESS = ROOT / "tests" / "cpp" / "trajectory" / "main.cpp"
 TEMPLATE = ROOT / "examples" / "pros_projects" / "lemlib_template"
@@ -534,11 +535,12 @@ def test_a_route_with_a_path_and_an_arc_runs_and_exported_drives_the_same(
         assert math.hypot(at[1] - pose[0], at[2] - pose[1]) < 0.25, (t, at, pose)
 
 
-def in_autonomous(tmp_path, build, body, *, robot="lemlib_example", seconds=12, push=None):
+def in_autonomous(tmp_path, build, body, *, robot=None, seconds=12, push=None):
     """What the console says of ``body`` run as the template's autonomous(), with vexsim's motions
     on its chassis and ideal sensors: its lines, in words. The field is big enough to run several
-    motions from (0, 0), as setPose() has it. ``push``: a force on the robot (field frame, N) from
-    one time to another (s, from when it says "now")."""
+    motions from (0, 0), as setPose() has it. ``robot``: its config (LemLib's example), whose own
+    drive model the motions then have. ``push``: a force on the robot (field frame, N) from one
+    time to another (s, from when it says "now")."""
     from tests.test_lemlib import console
     from vexsim.bridge.program import CppProgram
     from vexsim.config.field import FieldConfig
@@ -549,6 +551,12 @@ def in_autonomous(tmp_path, build, body, *, robot="lemlib_example", seconds=12, 
     main = project / "src/main.cpp"
     source = main.read_text(encoding="utf-8")
     drive = "{.kS=0.806, .kV=0.1398, .kA=0.0169, .kT=1.107, .kP=0.5591}"
+    if robot:
+        model = characterize(robot)
+        fields = "kS=kS kV=kV kA=kA kT=kT kP=kP maxVelocity=max_velocity maxAccel=max_accel "
+        fields += "maxLateralAccel=max_lateral_accel"
+        pairs = [field.split("=") for field in fields.split()]
+        drive = "{" + ", ".join(f".{cpp}={getattr(model, name)}" for cpp, name in pairs) + "}"
     main.write_text(
         '#include "vexsim/motions.hpp"\n'
         + source.replace(
@@ -559,7 +567,7 @@ def in_autonomous(tmp_path, build, body, *, robot="lemlib_example", seconds=12, 
         encoding="utf-8",
     )
     sim = Simulation(
-        load_robot(ROBOTS / f"{robot}.yaml"),
+        robot or load_robot(ROBOTS / "lemlib_example.yaml"),
         program=CppProgram(build(project, motions=True).executable),
         field=FieldConfig(name="big", size_in=(1200, 1200)),
         noise="ideal",
@@ -605,6 +613,7 @@ def test_every_motion_settles_facing_the_way_it_ends(tmp_path, build):
         ("m.ramsete({{24, 24}, {48, 24}}, 6000, {.endHeading = 180}, false)", 180),
         ("m.ramsete({{-20, -24}, {-48, -24}}, 6000, {.forwards = false}, false)", 90),
         ("m.ramsete({{24, 24}, {48, 24}}, 6000, {.ltv = false}, false)", 90),
+        ("m.ramsete({{0, 0.2}}, 4000, {.endHeading = 180}, false)", 180),  # all but there
         ("m.moveArc(18, 90, 3000, {}, false)", 90),
         ("m.moveArc(14, -150, 4000, {.forwards = false}, false)", -150),
         ("m.settle(1.5, 0, {.timeoutMs = 3000, .heading = 0})", 0),  # all of it to the side
@@ -619,6 +628,62 @@ def test_every_motion_settles_facing_the_way_it_ends(tmp_path, build):
         assert status == "SETTLED", (call, status)
         assert off(theta, wanted) <= 3.5, (call, theta)
         assert float(error) <= 0.75, (call, error)
+
+
+def with_wheels(grippy, **body):
+    """LemLib's example robot with traction wheels where ``grippy`` says, by where a wheel is."""
+    robot = load_robot(ROBOTS / "lemlib_example.yaml").model_dump(mode="json")
+    robot["body"].update(body)
+    for wheel in robot["drivetrain"]["wheels"]:
+        if grippy(wheel["pos_in"][0]):
+            wheel["type"] = "traction"
+    return RobotConfig.model_validate(robot)
+
+
+@pytest.mark.parametrize("robot", ["weight at the back", "grip at the back"])
+def test_motions_settle_on_a_robot_that_turns_about_a_point_off_its_middle(tmp_path, build, robot):
+    """Its odometry follows its middle, which swings aside each time it turns to put a miss right
+    or to face the way it ends. It went round its target until its time was up."""
+    if robot == "weight at the back":
+        config = with_wheels(lambda x: False, cg_in=[-2.5, 0, 3.5])
+    else:
+        config = with_wheels(lambda x: x < -1)
+    motions = [
+        ("m.moveArc(18, 90, 7000, {}, false)", 90),
+        ("m.moveArc(18, -90, 7000, {.forwards = false}, false)", -90),
+        ("m.moveArc(18, 150, 7000, {.forwards = false}, false)", 150),
+        ("m.ramsete({{24, 24}}, 7000, {.endHeading = 90}, false)", 90),
+        ("m.ramsete({{-24, -24}}, 7000, {.forwards = false, .endHeading = 90}, false)", 90),
+        ("m.settle(3, 3, {.timeoutMs = 5000, .heading = 0})", 0),
+    ]
+    body = SHOW + "".join(
+        f"    chassis.setPose(0, 0, 0);\n    show({call});\n" for call, _ in motions
+    )
+    lines = in_autonomous(tmp_path, build, body, robot=config, seconds=60)
+    rows = [r for r in lines if r[0] == "outcome"]
+    for (call, wanted), (_, status, error, _, _, _, theta) in zip(motions, rows, strict=True):
+        assert status == "SETTLED" and off(theta, wanted) <= 3.5, (call, status, theta)
+        assert float(error) <= 1.5, (call, error)
+
+
+def test_a_drive_that_scrubs_hard_still_goes(tmp_path, build):
+    """Six traction wheels under 8 kg take 5.2 V to turn: more than a plan lets the motors have
+    over their back EMF. Every motion was IMPOSSIBLE, a straight one too, which doesn't scrub."""
+    config = with_wheels(lambda x: True, mass_kg=8.0)
+    assert 5 < characterize(config).kS + characterize(config).kT < 10.5
+    body = (
+        SHOW
+        + r"""
+    chassis.setPose(0, 0, 0);
+    show(m.ramsete({{0, 48}}, 6000, {}, false));
+    chassis.setPose(0, 0, 0);
+    show(m.moveArc(18, 90, 6000, {}, false));
+    """
+    )
+    lines = in_autonomous(tmp_path, build, body, robot=config, seconds=20)
+    straight, arc = [r for r in lines if r[0] == "outcome"]
+    assert straight[1] == arc[1] == "SETTLED" and off(arc[6], 90) <= 3.5
+    assert int(straight[3]) < 2000
 
 
 def test_a_shoved_robot_goes_back_to_its_point_and_its_heading(tmp_path, build):
@@ -667,6 +732,15 @@ def test_a_motion_left_moving_is_stopped_if_nothing_follows(tmp_path, build):
     leftMotors.brake();
     rightMotors.brake();
     pros::delay(500);
+    passing();
+    pros::delay(48);  // just in time: the motors show it only a moment later
+    leftMotors.move_voltage(9000);
+    rightMotors.move_voltage(9000);
+    pros::delay(400);
+    where("late");
+    leftMotors.brake();
+    rightMotors.brake();
+    pros::delay(500);
     // queued behind it, as an export's motions are
     chassis.setPose(0, 0, 0);
     m.ramsete({{0, 30}}, 3000, {.endVelocity = 20});
@@ -681,7 +755,7 @@ def test_a_motion_left_moving_is_stopped_if_nothing_follows(tmp_path, build):
     assert y["nothing"] < y["exit"] + 4
     assert y["vexsim"] == pytest.approx(60, abs=2) and y["queued"] == pytest.approx(60, abs=0.75)
     assert y["lemlib"] == pytest.approx(60, abs=3)
-    assert y["own"] > 40  # (at 9 V it's 50 in/s and more)
+    assert y["own"] > 40 and y["late"] > 40  # (at 9 V it's 50 in/s and more)
 
 
 def test_a_motion_with_no_volts_to_drive_with_says_so(tmp_path, build):

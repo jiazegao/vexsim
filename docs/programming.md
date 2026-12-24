@@ -117,19 +117,21 @@ The chassis is built from the robot's `left` and `right` gear groups, so it exis
 | `move_to_pose(x, y, h)` | boomerang (LemLib `moveToPose`): chase a carrot point `lead` x distance behind the target, then square up | `lead` (0.6), `max_volts` (9 V), `settle_radius_in` |
 | `drive(d)` | straight line on a trapezoid or S-curve (jerk-limited) motion profile, with heading hold (velocity mode) | `profile`, `max_speed_fraction`, `max_accel_in_s2`, `max_jerk_in_s3` |
 | `follow(waypoints, method="pure_pursuit")` | pure pursuit along a Catmull-Rom spline through the waypoints | `lookahead_in`, `max_speed_fraction` |
-| `follow(waypoints, method="ramsete")` | the textbook RAMSETE tracking a speed-, acceleration- and curvature-limited trajectory, commanding wheel speeds through the motors' velocity loops (not vexsim's own motions for robot code, which drive a feedforward model of the drive: [benchmarking.md](benchmarking.md#example-result-s-curve-under-a-mid-path-shove-100-seeds-600-trials) compares them) | `b_bar` (2), `zeta` (0.7), deprecated `b` (1/m²), `max_speed_fraction`, `max_accel_in_s2`, `max_lateral_accel_in_s2`, `lead_s` |
+| `follow(waypoints, method="ramsete")` | the textbook RAMSETE tracking a speed-, acceleration- and curvature-limited trajectory, commanding wheel speeds through the motors' velocity loops (not vexsim's own motions for robot code, which drive a feedforward model of the drive: [benchmarking.md](benchmarking.md#example-result-s-curve-under-a-mid-path-shove-100-seeds-700-trials) compares them) | `b_bar` (2), `zeta` (0.7), deprecated `b` (1/m²), `max_speed_fraction`, `max_accel_in_s2`, `max_lateral_accel_in_s2`, `lead_s` |
 
 Every motion is also a plain controller (`vexsim/algorithms/control/`) with `step(pose, frame, dt) -> DriveCommand` and `done()`. You can write your own and run it with `yield from chassis.run(my_controller, timeout_ms)`.
 
 ### How a motion ends
 A built-in motion ends in one of three ways, by where the chassis thinks it is (its odometry):
 - **`SETTLED`:** the robot has stopped at its target. Stopped means under 2 in/s and 10°/s over 30 ms. At its target means within 0.5 in for 60 ms or, if it comes to rest a little further out, within 1.5 in for 200 ms. A turn must be within 1° for 60 ms, and `move_to_pose` must also be within 3° of its heading.
-- **`TIMEOUT`:** it gave up. Either `timeout_ms` was over, or the robot was within 1.5 in of its target for 0.75 s and hadn't settled. A `drive` or a RAMSETE `follow` whose plan is over also gives up once the robot has stood still for 0.75 s short of its target, as at a wall.
+- **`TIMEOUT`:** it gave up. Either `timeout_ms` was over, or, with only the target left to reach, the robot came no nearer to it for 0.75 s and hadn't settled, as at a wall. (While another robot carries it off, that time doesn't run.)
 - **`CANCELLED`:** the period ended, or the program went on, before either.
 
 **Near the target.** Inside 0.5 in the robot doesn't turn any more: it stops. Further out, `move_to_point`, `drive` and `follow` turn it until driving straight would take it well inside, then drive it there, forwards or backwards. So a robot that arrives more than half an inch to the side turns on the spot to put that right, and ends facing another way than it came: if its heading matters after a `follow`, turn to it (about 0.4 s). `move_to_pose` keeps its heading instead. It can't put a miss to the side right, and one over 1.5 in ends in `TIMEOUT`.
 
-`stop_speed_in_s` (2), `stop_yaw_deg_s` (10) and `settle_timeout_s` (0.75), which every motion takes, change what counts as stopped and how long it has to settle.
+A robot with its weight or its grippy wheels at one end doesn't turn about its middle, where its pose is: turning to a target close by swings the pose round, or even away from it. The motions measure how far off that point is as the robot turns on the spot, and bring that into line instead.
+
+`stop_speed_in_s` (2), `stop_yaw_deg_s` (10) and `settle_timeout_s` (0.75), which every motion takes, change what counts as stopped and how long it may go without coming nearer.
 
 **Each motion is reported to the run.** `vexsim run --headless` prints a row for each, and the app's *Motions* tab lists them as the run goes: the motion with its target as you wrote it, how it ended (your own controller's words are `done`, `timeout` and `cancelled`), how far the robot really was from the target, how far the chassis thought it was, and how fast the robot still moved.
 ```

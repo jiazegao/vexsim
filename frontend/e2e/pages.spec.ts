@@ -113,9 +113,9 @@ test("benchmarks a scenario, then plays its worst case back on the field", async
   const scenario = page.getByTestId("scenario-info");
   await expect(scenario).toContainText("push (0, 25) N for 0.3 s at 1.2 s");
   await scenario.getByLabel("drive encoders + IMU").uncheck();
-  // vexsim's own motions are robot code, one combination each whatever the localizers: 2 more
+  // vexsim's own motions are robot code, one combination each whatever the localizers: 3 more
   await page.getByTestId("bench-seeds").fill("2");
-  await expect(scenario).toContainText("8 trials");
+  await expect(scenario).toContainText("10 trials");
   for (const native of ["LTV", "LTV on drive encoders", "RAMSETE"]) await scenario.getByLabel(native, { exact: true }).uncheck();
   await expect(scenario).toContainText("4 trials");
   await page.getByTestId("bench-run").click();

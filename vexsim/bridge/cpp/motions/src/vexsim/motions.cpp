@@ -18,8 +18,9 @@ namespace {
 
 constexpr double PI = 3.14159265358979323846;
 constexpr double M_PER_IN = 0.0254;  // RAMSETE's gains are in SI units
-constexpr double TURNING = 0.15;     // rad/s: turning faster than this, the scrub is all there
+using trajectory_detail::TURNING;
 constexpr std::uint32_t HANDOVER_MS = 50;  // how long a chained motion's exit waits for the next one
+constexpr std::uint32_t REACTION_MS = 20;  // and how long until a motor's voltage shows what it was told
 
 // LemLib keeps its chassis' motion queue, and the drivetrain it drives, protected: a class
 // derived from the chassis may name them, and the pointers to members it makes work on any
@@ -115,15 +116,18 @@ MotionResult Motions::finish(MotionResult result, bool passing) {
 		// go on with the last thing they were told, which cancelAllMotions() doesn't change either.
 		const std::int32_t left = d.leftMotors->get_voltage(), right = d.rightMotors->get_voltage();
 		pros::Task task([&chassis = chassis, history = history, mine, left, right] {
-			pros::delay(HANDOVER_MS);
 			const lemlib::Drivetrain& d = Access::wheels(chassis);
-			std::lock_guard<pros::Mutex> lock(history->mutex);
-			if (history->count != mine || Access::running(chassis)) return;  // vexsim's motion, or LemLib's
 			auto same = [](std::int32_t now, std::int32_t then) { return std::abs(now - then) < 700; };
-			if (!same(d.leftMotors->get_voltage(), left) || !same(d.rightMotors->get_voltage(), right))
-				return;  // the code drives it itself
-			d.leftMotors->brake();
-			d.rightMotors->brake();
+			for (const bool sure : {false, true}) {
+				pros::delay(sure ? REACTION_MS : HANDOVER_MS);
+				std::lock_guard<pros::Mutex> lock(history->mutex);
+				if (history->count != mine || Access::running(chassis)) return;  // vexsim's motion, or LemLib's
+				if (!same(d.leftMotors->get_voltage(), left) || !same(d.rightMotors->get_voltage(), right))
+					return;  // the code drives it itself
+				if (!sure) continue;  // it may just have begun to
+				d.leftMotors->brake();
+				d.rightMotors->brake();
+			}
 		});
 	}
 	return result;
@@ -256,7 +260,7 @@ MotionResult Motions::follow(const Trajectory& plan, int timeout, bool settling,
 		// drives the motor's current, which its firmware limits (2.5 A, at about
 		// 6.8 V). The plan keeps to Limits::maxDrop, and the rest is for corrections.
 		if (!std::isfinite(now)) return request;
-		constexpr double dropLimit = 6.5;
+		const double dropLimit = std::max(6.5, drive.kS + drive.kT + 1.5);
 		const double emf = l.kV * now;
 		const double held = std::clamp(request, emf - dropLimit, emf + dropLimit);
 		if (held != request) clipped = true;
@@ -277,19 +281,29 @@ MotionResult Motions::follow(const Trajectory& plan, int timeout, bool settling,
 	// kept for the motions after this one. Odometry that can't see a slide measures none, which is
 	// right for it: by its account the robot goes where it points.
 	constexpr double MOST_SLIDE = 0.12, LEARNING = 0.25;  // s
-	double slide;
+	// It turns about a point of its own, which may not be the one its odometry follows: with its
+	// weight or its grip at one end it's nearer that end. How far ahead of it the other is shows when
+	// it turns on the spot, in how fast that one goes sideways for its turning. Until that's steady
+	// the robot still slides from a push or a bend. Kept for the next motions too.
+	constexpr double STEADY = 8, MEMORY = 0.3;  // in/s^2, s
+	double slide, ahead;                        // s, in
 	{
 		std::lock_guard<pros::Mutex> lock(history->mutex);
 		history->count++;
 		slide = history->slide;
+		ahead = history->ahead;
 	}
+	double turned = 10, swung = ahead * turned;  // rad^2/s^2, in rad/s^2: what it was counts a little
 	// Drift that the bend doesn't account for is a push, met before it has moved the robot far
 	constexpr double PUSH_HORIZON = 0.40, UNSURE = 8;  // s, in/s
 	double forward = 0, lateral = 0, spin = 0;  // in/s, in/s, rad/s, in the robot's frame
+	double lateralRate = 0, spinRate = 0;       // in/s^2, rad/s^2: how fast they change
 	const State& goal = plan.back();
 	const double facing = standard(params.heading);  // the way it has to face at the end, or NaN
 	const bool faces = std::isfinite(facing);
 	bool aiming = false, reverse = false;  // on its way to a point beside it, and in which gear
+	constexpr std::uint32_t AIM_MS = 1500, TRIES = 4;
+	std::uint32_t tries = 0, aimBy = 0;    // how often it has set off to one, and when it gives this one up
 	MotionResult result;
 	Window small, large, blocked;
 	Travel speed;
@@ -312,8 +326,18 @@ MotionResult Motions::follow(const Trajectory& plan, int timeout, bool settling,
 			const double mid = last.theta + dh / 2, dx = pose.x - last.x, dy = pose.y - last.y;
 			const double weight = 1 - std::exp(-dt / 0.030);
 			forward += weight * ((dx * std::cos(mid) + dy * std::sin(mid)) / dt - forward);
+			const double lateralWas = lateral, spinWas = spin;
 			lateral += weight * ((dy * std::cos(mid) - dx * std::sin(mid)) / dt - lateral);
 			spin += weight * (dh / dt - spin);
+			lateralRate += weight * ((lateral - lateralWas) / dt - lateralRate);
+			spinRate += weight * ((spin - spinWas) / dt - spinRate);
+			if (std::fabs(spin) > 1 && std::fabs(forward) < 4 &&
+			    std::fabs(lateralRate - lateral / spin * spinRate) < STEADY) {
+				const double keep = std::exp(-dt / MEMORY);
+				swung = keep * swung + lateral * spin;
+				turned = keep * turned + spin * spin;
+				ahead = std::clamp(swung / turned, -8.0, 8.0);
+			}
 			const double bend = forward * spin;  // (a slide is out of it: a drift inwards is a push)
 			if (tracking && std::fabs(bend) > 0.7 * l.maxLateralAccel && bend * lateral <= 0)
 				slide += (1 - std::exp(-dt / LEARNING)) * (std::min(-lateral / bend, MOST_SLIDE) - slide);
@@ -332,7 +356,8 @@ MotionResult Motions::follow(const Trajectory& plan, int timeout, bool settling,
 		// A disturbance can carry a stopped reference far from its target.
 		// Recover position under the motion deadline before starting the
 		// 750 ms stop test. Standalone settle always uses its own deadline.
-		if (scale && result.errorIn > params.largeTolerance) atEnd = false;
+		const bool spent = tries >= TRIES && !aiming;  // it stops where it is, facing the way it has to
+		if (scale && !spent && result.errorIn > params.largeTolerance) atEnd = false;
 		const bool slow = ms >= 30 && result.exitSpeedInS < params.stopSpeed;
 		stalled = blocked.held(slow && std::fabs(demand) > 10, ms, 150);
 		if (ms >= static_cast<std::uint32_t>(std::max(0, timeout)) || (atEnd && ms >= restBy)) {
@@ -346,12 +371,14 @@ MotionResult Motions::follow(const Trajectory& plan, int timeout, bool settling,
 				break;
 			}
 			const bool close = result.errorIn <= params.tolerance;
-			if (!atEnd && (!scale || close)) {
-				atEnd = true;
-				restBy = ms + params.timeoutMs;
-			}
 			const double turn = faces ? std::remainder(facing - pose.theta, 2 * PI) : 0;
 			const bool faced = std::fabs(turn) <= radians(params.headingTolerance);
+			const double yawLimit = tracking ? 3.5 : 5.0;
+			const auto turnMs = static_cast<std::uint32_t>(std::fabs(turn) / yawLimit * 1000);
+			if (!atEnd && (!scale || close || spent)) {
+				atEnd = true;
+				restBy = ms + params.timeoutMs + turnMs;
+			}
 			// A sideways correction can rotate in place for longer than the
 			// large window. Don't count the turn itself as a stop.
 			const bool quiet = std::fabs(spin) < radians(10);
@@ -364,44 +391,56 @@ MotionResult Motions::follow(const Trajectory& plan, int timeout, bool settling,
 				result.status = MotionStatus::SETTLED;
 				break;
 			}
-			// Is the point beside the line it has to end along? Then it has to turn, go there and
+			// From here on it's the point it turns about that has a way to go (tx, ty): in line with
+			// the target or, if it has a way to face, to where that turn leaves the other point on it.
+			const double c = std::cos(pose.theta), s = std::sin(pose.theta);
+			const double tx = gx + ahead * (c - (faces ? std::cos(facing) : 0));
+			const double ty = gy + ahead * (s - (faces ? std::sin(facing) : 0));
+			const double away = faces ? std::hypot(tx, ty) : result.errorIn;
+			const bool there = away <= params.tolerance;
+			// Is that beside the line it has to end along? Then it has to turn, go there and
 			// turn back: worth it for a miss that's clear of the tolerance. (With no way to face,
 			// any miss is one.)
-			const double yawLimit = tracking ? 3.5 : 5.0;
-			const double beside = faces ? std::fabs(gy * std::cos(facing) - gx * std::sin(facing)) : result.errorIn;
-			const double bearing0 = std::remainder(std::atan2(gy, gx) - pose.theta, 2 * PI);
+			const double beside = faces ? std::fabs(ty * std::cos(facing) - tx * std::sin(facing)) : away;
+			const double bearing0 = std::remainder(std::atan2(ty, tx) - pose.theta, 2 * PI);
 			// How far it would turn in all to go there in a gear, and then face the way it has to
 			auto turning = [&](bool back) {
 				const double first = std::remainder(bearing0 + (back ? PI : 0), 2 * PI);
 				return std::fabs(first) + (faces ? std::fabs(std::remainder(turn - first, 2 * PI)) : 0);
 			};
-			if (!aiming && beside > (faces ? 1.5 : 1) * params.tolerance) {
+			if (!aiming && !spent && beside > (faces ? 1.5 : 1) * params.tolerance) {
 				aiming = true;
+				tries++;
 				reverse = turning(true) < turning(false);
-			} else if (aiming && (faces ? result.errorIn < 0.6 * params.tolerance || (close && slow) : close)) {
-				aiming = false;  // there: it has yet to turn back
-				restBy = ms + params.timeoutMs + static_cast<std::uint32_t>(std::fabs(turn) / yawLimit * 1000);
+				aimBy = ms + AIM_MS + static_cast<std::uint32_t>(away / 24 * 1000);
+			} else if (aiming && (ms >= aimBy || (faces ? away < 0.6 * params.tolerance || (there && slow) : there))) {
+				aiming = false;  // there, or it won't get there: it has yet to turn back
+				restBy = ms + params.timeoutMs + turnMs;
 			}
-			const double along = gx * std::cos(pose.theta) + gy * std::sin(pose.theta);
+			const double along = tx * c + ty * s - (faces ? 0 : ahead);
 			if (aiming) {
 				// Face the point in the gear that turns it least. At large angles remove the
 				// sideways error by turning first, never by projecting it away.
 				if (turning(!reverse) + 0.35 < turning(reverse)) reverse = !reverse;
 				const double bearing = std::remainder(bearing0 + (reverse ? PI : 0), 2 * PI);
-				if (!close) w = std::clamp(9 * bearing - 0.2 * spin, -yawLimit, yawLimit);
+				if (!there) w = std::clamp(9 * bearing - 0.2 * spin, -yawLimit, yawLimit);
 				// Taper smoothly to zero at 30 degrees. A full-speed step at that
 				// boundary can carry the chassis across the target before it turns.
-				if (close) v = 9 * along;
+				if (there) v = 9 * along;
 				else if (std::fabs(bearing) <= PI / 6)
-					v = (reverse ? -1 : 1) * std::min(24.0, 9 * result.errorIn) * std::cos(3 * bearing);
+					v = (reverse ? -1 : 1) * std::min(24.0, 9 * away) * std::cos(3 * bearing);
 			} else if (faces) {
 				// Turn the way it has to face, and take up what's left along that line
 				// (inside tolerance too, while it comes to rest).
 				if (std::fabs(turn) > radians(params.headingTolerance) / 2)
 					w = std::clamp(12 * turn - 0.2 * spin, -yawLimit, yawLimit);
-				if (std::fabs(turn) <= PI / 6 && result.errorIn > 0.3 * params.tolerance)
+				if (std::fabs(turn) <= PI / 6 && away > 0.3 * params.tolerance)
 					v = std::clamp(9 * along, -24.0, 24.0) * std::cos(3 * turn);
 			}
+			// Driven while it turns harder than its wheels hold it, it would swing round the point.
+			// (They hold twice what a plan asks of them in a bend.)
+			const double held = 2 * l.maxLateralAccel / std::max(std::fabs(spin), 0.1);
+			v = std::clamp(v, -held, held);
 		} else {
 			const State want = sample(plan, t);
 #ifdef VEXSIM
@@ -468,6 +507,7 @@ MotionResult Motions::follow(const Trajectory& plan, int timeout, bool settling,
 	{
 		std::lock_guard<pros::Mutex> lock(history->mutex);
 		history->slide = slide;
+		history->ahead = ahead;
 	}
 	return finish(result, passing);
 }

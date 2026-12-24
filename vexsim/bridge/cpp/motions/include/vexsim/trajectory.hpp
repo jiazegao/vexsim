@@ -89,6 +89,7 @@ constexpr double STEP = 0.25;  // inches between the samples a path is timed at
 constexpr double MERGE = 0.5;        // inches: a point nearer than this to the one before is the same point
 constexpr double MERGE_START = 1.5;  // ...and one nearer than this to where the robot stands: it's there
 constexpr double MOST_STATES = 6000;  // a minute's: a longer plan has them further apart
+constexpr double TURNING = 0.15;     // rad/s: turning faster than this, the scrub is all there
 
 /** A point of a path: how far along it (in), where, which way it goes, and how it bends
  * (radians per inch, counter-clockwise positive). */
@@ -127,20 +128,21 @@ inline Trajectory profile(const std::vector<Sample>& path, bool forwards, double
 		if (bend > 1e-9) cap = std::min(cap, std::sqrt(limits.maxLateralAccel / bend));
 		v[j] = cap;
 	}
-	const double lost = limits.kS + limits.kT, half = limits.trackWidth / 2;
-	const double budget = limits.maxVolts - lost, push = limits.maxDrop - lost;
-	if (!(budget > 0) || !(push > 0)) return {};  // no volts left to drive with
+	const double half = limits.trackWidth / 2, budget = limits.maxVolts - limits.kS - limits.kT;
+	if (!(budget > 0)) return {};  // no volts left to drive with
 	// Bound both wheels including the curvature derivative throughout each
 	// interval. For the faster end w and slower u, |a| = (w²-u²)/(2 ds).
 	// Two budgets: the volts a side gets, and those of them over its back EMF
-	// (kV v), which drive its current.
+	// (kV v), which drive its current. Friction takes its share of the second too,
+	// scrub only in a bend. A drive that scrubs hard always keeps a volt to go with.
 	auto reach = [&](std::size_t j, double u = -1.0) {
 		const Sample &p = path[j - 1], &q = path[j];
 		double ds = q.s - p.s, cap = HUGE_VAL;
 		if (ds <= 1e-12) return u < 0 ? cap : u;
-		double g = 1 + half * std::max(std::fabs(p.curvature), std::fabs(q.curvature));
+		double bend = std::max(std::fabs(p.curvature), std::fabs(q.curvature)), g = 1 + half * bend;
 		double a = limits.kA * half * std::fabs(q.curvature - p.curvature) / ds;
-		double b = limits.kV * g, c = budget, d = push;
+		double scrub = limits.kT * std::tanh(bend * std::max(v[j - 1], v[j]) / TURNING);
+		double b = limits.kV * g, c = budget, d = std::max(1.0, limits.maxDrop - limits.kS - scrub);
 		if (u >= 0) {
 			double r = limits.kA * g / (2 * ds);
 			a += r;

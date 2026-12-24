@@ -138,7 +138,7 @@ class MoveToPoint(Arrival):
         lateral = self.lateral.update(along, dt)
         angular = 0.0
         if self._close:
-            _, turn = aim(pose, self.x, self.y, self.exit.tolerance)
+            _, turn = aim(pose, self.x, self.y, self.exit.tolerance, self.ahead)
         else:
             lateral = max(lateral, 0.0)  # keep driving towards it; turning does the rest
             turn = wrap_degrees(math.degrees(math.atan2(dy, dx) - facing))
@@ -289,6 +289,6 @@ class ProfiledDrive(Arrival):
         ):
             return DriveCommand.stop()
         if finished:
-            return correct(pose, x, y, self.geometry, self.tolerance_in)
+            return correct(pose, x, y, self.geometry, self.tolerance_in, self.ahead)
         left, right = self.geometry.wheel_speeds(speed, turn)
         return DriveCommand(left, right, mode="velocity")

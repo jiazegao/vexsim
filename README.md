@@ -162,7 +162,7 @@ vexsim bench examples/scenarios/s_curve.yaml --seeds 20
 | `examples/inputs/` | `strafe_square.csv`: scripted controller input |
 | `examples/pros_projects/` | `minimal_pros4` (its own tracking-wheel odometry, driving a square), `lemlib_template` (LemLib's own example program), `lemlib_bench` (LemLib motions as benchmark controllers), `calibration` (the calibration routine for `full_omni_6m`), `1239e_six_bar_fblib` (team 1239E's program for its six-bar robot, on [FBLib](docs/fblib.md): FBLib's `six-bar` branch, with its support for the simulator) |
 | `examples/scenarios/` | benchmark scenarios: `s_curve`, `pose_approach`, `lemlib_vs_python`, `1239e_six_bar_fblib_turn_90` (the six-bar program's own turn, its gains varied) |
-| `examples/scripts/` | `calibration_guide_pictures.py`: makes [the calibration guide](docs/calibration_guide.md)'s pictures, from a whole session on a simulated 1239E six-bar; `fetch_fblib.py`: gets [FBLib](docs/fblib.md) as vexsim runs it; `make_override_field.py`: writes the game's field from its drawings and CAD; `exported_motions.py`: runs vexsim's own motions, as an export has them, on many paths and robots, shoved and blocked, and says how they end |
+| `examples/scripts/` | `calibration_guide_pictures.py`: makes [the calibration guide](docs/calibration_guide.md)'s pictures, from a whole session on a simulated 1239E six-bar; `fetch_fblib.py`: gets [FBLib](docs/fblib.md) as vexsim runs it; `make_override_field.py`: writes the game's field from its drawings and CAD; `exported_motions.py`: runs vexsim's own motions, as an export has them, on many paths and robots, shoved and blocked, and says how they end; `python_motions.py`: the same for the Python chassis' motions |
 | `examples/fblib/` | how [FBLib](docs/fblib.md), which is another repository, is fetched and tested here ([section 9](#another-library-fblib)) |
 | `examples/logs/` | `full_omni_routine.csv`: the calibration routine as a robot logs it, recorded in the simulator by `full_omni_6m` with its wheels' friction and its battery changed, to fit the parameters back ([section 12](#12-calibrating-to-your-robot)); `left40_simulated.1239e`: an MCL log in 1239E's format, written in the simulator by the team's 2026-27 robot running its Left 40 (that robot and its code are no longer among the examples), to play and replay ([section 7](#7-the-browser-app-vexsim-ui)) |
 | `.vexsim/` | for `vexsim ui` ([section 7](#7-the-browser-app-vexsim-ui)): `launch.yaml`, the saved runs (the examples, the six-bar program's routines among them, and two that replay MCL logs), and `sweeps.yaml`, one sweep: the six-bar program's localization against odometry alone |
@@ -948,7 +948,7 @@ Readings come from the simulated sensors, so they lag, quantize and carry noise.
 ### Chassis motions: `bot.chassis`
 The chassis drives the `left` and `right` gear groups, so it exists on differential drives and H-drives (X-drive and mecanum robots use `bot.drive`). It localizes with the best baseline the robot's sensors allow. Poses are inches and degrees counter-clockwise; `chassis.set_pose(x, y, heading)` re-zeros odometry, and `chassis.pose` reads it.
 
-Each motion runs as `yield from chassis.<motion>(...)`. Each built-in stops the drive and records `SETTLED`, `TIMEOUT` or `CANCELLED`. Settling requires low travel and turn rates over 30 ms, by default below 2 in/s and 10°/s. Position moves normally hold within 0.5 in for 60 ms or within 1.5 in for 200 ms. Turns and poses also check their angle. Within 0.5 in the robot stops. Further out, `move_to_point`, `drive` and `follow` turn it only as far as it must to end inside, then drive it there, so putting a miss to the side right can change its heading ([how a motion ends](docs/programming.md#how-a-motion-ends)). A robot that is near its target for 0.75 s without settling, or stands still that long short of it once its plan is over, gives up with `TIMEOUT`. Use `stop_speed_in_s`, `stop_yaw_deg_s` and `settle_timeout_s` (default 0.75) to change the stop test and that time. `timeout_ms` caps the whole motion.
+Each motion runs as `yield from chassis.<motion>(...)`. Each built-in stops the drive and records `SETTLED`, `TIMEOUT` or `CANCELLED`. Settling requires low travel and turn rates over 30 ms, by default below 2 in/s and 10°/s. Position moves normally hold within 0.5 in for 60 ms or within 1.5 in for 200 ms. Turns and poses also check their angle. Within 0.5 in the robot stops. Further out, `move_to_point`, `drive` and `follow` turn it only as far as it must to end inside, then drive it there, so putting a miss to the side right can change its heading ([how a motion ends](docs/programming.md#how-a-motion-ends)). A robot that comes no nearer to its target for 0.75 s without settling gives up with `TIMEOUT`. Use `stop_speed_in_s`, `stop_yaw_deg_s` and `settle_timeout_s` (default 0.75) to change the stop test and that time. `timeout_ms` caps the whole motion.
 
 | Motion | What it does | Key options |
 |---|---|---|
@@ -1123,11 +1123,11 @@ vexsim rewrites `src/vexsim_autons.cpp` whole on every export, so change the rou
 
 They queue with LemLib's motions, and `wait_until`, `wait_until_done` (`waitUntil()`, `waitUntilDone()`) and `cancelMotion()` work on them as on LemLib's.
 
-**The plan** keeps each side's wheels under the drive's top speed and within its acceleration, slows for bends so it doesn't turn harder than the wheels hold, and asks no more volts than there are: `max_volts` in all, and 5 V of them over the motors' back EMF, which are what drives their current.
+**The plan** keeps each side's wheels under the drive's top speed and within its acceleration, slows for bends so it doesn't turn harder than the wheels hold, and asks no more volts than there are: `max_volts` in all, and 5 V of them over the motors' back EMF, which are what drives their current. (A drive that takes about that much to turn, on traction wheels say, gets a volt more than it takes.)
 
 **Keeping to it.** Each side gets the voltage a model of the drive says, plus a correction from its motors' measured speeds. LemLib's odometry says how far off its plan the robot is, and a regulator worked out for each plan (LTV) steers it back, or RAMSETE. (RAMSETE's steering gain is `b_bar` divided by the square of the track width in metres, as the Python controller's is; `motions.b` in C++ and `b` in Python, in 1/m², are deprecated.) On omni wheels a robot slides before it follows its nose round a bend, so it has to face the way its path goes a moment later. The motions measure how much later from the odometry as they drive, up to 0.12 s. Odometry that can't see a slide (no tracking wheel across the robot) measures none.
 
-**Settling.** With `settle` on, a motion ends at rest, on its target and facing the way its plan ends (within 3°). If the robot is more than 0.75 in to the side of its line by then, after a shove say, it turns, drives to its target and turns back. It counts as at rest under 2 in/s (over 30 ms) and hardly turning, for 60 ms within 0.5 in of its target or 200 ms within 1.5 in. Once it's there it has 750 ms to come to rest, besides the turn back, within the step's timeout. `motions.settle(x, y)` does this on its own, facing its `.heading` if it's given one.
+**Settling.** With `settle` on, a motion ends at rest, on its target and facing the way its plan ends (within 3°). If the robot is more than 0.75 in to the side of its line by then, after a shove say, it turns, drives to its target and turns back, up to four times. A robot with its weight or its grippy wheels at one end turns about a point off its middle, so each turn moves its middle aside: the motions measure how far as it turns, and allow for it. It counts as at rest under 2 in/s (over 30 ms) and hardly turning, for 60 ms within 0.5 in of its target or 200 ms within 1.5 in. Once it's there it has 750 ms to come to rest, besides the turn back, within the step's timeout. `motions.settle(x, y)` does this on its own, facing its `.heading` if it's given one.
 
 **An exit still moving.** With an `end_velocity`, a motion ends at that speed (`PASSED`) and leaves the drive running for the arc or path right after it, which takes the speed over. If nothing takes the drive over within 50 ms, it's stopped.
 
@@ -1163,7 +1163,7 @@ void sweep() {
 ```
 vexsim's own builds use the project's copy too, so the simulator runs what the robot runs. Code of your own can use the library the same way (a `Drive` number left at 0 takes a default: `kV` from the drivetrain's top speed, `kP` 4 × `kV`, and the limits as their comments say).
 
-**An old copy of the motion library.** An export leaves the library a project has already as it is. If that copy is from an older vexsim, a route can need something it doesn't have (`settle`, say, which came in December 2026) and wouldn't compile. The export leaves that route out and says which option of which step it is, and running or checking the route says the same. What to do depends on the copy:
+**An old copy of the motion library.** An export leaves the library a project has already as it is. If that copy is from an older vexsim, a route can need something it doesn't have (`settle`, say, which came in December 2026) and wouldn't compile. The export leaves that route out and says which option of which step it is, and running or checking the route says the same. It also drives as it did then: RAMSETE tracks its motions unless a step says `ltv: true`. What to do depends on the copy:
 - **Nobody has changed it:** `--update-library`, or the box in the app's dialog, brings its three files up to date in the same export. `--dry-run --diff` and the dialog show the change first. Its motions then drive as this vexsim's do, so simulate the routes that use them again.
 - **The team has changed it:** vexsim never writes over it. Merge vexsim's into it, or delete its three files and export again.
 
@@ -1359,15 +1359,15 @@ A benchmark runs one task many times (seeds) for every combination of the locali
 vexsim bench examples/scenarios/s_curve.yaml --seeds 100
 ```
 ```
-S-curve under a mid-path shove: 700 trials in 15 s
+S-curve under a mid-path shove: 700 trials in 14 s
   sensor preset: default (legacy)
   assuming motor.zero_voltage: brake_mode, motor.hold_target: command, motor.voltage_cap: none (not measured on a robot)
   localizer / controller                             success  final error mean/p95  loc error mean/p95
   tracking wheels + IMU / pure pursuit                   75%     1.47 /  3.17 in      1.44 /  3.23 in
   drive encoders + IMU / pure pursuit                     7%     4.25 /  6.73 in      4.44 /  6.92 in
   robot code / LTV                                       76%     1.50 /  3.12 in      1.43 /  3.22 in
-  robot code / LTV on drive encoders                     64%     1.80 /  3.46 in      1.75 /  3.48 in
-  robot code / RAMSETE                                   79%     1.45 /  3.16 in      1.44 /  3.23 in
+  robot code / LTV on drive encoders                     65%     1.80 /  3.51 in      1.76 /  3.53 in
+  robot code / RAMSETE                                   77%     1.46 /  3.19 in      1.44 /  3.23 in
   tracking wheels + IMU / textbook RAMSETE (Python)      78%     1.47 /  3.06 in      1.44 /  3.22 in
   drive encoders + IMU / textbook RAMSETE (Python)       77%     1.45 /  3.45 in      1.52 /  3.48 in
 ```

@@ -34,7 +34,9 @@ _STAMP = re.compile(
     r"\n// vexsim's motion library, version ([0-9a-f]{12}), this file ([0-9a-f]{12})[^\n]*\n*\Z"
 )
 _VERSION = re.compile(r"^#define VEXSIM_MOTIONS_VERSION (\d+)", re.M)
-MERGES = 3  # the version from which a path's points nearly in one place are planned as one
+# The version from which a path's points nearly in one place are planned as one, and LTV tracks a
+# motion unless it's given one of RAMSETE's gains (RAMSETE did, unless it was asked for LTV)
+MERGES = 3
 
 
 @dataclass(frozen=True)
@@ -66,6 +68,9 @@ class Copy:
     def merges(self) -> bool:
         """Whether its paths take points nearly in one place as one (``MERGES``)."""
         return self.ours or self.version >= MERGES
+
+    # and whether a gain of RAMSETE's has it track the motion, whatever ``ltv`` says
+    gains_pick_ramsete = merges
 
     def describe(self) -> str:
         """What the project's copy is, in a sentence (nothing for none)."""

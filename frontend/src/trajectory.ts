@@ -43,6 +43,7 @@ const STEP = 0.25; // inches between the samples a path is timed at
 export const MERGE = 0.5; // inches: a point nearer than this to the one before is the same point
 export const MERGE_START = 1.5; // ...and one nearer than this to where the robot stands: it's there
 const MOST_STATES = 6000; // a minute's: a longer plan has them further apart
+const TURNING = 0.15; // rad/s: turning faster than this, the scrub is all there
 
 interface Sample {
   s: number;
@@ -89,22 +90,23 @@ function profile(path: readonly Sample[], forwards: boolean, speed: number, limi
     if (bend > 1e-9) cap = Math.min(cap, Math.sqrt(limits.maxLateralAccel / bend));
     v[j] = cap;
   }
-  const lost = (limits.kS ?? 0) + (limits.kT ?? 0);
-  const budget = (limits.maxVolts ?? 10.5) - lost;
-  const push = (limits.maxDrop ?? 5) - lost;
-  if (!(budget > 0) || !(push > 0)) throw new RangeError("maxVolts must exceed kS + kT");
+  const kS = limits.kS ?? 0, kT = limits.kT ?? 0;
+  const budget = (limits.maxVolts ?? 10.5) - kS - kT;
+  if (!(budget > 0)) throw new RangeError("maxVolts must exceed kS + kT");
   const half = limits.trackWidth / 2;
   const ka = limits.kA ?? 0;
   // Solve for the larger endpoint speed with both wheels inside both budgets: their volts, and
-  // those of them over the back EMF.
+  // those of them over the back EMF. Friction takes its share of the second too, scrub only in a
+  // bend. A drive that scrubs hard always keeps a volt to go with.
   function reach(j: number, u?: number): number {
     const p = path[j - 1], q = path[j];
     const ds = q.s - p.s;
     if (ds <= 1e-12) return u ?? Infinity;
-    const g = 1 + half * Math.max(Math.abs(p.curvature), Math.abs(q.curvature));
+    const bend = Math.max(Math.abs(p.curvature), Math.abs(q.curvature)), g = 1 + half * bend;
     let a = (ka * half * Math.abs(q.curvature - p.curvature)) / ds;
     const b = (limits.kV ?? 0) * g;
-    let c = budget, d = push, cap = Infinity;
+    const scrub = kT * Math.tanh((bend * Math.max(v[j - 1], v[j])) / TURNING);
+    let c = budget, d = Math.max(1, (limits.maxDrop ?? 5) - kS - scrub), cap = Infinity;
     if (u !== undefined) {
       const r = (ka * g) / (2 * ds);
       a += r;

@@ -83,6 +83,7 @@ class PurePursuit(Arrival):
         self.path = spline(self.waypoints, 1.0)
         self._index = 0
         self._speed = 0.0
+        self._nearest_end = math.inf
         super().__post_init__()
         if self.max_accel_in_s2 is None:
             self.max_accel_in_s2 = self.geometry.limits.max_accel
@@ -101,17 +102,21 @@ class PurePursuit(Arrival):
         end_distance = float(np.hypot(*(self.path[-1] - p)))
         tolerance = min(0.5, self.end_tolerance_in)
         near_end = self._index >= len(self.path) - 3
+        if near_end:
+            self._nearest_end = min(self._nearest_end, end_distance)
+        # Gone past its end, it has nothing left to pursue: it would go round it for ever
+        passed = end_distance > self._nearest_end + 0.1
         if self.check(
             pose,
             dt,
             end_distance,
-            ready=near_end and end_distance < self.end_tolerance_in,
+            ready=near_end and (passed or end_distance < self.end_tolerance_in),
             tolerance=tolerance,
             large=self.end_tolerance_in,
         ):
             return DriveCommand.stop()
         if self._arriving:
-            return correct(pose, *self.path[-1], self.geometry, tolerance)
+            return correct(pose, *self.path[-1], self.geometry, tolerance, self.ahead)
 
         ahead = np.hypot(*(remaining - p).T)
         beyond = np.nonzero(ahead >= self.lookahead_in)[0]
@@ -120,6 +125,8 @@ class PurePursuit(Arrival):
         dx, dy = goal - p
         local_y = -math.sin(h) * dx + math.cos(h) * dy  # lateral offset of the goal (+left)
         chord2 = dx * dx + dy * dy
+        if math.cos(h) * dx + math.sin(h) * dy < 0:  # behind: as hard round as for one beside it
+            local_y = math.copysign(math.sqrt(chord2), local_y)
         curvature = 2.0 * local_y / chord2 if chord2 > 1e-9 else 0.0
 
         target = self._v_max / (
@@ -238,7 +245,7 @@ class Ramsete(Arrival):
         if self.check(pose, dt, math.hypot(x - pose.x, y - pose.y), ready=finished):
             return DriveCommand.stop()
         if finished:
-            return correct(pose, x, y, self.geometry, 0.5)
+            return correct(pose, x, y, self.geometry, 0.5, self.ahead)
         xd, yd, hd, _, _ = self.trajectory.sample(self._t)
         self.reference = (xd, yd)
         _, _, _, vd, wd = self.trajectory.sample(self._t + self.lead_s)

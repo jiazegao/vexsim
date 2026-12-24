@@ -134,6 +134,7 @@ class Motions {
 		pros::Mutex mutex;
 		MotionResult result;
 		double slide = 0.06;      // s: how long it slides before it follows its nose round a bend
+		double ahead = 0;         // in: how far its odometry's point is ahead of the one it turns about
 		std::uint32_t count = 0;  // motions begun
 	};
 	std::shared_ptr<History> history = std::make_shared<History>();

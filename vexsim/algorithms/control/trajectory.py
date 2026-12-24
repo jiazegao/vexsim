@@ -18,6 +18,7 @@ STEP = 0.25  # inches between the samples a path is timed at
 MERGE = 0.5  # inches: a point nearer than this to the one before is the same point
 MERGE_START = 1.5  # ...and one nearer than this to where the robot stands: it's there
 MOST_STATES = 6000  # a minute's: a longer plan has them further apart
+TURNING = 0.15  # rad/s: turning faster than this, the scrub is all there
 
 
 @dataclass(frozen=True)
@@ -96,9 +97,8 @@ def _profile(
         if bend > 1e-9:
             cap = min(cap, math.sqrt(limits.max_lateral_accel / bend))
         v[j] = cap
-    lost = limits.kS + limits.kT
-    budget, push = limits.max_volts - lost, limits.max_drop - lost
-    if budget <= 0 or push <= 0:
+    budget = limits.max_volts - limits.kS - limits.kT
+    if budget <= 0:
         raise ValueError("max_volts must exceed kS + kT")
     half = limits.track_width / 2
 
@@ -109,10 +109,14 @@ def _profile(
         ds = right.s - left.s
         if ds <= 1e-12:
             return math.inf if u is None else u
-        g = 1 + half * max(abs(left.curvature), abs(right.curvature))
+        bend = max(abs(left.curvature), abs(right.curvature))
+        g = 1 + half * bend
         a = limits.kA * half * abs(right.curvature - left.curvature) / ds
         b = limits.kV * g
-        c, d = budget, push
+        # Friction takes its share of what's over the back EMF too, scrub only in a bend. A
+        # drive that scrubs hard always keeps a volt to go with.
+        scrub = limits.kT * math.tanh(bend * max(v[j - 1], v[j]) / TURNING)
+        c, d = budget, max(1.0, limits.max_drop - limits.kS - scrub)
         cap = math.inf
         if u is not None:
             # |a| = (w² - u²)/(2 ds). Solve A w² + B w <= C, and A w² <= D over the back EMF.

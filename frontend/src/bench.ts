@@ -120,7 +120,8 @@ export function crashNotes(rows: BenchResult["rows"]): string[] {
     trials.set(combo, (trials.get(combo) ?? 0) + 1);
     if (!row.error) continue;
     const why = String(row.error).split("\n")[0];
-    const key = JSON.stringify([combo, why.replace(/(?<!line )(?<![\d.])[-+]?\d[\d.]*/g, "#")]);
+    const kind = why.replace(/(line )?[-+]?\d[\d.]*/g, (number, line) => (line ? number : "#"));
+    const key = JSON.stringify([combo, kind]);
     const crash = found.get(key) ?? { combo, why, which: [] };
     crash.which.push(trialName(row));
     found.set(key, crash);

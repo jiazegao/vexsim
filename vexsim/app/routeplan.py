@@ -44,7 +44,7 @@ def warnings(checked: CheckedRoute) -> list[tuple[str, str]]:
         if step.motion is None or not step.motion.own:
             continue
         gains = [name for name in ("b_bar", "zeta") if step.option(name) is not None]
-        if gains and step.option("ltv") is True:
+        if gains and step.option("ltv") is True and copy.gains_pick_ramsete:
             found.append(
                 (
                     f"steps[{k}].ltv",
