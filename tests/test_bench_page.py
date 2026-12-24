@@ -279,6 +279,33 @@ def test_a_scenarios_controllers_say_their_options(client):
     assert options["RAMSETE"] == {"ltv": False} and options["LTV"] == options["pure pursuit"] == {}
 
 
+def test_a_scenario_whose_robot_is_on_another_drive(tmp_path, workspace_on_its_own_drive):
+    """On Windows no path leads there from the workspace's, which was all the page said of a
+    scenario that vexsim bench runs: the robot and the field are named by their whole paths."""
+    robot = (ROOT / "examples" / "robots" / "full_omni_6m.yaml").as_posix()
+    field = (ROOT / "examples" / "fields" / "v5rc_empty.yaml").as_posix()
+    broken = tmp_path / "robot.yaml"
+    broken.write_text("name: nothing else\n", encoding="utf-8")
+    project = tmp_path / "project"
+    project.mkdir()
+    for name, config in (("scenario", robot), ("broken", broken.as_posix())):
+        data = {
+            "name": "Elsewhere",
+            "robot": config,
+            "field": field,
+            "task": {"type": "move_to_point", "x": 24, "y": 0},
+            "controllers": [{"name": "there", "kind": "move_to_point"}],
+        }
+        (project / f"{name}.yaml").write_text(json.dumps(data), encoding="utf-8")  # (is YAML)
+    with serve(project) as client:
+        shown = client.get("/api/bench/scenario?path=scenario.yaml")
+        assert shown.status_code == 200, shown.text
+        assert (shown.json()["robot"], shown.json()["field"]) == (robot, field)
+        refused = client.get("/api/bench/scenario?path=broken.yaml")
+        assert refused.status_code == 422
+        assert refused.json()["error"] == f"{broken.as_posix()}: invalid robot config"
+
+
 def test_the_server_opens_a_benchmark_run_at_a_terminal(client):
     listed = client.get("/api/bench/folders").json()
     (s_curve,) = [f for f in listed if f["path"] == S_CURVE]

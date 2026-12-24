@@ -50,6 +50,13 @@ def describe_scenario(path: Path, root: Path) -> dict:
     from vexsim.config.loader import validate_field, validate_robot
 
     workspace = Workspace(root)
+
+    def named(config: Path) -> str:
+        try:
+            return workspace.relative(config)
+        except ValueError:  # on another drive (Windows): no path leads there from the workspace
+            return config.as_posix()
+
     checked = validate_scenario(path)
     if not checked.ok or checked.config is None:
         raise ScenarioProblem(f"{workspace.relative(path)}: invalid scenario", checked.issues)
@@ -57,19 +64,19 @@ def describe_scenario(path: Path, root: Path) -> dict:
     s = loaded.scenario
     robot = validate_robot(loaded.path(s.robot), rules=s.rules)
     if not robot.ok or robot.config is None:
-        message = f"{workspace.relative(loaded.path(s.robot))}: invalid robot config"
+        message = f"{named(loaded.path(s.robot))}: invalid robot config"
         raise ScenarioProblem(message, robot.issues)
     field = validate_field(loaded.path(s.field)) if s.field else None
     if field is not None and not field.ok:  # each trial loads it: none would run
-        message = f"{workspace.relative(loaded.path(s.field))}: invalid field config"
+        message = f"{named(loaded.path(s.field))}: invalid field config"
         raise ScenarioProblem(message, field.issues)
     default_kind = CONTROLLER_KINDS[s.task.type][0]
     return {
         "name": s.name,
         "description": s.description,
         "path": workspace.relative(path),
-        "robot": workspace.relative(loaded.path(s.robot)),
-        "field": workspace.relative(loaded.path(s.field)) if s.field else None,
+        "robot": named(loaded.path(s.robot)),
+        "field": named(loaded.path(s.field)) if s.field else None,
         "task": html.unescape(describe_task(s.task)),
         "tolerance_in": getattr(s.task, "tolerance_in", None),
         "time_limit_s": s.time_limit_s,
