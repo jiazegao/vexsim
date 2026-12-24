@@ -18,7 +18,7 @@ from vexsim.calibration.session import Session
 from vexsim.config import load_field, load_robot
 from vexsim.devices.suite import SensorSuite
 from vexsim.physics import compiled
-from vexsim.physics.motor import MotorSpec, V5Motor
+from vexsim.physics.motor import BrakeMode, ControlMode, MotorSpec, V5Motor
 from vexsim.physics.robot import Robot
 from vexsim.physics.world import World
 
@@ -53,6 +53,39 @@ def test_stop_clears_delayed_motion():
             m.disable()
         r.run(0.050)
         assert all(m.command == 0 for m in r.motors.values())
+
+
+def test_brake_mode_and_current_limit_wait_their_turn_too():
+    """They acted at once, ahead of commands sent before them: here the limit, 5 ms after the
+    stop, cut the current 7 ms before the motor stopped."""
+    motor = V5Motor("blue", spec=MotorSpec(command_latency_ms=12))
+    motor.set_voltage(12)
+    current = []
+    for ms in range(45):
+        if ms == 20:
+            motor.brake_mode = BrakeMode.HOLD
+            motor.stop()
+        if ms == 25:
+            motor.current_limit_a = 0.5
+            assert (motor.brake_mode, motor.current_limit_a) == (BrakeMode.HOLD, 0.5)  # as set
+        motor.update(0.1 if ms >= 36 else 0, 0.001)  # pushed off its hold
+        current.append(round(abs(motor.current), 6))
+    assert current[:12] == [0] * 12 and current[12:32] == [2.5] * 20  # to the stop, 12 ms on
+    assert current[32:36] == [0] * 4 and 0 < current[-1] <= 0.5  # held, within its limit
+
+
+def test_a_disabled_robot_keeps_the_settings_on_their_way():
+    motor = V5Motor("blue", spec=MotorSpec(command_latency_ms=12))
+    motor.set_voltage(12)
+    motor.brake_mode = BrakeMode.BRAKE
+    motor.current_limit_a = 1.0
+    motor.disable()
+    assert motor.requested == (ControlMode.STOPPED, 0.0)
+    for _ in range(13):
+        assert motor.stopping is BrakeMode.COAST
+        motor.update(0, 0.001)
+    assert motor.stopping is BrakeMode.BRAKE and motor.effective_current_limit_a == 1.0
+    assert motor.current == 0
 
 
 def test_seeded_phases_do_not_share_a_clock():
