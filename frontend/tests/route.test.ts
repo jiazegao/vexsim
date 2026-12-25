@@ -401,6 +401,10 @@ group("an FBLib routine's steps, as they're drawn", () => {
     close(settled([1, -1]), [1, -1, 315]); // backs onto it
     close(settled([0, 0]), [0, 0, 0]);
     close(settled([1, -1], { heading: 90 }), [1, -1, 90]);
+    close(settled([0.3, -0.3]), [0.3, -0.3, 0]); // within its tolerance (0.5 in) it stays as it is
+    close(settled([1, -1], { tolerance: 1.5 }), [1, -1, 0]);
+    close(settled([0.3, -0.3], { tolerance: 0.3 }), [0.3, -0.3, 315]);
+    close(settled([0.3, -0.3], { heading: 90 }), [0.3, -0.3, 90]); // (or turns to its heading)
   });
 
   it("swings to face a point, or so far clockwise of it, from where the swing ends", () => {

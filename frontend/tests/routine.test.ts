@@ -171,6 +171,9 @@ describe("an FBLib routine's editor", () => {
       [12, 24, 270],
     ]);
     expect(planned.every((p) => p.known)).toBe(true);
+    // settling on a point nearer than its params' tolerance, it stays facing the way it was
+    const settled = (options: RouteStepData["options"]) => plan(drawnRoute({ ...route, steps: [step("settleAt", [-47.3, -48], { options })] }, NEWER), [], 12)[0].pose[2];
+    expect([settled({}), settled({ targetTolerance: 1 })]).toEqual([90, 0]);
     // each point there is drags, and is written where the routine has it
     const drawn = drawnRoute(route, NEWER);
     const drop = (grip: Dragged["grip"]) => routineDropEdit(route, drawn, { grip, value: [1, 2] });

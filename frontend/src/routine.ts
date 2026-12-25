@@ -54,6 +54,7 @@ const DRAWN_OPTIONS: Record<string, string> = {
   offset: "offset",
   direction: "direction",
   heading: "heading",
+  targetTolerance: "tolerance",
   endHeading: "end_heading",
   smooth: "smooth",
   lead: "lead",

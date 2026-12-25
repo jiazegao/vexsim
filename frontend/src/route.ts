@@ -313,11 +313,12 @@ function planFblib(at: LemPose, step: RouteStepData, track: number): Omit<Planne
       return { pose: [to[0], to[1], at[2]], path: [here, to], known: true };
     }
     case "settle_at": {
-      // it backs onto a point behind it, and ends facing its `heading` or however it got there
-      const { heading } = step.options;
+      // it backs onto a point behind it, and ends facing its `heading` or however it got there: as
+      // it was, on a point within its tolerance
+      const { heading, tolerance } = step.options;
       const far = Math.hypot(a - at[0], b - at[1]);
       const off = shortest(bearing(here, [a, b]) - at[2]);
-      const turn = far < NEAR ? 0 : Math.abs(off) <= 90 ? off : shortest(off + 180);
+      const turn = far <= Number(tolerance ?? 0.5) ? 0 : Math.abs(off) <= 90 ? off : shortest(off + 180);
       return { pose: [a, b, wrap360(typeof heading === "number" ? heading : at[2] + turn)], path: [here, [a, b]], known: true };
     }
     case "turn_to_point": {
