@@ -15,6 +15,7 @@ import hashlib
 import json
 import os
 import re
+import threading
 import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -127,6 +128,8 @@ class Workspace:
     def __init__(self, root: str | os.PathLike[str]):
         self.root = Path(root).resolve()
         self._kept: tuple[str, list[WorkspaceItem]] | None = None  # the last scan, by its stamp
+        self._made: tuple[float, list[WorkspaceItem]] = (0.0, [])  # ...and by when it began
+        self._scanning = threading.Lock()  # one at a time: the server answers in threads
         self.scans = 0  # full scans made (the tests count them)
 
     @property
@@ -180,14 +183,20 @@ class Workspace:
         """Everything vexsim can use in the workspace, grouped by kind, then by path.
 
         The last scan answers again while the folder's stamp is what it was then (``fresh``:
-        read everything anyway)."""
-        mark = self.stamp()
-        kept = self._kept
-        if not fresh and kept is not None and mark.settled and kept[0] == mark.digest:
-            return list(kept[1])
-        items = self._scan()
-        self._kept = (mark.digest, items) if mark.settled else None
-        return list(items)
+        read everything anyway). Those who ask while one is being made share the next."""
+        asked = time.perf_counter()
+        with self._scanning:
+            began, items = self._made
+            if began > asked:  # (it read the folder as it was after this was asked)
+                return list(items)
+            began, mark = time.perf_counter(), self.stamp()
+            kept = self._kept
+            if not fresh and kept is not None and mark.settled and kept[0] == mark.digest:
+                return list(kept[1])
+            items = self._scan()
+            self._kept = (mark.digest, items) if mark.settled else None
+            self._made = (began, items)
+            return list(items)
 
     def stamp(self) -> WorkspaceStamp:
         """A mark of what ``scan`` would read, from the folders' listings alone: every file

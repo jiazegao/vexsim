@@ -3,6 +3,7 @@ have changed, and a folder that hasn't changed isn't read again."""
 
 import os
 import shutil
+import threading
 import time
 from pathlib import Path
 
@@ -268,6 +269,49 @@ def test_a_folder_that_hasnt_changed_isnt_read_again(tmp_path):
     ws.scan()
     assert ws.scan() and ws.scans == 5
     assert ws.scan(fresh=True) and ws.scans == 6  # Refresh reads it whatever the stamp says
+
+
+def test_those_who_ask_whats_in_the_folder_at_once_share_a_scan(tmp_path, monkeypatch):
+    """Just after a file changes nothing is kept, and a page that opens asks several times: each
+    read the whole folder, all at once, and took as many times as long."""
+    ws = Workspace(tmp_path)
+    shutil.copy(ROOT / ROBOT, tmp_path / "one.yaml")
+    read, going, go = ws._scan, threading.Event(), threading.Event()
+
+    def slow():
+        going.set()
+        assert go.wait(30)
+        return read()
+
+    class Door:  # the scan's lock, which counts who has come to it
+        lock, came = ws._scanning, 0
+
+        def __enter__(self):
+            Door.came += 1
+            self.lock.acquire()
+
+        def __exit__(self, *_):
+            self.lock.release()
+
+    monkeypatch.setattr(ws, "_scan", slow)
+    monkeypatch.setattr(ws, "_scanning", Door())
+    found: dict[int, list[str]] = {}
+
+    def ask(n: int) -> None:
+        found[n] = [item.path for item in ws.scan()]
+
+    threads = [threading.Thread(target=ask, args=(n,)) for n in range(5)]
+    threads[0].start()
+    assert going.wait(30)
+    shutil.copy(ROOT / ROBOT, tmp_path / "two.yaml")  # (the others ask after this)
+    for thread in threads[1:]:
+        thread.start()
+    wait_for(lambda: Door.came == 5)
+    go.set()
+    for thread in threads:
+        thread.join(30)
+    assert ws.scans == 2  # the first's, and one for the rest, made after they asked
+    assert all(found[n] == ["one.yaml", "two.yaml"] for n in range(1, 5))
 
 
 def test_the_stamp_covers_a_projects_routes_and_what_theyre_checked_against(tmp_path):
