@@ -397,7 +397,8 @@ def _call(statement: Statement, text: str) -> Call | None:
 
 
 def _pieces(group: list[_Token], text: str) -> list[Piece]:
-    """The comma-separated pieces inside a bracketed group, where each is."""
+    """The comma-separated pieces inside a bracketed group, where each is. (A list in braces
+    may end in a comma, as one with a line to each of its items often does.)"""
     pieces: list[list[_Token]] = [[]]
     depth = 0
     for t in group[1:-1]:

@@ -819,6 +819,62 @@ def test_a_routine_of_them_is_mirrored(project):
         assert line in body, line
 
 
+COMMAS = """\
+void gained() {
+    chassis.movePlanned(
+        {
+            {-30.0f, 0.0f},  // past the goal
+            {-24.0f, 24.0f},
+        },
+        4000,
+        {
+            .forwards = false,
+            .maxVelocity = 40.0f,
+        },
+        {.endHeading = 90.0f,});
+}
+
+}  // namespace robot
+"""
+
+
+def test_a_list_that_ends_in_a_comma_reads_changes_and_mirrors(project):
+    """As one with a line to each of its fields often does. Its struct was code to the maker,
+    which drew the step by FBLib's defaults and mirrored it facing the way it was."""
+    newer(project)
+    text = saved(project).replace(GAINED_ROUTINE, COMMAS)
+    [step] = read_routine(project, "robot::gained", text, file=AUTON_FILE).route.steps
+    assert step.points == [(-30, 0), (-24, 24)]
+    assert dict(step.options) == {"forwards": False, "maxVelocity": 40.0, "endHeading": 90.0}
+    changes = [
+        Change("set", "steps[0].movePlanned[1][0]", -20),
+        Change("set", "steps[0].settle", False),
+        Change("remove", "steps[0].maxVelocity"),
+        Change("set", "steps[0].smooth", True),
+    ]
+    after = edit(project, changes, routine="robot::gained", text=text)
+    assert "            {-20.0f, 24.0f},\n        },\n        4000,\n" in after
+    assert "            .forwards = false,\n            .settle = false,\n        },\n" in after
+    assert "        {.endHeading = 90.0f, .smooth = true,});" in after
+    with pytest.raises(PatchError, match="goes through 2 points"):
+        edit(project, [Change("set", "steps[0].movePlanned[2]", [0, 0])], "robot::gained", text)
+    # mirrored, each number is changed where it is: the lines and the comments are as they were
+    made, notes = cppedit.mirror_routine(project, text, "robot::gained", "x", file=AUTON_FILE)
+    assert notes == ["its start is as it was: no setPose of numbers starts it"]
+    body = COMMAS[COMMAS.index("(\n") : COMMAS.index("}\n\n}")]
+    for number, mirrored in (("{-30.0f", "{30.0f"), ("{-24.0f", "{24.0f"), ("= 90.0f", "= 270.0f")):
+        body = body.replace(number, mirrored)
+    assert f"void robotGainedMirrored() {{\n    chassis.movePlanned{body}" in made.text
+
+
+def test_a_point_written_as_code_is_refused_with_why(project):
+    newer(project)
+    path = "chassis.movePlanned({Pose{-30.0f, 0.0f}, {-24.0f, 24.0f}}, 4000);"
+    text = saved(project).replace("chassis.movePlannedDistance(-12.0f, 1500);", path)
+    with pytest.raises(PatchError, match="that point is written as code: set them all"):
+        edit(project, [Change("set", "steps[4].movePlanned[0]", [0, 0])], "robot::gained", text)
+
+
 def test_the_points_of_a_path_that_fblib_leaves_out_are_said(project):
     newer(project)
     said = [(i.location, i.message) for i in check_routine(project, "robot::gained").issues]

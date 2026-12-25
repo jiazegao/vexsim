@@ -563,6 +563,12 @@ class _Edit:
                 points = change.value
                 if isinstance(points, Code | str):
                     return self.replace(piece.start, piece.end, str(points))
+                there = [_inner_pieces(p, self.text) for p in _inner_pieces(piece, self.text) or []]
+                if [len(p or []) for p in there] == [len(p) for p in points]:
+                    pairs = zip(sum(there, []), [v for p in points for v in p], strict=True)
+                    return _edits(  # (each number where it is: the comments between them stay)
+                        self.text, [(p.start, p.end, self.number(v, p.text)) for p, v in pairs]
+                    )
                 like = _first_number(piece)
                 text = "{" + ", ".join(
                     "{" + ", ".join(self.number(v, like) for v in point) + "}" for point in points
@@ -575,6 +581,8 @@ class _Edit:
             if not isinstance(k, int) or not 0 <= k < len(inner):
                 raise PatchError(f"it goes through {len(inner)} points")
             numbers = _inner_pieces(inner[k], self.text)
+            if numbers is None:
+                raise PatchError("that point is written as code: set them all")
             if len(rest) == 1:
                 values = list(change.value)
                 edits = [
