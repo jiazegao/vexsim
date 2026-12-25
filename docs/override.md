@@ -63,6 +63,8 @@ elements:
   - {type: obstacle, name: pin, placement_group: goal, shape: circle, pos_in: [20, 20], diameter_in: 2, bottom_in: 5, height_in: 9, solid: false}
 ```
 
+What shares a `placement_group`, or else a name, moves as one: by the piece tolerance if its first part is a piece, and with the wall any of its parts names.
+
 A scenario that could put something outside the walls, on any seed, is refused before its first trial, with what and why. One that would only pull something off its wall, or off what it stands on, is warned of and runs. The app's scenario editor says the same.
 
 `field_size_in` is either a fixed inside side length or a uniform range for the square perimeter. Omit it to preserve the field dimensions. Resizing moves the wall-mounted objects with the walls and keeps the nominal floor layout in field coordinates. Tape is fixed. `fix_field_offsets: true` ties placement and size to the robot seed in a two-seed grid. The older `field_xy_in` uses a Gaussian per axis and cannot be combined with explicit bounded offsets.

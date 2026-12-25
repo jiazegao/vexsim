@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Iterator
+from dataclasses import dataclass
+from typing import Any
 
 from vexsim.bench.scenario import Randomize
 from vexsim.config.field import FieldConfig, _distance_to
@@ -11,6 +12,20 @@ from vexsim.config.issues import ConfigIssue
 from vexsim.core.rng import RngStreams
 
 AT_WALL_IN = 0.1  # an obstacle whose edge comes this near a wall is against it
+WALLS = "(wall: left, right, top or bottom)"  # what an object on one says in the field
+
+
+@dataclass(frozen=True)
+class _Part:
+    """An object whose place varies. Those that share a placement_group, or else a name, are one
+    assembly, which moves as one: as far as its first part can be off, a game piece or a fixed
+    element, and if some part is on a wall, along that."""
+
+    obj: Any
+    key: str  # its assembly
+    piece: bool  # whether that's a game piece
+    slides: str | None  # the wall that slides along
+    wall: str | None  # the wall it follows: the one it's on, or else its assembly's
 
 
 def _radii(field: FieldConfig, r: Randomize) -> tuple[float, float]:
@@ -22,15 +37,22 @@ def _radii(field: FieldConfig, r: Randomize) -> tuple[float, float]:
     )
 
 
-def _placed(field: FieldConfig) -> Iterator[tuple]:
-    """What has a place that varies: (element, the assembly it moves with, whether it's a game
-    piece, the wall it's on)."""
+def _placed(field: FieldConfig) -> list[_Part]:
+    found, pieces, walls = [], {}, {}
     for i, obj in enumerate(field.elements):
         if obj.type == "autonomous_line":
             continue
         obstacle = obj.type == "obstacle"
         key = (obj.placement_group if obstacle else None) or obj.name or f"#{i}"
-        yield obj, key, not obstacle or obj.placement == "piece", obj.wall if obstacle else None
+        wall = obj.wall if obstacle else None
+        pieces.setdefault(key, not obstacle or obj.placement == "piece")
+        if wall:
+            walls.setdefault(key, wall)
+        found.append((obj, key, wall))
+    return [
+        _Part(obj, key, pieces[key], walls.get(key), wall or walls.get(key))
+        for obj, key, wall in found
+    ]
 
 
 def _on_wall(at, wall: str | None, field: FieldConfig, size) -> tuple[float, float]:
@@ -66,16 +88,17 @@ def place_field(
         return field, {}
 
     offsets, moved = {}, {}
-    for obj, key, piece, wall in _placed(field):
-        radius = piece_radius if piece else element_radius
+    for part in _placed(field):
+        obj, key = part.obj, part.key
         if key not in offsets:
+            radius = piece_radius if part.piece else element_radius
             rng = streams.stream(f"field.offset.{key}{suffix}")
             if r.field_xy_in:
                 # Preserve the original Gaussian model as a separate experiment.
                 dx, dy = map(float, rng.normal(0, r.field_xy_in, size=2))
-            elif wall in ("left", "right"):
+            elif part.slides in ("left", "right"):
                 dx, dy = 0.0, float(rng.uniform(-radius, radius))
-            elif wall:
+            elif part.slides:
                 dx, dy = float(rng.uniform(-radius, radius)), 0.0
             else:
                 # Uniform in area, so even the diagonal displacement is bounded.
@@ -85,7 +108,7 @@ def place_field(
             offsets[key] = (dx, dy)
         dx, dy = offsets[key]
 
-        def place(at, wall=wall, dx=dx, dy=dy) -> tuple[float, float]:
+        def place(at, wall=part.wall, dx=dx, dy=dy) -> tuple[float, float]:
             x, y = _on_wall(at, wall, field, dimensions)
             return x + dx, y + dy
 
@@ -126,33 +149,30 @@ def placement_problems(field: FieldConfig | None, r: Randomize) -> list[ConfigIs
     def said(severity, location: str, message: str) -> None:
         issues.append(ConfigIssue(severity, location, message))
 
-    walls = "(wall: left, right, top or bottom)"
     outside = _outside(field, sizes, radii)
-    if names := outside.pop("field_size_in", None):
-        said(
-            "error",
-            "randomize.field_size_in",
-            f"with the walls {min(size[0] for size in sizes):g} in apart, {_some(names)} would be "
-            f"outside them: say in the field which wall each is on {walls}, and it moves with it",
-        )
-    for option, names in outside.items():
-        radius = radii[option == "piece_offset_in"]
-        written = getattr(r, option) is not None  # or it's the field's own tolerance
-        what = f"an offset of up to {radius:g} in"
-        said(
-            "error",
-            f"randomize.{option}" if written else "field",
-            f"{what if written else f'its placement_tolerance_in, {what},'} can put {_some(names)} "
-            "outside the walls: make it smaller, or for a fixed object say in the field which "
-            f"wall it's on {walls}, and it only slides along that wall",
-        )
-    blamed = {name for names in outside.values() for name in names}
+    for option, parts in outside.items():
+        names, where = _some(parts), f"randomize.{option}"
+        unsaid = any(not (part.wall or part.piece) for part in parts.values())
+        on_wall = f", or say in the field which wall a fixed object is on {WALLS}, and it "
+        if option == "field_size_in":
+            what = f"with the walls {min(size[0] for size in sizes):g} in apart, {names} would be"
+            what += " outside them: make it larger" + (on_wall + "moves with it") * unsaid
+        else:
+            what = f"an offset of up to {radii[option == 'piece_offset_in']:g} in"
+            if getattr(r, option) is None:  # the field's own tolerance
+                where, what = "field", f"its placement_tolerance_in, {what},"
+            what += f" can put {names} outside the walls: make it smaller"
+            what += (on_wall + "only slides along that") * unsaid
+            if any(_across(part) for part in parts.values()):
+                what += ", or give what's on each wall its own name: those alike move as one"
+        said("error", where, what)
+    blamed = {name for parts in outside.values() for name in parts}
     if loose := [key for key in _against_walls(field, radii, resized) if key not in blamed]:
         said(
             "warning",
             "field",
             f"{_some(loose)} will come away from the wall they're against: say in the field which "
-            f"one each is on {walls}",
+            f"one each is on {WALLS}",
         )
     if standing := _standing(field, radii):
         above, under = next(iter(standing.items()))
@@ -165,23 +185,35 @@ def placement_problems(field: FieldConfig | None, r: Randomize) -> list[ConfigIs
     return issues
 
 
-def _outside(field: FieldConfig, sizes: list, radii: tuple) -> dict[str, list[str]]:
-    """The assemblies some seed could put outside the walls, by the option that would."""
-    found: dict[str, list[str]] = {}
-    for obj, key, piece, wall in _placed(field):
-        option = "piece_offset_in" if piece else "element_offset_in"
-        along = {"top": (1, 0), "bottom": (1, 0), "left": (0, 1), "right": (0, 1)}.get(wall, (1, 1))
+def _upright(wall: str | None) -> bool:
+    """Whether what's on this wall slides in y."""
+    return wall in ("left", "right")
+
+
+def _across(part: _Part) -> bool:
+    """Whether its assembly's offset takes it off its own wall: that's along another."""
+    return part.wall is not None and _upright(part.wall) != _upright(part.slides)
+
+
+def _outside(field: FieldConfig, sizes: list, radii: tuple) -> dict[str, dict[str, _Part]]:
+    """The assemblies some seed could put outside the walls, by the option that would: of each,
+    the first part that would be."""
+    found: dict[str, dict[str, _Part]] = {}
+    for part in _placed(field):
+        obj, slides = part.obj, part.slides
+        option = "piece_offset_in" if part.piece else "element_offset_in"
+        moves = (not _upright(slides), slides is None or _upright(slides))  # in x, in y
         for size in sizes:
             for at in (obj.pos_in, *(point[1:] for point in getattr(obj, "trajectory", ()))):
-                x, y = _on_wall(at, wall, field, size)
+                x, y = _on_wall(at, part.wall, field, size)
                 room = size[0] / 2 - abs(x), size[1] / 2 - abs(y)
                 by = None
                 if min(room) <= 0:
                     by = "field_size_in"
-                elif any(r <= radii[piece] for r, way in zip(room, along, strict=True) if way):
+                elif any(r <= radii[part.piece] for r, way in zip(room, moves, strict=True) if way):
                     by = option
-                if by and key not in found.setdefault(by, []):
-                    found[by].append(key)
+                if by:
+                    found.setdefault(by, {}).setdefault(part.key, part)
     return found
 
 
@@ -190,8 +222,11 @@ def _against_walls(field: FieldConfig, radii: tuple, resized: bool) -> list[str]
     those that move, or whose wall does."""
     half_x, half_y = field.size_in[0] / 2, field.size_in[1] / 2
     found: list[str] = []
-    for obj, key, piece, wall in _placed(field):
-        if obj.type != "obstacle" or wall or key in found or not (resized or radii[piece]):
+    for part in _placed(field):
+        obj = part.obj
+        if obj.type != "obstacle" or part.wall or part.key in found:
+            continue
+        if not (resized or radii[part.piece]):
             continue
         x, y = obj.pos_in
         out = obj.radius_in
@@ -199,7 +234,7 @@ def _against_walls(field: FieldConfig, radii: tuple, resized: bool) -> list[str]
             [(x - out, y - out), (x + out, y + out)] if obj.shape == "circle" else obj.corners_in()
         )
         if any(abs(u) > half_x - AT_WALL_IN or abs(v) > half_y - AT_WALL_IN for u, v in ends):
-            found.append(key)
+            found.append(part.key)
     return found
 
 
@@ -207,9 +242,9 @@ def _standing(field: FieldConfig, radii: tuple) -> dict[str, str]:
     """Each assembly with a part above the floor that's over another's, if either moves: that
     other one."""
     placed = [
-        (obj, key, obj.radius_in, radii[piece])
-        for obj, key, piece, _ in _placed(field)
-        if obj.type == "obstacle"
+        (part.obj, part.key, part.obj.radius_in, radii[part.piece])
+        for part in _placed(field)
+        if part.obj.type == "obstacle"
     ]
     found: dict[str, str] = {}
     for above, key, _, moves in placed:

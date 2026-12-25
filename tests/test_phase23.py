@@ -249,6 +249,70 @@ def test_the_older_override_fields_take_offsets_and_other_sizes(name):
     assert not any("wall stack" in n or n.startswith("pin or cup") for n in kept)
 
 
+def two_inch_posts(*parts: dict):
+    """A 140.4 in field of 2 in posts, each as its part says."""
+    post = dict(type="obstacle", shape="circle", diameter_in=2, solid=False)
+    return load_field({"size_in": [140.4, 140.4], "elements": [{**post, **p} for p in parts]})
+
+
+@pytest.mark.parametrize("order", [1, -1])
+def test_a_group_moves_as_one_on_the_wall_any_of_it_names(order):
+    """A loader says which wall it's on, and the pin on it only that it's the loader's: the pin
+    was checked as if it could go anywhere (the scenario refused), and stayed behind when the
+    wall moved."""
+    parts = [
+        dict(name="loader", wall="right", pos_in=[69.2, 40]),
+        dict(name="pin", placement_group="loader", pos_in=[69, 40.1], bottom_in=5),
+    ]
+    field = two_inch_posts(*parts[::order])
+    changes = Randomize(element_offset_in=2, field_size_in=(138, 144))
+    assert placement_problems(field, changes) == []
+    for seed in range(40):
+        moved, layout = place_field(field, changes, seed, None)
+        across, along = layout["offsets_in"]["loader"]
+        assert across == 0 and abs(along) <= 2
+        for was, now in zip(field.obstacles, moved.obstacles, strict=True):
+            x = was.pos_in[0] + (moved.size_in[0] - 140.4) / 2
+            assert now.pos_in == pytest.approx((x, was.pos_in[1] + along))
+
+
+def test_a_group_is_checked_as_it_is_moved():
+    """As far as its first part can be off: a pin's 3 in took the goal it's listed before
+    outside on one seed in twelve, with nothing said."""
+    pin = dict(name="pin", placement_group="goal", placement="piece", pos_in=[66, 0], bottom_in=5)
+    goal = dict(name="goal", pos_in=[68, 0])
+    changes = Randomize(element_offset_in=0, piece_offset_in=3)
+    (error,) = placement_problems(two_inch_posts(pin, goal), changes)
+    assert error.severity == "error" and error.location == "randomize.piece_offset_in"
+    assert "an offset of up to 3 in can put 'goal' outside the walls" in error.message
+    with pytest.raises(ValueError, match="outside the walls"):
+        for seed in range(100):
+            place_field(two_inch_posts(pin, goal), changes, seed, None)
+    assert placement_problems(two_inch_posts(goal, pin), changes) == []  # a goal's, which is 0
+
+
+def test_a_layout_is_refused_with_what_would_help():
+    said = "say in the field which wall"
+    past_the_end = Randomize(element_offset_in=40)  # the loaders already say which wall it is
+    (error,) = placement_problems(load_field(FIELD), past_the_end)
+    assert error.message.endswith(
+        "make it smaller, or say in the field which wall a fixed object "
+        "is on (wall: left, right, top or bottom), and it only slides "
+        "along that"
+    )  # (the goals)
+    loader = dict(name="loader", wall="right", pos_in=[69.2, 60])
+    (error,) = placement_problems(two_inch_posts(loader), Randomize(element_offset_in=12))
+    assert said not in error.message and error.message.endswith("make it smaller")
+    (error,) = placement_problems(two_inch_posts(loader), Randomize(field_size_in=110))
+    assert said not in error.message and "110 in apart, 'loader' would be" in error.message
+    # one name on two walls: moved as one, along the first's
+    other = dict(name="loader", wall="top", pos_in=[0, 69.2])
+    (error,) = placement_problems(two_inch_posts(loader, other), Randomize(element_offset_in=2))
+    assert said not in error.message and "give what's on each wall its own name" in error.message
+    other["name"] = "top loader"
+    assert placement_problems(two_inch_posts(loader, other), Randomize(element_offset_in=2)) == []
+
+
 # a field whose author said nothing of what's on what: a loader at the wall, a pin on a goal
 UNSAID = """\
 version: 1
