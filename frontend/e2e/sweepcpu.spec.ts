@@ -195,6 +195,7 @@ test("says what a saved run asks of its CPU time itself, and whose code has none
   await expect(note).toHaveCount(0);
   await runs.getByLabel(OWN, { exact: true }).check();
   await expect(sweeps.getByTestId("sweep-cpu")).toHaveValue("");
+  await expect(sweeps.getByTestId("sweep-cpu").locator("option:checked")).toHaveText("As each saved run asks");
   await expect(note).toHaveText(`${OWN} is measured, as saved.`);
   await expect(workers).toHaveAttribute("placeholder", half);
   await expect(sweeps.getByTestId("sweep-cpu-budget")).toHaveValue("60"); // its time is counted, so the limits hold
@@ -204,6 +205,18 @@ test("says what a saved run asks of its CPU time itself, and whose code has none
   await sweeps.getByTestId("sweep-cpu").selectOption("charge");
   await expect(note).toHaveText(`This goes for every chosen run, in place of what ${OWN} was saved with. Only PROS programs' code is timed: Tour (Python) has none.`);
   await expect(workers).toHaveAttribute("placeholder", String(usual));
+  // and so does counting nothing: no limits to hold, and no table
+  await runs.getByLabel("Tour (Python)").uncheck();
+  await sweeps.getByTestId("sweep-cpu").selectOption({ label: "Not counted: code takes no time" });
+  await expect(note).toHaveText(`This goes for every chosen run, in place of what ${OWN} was saved with.`);
+  await expect(sweeps.getByTestId("sweep-cpu-budget")).toHaveCount(0);
+  await sweeps.getByTestId("sweep-seconds").fill("2");
+  await sweeps.getByTestId("sweep-workers").fill("1");
+  const { asked, kept } = await runIt(page);
+  expect(asked).toMatchObject({ cpu: "off", cpu_limits: null });
+  expect(kept.trials.map((trial: { run: string; spec: { cpu?: unknown } }) => [trial.run, trial.spec.cpu ?? null])).toEqual([[PLAIN, null], [OWN, null]]); // prettier-ignore
+  expect(kept.cpu).toBeUndefined();
+  await expect(page.getByTestId("cpu-budget")).toHaveCount(0);
 });
 
 test("gives saved runs whose time was counted in different ways a table each", async ({ page }) => {

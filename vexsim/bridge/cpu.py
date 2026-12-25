@@ -34,12 +34,17 @@ FROM_SESSION, FROM_FACTOR = "V5 session", "uncalibrated assumption"
 RECORD = "record one with vexsim run --cpu measure --cpu-out FILE"
 
 
-def options(parser, *, run=False):
+def options(parser, *, run=False, saved=False):
+    """The ``--cpu`` options. ``saved``: a sweep's, whose saved runs may each ask for their own:
+    they do unless it's given, ``off`` among them."""
+    asked = "profile PROS tasks or replay a previously recorded CPU table"
+    if saved:
+        asked += ", for every run; off: neither (default: as each saved run asks)"
     parser.add_argument(
         "--cpu",
         choices=("off", "measure", "charge"),
-        default="off",
-        help="profile PROS tasks or replay a previously recorded CPU table",
+        default=None if saved else "off",
+        help=asked,
     )
     parser.add_argument(
         "--cpu-costs", help="CPU JSON recorded by --cpu measure (required for charge)"
@@ -92,9 +97,9 @@ def config(args):
 
 
 def chosen(args) -> dict | None:
-    """What the command's ``--cpu`` options say, as ``request`` takes it (None: ``--cpu off``).
-    Raises ValueError for options that don't go together; no file is read."""
-    if args.cpu == "off":
+    """What the command's ``--cpu`` options say, as ``request`` takes it (None: ``--cpu off``, or
+    none given). Raises ValueError for options that don't go together; no file is read."""
+    if args.cpu in (None, "off"):
         if (
             args.cpu_costs
             or args.cpu_factor is not None

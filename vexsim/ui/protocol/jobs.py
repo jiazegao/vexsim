@@ -152,8 +152,9 @@ class SweepJob(_Message):
     kind: Literal["sweep"]
     sweep: Sweep
     workers: Workers | None = None
-    # its PROS programs' time measured, or charged (--cpu), in place of what a saved run asks
-    cpu: Cpu | None = None
+    # its PROS programs' time measured or charged, or neither (--cpu), in place of what a saved
+    # run asks (None: as each asks)
+    cpu: Cpu | Literal["off"] | None = None
     cpu_limits: CpuLimits | None = None  # None: the command's own
 
 

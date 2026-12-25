@@ -15,7 +15,9 @@ export function CpuFields(props: {
   programs?: readonly string[] | null; // whose costs can be charged (a program's are no other's); null: any
   limits?: CpuLimitsForm;
   onLimits?: (limits: CpuLimitsForm) => void;
-  counted?: boolean; // some run's time is counted though nothing is asked here (a saved run asks it): the limits hold
+  // a sweep's: its saved runs may each ask for their own, and do unless something's picked here;
+  // whether some do (the limits hold for theirs too)
+  saved?: { counted: boolean };
   testid?: string;
 }) {
   const { value, onChange, limits, onLimits } = props;
@@ -25,6 +27,7 @@ export function CpuFields(props: {
   const listed = [...costs.runs, ...costs.files].some((found) => found.path === value.costs);
   const sessions = props.items.filter((item) => item.kind === "calsession");
   const timed = value.mode === "measure" && value.session !== "";
+  const counts = value.mode === "measure" || value.mode === "charge";
   const theirs = value.mode === "charge" ? othersCosts(value.costs, props.runs, props.items, props.programs ?? null) : null;
   return (
     <>
@@ -34,7 +37,8 @@ export function CpuFields(props: {
       >
         <span>Brain CPU</span>
         <select value={value.mode} onChange={(e) => set({ mode: e.target.value as CpuForm["mode"] })} data-testid={id}>
-          <option value="">Not counted: code takes no time</option>
+          {props.saved && <option value="">As each saved run asks</option>}
+          <option value={props.saved ? "off" : ""}>Not counted: code takes no time</option>
           <option value="measure">Measured on this computer</option>
           <option value="charge">Charged, from a measured run</option>
         </select>
@@ -80,7 +84,7 @@ export function CpuFields(props: {
           </select>
         </label>
       )}
-      {value.mode !== "" && (
+      {counts && (
         <label
           className="field narrow-ish"
           title={
@@ -105,7 +109,7 @@ export function CpuFields(props: {
           {theirs}
         </p>
       )}
-      {(value.mode !== "" || props.counted) && limits && onLimits && (
+      {(counts || (value.mode === "" && props.saved?.counted)) && limits && onLimits && (
         <>
           <Limit label="CPU budget (%)" title="The most of a Brain's time a setting may use to count as within budget (--cpu-budget)" value={limits.budget} usual={CPU_LIMITS.budget} onChange={(budget) => onLimits({ ...limits, budget })} testid={`${id}-budget`} />
           <Limit

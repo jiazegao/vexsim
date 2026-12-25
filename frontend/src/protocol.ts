@@ -239,7 +239,7 @@ export interface SweepJob {
   kind: "sweep";
   sweep: Sweep;
   workers?: number | null;
-  cpu?: Cpu | null;
+  cpu?: Cpu | "off" | null;
   cpu_limits?: CpuLimits | null;
 }
 

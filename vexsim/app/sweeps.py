@@ -450,6 +450,12 @@ def _runs(spec: RunSpec) -> tuple:
     return (spec.robot, spec.field, spec.program, spec.input, spec.routine, spec.cpu)
 
 
+def _uncounted(spec: RunSpec) -> RunSpec:
+    """A run without what it asks of its code's time (in the environment, as it once did, too)."""
+    env = {name: value for name, value in spec.env.items() if name != "VEXSIM_CPU"}
+    return spec.model_copy(update={"cpu": None, "env": env})
+
+
 def _failed(message: str) -> dict[str, Any]:
     """What a trial that failed leaves: why, and no numbers."""
     return {"finished": False, "error": message, **measure([]), **NO_OUTCOME}
@@ -467,14 +473,15 @@ def run_sweep(params: dict, report: Report) -> dict:
     Params: ``sweep`` (a Sweep's data: with logs to replay, each of its runs once per log,
     ``replays``), ``root`` (the workspace), ``results`` (where results go), ``workers``,
     ``cpu`` (a ``runspec.Cpu``'s data: its PROS programs' time measured or charged, whatever
-    its saved runs ask) and ``cpu_limits``."""
+    its saved runs ask; ``off``: neither, whatever they ask) and ``cpu_limits``."""
     from vexsim.app import results
     from vexsim.app.runspec import RunError, build, check
     from vexsim.bridge.cpu import refusal
     from vexsim.workers import WorkerDied, default_workers, run_jobs
 
     root = Path(params["root"])
-    asked = Cpu.model_validate(params["cpu"]) if params.get("cpu") else None
+    off = params.get("cpu") == "off"
+    asked = Cpu.model_validate(params["cpu"]) if params.get("cpu") and not off else None
     try:
         request = None if asked is None else asked.request(root)
     except RunError as exc:
@@ -493,8 +500,8 @@ def run_sweep(params: dict, report: Report) -> dict:
     executables: dict[tuple[str | None, str | None], str] = {}
     built: dict[tuple, tuple[str | None, str | None]] = {}  # each trial's build, by what it runs
     measuring = False  # some trial times its code (which wants spare cores)
-    if asked is not None:  # each run's own choice, if it has one, isn't this sweep's
-        trials = [replace(t, spec=t.spec.model_copy(update={"cpu": None})) for t in trials]
+    if asked is not None or off:  # each run's own choice, if it has one, isn't this sweep's
+        trials = [replace(t, spec=_uncounted(t.spec)) for t in trials]
     for trial in trials:
         spec = trial.spec
         key = _runs(spec)

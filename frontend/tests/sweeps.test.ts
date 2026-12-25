@@ -118,18 +118,20 @@ describe("the time a sweep's programs take on a Brain", () => {
     // a saved run's own choice, where the sweep makes none
     expect(cpuAsked(NO_CPU, typed, picked("Plain", "Before"))).toEqual({ cpu: null, cpu_limits: held, measuring: true });
     expect(cpuAsked(NO_CPU, typed, picked("Charged"))).toEqual({ cpu: null, cpu_limits: held, measuring: false });
+    expect(cpuAsked({ ...NO_CPU, mode: "off" }, typed, picked("Measured", "Charged"))).toEqual({ cpu: "off", cpu_limits: null, measuring: false }); // (--cpu off, whatever they ask)
     expect(cpuAsked({ ...NO_CPU, mode: "measure" }, CPU_LIMITS, picked("Python"))).toMatchObject({ measuring: false }); // nothing to time
     expect(cpuAsked({ ...NO_CPU, mode: "charge" }, typed, picked("Plain"))).toEqual({ error: "Pick the CPU costs to charge: a run that was measured, or a file of them." });
     expect(cpuAsked({ ...NO_CPU, mode: "measure" }, { ...typed, budget: "most" }, picked("Plain"))).toEqual({ error: "The CPU budget must be a number, 0 or more." });
   });
 
   it("says when a chosen run brings a choice of its own, and whose code isn't timed", () => {
-    expect(cpuNote(false, picked("Plain", "Python"))).toBe("");
-    expect(cpuNote(false, picked("Measured", "Charged"))).toBe("Measured is measured, as saved. Charged is charged, as saved.");
-    expect(cpuNote(false, picked("Measured", "Before", "Python"))).toBe("Measured and Before are measured, as saved. Only PROS programs' code is timed: Python has none.");
-    expect(cpuNote(true, picked("Plain", "Measured"))).toBe("This goes for every chosen run, in place of what Measured was saved with.");
-    expect(cpuNote(true, picked("Plain", "Python"))).toBe("Only PROS programs' code is timed: Python has none.");
-    expect(cpuNote(false, { programs: [], untimed: [], measured: ["a", "b", "c", "d", "e"], charged: [] })).toBe("a, b, c and 2 more are measured, as saved.");
+    expect(cpuNote("", picked("Plain", "Python"))).toBe("");
+    expect(cpuNote("", picked("Measured", "Charged"))).toBe("Measured is measured, as saved. Charged is charged, as saved.");
+    expect(cpuNote("off", picked("Measured", "Charged", "Python"))).toBe("This goes for every chosen run, in place of what Measured and Charged were saved with.");
+    expect(cpuNote("", picked("Measured", "Before", "Python"))).toBe("Measured and Before are measured, as saved. Only PROS programs' code is timed: Python has none.");
+    expect(cpuNote("charge", picked("Plain", "Measured"))).toBe("This goes for every chosen run, in place of what Measured was saved with.");
+    expect(cpuNote("measure", picked("Plain", "Python"))).toBe("Only PROS programs' code is timed: Python has none.");
+    expect(cpuNote("", { programs: [], untimed: [], measured: ["a", "b", "c", "d", "e"], charged: [] })).toBe("a, b, c and 2 more are measured, as saved.");
   });
 
   it("goes with a trial watched again, but for a result from before its trials kept it", () => {

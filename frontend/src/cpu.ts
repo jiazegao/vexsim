@@ -9,7 +9,9 @@ import { RUNS_DIR } from "./runfiles";
 
 /** What a form asks of its programs' CPU time, text as typed (components/CpuFields.tsx). */
 export interface CpuForm {
-  mode: "" | Cpu["mode"]; // "" = nothing: their code takes no simulated time
+  // "" = nothing: their code takes no simulated time; of a sweep, as each saved run asks, and "off"
+  // = nothing whatever they ask
+  mode: "" | "off" | Cpu["mode"];
   costs: string; // charge: the costs a run was measured at, its own file or one of the workspace's
   session: string; // measure: the calibration session whose CPU test timed the Brain; "" = none
   factor: string; // how many times slower than this computer a Brain is; "" = as recorded, or as vexsim assumes
@@ -20,7 +22,7 @@ export const NO_CPU: CpuForm = { mode: "", costs: "", session: "", factor: "" };
 /** What the form asks, for a run's spec or a job (null: nothing). Throws, saying what to do, for
  * one that isn't whole. */
 export function cpuOf(form: CpuForm): Cpu | null {
-  if (!form.mode) return null;
+  if (form.mode === "" || form.mode === "off") return null;
   if (form.mode === "charge" && !form.costs) throw new Error("Pick the CPU costs to charge: a run that was measured, or a file of them");
   const session = form.mode === "measure" && form.session ? form.session : null;
   const typed = session ? "" : form.factor.trim(); // (a session says how slow the Brain is)

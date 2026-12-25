@@ -118,7 +118,7 @@ export function SweepsPage(props: {
   // the time the chosen runs' code takes on a Brain: this sweep's choice, or what a run was saved with
   const picks = useMemo(() => pickedCpu(form.runs, props.configurations, new Set((props.workspace?.items ?? []).filter((item) => item.kind === "project").map((item) => item.path))), [form.runs, props.configurations, props.workspace]);
   const asked = cpuAsked(cpu, limits, picks);
-  const cpuSaid = cpuNote(cpu.mode !== "", picks);
+  const cpuSaid = cpuNote(cpu.mode, picks);
 
   // a saved result on show, else the trials of the sweep run here so far (as they come,
   // and what a cancelled or failed one got through), named as the runs it runs: the server
@@ -422,7 +422,7 @@ export function SweepsPage(props: {
                     onChange={setCpu}
                     limits={limits}
                     onLimits={setLimits}
-                    counted={picks.measured.length + picks.charged.length > 0}
+                    saved={{ counted: picks.measured.length + picks.charged.length > 0 }}
                     runs={props.runs}
                     items={props.workspace?.items ?? []}
                     programs={picks.programs}

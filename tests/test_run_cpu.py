@@ -218,6 +218,8 @@ def test_a_sweeps_trials_run_again_as_they_ran_charged_or_measured(
                              cpu=Cpu(mode="measure")),
             RunConfiguration(name="Charged", robot="robot.yaml", program="minimal",
                              cpu=Cpu(mode="charge", costs=costs, factor=50)),
+            RunConfiguration(name="Before", robot="robot.yaml", program="minimal",
+                             env={"VEXSIM_CPU": "measure"}),
             RunConfiguration(name="Python", robot="robot.yaml", program="still.py"),
         ],
     )  # fmt: skip
@@ -250,7 +252,12 @@ def test_a_sweeps_trials_run_again_as_they_ran_charged_or_measured(
     result = sweep("Plain", "Measured", cpu_limits={"budget": 5})
     assert [t.spec.cpu for t in result.trials] == [None, Cpu(mode="measure")]
     assert result.cpu.mode == "measure" and result.cpu.budget == 5
+    # nothing counted, whatever they were saved with, in the environment too (as it once was)
+    result = sweep("Measured", "Charged", "Before", cpu="off")
+    assert [(t.spec.cpu, t.spec.env, t.error) for t in result.trials] == [(None, {}, None)] * 3
+    assert result.cpu is None and "cpu.json" not in result.files
     # (the plain one's code wasn't timed: that isn't a trial without a result)
+    result = sweep("Plain", "Measured", cpu_limits={"budget": 5})
     assert [(p.run, p.asked) for p in result.cpu.points] == [("Measured", 1)]
     # two saved runs that ask for different things: what each comes to under its own heading
     for first, then in (("Measured", "Charged"), ("Charged", "Measured")):
@@ -278,6 +285,26 @@ def test_costs_that_are_gone_are_named_as_they_were_picked(measured):
             refused = client.post("/api/jobs", json=job)
             assert refused.status_code == 422, refused.text
             assert refused.json()["error"] == "CPU costs not found: gone.json"
+
+
+def test_the_sweep_command_counts_nothing_with_cpu_off_and_what_each_run_asks_without(
+    monkeypatch, tmp_path
+):
+    """``--cpu off`` was the default, so it couldn't be told from not saying: a run saved to be
+    measured or charged still was."""
+    asked = []
+    monkeypatch.setattr("vexsim.app.sweeps.run_sweep", lambda params, _: asked.append(params))
+    monkeypatch.chdir(tmp_path)
+    args = ["sweep", "--runs", "Any", "--json"]
+    for more in ([], ["--cpu", "off"], ["--cpu", "measure"]):
+        with pytest.raises(TypeError):  # (nothing ran, so there's no result)
+            main([*args, *more])
+    kept = {"mode": "measure", "costs": None, "session": None, "factor": None}
+    assert [params["cpu"] for params in asked] == [None, "off", kept]
+    assert main([*args, "--cpu", "off", "--cpu-factor", "20"]) == 1  # (as without --cpu)
+    # a run and a benchmark have nothing of their own to ask for: off is what they do anyway
+    for command in (["run", "robot.yaml"], ["bench", "scenario.yaml"]):
+        assert build_parser().parse_args(command).cpu == "off"
 
 
 @pytest.mark.parametrize("elsewhere", [False, True])

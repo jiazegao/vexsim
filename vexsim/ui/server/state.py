@@ -412,7 +412,7 @@ class UIServer:
             named = ", ".join(log.name for log in logs[:3])
             more = f" and {len(logs) - 3} more" if len(logs) > 3 else ""
             return self.jobs.submit(kind, params, title=f"MCL statistics: {named}{more}")
-        if kind in ("bench", "sweep") and request.cpu is not None:
+        if kind in ("bench", "sweep") and request.cpu not in (None, "off"):
             for path, read in _cpu_files(request.cpu):
                 if path:
                     ws.path(path, run_file=read)

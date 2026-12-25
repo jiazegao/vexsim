@@ -235,14 +235,15 @@ export function pickedCpu(runs: readonly string[], configurations: readonly RunC
   return found;
 }
 
-/** What a sweep asks of its programs' CPU time, or what's wrong with what's typed. The limits go
- * with it wherever some run's time is counted; `measuring`: some of its trials are timed. */
-export function cpuAsked(form: CpuForm, limits: CpuLimitsForm, picked: PickedCpu): { cpu: Cpu | null; cpu_limits: CpuLimits | null; measuring: boolean } | { error: string } {
+/** What a sweep asks of its programs' CPU time ("off": nothing, whatever its saved runs ask; null:
+ * what they ask), or what's wrong with what's typed. The limits go with it wherever some run's
+ * time is counted; `measuring`: some of its trials are timed. */
+export function cpuAsked(form: CpuForm, limits: CpuLimitsForm, picked: PickedCpu): { cpu: Cpu | "off" | null; cpu_limits: CpuLimits | null; measuring: boolean } | { error: string } {
   const own = !form.mode && picked.measured.length + picked.charged.length > 0;
   try {
     return {
-      cpu: cpuOf(form),
-      cpu_limits: form.mode || own ? limitsOf(limits) : null,
+      cpu: form.mode === "off" ? "off" : cpuOf(form),
+      cpu_limits: (form.mode && form.mode !== "off") || own ? limitsOf(limits) : null,
       measuring: form.mode ? form.mode === "measure" && picked.programs.length > 0 : picked.measured.length > 0,
     };
   } catch (error) {
@@ -258,15 +259,16 @@ function named(names: readonly string[]): string {
 
 /** What to say beside a sweep's CPU choice: the runs with one of their own, and those whose code
  * isn't timed; "" with nothing to say. */
-export function cpuNote(asked: boolean, picked: PickedCpu): string {
+export function cpuNote(mode: CpuForm["mode"], picked: PickedCpu): string {
   const { measured, charged, untimed } = picked;
   const own = [...measured, ...charged];
+  const asked = mode !== "";
   const are = (names: readonly string[]) => (names.length === 1 ? "is" : "are");
   const said: string[] = [];
   if (asked && own.length) said.push(`This goes for every chosen run, in place of what ${named(own)} ${own.length === 1 ? "was" : "were"} saved with.`);
   if (!asked && measured.length) said.push(`${named(measured)} ${are(measured)} measured, as saved.`);
   if (!asked && charged.length) said.push(`${named(charged)} ${are(charged)} charged, as saved.`);
-  if ((asked || own.length) && untimed.length) said.push(`Only PROS programs' code is timed: ${named(untimed)} ${untimed.length === 1 ? "has" : "have"} none.`);
+  if (mode !== "off" && (asked || own.length) && untimed.length) said.push(`Only PROS programs' code is timed: ${named(untimed)} ${untimed.length === 1 ? "has" : "have"} none.`);
   return said.join(" ");
 }
 

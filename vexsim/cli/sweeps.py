@@ -119,6 +119,8 @@ def cmd_sweep(args: argparse.Namespace) -> int:
         if asked is not None:  # (its files, given from this folder)
             files = {key: asked[key] and _named(asked[key], root) for key in ("costs", "session")}
             asked = Cpu(**{**asked, **files}).model_dump()
+        elif args.cpu == "off":  # (not given, it's as the saved runs ask)
+            asked = "off"
         done = run_sweep(
             {"sweep": sweep.model_dump(), "root": str(root), "results": str(store),
              "workers": args.workers, "cpu": asked, "cpu_limits": cpu.limits(args)},
@@ -173,7 +175,7 @@ def add_sweeps(sub) -> None:
     )
     from vexsim.bridge import cpu
 
-    cpu.options(p)
+    cpu.options(p, saved=True)
     p.add_argument("name", nargs="?", help="a saved sweep (.vexsim/sweeps.yaml); --list shows them")
     p.add_argument("--root", default=".", help="the workspace folder (default: this one)")
     p.add_argument("--list", action="store_true", help="list the folder's saved sweeps")
