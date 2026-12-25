@@ -586,11 +586,14 @@ export function timeoutFor(step: RouteStepData, at: LemPose, track = 12, drive: 
     const ms = 1500 + 60 * pathLength(made.path);
     return Math.min(8000, Math.max(1500, Math.round(ms / 100) * 100));
   }
-  const distance = infoOf(step)?.target === "arc" ? pathLength(made.path) : Math.hypot(end[0] - at[0], end[1] - at[1]);
+  const kind = infoOf(step)?.target;
+  const arc = kind === "arc" || kind === "arc_to";
+  const distance = arc ? pathLength(made.path) : Math.hypot(end[0] - at[0], end[1] - at[1]);
   const turn = Math.abs(shortest(end[2] - at[2]));
-  // (an inch or two to the side is a turn, a drive and a turn back: settling took the six-bar 1.9 s)
-  const ms = (step.kind === "settle_at" ? 2000 : 600) + 40 * distance + 4 * turn;
-  return Math.min(5000, Math.max(800, Math.round(ms / 100) * 100));
+  // (an inch or two to the side is a turn, a drive and a turn back: settling took the six-bar 1.9 s.
+  // An arc goes no faster than its wheels hold it: 18 in round by 90 degrees took it 2.03 s)
+  const ms = (step.kind === "settle_at" ? 2000 : arc ? 1100 : 600) + 40 * distance + 4 * turn;
+  return Math.min(5000, Math.max(arc ? 2600 : 800, Math.round(ms / 100) * 100));
 }
 
 /** A new step of `kind`, to add after `at` (where the robot is then): `target` if it's given,

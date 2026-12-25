@@ -183,7 +183,7 @@ test("draws, drags and edits FBLib's planned motions, its paths and its swings t
     await setBox(editor, "step-target-1", "90");
     await editor.getByTestId("step-option-forwards").selectOption("");
     await setBox(editor, "step-option-maxLateralAccel", "30");
-    await expect(steps.nth(0).locator(".step-label")).toHaveText("movePlannedArc 90°, radius 18 in timeout 2100 maxLateralAccel 30");
+    await expect(steps.nth(0).locator(".step-label")).toHaveText("movePlannedArc 90°, radius 18 in timeout 2600 maxLateralAccel 30");
     // (it goes on at once, and the next line waits for its turn)
     await editor.getByTestId("step-async").click();
     await expect(editor.getByTestId("step-async")).toBeChecked();
@@ -258,7 +258,7 @@ test("draws, drags and edits FBLib's planned motions, its paths and its swings t
     const body = text.slice(text.indexOf("void e2ePlanned() {")).split("\n}")[0].split("\n").slice(1);
     expect(body).toEqual([
       "    chassis.setPose({-48.0f, -48.0f, vexToStdRad(0.0f)});",
-      "    chassis.movePlannedArc(18.0f, 90.0f, 2100, {.maxLateralAccel = 30.0f}, true);",
+      "    chassis.movePlannedArc(18.0f, 90.0f, 2600, {.maxLateralAccel = 30.0f}, true);",
       "    chassis.waitUntilTurned(60.0f);",
       "    chassis.waitUntilSettled();",
       expect.stringMatching(/^ {4}chassis\.movePlanned\(\{\{-12\.0f, -24\.0f\}, \{6\.0f, -12\.0f\}\}, \d+, \{\}, \{\.endHeading = 0\.0f, \.smooth = true\}\);$/),

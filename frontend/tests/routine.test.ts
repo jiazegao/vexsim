@@ -135,7 +135,7 @@ describe("an FBLib routine's editor", () => {
     expect(ids(API)).not.toContain("movePlanned");
     const at = [10, 0, 0] as const;
     const made = (kind: string) => newRoutineStep(kind, at, NEWER);
-    expect(made("movePlannedArc")).toEqual({ movePlannedArc: [18, 90], timeout: 2100 });
+    expect(made("movePlannedArc")).toEqual({ movePlannedArc: [18, 90], timeout: 2600 });
     expect(made("movePlannedDistance")).toMatchObject({ movePlannedDistance: 24 });
     expect(made("swingToPoint")).toMatchObject({ swingToPoint: [10, 24], side: "left" });
     expect(made("settleAt")).toMatchObject({ settleAt: [10, 0] }); // where it is: to put right what's left there

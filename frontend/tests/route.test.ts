@@ -427,7 +427,10 @@ group("an FBLib routine's steps, as they're drawn", () => {
     const settle = newStep("settle_at", [3, 4, 0], undefined, undefined, null, 12, "fblib");
     expect([settle.target, settle.timeout]).toEqual([[3, 4], 2000]); // where it is, with time to turn, drive and turn back
     const arc = newStep("arc_from_here", [0, 0, 0], undefined, undefined, null, 12, "fblib");
-    expect([arc.target, arc.timeout]).toEqual([[18, 90], 2100]); // by its length (28 in) and its turn
+    expect([arc.target, arc.timeout]).toEqual([[18, 90], 2600]); // by its length (28 in) and its turn
+    const to = newStep("move_arc", [0, 0, 0], undefined, undefined, null, 12, "fblib");
+    expect([to.target, to.timeout]).toEqual([[12, 24, -24], 2600]);
+    expect(timeoutFor(fb("arc_from_here", [40, 90]), [0, 0, 0], 12)).toBe(4000); // (63 in)
   });
 
   it("describes them, saying async only where a motion goes on at once", () => {
