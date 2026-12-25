@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import threading
+from pathlib import Path
 
 from vexsim.cli.common import EXIT_INVALID, EXIT_OK
 
@@ -41,9 +42,19 @@ def _vary(items: list[str] | None) -> dict[str, list[str]]:
     return vary
 
 
+def _named(path: str, root: Path) -> str:
+    """A file given from this folder as the workspace names it (a recorded run's, by the name the
+    app gives it), for the app to run its trials again; one outside it, in full."""
+    from vexsim.app.runs import kept_elsewhere
+
+    if kept_elsewhere(path) is not None:
+        return path
+    full = Path(path).resolve()
+    return full.relative_to(root).as_posix() if full.is_relative_to(root) else str(full)
+
+
 def cmd_sweep(args: argparse.Namespace) -> int:
     import json
-    from pathlib import Path
 
     from pydantic import ValidationError
 
@@ -95,7 +106,7 @@ def cmd_sweep(args: argparse.Namespace) -> int:
         # logs to replay: --follow's, as given from this folder, in place of a saved sweep's
         # own (which are the workspace's, as the saved runs' paths are)
         if args.follow:
-            data["follow"] = [str(Path(log).resolve()) for log in args.follow]
+            data["follow"] = [_named(log, root) for log in args.follow]
         follow = data.get("follow") or []
         if follow and args.max_seconds is None:  # each replay to its log's end
             data["max_seconds"] = replay_seconds(follow, data.get("max_seconds", 60.0), root)
@@ -104,9 +115,10 @@ def cmd_sweep(args: argparse.Namespace) -> int:
         from vexsim.app.runspec import Cpu
         from vexsim.bridge import cpu
 
-        asked = cpu.chosen(args)  # (its files named from this folder, not the workspace's)
-        if asked is not None:
-            asked = Cpu(**asked).resolved(Path.cwd()).model_dump()
+        asked = cpu.chosen(args)
+        if asked is not None:  # (its files, given from this folder)
+            files = {key: asked[key] and _named(asked[key], root) for key in ("costs", "session")}
+            asked = Cpu(**{**asked, **files}).model_dump()
         done = run_sweep(
             {"sweep": sweep.model_dump(), "root": str(root), "results": str(store),
              "workers": args.workers, "cpu": asked, "cpu_limits": cpu.limits(args)},

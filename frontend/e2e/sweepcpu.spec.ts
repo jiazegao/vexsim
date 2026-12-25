@@ -206,6 +206,27 @@ test("says what a saved run asks of its CPU time itself, and whose code has none
   await expect(workers).toHaveAttribute("placeholder", String(usual));
 });
 
+test("gives saved runs whose time was counted in different ways a table each", async ({ page }) => {
+  const id = "20261201-120006-eeee";
+  const result = troubledResult("Two ways");
+  const measured = result.cpu!;
+  const charged = { ...measured, mode: "charge", source: "recorded • uncalibrated estimate (PLAN.md)", factor: 50, band: [50, 50], points: [{ ...measured.points[0], run: "Charged", brain_low_ms: 0.31, brain_high_ms: 0.31 }] };
+  keepResult(id, { ...result, cpu: { ...measured, others: [charged] } });
+  try {
+    await page.getByTestId("page-sweeps").click();
+    await page.getByTestId("result").filter({ hasText: "Two ways" }).click();
+    const budget = page.getByTestId("cpu-budget");
+    await expect(budget.getByRole("heading")).toHaveText(["Brain CPU · uncalibrated estimate (PLAN.md)", "Brain CPU · recorded • uncalibrated estimate (PLAN.md)"]);
+    await expect(budget.locator("table")).toHaveCount(2);
+    await expect(budget).toContainText("In brackets: for a Brain 15 and 35 times slower than this computer, in place of 25.");
+    await expect(budget).toContainText("Times are for a Brain 50 times slower than this computer.");
+    await expect(budget.locator("table").nth(1).locator("tbody tr")).toContainText(["Charged / plain0.310"]);
+    await expect(budget.getByText(measured.advice)).toHaveCount(1);
+  } finally {
+    dropResults(id);
+  }
+});
+
 test("says what a trial of an older charged sweep doesn't have on the field", async ({ page }) => {
   const id = "20261201-120005-dddd";
   const result = troubledResult("Charged long ago");

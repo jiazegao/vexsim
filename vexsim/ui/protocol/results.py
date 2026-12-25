@@ -349,6 +349,9 @@ class CpuFront(_Message):
     budget: float
     epsilon: float
     control_ms: float
+    # a sweep's saved runs whose time was counted in another way than its first's (charged, or at
+    # another factor): what each way came to
+    others: list[CpuFront] = []
 
 
 class BenchResult(_Message):

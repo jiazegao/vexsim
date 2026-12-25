@@ -1970,6 +1970,7 @@ export interface CpuFront {
   budget: number;
   epsilon: number;
   control_ms: number;
+  others?: CpuFront[];
 }
 
 /** A benchmark's result (`GET /api/results/bench/{id}`). `rows` are the trials, as trials.csv has them. */

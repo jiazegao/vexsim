@@ -105,6 +105,15 @@ export function inBudget(point: CpuPoint, front: CpuFront): string {
   return found.length ? `best in budget at ${found.join(" and ")}` : "";
 }
 
+/** How fast a Brain a table's times are for ("" for a result from before it was kept). */
+export function brainText(front: CpuFront): string {
+  if (front.factor == null) return "";
+  const [low, high] = front.band ?? [front.factor, front.factor];
+  const slower = "times slower than this computer";
+  if (low === high) return `Times are for a Brain ${times(front.factor).slice(0, -1)} ${slower}.`;
+  return `In brackets: for a Brain ${fixed(low, 0)} and ${fixed(high, 0)} ${slower}, in place of ${fixed(front.factor, 0)}.`;
+}
+
 /** What a setting is picked for, or why it isn't compared. */
 export function picks(point: CpuPoint, front: CpuFront): string {
   if (point.complete === false) return `not compared: ${point.trials} of its ${point.asked} seeds gave a result`;

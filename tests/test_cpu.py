@@ -1219,6 +1219,30 @@ def test_a_charged_trial_that_runs_again_is_charged_again(tmp_path, in_cache):
     assert again.row()["final_error_in"] == errors[0] != errors[1]
 
 
+def test_runs_timed_against_two_brains_are_compared_apart(tmp_path):
+    """A session's factor is each trial's own (its host times the kernels anew), so it doesn't
+    tell two sessions apart: the Brain's own times do."""
+
+    def trial(run, seed, brain, host):
+        ratio = brain / host
+        profile = {
+            "mode": "measure", "source": "timed", "factor": ratio, "band": [ratio, ratio],
+            "ratios": {"trig": ratio}, "host_kernels_us": {"trig": host}, "tasks": [],
+            "total_pct": 1.0, "total_low_pct": 1.0, "total_high_pct": 1.0,
+        }  # fmt: skip
+        return {"run": run, "setting": "x", "seed": seed, "error_in": 1.0, "profile": profile}
+
+    trials = [
+        trial(run, seed, brain, host)
+        for run, brain in (("A", 52.314), ("B", 52.314), ("Old Brain", 60.1))
+        for seed, host in ((0, 2.1337), (1, 2.9071))
+    ]
+    report = cpu.write_trials(tmp_path, trials)
+    assert {p["run"] for p in report["points"]} == {"A", "B"}
+    assert [{p["run"] for p in way["points"]} for way in report["others"]] == [{"Old Brain"}]
+    assert "others" not in cpu.write_trials(tmp_path, trials[:4])
+
+
 def test_a_sweep_measures_the_runs_that_ask_for_it_and_can_charge_all(
     tmp_path, in_cache, monkeypatch, capsys
 ):

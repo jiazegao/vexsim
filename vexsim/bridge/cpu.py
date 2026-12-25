@@ -765,14 +765,21 @@ def in_budget(point, result) -> str:
 
 
 def summary_lines(result):
+    """What ``write_trials`` found, in lines."""
     if not result:
         return []
+    ways = [result, *result.get("others", ())]
+    return [*(line for way in ways for line in _way_lines(way)), ADVICE]
+
+
+def _way_lines(result):
     band = result.get("band")
     ranged = band and band[0] < band[1]
     lines = [
         f"Brain CPU • {result['source']} • {result['budget']}% budget, "
         f"control R < {result['control_ms']} ms, ε={result['epsilon']} in"
-        + (f" • k={result['factor']:g}, range {band[0]:g}–{band[1]:g}" if ranged else "")
+        + (f" • k={result['factor']:g}" if band else "")
+        + (f", range {band[0]:g}–{band[1]:g}" if ranged else "")
     ]
     if result.get("changed"):
         lines.append("  since the costs were recorded: " + "; ".join(result["changed"]))
@@ -808,31 +815,60 @@ def summary_lines(result):
             "  No setting with every seed's result and a known control response met both limits"
             + (f" at {result['factor']:g}×." if ranged else ".")
         )
-    lines.append(ADVICE)
     return lines
 
 
-def write_trials(folder, trials, *, asked=(), seeds=None, budget=60, epsilon=0.1, control_ms=2):
-    """Separate timing rows keep trials.csv byte-identical with profiling on and off. ``asked``
-    and ``seeds`` as ``frontier`` has them: a trial that crashed left no profile to say it was
-    run."""
-    if not trials:
-        return {}
-    kwargs = dict(budget=budget, epsilon=epsilon, control_ms=control_ms)
+def _way(profile):
+    """How a trial's time was counted: alike for all the trials of a run. (With a session the
+    factor is each trial's own, as its host timed the kernels anew: the Brain's times aren't.)"""
+    if ratios := profile.get("ratios"):
+        host = profile["host_kernels_us"]
+        speed = tuple(round(ratio * host[kernel], 6) for kernel, ratio in ratios.items())
+    else:
+        speed = (profile["factor"], *profile["band"])
+    return profile["mode"], profile["source"], speed
+
+
+def _report(trials, asked, *, seeds, **limits):
+    """What trials whose time was counted in one way came to."""
     profiles = [trial["profile"] for trial in trials]
-    # (with a session, each trial's own: its host timed the kernels anew)
     bands = [p["band"] for p in profiles]
     changed = dict.fromkeys(note for p in profiles for note in p.get("changed", ()))
-    report = dict(
+    return dict(
         mode=profiles[0]["mode"],
         source=profiles[0]["source"],
         factor=statistics.median(p["factor"] for p in profiles),
         band=[statistics.median(band[k] for band in bands) for k in (0, 1)],
         changed=list(changed),
-        points=frontier(trials, asked=asked, seeds=seeds, **kwargs),
+        points=frontier(trials, asked=asked, seeds=seeds, **limits),
         advice=ADVICE,
-        **kwargs,
+        **limits,
     )
+
+
+def write_trials(folder, trials, *, asked=(), seeds=None, budget=60, epsilon=0.1, control_ms=2):
+    """Separate timing rows keep trials.csv byte-identical with profiling on and off. ``asked``
+    and ``seeds`` as ``frontier`` has them: a trial that crashed left no profile to say it was
+    run. A sweep's saved runs can each have their time counted in a way of their own (one
+    measured, one charged at 50×): the first way's report has the others' in ``others``."""
+    if not trials:
+        return {}
+    seeds = {trial["seed"] for trial in trials} if seeds is None else seeds
+    kwargs = dict(seeds=seeds, budget=budget, epsilon=epsilon, control_ms=control_ms)
+    ways = {}  # each run's, by its first trial
+    for trial in trials:
+        ways.setdefault(trial["run"], _way(trial["profile"]))
+    first = next(iter(ways.values()))
+    report, *others = (
+        _report(
+            [trial for trial in trials if ways[trial["run"]] == way],
+            [pair for pair in asked if ways.get(pair[0], first) == way],
+            **kwargs,
+        )
+        for way in dict.fromkeys(ways.values())
+    )
+    if others:
+        report["others"] = others
     rows = []
     for trial in trials:
         for t in trial["profile"]["tasks"]:

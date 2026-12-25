@@ -139,6 +139,7 @@ describe("the time a sweep's programs take on a Brain", () => {
     expect(watchText(spec("charge"), charge)).toBe("it runs again exactly, with its seed and placement, charged the same CPU time");
     expect(watchText(spec("measure"), measure)).toBe("it runs again exactly, with its seed and placement, its CPU time measured again");
     expect(watchText(spec(), measure)).toBe("it runs again exactly, with its seed and placement"); // (measuring changes nothing in it)
+    expect(watchText([...spec("measure"), ...spec("charge")], measure)).toBe("it runs again exactly, with its seed and placement, its CPU time counted as it was"); // (saved runs, each in its own way)
     expect(watchText(spec(), charge)).toBe("it runs again with its seed and placement, but not the CPU time it was charged: this result is from before its trials kept that");
     expect(watchText(spec(), { source: "recorded • uncalibrated estimate" } as CpuFront)).toContain("but not the CPU time it was charged"); // (from before it had its mode)
     expect(watchText(spec(), { source: "uncalibrated estimate" } as CpuFront)).toBe("it runs again exactly, with its seed and placement");

@@ -276,7 +276,7 @@ export function watchText(trials: readonly SweepTrial[], cpu: CpuFront | null | 
   const modes = new Set(trials.map((t) => t.spec.cpu?.mode));
   const charged = cpu?.mode ? cpu.mode === "charge" : cpu?.source.startsWith("recorded"); // (the first results said it in `source` alone)
   if (charged && !modes.has("charge")) return "it runs again with its seed and placement, but not the CPU time it was charged: this result is from before its trials kept that";
-  const time = modes.has("charge") ? ", charged the same CPU time" : modes.has("measure") ? ", its CPU time measured again" : "";
+  const time = modes.size > 1 ? ", its CPU time counted as it was" : modes.has("charge") ? ", charged the same CPU time" : modes.has("measure") ? ", its CPU time measured again" : "";
   return `it runs again exactly, with its seed and placement${time}`;
 }
 

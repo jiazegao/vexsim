@@ -205,6 +205,7 @@ def test_a_sweeps_trials_run_again_as_they_ran_charged_or_measured(
     """A trial watched on the field is the spec its row has: a charged sweep's says so. A saved
     run's own choice is kept where the sweep asks nothing, and the sweep's wins where it does."""
     from vexsim.app.sweeps import run_sweep
+    from vexsim.bridge.cpu import ADVICE, summary_lines
 
     workspace, _, run = measured
     monkeypatch.delenv("VEXSIM_RUNS_DIR", raising=False)
@@ -215,6 +216,8 @@ def test_a_sweeps_trials_run_again_as_they_ran_charged_or_measured(
             RunConfiguration(name="Plain", robot="robot.yaml", program="minimal"),
             RunConfiguration(name="Measured", robot="robot.yaml", program="minimal",
                              cpu=Cpu(mode="measure")),
+            RunConfiguration(name="Charged", robot="robot.yaml", program="minimal",
+                             cpu=Cpu(mode="charge", costs=costs, factor=50)),
             RunConfiguration(name="Python", robot="robot.yaml", program="still.py"),
         ],
     )  # fmt: skip
@@ -247,6 +250,49 @@ def test_a_sweeps_trials_run_again_as_they_ran_charged_or_measured(
     result = sweep("Plain", "Measured", cpu_limits={"budget": 5})
     assert [t.spec.cpu for t in result.trials] == [None, Cpu(mode="measure")]
     assert result.cpu.mode == "measure" and result.cpu.budget == 5
+    # (the plain one's code wasn't timed: that isn't a trial without a result)
+    assert [(p.run, p.asked) for p in result.cpu.points] == [("Measured", 1)]
+    # two saved runs that ask for different things: what each comes to under its own heading
+    for first, then in (("Measured", "Charged"), ("Charged", "Measured")):
+        cpu = sweep(first, then).cpu
+        assert [p.run for p in cpu.points] == [first]
+        assert [[p.run for p in way.points] for way in cpu.others] == [[then]]
+        said = {"Measured": ("measure", 25, [15, 35]), "Charged": ("charge", 50, [50, 50])}
+        for run, way in ((first, cpu), (then, cpu.others[0])):
+            assert (way.mode, way.factor, way.band) == said[run]
+        lines = summary_lines(cpu.model_dump())
+        assert sum(line.startswith("Brain CPU • ") for line in lines) == 2
+        assert sum(line == ADVICE for line in lines) == 1
+
+
+@pytest.mark.parametrize("elsewhere", [False, True])
+def test_a_charged_sweep_run_at_a_terminal_is_watched_in_the_app(
+    measured, in_cache, tmp_path, monkeypatch, elsewhere
+):
+    """Its trials had this computer's own path to the costs: with the runs kept outside the
+    workspace the app refused to run one again, as it names only the workspace's files."""
+    workspace, _, run = measured
+    plain = RunConfiguration(name="Plain", robot="robot.yaml", program="minimal")
+    write_configurations(workspace, [plain])
+    monkeypatch.setenv("VEXSIM_RESULTS_DIR", str(tmp_path / "results"))
+    if elsewhere:
+        source = runs.runs_root(workspace) / run["id"] / "cpu.json"
+        shutil.copy(source, recorded(tmp_path / "recorded-runs", run["id"]) / "cpu.json")
+        monkeypatch.setenv("VEXSIM_RUNS_DIR", str(tmp_path / "recorded-runs"))
+    else:
+        monkeypatch.delenv("VEXSIM_RUNS_DIR", raising=False)
+    monkeypatch.chdir(workspace)
+    costs = f".vexsim/runs/{run['id']}/cpu.json"
+    args = ["sweep", "--runs", "Plain", "--seeds", "1", "--max-seconds", "0.2", "--workers", "1"]
+    with in_cache():
+        assert main([*args, "--cpu", "charge", "--cpu-costs", costs]) == 0
+    (result,) = (results.results_root(workspace, "sweeps")).glob("*/result.json")
+    spec = json.loads(result.read_text(encoding="utf-8"))["trials"][0]["spec"]
+    assert spec["cpu"] == {"mode": "charge", "costs": costs, "session": None, "factor": None}
+    with serving(workspace) as client:
+        answer = client.post("/api/sessions", json={"spec": spec})
+        assert answer.status_code == 200, answer.text
+        assert client.delete(f"/api/sessions/{answer.json()['id']}").status_code < 300
 
 
 def test_the_bench_command_takes_a_runs_costs_by_the_name_the_app_gives_them(

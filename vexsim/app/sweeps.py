@@ -535,13 +535,14 @@ def run_sweep(params: dict, report: Report) -> dict:
         report.progress(0, len(trials))
         rows: list[dict | None] = [None] * len(trials)
         jobs = []
-        measured = {}  # each run and variation of a PROS program
+        measured = {}  # each run and variation whose code's time is counted
         for t in trials:
             # (the sweep's request goes with the job, read once: its trial needn't read it again)
             spec = t.spec if asked is None else t.spec.model_copy(update={"cpu": None})
             which = built[_runs(spec)]
             jobs.append((t.index, spec.model_dump(), str(root), executables.get(which)))
-            if which in executables:
+            counted = request or t.spec.cpu or t.spec.env.get("VEXSIM_CPU") == "measure"
+            if which in executables and counted:
                 measured[t.run, label(t.variation)] = None
 
         def done(index: int, outcome: dict | WorkerDied) -> None:

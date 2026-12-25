@@ -469,7 +469,10 @@ def test_a_sweep_replays_logs_through_its_runs(tmp_path, in_cache, capsys):
     result = SweepResult.model_validate(results.read_result(out, kept["id"]))
     assert [r.variation for r in result.ranking] in (["a", "b"], ["b", "a"])
     assert all(r.runs == 2 and r.estimated == 2 and r.lost == 0 for r in result.ranking)
-    assert all(trial.finished and trial.spec.follow.log in logs for trial in result.trials)
+    assert all(trial.finished for trial in result.trials)
+    # (each as the workspace names it, for the app to play it again)
+    named = {f"logs/{Path(log).name}" for log in logs}
+    assert {trial.spec.follow.log for trial in result.trials} == named
     by_log = {Path(trial.spec.follow.log).name: trial for trial in result.trials}
     # each ended with its log: the quick one drove 60 in and took 3.9 s, the slow one 21.6 in
     assert by_log["mcl_log1.1239e"].end[0] == pytest.approx(40, abs=2.5)

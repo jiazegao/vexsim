@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CPU_LIMITS, costsToCharge, cpuForm, cpuOf, inBudget, limitsOf, NO_CPU, othersCosts, picks, range, responseText, timesText } from "../src/cpu";
+import { brainText, CPU_LIMITS, costsToCharge, cpuForm, cpuOf, inBudget, limitsOf, NO_CPU, othersCosts, picks, range, responseText, timesText } from "../src/cpu";
 import { poolWorkers } from "../src/jobs";
 import type { Cpu, CpuFront, CpuPoint, CpuProfile, RunRecord, WorkspaceItem } from "../src/protocol";
 
@@ -76,6 +76,9 @@ describe("Brain CPU's numbers", () => {
     // a result from before the range was kept, and a replay's: only what it was taken at
     expect(inBudget(point(), front({ band: undefined, factor: undefined }))).toBe("best in budget");
     expect(inBudget(point({ control_low_ms: null, control_high_ms: null }), front())).toBe("best in budget");
+    expect(brainText(front())).toBe("In brackets: for a Brain 15 and 35 times slower than this computer, in place of 25.");
+    expect(brainText(front({ band: [24.13, 24.13], factor: 24.13 }))).toBe("Times are for a Brain 24.13 times slower than this computer.");
+    expect(brainText(front({ band: undefined, factor: undefined }))).toBe("");
     expect(picks(point(), front())).toBe("Pareto front · best in budget at 15× and 25×");
     expect(picks(point({ front: false, best_in_budget: false, best_in_budget_low: false }), front())).toBe("–");
     expect(picks(point({ complete: false, trials: 3 }), front())).toBe("not compared: 3 of its 5 seeds gave a result");
