@@ -199,6 +199,32 @@ test.describe("in a narrow window (1024 x 700)", () => {
     await expect(page.getByTestId("readout")).toBeHidden();
   });
 
+  test("the timeline's controls keep clear of the run's name, at any width", async ({ page }) => {
+    await page.goto(`/?token=${TOKEN}`);
+    await page.getByTestId("robot").selectOption("examples/robots/full_omni_6m.yaml");
+    await page.getByTestId("program").selectOption("examples/programs/tour.py");
+    await page.locator("details.more:not(.settings) summary").click();
+    await page.getByTestId("stop-at").fill("1");
+    await page.locator(".controls .speed select").selectOption("0");
+    await page.getByTestId("run").click();
+    await expect(page.getByTestId("shown-run")).toHaveText("tour.py · Example 6-motor full omni", { timeout: 60_000 });
+    for (const spacing of ["normal", "0.06em"]) {
+      await page.addStyleTag({ content: `* { letter-spacing: ${spacing} !important; }` });
+      for (let width = 960; width <= 1360; width += 40) {
+        await page.setViewportSize({ width, height: 700 });
+        // each control ends before the next begins, or is on another line
+        const over = () =>
+          page.getByTestId("timeline").evaluate((timeline) => {
+            const shown = [...timeline.querySelectorAll(".timeline-row > *")].map((part) => part.getBoundingClientRect()).filter((r) => r.width > 0);
+            return shown.filter((a, i) => shown.slice(i + 1).some((b) => a.right > b.left + 1 && a.left < b.right - 1 && a.bottom > b.top + 1 && a.top < b.bottom - 1)).length;
+          });
+        await expect.poll(over, { message: `${width} px wide, letters ${spacing}` }).toBe(0);
+        expect((await box(page, "shown-run")).width).toBeGreaterThan(40);
+        await expect.poll(async () => (await spill(page))[0]).toBe(0);
+      }
+    }
+  });
+
   test("files open in editors don't push the page wider than the window, and the one on show has its tab in view", async ({ page }) => {
     await page.goto(`/?token=${TOKEN}`);
     for (const path of ["examples/scenarios/robot_consistency.yaml", "examples/fields/override_2026-27.yaml"]) {

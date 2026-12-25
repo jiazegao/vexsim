@@ -4117,8 +4117,11 @@ section.console.folded .editor {
     padding: 4px 10px;
   }
 
+  /* The controls keep the room they need, and the run's name what's left beside them: it's cut
+     short, or on a line of its own where that's too little. */
   .timeline-row {
     flex: 1 1 420px;
+    min-width: min-content;
   }
 
   .timeline-row > * {
@@ -4132,7 +4135,22 @@ section.console.folded .editor {
   }
 
   .timeline-row.secondary {
-    flex: 0 1 auto;
+    flex: 1000 1 280px;
+    min-width: 0;
+    max-width: max-content;
+  }
+
+  .timeline-row > .run-name {
+    flex-shrink: 1;
+  }
+
+  .timeline .speed {
+    gap: 0;
+    font-size: 0; /* (its word: the select says 1×, and what of when it's pointed at) */
+  }
+
+  .timeline .speed select {
+    font-size: 14px;
   }
 
   .timeline-row.secondary .muted,
