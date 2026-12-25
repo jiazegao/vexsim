@@ -158,6 +158,20 @@ test("the field's tape is in its editor, where it's dragged, and in the autonomo
   await page.mouse.move(...on(-10, 0), { steps: 5 });
   await page.mouse.up();
   await expect(editor.getByLabel("middle x (in)")).toHaveValue("-10");
+  // picked near its end too, by the far wall, and at the corner of a shorter one's
+  await page.mouse.click(...on(-10, -64));
+  await expect(editor.getByTestId("element-0-pick")).toHaveAttribute("aria-pressed", "true");
+  await page.mouse.click(...on(-36, 40.8));
+  await expect(editor.getByTestId("element-1-pick")).toHaveAttribute("aria-pressed", "true");
+  await expect(editor.getByTestId("element-0-pick")).toHaveAttribute("aria-pressed", "false");
+  await page.mouse.click(...on(-10, -50)); // and dragged by there, both ways
+  await page.mouse.down();
+  await page.mouse.move(...on(-12, -48), { steps: 5 });
+  await page.mouse.up();
+  await expect(editor.getByLabel("middle x (in)")).toHaveValue("-12");
+  await expect(editor.getByLabel("middle y (in)")).toHaveValue("2");
+  await editor.getByTestId("undo").click();
+  await expect(editor.getByLabel("middle x (in)")).toHaveValue("-10");
   await expect.poll(async () => (await along(diagram, [-14, -40], [-6, -40])).includes("#ffffff") && !(await along(diagram, [6, -40], [14, -40])).includes("#ffffff")).toBe(true);
 
   const route = `${HERE}/pros_projects/team/routes/left_start.yaml`;

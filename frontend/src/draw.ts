@@ -80,7 +80,7 @@ const WHEEL_WIDTH_IN = 1.1;
 const DEFAULT_FIELD: [number, number] = [144, 144];
 const POSE_TICK_PX = 14; // a drawn pose's heading tick
 const TAPE = "#ffffff"; // tape with no color of its own: white, as the game's is
-const MIN_TAPE_PX = 4; // how wide a line is drawn at least (one with no width of its own, say)
+export const MIN_TAPE_PX = 4; // how wide a line is drawn at least (one with no width of its own, say)
 const TAPE_EDGE_PX = 1.5;
 const LABEL_FONT = "12px system-ui, -apple-system, 'Segoe UI', sans-serif";
 

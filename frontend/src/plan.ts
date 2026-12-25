@@ -7,12 +7,12 @@ import type { Part } from "./configdoc";
 import { lineAt } from "./configdoc";
 import type { ShapePart } from "./design";
 import { handlesOf } from "./design";
-import { drawField, elementStyle, fromAbove } from "./draw";
+import { drawField, elementStyle, fromAbove, MIN_TAPE_PX } from "./draw";
 import type { Palette } from "./palette";
 import { withAlpha } from "./palette";
 import type { FieldConfig, RobotConfig } from "./protocol";
 import type { View } from "./view";
-import { toScreen } from "./view";
+import { toField, toScreen } from "./view";
 
 export const HANDLE_GAP_PX = 16; // from a part's edge to its turn handle
 export const HANDLE_RADIUS_PX = 6;
@@ -438,19 +438,33 @@ export function handlePoint(part: Part, view: View): [number, number] | null {
   return [sx + reach * Math.cos(heading), sy - reach * Math.sin(heading)];
 }
 
+/** Whether (px, py) is on a line's tape, as near as a part is grabbed. */
+function onTape(part: Part, tape: NonNullable<Part["tape"]>, view: View, px: number, py: number): boolean {
+  const slop = GRAB_SLOP_PX / view.scale;
+  const [x, y] = toField(view, px, py);
+  const [c, s] = [Math.cos((part.heading ?? 0) * DEG), Math.sin((part.heading ?? 0) * DEG)];
+  const [along, aside] = [(x - part.x) * c + (y - part.y) * s, (y - part.y) * c - (x - part.x) * s].map(Math.abs);
+  if (aside > Math.max(tape.width, MIN_TAPE_PX / view.scale) / 2 + slop) return false;
+  if (tape.length !== null) return along <= tape.length / 2 + slop;
+  return Math.abs(x) <= tape.walls[0] / 2 + slop && Math.abs(y) <= tape.walls[1] / 2 + slop;
+}
+
 /** What's under the pointer at (px, py): the selected part's turn handle first, then the
- * nearest part that can be grabbed there (the smallest, when they overlap). */
+ * nearest part that can be grabbed there (the smallest, when they overlap; a line is as big as
+ * it's long). */
 export function hitPart(parts: Part[], view: View, px: number, py: number, selected: string | null): { part: Part; turn: boolean } | null {
   const chosen = parts.find((p) => p.path === selected);
   const handle = chosen ? handlePoint(chosen, view) : null;
   if (chosen && handle && Math.hypot(px - handle[0], py - handle[1]) <= HANDLE_RADIUS_PX + GRAB_SLOP_PX) {
     return { part: chosen, turn: true };
   }
+  const across = ({ size, tape }: Part) => (tape ? (tape.length ?? Infinity) : size);
   let best: Part | null = null;
   for (const part of parts) {
     const [sx, sy] = toScreen(view, part.x, part.y);
-    if (Math.hypot(px - sx, py - sy) > grabRadius(part, view) + GRAB_SLOP_PX) continue;
-    if (!best || part.size < best.size) best = part;
+    const near = Math.hypot(px - sx, py - sy) <= grabRadius(part, view) + GRAB_SLOP_PX;
+    if (!near && !(part.tape && onTape(part, part.tape, view, px, py))) continue;
+    if (!best || across(part) < across(best)) best = part;
   }
   return best ? { part: best, turn: false } : null;
 }

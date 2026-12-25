@@ -19,6 +19,9 @@ export interface Part {
   headingKey: string | null;
   extra: number[]; // numbers written after x and y in the same list (the CG's height)
   size: number; // inches across, for drawing and grabbing
+  // a line on the field's floor: it's grabbed anywhere on its tape (`length` null: from wall to
+  // wall, the walls `walls` inches apart)
+  tape?: { length: number | null; width: number; walls: [number, number] };
 }
 
 /** The parts of a robot that can be dragged: wheels, sensors, its center of gravity. */
@@ -135,6 +138,7 @@ export function fieldParts(field: FieldConfig): Part[] {
         path, place: path, kind: "obstacle", label: name,
         x: element.pos_in[0], y: element.pos_in[1], heading: element.heading_deg ?? 90,
         positionKey: "pos_in", headingKey: "heading_deg", extra: [], size: 4,
+        tape: { length: element.length_in ?? null, width: element.width_in ?? 0, walls: [field.size_in?.[0] ?? 144, field.size_in?.[1] ?? 144] },
       };
     }
     const turns = element.shape === "rect" || element.shape === "polygon";

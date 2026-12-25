@@ -131,6 +131,27 @@ describe("finding parts on the screen", () => {
     expect(hitPart(parts, view, 20, 20, null)).toBeNull();
   });
 
+  it("grabs a line anywhere on its tape, and what's smaller there first", () => {
+    const field: FieldConfig = {
+      version: 1, size_in: [140, 100],
+      elements: [
+        { type: "autonomous_line", name: "across", pos_in: [10, 0], width_in: 2 }, // from wall to wall, along y
+        { type: "autonomous_line", name: "zone", pos_in: [-50, 30], heading_deg: 45, role: "load_zone", length_in: 30, width_in: 4 },
+        { type: "obstacle", name: "post", shape: "circle", pos_in: [10, 40], diameter_in: 12 },
+        { type: "piece", name: "ball", pos_in: [10, 0], diameter_in: 6 },
+      ],
+    } as unknown as FieldConfig; // prettier-ignore
+    const wide: View = { scale: 3, cx: 0, cy: 0, width: 600, height: 400 };
+    const at = (x: number, y: number) => hitPart(fieldParts(field), wide, 300 + 3 * x, 200 - 3 * y, null)?.part.label ?? null;
+    expect([at(10, -45), at(12, 20), at(8.5, 25)]).toEqual(["across", "across", "across"]);
+    expect([at(10, 51), at(10, 60), at(14, 20)]).toEqual(["across", null, null]); // (as far past the wall, or its edge, as any part is grabbed)
+    expect([at(10, 43), at(10, 0)]).toEqual(["post", "ball"]); // on it, and smaller
+    const [c, s] = [Math.cos(Math.PI / 4), Math.sin(Math.PI / 4)];
+    expect([at(-50 + 14 * c, 30 + 14 * s), at(-50 - 14 * c - 2 * s, 30 - 14 * s + 2 * c)]).toEqual(["zone", "zone"]); // an end, and its corner
+    expect(at(-50 + 20 * c, 30 + 20 * s)).toBeNull(); // past its end
+    expect(at(-50 + 14 * c + 6 * s, 30 + 14 * s - 6 * c)).toBeNull(); // beside it
+  });
+
   it("grabs a selected part's turn handle first", () => {
     const distance = parts[3];
     const [hx, hy] = handlePoint(distance, view)!;
