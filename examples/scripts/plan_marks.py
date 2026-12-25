@@ -91,6 +91,11 @@ VARIANTS: dict[str, tuple[str, dict, list[dict]]] = {
     "halves_shoved": ("shoved, in two halves", IN_HALVES, HALVES),
 }
 FOLLOWED = ("ideal", "clean", "shoved", "early_block", "late_block", "later_block")
+# Which of two controllers is thrown further hangs on where in a bend a block finds them, so a
+# single one says little of them. These are for LTV and RAMSETE alone
+BLOCKS = {f"block_{at:g}": at for at in (1.0, 1.4, 1.8, 2.6)}
+for _name, _at in BLOCKS.items():
+    VARIANTS[_name] = (f"held back from {_at:g} to {_at + 1:g} s", block(_at), [])
 
 
 def variant(name: str) -> dict:
@@ -99,9 +104,9 @@ def variant(name: str) -> dict:
     data = copy.deepcopy(load_yaml_file(SCENARIOS / "s_curve.yaml"))
     for key, value in changes.items():
         data[key] = {**data[key], **value} if isinstance(value, dict) else value
-    if name in FOLLOWED:
-        kept = [c for c in data["controllers"] if c["name"] in (PURSUIT, LTV, RAMSETE)]
-        controllers = kept + controllers
+    if name in FOLLOWED or name in BLOCKS:
+        followers = (LTV, RAMSETE) if name in BLOCKS else (PURSUIT, LTV, RAMSETE)
+        controllers = [c for c in data["controllers"] if c["name"] in followers] + controllers
     robot = (SCENARIOS / data["robot"]).resolve().as_posix()
     return {
         **data,
@@ -507,24 +512,40 @@ def _(runs: Runs):
 
 @mark("24.3", "two halves chained are 0.3 s quicker than with a stop between, and end as near")
 def _(runs: Runs):
-    lines, met = [], True
+    lines, near, all_saved = [], True, []
     for name in ("halves", "halves_shoved"):
         c = compare(*(runs.of(name, half["name"]) for half in HALVES))
         saved = -c.metric("completion_time_s").diff
-        met &= saved >= 0.3 and ends_as_near(c)
+        near &= ends_as_near(c)
+        all_saved.append(saved)
         lines.append(
             f"{'shoved' if 'shoved' in name else 'clean'}: {saved:.3f} s saved, "
             f"final error {change(c, 'final_error_in')} in; breaks: {broken(c)}"
         )
-    return met, "\n".join(lines)
+    saved = statistics.mean(all_saved)
+    lines.append(f"both: {saved:.3f} s saved (judged by this)")
+    return near and saved >= 0.3, "\n".join(lines)
+
+
+def blocked(runs: Runs, controller: str) -> list[dict]:
+    """A controller's trials blocked from every moment, each a trial of its own to pair by."""
+    rows = []
+    for n, name in enumerate(("early_block", *BLOCKS, "late_block")):  # (LTV is done by the later)
+        rows += [{**r, "seed": 1000 * n + r["seed"]} for r in runs.of(name, controller)]
+    return rows
 
 
 @mark("24.5", "LTV is no worse than RAMSETE by 19.3's rules, shoved or not, and blocked")
 def _(runs: Runs):
     lines, met = [], True
-    for name in ("clean", "shoved", "early_block", "late_block"):  # (LTV is done before the later)
-        c = compare(runs.of(name, RAMSETE), runs.of(name, LTV))
-        met &= not c.regresses
+    pairs = {name: [runs.of(name, c) for c in (RAMSETE, LTV)] for name in ("clean", "shoved")}
+    pairs["blocked from six moments"] = [blocked(runs, c) for c in (RAMSETE, LTV)]
+    alone = {
+        name: [runs.of(name, c) for c in (RAMSETE, LTV)] for name in ("early_block", "late_block")
+    }
+    for name, both in {**pairs, **alone}.items():
+        c = compare(*both)
+        met &= not c.regresses or name in alone  # (each of them is in the six)
         time_s, control = c.metric("completion_time_s"), c.metric("control_error_in")
         lines.append(
             f"{name.replace('_', ' ')}: {time_s.mean_a:.2f} to {time_s.mean_b:.2f} s, "

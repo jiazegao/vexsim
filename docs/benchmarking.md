@@ -384,7 +384,7 @@ python examples/scripts/plan_marks.py --against before
 
 Most run on variants of [`s_curve.yaml`](../examples/scenarios/s_curve.yaml): left alone, on ideal sensors, blocked early or late, at five turning limits, in two halves. The script makes them from that one file, so a change to it reaches them all. `--scenarios FOLDER` writes them out as scenarios of their own, to open in the app or change.
 
-A block has to find a controller on its way. Phase 18's late one starts at 3 s, two thirds of the way through pure pursuit's run. The exported motions are quicker since, and it outlasts them: they have settled, and are then pushed off their target. The late one that tells for them starts at 2.2 s, two thirds of the way through theirs, where pure pursuit would be caught side on in the last bend.
+A block has to find a controller on its way. Phase 18's late one starts at 3 s, two thirds of the way through pure pursuit's run. The exported motions are quicker since, and it outlasts them: they have settled, and are then pushed off their target. The late one that tells for them starts at 2.2 s, two thirds of the way through theirs, where pure pursuit would be caught side on in the last bend. And which of two controllers a block throws further hangs on where in a bend it finds them, so LTV and RAMSETE are compared blocked from six moments, not one.
 
 ## Drivetrains
 The built-in Python controllers drive the `left` and `right` sides, so they work on differential drives and H-drives. To benchmark an X-drive or mecanum robot, use a PROS project controller (`kind: pros`), which drives whatever motors its code drives, or your own Python controller (`file.py:factory`).
