@@ -149,7 +149,7 @@ test("runs the routine picked inside the project's autonomous(), from where it s
   await expect(routine.locator("option")).toHaveText(["As the project picks", "alpha", "beta", "extra::gamma", "delta", "ghost (not found)"]);
   await expect(routine.locator("option", { hasText: "ghost" })).toHaveAttribute("disabled", "");
   await page.locator("details.more:not(.settings) summary").click();
-  await page.getByLabel("Measure Brain CPU").check();
+  await page.getByTestId("cpu").selectOption("measure");
   await routine.selectOption("beta"); // its setPose(12, -36, 180): x, y and heading -90
   expect([await startValue(page, "x"), await startValue(page, "y"), await startValue(page, "heading")]).toEqual([12, -36, -90]);
   await page.getByTestId("run").click();
@@ -497,6 +497,6 @@ test("a recorded run says which physics step made it, and what it assumed", asyn
   const run = page.getByTestId("open-run").first();
   await expect(run).toHaveAttribute(
     "title",
-    /^vexsim run .*\n\nSimulated with the compiled physics step\n\nAssuming motor\.zero_voltage: brake_mode, motor\.hold_target: command, motor\.voltage_cap: none, sensor\.preset: default \(legacy\) \(not measured on a robot\)\n\nOpen this run/s,
+    /^vexsim run .*\n\nNo motor was held back by its heat\n\nSimulated with the compiled physics step\n\nSensor preset: default \(legacy\)\n\nAssuming motor\.zero_voltage: brake_mode, motor\.hold_target: command, motor\.voltage_cap: none \(not measured on a robot\)\n\nOpen this run/s,
   );
 });

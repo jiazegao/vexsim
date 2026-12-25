@@ -90,6 +90,7 @@ export function SimulatePage(props: {
         configurations={configurations}
         configFile={configFile}
         configError={configError}
+        runs={props.runs.runs}
         onPick={pickConfiguration}
         onSave={saveConfiguration}
         onDelete={deleteConfiguration}

@@ -6,6 +6,7 @@ from typing import Annotated, Any, Literal, Union
 
 from pydantic import Field
 
+from vexsim.app.runspec import Cpu
 from vexsim.app.sweeps import Sweep
 from vexsim.config.robot import NoisePreset, Rules
 from vexsim.ui.protocol.base import JobState, Workers, _Message
@@ -101,11 +102,19 @@ class MclStatsJob(_Message):
     mcl_start_s: float | None = None
 
 
+class CpuLimits(_Message):
+    """What a benchmark's or a sweep's settings are held to once their code's time is known."""
+
+    budget: Annotated[float, Field(ge=0, allow_inf_nan=False)] = 60  # % of a Brain (--cpu-budget)
+    # as near the best localization (in) counts as good as it (--cpu-epsilon)
+    epsilon: Annotated[float, Field(ge=0, allow_inf_nan=False)] = 0.1
+    control_ms: Annotated[float, Field(ge=0, allow_inf_nan=False)] = 2  # (--cpu-control-ms)
+
+
 class BenchJob(_Message):
     """``vexsim bench``; its result is the id of a ``BenchResult``."""
 
     kind: Literal["bench"]
-    measure_cpu: bool = False
     scenario: str
     seeds: Annotated[int, Field(ge=1, le=1000)] = 20
     first_seed: Annotated[int, Field(ge=0)] = 0
@@ -113,6 +122,8 @@ class BenchJob(_Message):
     localizers: list[str] | None = None  # None: all of the scenario's
     controllers: list[str] | None = None
     worst_cases: bool = True  # re-run each combination's worst trial with full telemetry
+    cpu: Cpu | None = None  # its PROS controllers' time measured, or charged (--cpu)
+    cpu_limits: CpuLimits | None = None  # None: the command's own
 
 
 class CalibrateJob(_Message):
@@ -131,9 +142,11 @@ class SweepJob(_Message):
     """A sweep (saved or not); its result is the id of a ``SweepResult``."""
 
     kind: Literal["sweep"]
-    measure_cpu: bool = False
     sweep: Sweep
     workers: Workers | None = None
+    # its PROS programs' time measured, or charged (--cpu), in place of what a saved run asks
+    cpu: Cpu | None = None
+    cpu_limits: CpuLimits | None = None  # None: the command's own
 
 
 class RouteJob(_Message):

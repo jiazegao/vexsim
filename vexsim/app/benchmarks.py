@@ -127,8 +127,10 @@ def describe_randomized(s, tolerance: float = 0) -> list[str]:
 def run_benchmark(params: dict, report: Report) -> dict:
     """``vexsim bench`` for the page: progress per trial, then the report. Params:
     ``scenario`` (a file), ``root`` (the workspace), ``results`` (where results go),
-    ``seeds``, ``first_seed``, ``workers``, ``localizers``, ``controllers``, ``worst_cases``."""
+    ``seeds``, ``first_seed``, ``workers``, ``localizers``, ``controllers``, ``worst_cases``,
+    ``cpu`` (a ``runspec.Cpu``'s data) and ``cpu_limits``."""
     from vexsim.app import results
+    from vexsim.app.runspec import Cpu
     from vexsim.bench.report import (
         rerun_notes,
         worst_case_name,
@@ -143,6 +145,7 @@ def run_benchmark(params: dict, report: Report) -> dict:
     path = Path(params["scenario"])
     scenario = describe_scenario(path, root)
     first, count = int(params.get("first_seed", 0)), int(params.get("seeds", 20))
+    asked = Cpu.model_validate(params["cpu"]) if params.get("cpu") else None
     store = Path(params["results"])
     result_id, folder = results.new_result(store)
     try:
@@ -158,8 +161,9 @@ def run_benchmark(params: dict, report: Report) -> dict:
             progress=report.progress,
             log=report,
             isolate=True,
-            cpu={"mode": "measure"} if params.get("measure_cpu") else None,
+            cpu=asked and asked.resolved(root).request(),
         )
+        bench.cpu_limits.update(params.get("cpu_limits") or {})
         if bench.robot_seeds is not None:
             first, count = 0, len(bench.seeds)
             params = dict(params, robot_seeds=bench.robot_seeds, run_seeds=bench.run_seeds)
@@ -283,8 +287,16 @@ def _own(folder: Path, name: str) -> bool:
     return path.is_file() and path.resolve().parent == folder.resolve()
 
 
+# each of the command's CPU limits: its option, its name here, and what it is unless it's given
+CPU_LIMITS = (
+    ("--cpu-budget", "budget", 60),
+    ("--cpu-epsilon", "epsilon", 0.1),
+    ("--cpu-control-ms", "control_ms", 2),
+)
+
+
 def _command(scenario: str, first: int, count: int, params: dict) -> str:
-    from vexsim.app.runspec import quote_arg
+    from vexsim.app.runspec import Cpu, quote_arg
 
     args = ["vexsim", "bench", scenario, "--seeds", str(count)]
     if params.get("robot_seeds"):
@@ -304,8 +316,12 @@ def _command(scenario: str, first: int, count: int, params: dict) -> str:
     for flag in ("localizers", "controllers"):
         if params.get(flag):
             args += [f"--{flag}", ",".join(params[flag])]
-    if params.get("measure_cpu"):
-        args += ["--cpu", "measure"]
+    if params.get("cpu"):
+        args += Cpu.model_validate(params["cpu"]).to_args()
+        limits = params.get("cpu_limits") or {}
+        for flag, key, usual in CPU_LIMITS:
+            if limits.get(key, usual) != usual:
+                args += [flag, f"{limits[key]:.10g}"]
     if not params.get("worst_cases", True):
         args.append("--no-worst")
     if params.get("out"):

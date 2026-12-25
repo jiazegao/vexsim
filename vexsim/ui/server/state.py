@@ -22,6 +22,7 @@ from vexsim.app.jobs import JobManager
 from vexsim.app.launch import read_configurations
 from vexsim.app.runfiles import run_files
 from vexsim.app.runspec import (
+    Cpu,
     Prepared,
     RunError,
     RunSpec,
@@ -208,11 +209,12 @@ class UIServer:
 
     def check(self, spec: RunSpec):
         """``check`` the spec's files, which must be inside the workspace (raises RunError;
-        the log to follow may be a run's file, which is only read), and the folder that stands
-        in for its SD card, which must be a folder of its own there: its code writes in it."""
+        the log to follow and the CPU costs may be a run's file, which is only read), and the
+        folder that stands in for its SD card, which must be a folder of its own there: its
+        code writes in it."""
         follow = spec.follow.log if spec.follow else None
         named = [(p, False) for p in (spec.robot, spec.program, spec.route, spec.field)]
-        named += [(spec.input, False), (follow, True), (spec.sd, False)]
+        named += [(spec.input, False), (follow, True), (spec.sd, False), *_cpu_files(spec.cpu)]
         for path, read in named:
             if path:
                 try:
@@ -410,6 +412,11 @@ class UIServer:
             named = ", ".join(log.name for log in logs[:3])
             more = f" and {len(logs) - 3} more" if len(logs) > 3 else ""
             return self.jobs.submit(kind, params, title=f"MCL statistics: {named}{more}")
+        if kind in ("bench", "sweep") and request.cpu is not None:
+            for path, read in _cpu_files(request.cpu):
+                if path:
+                    ws.path(path, run_file=read)
+            request.cpu.resolved(ws.root).request()  # fails early on files it can't use
         if kind == "bench":
             scenario = ws.path(request.scenario)
             info = describe_scenario(scenario, ws.root)  # fails early on a broken one
@@ -635,6 +642,11 @@ class UIServer:
         for session in list(self.sessions.values()):
             session.stop()
         self.jobs.shutdown()
+
+
+def _cpu_files(cpu: Cpu | None) -> list[tuple[str | None, bool]]:
+    """The files a CPU choice names, each with whether it may be a recorded run's (only read)."""
+    return [] if cpu is None else [(cpu.costs, True), (cpu.session, False)]
 
 
 def _check_routine(project: Path, name: str, routine: str) -> None:

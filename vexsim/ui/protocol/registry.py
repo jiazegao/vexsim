@@ -9,7 +9,7 @@ from pydantic import BaseModel
 
 from vexsim.app.launch import RunConfiguration
 from vexsim.app.runs import PoseErrorSummary, RunRecord
-from vexsim.app.runspec import Follow, RunSpec
+from vexsim.app.runspec import Cpu, Follow, RunSpec
 from vexsim.app.sweeps import Sweep
 from vexsim.bench.scenario import SCENARIO_MODELS
 from vexsim.config.field import FIELD_MODELS
@@ -133,6 +133,7 @@ from vexsim.ui.protocol.jobs import (
     CalibrationPracticeJob,
     CalibrationProgramJob,
     CalibrationUsbJob,
+    CpuLimits,
     DoctorJob,
     DriftJob,
     JobInfo,
@@ -327,6 +328,7 @@ from vexsim.ui.protocol.workspace import (
 
 MODELS: list[type[BaseModel]] = [
     Follow,
+    Cpu,
     RunSpec,
     Issue,
     AppInfo,
@@ -337,6 +339,7 @@ MODELS: list[type[BaseModel]] = [
     JobInfo,
     StartSession,
     RestartSession,
+    CpuLimits,
     BuildJob,
     DoctorJob,
     MotorCurvesJob,

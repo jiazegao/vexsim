@@ -1,11 +1,12 @@
 import { useRef, useState } from "react";
 import { saveFile } from "../host";
 import { lemlibTheta } from "../pose";
-import type { ProgramSetting, ProjectRoutines, RunConfiguration, WorkspaceInfo } from "../protocol";
+import type { ProgramSetting, ProjectRoutines, RunConfiguration, RunRecord, WorkspaceInfo } from "../protocol";
 import type { RunForm } from "../runform";
 import { routineTitle } from "../routines";
-import { envValue, withEnv, logsToFollow, MODES, NOISE, noiseLabel, sameRun, settingsFile, settingsFileName, settingsGiven, STICKS } from "../runform";
+import { cpuAsked, logsToFollow, MODES, MOTOR_RULES, NOISE, noiseLabel, sameRun, settingsFile, settingsFileName, settingsGiven, STICKS, withCpu, withProgram } from "../runform";
 import { runFileLabel } from "../runfiles";
+import { CpuFields } from "./CpuFields";
 import { SettingsForm } from "./SettingsForm";
 
 const ANY_LOG = "*"; // a saved run that follows whichever log it's given
@@ -26,6 +27,7 @@ export function RunBar(props: {
   configurations: RunConfiguration[];
   configFile: string;
   configError: string | null;
+  runs: RunRecord[]; // the recorded ones: some have CPU costs to charge
   onPick: (name: string) => void;
   onSave: (name: string) => Promise<string | null>; // an error, or null when saved
   onDelete: (name: string) => Promise<string | null>;
@@ -46,7 +48,9 @@ export function RunBar(props: {
   const set = <K extends keyof RunForm>(key: K) => (value: RunForm[K]) => onChange({ ...form, [key]: value });
   const heading = Number(form.heading);
   const theta = Number.isFinite(heading) ? lemlibTheta(heading) : null;
-  const project = of("project").some((item) => item.path === form.program);
+  const isProject = (path: string) => of("project").some((item) => item.path === path);
+  const project = isProject(form.program);
+  const cpu = cpuAsked(form);
   const following = !!form.follow || form.following;
   const logs = logsToFollow(items);
   const settings = form.program ? (props.settings ?? []) : [];
@@ -187,7 +191,7 @@ export function RunBar(props: {
         </label>
         <label className="field wide">
           <span>Program</span>
-          <select value={form.program} onChange={(e) => onChange({ ...form, program: e.target.value, routine: "", route: "" })} data-testid="program">
+          <select value={form.program} onChange={(e) => onChange(withProgram(form, e.target.value, isProject(e.target.value)))} data-testid="program">
             <option value="">None: drive it with the keys or a gamepad</option>
             {of("program").length > 0 && (
               <optgroup label="Python programs">
@@ -287,9 +291,11 @@ export function RunBar(props: {
             <label className="field">
               <span>Motor rules</span>
               <select value={form.rules} onChange={(e) => set("rules")(e.target.value as RunForm["rules"])}>
-                <option value="">Use robot settings</option>
-                <option value="override">Override · 88 W total, 55 W drive</option>
-                <option value="pinnacle">Pinnacle · 99 W total</option>
+                {MOTOR_RULES.map(([rules, words]) => (
+                  <option key={rules} value={rules}>
+                    {words}
+                  </option>
+                ))}
               </select>
             </label>
             <label className="field">
@@ -309,6 +315,13 @@ export function RunBar(props: {
             >
               <span>Battery charge (%)</span>
               <input inputMode="decimal" value={form.battery} onChange={(e) => set("battery")(e.target.value)} placeholder="100" aria-label="Battery charge (%)" data-testid="battery" />
+            </label>
+            <label
+              className="field narrow-ish"
+              title="How hot every motor is as the run starts, as vexsim run --motor-temp sets it: motors still warm from the last match reach the heat they're held back at (55 °C) sooner. Empty: as the robot's overrides have it, or the room's temperature."
+            >
+              <span>Motors start at (°C)</span>
+              <input inputMode="decimal" value={form.motorTemp} onChange={(e) => set("motorTemp")(e.target.value)} placeholder="the room's" aria-label="Motors start at (°C)" data-testid="motor-temp" />
             </label>
             <label className="field">
               <span>Recorded controller input</span>
@@ -409,12 +422,10 @@ export function RunBar(props: {
                 Log the robot's sensors (as vexsim's logger does)
               </label>
             )}
-            {project && (
-              <label className="check" title="After a run, see the Brain CPU estimates in Motions. Timing does not affect the simulation.">
-                <input type="checkbox" checked={envValue(form.env, "VEXSIM_CPU") === "measure"}
-                  onChange={(e) => set("env")(withEnv(form.env, "VEXSIM_CPU", e.target.checked ? "measure" : null))} />
-                Measure Brain CPU
-              </label>
+            {(project || cpu.mode !== "") && (
+              <div className="cpu-fields">
+                <CpuFields value={cpu} onChange={(value) => onChange(withCpu(form, value))} runs={props.runs} items={items} programs={[form.program]} />
+              </div>
             )}
             <label className="field env">
               <span>Environment for the program (KEY=VALUE per line)</span>

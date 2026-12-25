@@ -101,11 +101,15 @@ def cmd_sweep(args: argparse.Namespace) -> int:
             data["max_seconds"] = replay_seconds(follow, data.get("max_seconds", 60.0), root)
         sweep = Sweep.model_validate(data)
         store = Path(args.out).resolve() if args.out else results.results_root(root, "sweeps")
+        from vexsim.app.runspec import Cpu
         from vexsim.bridge import cpu
 
+        asked = cpu.chosen(args)  # (its files named from this folder, not the workspace's)
+        if asked is not None:
+            asked = Cpu(**asked).resolved(Path.cwd()).model_dump()
         done = run_sweep(
             {"sweep": sweep.model_dump(), "root": str(root), "results": str(store),
-             "workers": args.workers, "cpu": cpu.config(args), "cpu_limits": cpu.limits(args)},
+             "workers": args.workers, "cpu": asked, "cpu_limits": cpu.limits(args)},
             _Console(args.json),
         )  # fmt: skip
     except (SweepError, LaunchFileError, ValueError, ValidationError, OSError) as exc:

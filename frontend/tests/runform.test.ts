@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ProgramSetting, WorkspaceItem } from "../src/protocol";
-import { emptyForm, envValue, flagWord, following as followingFrom, formToRun, formToSpec, logsToFollow, reconcile, routineRenamed, runLength, sameRun, settingGroups, settingsGiven, specToForm, withEnv } from "../src/runform";
+import { NO_CPU } from "../src/cpu";
+import { cpuAsked, emptyForm, envValue, flagWord, following as followingFrom, formToRun, formToSpec, logsToFollow, reconcile, routineRenamed, runLength, sameRun, settingGroups, settingsGiven, specToForm, withCpu, withEnv, withProgram } from "../src/runform";
 
 function item(kind: WorkspaceItem["kind"], path: string, problem = ""): WorkspaceItem {
   return { kind, path, name: path, detail: "", problem };
@@ -164,6 +165,47 @@ describe("the run form", () => {
     expect(formToSpec({ ...form, battery: "full" })).toEqual({ error: "Battery charge must be a number" });
   });
 
+  it("starts the motors as hot as asked, as vexsim run --motor-temp does", () => {
+    const form = { ...emptyForm(), robot: "bot.yaml" };
+    expect(formToSpec(form)).not.toHaveProperty("spec.motor_temp_c");
+    expect(formToSpec({ ...form, motorTemp: " 45 " })).toMatchObject({ spec: { motor_temp_c: 45 } });
+    expect(formToSpec({ ...form, motorTemp: "0" })).toMatchObject({ spec: { motor_temp_c: 0 } });
+    expect(formToSpec({ ...form, motorTemp: "warm" })).toEqual({ error: "The motors' temperature must be a number" });
+    const saved = { robot: "bot.yaml", motor_temp_c: 45 };
+    expect(specToForm(saved).motorTemp).toBe("45");
+    expect([sameRun(specToForm(saved), saved), sameRun({ ...specToForm(saved), motorTemp: "" }, saved)]).toEqual([true, false]);
+  });
+
+  it("has its code's CPU time measured, or charged with a recording's, as vexsim run --cpu does", () => {
+    const form = { ...emptyForm(), robot: "bot.yaml", program: "pros/a" };
+    const charge = { mode: "charge" as const, costs: ".vexsim/runs/1/cpu.json", factor: 35 };
+    expect(formToSpec(form)).not.toHaveProperty("spec.cpu");
+    expect(formToSpec({ ...form, cpu: { ...NO_CPU, mode: "charge" } })).toEqual({ error: "Pick the CPU costs to charge: a run that was measured, or a file of them" });
+    const saved = { robot: "bot.yaml", program: "pros/a", cpu: charge };
+    expect(formToSpec(specToForm(saved))).toMatchObject({ spec: saved });
+    expect(sameRun(specToForm(saved), saved)).toBe(true);
+    expect(sameRun(specToForm(saved), { ...saved, cpu: { ...charge, factor: 25 } })).toBe(false);
+    expect(sameRun(specToForm({ robot: "bot.yaml" }), { robot: "bot.yaml", cpu: null })).toBe(true);
+  });
+
+  it("reads a run saved while measuring was a variable of its environment, and changes it there", () => {
+    const saved = { robot: "bot.yaml", program: "pros/a", env: { VEXSIM_CPU: "measure", KP: "1" } };
+    const form = specToForm(saved);
+    expect(cpuAsked(form)).toEqual({ ...NO_CPU, mode: "measure" });
+    expect(sameRun(form, saved)).toBe(true); // (as it was saved, until something is picked)
+    const off = withCpu(form, NO_CPU);
+    expect([cpuAsked(off), off.env]).toEqual([NO_CPU, "KP=1"]);
+    const slower = withCpu(form, { ...cpuAsked(form), factor: "30" });
+    expect(formToSpec(slower)).toMatchObject({ spec: { cpu: { mode: "measure", factor: 30 }, env: { KP: "1" } } });
+  });
+
+  it("lets go of what was the last program's when another is picked", () => {
+    const form = { ...emptyForm(), program: "pros/a", routine: "left40", cpu: { ...NO_CPU, mode: "measure" as const } };
+    expect(withProgram(form, "pros/a", true)).toBe(form); // (the same one again)
+    expect(withProgram(form, "pros/b", true)).toEqual({ ...form, program: "pros/b", routine: "" });
+    expect(withProgram(form, "still.py", false)).toEqual({ ...form, program: "still.py", routine: "", cpu: NO_CPU }); // (only a PROS project's is timed)
+  });
+
   it("says what's wrong with what was typed", () => {
     const form = { ...emptyForm(), robot: "bot.yaml" };
     expect(formToSpec({ ...form, x: "" })).toEqual({ error: "Start x must be a number" });
@@ -181,6 +223,16 @@ describe("the run form", () => {
     expect(sameRun({ ...form, x: "60.0", env: "A=1\nB=2" }, saved)).toBe(true); // the same run, written differently
     expect(sameRun({ ...form, seed: "3" }, saved)).toBe(false);
     expect(sameRun({ ...form, x: "oops" }, saved)).toBe(false);
+  });
+
+  it("forgets CPU costs and a session the workspace no longer has, but not a run's", () => {
+    const items = [item("robot", "bot.yaml"), item("project", "pros/a"), item("cpucosts", "cpu.json"), item("calsession", "sessions/a")];
+    const form = { ...emptyForm(), robot: "bot.yaml", program: "pros/a", cpu: { mode: "charge" as const, costs: "cpu.json", session: "sessions/a", factor: "" } };
+    expect(reconcile(form, items).cpu).toEqual(form.cpu);
+    expect(reconcile(form, items.slice(0, 2)).cpu).toEqual({ ...form.cpu, costs: "", session: "" });
+    const kept = { ...form, cpu: { ...form.cpu, costs: ".vexsim/runs/1/cpu.json" } };
+    expect(reconcile(kept, items.slice(0, 2)).cpu.costs).toBe(".vexsim/runs/1/cpu.json");
+    expect(reconcile(form, items.slice(0, 1)).cpu).toEqual(NO_CPU); // its program is gone
   });
 
   it("forgets picks the workspace no longer has, and picks a working robot", () => {

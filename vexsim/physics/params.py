@@ -180,6 +180,21 @@ def assumptions(params: PhysicsParams, cartridges: Iterable[str] = ()) -> dict[s
     return said
 
 
+# Of what a run says of itself (``Simulation.assumptions``), what it was told: its sensors'
+# preset, its motor rules, how hot its motors start. Nobody has to measure those
+TOLD = ("sensor.preset", "rules", "thermal.initial_c", "thermal_5_5w.initial_c")
+
+
+def told_and_assumed(said: Mapping[str, str]) -> tuple[str, str]:
+    """What a run says of itself, in words, in two: what it was told (``TOLD``), and what it
+    assumes that nobody has measured on a robot ("" where there's none)."""
+
+    def words(told: bool) -> str:
+        return ", ".join(f"{k}: {v}" for k, v in said.items() if (k in TOLD) == told)
+
+    return words(True), words(False)
+
+
 def _is_number(value: Any) -> bool:
     return isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value)
 

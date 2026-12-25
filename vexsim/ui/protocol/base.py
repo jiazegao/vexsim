@@ -19,6 +19,7 @@ ItemKind = Literal[
     "calsession",
     "robotlog",
     "mcllog",
+    "cpucosts",
     "invalid",
 ]
 SessionState = Literal["building", "starting", "running", "paused", "finished", "error", "stopped"]

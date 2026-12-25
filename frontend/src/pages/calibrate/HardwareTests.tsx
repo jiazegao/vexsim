@@ -7,6 +7,7 @@ import { draftOf, HARDWARE_TESTS, listed, NO_SPOT, offset, sameDraft, share, sti
 import { isActive, latest, useJob } from "../../jobs";
 import { fixed } from "../../pose";
 import type { CalibrationSessionState, HardwareFile, HardwareReport, HardwareState, HardwareTest, RunProblem, SessionApplyRequest } from "../../protocol";
+import { isRunFile, runFileLabel } from "../../runfiles";
 import { useScrollFocus } from "../../scrollfocus";
 import { GuideLink } from "./GuideLink";
 import { GUIDE } from "./steps";
@@ -189,9 +190,9 @@ export function HardwareTests(props: {
         <div className="form-row">
           <FilePick
             label="The brain's speed: a CPU profile recorded on this computer"
-            title="A run of your program that measured its CPU time (vexsim run --cpu measure --cpu-out FILE): the CPU test's times on the brain are read against it (--profile)"
+            title="A run of your program that measured its CPU time (the run bar's Brain CPU, or vexsim run --cpu measure --cpu-out FILE): the CPU test's times on the brain are read against it (--profile)"
             files={here?.profiles ?? []}
-            none="No CPU profiles in this workspace"
+            none="None yet: run your program with its Brain CPU measured"
             value={profilePath}
             onChange={setProfile}
             testid="hardware-profile"
@@ -254,7 +255,7 @@ function FilePick(props: { label: string; title: string; files: HardwareFile[]; 
         <option value="">{props.files.length ? "None" : props.none}</option>
         {props.files.map((f) => (
           <option key={f.path} value={f.path}>
-            {f.path} ({f.detail})
+            {isRunFile(f.path) ? `${runFileLabel(f.path)}: ${f.detail}` : `${f.path} (${f.detail})`}
           </option>
         ))}
       </select>

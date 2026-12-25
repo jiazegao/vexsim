@@ -145,7 +145,7 @@ export function BenchPage(props: {
           info.controllers.map((c) => c.name),
         ),
         worst_cases: worst,
-        measure_cpu: measureCpu,
+        cpu: measureCpu ? { mode: "measure" } : null,
       }),
     );
   };

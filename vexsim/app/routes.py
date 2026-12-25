@@ -1559,7 +1559,10 @@ def step_rows(route: Route, record, started_s: float = 0.0) -> list[dict]:
                     motion.end = {"SETTLED": motions.SETTLED, "PASSED": motions.PASSED}.get(
                         motion.result, motions.GAVE_UP
                     )
-        rows.append({**motion.row(), "label": label(step)})
+        row = {**motion.row(), "label": label(step)}
+        if seen.motion_result:  # (one of vexsim's own motions: its own account, as run_route's)
+            row["motion_result"] = dataclasses.asdict(seen.motion_result)
+        rows.append(row)
     return rows
 
 

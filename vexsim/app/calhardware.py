@@ -461,10 +461,16 @@ def hardware_state(folder: Path, name: str, config: RobotConfig | None) -> dict:
 
 
 def cpu_profiles(workspace: Workspace) -> list[dict]:
-    """The workspace's CPU profiles (``vexsim run --cpu measure --cpu-out FILE``), each with
-    what it timed."""
+    """The workspace's CPU profiles (``vexsim run --cpu measure --cpu-out FILE``) and those of
+    its recorded runs that were measured, newest first: each with what it timed."""
+    from vexsim.app.runs import CPU_FILE, RUNS_DIR, list_runs, run_dir, runs_root
+
+    root = runs_root(workspace.root)
+    measured = [run.id for run in list_runs(root) if run.cpu_costs]
+    files = [(f"{RUNS_DIR}/{run}/{CPU_FILE}", run_dir(root, run) / CPU_FILE) for run in measured]
+    files += [(workspace.relative(path), path) for path in _files(workspace, ".json")]
     found = []
-    for path in _files(workspace, ".json"):
+    for name, path in files:
         try:
             if path.stat().st_size > MAX_PROFILE:
                 continue
@@ -477,7 +483,7 @@ def cpu_profiles(workspace: Workspace) -> list[dict]:
         tasks = [str(task.get("name", "")) for task in data["tasks"]]
         mcl = next((name for name in tasks if "mcl" in name.lower()), None)
         detail = f"times {mcl}" if mcl else "no task named MCL: only the brain's speed"
-        found.append({"path": workspace.relative(path), "detail": detail})
+        found.append({"path": name, "detail": detail})
     return found
 
 

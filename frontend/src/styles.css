@@ -543,6 +543,23 @@ textarea {
   flex: 1 1 100%;
 }
 
+/* What to do about the time the program's code takes: a line of its own, its lists wide enough to
+   read what they say */
+.cpu-fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  flex: 1 1 100%;
+}
+
+.cpu-fields .field:not(.narrow-ish) {
+  flex: 0 1 260px;
+}
+
+.cpu-fields .field.cpu-costs {
+  flex: 1 1 320px;
+}
+
 /* The program's settings (the run bar's Settings): its own form of what it reads from its
    environment, under the program's headings. A long list scrolls in its own box. */
 .more.settings .more-body {

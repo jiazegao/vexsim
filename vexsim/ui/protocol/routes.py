@@ -9,15 +9,8 @@ from pydantic import SerializerFunctionWrapHandler, model_serializer
 
 from vexsim.ui.protocol.base import _Message
 from vexsim.ui.protocol.configs import PlacedIssue, TextSpan
+from vexsim.ui.protocol.results import RouteMotionResult
 from vexsim.ui.protocol.workspace import Preview
-
-
-class RouteMotionResult(_Message):
-    status: str
-    error_in: float
-    exit_speed_in_s: float
-    duration_ms: int
-    max_lag_in: float
 
 
 class RouteStepEnd(_Message):

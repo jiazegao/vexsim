@@ -432,6 +432,7 @@ def test_a_voltage_that_leaves_nothing_to_drive_with_is_an_error(tmp_path):
     """And if one runs all the same (C++ written by hand), how the motion ended is said."""
     from vexsim.app.routes import endpoints, step_rows
     from vexsim.runtime.motions import motion_lines
+    from vexsim.ui.protocol import MotionRow
 
     project = team_project(tmp_path)
     arc = "  - {move_arc: [18, 90], timeout: 9000, max_volts: VOLTS}\n"
@@ -464,6 +465,8 @@ def test_a_voltage_that_leaves_nothing_to_drive_with_is_an_error(tmp_path):
         assert record.read("vexsim: route " + text, time_s, here, (0.0, 0.0))
     rows = step_rows(route, record)
     assert (rows[0]["result"], rows[0]["end"]) == ("IMPOSSIBLE", "gave up")
+    # with its own account of itself, for the Motions tab
+    assert MotionRow.model_validate(rows[0]).motion_result.error_in == 25.4
     assert "its voltage limit leaves nothing to drive with" in motion_lines(rows)[1]
     assert endpoints(route, record)["steps"][0]["result"] == "IMPOSSIBLE"
 

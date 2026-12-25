@@ -64,7 +64,12 @@ def cmd_bench(args: argparse.Namespace) -> int:
     except KeyboardInterrupt:
         print("stopped: nothing was written")
         return EXIT_STOPPED
-    from vexsim.bench.report import describe_assumptions, ending_notes, rerun_notes
+    from vexsim.bench.report import (
+        describe_assumptions,
+        describe_told,
+        ending_notes,
+        rerun_notes,
+    )
 
     print(
         f"\n{result.loaded.scenario.name}: {len(result.rows)} trials in {result.wall_time_s:.0f} s"
@@ -77,6 +82,8 @@ def cmd_bench(args: argparse.Namespace) -> int:
             f"{result.drive_w:g} W drive)"
         )
     print(f"  sensor preset: {result.sensor_preset}")
+    if told := describe_told(result.assumes):
+        print(f"  with {told}")
     print(f"  assuming {describe_assumptions(result.assumes)} (not measured on a robot)")
     width = max(len(f"{e['localizer']} / {e['controller']}") for e in result.summary())
     # a turn's result is its heading, and how long it took: it has nowhere to drive to

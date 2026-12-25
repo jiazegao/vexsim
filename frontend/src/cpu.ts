@@ -1,7 +1,76 @@
-// What the Brain CPU tables say (vexsim/bridge/cpu.py's `describe` and `summary_lines`, for the
-// page): a Brain's speed is a guess until it's measured, so its numbers come with a range.
+// The time a PROS program's code takes on a Brain (vexsim/bridge/cpu.py): what a form asks of it
+// (`--cpu`, for a run, a benchmark or a sweep), and what the Brain CPU tables say (its `describe`
+// and `summary_lines`, for the page): a Brain's speed is a guess until it's measured, so its
+// numbers come with a range.
 import { fixed } from "./pose";
-import type { CpuFront, CpuPoint, CpuProfile } from "./protocol";
+import type { Cpu, CpuFront, CpuLimits, CpuPoint, CpuProfile, RunRecord, WorkspaceItem } from "./protocol";
+import { when } from "./recording";
+import { RUNS_DIR } from "./runfiles";
+
+/** What a form asks of its programs' CPU time, text as typed (components/CpuFields.tsx). */
+export interface CpuForm {
+  mode: "" | Cpu["mode"]; // "" = nothing: their code takes no simulated time
+  costs: string; // charge: the costs a run was measured at, its own file or one of the workspace's
+  session: string; // measure: the calibration session whose CPU test timed the Brain; "" = none
+  factor: string; // how many times slower than this computer a Brain is; "" = as recorded, or as vexsim assumes
+}
+
+export const NO_CPU: CpuForm = { mode: "", costs: "", session: "", factor: "" };
+
+/** What the form asks, for a run's spec or a job (null: nothing). Throws, saying what to do, for
+ * one that isn't whole. */
+export function cpuOf(form: CpuForm): Cpu | null {
+  if (!form.mode) return null;
+  if (form.mode === "charge" && !form.costs) throw new Error("Pick the CPU costs to charge: a run that was measured, or a file of them");
+  const session = form.mode === "measure" && form.session ? form.session : null;
+  const typed = session ? "" : form.factor.trim(); // (a session says how slow the Brain is)
+  const factor = typed === "" ? null : Number(typed);
+  if (factor !== null && !(Number.isFinite(factor) && factor > 0)) throw new Error("How many times slower a Brain is must be a number more than 0");
+  return { mode: form.mode, ...(form.mode === "charge" ? { costs: form.costs } : {}), ...(session ? { session } : {}), ...(factor !== null ? { factor } : {}) };
+}
+
+/** The form of what a run's spec has. */
+export function cpuForm(cpu: Cpu | null | undefined): CpuForm {
+  return cpu ? { mode: cpu.mode, costs: cpu.costs ?? "", session: cpu.session ?? "", factor: cpu.factor == null ? "" : String(cpu.factor) } : NO_CPU;
+}
+
+/** Costs a form can charge: a recorded run's, or a file's. */
+export interface Costs {
+  path: string;
+  label: string;
+}
+
+/** The costs there are to charge: of the recorded runs, newest first, those that were measured,
+ * and the workspace's files (`vexsim run --cpu-out`). `programs`: only the runs of these (one
+ * program's costs are no other's); null: every program's, each run named with its own. */
+export function costsToCharge(runs: readonly RunRecord[], items: readonly WorkspaceItem[], programs: readonly string[] | null): { runs: Costs[]; files: Costs[] } {
+  const mine = runs.filter((run) => run.cpu_costs && (!programs || programs.includes(run.spec.program ?? "")));
+  return {
+    runs: mine.map((run) => ({ path: `${RUNS_DIR}${run.id}/cpu.json`, label: `${run.name} (${when(run.created)})${programs ? "" : ` · ${run.spec.program?.split("/").at(-1)}`}` })),
+    files: items.filter((item) => item.kind === "cpucosts").map((item) => ({ path: item.path, label: `${item.path} (${item.detail})` })),
+  };
+}
+
+/** What a benchmark's or a sweep's settings are held to, text as typed: a share of a Brain (%),
+ * how near the best localization is as good (in), a control loop's response (ms). */
+export interface CpuLimitsForm {
+  budget: string;
+  epsilon: string;
+  control: string;
+}
+
+/** As the commands have them, unless they're told. */
+export const CPU_LIMITS: CpuLimitsForm = { budget: "60", epsilon: "0.1", control: "2" };
+
+/** The limits typed (an empty box: the command's own). Throws for one that isn't a number. */
+export function limitsOf(form: CpuLimitsForm): CpuLimits {
+  const read = (key: keyof CpuLimitsForm, name: string) => {
+    const value = Number(form[key].trim() || CPU_LIMITS[key]);
+    if (!Number.isFinite(value) || value < 0) throw new Error(`${name} must be a number, 0 or more`);
+    return value;
+  };
+  return { budget: read("budget", "The CPU budget"), epsilon: read("epsilon", "How near the best counts"), control_ms: read("control", "The control response limit") };
+}
 
 /** " [15.62, 36.44]", on one line: a number at the ends of the range; "" where it has none. A dash
  * for the most: more than the processor has, a response that never comes. */

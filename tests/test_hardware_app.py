@@ -15,7 +15,7 @@ from examples.scripts import hardware_session
 from tests.conftest import ROOT
 from tests.test_calibration_in_app import finished, serve
 from tests.test_hardware import turns
-from vexsim.app import calhardware, calsession
+from vexsim.app import calhardware, calsession, runs
 from vexsim.bridge.cpu import KEYS
 from vexsim.calibration.log import RobotLog
 from vexsim.calibration.plan import OPTIONAL
@@ -299,9 +299,14 @@ def test_each_test_that_found_nothing_says_what_it_needs(client, workspace):
     assert refused.status_code == 422 and "found nothing to change" in refused.json()["error"]
 
 
-def test_the_brains_speed_is_told_by_a_profile_and_a_log_of_the_program(client, workspace):
-    """T9: the workspace's CPU profiles, and its robot logs that time the localization on a real
-    brain, are listed; nothing else is."""
+def test_the_brains_speed_is_told_by_a_profile_and_a_log_of_the_program(
+    client, workspace, tmp_path, monkeypatch
+):
+    """T9: the workspace's CPU profiles, a recorded run's among them, and its robot logs that time
+    the localization on a real brain, are listed; nothing else is."""
+    from tests.test_runfiles import recorded
+
+    monkeypatch.setenv("VEXSIM_RUNS_DIR", str(tmp_path / "runs"))
     session_of(workspace / SESSION, cpu_log())
     profile = {
         "host_kernels_us": {key: 2.0 + 0.4 * k for k, key in enumerate(KEYS)},  # 25 times less
@@ -317,19 +322,26 @@ def test_the_brains_speed_is_told_by_a_profile_and_a_log_of_the_program(client, 
         (workspace / name).write_text("\n".join([*info, header, *rows]) + "\n", encoding="utf-8")
     state = hardware(client, SESSION)
     assert state["profiles"] == [{"path": "cpu.json", "detail": "times MCL"}]
+    # a run that measured its code left one in its folder, wherever the runs are kept
+    folder = recorded(tmp_path / "runs")
+    record = runs.read_record(tmp_path / "runs", folder.name)
+    runs._write_record(folder, record.model_copy(update={"cpu_costs": True}))
+    (folder / "cpu.json").write_text(json.dumps(profile), encoding="utf-8")
+    kept = {"path": f".vexsim/runs/{folder.name}/cpu.json", "detail": "times MCL"}
+    assert hardware(client, SESSION)["profiles"] == [kept, *state["profiles"]]
     assert state["localization_logs"] == [{"path": "brain.csv", "detail": "5100 µs an update"}]
 
     assert fit(client, SESSION)["state"] == "succeeded"
     note = by_test(hardware(client, SESSION))["T9"]["note"]
     assert note == "pick the CPU profile recorded on this computer"
-    job = fit(client, SESSION, profile="cpu.json", localization_log="brain.csv")
+    job = fit(client, SESSION, profile=kept["path"], localization_log="brain.csv")
     assert job["state"] == "succeeded", job["error"]
     report = hardware(client, SESSION)["report"]
     brain = report["brain"]
     assert brain["factor"] == pytest.approx(25, abs=0.01) and set(brain["ratios"]) == set(KEYS)
     assert brain["predicted_us"] == pytest.approx(5000, rel=0.001)
     assert brain["measured_us"] == 5100 and brain["ratio"] == pytest.approx(25.5)
-    assert (report["profile"], report["localization_log"]) == ("cpu.json", "brain.csv")
+    assert (report["profile"], report["localization_log"]) == (kept["path"], "brain.csv")
 
     # a file that isn't one is said to be, and one outside the folder isn't taken
     job = fit(client, SESSION, profile="bad.json")

@@ -13,7 +13,7 @@ export const WORKSPACE = resolve(import.meta.dirname, "../..");
 const PYTHON = process.env.VEXSIM_PYTHON ?? "python";
 
 /** The folders the specs below make (setup.ts removes them before a run). */
-export const MADE_FOLDERS = ["a11y-team-e2e", "app-team-e2e", "routes-team-e2e", "design-e2e", "fielddesign-e2e", "scenariodesign-e2e", "shapes-e2e", "keys-e2e", "lines-e2e", "hardware-e2e", "a11y-hardware-e2e"];
+export const MADE_FOLDERS = ["a11y-team-e2e", "app-team-e2e", "routes-team-e2e", "design-e2e", "fielddesign-e2e", "scenariodesign-e2e", "shapes-e2e", "keys-e2e", "lines-e2e", "hardware-e2e", "a11y-hardware-e2e", "runcpu-e2e"];
 
 /** A folder of the workspace's (its path from the top) taken away, with all in it. */
 export function removeFolder(folder: string): void {

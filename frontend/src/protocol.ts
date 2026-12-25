@@ -1,7 +1,7 @@
 // Generated from vexsim/ui/protocol.py: python -m vexsim.ui.protocol frontend/src/protocol.ts
 // Don't edit by hand; a test fails when this file is stale.
 
-export type ItemKind = "robot" | "field" | "scenario" | "program" | "project" | "route" | "input" | "log" | "calsession" | "robotlog" | "mcllog" | "invalid";
+export type ItemKind = "robot" | "field" | "scenario" | "program" | "project" | "route" | "input" | "log" | "calsession" | "robotlog" | "mcllog" | "cpucosts" | "invalid";
 export type SessionState = "building" | "starting" | "running" | "paused" | "finished" | "error" | "stopped";
 export type JobState = "queued" | "running" | "succeeded" | "failed" | "cancelled";
 export type ConfigKind = "robot" | "field" | "scenario";
@@ -17,6 +17,14 @@ export interface Follow {
   log?: string | null;
   sticks?: "tank" | "arcade";
   curve?: [number, number, number] | null;
+}
+
+/** The time a PROS run's code takes on a Brain (`vexsim.bridge.cpu`): measured on this computer as it runs, or charged as a recording has it, so that the code takes that long. */
+export interface Cpu {
+  mode: "measure" | "charge";
+  costs?: string | null;
+  session?: string | null;
+  factor?: number | null;
 }
 
 /** Everything `vexsim run` takes that decides what is simulated. Paths are as given: relative to the working directory for the CLI, to the workspace for the UI (`resolved` makes them absolute). `start` is x, y (inches) and heading (degrees, counter-clockwise from +x). */
@@ -37,6 +45,8 @@ export interface RunSpec {
   sd?: string | null;
   busy_timeout?: number;
   battery_soc?: number;
+  motor_temp_c?: number | null;
+  cpu?: Cpu | null;
 }
 
 export interface Issue {
@@ -123,6 +133,13 @@ export interface RestartSession {
   robot_log?: boolean | null;
 }
 
+/** What a benchmark's or a sweep's settings are held to once their code's time is known. */
+export interface CpuLimits {
+  budget?: number;
+  epsilon?: number;
+  control_ms?: number;
+}
+
 /** `vexsim build`. */
 export interface BuildJob {
   kind: "build";
@@ -179,7 +196,6 @@ export interface MclStatsJob {
 /** `vexsim bench`; its result is the id of a `BenchResult`. */
 export interface BenchJob {
   kind: "bench";
-  measure_cpu?: boolean;
   scenario: string;
   seeds?: number;
   first_seed?: number;
@@ -187,6 +203,8 @@ export interface BenchJob {
   localizers?: string[] | null;
   controllers?: string[] | null;
   worst_cases?: boolean;
+  cpu?: Cpu | null;
+  cpu_limits?: CpuLimits | null;
 }
 
 /** `vexsim calibrate`; its result is the id of a `CalibrationResult`. */
@@ -216,9 +234,10 @@ export interface Sweep {
 /** A sweep (saved or not); its result is the id of a `SweepResult`. */
 export interface SweepJob {
   kind: "sweep";
-  measure_cpu?: boolean;
   sweep: Sweep;
   workers?: number | null;
+  cpu?: Cpu | null;
+  cpu_limits?: CpuLimits | null;
 }
 
 /** A route run headless (`vexsim route run`); its result is a `RouteRun`. */
@@ -331,6 +350,7 @@ export interface RouteStepEnd {
   motion_result?: RouteMotionResult | null;
 }
 
+/** What one of vexsim's own motions said of itself as it ended (its `Result`). */
 export interface RouteMotionResult {
   status: string;
   error_in: number;
@@ -682,6 +702,8 @@ export interface RunConfiguration {
   sd?: string | null;
   busy_timeout?: number;
   battery_soc?: number;
+  motor_temp_c?: number | null;
+  cpu?: Cpu | null;
   name: string;
 }
 
@@ -969,6 +991,8 @@ export interface RunRecord {
   follow_start?: number | null;
   physics?: "compiled" | "python" | null;
   assumes?: Record<string, string> | null;
+  derated_s?: number | null;
+  cpu_costs?: boolean;
 }
 
 /** A run ended (finished, stopped, restarted, failed) and was recorded. */
@@ -1022,11 +1046,11 @@ export interface RunUpdate {
   name?: string | null;
 }
 
-/** A file a recorded run left besides its record (`GET /api/runs/{id}/files`): one its code wrote to its SD card (what it opened under /usd/), or the robot log it recorded (`robot_log.csv`: `StartSession.robot_log`). */
+/** A file a recorded run left besides its record (`GET /api/runs/{id}/files`): one its code wrote to its SD card (what it opened under /usd/), the robot log it recorded (`robot_log.csv`: `StartSession.robot_log`), or the time its code took (`cpu.json`: `RunSpec.cpu`). */
 export interface RunFile {
   name: string;
   path: string;
-  kind: "robotlog" | "mcllog" | "other";
+  kind: "robotlog" | "mcllog" | "cpucosts" | "other";
   detail: string;
   size: number;
   plays: boolean;
@@ -2128,6 +2152,7 @@ export interface MotionRow {
   exit_yaw_deg_s: number | null;
   moving: boolean;
   missed: boolean;
+  motion_result?: RouteMotionResult | null;
 }
 
 /** How a competition period went (`vexsim.runtime.motions.Period.row`). */

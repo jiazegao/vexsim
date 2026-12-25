@@ -61,12 +61,14 @@ class RunUpdate(_Message):
 
 class RunFile(_Message):
     """A file a recorded run left besides its record (``GET /api/runs/{id}/files``): one its
-    code wrote to its SD card (what it opened under /usd/), or the robot log it recorded
-    (``robot_log.csv``: ``StartSession.robot_log``)."""
+    code wrote to its SD card (what it opened under /usd/), the robot log it recorded
+    (``robot_log.csv``: ``StartSession.robot_log``), or the time its code took (``cpu.json``:
+    ``RunSpec.cpu``)."""
 
     name: str  # in the run's folder (sd/mcl_log1.1239e): GET /api/runs/{id}/files/{name}
     path: str  # as the workspace names it (.vexsim/runs/{id}/sd/...): to play, follow or fit it
-    kind: Literal["robotlog", "mcllog", "other"]  # as the workspace's list would find it
+    # as the workspace's list would find it ("cpucosts": what a run was measured at, to charge)
+    kind: Literal["robotlog", "mcllog", "cpucosts", "other"]
     detail: str  # what that list says it is ("MCL log: 4 sensors, starts at (60.0, 0.0)")
     size: int  # bytes
     # it has a path to play on the field: an MCL log's, or a robot log's (a pose its code

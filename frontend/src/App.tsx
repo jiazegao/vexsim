@@ -30,9 +30,10 @@ import type { Editor } from "./problems";
 import type { ConvertedRoute, RunProblem, WorkspaceItem } from "./protocol";
 import type { RunFileActions } from "./runfiles";
 import type { RunForm } from "./runform";
+import { NO_CPU } from "./cpu";
 import { useRoving } from "./roving";
 import { fileName, routineKey, splitKey, tabTitle } from "./tabkey";
-import { emptyForm, following, formToRun, sameRun } from "./runform";
+import { emptyForm, following, formToRun, sameRun, specToForm, withCpu, withProgram } from "./runform";
 import type { Theme } from "./theme";
 import { applyTheme, loadTheme, nextTheme } from "./theme";
 
@@ -262,6 +263,12 @@ export function App() {
       if (narrow) setSidebarOpen(false);
       setPage("calibrate");
     },
+    charge: (file, run) => {
+      setForm(withCpu(specToForm(run.spec), { ...NO_CPU, mode: "charge", costs: file.path }));
+      setProblem(null);
+      if (narrow) setSidebarOpen(false);
+      setPage("simulate");
+    },
   };
   const runFiles = useRunFiles(fileActions);
 
@@ -326,8 +333,9 @@ export function App() {
       runs.openTelemetryLog(item.path);
       return;
     }
-    const key = item.kind === "project" ? "program" : (item.kind as keyof RunForm);
-    if (key in form && key !== "config") setForm({ ...form, [key]: item.path });
+    if (item.kind === "program" || item.kind === "project") return setForm(withProgram(form, item.path, item.kind === "project"));
+    if (item.kind === "cpucosts") return setForm(withCpu(form, { ...NO_CPU, mode: "charge", costs: item.path }));
+    if (item.kind === "robot" || item.kind === "field" || item.kind === "input") setForm({ ...form, [item.kind]: item.path });
   };
   // what the page on show has picked from the sidebar, to mark there
   const picked: string[] | null =
@@ -363,7 +371,7 @@ export function App() {
   };
   /** Run what the form names, but for `change`: the first run's steps. */
   const runWith = async (change: Partial<RunForm>) => {
-    const next: RunForm = { ...form, config: "", routine: "", route: "", input: "", follow: "", following: false, ...change };
+    const next: RunForm = { ...form, config: "", routine: "", route: "", input: "", follow: "", following: false, cpu: NO_CPU, ...change };
     setForm(next);
     const result = formToRun(next);
     if ("error" in result) setProblem({ error: result.error, issues: [] });
@@ -376,7 +384,7 @@ export function App() {
       const made = await api.starterProgram();
       if (info) await scan(info, false);
       editors.showMade(made.path, "program");
-      setForm((current) => ({ ...current, config: "", program: made.path, routine: "", route: "", mode: "" }));
+      setForm((current) => ({ ...withProgram(current, made.path, false), config: "", mode: "" }));
       setProblem(null);
     } catch (error) {
       setProblem({ error: `Couldn't add a starter program: ${(error as Error).message}`, issues: [] });

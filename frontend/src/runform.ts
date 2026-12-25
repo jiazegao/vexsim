@@ -1,6 +1,8 @@
 // The run form: text fields as typed, turned into a RunSpec (or a reason it can't be),
 // and remembered per workspace in this browser.
 
+import type { CpuForm } from "./cpu";
+import { cpuForm, cpuOf, NO_CPU } from "./cpu";
 import type { ProgramSetting, RunSpec, WorkspaceItem } from "./protocol";
 import { isRunFile } from "./runfiles";
 import { formatStart } from "./startpose";
@@ -47,6 +49,8 @@ export interface RunForm {
   sd: string; // PROS projects: a folder of the workspace's that stands in for the SD card; "" = a fresh card each run
   busy: string; // PROS projects: seconds a task may run without blocking (0 = no limit)
   battery: string; // the battery's charge as the run starts, in percent (100 = full)
+  motorTemp: string; // how hot every motor is as it starts (°C); "" = as the robot has it, or the room's
+  cpu: CpuForm; // PROS projects: the time its code takes on a Brain, measured or charged
   // the run's length (not the spec's: the session's): it stops at this simulated time, whatever
   // its program does; or gives up on its program after so long. "" = to its end; never
   seconds: string;
@@ -77,6 +81,8 @@ export function emptyForm(): RunForm {
     sd: "",
     busy: "5",
     battery: "100",
+    motorTemp: "",
+    cpu: NO_CPU,
     seconds: "",
     maxSeconds: "",
   };
@@ -120,6 +126,8 @@ export function formToSpec(form: RunForm): { spec: RunSpec } | { error: string }
       curve = values as [number, number, number];
     }
     const following = !!form.follow || form.following;
+    const motorTemp = form.motorTemp.trim() === "" ? null : number(form.motorTemp, "The motors' temperature");
+    const cpu = cpuOf(form.cpu);
     const spec: RunSpec = {
       robot: form.robot,
       program: form.program || null,
@@ -137,6 +145,8 @@ export function formToSpec(form: RunForm): { spec: RunSpec } | { error: string }
       ...(form.sd.trim() ? { sd: form.sd.trim() } : {}),
       busy_timeout: busy,
       ...(battery !== 100 ? { battery_soc: battery / 100 } : {}),
+      ...(motorTemp !== null ? { motor_temp_c: motorTemp } : {}),
+      ...(cpu ? { cpu } : {}),
     };
     return { spec };
   } catch (error) {
@@ -171,6 +181,8 @@ export function specToForm(spec: RunSpec, config = ""): RunForm {
     sd: spec.sd ?? "",
     busy: String(spec.busy_timeout ?? 5),
     battery: String(Number(((spec.battery_soc ?? 1) * 100).toFixed(6))),
+    motorTemp: spec.motor_temp_c == null ? "" : String(spec.motor_temp_c),
+    cpu: cpuForm(spec.cpu),
     seconds: "",
     maxSeconds: "",
   };
@@ -223,6 +235,8 @@ function canonical(spec: RunSpec): string {
     sd: spec.sd || null,
     busy_timeout: spec.busy_timeout ?? 5,
     battery_soc: spec.battery_soc ?? 1,
+    motor_temp_c: spec.motor_temp_c ?? null,
+    cpu: spec.cpu ? cpuForm(spec.cpu) : null,
   });
 }
 
@@ -244,11 +258,33 @@ export function reconcile(form: RunForm, items: WorkspaceItem[]): RunForm {
   if (next.route && !has(["route"], next.route)) next.route = "";
   if (next.input && !has(["input"], next.input)) next.input = "";
   if (next.follow && !has(["mcllog", "robotlog"], next.follow) && !isRunFile(next.follow)) next.follow = "";
+  const { costs, session } = next.cpu;
+  if (costs && !has(["cpucosts"], costs) && !isRunFile(costs)) next.cpu = { ...next.cpu, costs: "" };
+  if (session && !has(["calsession"], session)) next.cpu = { ...next.cpu, session: "" };
+  if (!has(["project"], next.program)) next.cpu = NO_CPU;
   if (!next.robot) {
     const robot = items.find((item) => item.kind === "robot" && !item.problem);
     if (robot) next.robot = robot.path;
   }
   return next;
+}
+
+/** The form with another program picked: a routine or a route of the last one's isn't this one's,
+ * and only a PROS project's code (`project`) has its CPU time measured or charged. */
+export function withProgram(form: RunForm, program: string, project: boolean): RunForm {
+  if (program === form.program) return form;
+  return { ...form, program, routine: "", route: "", ...(project ? {} : { cpu: NO_CPU }) };
+}
+
+/** What the form asks of its program's CPU time: what it has picked, or what its environment says
+ * (VEXSIM_CPU=measure, as a run saved before this was a choice of its own has it). */
+export function cpuAsked(form: RunForm): CpuForm {
+  return !form.cpu.mode && envValue(form.env, "VEXSIM_CPU") === "measure" ? { ...NO_CPU, mode: "measure" } : form.cpu;
+}
+
+/** The form with another choice of it, which its environment no longer has a say in. */
+export function withCpu(form: RunForm, cpu: CpuForm): RunForm {
+  return { ...form, cpu, env: withEnv(form.env, "VEXSIM_CPU", null) };
 }
 
 /** The workspace's logs a run can follow: MCL logs, and the robot logs of vexsim's logger that

@@ -20,7 +20,7 @@ from __future__ import annotations
 
 from vexsim.app.launch import RunConfiguration
 from vexsim.app.runs import PoseErrorSummary, RunRecord
-from vexsim.app.runspec import Follow, RunSpec
+from vexsim.app.runspec import Cpu, Follow, RunSpec
 from vexsim.app.sweeps import Sweep
 from vexsim.bench.scenario import SCENARIO_MODELS, Scenario
 from vexsim.config.field import FIELD_MODELS, FieldConfig
@@ -146,6 +146,7 @@ from vexsim.ui.protocol.jobs import (
     CalibrationPracticeJob,
     CalibrationProgramJob,
     CalibrationUsbJob,
+    CpuLimits,
     DoctorJob,
     DriftJob,
     JobInfo,
@@ -373,6 +374,7 @@ __all__ = [
     "GuideText",
     "WorkspaceFile",
     "JobInfo",
+    "CpuLimits",
     "BuildJob",
     "DoctorJob",
     "MotorCurvesJob",
@@ -650,6 +652,7 @@ __all__ = [
     "PoseErrorSummary",
     "RunRecord",
     "Follow",
+    "Cpu",
     "RunSpec",
     "Sweep",
     "FIELD_MODELS",

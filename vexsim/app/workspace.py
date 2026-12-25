@@ -1,5 +1,5 @@
 """What's in a folder: robots, fields, scenarios, Python programs, PROS projects, inputs,
-telemetry logs, calibration sessions, robot logs and MCL logs.
+telemetry logs, calibration sessions, robot logs, MCL logs and CPU costs.
 
 The UI works on one folder, its workspace. ``Workspace.scan`` finds what vexsim can use
 in it by reading the files, never running them, and ``Workspace.path`` turns the paths the
@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import ast
 import hashlib
+import json
 import os
 import re
 import time
@@ -31,6 +32,7 @@ ItemKind = Literal[
     "calsession",
     "robotlog",
     "mcllog",
+    "cpucosts",
     "invalid",
 ]
 KIND_ORDER: tuple[str, ...] = (
@@ -45,6 +47,7 @@ KIND_ORDER: tuple[str, ...] = (
     "calsession",
     "robotlog",
     "mcllog",
+    "cpucosts",
     "invalid",
 )
 SKIP_DIRS = {"node_modules", "__pycache__", "build", "dist", "bin", "venv", "env", "site-packages"}
@@ -74,6 +77,10 @@ _ROBOT_LOG_BEGIN = "#vexsim-log begin"  # a robot log in a terminal capture
 _CAPTURES = (".txt", ".log")
 MAX_CAPTURE = 20 * 1024 * 1024  # bytes: bigger text files aren't looked into
 _INPUT_COLUMNS = {"LEFT_X", "LEFT_Y", "RIGHT_X", "RIGHT_Y", "buttons"}
+# how a run's measured CPU time begins (vexsim.bridge.cpu.write), with this computer's kernels
+# soon after (a benchmark's or a sweep's, of many runs, has its settings' points before any)
+_CPU_MEASURED = re.compile(r'^\s*\{\s*"mode"\s*:\s*"measure"')
+_CPU_HEAD = 4096
 # files that are never MCL logs (vexsim.mcllog), so aren't looked into for one
 _NOT_LOGS = {
     ".md", ".json", ".toml", ".cfg", ".ini", ".js", ".ts", ".tsx", ".css", ".html",
@@ -410,6 +417,8 @@ class Workspace:
             columns = {c.strip() for c in header.split(",")}
             if "time_s" in columns and columns & _INPUT_COLUMNS:
                 return WorkspaceItem("input", self.relative(path), path.name, "controller input")
+        if suffix == ".json":
+            return self._cpu_costs(path)
         if (
             suffix in _CAPTURES
             and _size(path) <= MAX_CAPTURE
@@ -433,6 +442,24 @@ class Workspace:
         x, y, _ = first.estimate
         detail = f"MCL log: {len(first.sensors)} sensors, starts at ({x:.1f}, {y:.1f})"
         return WorkspaceItem("mcllog", self.relative(path), path.name, detail, followable=True)
+
+    def _cpu_costs(self, path: Path) -> WorkspaceItem | None:
+        """What a run's code was measured at (``vexsim run --cpu measure --cpu-out FILE``), to
+        charge a run with: known by its start, as vexsim writes it, so other JSON isn't read."""
+        head, kernels, _ = (_read(path, _CPU_HEAD) or "").partition('"host_kernels_us"')
+        if not kernels or not _CPU_MEASURED.match(head) or '"points"' in head:
+            return None
+        text = _read(path) or ""
+        source = text.find('"made_from": ')
+        if source < 0 or '"costs": [' not in text[source:]:
+            return None  # (from before a recording said which program it's of, say)
+        try:
+            made_from, _ = json.JSONDecoder().raw_decode(text, source + len('"made_from": '))
+        except ValueError:
+            return None
+        program = made_from.get("program") if isinstance(made_from, dict) else None
+        detail = f"CPU costs of {program}" if program else "CPU costs"
+        return WorkspaceItem("cpucosts", self.relative(path), path.name, detail)
 
     def _robot_log(self, path: Path, detail: str) -> WorkspaceItem:
         """A robot log (vexsim's logger), and whether a run can follow it: by a pose its code

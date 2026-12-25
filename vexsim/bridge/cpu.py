@@ -84,8 +84,15 @@ def brain_times(folder):
 
 
 def config(args):
-    mode = args.cpu
-    if mode == "off":
+    """What the command's ``--cpu`` options ask of a run's host (None: nothing), its files read."""
+    asked = chosen(args)
+    return None if asked is None else request(**asked)
+
+
+def chosen(args) -> dict | None:
+    """What the command's ``--cpu`` options say, as ``request`` takes it (None: ``--cpu off``).
+    Raises ValueError for options that don't go together; no file is read."""
+    if args.cpu == "off":
         if (
             args.cpu_costs
             or args.cpu_factor is not None
@@ -98,23 +105,38 @@ def config(args):
         value = getattr(args, key, 1)
         if not math.isfinite(value) or value < 0:
             raise ValueError(f"{key} must be nonnegative and finite")
-    factor = args.cpu_factor
+    asked = {
+        "mode": args.cpu,
+        "costs": args.cpu_costs,
+        "session": args.cpu_session,
+        "factor": args.cpu_factor,
+    }
+    _go_together(**asked)
+    return asked
+
+
+def _go_together(mode, costs, session, factor) -> None:
     if factor is not None and (not math.isfinite(factor) or factor <= 0):
         raise ValueError("CPU factor must be finite and positive")
     if mode == "charge":
-        if not args.cpu_costs or args.cpu_session:
+        if not costs or session:
             raise ValueError(
                 "--cpu charge requires --cpu-costs FILE, and takes no --cpu-session: its costs "
                 "are the recording's"
             )
-        return charge(read_table(args.cpu_costs), factor)
-    if args.cpu_costs or (args.cpu_session and factor is not None):
+    elif costs or (session and factor is not None):
         raise ValueError("measure with a session or an assumed factor, never a cost table")
-    return {
-        "mode": mode,
-        "brain": brain_times(args.cpu_session) if args.cpu_session else None,
-        "factor": factor,
-    }
+
+
+def request(mode, costs=None, session=None, factor=None) -> dict:
+    """What a run's host is asked for (``CppProgram(cpu=...)``): its tasks timed (``measure``;
+    ``session`` or ``factor`` say how slow a Brain is), or charged with a recording's ``costs``.
+    Reads the files named; raises ValueError (or OSError) for one it can't use."""
+    _go_together(mode, costs, session, factor)
+    if mode == "charge":
+        return charge(read_table(costs), factor)
+    brain = brain_times(session) if session else None
+    return {"mode": mode, "brain": brain, "factor": factor}
 
 
 def read_table(path):

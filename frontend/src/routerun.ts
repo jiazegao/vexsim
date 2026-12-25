@@ -2,16 +2,12 @@
 // run` prints), the line that sums it up, and the run as JSON (what `vexsim route run --json`
 // prints), to copy or save.
 
-import { AS_ASKED, GAVE_UP, resultText } from "./endings";
+import { AS_ASKED, GAVE_UP, ownAccount, resultText } from "./endings";
 import type { RouteRun, RouteStepEnd } from "./protocol";
 import type { Library } from "./route";
 import { isOwn, LIBRARY_TITLE } from "./route";
 
-export { GAVE_UP, resultText } from "./endings";
-
-// How far behind its plan one of vexsim's own motions is once the plan slows for it (in):
-// less isn't worth a word (vexsim/app/routes.py's LAG_IN)
-const LAG_IN = 2;
+export { GAVE_UP, ownAccount, resultText } from "./endings";
 
 /** The word the step list has for how a step's motion ended, and whose it is: none where it
  * ended as it was asked to, or used up its timeout (which has a mark of its own). An arc or a
@@ -20,17 +16,6 @@ export function lastWord(step: RouteStepEnd, library: Library): { text: string; 
   const { result } = step;
   if (!result || step.timed_out || AS_ASKED.includes(result.toLowerCase())) return null;
   return { text: resultText(result), bad: GAVE_UP.includes(result), from: isOwn(step.kind, library) ? "vexsim's own motion says it ended" : `${LIBRARY_TITLE[library]} says its motion ended` };
-}
-
-/** What one of vexsim's own motions said of itself as it ended: how far its odometry left it
- * from its target, how fast it still moved, and how far it fell behind its plan where that
- * slowed it. "" for a step that's none of them; "—" for one that never began. */
-export function ownAccount(step: RouteStepEnd): string {
-  const said = step.motion_result;
-  if (!said) return "";
-  if (said.duration_ms === 0) return "—";
-  const behind = said.max_lag_in >= LAG_IN ? `, ${said.max_lag_in.toFixed(1)} in behind` : "";
-  return `${said.error_in.toFixed(1)} in off, ${said.exit_speed_in_s.toFixed(1)} in/s${behind}`;
 }
 
 /** A step of the run, as its row shows it. */

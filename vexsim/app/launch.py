@@ -142,6 +142,13 @@ def _plain(configuration: RunConfiguration) -> dict:
         if "curve" in follow:
             follow["curve"] = _numbers(follow["curve"])
         data["follow"] = InlineMap(follow)
+    if "motor_temp_c" in data:
+        (data["motor_temp_c"],) = _numbers([data["motor_temp_c"]])
+    if "cpu" in data:  # written as {mode: charge, costs: cpu.json, factor: 35}
+        cpu = data["cpu"]
+        if "factor" in cpu:
+            (cpu["factor"],) = _numbers([cpu["factor"]])
+        data["cpu"] = InlineMap(cpu)
     return data
 
 

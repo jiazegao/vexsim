@@ -545,6 +545,16 @@ class MotionTarget(_Message):
     tolerance_deg: float | None
 
 
+class RouteMotionResult(_Message):
+    """What one of vexsim's own motions said of itself as it ended (its ``Result``)."""
+
+    status: str
+    error_in: float  # how far its own odometry left it from its target
+    exit_speed_in_s: float
+    duration_ms: int
+    max_lag_in: float  # how far it fell behind its plan
+
+
 class MotionRow(_Message):
     """One step of a routine as it went (``vexsim.runtime.motions.Motion.row``): a motion the
     robot code reported, or a route's step. Times are seconds into its period; poses are
@@ -574,6 +584,8 @@ class MotionRow(_Message):
     exit_yaw_deg_s: float | None
     moving: bool  # called settled while moving
     missed: bool  # called settled or passed outside its tolerance
+    # a route's step that's one of vexsim's own motions: its own account of how it went
+    motion_result: RouteMotionResult | None = None
 
 
 class PeriodRow(_Message):
@@ -594,10 +606,10 @@ class PeriodRow(_Message):
     estimate: tuple[float, float, float] | None
     perimeter_gap_in: float | None  # from the robot's outline to the nearest wall then
     perimeter_clear: bool | None
-    awp_perimeter_gap_in: float | None = None
+    awp_perimeter_gap_in: float | None = None  # the same 15 s into autonomous; None: not seen
     awp_perimeter_clear: bool | None = None
-    line_crossed: bool | None = None
-    contacts: list[str] = []
+    line_crossed: bool | None = None  # of the autonomous line; None: the field has no divider
+    contacts: list[str] = []  # the field elements it touched, by name
     toggle_contact: bool = False
     loader_contact: bool = False
 

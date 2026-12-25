@@ -173,7 +173,7 @@ export function SweepsPage(props: {
   const run = async () => {
     if (!draft) return;
     setShown(null);
-    setProblem(await job.start({ kind: "sweep", sweep: draft, measure_cpu: measureCpu, workers: workers ? Math.max(1, Math.floor(Number(workers))) : null }));
+    setProblem(await job.start({ kind: "sweep", sweep: draft, cpu: measureCpu ? { mode: "measure" } : null, workers: workers ? Math.max(1, Math.floor(Number(workers))) : null }));
   };
 
   // the settings the chosen runs' programs say they read, to offer as the variables to vary:

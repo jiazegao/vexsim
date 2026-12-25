@@ -42,7 +42,7 @@ import math
 import os
 import shutil
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any
 
@@ -51,7 +51,7 @@ import yaml
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, ValidationError
 
 from vexsim.app.launch import Inline, dump_yaml, read_configurations
-from vexsim.app.runspec import RunSpec
+from vexsim.app.runspec import Cpu, RunSpec
 from vexsim.config.yaml_io import parse_yaml
 from vexsim.runtime.motions import AUTONOMOUS_S, LOST_IN, TOUCHING_IN
 from vexsim.runtime.recorder import ACTIVE_PHASES
@@ -445,6 +445,11 @@ def run_trial(
     return {"index": index, "wall_s": round(time.perf_counter() - started, 2), **result}
 
 
+def _runs(spec: RunSpec) -> tuple:
+    """What a trial runs, whatever it varies: trials alike in it share one check and build."""
+    return (spec.robot, spec.field, spec.program, spec.input, spec.routine, spec.cpu)
+
+
 def _failed(message: str) -> dict[str, Any]:
     """What a trial that failed leaves: why, and no numbers."""
     return {"finished": False, "error": message, **measure([]), **NO_OUTCOME}
@@ -460,14 +465,20 @@ def _run_trial(args: tuple) -> dict:
 def run_sweep(params: dict, report: Report) -> dict:
     """A sweep as a job: each trial's row as an item once it's done, then the result.
     Params: ``sweep`` (a Sweep's data: with logs to replay, each of its runs once per log,
-    ``replays``), ``root`` (the workspace), ``results`` (where results go), ``workers``."""
+    ``replays``), ``root`` (the workspace), ``results`` (where results go), ``workers``,
+    ``cpu`` (a ``runspec.Cpu``'s data: its PROS programs' time measured or charged, whatever
+    its saved runs ask) and ``cpu_limits``."""
     from vexsim.app import results
     from vexsim.app.runspec import RunError, build, check
     from vexsim.bridge.cpu import refusal
     from vexsim.workers import WorkerDied, default_workers, run_jobs
 
-    request = {"mode": "measure"} if params.get("measure_cpu") else params.get("cpu")
     root = Path(params["root"])
+    asked = Cpu.model_validate(params["cpu"]) if params.get("cpu") else None
+    try:
+        request = None if asked is None else asked.resolved(root).request()
+    except RunError as exc:
+        raise SweepError(exc.message) from None
     sweep = Sweep.model_validate(params["sweep"])
     sweep, configurations = as_run(sweep, read_configurations(root), root)
     trials = expand(sweep, configurations)
@@ -481,9 +492,12 @@ def run_sweep(params: dict, report: Report) -> dict:
     # isn't (the project's one build picks it)
     executables: dict[tuple[str | None, str | None], str] = {}
     built: dict[tuple, tuple[str | None, str | None]] = {}  # each trial's build, by what it runs
+    measuring = False  # some trial times its code (which wants spare cores)
+    if asked is not None:  # each run's own choice, if it has one, isn't this sweep's
+        trials = [replace(t, spec=t.spec.model_copy(update={"cpu": None})) for t in trials]
     for trial in trials:
         spec = trial.spec
-        key = (spec.robot, spec.field, spec.program, spec.input, spec.routine)
+        key = _runs(spec)
         if key in built:
             continue
         try:
@@ -494,21 +508,28 @@ def run_sweep(params: dict, report: Report) -> dict:
             raise SweepError(f"{trial.run}: {exc.message}{detail}") from None
         by_name = prepared.fblib_routine is not None
         built[key] = (spec.program, spec.routine if by_name else None)
-        if prepared.project is not None and built[key] not in executables:
+        if prepared.project is None:
+            continue
+        if built[key] not in executables:
             report(f"Building {spec.program}" + (f" for {spec.routine}" if by_name else ""))
             executables[built[key]] = str(build(prepared, log=report))
-            if why := refusal(request, executables[built[key]]):
-                raise SweepError(f"{trial.run}: {why}")
+        how = request or prepared.cpu
+        if why := refusal(how, executables[built[key]]):
+            raise SweepError(f"{trial.run}: {why}")
+        measuring |= (how or {}).get("mode") == "measure"
+    if asked is not None:  # (each trial's row says so: it runs again as it ran)
+        trials = [
+            replace(t, spec=t.spec.model_copy(update={"cpu": asked}))
+            if built[_runs(t.spec)] in executables
+            else t
+            for t in trials
+        ]
     store = Path(params["results"])
     result_id, folder = results.new_result(store)
     try:
         started = time.perf_counter()
-        # (a run may ask to be measured itself: app/runspec.py's program_factory)
-        measuring = bool(executables) and (
-            request["mode"] == "measure"
-            if request
-            else any(t.spec.env.get("VEXSIM_CPU") == "measure" for t in trials)
-        )
+        if request is None and executables:  # (a run may ask in the environment, as it once did)
+            measuring |= any(t.spec.env.get("VEXSIM_CPU") == "measure" for t in trials)
         workers = max(1, min(params.get("workers") or default_workers(measuring), len(trials)))
         report(f"Running {_count(len(trials), 'trial')} on {_count(workers, 'worker')}")
         report.progress(0, len(trials))
@@ -516,8 +537,9 @@ def run_sweep(params: dict, report: Report) -> dict:
         jobs = []
         measured = {}  # each run and variation of a PROS program
         for t in trials:
-            spec = t.spec
-            which = built[(spec.robot, spec.field, spec.program, spec.input, spec.routine)]
+            # (the sweep's request goes with the job, read once: its trial needn't read it again)
+            spec = t.spec if asked is None else t.spec.model_copy(update={"cpu": None})
+            which = built[_runs(spec)]
             jobs.append((t.index, spec.model_dump(), str(root), executables.get(which)))
             if which in executables:
                 measured[t.run, label(t.variation)] = None
@@ -566,7 +588,7 @@ def run_sweep(params: dict, report: Report) -> dict:
             ],
             asked=list(measured),
             seeds=range(sweep.first_seed, sweep.first_seed + sweep.seeds),
-            **params.get("cpu_limits", {}),
+            **(params.get("cpu_limits") or {}),
         )
         about = results.write_result(
             folder,
