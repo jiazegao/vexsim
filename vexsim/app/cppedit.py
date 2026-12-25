@@ -563,6 +563,8 @@ class _Edit:
                 points = change.value
                 if isinstance(points, Code | str):
                     return self.replace(piece.start, piece.end, str(points))
+                if not isinstance(points, list | tuple):
+                    raise PatchError("its points are a list, such as {{24, 0}, {48, 24}}")
                 there = [_inner_pieces(p, self.text) for p in _inner_pieces(piece, self.text) or []]
                 if [len(p or []) for p in there] == [len(p) for p in points]:
                     pairs = zip(sum(there, []), [v for p in points for v in p], strict=True)

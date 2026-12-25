@@ -1919,6 +1919,10 @@ function RoutineStepForm(props: {
   const codeBox = (key: string, label: string) => (
     <CodeBox key={key} value={code[key]} label={`${label} (code)`} onCommit={(v) => (v === null ? props.onTakeOut(key) : props.onSet(key, typed(v)))} testid={`step-code-${key}`} />
   );
+  /** ...and a target's, or one of its numbers (`at` in the step's code), which can't be taken out. */
+  const targetBox = (key: string, label: string, at: string) => (
+    <CodeBox key={key} value={code[at]} label={`${label} (code)`} onCommit={(v) => v !== null && props.onSet(key, at === "target" ? v : typed(v))} testid={`step-code-${at}`} />
+  );
   const fn = step.kind === "call" ? (props.functions.find((f) => f.name === step.function) ?? props.functions.find((f) => step.function?.endsWith(`::${f.name}`) || f.name.endsWith(`::${step.function}`))) : undefined;
   const pause = ROUTINE_PAUSES[step.kind];
   const targets = motion ? motion.params.filter((p) => (p.kind === "number" || p.kind === "integer") && motion.params.indexOf(p) < motion.params.findIndex((q) => q.name === "timeout")) : [];
@@ -1932,7 +1936,7 @@ function RoutineStepForm(props: {
       {motion && motion.shape === "path" && (
         <Row label="Points" unit="in">
           {"target" in code
-            ? codeBox("target", "Points")
+            ? targetBox(step.kind, "Points", "target")
             : Array.from({ length: Math.floor(step.target.length / 2) }, (_, p) => (
                 <span key={p} className="design-pair">
                   {/* each number on its own, so one changed just after the other doesn't put the other back */}
@@ -1946,7 +1950,7 @@ function RoutineStepForm(props: {
         <Row label="Target" unit={targets.map((p) => p.name).join(", ")}>
           {targets.map((p, k) =>
             `target[${k}]` in code ? (
-              codeBox(`${step.kind}[${k}]`, p.name)
+              targetBox(`${step.kind}[${k}]`, p.name, `target[${k}]`)
             ) : (
               <NumberBox key={p.name} value={step.target[k]} label={`${p.name} (${p.type})`} onCommit={(v) => v !== null && props.onSet(`${step.kind}[${k}]`, v)} testid={`step-target-${k}`} />
             ),
@@ -2011,7 +2015,7 @@ function RoutineStepForm(props: {
       )}
       {pause && (
         <Row label={pause.label} unit={pause.unit}>
-          {step.kind in code || `target[0]` in code ? codeBox(step.kind, "Value") : <NumberBox value={step.target[0]} label={pause.box} onCommit={(v) => v !== null && props.onSet(step.kind, v)} testid="step-wait" />}
+          {"target[0]" in code ? targetBox(step.kind, "Value", "target[0]") : <NumberBox value={step.target[0]} label={pause.box} onCommit={(v) => v !== null && props.onSet(step.kind, v)} testid="step-wait" />}
         </Row>
       )}
       {step.kind === "call" &&

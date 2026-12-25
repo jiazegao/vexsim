@@ -58,7 +58,8 @@ def test_a_routine_opens_as_a_route_its_steps_from_its_statements(client):
     assert first["target"] == [35.0, 14.0] and first["options"] == {"forwards": False}
     assert first["comment"] == "Out to the first pin"
     coded = route["steps"][8]  # chassis.moveToPoint(BACK_X, 12.0f, 1000)
-    assert coded["target"] == [] and coded["code"] == {"target[0]": "BACK_X"}
+    # (its other number is there beside it, for its box)
+    assert coded["target"] == [] and coded["code"] == {"target[0]": "BACK_X", "target[1]": "12"}
     assert (
         check["places"]["steps[0]"]["line"]
         == data["text"]
@@ -104,6 +105,36 @@ def test_an_fblib_with_a_drive_model_is_given_the_robots(client, project):  # no
     (project.parent / "heavy.yaml").write_text(heavy, encoding="utf-8")
     opened = check("heavy.yaml")
     assert opened["drive_cpp"] is None and opened["preview"] and opened["route"]["steps"]
+
+
+def test_a_target_written_as_code_changes_in_its_box(client, project):  # noqa: F811
+    """Each part of it as the form has it (its location by the motion's name, as a number's is):
+    an arc's, a wait's for a turn, and a path's points, which are one text."""
+    newer(project)
+    text = saved(project).replace("movePlannedArc(18.0f, 90.0f,", "movePlannedArc(18.0f, AROUND,")
+    text = text.replace("waitUntilTurned(45.0f)", "waitUntilTurned(AROUND / 2)")
+    text = text.replace("movePlanned({{-30.0f, 0.0f}, {-24.0f, 24.0f}, {-24.0f, 24.25f}},",
+                        "movePlanned(CORNER,")  # fmt: skip
+    body = {"path": PATH, "routine": "robot::gained", "text": text, "robot": None}
+    steps = client.post("/api/route/check", json=body).json()["route"]["steps"]
+    assert steps[1]["code"] == {"target[0]": "18", "target[1]": "AROUND"}
+    assert steps[2]["code"] == {"target[0]": "AROUND / 2"}
+    assert steps[3]["code"] == {"target": "CORNER"}
+
+    def patch(location: str, value):
+        edit = {"op": "set", "location": location, "value": value}
+        return client.post("/api/route/patch", json={**body, "edits": [edit]})
+
+    for location, value, line in (
+        ("steps[1].movePlannedArc[1]", "AROUND * 2", "movePlannedArc(18.0f, AROUND * 2, 2000,"),
+        ("steps[1].movePlannedArc[0]", 24, "movePlannedArc(24.0f, AROUND, 2000,"),
+        ("steps[2].wait_until_turned", 45, "waitUntilTurned(45.0f);"),
+        ("steps[3].movePlanned", "{{1.0f, 2.0f}}", "movePlanned({{1.0f, 2.0f}}, 4000, {},"),
+    ):
+        answer = patch(location, value)
+        assert answer.status_code == 200 and line in answer.json()["text"], answer.text
+    refused = patch("steps[3].movePlanned", 5)
+    assert refused.status_code == 422 and "its points are a list" in refused.text
 
 
 def test_a_routines_text_is_checked_and_patched_in_place(client, project):  # noqa: F811

@@ -228,7 +228,8 @@ def project_of_file(path: Path) -> Path | None:
 
 
 def step_data(step) -> RouteStepData:
-    """A routine's step as the protocol has it: what's written as code in ``code``."""
+    """A routine's step as the protocol has it: what's written as code in ``code`` (a target's
+    other numbers too, where one of them is)."""
     from vexsim.app import routes
     from vexsim.app.routes import Code
 
@@ -245,6 +246,8 @@ def step_data(step) -> RouteStepData:
             target.append(value)
     if code:
         target = []
+        if not (step.motion and step.motion.shape in ("path", "poses")):
+            code = {f"target[{k}]": routes._text(v) for k, v in enumerate(step.target)}
     timeout = step.timeout
     if isinstance(timeout, Code):
         code["timeout"] = str(timeout)

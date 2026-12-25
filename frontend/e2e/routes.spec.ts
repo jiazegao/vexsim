@@ -588,6 +588,66 @@ test("opens a routine whose start the function it calls first sets: drawn there,
   }
 });
 
+test("shows what a routine's target is where it's written as code, and changes it there", async ({ page }) => {
+  const project = "examples/pros_projects/e2e_routine_coded"; // made, then deleted
+  const files: Record<string, string> = {
+    ...STAND_IN,
+    "include/FBLib/Chassis.hpp": STAND_IN["include/FBLib/Chassis.hpp"].replace(
+      "    void setPose(",
+      `    MotionResult moveThrough(const std::vector<Pose>& points, float timeout = 0, const MoveToPointParams& params = {}, bool async = false);
+    MotionResult movePlannedArc(float radius, float degrees, float timeout = 0, const MoveToPointParams& params = {}, bool async = false);
+    void waitUntilTurned(float degrees);
+    void setPose(`,
+    ),
+    "src/robot/autons.cpp": STAND_IN["src/robot/autons.cpp"].replace(
+      "    chassis.moveToPoint(-35.0f, 14.0f, 2000);\n",
+      `    chassis.movePlannedArc(18.0f, AROUND, 2000);
+    chassis.waitUntilTurned(AROUND / 2);
+    chassis.moveThrough(CORNER, 2500);
+    chassis.moveToPoint(-35.0f, 14.0f, 2000, FAST);
+`,
+    ),
+  };
+  for (const [file, text] of Object.entries(files)) {
+    mkdirSync(resolve(WORKSPACE, project, file, ".."), { recursive: true });
+    writeFileSync(resolve(WORKSPACE, project, file), text);
+  }
+  const item = `${project}/src/robot/autons.cpp#routine=Right side`;
+  try {
+    await expect(page.getByTestId(`item-${item}`)).toHaveCount(1, { timeout: 15_000 });
+    await page.getByTestId(`menu-${item}`).click();
+    await page.getByTestId(`edit-${item}`).click();
+    const editor = page.locator('[data-testid="route-editor"]:not([hidden])');
+    const steps = editor.locator("[data-testid^='step-'][data-planned]");
+    const label = (k: number) => steps.nth(k).locator(".step-label");
+    /** The selected step's box `id` has `was`, and takes \`value\`. */
+    const change = async (id: string, was: string, value: string) => {
+      const box = editor.getByTestId(`step-code-${id}`);
+      await expect(box).toHaveValue(was);
+      await box.fill(value);
+      await box.press("Enter");
+    };
+    await label(1).click(); // (step 1 calls startRight())
+    await expect(editor.getByTestId("step-code-target[0]")).toHaveValue("18");
+    await change("target[1]", "AROUND", "AROUND * 2");
+    await expect(label(1)).toHaveText("movePlannedArc AROUND * 2°, radius 18 in timeout 2000");
+    await change("target[1]", "AROUND * 2", "90"); // a number, so they both are
+    await expect(editor.getByTestId("step-target-0")).toHaveValue("18");
+    await expect(editor.getByTestId("step-target-1")).toHaveValue("90");
+    await label(2).click();
+    await change("target[0]", "AROUND / 2", "45");
+    await expect(editor.getByTestId("step-wait")).toHaveValue("45");
+    await label(3).click();
+    await change("target", "CORNER", "{{-24, 24}, {-12, 48}}");
+    await expect(editor.getByLabel("Point 2 y (in)")).toHaveValue("48");
+    // backwards or not, it ends on its point: drawn there, with a ? for how it faces then
+    await expect(steps.nth(4)).toHaveAttribute("data-planned", /^-35\.00,14\.00,/);
+    await expect(editor.getByTestId("step-end-4").locator("span").first()).toHaveAttribute("title", /^How it goes, or ends facing, is written as code/);
+  } finally {
+    rmSync(resolve(WORKSPACE, project), { recursive: true, force: true });
+  }
+});
+
 test("renames a routine in the maker: its tab, the address and opening it again follow the new name", async ({ page }) => {
   const project = "examples/pros_projects/e2e_routine_rename"; // made, then deleted
   const folder = resolve(WORKSPACE, project);
