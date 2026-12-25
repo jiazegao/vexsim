@@ -723,6 +723,6 @@ def _schedule_disturbances(sim: Simulation, disturbances) -> None:
                 raise ValueError(f"tracking_wheel_liftoff: port {d.port} is not a rotation sensor")
 
             def lift(device=device, duration=d.duration_s):
-                device._lifted_until = robot.time + duration
+                device.lift(robot.time, duration)
 
             at(d.at_s, lift)

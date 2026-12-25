@@ -78,13 +78,14 @@ The two batches replay the same imposed motion through the sensor suite and trac
 
 | | Median drift (in per 100 in), square and 328 in | Along one line |
 |---|---|---|
-| `uncalibrated` | 1.35, 1.60 | 64%, 63% |
+| `uncalibrated` | 1.39, 1.59 | 60%, 62% |
 | ...without its lift-offs | 1.01, 1.05 | 99.9%, 99% |
-| ...with its random errors alone | 0.29, 1.53 | 65%, 58% |
+| ...with its random errors alone | 0.42, 1.51 | 60%, 59% |
 | `calibrated` | 0.08, 0.08 | 99.8%, 99% |
 
 - **What a robot gets wrong every time puts it off along one line.** Round a closed path the wheels' own errors cancel (their size, their place, a degree of yaw). The IMU's scale error doesn't: the headings of the square's legs are off by 0, 1, 2 and 3 times the same angle, so it ends off along a diagonal, 45° to the field's walls, whatever the error's size.
 - **A lift-off loses up to 6 in of whichever leg it comes on.** On the square one run in four has such a loss, and those make up most of the squared error. So `uncalibrated` as a whole has no line of its own to drift along. How often a real robot's tracking wheel leaves the floor hasn't been measured: 0.1 per second is an estimate that brings the median into the 1.2–1.8 in per 100 in that real robots are said to have. The IMU's 0.9% alone gives 1.0.
+- **Shorter, more frequent lift-offs don't give both that size and one line.** Hops of 10 to 40 ms add up like noise, with the square root of the distance: per 100 in, what they add on the long route is 0.6 of what they add on the square. Enough of them there spreads the square's ends all ways. With an IMU 1.2 to 1.4% off, a few short hops would give both, but those reported on the VEX Forum are 0.8 to 1.1% off.
 - To see what the IMU does by itself, set `sensor.rotation.liftoff_rate_hz: 0`.
 
 For a closed-loop check, make two copies of `examples/scenarios/s_curve.yaml` alongside the original. Change only `noise` to `uncalibrated` and `calibrated` respectively. Run `vexsim bench` on each file with `--seeds 40 --workers 4 --no-worst` and distinct output directories. Compare the same controller and localizer across matching seeds.

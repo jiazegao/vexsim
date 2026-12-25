@@ -266,7 +266,7 @@ def test_the_drift_a_device_repeats_is_along_one_line(drift, name):
 
 
 @pytest.mark.session
-@pytest.mark.xfail(strict=True, reason="22.1's mark isn't met: the lift-offs outweigh the IMU")
+@pytest.mark.xfail(strict=True, reason="22.1's mark isn't met: lift-offs outweigh the IMU")
 @pytest.mark.parametrize("name", ROUTES)
 def test_the_uncalibrated_drift_is_mostly_along_one_line(drift, name):
     assert along_one_line(drift["uncalibrated", name][:, :2])[0] >= 0.8
