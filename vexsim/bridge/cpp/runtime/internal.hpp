@@ -12,7 +12,7 @@ namespace vexsim {
 constexpr std::uint64_t NEVER = UINT64_MAX;
 
 enum class TaskState { ready, running, blocked, suspended, deleted };
-enum class Wait { none, delay, mutex, notify, join };
+enum class Wait { none, delay, mutex, notify };
 
 struct SimMutex;
 
@@ -53,7 +53,7 @@ struct Tcb {
 	std::uint64_t seq = 0;          // ready-queue order within a priority (blocked: since when)
 	bool listed = false;            // a replay: it's on its priority's list of ready tasks
 	SimMutex* waiting_on = nullptr;
-	Tcb* joining = nullptr;
+	std::vector<Tcb*> joiners;  // those to notify when it ends (join())
 	bool timed_out = false;
 	// how often it let its equals go first (delay(0)) at one moment, and which that was
 	std::uint32_t turns = 0;

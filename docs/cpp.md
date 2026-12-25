@@ -144,7 +144,7 @@ The run's first period has to get to its first wait before the code's pose is co
 - Between two PROS calls the code runs at the time of the first. What it leaves in a plain variable can be read before its time by a task that has the processor meanwhile: an equal in its turn, or one of a higher priority (then the task is marked `approximate`). What it hands over with a mutex or a notification can't.
 - PROS's own tasks take no time. Its daemon runs every 2 ms, above all of the program's, and passes on readings and commands.
 - A PROS call costs what vexsim's stand-in for it does.
-- `join` on a task that has already ended returns at once. PROS's takes 20 ms.
+- A task that's removed in the middle of a `join` is forgotten. PROS's kernel still notifies it when the other task ends, in memory that may be another task's by then.
 - Costs go by order. Where a run takes another turn than the recording did, a slice can get its neighbor's.
 
 Replays of a table are the same every time. No live timing is ever consulted in one.
@@ -153,6 +153,11 @@ Replays of a table are the same every time. No live timing is ever consulted in 
 The robot code runs in its own process, in **lockstep** with the physics:
 - **By default, code takes no simulated time.** Only one task runs at a time. Simulated time stands still while a task runs, and moves on only once every task is blocked in `pros::delay`, `Task::delay_until`, a mutex or a notification wait. So a run is identical every time with the same seed, at any speed, console output included.
 - **Scheduling follows FreeRTOS.** The highest-priority ready task runs first. Among equal priorities, the one that became ready first goes first. A task that makes a higher-priority task ready (by giving a mutex, notifying it, or creating it) is switched out at once.
+- **`join()` and `resume()` do what PROS 4's kernel does,** which its documents don't say:
+  - `join()` waits for a notification, 20 ms at a time. The other task's end is one, but any other ends the wait too, one from before included, though that task still runs. Its end then notifies yours all the same, whatever it waits for by then.
+  - `join()` on a task that has already ended takes 20 ms, as that one notifies no more.
+  - A task that waits for a notification with no timeout counts as suspended: `get_state()` says so, and `resume()` ends its wait (`notify_take` gives 0).
+  - When a period ends in the middle of a `join()`, the notification goes to the next period's function.
 - **Busy loops.** A task that keeps calling PROS functions without blocking is charged 1 ms of simulated time per 1000 calls, as a busy CPU would be. So `while (pros::millis() < t) {}` works, and so does the same loop around `pros::delay(0)`. (Other tasks run meanwhile, lower priorities included, unless [CPU time is charged](#charging).) A loop that calls nothing at all (`while (true) {}`) can never advance time. It is stopped after 5 s of real time with the task's name (`--busy-timeout`; 0 turns this off, for example while paused in a debugger).
 - **Crashes don't take the simulator down.** An invalid memory access, an uncaught exception or an `abort` ends the run with the task's name and its last console lines:
   ```

@@ -46,6 +46,8 @@ namespace {
 
 constexpr std::uint64_t TICK_US = 1000;  // PROS sets FreeRTOS's tick to 1 kHz
 constexpr std::uint64_t MARK_NS = 2000;  // no two marks are closer: some 50 us on a Brain
+// The kernel has 16 priorities, 0 to 15. PROS's TASK_PRIORITY_MAX, 16, is one too many
+constexpr std::uint32_t HIGHEST_PRIORITY = TASK_PRIORITY_MAX - 1;
 
 // The ready tasks of one priority in a replay (the one at work with them), listed as FreeRTOS lists
 // them (list.c): in a ring, with an index at the one that had the processor last. The next has it
@@ -88,6 +90,9 @@ struct Sched {
 	Tcb* competition = nullptr;
 	std::uint32_t competition_serial = 0;
 	std::string origin;  // the function creating the next task, if that will have no name
+	// PROS's mutex for who joins whom, and those that the task that has it is still to notify
+	SimMutex joins;
+	std::vector<Tcb*> to_notify;
 
 	bool measure = false;
 	double cycle_ns = 1.0;  // how long a cycle of thread_clock() is
@@ -98,7 +103,7 @@ struct Sched {
 	bool replay = false;
 	bool over = false;          // the run is: nothing takes time any more
 	std::uint64_t horizon = 0;  // how far the simulated processor may work
-	std::array<ReadyList, TASK_PRIORITY_MAX + 1> ready;
+	std::array<ReadyList, HIGHEST_PRIORITY + 1> ready;
 	Tcb* current = nullptr;  // who has the processor,
 	bool yields = false;     // and whether it's another's turn
 	std::vector<Recorded> recorded;
@@ -283,6 +288,13 @@ void next_slice(std::uint64_t since) {
 	begin_slice(self);
 }
 
+// The slice ends where a wait begins that may be over at once, or take several goes:
+// begin_slice() after it.
+void leave_slice() {
+	end_slice(t_current);
+	t_current->ready_us = S().now_us;
+}
+
 // It has given up the processor, or waits for a mutex, and goes on with the same slice after that.
 void give_way(Lock& lk) {
 	Tcb* self = t_current;
@@ -455,12 +467,12 @@ void yield(Lock& lk) {
 	give_way(lk);
 }
 
-// FreeRTOS switches as soon as a higher-priority task becomes ready, as `woken` may have been. In a
-// few of its functions an equal goes first too, which a replay follows.
+// FreeRTOS switches as soon as a higher-priority task becomes ready, as `woken` may have been. For
+// one that is resumed, so it does if that's an `equal`.
 void let_in(Lock& lk, const Tcb* woken, bool equal = false) {
 	const Tcb* self = t_current;
 	if (!self) return;
-	if (S().replay ? woken->priority + equal > self->priority : outranked(self)) yield(lk);
+	if (woken->priority + equal > self->priority || (!S().replay && outranked(self))) yield(lk);
 }
 
 void change_priority(Tcb* t, std::uint32_t priority) {
@@ -490,18 +502,117 @@ bool disinherit(Tcb* owner, std::uint32_t least) {
 	return true;
 }
 
-void wake_joiners(Tcb* t) {
-	for (Tcb* other : S().tasks) {
-		if (other->state == TaskState::blocked && other->wait == Wait::join && other->joining == t) {
-			other->joining = nullptr;
-			make_ready(other);
-		}
+// The calling task waits for a mutex until then. Whether it has it now.
+bool take(Lock& lk, SimMutex* m, std::uint64_t until) {
+	Tcb* self = t_current ? t_current : &g_no_task;  // (which never waits)
+	bool inherited = false;
+	while (m->owner && until > last_tick()) {
+		inherited = inherit(m->owner, self->priority);
+		block(self, Wait::mutex, until);
+		self->waiting_on = m;
+		auto pos = std::find_if(m->waiters.begin(), m->waiters.end(),
+		                        [self](Tcb* w) { return w->priority < self->priority; });
+		m->waiters.insert(pos, self);
+		give_way(lk);
+		if (!S().replay && !self->timed_out) return true;  // the giver handed us ownership
+		// In a replay the mutex was only free as this one woke: another may have been quicker. In
+		// either, it may have been suspended and resumed, which ends no wait for a mutex
 	}
+	self->timed_out = false;
+	if (!m->owner) {
+		m->owner = self;
+		m->count = 1;
+		++self->mutexes;
+		return true;
+	}
+	// Its holder needs this task's priority no more, only that of any that still waits
+	if (inherited && m->owner->mutexes == 1) {
+		disinherit(m->owner, m->waiters.empty() ? 0 : m->waiters.front()->priority);
+	}
+	return false;
+}
+
+void give(Lock& lk, SimMutex* m) {
+	Tcb* owner = m->owner;
+	if (owner->mutexes) --owner->mutexes;
+	const bool lowered = !owner->mutexes && disinherit(owner, 0);
+	Tcb* next = m->waiters.empty() ? nullptr : m->waiters.front();
+	// A replay's is free until `next` runs, as on a Brain. Else it's that one's already: where
+	// nothing takes time, a loop that gives it and takes it again would never let it in.
+	m->owner = S().replay ? nullptr : next;
+	m->count = m->owner ? 1 : 0;
+	if (!next) {
+		if (lowered && t_current) yield(lk);
+		return;
+	}
+	if (m->owner) ++next->mutexes;
+	m->waiters.erase(m->waiters.begin());
+	next->waiting_on = nullptr;
+	make_ready(next);
+	let_in(lk, next);
+}
+
+// It has been notified: if that's what it waits for, it goes on.
+void notified(Lock& lk, Tcb* t) {
+	t->notify_pending = true;
+	// (One whose time is over still waits for it until it runs, and goes behind its equals again)
+	const bool still = S().replay && t->state == TaskState::ready;
+	if (t->wait == Wait::notify && (t->state == TaskState::blocked || still)) {
+		unlist(t);
+		make_ready(t);
+		let_in(lk, t);
+	}
+}
+
+// The calling task waits for a notification until then, if it has none: how many it had.
+std::uint32_t take_notifications(Lock& lk, bool clear, std::uint64_t until) {
+	Tcb* self = t_current;
+	if (self->notify_value == 0 && until > last_tick()) {
+		block(self, Wait::notify, until);
+		park(lk);
+		self->spin = 0;
+		self->wait = Wait::none;
+	}
+	const std::uint32_t value = self->notify_value;
+	if (value) self->notify_value = clear ? 0 : value - 1;
+	self->notify_pending = false;
+	return value;
+}
+
+// PROS's kernel has no limit to such a wait, and keeps the task with those that are suspended
+// (tasks.c: prvAddCurrentTaskToDelayedList). So it reads as one, and resume() ends the wait.
+bool counts_as_suspended(const Tcb* t) {
+	return t->state == TaskState::suspended ||
+	       (t->state == TaskState::blocked && t->wait == Wait::notify && t->wake_us == NEVER);
+}
+
+// A task that is about to end notifies those that join it, the last to have come first. It's still
+// there meanwhile: one of a higher priority goes on at once, and sees that.
+void notify_joiners(Lock& lk, Tcb* t) {
+	auto& left = S().to_notify;
+	const auto notify = [&] {
+		while (!left.empty()) {
+			Tcb* joiner = left.front();
+			left.erase(left.begin());
+			++joiner->notify_value;
+			notified(lk, joiner);
+		}
+	};
+	if (t_current) {
+		take(lk, &S().joins, NEVER);
+	} else {
+		// PROS's daemon, whose priority is above the program's: a task that has the mutex gets it
+		// from this one, and is done with it first
+		notify();
+		if (S().joins.owner == t) give(lk, &S().joins);
+	}
+	left.swap(t->joiners);
+	notify();
+	if (t_current) give(lk, &S().joins);
 }
 
 void mark_deleted(Tcb* t) {
 	end_slice(t);  // (cut short, if it was in the middle of one)
-	wake_joiners(t);
 	remove_waiter(t);
 	unlist(t);
 	t->state = TaskState::deleted;
@@ -542,6 +653,7 @@ void thread_main(Tcb* t) {
 	}
 	end_slice(t);
 	Lock lk(S().m);
+	notify_joiners(lk, t);
 	mark_deleted(t);
 	S().running = nullptr;
 	S().host_cv.notify_one();
@@ -551,7 +663,7 @@ void thread_main(Tcb* t) {
 Tcb* spawn(void (*fn)(void*), void* arg, std::uint32_t prio, const char* name, const std::string& origin = "") {
 	Tcb* t = new Tcb();
 	t->id = S().next_id++;
-	t->priority = t->own_priority = std::clamp<std::uint32_t>(prio, TASK_PRIORITY_MIN, TASK_PRIORITY_MAX);
+	t->priority = t->own_priority = std::clamp<std::uint32_t>(prio, TASK_PRIORITY_MIN, HIGHEST_PRIORITY);
 	t->name = name ? std::string(name).substr(0, TASK_NAME_MAX_LEN) : "";
 	t->label = origin;
 	t->fn = fn;
@@ -842,9 +954,17 @@ void sched_stop() {
 
 void sched_start_competition_task(void (*fn)(), const char* task_name, std::uint32_t serial) {
 	Lock lk(S().m);
-	if (S().competition && S().competition->state != TaskState::deleted) mark_deleted(S().competition);
+	Tcb* last = S().competition;
+	if (last && last->state != TaskState::deleted) {
+		notify_joiners(lk, last);
+		mark_deleted(last);
+	}
 	S().competition = spawn(competition_entry, new CompetitionArg{fn, serial}, TASK_PRIORITY_DEFAULT, task_name);
 	S().competition_serial = serial;
+	// PROS puts it in the last one's place in memory. If that one was still in a join(), its kernel
+	// doesn't forget (task_notify_when_deleting.c's unsubscribe_hook_cb looks for the wrong thing):
+	// this one gets the notification
+	for (Tcb* t : S().tasks) std::replace(t->joiners.begin(), t->joiners.end(), last, S().competition);
 	S().yields = true;  // (PROS's daemon does this, above whatever was at work)
 }
 
@@ -901,13 +1021,15 @@ void task_delete(task_t task) {
 	if (t_current && t->state != TaskState::deleted) report_end(t);
 	Lock lk(S().m);
 	if (t->state == TaskState::deleted) return;
+	if (t == t_current) end_slice(t);
+	notify_joiners(lk, t);
+	if (t->state == TaskState::deleted) return;  // (one of them did it)
 	mark_deleted(t);
 	if (t == t_current) {
 		S().running = nullptr;
 		S().host_cv.notify_one();
 		t->cv.wait(lk, [] { return false; });  // a deleted task never runs again
 	}
-	if (S().replay && t_current && outranked(t_current)) yield(lk);  // (by one that joins it)
 }
 
 void task_delay(const uint32_t milliseconds) {
@@ -956,11 +1078,15 @@ uint32_t task_get_priority(task_t task) {
 void task_set_priority(task_t task, uint32_t prio) {
 	Tcb* t = resolve(task);
 	if (!t) return;
+	if (prio > HIGHEST_PRIORITY) {  // (its assert is an endless loop, with interrupts off)
+		host_warn_once("priority-too-high", "task_set_priority() with a priority over 15 (TASK_PRIORITY_MAX is 16) "
+		                                    "stops the whole program on a Brain: PROS's kernel has 0 to 15");
+	}
 	point();
 	Lock lk(S().m);
 	const auto was = t->own_priority;
 	const bool inherited = t->priority != was;
-	t->own_priority = std::clamp<std::uint32_t>(prio, TASK_PRIORITY_MIN, TASK_PRIORITY_MAX);
+	t->own_priority = std::clamp<std::uint32_t>(prio, TASK_PRIORITY_MIN, HIGHEST_PRIORITY);
 	if (t->own_priority != was) change_priority(t, inherited ? t->priority : t->own_priority);
 	if (!S().replay) {
 		let_in(lk, t);
@@ -975,6 +1101,7 @@ task_state_e_t task_get_state(task_t task) {
 	Tcb* t = resolve(task);
 	if (!t) return E_TASK_STATE_INVALID;
 	if (t == t_current) return E_TASK_STATE_RUNNING;
+	if (counts_as_suspended(t)) return E_TASK_STATE_SUSPENDED;
 	switch (t->state) {
 		case TaskState::ready:
 		case TaskState::running:
@@ -1007,9 +1134,11 @@ void task_resume(task_t task) {
 	if (!t) return;
 	point();
 	Lock lk(S().m);
-	if (t->state != TaskState::suspended) return;
-	if (t->wait != Wait::none && t->wait != Wait::delay) t->timed_out = true;
+	if (!counts_as_suspended(t)) return;
+	const bool waits = t->state == TaskState::blocked;
+	if (t->wait == Wait::mutex) t->timed_out = true;
 	make_ready(t);
+	if (waits) t->wait = Wait::notify;  // (until it runs: task_notify_ext)
 	let_in(lk, t, true);
 }
 
@@ -1057,14 +1186,7 @@ uint32_t task_notify_ext(task_t task, uint32_t value, notify_action_e_t action, 
 			t->notify_value = value;
 			break;
 	}
-	t->notify_pending = true;
-	// (One whose time is over still waits for it until it runs, and goes behind its equals again)
-	const bool still = S().replay && t->state == TaskState::ready;
-	if (t->wait == Wait::notify && (t->state == TaskState::blocked || still)) {
-		unlist(t);
-		make_ready(t);
-		let_in(lk, t);
-	}
+	notified(lk, t);
 	return 1;
 }
 
@@ -1075,19 +1197,11 @@ uint32_t task_notify_take(bool clear_on_exit, uint32_t timeout) {
 	if (!self) return 0;
 	point();
 	Lock lk(S().m);
-	if (timeout > 0) {
-		spend_rest(lk);
-		if (self->notify_value == 0) {
-			block(self, Wait::notify, timeout_to_wake(timeout));
-			wait(lk);
-			self->wait = Wait::none;
-		} else {
-			next_slice(S().now_us);
-		}
-	}
-	uint32_t value = self->notify_value;
-	if (value) self->notify_value = clear_on_exit ? 0 : value - 1;
-	self->notify_pending = false;
+	if (timeout == 0) return take_notifications(lk, clear_on_exit, last_tick());
+	spend_rest(lk);
+	leave_slice();
+	const auto value = take_notifications(lk, clear_on_exit, timeout_to_wake(timeout));
+	begin_slice(self);
 	return value;
 }
 
@@ -1103,17 +1217,25 @@ bool task_notify_clear(task_t task) {
 void task_join(task_t task) {
 	Tcb* t = static_cast<Tcb*>(task);
 	Tcb* self = t_current;
-	if (!t || !self || t == self) return;
+	if (!t || !self) return;
 	point();
 	Lock lk(S().m);
 	spend_rest(lk);
-	if (t->state == TaskState::deleted) {
-		next_slice(S().now_us);
-		return;
+	leave_slice();
+	if (t != self && t->state != TaskState::deleted) {
+		take(lk, &S().joins, NEVER);
+		auto& all = t->joiners;
+		if (std::find(all.begin(), all.end(), self) == all.end()) all.insert(all.begin(), self);
+		give(lk, &S().joins);
 	}
-	block(self, Wait::join, NEVER);
-	self->joining = t;
-	wait(lk);
+	// PROS looks at the task, waits up to 20 ms for a notification, and only then goes by what it
+	// saw. So one that has ended already, which notifies no more, takes that long, and any
+	// notification ends a join(), whoever it's from
+	bool ended;
+	do {
+		ended = t->state == TaskState::deleted;
+	} while (!take_notifications(lk, true, last_tick() + 20 * TICK_US) && !ended);
+	begin_slice(self);
 }
 
 mutex_t mutex_create(void) {
@@ -1139,48 +1261,16 @@ bool mutex_take(mutex_t mutex, uint32_t timeout) {
 	Tcb* self = t_current ? t_current : &g_no_task;
 	point();
 	Lock lk(S().m);
-	if (!m->owner) {
-		m->owner = self;
-		m->count = 1;
-		++self->mutexes;
-		return true;
-	}
 	if (m->recursive && m->owner == self) {
 		m->count++;
 		return true;
 	}
-	if (timeout == 0 || !t_current) {
+	if (m->owner && (timeout == 0 || !t_current)) {
 		lk.unlock();
 		api_call();
 		return false;
 	}
-	const auto until = timeout_to_wake(timeout);
-	bool inherited;
-	do {
-		inherited = inherit(m->owner, self->priority);
-		block(self, Wait::mutex, until);
-		self->waiting_on = m;
-		auto pos = std::find_if(m->waiters.begin(), m->waiters.end(),
-		                        [self](Tcb* w) { return w->priority < self->priority; });
-		m->waiters.insert(pos, self);
-		give_way(lk);
-		// In a replay the mutex was only free as this one woke: another may have been quicker
-	} while (S().replay && m->owner && until > last_tick());
-	if (S().replay && !m->owner) {
-		m->owner = self;
-		m->count = 1;
-		++self->mutexes;
-		return true;
-	}
-	if (S().replay || self->timed_out) {
-		self->timed_out = false;
-		// Its holder needs this task's priority no more, only that of any that still waits
-		if (inherited && m->owner && m->owner->mutexes == 1) {
-			disinherit(m->owner, m->waiters.empty() ? 0 : m->waiters.front()->priority);
-		}
-		return false;
-	}
-	return true;  // the giver handed us ownership
+	return take(lk, m, timeout_to_wake(timeout));
 }
 
 bool mutex_give(mutex_t mutex) {
@@ -1192,25 +1282,9 @@ bool mutex_give(mutex_t mutex) {
 	Tcb* self = t_current ? t_current : &g_no_task;
 	point();
 	Lock lk(S().m);
-	Tcb* owner = m->owner;
-	if (owner != self && owner != &g_no_task) return false;
+	if (m->owner != self && m->owner != &g_no_task) return false;
 	if (m->recursive && --m->count > 0) return true;
-	if (owner->mutexes) --owner->mutexes;
-	const bool lowered = !owner->mutexes && disinherit(owner, 0);
-	Tcb* next = m->waiters.empty() ? nullptr : m->waiters.front();
-	// A replay's is free until `next` runs, as on a Brain. Else it's that one's already: where
-	// nothing takes time, a loop that gives it and takes it again would never let it in.
-	m->owner = S().replay ? nullptr : next;
-	m->count = m->owner ? 1 : 0;
-	if (!next) {
-		if (lowered && t_current) yield(lk);
-		return true;
-	}
-	if (m->owner) ++next->mutexes;
-	m->waiters.erase(m->waiters.begin());
-	next->waiting_on = nullptr;
-	make_ready(next);
-	let_in(lk, next);
+	give(lk, m);
 	return true;
 }
 

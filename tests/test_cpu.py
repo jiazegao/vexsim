@@ -260,7 +260,7 @@ def random_program(seed):
 
     def calls():
         for _ in range(r.randint(2, 10)):
-            letter = r.choice("dddduummkkknnwwcxsrrp")
+            letter = r.choice("dddduummkkknnwwcxsrrpjjq")
             other, mutex = r.randrange(count), r.randrange(len(mutexes))
             wait = r.choice([0, 1, 2, 3, 5, 10, FOREVER])
             if letter in "du":
@@ -322,6 +322,108 @@ def test_a_replay_runs_tasks_as_the_kernel_would(host_exe):
         assert calls == run_kernel(*program), f"program {seed}"
         compared += len(calls)
     assert compared > 1500
+
+
+@pytest.fixture(params=[False, True], ids=["plain", "charged"])
+def said_as_the_kernel(host_exe, request):
+    """What each task's calls gave, [(letter, result, ms)], in a plain run or in a charged one:
+    what the kernel's would. A task is its priority and calls, and its work takes no time."""
+
+    def go(*tasks, mutexes=()):
+        scripts = [
+            {"name": f"t{k}", "priority": priority, "repeat": 1, "start": "i", "calls": calls}
+            for k, (priority, *calls) in enumerate(tasks)
+        ]
+        free = recording(*((script["name"], [0]) for script in scripts))
+        calls, _, _ = run_scripts(host_exe, scripts, mutexes, free if request.param else None)
+        host, kernel = (
+            [[(s[2], s[3], s[5] // 1000) for s in said if s[0] == k] for k in range(len(tasks))]
+            for said in (calls, run_kernel(scripts, mutexes, free))
+        )
+        assert host == kernel
+        return host
+
+    return go
+
+
+WAIT = ("w", 1, FOREVER)
+READY, BLOCKED, SUSPENDED, DELETED = 1, 2, 3, 4  # pros::task_state_e_t
+
+
+def test_a_join_ends_as_the_kernels_does(said_as_the_kernel):
+    """It asks for a notification of the other task's end, and waits for one, any, 20 ms at a time,
+    looking at the task before each wait. One that has ended notifies no more: that's 20 ms."""
+    ends, calls = (8, ("d", 40)), (("j", 0), ("q", 0))
+    _, joins = said_as_the_kernel(ends, (8, *calls, ("j", 0)))
+    assert joins == [("j", 0, 40), ("q", DELETED, 40), ("j", 0, 60)]
+    # Another notification ends it too, while the task still runs. Its end notifies all the same:
+    # a wait for something else is over then
+    _, joins, _ = said_as_the_kernel(ends, (8, *calls, WAIT), (8, ("d", 5), ("n", 1)))
+    assert joins == [("j", 0, 5), ("q", BLOCKED, 5), ("w", 1, 40)]
+    # So does one from before
+    _, joins = said_as_the_kernel(ends, (8, ("n", 1), *calls))
+    assert joins == [("n", 1, 0), ("j", 0, 0), ("q", BLOCKED, 0)]
+    # Of a higher priority, it's over before the task that ends is gone
+    _, joins = said_as_the_kernel(ends, (9, *calls, ("d", 1), ("q", 0)))
+    assert joins == [("j", 0, 40), ("q", READY, 40), ("d", 0, 41), ("q", DELETED, 41)]
+    # Of two, the last to join is first, and has to wait for the other to begin its next join
+    first, last = (9, ("j", 0)), (9, ("d", 1), ("j", 0), ("j", 3))
+    _, *joins, _ = said_as_the_kernel(ends, first, last, (8, ("d", 60)))
+    assert joins == [[("j", 0, 40)], [("d", 0, 1), ("j", 0, 40), ("j", 0, 60)]]
+    # Removed by another task, it's the same
+    _, joins, _ = said_as_the_kernel((8, WAIT), (8, *calls), (8, ("d", 7), ("x", 0)))
+    assert joins == [("j", 0, 7), ("q", DELETED, 7)]
+    # A task that joins itself has only others to wait for
+    joins, _ = said_as_the_kernel((8, ("j", 0)), (8, ("d", 50), ("n", 0)))
+    assert joins == [("j", 0, 50)]
+
+
+def test_resume_ends_a_wait_with_no_limit(said_as_the_kernel):
+    """The kernel keeps a task that waits for a notification for as long as it takes with those
+    that are suspended, and doesn't tell them apart. With a limit it's with those that sleep."""
+    resumes = (8, ("d", 5), ("q", 0), ("r", 0), ("q", 0))
+    waits, other = said_as_the_kernel((8, WAIT, ("d", 1)), resumes)
+    assert waits == [("w", 0, 5), ("d", 0, 6)] and other[1] == ("q", SUSPENDED, 5)
+    waits, other = said_as_the_kernel((8, ("w", 1, 30)), resumes)
+    assert waits == [("w", 0, 30)] and other[1] == ("q", BLOCKED, 5)
+    # A join has a limit, each 20 ms. Suspended and resumed, it goes on
+    other = (8, ("d", 5), ("r", 0), ("q", 0), ("s", 0), ("q", 0), ("d", 3), ("r", 0), ("q", 0))
+    joins, _, other = said_as_the_kernel((8, ("j", 1)), (8, ("d", 40)), other)
+    assert joins == [("j", 0, 40)]
+    # (an equal goes first when it's resumed, so by the last look it waits again)
+    assert [gave for what, gave, _ in other if what == "q"] == [BLOCKED, SUSPENDED, BLOCKED]
+
+
+def test_a_wait_for_a_mutex_outlasts_a_resume(said_as_the_kernel):
+    """In a plain run it came back without the mutex, though it was to wait for as long as it
+    takes: std::lock_guard throws then."""
+    has_it = (8, ("k", 0, FOREVER), ("d", 30), ("g", 0))
+    other = (8, ("d", 5), ("q", 0), ("r", 0), ("s", 0), ("r", 0))
+    waits, _, other = said_as_the_kernel(
+        (8, ("d", 1), ("k", 0, FOREVER)), has_it, other, mutexes=[False]
+    )
+    assert waits == [("d", 0, 1), ("k", 1, 30)] and other[1] == ("q", BLOCKED, 5)
+
+
+@pytest.mark.parametrize("charged", [False, True])
+def test_a_join_that_a_period_cuts_short_notifies_the_next_periods_function(host_exe, charged):
+    """PROS's competition task always has the same place in memory, and what it had joined still
+    notifies that place."""
+    modes = {0: "initialize 0", 2: "autonomous 2", 10: "opcontrol 0"}
+    request = recording((INIT, [0])) if charged else None
+    said, _, _ = run(host_exe, "cut_join", request, until=100, modes=modes)
+    assert [words for _, words in said] == [["notified", "40"], ["joined", "60"]]
+
+
+@pytest.mark.parametrize("charged", [False, True])
+def test_a_period_can_end_while_a_task_tells_those_that_join_it(host_exe, charged):
+    """The function that a period ends had ended a task, and one of a higher priority that joined
+    that task is at work before the others hear of it. They still do, and the next join works."""
+    modes = {0: "initialize 0", 2: "autonomous 2", 10: "opcontrol 0"}
+    request = recording(("quick", [0, 0, [9000, 1, 9000]])) if charged else None
+    said, _, _ = run(host_exe, "cut_delete", request, until=100, modes=modes)
+    at = {words[0]: int(words[1]) for _, words in said}
+    assert at == {"quick": 14 if charged else 5, "slow": 14 if charged else 5, "later": 40}
 
 
 def test_a_task_with_a_mutex_runs_at_the_priority_of_the_one_that_waits_for_it(host_exe):

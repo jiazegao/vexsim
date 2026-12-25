@@ -98,6 +98,12 @@ static void scheduler_scenarios() {
 		pros::Task worker([] { pros::delay(40); }, "worker");
 		worker.join();
 		printf("joined %u state %u\n", now(), worker.get_state());
+	} else if (is("priority_max")) {
+		pros::Task top([] {
+			printf("made %u\n", unsigned(pros::Task::current().get_priority()));
+			pros::Task::current().set_priority(TASK_PRIORITY_MAX);
+			printf("set %u\n", unsigned(pros::Task::current().get_priority()));
+		}, TASK_PRIORITY_MAX, TASK_STACK_DEPTH_DEFAULT, "top");
 	} else if (is("suspend")) {
 		pros::Task counter(
 		    [] {
@@ -472,6 +478,25 @@ static void cpu_scenarios() {
 	}
 }
 
+// A period that ends while its function has to do with tasks that end, or wait for that
+static pros::task_t sleeper = nullptr, ends_at_40 = nullptr;
+
+static void cut_short() {
+	if (!is("cut_join") && !is("cut_delete")) return;
+	ends_at_40 = pros::c::task_create([](void*) { pros::delay(40); }, nullptr, TASK_PRIORITY_DEFAULT,
+	                                  TASK_STACK_DEPTH_DEFAULT, "ends at 40");
+	if (is("cut_join")) return;
+	sleeper = pros::c::task_create([](void*) { pros::delay(1000); }, nullptr, TASK_PRIORITY_DEFAULT,
+	                               TASK_STACK_DEPTH_DEFAULT, "sleeper");
+	pros::Task slow([] { pros::c::task_join(sleeper); printf("slow %u\n", now()); }, "slow");
+	pros::Task quick([] {
+		pros::delay(1);
+		pros::c::task_join(sleeper);
+		us();
+		printf("quick %u\n", now());
+	}, TASK_PRIORITY_DEFAULT + 1, TASK_STACK_DEPTH_DEFAULT, "quick");
+}
+
 void initialize() {
     if (is("rates")) {
         pros::c::imu_set_data_rate(10, 5);
@@ -482,6 +507,7 @@ void initialize() {
 	scheduler_scenarios();
 	device_scenarios();
 	cpu_scenarios();
+	cut_short();
 	if (is("settings")) {
 		vexsim::setting("TEST_MCL", true, {.group = "Localization"});
 		vexsim::setting("TEST_AUTON", "", {.label = "Routine", .choices = {"Left 5 pin", "Right\t5 pin"}});
@@ -550,6 +576,14 @@ static void motion_reports() {
 
 void autonomous() {
 	if (is("motions")) motion_reports();
+	if (is("cut_join")) {
+		pros::c::task_join(ends_at_40);
+		printf("the period was over by then\n");
+	}
+	if (is("cut_delete")) {
+		pros::delay(3);
+		pros::c::task_delete(sleeper);
+	}
 	if (is("cpu_pose")) {
 		us();
 		us();  // (with the work it does before)
@@ -583,6 +617,16 @@ void autonomous() {
 }
 
 void opcontrol() {
+	if (is("cut_join")) {
+		pros::Task::notify_take(true, TIMEOUT_MAX);
+		printf("notified %u\n", now());
+		pros::c::task_join(ends_at_40);
+		printf("joined %u\n", now());
+	}
+	if (is("cut_delete")) {
+		pros::c::task_join(ends_at_40);
+		printf("later %u\n", now());
+	}
 	if (is("hold")) printf("opcontrol %u status %d\n", now(), pros::competition::get_status());
 	if (is("competition")) printf("opcontrol %u status %d\n", now(), pros::competition::get_status());
 }
