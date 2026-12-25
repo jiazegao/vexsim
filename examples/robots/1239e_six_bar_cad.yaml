@@ -59,12 +59,16 @@ body:
 
 drivetrain:
   type: differential
-  # Four 2.75 in omni wheels, two a side, 9.5 in apart. The track, 11.4134 in, is the code's
-  # 11.4135 (its drivetrain's track width).
+  # Six 2.75 in omni wheels, three a side. The outer ones are the CAD's, 9.5 in apart. The CAD
+  # has no middle pair, and the robot does (the team, 2026-12-25): assumed midway between the
+  # others, on the same line, level with them and turning as fast. Measure where they sit. The
+  # track, 11.4134 in, is the code's 11.4135 (its drivetrain's track width).
   wheels:
     - {name: lf, pos_in: [ 4.75,  5.7067], type: omni, diameter_in: 2.75}
+    - {name: lm, pos_in: [ 0.00,  5.7067], type: omni, diameter_in: 2.75}
     - {name: lb, pos_in: [-4.75,  5.7067], type: omni, diameter_in: 2.75}
     - {name: rf, pos_in: [ 4.75, -5.7067], type: omni, diameter_in: 2.75}
+    - {name: rm, pos_in: [ 0.00, -5.7067], type: omni, diameter_in: 2.75}
     - {name: rb, pos_in: [-4.75, -5.7067], type: omni, diameter_in: 2.75}
   gearing:
     # Each side's wheels have 48T gears, joined by a row of five 36T idlers. Two blue motors
@@ -75,9 +79,9 @@ drivetrain:
     # side is the 5.5 W one: initialize() sets it green ("Override gearset for 5.5 motors":
     # set_gearing(green, 0), index 0), and every motor the team's code makes green is a 5.5 W
     # one (the team).
-    left:  {motors: [-15, -14, -13], cartridge: blue, ratio: "36:48", wheels: [lf, lb],
+    left:  {motors: [-15, -14, -13], cartridge: blue, ratio: "36:48", wheels: [lf, lm, lb],
             motors_5_5w: [-15]}
-    right: {motors: [8, 7, 10],      cartridge: blue, ratio: "36:48", wheels: [rf, rb],
+    right: {motors: [8, 7, 10],      cartridge: blue, ratio: "36:48", wheels: [rf, rm, rb],
             motors_5_5w: [8]}
 
 mechanisms:
