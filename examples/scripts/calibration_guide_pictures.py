@@ -7,9 +7,9 @@ session on vexsim's empty field:
 - the calibration program's screens, the brain's and the controller's, as a simulated
   student (vexsim/calibration/student.py) meets each step of a whole session, on a "real"
   six-bar that isn't quite what its config says (the tests' hidden changes: wheels 2.70 in,
-  its IMU further off, slipperier omni wheels, voltage commands capped at rated speed, the
-  real distance sensors); the device check of a robot wired other than its config says; and
-  the optional hardware tests' screens;
+  its IMU further off, its weight further forward and harder to turn, slipperier omni wheels,
+  voltage commands capped at rated speed, the real distance sensors); the device check of a
+  robot wired other than its config says; and the optional hardware tests' screens;
 - that session's report (``vexsim calibrate --apply``): the free spin, the held-out run, the
   distance sweeps;
 - the autonomous check of L_5P against the calibrated config (``vexsim calibration
@@ -59,10 +59,13 @@ MARKS = (  # the team's .vexsim/calibration.yaml
 DAY = "2026-11-07"  # the session's, so the pictures come out the same any day
 WHEELS = 2.70  # the real wheels' size: sold as 2.75 in
 IMU = -0.0182  # the real IMU's scale error: the config says -0.015714
+BALANCE_IN = (0.4, 0.15)  # how far ahead and to the left of where the config has it, it balances
+INERTIA = 1.15  # and how many times as hard it is to turn as a uniform plate
 HIDDEN = {  # what the "real" robot is like, and its config doesn't say
     "wheel.omni.longitudinal_mu": 0.75,
     "wheel.omni.lateral_mu": 0.25,
     "wheel.omni.rolling_resistance": 0.13,
+    "wheel.omni.lateral_velocity_m_s": 0.03,
     "motor.voltage_cap": 1.0,
     "sensor.distance.long_noise_fraction": 0.003,
     "sensor.distance.short_noise_mm": 1.5,
@@ -127,14 +130,22 @@ HARDWARE_SCREENS = [  # and the optional tests', from a run of their own
 
 
 def real_robot(config):
-    """The six-bar as it is: its wheels WHEELS, its IMU IMU off (its config says -1.57%), and
-    HIDDEN."""
+    """The six-bar as it is: its wheels WHEELS, its IMU IMU off (its config says -1.57%), its
+    weight BALANCE_IN from where its config has it and INERTIA times as hard to turn, and HIDDEN."""
+    x, y, height = config.body.cg_in
+    body = config.body.model_copy(
+        update={
+            "cg_in": (x + BALANCE_IN[0], y + BALANCE_IN[1], height),
+            "inertia_kgm2": INERTIA * config.body.yaw_inertia_kgm2(),
+        }
+    )
     wheels = tuple(w.model_copy(update={"diameter_in": WHEELS}) for w in config.drivetrain.wheels)
     sensors = tuple(
         s.model_copy(update={"scale_error": IMU}) if s.type == "imu" else s for s in config.sensors
     )
     return config.model_copy(
         update={
+            "body": body,
             "drivetrain": config.drivetrain.model_copy(update={"wheels": wheels}),
             "sensors": sensors,
             "overrides": {**config.overrides, **HIDDEN},

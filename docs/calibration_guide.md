@@ -186,7 +186,7 @@ For example, with the six-bar's wheels 9.5 in apart, 2.75 in wheels (r = 1.375 i
 
 Type them into *Body*, *CG* (x, y and height). Most robots are balanced side to side: leave y at 0 unless one side is clearly heavier.
 
-If you skip this step, the config's guess stays, and everything else still fits. But x matters more than it looks on a robot with four omni wheels. It turns about a point near the axle with more weight on it, so x less than half an inch off can have the simulated robot turn about its front axle where the real one turns about its back one. Then the held-out run in [section 7](#7-read-the-report-and-apply-it) won't match.
+The driving tests find x and y better than this does, to a few hundredths of an inch, and the robot's *Inertia* (how hard it is to turn) too: leave that at `auto`. Your x and y are where the fit starts looking, up to 2 in away. The height is yours to measure. The tests only check it, and the report says if it looks more than half an inch or so off.
 
 ### 3.5 The sensors
 Under *Sensors*, each sensor has its port and where it is:
@@ -590,7 +590,9 @@ What to look for:
 | In the report | It means | What to do |
 |---|---|---|
 | The held-out run *matches* | The calibrated simulator predicts a run it didn't see. | Apply it (below). |
-| The held-out run *DOESN'T match* | That run isn't like the others, or the robot does something vexsim doesn't model. | Look at `held_out.png`: where do they part? A bumped run: leave it out (`use: false`, [section 6.1](#61-collect-the-logs)) and fit again. Something rubbing, a loose wheel: fix the robot and run the driving tests again. If the turns are what differ, measure the [center of gravity](#34-the-center-of-gravity-10-minutes), correct the config, and fit again: no need to run the tests again. |
+| The held-out run *DOESN'T match* | That run isn't like the others, or the robot does something vexsim doesn't model. | Look at `held_out.png`: where do they part? A bumped run: leave it out (`use: false`, [section 6.1](#61-collect-the-logs)) and fit again. Something rubbing, a loose wheel: fix the robot and run the driving tests again. The robot's weight is the other thing to check: [weigh it](#31-weigh-it) again, correct the config, and fit again: no need to run the tests again. |
+| *It looks like a robot that balances 7.1 in above the floor, and its config says 5.55* | The height of its center of gravity, or its weight, isn't what the config says. | [Weigh it](#31-weigh-it) and [tip it](#34-the-center-of-gravity-10-minutes) again, correct the config, and fit again: no need to run the tests again. |
+| *It drives as if it balanced 1.2 in further to its left* | More drags on that side than weight explains. | Turn each wheel by hand, with the motors off: does one rub, or a shaft bind? Fix it, and run the push and the driving tests again. |
 | A value isn't pinned down | The logs can't tell it well enough. | Nothing: `--apply` leaves it as it is. A sideways tracking wheel's place often isn't on a robot with few distance sensors: go by a ruler. |
 | A sensor reads more than 8% off near square, or *looks to be 1.2 in away* or *turned 5 degrees* from where the config has it | It isn't where the config says, or faces another way. Its scale and delay aren't written. | [Measure the sensor's position and direction](#35-the-sensors), correct the config, and fit again: no need to run the tests again. |
 | *By the push lane the field is about 140.5 in across, and its config says 144* | The field isn't the size its config says, or the lane's lines weren't 96 in apart. Until that's settled, neither the sensors' scales nor the wheels' sizes are written. | [Measure the field](#37-check-the-fields-config-against-your-field) between its walls. If it's what the report says, correct its `size_in` and fit again: no need to run the tests again. If it's what the config says, the lane was off: tape it again and push again, both ways. The fit goes by the last push each way. |
@@ -610,7 +612,7 @@ It fits again (the same result) and writes the values into the robot's config, e
 ```yaml
 # Calibrated from session 2026-11-07 on 2026-11-07 (vexsim calibrate --apply)
 ```
-The fit writes wheel sizes to the wheels, IMU error to the IMU, tracking wheel size and position to the tracking wheel, and each distance sensor's scale and latency to that sensor. The shared values go into `overrides:`. VS Code's *Source Control* shows what changed.
+The fit writes wheel sizes to the wheels, where the robot balances and its inertia to the body, IMU error to the IMU, tracking wheel size and position to the tracking wheel, and each distance sensor's scale and latency to that sensor. The shared values go into `overrides:`. VS Code's *Source Control* shows what changed.
 
 *In the app:* under the report, click *Apply them to 1239e_six_bar_cad.yaml*. It opens the robot's config with the values written in, for you to look over; save it with Ctrl+S (⌘S on a Mac). It works on a session fitted with the command too.
 

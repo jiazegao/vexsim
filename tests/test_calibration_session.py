@@ -1042,6 +1042,30 @@ def carried(config, made, spot):
     return RobotLog(columns, info=log.info)
 
 
+def balance(height: float, left: float, sure: float = 0.02) -> list[str]:
+    """What the drive's step warns of, with the robot found to balance there (its config: 5.55 in
+    up, in its middle)."""
+    step = fits.Step("Drive")
+    step.values = [
+        fits.Value("body.cg_in[1]", 0.0, left, sure, 0.15),
+        fits.Value("body.cg_in[2]", 5.55, height, 0.45, 0.15),
+    ]
+    fits.say_balance(step)
+    return step.warnings
+
+
+def test_a_balance_point_that_cant_be_right_is_said():
+    """The logs check how high a robot balances, no better than tipping it does, so that isn't
+    written; and one side that drags looks like weight on that side."""
+    assert balance(6.3, 0.9) == []
+    (high,) = balance(7.1, 0.0)
+    assert "balances 7.1 in above the floor, and its config says 5.55" in high and "tip it" in high
+    (left,) = balance(5.5, 1.2)
+    assert "1.2 in further to its left" in left and "rub or drag" in left
+    assert "to its right" in balance(5.5, -1.2)[0]
+    assert balance(5.5, 1.2, sure=0.3) == []  # (not certain: nothing is written either)
+
+
 def test_tracking_wheels_are_placed_whatever_the_configs_balance_point():
     """A robot on four omni wheels turns about a point near the axle with more weight on it. With
     its balance point 0.4 in from where its config says that's another axle, 6 in away, and the
@@ -1055,7 +1079,7 @@ def test_tracking_wheels_are_placed_whatever_the_configs_balance_point():
     assert forward.pinned and forward.after == pytest.approx(-0.3, abs=0.1)
     assert found == {9: {"pos_in": (0.14, forward.after)}}  # (as far ahead as configured)
     assert not sideways.pinned and abs(sideways.after + 3.3) > 1  # what the replay made of it
-    assert any("tracking wheel 12" in note and "balance point" in note for note in step.notes)
+    assert any("tracking wheel 12" in note and "turned about" in note for note in step.notes)
 
     made = [made_sweep(SIX_BAR, spot, seed=k) for k, spot in enumerate(SPOTS)]
     logs = [carried(built, m, spot) for m, spot in zip(made, SPOTS, strict=True)]
