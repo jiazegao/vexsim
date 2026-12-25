@@ -966,9 +966,9 @@ def fit_drive(
             if value.key in (*creep, *BODY):
                 value.uncertainty *= left / NOISE_MARGIN
         step.notes.append(
-            f"the turning runs differ from their replays by {left:.1f} times the sensors' noise. So "
-            "where it balances, its inertia and its rollers' speed are taken to be known that much "
-            "less well"
+            f"the turning runs differ from their replays by {left:.1f} times the sensors' noise. "
+            "So where it balances, its inertia and its rollers' speed are taken to be known that "
+            "much less well"
         )
     step.values += values
     for key, value in result.direct.items():

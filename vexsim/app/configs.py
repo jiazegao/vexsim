@@ -595,6 +595,14 @@ def scenario_summary(s: Scenario) -> list[str]:
     ]
     lines += [f"disturbance: {html.unescape(describe_disturbance(d))}" for d in s.disturbances]
     lines += [f"each seed varies {what}" for what in describe_randomized(s)]
+    if s.robot_seeds and s.run_seeds:
+        lines.append(f"seeds: {len(s.robot_seeds)} robots, {len(s.run_seeds)} runs of each")
+    if s.rules:
+        lines.append(f"motor rules: {s.rules}")
+    if s.assume.voltage_cap:
+        lines.append(f"under each voltage cap: {', '.join(s.assume.voltage_cap)}")
+    if s.observes_awp:
+        lines.append("checks the perimeter 15 s in")
     lines.append(f"localizers: {', '.join(s.localizers)}")
     default = CONTROLLER_KINDS[s.task.type][0]
     controllers = s.controllers or ()

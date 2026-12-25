@@ -66,6 +66,10 @@ def robot_summary(cfg: RobotConfig) -> list[str]:
             f"    top speed forward {m_to_in(forward):.1f} in/s{strafe}, "
             f"turning {math.degrees(turn):.0f} deg/s (kinematic, rated motor speed)"
         )
+    if dt.max_lateral_accel is not None:
+        lines.append(
+            f"    routes turn it no harder than {dt.max_lateral_accel:g} in/s^2 sideways, at speed"
+        )
 
     for k, (mname, mech) in enumerate(cfg.mechanisms.items()):
         label = "  mechanisms  " if k == 0 else "              "
@@ -78,6 +82,8 @@ def robot_summary(cfg: RobotConfig) -> list[str]:
             detail += f" | stops at {mech.range_deg[0]:g} and {mech.range_deg[1]:g} deg"
         if mech.load_torque_nm:
             detail += f" | load {mech.load_torque_nm:g} N*m"
+        if mech.powered_by_drive:
+            detail += " | driven by the drive too"
         lines.append(f"{label}{mname}: {detail}")
 
     if not cfg.sensors:
@@ -88,10 +94,17 @@ def robot_summary(cfg: RobotConfig) -> list[str]:
             detail = f"at {_xy(s.pos_in)}, mount yaw {s.mount_yaw_deg:g} deg"
             if s.scale_error is not None:
                 detail += f", scale error {s.scale_error * 100:+.3g}%"
+            for way, error in (("cw", s.scale_error_cw), ("ccw", s.scale_error_ccw)):
+                if error is not None:
+                    detail += f", {way} {error * 100:+.3g}%"
         elif s.type == "distance":
             detail = f"at {_xy(s.pos_in)}, facing {s.heading_deg:g} deg"
             if s.height_in is not None:
                 detail += f", {s.height_in:g} in high"
+            if s.latency_ms is not None:
+                detail += f", {s.latency_ms:g} ms late"
+            if s.scale or s.offset_in:
+                detail += f", reads {s.scale * 100:+.3g}% and {s.offset_in:+g} in"
         elif s.type == "gps":
             detail = f"at {_xy(s.pos_in)}, camera facing {s.mount_yaw_deg:g} deg"
         elif s.tracking_wheel is not None:
