@@ -1940,7 +1940,7 @@ Every device samples on its period and publishes after its latency, in PROS unit
 | Rotation (tracking wheel) | 10 ms; 0.088° resolution; 0.02° noise; per-wheel diameter error 0.5% and mounting error 0.05 in; scrub 1% of sideways travel; `harsh` adds lift-offs |
 | IMU | 10 ms; a 2 s calibration that removes the gyro bias (0.3°/s); 0.05°/s rate noise; per-device scale error 0.5%, not removed by calibration; clockwise-positive |
 | Distance | ~30 Hz, 10 ms latency; 20–2000 mm; σ 7.5 mm below 200 mm, 2.5% above; a ray to walls, obstacles (respecting heights) and pieces |
-| GPS | 20 ms, 20 ms latency; a fix while the camera sees the code strip 0.3–4 m away, past anything as high as the strip; σ 5 mm + 4 mm per meter; heading σ 0.3° |
+| GPS | 20 ms, 20 ms latency; a fix while the camera sees the code strip 0.3–4 m away, with nothing as high as the strip in the way; σ 5 mm + 4 mm per meter; heading σ 0.3° |
 
 A tracking wheel integrates the true contact velocity at its true mounting point with its true diameter. Localizers only know the configured geometry, so per-device errors show up as odometry error, as on a real robot.
 

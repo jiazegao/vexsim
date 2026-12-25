@@ -56,7 +56,7 @@ The session fit compares the two turn directions against their combined alignmen
 
 ## GPS
 
-By default only Skills runs have a strip. In **field YAML**, set `gps_strip: true` to enable it in other modes, or `gps_strip: false` to disable it even in Skills. Without the strip the camera never fixes, including under `ideal`. A cached position or gyro heading can still be available. The run's console says so as it starts, and so does a benchmark that would read the GPS. `vexsim odometry` runs on a bare floor: give it `--gps-strip`, or tick *GPS code strip* on the *Analyze* page, for a strip on the walls.
+By default only Skills runs have a strip: a benchmark's trials don't, on the Skills field either. In **field YAML**, set `gps_strip: true` to enable it in other modes, or `gps_strip: false` to disable it even in Skills. Without the strip the camera never fixes, including under `ideal`. A cached position or gyro heading can still be available. The run's console says so as it starts, and so does a benchmark that would read the GPS. `vexsim odometry` runs on a bare floor: give it `--gps-strip`, or tick *GPS code strip* on the *Analyze* page, for a strip on the walls.
 
 Under `uncalibrated` and `calibrated`, the camera needs a clear view of the strip from 13.5 in to 4 m along its line of sight. Position and heading standard deviations are multiplied by three at 13.5 in, falling linearly to one at 20 in. Motion multiplies them by `1 + 0.6 × speed + 0.15 × |turn rate|` using camera speed in m/s and angular speed in rad/s. These coefficients are estimates.
 

@@ -16,6 +16,8 @@ from vexsim.algorithms.localization.base import Pose
 from vexsim.algorithms.localization.runner import run_odometry
 from vexsim.api.devices import PROS_ERR_F
 from vexsim.bench.runner import run_bench
+from vexsim.bench.scenario import ControllerSpec
+from vexsim.bench.trial import blind_gps
 from vexsim.bridge.program import CppProgram
 from vexsim.calibration.log import columns_for
 from vexsim.cli import main
@@ -205,6 +207,7 @@ def test_a_benchmark_says_when_the_gps_it_compares_cannot_work(tmp_path):
     result = run_bench(path, [0], workers=1, log=log.append)
     [note] = result.notes
     assert log == [f"note: {note}"] and "the GPS on port 15 gets no fix" in note
+    assert "trials have one only if the field's file says gps_strip: true" in note
     write_report(result, tmp_path / "out", worst_cases=False)
     assert json.loads((tmp_path / "out" / "bench.json").read_text("utf-8"))["notes"] == [note]
     assert html.escape(note) in (tmp_path / "out" / "report.html").read_text("utf-8")
@@ -217,6 +220,18 @@ def test_a_benchmark_says_when_the_gps_it_compares_cannot_work(tmp_path):
     (tmp_path / "field.yaml").write_text("version: 1\ngps_strip: true\n", encoding="utf-8")
     result = run_bench(path, [0], workers=1)
     assert result.notes == [] and "notes" not in result.settings()
+
+
+def test_a_benchmark_says_it_only_of_what_may_read_a_gps():
+    robot = robot_with_gps()
+
+    def told(*kinds, localizer="tracking wheels + IMU"):
+        controllers = [ControllerSpec(name=kind, kind=kind, project=".") for kind in kinds]
+        return blind_gps(robot, FieldConfig(), [localizer], controllers) is not None
+
+    assert told("boomerang", "pros") and told("boomerang", localizer="mine.py:make")
+    assert told("boomerang", localizer="tracking wheels + IMU + GPS")
+    assert not told("boomerang") and not told("vexsim_motions")  # vexsim's own motions read none
 
 
 # --- what hides the strip ------------------------------------------------------------------------

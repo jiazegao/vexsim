@@ -82,11 +82,13 @@ def blind_gps(
     controllers: Iterable[ControllerSpec],
 ) -> str | None:
     """``gps_note`` for trials of these localizers and controllers, if any of them may read the
-    robot's GPS: the baseline that does, a scenario's own, or robot code."""
+    robot's GPS: the baseline that does, a scenario's own, or a PROS project (vexsim's own
+    motions don't)."""
     may = any(ref == GPS_BASELINE or ":" in ref for ref in localizers)
-    if may or any(controller.native for controller in controllers):
-        return gps_note(config, field, "autonomous")
-    return None
+    if not may and not any(controller.kind == "pros" for controller in controllers):
+        return None
+    remedy = "a benchmark's trials have one only if the field's file says gps_strip: true"
+    return gps_note(config, field, "autonomous", remedy if field.gps_strip is None else None)
 
 
 def make_localizer(ref: str, config: RobotConfig, base_dir: Path) -> Localizer:
