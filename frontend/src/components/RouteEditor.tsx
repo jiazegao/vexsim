@@ -7,13 +7,13 @@ import { api } from "../api";
 import { spanRange } from "../configdoc";
 import { saveFile } from "../host";
 import { isActive, useJob } from "../jobs";
-import type { ConvertedRoute, FblibApiInfo, NotRouteFunctionInfo, RouteCheck, RouteDriveInfo, RouteEdit, RouteFile, RouteFunctionInfo, RouteParamInfo, RouteRun, RoutesExport, RouteStepData, TextSpan, WorkspaceInfo } from "../protocol";
+import type { ConvertedRoute, FblibApiInfo, NotRouteFunctionInfo, RenamedRun, RouteCheck, RouteDriveInfo, RouteEdit, RouteFile, RouteFunctionInfo, RouteParamInfo, RouteRun, RoutesExport, RouteStepData, RunConfiguration, TextSpan, WorkspaceInfo } from "../protocol";
 import type { Dragged, LemPose, Library, Motion, Planned, Point, StepValue } from "../route";
 import { ahead, bearing, copiedSteps, copySteps, describe, dropEdit, enoughMs, infoOf, isOwn, LIBRARY_TITLE, motionInfo, newStep, optionDefault, plan, planAdvice, pointsOf, relativePath, settles, stepValue, tracker, withDrag } from "../route";
-import { callDropEdits, callTargets, drawnAs, drawnRoute, motionOf, motionsOf, motionTitle, newRoutineStep, routineDropEdit, routineKey, routineStepOptions, routineStepValue, splitKey, withCallDrag } from "../routine";
+import { callDropEdits, callTargets, drawnAs, drawnRoute, motionOf, motionsOf, motionTitle, newRoutineStep, projectOfFile, routineDropEdit, routineKey, routineStepOptions, routineStepValue, splitKey, withCallDrag } from "../routine";
 import { GAVE_UP, lastWord, planText, runFileName, runJson, runRows, runSummary } from "../routerun";
 import type { Noise, RoutineNames } from "../runform";
-import { NOISE } from "../runform";
+import { NOISE, runsToRename } from "../runform";
 import { useScrollFocus } from "../scrollfocus";
 import type { StepOption } from "../stepsearch";
 import { stepOptions } from "../stepsearch";
@@ -69,6 +69,8 @@ export function RouteEditor(props: {
   onDirty: (path: string, dirty: boolean) => void;
   onRenamed?: (from: string, to: string) => void; // an FBLib routine renamed here: its tab's key before and after
   onRoutineSaved?: (file: string, was: RoutineNames, now: RoutineNames) => void; // and saved: its names in the file before and after
+  savedRuns: readonly RunConfiguration[]; // the folder's, some of which may start it by an old name
+  onRenameInRuns: (runs: RenamedRun[]) => Promise<string | null>; // the new one written into those; why it can't be, or null
   onSaved: (path: string) => void;
   onWatch: (path: string) => void; // run it on the Simulate page
   onOpen: (path: string) => void; // a route made from this one (a mirrored copy)
@@ -137,6 +139,10 @@ export function RouteEditor(props: {
   const names = useRef<string[]>(opened.routine === null ? [] : [opened.routine]);
   const nameIn = useRef(new Map<string, string>());
   const savedAs = useRef<RoutineNames | null>(null);
+  // once a save has given it others: those it had in the file, and those it has
+  const [renames, setRenames] = useState<{ was: RoutineNames[]; now: RoutineNames } | null>(null);
+  const [renaming, setRenaming] = useState(false);
+  const noticeRef = useRef<HTMLDivElement>(null);
 
   const checkRef = useRef<Checked | null>(null); // the latest check, for a queued change
   const readRef = useRef<Checked | null>(null); // and the latest whose route read, as shownAs
@@ -567,7 +573,10 @@ export function RouteEditor(props: {
         const was = savedAs.current;
         const now = check && namesIn(check);
         if (now) savedAs.current = now;
-        if (was && now && (was.routine !== now.routine || was.name !== now.name)) props.onRoutineSaved?.(filePath, was, now);
+        if (was && now && (was.routine !== now.routine || was.name !== now.name)) {
+          setRenames((had) => ({ was: [...(had?.was ?? []), was], now }));
+          props.onRoutineSaved?.(filePath, was, now);
+        }
       }
       setNotice(errors ? { bad: true, text: `Saved, with ${errors} error${errors > 1 ? "s" : ""}: it won't run until they're fixed.` } : { bad: false, text: "Saved." });
       props.onSaved(path);
@@ -578,6 +587,20 @@ export function RouteEditor(props: {
     } finally {
       setSaving(false);
     }
+  };
+  // the saved runs that start it by a name it had: the team's file, so it's changed only when asked
+  const { savedRuns } = props;
+  const oldNamed = useMemo(() => {
+    const projects = props.workspace?.items.filter((i) => i.kind === "project").map((i) => i.path) ?? [];
+    return renames ? runsToRename(savedRuns, projectOfFile(filePath, projects), renames.was, renames.now) : [];
+  }, [renames, savedRuns, filePath, props.workspace]);
+  const renameInRuns = async () => {
+    setRenaming(true);
+    const names = oldNamed.map((run) => run.name).join(", ");
+    const why = await props.onRenameInRuns(oldNamed);
+    setRenaming(false);
+    setNotice(why ? { bad: true, text: why } : { bad: false, text: `Wrote ${renames?.now.name} into .vexsim/launch.yaml, in ${names}.` });
+    requestAnimationFrame(() => noticeRef.current?.focus()); // (the button has gone: the keyboard hasn't)
   };
   const reloadFromDisk = async () => {
     const opened = await api.route(filePath, routineRef.current).catch((error: Error) => {
@@ -802,8 +825,16 @@ export function RouteEditor(props: {
         </div>
       )}
       {notice && (
-        <div className={`editor-notice small${notice.bad ? " bad" : ""}`} role="status" data-testid="route-notice">
+        <div className={`editor-notice small${notice.bad ? " bad" : ""}`} role="status" ref={noticeRef} tabIndex={-1} data-testid="route-notice">
           {notice.text}
+        </div>
+      )}
+      {renames && oldNamed.length > 0 && (
+        <div className="editor-ask" role="status" data-testid="old-name-runs">
+          {oldNamed.length === 1 ? "A saved run still has" : `${oldNamed.length} saved runs still have`} its old name: {oldNamed.map((run) => run.name).join(", ")}.
+          <button type="button" className="small" onClick={renameInRuns} disabled={renaming} title="Write its new name into .vexsim/launch.yaml, where they have the old one: the rest of the file, its comments among it, stays as it is" data-testid="rename-in-runs">
+            Change {oldNamed.length === 1 ? "it" : "them"} to {renames.now.name}
+          </button>
         </div>
       )}
       <div className="editor-split designing">

@@ -16,11 +16,13 @@ A run can follow a real robot's MCL log (``follow``, see ``vexsim.runtime.follow
 one without a ``log`` replays whichever log the app is given.
 
 The browser app reads and writes the file, and people can edit it too; the app writes
-it afresh, so comments in it don't survive a save from the app.
+it afresh, so comments in it don't survive a save from the app. (``change_configurations``
+writes only the values it changes, and keeps them.)
 """
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Annotated
 
@@ -56,9 +58,13 @@ def read_configurations(root: Path) -> list[RunConfiguration]:
     if not path.is_file():
         return []
     try:
-        data = parse_yaml(path.read_text(encoding="utf-8"))
+        return _parsed(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
         raise LaunchFileError(f"{LAUNCH_FILE}: {exc}") from None
+
+
+def _parsed(text: str) -> list[RunConfiguration]:
+    data = parse_yaml(text)
     if data is None:
         return []
     if not isinstance(data, dict) or not isinstance(data.get("configurations", []), list):
@@ -77,6 +83,29 @@ def read_configurations(root: Path) -> list[RunConfiguration]:
             ) from None
     _check_names(configurations)
     return configurations
+
+
+def change_configurations(root: Path, changes: Sequence[tuple[str, Mapping[str, str]]]) -> None:
+    """Some saved runs' words changed where they're written (each run by its name, each word by
+    its key: ``routine``, ``env.FBLIB_AUTON``): the file's comments, its order and all the rest
+    stay as they are. Raises LaunchFileError, and writes nothing, where one can't be."""
+    from vexsim.app.configs import PatchError
+    from vexsim.app.yamledit import Change, apply
+
+    place = {c.name: i for i, c in enumerate(read_configurations(root))}
+    path = Path(root) / LAUNCH_FILE
+    edits = []
+    for name, values in changes:
+        if name not in place:
+            raise LaunchFileError(f"{LAUNCH_FILE} has no saved run named {name!r}")
+        at = f"configurations[{place[name]}]"
+        edits += [Change("set", f"{at}.{key}", value) for key, value in values.items()]
+    try:
+        text = apply(path.read_bytes().decode("utf-8"), edits)  # (its line endings as they are)
+        _parsed(text)
+    except (OSError, PatchError, yaml.YAMLError) as exc:
+        raise LaunchFileError(f"{LAUNCH_FILE}: {exc}") from None
+    path.write_bytes(text.encode("utf-8"))
 
 
 def write_configurations(root: Path, configurations: list[RunConfiguration]) -> Path:

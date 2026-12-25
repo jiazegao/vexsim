@@ -5,7 +5,7 @@
 import type { Dispatch, SetStateAction } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api";
-import type { AppInfo, RunConfiguration, WorkspaceInfo } from "../protocol";
+import type { AppInfo, RenamedRun, RunConfiguration, WorkspaceInfo } from "../protocol";
 import type { RunForm } from "../runform";
 import { loadForm, reconcile } from "../runform";
 
@@ -80,7 +80,18 @@ export function useWorkspace(setForm: Dispatch<SetStateAction<RunForm>>) {
     }
   };
 
-  return { info, setInfo, workspace, scanning, rescans, configurations, configFile, configError, scan, saveConfigurations };
+  /** A renamed routine's new name into the saved runs that have the old one (`runsToRename`);
+   * why it couldn't be written, or null. */
+  const renameInRuns = async (runs: RenamedRun[]): Promise<string | null> => {
+    try {
+      setConfigurations((await api.renameInRuns(runs)).configurations);
+      return null;
+    } catch (error) {
+      return (error as Error).message;
+    }
+  };
+
+  return { info, setInfo, workspace, scanning, rescans, configurations, configFile, configError, scan, saveConfigurations, renameInRuns };
 }
 
 export type Workspace = ReturnType<typeof useWorkspace>;

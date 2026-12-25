@@ -720,6 +720,18 @@ export interface SaveConfigurations {
   configurations: RunConfiguration[];
 }
 
+/** A saved run that starts a routine by a name it no longer has, and what to write there. */
+export interface RenamedRun {
+  name: string;
+  routine?: string | null;
+  auton?: string | null;
+}
+
+/** A renamed routine's new name into the saved runs that start it by the old one (`PATCH /api/configurations`): written in place, the file's comments kept. */
+export interface RenameInRuns {
+  runs: RenamedRun[];
+}
+
 export interface WheelMount {
   name: string;
   x: number;

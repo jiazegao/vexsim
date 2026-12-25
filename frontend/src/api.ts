@@ -65,6 +65,7 @@ import type {
   RoutesExport,
   RoutinePlan,
   RunConfiguration,
+  RenamedRun,
   RunConfigurations,
   RunDetails,
   RunFile,
@@ -364,6 +365,8 @@ export const api = {
   routines: (project: string) => orProblem<ProjectRoutines>(`/api/routines?project=${encodeURIComponent(project)}`, { method: "GET" }),
   saveConfigurations: (configurations: RunConfiguration[]) =>
     request<RunConfigurations>("/api/configurations", { method: "PUT", body: JSON.stringify({ configurations }) }),
+  /** A renamed routine's new name into the saved runs that start it by the old one, where they have it. */
+  renameInRuns: (runs: RenamedRun[]) => request<RunConfigurations>("/api/configurations", { method: "PATCH", body: JSON.stringify({ runs }) }),
   config: (path: string) => request<ConfigFile>(`/api/config?path=${encodeURIComponent(path)}`),
   /** A config's text checked as it's typed; with its file's `path`, a scenario's robot and field
    * are looked for too, from its folder. */

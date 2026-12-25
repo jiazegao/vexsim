@@ -88,6 +88,21 @@ class SaveConfigurations(_Message):
     configurations: list[RunConfiguration]
 
 
+class RenamedRun(_Message):
+    """A saved run that starts a routine by a name it no longer has, and what to write there."""
+
+    name: str  # the saved run's
+    routine: str | None = None  # its ``routine``, by the routine's name now
+    auton: str | None = None  # its environment's FBLIB_AUTON
+
+
+class RenameInRuns(_Message):
+    """A renamed routine's new name into the saved runs that start it by the old one (``PATCH
+    /api/configurations``): written in place, the file's comments kept."""
+
+    runs: list[RenamedRun]
+
+
 class GuideDocument(_Message):
     """One of vexsim's own documents (the README, a file in docs/), for the Guide page."""
 

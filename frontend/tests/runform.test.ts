@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import type { ProgramSetting, WorkspaceItem } from "../src/protocol";
+import type { ProgramSetting, RunConfiguration, WorkspaceItem } from "../src/protocol";
 import { NO_CPU } from "../src/cpu";
-import { cpuAsked, emptyForm, envValue, flagWord, following as followingFrom, formToRun, formToSpec, logsToFollow, reconcile, routineRenamed, runLength, sameRun, settingGroups, settingsGiven, specToForm, withCpu, withEnv, withProgram } from "../src/runform";
+import { cpuAsked, emptyForm, envValue, flagWord, following as followingFrom, formToRun, formToSpec, logsToFollow, reconcile, routineRenamed, runLength, runsToRename, sameRun, settingGroups, settingsGiven, specToForm, withCpu, withEnv, withProgram } from "../src/runform";
 
 function item(kind: WorkspaceItem["kind"], path: string, problem = ""): WorkspaceItem {
   return { kind, path, name: path, detail: "", problem };
@@ -248,6 +248,44 @@ describe("the run form", () => {
     expect(reconcile(form, items)).toEqual({ ...form, robot: "bot.yaml", field: "", input: "" });
     const kept = { ...emptyForm(), robot: "broken.yaml", field: "field.yaml" };
     expect(reconcile(kept, items)).toEqual(kept); // a pick that's there stays, even a broken one
+  });
+});
+
+describe("a renamed routine's saved runs", () => {
+  const OLD = { routine: "robot::rightSide", name: "Right side" };
+  const NOW = { routine: "robot::rightFar", name: "Right far" };
+  const run = (name: string, patch: Partial<RunConfiguration>): RunConfiguration => ({ name, robot: "r.yaml", program: "pros/bot", ...patch });
+
+  it("are those of its project that start it by a name it had, each given the like of it", () => {
+    const runs = [
+      run("by its function", { routine: "robot::rightSide" }),
+      run("by that alone", { routine: "rightSide" }),
+      run("as it's listed", { routine: "Right side" }),
+      run("by the environment", { env: { FBLIB_AUTON: "Right side", FBLIB_MCL: "off" }, program: "./pros/bot/" }),
+      run("by both", { routine: "Right side", env: { FBLIB_AUTON: "Right side" } }),
+      run("another project's", { routine: "Right side", program: "pros/other" }),
+      run("another routine", { routine: "Left side", env: { FBLIB_AUTON: "Left side" } }),
+      run("renamed already", { routine: "Right far", env: { FBLIB_AUTON: "Right far" } }),
+      run("no program", { program: undefined, env: { FBLIB_AUTON: "Right side" } }),
+    ];
+    expect(runsToRename(runs, "pros/bot", [OLD], NOW)).toEqual([
+      { name: "by its function", routine: "robot::rightFar", auton: null },
+      { name: "by that alone", routine: "rightFar", auton: null },
+      { name: "as it's listed", routine: "Right far", auton: null },
+      { name: "by the environment", routine: null, auton: "Right far" },
+      { name: "by both", routine: "Right far", auton: "Right far" },
+    ]);
+    expect(runsToRename(runs, "pros/bot", [], NOW)).toEqual([]);
+  });
+
+  it("are told by every name it has had, but the one it has", () => {
+    const first = { routine: "robot::right", name: "Right" };
+    const runs = [run("a", { env: { FBLIB_AUTON: "Right" } }), run("b", { env: { FBLIB_AUTON: "Right side" } })];
+    const found = (was: (typeof OLD)[], now: typeof OLD) => runsToRename(runs, "pros/bot", was, now).map((r) => [r.name, r.auton]);
+    expect(found([first, OLD], NOW)).toEqual([["a", "Right far"], ["b", "Right far"]]); // prettier-ignore
+    expect(found([OLD, first], OLD)).toEqual([["a", "Right side"]]); // (renamed back: b is right as it is)
+    // its function kept its name: a run that starts it by that needs nothing
+    expect(runsToRename([run("c", { routine: "robot::rightSide" })], "pros/bot", [OLD], { ...OLD, name: "Right far" })).toEqual([]);
   });
 });
 

@@ -3,7 +3,7 @@
 
 import type { CpuForm } from "./cpu";
 import { cpuForm, cpuOf, NO_CPU } from "./cpu";
-import type { ProgramSetting, RunSpec, WorkspaceItem } from "./protocol";
+import type { ProgramSetting, RenamedRun, RunConfiguration, RunSpec, WorkspaceItem } from "./protocol";
 import { isRunFile } from "./runfiles";
 import { formatStart } from "./startpose";
 
@@ -367,6 +367,24 @@ export function routineRenamed(form: RunForm, project: string, was: RoutineNames
   const routine = form.routine === was.routine ? now.routine : form.routine === was.name ? now.name : form.routine;
   const env = envValue(form.env, "FBLIB_AUTON") === was.name ? withEnv(form.env, "FBLIB_AUTON", now.name) : form.env;
   return routine === form.routine && env === form.env ? form : { ...form, routine, env };
+}
+
+/** The saved runs of `project` that start a routine by a name it had before (`was`, its latest
+ * last), each with what to write in place of it. (A project's own path, however it's written.) */
+export function runsToRename(runs: readonly RunConfiguration[], project: string, was: readonly RoutineNames[], now: RoutineNames): RenamedRun[] {
+  const plain = (path: string) => path.replaceAll("\\", "/").replace(/^\.\//, "").replace(/\/+$/, "") || ".";
+  const base = (name: string) => name.split("::").at(-1)!; // (a run finds a routine by its function's name alone too)
+  const renamed = (name: string | null | undefined): string | null => {
+    if (!name || [now.name, now.routine, base(now.routine)].includes(name)) return null;
+    const had = [...was].reverse().find((old) => [old.name, old.routine, base(old.routine)].includes(name));
+    if (!had) return null;
+    return name === had.name ? now.name : name === had.routine ? now.routine : base(now.routine);
+  };
+  return runs.flatMap((run) => {
+    if (!run.program || plain(run.program) !== plain(project)) return [];
+    const [routine, auton] = [renamed(run.routine), renamed(run.env?.FBLIB_AUTON)];
+    return routine || auton ? [{ name: run.name, routine, auton }] : [];
+  });
 }
 
 /** A program's settings under their headings, in the order it said them (those with no

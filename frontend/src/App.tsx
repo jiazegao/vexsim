@@ -626,6 +626,8 @@ export function App() {
                   onDirty={editors.markUnsaved}
                   onRenamed={editors.renameRoute}
                   onRoutineSaved={runForm.routineSaved}
+                  savedRuns={configurations}
+                  onRenameInRuns={ws.renameInRuns}
                   onSaved={() => info && scan(info, false)}
                   onWatch={watchRoute}
                   onOpen={editors.routeCreated}
