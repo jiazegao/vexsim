@@ -663,6 +663,30 @@ def _save(path: Path, text: str) -> None:
         file.write(text)
 
 
+def _keep(args, config, session, result, field, text, field_text) -> None:
+    """What was found, kept in the session as the app keeps its own (``app/calhardware.py``): its
+    card opens with it. A session that can't be written is the app's loss alone."""
+    from vexsim.app.calhardware import keep
+    from vexsim.cli.common import named_here
+
+    named = {key: path and named_here(path) for key, path in (
+        ("robot_name", args.robot), ("field_name", args.field), ("profile_name", args.profile),
+        ("localization_log_name", args.localization_log),
+    )}  # fmt: skip
+    params = {"robot": args.robot, "room_c": args.room_c, "tape": bool(args.tape), **named}
+    try:
+        keep(config, session, result, field, params, text, field_text)
+    except OSError as exc:
+        print(f"(not kept in the session, for the app: {exc})")
+        return
+    folder = named_here(session.folder)
+    if Path(folder).is_absolute():
+        shows = "the app shows it once it's opened on a folder that has the session"
+    else:
+        shows = "the app shows it: Calibrate, Session, The hardware tests"
+    print(f"kept in {folder}/report ({shows})")
+
+
 def command(args):
     import datetime
     import json
@@ -678,16 +702,19 @@ def command(args):
 
     try:
         config = load_robot(args.robot)
+        original = _text(args.robot)
         session = Session.open(args.session)
         check_session(config, session)
         profile = (
             json.loads(Path(args.profile).read_text(encoding="utf8")) if args.profile else None
         )
         localization = RobotLog.read(args.localization_log) if args.localization_log else None
+        field = load_field(args.field) if args.field else None
+        field_text = _text(args.field) if args.field else None
         result, _ = identify(
             config,
             session,
-            field=load_field(args.field) if args.field else None,
+            field=field,
             tape=load_yaml_file(args.tape) if args.tape else None,
             profile=profile,
             localization=localization,
@@ -700,7 +727,6 @@ def command(args):
         if result["missing"]:
             print("Still open", ", ".join(result["missing"]))
         when = datetime.date.today().isoformat()
-        original = _text(args.robot)
         writes = changes(config, result["tests"])
         fitted = original
         if writes:
@@ -712,7 +738,7 @@ def command(args):
             folder.mkdir(parents=True, exist_ok=False)
             if args.tape:
                 size = [round(v, 3) for v in result["tests"]["T10"]["size_in"]]
-                text = _text(args.field) if args.field else "version: 1\n"
+                text = field_text or "version: 1\n"
                 _save(folder / "field.yaml", apply(text, [Change("set", "size_in", size)]))
                 load_field(folder / "field.yaml")
             (folder / "hardware.json").write_text(
@@ -720,6 +746,7 @@ def command(args):
             )
             _save(folder / "robot.yaml", fitted)
             print(f"wrote {folder} (hardware.json, and robot.yaml with what was found)")
+        _keep(args, config, session, result, field, original, field_text)
         if not any(result["tests"].values()):
             print("error: the session's logs tell none of the tests anything")
             return EXIT_INVALID

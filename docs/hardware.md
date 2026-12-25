@@ -50,7 +50,7 @@ vexsim calibration hardware ROBOT.yaml SESSION --field FIELD.yaml --room-c 22 --
 ```
 
 - The session's last device check must have passed, as for `vexsim calibrate`: swapped sensors or a motor wired backward would be fitted as if they were right.
-- It prints what each test found and, for one it can't tell, why. `--apply` writes that into the robot's file, its comments kept, with a line naming the session. Only what was measured is written, and only what the file doesn't say already (for the heat, the IMU and the distance sensors, to within half of what it can be known to). `--out NEW_FOLDER` writes `hardware.json` and `robot.yaml`, a copy of the robot's file with the same changes, whether or not they're applied.
+- It prints what each test found and, for one it can't tell, why. `--apply` writes that into the robot's file, its comments kept, with a line naming the session. Only what was measured is written, and only what the file doesn't say already (for the heat, the IMU and the distance sensors, to within half of what it can be known to). `--out NEW_FOLDER` writes `hardware.json` and `robot.yaml`, a copy of the robot's file with the same changes, whether or not they're applied. The session keeps the fit too, in its `report/`: the app's card opens with it.
 - It exits with 1 if the session can't be used or tells none of the tests anything.
 - The drive and geometry fit is `vexsim calibrate`. Neither needs the other first.
 - *In the app:* the *Calibrate* page's *Session* tab fits them in step 6. It says each test by its number and in words, and *Apply* opens the robot's config with the changes written in. It keeps `hardware.json` in the session's `report/`.

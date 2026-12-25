@@ -529,6 +529,39 @@ def test_a_survey_in_another_encoding_isnt_lost_nor_is_one_kept_before(client, w
     assert file.with_name("tape.yaml.bak2").read_text(encoding="utf-8") == "x_in: [2, \n"
 
 
+def test_a_fit_at_a_terminal_is_kept_for_the_app(client, workspace, made, monkeypatch, capsys):
+    """The command kept nothing in the session, so the card opened on the fit before it, or on
+    none."""
+    shutil.copytree(made / "parked", workspace / PARKED)
+    monkeypatch.chdir(workspace)
+    args = ["calibration", "hardware", ROBOT, PARKED, "--field", FIELD, "--room-c", "22"]
+    assert hardware(client, PARKED)["report"] is None
+    assert main([*args, "--tape", f"{PARKED}/tape.yaml"]) == 0
+    said = capsys.readouterr().out
+    assert f"kept in {PARKED}/report (the app shows it: Calibrate, Session, The hardware" in said
+    theirs = hardware(client, PARKED)["report"]
+    assert theirs["fitted"] and theirs["robot_file"] == ROBOT and theirs["field_file"] == FIELD
+    kept = (workspace / PARKED / "report" / "hardware.json").read_text(encoding="utf-8")
+    # as the app's own, to the last value
+    job = fit(client, PARKED, tape=True, room_c=22)
+    assert job["state"] == "succeeded", job["error"]
+    assert hardware(client, PARKED)["report"] == theirs
+    assert (workspace / PARKED / "report" / "hardware.json").read_text(encoding="utf-8") == kept
+
+    # a session outside this folder keeps it too, and one that can't be written does no harm
+    monkeypatch.chdir(workspace / "examples")
+    args = ["calibration", "hardware", str(workspace / ROBOT), str(workspace / PARKED)]
+    assert main([*args, "--tape", str(workspace / PARKED / "tape.yaml")]) == 0
+    assert "the app shows it once it's opened on a folder that has the session" in (
+        capsys.readouterr().out
+    )
+    shutil.rmtree(workspace / PARKED / "report")
+    (workspace / PARKED / "report").write_text("not a folder", encoding="utf-8")
+    assert main([*args, "--tape", str(workspace / PARKED / "tape.yaml")]) == 0
+    said = capsys.readouterr().out
+    assert "(not kept in the session, for the app: " in said and "add --apply" in said
+
+
 def test_a_tape_log_left_out_of_the_fit_takes_its_place_with_it(client, workspace, made, capsys):
     """Unticking *Use* on one of the 13 stopped the whole survey, and the way out offered was to
     throw its measured place away."""

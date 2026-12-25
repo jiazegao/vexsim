@@ -1,9 +1,10 @@
 """The hardware tests in the app: the Calibrate page's card for a session's optional tests, over
 ``vexsim calibration hardware`` (``vexsim.calibration.hardware``, docs/hardware.md).
 
-    the fit            ``hardware_job``: the session's tests fitted, kept in its report/
-                       (hardware.json, as the command's ``--out`` writes it, to download;
-                       hardware_report.json, what the page shows and Apply writes)
+    the fit            ``hardware_job``: the session's tests fitted, and ``keep``, which the
+                       command calls too: kept in its report/ (hardware.json, as the command's
+                       ``--out`` writes it, to download; hardware_report.json, what the page
+                       shows and Apply writes)
     the taped field    ``save_survey`` and ``read_survey``: the survey the page's form fills in,
                        in the session's tape.yaml (what the command's ``--tape`` takes)
     what it can take   ``hardware_state``: whether the session can be fitted, its Tape survey
@@ -97,16 +98,7 @@ def hardware_job(params: dict, report: Report) -> dict:
     except SessionError as exc:
         raise ValueError(str(exc)) from None
 
-    shown = report_data(config, session, result, field, params)
-    shown["config_digest"] = digest(text)
-    if field_text is not None:  # (as it was read: one edited meanwhile isn't what was fitted)
-        shown["field_digest"] = digest(field_text)
-    folder = session.folder / "report"
-    folder.mkdir(parents=True, exist_ok=True)
-    (folder / KEPT).write_text(
-        json.dumps(result, allow_nan=False, indent=2) + "\n", encoding="utf-8"
-    )
-    (folder / SHOWN).write_text(json.dumps(finite(shown), indent=1) + "\n", encoding="utf-8")
+    shown = keep(config, session, result, field, params, text, field_text)
     for test in shown["tests"]:
         report(f"{test['test']}: {_told(test)}" + (f": {test['note']}" if test["note"] else ""))
     return {
@@ -114,6 +106,27 @@ def hardware_job(params: dict, report: Report) -> dict:
         "changes": len(shown["changes"]),
         "found": [t["test"] for t in shown["tests"] if t["found"]],
     }
+
+
+def keep(
+    config: RobotConfig, session: Session, result: dict, field, params: dict, text: str,
+    field_text: str | None,
+) -> dict:  # fmt: skip
+    """What the tests found (``hardware.identify``'s), kept in the session's report/ for the page,
+    as it shows it (``report_data``). ``text`` and ``field_text``: the configs' files as they were
+    read: one edited meanwhile isn't what was fitted. ``vexsim calibration hardware`` keeps its
+    own so."""
+    shown = report_data(config, session, result, field, params)
+    shown["config_digest"] = digest(text)
+    if field_text is not None:
+        shown["field_digest"] = digest(field_text)
+    folder = session.folder / "report"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / KEPT).write_text(
+        json.dumps(result, allow_nan=False, indent=2) + "\n", encoding="utf-8"
+    )
+    (folder / SHOWN).write_text(json.dumps(finite(shown), indent=1) + "\n", encoding="utf-8")
+    return shown
 
 
 def _told(test: dict) -> str:
