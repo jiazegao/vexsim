@@ -503,14 +503,15 @@ def test_tolerances_are_finite_for_every_value(fit_six_bar):
 
 GAME_FIELD = FIELDS / "v5rc_override.yaml"  # the routine's: it scores on the goals
 ROUTINE = "L_5P"  # left5pin(), as the selector lists it
-# About one run of L_5P in fourteen, real or simulated, goes the other way round one of the
-# routine's turns and ends 5 or 6 degrees off. Among the check's default three simulated runs one
+# About three runs of L_5P in eight, real or simulated, go the other way round one of the
+# routine's turns and end 5 or 6 degrees off. Among the check's default three simulated runs one
 # such run can fail a 2 degree mark on its own (two of eight fits within a few parts in 10^4 of
 # this session's did), and so can a real one (seed 13 does on Linux). So the check simulates
-# seeds 0 to 11, and the team's heading mark is 4 degrees; the real robot's two runs are seeds
-# the check doesn't simulate. The default config still fails, through the run.
+# seeds 0 to 11, and the team's heading mark is 4 degrees; the real robot's runs are seeds the
+# check doesn't simulate: four, as the averages of two runs and of twelve could be 4 degrees
+# apart by luck alone. The default config still fails, through the run.
 CHECK_SEEDS = 12
-REAL_SEEDS = (12, 13)
+REAL_SEEDS = (12, 13, 14, 15)
 
 
 def run_routine(real, project: Path, seed: int, card: Path, in_cache) -> tuple[float, float, float]:
@@ -561,7 +562,7 @@ def test_six_bar_l_5p_passes_with_the_calibrated_config_and_fails_with_the_defau
     team = tmp_path / "team"  # the team's workspace, with its pass marks
     (team / ".vexsim").mkdir(parents=True)
     (team / ".vexsim" / "calibration.yaml").write_text(
-        "# L_5P ends against a goal, but now and then goes the other way round a turn and ends\n"
+        "# L_5P ends against a goal, but some runs go the other way round a turn and end\n"
         "# 5 degrees off: our heading mark is 4\n"
         "max_distance_in: 2\nmax_heading_deg: 4\n"
     )
@@ -575,7 +576,7 @@ def test_six_bar_l_5p_passes_with_the_calibrated_config_and_fails_with_the_defau
     calibrated.write_text(text, encoding="utf-8")
     field = load_field(GAME_FIELD)
     logs, ends = [], []
-    for seed in REAL_SEEDS:  # two runs of the real robot
+    for seed in REAL_SEEDS:  # the real robot's runs
         card = team / f"card_{seed}"
         end = run_routine(six_bar.real, project, seed, card, in_cache)
         (log,) = card.glob("vexsim_*_l_5p.csv")

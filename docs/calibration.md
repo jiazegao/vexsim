@@ -389,18 +389,18 @@ The tests (`tests/test_calibration_sessions.py`, `pytest -m session`; CI runs th
 
 | | 1239E's six-bar (`1239e_six_bar_cad.yaml`: a tracking wheel, 6 distance sensors) | `full_omni_6m` (two tracking wheels) | truth |
 |---|---|---|---|
-| wheel diameter | 2.6992 in left, 2.6988 in right | 3.2082 in | 2.70, 3.21 in |
+| wheel diameter | 2.6983 in left, 2.6986 in right | 3.2082 in | 2.70, 3.21 in |
 | IMU scale error | −0.01821 | 0.00398 | −0.0182, 0.0040 |
 | voltage cap | 1 | 1 | 1 |
-| longitudinal, lateral, rolling | 0.751, 0.250, 0.130 | 0.750, 0.250, 0.130 | 0.75, 0.25, 0.13 |
+| longitudinal, lateral, rolling | 0.750, 0.250, 0.130 | 0.750, 0.250, 0.130 | 0.75, 0.25, 0.13 |
 | tracking wheels | 2.7404 in; y −0.112 in | 2.0444 in; y −1.759 in; x −3.323 ± 0.26 in (not pinned down: one distance sensor) | as built: 2.7404; −0.112; and 2.0444; −1.759; −3.321 |
-| distance noise, range | 0.32%, 2300 mm | 0.31%, 2290 mm | 0.3%, 2300 mm |
-| glancing misses | 90% past 45° and 1500 mm | 79% ± 13% (not pinned down: one sensor meets few) past 45° and 1500 mm | 90%, 45°, 1500 mm |
-| confidence per m, per degree | 8.004, 0.250 | 8.006, 0.250 | 8, 0.25 |
-| each distance sensor's scale, delay | within 0.0005; 8 to 11 ms | −0.0009; 6 ms | 0; 10 ms |
-| held-out run (motor speed; IMU rate) | 2.41 rpm (noise 2.58); 0.45 deg/s (0.51) | 3.00 rpm (3.05); 0.52 deg/s (0.46) | |
+| distance noise, range | 0.32%, 2300 mm | 0.31%, 2300 mm | 0.3%, 2300 mm |
+| glancing misses | 89% past 45° and 1500 mm | 80% ± 12% (not pinned down: one sensor meets few) past 45° and 1500 mm | 90%, 45°, 1500 mm |
+| confidence per m, per degree | 8.006, 0.250 | 8.006, 0.250 | 8, 0.25 |
+| each distance sensor's scale, delay | within 0.0007; 8 to 11 ms | 0.0003 (by the push lane); 6 ms | 0; 10 ms |
+| held-out run (motor speed; IMU rate) | 2.41 rpm (noise 2.58); 0.44 deg/s (0.51) | 3.00 rpm (3.05); 0.52 deg/s (0.46) | |
 
-The motors (121 rpm, 0.15 A, 0.3, kp 2) and the battery (0.1 Ω) come back as vexsim's own, as they should, so `--apply` leaves them; the six-bar's free spin fits its 11 W drive motors, and its two 5.5 W ones keep vexsim's values. The six-bar's center travels up to 6.7 in from its starting spot in each sweep. The sweeps' fit finds that to about 0.1 in, and the median absolute relative error near square is 0.2 to 0.3% on each of the six ports. With other friction, the balance point elsewhere, or the robot put down half an inch and a degree off, a sensor's scale comes back within 0.004 and its delay within 6 ms. The [example report](img/guide/report_example.md) lists each sensor's scale and latency. A six-bar whose motor 7 runs backward and whose left and right distance sensors (ports 3 and 5) are swapped stops at the device check, and the error names both.
+The motors (121 rpm, 0.15 A, 0.3, kp 2) and the battery (0.1 Ω) come back as vexsim's own, as they should, so `--apply` leaves them; the six-bar's free spin fits its 11 W drive motors, and its two 5.5 W ones keep vexsim's values. The six-bar's center travels up to 6.7 in from its starting spot in each sweep. The sweeps' fit finds that to about 0.2 in, and the median absolute relative error near square is 0.2 to 0.3% on each of the six ports. With other friction, the balance point elsewhere, or the robot put down half an inch and a degree off, a sensor's scale comes back within 0.004 and its delay within 6 ms. The [example report](img/guide/report_example.md) lists each sensor's scale and latency. A six-bar whose motor 7 runs backward and whose left and right distance sensors (ports 3 and 5) are swapped stops at the device check, and the error names both.
 
 ## The autonomous check
 The last test of a session is the team's own autonomous: does the calibrated simulator drive it as the real robot does? The competition program, with vexsim's logger in it (`vexsim logger add`, or *Add vexsim's logger* on the app's *Autonomous check* tab; and `vexsim_log::start` in `autonomous()`), runs a routine on the real robot with a card in. Then:
@@ -438,7 +438,7 @@ The command also keeps the check with the app's checks, in the current folder's 
 
 | | the end, from the simulated | through the run (RMS) | at 2 in and 4 degrees |
 |---|---|---|---|
-| calibrated (the session's `--apply`) | 0.04 in, +0.0 degrees (both runs) | 1.72 in and 1.00 in | passes |
-| vexsim's default config | 0.34 in, +0.6 degrees (both runs) | 2.52 in; 2.34 in | fails |
+| calibrated (the session's `--apply`) | 0.16 in, −2.5 degrees; 0.23 in, +1.7 degrees | 1.55 in; 1.34 in | passes |
+| vexsim's default config | 0.36 in, −3.1 degrees; 0.47 in, +1.1 degrees | 2.34 in; 2.34 in | fails |
 
-The calibrated simulation ends where the real robot did, and follows it through the run within the 2 in mark on average. The uncalibrated one ends near it too: the routine backs into a goal at its end, and FBLib's MCL corrects the position. But it gets there differently, 2.3 to 2.5 in from the real one through the run, parting from it in the open-loop pivot that opens the routine (its wheels, their grip and the motors' cap aren't the real ones), so it fails. The team's marks, 2 in and 4 degrees, are in its `.vexsim/calibration.yaml`: about one run of L_5P in fourteen, real or simulated, goes the other way round one of its turns and ends 5 or 6 degrees off, which can fail a 2 degree mark on its own. For the same reason it's checked against 12 seeds, not the default 3.
+The calibrated simulation ends where the real robot did, and follows it through the run within the 2 in mark on average. The uncalibrated one ends near it too: the routine backs into a goal at its end, and FBLib's MCL corrects the position. But it gets there differently, 2.3 in from the real one through the run, parting from it in the open-loop pivot that opens the routine (its wheels, their grip and the motors' cap aren't the real ones), so it fails. The team's marks, 2 in and 4 degrees, are in its `.vexsim/calibration.yaml`: about three runs of L_5P in eight, real or simulated, go the other way round one of its turns and end 5 or 6 degrees off (18 of 48 seeds), which can fail a 2 degree mark on its own. It was one in fourteen while a voltage cap left the 5.5 W motors out. For the same reason it's checked against 12 seeds, not the default 3.
