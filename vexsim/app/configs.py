@@ -28,7 +28,7 @@ from yaml.nodes import MappingNode, Node, ScalarNode, SequenceNode
 from vexsim.bench.scenario import Scenario
 from vexsim.config.field import FieldConfig
 from vexsim.config.issues import ConfigIssue
-from vexsim.config.robot import RobotConfig
+from vexsim.config.robot import RULES, RobotConfig
 
 ConfigKind = Literal["robot", "field", "scenario"]
 Path_ = list[str | int]  # "drivetrain.wheels[2].pos_in" as ["drivetrain", "wheels", 2, "pos_in"]
@@ -335,6 +335,9 @@ def _scenario_files(data: Mapping, folder: Path, workspace: Path | None) -> _Sce
     loads is checked against what the scenario asks of it."""
     from vexsim.config.loader import validate_field, validate_robot
 
+    rules = data.get("rules")
+    if rules not in RULES:  # none, or misspelled: the scenario's to put right, not the robot's
+        rules = None
     inside = None if workspace is None else workspace.resolve()
     found = _ScenarioFiles()
     issues = found.issues
@@ -356,7 +359,7 @@ def _scenario_files(data: Mapping, folder: Path, workspace: Path | None) -> _Sce
             continue
         if inside is not None:
             found.paths[key] = Path(os.path.relpath(path, inside)).as_posix()
-        report = validate(path, rules=data.get("rules")) if key == "robot" else validate(path)
+        report = validate(path, rules=rules) if key == "robot" else validate(path)
         if errors := report.errors:
             where = f"{errors[0].location}: " if errors[0].location else ""
             more = f" (and {len(errors) - 1} more)" if len(errors) > 1 else ""

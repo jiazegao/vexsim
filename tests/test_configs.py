@@ -274,6 +274,25 @@ def test_a_scenario_s_robot_and_field_are_found_as_bench_finds_them(tmp_path):
     assert check_text(text.replace("bot.yaml", "gone.yaml"), "scenario").issues == []
 
 
+def test_a_scenario_s_misspelled_rules_are_its_own_mistake_alone(tmp_path):
+    """`rules: overide` was blamed on the robot's file too, which has nothing wrong with it. The
+    robot is still judged by rules that are some."""
+    (tmp_path / "bot.yaml").write_text(ROBOT, encoding="utf-8")
+    text = "name: Drive\nrobot: bot.yaml\nrules: {}\ntask: {{type: drive, distance_in: 24}}\n"
+
+    def places(rules: str) -> list[str]:
+        checked = check_text(text.format(rules), "scenario", tmp_path, tmp_path)
+        return [i.location for i in checked.issues if i.severity == "error"]
+
+    assert places("override") == []
+    assert places("overide") == ["rules"]
+    assert places("[override]") == ["rules"]
+    over = ROBOT.replace("motors: [1", "motors: [11, 12, 13, 14, 15, 16, 17, 18, 1")
+    assert over != ROBOT
+    (tmp_path / "bot.yaml").write_text(over, encoding="utf-8")
+    assert places("override") == ["robot"]
+
+
 def _scenario_workspace(tmp_path: Path) -> Path:
     """A workspace with the example robot, its empty field and the S-curve scenario."""
     import shutil
