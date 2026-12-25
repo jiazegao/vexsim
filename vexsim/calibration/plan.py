@@ -1032,7 +1032,8 @@ def _run(jobs: list, workers: int | None, simulate=simulate) -> list[Trial]:
 
 def _plan_push(config: RobotConfig, fmap: FieldMap) -> TestPlan:
     """The longest lane (PUSH_LENGTHS_IN) that fits, and its two tape lines: where the
-    robot's front edge starts and where it's pushed to."""
+    robot's front edge starts and where it's pushed to. The second is measured from the first:
+    the wheels' size comes from how far apart they are, whatever size the field is."""
     best = None
     for length in PUSH_LENGTHS_IN:
         points = lane(config, length)
@@ -1054,32 +1055,37 @@ def _plan_push(config: RobotConfig, fmap: FieldMap) -> TestPlan:
         middle = np.array([x, y]) + along * ahead
         ends = (middle + across * (y0 - 2), middle + across * (y1 + 2))
         spot.marks.append((tuple(ends[0]), tuple(ends[1]), f"{name} line"))
-        if heading % 90 == 0:  # measured along the lane's left edge, clear of the robot's
+        if name == "end":  # measured along the lane's left edge, clear of the robot's
+            from_start = middle + across * (y1 + 1)
+            spot.place.append(
+                f"Tape the end line across the lane {length:g} in past the start line: measure it "
+                "from that line, as the wheels' size goes by it."
+            )
+            spot.measures.append(
+                (tuple(from_start - along * length), tuple(from_start), f"{length:g} in")
+            )
+        elif heading % 90 == 0:
             axis = 0 if abs(along[0]) > 0.5 else 1
             wall, gap, measure = _wall_gap(fmap, middle + across * (y1 + 1), axis)
-            spot.place.append(
-                f"Tape the {name} line across the lane {_in(gap)} from {WALLS[wall]}."
-            )
+            spot.place.append(f"Tape the start line across the lane {_in(gap)} from {WALLS[wall]}.")
             spot.measures.append(measure)
-            if name == "start":  # how far its side is, where the start line is, what to do
-                spot.short = [
-                    spot.short[2 - axis],
-                    f"start line {_in(gap)} from the {wall} wall",
-                    f"front edge on it; push {length:g} in",
-                ]
+            spot.short = [  # how far its side is, where the start line is, what to do
+                spot.short[2 - axis],
+                f"start line {_in(gap)} from the {wall} wall",
+                f"front edge on it; push {length:g} in",
+            ]
         else:
             (wx, gx, mx), (wy, gy, my) = (_wall_gap(fmap, middle, axis) for axis in (0, 1))
             spot.place.append(
-                f"Tape the {name} line across the lane, its middle {_in(gx)} from {WALLS[wx]} "
+                f"Tape the start line across the lane, its middle {_in(gx)} from {WALLS[wx]} "
                 f"and {_in(gy)} from {WALLS[wy]}."
             )
             spot.measures += [mx, my]
-            if name == "start":
-                spot.short = [
-                    spot.short[0],
-                    f"start line middle {_in(gx)} from {wx}, {_in(gy)} from {wy}",
-                    f"front edge on it; push {length:g} in",
-                ]
+            spot.short = [
+                spot.short[0],
+                f"start line middle {_in(gx)} from {wx}, {_in(gy)} from {wy}",
+                f"front edge on it; push {length:g} in",
+            ]
     spot.place.append(
         f"Its front edge starts on the start line; push it {length:g} in, to the end line."
     )

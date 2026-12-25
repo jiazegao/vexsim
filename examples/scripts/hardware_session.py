@@ -206,6 +206,23 @@ def collect(folder):
         sensor.publish(ms * 1000)
         rows.append([ms, heading, sensor.value if sensor.value is not None else math.nan])
     save("sweep_1", ["imu10_deg", "d13_mm"], rows, spot="0 0 0", imu_age_ms=4)
+
+    # The push, 96 in along its lane and back: the sweep alone can't tell a sensor that reads
+    # long from a field that's larger than its config says.
+    for way in (1, -1):
+        r = Robot(real)
+        sensor = SensorSuite(r, World().rng, noise="ideal", field=load_field(FIELD)).device(13)
+        rows = []
+        for ms in range(0, 10000, 2):
+            gone = 48 * (1 - math.cos(math.pi * min(ms / 9000, 1)))
+            r.place((way * (gone - 48) * 0.0254, 0, 0))
+            if ms % 10 == 0:
+                sensor.sample(ms * 1000)
+                turned = way * gone / (2 * math.pi) * 36000  # its 2 in tracking wheel
+            sensor.publish(ms * 1000)
+            rows.append([ms, turned, sensor.value if sensor.value is not None else math.nan])
+        direction = "forward" if way > 0 else "back"
+        save("push", ["r11_cdeg", "d13_mm"], rows, length_in=96, direction=direction)
     session.save()
     return config, session
 

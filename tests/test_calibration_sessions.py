@@ -332,12 +332,14 @@ def test_the_sweeps_need_no_drive_to_say_where_the_robot_was(way, six_bar_progra
         }
     )
     seed = list(WAYS).index(way)
-    tests = ["sweep_1", "sweep_2"]
+    tests = ["push", "sweep_1", "sweep_2"]
     sd, _ = record(six_bar_program, tmp_path, config, real, field, tests=tests, seed=seed, put=put)
-    session = tmp_path / "session"
-    assert main(["calibration", "collect", str(session), "--from", str(sd)]) == 0
-    sweeps = [run for test in tests for run in Session.open(session).logs(test)]
-    found, step = session_fit.fit_distance(config, field, sweeps)
+    folder = tmp_path / "session"
+    assert main(["calibration", "collect", str(folder), "--from", str(sd)]) == 0
+    session = Session.open(folder)
+    sweeps = [run for test in tests[1:] for run in session.logs(test)]
+    pushes = session.logs("push")  # (which says the field is the size its config says)
+    found, step = session_fit.fit_distance(config, field, sweeps, pushes=pushes)
     assert not step.warnings
     for port, (scale, late) in BEAMS.items():
         value, delay = step.value(f"sensors.{port}.scale"), step.value(f"sensors.{port}.latency_ms")

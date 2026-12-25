@@ -565,7 +565,7 @@ def test_the_distance_fits_find_the_noise_range_misses_and_confidence():
     kept = {k: getattr(r, k)[gap] for k in ("time_ms", "reading", "confidence", "true_mm")}
     some = Readings(1, **kept, angle=r.angle[gap], new=r.new[gap], sweep=r.sweep[gap])
     reach, known, _ = fits._range([some], spec)
-    assert 2150 < reach < 2550 and known == pytest.approx(400 / math.sqrt(12), abs=5)
+    assert 2150 < reach < 2550 and known == pytest.approx(400 / math.sqrt(12), rel=0.15)
     glancing = fits._glancing([r], reach)
     assert glancing["miss"] == pytest.approx(0.9, abs=0.05)
     assert glancing["deg"] == pytest.approx(45.0, abs=2.5)
@@ -573,6 +573,35 @@ def test_the_distance_fits_find_the_noise_range_misses_and_confidence():
     confidence = fits._confidence([r])
     assert confidence["sensor.distance.confidence_per_m"][0] == pytest.approx(8.0, rel=0.05)
     assert confidence["sensor.distance.confidence_per_deg"][0] == pytest.approx(0.25, rel=0.05)
+
+
+@pytest.mark.parametrize(
+    ("back", "furthest", "said"),
+    [
+        (lambda mm: mm < 2500, 2100.0, "at least"),  # every beam the sweeps sent came back
+        (lambda mm: np.clip((2600 - mm) / 600, 0, 1), 2600.0, "no one range"),
+        (lambda mm: np.where(mm < 2000, 1.0, 0.5), 2600.0, "no one range"),
+    ],
+)
+def test_a_range_the_sweeps_cant_tell_isnt_certain(back, furthest, said):
+    """It was certain to 25 mm whatever the beams did: written as the furthest that came back
+    where all of them did, and as a place where they'd stop where they faded out."""
+    for seed in range(3):
+        rng = np.random.default_rng(seed)
+        true = rng.uniform(200, furthest, 1500)
+        none = np.zeros(1500, dtype=int)
+        r = Readings(
+            port=1,
+            time_ms=np.arange(1500) * 33.0,
+            reading=np.where(rng.random(1500) < back(true), true, np.nan),
+            confidence=np.full(1500, 63.0),
+            true_mm=true,
+            angle=np.zeros(1500),
+            new=np.ones(1500, dtype=bool),
+            sweep=none,
+        )
+        _, known, how = fits._range([r], sensor_spec("distance"))
+        assert known > fits.TOLERANCE_OF["sensor.distance.max_range_mm"] and said in how, how
 
 
 def test_a_miss_logged_in_several_rows_is_one_miss():
@@ -826,10 +855,38 @@ def made_sweep(
     return log, np.column_stack([x, y])[rows]
 
 
-def swept(config, made, field=EMPTY):
-    """The distance step of a session with these sweeps."""
+def swept(config, made, field=EMPTY, pushes=()):
+    """The distance step of a session with these sweeps, and these pushes."""
     runs = [(types.SimpleNamespace(file=f"sweep_{k}.csv"), log) for k, (log, _) in enumerate(made)]
-    return fits.fit_distance(config, field, runs)[1]
+    return fits.fit_distance(config, field, runs, pushes=[(None, log) for log in pushes])[1]
+
+
+def made_push(config, *, beams=None, field=EMPTY, back=False, tracking=True, seed=0):
+    """The push as the calibration program logs it: 96 in along a lane that starts 24 in from
+    the -x wall, or back, and a sensor facing along it reading the walls."""
+    rng = np.random.default_rng(seed)
+    ms = np.arange(10_000, dtype=float)
+    gone = 48.0 * (1 - np.cos(np.pi * np.clip((ms - 1000) / 8000, 0, 1)))  # in, by a hand
+    x = 24.0 - field.size_in[0] / 2 + (96.0 - gone if back else gone)
+    rows = np.arange(0, len(ms), 10)
+    way = -1 if back else 1
+    columns = {"time_ms": ms[rows]}
+    for port in (p for ports in fits.drive_ports(config).values() for p in ports):
+        columns[f"m{port}_deg"] = way * gone[rows] / (2.7 * math.pi) * 360 * 1.02
+    for sensor in config.sensors:
+        if sensor.type == "rotation" and tracking:
+            columns[f"r{sensor.port}_cdeg"] = np.round(way * gone[rows] / (2.75 * math.pi) * 36000)
+        if sensor.type != "distance":
+            continue
+        scale, delay = (beams or {}).get(sensor.port, (0.0, 10))
+        taken = np.arange(int(rng.integers(0, 33)), len(ms) - delay, 33)
+        still = np.zeros(len(taken))
+        mm = 25.4 * sweep_fit.ranges_in(field, sensor, x[taken], still, still)
+        read = np.round(mm * (1 + scale) * (1 + rng.normal(0.0, 0.003, len(taken))))
+        read[mm > 2300] = np.nan
+        last = np.searchsorted(taken + delay, ms[rows], side="right") - 1
+        columns[f"d{sensor.port}_mm"] = np.where(last >= 0, read[np.maximum(last, 0)], np.nan)
+    return RobotLog(columns, info={"length_in": "96.0", "direction": "back" if back else "forward"})
 
 
 HIDDEN = {
@@ -1003,15 +1060,67 @@ def test_a_robot_that_wasnt_on_its_spot_is_named():
 
 
 def test_a_biased_sensor_is_flagged_and_its_scale_not_written():
-    made = [
-        made_sweep(SIX_BAR, spot, beams={**HIDDEN, 4: (0.12, 19)}, seed=k)
-        for k, spot in enumerate(SPOTS)
-    ]
-    step = swept(SIX_BAR, made)
+    beams = {**HIDDEN, 4: (0.12, 19)}
+    made = [made_sweep(SIX_BAR, spot, beams=beams, seed=k) for k, spot in enumerate(SPOTS)]
+    step = swept(SIX_BAR, made, pushes=[made_push(SIX_BAR, beams=beams)])
     assert any("port 4 reads 12% off" in w for w in step.warnings), step.warnings
     assert not step.value("sensors.4.scale").pinned
     others = [w for w in step.warnings if "port 4" not in w]
     assert not others and step.value("sensors.2.scale").pinned
+
+
+@pytest.mark.parametrize("size", [144.0, 143.0, 140.4])
+def test_a_field_that_isnt_the_size_its_config_says_is_measured(size):
+    """Turning on the spot, sensors that all read 2.5% short see just what they'd see on a field
+    2.5% smaller, and 1239E's field is, by its config's 144 in. Every scale came out that far
+    off, and certain. The push tells: its lane was taped."""
+    real = EMPTY.model_copy(update={"size_in": (size, size)})
+    out = (144.0 - size) / 2  # the student measures each spot from the two walls it's nearer
+    made = [
+        made_sweep(SIX_BAR, spot, beams=HIDDEN, field=real, seed=k, put=(*put, 0.0))
+        for k, (spot, put) in enumerate(zip(SPOTS, ((out, -out), (-out, -out)), strict=True))
+    ]
+    pushes = [made_push(SIX_BAR, beams=HIDDEN, field=real, back=back) for back in (False, True)]
+    step = swept(SIX_BAR, made, pushes=pushes)
+    for port, (scale, _) in HIDDEN.items():
+        found = step.value(f"sensors.{port}.scale")
+        assert found.pinned and found.after == pytest.approx(scale, abs=found.tolerance), port
+    said = [w for w in step.warnings if "the field is about" in w]
+    assert len(said) == (0 if size == 144.0 else 1)
+    if said:
+        across = float(said[0].split("about ")[1].split(" in")[0])
+        assert across == pytest.approx(size, abs=0.3)
+        # the sweeps alone can't tell, and say so
+        alone = swept(SIX_BAR, made)
+        assert not any(alone.value(f"sensors.{port}.scale").pinned for port in HIDDEN)
+        assert any("the sweeps can't tell which" in w for w in alone.warnings)
+
+
+def test_the_push_lane_tells_the_scale_of_a_sensor_that_faces_along_it():
+    pushes = [(None, made_push(SIX_BAR, beams=HIDDEN, back=back)) for back in (False, True)]
+    found, lane = fits.lane_scales(SIX_BAR, pushes, HIDDEN)
+    assert set(found) == {2, 21}  # ahead and behind
+    for port, (scale, known) in found.items():
+        assert scale == pytest.approx(HIDDEN[port][0], abs=0.0015) and known < 0.001
+    assert lane == pytest.approx(fits.LANE_IN / 96)
+    # by the drive's own wheels, which creep unevenly, less well
+    pushes = [(None, made_push(SIX_BAR, beams=HIDDEN, tracking=False))]
+    assert fits.lane_scales(SIX_BAR, pushes, HIDDEN)[1] > 1.5 * lane
+
+
+@pytest.mark.parametrize("odd", ["silent", "stuck", "short"])
+def test_a_sensor_or_a_sweep_that_says_nothing_doesnt_stop_the_fit(odd):
+    """A sensor with no new reading in one sweep stopped it all with a NumPy error."""
+    made = [made_sweep(SIX_BAR, spot, beams=HIDDEN, seed=k) for k, spot in enumerate(SPOTS)]
+    log, _ = made[0]
+    if odd == "short":
+        made[0] = RobotLog({k: v[:5] for k, v in log.columns.items()}, info=log.info), None
+    else:
+        log.columns["d4_mm"][:] = np.nan if odd == "silent" else 500.0
+    step = swept(SIX_BAR, made)
+    for port in (2, 3, 5, 21):
+        found = step.value(f"sensors.{port}.scale")
+        assert found.after == pytest.approx(HIDDEN[port][0], abs=0.004), port
 
 
 def test_a_sweep_with_next_to_no_readings_leaves_the_sensors_as_they_are():

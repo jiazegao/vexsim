@@ -539,6 +539,32 @@ def test_both_commands_split_an_imus_scale_by_the_same_rule(tmp_path, cw, ccw, s
     assert set(report["imu_by_condition"]) == {"10.cw.cold", "10.ccw.cold"}
 
 
+def test_an_imus_scale_that_isnt_known_well_isnt_written(tmp_path):
+    """Turns that didn't repeat to 0.05%: ``calibrate`` leaves each way open, and ``hardware``
+    wrote them, and read the sweeps by them."""
+    logs = [log for by in (-0.002, 0.002) for log in turns(10, -0.012 + by, 0.0015 + by)]
+    config, session = checked(tmp_path, *logs)
+    report, robot = hardware.identify(config, session)
+    assert report["tests"]["T7"] == {} and robot == config
+    _, _, step = session_fit.fit_imu(config, [], session.logs("imu_turns"))
+    assert not any(v.pinned for v in step.values)
+
+
+def test_what_the_file_says_already_isnt_written_again():
+    """A value goes into the file to six digits, and was compared with all of its own."""
+    config = load_robot(EXAMPLE_ROBOT)
+    found = {
+        "T2": {"battery.internal_resistance_ohm": 0.16012345678},
+        "T6": {"motor_5_5w.natural_free_rpm": 265.12345678},
+    }
+    writes = hardware.changes(config, found)
+    assert len(writes) == 2
+    data = config.model_dump(mode="json", exclude_unset=True)
+    for write in writes:
+        write.into(data)
+    assert hardware.changes(load_robot(data), found) == []
+
+
 def test_what_nobody_measured_stays_unsaid(tmp_path):
     """The six-bar's distance sensors have no scale or offset in its file, so a preset that
     draws each device's error draws theirs. The fitted robot said 0 for each: measured, and

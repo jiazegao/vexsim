@@ -256,20 +256,24 @@ class _Problem:
                 if mm is not None:
                     use = new_readings(mm) & (mm > 0) & (mm < 9999)
                     reading = mm[use] / 25.4 - sensor.offset_in  # (what's known of its bias)
-                    self.fresh.append((j, m, came[use], reading))
+                    if len(reading):  # (one that's stuck, or not plugged in, says nothing)
+                        self.fresh.append((j, m, came[use], reading))
 
     def path(self, u: np.ndarray, j: int) -> tuple[np.ndarray, ...]:
         return self.paths[j].at(u[self.first[j] : self.first[j] + self.paths[j].size])
 
     def compare(self, u: np.ndarray) -> list[_Rows]:
         at = [self.path(u, j) for j in range(len(self.sweeps))]
-        return [self._compare(u, at[j], j, m, came, r) for j, m, came, r in self.fresh]
+        rows = [self._compare(u, at[j], j, m, came, r) for j, m, came, r in self.fresh]
+        return [r for r in rows if r is not None]
 
-    def _compare(self, u, at, j: int, m: int, came: np.ndarray, reading: np.ndarray) -> _Rows:
+    def _compare(self, u, at, j: int, m: int, came: np.ndarray, reading: np.ndarray):
         path, a, b = self.paths[j], self.first[j], self.beams[m]
         x, y, h, gx, gy = at
         when = came + self.sweeps[j].imu_age_ms - u[b + DELAY]  # by the IMU readings' clock
         there = (when >= path.t[0]) & (when <= path.t[-1])
+        if not there.any():
+            return None
         when, reading = when[there], reading[there]
 
         def then(values: np.ndarray) -> np.ndarray:
@@ -330,13 +334,13 @@ def locate(
     readings to tell are left out). ``field``: as the sweeps ran on it, clear of game pieces."""
     p = _Problem(config, field, sweeps, belief)
     u, rows = p.start.copy(), p.compare(p.start)
-    if sum(len(r.off) for r in rows) < FEWEST:
-        return [_turn(p, u, j) for j in range(len(sweeps))], {}
     belief_normal = p.believed.T @ p.believed
     delays = [b + DELAY for b in p.beams]
     told = [b + k for b in p.beams for k in (GAIN, DELAY)]
     settled = np.tile([1e-5, 0.02], len(p.beams))  # a step this small changes nothing
     for round_ in range(rounds):
+        if sum(len(r.off) for r in rows) < FEWEST:  # nothing to go by
+            return [_turn(p, p.start, j) for j in range(len(sweeps))], {}
         off, slope = (np.concatenate([getattr(r, k) for r in rows]) for k in ("off", "slope"))
         noise = max(NOISE, 1.4826 * float(np.median(np.abs(off))))
         weight = _weights(off, noise, strict=round_ > 3)

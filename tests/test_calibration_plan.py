@@ -319,6 +319,9 @@ def test_a_tape_measure_is_enough_to_put_the_robot_on_its_spot(plan):
         for a, b, label in spot.measures:
             inches = float(label.removesuffix(" in"))
             assert math.dist(a, b) == pytest.approx(inches, abs=0.051)
+            if test.key == "push" and (a, b, label) == spot.measures[-1]:
+                assert label == f"{test.length_in:g} in"  # the end line, from the start line:
+                continue  # the wheels' size goes by it, and mustn't by the field's
             assert any(abs(abs(v) - FIELD.size_in[0] / 2) < 1e-9 for v in a)  # from a wall
             if test.key != "push":  # to the robot's side (the push lane's are its tape lines)
                 bx, by = moved([b], (0, 0, 0))[0] - spot.pose[:2]
@@ -329,7 +332,7 @@ def test_a_tape_measure_is_enough_to_put_the_robot_on_its_spot(plan):
         numbers = [float(n) for line in spot.short for n in re.findall(r"([\d.]+) in", line)]
         measured = [float(m[2].removesuffix(" in")) for m in spot.measures]
         if test.key == "push":  # its side, then where the start line goes, and how far
-            assert numbers == [measured[1], measured[2], test.length_in]
+            assert numbers == measured[1:] and measured[-1] == test.length_in
         else:
             assert numbers == measured
 

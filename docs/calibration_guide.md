@@ -204,7 +204,7 @@ It prints the robot as vexsim builds it, then any problems. There must be no err
 ### 3.7 Check the field's config against your field
 The plan puts each test between the field's elements where the field's config says they are. Check them on your field:
 1. **Name the walls.** vexsim calls them the -x, +x, -y and +y walls, as your code's coordinates do: the +x wall is the one your code's x grows toward. 1239E's routines on the left side start at (57, 6.75) facing the +x wall. Put a strip of tape on each wall with its name. The plan's maps draw the field with the -y wall at the bottom and the +x wall on the right.
-2. **Its size.** Measure inside the walls, from one wall's inside face to the opposite one's, at two or three places each way. Real fields come out under 144 in: 1239E's is 140.4 in, as the game's field in vexsim has it. Put the average into the field's `size_in`.
+2. **Its size.** Measure inside the walls, from one wall's inside face to the opposite one's, at two or three places each way. Real fields come out under 144 in: 1239E's is 140.4 in, as the game's field in vexsim has it. Put the average into the field's `size_in`. An inch off here is an inch off everywhere: in the spots, and in what the distance sensors should read. (The fit compares it with the push lane, and says if the two don't agree.)
 3. **The elements.** Measure a few elements' centers from the walls: the center goal, two of the others. Each should be within about an inch of the config's. (`pos_in` is from the field's center: its x is the distance from the -x wall less half the field's size.) Move any that aren't, in the field's config.
 
 You edit the field's config as you do the robot's: in the app, right-click it under *Fields* and choose *Edit*. *New…* beside *Fields* makes one of your own, from an empty field or a copy of one of vexsim's: change the copy, not vexsim's.
@@ -231,7 +231,7 @@ It ends by listing the tests and where each one goes:
    Its back 16 in from the -x wall (left on the map).
    Its right side 65 in from the -y wall (bottom of the map).
    Tape the start line across the lane 31.7 in from the -x wall (left on the map).
-   Tape the end line across the lane 16.3 in from the +x wall (right on the map).
+   Tape the end line across the lane 96 in past the start line: measure it from that line, as the wheels' size goes by it.
    Its front edge starts on the start line; push it 96 in, to the end line.
    Room to spare: 15.9 in.
 
@@ -377,7 +377,7 @@ Lining it up well matters: a robot left 2° off its line reads as an IMU 0.06% o
 
 ### 5.5 Push, each way
 Measures how far the wheels really roll in a turn: their real size.
-1. Tape the lane from map 5, before you start: the start line and the end line across the lane, each at the distance the map gives from its wall, square to the wall (a tile seam helps).
+1. Tape the lane from map 5, before you start. The start line goes across it at the distance the map gives from its wall, square to the wall (a tile seam helps). The end line goes 96 in past the start line: **measure it from the start line**, not from the wall, as closely as you can. The wheels' size and the distance sensors' scale both go by it.
 2. Put the robot on the lane as the map and the screen say: facing the +x wall, its right side 65 in from the -y wall, its front edge on the start line. Press A.
 
    ![Push lane (map 5): the robot on the lane, its front edge on the start line](img/guide/screen_push_lane.png)
@@ -593,6 +593,7 @@ What to look for:
 | The held-out run *DOESN'T match* | That run isn't like the others, or the robot does something vexsim doesn't model. | Look at `held_out.png`: where do they part? A bumped run: leave it out (`use: false`, [section 6.1](#61-collect-the-logs)) and fit again. Something rubbing, a loose wheel: fix the robot and run the driving tests again. If the turns are what differ, measure the [center of gravity](#34-the-center-of-gravity-10-minutes), correct the config, and fit again: no need to run the tests again. |
 | A value isn't pinned down | The logs can't tell it well enough. | Nothing: `--apply` leaves it as it is. A sideways tracking wheel's place often isn't on a robot with few distance sensors: go by a ruler. |
 | A sensor reads more than 8% off near square, or *looks to be 1.2 in away* or *turned 5 degrees* from where the config has it | It isn't where the config says, or faces another way. Its scale and delay aren't written. | [Measure the sensor's position and direction](#35-the-sensors), correct the config, and fit again: no need to run the tests again. |
+| *By the push lane the field is about 140.5 in across, and its config says 144* | The field isn't the size its config says, or the lane's lines weren't 96 in apart. | [Measure the field](#37-check-the-fields-config-against-your-field) between its walls. If it's what the report says, correct its `size_in` and fit again: no need to run the tests again. If it's what the config says, the lane was off, and so are the wheels' sizes: tape it again, and push again. |
 | A sweep *looks to have begun 2.1 in from its spot* | The robot wasn't put where the map says, or the field isn't the size its config says. | Check the walls' names and [the field's size](#37-check-the-fields-config-against-your-field). If the robot was off its spot, run that sweep again. |
 | A wheel's size more than 3% from what it's sold as | Most likely the gear ratio or the wheel size in the config. | Check them. |
 
@@ -823,7 +824,7 @@ Print this section for the session (select it in your browser and print the sele
 **At the field, before the first test**
 - [ ] The elements in place, every game piece off the field
 - [ ] Each wall labelled: -x, +x, -y, +y
-- [ ] The push lane taped from map 5: the start line ____ in from the ____ wall, the end line ____ in from the ____ wall
+- [ ] The push lane taped from map 5: the start line ____ in from the ____ wall, the end line ____ in past the start line
 - [ ] A straight tape line for the IMU turns
 - [ ] A charged battery in (80% or more), a second one charged
 - [ ] The controller connected; the brain's status line says *SD card*

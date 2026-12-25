@@ -323,11 +323,12 @@ def imu_scales(config, logs):
         if scale is None:
             continue
         ways = [f"scale_error_{side}" for side in ("cw", "ccw")]
+        within = sf.TOLERANCE_OF["scale_error"]
         if scale.split:
-            result[port] = {
-                f"scale_error_{side}": round(v, 6) for side, (v, _) in scale.ways.items()
-            }
-        elif scale.sd <= sf.TOLERANCE_OF["scale_error"]:
+            known = {side: v for side, (v, sd) in scale.ways.items() if sd <= within}
+            if known:
+                result[port] = {f"scale_error_{side}": round(v, 6) for side, v in known.items()}
+        elif scale.sd <= within:
             shared = round(scale.value, 6)
             own = [w for w in ways if getattr(sensor, w) is not None]  # (they had, and agree now)
             result[port] = {"scale_error": shared, **dict.fromkeys(own, shared)}
@@ -339,11 +340,13 @@ def imu_scales(config, logs):
     return result, detail
 
 
-def distance(config, field, sweeps):
+def distance(config, field, sweeps, pushes=(), surveyed=False):
     """Use the same per-port fit and confidence limits as a full calibration session: what the
-    sweeps pin down, and what they say isn't where it should be."""
+    sweeps pin down, and what they say isn't where it should be. The push checks the field's
+    size, unless it was ``surveyed``."""
     result = defaultdict(dict)
     swept = sf.follow_sweeps(config, field, sweeps)
+    sf.check_field(config, field, swept, pushes, surveyed=surveyed)
     for v in sf.beam_values(config, swept):
         if v.pinned:
             _, port, name = v.key.split(".")
@@ -506,7 +509,8 @@ def identify(
     sweeps = [(r, g) for r, g in runs if r.test.startswith("sweep")]
     report["T8"] = {}
     if field is not None and sweeps:
-        report["T8"], misplaced = distance(measured, field, sweeps)
+        pushes = [(r, g) for r, g in runs if r.test == "push"]
+        report["T8"], misplaced = distance(measured, field, sweeps, pushes, bool(survey))
         if misplaced:
             notes["T8"] = "; ".join(misplaced)
     elif sweeps:
@@ -562,8 +566,8 @@ def changes(config, tests) -> list[Found]:
             word = isinstance(value, str)  # (what 0 V does: the motors')
             before = getattr(params.motor, key.rpartition(".")[2]) if word else params.value(key)
             within = HEAT_KNOWN * abs(value) if test == "T3" else 0.0
-            if _differs(before, value, within):
-                tidy = float(f"{value:.6g}") if isinstance(value, float) else value
+            tidy = float(f"{value:.6g}") if isinstance(value, float) else value
+            if _differs(before, tidy, within):
                 out.append(Found(f'overrides["{key}"]', tidy, path=("overrides", key)))
     surveyed = tests.get("T10", {}).get("sensors", {})
     for i, sensor in enumerate(config.sensors):
