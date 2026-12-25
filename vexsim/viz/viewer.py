@@ -259,9 +259,7 @@ class LiveSource:
             robot_name=cfg.name or "robot",
             footprint=cfg.body.size_in,
             true_pose=Pose.from_si(robot.pose),
-            est_pose=(
-                sim.estimated_pose if sim.localizer_ready or sim.reported_pose is not None else None
-            ),
+            est_pose=sim.estimate,
             speed_in_s=m_to_in(math.hypot(u, v)),
             battery_v=robot.power.bus_voltage,
             battery_soc=robot.power.battery.soc,
@@ -354,14 +352,14 @@ class ReplaySource:
         log = self.log
         i = int(np.searchsorted(log["time_s"], self._t, side="right")) - 1
         i = max(0, min(i, len(log) - 1))
-        est = Pose(log["est_x_in"][i], log["est_y_in"][i], log["est_heading_deg"][i])
+        est = [log[c][i] for c in ("est_x_in", "est_y_in", "est_heading_deg")]
         return Snapshot(
             time=float(log["time_s"][i]),
             phase=log.phase[i] + " (replay)",
             robot_name=self.config.name or "robot",
             footprint=self.config.body.size_in,
             true_pose=Pose(log["x_in"][i], log["y_in"][i], log["heading_deg"][i]),
-            est_pose=None if math.isnan(est.x) else est,
+            est_pose=Pose(*est) if all(map(math.isfinite, est)) else None,
             speed_in_s=float(log["speed_in_s"][i]),
             battery_v=float(log["battery_v"][i]),
             battery_soc=float(log["battery_soc"][i]),

@@ -462,6 +462,8 @@ def telemetry_path(root: Path, run_id: str) -> Path:
 def telemetry_columns(path: Path, points: int = PLOT_POINTS) -> dict:
     """A telemetry log as columns for plots: at most ``points`` rows, every column, the
     pose error (in, deg) when there's an estimate, and where each phase begins."""
+    import numpy as np
+
     from vexsim.runtime.recorder import Log
 
     log = Log.read(path)
@@ -469,7 +471,8 @@ def telemetry_columns(path: Path, points: int = PLOT_POINTS) -> dict:
     rows = slice(None, None, stride)
     columns = {c: _column(log[c][rows]) for c in log.columns}
     dx, dy = log["x_in"] - log["est_x_in"], log["y_in"] - log["est_y_in"]
-    turn = (log["heading_deg"] - log["est_heading_deg"] + 180.0) % 360.0 - 180.0
+    with np.errstate(invalid="ignore"):  # (an older log's infinite heading: no number)
+        turn = (log["heading_deg"] - log["est_heading_deg"] + 180.0) % 360.0 - 180.0
     columns["error_in"] = _column(((dx**2 + dy**2) ** 0.5)[rows])
     columns["error_deg"] = _column(abs(turn)[rows])
     phases, last = [], None
@@ -519,7 +522,7 @@ def replay_of(
                 "t": round(float(log["time_s"][i]), 3),
                 "phase": log.phase[i],
                 "pose": [round(x, 3), round(y, 3), round(heading, 2)],
-                "estimate": None if any(math.isnan(v) for v in est) else [round(v, 3) for v in est],
+                "estimate": [round(v, 3) for v in est] if all(map(math.isfinite, est)) else None,
                 "speed_in_s": round(float(log["speed_in_s"][i]), 2),
                 "battery": [round(float(log["battery_v"][i]), 2), float(log["battery_soc"][i])],
                 "wheels": [

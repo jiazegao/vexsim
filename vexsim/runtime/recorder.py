@@ -74,7 +74,7 @@ class Recorder:
     def capture(self, _world=None) -> None:
         sim, robot = self.sim, self.sim.robot
         true = Pose.from_si(robot.pose)
-        est = sim.estimated_pose if sim.localizer_ready or sim.reported_pose else None
+        est = sim.estimate
         u, v, w = robot.body_velocity
         row = [
             round(sim.world.time, 3),

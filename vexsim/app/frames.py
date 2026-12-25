@@ -220,9 +220,7 @@ def frame_of(sim, *, state: str, speed: float | None, rate: float) -> dict[str, 
             ]
         )
     u, v, _ = robot.body_velocity
-    estimated = None
-    if sim.localizer_ready or sim.reported_pose is not None:
-        estimated = _pose(sim.estimated_pose)
+    estimate = sim.estimate
     distance, imu, gps = {}, {}, {}
     for port, device in sim.sensors.devices.items():
         value = device.value
@@ -256,7 +254,7 @@ def frame_of(sim, *, state: str, speed: float | None, rate: float) -> dict[str, 
         "speed": speed,
         "rate": _r(rate, 2),
         "pose": _pose(Pose.from_si(robot.pose)),
-        "estimate": estimated,
+        "estimate": None if estimate is None else _pose(estimate),
         "speed_in_s": _r(m_to_in(math.hypot(u, v)), 2),
         "battery": [_r(robot.power.bus_voltage, 2), _r(robot.power.battery.soc, 3)],
         "wheels": wheels,

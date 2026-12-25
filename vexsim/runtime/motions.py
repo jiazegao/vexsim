@@ -335,9 +335,8 @@ class MotionLog:
             seconds = (now - past[0]) / 1e6
             speed = m_to_in(math.hypot(x - past[1], y - past[2])) / seconds
             yaw = abs(math.degrees(heading - past[3])) / seconds
-        estimate = sim.estimated_pose if sim.localizer_ready or sim.reported_pose else None
         return Moment(
-            sim.world.time, Pose.from_si((x, y, heading)), estimate, speed, yaw,
+            sim.world.time, Pose.from_si((x, y, heading)), sim.estimate, speed, yaw,
             perimeter_gap_in(sim) if gap else None,
         )  # fmt: skip
 

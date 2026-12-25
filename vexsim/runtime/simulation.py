@@ -481,6 +481,15 @@ class Simulation:
             return self.believed_start
         return self.localizer.pose
 
+    @property
+    def estimate(self) -> Pose | None:
+        """Where the robot's code thinks it is, to show and to measure: None before it has said,
+        and while what it says isn't a number (an IMU that isn't there reads infinity)."""
+        if not self.localizer_ready and self.reported_pose is None:
+            return None
+        pose = self.estimated_pose
+        return pose if all(map(math.isfinite, (pose.x, pose.y, pose.heading))) else None
+
     def reset_localizer(self, pose: Pose) -> None:
         if self.localizer is None:
             raise RuntimeError("this robot has no sensors a localizer can use")

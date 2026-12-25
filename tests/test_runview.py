@@ -4,6 +4,7 @@ motions; a run's length and its time limit; a telemetry log's plots with no robo
 the elements the code takes off the field, live and in its recording, and the distance sensors
 its localizer used; the battery's charge."""
 
+import gzip
 import shutil
 
 import pytest
@@ -23,12 +24,15 @@ def told_where(monkeypatch):
     monkeypatch.setenv("VEXSIM_CHILD_DUMP_S", "15")
 
 
-def run_to_the_end(workspace, spec: RunSpec, timeout: float = 60, **options) -> Recorder:
+def run_to_the_end(
+    workspace, spec: RunSpec, timeout: float = 60, executable: str | None = None, **options
+) -> Recorder:
     """Run ``spec`` as the app does (a session's worker, recorded), as fast as it goes, to its
-    end: what its session said. ``options``: the session's own (``Session``'s)."""
+    end: what its session said. ``executable``: its built program. ``options``: the session's
+    own (``Session``'s)."""
     heard = Recorder()
     session = Session("s-runview", spec, base=workspace, listener=heard, **options)
-    session.start()
+    session.start(executable)
     try:
         session.command({"cmd": "speed", "value": 0})
         ended = lambda: heard.of("recorded") or session.state == "error"  # noqa: E731
@@ -419,6 +423,44 @@ def test_the_page_is_told_which_distance_sensors_the_codes_localizer_used(tmp_pa
     # code that says nothing of it: its frames say nothing either
     still = run_to_the_end(workspace, RunSpec(robot="robot.yaml", program="still.py"))
     assert all("sensor_use" not in frame for frame in still.of("frame"))
+
+
+def test_a_run_whose_codes_pose_isnt_a_number_goes_on_and_is_recorded(tmp_path, build, capsys):
+    """A program run on a robot without the IMU it reads: its heading is infinite. The app's run
+    ended there, its process gone and nothing recorded, where ``vexsim run`` went on."""
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    shutil.copy(ROOT / "examples" / "robots" / "1239e_six_bar_cad.yaml", workspace / "robot.yaml")
+    project = ROOT / "examples" / "pros_projects" / "minimal_pros4"
+    spec = RunSpec(robot="robot.yaml", program=str(project))
+    program = str(build(project).executable)
+    heard = run_to_the_end(workspace, spec, executable=program, seconds=2.5)
+    [record] = [event["run"] for event in heard.of("recorded")]
+    assert (record["ended"], record["duration"]) == ("finished", 2.5)
+    assert record["pose_error"] is None  # (nothing to measure)
+    root = runs.runs_root(workspace)
+    assert [run.id for run in runs.list_runs(root)] == [record["id"]]
+    samples = runs.read_tape(root, record["id"])["samples"]
+    assert samples[-1]["t"] == 2.5 and samples[-1]["estimate"] is None
+    said = [line for line in runs.read_console(root, record["id"]) if "isn't a number" in line]
+    assert len(said) == 1 and "the code's own pose isn't a number (x " in said[0]
+
+    # a log of `vexsim run --record` from before has the infinity itself
+    from vexsim.config import load_field, load_robot
+    from vexsim.runtime.recorder import Log
+    from vexsim.viz.viewer import ReplaySource
+
+    with gzip.open(runs.telemetry_path(root, record["id"]), "rt", encoding="utf-8") as f:
+        lines = f.read().splitlines()
+    at = lines[0].split(",").index("est_x_in")
+    rows = [line.split(",") for line in lines]
+    old = [rows[0], *([*r[:at], "0.0000", "0.0000", "inf", *r[at + 3 :]] for r in rows[1:])]
+    log = tmp_path / "old.csv"
+    log.write_text("\n".join(",".join(row) for row in old) + "\n", encoding="utf-8")
+    robot = load_robot(workspace / "robot.yaml")
+    tape = runs.replay_of(log, robot, load_field(None), "robot.yaml")["tape"]
+    assert {sample["estimate"] is None for sample in tape["samples"]} == {True}
+    assert ReplaySource(robot, Log.read(log)).snapshot().est_pose is None
 
 
 def test_a_run_starts_on_a_battery_as_charged_as_asked(tmp_path, capsys):
