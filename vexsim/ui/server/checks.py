@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import functools
 from pathlib import Path
 
@@ -416,7 +417,8 @@ def _routine_checked(
         track = drive_geometry(robot_config)[0]
         sides = robot_config.drivetrain.type in ("differential", "hdrive")
         if sides and api is not None and api.drive_model:
-            cpp = drive_cpp(robot_config, characterize(robot_config))
+            with contextlib.suppress(ValueError):  # (a drive too weak to move its robot has none)
+                cpp = drive_cpp(robot_config, characterize(robot_config))
     return RouteCheck(
         issues=issues, route=data, functions=functions, more_functions=[], others=[],
         headers=[], libraries=["fblib"], preview=preview, track=track, drive=None,

@@ -98,6 +98,12 @@ def test_an_fblib_with_a_drive_model_is_given_the_robots(client, project):  # no
         rf"\.maxLateralAccel = {number}, \.driveModel = {{{fields}}},", given["drive_cpp"]
     ), given["drive_cpp"]
     assert check(None)["drive_cpp"] is None  # (no robot to work it out from)
+    # one too heavy for its drive has none either, and its routine opens all the same
+    robot = project.parent / "robot.yaml"
+    heavy = re.sub(r"mass_kg: [\d.]+", "mass_kg: 300", robot.read_text(encoding="utf-8"))
+    (project.parent / "heavy.yaml").write_text(heavy, encoding="utf-8")
+    opened = check("heavy.yaml")
+    assert opened["drive_cpp"] is None and opened["preview"] and opened["route"]["steps"]
 
 
 def test_a_routines_text_is_checked_and_patched_in_place(client, project):  # noqa: F811
