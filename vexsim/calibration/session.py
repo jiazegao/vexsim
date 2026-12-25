@@ -210,7 +210,8 @@ def add(
     say: Callable[[str], None] | None = None,
 ) -> Run | None:
     """Add one log to the session (its bytes as they'll be saved, under ``name``, or a name
-    like it if that's taken); None if it isn't one of the session's."""
+    like it if that's taken), or put it back where its run's is gone; None if it isn't one of
+    the session's."""
     say = say or (lambda text: None)
     info = log.info
     if info.get("program") != PROGRAM:
@@ -224,17 +225,9 @@ def add(
         return None
     if session.field_name is None:
         session.field_name = info.get("field")
-    target = session.runs_dir / name
-    stem, suffix = Path(name).stem, Path(name).suffix or ".csv"
-    n = 2
-    while target.exists():
-        target = session.runs_dir / f"{stem}.{n}{suffix}"
-        n += 1
-    session.runs_dir.mkdir(parents=True, exist_ok=True)
-    target.write_bytes(data)
     quality, use, warnings = check(log)
     run = Run(
-        file=target.name,
+        file=name,
         test=info.get("test", "?"),
         run=int(info.get("run", "1") or 1),
         name=info.get("name", ""),
@@ -244,8 +237,22 @@ def add(
         use=use,
         warnings=warnings,
     )
+    session.runs_dir.mkdir(parents=True, exist_ok=True)
+    for had in session.runs:
+        same = (had.test, had.run, had.started_ms) == (run.test, run.run, run.started_ms)
+        if same and not (session.runs_dir / had.file).is_file():
+            (session.runs_dir / had.file).write_bytes(data)
+            say(f"{had.file}: put back: {had.test}, run {had.run}")
+            return had
+    stem, suffix = Path(name).stem, Path(name).suffix or ".csv"
+    taken = {had.file for had in session.runs}
+    n = 2
+    while run.file in taken or (session.runs_dir / run.file).exists():
+        run.file = f"{stem}.{n}{suffix}"
+        n += 1
+    (session.runs_dir / run.file).write_bytes(data)
     session.runs.append(run)
-    say(f"{target.name}: {run.test}, run {run.run}: {quality}")
+    say(f"{run.file}: {run.test}, run {run.run}: {quality}")
     return run
 
 

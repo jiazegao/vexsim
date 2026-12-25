@@ -137,6 +137,33 @@ def test_a_log_of_the_same_name_is_kept_beside_the_first(tmp_path):
     assert {r.file for r in session.runs} == {"vexsim_0001_spin.csv", "vexsim_0001_spin.2.csv"}
 
 
+def test_a_log_thats_gone_is_put_back_by_collecting_it_again(tmp_path):
+    """It was added a second time under its old name, so the fits counted that run twice."""
+    logs = [
+        ("vexsim_0001_spin.csv", program_log("spin")),
+        ("vexsim_0002_arc.csv", program_log("arc", started=9)),
+    ]
+    sd = card(tmp_path / "card", logs)
+    session = Session.open(tmp_path / "session")
+    collect(session, sessions.card_logs(sd))
+    session.runs[0].use = False  # (left out by hand: it stays so)
+    session.save()
+    for run in session.runs:
+        (session.runs_dir / run.file).unlink()
+    said = []
+    again = Session.open(tmp_path / "session")
+    back = collect(again, sessions.card_logs(sd), say=said.append)
+    assert [r.file for r in back] == [r.file for r in again.runs] == [name for name, _ in logs]
+    assert said[0] == "vexsim_0001_spin.csv: put back: spin, run 1"
+    assert [r.use for r in Session.open(tmp_path / "session").runs] == [False, True]
+    assert [run.test for run, _ in again.logs()] == ["arc"]
+    # another run's log under the name of one that's gone isn't it
+    (again.runs_dir / "vexsim_0001_spin.csv").unlink()
+    later = card(tmp_path / "b", [("vexsim_0001_spin.csv", program_log("spin", run=2, started=5))])
+    (run,) = collect(again, sessions.card_logs(later))
+    assert run.file == "vexsim_0001_spin.2.csv" and len(again.runs) == 3
+
+
 @pytest.mark.parametrize(
     ("log", "quality"),
     [
