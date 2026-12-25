@@ -194,6 +194,89 @@ def test_an_older_fblibs_routines_are_listed_saying_what_they_need(client, proje
     assert [r["name"] for r in listed["routines"]] == ["robot::leftSide", "robot::spare"]
 
 
+OLD_ROUTE = """\
+version: 1
+name: Two pins
+library: fblib
+robot: ../../robot.yaml
+start: [57, 6.75, 90]
+functions: [include/robot/mechanisms.hpp]
+steps:
+  - {move_to_point: [35, 14], timeout: 2000, forwards: false, max_speed: 60}
+  - {wait: 300}
+"""
+
+
+def test_an_fblib_route_from_before_is_converted_into_a_routine(client, project):  # noqa: F811
+    """The maker's Convert…: what vexsim route convert would write, written nowhere; then
+    written, and the routine it made opens. The route's file stays."""
+    old = "proj/routes/two.yaml"
+    (project / "routes").mkdir(exist_ok=True)
+    (project / "routes" / "two.yaml").write_text(OLD_ROUTE)
+    before = saved(project)
+    check = client.get("/api/route", params={"path": old}).json()["check"]
+    assert check["convertible"] and check["route"] is None
+    planned = client.get("/api/routes/convert", params={"path": old})
+    assert planned.status_code == 200, planned.text
+    plan = planned.json()
+    assert (plan["path"], plan["routine"], plan["function"]) == (PATH, "Two pins", "twoPins")
+    assert (plan["file"]["path"], plan["file"]["state"]) == (AUTON_FILE, "changed")
+    assert '+FBLIB_AUTON("Two pins", twoPins);' in plan["file"]["diff"]
+    assert plan["notes"][-1].startswith("routes/two.yaml is left as it was")
+    assert (plan["robot"], plan["field"]) == ("robot.yaml", None)  # (what the route ran with)
+    assert saved(project) == before  # nothing's written yet
+    done = client.post("/api/routes/convert", json={"path": old})
+    assert done.status_code == 200 and done.json() == plan
+    text = saved(project)
+    call = "chassis.moveToPoint(35.0f, 14.0f, 2000, {.forwards = false, .maxSpeed = 60.0f});"
+    assert call in text
+    opened = client.get("/api/route", params={"path": PATH, "routine": "Two pins"}).json()
+    assert opened["check"]["route"]["routine"] == "robot::twoPins"
+    assert not opened["check"]["convertible"] and (project / "routes" / "two.yaml").is_file()
+    # again: the project has a routine of that name now
+    again = client.get("/api/routes/convert", params={"path": old})
+    assert again.status_code == 422 and "already has a" in again.json()["detail"]
+
+
+def test_what_cant_be_converted_says_why_and_writes_nothing(client, project):  # noqa: F811
+    """A route with a step that doesn't read, one of LemLib's, a file that isn't a route, and an
+    auton file that's read-only: each refused, by the workspace's names for the files."""
+    (project / "routes").mkdir(exist_ok=True)
+    texts = {
+        "bad": OLD_ROUTE + "  - {move_to_point: [1], timeout: 2000}\n",
+        "lemlib": OLD_ROUTE.replace("library: fblib\n", "").split("steps:")[0] + "steps: []\n",
+        "good": OLD_ROUTE,
+    }
+    for name, text in texts.items():
+        (project / "routes" / f"{name}.yaml").write_text(text)
+    before = saved(project)
+
+    def refused(path: str) -> str:
+        answers = [
+            client.get("/api/routes/convert", params={"path": path}),
+            client.post("/api/routes/convert", json={"path": path}),
+        ]
+        assert [a.status_code for a in answers] == [422, 422]
+        assert answers[0].json() == answers[1].json()
+        return answers[0].json()["detail"]
+
+    assert refused("proj/routes/bad.yaml").startswith(
+        "proj/routes/bad.yaml has errors: steps[2].move_to_point: must be [x, y]"
+    )
+    assert "proj/routes/lemlib.yaml" in refused("proj/routes/lemlib.yaml")
+    assert "isn't in a PROS project's routes/ folder" in refused("robot.yaml")
+    assert "outside the workspace" in refused("../two.yaml")
+    auton = project / AUTON_FILE
+    auton.chmod(0o444)
+    try:
+        locked = client.post("/api/routes/convert", json={"path": "proj/routes/good.yaml"})
+    finally:
+        auton.chmod(0o644)
+    assert locked.status_code == 422
+    assert locked.json()["detail"] == f"can't write {AUTON_FILE}: read-only. Nothing was changed"
+    assert saved(project) == before
+
+
 def test_an_fblib_route_from_before_is_listed_saying_to_convert_it(client, project):  # noqa: F811
     """A route that still says library: fblib is listed with its project's routines, as a
     route that doesn't read, which says to convert it; and in the run bar's list too."""

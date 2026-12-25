@@ -153,6 +153,7 @@ export interface DriftJob {
   right?: number;
   seconds?: number;
   lateral_mu?: number[];
+  rules?: "override" | "pinnacle" | null;
 }
 
 /** `vexsim odometry`; its result is an `Odometry`. */
@@ -163,6 +164,7 @@ export interface OdometryJob {
   noise?: "ideal" | "default" | "legacy" | "uncalibrated" | "calibrated" | "harsh" | "measured" | "spec" | null;
   seed?: number;
   gps_strip?: boolean;
+  rules?: "override" | "pinnacle" | null;
 }
 
 /** `vexsim mcl-stats`; its result is an `MclStats`, as the command's --json writes it. */
@@ -170,6 +172,8 @@ export interface MclStatsJob {
   kind: "mcl_stats";
   logs: string[];
   stack_face?: number;
+  truth?: string | null;
+  mcl_start_s?: number | null;
 }
 
 /** `vexsim bench`; its result is the id of a `BenchResult`. */
@@ -489,6 +493,7 @@ export interface RouteCheck {
   robot_path: string | null;
   field_path: string | null;
   api?: FblibApiInfo | null;
+  convertible?: boolean;
   own_library?: boolean;
 }
 
@@ -611,6 +616,22 @@ export interface RoutesExport {
   left_out: string[];
   notes: string[];
   library?: ExportedLibrary | null;
+}
+
+/** Write an FBLib route from before FBLib's routines were C++ into its project's auton file as a routine (`POST /api/routes/convert`); the route's file stays. */
+export interface ConvertRouteRequest {
+  path: string;
+}
+
+/** An FBLib route as a routine (`vexsim.app.autons.convert`): what converting it would write (`GET`), or wrote (`POST`). */
+export interface ConvertedRoute {
+  path: string;
+  routine: string;
+  function: string;
+  file: ExportedFile;
+  notes: string[];
+  robot?: string | null;
+  field?: string | null;
 }
 
 /** Why a run can't start (HTTP 422). */
@@ -1751,11 +1772,30 @@ export interface MclLogStats {
   lag_ms: number | null;
 }
 
-/** MCL logs scored with the MCL review's numbers (`vexsim mcl-stats --json`): pooled over every log, and each log's few. */
+/** One simulated log's used readings against the team's map (`--truth`): how many are more than 3 in off it, cast from the poses in the log, and from where the robot really was. */
+export interface MclTruth {
+  updates: number;
+  counted: number;
+  used_per_update: number | null;
+  off_pct: number | null;
+  truth_off_pct: number | null;
+}
+
+/** MCL logs scored with the MCL review's numbers (`vexsim mcl-stats --json`): pooled over every log, and each log's few; and one log's against the truth, where that was asked. */
 export interface MclStats {
   logs: number;
   pooled: MclPooled;
   each: MclLogStats[];
+  truth?: MclTruth | null;
+}
+
+/** When an MCL log's clock started on its run's telemetry (`GET /api/mclstart`), found by lining up the pose the robot's code had in each (`vexsim.mcltruth`); or why it can't be. */
+export interface MclStart {
+  log: string;
+  truth: string;
+  start_s: number | null;
+  apart_in: number | null;
+  why?: string | null;
 }
 
 /** A saved result of a benchmark, a sweep or a calibration (`GET /api/results/{kind}`). */

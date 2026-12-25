@@ -3,7 +3,7 @@ import { api } from "../api";
 import type { WorkspaceItem } from "../protocol";
 import type { Library } from "../route";
 import { LIBRARY_TITLE, newRoutePath } from "../route";
-import { routineKey } from "../routine";
+import { routineKey } from "../tabkey";
 
 /** "New route…": a name, the PROS project it's for (it goes in its routes/ folder), and the
  * robot and field it's drawn and run with. It starts where the run bar's start is, and opens

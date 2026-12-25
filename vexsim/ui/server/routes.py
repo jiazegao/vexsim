@@ -11,6 +11,8 @@ from fastapi.responses import JSONResponse, Response
 from vexsim.app import configs, yamledit
 from vexsim.app.runspec import RunError
 from vexsim.ui.protocol import (
+    ConvertedRoute,
+    ConvertRouteRequest,
     ExportedFile,
     ExportedLibrary,
     ExportedRoutine,
@@ -41,7 +43,8 @@ from vexsim.ui.server.state import UIServer
 
 
 def add_routes(app: FastAPI, server: UIServer) -> None:
-    """Endpoints: routes in the maker: opened, checked, patched, new, mirrored, exported. In a
+    """Endpoints: routes in the maker: opened, checked, patched, new, mirrored, exported, and
+    one from before FBLib's routines were C++ converted into one. In a
     project that holds FBLib, a route is a routine in its C++ (app/cppread.py), addressed by
     its file and its name, and edited in place (app/cppedit.py)."""
 
@@ -310,6 +313,48 @@ def add_routes(app: FastAPI, server: UIServer) -> None:
     def routes_export(request: RoutesExportRequest):
         """A project's routes written into it as routines: only the files that change."""
         return _routes_export(request.project, request.update_library, write=True)
+
+    def _convert(path: str, write: bool) -> ConvertedRoute | JSONResponse:
+        from vexsim.app.autons import convert
+
+        ws = server.workspace
+        file = None
+        try:
+            file = _route_file(path)
+            done = convert(file, write=False)
+            auton = ws.relative(done.project / done.file.path)
+            ws.path(auton)  # (one a link leads out of the folder with isn't written)
+            if write:
+                done = convert(file)
+        except (ValueError, OSError) as exc:  # ExportError is a ValueError
+            # (the command names the route's file as it's given it: here, as the workspace does)
+            detail = str(exc) if file is None else str(exc).replace(str(file), path)
+            return JSONResponse({"detail": detail}, status_code=422)
+        change = done.file
+
+        def listed(config: Path | None) -> str | None:
+            try:
+                return None if config is None else ws.relative(ws.path(ws.relative(config)))
+            except ValueError:  # (outside the folder: the run bar can't have it)
+                return None
+
+        return ConvertedRoute(
+            path=auton, routine=done.display, function=done.name, notes=done.notes,
+            file=ExportedFile(path=change.path, state=change.state, diff=change.diff()),
+            robot=listed(done.robot), field=listed(done.field_config),
+        )  # fmt: skip
+
+    @app.get("/api/routes/convert", responses={422: {}})
+    def plan_route_conversion(path: str):
+        """What converting an FBLib route into a routine of its project's auton file would
+        write (``ConvertedRoute``), written nowhere."""
+        return _convert(path, write=False)
+
+    @app.post("/api/routes/convert", responses={422: {}})
+    def convert_route(request: ConvertRouteRequest):
+        """An FBLib route written into its project's auton file as a routine, registered
+        under the route's name. The route's file stays."""
+        return _convert(request.path, write=True)
 
 
 def add_routines(app: FastAPI, server: UIServer) -> None:

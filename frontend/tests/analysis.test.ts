@@ -11,6 +11,7 @@ import {
   mclJsonName,
   mclSensorRows,
   mclSummary,
+  mclTruthRows,
   motorCsv,
   motorTitle,
   odometryCsv,
@@ -19,7 +20,9 @@ import {
   pyFixed,
   pyFloat,
   pyG,
+  runTelemetry,
   shown,
+  startNote,
 } from "../src/analysis";
 import type { Drift, MclStats, MotorCurves, Odometry } from "../src/protocol";
 import driftCsvText from "./fixtures/drift.csv?raw";
@@ -191,5 +194,30 @@ describe("the MCL logs tool", () => {
     expect(mclJsonName(["examples/logs/left40_simulated.1239e"])).toBe("left40_simulated-mcl-stats.json");
     expect(mclJsonName([".vexsim/runs/20261207-101500-ab12/sd/mcl_log1.1239e"])).toBe("mcl_log1-mcl-stats.json");
     expect(mclJsonName(["a.1239e", "b.1239e"])).toBe("mcl-stats.json");
+  });
+});
+
+describe("an MCL log against where its robot really was", () => {
+  const run = ".vexsim/runs/20261207-101500-ab12";
+
+  it("knows the telemetry of a run's own log, and of no other", () => {
+    expect(runTelemetry(`${run}/sd/mcl_log1.1239e`)).toBe(`${run}/telemetry.csv.gz`);
+    expect(runTelemetry("logs/mcl_log99.1239e")).toBeNull();
+  });
+
+  it("says how a start was found, or why it wasn't", () => {
+    expect(startNote({ log: "a", truth: "b", start_s: 2.09, apart_in: 0.0832, why: null })).toBe(
+      "Found: 2.090 s, where the pose the log has and the one the code reported in the telemetry are nearest (0.08 in apart, on average).",
+    );
+    expect(startNote({ log: "a", truth: "b", start_s: null, apart_in: null, why: "the robot moves too little in the MCL log to tell when its clock started" })).toBe(
+      "Not found: the robot moves too little in the MCL log to tell when its clock started. Type it, if you know it.",
+    );
+  });
+
+  it("gives the command's two numbers, where they were asked for", () => {
+    const pooled = { logs: 1, pooled: {} as MclStats["pooled"], each: [] };
+    expect(mclTruthRows(pooled)).toEqual([]);
+    const rows = mclTruthRows({ ...pooled, truth: { updates: 552, counted: 1036, used_per_update: 3.027, off_pct: 15.154440154440154, truth_off_pct: null } });
+    expect(rows.map((row) => [row.key, row.value])).toEqual([["off_pct", "15.15"], ["truth_off_pct", "-"], ["counted", "1036"]]);
   });
 });

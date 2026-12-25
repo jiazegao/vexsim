@@ -56,6 +56,7 @@ export function marksOf(planned: readonly Planned[], preview: Preview | null): s
  * the background: pan; double-click: the whole field. */
 export function RouteField(props: {
   preview: Preview | null;
+  empty?: string; // said where there's no preview (left out: that its robot or field doesn't read)
   start: LemPose | null;
   startFixed?: boolean; // drawn, not dragged (no handle): a function the routine calls first sets it
   steps: readonly RouteStepData[];
@@ -549,7 +550,7 @@ export function RouteField(props: {
       <canvas ref={canvas} tabIndex={0} aria-label="The route on its field: drag the start, and the selected step's target, heading or points" data-testid="route-canvas" />
       <div className="readout-tip" ref={readout} hidden aria-live="polite" data-testid="route-drag-readout" />
       {p.tool && <div className="hint">Click the field to add {p.tool === "ramsete" ? "a smooth path to" : p.tool === "move_through" || p.tool === "moveThrough" ? "a path to" : (p.toolTitle ?? p.tool).toLowerCase()} there (Esc: done)</div>}
-      {!p.preview && <div className="hint">The robot or field doesn't read: fix the route's robot and field</div>}
+      {!p.preview && <div className="hint">{p.empty ?? "The robot or field doesn't read: fix the route's robot and field"}</div>}
     </div>
   );
 }

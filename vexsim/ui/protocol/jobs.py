@@ -7,7 +7,7 @@ from typing import Annotated, Any, Literal, Union
 from pydantic import Field
 
 from vexsim.app.sweeps import Sweep
-from vexsim.config.robot import NoisePreset
+from vexsim.config.robot import NoisePreset, Rules
 from vexsim.ui.protocol.base import JobState, Workers, _Message
 
 
@@ -70,6 +70,7 @@ class DriftJob(_Message):
     lateral_mu: Annotated[
         list[Annotated[float, Field(gt=0, le=2)]], Field(min_length=1, max_length=3)
     ] = [0.4, 0.2, 0.1]
+    rules: Rules | None = None  # the motor budget the robot is held to (--rules); None: its own
 
 
 class OdometryJob(_Message):
@@ -81,6 +82,7 @@ class OdometryJob(_Message):
     noise: NoisePreset | None = None  # None: as configured
     seed: Annotated[int, Field(ge=0)] = 0
     gps_strip: bool = False  # the walls carry the code strip a GPS reads, as in Skills
+    rules: Rules | None = None  # the motor budget the robot is held to (--rules); None: its own
 
 
 class MclStatsJob(_Message):
@@ -92,6 +94,11 @@ class MclStatsJob(_Message):
     # where the team's map puts the wall stacks' face (in from the middle, the walls at 72): 68.0
     # for logs 99-110; 60 to 72, as the page's field takes it
     stack_face: Annotated[float, Field(ge=60, le=72)] = 67.4
+    # against where the robot really was: the run's telemetry (--truth), the workspace's or a
+    # recorded run's (.vexsim/runs/<id>/telemetry.csv.gz), for one log; and when the log's clock
+    # started on it (--mcl-start-s; None: found as ``GET /api/mclstart`` finds it)
+    truth: str | None = None
+    mcl_start_s: float | None = None
 
 
 class BenchJob(_Message):

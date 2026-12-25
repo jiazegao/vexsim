@@ -9,7 +9,7 @@ import type { ConfigRequest } from "../components/ConfigEditor";
 import type { RouteRequest } from "../components/RouteEditor";
 import type { MadeItem } from "../components/Sidebar";
 import type { ItemKind, WorkspaceItem } from "../protocol";
-import { routineKey } from "../routine";
+import { routineKey } from "../tabkey";
 import type { RunForm } from "../runform";
 import type { Workspace } from "./useWorkspace";
 

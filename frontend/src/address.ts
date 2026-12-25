@@ -11,7 +11,7 @@
 //
 // The Simulate page with nothing on show has no # at all.
 
-import { routineKey, splitKey } from "./routine";
+import { routineKey, splitKey } from "./tabkey";
 
 export const PAGE_NAMES = ["simulate", "sweeps", "bench", "calibrate", "analyze", "build", "guide"] as const;
 export type PageName = (typeof PAGE_NAMES)[number];

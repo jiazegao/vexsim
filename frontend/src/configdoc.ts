@@ -254,7 +254,4 @@ export function textChange(before: string, after: string): { from: number; to: n
   return { from: start, to: before.length - end, insert: after.slice(start, after.length - end) };
 }
 
-/** A config's file name, for its tab. */
-export function fileName(path: string): string {
-  return path.split("/").pop() || path;
-}
+export { fileName } from "./tabkey";

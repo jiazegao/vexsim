@@ -24,6 +24,7 @@ import type {
   ConfigFile,
   ConfigKind,
   ConfigPatched,
+  ConvertedRoute,
   EndFound,
   FieldExample,
   Folders,
@@ -33,6 +34,7 @@ import type {
   JobInfo,
   LogStart,
   MclLogTape,
+  MclStart,
   FblibRoutineMade,
   MirroredRoute,
   NewFieldRequest,
@@ -295,6 +297,8 @@ export const api = {
   mclLog: (log: string) => orProblem<MclLogTape>(`/api/mcllog?path=${encodeURIComponent(log)}`, { method: "GET" }),
   /** Where a log a run can follow starts (an MCL log, or a robot log with its code's pose), as
    * `vexsim run --follow` starts the robot; a RunProblem if a run can't follow it. */
+  /** When an MCL log's clock started on the telemetry `truth` of its run; or why that can't be told. */
+  mclStart: (log: string, truth: string) => request<MclStart>(`/api/mclstart?log=${encodeURIComponent(log)}&truth=${encodeURIComponent(truth)}`),
   logStart: (log: string) => orProblem<LogStart>(`/api/logstart?path=${encodeURIComponent(log)}`, { method: "GET" }),
   /** A robot log (vexsim's logger), to play on the field: its rays drawn from where `robot` mounts the sensors. */
   robotLog: (log: string, robot: string) =>
@@ -376,6 +380,9 @@ export const api = {
   /** What exporting a project's routes into it as routines would write; and writing it. */
   planExport: (project: string, updateLibrary = false) => request<RoutesExport>(`/api/routes/export?project=${encodeURIComponent(project)}${updateLibrary ? "&update_library=true" : ""}`),
   exportRoutes: (project: string, updateLibrary = false) => request<RoutesExport>("/api/routes/export", post({ project, update_library: updateLibrary })),
+  /** What converting an FBLib route from before into a routine of its auton file would write; and writing it. */
+  planConversion: (path: string) => request<ConvertedRoute>(`/api/routes/convert?path=${encodeURIComponent(path)}`),
+  convertRoute: (path: string) => request<ConvertedRoute>("/api/routes/convert", post({ path })),
   duplicateFile: (path: string) => request<WorkspaceFile>("/api/files/duplicate", { method: "POST", body: JSON.stringify({ path }) }),
   /** A first program written into the folder (never over a file): its path. */
   starterProgram: () => request<WorkspaceFile>("/api/programs/starter", { method: "POST" }),

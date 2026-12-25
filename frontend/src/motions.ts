@@ -4,7 +4,7 @@
 // (vexsim/runtime/motions.py).
 
 import type { MotionRow, PeriodRow, RunMotions } from "./protocol";
-import { resultText } from "./routerun";
+import { resultText } from "./endings";
 
 const AUTONOMOUS_S = 15; // the autonomous period, where field control doesn't say
 

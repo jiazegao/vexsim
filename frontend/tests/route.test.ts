@@ -1,7 +1,7 @@
 import { describe as group, expect, it } from "vitest";
 import type { RouteData, RouteFunctionInfo, RouteStepData } from "../src/protocol";
 import type { RouteDriveInfo } from "../src/protocol";
-import { bearing, describe, dropEdit, infoOf, mergedPoints, motionInfo, motionsOf, newRoutePath, newStep, numbersText, optionDefault, pathLength, plan, planAdvice, pointsOf, relativePath, rotateAbout, routeFileName, shortTimeout, stepValue, timeoutFor, turnAmount, withDrag, wrap360, tracker } from "../src/route";
+import { bearing, describe, dropEdit, infoOf, mergedPoints, MOTION_INFO, motionInfo, motionsOf, newRoutePath, newStep, numbersText, optionDefault, pathLength, plan, planAdvice, pointsOf, relativePath, rotateAbout, routeFileName, shortTimeout, stepValue, timeoutFor, turnAmount, withDrag, wrap360, tracker } from "../src/route";
 import { MERGE, MERGE_START } from "../src/trajectory";
 
 function step(kind: string, target: number[], extra: Partial<RouteStepData> = {}): RouteStepData {
@@ -209,6 +209,16 @@ group("vexsim's own motions", () => {
     expect(given.map((o) => tracker(by(o)))).toEqual(["ltv", "ltv", "ramsete", "ramsete", "ramsete"]);
     expect(describe(by({ b_bar: 4 }))).toContain("RAMSETE · b̄ 4");
     expect(describe(step("move_arc", [18, -45]))).toBe("Arc 45° counter-clockwise, radius 18 in · async");
+    // every option that changes what the robot does is said (six weren't)
+    const all: RouteStepData["options"] = { forwards: false, max_velocity: 40, max_accel: 90, end_heading: 45, ltv: false, settle: false, time_scaling: false, max_lateral_accel: 15, max_volts: 8, start_velocity: 0, end_velocity: 20, c2: true, async: false };
+    expect(describe(by(all))).toBe(
+      "Smooth path through (24, 24), (48, 0) · backwards · RAMSETE · no settle · fixed clock · max 40 in/s · accel 90 in/s² · turn limit 15 in/s² · max 8 V · enters at 0 in/s · exits at 20 in/s · C² · ends facing 45° · waits",
+    );
+    expect(MOTION_INFO.ramsete.options.filter((key) => !["b_bar", "zeta"].includes(key) && describe(by({ [key]: all[key] })) === describe(by({})))).toEqual([]);
+    // one written as its default isn't: the robot does the same without it
+    const plain = { forwards: true, settle: true, time_scaling: true, max_volts: 10.5, end_velocity: 0, c2: false, ltv: true };
+    expect(describe(by(plain))).toBe(describe(by({})));
+    expect(describe(step("move_to_pose", [0, 0, 0], { options: { lead: 0.6, horizontal_drift: 0, max_speed: 127, min_speed: 0, early_exit: 0 } }))).toBe("Move to (0, 0) facing 0° · async");
   });
 
   it("starts a new one off ahead of the robot, with time for catch-up and settling", () => {

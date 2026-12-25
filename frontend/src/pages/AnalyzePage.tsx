@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
-import { NOISE, noiseLabel, type Noise } from "../runform";
+import { MOTOR_RULES, type MotorRules, NOISE, noiseLabel, type Noise } from "../runform";
 import {
   analysisFile,
   driftCsv,
@@ -14,6 +14,7 @@ import {
   mclJsonName,
   mclSensorRows,
   mclSummary,
+  mclTruthRows,
   motorCharts,
   motorCsv,
   motorTitle,
@@ -24,6 +25,9 @@ import {
   odometryTitle,
   olderFormat,
   parseFrictions,
+  runTelemetry,
+  startNote,
+  telemetryOf,
 } from "../analysis";
 import type { StatRow } from "../analysis";
 import { JobStatus, ProblemBox } from "../components/JobPanel";
@@ -33,7 +37,7 @@ import { saveFigures } from "../figures";
 import { saveFile } from "../host";
 import { isActive, latest, useJob } from "../jobs";
 import { fixed } from "../pose";
-import type { Drift, JobInfo, MclStats, MotorCurves, Odometry, RunFile, RunProblem, RunRecord, WorkspaceInfo } from "../protocol";
+import type { Drift, JobInfo, MclStart, MclStats, MotorCurves, Odometry, RunFile, RunProblem, RunRecord, WorkspaceInfo } from "../protocol";
 import { when } from "../recording";
 import { useRoving } from "../roving";
 import { runFileLabel } from "../runfiles";
@@ -111,13 +115,13 @@ export function AnalyzePage(props: {
       <div hidden={tool !== "motors"}>
         <MotorTool active={props.active && tool === "motors"} jobs={jobs} />
       </div>
-      <div hidden={tool !== "drift"}>
+      <div hidden={tool !== "drift"} data-testid="drift-pane">
         <DriftTool robots={robots} robot={robot} onRobot={props.onRobot} jobs={jobs} />
       </div>
-      <div hidden={tool !== "odometry"}>
+      <div hidden={tool !== "odometry"} data-testid="odometry-pane">
         <OdometryTool robots={robots} robot={robot} onRobot={props.onRobot} jobs={jobs} />
       </div>
-      <div hidden={tool !== "mcl"}>
+      <div hidden={tool !== "mcl"} data-testid="mcl-pane">
         <MclTool active={props.active && tool === "mcl"} workspace={props.workspace} runs={props.runs} logs={props.mclLogs} onLogs={props.onMclLogs} score={props.score} jobs={jobs} />
       </div>
     </div>
@@ -269,11 +273,35 @@ function RobotSelect(props: { robots: { path: string; name: string; detail: stri
   );
 }
 
+/** The motor budget the robot is held to for this run (--rules): one it breaks isn't driven, and
+ * the tool says why. */
+function RulesSelect(props: { rules: string; onRules: (rules: string) => void; testid: string }) {
+  return (
+    <label className="field wide" title="Hold the robot to this motor budget, whatever its config says (--rules): one that breaks it isn't driven">
+      <span>Motor rules</span>
+      <select value={props.rules} onChange={(e) => props.onRules(e.target.value)} data-testid={props.testid}>
+        {MOTOR_RULES.map(([value, label]) => (
+          <option key={value} value={value}>
+            {label}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+/** The rules a job held its robot to, for its caption ("" for the robot's own). */
+function heldTo(job: { params: Record<string, unknown> } | null): string {
+  const rules = MOTOR_RULES.find(([value]) => value !== "" && value === job?.params.rules);
+  return rules ? `, held to ${rules[0] === "override" ? "Override" : "Pinnacle"}'s motor rules` : "";
+}
+
 function DriftTool(props: { robots: WorkspaceInfo["items"]; robot: string; onRobot: (path: string) => void; jobs: JobInfo[] | null }) {
   const [left, setLeft] = useState("100");
   const [right, setRight] = useState("40");
   const [seconds, setSeconds] = useState("1.5");
   const [frictions, setFrictions] = useState("0.4, 0.2, 0.1");
+  const [rules, setRules] = useState("");
   const [problem, setProblem] = useState<RunProblem | null>(null);
   const job = useToolJob("drift", props.jobs);
   const differential = props.robots.filter(isDifferential);
@@ -282,7 +310,7 @@ function DriftTool(props: { robots: WorkspaceInfo["items"]; robot: string; onRob
   const valid = robot && mus && [left, right].every((v) => Math.abs(Number(v)) <= 100) && Number(seconds) > 0 && Number(seconds) <= 10;
   const run = async () =>
     setProblem(
-      await job.start({ kind: "drift", robot, left: Number(left) / 100, right: Number(right) / 100, seconds: Number(seconds), lateral_mu: mus ?? undefined }),
+      await job.start({ kind: "drift", robot, left: Number(left) / 100, right: Number(right) / 100, seconds: Number(seconds), lateral_mu: mus ?? undefined, rules: (rules || null) as MotorRules | null }),
     );
   const shown = job.job;
   const result = shown?.state === "succeeded" ? (shown.result as unknown as Drift) : null;
@@ -310,6 +338,7 @@ function DriftTool(props: { robots: WorkspaceInfo["items"]; robot: string; onRob
           <span>Roller friction</span>
           <input value={frictions} onChange={(e) => setFrictions(e.target.value)} aria-invalid={!mus} />
         </label>
+        <RulesSelect rules={rules} onRules={setRules} testid="drift-rules" />
         <button type="button" className="primary" onClick={run} disabled={!valid || isActive(shown?.state)} data-testid="run-drift">
           Drive
         </button>
@@ -321,7 +350,7 @@ function DriftTool(props: { robots: WorkspaceInfo["items"]; robot: string; onRob
           <div className="result-head">
             <p className="muted small" data-testid="drift-caption">
               {ran ? `${ran}: ` : ""}an arc at left {Math.round(result.left * 100)}% and right {Math.round(result.right * 100)}% of top speed for {result.seconds} s, at each roller
-              friction.
+              friction{heldTo(shown)}.
             </p>
             <span className="spacer" />
             <Downloads command="vexsim drift" onPicture={() => saveFigures(box.current, driftTitle(result), named("png"))} onCsv={() => saveCsv(driftCsv(result), named("csv"))} testid="drift" />
@@ -366,11 +395,12 @@ function OdometryTool(props: { robots: WorkspaceInfo["items"]; robot: string; on
   const [noise, setNoise] = useState("");
   const [seed, setSeed] = useState("0");
   const [strip, setStrip] = useState(false);
+  const [rules, setRules] = useState("");
   const [problem, setProblem] = useState<RunProblem | null>(null);
   const job = useToolJob("odometry", props.jobs);
   const robot = props.robot;
   const run = async () =>
-    setProblem(await job.start({ kind: "odometry", robot, script, noise: (noise || null) as Noise | null, seed: Math.max(0, Math.floor(Number(seed) || 0)), gps_strip: strip }));
+    setProblem(await job.start({ kind: "odometry", robot, script, noise: (noise || null) as Noise | null, seed: Math.max(0, Math.floor(Number(seed) || 0)), gps_strip: strip, rules: (rules || null) as MotorRules | null }));
   const shown = job.job;
   const result = shown?.state === "succeeded" ? (shown.result as unknown as Odometry) : null;
   const paths = useMemo(() => (result ? odometryPaths(result) : []), [result]);
@@ -400,6 +430,7 @@ function OdometryTool(props: { robots: WorkspaceInfo["items"]; robot: string; on
           <span>Seed</span>
           <input type="number" min={0} step={1} value={seed} onChange={(e) => setSeed(e.target.value)} />
         </label>
+        <RulesSelect rules={rules} onRules={setRules} testid="odometry-rules" />
         <label className="check" title="The walls carry the code strip a GPS reads, as a Skills field's do">
           <input type="checkbox" checked={strip} onChange={(e) => setStrip(e.target.checked)} data-testid="odometry-strip" /> GPS code strip
         </label>
@@ -413,7 +444,7 @@ function OdometryTool(props: { robots: WorkspaceInfo["items"]; robot: string; on
         <>
           <div className="result-head">
             <p className="muted small" data-testid="odometry-caption">
-              {ran ? `${ran}: ` : ""}the {result.script} drive, {result.noise ?? "configured"} sensor noise, seed {result.seed}.
+              {ran ? `${ran}: ` : ""}the {result.script} drive, {result.noise ?? "configured"} sensor noise, seed {result.seed}{heldTo(shown)}.
             </p>
             <span className="spacer" />
             <Downloads
@@ -496,25 +527,62 @@ function MclTool(props: {
 }) {
   const { logs, onLogs } = props;
   const [face, setFace] = useState(STACK_FACE);
+  const [against, setAgainst] = useState(false);
+  const [pickedTruth, setPicked] = useState("");
+  const [start, setStart] = useState({ of: "", text: "" }); // the log and telemetry it's for
+  const [found, setFound] = useState<MclStart | null>(null);
   const [problem, setProblem] = useState<RunProblem | null>(null);
   // after a reload, its last scoring: the logs it scored ticked again (unless some are)
   const job = useToolJob("mcl_stats", props.jobs, (last) => {
     const names = last.params.log_names;
     if (Array.isArray(names) && !logs.length) onLogs(names.map(String));
     if (typeof last.params.stack_face === "number") setFace(String(last.params.stack_face));
+    const { truth_name: scoredTruth, mcl_start_s: from } = last.params;
+    if (typeof scoredTruth !== "string" || !Array.isArray(names)) return;
+    setAgainst(true);
+    if (runTelemetry(String(names[0])) === null) setPicked(scoredTruth); // (a run's log has its own)
+    if (typeof from === "number") setStart({ of: `${names[0]}|${scoredTruth}`, text: String(from) });
   });
   const mine = props.workspace?.items.filter((item) => item.kind === "mcllog") ?? [];
   const runLogs = useRunLogs(props.runs, props.active);
   const listed = [...mine.map((item) => item.path), ...runLogs.map(({ file }) => file.path)];
   const missing = logs.filter((path) => !listed.includes(path)); // gone, or not listed yet
   const chosen = [...listed.filter((path) => logs.includes(path)), ...missing];
+  // one log against where its robot really was (--truth, --mcl-start-s): the telemetry of the
+  // run it's from, a recorded run's own or one picked, and when the log's clock started on it,
+  // found by the server for that pair, unless it's typed
+  const log = chosen.length === 1 ? chosen[0] : null;
+  const own = log && runTelemetry(log);
+  const truth = own ?? pickedTruth;
+  const pair = against && log && truth ? `${log}|${truth}` : "";
+  const startText = start.of === pair ? start.text : "";
+  const startAt = Number(startText);
+  const truthOk = !against || (!!pair && startText.trim() !== "" && Number.isFinite(startAt));
+  const foundHere = found && `${found.log}|${found.truth}` === pair ? found : null;
+  useEffect(() => {
+    if (!pair || !log) return;
+    let current = true;
+    api
+      .mclStart(log, truth)
+      .then((answer) => {
+        if (!current) return;
+        setFound(answer);
+        const at = answer.start_s;
+        if (at !== null) setStart((was) => (was.of === pair && was.text !== "" ? was : { of: pair, text: String(at) }));
+      })
+      .catch((error: Error) => current && setFound({ log, truth, start_s: null, apart_in: null, why: error.message }));
+    return () => {
+      current = false;
+    };
+  }, [pair, log, truth]);
+  const telemetry = props.workspace?.items.filter((item) => item.kind === "log") ?? [];
   const stackFace = Number(face);
   const faceOk = face.trim() !== "" && stackFace >= FACE_MIN && stackFace <= FACE_MAX;
   const shown = job.job;
   const running = isActive(shown?.state);
-  const { start } = job;
+  const { start: startJob } = job;
   const toggle = (path: string) => onLogs(logs.includes(path) ? logs.filter((p) => p !== path) : [...logs, path]);
-  const score = async (paths: string[], at: number) => setProblem(await start({ kind: "mcl_stats", logs: paths, stack_face: at }));
+  const score = async () => setProblem(await startJob({ kind: "mcl_stats", logs: chosen, stack_face: stackFace, ...(against && log ? { truth, mcl_start_s: startAt } : {}) }));
 
   // the log bar's Statistics: its log, scored at once with the wall stacks' face set here, once
   // the tool has its last scoring's face back (after a reload: the first time it's shown)
@@ -525,8 +593,8 @@ function MclTool(props: {
   useEffect(() => {
     if (!request || request.id === handled.current || picked === null) return;
     handled.current = request.id;
-    void start({ kind: "mcl_stats", logs: request.logs, stack_face: usedFace }).then(setProblem);
-  }, [request, start, usedFace, picked]);
+    void startJob({ kind: "mcl_stats", logs: request.logs, stack_face: usedFace }).then(setProblem);
+  }, [request, startJob, usedFace, picked]);
 
   const box = useScrollFocus<HTMLDivElement>();
   const result = shown?.state === "succeeded" ? (shown.result as unknown as MclStats) : null;
@@ -581,13 +649,63 @@ function MclTool(props: {
         </label>
         <span className="muted small">68.0 for logs 99–110</span>
         <span className="spacer" />
-        <button type="button" className="primary" onClick={() => score(chosen, stackFace)} disabled={!chosen.length || !faceOk || running} data-testid="run-mcl">
+        <button type="button" className="primary" onClick={score} disabled={!chosen.length || !faceOk || !truthOk || running} data-testid="run-mcl">
           Score
         </button>
       </div>
+      <div className="form-row mcl-truth">
+        <label className="check" title="A simulated run's log: its readings against the map from where the robot really was too, by the run's telemetry (--truth)">
+          <input type="checkbox" checked={against} onChange={(e) => setAgainst(e.target.checked)} data-testid="mcl-truth" /> Against where the robot really was
+        </label>
+        {against && !log && <span className="muted small">One log at a time: tick the one to score so</span>}
+        {against && log && (
+          <>
+            {own ? (
+              <span className="muted small" data-testid="mcl-truth-own">
+                by its own run's telemetry
+              </span>
+            ) : (
+              <label className="field wide" title="The telemetry of the run whose code wrote this log: a file vexsim run --record wrote, or a recorded run's">
+                <span>Its run's telemetry</span>
+                <select value={pickedTruth} onChange={(e) => setPicked(e.target.value)} data-testid="mcl-truth-log">
+                  <option value="">Pick it…</option>
+                  {pickedTruth && ![...telemetry.map((item) => item.path), ...props.runs.map((run) => telemetryOf(run.id))].includes(pickedTruth) && <option value={pickedTruth}>{runFileLabel(pickedTruth)}</option>}
+                  {telemetry.length > 0 && (
+                    <optgroup label="Telemetry logs">
+                      {telemetry.map((item) => (
+                        <option key={item.path} value={item.path}>
+                          {item.path}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                  {props.runs.length > 0 && (
+                    <optgroup label="Recorded runs">
+                      {props.runs.map((run) => (
+                        <option key={run.id} value={telemetryOf(run.id)}>
+                          {run.name}, {when(run.created)}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                </select>
+              </label>
+            )}
+            <label className="field narrow-ish" title="When the log's clock started: the telemetry's time at the log's zero, in seconds (--mcl-start-s)">
+              <span>Log starts at (s)</span>
+              <input type="number" step="any" value={startText} disabled={!pair} onChange={(e) => setStart({ of: pair, text: e.target.value })} aria-invalid={!!pair && !truthOk} data-testid="mcl-start" />
+            </label>
+            {pair && (
+              <p className="muted small mcl-start-note" role="status" data-testid="mcl-start-note">
+                {foundHere ? startNote(foundHere) : "Lining the log up with the telemetry…"}
+              </p>
+            )}
+          </>
+        )}
+      </div>
       <ProblemBox problem={problem} />
       {shown?.state !== "succeeded" && <JobStatus job={shown} onCancel={job.cancel} unit="logs" />}
-      {result && <MclResult stats={result} logs={scored} face={scoredFace} />}
+      {result && <MclResult stats={result} logs={scored} face={scoredFace} start={typeof shown?.params.mcl_start_s === "number" ? shown.params.mcl_start_s : null} />}
     </section>
   );
 }
@@ -611,7 +729,7 @@ function StatTable(props: { title: string; rows: StatRow[]; testid: string }) {
 
 /** What `vexsim mcl-stats` prints, as tables: the sensors, the filter, readings by confidence,
  * each sensor's delay behind the tracking wheel, and each log's few numbers; and its --json. */
-function MclResult(props: { stats: MclStats; logs: string[]; face: number | null }) {
+function MclResult(props: { stats: MclStats; logs: string[]; face: number | null; start: number | null }) {
   const { stats, logs } = props;
   const box = useScrollFocus<HTMLDivElement>();
   const eachBox = useScrollFocus<HTMLDivElement>(); // a row a log, the whole width: its names are long
@@ -621,7 +739,8 @@ function MclResult(props: { stats: MclStats; logs: string[]; face: number | null
       <div className="result-head">
         <p data-testid="mcl-summary">
           {mclSummary(stats)}
-          {props.face !== null ? `, the wall stacks' face at ${props.face} in` : ""}. <span className="muted">{NOT_IN_LOGS}: not in the logs.</span>
+          {props.face !== null ? `, the wall stacks' face at ${props.face} in` : ""}
+          {stats.truth && props.start !== null ? `, against its run's telemetry from ${props.start} s` : ""}. <span className="muted">{NOT_IN_LOGS}: not in the logs.</span>
         </p>
         <span className="spacer" />
         <button type="button" className="small" onClick={save} title="Save the numbers as vexsim mcl-stats --json writes them" data-testid="mcl-json">
@@ -629,6 +748,11 @@ function MclResult(props: { stats: MclStats; logs: string[]; face: number | null
         </button>
       </div>
       {olderFormat(stats) && <p className="muted small">Logs from before 11/29 have no confidence, sizes or filter stats.</p>}
+      {stats.truth && (
+        <div className="mcl-tables">
+          <StatTable title="Against where the robot really was" rows={mclTruthRows(stats)} testid="mcl-against" />
+        </div>
+      )}
       <div className="mcl-tables">
         <StatTable title="The sensors" rows={mclSensorRows(stats)} testid="mcl-sensor" />
         <StatTable title="The filter" rows={mclFilterRows(stats)} testid="mcl-filter" />

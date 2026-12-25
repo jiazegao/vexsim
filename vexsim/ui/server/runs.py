@@ -14,6 +14,7 @@ from vexsim.app.runspec import RunError, RunSpec, log_start
 from vexsim.config.field import FieldConfig
 from vexsim.ui.protocol import (
     LogStart,
+    MclStart,
     ReplayRequest,
     RunDetails,
     RunFile,
@@ -224,3 +225,20 @@ def add_runs(app: FastAPI, server: UIServer) -> None:
         except (OSError, ValueError) as exc:
             return JSONResponse(RunProblem(error=f"{path}: {exc}", issues=[]).model_dump(), 422)
         return LogStart(path=path, start=start)
+
+    @app.get("/api/mclstart")
+    def when_an_mcl_log_started(log: str, truth: str) -> MclStart:
+        """When the clock of an MCL log (the workspace's, or a run's) started on the telemetry
+        ``truth`` of its run, to score the log against where the robot really was: as ``vexsim
+        mcl-stats --truth`` finds it. Where that can't be told, the answer says why."""
+        from vexsim.app.analyze import read_telemetry
+        from vexsim.mcllog import MclLog, MclLogError
+        from vexsim.mcltruth import find_start
+
+        try:
+            ours, theirs = server.log_file(log), server.log_file(truth)
+            found = find_start(MclLog.read(ours), read_telemetry(theirs, truth))
+        except (OSError, ValueError) as exc:  # (MclLogError is a ValueError)
+            why = f"{log}: {exc}" if isinstance(exc, MclLogError) else str(exc)
+            return MclStart(log=log, truth=truth, start_s=None, apart_in=None, why=why)
+        return MclStart(log=log, truth=truth, start_s=found.seconds, apart_in=found.apart_in)

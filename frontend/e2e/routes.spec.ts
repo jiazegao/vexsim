@@ -2,7 +2,7 @@ import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } fr
 import { resolve } from "node:path";
 import { expect, type Locator, type Page, type Route, test } from "@playwright/test";
 import { TOKEN } from "../playwright.config";
-import { makeTeam, removeFolder, stopJobs } from "./fixtures";
+import { FBLIB_STAND_IN as STAND_IN, makeOldFblibRoute, makeTeam, removeFolder, stopJobs } from "./fixtures";
 
 const WORKSPACE = resolve(import.meta.dirname, "../..");
 // A small team's project on LemLib (e2e/fixtures.ts), made for these tests and taken away after:
@@ -294,7 +294,13 @@ test("plans a smooth path and an arc whole, shaded by speed: a point dragged, li
     for (let i = 0; i < 2; i++) {
       const [x, y] = ((await steps.nth(i).getAttribute("data-planned")) ?? "").split(",").map(Number);
       expect(await simulatedFrom(editor, i, x, y)).toBeLessThan(3);
+      await expect(editor.getByTestId(`step-word-${i}`)).toHaveCount(0); // (it ended as it should: no word for that)
     }
+    // step by step, each says how it went by its own account, beside where the robot really was
+    await editor.getByTestId("route-run").locator("summary").click();
+    const table = editor.getByTestId("route-run-table");
+    await expect(table.locator("thead th").nth(7)).toHaveText("By its own account");
+    for (const row of [1, 2]) await expect(editor.getByTestId(`route-run-${row}`).locator("td").nth(7)).toHaveText(/^\d+\.\d in off, \d+\.\d in\/s(, \d+\.\d in behind)?$/);
     await editor.getByTestId("save-route").click();
     await expect(editor.getByTestId("route-notice")).toHaveText("Saved.");
     const saved = readFileSync(resolve(WORKSPACE, route), "utf-8");
@@ -347,6 +353,80 @@ test("a route's drive model is offered before its first arc, and a drive: writte
     await expect(editor.locator(".cm-line", { hasText: "kS: 1.5" })).toHaveCount(1);
   } finally {
     rmSync(file, { force: true });
+  }
+});
+
+/** What e2e/keys/route.json says of each thing a route's file can say (a key each: `route.name`,
+ * `drive.kS`, `step.move_arc` and `step.move_arc.max_volts`): the control that sets it, by its
+ * accessible name, what's done to it, and what its YAML has after. In order: a step's rows
+ * follow the one that adds it. tests/test_app_covers.py holds the table to every key there is. */
+interface KeyRow {
+  key: string;
+  control: string;
+  do: "fill" | "select" | "check" | "uncheck";
+  value?: string;
+  writes?: string;
+  takes_out?: string; // (the control's way to a key's default: it's left out)
+}
+const ROUTE_KEYS: KeyRow[] = JSON.parse(readFileSync(resolve(import.meta.dirname, "keys/route.json"), "utf-8"));
+
+test("every key a route can have is set by its control, and written in its place", async ({ page }) => {
+  test.setTimeout(180_000);
+  const route = `${PROJECT}/routes/e2e_keys.yaml`; // made, then deleted, and the header its call's function is in
+  const header = resolve(WORKSPACE, PROJECT, "include/custom/keys.hpp");
+  writeFileSync(header, "#pragma once\nenum class Claw { OPEN, SHUT };\nvoid hold(Claw claw, float inches, int timeout = 500, bool firmly = true);\n");
+  writeFileSync(
+    resolve(WORKSPACE, route),
+    [
+      "version: 1",
+      "name: E2E keys",
+      "robot: ../../../robots/lemlib_example.yaml",
+      "field: e2e_no_field.yaml   # (none: an error, so it isn't simulated here)",
+      "start: [-48, 0, 90]",
+      "functions: []",
+      "steps: []",
+      "",
+    ].join("\n"),
+  );
+  try {
+    await expect(page.getByTestId(`item-${route}`)).toHaveCount(1, { timeout: 15_000 });
+    await page.getByTestId(`item-${route}`).click({ button: "right" });
+    await page.getByTestId(`edit-${route}`).click();
+    const editor = page.locator('[data-testid="route-editor"]:not([hidden])');
+    await expect(editor).toHaveAttribute("data-path", route);
+    await editor.locator(".route-headers > summary").scrollIntoViewIfNeeded(); // (open: it has no functions yet)
+    await editor.getByTestId("route-drive").locator("summary").click();
+    let text = readFileSync(resolve(WORKSPACE, route), "utf-8");
+    /** The text where a key is written: the last step's own lines, or all of the file but its steps. */
+    const STEP = /^ {2}- .*(\n {4}.*)*/gm;
+    const place = (key: string) => (key.startsWith("step.") ? (text.match(STEP)?.at(-1) ?? "") : text.replace(STEP, ""));
+    for (const row of ROUTE_KEYS) {
+      const adds = row.control === "Add a step";
+      const within = adds ? editor.getByTestId("route-panel") : row.key.startsWith("step.") ? editor.locator('[data-testid^="step-form-"]') : row.key.startsWith("drive.") ? editor.getByTestId("route-drive") : editor.getByTestId("route-panel").locator("section").first();
+      const control = within.getByLabel(row.control);
+      if (row.writes && !adds) expect(place(row.key), `${row.key}, before ${row.control}`).not.toContain(row.writes);
+      const written = page.waitForResponse((response) => response.url().endsWith("/api/route/patch"));
+      if (row.do === "fill") {
+        await control.fill(row.value!);
+        await control.press("Enter");
+      } else if (row.do === "select") await control.selectOption(row.value!);
+      else await control.click(); // (a box: ticked once the server has written it)
+      const steps = text.match(/^ {2}- /gm)?.length ?? 0;
+      text = ((await (await written).json()) as { text: string }).text;
+      if (row.writes) expect(place(row.key), `${row.key}, by ${row.control}`).toContain(row.writes);
+      if (row.takes_out) expect(place(row.key), `${row.key}, by ${row.control}`).not.toContain(row.takes_out);
+      if (adds) await expect(editor.getByTestId(`step-form-${steps}`)).toBeVisible(); // the step added, its form open
+    }
+    // all of it saved, and its line there to compare: every option of a smooth path at once
+    await editor.getByTestId("save-route").click();
+    await expect(editor.getByTestId("route-notice")).toContainText("Saved");
+    const saved = readFileSync(resolve(WORKSPACE, route), "utf-8");
+    expect(saved).toBe(text);
+    expect(saved).toContain("version: 1\nname: Every key\nrobot: ../../../../examples/robots/full_omni_6m.yaml\nfield: ../../../../examples/fields/v5rc_override.yaml   # (none: an error, so it isn't simulated here)\nstart: [-50, -12, 45]\n");
+    expect(saved.match(/^ {2}- /gm)).toHaveLength(ROUTE_KEYS.filter((row) => row.control === "Add a step").length);
+  } finally {
+    rmSync(resolve(WORKSPACE, route), { force: true });
+    rmSync(header, { force: true });
   }
 });
 
@@ -466,51 +546,6 @@ test("asks a project with both libraries whose motions a new route's are: FBLib'
   }
 });
 
-/** A project that holds a stand-in for FBLib's headers (as tests/test_cpproutines.py's does), an
- * FBLib from before it could run a routine by its name, so the maker reads its routines and never
- * builds them. Its routine starts where the function it calls first sets the pose, as the team's
- * routines start in their shared opening (leftGeneralStart()). */
-const STAND_IN: Record<string, string> = {
-  "project.pros": "{}\n",
-  "include/FBLib/Chassis.hpp": `#pragma once
-#include "FBLib/Movement_Control/Motions.hpp"
-namespace FBLIB {
-struct Pose { float x, y, theta; };
-struct MotionResult { int exit; };
-float vexToStdRad(float deg);
-class Chassis {
-public:
-    MotionResult moveToPoint(float x, float y, float timeout = 0, const MoveToPointParams& params = {}, bool async = false);
-    void setPose(const Pose& pose);
-    unsigned lastMotionId() const;
-};
-}  // namespace FBLIB
-`,
-  "include/FBLib/Movement_Control/Motions.hpp": "#pragma once\nnamespace FBLIB {\nstruct MoveToPointParams {\n    bool forwards{true};\n    float maxSpeed{127.0f};\n};\n}  // namespace FBLIB\n",
-  "include/FBLib/Auton_Selector/Routines.hpp": "#pragma once\n#define FBLIB_AUTON(name, function) static int fblibAuton_##function = 0\n",
-  "include/FBLib/Simulator.hpp": "#pragma once\nnamespace FBLIB::simulator {}\n", // (no runRoute(): an FBLib from before)
-  "include/robot/config.hpp": '#pragma once\n#include "FBLib/Chassis.hpp"\nnamespace robot {\nextern FBLIB::Chassis chassis;\n}\n',
-  "src/robot/autons.cpp": `#include "FBLib/Chassis.hpp"
-#include "FBLib/Auton_Selector/Routines.hpp"
-#include "robot/config.hpp"
-
-namespace robot {
-using namespace FBLIB;
-
-void startRight() {
-    chassis.setPose({-57.0f, 6.75f, vexToStdRad(270.0f)});
-}
-
-void rightSide() {
-    startRight();
-    chassis.moveToPoint(-35.0f, 14.0f, 2000);
-}
-FBLIB_AUTON("Right side", rightSide);
-
-}  // namespace robot
-`,
-};
-
 test("opens a routine whose start the function it calls first sets: drawn there, read-only, and an FBLib that can't run it says so", async ({ page }) => {
   const project = "examples/pros_projects/e2e_routine_start"; // made, then deleted
   const folder = resolve(WORKSPACE, project);
@@ -545,6 +580,9 @@ test("opens a routine whose start the function it calls first sets: drawn there,
     await expect(editor.getByTestId("route-drag-readout")).toBeHidden();
     await page.mouse.up();
     expect(readFileSync(resolve(WORKSPACE, autons), "utf-8")).toBe(STAND_IN["src/robot/autons.cpp"]);
+    // its C++, in color: what reads it loads with the first routine opened
+    await editor.getByTestId("view-yaml").click();
+    await expect(editor.getByTestId("cpp-editor").locator(".cm-line", { hasText: "void rightSide() {" }).locator("span").first()).toHaveText("void");
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }
@@ -590,6 +628,143 @@ test("renames a routine in the maker: its tab, the address and opening it again 
     await expect(page.locator('[data-testid="route-editor"]:not([hidden])')).toHaveAttribute("data-path", after);
   } finally {
     rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+test("a routine renamed in the maker keeps its place in the run bar: by its new name once it's saved, not before; another project's stays", async ({ page }) => {
+  const projects = ["e2e_routine_picked", "e2e_routine_other"].map((name) => `examples/pros_projects/${name}`); // made, then deleted
+  for (const project of projects) {
+    for (const [file, text] of Object.entries(STAND_IN)) {
+      mkdirSync(resolve(WORKSPACE, project, file, ".."), { recursive: true });
+      writeFileSync(resolve(WORKSPACE, project, file), text);
+    }
+  }
+  const [project, other] = projects;
+  const autons = `${project}/src/robot/autons.cpp`;
+  const tab = (name: string) => page.getByTestId(`page-${autons}#routine=${name}`);
+  const editor = page.locator('[data-testid="route-editor"]:not([hidden])');
+  const routine = page.getByTestId("routine");
+  /** The Routine the run bar has picked: its value, and its option as it reads. */
+  const picked = () => routine.evaluate((list: HTMLSelectElement) => [list.value, list.selectedOptions[0]?.textContent ?? ""]);
+  const rename = async (name: string) => {
+    await editor.getByTestId("route-name").fill(name);
+    await editor.getByTestId("route-name").press("Enter");
+    await expect(tab(name)).toBeVisible();
+  };
+  const save = async () => {
+    await editor.getByTestId("save-route").click();
+    await expect(editor.getByTestId("route-notice")).toContainText("Saved");
+  };
+  const OLD = ["robot::rightSide", "Right side"];
+  const NEW = ["robot::rightFar", "Right far"];
+  try {
+    const item = `${autons}#routine=Right side`;
+    await expect(page.getByTestId(`item-${item}`)).toHaveCount(1, { timeout: 15_000 });
+    await page.getByTestId("program").selectOption(project);
+    await routine.selectOption({ label: "Right side" });
+    expect(await picked()).toEqual(OLD);
+    // the same routine by its selector's name, as a saved run's environment gives it
+    await page.locator("details.more:not(.settings) summary").click();
+    await page.getByTestId("env").fill("FBLIB_MCL=off\nFBLIB_AUTON=Right side");
+    await page.getByTestId(`menu-${item}`).click();
+    await page.getByTestId(`edit-${item}`).click();
+    await expect(editor).toHaveAttribute("data-path", item);
+
+    // not saved: the file has the old name still, and so has the run bar
+    await rename("Right far");
+    expect(await picked()).toEqual(OLD);
+    // undone: the routine reads by the name it has again, in its tab too; and Revert does the same
+    await editor.getByTestId("undo").click();
+    await expect(tab("Right side")).toBeVisible();
+    await expect(editor.getByTestId("route-name")).toHaveValue("Right side");
+    await editor.getByTestId("redo").click();
+    await expect(tab("Right far")).toBeVisible();
+    await editor.getByRole("button", { name: "Revert" }).click();
+    await expect(tab("Right side")).toBeVisible();
+    expect(await picked()).toEqual(OLD);
+
+    // saved: the run bar has its new name, in the environment too, and the start it had
+    await rename("Right far");
+    await save();
+    await expect.poll(picked).toEqual(NEW);
+    await expect(page.getByTestId("env")).toHaveValue("FBLIB_MCL=off\nFBLIB_AUTON=Right far");
+    // undone after the save, and saved: back to the old one, once it's saved
+    await editor.getByTestId("undo").click();
+    await expect(tab("Right side")).toBeVisible();
+    expect(await picked()).toEqual(NEW);
+    await save();
+    await expect.poll(picked).toEqual(OLD);
+
+    // renamed, and the file changed on disk meanwhile: the file's own is taken, by the name it has
+    await rename("Right far");
+    writeFileSync(resolve(WORKSPACE, autons), readFileSync(resolve(WORKSPACE, autons), "utf-8").replace("2000", "2100"));
+    await editor.getByTestId("save-route").click();
+    await editor.getByRole("button", { name: "Load the file's" }).click();
+    await expect(tab("Right side")).toBeVisible();
+    await expect(editor.locator(".step-label").nth(1)).toContainText("2100");
+    problems = problems.filter((problem) => !/^Failed to load resource: .* 409 /.test(problem)); // (the save refused, as the page logs it)
+    expect(await picked()).toEqual(OLD);
+
+    // another project's routine of the same name, picked: a rename in this one isn't its own
+    await page.getByTestId("page-simulate").click();
+    await page.getByTestId("program").selectOption(other);
+    await routine.selectOption({ label: "Right side" });
+    await tab("Right side").click();
+    await rename("Right far");
+    await save();
+    await expect(page.getByTestId(`item-${autons}#routine=Right far`)).toHaveCount(1, { timeout: 15_000 }); // (listed again)
+    expect(await picked()).toEqual(OLD);
+    await expect(page.getByTestId("env")).toHaveValue("FBLIB_MCL=off\nFBLIB_AUTON=Right side");
+  } finally {
+    for (const project of projects) rmSync(resolve(WORKSPACE, project), { recursive: true, force: true });
+  }
+});
+
+test("converts an FBLib route from before FBLib's routines were C++: the change shown first, then written, and the routine opened", async ({ page }) => {
+  const project = "examples/pros_projects/e2e_route_convert"; // made, then deleted
+  const autons = `${project}/src/robot/autons.cpp`;
+  const { route, text } = makeOldFblibRoute(project);
+  try {
+    await page.getByTestId("robot").selectOption("examples/robots/full_omni_6m.yaml");
+    await page.getByTestId("field-select").selectOption("examples/fields/v5rc_empty.yaml");
+    await expect(page.getByTestId(`item-${route}`)).toHaveCount(1, { timeout: 15_000 });
+    await page.getByTestId(`menu-${route}`).click();
+    await page.getByTestId(`edit-${route}`).click();
+    const editor = page.locator('[data-testid="route-editor"]:not([hidden])');
+    await expect(editor).toHaveAttribute("data-path", route);
+    await expect(editor.getByTestId("route-panel")).toContainText("Convert… (above) writes it there as a routine");
+    await expect(editor.getByTestId("export")).toHaveCount(0); // (nothing to export it as)
+    await editor.getByTestId("convert").click();
+    const dialog = page.getByTestId("convert-dialog");
+    await expect(dialog.getByTestId("convert-routine")).toHaveText('twoPins(), registered as "Two pins"');
+    await expect(dialog.getByTestId("convert-file-src/robot/autons.cpp")).toHaveAttribute("data-state", "changed");
+    const call = "chassis.moveToPoint(35.0f, 14.0f, 2000, {.forwards = false, .maxSpeed = 60.0f});";
+    await expect(dialog.locator(".export-diff .added", { hasText: call })).toBeVisible(); // the change, open to read
+    await expect(dialog.getByTestId("convert-note")).toContainText("routes/two_pins.yaml is left as it was: delete it once the routine runs as the route did");
+    // Escape puts it away, and nothing's written
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    expect(readFileSync(resolve(WORKSPACE, autons), "utf-8")).toBe(STAND_IN["src/robot/autons.cpp"]);
+    await editor.getByTestId("convert").click();
+    await dialog.getByTestId("convert-write").click();
+    // written, listed, and open in the maker
+    await expect(editor).toHaveAttribute("data-path", `${autons}#routine=Two pins`);
+    await expect(editor.locator(".step-label")).toHaveText([/^moveToPoint \(35, 14\)/, "wait 300 ms"]);
+    await expect(page.getByTestId(`item-${autons}#routine=Two pins`)).toHaveCount(1);
+    expect(readFileSync(resolve(WORKSPACE, autons), "utf-8")).toContain(`    ${call}\n`);
+    // the run bar has it, where the route started, with the route's robot and field (it had others)
+    await expect(page.getByTestId("program")).toHaveValue(project);
+    await expect(page.getByTestId("routine")).toHaveValue("robot::twoPins");
+    await expect(page.getByTestId("robot")).toHaveValue("examples/robots/lemlib_example.yaml");
+    await expect(page.getByTestId("field-select")).toHaveValue("");
+    await expect(page.getByLabel("Start x (in)", { exact: true }).first()).toHaveValue("57");
+    // the route's own tab says so; its file is as it was
+    await page.getByTestId(`page-${route}`).click();
+    await expect(editor.getByTestId("route-notice")).toContainText(`Converted into the routine Two pins, in ${autons}.`);
+    expect(readFileSync(resolve(WORKSPACE, route), "utf-8")).toBe(text);
+  } finally {
+    for (const job of await (await page.request.get("/api/jobs")).json()) await page.request.delete(`/api/jobs/${job.id}`); // (its run, which can't build)
+    removeFolder(project);
   }
 });
 

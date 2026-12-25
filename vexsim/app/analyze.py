@@ -8,6 +8,7 @@ returns the numbers as the command's --json writes them.
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from vexsim.app.chartdata import every, rounded
@@ -129,7 +130,9 @@ def odometry(params: dict, report: Report) -> dict:
 def mcl_stats(params: dict, report: Report) -> dict:
     """The MCL review's numbers over MCL logs, a real robot's and a simulated one's alike
     (``vexsim.mclstats``), with the wall stacks' face at ``stack_face``: what ``vexsim
-    mcl-stats --json`` writes. ``logs``: the files; ``log_names``: what to call them."""
+    mcl-stats --json`` writes. ``logs``: the files; ``log_names``: what to call them. ``truth``:
+    the telemetry of the one log's run, to score it against where the robot really was too, its
+    clock having started ``mcl_start_s`` into it (None: worked out, ``vexsim.mcltruth``)."""
     from vexsim.mcllog import MclLog, MclLogError
     from vexsim.mclstats import TeamMap, stats
 
@@ -142,25 +145,47 @@ def mcl_stats(params: dict, report: Report) -> dict:
         except MclLogError as exc:
             raise MclLogError(f"{name}: {exc}") from None
         report.progress(k + 1, len(paths))
-    found = stats(logs, team_map=TeamMap(stack_face=float(params.get("stack_face", 67.4))))
+    team_map = TeamMap(stack_face=float(params.get("stack_face", 67.4)))
+    found = stats(logs, team_map=team_map)
     pooled = found["pooled"]
     report(
         f"{found['logs']} log(s), {pooled['updates']} updates over {pooled['seconds']} s, "
         f"{pooled['readings']} readings"
     )
+    if params.get("truth"):
+        from vexsim.mcltruth import against_truth, find_start
+
+        telemetry = read_telemetry(params["truth"], params.get("truth_name"))
+        start = params.get("mcl_start_s")
+        if start is None:
+            start = find_start(logs[0], telemetry).seconds
+        found["truth"] = against_truth(logs[0], telemetry, float(start), team_map)
+        report(f"against the run's telemetry, the log's clock starting {float(start):g} s into it")
     return found
+
+
+def read_telemetry(path: str | Path, name: str | None = None):
+    """A telemetry log (``vexsim.runtime.recorder.Log``), called ``name`` if it can't be read."""
+    from vexsim.runtime.recorder import Log
+
+    try:
+        return Log.read(path)
+    except (ValueError, OSError, IndexError, StopIteration, EOFError):
+        raise ValueError(f"{name or path} isn't a vexsim telemetry log") from None
 
 
 def robot_config(params: dict) -> RobotConfig:
     from vexsim.config.loader import validate_robot
 
-    checked = validate_robot(params["robot"])
+    rules = params.get("rules")
+    checked = validate_robot(params["robot"], rules=rules)
     if checked.ok and checked.config is not None:
         return checked.config
     problems = "; ".join(
         f"{i.location}: {i.message}" if i.location else i.message for i in checked.errors[:3]
     )
-    raise ValueError(f"{_name(params)} isn't a valid robot config: {problems}")
+    held = f" under {rules.capitalize()}'s motor rules" if rules else ""
+    raise ValueError(f"{_name(params)} isn't a valid robot config{held}: {problems}")
 
 
 def _name(params: dict) -> str:

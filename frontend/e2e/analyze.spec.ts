@@ -159,6 +159,104 @@ test("scores MCL logs as vexsim mcl-stats does: the workspace's and a recorded r
   await expect(face).toHaveValue("68");
 });
 
+/** An MCL log as a robot's code would have written it on the run whose telemetry (its CSV) this
+ * is: an update every 30 ms from soon after the code first has a pose, with that pose and one
+ * sensor's reading, used, 40 in ahead of it. And when its clock started, in seconds of the run. */
+function mclLogOf(csv: string): { text: string; started: number } {
+  const rows = csv.trimEnd().split("\n").slice(1).map((line) => line.split(",")).filter((row) => Number.isFinite(parseFloat(row[5])));
+  const started = Number((Number(rows[0][0]) + 0.23).toFixed(3));
+  const lines: string[] = [];
+  for (const row of rows.filter((row, k) => Number(row[0]) >= started && k % 3 === 0)) {
+    const [t, x, y, heading] = [Number(row[0]) - started, Number(row[5]), Number(row[6]), Number(row[7])];
+    const theta = (heading * Math.PI) / 180;
+    lines.push(`1016,${x},${y},${theta},63,90,0,0`, "nan,nan", t.toFixed(3), `${x},${y},${theta}`);
+    lines.push([1, 1, x, y, 90 - heading, 0, 0, 0, "nan", "nan", "nan", 0, 0, theta, 900, 0, 0, 2048, 0.3, 0, 0, "nan", 0, "nan"].join(","));
+  }
+  return { text: `${lines.join("\n")}\n`, started };
+}
+
+test("scores a run's MCL log against where its robot really was, its start found from the run's telemetry; a workspace's against one picked", async ({ page }) => {
+  test.setTimeout(180_000);
+  const id = await runToTheEnd(page, TOUR);
+  const { text, started } = mclLogOf(await (await page.request.get(`/api/runs/${id}/telemetry.csv`)).text());
+  const runLog = `.vexsim/runs/${id}/sd/mcl_log1.1239e`;
+  writeFileSync(join(RUNS, id, "sd", "mcl_log1.1239e"), text);
+  const jobs = page.waitForResponse((response) => response.url().endsWith("/api/jobs") && response.request().method() === "GET");
+  await page.getByTestId("page-analyze").click();
+  await page.getByTestId("tool-mcl").click();
+  await jobs; // (its last scoring's logs are ticked with them)
+  await expect(page.getByTestId(`mcl-log-${runLog}`)).toBeVisible();
+  if (await page.getByTestId("mcl-none").isEnabled()) await page.getByTestId("mcl-none").click(); // (the server's last scoring, ticked again)
+  await page.getByTestId(`mcl-log-${runLog}`).check();
+  await page.getByTestId("run-mcl").click();
+  await expect(page.getByTestId("mcl-summary")).toContainText(`1 log, ${text.trimEnd().split("\n").length / 5} updates`);
+  await expect(page.getByTestId("mcl-against")).toHaveCount(0); // (not asked)
+
+  // its run's telemetry is known, and says when the log's clock started
+  const against = page.getByTestId("mcl-truth");
+  await against.check();
+  await expect(page.getByTestId("mcl-truth-own")).toBeVisible();
+  await expect(page.getByTestId("mcl-truth-log")).toHaveCount(0); // nothing to pick
+  const start = page.getByTestId("mcl-start");
+  await expect(page.getByTestId("mcl-start-note")).toHaveText(/^Found: \d+\.\d{3} s, where the pose the log has and the one the code reported in the telemetry are nearest \(0\.0\d in apart, on average\)\.$/);
+  const found = Number(await start.inputValue());
+  expect(Math.abs(found - started)).toBeLessThan(0.003);
+  await page.getByTestId("run-mcl").click();
+  await expect(page.getByTestId("mcl-summary")).toContainText(`against its run's telemetry from ${found} s`);
+  const table = page.getByTestId("mcl-against");
+  const last = async () => (await mclJobs(page)).at(-1)!.id;
+  const truth = (await (await page.request.get(`/api/jobs/${await last()}`)).json()).result.truth;
+  await expect(table.getByRole("row", { name: "Off the map from the log's poses" })).toContainText(truth.off_pct.toFixed(2));
+  await expect(table.getByRole("row", { name: "Off the map from where the robot really was" })).toContainText(truth.truth_off_pct.toFixed(2));
+  expect(truth.off_pct).not.toBe(truth.truth_off_pct); // (its odometry drifts)
+  const saved = page.waitForEvent("download");
+  await page.getByTestId("mcl-json").click();
+  expect(JSON.parse(readFileSync((await (await saved).path())!, "utf-8")).truth).toEqual(truth); // as --json has it
+
+  // a start typed is the one scored with, and kept over what's found; none is no score
+  await start.fill("");
+  await expect(page.getByTestId("run-mcl")).toBeDisabled();
+  const typed = String(Number((started - 0.1).toFixed(3)));
+  await start.fill(typed);
+  await page.getByTestId("run-mcl").click();
+  await expect(page.getByTestId("mcl-summary")).toContainText(`against its run's telemetry from ${typed} s`);
+  await page.reload();
+  await page.getByTestId("page-analyze").click();
+  await page.getByTestId("tool-mcl").click();
+  await expect(table).toBeVisible(); // the last scoring, with what it was asked
+  await expect(against).toBeChecked();
+  await expect(page.getByTestId("mcl-start-note")).toContainText(`Found: ${found.toFixed(3)} s`);
+  await expect(start).toHaveValue(typed);
+
+  // one log at a time; and a workspace's own log needs its run's telemetry picked
+  await page.getByTestId(`mcl-log-${LOG}`).check();
+  await expect(start).toHaveCount(0);
+  await expect(page.getByTestId("mcl-pane")).toContainText("One log at a time");
+  await expect(page.getByTestId("run-mcl")).toBeDisabled();
+  await page.getByTestId(`mcl-log-${runLog}`).uncheck();
+  await expect(start).toBeDisabled();
+  await page.getByTestId("mcl-truth-log").selectOption(`.vexsim/runs/${id}/telemetry.csv.gz`);
+  await expect(page.getByTestId("mcl-start-note")).toHaveText(/^Not found: .*of one run.* Type it, if you know it\.$/);
+  await expect(page.getByTestId("run-mcl")).toBeDisabled();
+  await start.fill("0");
+  await expect(page.getByTestId("run-mcl")).toBeEnabled();
+});
+
+test("holds the robot to the motor rules picked: one that breaks them isn't driven, and the tool says why", async ({ page }) => {
+  await page.getByTestId("page-analyze").click();
+  for (const [tool, rules] of [["drift", "drift-rules"], ["odometry", "odometry-rules"]]) {
+    await page.getByTestId(`tool-${tool}`).click();
+    const pane = page.getByTestId(`${tool}-pane`);
+    await pane.getByTestId("analyze-robot").selectOption(ROBOT);
+    await page.getByTestId(rules).selectOption("override");
+    await page.getByTestId(`run-${tool}`).click();
+    await expect(pane).toContainText("isn't a valid robot config under Override's motor rules: drivetrain.gearing: override R11a drive 66 W exceeds 55 W");
+    await page.getByTestId(rules).selectOption("pinnacle"); // (99 W in all: it keeps to them)
+    await page.getByTestId(`run-${tool}`).click();
+    await expect(page.getByTestId(`${tool}-caption`)).toContainText("held to Pinnacle's motor rules");
+  }
+});
+
 test("saves each analysis as its command does: a picture, and every sample as CSV; each tool's last result stays", async ({ page }) => {
   test.setTimeout(120_000);
   await page.getByTestId("page-analyze").click();

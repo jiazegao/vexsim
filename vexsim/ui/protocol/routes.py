@@ -287,6 +287,9 @@ class RouteCheck(_Message):
     robot_path: str | None
     field_path: str | None
     api: FblibApiInfo | None = None  # an FBLib routine's: its project's FBLib
+    # an FBLib route from before FBLib's routines were C++, which only converts into one
+    # (``POST /api/routes/convert``): it doesn't read, and `issues` says why
+    convertible: bool = False
     # its arcs and paths run with a copy of vexsim's motion library, in its project, that isn't
     # this vexsim's: they plan and end as that copy has it, and only `issues` can say how
     own_library: bool = False
@@ -435,3 +438,24 @@ class RoutesExport(_Message):
     left_out: list[str]
     notes: list[str]
     library: ExportedLibrary | None = None
+
+
+class ConvertRouteRequest(_Message):
+    """Write an FBLib route from before FBLib's routines were C++ into its project's auton file
+    as a routine (``POST /api/routes/convert``); the route's file stays."""
+
+    path: str
+
+
+class ConvertedRoute(_Message):
+    """An FBLib route as a routine (`vexsim.app.autons.convert`): what converting it would write
+    (``GET``), or wrote (``POST``)."""
+
+    path: str  # the auton file, in the workspace
+    routine: str  # the routine's name, as its selector lists it
+    function: str  # and its function's
+    file: ExportedFile  # the auton file's change
+    notes: list[str]
+    # the route's robot and field (workspace paths), for the run bar: a routine names neither
+    robot: str | None = None
+    field: str | None = None

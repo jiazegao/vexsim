@@ -3,7 +3,7 @@ import { createRequire } from "node:module";
 import type { Page } from "@playwright/test";
 import { expect, test } from "@playwright/test";
 import { NEW_URL, TOKEN } from "../playwright.config";
-import { makeTeam, removeFolder, stopJobs, type Team } from "./fixtures";
+import { makeOldFblibRoute, makeTeam, removeFolder, stopJobs, type Team } from "./fixtures";
 
 // Phase 15.5: an accessibility audit of every page (axe-core), in the light theme and the dark
 // one: nothing serious or critical (text that's hard to read, a control with no name, a role
@@ -127,6 +127,9 @@ test("the other pages", async ({ page }) => {
   await page.getByTestId("run-mcl").click();
   await expect(page.getByTestId("mcl-result")).toBeVisible();
   await audit(page, "Analyze, MCL logs scored");
+  await page.getByTestId("mcl-truth").check();
+  await expect(page.getByTestId("mcl-truth-log")).toBeVisible();
+  await audit(page, "Analyze, an MCL log against its run's telemetry");
   await page.getByTestId("page-calibrate").click();
   for (const tab of ["session", "check", "quick"]) {
     await page.getByTestId(`calibrate-tab-${tab}`).click();
@@ -162,8 +165,10 @@ test.describe("the editors", () => {
   // a small team's project on LemLib with a route (e2e/fixtures.ts), for the maker
   const FOLDER = "a11y-team-e2e";
   let team: Team;
+  let old: { route: string };
   test.beforeAll(() => {
     team = makeTeam(FOLDER);
+    old = makeOldFblibRoute(`${FOLDER}/pros_projects/old`);
   });
   test.afterAll(async ({ playwright }) => {
     await stopJobs(playwright); // (the route's run, building its project)
@@ -204,6 +209,11 @@ test.describe("the editors", () => {
     await page.getByTestId("step-2").click();
     await page.waitForTimeout(500);
     await audit(page, "the autonomous maker");
+    // a route from before FBLib's routines were C++, and what converting it writes
+    await edit(page, old.route);
+    await page.getByTestId("convert").click();
+    await expect(page.getByTestId("convert-routine")).toBeVisible();
+    await audit(page, "Convert a route");
   });
 });
 

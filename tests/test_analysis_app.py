@@ -4,6 +4,7 @@ command writes; and the results of the other analyses, from which the page build
 commands print: every sample, to the digits they write."""
 
 import csv
+import gzip
 import io
 import json
 import math
@@ -14,6 +15,7 @@ from decimal import ROUND_HALF_UP, Decimal
 import pytest
 
 from tests.conftest import ROOT
+from tests.test_mcltruth import STARTED, mcl_log, telemetry
 from tests.test_pages import finished
 from tests.test_runfiles import RUN, recorded, serving
 from vexsim.app import analyze
@@ -111,6 +113,87 @@ def test_a_recorded_runs_logs_are_scored_beside_the_workspaces(tmp_path, monkeyp
         for wrong in ({"logs": []}, log | {"stack_face": 50}, log | {"stack_face": 80}):
             refused = client.post("/api/jobs", json={"kind": "mcl_stats", **wrong})
             assert refused.status_code == 422, wrong
+
+
+def test_a_runs_log_is_scored_against_where_its_robot_really_was(tmp_path, capsys):
+    """A recorded run's MCL log and that run's telemetry, by the names the app gives a run's files:
+    when the log's clock started, found from the two, and the job's numbers with it, which are
+    `vexsim mcl-stats --truth --json`'s. Where it can't be told, the answer says why; a start with
+    no telemetry, telemetry for two logs and a file outside the workspace are refused."""
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    folder = recorded(tmp_path / "recorded-runs")
+    telemetry(tmp_path / "telemetry.csv")
+    (folder / "telemetry.csv.gz").write_bytes(
+        gzip.compress((tmp_path / "telemetry.csv").read_bytes())
+    )
+    (folder / "sd" / "mcl_log1.1239e").write_text(mcl_log(), encoding="utf-8")
+    (workspace / "parked.1239e").write_text(mcl_log(moving=False), encoding="utf-8")
+    telemetry(workspace / "parked.csv", moving=False)
+    log = f".vexsim/runs/{RUN}/sd/mcl_log1.1239e"
+    truth = f".vexsim/runs/{RUN}/telemetry.csv.gz"
+    out = tmp_path / "stats.json"
+    argv = ["mcl-stats", str(folder / "sd" / "mcl_log1.1239e")]
+    argv += ["--truth", str(folder / "telemetry.csv.gz"), "--json", str(out)]
+    assert main(argv) == 0
+    written = json.loads(out.read_text(encoding="utf-8"))
+    with serving(workspace) as client:
+
+        def start(log: str, truth: str) -> dict:
+            answer = client.get("/api/mclstart", params={"log": log, "truth": truth})
+            assert answer.status_code == 200, answer.text
+            return answer.json()
+
+        found = start(log, truth)
+        assert found["start_s"] == pytest.approx(STARTED, abs=0.0025) and found["why"] is None
+        assert found["apart_in"] < 0.05 and (found["log"], found["truth"]) == (log, truth)
+        asked = {"kind": "mcl_stats", "logs": [log], "truth": truth}
+        for more in ({"mcl_start_s": found["start_s"]}, {}):  # (left out: found again)
+            job = finished(client, asked | more)
+            assert job["state"] == "succeeded", job["error"]
+            assert job["result"] == written
+            assert job["params"]["truth_name"] == truth
+        assert MclStats.model_validate(job["result"]).truth.truth_off_pct == 100
+
+        assert "moves too little" in start("parked.1239e", "parked.csv")["why"]
+        assert start(log, "parked.1239e")["why"] == "parked.1239e isn't a vexsim telemetry log"
+        assert start("parked.csv", truth)["why"].startswith("parked.csv: not an MCL log")
+        assert "outside the workspace" in start(log, "../telemetry.csv")["why"]
+        assert start(log, f".vexsim/runs/{RUN}/none.csv")["start_s"] is None
+        late = finished(client, asked | {"mcl_start_s": 7})
+        assert late["state"] == "failed" and "doesn't cover the MCL log" in late["error"]
+        for wrong, why in (
+            ({"logs": [log, "parked.1239e"]}, "one log only"),
+            ({"truth": None, "mcl_start_s": 2}, "goes with the telemetry"),
+            ({"truth": "../telemetry.csv"}, "outside the workspace"),
+            ({"truth": "missing.csv"}, "missing.csv doesn't exist"),
+        ):
+            refused = client.post("/api/jobs", json=asked | wrong)
+            assert refused.status_code == 422 and why in refused.json()["detail"], wrong
+
+
+def test_a_robot_that_breaks_the_motor_rules_isnt_driven(tmp_path, capsys):
+    """Drift and Odometry hold the robot to the motor rules picked, as --rules does, and refuse one
+    that breaks them in the command's words; the rules it keeps change nothing."""
+    with serving(ROOT) as client:
+        for kind in ("drift", "odometry"):
+            assert main([kind, str(ROOT / ROBOT), "--rules", "override"]) != 0
+            printed = capsys.readouterr().out
+            why = printed.split("drivetrain.gearing: ")[1].strip()
+            assert why == "override R11a drive 66 W exceeds 55 W"
+            job = finished(client, {"kind": kind, "robot": ROBOT, "rules": "override"})
+            assert job["state"] == "failed"
+            assert job["error"] == (
+                f"{ROBOT} isn't a valid robot config under Override's motor rules: "
+                f"drivetrain.gearing: {why}"
+            )
+        plain, held = (
+            finished(client, {"kind": "drift", "robot": ROBOT, "seconds": 0.5} | rules)
+            for rules in ({}, {"rules": "pinnacle"})
+        )
+        assert held["state"] == "succeeded" and held["result"] == plain["result"]
+        refused = client.post("/api/jobs", json={"kind": "drift", "robot": ROBOT, "rules": "vexu"})
+        assert refused.status_code == 422
 
 
 # --- the other analyses: what the page's CSVs are built from -------------------------------

@@ -177,13 +177,36 @@ class MclLogStats(_Message):
     lag_ms: float | None
 
 
+class MclTruth(_Message):
+    """One simulated log's used readings against the team's map (``--truth``): how many are more
+    than 3 in off it, cast from the poses in the log, and from where the robot really was."""
+
+    updates: int
+    counted: int  # the readings counted: a parked robot's once
+    used_per_update: float | None
+    off_pct: float | None
+    truth_off_pct: float | None
+
+
 class MclStats(_Message):
     """MCL logs scored with the MCL review's numbers (``vexsim mcl-stats --json``): pooled over
-    every log, and each log's few."""
+    every log, and each log's few; and one log's against the truth, where that was asked."""
 
     logs: int
     pooled: MclPooled
     each: list[MclLogStats]
+    truth: MclTruth | None = None
+
+
+class MclStart(_Message):
+    """When an MCL log's clock started on its run's telemetry (``GET /api/mclstart``), found by
+    lining up the pose the robot's code had in each (``vexsim.mcltruth``); or why it can't be."""
+
+    log: str
+    truth: str
+    start_s: float | None
+    apart_in: float | None  # how far apart the two poses still are then, on average
+    why: str | None = None
 
 
 class ResultAbout(_Message):

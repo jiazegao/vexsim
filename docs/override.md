@@ -12,7 +12,7 @@ The [reference tank](../examples/robots/override_tank_55w.yaml) retains the geom
 
 ### Select the motor budget
 
-Set `rules: override` or `rules: pinnacle` in a robot, run or scenario YAML. The browser offers the same choice in robot and scenario design and under **More** for a run. An explicit `--rules` on `validate-config`, `run`, `bench`, `drift` or `odometry` wins over a run or scenario, which wins over the robot. With no selection, more than 88 W is a warning, whether the drive has it or the whole robot does.
+Set `rules: override` or `rules: pinnacle` in a robot, run or scenario YAML. The browser offers the same choice in robot and scenario design, under **More** for a run, and on *Analyze* for *Drift in an arc* and *Odometry*. An explicit `--rules` on `validate-config`, `run`, `bench`, `drift` or `odometry` wins over a run or scenario, which wins over the robot. With no selection, more than 88 W is a warning, whether the drive has it or the whole robot does.
 
 | Profile | All mounted motors | Mobile base | Other checks |
 |---|---:|---:|---|

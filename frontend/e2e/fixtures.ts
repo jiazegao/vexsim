@@ -64,6 +64,69 @@ export function makeTeam(folder: string): Team {
   return { folder, project, robot: `${folder}/robots/lemlib_example.yaml`, field: `${folder}/fields/v5rc_override.yaml`, route: `${project}/routes/left_start.yaml` };
 }
 
+/** A project that holds a stand-in for FBLib's headers (as tests/test_cpproutines.py's does), an
+ * FBLib from before it could run a routine by its name, so the maker reads its routines and never
+ * builds them. Its routine starts where the function it calls first sets the pose, as the team's
+ * routines start in their shared opening (leftGeneralStart()). */
+export const FBLIB_STAND_IN: Record<string, string> = {
+  "project.pros": "{}\n",
+  "include/FBLib/Chassis.hpp": `#pragma once
+#include "FBLib/Movement_Control/Motions.hpp"
+namespace FBLIB {
+struct Pose { float x, y, theta; };
+struct MotionResult { int exit; };
+float vexToStdRad(float deg);
+class Chassis {
+public:
+    MotionResult moveToPoint(float x, float y, float timeout = 0, const MoveToPointParams& params = {}, bool async = false);
+    void setPose(const Pose& pose);
+    unsigned lastMotionId() const;
+};
+}  // namespace FBLIB
+`,
+  "include/FBLib/Movement_Control/Motions.hpp": "#pragma once\nnamespace FBLIB {\nstruct MoveToPointParams {\n    bool forwards{true};\n    float maxSpeed{127.0f};\n};\n}  // namespace FBLIB\n",
+  "include/FBLib/Auton_Selector/Routines.hpp": "#pragma once\n#define FBLIB_AUTON(name, function) static int fblibAuton_##function = 0\n",
+  "include/FBLib/Simulator.hpp": "#pragma once\nnamespace FBLIB::simulator {}\n", // (no runRoute(): an FBLib from before)
+  "include/robot/config.hpp": '#pragma once\n#include "FBLib/Chassis.hpp"\nnamespace robot {\nextern FBLIB::Chassis chassis;\n}\n',
+  "src/robot/autons.cpp": `#include "FBLib/Chassis.hpp"
+#include "FBLib/Auton_Selector/Routines.hpp"
+#include "robot/config.hpp"
+
+namespace robot {
+using namespace FBLIB;
+
+void startRight() {
+    chassis.setPose({-57.0f, 6.75f, vexToStdRad(270.0f)});
+}
+
+void rightSide() {
+    startRight();
+    chassis.moveToPoint(-35.0f, 14.0f, 2000);
+}
+FBLIB_AUTON("Right side", rightSide);
+
+}  // namespace robot
+`,
+};
+
+/** That project made in `project` (in a pros_projects/ folder beside robots/, as the examples and a
+ * Team are: its robot is LemLib's example there), its FBLib one that can run a routine by its name, with a route
+ * from before FBLib's routines were C++ (library: fblib), which only converts into one. */
+export function makeOldFblibRoute(project: string): { route: string; text: string } {
+  const text = `version: 1
+name: Two pins
+library: fblib
+robot: ../../../robots/lemlib_example.yaml
+start: [57, 6.75, 90]
+steps:
+  - {move_to_point: [35, 14], timeout: 2000, forwards: false, max_speed: 60}
+  - {wait: 300}
+`;
+  const files = { ...FBLIB_STAND_IN, "include/FBLib/Simulator.hpp": "#pragma once\nnamespace FBLIB::simulator { void runRoute(); }\n", "routes/two_pins.yaml": text };
+  for (const [file, content] of Object.entries(files)) writeWorkspaceFile(`${project}/${file}`, content);
+  return { route: `${project}/routes/two_pins.yaml`, text };
+}
+
 /** The practice field the examples had until 12/10 (examples/fields/practice_elements.yaml): a
  * barrier across the field's center, two goals and six balls, as it was. */
 export const PRACTICE_FIELD = `# A practice field with generic game elements: two goals, a barrier, and balls.

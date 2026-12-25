@@ -401,6 +401,12 @@ class UIServer:
         if kind == "mcl_stats":  # the workspace's logs, or a recorded run's (only read)
             logs = [self.log_file(log) for log in request.logs]
             params.update(logs=[str(log) for log in logs], log_names=list(request.logs))
+            if request.truth is None and request.mcl_start_s is not None:
+                raise ValueError("a start goes with the telemetry of the log's run")
+            if request.truth is not None:
+                if len(logs) != 1:
+                    raise ValueError("a run's telemetry says where the robot was in one log only")
+                params.update(truth=str(self.log_file(request.truth)), truth_name=request.truth)
             named = ", ".join(log.name for log in logs[:3])
             more = f" and {len(logs) - 3} more" if len(logs) > 3 else ""
             return self.jobs.submit(kind, params, title=f"MCL statistics: {named}{more}")

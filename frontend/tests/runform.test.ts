@@ -1,12 +1,23 @@
 import { describe, expect, it } from "vitest";
 import type { ProgramSetting, WorkspaceItem } from "../src/protocol";
-import { emptyForm, envValue, flagWord, following as followingFrom, formToRun, formToSpec, logsToFollow, reconcile, runLength, sameRun, settingGroups, settingsGiven, specToForm, withEnv } from "../src/runform";
+import { emptyForm, envValue, flagWord, following as followingFrom, formToRun, formToSpec, logsToFollow, reconcile, routineRenamed, runLength, sameRun, settingGroups, settingsGiven, specToForm, withEnv } from "../src/runform";
 
 function item(kind: WorkspaceItem["kind"], path: string, problem = ""): WorkspaceItem {
   return { kind, path, name: path, detail: "", problem };
 }
 
 describe("the run form", () => {
+  it("follows a routine saved under another name, in its own project: the one picked, and the environment's", () => {
+    const was = { routine: "robot::rightSide", name: "Right side" };
+    const now = { routine: "robot::rightFar", name: "Right far" };
+    const form = { ...emptyForm(), program: "robots/a", routine: "robot::rightSide", env: "KP=1\nFBLIB_AUTON=Right side", config: "Right" };
+    expect(routineRenamed(form, "robots/a", was, now)).toEqual({ ...form, routine: "robot::rightFar", env: "KP=1\nFBLIB_AUTON=Right far" });
+    expect(routineRenamed({ ...form, routine: "Right side" }, "robots/a", was, now).routine).toBe("Right far"); // (a run may name it by either)
+    expect(routineRenamed(form, "robots/b", was, now)).toBe(form); // another project's of the same name
+    const other = { ...form, routine: "robot::leftSide", env: "FBLIB_AUTON=Left side" };
+    expect(routineRenamed(other, "robots/a", was, now)).toBe(other);
+  });
+
   it("needs a robot", () => {
     expect(formToSpec(emptyForm())).toEqual({ error: "Pick a robot" });
   });

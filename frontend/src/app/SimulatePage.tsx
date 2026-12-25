@@ -3,7 +3,7 @@ import { api } from "../api";
 import { ConsolePanel } from "../components/ConsolePanel";
 import { Controls } from "../components/Controls";
 import { FieldKey, FieldView, shownShape } from "../components/FieldView";
-import { Plots } from "../components/Plots";
+import { later } from "../components/later";
 import { Readout } from "../components/Readout";
 import { RunBar } from "../components/RunBar";
 import type { RunFiles } from "../components/RunFiles";
@@ -22,6 +22,9 @@ import type { useRunForm } from "./useRunForm";
 import type { Runs } from "./useRuns";
 import type { Settings } from "./useSettings";
 import type { Workspace } from "./useWorkspace";
+
+// The plots (and what draws them, uPlot) load when a recorded run's are first looked at
+const Plots = later("panel", () => import("../components/Plots").then((m) => m.Plots));
 
 /** The Simulate page (App.tsx): the run bar and the run's controls, the field (with a real
  * robot's log beside it, when one is open) and its key, a recorded run's timeline, the

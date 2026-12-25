@@ -207,6 +207,7 @@ def _route_checked(ws: Workspace, file: Path, text: str) -> RouteCheck:
         preview=preview, track=track, drive=drive, places=places, project=listed(project),
         robot_path=listed(named["robot"]), field_path=listed(named["field"]),
         own_library=checked.library is not None and not checked.library.ours,
+        convertible=any(i.message == routes.CONVERT for i in checked.issues),
     )  # fmt: skip
 
 

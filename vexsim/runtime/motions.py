@@ -36,6 +36,9 @@ SETTLED, PASSED, GAVE_UP = "settled", "passed", "gave up"  # how the code says a
 ENDS = (SETTLED, PASSED, GAVE_UP)  # as vexsim::MotionEnd numbers them
 # What the word a motion of vexsim's own ends with means, where the word alone doesn't say
 SAYS = {"IMPOSSIBLE": "its voltage limit leaves nothing to drive with"}
+# The words (whatever their capitals) that say a motion ended as it was asked to, on its target or
+# past it where it's told to pass: a list of a route's steps gives the others alone
+AS_ASKED = ("settled", "passed", "early exit")
 MOVING_IN_S = 2.0  # a robot "settled" faster than this, or turning faster than
 MOVING_DEG_S = 10.0  # this, is still moving
 SPEED_WINDOW_MS = 30  # speeds are the travel over this long, as motion libraries measure them

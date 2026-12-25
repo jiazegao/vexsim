@@ -7,16 +7,17 @@ import { api } from "../api";
 import { spanRange } from "../configdoc";
 import { saveFile } from "../host";
 import { isActive, useJob } from "../jobs";
-import type { FblibApiInfo, NotRouteFunctionInfo, RouteCheck, RouteDriveInfo, RouteEdit, RouteFile, RouteFunctionInfo, RouteParamInfo, RouteRun, RoutesExport, RouteStepData, TextSpan, WorkspaceInfo } from "../protocol";
+import type { ConvertedRoute, FblibApiInfo, NotRouteFunctionInfo, RouteCheck, RouteDriveInfo, RouteEdit, RouteFile, RouteFunctionInfo, RouteParamInfo, RouteRun, RoutesExport, RouteStepData, TextSpan, WorkspaceInfo } from "../protocol";
 import type { Dragged, LemPose, Library, Motion, Planned, Point, StepValue } from "../route";
 import { ahead, bearing, copiedSteps, copySteps, describe, dropEdit, enoughMs, infoOf, isOwn, LIBRARY_TITLE, motionInfo, newStep, optionDefault, plan, planAdvice, pointsOf, relativePath, settles, stepValue, tracker, withDrag } from "../route";
 import { callDropEdits, callTargets, drawnAs, drawnRoute, motionOf, motionsOf, motionTitle, newRoutineStep, routineDropEdit, routineKey, routineStepOptions, routineStepValue, splitKey, withCallDrag } from "../routine";
-import { GAVE_UP, planText, resultText, runFileName, runJson, runRows, runSummary } from "../routerun";
-import type { Noise } from "../runform";
+import { GAVE_UP, lastWord, planText, runFileName, runJson, runRows, runSummary } from "../routerun";
+import type { Noise, RoutineNames } from "../runform";
 import { NOISE } from "../runform";
 import { useScrollFocus } from "../scrollfocus";
 import type { StepOption } from "../stepsearch";
 import { stepOptions } from "../stepsearch";
+import { ConvertDialog } from "./ConvertDialog";
 import { ExportDialog, exportedText } from "./ExportDialog";
 import { marksOf, RouteField } from "./RouteField";
 import { StepPicker } from "./StepPicker";
@@ -66,9 +67,11 @@ export function RouteEditor(props: {
   onKeepOpen: () => void;
   onDirty: (path: string, dirty: boolean) => void;
   onRenamed?: (from: string, to: string) => void; // an FBLib routine renamed here: its tab's key before and after
+  onRoutineSaved?: (file: string, was: RoutineNames, now: RoutineNames) => void; // and saved: its names in the file before and after
   onSaved: (path: string) => void;
   onWatch: (path: string) => void; // run it on the Simulate page
   onOpen: (path: string) => void; // a route made from this one (a mirrored copy)
+  onConverted: (made: ConvertedRoute) => void; // the routine an FBLib route became
   unsavedRoutes: readonly string[]; // routes with changes not saved, in their tabs (an export reads the files)
   request?: RouteRequest | null; // a fitted drive model to write in
 }) {
@@ -107,6 +110,7 @@ export function RouteEditor(props: {
   const [runOpen, setRunOpen] = useState(false); // its table, step by step
   const [run, setRun] = useState<{ key: string; result: RouteRun } | null>(null);
   const [exporting, setExporting] = useState(false);
+  const [converting, setConverting] = useState(false);
   const [runError, setRunError] = useState<{ key: string; message: string } | null>(null);
   const editor = useRef<YamlEditorHandle>(null);
   const textRef = useRef(text);
@@ -126,6 +130,11 @@ export function RouteEditor(props: {
   const renamedRef = useRef(props.onRenamed);
   renamedRef.current = props.onRenamed;
 
+  // the routine's names in this tab so far (a rename undone gives it one of them back), and
+  // those its file has (a save that changes them tells the run bar, which may have it picked)
+  const names = useRef<string[]>(opened.routine === null ? [] : [opened.routine]);
+  const savedAs = useRef<RoutineNames | null>(null);
+
   const checkRef = useRef<Checked | null>(null); // the latest check, for a queued change
   const take = useCallback((forText: string, result: RouteCheck) => {
     checkRef.current = { text: forText, result };
@@ -133,17 +142,37 @@ export function RouteEditor(props: {
     if (result.route) setShown({ text: forText, result });
     if (result.route?.routine && routineRef.current && result.route.name !== routineRef.current.name) {
       // renamed (or the rename undone): this tab takes the routine's new key, the address too
+      if (!names.current.includes(result.route.name)) names.current.push(result.route.name);
       setRoutineName(result.route.name);
       routineRef.current = { ...routineRef.current, name: result.route.name };
       renamedRef.current?.(pathRef.current, routineKey(splitKey(pathRef.current).file, result.route.name));
     }
   }, []);
 
+  /** A text of the file's checked: a routine by its name, or, where the text has none of that
+   * name, by one it had before in this tab. An undo, a redo or Revert changes the name back in
+   * the text, and nothing else says so. */
+  const checkText = useCallback(
+    async (forText: string): Promise<RouteCheck> => {
+      const of = routineRef.current;
+      const result = await api.checkRoute(filePath, forText, of);
+      if (!of || result.route) return result;
+      for (const name of names.current) {
+        if (name === of.name) continue;
+        const again = await api.checkRoute(filePath, forText, { ...of, name });
+        if (again.route?.name === name) return again;
+      }
+      return result;
+    },
+    [filePath],
+  );
+
   const load = useCallback(async () => {
     try {
       const opened = await api.route(filePath, routineRef.current);
       setFile(opened);
       setSaved({ text: opened.text, version: opened.version });
+      savedAs.current = namesIn(opened.check);
       setText(opened.text);
       take(opened.text, opened.check);
       setLoadError(null);
@@ -165,8 +194,7 @@ export function RouteEditor(props: {
     if (!file || checked?.text === text) return;
     let current = true;
     const timer = setTimeout(() => {
-      api
-        .checkRoute(filePath, text, routineRef.current)
+      checkText(text)
         .then((result) => current && textRef.current === text && take(text, result))
         .catch(() => {});
     }, CHECK_DELAY_MS);
@@ -174,15 +202,14 @@ export function RouteEditor(props: {
       current = false;
       clearTimeout(timer);
     };
-  }, [file, filePath, text, checked, take]);
+  }, [file, text, checked, take, checkText]);
   /** The text checked again as it is: for a change to what it's checked against. */
   const recheck = useCallback(() => {
     const forText = textRef.current;
-    api
-      .checkRoute(filePath, forText, routineRef.current)
+    checkText(forText)
       .then((result) => textRef.current === forText && take(forText, result))
       .catch(() => {});
-  }, [filePath, take]);
+  }, [checkText, take]);
   // and when its tab is come back to: its project may have changed meanwhile (its headers, or
   // its motion library, by an export from another page)
   const shownBefore = useRef(props.active);
@@ -296,8 +323,9 @@ export function RouteEditor(props: {
         let before = checkRef.current?.text === base ? checkRef.current.result : null;
         if (!before) {
           // typed, and not checked yet: checked now, to find in it what the change was aimed at
-          before = await api.checkRoute(filePath, base, routineRef.current);
+          before = await checkText(base);
           if (textRef.current !== base) throw new Error("The text changed while that was being written: make the change again.");
+          take(base, before); // (an undo may have given a routine its last name back: it's written by that)
         }
         const aim = aimAt(seen && { text: seen.text, route: seen.result.route }, { text: base, route: before.route }, madeRef.current);
         const writing = typeof edits === "function" ? edits(aim) : aimed(edits, aim);
@@ -506,6 +534,14 @@ export function RouteEditor(props: {
       }
       setSaved({ text: writing, version: outcome.version });
       setConflict(false);
+      if (routineRef.current) {
+        // its names in the file now, if they've changed: from the check of what was written
+        const check = checkRef.current?.text === writing ? checkRef.current.result : await checkText(writing).catch(() => null);
+        const was = savedAs.current;
+        const now = check && namesIn(check);
+        if (now) savedAs.current = now;
+        if (was && now && (was.routine !== now.routine || was.name !== now.name)) props.onRoutineSaved?.(filePath, was, now);
+      }
       setNotice(errors ? { bad: true, text: `Saved, with ${errors} error${errors > 1 ? "s" : ""}: it won't run until they're fixed.` } : { bad: false, text: "Saved." });
       props.onSaved(path);
       return true;
@@ -522,10 +558,12 @@ export function RouteEditor(props: {
       return null;
     });
     if (!opened) return;
+    const check = await checkText(opened.text).catch(() => opened.check); // (its routine by the name the file has, renamed here or not)
     editor.current?.replace(opened.text);
     setText(opened.text);
     setSaved({ text: opened.text, version: opened.version });
-    take(opened.text, opened.check);
+    savedAs.current = namesIn(check) ?? savedAs.current;
+    take(opened.text, check);
     setConflict(false);
     setNotice({ bad: false, text: "Loaded the file as it is on disk (Undo brings yours back)." });
   };
@@ -539,6 +577,7 @@ export function RouteEditor(props: {
     editor.current?.replace(again.text);
     setText(again.text);
     setSaved({ text: again.text, version: again.version });
+    savedAs.current = namesIn(again.check) ?? savedAs.current;
     take(again.text, again.check);
   };
   const exportRoutes = async () => {
@@ -550,6 +589,17 @@ export function RouteEditor(props: {
     setNotice({ bad: false, text: exportedText(done) });
     props.onSaved(path); // the routine list picks them up
     if (done.library?.updated) recheck(); // (it may have what the route needs now)
+  };
+  // an FBLib route from before FBLib's routines were C++: all it does is become one
+  const convertible = !!result?.convertible;
+  const convert = async () => {
+    if (dirty && !(await save())) return; // (the route's file is what's read)
+    setConverting(true);
+  };
+  const converted = (done: ConvertedRoute) => {
+    setConverting(false);
+    setNotice({ bad: false, text: [`Converted into the routine ${done.routine}, in ${done.path}.`, ...done.notes].join(" ") });
+    props.onConverted(done);
   };
   const mirror = async (axis: "x" | "y") => {
     try {
@@ -682,7 +732,12 @@ export function RouteEditor(props: {
         <button type="button" onClick={watch} disabled={!route || errors > 0 || saving} title="Run it on the Simulate page, with its timeline and plots (saving it first)" data-testid="watch">
           Watch
         </button>
-        {!isRoutine && (
+        {convertible && (
+          <button type="button" className="primary" onClick={convert} disabled={saving} title="Write it into its project's auton file as a routine, in C++ (vexsim route convert): see the change before it's written" data-testid="convert">
+            Convert…
+          </button>
+        )}
+        {!isRoutine && !convertible && (
           <button type="button" onClick={exportRoutes} disabled={!shown?.project || saving} title="Write the project's routes into it as routines, for the robot (saving this one first): see what changes before it's written" data-testid="export">
             Export…
           </button>
@@ -740,13 +795,14 @@ export function RouteEditor(props: {
               onSave={() => dirty && save()}
               label={isRoutine ? `${filePath}, C++` : `${path}, YAML`}
               language={isRoutine ? "cpp" : "yaml"}
+              onPlain={() => setNotice({ bad: true, text: "The C++ view's colors didn't load: its text is plain until the page is loaded again." })}
             />
           )}
         </div>
         {view === "steps" && (
           <div className="design-panel route-panel" data-testid="route-panel">
             {!route ? (
-              <p className="muted small">{file ? (isRoutine ? `${routineName} doesn't read: ${issues[0]?.message ?? "fix it in the C++ view"}` : "This route's YAML doesn't read, so there's nothing to show here yet: fix it in the YAML view.") : "Opening…"}</p>
+              <p className="muted small">{convertible ? "This route is from before FBLib's routines were C++, in their project's auton file: it can't be drawn or run as it is. Convert… (above) writes it there as a routine, shows you the change first, and opens it here." : file ? (isRoutine ? `${routineName} doesn't read: ${issues[0]?.message ?? "fix it in the C++ view"}` : "This route's YAML doesn't read, so there's nothing to show here yet: fix it in the YAML view.") : "Opening…"}</p>
             ) : (
               <fieldset disabled={stale && current}>
                 {isRoutine ? (
@@ -770,6 +826,7 @@ export function RouteEditor(props: {
                     {steps.map((step, i) => {
                       const end = simulated?.steps[i];
                       const off = end?.pose && planned[i] ? Math.hypot(end.pose[0] - planned[i].pose[0], end.pose[1] - planned[i].pose[1]) : null;
+                      const word = end ? lastWord(end, library) : null;
                       const found = [...stepIssues(i), ...stepAdvice(i)];
                       const level = found.some((x) => x.severity === "error") ? " error" : found.length || marks[i]?.length ? " warning" : "";
                       return (
@@ -790,14 +847,16 @@ export function RouteEditor(props: {
                             <span className="step-number" aria-hidden="true">
                               {i + 1}
                             </span>
-                            <span className="step-label">{isRoutine ? step.kind === "code" ? <code>{step.label}</code> : step.label : describe(step)}</span>
+                            <span className="step-label" title={isRoutine ? step.label : describe(step)}>
+                              {isRoutine ? step.kind === "code" ? <code>{step.label}</code> : step.label : describe(step)}
+                            </span>
                             <span className="step-end small" data-testid={`step-end-${i}`} data-pose={end?.pose?.map((v) => v.toFixed(2)).join(",") ?? ""}>
                               {!planned[i]?.known && !planned[i]?.ran ? <span title="Nothing says where it goes: it's carried on unmoved until a run says">?</span> : null}
                               {marks[i]?.length ? <span className="bad" title={`Its end hits ${marks[i].join(" and ")}`}>⚠</span> : null}
                               {end?.ended_s != null ? ` ${end.ended_s.toFixed(2)} s` : ""}
                               {off != null ? ` · ${off.toFixed(1)} in off` : ""}
                               {end?.timed_out ? <span className="bad" title="It used up its timeout"> ⏱ TIMEOUT</span> : null}
-                              {end?.result && !end.timed_out && end.result !== "settled" ? <span className={GAVE_UP.includes(end.result) ? "bad" : "muted"} title={`How ${LIBRARY_TITLE[library]} says its motion ended`}> {resultText(end.result)}</span> : null}
+                              {word ? <span className={word.bad ? "bad" : "muted"} title={`How ${word.from}`} data-testid={`step-word-${i}`}> {word.text}</span> : null}
                               {end?.ended_s == null && planned[i]?.seconds != null ? <span className="muted" title="How long its plan takes"> {planned[i].seconds!.toFixed(2)} s planned</span> : null}
                               {planned[i]?.own && planned[i].result && GAVE_UP.includes(planned[i].result!) ? <span className="bad" title={`${LIBRARY_TITLE[library]}'s own dry run of this step ends ${planned[i].result}, on an ideal drive: it doesn't reach its target as it is`}> plan: {planned[i].result}</span> : null}
                             </span>
@@ -868,6 +927,7 @@ export function RouteEditor(props: {
           </div>
           <RouteField
             preview={shown?.preview ?? null}
+            empty={convertible ? "It's drawn once it's converted into a routine" : undefined}
             start={drawn?.start ?? null}
             startFixed={!!route?.start_from}
             steps={drawn?.steps ?? []}
@@ -894,7 +954,9 @@ export function RouteEditor(props: {
                   : simulated
                     ? runSummary(simulated) + (simulated.finished && !simulated.error ? planNote(simulated, library) : "")
                     : errors
-                      ? "It runs once its errors are fixed."
+                      ? convertible
+                        ? "It runs once it's converted into a routine."
+                        : "It runs once its errors are fixed."
                       : "It runs a moment after each change."}
             </p>
             <label className="small" title="The seed of the simulated run's random numbers (its sensor noise): another seed, another run">
@@ -940,6 +1002,7 @@ export function RouteEditor(props: {
         // (this route was saved first: the list may not know it yet)
         <ExportDialog project={shown.project} unsaved={props.unsavedRoutes.filter((other) => other !== path)} onClose={() => setExporting(false)} onExported={exported} />
       )}
+      {converting && <ConvertDialog route={path} unsaved={props.unsavedRoutes} onClose={() => setConverting(false)} onConverted={converted} />}
       <div className="editor-foot">
         <ul className="config-problems" data-testid="route-problems">
           {issues.length === 0 ? (
@@ -960,6 +1023,12 @@ export function RouteEditor(props: {
       </div>
     </section>
   );
+}
+
+/** A routine's names, as a text of its file has them (null: a route, or it doesn't read). */
+function namesIn(check: RouteCheck): RoutineNames | null {
+  const route = check.route;
+  return route?.routine ? { routine: route.routine, name: route.name } : null;
 }
 
 /** A number box: changes are written when it's left or Enter is pressed; empty means
@@ -1261,13 +1330,15 @@ function planNote(run: RouteRun, library: Library): string {
 
 /** The simulated run step by step, as `vexsim route run` prints it: when each step started and
  * ended, how long it took, where the robot really was, where its library's odometry put it and
- * (an FBLib routine's) where the library's own plan ended it, and how it ended. And the run as
+ * (an FBLib routine's) where the library's own plan ended it, what one of vexsim's own motions
+ * says of itself, and how it ended. And the run as
  * JSON, as `vexsim route run --json` prints it, to copy or save. */
 function RunTable(props: { run: RouteRun | null; library: Library; open: boolean; onToggle: (open: boolean) => void; waiting: string; onCopy: () => void; onSave: () => void }) {
   const box = useScrollFocus<HTMLDivElement>();
   const { run } = props;
   const title = LIBRARY_TITLE[props.library];
   const rows = run ? runRows(run) : [];
+  const accounts = rows.some((row) => row.account); // one of vexsim's own motions is among them
   const note = run ? planText(run, props.library) : "";
   return (
     <details className="route-run" open={props.open} onToggle={(e) => props.onToggle(e.currentTarget.open)} data-testid="route-run">
@@ -1292,7 +1363,12 @@ function RunTable(props: { run: RouteRun | null; library: Library; open: boolean
                   <th title="Where the robot really was when it ended: x, y in inches, θ in degrees clockwise from +y">Robot (x, y, θ)</th>
                   <th title={`Where ${title}'s odometry put the robot then`}>{title} (x, y, θ)</th>
                   {run.plan && <th title={`Where ${title}'s own dry run of the steps ended it, on an ideal drive`}>{title}'s plan (x, y, θ)</th>}
-                  <th title={`${title}'s own word for how its motion ended, where it says`}>How it ended</th>
+                  {accounts && (
+                    <th title="What vexsim's own motions (arcs and smooth paths) said of themselves as they ended: how far LemLib's odometry left them from their target, how fast they still moved, and how far behind their plan they fell where that slowed it (2 in or more)">
+                      By its own account
+                    </th>
+                  )}
+                  <th title={props.library === "fblib" ? "FBLib's own word for how its motion ended" : "How its motion ended: an arc or a smooth path (vexsim's own) in its own word. LemLib says only that one is done"}>How it ended</th>
                 </tr>
               </thead>
               <tbody>
@@ -1306,6 +1382,7 @@ function RunTable(props: { run: RouteRun | null; library: Library; open: boolean
                     <td className="num">{row.robot}</td>
                     <td className="num">{row.library}</td>
                     {run.plan && <td className="num">{row.plan}</td>}
+                    {accounts && <td className="account">{row.account}</td>}
                     <td className={row.short ? "bad" : undefined}>{row.how}</td>
                   </tr>
                 ))}

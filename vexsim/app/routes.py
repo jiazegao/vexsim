@@ -63,6 +63,7 @@ VERSION = 1
 FOLDER = "routes"  # a project's routes are in <project>/routes/*.yaml
 AUTONOMOUS_S = 15.0  # a match's autonomous period, which a route's time is measured against
 PATH_MS = 20  # how often a route's run notes where the robot is
+LAG_IN = 2.0  # how far behind its plan a motion of vexsim's is once the plan slows (Drive::maxLead)
 
 
 class Code(str):
@@ -1457,6 +1458,21 @@ def endpoints(route: Route, record, period_s: float | None = None) -> dict:
         "period_s": period_s,
         "steps": steps,
     }
+
+
+def own_account(row: dict) -> str:
+    """What a step's motion said of itself as it ended (a row of ``endpoints``), if it's one of
+    vexsim's own: how far its odometry left it from its target, how fast it still moved, and how
+    far it fell behind its plan where that slowed it (``LAG_IN``). "" for another step's, "-" for
+    a motion that never began."""
+    said = row.get("motion_result")
+    if said is None:
+        return ""
+    if said["duration_ms"] == 0:
+        return "-"
+    lag = said["max_lag_in"]
+    behind = f", {lag:.1f} in behind" if lag >= LAG_IN else ""
+    return f"{said['error_in']:.1f} in off, {said['exit_speed_in_s']:.1f} in/s{behind}"
 
 
 def step_target(step: Step):

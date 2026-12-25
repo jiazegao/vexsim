@@ -48,10 +48,10 @@ Explicit close returns from a mechanism may fall below the normal field minimum 
 ## Compare a simulated log with truth
 
 ```text
-vexsim mcl-stats card/mcl_log1.1239e --truth telemetry.csv --mcl-start-s 2.1 --json comparison.json
+vexsim mcl-stats card/mcl_log1.1239e --truth telemetry.csv --json comparison.json
 ```
 
-Supply the telemetry time at which this run's MCL clock was zero. The example value applies to the driver replays checked here. For other runs, obtain that offset from the run or align the pose traces. A log that starts writing late can have a nonzero first timestamp. The comparison requires one FBLib-style simulated log with sensor rays expressed at its reported pose and strictly increasing telemetry that covers the updates. A real log has no truth channel.
+The command finds the telemetry time at which this run's MCL clock was zero and prints it. It aligns the pose traces: the chassis pose in the log (or, in an older format, the estimate) and the pose the code reported in the telemetry. On the six-bar's own program this is within a millisecond of when its code started the clock. `--mcl-start-s` supplies the time instead, for a robot that hardly moved, say. The off-map fraction is sensitive to it: 10 ms either way moved this program's from 23% to 18% and 29%. In the app, the *MCL logs* tool on *Analyze* does the same for a recorded run's log. A log that starts writing late can have a nonzero first timestamp. The comparison requires one FBLib-style simulated log with sensor rays expressed at its reported pose and strictly increasing telemetry that covers the updates. A real log has no truth channel.
 
 For each used reading, keep the logged sensor ray after the parked-reading filter. Transform the same ray from its reported pose to the interpolated true pose at the update time, including rotation of the sensor mount. Both casts keep the log's pin and base masks. This measures the effect of pose error and retains sensor latency. The ordinary sensor count includes every update with status information. The off-map fraction uses only counted rays with absolute error greater than 3 inches.
 

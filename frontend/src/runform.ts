@@ -12,6 +12,13 @@ export function noiseLabel(name: string): string {
   if (name === "spec" || name === "measured") return `${name} (distance)`;
   return name;
 }
+/** The motor rules a robot can be held to (--rules), each in a few words; "" is its own. */
+export const MOTOR_RULES = [
+  ["", "Use robot settings"],
+  ["override", "Override · 88 W total, 55 W drive"],
+  ["pinnacle", "Pinnacle · 99 W total"],
+] as const;
+export type MotorRules = "override" | "pinnacle";
 export const STICKS = ["tank", "arcade"] as const;
 export type Mode = (typeof MODES)[number];
 export type Noise = (typeof NOISE)[number];
@@ -307,6 +314,22 @@ export function withEnv(env: string, name: string, value: string | null): string
   const line = `${name}=${value}`;
   if (first < 0) return [...kept.filter((raw, i) => raw.trim() !== "" || i < kept.length - 1), line].join("\n");
   return kept.map((raw) => (mine(raw) ? line : raw)).join("\n");
+}
+
+/** A routine's names: its function's, as C++ calls it, and the one FBLib's selector lists it by. */
+export interface RoutineNames {
+  routine: string;
+  name: string;
+}
+
+/** The form once a routine of `project` has been saved under other names (renamed in the maker):
+ * what named it here (the Routine picked, or the environment's FBLIB_AUTON) names it still.
+ * Another project's routine of the same name isn't it. */
+export function routineRenamed(form: RunForm, project: string, was: RoutineNames, now: RoutineNames): RunForm {
+  if (form.program !== project) return form;
+  const routine = form.routine === was.routine ? now.routine : form.routine === was.name ? now.name : form.routine;
+  const env = envValue(form.env, "FBLIB_AUTON") === was.name ? withEnv(form.env, "FBLIB_AUTON", now.name) : form.env;
+  return routine === form.routine && env === form.env ? form : { ...form, routine, env };
 }
 
 /** A program's settings under their headings, in the order it said them (those with no

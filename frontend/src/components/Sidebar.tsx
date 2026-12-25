@@ -5,7 +5,7 @@ import { embedded, HOSTS, openInHost } from "../host";
 import type { ItemKind, WorkspaceInfo, WorkspaceItem } from "../protocol";
 import type { Editor } from "../problems";
 import { absolute, EDITORS, editorUrl } from "../problems";
-import { routineKey } from "../routine";
+import { routineKey } from "../tabkey";
 import { exportsRoutes } from "../routines";
 import type { RunForm } from "../runform";
 import { useFolded } from "../sidebar";

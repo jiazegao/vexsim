@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Place } from "./address";
 import { formatPlace, HOME, parsePlace } from "./address";
 import { api, onFolderMoved, reloadHome } from "./api";
@@ -13,18 +13,12 @@ import { useRunForm } from "./app/useRunForm";
 import { useSettings } from "./app/useSettings";
 import { useRuns } from "./app/useRuns";
 import { useWorkspace } from "./app/useWorkspace";
-import { AppDialogs, Stopped, useAppMenu } from "./components/AppMenu";
+import { Stopped, useAppMenu } from "./components/AppMenu";
 import { FirstRun, firstSteps } from "./components/FirstRun";
-import { KeysHelp } from "./components/KeysHelp";
-import { NewFieldDialog } from "./components/NewFieldDialog";
-import { NewRobotDialog } from "./components/NewRobotDialog";
-import { ExportDialog } from "./components/ExportDialog";
-import { NewRouteDialog } from "./components/NewRouteDialog";
-import { NewScenarioDialog } from "./components/NewScenarioDialog";
+import { later } from "./components/later";
 import { useRunFiles } from "./components/RunFiles";
 import { RunsList } from "./components/RunsList";
 import { Sidebar } from "./components/Sidebar";
-import { fileName } from "./configdoc";
 import type { AppDialog } from "./desktop";
 import type { Layers } from "./draw";
 import { embedded, hostTheme, onHostTheme } from "./host";
@@ -33,24 +27,32 @@ import type { AnalyzeTool, ScoreRequest } from "./pages/AnalyzePage";
 import type { CalibrateTab } from "./pages/CalibratePage";
 import { Playhead, usePlayheadClock } from "./playhead";
 import type { Editor } from "./problems";
-import type { RunProblem, WorkspaceItem } from "./protocol";
+import type { ConvertedRoute, RunProblem, WorkspaceItem } from "./protocol";
 import type { RunFileActions } from "./runfiles";
 import type { RunForm } from "./runform";
 import { useRoving } from "./roving";
-import { routineKey, splitKey, tabTitle } from "./routine";
+import { fileName, routineKey, splitKey, tabTitle } from "./tabkey";
 import { emptyForm, following, formToRun, sameRun } from "./runform";
 import type { Theme } from "./theme";
 import { applyTheme, loadTheme, nextTheme } from "./theme";
 
-// The editors (and CodeMirror) load when a config is first opened, the pages when first shown
-const ConfigEditor = lazy(() => import("./components/ConfigEditor").then((m) => ({ default: m.ConfigEditor })));
-const RouteEditor = lazy(() => import("./components/RouteEditor").then((m) => ({ default: m.RouteEditor })));
-const SweepsPage = lazy(() => import("./pages/SweepsPage").then((m) => ({ default: m.SweepsPage })));
-const BenchPage = lazy(() => import("./pages/BenchPage").then((m) => ({ default: m.BenchPage })));
-const CalibratePage = lazy(() => import("./pages/CalibratePage").then((m) => ({ default: m.CalibratePage })));
-const AnalyzePage = lazy(() => import("./pages/AnalyzePage").then((m) => ({ default: m.AnalyzePage })));
-const BuildPage = lazy(() => import("./pages/BuildPage").then((m) => ({ default: m.BuildPage })));
-const GuidePage = lazy(() => import("./pages/GuidePage").then((m) => ({ default: m.GuidePage })));
+// The editors (and CodeMirror) load when a config is first opened, the pages when first shown, and
+// the dialogs when they're first asked for (components/later.tsx)
+const ConfigEditor = later("editor", () => import("./components/ConfigEditor").then((m) => m.ConfigEditor));
+const RouteEditor = later("editor", () => import("./components/RouteEditor").then((m) => m.RouteEditor));
+const SweepsPage = later("page", () => import("./pages/SweepsPage").then((m) => m.SweepsPage));
+const BenchPage = later("page", () => import("./pages/BenchPage").then((m) => m.BenchPage));
+const CalibratePage = later("page", () => import("./pages/CalibratePage").then((m) => m.CalibratePage));
+const AnalyzePage = later("page", () => import("./pages/AnalyzePage").then((m) => m.AnalyzePage));
+const BuildPage = later("page", () => import("./pages/BuildPage").then((m) => m.BuildPage));
+const GuidePage = later("page", () => import("./pages/GuidePage").then((m) => m.GuidePage));
+const AppDialogs = later("dialog", () => import("./components/AppDialogs").then((m) => m.AppDialogs));
+const ExportDialog = later("dialog", () => import("./components/ExportDialog").then((m) => m.ExportDialog));
+const KeysHelp = later("dialog", () => import("./components/KeysHelp").then((m) => m.KeysHelp));
+const NewFieldDialog = later("dialog", () => import("./components/NewFieldDialog").then((m) => m.NewFieldDialog));
+const NewRobotDialog = later("dialog", () => import("./components/NewRobotDialog").then((m) => m.NewRobotDialog));
+const NewRouteDialog = later("dialog", () => import("./components/NewRouteDialog").then((m) => m.NewRouteDialog));
+const NewScenarioDialog = later("dialog", () => import("./components/NewScenarioDialog").then((m) => m.NewScenarioDialog));
 
 /** The app's shell: the header and its pages, the workspace list, and whichever page is on
  * show. What each feature keeps is in a file of its own in app/: the folder (useWorkspace), the
@@ -218,6 +220,23 @@ export function App() {
     const result = formToRun(next); // (as long as the bar says, as Run would)
     if ("error" in result) setProblem({ error: result.error, issues: [] });
     else await startRun(result.spec, null, result.length);
+  };
+
+  /** An FBLib route written into its project as a routine: the run bar takes it, with the route's
+   * robot, field and start (a routine names no robot or field), so it runs as the route did; and
+   * it opens in the maker. (A robot or field the list doesn't have, inside the project say, can't
+   * be picked: the bar keeps the one it has.) */
+  const routeConverted = async (made: ConvertedRoute) => {
+    const key = routineKey(made.path, made.routine);
+    const set = await runForm.routeForm(key);
+    const listed = (kind: WorkspaceItem["kind"], path: string | null | undefined) => !!workspace?.items.some((item) => item.kind === kind && item.path === path);
+    setForm((current) => ({
+      ...set(current),
+      config: "",
+      ...(listed("robot", made.robot) ? { robot: made.robot! } : {}),
+      ...(!made.field || listed("field", made.field) ? { field: made.field ?? "" } : {}),
+    }));
+    await editors.routeCreated(key);
   };
 
   /** What a recorded run's files' menu does with a log its code wrote to its SD card: plays it
@@ -581,7 +600,7 @@ export function App() {
             onEditor={setEditor}
             runFiles={runFiles}
           />
-          <Suspense fallback={<p className="muted pad">Opening the editor…</p>}>
+          <>
             {openConfigs.map((path) =>
               editors.openRoutes.includes(path) ? (
                 <RouteEditor
@@ -595,9 +614,11 @@ export function App() {
                   onKeepOpen={() => editors.setClosing(null)}
                   onDirty={editors.markUnsaved}
                   onRenamed={editors.renameRoute}
+                  onRoutineSaved={runForm.routineSaved}
                   onSaved={() => info && scan(info, false)}
                   onWatch={watchRoute}
                   onOpen={editors.routeCreated}
+                  onConverted={routeConverted}
                   unsavedRoutes={unsavedRoutes}
                   request={editors.driveRequests[path] ?? null}
                 />
@@ -617,8 +638,8 @@ export function App() {
                 />
               ),
             )}
-          </Suspense>
-          <Suspense fallback={<p className="muted pad">Opening the page…</p>}>
+          </>
+          <>
             {visited.includes("sweeps") && (
               <div className="pagebox" hidden={page !== "sweeps"}>
                 <SweepsPage workspace={workspace} configurations={configurations} onWatch={runs.watchTrial} runs={runs.runs} />
@@ -689,7 +710,7 @@ export function App() {
                 <GuidePage doc={guide.doc} at={guide.at} onGo={openGuide} />
               </div>
             )}
-          </Suspense>
+          </>
         </main>
       </div>
       {runFiles.menu}
