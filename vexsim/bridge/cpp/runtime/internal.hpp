@@ -2,6 +2,7 @@
 // layer and the protocol loop. Not visible to robot code.
 #pragma once
 
+#include <array>
 #include <condition_variable>
 #include <cstdint>
 #include <string>
@@ -12,11 +13,15 @@ namespace vexsim {
 constexpr std::uint64_t NEVER = UINT64_MAX;
 
 enum class TaskState { ready, running, blocked, suspended, deleted };
-enum class Wait { none, delay, mutex, notify, join };
+enum class Wait { none, delay, mutex, notify };
 
 struct SimMutex;
 
-// How much of a slice's CPU time was gone at one of its PROS calls (the `call`th, from 1).
+// The PROS calls that a slice's marks count apart: taking a mutex, giving one, and the rest.
+enum class Call { other, take, give };
+// How much of a slice's CPU time was gone at one of its PROS calls: the nth of its kind, from 1
+// (`call`: n, and CALL_KIND times the kind).
+constexpr std::uint32_t CALL_KIND = 1000000;
 struct Mark {
 	std::uint32_t call;
 	std::uint64_t spent;  // measured: ns. In a cost table: us on the Brain
@@ -53,7 +58,7 @@ struct Tcb {
 	std::uint64_t seq = 0;          // ready-queue order within a priority (blocked: since when)
 	bool listed = false;            // a replay: it's on its priority's list of ready tasks
 	SimMutex* waiting_on = nullptr;
-	Tcb* joining = nullptr;
+	std::vector<Tcb*> joiners;  // those to notify when it ends (join())
 	bool timed_out = false;
 	// how often it let its equals go first (delay(0)) at one moment, and which that was
 	std::uint32_t turns = 0;
@@ -72,7 +77,7 @@ struct Tcb {
 	std::vector<Slice> slices;  // done
 	Slice slice;                // under way, if `working`
 	bool working = false;
-	std::uint32_t points = 0;  // the slice's PROS calls so far, as its marks count them
+	std::array<std::uint32_t, 3> points{};  // the slice's PROS calls so far, as its marks count them
 	// measured: the thread's clock when it last went on, and what it ran for before that (cycles);
 	// what measuring took of that, and when a mark was last thought of (ns); the marks so far
 	std::uint64_t clock = 0, ran = 0, checked = 0;

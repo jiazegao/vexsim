@@ -260,25 +260,19 @@ def _keep_check(args: argparse.Namespace, check, env: dict[str, str], written) -
     """The check kept with the app's too (this folder's .vexsim/checks/), as a sweep is: the
     app's Autonomous check lists it. Its files named as the app names them, from this folder
     (the one `vexsim ui` opens)."""
-    import os
     from pathlib import Path
 
     from vexsim.app import results
     from vexsim.app.calsession import keep_check
+    from vexsim.cli.common import named_here
 
     root = Path.cwd().resolve()
-
-    def named(path: str) -> str:
-        found = Path(path).resolve()
-        inside = found == root or root in found.parents
-        return Path(os.path.relpath(found, root) if inside else found).as_posix()
-
     params = {
-        "robot_name": named(args.robot),
-        "field_name": named(args.field),
-        "program_name": named(args.program),
+        "robot_name": named_here(args.robot),
+        "field_name": named_here(args.field),
+        "program_name": named_here(args.program),
         "logs": list(args.logs),
-        "log_names": [named(log) for log in args.logs],
+        "log_names": [named_here(log) for log in args.logs],
         "ends": list(args.end),
         "env": env,
     }

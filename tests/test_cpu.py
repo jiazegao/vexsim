@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.kernel_model import FOREVER, Kernel
+from tests.kernel_model import FOREVER, GIVE, TAKE, Kernel
 from vexsim.bridge import cpu
 from vexsim.bridge.host import HostError, RobotHost
 from vexsim.cli import main
@@ -260,7 +260,7 @@ def random_program(seed):
 
     def calls():
         for _ in range(r.randint(2, 10)):
-            letter = r.choice("dddduummkkknnwwcxsrrp")
+            letter = r.choice("dddduummkkknnwwcxsrrpjjq")
             other, mutex = r.randrange(count), r.randrange(len(mutexes))
             wait = r.choice([0, 1, 2, 3, 5, 10, FOREVER])
             if letter in "du":
@@ -283,7 +283,7 @@ def random_program(seed):
         for call in range(1, r.randint(1, 8)):
             if r.random() < 0.7:
                 spent += r.choice([0, 500, 1000, r.randint(1, 900), r.randint(1000, 4000)])
-                marks += [call, spent]
+                marks += [call + r.choice([0, 0, TAKE, GIVE]), spent]
         return [spent + r.choice([0, 500, r.randint(1, 3000)]), *marks]
 
     scripts = [
@@ -324,15 +324,132 @@ def test_a_replay_runs_tasks_as_the_kernel_would(host_exe):
     assert compared > 1500
 
 
+@pytest.fixture(params=[False, True], ids=["plain", "charged"])
+def said_as_the_kernel(host_exe, request):
+    """What each task's calls gave, [(letter, result, ms)], in a plain run or in a charged one:
+    what the kernel's would. A task is its priority and calls, and its work takes no time."""
+
+    def go(*tasks, mutexes=()):
+        scripts = [
+            {"name": f"t{k}", "priority": priority, "repeat": 1, "start": "i", "calls": calls}
+            for k, (priority, *calls) in enumerate(tasks)
+        ]
+        free = recording(*((script["name"], [0]) for script in scripts))
+        calls, _, _ = run_scripts(host_exe, scripts, mutexes, free if request.param else None)
+        host, kernel = (
+            [[(s[2], s[3], s[5] // 1000) for s in said if s[0] == k] for k in range(len(tasks))]
+            for said in (calls, run_kernel(scripts, mutexes, free))
+        )
+        assert host == kernel
+        return host
+
+    return go
+
+
+WAIT = ("w", 1, FOREVER)
+READY, BLOCKED, SUSPENDED, DELETED = 1, 2, 3, 4  # pros::task_state_e_t
+
+
+def test_a_join_ends_as_the_kernels_does(said_as_the_kernel):
+    """It asks for a notification of the other task's end, and waits for one, any, 20 ms at a time,
+    looking at the task before each wait. One that has ended notifies no more: that's 20 ms."""
+    ends, calls = (8, ("d", 40)), (("j", 0), ("q", 0))
+    _, joins = said_as_the_kernel(ends, (8, *calls, ("j", 0)))
+    assert joins == [("j", 0, 40), ("q", DELETED, 40), ("j", 0, 60)]
+    # Another notification ends it too, while the task still runs. Its end notifies all the same:
+    # a wait for something else is over then
+    _, joins, _ = said_as_the_kernel(ends, (8, *calls, WAIT), (8, ("d", 5), ("n", 1)))
+    assert joins == [("j", 0, 5), ("q", BLOCKED, 5), ("w", 1, 40)]
+    # So does one from before
+    _, joins = said_as_the_kernel(ends, (8, ("n", 1), *calls))
+    assert joins == [("n", 1, 0), ("j", 0, 0), ("q", BLOCKED, 0)]
+    # Of a higher priority, it's over before the task that ends is gone
+    _, joins = said_as_the_kernel(ends, (9, *calls, ("d", 1), ("q", 0)))
+    assert joins == [("j", 0, 40), ("q", READY, 40), ("d", 0, 41), ("q", DELETED, 41)]
+    # Of two, the last to join is first, and has to wait for the other to begin its next join
+    first, last = (9, ("j", 0)), (9, ("d", 1), ("j", 0), ("j", 3))
+    _, *joins, _ = said_as_the_kernel(ends, first, last, (8, ("d", 60)))
+    assert joins == [[("j", 0, 40)], [("d", 0, 1), ("j", 0, 40), ("j", 0, 60)]]
+    # Removed by another task, it's the same
+    _, joins, _ = said_as_the_kernel((8, WAIT), (8, *calls), (8, ("d", 7), ("x", 0)))
+    assert joins == [("j", 0, 7), ("q", DELETED, 7)]
+    # A task that joins itself has only others to wait for
+    joins, _ = said_as_the_kernel((8, ("j", 0)), (8, ("d", 50), ("n", 0)))
+    assert joins == [("j", 0, 50)]
+
+
+def test_resume_ends_a_wait_with_no_limit(said_as_the_kernel):
+    """The kernel keeps a task that waits for a notification for as long as it takes with those
+    that are suspended, and doesn't tell them apart. With a limit it's with those that sleep."""
+    resumes = (8, ("d", 5), ("q", 0), ("r", 0), ("q", 0))
+    waits, other = said_as_the_kernel((8, WAIT, ("d", 1)), resumes)
+    assert waits == [("w", 0, 5), ("d", 0, 6)] and other[1] == ("q", SUSPENDED, 5)
+    waits, other = said_as_the_kernel((8, ("w", 1, 30)), resumes)
+    assert waits == [("w", 0, 30)] and other[1] == ("q", BLOCKED, 5)
+    # A join has a limit, each 20 ms. Suspended and resumed, it goes on
+    other = (8, ("d", 5), ("r", 0), ("q", 0), ("s", 0), ("q", 0), ("d", 3), ("r", 0), ("q", 0))
+    joins, _, other = said_as_the_kernel((8, ("j", 1)), (8, ("d", 40)), other)
+    assert joins == [("j", 0, 40)]
+    # (an equal goes first when it's resumed, so by the last look it waits again)
+    assert [gave for what, gave, _ in other if what == "q"] == [BLOCKED, SUSPENDED, BLOCKED]
+
+
+def test_a_wait_for_a_mutex_outlasts_a_resume(said_as_the_kernel):
+    """In a plain run it came back without the mutex, though it was to wait for as long as it
+    takes: std::lock_guard throws then."""
+    has_it = (8, ("k", 0, FOREVER), ("d", 30), ("g", 0))
+    other = (8, ("d", 5), ("q", 0), ("r", 0), ("s", 0), ("r", 0))
+    waits, _, other = said_as_the_kernel(
+        (8, ("d", 1), ("k", 0, FOREVER)), has_it, other, mutexes=[False]
+    )
+    assert waits == [("d", 0, 1), ("k", 1, 30)] and other[1] == ("q", BLOCKED, 5)
+    # One whose time is up looks once more before it gives up
+    has_it = (9, ("k", 0, FOREVER), ("d", 10), ("g", 0))
+    _, waits = said_as_the_kernel(has_it, (8, ("k", 0, 10)), mutexes=[False])
+    assert waits == [("k", 1, 10)]
+
+
+@pytest.mark.parametrize("charged", [False, True])
+def test_a_join_that_a_period_cuts_short_notifies_the_next_periods_function(host_exe, charged):
+    """PROS's competition task always has the same place in memory, and what it had joined still
+    notifies that place."""
+    modes = {0: "initialize 0", 2: "autonomous 2", 10: "opcontrol 0"}
+    request = recording((INIT, [0])) if charged else None
+    said, _, _ = run(host_exe, "cut_join", request, until=100, modes=modes)
+    assert [words for _, words in said] == [["notified", "40"], ["joined", "60"]]
+
+
+@pytest.mark.parametrize("charged", [False, True])
+def test_a_period_can_end_while_a_task_tells_those_that_join_it(host_exe, charged):
+    """The function that a period ends had ended a task, and one of a higher priority that joined
+    that task is at work before the others hear of it. They still do, and the next join works."""
+    modes = {0: "initialize 0", 2: "autonomous 2", 10: "opcontrol 0"}
+    request = recording(("quick", [0, 0, [9000, 1, 9000]])) if charged else None
+    said, _, _ = run(host_exe, "cut_delete", request, until=100, modes=modes)
+    at = {words[0]: int(words[1]) for _, words in said}
+    assert at == {"quick": 14 if charged else 5, "slow": 14 if charged else 5, "later": 40}
+
+
 def test_a_task_with_a_mutex_runs_at_the_priority_of_the_one_that_waits_for_it(host_exe):
     """Without that, `middle` (8 ms of work) kept `low` from giving `high` its mutex."""
     request = recording(
-        (INIT, [0]), ("low", [[3000, 2, 3000]]), ("middle", [0, [8000, 1, 8000]]), ("high", [0])
+        (INIT, [0]), ("low", [[3000, 1, 3000]]), ("middle", [0, [8000, 1, 8000]]), ("high", [0])
     )
     said, _, _ = run(host_exe, "cpu_inherit", request, until=20)
     at = {" ".join(words[:-1]): int(words[-1]) for _, words in said}
     assert at["high has it"] == 3000  # as soon as low's 3 ms are done
     assert at["middle"] == 11_000 and at["low gave"] == 11_000  # low is itself again
+
+
+def test_a_call_that_wasnt_recorded_puts_no_work_inside_a_mutex(host_exe):
+    """Marks counted every call alike. So one more than was recorded moved the work that comes
+    before a mutex is taken to where the last one is given: the task held that all along."""
+    _, _, profile = run(host_exe, "cpu_more", {"mode": "measure"}, until=20)
+    request = cpu.charge({**profile, "made_from": {}})
+    for env in ({}, {"VEXSIM_TEST_MORE": "1"}):
+        said, _, charged = run(host_exe, "cpu_more", request, until=60, env=env)
+        assert task_of(charged, "works")["max_ms"] > 10  # (what 2 ms here come to)
+        assert len(said) > 15 and max(int(words[1]) for _, words in said) < 5000
 
 
 def test_the_competition_status_changes_when_the_clock_gets_there(host_exe):
@@ -801,6 +918,131 @@ def profiled(used, name="motion control", *, response=1.0, brain=1.0, band=(25, 
                 tasks=[dict(name=name, period_ms=10, **times)])  # fmt: skip
 
 
+def test_a_profile_can_be_judged_at_another_factor_with_nothing_run_again():
+    """Once a Brain is measured, what a sweep recorded is enough. It's what measuring with that
+    factor would have said, the tasks that came and went included."""
+    said = ["K trig 2.0", "T 1 8 0 motion", *(f"{10000 * k} {10000 * k} 30123 3 2:15001"
+            for k in range(40)), "T 2 8 0 MCL"]  # fmt: skip
+    said += [f"{25000 * k} {25000 * k} {200000 + 7001 * (k % 5)} 9" for k in range(16)]
+    said += ["T 3 9 0 early", *(f"{5000 * k} {5000 * k} 40000 1" for k in range(9))]
+
+    def measured(**request):
+        return cpu.summarize(said, 0.4, {"mode": "measure", **request})
+
+    assert cpu.at_factor(measured(), 25, (15, 35)) == measured()
+    again, straight = cpu.at_factor(measured(), 40), measured(factor=40)
+    assert again["band"] == straight["band"] == [40, 40]
+    assert again["total_pct"] == pytest.approx(straight["total_pct"])
+    for one, other in zip(again["tasks"], straight["tasks"], strict=True):
+        assert one.pop("alive_s") == other.pop("alive_s") and one == pytest.approx(other)
+    motion, mcl, early = again["tasks"]  # (MCL waits for both, and `early` for neither)
+    assert mcl["response_ms"] > mcl["work_ms"] + motion["work_ms"] + early["work_ms"] - 0.01
+    assert early["response_ms"] == pytest.approx(1.6)
+    CpuProfile.model_validate({**again, "tasks": []})
+
+
+def test_a_particle_sweep_is_judged_once_a_brain_is_measured(tmp_path, monkeypatch, capsys):
+    """examples/scripts/mcl_particles.py: which settings' errors differ, by seeds that share their
+    noise, and which fit a Brain at any factor, from what it keeps of a sweep's results."""
+    from examples.scripts import mcl_particles
+    from vexsim.app.sweeps import CSV_COLUMNS
+
+    r = random.Random(1)
+    noise = [r.gauss(1.5, 0.6) for _ in range(60)]
+    worse, lost = {256: 0.5, 512: 0.0, 1024: 0.02}, set()
+    motion = ["T 1 8 0 motion control"]
+    motion += [f"{10000 * k} {10000 * k} 20000 1" for k in range(99)]
+
+    def result(name, seeds, measured):
+        folder = tmp_path / "results" / name
+        folder.mkdir(parents=True)
+        lines, held = [",".join(CSV_COLUMNS)], []
+        for setting, more in worse.items():
+            for seed in range(seeds):
+                error = noise[seed] + more + random.Random(setting * seed).gauss(0, 0.1)
+                row = {"variation": setting, "seed": seed, "max_in": "3.0", "lost": error > 2}
+                if error > 2:
+                    lost.add((setting, seed))
+                row |= {"mean_in": f"{error:.4f}", "final_in": f"{error:.4f}"}
+                lines.append(",".join(str(row.get(name, "")) for name in CSV_COLUMNS))
+                mcl = [f"{25000 * k} {25000 * k} {setting * 300} 9" for k in range(39)]
+                profile = cpu.summarize([*motion, "T 2 8 0 MCL", *mcl], 1.0, {"mode": "measure"})
+                held.append(
+                    dict(run="It", setting=str(setting), seed=seed, error_in=1, profile=profile)
+                )
+        (folder / "trials.csv").write_text("\n".join(lines) + "\n", encoding="utf-8")
+        if measured:
+            (folder / "cpu.json").write_text(json.dumps({"trials": held}), encoding="utf-8")
+
+    def go(*args):
+        assert mcl_particles.main([str(a) for a in args]) == 0
+        return capsys.readouterr().out
+
+    result("accuracy", 60, False)
+    result("costs", 2, True)
+    first = go(tmp_path / "results", "--keep", tmp_path / "kept")
+    assert first.startswith("60 seeds a setting")
+    pairs = {
+        line.split()[0] + line.split()[2]: line for line in first.splitlines() if " – " in line
+    }
+    assert pairs["256512"].count("they differ") == pairs["2561024"].count("they differ") == 3
+    assert pairs["5121024"].count("alike to 0.1 in") == 2
+    said = [line.split()[-3:] for line in first.splitlines()[2:5]]
+    assert said == [[str(sum(p == q for p, _ in lost)), "of", "60"] for q in worse]
+    # 512 particles are the best, until a Brain is so slow that nothing fits
+    best = "512 is the best that fits"
+    assert [line.split("-> ")[1] for line in first.splitlines() if "->" in line] == [best] * 3
+    assert go(tmp_path / "kept") == first  # what's kept is all it takes
+    slow = go(tmp_path / "kept", "--cpu-factor", 40, "--cpu-factor", 80)
+    chosen = [line.split("-> ")[1] for line in slow.splitlines() if "->" in line]
+    assert chosen == [best, "none fits"]
+    # a session's kernels give a factor of their own: the PC's times 40
+    monkeypatch.setattr(cpu, "brain_times", lambda folder: {"trig": 80.0})
+    monkeypatch.setattr(cpu, "scale", lambda host, brain: (40.0, 35.0, 45.0, {}, "V5 session"))
+    assert go(tmp_path / "kept", "--cpu-session", "here").count("\n          40 ") == 3
+    # and the sweep that docs/benchmarking.md tells of is kept, for when there's a Brain to ask
+    said = go("--cpu-factor", 15)
+    assert said.startswith("160 seeds a setting") and "-> 2048 is the best that fits\n" in said
+
+
+def test_a_robots_log_says_how_much_slower_its_brain_is(monkeypatch, capsys):
+    """examples/scripts/brain_factor.py: 30 times, though a third of its updates had other tasks'
+    turns in them, and it used fewer sensors than the replay did."""
+    from types import SimpleNamespace
+
+    import numpy as np
+
+    from examples.scripts import brain_factor
+
+    r = random.Random(1)
+
+    def ms(used, resampled):
+        return (0.05 + 0.035 * used + 0.02 * resampled) * r.uniform(0.9, 1.1)
+
+    def updates(count, sensors, robot=False):
+        for _ in range(count):
+            did = r.choice(sensors), float(r.random() < 0.3)
+            took = 30 * ms(*did) + (r.random() < 0.33) if robot else math.nan
+            stats = {"resampled": did[1], "compute_ms": took}
+            readings = [(0,) * 7 + (0 if k < did[0] else 2,) for k in range(6)]
+            yield SimpleNamespace(readings=readings, stat=stats.get)
+
+    logs = {
+        "robot": SimpleNamespace(updates=[*updates(600, [1, 2, 2, 3], robot=True)]),
+        "silent": SimpleNamespace(updates=[*updates(9, [2])]),
+    }
+    monkeypatch.setattr(brain_factor.MclLog, "read", lambda path: logs[path.stem])
+    did = brain_factor.work(SimpleNamespace(updates=[*updates(600, [2, 3, 4])]))
+    here = did, np.array([ms(used, resampled) for _, used, resampled in did])
+    monkeypatch.setattr(brain_factor, "replay", lambda path, localize: here)
+    assert brain_factor.main(["robot.1239e", "silent.1239e"]) == 0
+    said = capsys.readouterr().out.splitlines()
+    assert said[0] == "silent.1239e doesn't say how long its updates took"
+    low, middle, high = (float(n) for n in said[2].split()[-3:])
+    assert 25 < low < middle < high < 40 and middle == pytest.approx(31, abs=1.5)
+    assert said[3].startswith(f"A Brain is about {middle:.0f} times slower than this PC")
+
+
 def test_front_includes_near_best_and_budget_choice(tmp_path):
     trials = []
     for setting, cost, error in [("a", 20, 1.08), ("b", 35, 1.04), ("c", 65, 1), ("d", 45, 1.1)]:
@@ -880,6 +1122,25 @@ def test_a_setting_that_lost_seeds_isnt_compared():
     assert said[2].endswith("not compared: 4 of its 5 seeds gave a result")
     assert "every seed's result" in said[3]
     CpuFront(source="test", points=points, advice="", **limits)  # (as the page takes them)
+
+
+def test_a_setting_whose_costs_lack_a_tasks_says_so():
+    """Its task took no time, so it's in no budget: the table gave a control response and seeds'
+    results that were there as the reason."""
+
+    def trial(setting, **more):
+        profile = profiled(10)
+        profile["tasks"].append({**profile["tasks"][0], "name": "moveToPose", **more})
+        return dict(run="A", setting=setting, seed=0, error_in=1.0, profile=profile)
+
+    whole, lacks = cpu.frontier([trial("whole"), trial("lacks", missing_cost=True)])
+    assert (whole["uncosted"], whole["within_budget"]) == ([], True)
+    assert (lacks["uncosted"], lacks["within_budget"]) == (["moveToPose"], False)
+    limits = dict(budget=60, epsilon=0.1, control_ms=2)
+    said = cpu.summary_lines(dict(source="test", points=[lacks], **limits))
+    assert said[1].endswith("no recorded cost for moveToPose, so in no budget")
+    assert "every task's cost" in said[2]
+    CpuFront(source="test", points=[whole, lacks], advice="", **limits)  # (as the page has them)
 
 
 def test_results_kept_from_before_still_open():
@@ -977,8 +1238,32 @@ def test_a_charged_trial_that_runs_again_is_charged_again(tmp_path, in_cache):
     assert again.row()["final_error_in"] == errors[0] != errors[1]
 
 
+def test_runs_timed_against_two_brains_are_compared_apart(tmp_path):
+    """A session's factor is each trial's own (its host times the kernels anew), so it doesn't
+    tell two sessions apart: the Brain's own times do."""
+
+    def trial(run, seed, brain, host):
+        ratio = brain / host
+        profile = {
+            "mode": "measure", "source": "timed", "factor": ratio, "band": [ratio, ratio],
+            "ratios": {"trig": ratio}, "host_kernels_us": {"trig": host}, "tasks": [],
+            "total_pct": 1.0, "total_low_pct": 1.0, "total_high_pct": 1.0,
+        }  # fmt: skip
+        return {"run": run, "setting": "x", "seed": seed, "error_in": 1.0, "profile": profile}
+
+    trials = [
+        trial(run, seed, brain, host)
+        for run, brain in (("A", 52.314), ("B", 52.314), ("Old Brain", 60.1))
+        for seed, host in ((0, 2.1337), (1, 2.9071))
+    ]
+    report = cpu.write_trials(tmp_path, trials)
+    assert {p["run"] for p in report["points"]} == {"A", "B"}
+    assert [{p["run"] for p in way["points"]} for way in report["others"]] == [{"Old Brain"}]
+    assert "others" not in cpu.write_trials(tmp_path, trials[:4])
+
+
 def test_a_sweep_measures_the_runs_that_ask_for_it_and_can_charge_all(
-    tmp_path, in_cache, monkeypatch
+    tmp_path, in_cache, monkeypatch, capsys
 ):
     """The app's check box for it is a run's own, and is saved with it. Any trial's profile is a
     recording to charge others with."""
@@ -1011,7 +1296,10 @@ def test_a_sweep_measures_the_runs_that_ask_for_it_and_can_charge_all(
 
     said, folder = sweep("It")
     assert said["mode"] == "measure"
+    files = "(result.json, trials.csv, steps.csv, cpu_trials.csv, cpu.json)"
+    assert f"wrote {folder} {files}" in capsys.readouterr().out  # every file there is
     assert sweep("Other")[0] is None
+    assert "(result.json, trials.csv, steps.csv)" in capsys.readouterr().out
     (trial,) = json.loads((folder / "cpu.json").read_text(encoding="utf-8"))["trials"]
     recorded = tmp_path / "recorded.json"
     recorded.write_text(json.dumps(trial["profile"]), encoding="utf-8")

@@ -11,6 +11,7 @@ import math
 from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
@@ -30,6 +31,15 @@ BAND_C = 5.0  # a motor's temperature sensor reads in steps this wide: the lower
 ROOM_SD_C = 1.0  # how well a room's temperature is known, read off a thermometer
 CROSSING_SD_C = 0.3  # and the housing's as its reading steps up, at best
 HEAT_KNOWN = 0.1  # the factor is told if it's known to this fraction of it
+# How close each of the motors' and the battery's is known at best, as a share of it (and the
+# latency in ms: the log has a row every 2). Within half of it of the config's is the same, and
+# isn't written
+MOTOR_TOLERANCE = {
+    "battery.internal_resistance_ohm": 0.05,
+    "motor_5_5w.natural_stall_current_a": 0.03,
+    "motor_5_5w.natural_free_rpm": 0.01,
+}
+LATENCY_MS = 2.0
 SENSOR_TOLERANCE = {  # how close each is known, at best: nearer the config's is the same
     **dict.fromkeys(("scale_error", "scale_error_cw", "scale_error_ccw"), 0.0005),
     "scale": 0.003,
@@ -243,6 +253,15 @@ def heat(logs, spec, motor, room_c: float | None) -> tuple[dict, dict]:
     return {"thermal." + k: round(getattr(spec, k) * factor, 5) for k in THERMAL}, about
 
 
+def read_age_ms(config) -> float:
+    """How old a motor's reading is when the code gets it, midway between two of them (ms)."""
+    from vexsim.devices.specs import sensor_spec
+
+    params = resolve_params(config.overrides)
+    motor = sensor_spec("motor", "default", params.sensor_overrides.get("motor"))
+    return motor.latency_ms + motor.period_ms / 2
+
+
 def latency(logs, read_age_ms):
     """Locate leading current edges after a zero-current dwell in a lifted step log."""
     delays = []
@@ -388,7 +407,43 @@ def processor(logs, profile, localization=None):
     return {}
 
 
-def tape_fit(config, tape, logs):
+def read_survey(tape, names, unused=()):
+    """A taped survey as its file has it, checked: the field's size (in), how much each axis's
+    three spans vary, and each spot's log, pose (in, in, degrees) and whether it's held out.
+    ``names``: the session's enabled, finished tape logs. ``unused``: those left out of its fits,
+    whose spots are left out too. Raises ValueError."""
+    if not isinstance(tape, dict):
+        raise ValueError("expected a tape survey mapping")
+    size, spread = [], []
+    for axis in ("x_in", "y_in"):
+        spans = np.asarray(tape.get(axis), dtype=float)
+        if spans.shape != (3,) or not np.all(np.isfinite(spans) & (spans > 0)):
+            raise ValueError(f"give three positive spans for {axis}")
+        size.append(float(np.median(spans)))
+        spread.append(float(np.ptp(spans)))
+    spots, seen = [], set()
+    for spot in tape.get("spots") or []:
+        name = spot.get("log") if isinstance(spot, dict) else None
+        if not name:
+            raise ValueError("each spot needs its log and its pose")
+        if name in seen:
+            raise ValueError(f"duplicate tape log {name}")
+        seen.add(name)
+        if name in unused:
+            continue
+        if name not in names:
+            raise ValueError(f"no enabled, finished tape log named {name}")
+        try:
+            x, y, theta = map(float, spot["pose"])
+        except (KeyError, TypeError, ValueError):
+            raise ValueError(f"{name}: its pose isn't three numbers (x, y, heading)") from None
+        if not (abs(x) < size[0] / 2 and abs(y) < size[1] / 2 and math.isfinite(theta)):
+            raise ValueError(f"{name}: its pose is outside the field")
+        spots.append((name, (x, y, theta), bool(spot.get("hold_out", False))))
+    return size, spread, spots
+
+
+def tape_fit(config, tape, logs, unused=()):
     """Separate beam bias from field dimensions using surveyed parked poses.
 
     One median per spot prevents longer recordings dominating the regression.
@@ -399,33 +454,15 @@ def tape_fit(config, tape, logs):
     from vexsim.physics.robot import Robot
     from vexsim.physics.world import World
 
-    if not isinstance(tape, dict):
-        raise ValueError("expected a tape survey mapping")
-    size, spread = [], []
-    for axis in ("x_in", "y_in"):
-        spans = np.asarray(tape[axis], dtype=float)
-        if spans.shape != (3,) or not np.all(np.isfinite(spans) & (spans > 0)):
-            raise ValueError(f"give three positive spans for {axis}")
-        size.append(float(np.median(spans)))
-        spread.append(float(np.ptp(spans)))
+    size, spread, spots = read_survey(tape, logs, unused)
     field = load_field({"size_in": size})
     robot = Robot(config)
     devices = SensorSuite(robot, World().rng, field=field, noise="ideal")
-    seen = set()
     train, hold = defaultdict(list), defaultdict(list)
-    for spot in tape["spots"]:
-        name = spot["log"]
-        if name in seen:
-            raise ValueError(f"duplicate tape log {name}")
-        seen.add(name)
-        if name not in logs:
-            raise ValueError(f"no enabled, finished tape log named {name}")
+    for name, (x, y, theta), held in spots:
         log = logs[name]
-        x, y, theta = map(float, spot["pose"])
-        if not (abs(x) < size[0] / 2 and abs(y) < size[1] / 2 and math.isfinite(theta)):
-            raise ValueError(f"invalid taped pose {name}")
         robot.place((x * 0.0254, y * 0.0254, math.radians(theta)))
-        group = hold if spot.get("hold_out", False) else train
+        group = hold if held else train
         for p, device in devices.devices.items():
             col = f"d{p}_mm"
             if device.kind != "distance" or col not in log:
@@ -475,19 +512,20 @@ def identify(
     sf.passed_device_check(session)
     grouped = defaultdict(list)
     runs = [(r, g) for r, g in session.logs() if r.ended == "finished"]
-    survey = {}
+    survey, notes = {}, {}
     if tape is not None:
-        survey = tape_fit(config, tape, {r.file: g for r, g in runs if r.test == "tape"})
+        unused = {r.file for r in session.runs if r.test == "tape" and not r.use}
+        taped = {r.file: g for r, g in runs if r.test == "tape"}
+        survey = tape_fit(config, tape, taped, unused)
+        without = [s["log"] for s in tape.get("spots") or [] if s["log"] in unused]
+        if without:
+            notes["T10"] = f"without {', '.join(without)}: left out of the session's fits"
         if field is not None:
             field = field.model_copy(update={"size_in": tuple(survey["size_in"])})
     for run, g in runs:
         grouped[run.test].append(g)
     free = grouped["free_spin"]
     params = resolve_params(config.overrides)
-    from vexsim.devices.specs import sensor_spec
-
-    motor = sensor_spec("motor", "default", params.sensor_overrides.get("motor"))
-    notes = {}
     report = {"T5": {}}
     if free:
         cap, _ = sf.voltage_cap(config, free[-1])
@@ -498,7 +536,7 @@ def identify(
         notes["T1"] = unclear
     report["T2"] = rail(free + grouped["launch"] + grouped["straight"])
     report["T3"], heated = heat(grouped["heat"], params.thermal, params.motor, room_c)
-    report["T4"] = latency(grouped["latency"], motor.latency_ms + motor.period_ms / 2)
+    report["T4"] = latency(grouped["latency"], read_age_ms(config))
     report["T6"] = small_motor(config, free)
     report["T7"], detail = imu_scales(config, grouped["imu_turns"])
     # The sweeps are read by the IMU, and against each sensor's own bias: with those as found.
@@ -538,9 +576,13 @@ def identify(
 
 @dataclass
 class Found(Write):
-    """A change to the robot's YAML, and where it goes in the config's data."""
+    """What a test found: where it goes in the robot's YAML and in the config's data, what the
+    config has there, and whether that's the same, as near as it's known."""
 
     path: tuple = ()
+    test: str = ""
+    before: Any = None
+    same: bool = False
 
     def into(self, data: dict) -> None:
         *inside, last = self.path
@@ -558,30 +600,56 @@ def _differs(before, after, tolerance: float) -> bool:
 
 
 def changes(config, tests) -> list[Found]:
-    """What the tests found that the robot's config doesn't say already: where it goes in its
-    YAML, and the value. A survey's scale and offset win over a sweep's scale."""
+    """What the tests found that the robot's config doesn't say already."""
+    return [found for found in values(config, tests) if not found.same]
+
+
+def values(config, tests) -> list[Found]:
+    """Everything the tests found that has a place in the robot's config. A survey's scale and
+    offset win over a sweep's scale."""
     params = resolve_params(config.overrides)
     out = []
     for test in ("T1", "T2", "T3", "T4", "T5", "T6"):
         for key, value in tests.get(test, {}).items():
             word = isinstance(value, str)  # (what 0 V does: the motors')
             before = getattr(params.motor, key.rpartition(".")[2]) if word else params.value(key)
-            within = HEAT_KNOWN * abs(value) if test == "T3" else 0.0
+            within = LATENCY_MS if test == "T4" else 0.0
+            if not word and test != "T4":
+                known = HEAT_KNOWN if test == "T3" else MOTOR_TOLERANCE.get(key, 0.0)
+                within = known * abs(value)
             tidy = float(f"{value:.6g}") if isinstance(value, float) else value
-            if _differs(before, tidy, within):
-                out.append(Found(f'overrides["{key}"]', tidy, path=("overrides", key)))
+            same = not _differs(before, tidy, within)
+            location, path = f'overrides["{key}"]', ("overrides", key)
+            out.append(Found(location, tidy, None, path, test, before, same))
     surveyed = tests.get("T10", {}).get("sensors", {})
     for i, sensor in enumerate(config.sensors):
         fields = {}
         for test in ("T7", "T8"):
-            fields.update(tests.get(test, {}).get(sensor.port, {}))
+            for name, value in tests.get(test, {}).get(sensor.port, {}).items():
+                fields[name] = (test, value)
         if sensor.port in surveyed:
             fit = surveyed[sensor.port]
-            fields.update(scale=round(fit["scale"], 6), offset_in=round(fit["offset_in"], 4))
-        for name, value in fields.items():
-            if _differs(getattr(sensor, name), value, SENSOR_TOLERANCE[name]):
-                out.append(Found(f"sensors[{i}].{name}", value, path=("sensors", i, name)))
+            fields["scale"] = ("T10", round(fit["scale"], 6))
+            fields["offset_in"] = ("T10", round(fit["offset_in"], 4))
+        for name, (test, value) in fields.items():
+            before = getattr(sensor, name)
+            same = not _differs(before, value, SENSOR_TOLERANCE[name])
+            location, path = f"sensors[{i}].{name}", ("sensors", i, name)
+            out.append(Found(location, value, None, path, test, before, same))
     return out
+
+
+def check_session(config, session) -> None:
+    """Raises ValueError unless the session has runs to fit, of this robot, and OSError where a
+    log of theirs is gone."""
+    if not session.file.is_file() or not session.runs:
+        raise ValueError("expected an existing calibration session with collected runs")
+    if session.robot and config.name and session.robot != config.name:
+        raise ValueError(
+            f"the session is {session.robot}'s, and the config is {config.name}'s: "
+            "pick the robot's config"
+        )
+    session.check_logs()
 
 
 def _text(path: str) -> str:
@@ -593,6 +661,30 @@ def _text(path: str) -> str:
 def _save(path: Path, text: str) -> None:
     with open(path, "w", encoding="utf-8", newline="") as file:
         file.write(text)
+
+
+def _keep(args, config, session, result, field, text, field_text) -> None:
+    """What was found, kept in the session as the app keeps its own (``app/calhardware.py``): its
+    card opens with it. A session that can't be written is the app's loss alone."""
+    from vexsim.app.calhardware import keep
+    from vexsim.cli.common import named_here
+
+    named = {key: path and named_here(path) for key, path in (
+        ("robot_name", args.robot), ("field_name", args.field), ("profile_name", args.profile),
+        ("localization_log_name", args.localization_log),
+    )}  # fmt: skip
+    params = {"robot": args.robot, "room_c": args.room_c, "tape": bool(args.tape), **named}
+    try:
+        keep(config, session, result, field, params, text, field_text)
+    except OSError as exc:
+        print(f"(not kept in the session, for the app: {exc})")
+        return
+    folder = named_here(session.folder)
+    if Path(folder).is_absolute():
+        shows = "the app shows it once it's opened on a folder that has the session"
+    else:
+        shows = "the app shows it: Calibrate, Session, The hardware tests"
+    print(f"kept in {folder}/report ({shows})")
 
 
 def command(args):
@@ -610,19 +702,19 @@ def command(args):
 
     try:
         config = load_robot(args.robot)
+        original = _text(args.robot)
         session = Session.open(args.session)
-        if not session.file.is_file() or not session.runs:
-            raise ValueError("expected an existing calibration session with collected runs")
-        if session.robot and config.name and session.robot != config.name:
-            raise ValueError("session and robot names differ")
+        check_session(config, session)
         profile = (
             json.loads(Path(args.profile).read_text(encoding="utf8")) if args.profile else None
         )
         localization = RobotLog.read(args.localization_log) if args.localization_log else None
+        field = load_field(args.field) if args.field else None
+        field_text = _text(args.field) if args.field else None
         result, _ = identify(
             config,
             session,
-            field=load_field(args.field) if args.field else None,
+            field=field,
             tape=load_yaml_file(args.tape) if args.tape else None,
             profile=profile,
             localization=localization,
@@ -635,7 +727,6 @@ def command(args):
         if result["missing"]:
             print("Still open", ", ".join(result["missing"]))
         when = datetime.date.today().isoformat()
-        original = _text(args.robot)
         writes = changes(config, result["tests"])
         fitted = original
         if writes:
@@ -647,7 +738,7 @@ def command(args):
             folder.mkdir(parents=True, exist_ok=False)
             if args.tape:
                 size = [round(v, 3) for v in result["tests"]["T10"]["size_in"]]
-                text = _text(args.field) if args.field else "version: 1\n"
+                text = field_text or "version: 1\n"
                 _save(folder / "field.yaml", apply(text, [Change("set", "size_in", size)]))
                 load_field(folder / "field.yaml")
             (folder / "hardware.json").write_text(
@@ -655,6 +746,7 @@ def command(args):
             )
             _save(folder / "robot.yaml", fitted)
             print(f"wrote {folder} (hardware.json, and robot.yaml with what was found)")
+        _keep(args, config, session, result, field, original, field_text)
         if not any(result["tests"].values()):
             print("error: the session's logs tell none of the tests anything")
             return EXIT_INVALID

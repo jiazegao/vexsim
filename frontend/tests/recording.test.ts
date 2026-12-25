@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { RunRecord } from "../src/protocol";
-import { madeBy, poseErrorText, runFacts, runTitle } from "../src/recording";
+import { assumed, heatText, madeBy, poseErrorText, runFacts, runTitle, told } from "../src/recording";
 
 const RUN = {
   id: "20261125-120000-ab12",
@@ -44,8 +44,25 @@ describe("what a run's record says, as `vexsim run --headless` prints it", () =>
       "Assuming motor.zero_voltage: brake, motor.hold_target: where it was told to hold (not measured on a robot).",
     ]);
     expect(runFacts({ ...RUN, pose_error: null, assumes: null })).toEqual([]); // (recorded before vexsim said)
+    expect(runFacts({ ...RUN, derated_s: 0, assumes: { ...assumes, "sensor.preset": "ideal" } })).toEqual([
+      "No motor was held back by its heat.",
+      "Sensor preset: ideal.",
+      "Assuming motor.zero_voltage: brake, motor.hold_target: where it was told to hold (not measured on a robot).",
+    ]);
     expect(runTitle({ ...RUN, pose_error: error, physics: "python" })).toBe(
       `vexsim run robot.yaml --program tour.py\n\n${poseErrorText({ ...RUN, pose_error: error })}\n\nSimulated with the Python physics step\n\nOpen this run to play it back`,
     );
+  });
+
+  it("tells what the run was told from what nobody measured on a robot", () => {
+    const assumes = { "motor.zero_voltage": "brake_mode", "thermal.initial_c": "45", "thermal_5_5w.initial_c": "45", "sensor.preset": "default (legacy)", rules: "override" };
+    expect(told({ assumes })).toBe("Sensor preset: default (legacy); motor rules: override; motors at the start: 45 °C");
+    expect(assumed({ assumes })).toBe("Assuming motor.zero_voltage: brake_mode (not measured on a robot)");
+    expect(told({ assumes: { ...assumes, "thermal_5_5w.initial_c": "30" } })).toContain("motors at the start: 45 °C; 5.5W motors at the start: 30 °C");
+    expect([told({ assumes: { "motor.zero_voltage": "brake_mode" } }), assumed({ assumes: { rules: "override" } }), told({})]).toEqual([null, null, null]);
+  });
+
+  it("says how long heat held a motor back, and that it held none", () => {
+    expect([heatText({ ...RUN, derated_s: 3.24 }), heatText({ ...RUN, derated_s: 0 }), heatText(RUN)]).toEqual(["Its motors' heat held one or more back for 3.2 s", "No motor was held back by its heat", null]);
   });
 });

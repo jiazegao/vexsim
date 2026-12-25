@@ -18,6 +18,7 @@ from vexsim.app.jobs import JobManager
 from vexsim.app.launch import (
     LaunchFileError,
     RunConfiguration,
+    change_configurations,
     read_configurations,
     write_configurations,
 )
@@ -109,10 +110,138 @@ def test_check_warns_when_the_robot_starts_on_an_obstacle(practice, capsys):
     assert start_warnings((0, 9, 0)) == []  # half its 15 in width + the barrier's 1.5: touching
     robot, field = str(ROOT / ROBOT), str(practice)
     assert main(["run", robot, "--field", field, "--headless", "--seconds", "0.05"]) == 0
-    assert "warning: the robot starts on top of barrier" in capsys.readouterr().out
+    said = capsys.readouterr().out
+    assert "warning: the robot starts on top of barrier" in said
+    assert "The robot was on top of barrier: it's been moved" in said
 
 
 # --- saved runs ---------------------------------------------------------------------------
+
+
+LAUNCH = """\
+# ours: ask before you change it
+version: 1
+configurations:
+  - name: Drive  # the driver's
+    robot: r.yaml
+
+  - name: Right, in a match
+    robot: r.yaml
+    program: bot
+    env: {FBLIB_AUTON: Right side, KP: "8"}  # as the selector lists it
+  - {name: By its function, robot: r.yaml, program: bot, routine: 'robot::rightSide'}
+  # and one more
+  - name: Block
+    robot: r.yaml
+    program: bot
+    env:
+      # which one
+      FBLIB_AUTON: Right side
+"""
+
+
+@pytest.mark.parametrize("ends", ["\n", "\r\n"])
+def test_a_renamed_routines_name_is_written_where_saved_runs_have_the_old(tmp_path, ends):
+    """The team's file: only the words that change are, its comments and its order kept. (A save
+    from the run bar writes it afresh.)"""
+    path = tmp_path / ".vexsim" / "launch.yaml"
+    path.parent.mkdir()
+    path.write_bytes(LAUNCH.replace("\n", ends).encode())
+    name = 'Right "far", 5 pin'  # (which a mapping on one line needs quotes for)
+    changes = [
+        ("Right, in a match", {"env.FBLIB_AUTON": name}),
+        ("Block", {"env.FBLIB_AUTON": "12"}),
+        ("By its function", {"routine": "robot::rightFar"}),
+    ]
+    change_configurations(tmp_path, changes)
+    text = path.read_bytes().decode()
+    written = LAUNCH.replace("{FBLIB_AUTON: Right side,", r'{FBLIB_AUTON: "Right \"far\", 5 pin",')
+    written = written.replace("robot::rightSide", "robot::rightFar")
+    written = written.replace("      FBLIB_AUTON: Right side", '      FBLIB_AUTON: "12"')
+    assert text == written.replace("\n", ends)
+    runs = {run.name: run for run in read_configurations(tmp_path)}
+    assert runs["Right, in a match"].env == {"FBLIB_AUTON": name, "KP": "8"}
+    assert runs["Block"].env == {"FBLIB_AUTON": "12"}
+
+    # one that isn't there, or whose words are shared: nothing is written, and why
+    with pytest.raises(LaunchFileError, match="has no saved run named 'Gone'"):
+        change_configurations(tmp_path, [("Block", {"routine": "x"}), ("Gone", {"routine": "y"})])
+    assert path.read_bytes().decode() == text
+    path.write_text(
+        "configurations:\n  - {name: a, robot: r, env: &e {FBLIB_AUTON: x}}\n"
+        "  - {name: b, robot: r, env: *e}\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(LaunchFileError, match="anchor"):
+        change_configurations(tmp_path, [("b", {"env.FBLIB_AUTON": "y"})])
+
+
+SWEEPS = """\
+# what we compare before a match
+version: 1
+sweeps:
+  - name: Both sides  # each night
+    runs: [Block]
+    vary:
+      FBLIB_AUTON: [Right side, Left side]  # as the selector lists them
+      KP: [8, "9"]
+  - {name: By line, runs: [Block], vary: {FBLIB_AUTON: ['Right side']}, seeds: 2}
+  - name: In lines
+    runs: [Block]
+    vary:
+      FBLIB_AUTON:
+        # the far one
+        - Right side
+        - "Skills"
+"""
+
+
+@pytest.mark.parametrize("ends", ["\n", "\r\n"])
+def test_a_renamed_routines_name_is_written_into_sweeps_and_by_the_page(tmp_path, ends):
+    """As into the saved runs: only the words that change, the file's comments, order and line
+    endings kept."""
+    from tests.test_runfiles import serving
+    from vexsim.app.sweeps import SweepError, change_routines, read_sweeps
+
+    path = tmp_path / ".vexsim" / "sweeps.yaml"
+    path.parent.mkdir()
+    path.write_bytes(SWEEPS.replace("\n", ends).encode())
+    names = ["Both sides", "By line", "In lines"]
+    asked = [{"name": name, "values": {"Right side": "Right far, 5 pin"}} for name in names]
+    with serving(tmp_path) as client:
+        answer = client.patch("/api/sweeps", json={"sweeps": asked})
+        assert answer.status_code == 200, answer.text
+        gone = client.patch("/api/sweeps", json={"sweeps": [{"name": "Gone", "values": {}}]})
+        assert gone.status_code == 409 and "'Gone'" in gone.json()["detail"]
+    written = SWEEPS.replace("['Right side']", "['Right far, 5 pin']")
+    written = written.replace("Right side", '"Right far, 5 pin"')
+    assert path.read_bytes().decode() == written.replace("\n", ends)
+    kept = [sweep.vary["FBLIB_AUTON"] for sweep in read_sweeps(tmp_path)]
+    new = "Right far, 5 pin"
+    assert kept == [[new, "Left side"], [new], [new, "Skills"]]
+    assert [sweep["vary"]["FBLIB_AUTON"] for sweep in answer.json()["sweeps"]] == kept
+    with pytest.raises(SweepError, match="has no sweep named 'Gone'"):
+        change_routines(tmp_path, [("By line", {new: "x"}), ("Gone", {new: "x"})])
+    assert path.read_bytes().decode() == written.replace("\n", ends)
+
+
+def test_the_page_writes_a_renamed_routines_name_into_saved_runs(tmp_path):
+    from tests.test_runfiles import serving
+
+    launch = tmp_path / ".vexsim" / "launch.yaml"
+    launch.parent.mkdir()
+    launch.write_text(LAUNCH, encoding="utf-8")
+    runs = [{"name": "Block", "auton": "Right far"}, {"name": "By its function", "routine": "f"}]
+    with serving(tmp_path) as client:
+        answer = client.patch("/api/configurations", json={"runs": runs})
+        assert answer.status_code == 200, answer.text
+        gone = [{"name": "Gone", "auton": "x"}]
+        refused = client.patch("/api/configurations", json={"runs": gone})
+        assert refused.status_code == 409 and "'Gone'" in refused.json()["detail"]
+    found = {run["name"]: run for run in answer.json()["configurations"]}
+    assert found["Block"]["env"] == {"FBLIB_AUTON": "Right far"}
+    assert found["By its function"]["routine"] == "f"
+    assert launch.read_text(encoding="utf-8").startswith("# ours: ask before you change it\n")
 
 
 def test_run_configurations_round_trip_through_launch_yaml(tmp_path):

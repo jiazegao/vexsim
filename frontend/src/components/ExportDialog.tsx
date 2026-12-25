@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { api } from "../api";
-import type { RoutesExport } from "../protocol";
+import { useDialogFocus } from "../dialogfocus";
+import type { ExportedFile, RoutesExport } from "../protocol";
 import { plain, unsavedNote, unsavedRoutes } from "../routines";
 
 const STATES: Record<string, string> = { new: "new", changed: "changes", unchanged: "as it is" };
@@ -10,6 +11,33 @@ export function exportedText(done: RoutesExport): string {
   const written = done.files.filter((f) => f.state !== "unchanged").map((f) => f.path);
   const routines = done.routines.map((r) => `${r.name}()`).join(", ");
   return `Exported ${routines || "no routines"} into ${done.project}: ${written.length ? `wrote ${written.join(" and ")}` : "nothing changed"}.`;
+}
+
+/** The files a change to a project writes: each new, changed or as it is, with the change (open
+ * to read at once: `open`). */
+export function ChangedFiles(props: { files: readonly ExportedFile[]; open?: boolean; testid: string }) {
+  return (
+    <ul className="export-list" data-testid={`${props.testid}-files`}>
+      {props.files.map((f) => (
+        <li key={f.path} data-testid={`${props.testid}-file-${f.path}`} data-state={f.state}>
+          <span className={`export-state ${f.state}`}>{STATES[f.state] ?? f.state}</span> <code>{f.path}</code>
+          {f.diff && (
+            <details open={props.open}>
+              <summary className="small">{f.state === "new" ? "Its text" : "The change"}</summary>
+              <pre className="export-diff">
+                {f.diff.split("\n").map((line, i) => (
+                  <span key={i} className={line.startsWith("+") && !line.startsWith("+++") ? "added" : line.startsWith("-") && !line.startsWith("---") ? "removed" : undefined}>
+                    {line}
+                    {"\n"}
+                  </span>
+                ))}
+              </pre>
+            </details>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
 }
 
 /** "Export…": a project's routes written into it as routines. First what it would write (each
@@ -25,8 +53,8 @@ export function ExportDialog(props: { project: string; unsaved: readonly string[
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<string | null>(null);
-  const box = useRef<HTMLDivElement>(null);
-  useEffect(() => box.current?.focus(), []); // for Escape
+  const box = useDialogFocus<HTMLDivElement>(); // for Escape
+  const close = () => !busy && props.onClose(); // (what's being written is told of here)
   useEffect(() => {
     let current = true;
     api
@@ -60,7 +88,7 @@ export function ExportDialog(props: { project: string; unsaved: readonly string[
     }
   };
   return (
-    <div className="overlay" role="presentation" onClick={props.onClose}>
+    <div className="overlay" role="presentation" onClick={close}>
       <div
         ref={box}
         tabIndex={-1}
@@ -71,7 +99,7 @@ export function ExportDialog(props: { project: string; unsaved: readonly string[
         onClick={(e) => e.stopPropagation()}
         onKeyDown={(e) => {
           e.stopPropagation(); // not the route's keys, behind it
-          if (e.key === "Escape") props.onClose();
+          if (e.key === "Escape") close();
         }}
         data-testid="export-dialog"
       >
@@ -130,26 +158,7 @@ export function ExportDialog(props: { project: string; unsaved: readonly string[
               </>
             )}
             {plan.files.length > 0 && <h3>Files</h3>}
-            <ul className="export-list" data-testid="export-files">
-              {plan.files.map((f) => (
-                <li key={f.path} data-testid={`export-file-${f.path}`} data-state={f.state}>
-                  <span className={`export-state ${f.state}`}>{STATES[f.state] ?? f.state}</span> <code>{f.path}</code>
-                  {f.diff && (
-                    <details>
-                      <summary className="small">{f.state === "new" ? "Its text" : "The change"}</summary>
-                      <pre className="export-diff">
-                        {f.diff.split("\n").map((line, i) => (
-                          <span key={i} className={line.startsWith("+") && !line.startsWith("+++") ? "added" : line.startsWith("-") && !line.startsWith("---") ? "removed" : undefined}>
-                            {line}
-                            {"\n"}
-                          </span>
-                        ))}
-                      </pre>
-                    </details>
-                  )}
-                </li>
-              ))}
-            </ul>
+            <ChangedFiles files={plan.files} testid="export" />
             {plan.notes.map((note) => (
               <p key={note} className="small">
                 {note}
@@ -168,7 +177,7 @@ export function ExportDialog(props: { project: string; unsaved: readonly string[
           </p>
         )}
         <div className="actions">
-          <button type="button" onClick={props.onClose} data-testid="export-close">
+          <button type="button" onClick={close} aria-disabled={busy || undefined} data-testid="export-close">
             {done ? "Close" : "Cancel"}
           </button>
           <button type="button" className="primary" disabled={!plan || plannedFor !== updateLibrary || !changes || busy || !!done} onClick={write} data-testid="export-write">

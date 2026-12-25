@@ -1,6 +1,7 @@
-// A recorded run's files (GET /api/runs/{id}/files): what its code wrote to its SD card. Each
-// is offered to download; a log with a path also to play on the field beside the simulator and
-// to follow (the run form's Follow), and a robot log to fit (Calibrate's Quick fit).
+// A recorded run's files (GET /api/runs/{id}/files): what its code wrote to its SD card, and what
+// the run was asked to keep. Each is offered to download; a log with a path also to play on the
+// field beside the simulator and to follow (the run form's Follow), a robot log to fit
+// (Calibrate's Quick fit), and the time its code took to charge (the run form's Brain CPU).
 
 import { api } from "./api";
 import type { MenuAction, MenuSection } from "./components/ItemMenu";
@@ -17,6 +18,7 @@ export interface RunFileActions {
   play: (file: RunFile, run: RunRecord) => unknown; // on the field, beside the simulator, its rays from the run's robot
   follow: (file: RunFile, run: RunRecord) => Promise<void>; // the run form follows it, from where it starts
   fit: (file: RunFile, run: RunRecord) => unknown; // Calibrate's Quick fit, with it and the run's robot picked
+  charge: (file: RunFile, run: RunRecord) => unknown; // the run set up again, its code taking the time it took
 }
 
 /** Whether a workspace path is one of a recorded run's files (its SD card's). */
@@ -48,7 +50,7 @@ export function fileSize(bytes: number): string {
   return `${+(bytes / 1_000_000).toFixed(1)} MB`;
 }
 
-const KIND: Record<RunFile["kind"], string> = { robotlog: "robot log", mcllog: "MCL log", other: "" };
+const KIND: Record<RunFile["kind"], string> = { robotlog: "robot log", mcllog: "MCL log", cpucosts: "CPU costs", other: "" };
 
 /** What the menu says of a file under its name: what it is, and its size. */
 export function fileAbout(file: RunFile): string {
@@ -69,6 +71,9 @@ export function fileActions(run: RunRecord, file: RunFile, act: RunFileActions):
   }
   if (file.kind === "robotlog") {
     actions.push({ label: "Quick fit", testid: id("fit"), title: "Fit the simulator's wheels to it on the Calibrate page, as a real robot's log is fitted", run: () => act.fit(file, run) });
+  }
+  if (file.kind === "cpucosts") {
+    actions.push({ label: "Charge a run with it", testid: id("charge"), title: "Set the run up again with its code taking the time it was measured at here, as vexsim run --cpu charge does", run: () => act.charge(file, run) });
   }
   const name = file.name.split("/").at(-1) ?? file.name;
   actions.push({ label: "Download", testid: id("download"), title: `Save ${name}`, run: () => saveServerFile(api.runFileUrl(run.id, file.name), name) });

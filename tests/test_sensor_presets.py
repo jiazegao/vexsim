@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 
 from examples.scripts.hardware_session import FIELD, collect
-from examples.scripts.sensor_checks import ROUTES, trial
+from examples.scripts.sensor_checks import ROUTES, along_one_line, drifts
 from tests.conftest import EXAMPLE_ROBOT
 from tests.test_gps import robot_with_gps
 from vexsim.calibration import session_fit as sf
@@ -225,16 +225,48 @@ def test_session_fit_writes_resolved_per_port_values(tmp_path):
         assert by_port[13].latency_ms == pytest.approx(18, abs=5)
 
 
+def test_a_drift_along_a_diagonal_is_along_one_line():
+    """x's share and y's can't tell a line at 45 degrees from no line at all: 50% either way."""
+    away = np.linspace(-3, 3, 41)
+    slanted = np.column_stack([away, -away])
+    share, way = along_one_line(slanted)
+    assert share == pytest.approx(1) and way == pytest.approx(135)
+    even = [(math.cos(a), math.sin(a)) for a in np.linspace(0, 2 * math.pi, 40, endpoint=False)]
+    assert along_one_line(even)[0] == pytest.approx(0.5)
+    # Along x in some runs and along y in as many: each of them is on an axis, all of them aren't
+    crossed = [(3, 0), (-3, 0), (0, 3), (0, -3)] * 10
+    assert along_one_line(crossed)[0] == pytest.approx(0.5)
+
+
+@pytest.fixture(scope="module")
+def drift():
+    return drifts(range(40), workers=2)
+
+
 @pytest.mark.session
 @pytest.mark.parametrize("name", ROUTES)
-def test_40_seed_drift_and_heading(name):
-    config = load_robot(EXAMPLE_ROBOT)
-    for preset in ("uncalibrated", "calibrated"):
-        rows = np.array([trial(config, ROUTES[name], i, preset) for i in range(40)])
-        drift, axis, heading = np.median(rows[:, 2:], axis=0)
-        if preset == "uncalibrated":
-            assert 1.2 <= drift <= 1.8
-            assert axis**2 > 0.6
-            assert 0.7 <= heading <= 1
-        else:
-            assert drift < 0.3
+def test_40_seed_drift_and_heading(drift, name):
+    median, heading = np.median(drift["uncalibrated", name][:, 2:], axis=0)
+    assert 1.2 <= median <= 1.8
+    assert 0.7 <= heading <= 1
+    assert np.median(drift["calibrated", name][:, 2]) < 0.3
+
+
+@pytest.mark.session
+@pytest.mark.parametrize("name", ROUTES)
+def test_the_drift_a_device_repeats_is_along_one_line(drift, name):
+    """Round a closed path the wheels' own errors cancel, and the IMU's scale error is left: one
+    line for every robot. What a lift-off loses is along whichever leg it comes on."""
+
+    def share(case):
+        return along_one_line(drift[case, name][:, :2])[0]
+
+    assert share("uncalibrated, no lift-offs") > 0.95 and share("calibrated") > 0.95
+    assert share("uncalibrated, random errors only") < 0.8
+
+
+@pytest.mark.session
+@pytest.mark.xfail(strict=True, reason="22.1's mark isn't met: lift-offs outweigh the IMU")
+@pytest.mark.parametrize("name", ROUTES)
+def test_the_uncalibrated_drift_is_mostly_along_one_line(drift, name):
+    assert along_one_line(drift["uncalibrated", name][:, :2])[0] >= 0.8

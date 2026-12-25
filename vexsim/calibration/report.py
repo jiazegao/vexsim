@@ -84,6 +84,8 @@ def changes(config: RobotConfig, calibration: Calibration) -> list[Write]:
                 out.append(Write(f"sensors[{index}].{path}", [float(p) for p in pos], v))
             else:
                 out.append(Write(f"sensors[{index}].{path}", float(v.after), v))
+        elif parts[0] == "body":  # body.cg_in[0], in inches; body.inertia_kgm2
+            out.append(Write(v.key, round(v.after, 2) if "cg_in" in v.key else float(v.after), v))
         else:
             out.append(Write(f'overrides["{v.key}"]', float(v.after), v))
     return out

@@ -17,3 +17,11 @@ sweeps:
     seeds: 6
     placement_sd: [0.5, 0.5, 1]
     max_seconds: 75
+  - name: '1239E six-bar on FBLib: MCL particles'
+    description: 'The Skills run with MCL at 256 to 2,048 particles: what more of them buy. With --cpu measure, what they cost. examples/scripts/mcl_particles.py says which differ and which fit a Brain'
+    runs:
+      - '1239E six-bar on FBLib: Skills'
+    vary:
+      FBLIB_MCL_PARTICLES: [256, 512, 1024, 2048]
+    seeds: 160
+    max_seconds: 75

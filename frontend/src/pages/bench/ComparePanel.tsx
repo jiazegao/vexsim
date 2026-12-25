@@ -12,6 +12,7 @@ import {
   intervalText,
   metricName,
   p95Text,
+  readable,
   resultKey,
   SAME,
   seedsText,
@@ -264,7 +265,7 @@ function ComparisonView(props: { comparison: BenchComparison }) {
             </tr>
           </thead>
           <tbody>
-            {c.metrics.map((m) => (
+            {c.metrics.map(readable).map((m) => (
               <tr key={m.metric}>
                 <td>{metricName(m)}</td>
                 <td className="num">{fixed(m.mean_a, 2)}</td>

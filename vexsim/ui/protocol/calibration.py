@@ -162,6 +162,7 @@ class ProgramPlan(_Message):
     tests: list[ProgramTest]
     optional: list[ProgramTest] = []  # the hardware tests that need a spot (the stop comparison)
     missing: list[MissingTest]
+    optional_missing: list[MissingTest] = []  # and of the optional ones
 
 
 class CalibrationProgram(_Message):
@@ -191,6 +192,17 @@ class SessionRun(_Message):
     use: bool  # whether the fit uses it
     warnings: list[str]
     result: str  # what it measured, in a line (as the brain's screen said it)
+    plays: bool  # it has a path to play on the field (it starts on a spot of the plan's)
+    quick_fit: bool  # the code drove it on the floor: a quick fit can replay it
+
+
+class SessionTest(_Message):
+    """A test the session has runs of, as the program's menu names it, whatever plan is there."""
+
+    key: str
+    title: str
+    runs: int  # runs it takes (0: as often as they're wanted)
+    optional: bool  # one of the menu's last: only the hardware tests' fit takes it
 
 
 class SessionValue(_Message):
@@ -278,6 +290,7 @@ class CalibrationSessionState(_Message):
     field: str | None
     practice: bool  # its runs are the simulated student's
     runs: list[SessionRun]
+    tests: list[SessionTest]  # those its runs are of, the optional ones last
     report: SessionReport | None
 
 
@@ -327,9 +340,161 @@ class SessionUseRequest(_Message):
     use: bool
 
 
+class TapeSpot(_Message):
+    """Where the robot was parked for a Tape survey log, from the field's center (in, and
+    degrees counterclockwise from +x). None: not measured, or not a number in the file."""
+
+    log: str  # its file, in the session's runs/
+    x: float | None
+    y: float | None
+    heading: float | None
+    hold_out: bool = False  # it only checks the fit
+
+
+Spans = Annotated[list[float | None], Field(min_length=3, max_length=3)]
+
+
+class TapeSurvey(_Message):
+    """The taped field, as the session's tape.yaml has it (docs/hardware.md)."""
+
+    x_in: Spans  # inside, wall to wall along x: at both ends and in the middle
+    y_in: Spans
+    spots: list[TapeSpot]
+
+
+class SaveTapeSurvey(_Message):
+    session: str
+    survey: TapeSurvey
+
+
+class TapeLog(_Message):
+    file: str
+    run: int
+
+
+class HardwareFile(_Message):
+    """A file of the workspace the brain's speed (T9) is told by."""
+
+    path: str
+    detail: str
+
+
+HardwareNumber = float | str
+
+
+class HardwareValue(_Message):
+    """A value the hardware tests found."""
+
+    key: str  # motor.command_latency_ms, or a sensor's: scale_error_cw
+    port: int | None  # the sensor's (None: the robot's overrides)
+    location: str | None  # where Apply writes it
+    before: HardwareNumber | None  # the config's
+    after: HardwareNumber
+    why_not: str  # why Apply doesn't write it: the same, or the survey's is ("": it does)
+
+
+class HardwareTest(_Message):
+    """One of the hardware tests, T1 to T10 (docs/hardware.md)."""
+
+    test: str
+    found: bool
+    values: list[HardwareValue]
+    note: str  # why it found nothing, or what it couldn't settle
+
+
+class HeatFit(_Message):
+    """How the heat logs fitted: one factor on the heat model's four constants."""
+
+    factor: float
+    sd: float | None  # how well it's known (one standard deviation)
+    room_c: float | None
+    starts_c: list[float]  # where in its sensor's step each log's motor began
+    rms_c: float | None  # what's left between the logs and the model
+
+
+class ImuTurns(_Message):
+    """How far off an IMU read by hand's ten turns, as a fraction, each way."""
+
+    port: int
+    condition: str  # cold, warm
+    cw: float | None
+    ccw: float | None
+
+
+class BrainSpeed(_Message):
+    factor: float  # how many times slower than this computer the brain is
+    band: list[float]  # its least and most, by kernel
+    ratios: dict[str, float]  # each kernel's
+    predicted_us: float | None  # a localization update on the brain, by the factor
+    measured_us: float | None  # ...and as the team's program timed it
+    ratio: float | None  # the measured update against this computer's
+
+
+class SurveyedSensor(_Message):
+    port: int
+    scale: float
+    offset_in: float
+    spots: int
+    max_residual_mm: float
+    holdout_max_mm: float | None  # at the places held out (None: none it could see)
+
+
+class SurveyFit(_Message):
+    size_in: list[float]
+    before_in: list[float] | None  # the field config's
+    spread_in: list[float]  # how much each way's three spans vary
+    sensors: list[SurveyedSensor]
+    missing_ports: list[int]  # sensors it couldn't tell
+
+
+class HardwareChange(_Message):
+    location: str
+    value: HardwareNumber
+
+
+class HardwareReport(_Message):
+    """What a session's hardware tests found (its report/hardware_report.json)."""
+
+    robot: str
+    robot_file: str  # the config they were fitted to
+    field_file: str | None
+    config_digest: str  # the configs' text, as it was: Apply refuses a changed one
+    field_digest: str | None
+    fitted: str  # the date
+    room_c: float | None
+    profile: str | None
+    localization_log: str | None
+    tests: list[HardwareTest]
+    heat: HeatFit | None
+    imu: list[ImuTurns]
+    brain: BrainSpeed | None
+    survey: SurveyFit | None
+    changes: list[HardwareChange]  # what Apply writes into the robot's config
+    field_size: list[float] | None  # ...and into the field's (None: it says so already)
+
+
+class HardwareState(_Message):
+    """A session's hardware tests (``GET /api/calibration/hardware``)."""
+
+    session: str
+    practice: bool
+    refused: str  # why they can't be fitted ("": they can)
+    heat_logs: int
+    tape_logs: list[TapeLog]  # the runs the survey places
+    tape_unused: list[str]  # those left out of its fits: a place the survey has for one is too
+    survey: TapeSurvey | None  # its tape.yaml, as far as it reads
+    survey_problem: str  # what's wrong with it ("": nothing)
+    report: HardwareReport | None
+    profiles: list[HardwareFile]  # the workspace's CPU profiles
+    localization_logs: list[HardwareFile]  # and its logs of the team's program that time it
+
+
 class SessionApplyRequest(_Message):
     session: str
-    text: str  # the robot config's text, as its editor has it
+    text: str  # the config's text, as its editor has it
+    # whose changes: the session's fit's, or the hardware tests', into the robot's config; or
+    # the size the taped survey measured, into the field's
+    fit: Literal["session", "hardware", "field_size"] = "session"
 
 
 class SessionApplied(_Message):

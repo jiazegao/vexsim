@@ -113,7 +113,7 @@ Measuring never changes the run. It times *slices*: a slice is the work a task d
 
 For a task without a descriptive name, call `vexsim::name_task("control")` from its body inside `#ifdef VEXSIM`. This changes only its label in the report. For unnamed C++ lambda tasks the shim also uses the creating function where the compiler identifies it.
 
-In the app, choose **Measure Brain CPU** in the PROS run's additional settings. After it ends, open **Motions** for the per-task table. The run keeps the report in `reported.json`. The CLI includes it in `--motions FILE` too. The console lists each task's period (median and p95), its mean, p95 and longest slice, instrumented PROS calls per second, utilization, and [how long its work can take to be done](benchmarking.md#cpu-budgets-for-pros-programs) from when it's due (*response*) and how old its readings are by then (*age*). A task that doesn't come round at least three times lacks a period, and with it a response.
+In the app, pick *Measured on this computer* under **Brain CPU**, in the run bar's *More*. After the run ends, open **Motions** for the per-task table. The run keeps what `--cpu-out` writes as `cpu.json`, among its *Files*, and *Charge a run with it* there sets the run up to be [charged](#charging) with it. The CLI includes the report in `--motions FILE` too. The console lists each task's period (median and p95), its mean, p95 and longest slice, instrumented PROS calls per second, utilization, and [how long its work can take to be done](benchmarking.md#cpu-budgets-for-pros-programs) from when it's due (*response*) and how old its readings are by then (*age*). A task that doesn't come round at least three times lacks a period, and with it a response.
 
 **A quiet PC measures best.** Time that other programs take isn't counted, but the same work does take longer on a core that another thread shares, or with caches that others use. In a sweep of the six-bar example's Skills run, an MCL update read 0.19 ms with one trial at a time, 0.26 with trials on half the processors and 0.27 on all but one. Beside another program's threads that never pause, a piece of work can read four times as long. So a benchmark or a sweep that measures runs on half the processors, unless `--workers` says otherwise: with 1, it reads the least.
 
@@ -123,10 +123,18 @@ By default the report labels the 25× factor and 15–35× range from the plan *
 
 The range goes with the numbers: the report has each task's Brain mean and response, and the total, at both ends of it, and [a benchmark's recommendations](benchmarking.md#cpu-budgets-for-pros-programs) say at which end they hold.
 
+**What a robot's logs say.** Team 1239E's MCL logs have how long each update took on their Brain (`compute_ms`). A script follows such a log here, and compares each of the robot's updates with what the like of it takes on this PC (as many sensors used, resampled or not):
+
+```sh
+python examples/scripts/brain_factor.py mcl_log1001.1239e mcl_log1018.1239e
+```
+
+By two logs of 3 December 2026 (1,492 updates of 2,048 particles, 4.7 ms on average), a Brain is about 29 times slower than the PC the plan's numbers are from. It's 22 by the tenth of the updates that took the least, and 32 if all the turns that other tasks had in them are counted as MCL's. That's in the assumed range, above its middle, and it's no measurement: that robot ran the team's own filter, and the script FBLib's version of it. A log that FBLib's writes on a robot (its template does, with a card in) would compare the same code. The default stays at 25 until a Brain has run the [CPU test](calibration.md#brain-cpu-calibration).
+
 ### Charging
 
-**Charge** takes the `cpu.json` of a single run (`--cpu-out`).
-- **What's in it.** Each task's slices, by the task's name: the microseconds each takes on a Brain, with how many were gone at its PROS calls (marks at least some 50 µs apart). Also how many waits its loop has, and what it was all recorded from: the program and its build, the robot, the mode, and the settings the run gave the program.
+**Charge** takes the `cpu.json` of a single run (`--cpu-out`). In the app it's *Charged, from a measured run*, with *Costs to charge* listing the measured runs of the program picked and the folder's files of costs.
+- **What's in it.** Each task's slices, by the task's name: the microseconds each takes on a Brain, with how many were gone at its PROS calls (marks at least some 50 µs apart; a mutex's calls are counted apart, so that work done before one is taken stays there in a run that makes other calls). Also how many waits its loop has, and what it was all recorded from: the program and its build, the robot, the mode, and the settings the run gave the program.
 - **What it fits.** Another program's table is refused, unless it's the same build in a folder of another name. Another build, robot, mode or setting is said, and charged as recorded: record again if it changes what the code has to do. Tasks are matched by name, those of one name in the order they're created. A task the recording doesn't have costs nothing, and the report says *no recorded cost*. One more of a name than was recorded costs what the last of them did. A task that goes on after its last recorded slice costs what its median one did, each time.
 - **At another speed.** `--cpu-factor 35` replays the same recording as if a Brain were 35 times slower than the PC, not 25. Until a Brain is measured, try both ends of the range.
 - **Older tables are refused,** those with `costs_us`. They don't say which program their costs are of, or where in a slice its time went, and a busy PC could make them many times too long. Record them again.
@@ -138,13 +146,15 @@ The range goes with the numbers: the report has each task's Brain mean and respo
 - A loop that never waits keeps the processor. Its equals get their ticks, and lower priorities nothing.
 - The competition status changes at its moment, whatever a task is in the middle of. A period's end cuts its function short there.
 
+**Is it right?** Look at what an update takes, not at how far apart updates are. A loop that waits for what's left of its period comes round every 25 ms whatever its work takes, until that's more than there's time for. What the program's own clock says of one of the team's MCL updates is its recorded cost and the work that other tasks got done meanwhile. In a Skills run (2,048 particles, at 25×) that holds to 1 ms for all but 7 of 2,089 updates. They took 7.6 ms (median), of which 0.4 was the others'. FBLib's MCL logs have it in `compute_ms`, as the team's from a robot do, and `vexsim mcl-stats` sums it up.
+
 The run's first period has to get to its first wait before the code's pose is compared with the true one. Its function may take some milliseconds to say where the robot starts, and what the code thought before that is no estimate.
 
 **What isn't as on a Brain:**
 - Between two PROS calls the code runs at the time of the first. What it leaves in a plain variable can be read before its time by a task that has the processor meanwhile: an equal in its turn, or one of a higher priority (then the task is marked `approximate`). What it hands over with a mutex or a notification can't.
 - PROS's own tasks take no time. Its daemon runs every 2 ms, above all of the program's, and passes on readings and commands.
 - A PROS call costs what vexsim's stand-in for it does.
-- `join` on a task that has already ended returns at once. PROS's takes 20 ms.
+- A task that's removed in the middle of a `join` is forgotten. PROS's kernel still notifies it when the other task ends, in memory that may be another task's by then.
 - Costs go by order. Where a run takes another turn than the recording did, a slice can get its neighbor's.
 
 Replays of a table are the same every time. No live timing is ever consulted in one.
@@ -153,6 +163,11 @@ Replays of a table are the same every time. No live timing is ever consulted in 
 The robot code runs in its own process, in **lockstep** with the physics:
 - **By default, code takes no simulated time.** Only one task runs at a time. Simulated time stands still while a task runs, and moves on only once every task is blocked in `pros::delay`, `Task::delay_until`, a mutex or a notification wait. So a run is identical every time with the same seed, at any speed, console output included.
 - **Scheduling follows FreeRTOS.** The highest-priority ready task runs first. Among equal priorities, the one that became ready first goes first. A task that makes a higher-priority task ready (by giving a mutex, notifying it, or creating it) is switched out at once.
+- **`join()` and `resume()` do what PROS 4's kernel does,** which its documents don't say:
+  - `join()` waits for a notification, 20 ms at a time. The other task's end is one, but any other ends the wait too, one from before included, though that task still runs. Its end then notifies yours all the same, whatever it waits for by then.
+  - `join()` on a task that has already ended takes 20 ms, as that one notifies no more.
+  - A task that waits for a notification with no timeout counts as suspended: `get_state()` says so, and `resume()` ends its wait (`notify_take` gives 0).
+  - When a period ends in the middle of a `join()`, the notification goes to the next period's function.
 - **Busy loops.** A task that keeps calling PROS functions without blocking is charged 1 ms of simulated time per 1000 calls, as a busy CPU would be. So `while (pros::millis() < t) {}` works, and so does the same loop around `pros::delay(0)`. (Other tasks run meanwhile, lower priorities included, unless [CPU time is charged](#charging).) A loop that calls nothing at all (`while (true) {}`) can never advance time. It is stopped after 5 s of real time with the task's name (`--busy-timeout`; 0 turns this off, for example while paused in a debugger).
 - **Crashes don't take the simulator down.** An invalid memory access, an uncaught exception or an `abort` ends the run with the task's name and its last console lines:
   ```

@@ -22,10 +22,11 @@ GIVE_UP_S = 30.0  # simulated seconds initialize() gets (an IMU's calibration ta
 def asking(spec):
     """The run that asks ``spec``'s program: the program as it starts on that robot, in the
     environment the run gives it, and nothing else of the run. A route to run in the
-    program's place, a routine to pick, a log to follow, sticks to play back and the mode
-    change nothing of what ``initialize()`` says, and each can keep a run from starting."""
+    program's place, a routine to pick, a log to follow, sticks to play back, the mode and what
+    its code's time costs change nothing of what ``initialize()`` says, and each can keep a run
+    from starting."""
     return spec.model_copy(
-        update={"route": None, "routine": None, "follow": None, "input": None, "mode": None}
+        update=dict.fromkeys(("route", "routine", "follow", "input", "mode", "cpu"))
     )
 
 

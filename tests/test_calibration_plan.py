@@ -337,6 +337,13 @@ def test_a_tape_measure_is_enough_to_put_the_robot_on_its_spot(plan):
             assert numbers == measured
 
 
+def test_every_title_is_the_menus(plan):
+    """A log has only its test's key: its title is the menu's, its plan there or not."""
+    for key, title, _ in plan.menu():
+        assert planning.title_of(key) == title
+    assert planning.title_of("launch") == "Launch"  # (one the menu hasn't got)
+
+
 def test_the_plan_is_written_with_a_map_of_each_spot(plan, tmp_path):
     pytest.importorskip("matplotlib")
     paths = write_plan(plan, tmp_path)

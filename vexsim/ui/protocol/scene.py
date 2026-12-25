@@ -78,6 +78,20 @@ class PieceStyle(_Message):
 Obstacle = Annotated[CircleObstacle | PolygonObstacle, Field(discriminator="shape")]
 
 
+class FieldLine(_Message):
+    """A line on the floor (a field config's ``autonomous_line``), which nothing touches."""
+
+    name: str
+    # a run is judged by whether it crosses a divider in its autonomous; the others are only tape
+    role: Literal["divider", "midfield", "load_zone"]
+    x: float  # its middle
+    y: float
+    heading: float  # which way it runs
+    length: float | None  # None: across the whole field
+    width: float | None  # None: a line with no width of its own
+    color: str | None
+
+
 class FieldScene(_Message):
     name: str
     size: tuple[float, float]  # inside the walls, centered on the origin
@@ -86,3 +100,4 @@ class FieldScene(_Message):
     # the elements the robot code can put on the field (vexsim::set_element; the field config's
     # ``changes: true``) that aren't on it as the run starts (``present: false``)
     off_field: list[Obstacle] = []
+    lines: list[FieldLine] = []  # tape on the floor (none in a scene made before they were sent)

@@ -108,9 +108,16 @@ def _print_fblib_routines(project: str, found) -> int:
 def cmd_route(args: argparse.Namespace) -> int:
     """``vexsim route check|run FILE``: a route read and checked, or run headless; ``vexsim
     route check|run PROJECT ROUTINE``: an FBLib project's routine likewise."""
-    from vexsim.app.routes import label, load_route, run_json, run_route, run_routine
+    from vexsim.app.routes import (
+        label,
+        load_route,
+        own_account,
+        run_json,
+        run_route,
+        run_routine,
+    )
     from vexsim.app.runspec import RunError
-    from vexsim.runtime.motions import SAYS
+    from vexsim.runtime.motions import AS_ASKED, SAYS
 
     routine = getattr(args, "routine", None)
     if routine:
@@ -207,26 +214,37 @@ def cmd_route(args: argparse.Namespace) -> int:
     plan = result.get("plan")
     planned = {s["number"]: s for s in plan["steps"]} if plan else {}
     library = route.motions.title
-    row = "  {:>4}  {:>7}  {:>8}  {:<20}  {:<20}  " + ("{:<20}  " if plan else "{}") + "{}"
+    # (and one of vexsim's own motions, an arc or a smooth path, says how it went by itself)
+    accounts = [own_account(s) for s in result["steps"]]
+    says_so = "by its own account"
+    wide = max(map(len, [says_so, *accounts])) if any(accounts) else 0
+    row = "  {:>4}  {:>7}  {:>8}  {:<20}  {:<20}  " + ("{:<20}  " if plan else "{}")
+    row += (f"{{:<{wide}}}  " if wide else "{}") + "{}"
     head = ["step", "ends at", "took (s)", "robot (x, y, θ)", f"{library} (x, y, θ)"]
-    print(row.format(*head, f"{library}'s plan" if plan else "", "what"))
+    print(row.format(*head, f"{library}'s plan" if plan else "", says_so if wide else "", "what"))
 
     def spot(pose) -> str:
         return ", ".join(f"{v:.1f}" for v in pose) if pose else "-"
 
-    for step in result["steps"]:
+    for step, account in zip(result["steps"], accounts, strict=True):
         there = spot(planned.get(step["number"], {}).get("pose")) if plan else ""
         if step["ended_s"] is None:
             where = "didn't end" if step["started_s"] is not None else "didn't start"
-            print(row.format(step["number"], where, "", "", "", there, step["label"]))
+            print(row.format(step["number"], where, "", "", "", there, account, step["label"]))
             continue
         flag = " (used up its timeout)" if step["timed_out"] else ""
-        if step.get("result") and not step["timed_out"]:
-            says = SAYS.get(step["result"])  # its library's own word for how it ended
-            flag = f" ({step['result']}{f': {says}' if says else ''})"
+        word = step.get("result")  # the motion's own word for how it ended
+        if word and not step["timed_out"] and word.lower() not in AS_ASKED:
+            says = SAYS.get(word)
+            flag = f" ({word}{f': {says}' if says else ''})"
         ended, took = f"{step['ended_s']:.3f}", f"{step['duration_s']:.3f}"
         cells = [step["number"], ended, took, spot(step["pose"]), spot(step["lemlib"])]
-        print(row.format(*cells, there, step["label"] + flag))
+        print(row.format(*cells, there, account, step["label"] + flag))
+    if wide:
+        print(
+            f"  By its own account: how far {library}'s odometry left an arc or a path from its "
+            "target, and how fast it still moved"
+        )
     if plan and plan["error"]:
         print(f"  {library}'s plan: {plan['error']}")
     elif plan and plan["seconds"] is not None:

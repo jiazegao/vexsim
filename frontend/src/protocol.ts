@@ -1,14 +1,14 @@
 // Generated from vexsim/ui/protocol.py: python -m vexsim.ui.protocol frontend/src/protocol.ts
 // Don't edit by hand; a test fails when this file is stale.
 
-export type ItemKind = "robot" | "field" | "scenario" | "program" | "project" | "route" | "input" | "log" | "calsession" | "robotlog" | "mcllog" | "invalid";
+export type ItemKind = "robot" | "field" | "scenario" | "program" | "project" | "route" | "input" | "log" | "calsession" | "robotlog" | "mcllog" | "cpucosts" | "invalid";
 export type SessionState = "building" | "starting" | "running" | "paused" | "finished" | "error" | "stopped";
 export type JobState = "queued" | "running" | "succeeded" | "failed" | "cancelled";
 export type ConfigKind = "robot" | "field" | "scenario";
 export type ResultKind = "bench" | "sweeps" | "calibrations" | "checks";
 export type DrawColor = "violet" | "blue" | "orange" | "aqua" | "yellow" | "magenta" | "green" | "red" | "ink" | "muted";
 export type Shape = ["point", number, number, DrawColor, number] | ["points", DrawColor, number, number[]] | ["line", number, number, number, number, DrawColor] | ["circle", number, number, number, DrawColor] | ["ellipse", number, number, number, number, number, DrawColor] | ["pose", number, number, number, DrawColor] | ["text", number, number, string, DrawColor];
-export type StartJob = BuildJob | DoctorJob | MotorCurvesJob | DriftJob | OdometryJob | MclStatsJob | BenchJob | CalibrateJob | SweepJob | RouteJob | CalibrationProgramJob | CalibrationPracticeJob | CalibrationUsbJob | CalibrationFitJob | CalibrationCheckJob | CalibrationPlanJob | VscodeJob;
+export type StartJob = BuildJob | DoctorJob | MotorCurvesJob | DriftJob | OdometryJob | MclStatsJob | BenchJob | CalibrateJob | SweepJob | RouteJob | CalibrationProgramJob | CalibrationPracticeJob | CalibrationUsbJob | CalibrationFitJob | CalibrationCheckJob | CalibrationPlanJob | CalibrationHardwareJob | VscodeJob;
 export type ServerMessage = SessionMessage | StatusMessage | SceneMessage | FrameMessage | OverlayMessage | DrawingsMessage | FollowingMessage | MotionsMessage | SettingsMessage | ConsoleMessage | BuildMessage | ErrorMessage | RecordedMessage | ChangedMessage;
 export type ClientCommand = SimpleCommand | StepCommand | SpeedCommand | InputCommand;
 
@@ -17,6 +17,14 @@ export interface Follow {
   log?: string | null;
   sticks?: "tank" | "arcade";
   curve?: [number, number, number] | null;
+}
+
+/** The time a PROS run's code takes on a Brain (`vexsim.bridge.cpu`): measured on this computer as it runs, or charged as a recording has it, so that the code takes that long. */
+export interface Cpu {
+  mode: "measure" | "charge";
+  costs?: string | null;
+  session?: string | null;
+  factor?: number | null;
 }
 
 /** Everything `vexsim run` takes that decides what is simulated. Paths are as given: relative to the working directory for the CLI, to the workspace for the UI (`resolved` makes them absolute). `start` is x, y (inches) and heading (degrees, counter-clockwise from +x). */
@@ -37,6 +45,8 @@ export interface RunSpec {
   sd?: string | null;
   busy_timeout?: number;
   battery_soc?: number;
+  motor_temp_c?: number | null;
+  cpu?: Cpu | null;
 }
 
 export interface Issue {
@@ -123,6 +133,13 @@ export interface RestartSession {
   robot_log?: boolean | null;
 }
 
+/** What a benchmark's or a sweep's settings are held to once their code's time is known. */
+export interface CpuLimits {
+  budget?: number;
+  epsilon?: number;
+  control_ms?: number;
+}
+
 /** `vexsim build`. */
 export interface BuildJob {
   kind: "build";
@@ -153,6 +170,7 @@ export interface DriftJob {
   right?: number;
   seconds?: number;
   lateral_mu?: number[];
+  rules?: "override" | "pinnacle" | null;
 }
 
 /** `vexsim odometry`; its result is an `Odometry`. */
@@ -163,6 +181,7 @@ export interface OdometryJob {
   noise?: "ideal" | "default" | "legacy" | "uncalibrated" | "calibrated" | "harsh" | "measured" | "spec" | null;
   seed?: number;
   gps_strip?: boolean;
+  rules?: "override" | "pinnacle" | null;
 }
 
 /** `vexsim mcl-stats`; its result is an `MclStats`, as the command's --json writes it. */
@@ -170,19 +189,25 @@ export interface MclStatsJob {
   kind: "mcl_stats";
   logs: string[];
   stack_face?: number;
+  truth?: string | null;
+  mcl_start_s?: number | null;
 }
 
 /** `vexsim bench`; its result is the id of a `BenchResult`. */
 export interface BenchJob {
   kind: "bench";
-  measure_cpu?: boolean;
   scenario: string;
   seeds?: number;
   first_seed?: number;
+  robot_seeds?: number[] | null;
+  run_seeds?: number[] | null;
+  rules?: "override" | "pinnacle" | null;
   workers?: number | null;
   localizers?: string[] | null;
   controllers?: string[] | null;
   worst_cases?: boolean;
+  cpu?: Cpu | null;
+  cpu_limits?: CpuLimits | null;
 }
 
 /** `vexsim calibrate`; its result is the id of a `CalibrationResult`. */
@@ -212,9 +237,10 @@ export interface Sweep {
 /** A sweep (saved or not); its result is the id of a `SweepResult`. */
 export interface SweepJob {
   kind: "sweep";
-  measure_cpu?: boolean;
   sweep: Sweep;
   workers?: number | null;
+  cpu?: Cpu | "off" | null;
+  cpu_limits?: CpuLimits | null;
 }
 
 /** A route run headless (`vexsim route run`); its result is a `RouteRun`. */
@@ -294,6 +320,18 @@ export interface CalibrationPlanJob {
   workers?: number | null;
 }
 
+/** Fit a session's hardware tests (`vexsim calibration hardware ROBOT SESSION`): kept in its report/, for the page (`HardwareReport`). */
+export interface CalibrationHardwareJob {
+  kind: "calibration_hardware";
+  robot: string;
+  session: string;
+  field?: string | null;
+  room_c?: number | null;
+  tape?: boolean;
+  profile?: string | null;
+  localization_log?: string | null;
+}
+
 /** `vexsim vscode [--code EDITOR]`: vexsim's VS Code extension packaged and installed in VS Code, or another editor of its kind; its result says where the package is. */
 export interface VscodeJob {
   kind: "vscode";
@@ -315,6 +353,7 @@ export interface RouteStepEnd {
   motion_result?: RouteMotionResult | null;
 }
 
+/** What one of vexsim's own motions said of itself as it ended (its `Result`). */
 export interface RouteMotionResult {
   status: string;
   error_in: number;
@@ -489,6 +528,7 @@ export interface RouteCheck {
   robot_path: string | null;
   field_path: string | null;
   api?: FblibApiInfo | null;
+  convertible?: boolean;
   own_library?: boolean;
 }
 
@@ -613,6 +653,22 @@ export interface RoutesExport {
   library?: ExportedLibrary | null;
 }
 
+/** Write an FBLib route from before FBLib's routines were C++ into its project's auton file as a routine (`POST /api/routes/convert`); the route's file stays. */
+export interface ConvertRouteRequest {
+  path: string;
+}
+
+/** An FBLib route as a routine (`vexsim.app.autons.convert`): what converting it would write (`GET`), or wrote (`POST`). */
+export interface ConvertedRoute {
+  path: string;
+  routine: string;
+  function: string;
+  file: ExportedFile;
+  notes: string[];
+  robot?: string | null;
+  field?: string | null;
+}
+
 /** Why a run can't start (HTTP 422). */
 export interface RunProblem {
   error: string;
@@ -649,6 +705,8 @@ export interface RunConfiguration {
   sd?: string | null;
   busy_timeout?: number;
   battery_soc?: number;
+  motor_temp_c?: number | null;
+  cpu?: Cpu | null;
   name: string;
 }
 
@@ -660,6 +718,18 @@ export interface RunConfigurations {
 
 export interface SaveConfigurations {
   configurations: RunConfiguration[];
+}
+
+/** A saved run that starts a routine by a name it no longer has, and what to write there. */
+export interface RenamedRun {
+  name: string;
+  routine?: string | null;
+  auton?: string | null;
+}
+
+/** A renamed routine's new name into the saved runs that start it by the old one (`PATCH /api/configurations`): written in place, the file's comments kept. */
+export interface RenameInRuns {
+  runs: RenamedRun[];
 }
 
 export interface WheelMount {
@@ -723,12 +793,25 @@ export interface PieceStyle {
   color: string | null;
 }
 
+/** A line on the floor (a field config's `autonomous_line`), which nothing touches. */
+export interface FieldLine {
+  name: string;
+  role: "divider" | "midfield" | "load_zone";
+  x: number;
+  y: number;
+  heading: number;
+  length: number | null;
+  width: number | null;
+  color: string | null;
+}
+
 export interface FieldScene {
   name: string;
   size: [number, number];
   obstacles: (CircleObstacle | PolygonObstacle)[];
   pieces: PieceStyle[];
   off_field?: (CircleObstacle | PolygonObstacle)[];
+  lines?: FieldLine[];
 }
 
 export interface SessionMessage {
@@ -923,6 +1006,8 @@ export interface RunRecord {
   follow_start?: number | null;
   physics?: "compiled" | "python" | null;
   assumes?: Record<string, string> | null;
+  derated_s?: number | null;
+  cpu_costs?: boolean;
 }
 
 /** A run ended (finished, stopped, restarted, failed) and was recorded. */
@@ -976,11 +1061,11 @@ export interface RunUpdate {
   name?: string | null;
 }
 
-/** A file a recorded run left besides its record (`GET /api/runs/{id}/files`): one its code wrote to its SD card (what it opened under /usd/), or the robot log it recorded (`robot_log.csv`: `StartSession.robot_log`). */
+/** A file a recorded run left besides its record (`GET /api/runs/{id}/files`): one its code wrote to its SD card (what it opened under /usd/), the robot log it recorded (`robot_log.csv`: `StartSession.robot_log`), or the time its code took (`cpu.json`: `RunSpec.cpu`). */
 export interface RunFile {
   name: string;
   path: string;
-  kind: "robotlog" | "mcllog" | "other";
+  kind: "robotlog" | "mcllog" | "cpucosts" | "other";
   detail: string;
   size: number;
   plays: boolean;
@@ -998,6 +1083,7 @@ export interface Replay {
   name: string;
   tape: Tape;
   telemetry: Telemetry;
+  console?: string[];
 }
 
 /** How a robot's MCL ran, by its log. */
@@ -1316,7 +1402,7 @@ export interface AutonomousLine {
   color?: string | null;
 }
 
-/** Other robots shoving yours (phase 25.10): `count` times, at random moments between `after_s` and `after_s + within_s` into the run, it moves `distance_in` sideways, to its left or right, at once, and keeps going: nothing on board feels it but the sensors. */
+/** Other robots shoving yours (phase 25.10): `count` times, at random moments between `after_s` and `after_s + within_s` into the run, it moves `distance_in` sideways, to its left or right, at once, and keeps going: nothing on board feels it but the sensors. Walls, obstacles and pinned pieces stop it on its way. */
 export interface PushesConfig {
   count: number;
   distance_in?: number;
@@ -1738,11 +1824,31 @@ export interface MclLogStats {
   lag_ms: number | null;
 }
 
-/** MCL logs scored with the MCL review's numbers (`vexsim mcl-stats --json`): pooled over every log, and each log's few. */
+/** One simulated log's used readings against the team's map (`--truth`): how many are more than 3 in off it, cast from the poses in the log, and from where the robot really was. */
+export interface MclTruth {
+  start_s: number;
+  updates: number;
+  counted: number;
+  used_per_update: number | null;
+  off_pct: number | null;
+  truth_off_pct: number | null;
+}
+
+/** MCL logs scored with the MCL review's numbers (`vexsim mcl-stats --json`): pooled over every log, and each log's few; and one log's against the truth, where that was asked. */
 export interface MclStats {
   logs: number;
   pooled: MclPooled;
   each: MclLogStats[];
+  truth?: MclTruth | null;
+}
+
+/** When an MCL log's clock started on its run's telemetry (`GET /api/mclstart`), found by lining up the pose the robot's code had in each (`vexsim.mcltruth`); or why it can't be. */
+export interface MclStart {
+  log: string;
+  truth: string;
+  start_s: number | null;
+  apart_in: number | null;
+  why?: string | null;
 }
 
 /** A saved result of a benchmark, a sweep or a calibration (`GET /api/results/{kind}`). */
@@ -1764,6 +1870,7 @@ export interface ScenarioController {
   name: string;
   kind: string;
   project: string | null;
+  program?: string | null;
   native?: boolean;
   options?: Record<string, unknown>;
 }
@@ -1779,8 +1886,13 @@ export interface ScenarioInfo {
   tolerance_in: number | null;
   time_limit_s: number;
   noise: string | null;
+  sensor_preset?: string | null;
   disturbances: string[];
   rules?: string | null;
+  own_rules?: string | null;
+  total_w?: number | null;
+  drive_w?: number | null;
+  check_awp?: boolean | null;
   randomized: string[];
   robot_seeds?: number[] | null;
   run_seeds?: number[] | null;
@@ -1844,6 +1956,7 @@ export interface CpuPoint {
   trials: number;
   asked?: number;
   complete?: boolean;
+  uncosted?: string[];
   front: boolean;
   cheapest_near_best: boolean;
   best_in_budget: boolean;
@@ -1870,11 +1983,13 @@ export interface CpuFront {
   budget: number;
   epsilon: number;
   control_ms: number;
+  others?: CpuFront[];
 }
 
 /** A benchmark's result (`GET /api/results/bench/{id}`). `rows` are the trials, as trials.csv has them. */
 export interface BenchResult {
   cpu?: CpuFront | null;
+  no_cpu?: string;
   about: ResultAbout;
   scenario: ScenarioInfo;
   first_seed: number;
@@ -1887,12 +2002,21 @@ export interface BenchResult {
   robot_spread?: (Record<string, string | number | null>)[];
   rows: Record<string, unknown>[];
   worst: WorstCase[];
+  rerun_notes?: string[];
   report: string | null;
   files: string[];
   command: string;
   rules?: string | null;
+  total_w?: number | null;
+  drive_w?: number | null;
+  sensor_preset?: string | null;
+  check_awp?: boolean | null;
+  robot_seeds?: number[] | null;
+  run_seeds?: number[] | null;
+  controller_settings?: Record<string, unknown>[];
   assumes?: Record<string, string>;
   notes?: string[];
+  cap_ranking?: string;
   ambient_c?: number | null;
   folder?: string | null;
 }
@@ -2023,6 +2147,17 @@ export interface SaveSweeps {
   sweeps: Sweep[];
 }
 
+/** A saved sweep that varies FBLIB_AUTON over a name a routine no longer has: each such value, and what to write there. */
+export interface RenamedInSweep {
+  name: string;
+  values: Record<string, string>;
+}
+
+/** A renamed routine's new name into the saved sweeps that have the old one (`PATCH /api/sweeps`), as `RenameInRuns` has it for the saved runs. */
+export interface RenameInSweeps {
+  sweeps: RenamedInSweep[];
+}
+
 export interface SweepVariation {
   label: string;
   env: Record<string, string>;
@@ -2062,6 +2197,7 @@ export interface MotionRow {
   exit_yaw_deg_s: number | null;
   moving: boolean;
   missed: boolean;
+  motion_result?: RouteMotionResult | null;
 }
 
 /** How a competition period went (`vexsim.runtime.motions.Period.row`). */
@@ -2105,6 +2241,7 @@ export interface CpuTask {
   brain_p95_ms: number;
   brain_pct: number;
   work_ms?: number | null;
+  alive_s?: number[] | null;
   response_ms?: number | null;
   response_low_ms?: number | null;
   response_high_ms?: number | null;
@@ -2408,6 +2545,7 @@ export interface ProgramPlan {
   tests: ProgramTest[];
   optional?: ProgramTest[];
   missing: MissingTest[];
+  optional_missing?: MissingTest[];
 }
 
 /** A calibration program's folder (`GET /api/calibration/program`): whether the program and a PROS project are there, and the plan it was written with. */
@@ -2434,6 +2572,16 @@ export interface SessionRun {
   use: boolean;
   warnings: string[];
   result: string;
+  plays: boolean;
+  quick_fit: boolean;
+}
+
+/** A test the session has runs of, as the program's menu names it, whatever plan is there. */
+export interface SessionTest {
+  key: string;
+  title: string;
+  runs: number;
+  optional: boolean;
 }
 
 /** A value a step of the fit found. */
@@ -2516,6 +2664,7 @@ export interface CalibrationSessionState {
   field: string | null;
   practice: boolean;
   runs: SessionRun[];
+  tests: SessionTest[];
   report: SessionReport | null;
 }
 
@@ -2562,9 +2711,143 @@ export interface SessionUseRequest {
   use: boolean;
 }
 
+/** Where the robot was parked for a Tape survey log, from the field's center (in, and degrees counterclockwise from +x). None: not measured, or not a number in the file. */
+export interface TapeSpot {
+  log: string;
+  x: number | null;
+  y: number | null;
+  heading: number | null;
+  hold_out?: boolean;
+}
+
+/** The taped field, as the session's tape.yaml has it (docs/hardware.md). */
+export interface TapeSurvey {
+  x_in: (number | null)[];
+  y_in: (number | null)[];
+  spots: TapeSpot[];
+}
+
+export interface SaveTapeSurvey {
+  session: string;
+  survey: TapeSurvey;
+}
+
+export interface TapeLog {
+  file: string;
+  run: number;
+}
+
+/** A file of the workspace the brain's speed (T9) is told by. */
+export interface HardwareFile {
+  path: string;
+  detail: string;
+}
+
+/** A value the hardware tests found. */
+export interface HardwareValue {
+  key: string;
+  port: number | null;
+  location: string | null;
+  before: number | string | null;
+  after: number | string;
+  why_not: string;
+}
+
+/** One of the hardware tests, T1 to T10 (docs/hardware.md). */
+export interface HardwareTest {
+  test: string;
+  found: boolean;
+  values: HardwareValue[];
+  note: string;
+}
+
+/** How the heat logs fitted: one factor on the heat model's four constants. */
+export interface HeatFit {
+  factor: number;
+  sd: number | null;
+  room_c: number | null;
+  starts_c: number[];
+  rms_c: number | null;
+}
+
+/** How far off an IMU read by hand's ten turns, as a fraction, each way. */
+export interface ImuTurns {
+  port: number;
+  condition: string;
+  cw: number | null;
+  ccw: number | null;
+}
+
+export interface BrainSpeed {
+  factor: number;
+  band: number[];
+  ratios: Record<string, number>;
+  predicted_us: number | null;
+  measured_us: number | null;
+  ratio: number | null;
+}
+
+export interface SurveyedSensor {
+  port: number;
+  scale: number;
+  offset_in: number;
+  spots: number;
+  max_residual_mm: number;
+  holdout_max_mm: number | null;
+}
+
+export interface SurveyFit {
+  size_in: number[];
+  before_in: number[] | null;
+  spread_in: number[];
+  sensors: SurveyedSensor[];
+  missing_ports: number[];
+}
+
+export interface HardwareChange {
+  location: string;
+  value: number | string;
+}
+
+/** What a session's hardware tests found (its report/hardware_report.json). */
+export interface HardwareReport {
+  robot: string;
+  robot_file: string;
+  field_file: string | null;
+  config_digest: string;
+  field_digest: string | null;
+  fitted: string;
+  room_c: number | null;
+  profile: string | null;
+  localization_log: string | null;
+  tests: HardwareTest[];
+  heat: HeatFit | null;
+  imu: ImuTurns[];
+  brain: BrainSpeed | null;
+  survey: SurveyFit | null;
+  changes: HardwareChange[];
+  field_size: number[] | null;
+}
+
+/** A session's hardware tests (`GET /api/calibration/hardware`). */
+export interface HardwareState {
+  session: string;
+  practice: boolean;
+  refused: string;
+  heat_logs: number;
+  tape_logs: TapeLog[];
+  tape_unused: string[];
+  survey: TapeSurvey | null;
+  survey_problem: string;
+  report: HardwareReport | null;
+  profiles: HardwareFile[];
+  localization_logs: HardwareFile[];
+}
+
 export interface SessionApplyRequest {
   session: string;
   text: string;
+  fit?: "session" | "hardware" | "field_size";
 }
 
 export interface SessionApplied {

@@ -78,6 +78,8 @@ METRICS = (
     ("heat_c", "motor heat above ambient", "C"),
     ("wall_contacts", "wall contacts", ""),
 )
+# A share of the run is said in percent: in two decimals, most of one's changes are 0.00
+SHARES = {"sat_share": "drive samples saturated (%)"}
 
 
 # --- one metric, paired ------------------------------------------------------------------------
@@ -779,6 +781,10 @@ def _signed(value: float) -> str:
     return "-" if not math.isfinite(value) else f"{value:+.2f}"
 
 
+def _named(m: Paired) -> str:
+    return SHARES.get(m.metric) or (f"{m.label} ({m.unit})" if m.unit else m.label)
+
+
 def describe(c: Comparison) -> str:
     """The comparison as text: the metrics, success, each rule, and the verdict."""
     lines = [f"A: {c.a}", f"B: {c.b}"]
@@ -797,16 +803,17 @@ def describe(c: Comparison) -> str:
     lines += [f"note: the two differ in {d.what}: A {d.a}, B {d.b}" for d in c.differs]
     if c.unrecorded:
         lines.append(f"note: not recorded, so not checked: {', '.join(c.unrecorded)}")
-    names = [f"{m.label} ({m.unit})" if m.unit else m.label for m in c.metrics]
+    names = [_named(m) for m in c.metrics]
     width = max(map(len, names), default=0)
     head = f"{'':<{width}}  {'A mean':>8}  {'B mean':>8}  {'B - A [95% CI]':<24}  p95 A to B"
     lines += ["", head]
-    for m in c.metrics:
-        name = f"{m.label} ({m.unit})" if m.unit else m.label
-        interval = f"{_signed(m.diff)} [{_signed(m.low)}, {_signed(m.high)}]"
+    for name, m in zip(names, c.metrics, strict=True):
+        by = 100 if m.metric in SHARES else 1
+        interval = f"{_signed(m.diff * by)} [{_signed(m.low * by)}, {_signed(m.high * by)}]"
         lines.append(
-            f"{name:<{width}}  {_number(m.mean_a):>8}  {_number(m.mean_b):>8}  {interval:<24}  "
-            f"{_number(m.p95_a)} to {_number(m.p95_b)} ({_signed(m.p95_change)})"
+            f"{name:<{width}}  {_number(m.mean_a * by):>8}  {_number(m.mean_b * by):>8}  "
+            f"{interval:<24}  {_number(m.p95_a * by)} to {_number(m.p95_b * by)} "
+            f"({_signed(m.p95_change * by)})"
         )
     s = c.success
     (a_low, a_high), (b_low, b_high) = s.interval_a, s.interval_b

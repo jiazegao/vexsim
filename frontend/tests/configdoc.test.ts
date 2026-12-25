@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   fieldParts,
   issuesOf,
+  lineAt,
   moveEdits,
   partAtLine,
   robotParts,
@@ -49,6 +50,20 @@ describe("the parts of a config", () => {
     const imu = parts[2];
     expect([imu.x, imu.y, imu.heading, imu.headingKey]).toEqual([0, 0, 0, "mount_yaw_deg"]); // defaults
     expect(parts[4].place).toBe("sensors[2]");
+  });
+
+  it("has a line on the floor as it's drawn, where its part has been dragged", () => {
+    const field: FieldConfig = {
+      elements: [
+        { type: "autonomous_line", pos_in: [0, 0] },
+        { type: "autonomous_line", name: "zone", pos_in: [-47, 52], heading_deg: 0, role: "load_zone", length_in: 34, width_in: 1, color: "#d50032" },
+        { type: "piece", pos_in: [24, 24], diameter_in: 7, mass_kg: 0.25 },
+      ],
+    };
+    const parts = fieldParts(field);
+    expect(lineAt(field, parts[0])).toEqual({ name: "line 0", role: "divider", x: 0, y: 0, heading: 90, length: null, width: null, color: null });
+    expect(lineAt(field, { ...parts[1], x: 10, heading: 45 })).toEqual({ name: "zone", role: "load_zone", x: 10, y: 52, heading: 45, length: 34, width: 1, color: "#d50032" });
+    expect(lineAt(field, parts[2])).toBeNull();
   });
 
   it("lists a field's elements; only rect obstacles turn", () => {
@@ -114,6 +129,27 @@ describe("finding parts on the screen", () => {
     expect(hitPart(parts, view, 200 + 85, 200, null)?.part.label).toBe("D3"); // at (8.5, 0)
     expect(hitPart(parts, view, 200, 200, null)?.part.label).toBe("CG"); // the IMU is bigger
     expect(hitPart(parts, view, 20, 20, null)).toBeNull();
+  });
+
+  it("grabs a line anywhere on its tape, and what's smaller there first", () => {
+    const field: FieldConfig = {
+      version: 1, size_in: [140, 100],
+      elements: [
+        { type: "autonomous_line", name: "across", pos_in: [10, 0], width_in: 2 }, // from wall to wall, along y
+        { type: "autonomous_line", name: "zone", pos_in: [-50, 30], heading_deg: 45, role: "load_zone", length_in: 30, width_in: 4 },
+        { type: "obstacle", name: "post", shape: "circle", pos_in: [10, 40], diameter_in: 12 },
+        { type: "piece", name: "ball", pos_in: [10, 0], diameter_in: 6 },
+      ],
+    } as unknown as FieldConfig; // prettier-ignore
+    const wide: View = { scale: 3, cx: 0, cy: 0, width: 600, height: 400 };
+    const at = (x: number, y: number) => hitPart(fieldParts(field), wide, 300 + 3 * x, 200 - 3 * y, null)?.part.label ?? null;
+    expect([at(10, -45), at(12, 20), at(8.5, 25)]).toEqual(["across", "across", "across"]);
+    expect([at(10, 51), at(10, 60), at(14, 20)]).toEqual(["across", null, null]); // (as far past the wall, or its edge, as any part is grabbed)
+    expect([at(10, 43), at(10, 0)]).toEqual(["post", "ball"]); // on it, and smaller
+    const [c, s] = [Math.cos(Math.PI / 4), Math.sin(Math.PI / 4)];
+    expect([at(-50 + 14 * c, 30 + 14 * s), at(-50 - 14 * c - 2 * s, 30 - 14 * s + 2 * c)]).toEqual(["zone", "zone"]); // an end, and its corner
+    expect(at(-50 + 20 * c, 30 + 20 * s)).toBeNull(); // past its end
+    expect(at(-50 + 14 * c + 6 * s, 30 + 14 * s - 6 * c)).toBeNull(); // beside it
   });
 
   it("grabs a selected part's turn handle first", () => {

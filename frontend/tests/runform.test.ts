@@ -1,12 +1,24 @@
 import { describe, expect, it } from "vitest";
-import type { ProgramSetting, WorkspaceItem } from "../src/protocol";
-import { emptyForm, envValue, flagWord, following as followingFrom, formToRun, formToSpec, logsToFollow, reconcile, runLength, sameRun, settingGroups, settingsGiven, specToForm, withEnv } from "../src/runform";
+import type { ProgramSetting, RunConfiguration, Sweep, WorkspaceItem } from "../src/protocol";
+import { NO_CPU } from "../src/cpu";
+import { cpuAsked, emptyForm, envValue, flagWord, following as followingFrom, formToRun, formToSpec, logsToFollow, oldNamesText, reconcile, routineRenamed, runLength, runsToRename, sameRun, settingGroups, settingsGiven, specToForm, sweepsToRename, withCpu, withEnv, withProgram } from "../src/runform";
 
 function item(kind: WorkspaceItem["kind"], path: string, problem = ""): WorkspaceItem {
   return { kind, path, name: path, detail: "", problem };
 }
 
 describe("the run form", () => {
+  it("follows a routine saved under another name, in its own project: the one picked, and the environment's", () => {
+    const was = { routine: "robot::rightSide", name: "Right side" };
+    const now = { routine: "robot::rightFar", name: "Right far" };
+    const form = { ...emptyForm(), program: "robots/a", routine: "robot::rightSide", env: "KP=1\nFBLIB_AUTON=Right side", config: "Right" };
+    expect(routineRenamed(form, "robots/a", was, now)).toEqual({ ...form, routine: "robot::rightFar", env: "KP=1\nFBLIB_AUTON=Right far" });
+    expect(routineRenamed({ ...form, routine: "Right side" }, "robots/a", was, now).routine).toBe("Right far"); // (a run may name it by either)
+    expect(routineRenamed(form, "robots/b", was, now)).toBe(form); // another project's of the same name
+    const other = { ...form, routine: "robot::leftSide", env: "FBLIB_AUTON=Left side" };
+    expect(routineRenamed(other, "robots/a", was, now)).toBe(other);
+  });
+
   it("needs a robot", () => {
     expect(formToSpec(emptyForm())).toEqual({ error: "Pick a robot" });
   });
@@ -153,6 +165,49 @@ describe("the run form", () => {
     expect(formToSpec({ ...form, battery: "full" })).toEqual({ error: "Battery charge must be a number" });
   });
 
+  it("starts the motors as hot as asked, as vexsim run --motor-temp does", () => {
+    const form = { ...emptyForm(), robot: "bot.yaml" };
+    expect(formToSpec(form)).not.toHaveProperty("spec.motor_temp_c");
+    expect(formToSpec({ ...form, motorTemp: " 45 " })).toMatchObject({ spec: { motor_temp_c: 45 } });
+    expect(formToSpec({ ...form, motorTemp: "0" })).toMatchObject({ spec: { motor_temp_c: 0 } });
+    expect(formToSpec({ ...form, motorTemp: "warm" })).toEqual({ error: "The motors' temperature must be a number" });
+    const saved = { robot: "bot.yaml", motor_temp_c: 45 };
+    expect(specToForm(saved).motorTemp).toBe("45");
+    expect([sameRun(specToForm(saved), saved), sameRun({ ...specToForm(saved), motorTemp: "" }, saved)]).toEqual([true, false]);
+  });
+
+  it("has its code's CPU time measured, or charged with a recording's, as vexsim run --cpu does", () => {
+    const form = { ...emptyForm(), robot: "bot.yaml", program: "pros/a" };
+    const charge = { mode: "charge" as const, costs: ".vexsim/runs/1/cpu.json", factor: 35 };
+    expect(formToSpec(form)).not.toHaveProperty("spec.cpu");
+    expect(formToSpec({ ...form, cpu: { ...NO_CPU, mode: "charge" } })).toEqual({ error: "Pick the CPU costs to charge: a run that was measured, or a file of them" });
+    const saved = { robot: "bot.yaml", program: "pros/a", cpu: charge };
+    expect(formToSpec(specToForm(saved))).toMatchObject({ spec: saved });
+    expect(sameRun(specToForm(saved), saved)).toBe(true);
+    expect(sameRun(specToForm(saved), { ...saved, cpu: { ...charge, factor: 25 } })).toBe(false);
+    expect(sameRun(specToForm({ robot: "bot.yaml" }), { robot: "bot.yaml", cpu: null })).toBe(true);
+  });
+
+  it("reads a run saved while measuring was a variable of its environment, and changes it there", () => {
+    const saved = { robot: "bot.yaml", program: "pros/a", env: { VEXSIM_CPU: "measure", KP: "1" } };
+    const form = specToForm(saved);
+    expect(cpuAsked(form)).toEqual({ ...NO_CPU, mode: "measure" });
+    expect(sameRun(form, saved)).toBe(true); // (as it was saved, until something is picked)
+    const off = withCpu(form, NO_CPU);
+    expect([cpuAsked(off), off.env]).toEqual([NO_CPU, "KP=1"]);
+    const slower = withCpu(form, { ...cpuAsked(form), factor: "30" });
+    expect(formToSpec(slower)).toMatchObject({ spec: { cpu: { mode: "measure", factor: 30 }, env: { KP: "1" } } });
+  });
+
+  it("lets go of what was the last program's when another is picked", () => {
+    const form = { ...emptyForm(), program: "pros/a", routine: "left40", cpu: { ...NO_CPU, mode: "measure" as const } };
+    expect(withProgram(form, "pros/a", true)).toBe(form); // (the same one again)
+    expect(withProgram(form, "pros/b", true)).toEqual({ ...form, program: "pros/b", routine: "" });
+    const charged = { ...form, cpu: { ...NO_CPU, mode: "charge" as const, costs: ".vexsim/runs/1/cpu.json" } };
+    expect(withProgram(charged, "pros/b", true).cpu).toEqual(NO_CPU); // (one program's costs are no other's)
+    expect(withProgram(form, "still.py", false)).toEqual({ ...form, program: "still.py", routine: "", cpu: NO_CPU }); // (only a PROS project's is timed)
+  });
+
   it("says what's wrong with what was typed", () => {
     const form = { ...emptyForm(), robot: "bot.yaml" };
     expect(formToSpec({ ...form, x: "" })).toEqual({ error: "Start x must be a number" });
@@ -172,6 +227,16 @@ describe("the run form", () => {
     expect(sameRun({ ...form, x: "oops" }, saved)).toBe(false);
   });
 
+  it("forgets CPU costs and a session the workspace no longer has, but not a run's", () => {
+    const items = [item("robot", "bot.yaml"), item("project", "pros/a"), item("cpucosts", "cpu.json"), item("calsession", "sessions/a")];
+    const form = { ...emptyForm(), robot: "bot.yaml", program: "pros/a", cpu: { mode: "charge" as const, costs: "cpu.json", session: "sessions/a", factor: "" } };
+    expect(reconcile(form, items).cpu).toEqual(form.cpu);
+    expect(reconcile(form, items.slice(0, 2)).cpu).toEqual({ ...form.cpu, costs: "", session: "" });
+    const kept = { ...form, cpu: { ...form.cpu, costs: ".vexsim/runs/1/cpu.json" } };
+    expect(reconcile(kept, items.slice(0, 2)).cpu.costs).toBe(".vexsim/runs/1/cpu.json");
+    expect(reconcile(form, items.slice(0, 1)).cpu).toEqual(NO_CPU); // its program is gone
+  });
+
   it("forgets picks the workspace no longer has, and picks a working robot", () => {
     const items = [
       item("robot", "broken.yaml", "invalid robot config"),
@@ -183,6 +248,68 @@ describe("the run form", () => {
     expect(reconcile(form, items)).toEqual({ ...form, robot: "bot.yaml", field: "", input: "" });
     const kept = { ...emptyForm(), robot: "broken.yaml", field: "field.yaml" };
     expect(reconcile(kept, items)).toEqual(kept); // a pick that's there stays, even a broken one
+  });
+});
+
+describe("a renamed routine's saved runs", () => {
+  const OLD = { routine: "robot::rightSide", name: "Right side" };
+  const NOW = { routine: "robot::rightFar", name: "Right far" };
+  const run = (name: string, patch: Partial<RunConfiguration>): RunConfiguration => ({ name, robot: "r.yaml", program: "pros/bot", ...patch });
+
+  it("are those of its project that start it by a name it had, each given the like of it", () => {
+    const runs = [
+      run("by its function", { routine: "robot::rightSide" }),
+      run("by that alone", { routine: "rightSide" }),
+      run("as it's listed", { routine: "Right side" }),
+      run("by the environment", { env: { FBLIB_AUTON: "Right side", FBLIB_MCL: "off" }, program: "./pros/bot/" }),
+      run("by both", { routine: "Right side", env: { FBLIB_AUTON: "Right side" } }),
+      run("another project's", { routine: "Right side", program: "pros/other" }),
+      run("another routine", { routine: "Left side", env: { FBLIB_AUTON: "Left side" } }),
+      run("renamed already", { routine: "Right far", env: { FBLIB_AUTON: "Right far" } }),
+      run("no program", { program: undefined, env: { FBLIB_AUTON: "Right side" } }),
+    ];
+    expect(runsToRename(runs, "pros/bot", [OLD], NOW)).toEqual([
+      { name: "by its function", routine: "robot::rightFar", auton: null },
+      { name: "by that alone", routine: "rightFar", auton: null },
+      { name: "as it's listed", routine: "Right far", auton: null },
+      { name: "by the environment", routine: null, auton: "Right far" },
+      { name: "by both", routine: "Right far", auton: "Right far" },
+    ]);
+    expect(runsToRename(runs, "pros/bot", [], NOW)).toEqual([]);
+  });
+
+  it("go with the sweeps of its project's runs alone that vary FBLIB_AUTON over a name it had", () => {
+    const runs = [run("Block", {}), run("Skills", { program: "./pros/bot" }), run("Theirs", { program: "pros/other" }), run("Tour", { program: "tour.py" })];
+    const sweep = (name: string, its: string[], values: string[]): Sweep => ({ name, runs: its, vary: { FBLIB_AUTON: values, KP: ["8"] } });
+    const sweeps = [
+      sweep("both", ["Block", "Skills"], ["Right side", "Left side", "robot::rightSide"]),
+      sweep("another project's", ["Theirs"], ["Right side"]),
+      sweep("a project's each", ["Block", "Theirs"], ["Right side"]),
+      sweep("not a project's", ["Tour"], ["Right side"]),
+      sweep("runs that aren't there", ["Gone"], ["Right side"]),
+      sweep("one that isn't there", ["Block", "Gone"], ["Right side"]),
+      sweep("other routines", ["Block"], ["Left side", "Right far"]),
+      { name: "something else", runs: ["Block"], vary: { KP: ["Right side"] } },
+      { name: "nothing", runs: ["Block"] },
+    ];
+    expect(sweepsToRename(sweeps, runs, "pros/bot", [OLD], NOW)).toEqual([
+      { name: "both", values: { "Right side": "Right far", "robot::rightSide": "robot::rightFar" } },
+      { name: "one that isn't there", values: { "Right side": "Right far" } },
+    ]);
+    const named = (...names: string[]) => names.map((name) => ({ name }));
+    expect(oldNamesText(named("A"), [])).toBe("A saved run still has its old name: A.");
+    expect(oldNamesText([], named("S", "T"))).toBe("2 saved sweeps still have its old name: S, T.");
+    expect(oldNamesText(named("A", "B"), named("S"))).toBe("2 saved runs and a saved sweep still have its old name: A, B; S.");
+  });
+
+  it("are told by every name it has had, but the one it has", () => {
+    const first = { routine: "robot::right", name: "Right" };
+    const runs = [run("a", { env: { FBLIB_AUTON: "Right" } }), run("b", { env: { FBLIB_AUTON: "Right side" } })];
+    const found = (was: (typeof OLD)[], now: typeof OLD) => runsToRename(runs, "pros/bot", was, now).map((r) => [r.name, r.auton]);
+    expect(found([first, OLD], NOW)).toEqual([["a", "Right far"], ["b", "Right far"]]); // prettier-ignore
+    expect(found([OLD, first], OLD)).toEqual([["a", "Right side"]]); // (renamed back: b is right as it is)
+    // its function kept its name: a run that starts it by that needs nothing
+    expect(runsToRename([run("c", { routine: "robot::rightSide" })], "pros/bot", [OLD], { ...OLD, name: "Right far" })).toEqual([]);
   });
 });
 

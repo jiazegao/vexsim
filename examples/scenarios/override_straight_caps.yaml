@@ -1,0 +1,31 @@
+# Straight across the field at full power, with and without a firmware that holds a voltage
+# command to the motor's rated speed: does what's best depend on which one your robot has?
+#   vexsim bench examples/scenarios/override_straight_caps.yaml --seeds 100
+# Needs g++ (vexsim doctor); the first run fetches and compiles LemLib.
+version: 1
+name: "Override / Straight across under both voltage caps"
+rules: override
+assume: {voltage_cap: [none, rated]}
+description: >
+  Drive to a point 110 in away, straight ahead. Uncapped, 12 V takes this drive past its motors'
+  rated speed, so the two controllers at full power go faster than they can with the cap. The two
+  that keep to 10 V don't get there, and hardly notice it. Each seed varies where the robot
+  really starts, the battery charge and the omni roller friction.
+robot: ../robots/override_tank_55w.yaml
+start: {x: -55, y: 0, heading: 0}
+noise: default
+time_limit_s: 6
+task: {type: move_to_point, x: 55, y: 0, tolerance_in: 2.0}
+randomize:
+  start_xy_in: 0.5
+  start_heading_deg: 1.0
+  battery_soc: [0.6, 1.0]
+  params:
+    wheel.omni.lateral_mu: [0.15, 0.25]
+localizers: [tracking wheels + IMU]
+controllers:
+  - {name: Python at 12 V, kind: move_to_point}
+  - {name: Python at 10 V, kind: move_to_point, options: {max_volts: 10}}
+  # LemLib's power goes to 127, which is 12 V
+  - {name: LemLib at 12 V, kind: pros, project: ../pros_projects/lemlib_bench}
+  - {name: LemLib at 10 V, kind: pros, project: ../pros_projects/lemlib_bench, options: {max_speed: 106}}

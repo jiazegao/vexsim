@@ -1,5 +1,5 @@
 """What's in a folder: robots, fields, scenarios, Python programs, PROS projects, inputs,
-telemetry logs, calibration sessions, robot logs and MCL logs.
+telemetry logs, calibration sessions, robot logs, MCL logs and CPU costs.
 
 The UI works on one folder, its workspace. ``Workspace.scan`` finds what vexsim can use
 in it by reading the files, never running them, and ``Workspace.path`` turns the paths the
@@ -12,8 +12,10 @@ from __future__ import annotations
 
 import ast
 import hashlib
+import json
 import os
 import re
+import threading
 import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -31,6 +33,7 @@ ItemKind = Literal[
     "calsession",
     "robotlog",
     "mcllog",
+    "cpucosts",
     "invalid",
 ]
 KIND_ORDER: tuple[str, ...] = (
@@ -45,6 +48,7 @@ KIND_ORDER: tuple[str, ...] = (
     "calsession",
     "robotlog",
     "mcllog",
+    "cpucosts",
     "invalid",
 )
 SKIP_DIRS = {"node_modules", "__pycache__", "build", "dist", "bin", "venv", "env", "site-packages"}
@@ -70,10 +74,15 @@ _ROBOT_LOG_HEADER = "time_ms,battery_mv"  # vexsim.calibration.log
 _ROBOT_LOG_INFO = "# vexsim-log:"  # format 2 opens with its "# key: value" lines
 _SESSION_FILE = "session.yaml"  # a calibration session's (vexsim.calibration.session)
 _SESSION_PARTS = ("runs", "report")  # its logs and its report: the session's, not listed
+SESSION_FILES = (_SESSION_FILE, "tape.yaml", *_SESSION_PARTS)  # what vexsim reads and writes there
 _ROBOT_LOG_BEGIN = "#vexsim-log begin"  # a robot log in a terminal capture
 _CAPTURES = (".txt", ".log")
 MAX_CAPTURE = 20 * 1024 * 1024  # bytes: bigger text files aren't looked into
 _INPUT_COLUMNS = {"LEFT_X", "LEFT_Y", "RIGHT_X", "RIGHT_Y", "buttons"}
+# how a run's measured CPU time begins (vexsim.bridge.cpu.write), with this computer's kernels
+# soon after (a benchmark's or a sweep's, of many runs, has its settings' points before any)
+_CPU_MEASURED = re.compile(r'^\s*\{\s*"mode"\s*:\s*"measure"')
+_CPU_HEAD = 4096
 # files that are never MCL logs (vexsim.mcllog), so aren't looked into for one
 _NOT_LOGS = {
     ".md", ".json", ".toml", ".cfg", ".ini", ".js", ".ts", ".tsx", ".css", ".html",
@@ -119,6 +128,8 @@ class Workspace:
     def __init__(self, root: str | os.PathLike[str]):
         self.root = Path(root).resolve()
         self._kept: tuple[str, list[WorkspaceItem]] | None = None  # the last scan, by its stamp
+        self._made: tuple[float, list[WorkspaceItem]] = (0.0, [])  # ...and by when it began
+        self._scanning = threading.Lock()  # one at a time: the server answers in threads
         self.scans = 0  # full scans made (the tests count them)
 
     @property
@@ -141,6 +152,17 @@ class Workspace:
             raise ValueError(f"{relative} is outside the workspace")
         return path
 
+    def session_folder(self, relative: str) -> Path:
+        """A calibration session's folder, there or not yet. Raises ValueError for one that isn't
+        a folder of its own in the workspace, or that has a link that leads out of it where
+        vexsim reads or writes (its logs, its report, its survey)."""
+        path = self.path(relative)
+        if path == self.root or path.is_file():
+            raise ValueError(f"{relative} isn't a folder of its own")
+        for part in SESSION_FILES:
+            self.path(f"{relative}/{part}")
+        return path
+
     def relative(self, path: str | os.PathLike[str]) -> str:
         return Path(os.path.relpath(Path(path).resolve(), self.root)).as_posix()
 
@@ -161,14 +183,20 @@ class Workspace:
         """Everything vexsim can use in the workspace, grouped by kind, then by path.
 
         The last scan answers again while the folder's stamp is what it was then (``fresh``:
-        read everything anyway)."""
-        mark = self.stamp()
-        kept = self._kept
-        if not fresh and kept is not None and mark.settled and kept[0] == mark.digest:
-            return list(kept[1])
-        items = self._scan()
-        self._kept = (mark.digest, items) if mark.settled else None
-        return list(items)
+        read everything anyway). Those who ask while one is being made share the next."""
+        asked = time.perf_counter()
+        with self._scanning:
+            began, items = self._made
+            if began > asked:  # (it read the folder as it was after this was asked)
+                return list(items)
+            began, mark = time.perf_counter(), self.stamp()
+            kept = self._kept
+            if not fresh and kept is not None and mark.settled and kept[0] == mark.digest:
+                return list(kept[1])
+            items = self._scan()
+            self._kept = (mark.digest, items) if mark.settled else None
+            self._made = (began, items)
+            return list(items)
 
     def stamp(self) -> WorkspaceStamp:
         """A mark of what ``scan`` would read, from the folders' listings alone: every file
@@ -410,6 +438,8 @@ class Workspace:
             columns = {c.strip() for c in header.split(",")}
             if "time_s" in columns and columns & _INPUT_COLUMNS:
                 return WorkspaceItem("input", self.relative(path), path.name, "controller input")
+        if suffix == ".json":
+            return self._cpu_costs(path)
         if (
             suffix in _CAPTURES
             and _size(path) <= MAX_CAPTURE
@@ -433,6 +463,24 @@ class Workspace:
         x, y, _ = first.estimate
         detail = f"MCL log: {len(first.sensors)} sensors, starts at ({x:.1f}, {y:.1f})"
         return WorkspaceItem("mcllog", self.relative(path), path.name, detail, followable=True)
+
+    def _cpu_costs(self, path: Path) -> WorkspaceItem | None:
+        """What a run's code was measured at (``vexsim run --cpu measure --cpu-out FILE``), to
+        charge a run with: known by its start, as vexsim writes it, so other JSON isn't read."""
+        head, kernels, _ = (_read(path, _CPU_HEAD) or "").partition('"host_kernels_us"')
+        if not kernels or not _CPU_MEASURED.match(head) or '"points"' in head:
+            return None
+        text = _read(path) or ""
+        source = text.find('"made_from": ')
+        if source < 0 or '"costs": [' not in text[source:]:
+            return None  # (from before a recording said which program it's of, say)
+        try:
+            made_from, _ = json.JSONDecoder().raw_decode(text, source + len('"made_from": '))
+        except ValueError:
+            return None
+        program = made_from.get("program") if isinstance(made_from, dict) else None
+        detail = f"CPU costs of {program}" if program else "CPU costs"
+        return WorkspaceItem("cpucosts", self.relative(path), path.name, detail)
 
     def _robot_log(self, path: Path, detail: str) -> WorkspaceItem:
         """A robot log (vexsim's logger), and whether a run can follow it: by a pose its code

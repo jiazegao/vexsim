@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { api } from "../api";
+import { useDialogFocus } from "../dialogfocus";
 import { newFieldPath } from "../design";
 import type { FieldExample, WorkspaceItem } from "../protocol";
 
@@ -25,8 +26,7 @@ export function NewFieldDialog(props: {
     );
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const first = useRef<HTMLInputElement>(null);
-  useEffect(() => first.current?.select(), []);
+  const first = useDialogFocus<HTMLInputElement>();
   useEffect(() => {
     api
       .fieldExamples()

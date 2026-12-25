@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { api } from "../api";
+import { useDialogFocus } from "../dialogfocus";
 import type { WorkspaceItem } from "../protocol";
 import type { ScenarioTask } from "../scenarios";
 import { newScenarioPath, SCENARIO_TASKS, startingWith } from "../scenarios";
@@ -26,8 +27,7 @@ export function NewScenarioDialog(props: {
   const path = edited ?? newScenarioPath(props.scenarios.map((s) => s.path), name, props.taken);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const first = useRef<HTMLInputElement>(null);
-  useEffect(() => first.current?.select(), []);
+  const first = useDialogFocus<HTMLInputElement>();
 
   const create = async () => {
     setBusy(true);

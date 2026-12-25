@@ -1,4 +1,5 @@
 import { BrainCpu } from "./BrainCpu";
+import { ownAccount } from "../endings";
 import { doubts, fellShort, howEnded, periodsToTell, periodText, reallyOff, stepAt, stillMoving, thoughtOff } from "../motions";
 import type { Playhead } from "../playhead";
 import { usePlayhead } from "../playhead";
@@ -30,6 +31,7 @@ export function MotionsTable(props: { motions: RunMotions | null; playhead?: Pla
     );
   }
   const now = playhead ? stepAt(motions, playhead.t) : null;
+  const accounts = motions.steps.some(ownAccount); // one of vexsim's own motions is among them
   return (
     <div className="lines motions" ref={box} role="group" aria-label="The run's motions" data-testid="motions">
       {motions.cpu && <BrainCpu cpu={motions.cpu} />}
@@ -53,6 +55,11 @@ export function MotionsTable(props: { motions: RunMotions | null; playhead?: Pla
               <th className="num" title="How fast the robot was still moving and turning">
                 Still moving
               </th>
+              {accounts && (
+                <th title="What vexsim's own motions (arcs and smooth paths) said of themselves as they ended: how far their odometry left them from their target, how fast they still moved, and how far behind their plan they fell where that slowed it (2 in or more)">
+                  By its own account
+                </th>
+              )}
             </tr>
           </thead>
           <tbody>
@@ -80,6 +87,7 @@ export function MotionsTable(props: { motions: RunMotions | null; playhead?: Pla
                   <td className="num">{reallyOff(row)}</td>
                   <td className="num">{thoughtOff(row)}</td>
                   <td className="num">{stillMoving(row)}</td>
+                  {accounts && <td>{ownAccount(row)}</td>}
                 </tr>
               );
             })}

@@ -24,7 +24,7 @@ Explicit per-device values take priority over the matching draws, including expl
 | Random lift-off rate and duration | 0.1 per second, 150 ms | off |
 | IMU scale error, mean ± standard deviation | −0.85% ± 0.5% | 0 ± 0.1% |
 
-These optional settings belong in the robot YAML. Merge the examples into the corresponding sections and use the actual sensor ports.
+These optional settings belong in the robot YAML, or in the app, its Design view: *Overrides*, and each sensor's own form. For the YAML, merge the examples into the corresponding sections and use the actual sensor ports.
 
 ```yaml
 overrides:
@@ -66,12 +66,26 @@ From the repository root in the project environment, use new output filenames.
 
 ```text
 python -m examples.scripts.sensor_checks first.csv
-python -m examples.scripts.sensor_checks holdout.csv --first-seed 40
+python -m examples.scripts.sensor_checks holdout.csv --first-seed 1000 --seeds 200
 python -m pytest -m "session or not session" tests/test_sensor_presets.py
 ```
 
-The two batches replay the same imposed motion through the sensor suite and tracking-wheel odometry for three presets and 40 robot seeds each. The 30 in square and a 328 in path with legs of 100, 76, 100 and 52 in use 40 in/s and a 90° CCW turn over 0.5 s after each leg. The longer path substitutes for the unavailable research waypoints. Each replay has a 2.1 s stationary start, a 1 ms world step, a 10 ms odometry update and a 0.1 s final rest.
+The two batches replay the same imposed motion through the sensor suite and tracking-wheel odometry for three presets, and for the two halves of `uncalibrated`, with 40 and 200 robot seeds each. The 30 in square and a 328 in path with legs of 100, 76, 100 and 52 in use 40 in/s and a 90° CCW turn over 0.5 s after each leg. The longer path substitutes for the unavailable research waypoints. Each replay has a 2.1 s stationary start, a 1 ms world step, a 10 ms odometry update and a 0.1 s final rest.
 
-`in_per_100` is final planar error divided by distance driven and multiplied by 100. Square `major_share` to obtain the larger coordinate's share of squared error per run. `imu_pct` is absolute final heading error as a percentage of the 360° turned.
+`in_per_100` is final planar error divided by distance driven and multiplied by 100. `imu_pct` is absolute final heading error as a percentage of the 360° turned.
+
+**Which way it drifts.** The script says how much of the drift is along one line: of all the runs' squared error, the share along the direction that has the most (50%: every direction alike, 100%: every run ends off along the same line). Seeds 1000–1199:
+
+| | Median drift (in per 100 in), square and 328 in | Along one line |
+|---|---|---|
+| `uncalibrated` | 1.39, 1.59 | 60%, 62% |
+| ...without its lift-offs | 1.01, 1.05 | 99.9%, 99% |
+| ...with its random errors alone | 0.42, 1.51 | 60%, 59% |
+| `calibrated` | 0.08, 0.08 | 99.8%, 99% |
+
+- **What a robot gets wrong every time puts it off along one line.** Round a closed path the wheels' own errors cancel (their size, their place, a degree of yaw). The IMU's scale error doesn't: the headings of the square's legs are off by 0, 1, 2 and 3 times the same angle, so it ends off along a diagonal, 45° to the field's walls, whatever the error's size.
+- **A lift-off loses up to 6 in of whichever leg it comes on.** On the square one run in four has such a loss, and those make up most of the squared error. So `uncalibrated` as a whole has no line of its own to drift along. How often a real robot's tracking wheel leaves the floor hasn't been measured: 0.1 per second is an estimate that brings the median into the 1.2–1.8 in per 100 in that real robots are said to have. The IMU's 0.9% alone gives 1.0.
+- **Shorter, more frequent lift-offs don't give both that size and one line.** Hops of 10 to 40 ms add up like noise, with the square root of the distance: per 100 in, what they add on the long route is 0.6 of what they add on the square. Enough of them there spreads the square's ends all ways. With an IMU 1.2 to 1.4% off, a few short hops would give both, but those reported on the VEX Forum are 0.8 to 1.1% off.
+- To see what the IMU does by itself, set `sensor.rotation.liftoff_rate_hz: 0`.
 
 For a closed-loop check, make two copies of `examples/scenarios/s_curve.yaml` alongside the original. Change only `noise` to `uncalibrated` and `calibrated` respectively. Run `vexsim bench` on each file with `--seeds 40 --workers 4 --no-worst` and distinct output directories. Compare the same controller and localizer across matching seeds.

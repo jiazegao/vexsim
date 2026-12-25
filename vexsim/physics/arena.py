@@ -19,6 +19,13 @@ through it. Those remember where the robot was the step before, and a corner goe
 back out by the side it came in by (``_Thin``), before the walls are looked at: the
 robot may have reached the one behind. A side that lies along a wall is no way out.
 
+Corners and nearest sides are right for all but a few meetings, corner against corner
+mostly. So a step ends with the robot no more than ``DEEP_M`` in anything solid: where
+the contacts leave it deeper, they're found again from its convex parts, each of which
+goes back out the way it was clear of the obstacle a step before (``_again``). A robot
+that starts on top of something is set down beside it (``_set_down``), and one that's
+shoved goes there in small steps, so what's in the way stops it (``shove``).
+
 Distance sensors see the obstacles their beam's height passes through. Those
 are kept for each height a beam has, until the field changes, with the circle
 around each, so that a ray is only tested against the few whose circle it meets.
@@ -42,22 +49,24 @@ from __future__ import annotations
 
 import math
 from bisect import bisect_left
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 import numpy as np
 
 from vexsim.config.field import FieldConfig, ObstacleConfig
-from vexsim.geometry import signed_area
+from vexsim.geometry import Circle, signed_area
 from vexsim.physics.field import (
     BOUNCE_SPEED_M_S,
     ITERATIONS,
+    UNHINDERED_M,
     FieldSpec,
     WallContact,
     Walls,
     robot_impulses,
 )
-from vexsim.units import in_to_m
+from vexsim.units import in_to_m, m_to_in
 
 if TYPE_CHECKING:
     from vexsim.physics.robot import Robot
@@ -68,6 +77,11 @@ ROOM_SLACK_M = 1e-9  # taken off a robot's room, so rounding can't skip a check 
 # An obstacle this thick or thicker is never crossed to its middle in a step: that takes a
 # corner moving at 250 in/s, twice what the fastest drives do
 THIN_M = in_to_m(0.5)
+# The most of an overlap that a step's contacts may leave: more, and they went the wrong way
+DEEP_M = in_to_m(0.05)
+SHOVE_STEP_M = in_to_m(0.1)  # a shove is taken this far at a time, as driving would
+EVEN_M = in_to_m(0.01)  # ways off an obstacle are as short as each other within this
+LIFTED_M = in_to_m(0.5)  # contacts that move a robot this far in a step took it off something
 
 
 @dataclass
@@ -368,6 +382,83 @@ class _Thin:
         return None
 
 
+@dataclass
+class _Convex:
+    """A convex polygon on the field, or a circle (its center, and how far ``round`` it)."""
+
+    points: np.ndarray  # (n, 2), m
+    normals: np.ndarray  # its sides', outward; a circle has none
+    round: float = 0.0
+
+    @classmethod
+    def of(cls, shape: Shape) -> _Convex:
+        if shape.circle:
+            return cls(shape.center[None], np.zeros((0, 2)), shape.half[0])
+        return cls(*shape.sides()[:2])
+
+    def gaps(self, other: _Convex, ways: np.ndarray) -> np.ndarray:
+        """How far apart they are along each of ``ways`` (unit vectors from this one to the
+        other), negative where they overlap: moved that much, they're apart."""
+        ahead = (ways @ other.points.T).min(axis=1) - (ways @ self.points.T).max(axis=1)
+        return ahead - self.round - other.round
+
+    def ways(self, other: _Convex) -> np.ndarray:
+        """The directions that can part them: square to a side of either, this one's first,
+        and with a circle, from corner to corner."""
+        ways = [self.normals, -other.normals]
+        if self.round or other.round:
+            between = (other.points[None] - self.points[:, None]).reshape(-1, 2)
+            length = np.hypot(between[:, 0], between[:, 1])
+            ways.append(between[length > 0] / length[length > 0, None])
+        return np.concatenate(ways)
+
+    def shared(self, other: _Convex, way: np.ndarray) -> np.ndarray:
+        """The middle of what they share, where they're pushed apart along ``way``."""
+        if other.round:
+            return other.points[0] - way * other.round
+        if self.round:
+            return self.points[0] + way * self.round
+        corners = list(self.points)
+        for start, normal in zip(other.points, other.normals, strict=True):
+            past = [float(normal @ (p - start)) for p in corners]
+            kept = []
+            for k, p in enumerate(corners):
+                if past[k - 1] * past[k] < 0:
+                    before = corners[k - 1]
+                    kept.append(before + (p - before) * past[k - 1] / (past[k - 1] - past[k]))
+                if past[k] <= 0:
+                    kept.append(p)
+            corners = kept
+        return np.mean(corners, axis=0) if corners else other.points[(other.points @ way).argmin()]
+
+
+class _Parts:
+    """The convex parts a robot is made of in plan (a footprint is one), about its CG."""
+
+    def __init__(self, robot: Robot):
+        polygons, circles = [robot.footprint_corners], []
+        if robot.outline is not None:
+            parts = robot.outline.parts
+            circles = [p for p in parts if isinstance(p, Circle)]
+            polygons = [c for p in parts if not isinstance(p, Circle) for c in p.convex_parts()]
+        self.parts = [_convex_polygon(p) for p in polygons]
+        for c in circles:
+            self.parts.append(_Convex(np.array([c.center]), np.zeros((0, 2)), c.radius))
+        self.middles = np.array([p.points.mean(axis=0) for p in self.parts])
+        self.reaches = np.array(
+            [
+                float(np.hypot(*(p.points - m).T).max()) + p.round
+                for p, m in zip(self.parts, self.middles, strict=True)
+            ]
+        )
+
+    def at(self, x: float, y: float, heading: float) -> tuple[list[_Convex], np.ndarray]:
+        """The parts, and the middle of each, with the CG at (x, y)."""
+        rotate, cg = _rotation(heading), np.array([x, y])
+        moved = [_Convex(cg + p.points @ rotate, p.normals @ rotate, p.round) for p in self.parts]
+        return moved, cg + self.middles @ rotate
+
+
 class Arena:
     """The field the robot drives in: perimeter walls, obstacles and pieces.
 
@@ -395,6 +486,12 @@ class Arena:
         # each robot's room at its last check that found no obstacle in reach: where its CG
         # was, and how far it can move before one could be (see _robot_obstacles)
         self._room: dict[Robot, tuple[float, float, float]] = {}
+        # the same for one among obstacles, touching none: where it was and its heading, and how
+        # far any of it can move; and for one touching some, before it could be too deep in one
+        self._clear: dict[Robot, tuple[float, float, float, float]] = {}
+        self._sound: dict[Robot, tuple[float, float, float, float]] = {}
+        self._parts: dict[Robot, _Parts] = {}
+        self.say: Callable[[str], None] = lambda text: None  # tells the run's console
         self._changed()
 
     @classmethod
@@ -468,7 +565,10 @@ class Arena:
             for o in self.solid
             if not o.circle and o.thickness < THIN_M
         }
+        self._convex = [_Convex.of(o) for o in self.solid]
         self._room.clear()  # (what's in reach of each robot changed)
+        self._clear.clear()
+        self._sound.clear()
 
     def seen(self, height: float | None) -> _Seen:
         """The obstacles a beam ``height`` m above the floor meets (None: all of them)."""
@@ -493,11 +593,20 @@ class Arena:
     # --- the robot's fixed contacts (called by Robot.advance) ---------------------------------
 
     def resolve(self, robot: Robot) -> list[WallContact]:
-        contacts = self._crossed_obstacles(robot) if self._thin else []
+        came = None
+        if self.solid and not self._has_room(robot):
+            came = robot.cg_position.copy(), robot.qdot.copy()
+        contacts = self._crossed_obstacles(robot) if self._thin and came else []
         contacts += self.walls.resolve(robot)
-        if self.solid:
+        if self.solid and not self._has_room(robot):
+            if came is None:  # (a wall moved it nearer to one)
+                came = robot.cg_position.copy(), robot.qdot.copy()
             contacts += self._robot_obstacles(robot)
-        robot.settled = (*robot.cg_position.tolist(), robot.heading)
+            if not self._has_room(robot) and self._too_deep(robot):
+                contacts = self._again(robot, *came)
+            if math.dist(came[0], robot.cg_position) > LIFTED_M:
+                self._say_moved(robot, came[0])
+        robot.settled = _place(robot)
         return contacts
 
     def _has_room(self, robot: Robot) -> bool:
@@ -505,23 +614,31 @@ class Arena:
         as it had room at its last check. Within that, the check would find nothing: most
         steps of most runs, skipped for the price of one distance."""
         room = self._room.get(robot)
-        if room is None:
+        if room is not None:
+            x, y = robot.cg_position.tolist()
+            return math.hypot(x - room[0], y - room[1]) < room[2]
+        return self._still_has(robot, self._clear.get(robot))
+
+    @staticmethod
+    def _still_has(robot: Robot, last: tuple[float, float, float, float] | None) -> bool:
+        """Whether some is left of the room it had at a check (where it was, its heading, and
+        how far any of it could move)."""
+        if last is None:
             return False
         x, y = robot.cg_position.tolist()
-        return math.hypot(x - room[0], y - room[1]) < room[2]
+        turned = abs(robot.heading - last[2]) * robot.footprint_radius
+        return math.hypot(x - last[0], y - last[1]) + turned < last[3]
 
     def _crossed_obstacles(self, robot: Robot) -> list[WallContact]:
         """The contacts with each thin obstacle that the robot is past the middle of, or right
         through. They come before the walls: the robot met them first."""
-        if self._has_room(robot):
-            return []
         found = []
         for shape in self._within(robot.cg_position, robot.footprint_radius):
             thin = self._thin.get(id(shape))
             if thin is None:
                 continue
-            # by the robot's own corners, or if none of them met it, by the obstacle's: after a
-            # shove those can be so deep in the robot that they'd leave it by another side
+            # by the robot's own corners, or if none of them met it, by the obstacle's: those can
+            # be so deep in a robot moved inches at once that they'd leave it by another side
             own, its = self._thin_contacts(robot, thin)
             hits = own or its
             if any(depth > thin.half for _, _, depth, _ in hits):
@@ -529,8 +646,6 @@ class Arena:
         return self._settle(robot, found) if found else []
 
     def _robot_obstacles(self, robot: Robot) -> list[WallContact]:
-        if self._has_room(robot):
-            return []
         if robot.outline is None:
             found = self._footprint_obstacles(robot)
         else:
@@ -543,6 +658,7 @@ class Arena:
     def _settle(self, robot: Robot, found: list) -> list[WallContact]:
         """Push the robot out of what it touches: its contacts' impulses, then its position."""
         self._room.pop(robot, None)
+        self._clear.pop(robot, None)
         c, s = math.cos(robot.heading), math.sin(robot.heading)
         points = []
         for point, normal, _, _ in found:
@@ -563,7 +679,9 @@ class Arena:
     def _remember_room(self, robot: Robot) -> None:
         """How far the robot's CG can move before any obstacle's circle could reach the
         circle around its body: until then ``_footprint_obstacles`` and ``_shape_obstacles``
-        pass every obstacle by, as too far."""
+        pass every obstacle by, as too far. Where circles meet and the robot touches nothing,
+        how far it is from the nearest of them: until any of it has moved that far, they'd
+        find nothing either."""
         cg = robot.cg_position
         reach = robot.footprint_radius  # a shape's, about its CG
         if robot.outline is None:  # a footprint's circle is about its own center
@@ -571,10 +689,16 @@ class Arena:
             reach = footprint.radius + math.dist(footprint.center, cg)
         gaps = self._gaps(cg) - self._solid_radii
         room = float(gaps.min()) - reach - ROOM_SLACK_M
+        self._room.pop(robot, None)
+        self._clear.pop(robot, None)
         if room > 0.0:
             self._room[robot] = (float(cg[0]), float(cg[1]), room)
-        else:
-            self._room.pop(robot, None)
+            return
+        x, y, heading = _place(robot)
+        pairs, room = self._near_pairs(robot, x, y, heading)
+        room = min([room, *(gap for gap, *_ in pairs)]) - ROOM_SLACK_M
+        if room > 0.0:
+            self._clear[robot] = (x, y, heading, room)
 
     def _gaps(self, point) -> np.ndarray:
         """How far each solid obstacle's center is from ``point``."""
@@ -586,6 +710,191 @@ class Arena:
         the field's order: all at once, as a field of many has them."""
         near = self._gaps(center) <= self._solid_radii + radius + 1e-12
         return [self.solid[k] for k in np.flatnonzero(near)]
+
+    # What the contacts below find goes by corners and nearest sides, which is right for all but
+    # a few: a corner of the robot that meets an obstacle's corner can go in by one side and be
+    # sent out by another, right through, and one set down astride a barrier has no corner in
+    # it at all. So where they've left the robot in something, it's done again by its parts.
+
+    def _near_pairs(
+        self, robot: Robot, x: float, y: float, heading: float
+    ) -> tuple[list[tuple[float, np.ndarray, bool, _Convex, int, int]], float]:
+        """With the robot's CG at (x, y): for each part of it and solid obstacle whose circles
+        meet, how far apart they are (negative: how deep), the way that parts them the most,
+        whether that's square to a side of the robot's, the part, its number and the
+        obstacle's; and how far the nearest of the others are at least."""
+        parts = self._parts.get(robot)
+        if parts is None:
+            parts = self._parts[robot] = _Parts(robot)
+        apart = self._gaps((x, y)) - self._solid_radii - robot.footprint_radius
+        near = np.flatnonzero(apart <= 0.0)
+        room = float(apart[apart > 0.0].min(initial=math.inf))
+        pairs: list[tuple[float, np.ndarray, bool, _Convex, int, int]] = []
+        if not len(near):
+            return pairs, room
+        placed, middles = parts.at(x, y, heading)
+        for k in near.tolist():
+            center = self._solid_centers[k]
+            apart = np.hypot(middles[:, 0] - center[0], middles[:, 1] - center[1])
+            apart -= parts.reaches + self._solid_radii[k]
+            for i, circles in enumerate(apart.tolist()):
+                if circles > 0.0:
+                    room = min(room, circles)
+                    continue
+                ways = placed[i].ways(self._convex[k])
+                gaps = placed[i].gaps(self._convex[k], ways)
+                best = int(gaps.argmax())
+                own = best < len(placed[i].normals)
+                pairs.append((float(gaps[best]), ways[best], own, placed[i], i, k))
+        return pairs, room
+
+    def _depth(self, robot: Robot, x: float, y: float, heading: float) -> float:
+        """How deep the robot is in a solid obstacle or past a wall, there."""
+        pairs, _ = self._near_pairs(robot, x, y, heading)
+        return max([self.walls.past(robot, x, y, heading), *(-gap for gap, *_ in pairs)])
+
+    def _too_deep(self, robot: Robot) -> bool:
+        """Whether the robot is in something by more than a step's contacts may leave it."""
+        if self._still_has(robot, self._sound.get(robot)):
+            return False  # (it's no deeper than it was by more than it has moved)
+        place = _place(robot)
+        left = DEEP_M - self._depth(robot, *place)
+        if left >= 0.0:
+            self._sound[robot] = (*place, left)
+        return left < 0.0
+
+    def _again(self, robot: Robot, came: np.ndarray, speed: np.ndarray) -> list[WallContact]:
+        """The step's contacts found again, from where it left the robot (its CG and speed),
+        after they put it in something. Each part goes back out by the way it was apart from
+        that obstacle when the last step was settled."""
+        settled = robot.settled
+        if settled is None or self._depth(robot, *settled) > DEEP_M:
+            self._set_down(robot, came, speed)
+            return []
+        robot.cg_position[:], robot.qdot[:] = came, speed
+        ways = {}
+        for _, way, own, _, part, k in self._near_pairs(robot, *settled)[0]:
+            ways[part, k] = way @ _rotation(robot.heading - settled[2]) if own else way
+        contacts: list[WallContact] = []
+        for _ in range(ITERATIONS):
+            contacts += self.walls.resolve(robot)
+            found = []
+            for gap, way, _, part, i, k in self._near_pairs(robot, *_place(robot))[0]:
+                if gap > -ROOM_SLACK_M:
+                    continue
+                way = ways.get((i, k), way)
+                obstacle = self._convex[k]
+                depth = -float(part.gaps(obstacle, way[None])[0])
+                found.append((part.shared(obstacle, way), -way, depth, self.solid[k].name))
+            if not found:
+                return contacts
+            contacts += self._settle(robot, found)
+        if self._too_deep(robot):  # wedged: it stays where it was
+            robot.cg_position[:], robot.heading = settled[:2], settled[2]
+        return contacts
+
+    def _say_moved(self, robot: Robot, came: np.ndarray) -> None:
+        """Say that the robot was on top of something at ``came``, and isn't where it was put."""
+        far = m_to_in(math.dist(came, robot.cg_position))
+        pairs, _ = self._near_pairs(robot, *came.tolist(), robot.heading)
+        under = sorted({self.solid[k].name for gap, *_, k in pairs if gap < -DEEP_M})
+        if under:
+            names = " and ".join(under)
+            self.say(f"The robot was on top of {names}: it's been moved {far:.1f} in, clear of it")
+
+    def _set_down(self, robot: Robot, came: np.ndarray, speed: np.ndarray) -> None:
+        """The robot is on top of something solid: it starts there, was put there, or the robot
+        code put the thing back under it. Nothing it touches can say which way it should go, so
+        it's moved the shortest way to where it's clear, as a person would set it down beside
+        the thing."""
+        left = robot.cg_position.copy()  # (where the contacts have it, if it fits nowhere)
+        robot.cg_position[:], robot.qdot[:] = came, speed
+        self.walls.resolve(robot)
+        robot.qdot[:] = speed
+        x, y, heading = _place(robot)
+        around = heading + np.radians(np.arange(0, 360, 5))  # (of equally short ways, ahead)
+        ways = np.column_stack((np.cos(around), np.sin(around)))
+        placed, _ = self._parts[robot].at(x, y, heading)
+        square = [ways, *(p.normals for p in placed)]
+        square += [s * c.normals for c in self._convex for s in (1.0, -1.0)]
+        toward = np.concatenate(square)
+        blocked = []  # (from how far on, to how far on) each way, by each part and obstacle
+        for part in placed:
+            for obstacle in self._convex:
+                sides = part.ways(obstacle)
+                if part.round or obstacle.round:
+                    sides = np.concatenate((sides, ways))  # (a circle, by its tangents)
+                gaps = part.gaps(obstacle, sides)[:, None]
+                speeds = sides @ toward.T
+                with np.errstate(divide="ignore", invalid="ignore"):
+                    when = gaps / speeds
+                into = np.where(speeds > 1e-9, when, -math.inf).max(axis=0)
+                out = np.where(speeds < -1e-9, when, math.inf).min(axis=0)
+                never = ((np.abs(speeds) <= 1e-9) & (gaps >= 0.0)).any(axis=0)
+                blocked.append((np.where(never, math.inf, into), out))
+        fits = []
+        for j, way in enumerate(toward):
+            far = 0.0
+            for into, out in sorted((float(a[j]), float(b[j])) for a, b in blocked):
+                if into < out and into <= far < out:
+                    far = out + ROOM_SLACK_M
+            there = robot.cg_position + way * far
+            if self.walls.past(robot, *there.tolist(), heading) <= ROOM_SLACK_M:
+                fits.append((far, there))
+        nearest = min((far for far, _ in fits), default=0.0) + EVEN_M
+        robot.cg_position[:] = next((there for far, there in fits if far <= nearest), left)
+        self._room.pop(robot, None)
+        self._clear.pop(robot, None)
+
+    # --- a shove ------------------------------------------------------------------------------
+
+    def shove(self, robot: Robot, by: np.ndarray) -> list[WallContact]:
+        """Move the robot ``by`` (m) at once, at the speed it had, unless something's in the
+        way. Then it goes a little at a time, each settled as a step of driving is, so walls
+        and obstacles stop it, or it slides along them. Pieces go ahead of it, at the speed
+        they had; one that has nowhere to go stops it too. Returns what it met."""
+        there, speed = robot.cg_position + by, robot.qdot.copy()
+        contacts: list[WallContact] = []
+        steps = math.ceil(math.hypot(*by) / SHOVE_STEP_M)
+        if not self._in_the_way(robot, by):
+            robot.cg_position, steps = there.copy(), 0
+        for _ in range(steps):
+            here = robot.cg_position.copy()
+            robot.cg_position += by / steps
+            contacts += self.resolve(robot)
+            if self._carry(robot):
+                contacts += self.resolve(robot)
+            if math.dist(here, robot.cg_position) < ROOM_SLACK_M:
+                break  # square against it: so would the rest be
+        robot.qdot[:] = speed
+        if math.dist(robot.cg_position, there) < UNHINDERED_M:  # as if nothing were there
+            robot.cg_position, contacts = there, []
+            if robot.settled is not None:
+                robot.settled = _place(robot)
+        return contacts
+
+    def _in_the_way(self, robot: Robot, by: np.ndarray) -> bool:
+        """Whether the circle around the robot meets a wall, or the circle around an obstacle
+        or a piece, on its way."""
+        start, reach = robot.cg_position, robot.footprint_radius
+        if any(
+            abs(v) + reach >= half
+            for v, half in zip((start + by).tolist(), self.half_size, strict=True)
+        ):
+            return True
+        centers = np.concatenate((self._solid_centers, self.pieces.position)) - start
+        radii = np.concatenate((self._solid_radii, self.pieces.radius))
+        along = np.clip(centers @ by / max(float(by @ by), 1e-30), 0.0, 1.0)
+        gaps = np.hypot(*(centers - along[:, None] * by).T)
+        return bool((gaps <= radii + reach).any())
+
+    def _carry(self, robot: Robot) -> bool:
+        """The pieces the robot was shoved into go ahead of it, or stop it. Whether any did."""
+        touched = self._robot_pieces(robot) if len(self.pieces) else []
+        if touched:
+            robot.contact_names.update(self.pieces.names[c.a] for c in touched)
+            self._separate(self._fixed_contacts(), self._piece_pairs(), touched)
+        return bool(touched)
 
     def _footprint_obstacles(self, robot: Robot) -> list[tuple[np.ndarray, np.ndarray, float, str]]:
         """A footprint rectangle's contacts: (point, normal pushing the robot, depth, name)."""
@@ -897,6 +1206,9 @@ class Arena:
                     if remaining > 0:
                         shift -= c.normal * remaining
                 robot.cg_position += shift
+                if shift.any() and not self._has_room(robot) and self._too_deep(robot):
+                    # something solid is behind it: it goes no further back than that lets it
+                    self._again(robot, robot.cg_position.copy(), robot.qdot.copy())
 
     # --- sensing ----------------------------------------------------------------------------
 
@@ -1133,6 +1445,19 @@ def _shape(o: ObstacleConfig, name: str) -> Shape:
         else (),
         points=points,
     )
+
+
+def _convex_polygon(points) -> _Convex:
+    points = np.array(points, dtype=float)
+    edges = np.roll(points, -1, axis=0) - points
+    lengths = np.hypot(edges[:, 0], edges[:, 1])
+    return _Convex(points, np.column_stack((edges[:, 1], -edges[:, 0])) / lengths[:, None])
+
+
+def _place(robot: Robot) -> tuple[float, float, float]:
+    """Where its CG is, and its heading."""
+    x, y = robot.cg_position.tolist()
+    return x, y, robot.heading
 
 
 def _rotation(heading: float) -> np.ndarray:

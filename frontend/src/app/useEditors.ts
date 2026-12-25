@@ -8,13 +8,13 @@ import { api } from "../api";
 import type { ConfigRequest } from "../components/ConfigEditor";
 import type { RouteRequest } from "../components/RouteEditor";
 import type { MadeItem } from "../components/Sidebar";
-import type { ItemKind, WorkspaceItem } from "../protocol";
-import { routineKey } from "../routine";
+import type { ItemKind, SessionApplyRequest, WorkspaceItem } from "../protocol";
+import { routineKey } from "../tabkey";
 import type { RunForm } from "../runform";
 import type { Workspace } from "./useWorkspace";
 
-export function useEditors(deps: { ws: Workspace; setForm: Dispatch<SetStateAction<RunForm>>; setPage: Dispatch<SetStateAction<string>> }) {
-  const { ws, setForm, setPage } = deps;
+export function useEditors(deps: { ws: Workspace; setForm: Dispatch<SetStateAction<RunForm>>; setPage: Dispatch<SetStateAction<string>>; onOpen: () => void }) {
+  const { ws, setForm, setPage, onOpen } = deps;
   const { info, scan } = ws;
   const [openConfigs, setOpenConfigs] = useState<string[]>([]); // configs (and routes) open in editors
   const [openRoutes, setOpenRoutes] = useState<string[]>([]); // those that are routes, in the autonomous maker
@@ -45,12 +45,14 @@ export function useEditors(deps: { ws: Workspace; setForm: Dispatch<SetStateActi
     if (design) setDesigning((list) => (list.includes(path) ? list : [...list, path]));
     setOpenConfigs((open) => (open.includes(path) ? open : [...open, path]));
     setPage(path);
+    onOpen();
   };
   /** A route, open in the autonomous maker (in a tab, as a config is). */
   const openRoute = (path: string) => {
     setOpenRoutes((open) => (open.includes(path) ? open : [...open, path]));
     setOpenConfigs((open) => (open.includes(path) ? open : [...open, path]));
     setPage(path);
+    onOpen();
   };
   /** An item made in the app, listed now: the workspace list shows it, its group opened if it
    * was folded away. */
@@ -165,10 +167,11 @@ export function useEditors(deps: { ws: Workspace; setForm: Dispatch<SetStateActi
     setOverrideRequests((all) => ({ ...all, [robot]: { id: (all[robot]?.id ?? 0) + 1, overrides } }));
   };
 
-  /** What a calibration session's fit found, written into its robot's config in its editor (to save there). */
-  const applySession = async (robot: string, session: string) => {
-    openConfig(robot);
-    setOverrideRequests((all) => ({ ...all, [robot]: { id: (all[robot]?.id ?? 0) + 1, session } }));
+  /** What a calibration session's fit found, or its hardware tests, written into its robot's config in its
+   * editor (to save there); or its taped size, into the field's. */
+  const applySession = async (config: string, session: string, fit: SessionApplyRequest["fit"] = "session") => {
+    openConfig(config);
+    setOverrideRequests((all) => ({ ...all, [config]: { id: (all[config]?.id ?? 0) + 1, session, fit } }));
   };
 
   /** A fitted drive model, written into a route's drive: section in the maker (to save there). */

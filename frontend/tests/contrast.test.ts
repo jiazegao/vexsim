@@ -81,6 +81,13 @@ describe.each(THEMES)("the %s theme", (_name, theme) => {
   });
 });
 
+describe.each(THEMES)("the field's tape in the %s theme", (_name, theme) => {
+  it("shows on the floor whatever its color: its edges (draw.ts, tapeStyle), and its swatch's in the key", () => {
+    expect(contrast(rgb(theme["--text-muted"]), rgb(theme["--surface-1"]))).toBeGreaterThan(3);
+    expect(contrast(rgb(theme["--focus"]), rgb(theme["--surface-1"]))).toBeGreaterThan(3); // picked, in the editor
+  });
+});
+
 describe("the stylesheet", () => {
   it("has one dark theme, however it's asked for", () => {
     expect(tokens(':root[data-theme="dark"] {')).toEqual(tokens(':root:where(:not([data-theme="light"])) {'));

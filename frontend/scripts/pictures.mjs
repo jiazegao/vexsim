@@ -102,7 +102,7 @@ const PICTURES = {
     size: [1400, 900],
     async make(page) {
       await edit(page, ROBOT_1239E);
-      await page.getByTestId("config-state").filter({ hasText: "no problems" }).waitFor();
+      await page.getByTestId("config-state").filter({ hasText: "0 errors" }).waitFor(); // (its 99 W of motors is a warning)
       await page.mouse.move(...(await onPage(page, 2.754921, 6.500079, "diagram")));
       await page.mouse.down();
       await page.mouse.move(...(await onPage(page, 3.875, 6.500079, "diagram")), { steps: 8 });

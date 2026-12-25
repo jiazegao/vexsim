@@ -10,15 +10,16 @@ import re
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass, field
-from itertools import product
+from itertools import combinations, product
 from pathlib import Path
 
 import numpy as np
 
+from vexsim.bench.compare import compare
 from vexsim.bench.motions import KIND as MOTIONS_KIND
 from vexsim.bench.motions import PROJECT as MOTIONS_PROJECT
 from vexsim.bench.motions import robot_options, why_not
-from vexsim.bench.placement import placement_problems
+from vexsim.bench.placement import placement_problems, start_problems
 from vexsim.bench.scenario import CONTROLLER_KINDS, LoadedScenario, load_scenario
 from vexsim.bench.trial import (
     ROBOT_CODE,
@@ -78,13 +79,17 @@ def _counts(words) -> dict[str, int]:
     return dict(sorted(found.items(), key=lambda item: -item[1]))
 
 
-def _used(path: Path, config) -> dict:
-    """A robot or a field as bench.json names it: its file, and a digest of what it holds (but
-    its name, and the rules, which are said apart), which tells whether two benchmarks used the
-    same one."""
+def digest_of(config) -> str:
+    """A digest of what a robot or a field holds, but its name, and the rules, which are said
+    apart: whether two benchmarks used the same one, or its file has changed since."""
     held = config.model_dump(mode="json", exclude_defaults=True, exclude={"name", "rules"})
     text = json.dumps(held, sort_keys=True).encode()
-    return {"path": str(path), "digest": hashlib.blake2b(text, digest_size=6).hexdigest()}
+    return hashlib.blake2b(text, digest_size=6).hexdigest()
+
+
+def _used(path: Path, config) -> dict:
+    """A robot or a field as bench.json names it."""
+    return {"path": str(path), "digest": digest_of(config)}
 
 
 def _charged(request: dict | None) -> dict:
@@ -260,11 +265,14 @@ class BenchResult:
         }
 
     def cap_ranking(self) -> str:
-        """Order each cap by success rate, then mean endpoint error, then mean time."""
+        """Order each cap by success rate, then mean endpoint error, then mean time, and say
+        whether the order hangs on the cap. A few seeds shuffle controllers that are as good as
+        each other: it flips only where the pairs say, surely, one thing under one cap and the
+        other under the other."""
         caps = self.loaded.scenario.assume.voltage_cap
         if len(caps) < 2:
             return ""
-        orders = {}
+        orders, trials = {}, {}
         for cap in caps:
             suffix = f" [cap={cap}]"
             ranked = []
@@ -274,21 +282,45 @@ class BenchResult:
                 rows = self.rows_for(loc, ctrl)
                 ran = [r for r in rows if not r.get("error")]
                 if ran:
+                    name = f"{loc} / {ctrl.removesuffix(suffix)}"
+                    trials[cap, name] = rows
                     ranked.append(
                         (
                             -sum(r["success"] for r in rows) / len(rows),
                             np.mean([r["final_error_in"] for r in ran]),
                             np.mean([r["completion_time_s"] for r in ran]),
-                            f"{loc} / {ctrl.removesuffix(suffix)}",
+                            name,
                         )
                     )
             orders[cap] = [t[-1] for t in sorted(ranked)]
-        if not all(orders.values()) or set(orders[caps[0]]) != set(orders[caps[1]]):
+        one, other = (orders[cap] for cap in caps)
+        if not one or set(one) != set(other):
             return "Cap comparison incomplete"
-        status = "unchanged" if orders[caps[0]] == orders[caps[1]] else "flips"
-        return f"Ranking {status} by success, mean final error and mean time. " + " | ".join(
-            f"{cap}: " + " > ".join(names) for cap, names in orders.items()
-        )
+        by = "by success, mean final error and mean time"
+        swapped = [
+            (a, b) for a, b in combinations(one, 2) if other.index(a) > other.index(b)
+        ]  # (a comes first under the one, b under the other)
+        surely = [
+            (a, b)
+            for a, b in swapped
+            if _ahead(trials[caps[0], a], trials[caps[0], b]) > 0
+            and _ahead(trials[caps[1], a], trials[caps[1], b]) < 0
+        ]
+        if not swapped:
+            said = f"Ranking unchanged {by}. "
+        else:
+            pairs = "; ".join(f"{a} and {b}" for a, b in surely or swapped)
+            said = f"Ranking {'flips' if surely else 'unchanged but for chance'} {by}: "
+            said += f"{pairs} change places{'' if surely else ', by no more than chance'}. "
+        return said + " | ".join(f"{cap}: " + " > ".join(names) for cap, names in orders.items())
+
+    def no_cpu(self) -> str:
+        """Why there's no CPU to report of a benchmark that was asked for it ("": there is)."""
+        if not self.cpu_request or self.cpu_trials:
+            return ""
+        if not self.executables:
+            return "No PROS controllers to profile."
+        return "No PROS trial ran to its end: there's no CPU to report."
 
     def write_cpu(self, folder: Path) -> dict:
         """Its PROS programs' CPU measurements beside trials.csv, and what they come to."""
@@ -316,6 +348,20 @@ class BenchResult:
     def worst(self, localizer: str, controller: str) -> dict | None:
         """The worst trial of a combination: failures first, then the largest final error."""
         return worst_of(self.rows_for(localizer, controller))
+
+
+def _ahead(a: list[dict], b: list[dict]) -> int:
+    """Which of two combinations' trials do better, on the same seeds: 1 for A, -1 for B, 0 where
+    chance could have it either way. By success, or where that can't tell by final error, or by
+    time, as ``cap_ranking`` orders them."""
+    c = compare(a, b)
+    if c.success.p < 0.05:
+        return 1 if c.success.lost > c.success.gained else -1
+    for name in ("final_error_in", "completion_time_s"):
+        m = c.metric(name)
+        if m is not None and (m.low > 0 or m.high < 0):
+            return 1 if m.low > 0 else -1
+    return 0
 
 
 def summarize(rows: list[dict], combos: list[tuple[str, str]]) -> list[dict]:
@@ -428,6 +474,17 @@ def crash_notes(rows: list[dict]) -> list[str]:
     return notes
 
 
+def check_grid(robot_seeds: Sequence[int] | None, run_seeds: Sequence[int] | None) -> None:
+    """Raises ValueError unless they're a grid's: robots' seeds and runs', none twice."""
+    for axis in (robot_seeds, run_seeds):
+        if (
+            not axis
+            or any(type(n) is not int or n < 0 for n in axis)
+            or len(set(axis)) != len(axis)
+        ):
+            raise ValueError("give two lists of unique, nonnegative robot and run seeds")
+
+
 def run_bench(
     scenario_path: str | os.PathLike[str],
     seeds: Sequence[int] = (),
@@ -458,13 +515,7 @@ def run_bench(
     if robot_seeds is None and run_seeds is None:
         robot_seeds, run_seeds = loaded.scenario.robot_seeds, loaded.scenario.run_seeds
     if robot_seeds is not None or run_seeds is not None:
-        for axis in (robot_seeds, run_seeds):
-            if (
-                not axis
-                or any(type(n) is not int or n < 0 for n in axis)
-                or len(set(axis)) != len(axis)
-            ):
-                raise ValueError("give two lists of unique, nonnegative robot and run seeds")
+        check_grid(robot_seeds, run_seeds)
         cases = list(product(robot_seeds, run_seeds))
         seeds = [pair_id(robot, run) for robot, run in cases]
     else:
@@ -482,6 +533,8 @@ def run_bench(
         if any(problem.severity == "error" for problem in problems):
             raise ConfigError(path, problems)
         notes = [problem.message for problem in problems]
+    moved = start_problems(config, field_config, loaded.scenario.start)
+    notes += [problem.message for problem in moved]
     all_locs = available_localizers(loaded, config)
     locs = list(localizers) if localizers else all_locs
     unknown = set(locs) - set(all_locs)

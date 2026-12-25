@@ -109,13 +109,28 @@ class Session:
         os.replace(partial, self.file)
         return self.file
 
+    def check_logs(self, test: str | None = None) -> None:
+        """Raises OSError, saying what to do, where the log of a run the fit uses (of one test, if
+        given) is gone."""
+        used = [run.file for run in self.runs if run.use and test in (None, run.test)]
+        gone = [file for file in used if not (self.runs_dir / file).is_file()]
+        if gone:
+            are, them, runs = ("is", "it", "run") if len(gone) == 1 else ("are", "them", "runs")
+            raise FileNotFoundError(
+                f"{', '.join(gone)} {are} gone from the session's runs folder: put {them} back, or "
+                f"leave the {runs} out of the fit (use: false in session.yaml)"
+            )
+
     def logs(self, test: str | None = None, *, used: bool = True) -> list[tuple[Run, RobotLog]]:
         """The session's runs (of one test, if given) and their logs, oldest first; only those
-        the fit uses, unless ``used`` is False."""
+        the fit uses, unless ``used`` is False (then one that's gone is left out). Raises OSError
+        where one the fit uses is gone."""
+        self.check_logs(test)
         out = []
         for run in sorted(self.runs, key=lambda r: (r.started_ms, r.file)):
-            if (test is None or run.test == test) and (run.use or not used):
-                out.append((run, RobotLog.read(self.runs_dir / run.file)))
+            path = self.runs_dir / run.file
+            if test in (None, run.test) and (run.use or (not used and path.is_file())):
+                out.append((run, RobotLog.read(path)))
         return out
 
 
@@ -195,7 +210,8 @@ def add(
     say: Callable[[str], None] | None = None,
 ) -> Run | None:
     """Add one log to the session (its bytes as they'll be saved, under ``name``, or a name
-    like it if that's taken); None if it isn't one of the session's."""
+    like it if that's taken), or put it back where its run's is gone; None if it isn't one of
+    the session's."""
     say = say or (lambda text: None)
     info = log.info
     if info.get("program") != PROGRAM:
@@ -209,17 +225,9 @@ def add(
         return None
     if session.field_name is None:
         session.field_name = info.get("field")
-    target = session.runs_dir / name
-    stem, suffix = Path(name).stem, Path(name).suffix or ".csv"
-    n = 2
-    while target.exists():
-        target = session.runs_dir / f"{stem}.{n}{suffix}"
-        n += 1
-    session.runs_dir.mkdir(parents=True, exist_ok=True)
-    target.write_bytes(data)
     quality, use, warnings = check(log)
     run = Run(
-        file=target.name,
+        file=name,
         test=info.get("test", "?"),
         run=int(info.get("run", "1") or 1),
         name=info.get("name", ""),
@@ -229,8 +237,22 @@ def add(
         use=use,
         warnings=warnings,
     )
+    session.runs_dir.mkdir(parents=True, exist_ok=True)
+    for had in session.runs:
+        same = (had.test, had.run, had.started_ms) == (run.test, run.run, run.started_ms)
+        if same and not (session.runs_dir / had.file).is_file():
+            (session.runs_dir / had.file).write_bytes(data)
+            say(f"{had.file}: put back: {had.test}, run {had.run}")
+            return had
+    stem, suffix = Path(name).stem, Path(name).suffix or ".csv"
+    taken = {had.file for had in session.runs}
+    n = 2
+    while run.file in taken or (session.runs_dir / run.file).exists():
+        run.file = f"{stem}.{n}{suffix}"
+        n += 1
+    (session.runs_dir / run.file).write_bytes(data)
     session.runs.append(run)
-    say(f"{target.name}: {run.test}, run {run.run}: {quality}")
+    say(f"{run.file}: {run.test}, run {run.run}: {quality}")
     return run
 
 

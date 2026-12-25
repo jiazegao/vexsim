@@ -6,11 +6,11 @@ import type { Dispatch, SetStateAction } from "react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "../api";
 import type { Preview, ProjectRoutines, RunConfiguration, RunProblem } from "../protocol";
-import type { RunForm } from "../runform";
-import { following, formToSpec, saveForm, specToForm } from "../runform";
+import type { RoutineNames, RunForm } from "../runform";
+import { following, formToSpec, routineRenamed, saveForm, specToForm } from "../runform";
 import type { Pose } from "../startpose";
 import { formatStart } from "../startpose";
-import { projectOfFile, splitKey } from "../routine";
+import { projectOfFile, splitKey } from "../tabkey";
 import { startOf } from "./shared";
 import type { Workspace } from "./useWorkspace";
 
@@ -104,6 +104,12 @@ export function useRunForm(deps: { form: RunForm; setForm: Dispatch<SetStateActi
   };
   /** A route to run: picked in the run bar. */
   const pickRoute = async (path: string) => setForm(await routeForm(path));
+  /** An FBLib routine of `file` saved under other names (renamed in the maker): what the form
+   * has picked of it follows. (A saved run that names it is the team's to change.) */
+  const routineSaved = (file: string, was: RoutineNames, now: RoutineNames) => {
+    const projects = workspace?.items.filter((i) => i.kind === "project").map((i) => i.path) ?? [];
+    setForm((current) => routineRenamed(current, projectOfFile(file, projects), was, now));
+  };
 
   /** A log to follow, picked in the run bar: the run set up to follow it, from where it starts
    * (as `vexsim run --follow` starts it), unless it's no longer `wanted` when the server says
@@ -141,5 +147,5 @@ export function useRunForm(deps: { form: RunForm; setForm: Dispatch<SetStateActi
     return error;
   };
 
-  return { routines, preview, startPose, moveStart, routeForm, pickRoute, followLog, pickConfiguration, saveConfiguration, deleteConfiguration };
+  return { routines, preview, startPose, moveStart, routeForm, pickRoute, routineSaved, followLog, pickConfiguration, saveConfiguration, deleteConfiguration };
 }

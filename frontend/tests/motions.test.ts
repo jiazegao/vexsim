@@ -50,6 +50,19 @@ describe("a run's motions, as the Motions tab says them", () => {
     expect(periodText(going, true)).toBe("autonomous was still going when the run stopped");
   });
 
+  it("says the win point's 15 s check, the line it crossed and what it touched, as vexsim run does", () => {
+    const early = period({ seconds: 1.5, at_s: 1.5, awp_perimeter_gap_in: 20.119, awp_perimeter_clear: true, line_crossed: true, contacts: ["red goal", "toggle 2"] });
+    const start = "autonomous took 1.50 s; when it ended the robot was 13.80 in from the nearest wall (clear of the perimeter)";
+    expect(periodText(early)).toBe(`${start}; 15 s in it was 20.12 in from the nearest wall (clear of the perimeter); it crossed the autonomous line; it touched red goal, toggle 2`);
+    // judged at 15 s already: said once; a field with no line, and nothing touched: nothing to say
+    expect(periodText(period({ limit_s: 15, held: true, seconds: 9.1, at_s: 15, awp_perimeter_gap_in: 13.8, awp_perimeter_clear: true, line_crossed: null, contacts: [] }))).not.toMatch(/15 s in|line|touched/);
+    expect(periodText(period({ line_crossed: false, awp_perimeter_gap_in: 0, awp_perimeter_clear: false, at_s: 3 }))).toMatch(/; 15 s in it was 0\.00 in from the nearest wall \(touching the perimeter\); it didn't cross the autonomous line$/);
+    // while it's going, what it crosses and touches could change
+    const going = period({ seconds: null, at_s: null, perimeter_gap_in: null, perimeter_clear: null, line_crossed: false });
+    expect(periodText(going)).toBe("autonomous is still going");
+    expect(periodText(going, true)).toBe("autonomous was still going when the run stopped; it didn't cross the autonomous line");
+  });
+
   it("tells of the periods a routine runs in, and finds the step a recording is at", () => {
     const motions: RunMotions = {
       steps: [row(1, { time_s: 3.6 }), row(2, { time_s: 5.1 }), row(3, { phase: "opcontrol", time_s: null, ended_s: null })],

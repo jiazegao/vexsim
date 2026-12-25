@@ -131,10 +131,19 @@ export function useJob(onEnd?: (job: JobView) => void): JobControl {
     [poll],
   );
 
+  const clear = useCallback(() => {
+    following.current = null;
+    current.current = null;
+    setJob(null);
+  }, []);
+
   const start = useCallback(
     async (request: StartJob): Promise<RunProblem | null> => {
       const started = await api.startJob(request).catch((error: Error) => ({ problem: { error: error.message, issues: [] } }));
-      if ("problem" in started) return started.problem;
+      if ("problem" in started) {
+        if (!isActive(current.current?.state)) clear(); // (how the last one ended isn't why this one can't start)
+        return started.problem;
+      }
       const view = merge(null, started.ok, 0, 0);
       current.current = view;
       setJob(view);
@@ -143,18 +152,12 @@ export function useJob(onEnd?: (job: JobView) => void): JobControl {
       else ended.current?.(view);
       return null;
     },
-    [follow],
+    [clear, follow],
   );
 
   const cancel = useCallback(() => {
     const id = current.current?.id;
     if (id && isActive(current.current?.state)) api.cancelJob(id).catch(() => {});
-  }, []);
-
-  const clear = useCallback(() => {
-    following.current = null;
-    current.current = null;
-    setJob(null);
   }, []);
 
   useEffect(

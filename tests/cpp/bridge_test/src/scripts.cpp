@@ -42,8 +42,9 @@ static void run(void* script);
 
 static int make_call(const Call& call, std::vector<int>& held, uint32_t& last) {
 	const auto [letter, a, b] = call;
-	const pros::task_t task = std::strchr("nxsrp", letter) ? scripts[a].task : nullptr;
-	if (std::strchr("nxsrp", letter) && !task) return -1;  // (it isn't there yet)
+	const bool of_task = std::strchr("nxsrpjq", letter);
+	const pros::task_t task = of_task ? scripts[a].task : nullptr;
+	if (of_task && !task) return -1;  // (it isn't there yet)
 	switch (letter) {
 		case 'd': pros::c::task_delay(a); return 0;
 		case 'u': pros::c::task_delay_until(&last, a); return 0;
@@ -53,6 +54,8 @@ static int make_call(const Call& call, std::vector<int>& held, uint32_t& last) {
 		case 'x': pros::c::task_delete(task); return 0;
 		case 's': pros::c::task_suspend(task); return 0;
 		case 'r': pros::c::task_resume(task); return 0;
+		case 'j': pros::c::task_join(task); return 0;
+		case 'q': return pros::c::task_get_state(task);
 		case 'p': pros::c::task_set_priority(task, b); return 0;
 		case 'c': {
 			Script& other = scripts[a];

@@ -25,6 +25,7 @@ from vexsim.app.routes import (
     CONVERT,
     KINDS,
     check_text,
+    endpoints,
     label,
     load_route,
     mirror_text,
@@ -431,6 +432,7 @@ def test_a_voltage_that_leaves_nothing_to_drive_with_is_an_error(tmp_path):
     """And if one runs all the same (C++ written by hand), how the motion ended is said."""
     from vexsim.app.routes import endpoints, step_rows
     from vexsim.runtime.motions import motion_lines
+    from vexsim.ui.protocol import MotionRow
 
     project = team_project(tmp_path)
     arc = "  - {move_arc: [18, 90], timeout: 9000, max_volts: VOLTS}\n"
@@ -463,6 +465,8 @@ def test_a_voltage_that_leaves_nothing_to_drive_with_is_an_error(tmp_path):
         assert record.read("vexsim: route " + text, time_s, here, (0.0, 0.0))
     rows = step_rows(route, record)
     assert (rows[0]["result"], rows[0]["end"]) == ("IMPOSSIBLE", "gave up")
+    # with its own account of itself, for the Motions tab
+    assert MotionRow.model_validate(rows[0]).motion_result.error_in == 25.4
     assert "its voltage limit leaves nothing to drive with" in motion_lines(rows)[1]
     assert endpoints(route, record)["steps"][0]["result"] == "IMPOSSIBLE"
 
@@ -1075,6 +1079,60 @@ def test_the_cli_runs_a_route(left_start, route_build, in_cache, capsys):
     out = capsys.readouterr().out
     assert "Left start: 6 step(s), done " in out and "s into the 15 s autonomous period" in out
     assert "moveForward(inches=-10, timeout=800, minSpeed=1)" in out
+
+
+def test_route_run_gives_a_motions_word_where_it_fell_short_and_vexsims_own_account(
+    tmp_path, monkeypatch, capsys
+):
+    """What vexsim route run says of how each motion ended. One that ended as it was asked to
+    needs no word (an arc said (SETTLED) every time); one that didn't keeps its own. And an arc's
+    or a path's own account, which only the JSON had: how far its odometry left it from its
+    target, how fast it still moved, and how far it fell behind its plan where that slowed it."""
+    project = team_project(tmp_path)
+    steps = "".join(
+        f"  - {{{text}, async: false}}\n"
+        for text in (
+            "move_to_point: [-48, 0], timeout: 900",
+            "move_arc: [18, 90], timeout: 4000",
+            "ramsete: [[0, 24]], timeout: 4000, settle: false",
+            "move_arc: [18, 90], timeout: 4000",
+            "move_arc: [18, 90], timeout: 4001",
+            "move_arc: [18, 90], timeout: 4002",
+        )
+    )
+    path = route_file(project, HEAD + steps)
+    ends = [  # each motion's word, its error, its exit speed, how long it took and its lag
+        None, "SETTLED 0.312 0.151 1980 1.96", "PASSED 1.25 31.04 1500 2.04",
+        "STALLED 9.61 0 4000 8.3", "TIMEOUT 0.62 4.4 4001 0.2", "IMPOSSIBLE 0 0 0 0",
+    ]  # fmt: skip
+    record, at = RouteRecord(), 0.0
+    record.read("vexsim: route starts", at, (0, 0, 0))
+    for n, said in enumerate(ends, 1):
+        record.read(f"vexsim: route step {n} starts {n}", at, (0, 0, 0))
+        if said:
+            record.read(f"vexsim: route step {n} motion ends {said}", at + 0.5, (0, 0, 0))
+        at += 0.5
+        record.read(f"vexsim: route step {n} called {n} 0 0 0", at, (0, 0, 0))
+    record.read("vexsim: route ends", at, (0, 0, 0))
+    ran = {**endpoints(load_route(path).route, record, 15.0), "plan": None}
+    monkeypatch.setattr("vexsim.app.routes.run_route", lambda *args, **options: ran)
+    assert main(["route", "run", str(path)]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    head, *rows = lines[1:8]
+    at, what = head.index("by its own account"), head.index("what")
+    assert [(row[at:what].strip(), row[what:].split(" not async")[1].strip()) for row in rows] == [
+        ("", ""),  # LemLib says nothing of its own
+        ("0.3 in off, 0.2 in/s", ""),
+        ("1.2 in off, 31.0 in/s, 2.0 in behind", ""),  # as it was told to: settle: false
+        ("9.6 in off, 0.0 in/s, 8.3 in behind", "(STALLED)"),
+        ("0.6 in off, 4.4 in/s", "(used up its timeout)"),
+        ("-", "(IMPOSSIBLE: its voltage limit leaves nothing to drive with)"),  # it never began
+    ]
+    assert lines[8].strip().startswith("By its own account: how far LemLib's odometry left")
+    # a route of LemLib's motions alone has no such column
+    ran = {**ran, "steps": ran["steps"][:1]}
+    assert main(["route", "run", str(path)]) == 0
+    assert "account" not in capsys.readouterr().out
 
 
 def test_the_makers_json_of_a_run_is_what_the_cli_prints_to_the_byte(

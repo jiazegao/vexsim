@@ -14,6 +14,7 @@ tools (``vexsim calibration program``, ``collect``, ``check-auton`` and ``vexsim
                                the card, for the check and the quick fit
     each run's result          ``session_state``: the session's runs, each with a line of what
                                it measured (as the brain's screen said), and its latest fit
+                               (the optional tests' own fit: vexsim.app.calhardware)
     the fit                    ``fit_job``: the session fitted, its report written, and
                                report/report.json (what the page shows); ``apply_session``
                                writes its changes into a robot config's text
@@ -57,7 +58,8 @@ REPORT_PLOTS = {  # the fit's plots (calibration/report.py), as the page names t
     "held_out.png": "The held-out run: logged against simulated, with what the fit found",
     "distance.png": "The distance sweeps: what each sensor read, against what it should have",
 }
-_RESULTS: dict[tuple, str] = {}  # each run's result line, by its log's file, its state, the config
+# each run's result line and whether it plays, by its log's file, its state and the config
+_RESULTS: dict[tuple, tuple[str, bool]] = {}
 
 
 def _relative(root: Path, path: Path) -> str:
@@ -202,6 +204,7 @@ def program_info(root: Path, folder: Path) -> dict:
         "tests": [shown(entry) for entry in plan.get("session", [])],
         "optional": [shown(entry) for entry in plan.get("optional", [])],
         "missing": plan.get("missing", []),
+        "optional_missing": plan.get("optional_missing", []),
     }
     return out
 
@@ -431,7 +434,11 @@ def set_use(folder: Path, file: str, use: bool) -> None:
 
 def session_state(root: Path, folder: Path, config: RobotConfig | None) -> dict:
     """``CalibrationSessionState``: the session's runs in the order they were made, each with
-    a line of what it measured (``run_result``), and its latest fit (report/report.json)."""
+    a line of what it measured (``run_result``), the tests they're of, and its latest fit
+    (report/report.json)."""
+    from vexsim.calibration.plan import OPTIONAL, title_of
+    from vexsim.calibration.program import DRIVE_RUNS, RUNS
+    from vexsim.calibration.routine import DRIVE_TESTS
     from vexsim.calibration.session import Session
 
     session = Session.open(folder)
@@ -439,7 +446,22 @@ def session_state(root: Path, folder: Path, config: RobotConfig | None) -> dict:
     runs = []
     for run in sorted(session.runs, key=lambda r: (r.started_ms, r.file)):
         path = session.runs_dir / run.file
-        runs.append({**_run_dict(run), "result": _cached_result(path, run, config, key)})
+        result, plays = _cached_result(path, run, config, key)
+        # (a quick fit replays what the code told the motors: a robot pushed by hand, or lying
+        # on its side, went where they didn't take it)
+        driven = run.test in DRIVE_TESTS or run.test.startswith(("slow_spin", "sweep_"))
+        quick_fit = driven and path.is_file()
+        runs.append({**_run_dict(run), "result": result, "plays": plays, "quick_fit": quick_fit})
+    keys = dict.fromkeys(run["test"] for run in runs)
+    tests = [
+        {
+            "key": test,
+            "title": title_of(test),
+            "runs": RUNS.get(test, DRIVE_RUNS if test in DRIVE_TESTS else 1),
+            "optional": test in OPTIONAL,
+        }
+        for test in [*(k for k in keys if k not in OPTIONAL), *(k for k in OPTIONAL if k in keys)]
+    ]
     report = None
     try:
         report = json.loads((folder / "report" / "report.json").read_text(encoding="utf-8"))
@@ -457,6 +479,7 @@ def session_state(root: Path, folder: Path, config: RobotConfig | None) -> dict:
         "field": session.field_name,
         "practice": session.practice,
         "runs": runs,
+        "tests": tests,
         "report": report,
     }
 
@@ -475,23 +498,28 @@ def _run_dict(run: Run) -> dict:
     }
 
 
-def _cached_result(path: Path, run: Run, config: RobotConfig | None, key: str | None) -> str:
+def _cached_result(
+    path: Path, run: Run, config: RobotConfig | None, key: str | None
+) -> tuple[str, bool]:
+    """A run's line, and whether it has a path to play on the field."""
+    from vexsim.app.logtape import how_it_plays
+
     try:
         stat = path.stat()
     except OSError:
-        return "its log is missing"
+        return "its log is missing", False
     cached = (str(path), stat.st_mtime_ns, stat.st_size, key)
     if cached not in _RESULTS:
         if len(_RESULTS) > 2000:
             _RESULTS.clear()
-        _RESULTS[cached] = run_result(path, run, config)
+        _RESULTS[cached] = run_result(path, run, config), how_it_plays(path) is not None
     return _RESULTS[cached]
 
 
 def run_result(path: Path, run: Run, config: RobotConfig | None) -> str:
     """What a run measured, in a line, as the brain's screen said it: the device check's
     verdict, the motors' speed free, the IMU's drift and its turns, how far the wheels say the
-    push went, a driving run's time, top speed and turn."""
+    push went, a driving run's time, top speed and turn, and what each optional test logged."""
     from vexsim.calibration.log import RobotLog
 
     try:
@@ -521,6 +549,16 @@ def run_result(path: Path, run: Run, config: RobotConfig | None) -> str:
             )
         if test == "push":
             return _push(log, config)
+        if test == "cpu":
+            return _cpu(log)
+        if test == "latency":
+            return _latency(log, config)
+        if test == "stops":
+            return _stops(log, config)
+        if test == "tape":
+            return _tape(log)
+        if test == "heat":
+            return _heat(log)
         return _drive(log, config)
     except (KeyError, ValueError, IndexError, StopIteration):
         return run.quality
@@ -607,8 +645,91 @@ def _drive(log: RobotLog, config: RobotConfig | None) -> str:
         parts.append(f"wheels up to {np.nanmax(speed):.0f} in/s")
     if log.ports("imu"):
         turned, _ = _imu_turn(log)
-        parts.append(f"turned {abs(turned):.0f} deg")
+        if log.info.get("test", "").startswith("sweep_"):  # (it turns back again)
+            turned = np.ptp(log[f"imu{log.ports('imu')[0]}_deg"][_known(log)])
+            parts.append(f"turned {turned:.0f} deg and back")
+        else:
+            parts.append(f"turned {abs(turned):.0f} deg")
     return ", ".join(parts)
+
+
+def _known(log: RobotLog) -> np.ndarray:
+    """The rows its IMU answered in."""
+    return np.isfinite(log[f"imu{log.ports('imu')[0]}_deg"])
+
+
+def _cpu(log: RobotLog) -> str:
+    from vexsim.bridge.cpu import KEYS
+
+    took = {key: float(log.info["cpu_" + key]) for key in KEYS}
+    times = ", ".join(f"{key} {us:.{0 if us >= 100 else 1}f}" for key, us in took.items())
+    if log.info.get("cpu_source") == "v5":
+        return f"the brain timed seven kernels: {times} µs"
+    return f"timed in vexsim, on this computer, not on a brain: {times} µs"
+
+
+def _latency(log: RobotLog, config: RobotConfig | None) -> str:
+    from vexsim.calibration import hardware
+
+    age = float(log.info["read_age_ms"]) if "read_age_ms" in log.info else None
+    if age is None and config is not None:
+        age = hardware.read_age_ms(config)
+    found = hardware.latency([log], age or 0.0)
+    if not found:
+        return "the motors' currents didn't rise alike after three commands or more"
+    delay = found["motor.command_latency_ms"]
+    known = "" if age is not None else " (their readings' own age included)"
+    return f"the motors acted {delay} ms after each command{known}"
+
+
+def _stops(log: RobotLog, config: RobotConfig | None) -> str:
+    """How a run of the stop comparison was stopped, how far it rolled on, and how far it went
+    when it was pushed (in, by the wheels; without a config, the motors' degrees)."""
+    marks = {name: at for at, name in log.marks}
+    told = "0 V" if log.info["action"] == "zero" else "brake()"
+    how = f"{log.info['stop_mode']}, stopped with {told}"
+    rolling = (log.time_ms >= marks["stop"]) & (log.time_ms < marks["push"])
+    pushed = log.time_ms >= marks["push"]
+    motors = [
+        (p, per_rev / 360) for p, per_rev, _ in _drive_motors(config, log) if math.isfinite(per_rev)
+    ]
+    unit = "in" if motors else "deg of the motors"
+    rolled, moved = [], []
+    for port, scale in motors or [(p, 1.0) for p in log.ports("m")]:
+        turned = log[f"m{port}_deg"] * scale
+        rolled.append(np.nanmax(np.abs(turned[rolling] - turned[rolling][0])))
+        moved.append(np.nanmax(np.abs(turned[pushed] - turned[rolling][-1])))
+    return (
+        f"{how}: rolled {np.mean(rolled):.1f} {unit} more, then moved {np.mean(moved):.1f} "
+        "when pushed"
+    )
+
+
+def _tape(log: RobotLog) -> str:
+    """What each distance sensor read, parked: its middle reading."""
+    read, nothing = [], []
+    for port in log.ports("d"):
+        ranges = log[f"d{port}_mm"]
+        good = ranges[np.isfinite(ranges) & (ranges > 0) & (ranges < 9999)]
+        if len(good):
+            read.append(f"{np.median(good):.0f} mm (port {port})")
+        else:
+            nothing.append(str(port))
+    if not read:
+        return "parked, no distance sensor read anything"
+    none = f"; nothing on {', '.join(nothing)}" if nothing else ""
+    return f"parked, its distance sensors read {', '.join(read)}{none}"
+
+
+def _heat(log: RobotLog) -> str:
+    port = int(log.info["port"])
+    temps, amps = log[f"m{port}_temp"], log[f"m{port}_ma"] / 1000
+    known = np.flatnonzero(np.isfinite(temps))
+    minutes = (log.time_ms[known[-1]] - log.time_ms[known[0]]) / 60000
+    return (
+        f"motor {port} went from {temps[known[0]]:.0f} to {temps[known[-1]]:.0f} °C in "
+        f"{minutes:.1f} min, at {np.nanmean(np.abs(amps)):.1f} A"
+    )
 
 
 # --- the fit ----------------------------------------------------------------------------------

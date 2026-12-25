@@ -2,7 +2,7 @@
 // what a drag writes into the YAML, and where the server's issues and places are in the
 // text. The text stays the source of truth: the server rewrites numbers in place.
 
-import type { ConfigCheck, ConfigEdit, ConfigKind, FieldConfig, PlacedIssue, RobotConfig, TextSpan } from "./protocol";
+import type { ConfigCheck, ConfigEdit, ConfigKind, FieldConfig, FieldLine, PlacedIssue, RobotConfig, TextSpan } from "./protocol";
 
 export type PartKind = "wheel" | "tracking" | "distance" | "imu" | "gps" | "cg" | "obstacle" | "piece";
 
@@ -19,6 +19,9 @@ export interface Part {
   headingKey: string | null;
   extra: number[]; // numbers written after x and y in the same list (the CG's height)
   size: number; // inches across, for drawing and grabbing
+  // a line on the field's floor: it's grabbed anywhere on its tape (`length` null: from wall to
+  // wall, the walls `walls` inches apart)
+  tape?: { length: number | null; width: number; walls: [number, number] };
 }
 
 /** The parts of a robot that can be dragged: wheels, sensors, its center of gravity. */
@@ -97,7 +100,16 @@ export function elementName(field: FieldConfig, index: number): string {
   const elements = field.elements ?? [];
   const element = elements[index];
   if (element.name) return element.name;
-  return `${element.type} ${elements.slice(0, index).filter((e) => e.type === element.type).length}`;
+  const kind = element.type === "autonomous_line" ? "line" : element.type;
+  return `${kind} ${elements.slice(0, index).filter((e) => e.type === element.type).length}`;
+}
+
+/** A line on the field's floor as it's drawn (draw.ts), where its part is (dragged, maybe); null
+ * for a part that isn't one. */
+export function lineAt(field: FieldConfig, part: Part): FieldLine | null {
+  const line = (field.elements ?? [])[Number(/^elements\[(\d+)\]$/.exec(part.path)?.[1] ?? -1)];
+  if (line?.type !== "autonomous_line") return null;
+  return { name: part.label, role: line.role ?? "divider", x: part.x, y: part.y, heading: part.heading ?? 90, length: line.length_in ?? null, width: line.width_in ?? null, color: line.color ?? null };
 }
 
 /** The elements of a field: obstacles (rects and polygons turn, about their centers) and
@@ -126,6 +138,7 @@ export function fieldParts(field: FieldConfig): Part[] {
         path, place: path, kind: "obstacle", label: name,
         x: element.pos_in[0], y: element.pos_in[1], heading: element.heading_deg ?? 90,
         positionKey: "pos_in", headingKey: "heading_deg", extra: [], size: 4,
+        tape: { length: element.length_in ?? null, width: element.width_in ?? 0, walls: [field.size_in?.[0] ?? 144, field.size_in?.[1] ?? 144] },
       };
     }
     const turns = element.shape === "rect" || element.shape === "polygon";
@@ -245,7 +258,4 @@ export function textChange(before: string, after: string): { from: number; to: n
   return { from: start, to: before.length - end, insert: after.slice(start, after.length - end) };
 }
 
-/** A config's file name, for its tab. */
-export function fileName(path: string): string {
-  return path.split("/").pop() || path;
-}
+export { fileName } from "./tabkey";

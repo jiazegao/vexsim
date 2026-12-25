@@ -614,11 +614,15 @@ export function newStep(kind: string, at: LemPose, fn?: RouteFunctionInfo, targe
   }
 }
 
-/** A step in a few words, as the list shows it: `Move to (14, 0) · max 60 · async`. */
+/** A step in a few words, as the list shows it: `Move to (14, 0) · max 60 · async`. Each option
+ * that changes what the robot does is in it: one written as its default isn't. */
 export function describe(step: RouteStepData): string {
   const n = (v: number) => String(Number(v.toFixed(2)));
   const extras: string[] = [];
-  const opt = step.options;
+  const fblib = step.library === "fblib"; // (a routine's step, as it's drawn: its defaults are its own)
+  // (RAMSETE's gains count at their defaults too: giving one has RAMSETE track the motion)
+  const counts = ([key, value]: [string, unknown]) => fblib || key === "async" || key === "b_bar" || key === "zeta" || value !== OPTION_DEFAULTS[key];
+  const opt = Object.fromEntries(Object.entries(step.options).filter(counts));
   if (opt.forwards === false && step.kind !== "move_distance") extras.push("backwards");
   if (opt.max_speed !== undefined) extras.push(`max ${opt.max_speed}`);
   if (opt.min_speed !== undefined) extras.push(`min ${opt.min_speed}`);
@@ -635,8 +639,12 @@ export function describe(step: RouteStepData): string {
   }
   if (opt.max_velocity !== undefined) extras.push(`max ${opt.max_velocity} in/s`);
   if (opt.max_accel !== undefined) extras.push(`accel ${opt.max_accel} in/s²`);
+  if (opt.max_lateral_accel !== undefined) extras.push(`turn limit ${opt.max_lateral_accel} in/s²`);
+  if (opt.max_volts !== undefined) extras.push(`max ${opt.max_volts} V`);
+  if (opt.start_velocity !== undefined) extras.push(`enters at ${opt.start_velocity} in/s`);
+  if (opt.end_velocity !== undefined) extras.push(`exits at ${opt.end_velocity} in/s`);
+  if (opt.c2 === true) extras.push("C²");
   if (opt.end_heading !== undefined) extras.push(`ends facing ${opt.end_heading}°`);
-  const fblib = step.library === "fblib"; // (a routine's step, as it's drawn)
   if (opt.offset !== undefined && opt.offset !== 0) extras.push(opt.offset === 180 ? "its back to it" : `${opt.offset}° clockwise of it`);
   // a motion goes on at once (LemLib's way) or waits (FBLib's): said where it's the other
   if (infoOf(step)) {

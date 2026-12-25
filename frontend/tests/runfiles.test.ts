@@ -37,6 +37,7 @@ function actions(): RunFileActions & { calls: string[] } {
     play: vi.fn((f: RunFile, run: RunRecord) => calls.push(`play ${f.path} on ${run.spec.robot}`)),
     follow: vi.fn(async (f: RunFile, run: RunRecord) => void calls.push(`follow ${f.path} on ${run.spec.robot}`)),
     fit: vi.fn((f: RunFile, run: RunRecord) => calls.push(`fit ${f.path} on ${run.spec.robot}`)),
+    charge: vi.fn((f: RunFile, run: RunRecord) => calls.push(`charge ${f.path} on ${run.spec.robot}`)),
   };
 }
 
@@ -77,6 +78,16 @@ describe("a run's files", () => {
     // each does what the page does with that file, by its path in the workspace, with the run's robot
     for (const action of fileActions(run, robot, act).slice(0, 3)) void action.run?.();
     expect(act.calls).toEqual([`play ${robot.path} on robot.yaml`, `follow ${robot.path} on robot.yaml`, `fit ${robot.path} on robot.yaml`]);
+  });
+
+  it("offers what a run was measured at to charge another with", () => {
+    const run = record();
+    const act = actions();
+    const costs = file("cpu.json", "cpucosts", "CPU costs of 1239e_six_bar", 60_000, { plays: false, followable: false });
+    expect(fileActions(run, costs, act).map((a) => a.label)).toEqual(["Charge a run with it", "Download"]);
+    void fileActions(run, costs, act)[0].run?.();
+    expect(act.calls).toEqual([`charge ${costs.path} on robot.yaml`]);
+    expect(fileAbout(costs)).toBe("CPU costs of 1239e_six_bar, 60 KB");
   });
 
   it("offers a robot log with no path to play only to fit and download, and one from a spot not to follow", () => {

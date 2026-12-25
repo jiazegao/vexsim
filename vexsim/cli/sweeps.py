@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import threading
+from pathlib import Path
 
 from vexsim.cli.common import EXIT_INVALID, EXIT_OK
 
@@ -41,9 +42,19 @@ def _vary(items: list[str] | None) -> dict[str, list[str]]:
     return vary
 
 
+def _named(path: str, root: Path) -> str:
+    """A file given from this folder as the workspace names it (a recorded run's, by the name the
+    app gives it), for the app to run its trials again; one outside it, in full."""
+    from vexsim.app.runs import kept_elsewhere
+
+    if kept_elsewhere(path) is not None:
+        return path
+    full = Path(path).resolve()
+    return full.relative_to(root).as_posix() if full.is_relative_to(root) else str(full)
+
+
 def cmd_sweep(args: argparse.Namespace) -> int:
     import json
-    from pathlib import Path
 
     from pydantic import ValidationError
 
@@ -95,17 +106,24 @@ def cmd_sweep(args: argparse.Namespace) -> int:
         # logs to replay: --follow's, as given from this folder, in place of a saved sweep's
         # own (which are the workspace's, as the saved runs' paths are)
         if args.follow:
-            data["follow"] = [str(Path(log).resolve()) for log in args.follow]
+            data["follow"] = [_named(log, root) for log in args.follow]
         follow = data.get("follow") or []
         if follow and args.max_seconds is None:  # each replay to its log's end
             data["max_seconds"] = replay_seconds(follow, data.get("max_seconds", 60.0), root)
         sweep = Sweep.model_validate(data)
         store = Path(args.out).resolve() if args.out else results.results_root(root, "sweeps")
+        from vexsim.app.runspec import Cpu
         from vexsim.bridge import cpu
 
+        asked = cpu.chosen(args)
+        if asked is not None:  # (its files, given from this folder)
+            files = {key: asked[key] and _named(asked[key], root) for key in ("costs", "session")}
+            asked = Cpu(**{**asked, **files}).model_dump()
+        elif args.cpu == "off":  # (not given, it's as the saved runs ask)
+            asked = "off"
         done = run_sweep(
             {"sweep": sweep.model_dump(), "root": str(root), "results": str(store),
-             "workers": args.workers, "cpu": cpu.config(args), "cpu_limits": cpu.limits(args)},
+             "workers": args.workers, "cpu": asked, "cpu_limits": cpu.limits(args)},
             _Console(args.json),
         )  # fmt: skip
     except (SweepError, LaunchFileError, ValueError, ValidationError, OSError) as exc:
@@ -125,7 +143,7 @@ def cmd_sweep(args: argparse.Namespace) -> int:
         for line in cpu.summary_lines(result.get("cpu")):
             print(line)
         folder = results.result_dir(store, done["id"])
-        print(f"wrote {folder} (result.json, trials.csv, steps.csv)")
+        print(f"wrote {folder} ({', '.join(['result.json', *result['files']])})")
     failed = sum(bool(trial["error"]) for trial in result["trials"])
     return EXIT_INVALID if failed else EXIT_OK
 
@@ -157,7 +175,7 @@ def add_sweeps(sub) -> None:
     )
     from vexsim.bridge import cpu
 
-    cpu.options(p)
+    cpu.options(p, saved=True)
     p.add_argument("name", nargs="?", help="a saved sweep (.vexsim/sweeps.yaml); --list shows them")
     p.add_argument("--root", default=".", help="the workspace folder (default: this one)")
     p.add_argument("--list", action="store_true", help="list the folder's saved sweeps")

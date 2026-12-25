@@ -7,6 +7,7 @@ import shutil
 from types import SimpleNamespace
 
 import pytest
+import yaml
 
 from examples.scripts.override_checks import crossings
 from tests.conftest import ROOT
@@ -434,3 +435,30 @@ def test_only_the_finite_autonomous_divider_counts(role, y, crossed):
     sim.start("autonomous")
     assert sim.run_until_finished(5)
     assert sim.motions.autonomous.line_crossed is crossed
+
+
+def test_a_benchmark_that_starts_its_robot_on_top_of_something_says_so(tmp_path):
+    """Each trial set it down beside the goal, 8 in or more away, without a word."""
+    from vexsim.app.configs import check_text
+
+    scenario = {
+        "version": 1,
+        "name": "from a goal",
+        "robot": (ROOT / "examples/robots/full_omni_6m.yaml").as_posix(),
+        "field": (ROOT / "examples/fields/v5rc_override.yaml").as_posix(),
+        "time_limit_s": 1,
+        "task": {"type": "drive", "distance_in": 6},
+        "localizers": ["tracking wheels + IMU"],
+    }
+    path, said = tmp_path / "goal.yaml", []
+    path.write_text(yaml.safe_dump(scenario), encoding="utf-8")
+    result = run_bench(path, [0], workers=1, log=said.append)
+    (note,) = [note for note in result.notes if "on top of" in note]
+    assert note.startswith("the robot starts on top of center goal, and each trial moves it clear")
+    assert f"note: {note}" in said
+    # and the editor, at the start (written or not)
+    text = path.read_text(encoding="utf-8") + "start: {x: 0, y: 0, heading: 0}\n"
+    (issue,) = [i for i in check_text(text, "scenario", tmp_path).issues if i.location == "start"]
+    assert issue.message == note and issue.severity == "warning"
+    clear = text.replace("start: {x: 0", "start: {x: -48")
+    assert check_text(clear, "scenario", tmp_path).issues == []

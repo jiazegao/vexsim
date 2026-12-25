@@ -6,8 +6,9 @@ from typing import Annotated, Any, Literal, Union
 
 from pydantic import Field
 
+from vexsim.app.runspec import Cpu
 from vexsim.app.sweeps import Sweep
-from vexsim.config.robot import NoisePreset
+from vexsim.config.robot import NoisePreset, Rules
 from vexsim.ui.protocol.base import JobState, Workers, _Message
 
 
@@ -70,6 +71,7 @@ class DriftJob(_Message):
     lateral_mu: Annotated[
         list[Annotated[float, Field(gt=0, le=2)]], Field(min_length=1, max_length=3)
     ] = [0.4, 0.2, 0.1]
+    rules: Rules | None = None  # the motor budget the robot is held to (--rules); None: its own
 
 
 class OdometryJob(_Message):
@@ -81,6 +83,7 @@ class OdometryJob(_Message):
     noise: NoisePreset | None = None  # None: as configured
     seed: Annotated[int, Field(ge=0)] = 0
     gps_strip: bool = False  # the walls carry the code strip a GPS reads, as in Skills
+    rules: Rules | None = None  # the motor budget the robot is held to (--rules); None: its own
 
 
 class MclStatsJob(_Message):
@@ -92,20 +95,43 @@ class MclStatsJob(_Message):
     # where the team's map puts the wall stacks' face (in from the middle, the walls at 72): 68.0
     # for logs 99-110; 60 to 72, as the page's field takes it
     stack_face: Annotated[float, Field(ge=60, le=72)] = 67.4
+    # against where the robot really was: the run's telemetry (--truth), the workspace's or a
+    # recorded run's (.vexsim/runs/<id>/telemetry.csv.gz), for one log; and when the log's clock
+    # started on it (--mcl-start-s; None: found as ``GET /api/mclstart`` finds it)
+    truth: str | None = None
+    mcl_start_s: float | None = None
+
+
+class CpuLimits(_Message):
+    """What a benchmark's or a sweep's settings are held to once their code's time is known."""
+
+    budget: Annotated[float, Field(ge=0, allow_inf_nan=False)] = 60  # % of a Brain (--cpu-budget)
+    # as near the best localization (in) counts as good as it (--cpu-epsilon)
+    epsilon: Annotated[float, Field(ge=0, allow_inf_nan=False)] = 0.1
+    control_ms: Annotated[float, Field(ge=0, allow_inf_nan=False)] = 2  # (--cpu-control-ms)
+
+
+SeedList = Annotated[list[Annotated[int, Field(ge=0)]], Field(min_length=1)]
 
 
 class BenchJob(_Message):
     """``vexsim bench``; its result is the id of a ``BenchResult``."""
 
     kind: Literal["bench"]
-    measure_cpu: bool = False
     scenario: str
-    seeds: Annotated[int, Field(ge=1, le=1000)] = 20
+    seeds: Annotated[int, Field(ge=1)] = 20  # (as many as ``benchmarks.check_seeds`` lets it)
     first_seed: Annotated[int, Field(ge=0)] = 0
+    # a grid of robots by runs in place of those seeds, or of the scenario's own grid (both, or
+    # neither: --robot-seeds, --run-seeds)
+    robot_seeds: SeedList | None = None
+    run_seeds: SeedList | None = None
+    rules: Rules | None = None  # the motor budget its robot is held to (--rules); None: its own
     workers: Workers | None = None  # None: all but one core, or half of them to measure CPU
     localizers: list[str] | None = None  # None: all of the scenario's
     controllers: list[str] | None = None
     worst_cases: bool = True  # re-run each combination's worst trial with full telemetry
+    cpu: Cpu | None = None  # its PROS controllers' time measured, or charged (--cpu)
+    cpu_limits: CpuLimits | None = None  # None: the command's own
 
 
 class CalibrateJob(_Message):
@@ -124,9 +150,12 @@ class SweepJob(_Message):
     """A sweep (saved or not); its result is the id of a ``SweepResult``."""
 
     kind: Literal["sweep"]
-    measure_cpu: bool = False
     sweep: Sweep
     workers: Workers | None = None
+    # its PROS programs' time measured or charged, or neither (--cpu), in place of what a saved
+    # run asks (None: as each asks)
+    cpu: Cpu | Literal["off"] | None = None
+    cpu_limits: CpuLimits | None = None  # None: the command's own
 
 
 class RouteJob(_Message):
@@ -208,6 +237,20 @@ class CalibrationFitJob(_Message):
     workers: Workers | None = None
 
 
+class CalibrationHardwareJob(_Message):
+    """Fit a session's hardware tests (``vexsim calibration hardware ROBOT SESSION``): kept in
+    its report/, for the page (``HardwareReport``)."""
+
+    kind: Literal["calibration_hardware"]
+    robot: str
+    session: str
+    field: str | None = None  # the field the distance sweeps ran on
+    room_c: Annotated[float, Field(ge=-20, le=60)] | None = None  # as the heat logs ran
+    tape: bool = False  # fit the session's taped survey (its tape.yaml)
+    profile: str | None = None  # a CPU profile recorded on this computer
+    localization_log: str | None = None  # a log of the team's program, on the brain
+
+
 class CalibrationCheckJob(_Message):
     """The autonomous check (``vexsim calibration check-auton``); its result is the id of an
     ``AutonCheckResult``."""
@@ -239,7 +282,7 @@ StartJob = Annotated[
         BuildJob, DoctorJob, MotorCurvesJob, DriftJob, OdometryJob, MclStatsJob, BenchJob,
         CalibrateJob, SweepJob, RouteJob, CalibrationProgramJob, CalibrationPracticeJob,
         CalibrationUsbJob, CalibrationFitJob, CalibrationCheckJob, CalibrationPlanJob,
-        VscodeJob,
+        CalibrationHardwareJob, VscodeJob,
     ],
     Field(discriminator="kind"),
 ]  # fmt: skip

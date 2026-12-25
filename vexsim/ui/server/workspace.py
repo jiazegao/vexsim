@@ -14,6 +14,7 @@ from vexsim.app.frames import preview_of
 from vexsim.app.launch import (
     LAUNCH_FILE,
     LaunchFileError,
+    change_configurations,
     read_configurations,
     write_configurations,
 )
@@ -24,6 +25,7 @@ from vexsim.ui.protocol import (
     AppInfo,
     Preview,
     PreviewRequest,
+    RenameInRuns,
     RunConfigurations,
     RunProblem,
     SaveConfigurations,
@@ -129,6 +131,21 @@ def add_workspace(app: FastAPI, server: UIServer) -> None:
             write_configurations(root, request.configurations)
         except LaunchFileError as exc:
             return JSONResponse({"detail": str(exc)}, status_code=422)
+        except OSError as exc:
+            return JSONResponse({"detail": f"can't save {LAUNCH_FILE}: {exc}"}, status_code=500)
+        return RunConfigurations(file=LAUNCH_FILE, configurations=read_configurations(root))
+
+    @app.patch("/api/configurations", responses={409: {}})
+    def rename_in_configurations(request: RenameInRuns):
+        root = server.workspace.root
+        changes = []
+        for run in request.runs:
+            words = {"routine": run.routine, "env.FBLIB_AUTON": run.auton}
+            changes.append((run.name, {key: word for key, word in words.items() if word}))
+        try:
+            change_configurations(root, changes)
+        except LaunchFileError as exc:
+            return JSONResponse({"detail": str(exc)}, status_code=409)
         except OSError as exc:
             return JSONResponse({"detail": f"can't save {LAUNCH_FILE}: {exc}"}, status_code=500)
         return RunConfigurations(file=LAUNCH_FILE, configurations=read_configurations(root))

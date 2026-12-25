@@ -6,7 +6,10 @@ import math
 import numpy as np
 import pytest
 
-from vexsim.geometry import Circle, Outline, Polygon, polygon_problem
+from tests.conftest import ROOT
+from vexsim.config import load_robot
+from vexsim.config.field import convex_problem
+from vexsim.geometry import Circle, Outline, Polygon, polygon_problem, signed_area
 
 rect = Polygon.rect
 
@@ -174,6 +177,28 @@ def test_overlap_with_a_convex_polygon():
     assert not shape.overlaps(rect((0, 9), (40, 4)))  # touching its side
     assert shape.overlaps(rect((-9.5, 0), (2, 2)))  # into the round back
     assert not shape.overlaps(rect((-10.01, 0), (2, 2)))
+
+
+def test_an_outline_is_cut_into_convex_parts():
+    """Side by side: each one's corners are the outline's and turn left, and their areas add
+    up to its own."""
+    notched = ROOT / "examples" / "robots" / "1239e_six_bar_cad.yaml"
+    outlines = [
+        [(0, 0), (4, 0), (4, 4), (0, 4)],
+        [(0, 0), (6, 0), (6, 6), (4, 6), (4, 2), (3, 2), (2, 2), (2, 6), (0, 6)],  # a U
+        [(0, 3), (1, 1), (3, 0), (1, -1), (0, -3), (-1, -1), (-3, 0), (-1, 1)],  # a star
+        load_robot(notched).body.shape[0].points_in,
+    ]
+    counts = []
+    for points in outlines:
+        polygon = Polygon.of(points)
+        parts = polygon.convex_parts()
+        assert sum(map(signed_area, parts)) == pytest.approx(signed_area(polygon.points))
+        for part in parts:
+            assert set(part) <= set(polygon.points)
+            assert signed_area(part) > 0 and convex_problem(part) is None
+        counts.append(len(parts))
+    assert counts[:2] == [1, 3] and counts[2] <= 5 and counts[3] < 15
 
 
 def test_parts_that_touch_make_one_piece():

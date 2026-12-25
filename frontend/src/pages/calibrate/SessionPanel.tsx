@@ -6,14 +6,15 @@ import { JobStatus, ProblemBox } from "../../components/JobPanel";
 import type { Step } from "../../components/Steps";
 import { Steps } from "../../components/Steps";
 import { isActive, latest, useJob } from "../../jobs";
-import type { CalibrationProgram, CalibrationSessionState, ProgramPlan, RunProblem, SessionReport, SessionRun, WorkspaceInfo, WorkspaceItem } from "../../protocol";
+import type { CalibrationProgram, CalibrationSessionState, MissingTest, ProgramPlan, RunProblem, RunRecord, SessionReport, SessionRun, WorkspaceInfo, WorkspaceItem } from "../../protocol";
 import { DriveToRoute } from "./DriveToRoute";
+import type { ApplyFit } from "./HardwareTests";
+import { HardwareTests } from "./HardwareTests";
 import { GUIDE, SESSION_STEPS, sessionSteps } from "./steps";
 import { WorkersField } from "./WorkersField";
 
 const PROGRAM = "calibration/vexsim_calibration"; // where the guide puts the program
 const PRACTICE = "calibration/practice";
-const PLAYS = new Set(["drive", "push", "spin"]); // tests that start on a spot: played by odometry
 const REPORT_FILES = ["report.md", "changes.yaml"]; // a fit's, in the session's report/
 
 function pad(n: number): string {
@@ -42,11 +43,12 @@ function problemOf(error: unknown): RunProblem {
  * vexsim), each test's runs, and the fit with its report, to apply to the robot's config. */
 export function SessionPanel(props: {
   workspace: WorkspaceInfo | null;
+  runs: RunRecord[]; // the recorded runs
   robot: string;
   onRobot: (path: string) => void;
   session: string;
   onSession: (path: string) => void;
-  onApplySession: (robot: string, session: string) => void;
+  onApplySession: (config: string, session: string, fit?: ApplyFit) => void;
   onDriveToRoute: (route: string, values: Record<string, number>) => void; // the fitted drive model, into a route
   onQuickFit: (log: string) => void; // a run's log, on the Quick fit tab
   onEdit: (path: string) => void;
@@ -148,6 +150,12 @@ export function SessionPanel(props: {
     setVersion((v) => v + 1);
     onRescan();
   });
+  // how a fit or a USB listener of another session ended says nothing of this one
+  const ended = useRef([fitJob, usbJob]);
+  ended.current = [fitJob, usbJob];
+  useEffect(() => {
+    for (const job of ended.current) if (!isActive(job.job?.state)) job.clear();
+  }, [session]);
   const followProgram = programJob.follow;
   const followPractice = practiceJob.follow;
   const followUsb = usbJob.follow;
@@ -176,7 +184,7 @@ export function SessionPanel(props: {
     if (usbLines > 1) loadSession();
   }, [usbLines, loadSession]);
 
-  const planned = { robot, field: fieldPath, folder: folder.trim(), margin: Number(margin) > 0 ? Number(margin) : 6, workers: workersOf(workers) };
+  const planned = { robot, field: fieldPath, folder: folder.trim(), margin: margin.trim() === "" ? 6 : Number(margin), workers: workersOf(workers) };
   const writeProgram = async () => {
     if (force && !confirming) return setConfirming(true); // (asked first: that main.cpp is lost)
     setConfirming(false);
@@ -308,7 +316,7 @@ export function SessionPanel(props: {
             </label>
             <label className="field narrow-ish" title="Room to keep between each test and the walls and elements">
               <span>Room (in)</span>
-              <input type="number" min={1} max={24} step={0.5} value={margin} onChange={(e) => setMargin(e.target.value)} />
+              <input type="number" min={1} max={24} step={0.5} value={margin} onChange={(e) => setMargin(e.target.value)} placeholder="6" data-testid="program-margin" />
             </label>
             <WorkersField value={workers} onChange={setWorkers} testid="program-workers" />
             <span className="spacer" />
@@ -542,6 +550,18 @@ export function SessionPanel(props: {
             />
           )}
         </section>
+
+        <HardwareTests
+          session={session}
+          robot={robot}
+          field={fieldPath}
+          fieldName={fields.find((f) => f.path === fieldPath)?.name ?? fieldPath}
+          state={state}
+          workspace={props.workspace}
+          runs={props.runs}
+          onApply={props.onApplySession}
+          guide={props.guide}
+        />
       </div>
       <aside className="page-side card">
         <h2>Sessions</h2>
@@ -592,6 +612,11 @@ function ProgramSteps(props: { program: CalibrationProgram }) {
       <pre className="snippet">{`cd ${program.folder}\npros make\npros upload --slot 8`}</pre>
     </div>
   );
+}
+
+/** Tests with no room on the field, each with what's in its way. */
+function leftOut(tests: MissingTest[]): string {
+  return tests.map((m) => `${m.title}${m.blocked_by.length ? ` (in the way: ${m.blocked_by.join(", ")})` : ""}`).join("; ");
 }
 
 /** The session's tests as the program's menu has them: what each takes, where it goes, its map. */
@@ -662,16 +687,22 @@ function PlanView(props: { plan: ProgramPlan; files: string[]; version: number }
       {[...plan.tests, ...optional].some((t) => t.place.length > 0 && !t.map) && <NeedsMatplotlib what="The maps" then="plan and write the program again" />}
       {plan.missing.length > 0 && (
         <div className="problem" role="alert">
-          <strong>Left out, with no room on this field:</strong>{" "}
-          {plan.missing.map((m) => `${m.title}${m.blocked_by.length ? ` (in the way: ${m.blocked_by.join(", ")})` : ""}`).join("; ")}. Check the field's
-          config: an element in the wrong place takes up room it doesn't have.
+          <strong>Left out, with no room on this field:</strong> {leftOut(plan.missing)}. Check the field's config: an element in the wrong place takes up
+          room it doesn't have.
         </div>
+      )}
+      {(plan.optional_missing ?? []).length > 0 && (
+        <p className="muted small" data-testid="plan-optional-missing">
+          An optional test left out, with no room on this field: {leftOut(plan.optional_missing ?? [])}.
+        </p>
       )}
     </div>
   );
 }
 
-/** Each test's runs: how each ended, what it measured, whether the fit uses it; tests not run yet. */
+/** Each test's runs: how each ended, what it measured, whether the fit uses it; tests not run yet.
+ * A test the plan hasn't got (another program's folder is picked, say, or it's one of the menu's
+ * optional ones) goes by the session's own account of it. */
 function RunsTable(props: {
   state: CalibrationSessionState | null;
   plan: ProgramPlan | null;
@@ -683,10 +714,9 @@ function RunsTable(props: {
   const tests = plan?.tests ?? [];
   const runs = state?.runs ?? [];
   if (runs.length === 0 && tests.length === 0) return <p className="muted">No runs yet: collect them above.</p>;
-  // the plan's order, then any test it doesn't have
-  const keys = [...tests.map((t) => t.key), ...runs.map((r) => r.test).filter((k, i, all) => all.indexOf(k) === i && !tests.some((t) => t.key === k))];
-  const title = (key: string) => [...tests, ...(plan?.optional ?? [])].find((t) => t.key === key)?.title ?? key.replace(/_/g, " ");
-  const kind = (key: string) => tests.find((t) => t.key === key)?.kind ?? (key === "device_check" || key.startsWith("imu") || key === "free_spin" ? "on_hand" : "drive");
+  const own = state?.tests ?? [];
+  // the plan's order, then the tests it doesn't have
+  const keys = [...tests.map((t) => t.key), ...own.map((t) => t.key).filter((k) => !tests.some((t) => t.key === k))];
   return (
     <table className="data compact" data-testid="runs-table">
       <thead>
@@ -701,12 +731,15 @@ function RunsTable(props: {
       <tbody>
         {keys.map((key) => {
           const mine = runs.filter((r) => r.test === key);
-          const wanted = tests.find((t) => t.key === key)?.runs ?? mine.length;
+          const test = own.find((t) => t.key === key);
+          const planned = tests.find((t) => t.key === key);
+          const title = planned?.title ?? test?.title ?? key;
+          const wanted = (planned?.runs ?? test?.runs) || mine.length; // (0: as often as it's wanted)
           const good = mine.filter((r) => r.use).length;
           if (mine.length === 0)
             return (
               <tr key={key} className="muted">
-                <td>{title(key)}</td>
+                <td>{title}</td>
                 <td colSpan={4}>not run yet{wanted > 1 ? ` (${wanted} runs)` : ""}</td>
               </tr>
             );
@@ -714,10 +747,14 @@ function RunsTable(props: {
             <tr key={run.file} data-testid="session-run">
               {i === 0 && (
                 <td rowSpan={mine.length}>
-                  {title(key)}
-                  <div className={`small ${good >= wanted ? "muted" : "warning-text"}`}>
-                    {good} of {wanted} used
-                  </div>
+                  {title}
+                  {test?.optional && (
+                    <span className="muted small" title="The session's fit doesn't need it: the hardware tests' does, in step 6">
+                      {" "}
+                      (optional)
+                    </span>
+                  )}
+                  <div className={`small ${good >= wanted ? "muted" : "warning-text"}`}>{good > wanted ? `${good} used` : `${good} of ${wanted} used`}</div>
                 </td>
               )}
               <td className="small">
@@ -735,23 +772,29 @@ function RunsTable(props: {
               <td>
                 <input type="checkbox" checked={run.use} onChange={(e) => props.onUse(run, e.target.checked)} aria-label={`Use ${run.file}`} />
               </td>
-              <td>
-                {PLAYS.has(kind(key)) && state && (
-                  <>
-                    <button type="button" className="ghost small" onClick={() => props.onPlay(`${state.path}/runs/${run.file}`)} title="Play it on the field, from its spot, by odometry">
-                      Play
-                    </button>
-                    <button
-                      type="button"
-                      className="ghost small"
-                      onClick={() => props.onQuickFit(`${state.path}/runs/${run.file}`)}
-                      title="Fit the simulator to this run's log alone, on the Quick fit tab (vexsim calibrate ROBOT SESSION/runs/LOG)"
-                      aria-label={`Quick fit ${run.file}`}
-                      data-testid="session-run-fit"
-                    >
-                      Quick fit
-                    </button>
-                  </>
+              <td className="play-or-fit">
+                {run.plays && state && (
+                  <button
+                    type="button"
+                    className="ghost small"
+                    onClick={() => props.onPlay(`${state.path}/runs/${run.file}`)}
+                    title="Play it on the field, from its spot, by odometry"
+                    data-testid="session-run-play"
+                  >
+                    Play
+                  </button>
+                )}
+                {run.quick_fit && state && (
+                  <button
+                    type="button"
+                    className="ghost small"
+                    onClick={() => props.onQuickFit(`${state.path}/runs/${run.file}`)}
+                    title="Fit the simulator to this run's log alone, on the Quick fit tab (vexsim calibrate ROBOT SESSION/runs/LOG)"
+                    aria-label={`Quick fit ${run.file}`}
+                    data-testid="session-run-fit"
+                  >
+                    Quick fit
+                  </button>
                 )}
               </td>
             </tr>
@@ -883,7 +926,7 @@ function ReportView(props: {
                       <b>{figure(v.after)}</b>
                     </td>
                     <td className="num">{v.uncertainty === null ? "?" : `±${figure(v.uncertainty)}`}</td>
-                    <td className={`small${v.why_not ? " muted" : ""}`}>{v.why_not ? v.why_not.replace(/^not written: /, "not written: ") : "written"}</td>
+                    <td className={`small${v.why_not ? " muted" : ""}`}>{[v.why_not || "written", v.note].filter(Boolean).join("; ")}</td>
                   </tr>
                 ))}
               </tbody>

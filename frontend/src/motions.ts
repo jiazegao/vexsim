@@ -4,7 +4,7 @@
 // (vexsim/runtime/motions.py).
 
 import type { MotionRow, PeriodRow, RunMotions } from "./protocol";
-import { resultText } from "./routerun";
+import { resultText } from "./endings";
 
 const AUTONOMOUS_S = 15; // the autonomous period, where field control doesn't say
 
@@ -51,9 +51,15 @@ export function doubts(row: MotionRow): string[] {
   return notes;
 }
 
+/** How far the robot's outline was from the nearest wall. */
+function fromTheWalls(gap: number, clear: boolean | null | undefined): string {
+  return `${gap.toFixed(2)} in from the nearest wall (${clear ? "clear of" : "touching"} the perimeter)`;
+}
+
 /** A competition period as a line: how long its code took, and for autonomous where the robot
- * was when it counted (the autonomous win point wants it off the perimeter). `over`: the run
- * has ended (a recording), so a period that hadn't was still going when it stopped. */
+ * was when it counted (the autonomous win point wants it off the perimeter; and 15 s in, where
+ * that's another moment), whether it crossed the autonomous line, and what it touched. `over`:
+ * the run has ended (a recording), so a period that hadn't was still going when it stopped. */
 export function periodText(period: PeriodRow, over = false): string {
   const limit = period.limit_s || AUTONOMOUS_S;
   // under field control the period lasts its time: the robot is judged when it is up
@@ -69,8 +75,15 @@ export function periodText(period: PeriodRow, over = false): string {
   }
   if (period.perimeter_gap_in !== null) {
     const timeUp = period.overran || period.cut || waited;
-    text += `; when ${timeUp ? "its time was up" : "it ended"} the robot was ${period.perimeter_gap_in.toFixed(2)} in from the nearest wall (${period.perimeter_clear ? "clear of the perimeter" : "touching the perimeter"})`;
+    text += `; when ${timeUp ? "its time was up" : "it ended"} the robot was ${fromTheWalls(period.perimeter_gap_in, period.perimeter_clear)}`;
   }
+  const early = period.awp_perimeter_gap_in;
+  if (early != null && (period.at_s == null || Math.abs(period.at_s - AUTONOMOUS_S) > 1e-3)) {
+    text += `; ${AUTONOMOUS_S} s in it was ${fromTheWalls(early, period.awp_perimeter_clear)}`;
+  }
+  if (period.at_s == null && !over) return text; // (the rest is of the whole period: while it's going, it could change)
+  if (period.line_crossed != null) text += `; it ${period.line_crossed ? "crossed" : "didn't cross"} the autonomous line`;
+  if (period.contacts?.length) text += `; it touched ${period.contacts.join(", ")}`;
   return text;
 }
 

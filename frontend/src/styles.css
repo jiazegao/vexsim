@@ -187,7 +187,9 @@ button:hover:not(:disabled) {
   background: var(--surface-3);
 }
 
-button:disabled {
+/* (one that can't be pressed now but keeps the keyboard, which a disabled one lets go of) */
+button:disabled,
+button[aria-disabled="true"]:not([role="menuitem"]) {
   opacity: 0.45;
   cursor: default;
 }
@@ -244,6 +246,7 @@ textarea {
 
 .app {
   display: grid;
+  grid-template-columns: minmax(0, 1fr); /* the window's width: open files' tabs scroll in it */
   grid-template-rows: auto auto minmax(0, 1fr);
   height: 100%;
 }
@@ -540,6 +543,24 @@ textarea {
 
 .more-body .env {
   flex: 1 1 100%;
+}
+
+/* What to do about the time the program's code takes: a line of its own, its lists wide enough to
+   read what they say */
+.cpu-fields {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px;
+  flex: 1 1 100%;
+}
+
+.cpu-fields .field:not(.narrow-ish) {
+  flex: 0 1 280px;
+}
+
+.cpu-fields .field.cpu-costs {
+  flex: 1 1 320px;
 }
 
 /* The program's settings (the run bar's Settings): its own form of what it reads from its
@@ -939,6 +960,19 @@ label.keyrow {
   background: linear-gradient(90deg, var(--wheel), var(--series-8));
 }
 
+/* tape on the field's floor (draw.ts, tapeStyle): edged, and dashed down the middle where it's
+   the line a run is judged by */
+.swatch.tape {
+  height: 8px;
+  border: 1.5px solid var(--text-muted);
+  border-width: 1.5px 0;
+  background: #ffffff;
+}
+
+.swatch.tape.divider {
+  background: linear-gradient(90deg, #000000 60%, #ffffff 60%) 0 50% / 7px 1.5px repeat-x #ffffff;
+}
+
 /* what the robot code draws: its own colors, so the key shows a few of its dots */
 .swatch.drawn {
   background: radial-gradient(circle, var(--series-7) 2px, transparent 2.5px) 0 50% / 6px 6px repeat-x;
@@ -1278,6 +1312,18 @@ button.ghost.on {
   place-items: center;
   padding: 16px;
   background: rgba(11, 11, 11, 0.35);
+}
+
+/* a dialog that's on its way (components/later.tsx): one is there in a few milliseconds, so this
+   is drawn only once it has been longer in coming */
+.overlay.waiting {
+  animation: waiting 0s 0.4s both;
+}
+
+@keyframes waiting {
+  from {
+    visibility: hidden;
+  }
 }
 
 .dialog {
@@ -2250,6 +2296,11 @@ button.pagetab,
   min-width: 0;
 }
 
+.design-path {
+  min-width: 0;
+  overflow-wrap: anywhere; /* (a file's path has nowhere else to break) */
+}
+
 .design-unit {
   font-size: 12px;
 }
@@ -2433,6 +2484,20 @@ button.pagetab,
 
 .design-table input.name {
   width: 58px;
+}
+
+/* corners, or points of a path: numbers in a few narrow columns */
+.design-table.points {
+  width: auto;
+}
+
+.design-table.points input.num {
+  width: 62px; /* -20.125, its letters wide */
+}
+
+.design-table.points th:first-child,
+.design-table.points td.muted {
+  padding-right: 12px;
 }
 
 .design-table tr.error td:first-child {
@@ -2755,6 +2820,16 @@ button.pagetab,
   gap: 6px;
 }
 
+/* (what's said of when a log started: a line of its own, under the boxes it's about) */
+.mcl-start-note {
+  flex: 1 1 100%;
+  margin: 0;
+}
+
+.mcl-truth > span.muted {
+  padding-bottom: 7px; /* (level with the box beside it) */
+}
+
 label.check {
   display: inline-flex;
   align-items: center;
@@ -2839,6 +2914,25 @@ fieldset.vary .form-row {
   flex: none;
 }
 
+/* (a saved run's whole name, and whether it replays logs) */
+.runs-choice .choice-list label {
+  white-space: normal;
+}
+
+.runs-choice .choice-list label > span {
+  flex: none;
+}
+
+/* (how a sweep's autonomous periods went: its headings wrap, so that every column is in view) */
+table.data.sweep-periods th {
+  white-space: normal;
+  vertical-align: bottom;
+}
+
+table.data.sweep-periods td {
+  white-space: nowrap;
+}
+
 .choice-list .missing {
   color: var(--text-muted);
 }
@@ -2876,6 +2970,24 @@ table.data td {
 table.data .num {
   text-align: right;
   font-variant-numeric: tabular-nums;
+}
+
+/* (many columns of numbers: their headings wrap, so that they fit, and a number doesn't) */
+table.data.wide th {
+  white-space: normal;
+  vertical-align: bottom;
+}
+
+table.data.wide td.num {
+  white-space: nowrap;
+}
+
+table.data.wide td.num .muted {
+  white-space: normal; /* (words beside one: how many timed out) */
+}
+
+table.data.wide td:first-child {
+  min-width: 150px;
 }
 
 table.data tr.chosen td {
@@ -3110,7 +3222,12 @@ ul.files li {
   padding: 2px 0;
 }
 
-/* the Bench page: how the trials ended, and two benchmarks compared (vexsim bench compare) */
+/* the Bench page: no controller picked has CPU time to count; how the trials ended; and two
+   benchmarks compared (vexsim bench compare) */
+.cpu-fields .cpu-none {
+  flex: 1 1 100%;
+}
+
 .bench-endings ul {
   margin: 4px 0 0;
   padding-left: 18px;
@@ -3291,11 +3408,15 @@ ol.steps {
   color: var(--surface-1);
 }
 
+/* (all of what a step is set to: a line's end cut it off, its exit speed first. A long statement
+   of a routine's still stops somewhere) */
 .step-label {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
   min-width: 0;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .step-end {
@@ -3494,6 +3615,11 @@ ol.steps {
 
 .route-run > p {
   margin: 4px 0;
+}
+
+.route-run td.num,
+.route-run td.account {
+  white-space: nowrap; /* (a pose on one line: in a window too narrow for them, the table scrolls) */
 }
 
 .route-run .table-scroll {
@@ -3996,8 +4122,11 @@ section.console.folded .editor {
     padding: 4px 10px;
   }
 
+  /* The controls keep the room they need, and the run's name what's left beside them: it's cut
+     short, or on a line of its own where that's too little. */
   .timeline-row {
     flex: 1 1 420px;
+    min-width: min-content;
   }
 
   .timeline-row > * {
@@ -4011,7 +4140,22 @@ section.console.folded .editor {
   }
 
   .timeline-row.secondary {
-    flex: 0 1 auto;
+    flex: 1000 1 280px;
+    min-width: 0;
+    max-width: max-content;
+  }
+
+  .timeline-row > .run-name {
+    flex-shrink: 1;
+  }
+
+  .timeline .speed {
+    gap: 0;
+    font-size: 0; /* (its word: the select says 1×, and what of when it's pointed at) */
+  }
+
+  .timeline .speed select {
+    font-size: 14px;
   }
 
   .timeline-row.secondary .muted,
@@ -4656,6 +4800,75 @@ button.step-head:hover .step-title {
   width: 11em;
 }
 
+/* The hardware tests (Calibrate): the taped survey's form, and what each test found */
+.refused {
+  white-space: pre-line;
+}
+
+details.survey .survey-state {
+  font-weight: 400;
+}
+
+.survey-spans {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+fieldset.spans {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin: 0;
+  padding: 4px 10px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  min-width: 0;
+}
+
+fieldset.spans legend {
+  padding: 0 4px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+fieldset.spans .field,
+.field.room {
+  flex: 0 0 auto;
+}
+
+fieldset.spans input,
+.field.room input,
+input.spot {
+  width: 7em;
+}
+
+/* a run's Play and Quick fit, side by side */
+table.data .play-or-fit {
+  white-space: nowrap;
+}
+
+table.hardware-found th[scope="rowgroup"] {
+  min-width: 11em;
+  padding-left: 2.9em; /* a second line under the first's words, not its number */
+  text-indent: -2.9em;
+  color: inherit;
+  font-size: 13px;
+  white-space: normal;
+  vertical-align: top;
+}
+
+table.hardware-found th[scope="rowgroup"] .test-number {
+  display: inline-block;
+  min-width: 2.6em;
+  color: var(--text-secondary);
+  text-indent: 0;
+}
+
+table.hardware-found .found-value {
+  min-width: 9em;
+}
+
 /* A distance sensor's readings besides the field, and each occluder in them (Design view) */
 .design-more {
   margin-top: 4px;
@@ -4698,6 +4911,18 @@ button.step-head:hover .step-title {
 
 .design-override-add select {
   max-width: 190px;
+}
+
+/* a word beside its box (one way an IMU turns, say), kept together */
+.design-values .way {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--text-secondary);
+}
+
+.design-panel .way input.num {
+  width: 78px; /* a scale error has several decimals */
 }
 
 .design-issues {

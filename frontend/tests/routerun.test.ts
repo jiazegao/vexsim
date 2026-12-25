@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { RouteRun, RouteStepEnd } from "../src/protocol";
-import { planText, poseText, resultText, runFileName, runJson, runRows, runSummary } from "../src/routerun";
+import { lastWord, ownAccount, planText, poseText, resultText, runFileName, runJson, runRows, runSummary } from "../src/routerun";
 
 function end(number: number, extra: Partial<RouteStepEnd> = {}): RouteStepEnd {
   return {
@@ -33,6 +33,7 @@ describe("a route's simulated run", () => {
       took: "0.750",
       robot: "1.0, 0.0, 90.0",
       library: "1.5, 0.0, 90.0",
+      account: "",
       plan: "",
       how: "done",
       short: false,
@@ -60,6 +61,27 @@ describe("a route's simulated run", () => {
     const [row] = runRows(run([end(1, { result: "IMPOSSIBLE" })]));
     expect([row.how, row.short]).toEqual(["IMPOSSIBLE: its voltage limit leaves nothing to drive with", true]);
     expect(resultText("SETTLED")).toBe("SETTLED");
+  });
+
+  it("has a word beside a step only where its motion fell short, and says whose it is", () => {
+    // (each arc and path said SETTLED, "How LemLib says its motion ended": it isn't LemLib's)
+    const word = (kind: string, result: string | null, extra: Partial<RouteStepEnd> = {}, library: "lemlib" | "fblib" = "lemlib") => lastWord(end(1, { kind, result, ...extra }), library);
+    for (const result of [null, "SETTLED", "PASSED"]) expect(word("move_arc", result)).toBeNull();
+    for (const result of ["settled", "passed", "early exit"]) expect(word("moveToPoint", result, {}, "fblib")).toBeNull();
+    expect(word("ramsete", "TIMEOUT", { timed_out: true })).toBeNull(); // (it has a mark of its own)
+    expect(word("ramsete", "STALLED")).toEqual({ text: "STALLED", bad: true, from: "vexsim's own motion says it ended" });
+    expect(word("move_arc", "IMPOSSIBLE")!.text).toBe("IMPOSSIBLE: its voltage limit leaves nothing to drive with");
+    expect(word("moveArc", "stopped", {}, "fblib")).toEqual({ text: "stopped", bad: true, from: "FBLib says its motion ended" });
+    expect(word("moveArc", "held", {}, "fblib")).toEqual({ text: "held", bad: false, from: "FBLib says its motion ended" }); // (a word vexsim doesn't know)
+  });
+
+  it("gives what one of vexsim's own motions said of itself, and how far behind it fell where that slowed it", () => {
+    const said = (extra = {}) => end(1, { kind: "move_arc", result: "SETTLED", motion_result: { status: "SETTLED", error_in: 0.312, exit_speed_in_s: 0.151, duration_ms: 1980, max_lag_in: 1.96, ...extra } });
+    expect(ownAccount(end(1))).toBe("");
+    expect(ownAccount(said())).toBe("0.3 in off, 0.2 in/s");
+    expect(ownAccount(said({ exit_speed_in_s: 31.04, max_lag_in: 2.04 }))).toBe("0.3 in off, 31.0 in/s, 2.0 in behind");
+    expect(ownAccount(said({ status: "IMPOSSIBLE", error_in: 0, exit_speed_in_s: 0, duration_ms: 0, max_lag_in: 0 }))).toBe("—"); // it never began
+    expect(runRows(run([end(1), said()])).map((row) => row.account)).toEqual(["", "0.3 in off, 0.2 in/s"]);
   });
 
   it("puts FBLib's own plan of each step beside the run", () => {

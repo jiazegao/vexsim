@@ -39,6 +39,7 @@ if TYPE_CHECKING:
 
 BOUNCE_SPEED_M_S = 0.05  # slower impacts don't bounce (resting contact)
 ITERATIONS = 8
+UNHINDERED_M = in_to_m(0.001)  # a shove that ends this near where it would have, nothing stopped
 
 
 @dataclass(frozen=True)
@@ -96,6 +97,34 @@ class Walls:
                             reach = max(reach, sign * float(place[axis]))
                 nearest = min(nearest, self.half_size[axis] - reach)
         return nearest
+
+    def past(self, robot: Robot, x: float, y: float, heading: float) -> float:
+        """How far (m) past a wall the robot's edge is, with its CG at (x, y); negative inside."""
+        reach, half = robot.footprint_radius, self.half_size
+        past = max(abs(x) + reach - half[0], abs(y) + reach - half[1])
+        if past <= 0.0:
+            return past  # nowhere near one
+        c, s = math.cos(heading), math.sin(heading)
+        rotate = np.array([[c, s], [-s, c]])
+        places = np.abs(np.array([x, y]) + robot.footprint_corners @ rotate)
+        past = float((places - half).max(initial=-math.inf))
+        for arc in robot.footprint_arcs:
+            for angle in (0.0, math.pi / 2, math.pi, -math.pi / 2):
+                if arc.covers(angle - heading):
+                    toward = np.array([math.cos(angle), math.sin(angle)])
+                    place = np.array([x, y]) + np.array(arc.center) @ rotate + arc.radius * toward
+                    past = max(past, float((np.abs(place) - half).max()))
+        return past
+
+    def shove(self, robot: Robot, by: np.ndarray) -> list[WallContact]:
+        """Move the robot ``by`` (m) at once, at the speed it had, or as far as the walls let it."""
+        there, speed = robot.cg_position + by, robot.qdot.copy()
+        robot.cg_position = there.copy()
+        contacts = self.resolve(robot)
+        robot.qdot[:] = speed
+        if math.dist(robot.cg_position, there) < UNHINDERED_M:  # along one it's against, say
+            robot.cg_position, contacts = there, []
+        return contacts
 
     def resolve(self, robot: Robot) -> list[WallContact]:
         """Push the robot's footprint back inside the walls; returns this step's contacts."""

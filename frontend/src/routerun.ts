@@ -2,19 +2,20 @@
 // run` prints), the line that sums it up, and the run as JSON (what `vexsim route run --json`
 // prints), to copy or save.
 
+import { AS_ASKED, GAVE_UP, ownAccount, resultText } from "./endings";
 import type { RouteRun, RouteStepEnd } from "./protocol";
 import type { Library } from "./route";
-import { LIBRARY_TITLE } from "./route";
+import { isOwn, LIBRARY_TITLE } from "./route";
 
-// How a motion's own word says it ended short of what it was asked (FBLib's, and vexsim's own)
-export const GAVE_UP: readonly string[] = ["stopped", "stalled", "timeout", "cancelled", "STALLED", "TIMEOUT", "CANCELLED", "IMPOSSIBLE"];
+export { GAVE_UP, ownAccount, resultText } from "./endings";
 
-// What a motion's own word doesn't say by itself (vexsim/runtime/motions.py's SAYS)
-const SAYS: Record<string, string> = { IMPOSSIBLE: "its voltage limit leaves nothing to drive with" };
-
-/** A motion's own word for how it ended, with what it means where that isn't plain. */
-export function resultText(result: string): string {
-  return SAYS[result] ? `${result}: ${SAYS[result]}` : result;
+/** The word the step list has for how a step's motion ended, and whose it is: none where it
+ * ended as it was asked to, or used up its timeout (which has a mark of its own). An arc or a
+ * smooth path is vexsim's motion, whichever library its route's others are. */
+export function lastWord(step: RouteStepEnd, library: Library): { text: string; bad: boolean; from: string } | null {
+  const { result } = step;
+  if (!result || step.timed_out || AS_ASKED.includes(result.toLowerCase())) return null;
+  return { text: resultText(result), bad: GAVE_UP.includes(result), from: isOwn(step.kind, library) ? "vexsim's own motion says it ended" : `${LIBRARY_TITLE[library]} says its motion ended` };
 }
 
 /** A step of the run, as its row shows it. */
@@ -26,6 +27,7 @@ export interface RunRow {
   took: string;
   robot: string; // where the robot really was: x, y, θ
   library: string; // where its library's odometry put it
+  account: string; // what one of vexsim's own motions says of itself (ownAccount); "" for others
   plan: string; // where the library's own plan ended it (an FBLib routine's); "" without a plan
   how: string; // the library's word for it, "used up its timeout", "done", "didn't end"...
   short: boolean; // it gave up, or the run ended before it did
@@ -58,6 +60,7 @@ export function runRows(run: RouteRun): RunRow[] {
       took: seconds(step.duration_s),
       robot: poseText(step.pose),
       library: poseText(step.lemlib),
+      account: ownAccount(step),
       plan: run.plan ? poseText(planned.get(step.number)) : "",
       how,
       short: step.ended_s === null || !!step.timed_out || GAVE_UP.includes(step.result ?? ""),

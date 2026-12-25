@@ -5,7 +5,8 @@ import type { Values } from "./charts";
 import { join } from "./charts";
 import type { LineSeries, RefLine } from "./components/LineChart";
 import type { PathSeries } from "./components/PathChart";
-import type { Drift, MclStats, MotorCurves, Odometry, WorkspaceItem } from "./protocol";
+import type { Drift, MclStart, MclStats, MotorCurves, Odometry, WorkspaceItem } from "./protocol";
+import { isRunFile, RUNS_DIR } from "./runfiles";
 
 export interface ChartData {
   id: string;
@@ -252,6 +253,35 @@ export function mclDelayRows(stats: MclStats): { name: string; delay: string; ru
     delay: d.ms === null ? NOT_IN_LOGS : d.error_ms === null ? String(d.ms) : `${d.ms} ± ${d.error_ms}`,
     runs: String(d.runs),
   }));
+}
+
+/** One log's used readings against the truth (`--truth`): how many are off the team's map, from
+ * the poses in the log and from where the robot really was. None where it wasn't asked. */
+export function mclTruthRows(stats: MclStats): StatRow[] {
+  const { truth } = stats;
+  if (!truth) return [];
+  const percent = (value: number | null) => (value === null ? NOT_IN_LOGS : value.toFixed(2));
+  return [
+    { key: "off_pct", label: "Off the map from the log's poses, over 3 in (%)", value: percent(truth.off_pct) },
+    { key: "truth_off_pct", label: "Off the map from where the robot really was, over 3 in (%)", value: percent(truth.truth_off_pct) },
+    { key: "counted", label: "Used readings counted, a parked robot's once", value: String(truth.counted) },
+  ];
+}
+
+/** The telemetry of the run whose code wrote `log`, by the name the workspace gives a run's
+ * files; null for a log of the workspace's own. */
+export function runTelemetry(log: string): string | null {
+  const id = isRunFile(log) ? log.slice(RUNS_DIR.length).split("/")[0] : "";
+  return id ? telemetryOf(id) : null;
+}
+
+/** A recorded run's telemetry, by that name. */
+export const telemetryOf = (run: string) => `${RUNS_DIR}${run}/telemetry.csv.gz`;
+
+/** What the page says of when a log's clock started: how it was found, or why it wasn't. */
+export function startNote(found: MclStart): string {
+  if (found.start_s === null) return `Not found: ${found.why ?? "it can't be told"}. Type it, if you know it.`;
+  return `Found: ${found.start_s.toFixed(3)} s, where the pose the log has and the one the code reported in the telemetry are nearest (${(found.apart_in ?? 0).toFixed(2)} in apart, on average).`;
 }
 
 /** The line over the tables: how much was scored. */

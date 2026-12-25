@@ -228,6 +228,19 @@ def test_join_waits_for_the_task_to_end(test_exe):
     assert lines(out) == ["joined 40 state 4"]  # E_TASK_STATE_DELETED
 
 
+def test_priorities_go_up_to_15(test_exe):
+    """PROS's kernel has 16 of them, from 0. A task made with TASK_PRIORITY_MAX (16) gets the
+    highest, and asking for that later trips an assert that never returns."""
+    out, _ = run_host(test_exe, "priority_max")
+    assert "made 15" in lines(out) and "set 15" in lines(out)
+    assert any("stops the whole program on a Brain" in line for line in lines(out))
+
+
+def test_a_priority_raised_for_a_task_that_sleeps_changes_no_ones_turn(test_exe):
+    out, _ = run_host(test_exe, "priority_asleep")
+    assert lines(out) == ["raised", "equal"]
+
+
 def test_suspend_resume_and_remove(test_exe):
     out, _ = run_host(test_exe, "suspend")
     assert lines(out) == ["count 0", "count 10", "count 20", "count 55", "removed 60 state 4"]

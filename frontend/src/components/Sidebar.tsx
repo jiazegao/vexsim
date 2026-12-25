@@ -5,7 +5,7 @@ import { embedded, HOSTS, openInHost } from "../host";
 import type { ItemKind, WorkspaceInfo, WorkspaceItem } from "../protocol";
 import type { Editor } from "../problems";
 import { absolute, EDITORS, editorUrl } from "../problems";
-import { routineKey } from "../routine";
+import { routineKey } from "../tabkey";
 import { exportsRoutes } from "../routines";
 import type { RunForm } from "../runform";
 import { useFolded } from "../sidebar";
@@ -23,6 +23,7 @@ const GROUPS: { kinds: ItemKind[]; title: string; hint: string }[] = [
   { kinds: ["calsession"], title: "Calibration sessions", hint: "Click to open this session on the Calibrate page" },
   { kinds: ["robotlog"], title: "Robot logs", hint: "Click to play this real robot's log on the field, beside the simulator (a log with no path to play opens on the Calibrate page, to fit)" },
   { kinds: ["mcllog"], title: "MCL logs", hint: "Click to play this real robot's log on the field, beside the simulator" },
+  { kinds: ["cpucosts"], title: "Brain CPU costs", hint: "Click to charge the run with them: its code takes the time a run of it was measured at" },
   { kinds: ["scenario"], title: "Benchmark scenarios", hint: "Click to benchmark it" },
   { kinds: ["invalid"], title: "Unreadable configs", hint: "Click to open it and fix the YAML" },
 ];
@@ -58,6 +59,8 @@ function inUse(item: WorkspaceItem, form: RunForm, shownLog: string | null, real
       return item.routine ? false : form.route === item.path; // (a routine: picked as the program's routine)
     case "input":
       return form.input === item.path;
+    case "cpucosts":
+      return form.cpu.mode === "charge" && form.cpu.costs === item.path;
     case "log":
       return shownLog === item.path;
     case "mcllog":

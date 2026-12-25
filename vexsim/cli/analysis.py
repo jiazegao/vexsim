@@ -158,28 +158,39 @@ def cmd_mcl_stats(args: argparse.Namespace) -> int:
     team_map = TeamMap(stack_face=args.stack_face)
     found = stats(logs, team_map=team_map)
     if args.truth is not None or args.mcl_start_s is not None:
-        import numpy as np
-
-        from vexsim.mclstats import used_residuals
+        from vexsim.mcltruth import against_truth, find_start
         from vexsim.runtime.recorder import Log
 
-        if len(logs) != 1 or args.truth is None or args.mcl_start_s is None:
-            print("error: use one simulated log with both --truth and --mcl-start-s")
+        if len(logs) != 1 or args.truth is None:
+            print("error: --truth takes one simulated log (and --mcl-start-s goes with it)")
             return EXIT_INVALID
         try:
             rec = Log.read(args.truth)
-            aligned = np.column_stack(
-                (rec["time_s"] - args.mcl_start_s, rec["x_in"], rec["y_in"], rec["heading_deg"])
-            )
-            comparison = used_residuals(logs[0], team_map, truth=aligned)
         except (ValueError, OSError, IndexError, StopIteration) as exc:
             print(f"error reading telemetry: {exc}")
             return EXIT_INVALID
+        start = args.mcl_start_s
+        try:
+            if start is None:
+                lined = find_start(logs[0], rec)
+                start = lined.seconds
+                print(
+                    f"The log's clock started {start:.3f} s into the telemetry: there the pose the "
+                    f"log has is {lined.apart_in:.2f} in from the one the code reported, on average"
+                )
+            comparison = against_truth(logs[0], rec, start, team_map)
+        except ValueError as exc:
+            hint = (
+                "" if args.mcl_start_s is not None else ": --mcl-start-s gives it, if you know it"
+            )
+            print(f"error: {exc}{hint}")
+            return EXIT_INVALID
         found["truth"] = comparison
-        print(
-            f"Used rays off map (%) from estimate {comparison['off_pct']}, "
-            f"from truth {comparison['truth_off_pct']}"
+        off, really = (
+            "-" if v is None else f"{v:.2f}"
+            for v in (comparison["off_pct"], comparison["truth_off_pct"])
         )
+        print(f"Used rays off map (%) from estimate {off}, from truth {really}")
     pooled = found["pooled"]
     print(f"{found['logs']} log(s), {pooled['updates']} updates over {pooled['seconds']} s, "
           f"{pooled['readings']} readings (-: not in the logs)")  # fmt: skip
@@ -239,7 +250,9 @@ def add_analysis(sub) -> None:
                    help="the wall stacks' face in the map (68.0 for logs 99-110)")  # fmt: skip
     p.add_argument("--json", help="also write the numbers to this JSON file")
     p.add_argument("--truth", help="simulator telemetry CSV for one simulated MCL log")
-    p.add_argument("--mcl-start-s", type=float, help="telemetry time at MCL clock zero (s)")
+    p.add_argument("--mcl-start-s", type=float,
+                   help="telemetry time at MCL clock zero (s; left out: found by lining up the "
+                   "pose the robot's code had in each)")  # fmt: skip
     p.set_defaults(func=cmd_mcl_stats)
 
     p = sub.add_parser(

@@ -63,6 +63,7 @@ VERSION = 1
 FOLDER = "routes"  # a project's routes are in <project>/routes/*.yaml
 AUTONOMOUS_S = 15.0  # a match's autonomous period, which a route's time is measured against
 PATH_MS = 20  # how often a route's run notes where the robot is
+LAG_IN = 2.0  # how far behind its plan a motion of vexsim's is once the plan slows (Drive::maxLead)
 
 
 class Code(str):
@@ -809,7 +810,7 @@ def check_route(route: Route, path: str | os.PathLike[str]) -> CheckedRoute:
                 "the motion before it isn't async, so it has ended: wait_until goes on at once",
             )
     if checked.robot is not None:
-        from vexsim.app.runspec import WALLS, start_blocked
+        from vexsim.physics.starts import WALLS, start_blocked
 
         for where in start_blocked(checked.robot, checked.field, route.start_pose()):
             message = (
@@ -1459,6 +1460,21 @@ def endpoints(route: Route, record, period_s: float | None = None) -> dict:
     }
 
 
+def own_account(row: dict) -> str:
+    """What a step's motion said of itself as it ended (a row of ``endpoints``), if it's one of
+    vexsim's own: how far its odometry left it from its target, how fast it still moved, and how
+    far it fell behind its plan where that slowed it (``LAG_IN``). "" for another step's, "-" for
+    a motion that never began."""
+    said = row.get("motion_result")
+    if said is None:
+        return ""
+    if said["duration_ms"] == 0:
+        return "-"
+    lag = said["max_lag_in"]
+    behind = f", {lag:.1f} in behind" if lag >= LAG_IN else ""
+    return f"{said['error_in']:.1f} in off, {said['exit_speed_in_s']:.1f} in/s{behind}"
+
+
 def step_target(step: Step):
     """What a step aims for (runtime/motions.py's ``Target``): a motion's point, heading or
     pose, a path's last point; nothing for a pause, one of the team's functions, an arc of
@@ -1543,7 +1559,10 @@ def step_rows(route: Route, record, started_s: float = 0.0) -> list[dict]:
                     motion.end = {"SETTLED": motions.SETTLED, "PASSED": motions.PASSED}.get(
                         motion.result, motions.GAVE_UP
                     )
-        rows.append({**motion.row(), "label": label(step)})
+        row = {**motion.row(), "label": label(step)}
+        if seen.motion_result:  # (one of vexsim's own motions: its own account, as run_route's)
+            row["motion_result"] = dataclasses.asdict(seen.motion_result)
+        rows.append(row)
     return rows
 
 

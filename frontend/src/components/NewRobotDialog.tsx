@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { api } from "../api";
+import { useDialogFocus } from "../dialogfocus";
 import { DRIVE_PRESETS, newRobotPath, robotFolder } from "../design";
 import type { WorkspaceItem } from "../protocol";
 
@@ -18,8 +19,7 @@ export function NewRobotDialog(props: {
   const path = edited ?? newRobotPath(robotFolder(props.robots.map((r) => r.path)), name, props.taken);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const first = useRef<HTMLInputElement>(null);
-  useEffect(() => first.current?.select(), []);
+  const first = useDialogFocus<HTMLInputElement>();
 
   const create = async () => {
     setBusy(true);

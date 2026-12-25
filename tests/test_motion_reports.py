@@ -173,6 +173,47 @@ def test_resting_flush_reads_touching_and_a_hair_away_clear():
     assert "touching the perimeter" in period_line(period)
 
 
+def test_the_periods_line_has_the_15_s_check_the_line_crossed_and_what_it_touched():
+    """``vexsim run --headless`` and the app's Motions tab left these to the JSON."""
+    from types import SimpleNamespace
+
+    from vexsim.config.field import FieldConfig
+
+    elements = [
+        {"type": "autonomous_line", "pos_in": (10, 0)},
+        {"type": "obstacle", "name": "red goal", "shape": "rect", "pos_in": (18, 0),
+         "size_in": (2, 30)},
+    ]  # fmt: skip
+
+    def drive(volts):
+        def autonomous(bot):
+            bot.chassis.tank(volts, volts)
+            for _ in range(100):
+                yield
+            bot.chassis.stop()
+
+        program = SimpleNamespace(autonomous=autonomous)
+        field = FieldConfig(elements=elements)
+        sim = Simulation(load_robot(ROBOT), program=program, field=field, echo=None)
+        sim.start("autonomous")
+        assert sim.run_until_finished(6)
+        return sim
+
+    sim = drive(100)
+    line = period_line(sim.motions.autonomous.row())
+    assert line.endswith("; it crossed the autonomous line; it touched red goal")
+    assert "15 s in" not in line  # (it ended before; nobody watched it that long)
+    sim.motions.observe_awp(30)
+    gap = sim.motions.autonomous.awp_gap_in
+    expected = f"; 15 s in it was {gap:.2f} in from the nearest wall (clear of the perimeter); it"
+    assert expected in period_line(sim.motions.autonomous.row())
+    still = period_line(drive(0).motions.autonomous.row())
+    assert still.endswith("; it didn't cross the autonomous line")
+    # judged at 15 s already: said once
+    row = {**sim.motions.autonomous.row(), "at_s": 15.0}
+    assert "15 s in" not in period_line(row)
+
+
 def test_a_routine_that_runs_past_its_time_is_measured_when_the_time_is_up():
     """Without field control a routine may run past 15 s: where the robot was at 15 s is
     what the period's end counts, not where it stopped later."""

@@ -1,12 +1,17 @@
 import { describe, expect, it } from "vitest";
 import type { ScenarioChoices } from "../src/protocol";
 import type { Written } from "../src/scenariodesign";
+import { readSeeds } from "../src/seeds";
 import {
   addLocalizerEdits,
   addParamEdits,
+  awpChoice,
+  capChoice,
+  capEdits,
   cleared,
   controllerNameProblem,
   factoryProblem,
+  gridText,
   kindChoice,
   kindEdits,
   listed,
@@ -19,11 +24,14 @@ import {
   optionNameProblem,
   optionValue,
   place,
+  placementProblem,
   pointsOf,
   removeControllerEdits,
   removeLocalizerEdits,
   removeOptionEdits,
   removeParamEdits,
+  seedEdits,
+  seedsText,
   startEdits,
   startOf,
   taskTypeEdits,
@@ -259,5 +267,64 @@ describe("controllers and their options", () => {
     const two = { name: "r", options: { b: 2, zeta: 0.7 } };
     expect(removeOptionEdits(0, two, "zeta")).toEqual([{ location: "controllers[0].options.zeta", op: "remove" }]);
     expect(removeOptionEdits(0, two, "lead_s")).toEqual([]);
+  });
+});
+
+describe("the 15 s check, the voltage cap and the seeds", () => {
+  const set = (location: string, value: unknown) => ({ location, op: "set", value });
+  const remove = (location: string) => ({ location, op: "remove" });
+
+  it("checks 15 s in as it says, or by the time limit", () => {
+    expect(awpChoice({}, 15)).toEqual({ choice: "", on: true });
+    expect(awpChoice({ time_limit_s: 14.9 }, 15)).toEqual({ choice: "", on: false });
+    expect(awpChoice({ time_limit_s: 6, check_awp: true }, 15)).toEqual({ choice: "true", on: true });
+    expect(awpChoice({ check_awp: false }, 15)).toEqual({ choice: "false", on: false });
+  });
+
+  it("assumes one voltage cap, both, or neither, and shows what it can't offer as it is", () => {
+    expect([{}, { assume: null }, { assume: {} }, { assume: { voltage_cap: [] } }].map(capChoice)).toEqual(["", "", "", ""]);
+    const caps = (...voltage_cap: string[]) => ({ assume: { voltage_cap } });
+    expect([caps("none"), caps("rated"), caps("rated", "none"), caps("half"), { assume: [1] }].map(capChoice)).toEqual(["none", "rated", "both", "other", "other"]);
+    expect(capEdits({}, "both")).toEqual([set("assume.voltage_cap", ["none", "rated"])]);
+    expect(capEdits(caps("none"), "rated")).toEqual([set("assume.voltage_cap", ["rated"])]);
+    expect(capEdits(caps("rated", "none"), "both")).toEqual([]); // both already, in its own order
+    expect(capEdits(caps("none"), "")).toEqual([remove("assume")]); // nothing left in it
+    expect(capEdits({ assume: { voltage_cap: ["none"], more: 1 } }, "")).toEqual([remove("assume.voltage_cap")]);
+  });
+
+  it("reads seeds as ranges and numbers, and shows them so", () => {
+    expect(readSeeds("0-3", "Seeds")).toEqual([0, 1, 2, 3]);
+    expect(readSeeds("0, 1 2,10 - 12", "Seeds")).toEqual([0, 1, 2, 10, 11, 12]);
+    expect(() => readSeeds("1, two", "Seeds")).toThrow('Seeds are whole numbers, like 0-9 or 0, 1, 2: "two" isn\'t.');
+    expect(() => readSeeds("-1", "Seeds")).toThrow('"-1" isn\'t.');
+    expect(() => readSeeds("5-3", "Seeds")).toThrow("Seeds: 5-3 goes from high to low.");
+    expect(() => readSeeds("0-4, 3", "Seeds")).toThrow("Seeds: 3 is there twice.");
+    expect(() => readSeeds("0-999999999", "Seeds")).toThrow("Seeds: that's more than 1000.");
+    expect(readSeeds("0-999", "Seeds")).toHaveLength(1000);
+    expect(seedsText([0, 1, 2, 3])).toBe("0-3");
+    expect(seedsText([0, 1, 5, 10, 11, 12, 4])).toBe("0, 1, 5, 10-12, 4");
+    expect(seedsText(undefined)).toBe("");
+    expect(seedsText("0-9")).toBe("0-9"); // (written as a word: as it is)
+  });
+
+  it("gives a grid both its robots and its runs, or neither", () => {
+    expect(seedEdits({}, "robot_seeds", "0-2")).toEqual([set("robot_seeds", [0, 1, 2]), set("run_seeds", [0])]);
+    expect(seedEdits({}, "run_seeds", "7")).toEqual([set("run_seeds", [7]), set("robot_seeds", [0])]);
+    const grid = { robot_seeds: [0, 1, 2], run_seeds: [10, 11] };
+    expect(seedEdits(grid, "run_seeds", "10-13")).toEqual([set("run_seeds", [10, 11, 12, 13])]);
+    expect(seedEdits(grid, "robot_seeds", "")).toEqual([remove("robot_seeds"), remove("run_seeds")]);
+    expect(seedEdits({}, "robot_seeds", " ")).toEqual([]);
+    expect(gridText(grid)).toBe("3 robots × 2 runs: 6 trials of each combination");
+    expect(gridText({ robot_seeds: [1], run_seeds: [1] })).toBe("1 robot × 1 run: 1 trial of each combination");
+    expect(gridText({ robot_seeds: [1] })).toBeNull();
+  });
+
+  it("varies places one way or the other: a spread, or bounded offsets", () => {
+    expect(placementProblem({}, "field_xy_in", 1)).toBeNull();
+    const offsets = { randomize: { element_offset_in: 1, piece_offset_in: 0 } };
+    expect(placementProblem(offsets, "field_xy_in", 0.5)).toBe("Places vary by an offset as it is: clear Elements and Pieces first, to give a spread.");
+    expect(placementProblem(offsets, "field_xy_in", 0)).toBeNull();
+    expect(placementProblem(offsets, "piece_offset_in", 2)).toBeNull();
+    expect(placementProblem({ randomize: { field_xy_in: 0.5 } }, "element_offset_in", 1)).toBe("Places vary by Spread as it is: clear that first, to give an offset.");
   });
 });

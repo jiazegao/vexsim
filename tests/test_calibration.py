@@ -15,7 +15,16 @@ from tests.conftest import EXAMPLE_ROBOT, ROOT
 from vexsim.algorithms.localization.base import Pose
 from vexsim.bridge.program import CppProgram
 from vexsim.calibration.cpp import generate
-from vexsim.calibration.fit import battery_resistance, compare, fit
+from vexsim.calibration.fit import (
+    BODY,
+    MASS,
+    battery_resistance,
+    compare,
+    current_value,
+    fit,
+    fit_logs,
+    with_values,
+)
 from vexsim.calibration.log import BEGIN, END, RobotLog, columns_for
 from vexsim.calibration.replay import replay
 from vexsim.calibration.routine import (
@@ -183,6 +192,37 @@ def test_fitted_model_reproduces_a_run_it_never_saw(fitted):
     assert heading < 3.0  # degrees of total turn
     assert vertical < 10.0 and horizontal < 10.0  # degrees of tracking wheel rotation (~0.2 in)
     assert abs(default[0] - real[0]) > 3 * heading  # the defaults were clearly off
+
+
+def test_the_fit_finds_the_readings_ages_as_it_goes(fitted):
+    """How old the readings were, and what the robot is like, are found together. Judged by
+    turns, each held the other back: this fit took twelve steps and 59 replays."""
+    assert fitted.iterations <= 6 and fitted.replays <= 26
+
+
+BALANCED = (BODY[0], BODY[1], BODY[3])  # how far ahead and to the left, and the inertia
+
+
+def test_a_fit_finds_where_a_robot_balances_and_how_hard_it_is_to_turn():
+    """Tipping a robot tells its balance point to half an inch or so, and nothing measures its
+    inertia. The way it drives tells both."""
+    inertia = 1.15 * CONFIG.body.yaw_inertia_kgm2()
+    real = with_values(CONFIG, {BODY[0]: 0.5, BODY[1]: -0.3, BODY[3]: inertia})
+    log = run_routine(real, SHORT, overrides=TRUTH, noise="ideal")
+    config = with_values(CONFIG, TRUTH)  # (the wheels' friction known already, for speed)
+    found = fit_logs(config, [log], [], body=BALANCED)
+    assert found.after[BODY[0]] == pytest.approx(0.5, abs=0.03)
+    assert found.after[BODY[1]] == pytest.approx(-0.3, abs=0.03)
+    assert found.after[BODY[3]] == pytest.approx(inertia, rel=0.01)
+    assert found.before == {k: current_value(CONFIG, k) for k in BALANCED}
+    # A robot weighed 5% wrong is found to balance elsewhere: how far off the weight may be, given,
+    # counts in how certain the values are
+    light = with_values(config, {MASS: 0.95 * CONFIG.body.mass_kg})
+    alone = fit_logs(light, [log], [], body=BALANCED, max_iterations=4)
+    fair = fit_logs(light, [log], [], body=BALANCED, max_iterations=4, doubts={MASS: 1.05})
+    assert fair.after == alone.after
+    for key in BALANCED:
+        assert fair.uncertainty[key] > 1.2 * alone.uncertainty[key]
 
 
 def test_fit_rejects_unknown_parameters(real_log):

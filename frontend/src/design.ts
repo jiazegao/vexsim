@@ -84,11 +84,14 @@ export function snapTo(value: number, step: number): number {
 }
 
 /** The edits that make the shape `parts`, part by part: `index` changed to `part` (null:
- * removed), or `part` added when `index` is null. A footprint robot becomes a shape robot:
- * its rectangle is the first part. */
+ * removed), or `part` added when `index` is null. A footprint robot becomes a shape robot, its
+ * rectangle the first part, unless all that changed is the rectangle's size. */
 export function partEdits(robot: RobotConfig, index: number | null, part: ShapePart | null): ConfigEdit[] {
   const body = robot.body;
   if (isFootprint(body)) {
+    if (index === 0 && part?.type === "rect" && !part.heading_deg && (part.pos_in ?? [0, 0]).every((c) => c === 0)) {
+      return [{ location: "body.footprint_in", op: "set", value: [tidy(part.size_in[0]), tidy(part.size_in[1])] }]; // (still one, of another size)
+    }
     const parts = shapeOf(body).map((p) => ({ ...p }));
     if (index === null && part) parts.push(part);
     else if (index !== null && part) parts[index] = part;
@@ -503,6 +506,35 @@ export function overrideValue(param: Pick<OverrideParam, "key" | "choices">, tex
 /** An override's default as the form shows it: "none" for no limit. */
 export function overrideDefault(param: Pick<OverrideParam, "default">): string {
   return param.default === null ? "none (no limit)" : typeof param.default === "number" ? shown(param.default) : param.default;
+}
+
+/** A motor still on the robot with nothing plugged into it (`unplugged_motors`). */
+export type UnpluggedMotor = NonNullable<RobotConfig["unplugged_motors"]>[number];
+
+/** The motors' power together, and the drive's share of it, as the motor rules count them: each
+ * by its rating, the unplugged ones too (config/robot.py's `total_w` and `drive_w`). */
+export function motorPower(robot: RobotConfig): { total: number; drive: number } {
+  const watts = (set: { motors: number[]; cartridge: string; motors_5_5w?: number[] }) =>
+    set.motors.reduce((sum, port) => sum + (set.cartridge === "5.5w" || (set.motors_5_5w ?? []).some((small) => Math.abs(small) === Math.abs(port)) ? 5.5 : 11), 0);
+  const all = (list: number[]) => list.reduce((sum, w) => sum + w, 0);
+  const unplugged = robot.unplugged_motors ?? [];
+  const drive = all(Object.values(robot.drivetrain.gearing).map(watts)) + all(unplugged.filter((m) => m.drive).map((m) => m.power_w));
+  return { drive, total: drive + all(Object.values(robot.mechanisms ?? {}).map(watts)) + all(unplugged.filter((m) => !m.drive).map((m) => m.power_w)) };
+}
+
+/** Taking an unplugged motor off: the list with the last one. */
+export function removeUnpluggedEdits(robot: RobotConfig, index: number): ConfigEdit[] {
+  const count = robot.unplugged_motors?.length ?? 0;
+  if (index >= count) return [];
+  return [{ location: count === 1 ? "unplugged_motors" : `unplugged_motors[${index}]`, op: "remove" }];
+}
+
+/** What an IMU's blank scale boxes stand for, as they show it: `both`, its error over a full
+ * turn, is each run's own at random, but "not used" once each way has its own; `way`, one
+ * way's, is the full turn's. */
+export function scaleBlanks(imu: { scale_error?: number | null; scale_error_cw?: number | null; scale_error_ccw?: number | null }): { both: string; way: string } {
+  const each = imu.scale_error_cw != null && imu.scale_error_ccw != null;
+  return { both: each ? "not used" : "random", way: imu.scale_error == null ? "random" : shown(imu.scale_error) };
 }
 
 /** Motor ports as typed: "1, 2, -3" (negative: reversed). Null if they don't read. */

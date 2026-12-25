@@ -36,6 +36,9 @@ SETTLED, PASSED, GAVE_UP = "settled", "passed", "gave up"  # how the code says a
 ENDS = (SETTLED, PASSED, GAVE_UP)  # as vexsim::MotionEnd numbers them
 # What the word a motion of vexsim's own ends with means, where the word alone doesn't say
 SAYS = {"IMPOSSIBLE": "its voltage limit leaves nothing to drive with"}
+# The words (whatever their capitals) that say a motion ended as it was asked to, on its target or
+# past it where it's told to pass: a list of a route's steps gives the others alone
+AS_ASKED = ("settled", "passed", "early exit")
 MOVING_IN_S = 2.0  # a robot "settled" faster than this, or turning faster than
 MOVING_DEG_S = 10.0  # this, is still moving
 SPEED_WINDOW_MS = 30  # speeds are the travel over this long, as motion libraries measure them
@@ -332,9 +335,8 @@ class MotionLog:
             seconds = (now - past[0]) / 1e6
             speed = m_to_in(math.hypot(x - past[1], y - past[2])) / seconds
             yaw = abs(math.degrees(heading - past[3])) / seconds
-        estimate = sim.estimated_pose if sim.localizer_ready or sim.reported_pose else None
         return Moment(
-            sim.world.time, Pose.from_si((x, y, heading)), estimate, speed, yaw,
+            sim.world.time, Pose.from_si((x, y, heading)), sim.estimate, speed, yaw,
             perimeter_gap_in(sim) if gap else None,
         )  # fmt: skip
 
@@ -647,7 +649,9 @@ def motion_lines(rows: list[dict[str, Any]]) -> list[str]:
 
 
 def period_line(row: dict[str, Any]) -> str:
-    """An autonomous period's row (``Period.row``) as a line."""
+    """An autonomous period's row (``Period.row``) as a line: how long it took, how far the
+    robot was from the walls when it counted (and 15 s in, for the autonomous win point, where
+    that's another moment), whether it crossed the autonomous line, and what it touched."""
     limit = row["limit_s"] or AUTONOMOUS_S
     at = row.get("at_s")
     # under field control the period lasts its time: the robot is judged when it is up
@@ -666,6 +670,19 @@ def period_line(row: dict[str, Any]) -> str:
     if gap is not None:
         time_up = row["overran"] or row["cut"] or waited
         when = "when its time was up" if time_up else "when it ended"
-        state = "clear of the perimeter" if row["perimeter_clear"] else "touching the perimeter"
-        text += f"; {when} the robot was {gap:.2f} in from the nearest wall ({state})"
+        text += f"; {when} the robot was {_from_the_walls(gap, row['perimeter_clear'])}"
+    early = row.get("awp_perimeter_gap_in")
+    if early is not None and (at is None or abs(at - AUTONOMOUS_S) > 1e-3):
+        where = _from_the_walls(early, row["awp_perimeter_clear"])
+        text += f"; {AUTONOMOUS_S:g} s in it was {where}"
+    if row.get("line_crossed") is not None:
+        text += "; it " + ("crossed" if row["line_crossed"] else "didn't cross")
+        text += " the autonomous line"
+    if row.get("contacts"):
+        text += "; it touched " + ", ".join(row["contacts"])
     return text
+
+
+def _from_the_walls(gap: float, clear: bool) -> str:
+    state = "clear of" if clear else "touching"
+    return f"{gap:.2f} in from the nearest wall ({state} the perimeter)"

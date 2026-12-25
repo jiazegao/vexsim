@@ -5,6 +5,7 @@
 
 import { shown } from "./design";
 import type { ConfigEdit, Scenario, ScenarioChoices } from "./protocol";
+import { readSeeds, seedRanges } from "./seeds";
 
 export type Written = Record<string, unknown>;
 export type Task = Scenario["task"];
@@ -91,6 +92,77 @@ export function typedRange(text: string, what: string, fraction = false): [numbe
 function tenth(value: number): number {
   const tidy = Math.round(value * 10) / 10;
   return tidy === 0 ? 0 : tidy;
+}
+
+// --- the 15 s check, the voltage cap and the seeds ---------------------------------------------
+
+export const AWP_S = 15; // seconds into autonomous: when the game checks its win point
+
+/** Whether trials are watched to 15 s and checked there, as the form has it: "" where it's by
+ * the time limit (`check_awp` left out), and what that comes to (`limit`: the model's own). */
+export function awpChoice(written: Written, limit: unknown): { choice: "" | "true" | "false"; on: boolean } {
+  const said = written.check_awp;
+  if (typeof said === "boolean") return { choice: said ? "true" : "false", on: said };
+  return { choice: "", on: (numberOf(written.time_limit_s) ?? numberOf(limit) ?? AWP_S) >= AWP_S };
+}
+
+/** The voltage caps the scenario compares, as the form's list has them: none said, one, both,
+ * or something else as it's written (`other`). */
+export type CapChoice = "" | "none" | "rated" | "both" | "other";
+
+export function capChoice(written: Written): CapChoice {
+  const assume = written.assume;
+  if (assume === undefined || assume === null) return "";
+  const caps = mapOf(assume)?.voltage_cap;
+  if (mapOf(assume) && caps === undefined) return "";
+  const list = listOf(caps);
+  if (!list) return "other";
+  if (!list.length) return "";
+  if (list.length === 1 && (list[0] === "none" || list[0] === "rated")) return list[0];
+  return list.length === 2 && list.includes("none") && list.includes("rated") ? "both" : "other";
+}
+
+/** The edits that assume `choice` of the voltage cap (none said: what was assumed taken out). */
+export function capEdits(written: Written, choice: CapChoice): ConfigEdit[] {
+  const assume = mapOf(written.assume);
+  if (choice === capChoice(written) || choice === "other") return [];
+  if (choice !== "") return [set("assume.voltage_cap", choice === "both" ? ["none", "rated"] : [choice])];
+  return [remove(assume && Object.keys(assume).length > 1 ? "assume.voltage_cap" : "assume")];
+}
+
+/** Seeds as their box shows them: three or more in a row as a range ("0-9, 20"). Anything else
+ * written there, as it is. */
+export function seedsText(value: unknown): string {
+  const seeds = listOf(value);
+  if (!seeds?.every((seed) => Number.isInteger(seed))) return valueText(value);
+  return seedRanges(seeds as number[]);
+}
+
+/** The edits for a list of seeds typed (`key`; blank: none). A grid has robots and runs both, or
+ * neither: a first list of one brings the other in at seed 0, and one taken out takes both. */
+export function seedEdits(written: Written, key: "robot_seeds" | "run_seeds", text: string): ConfigEdit[] {
+  const other = key === "robot_seeds" ? "run_seeds" : "robot_seeds";
+  if (!text.trim()) return [...cleared(written, key, key), ...cleared(written, other, other)];
+  const seeds = readSeeds(text, key === "robot_seeds" ? "The robots' seeds" : "The runs' seeds");
+  const edits = [set(key, seeds)];
+  return written[other] == null ? [...edits, set(other, [0])] : edits;
+}
+
+/** What a grid of seeds comes to, in words, or null without one. */
+export function gridText(written: Written): string | null {
+  const [robots, runs] = [listOf(written.robot_seeds)?.length, listOf(written.run_seeds)?.length];
+  if (!robots || !runs) return null;
+  const many = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`;
+  return `${many(robots, "robot")} × ${many(runs, "run")}: ${many(robots * runs, "trial")} of each combination`;
+}
+
+/** Things' places vary in one of two ways, by a spread or by bounded offsets, never both: why
+ * `key` can't be set to `value` as the scenario is written, or null. */
+export function placementProblem(written: Written, key: "field_xy_in" | "element_offset_in" | "piece_offset_in", value: number): string | null {
+  const randomize = mapOf(written.randomize) ?? {};
+  if (key !== "field_xy_in") return numberOf(randomize.field_xy_in) ? "Places vary by Spread as it is: clear that first, to give an offset." : null;
+  const offsets = [["element_offset_in", "Elements"], ["piece_offset_in", "Pieces"]].filter(([k]) => randomize[k] != null).map(([, label]) => label);
+  return value > 0 && offsets.length ? `Places vary by an offset as it is: clear ${listed(offsets)} first, to give a spread.` : null;
 }
 
 // --- the start and the task ------------------------------------------------------------------

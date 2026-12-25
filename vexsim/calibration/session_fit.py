@@ -17,10 +17,13 @@ the ones before found (``vexsim calibrate ROBOT.yaml SESSION``):
                   motors drag, so wheels creep a little: a plain ratio would be off by that)
   tracking wheels where each is, by its travel per turn: from the distance sweeps, which say
                   what point the robot turned about, or against the slow spin's replay
-  drive           the wheels' friction and rolling resistance, from every driving run at once
-                  but one, held out to check the result; the battery's resistance
-  again           the push, the tracking wheels and the drive, with the friction found: how
-                  much the wheels creep depends on it
+  drive           the wheels' friction and rolling resistance, and what nobody can measure of
+                  the robot's body (where it balances, how hard it is to turn), from every
+                  driving run at once but one, held out to check the result; the battery's
+                  resistance
+  again           the push, the tracking wheels and the drive, with what was found: how much the
+                  wheels creep depends on their friction, and what point the robot turns about
+                  on where it balances
   distance        the sensors' noise, range, misses at glancing angles and confidence, from
                   the sweeps, against what each should have read from where it was
   drive model     kS, kV, kA and kT for vexsim's own motions, from the driving runs
@@ -42,6 +45,9 @@ import numpy as np
 from vexsim.calibration import feedforward, sweep_fit
 from vexsim.calibration import fit as fit_module
 from vexsim.calibration.fit import (
+    BODY,
+    MASS,
+    SIGNED,
     FitResult,
     channels,
     compare,
@@ -49,6 +55,7 @@ from vexsim.calibration.fit import (
     default_parameters,
     fit_logs,
     rms_by_group,
+    with_values,
 )
 from vexsim.calibration.log import RobotLog, standard_errors
 from vexsim.calibration.plan import BALANCE_IN, balanced
@@ -90,12 +97,18 @@ TOLERANCE = {  # how well a value must be known to count as pinned down, as a fr
     "sensor.distance.short_noise_mm": 0.25,
     "sensor.distance.confidence_per_m": 0.15,
     "sensor.distance.confidence_per_deg": 0.15,
-    "wheel": 0.05,  # each wheel parameter
+    "wheel": 0.05,  # each wheel parameter, but these two
+    "wheel.omni.lateral_velocity_m_s": 0.25,
+    "wheel.mecanum.roller_velocity_m_s": 0.25,
+    "body.inertia_kgm2": 0.05,
     "diameter_in": 0.005,
 }
 TOLERANCE_OF = {  # in the value's units
     "scale_error": 0.0005,
     "pos_in": 0.15,  # (odometry is never further off than twice this)
+    "body.cg_in[0]": 0.15,
+    "body.cg_in[1]": 0.15,
+    "body.cg_in[2]": 0.0,  # (the logs only check it, however well they say: ``HEIGHT_IN``)
     "motor.voltage_cap": 0.02,
     "sensor.distance.max_range_mm": 100.0,
     "sensor.distance.glancing_miss": 0.1,
@@ -111,6 +124,16 @@ UNEVEN = 0.003  # how unevenly coasting drive wheels creep along a push (a track
 ALONG_DEG = 10.0  # beams this close to the push's way tell a sensor's scale by it
 AIM_DEG = 1.4  # how far off that a beam may be: its mount a degree, the push another
 LANE_TELLS = 0.005  # a push that knows the sensors' scale less well than this tells nothing
+# How slowly a roller may slide before it grips less, by the kind of wheel: it says how near a robot
+# turns to the axle with more weight on it. vexsim's value is an estimate, maybe this factor off
+CREEP = {"omni": "lateral_velocity_m_s", "mecanum": "roller_velocity_m_s"}
+CREEP_FACTOR = 2.0
+MASS_FACTOR = 1.02  # how well a bathroom scale tells the robot's weight
+HEIGHT_IN = 0.4  # and tipping it, how high it balances: about as well as the logs do
+SIDE_IN = 1.0  # further to the side than this, it isn't only the balance point: something drags
+FINE_IN = 0.03  # a tracking wheel's place must be known this well for the drive's fit to use it
+ELSEWHERE_IN = 1.5  # how far to either side of the config's a second look for the balance begins
+ROLLS = 0.2  # a wheel that turns less than this share of what the others do isn't pushed along
 TURN_LINEUP_DEG = 1.0  # how well a robot turned by hand lines up on its tape again
 SPLIT_SD = 2.0  # an IMU's two directions differ if they're this many standard deviations apart
 NOISE_MARGIN = 1.5  # a held-out run matches if each group is within this many times its noise
@@ -191,8 +214,9 @@ def _fitted_values(result: FitResult, config: RobotConfig) -> list[Value]:
             name,
             current_value(config, name),
             result.after[name],
-            result.uncertainty[name] * result.after[name],
+            result.uncertainty[name] * (1.0 if name in SIGNED else result.after[name]),
             _relative(name, result.after[name]),
+            "the logs only check it: tip the robot to measure it" if name == BODY[2] else "",
         )
         for name in result.parameters
     ]
@@ -739,16 +763,21 @@ def fit_push(
         {p: _travel(log, [p])[-1] for ports in groups.values() for p in ports} for log, _, _ in logs
     ]
     estimates: dict[str, list[float]] = {}
+    across: set[str] = set()  # the groups the push doesn't turn: an H-drive's strafing wheel
     for _ in range(3):  # the travel goes as 1/diameter: a few rounds settle it
         trial = with_diameters(config, diameters)
         found: dict[str, list[float]] = {g: [] for g in groups}
         for (log, length, sign), real in zip(logs, logged, strict=True):
             simulated = push_replay(trial, log, length, sign)
-            for g, ports in groups.items():
-                ratio = np.mean([simulated[p] / real[p] for p in ports if real[p] > 0])
+            most = max(simulated.values())
+            across |= {
+                g for g, ports in groups.items() if max(simulated[p] for p in ports) < ROLLS * most
+            }
+            for g in groups.keys() - across:
+                ratio = np.mean([simulated[p] / real[p] for p in groups[g] if real[p] > 0])
                 found[g].append(diameters[g] * float(ratio))
-        estimates = found
-        diameters = {g: float(np.mean(v)) for g, v in found.items()}
+        estimates = {g: v for g, v in found.items() if v}
+        diameters.update({g: float(np.mean(v)) for g, v in estimates.items()})
     step = Step("Push: wheel diameters", runs=[r.file for r, _ in pushes])
     lane = max(*(_lane_in(log) / length for log, length, _ in logs), doubt)  # (the same each way)
     if any(_lane_in(log) > LANE_IN for log, _, _ in logs):
@@ -756,6 +785,11 @@ def fit_push(
             "an older calibration program logged this push, and its lane was taped from both "
             "walls: it's only as long as the program takes it to be if the field is the size its "
             "config said. Make the program again, and push again"
+        )
+    for g in sorted(across):
+        step.notes.append(
+            f"the push doesn't turn the {g} wheels: their size stays as the config has it, so "
+            "measure it"
         )
     for g, values in estimates.items():
         spread = float(np.std(values, ddof=1)) / math.sqrt(len(values)) if len(values) > 1 else 0
@@ -841,6 +875,22 @@ def noise_floor(config: RobotConfig, log: RobotLog) -> dict[str, float]:
     return found
 
 
+def _unexplained(
+    config: RobotConfig, runs: Sequence[tuple[Run, RobotLog]], result: FitResult
+) -> float:
+    """What a fit leaves between the last arc and spin of its ``runs`` and their replays, in times
+    the sensors' noise: the worst group's."""
+    fitted, worst = with_values(config, result.overrides), 0.0
+    turned = {run.test: (log, sim) for (run, log), sim in zip(runs, result.sims_after, strict=True)}
+    for test in ("arc", "spin"):
+        if test in turned:
+            log, sim = turned[test]
+            floor = noise_floor(fitted, log)
+            left = rms_by_group(log, sim, channels(config, log))
+            worst = max([worst, *(left[g] / n for g, n in floor.items() if g in left and n > 0)])
+    return worst
+
+
 def driving_runs(session: Session) -> list[tuple[Run, RobotLog]]:
     """The session's driving runs the fit uses, in the session's order of tests."""
     runs = []
@@ -854,30 +904,73 @@ def fit_drive(
     runs: Sequence[tuple[Run, RobotLog]],
     *,
     original: RobotConfig | None = None,
+    also: Sequence[str] | None = None,
+    look_around: bool = True,
     max_iterations: int = 12,
     workers: int = 1,
     say: Say = _quiet,
 ) -> tuple[dict[str, float], Step, HeldOut | None]:
-    """The wheels' friction and rolling resistance (and the battery's resistance) from every
-    driving run but the last, which is held out to check them: the overrides, the step, and
-    how the held-out run matches."""
+    """The wheels' friction and rolling resistance, how slowly their rollers may slide, and the
+    robot's body, where it balances and its inertia (and the battery's resistance), from every
+    driving run but the last, which is held out to check them: the values (``with_values`` takes
+    them), the step, and how the held-out run matches. ``also``: which of the rollers' and the
+    body's to fit, if not all of them; the others are as the config has them. ``look_around``:
+    if that doesn't explain the runs, look for its balance point further off as well."""
     original = original or config
     if not runs:
         raise SessionError("the session has no driving runs to fit (tests 6: straight, spin, arc)")
     held = runs[-1] if len(runs) > 1 else None
     used = list(runs[:-1]) if held else list(runs)
-    step = Step("Drive: friction and rolling resistance", runs=[r.file for r, _ in used])
-    names = default_parameters(config)
-    result = fit_logs(
-        config,
-        [log for _, log in used],
-        names,
-        max_iterations=max_iterations,
-        workers=workers,
-        progress=say,
-    )
+    step = Step("Drive: friction, balance and inertia", runs=[r.file for r, _ in used])
+    creep = creeping(config)
+    also = [*creep, *BODY] if also is None else also
+    if not any(run.test == "arc" for run, _ in used):
+        # Driving straight, or turning on the spot, these make up for each other: the fit would
+        # find some that suit the runs, and be sure of them
+        also = []
+        step.notes.append(
+            "no arc to fit (it takes two, as the last run is held out): without one the logs "
+            "can't tell where it balances or how hard it is to turn, so those stay as the "
+            "config has them"
+        )
+    doubts = {MASS: MASS_FACTOR, **{k: CREEP_FACTOR for k in creep if k not in also}}
+    if BODY[2] not in also:
+        doubts[BODY[2]] = 1 + HEIGHT_IN / config.body.cg_in[2]
+
+    def fitted_from(further: float) -> FitResult:
+        """The fit, begun with the balance point ``further`` ahead than the config's (in)."""
+        ahead = current_value(config, BODY[0]) + further
+        return fit_logs(
+            with_values(config, {BODY[0]: ahead}) if further else config,
+            [log for _, log in used],
+            [*default_parameters(config), *(k for k in creep if k in also)],
+            body=[k for k in BODY if k in also],
+            doubts=doubts,
+            max_iterations=max_iterations,
+            workers=workers,
+            progress=say,
+        )
+
+    result = fitted_from(0.0)
+    if look_around and BODY[0] in also and _unexplained(config, used, result) > NOISE_MARGIN:
+        # A robot turns near the axle with more weight on it. A fit that begins with it on the
+        # other one can end there, short of where the robot balances
+        say("that doesn't explain the runs: looking further ahead and further back")
+        others = [fitted_from(further) for further in (-ELSEWHERE_IN, ELSEWHERE_IN)]
+        result = min([result, *others], key=lambda r: r.cost)
     found = result.overrides
-    step.values += _fitted_values(result, original)
+    values = _fitted_values(result, original)
+    if BODY[0] in also and (left := _unexplained(config, used, result)) > NOISE_MARGIN:
+        # Something else is at work, which these may have made up for
+        for value in values:
+            if value.key in (*creep, *BODY):
+                value.uncertainty *= left / NOISE_MARGIN
+        step.notes.append(
+            f"the turning runs differ from their replays by {left:.1f} times the sensors' noise. "
+            "So where it balances, its inertia and its rollers' speed are taken to be known that "
+            "much less well"
+        )
+    step.values += values
     for key, value in result.direct.items():
         before = current_value(original, key)
         step.values.append(
@@ -892,7 +985,7 @@ def fit_drive(
     if held is None:
         step.notes.append("only one driving run: none left to check the fit with")
         return found, step, None
-    fitted = with_overrides(config, found)
+    fitted = with_values(config, found)
     rms, sim = compare(fitted, held[1])
     floor = noise_floor(fitted, held[1])
     out = HeldOut(held[0].file, rms, floor, held[1], sim)
@@ -1027,6 +1120,8 @@ def fit_tracking(
     spin: tuple[Run, RobotLog],
     *,
     swept: Swept | None = None,
+    balance_in: float = BALANCE_IN,
+    creep_factor: float = CREEP_FACTOR,
     original: RobotConfig | None = None,
     say: Say = _quiet,
 ) -> tuple[dict[int, dict], Step]:
@@ -1035,8 +1130,9 @@ def fit_tracking(
     the robot turns about. The spin replayed, with the wheel where the config says, finds that
     point; and as far as the drive's own wheels say where it really was, that's put right. What
     they can't say, how far ahead of its middle a tank drive on omni wheels turns, depends on
-    its balance point far more finely than that is known: there the distance sweeps, which
-    measured the point (``swept``), tell better."""
+    how far ahead it balances, known to ``balance_in``, and on how slowly its rollers may slide
+    before they grip less, known to a ``creep_factor``. Where those make too much of a difference,
+    the distance sweeps, which measured the point (``swept``), tell better."""
     original = original or config
     run, log = spin
     step = Step("Slow spin: where the tracking wheels are", runs=[run.file])
@@ -1049,9 +1145,13 @@ def fit_tracking(
     real = _levers(config, log, imu.port, scale)
     middle = _by_drive_wheels(config, log, imu.port, scale)
     say("slow spin: replaying it")
-    replays = []  # as configured, then with its balance point as far off as it may be
-    for ahead in (0.0, BALANCE_IN, -BALANCE_IN):
-        robot = balanced(config, ahead)
+    # as it is, then with its balance point, and its rollers, as far off as they may be
+    robots = [config, balanced(config, balance_in), balanced(config, -balance_in)]
+    creep = {k: current_value(config, k) for k in creeping(config)}
+    for factor in (creep_factor, 1 / creep_factor) if creep else ():
+        robots.append(with_overrides(config, {k: factor * v for k, v in creep.items()}))
+    replays = []
+    for robot in robots:
         sim = simulate(robot, log, distance=False)
         off = middle - _by_drive_wheels(robot, sim, imu.port, scale)
         replays.append((_levers(robot, sim, imu.port, scale), off))
@@ -1089,9 +1189,9 @@ def fit_tracking(
             found[s.port] = {"pos_in": pos}
         else:
             step.notes.append(
-                f"where tracking wheel {s.port} is depends on the robot's balance point (cg_in), "
-                f"which may be {BALANCE_IN:g} in off: keep the place you measured. The drive's "
-                "fit leaves its readings out"
+                f"where tracking wheel {s.port} is depends on what point the robot turned about, "
+                "which this session doesn't tell well enough: keep the place you measured. The "
+                "drive's fit leaves its readings out"
             )
         if abs(math.cos(heading)) < 0.7:
             step.notes.append(
@@ -1101,9 +1201,35 @@ def fit_tracking(
     return found, step
 
 
+def say_balance(step: Step) -> None:
+    """What doesn't add up in where the drive's fit has the robot balance."""
+    height, left = step.value(BODY[2]), step.value(BODY[1])
+    if height is not None and abs(height.after - height.before) > max(
+        HEIGHT_IN, 2 * height.uncertainty
+    ):
+        step.warnings.append(
+            "the driving runs look like those of a robot that balances "
+            f"{height.after:.1f} in above the floor, and its config says {height.before:g}: tip it "
+            "and measure that again (cg_in), and check its weight"
+        )
+    if left is not None and left.pinned and abs(left.after - left.before) > SIDE_IN:
+        step.warnings.append(
+            f"it drives as if it balanced {abs(left.after - left.before):.1f} in further to its "
+            f"{'left' if left.after > left.before else 'right'} than its config says: does "
+            "something on that side rub or drag?"
+        )
+
+
+def creeping(config: RobotConfig) -> list[str]:
+    """The robot's wheels' ``CREEP`` parameters (override keys)."""
+    kinds = {w.type for w in config.drivetrain.wheels}
+    return [f"wheel.{kind}.{name}" for kind, name in CREEP.items() if kind in kinds]
+
+
 def _unplaced(step: Step) -> set[int]:
-    """The tracking wheels (their ports) that ``fit_tracking`` couldn't place."""
-    return {int(v.key.split(".")[1]) for v in step.values if not v.pinned}
+    """The tracking wheels (their ports) whose place ``fit_tracking`` didn't find finely: the
+    drive's fit would bend to make up for it."""
+    return {int(v.key.split(".")[1]) for v in step.values if not v.uncertainty <= FINE_IN}
 
 
 def _without(runs: Sequence[tuple[Run, RobotLog]], ports: set[int]) -> list[tuple[Run, RobotLog]]:
@@ -1946,6 +2072,9 @@ def calibrate(
         raise SessionError("the session has no driving runs (tests 6): run them and collect them")
     diameters: dict[str, float] = {}
     tracking: dict[int, dict] = {}
+    also: list[str] | None = None  # what the drive's fit finds beside the wheels' friction: all...
+    kept: list[Value] = []  # ...but what the first round finds no better than the config has it
+    balance_in, creep_factor = BALANCE_IN, CREEP_FACTOR
     held, spin_step = None, None
     used = runs
     spins = session.logs("slow_spin")
@@ -1960,7 +2089,8 @@ def calibrate(
         check_field(config, field, swept, pushes)
     doubt = 0.0 if swept is None else swept.lane_doubt
     # The push replays with the friction the drive finds, so both go twice; the tracking
-    # wheels go between, as the drive's fit compares their readings too.
+    # wheels go between, as the drive's fit compares their readings too, and what point the robot
+    # turned about in the slow spin depends on where it balances.
     for round_ in (1, 2):
         say(f"push (round {round_} of 2)")
         diameters, rolled, push_step = fit_push(
@@ -1972,7 +2102,13 @@ def calibrate(
         if spins and has_tracking:
             say(f"slow spin (round {round_} of 2)")
             placed, spin_step = fit_tracking(
-                config, spins[-1], swept=swept, original=original, say=say
+                config,
+                spins[-1],
+                swept=swept,
+                balance_in=balance_in,
+                creep_factor=creep_factor,
+                original=original,
+                say=say,
             )
             for port, fields in placed.items():
                 tracking.setdefault(port, {}).update(fields)
@@ -1985,6 +2121,8 @@ def calibrate(
             config,
             used,
             original=original,
+            also=also,
+            look_around=round_ == 1,
             max_iterations=12 if round_ == 1 else 6,
             workers=workers,
             say=say,
@@ -1994,8 +2132,19 @@ def calibrate(
         pinned = {
             k: v for k, v in drive.items() if (got := drive_step.value(k)) is None or got.pinned
         }
-        overrides.update(pinned)
-        config = with_overrides(config, pinned)
+        if round_ == 1:  # (the height is never pinned down: tipping the robot tells it)
+            also = [k for k in (*creeping(config), *BODY) if k in pinned]
+            kept = [v for v in drive_step.values if v.key in (*creeping(config), *BODY)]
+            kept = [v for v in kept if v.key not in also]
+            if BODY[0] in also:
+                balance_in = 2 * drive_step.value(BODY[0]).uncertainty
+            told = [drive_step.value(k) for k in creeping(config) if k in also]
+            if told:
+                creep_factor = max(math.exp(2 * v.uncertainty / v.after) for v in told)
+        overrides.update({k: v for k, v in pinned.items() if k not in BODY})
+        config = with_values(config, pinned)
+    drive_step.values += kept
+    say_balance(drive_step)
     steps += [push_step, drive_step]
     if spin_step is not None:
         steps.append(spin_step)

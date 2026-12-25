@@ -55,7 +55,8 @@ def run_files(prepared) -> RunFiles:
     """The files of a checked run (``vexsim.app.runspec.Prepared``)."""
     spec = prepared.spec
     follow = spec.follow.log if spec.follow else None
-    named = [spec.robot, spec.field, spec.route, spec.input, follow]
+    costs = spec.cpu.costs if spec.cpu else None
+    named = [spec.robot, spec.field, spec.route, spec.input, follow, costs]
     files = [Path(path) for path in named if path]
     if prepared.program_file is not None:
         files.append(Path(prepared.program_file))

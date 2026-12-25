@@ -66,7 +66,7 @@ export async function openWorstCase(result: string, file: string, robot: string,
     run: null,
     playback: new Playback(replay.tape),
     telemetry: replay.telemetry,
-    console: [],
+    console: replay.console ?? [],
     motions: null,
     robot,
     field,
@@ -91,13 +91,39 @@ export function madeBy(run: RunRecord): string | null {
   return null;
 }
 
+// Of what a run's record says it assumed, what it was told (vexsim/physics/params.py's TOLD), and
+// how to say each: nobody has to measure those on a robot
+const TOLD: Record<string, (value: string) => string> = {
+  "sensor.preset": (value) => `sensor preset: ${value}`,
+  rules: (value) => `motor rules: ${value}`,
+  "thermal.initial_c": (value) => `motors at the start: ${value} °C`,
+  "thermal_5_5w.initial_c": (value) => `5.5W motors at the start: ${value} °C`,
+};
+
+/** What a run was told, as its record says (its sensors' preset, its motor rules, how hot its
+ * motors started); a benchmark's result too. Null where it says none. */
+export function told(run: { assumes?: Record<string, string> | null }): string | null {
+  const said = { ...run.assumes };
+  if (said["thermal_5_5w.initial_c"] === said["thermal.initial_c"]) delete said["thermal_5_5w.initial_c"]; // (both sizes alike)
+  const words = Object.entries(TOLD).flatMap(([key, say]) => (said[key] === undefined ? [] : [say(said[key])]));
+  const text = words.join("; ");
+  return text ? text[0].toUpperCase() + text.slice(1) : null;
+}
+
 /** What a run assumed of what nobody has measured (what 0 V does to a motor, where HOLD
  * holds), as its record says (a benchmark's result too). Null for one recorded before vexsim
  * said. */
 export function assumed(run: { assumes?: Record<string, string> | null }): string | null {
-  const said = Object.entries(run.assumes ?? {});
+  const said = Object.entries(run.assumes ?? {}).filter(([key]) => !(key in TOLD));
   if (said.length === 0) return null;
   return `Assuming ${said.map(([key, value]) => `${key}: ${value}`).join(", ")} (not measured on a robot)`;
+}
+
+/** How long the brain held some motor back for its heat, as `vexsim run --headless` prints it.
+ * Null for a run recorded before vexsim said. */
+export function heatText(run: RunRecord): string | null {
+  if (run.derated_s == null) return null;
+  return run.derated_s > 0 ? `Its motors' heat held one or more back for ${fixed(run.derated_s, 1)} s` : "No motor was held back by its heat";
 }
 
 /** How far a run's code's pose was from the truth while its program ran the robot, as
@@ -111,17 +137,18 @@ export function poseErrorText(run: RunRecord): string | null {
 }
 
 /** What `vexsim run --headless` prints of a run that the line under its timeline leaves out:
- * how far its code's pose was off, all told, and what it assumed of what nobody has measured.
- * Under the timeline, and in the Readings where the window is too short for it there. */
+ * how far its code's pose was off, all told, how long heat held its motors back, what it was
+ * told, and what it assumed of what nobody has measured. Under the timeline, and in the Readings
+ * where the window is too short for it there. */
 export function runFacts(run: RunRecord): string[] {
-  return [poseErrorText(run), assumed(run)].filter((fact): fact is string => !!fact).map((fact) => `${fact}.`);
+  return [poseErrorText(run), heatText(run), told(run), assumed(run)].filter((fact): fact is string => !!fact).map((fact) => `${fact}.`);
 }
 
 /** What hovering over a run in the history says: its command, how far its code's pose was
  * off, what made it, what it assumed, what a click does. */
 export function runTitle(run: RunRecord): string {
   const made = madeBy(run);
-  return [run.command, poseErrorText(run), made && `Simulated with ${made}`, assumed(run), "Open this run to play it back"].filter(Boolean).join("\n\n");
+  return [run.command, poseErrorText(run), heatText(run), made && `Simulated with ${made}`, told(run), assumed(run), "Open this run to play it back"].filter(Boolean).join("\n\n");
 }
 
 /** A recording with a new name (and label). */

@@ -206,6 +206,9 @@ def test_a_field_with_no_room_for_the_stop_comparison_leaves_it_out_of_the_menu(
     assert "stops" not in [key for key, _, _ in small.menu()]
     assert '"stops"' not in header_text(CONFIG, small)
     assert "Left out: Stop comparison (6 runs)" in small.text()
+    order = planning.session_order(small)  # (the app's: it says so too)
+    assert order["optional"] == []
+    assert [t["title"] for t in order["optional_missing"]] == ["Stop comparison (6 runs)"]
 
 
 def test_a_spin_keeps_room_for_how_far_the_robot_wanders(plan):

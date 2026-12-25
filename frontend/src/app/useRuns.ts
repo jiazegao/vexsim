@@ -5,7 +5,7 @@
 import type { Dispatch, SetStateAction } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { RunLength } from "../api";
-import { api } from "../api";
+import { api, ProblemError } from "../api";
 import type { Compared, FieldSource } from "../components/FieldView";
 import type { ControllerInput } from "../controller";
 import { NEUTRAL } from "../controller";
@@ -13,7 +13,7 @@ import type { Playhead } from "../playhead";
 import type { RunConfiguration, RunProblem, RunRecord, RunSpec, SweepTrial } from "../protocol";
 import type { Recording } from "../recording";
 import { COMPARE_DASHES, forgetTelemetry, MAX_COMPARED, openLog, openRun, openWorstCase, renamed, shortName } from "../recording";
-import type { RunForm } from "../runform";
+import type { MotorRules, RunForm } from "../runform";
 import { sameRun, specToForm } from "../runform";
 import { isLive, SessionStore } from "../session";
 import { useController } from "../useController";
@@ -250,18 +250,19 @@ export function useRuns(deps: {
     }
   };
 
-  /** A benchmark's worst case on the field, with its scenario's robot and field (`folder`: a
-   * benchmark run at a terminal, `result` being its folder). */
-  const watchWorstCase = async (result: string, file: string, robot: string, field: string, folder = false) => {
+  /** A benchmark's worst case on the field, with its scenario's robot and field, and the motor
+   * rules it held the robot to (`folder`: a benchmark run at a terminal, `result` being its
+   * folder). */
+  const watchWorstCase = async (result: string, file: string, robot: string, field: string, rules: MotorRules | "", folder = false) => {
     try {
       const next = await openWorstCase(result, file, robot, field, folder);
       video?.cancel();
       if (await leaveSession()) loadRuns();
-      setForm((current) => ({ ...current, config: "", robot, field }));
+      setForm((current) => ({ ...current, config: "", robot, field, rules }));
       show(next);
       setPage("simulate");
     } catch (error) {
-      setProblem({ error: `Couldn't open that worst case: ${(error as Error).message}`, issues: [] });
+      setProblem({ error: `Couldn't open that worst case: ${(error as Error).message}`, issues: error instanceof ProblemError ? error.problem.issues : [] });
       setPage("simulate");
     }
   };

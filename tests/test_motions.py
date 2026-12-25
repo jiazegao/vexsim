@@ -180,6 +180,29 @@ def test_a_plan_doesnt_hang_on_the_last_bit_of_a_number():
             same(arc(turn, speed), arc(math.nextafter(turn, 0), speed))
 
 
+def test_a_plan_doesnt_all_but_stop_where_two_pieces_join():
+    """The bend jumps there, from one sample to the next, and wheels can't: the plan braked to 15
+    in/s for it from 20, at 126 in/s^2, and sped up again."""
+    model = characterize(load_robot(ROBOTS / "full_omni_6m.yaml"))
+    limits = Limits(
+        model.max_velocity, model.max_accel, 30, 12,
+        kS=model.kS, kV=model.kV, kA=model.kA, kT=model.kT,
+    )  # fmt: skip
+    points = [(-10, -20), (10, 10), (40, 10)]
+    plan = plan_path(-40, -20, 0, points, True, None, model.max_velocity, limits)
+    for x, y in points[:2]:
+        join = min(plan, key=lambda s: math.hypot(s.x - x, s.y - y)).s
+        near = [s.v for s in plan if abs(s.s - join) < 1]
+        around = [s.v for s in plan if 1 <= abs(s.s - join) < 3]
+        assert min(near) > min(around) - 1
+    # What it plans is the same path, and all of its turning
+    assert plan[-1].x == pytest.approx(40) and plan[-1].heading == pytest.approx(0, abs=1e-9)
+    turned = sum(
+        (b.omega + a.omega) / 2 * (b.t - a.t) for a, b in zip(plan, plan[1:], strict=False)
+    )
+    assert turned == pytest.approx(0, abs=0.01)
+
+
 def test_smoother_joins_bend_evenly_through_uneven_points():
     """``c2``: the bend is the same just before a point as just after it, however near the next."""
     points = [(20.0, 0.0), (23.0, 2.0), (50.0, 20.0), (56.0, 22.0)]
@@ -706,6 +729,97 @@ def test_motions_settle_on_a_robot_that_turns_about_a_point_off_its_middle(tmp_p
     for (call, wanted), (_, status, error, _, _, _, theta) in zip(motions, rows, strict=True):
         assert status == "SETTLED" and off(theta, wanted) <= 3.5, (call, status, theta)
         assert float(error) <= 1.5, (call, error)
+
+
+def test_a_tight_bend_right_away_isnt_begun_backwards(tmp_path, build):
+    """To be ready for the slide a bend will bring, the robot would have to be behind its path by
+    then. Where the bend comes at once it backed up for that, by up to 5 in, and took up to five
+    times as long. Whatever the robot: until it has measured its slide it was taken for one that
+    slides, and afterwards an omni robot's is larger."""
+    short = ("m.moveArc(6, 30, 4000)", "m.ramsete({{-1, 3}}, 4000)", "m.moveArc(10, -90, 4000)")
+    body = (
+        SHOW
+        + """
+    float back = 0;
+    auto watch = [&] {
+        back = 0;
+        while (chassis.isInMotion()) {
+            back = std::max(back, -chassis.getPose().y);
+            pros::delay(10);
+        }
+    };
+"""
+    )
+    calls = [*short, "m.ramsete({{0, 30}, {25, 45}, {40, 20}}, 6000)", *short]
+    for call in calls:
+        body += f"    chassis.setPose(0, 0, 0);\n    {call};\n    watch();\n    show(m.last());\n"
+        body += '    printf("back %.3f\\n", back);\n'
+    for name, grippy in (("omni", False), ("traction", True)):
+        config = with_wheels(lambda x, grippy=grippy: grippy)
+        lines = in_autonomous(tmp_path / name, build, body, robot=config, seconds=60)
+        ended = [line for line in lines if line[0] == "outcome"]
+        back = [float(line[1]) for line in lines if line[0] == "back"]
+        assert len(ended) == len(back) == len(calls)
+        for call, (_, status, _, took, *_), inches in zip(calls, ended, back, strict=True):
+            assert status == "SETTLED" and inches < 0.2, (name, call, status, inches)
+            assert call not in short or int(took) < 2000, (name, call, took)
+
+
+def test_a_robot_with_grip_at_one_end_gets_round_corners_and_to_a_point(tmp_path, build):
+    """Thrown wide at a corner, it stood still where its way back and the plan's own turning
+    cancelled out, for the plan waited for it there. And sent to a point close to the one it
+    turns about, it rocked to and fro: from there the target was one way and then the other."""
+    config = with_wheels(lambda x: x < -1)
+    calls = [
+        "m.ramsete({{-36, -12}, {12, 0}, {48, 36}}, 12000, {.forwards = false}, false)",
+        "m.settle(4, -4.5, {.timeoutMs = 6000})",
+        "m.settle(-5.6, -10.6, {.timeoutMs = 6000})",
+        "m.settle(0.2, 1, {.timeoutMs = 6000})",
+        "m.settle(3, -1, {.timeoutMs = 6000, .heading = 90})",
+    ]
+    body = SHOW + "".join(f"    chassis.setPose(0, 0, 0);\n    show({call});\n" for call in calls)
+    lines = in_autonomous(tmp_path, build, body, robot=config, seconds=60)
+    ended = [line for line in lines if line[0] == "outcome"]
+    assert len(ended) == len(calls)
+    for call, (_, status, error, *_) in zip(calls, ended, strict=True):
+        assert status == "SETTLED" and float(error) < 1.5, (call, status, error)
+
+
+def test_a_robot_on_four_omni_wheels_settles_after_a_shove(tmp_path, build):
+    """With none in the middle, nothing stops a robot that slides as it turns on the spot: the
+    front wheels push one way and the back ones the other. It turned while it still slid, went on
+    for inches each time, and gave up beside its target after 8 s."""
+    from vexsim.bench.motions import PROJECT
+    from vexsim.bench.scenario import LoadedScenario, validate_scenario
+    from vexsim.bench.trial import run_trial
+
+    robot = load_robot(ROBOTS / "full_omni_6m.yaml").model_dump(mode="json")
+    drivetrain = robot["drivetrain"]
+    drivetrain["wheels"] = [w for w in drivetrain["wheels"] if abs(w["pos_in"][0]) > 1]
+    corners = {w["name"] for w in drivetrain["wheels"]}
+    assert len(corners) == 4
+    for group in drivetrain["gearing"].values():
+        group["wheels"] = [name for name in group["wheels"] if name in corners]
+    (tmp_path / "four.yaml").write_text(json.dumps(robot), encoding="utf-8")
+    scenario = {
+        "version": 1,
+        "name": "shoved as it ends",
+        "robot": "four.yaml",
+        "start": {"x": -40, "y": -20, "heading": 0},
+        "noise": "default",
+        "time_limit_s": 12,
+        "task": {"type": "follow", "waypoints": [[-40, -20], [8, -20]], "tolerance_in": 2},
+        # to its left as it comes in: 12 in off its line, and still sliding at 30 in/s
+        "disturbances": [{"type": "push", "at_s": 0.65, "duration_s": 0.35, "force_n": [0, 30]}],
+        "controllers": [{"name": "motions", "kind": "vexsim_motions"}],
+    }
+    loaded = LoadedScenario(validate_scenario(scenario).raise_for_errors(), tmp_path)
+    executable = build(PROJECT, motions=True).executable
+    for seed in (0, 1):
+        trial = run_trial(loaded, seed, "robot code", loaded.controllers[0], executable=executable)
+        m = trial.metrics
+        assert m.reported == "SETTLED" and m.control_error_in < 0.75, (seed, m.reported)
+        assert m.completion_time_s < 6  # (the plan takes 1.1)
 
 
 def test_a_drive_that_scrubs_hard_still_goes(tmp_path, build):

@@ -218,6 +218,7 @@ def test_a_scenario_is_checked_as_bench_loads_it_each_issue_at_its_line():
         "robot: ../robots/full_omni_6m.yaml",
         "start: (0, 0) facing 0°; 15 s a trial",
         "disturbance: push (0, 25) N for 0.3 s at 1 s",
+        "checks the perimeter 15 s in",
         "localizers: all",
         "controllers: boomerang (turn_pid)",
     ]
@@ -271,6 +272,25 @@ def test_a_scenario_s_robot_and_field_are_found_as_bench_finds_them(tmp_path):
     ]
     # with no folder, nothing to look for them from (as before)
     assert check_text(text.replace("bot.yaml", "gone.yaml"), "scenario").issues == []
+
+
+def test_a_scenario_s_misspelled_rules_are_its_own_mistake_alone(tmp_path):
+    """`rules: overide` was blamed on the robot's file too, which has nothing wrong with it. The
+    robot is still judged by rules that are some."""
+    (tmp_path / "bot.yaml").write_text(ROBOT, encoding="utf-8")
+    text = "name: Drive\nrobot: bot.yaml\nrules: {}\ntask: {{type: drive, distance_in: 24}}\n"
+
+    def places(rules: str) -> list[str]:
+        checked = check_text(text.format(rules), "scenario", tmp_path, tmp_path)
+        return [i.location for i in checked.issues if i.severity == "error"]
+
+    assert places("override") == []
+    assert places("overide") == ["rules"]
+    assert places("[override]") == ["rules"]
+    over = ROBOT.replace("motors: [1", "motors: [11, 12, 13, 14, 15, 16, 17, 18, 1")
+    assert over != ROBOT
+    (tmp_path / "bot.yaml").write_text(over, encoding="utf-8")
+    assert places("override") == ["robot"]
 
 
 def _scenario_workspace(tmp_path: Path) -> Path:
@@ -422,8 +442,40 @@ def test_a_scenario_s_summary_says_what_each_seed_varies():
     assert [line for line in checked.summary if line.startswith("each seed varies ")] == [
         f"each seed varies {what}" for what in varies
     ]
-    assert describe_randomized(validate_scenario(s_curve).config) == varies
+    assert describe_randomized(validate_scenario(s_curve).config.randomize) == varies
     assert describe_scenario(s_curve, ROOT)["randomized"] == varies  # as the Bench page says it
+
+
+def test_a_scenario_s_summary_says_how_its_trials_are_run():
+    text = (ROOT / "examples" / "scenarios" / "s_curve.yaml").read_text(encoding="utf-8")
+    plain = check_text(text, "scenario").summary
+    text += "robot_seeds: [0, 1]\nrun_seeds: [4, 5, 6]\nrules: override\ncheck_awp: true\n"
+    text += "assume: {voltage_cap: [none, rated]}\n"
+    said = check_text(text, "scenario").summary
+    assert [line for line in said if line not in plain] == [
+        "seeds: 2 robots, 3 runs of each",
+        "motor rules: override",
+        "under each voltage cap: none, rated",
+        "checks the perimeter 15 s in",
+    ]
+
+
+def test_a_robot_s_summary_has_each_sensors_own_errors_and_the_cornering_limit(robot_data):
+    from vexsim.config.loader import validate_robot
+    from vexsim.config.summary import robot_summary
+
+    plain = robot_summary(validate_robot(robot_data).config)
+    robot_data["drivetrain"]["max_lateral_accel"] = 25
+    imu = next(s for s in robot_data["sensors"] if s["type"] == "imu")
+    imu |= {"scale_error_cw": -0.009, "scale_error_ccw": -0.007}
+    robot_data["sensors"].append(
+        {"type": "distance", "port": 14, "pos_in": [6, 0], "latency_ms": 19, "scale": 0.02}
+    )
+    said = robot_summary(validate_robot(robot_data).raise_for_errors())
+    added = "\n".join(line for line in said if line not in plain)
+    assert "routes turn it no harder than 25 in/s^2 sideways, at speed" in added
+    assert "cw -0.9%, ccw -0.7%" in added
+    assert "19 ms late, reads +2% and +0 in" in added
 
 
 def test_a_new_scenario_starts_from_a_task_for_a_robot(tmp_path):

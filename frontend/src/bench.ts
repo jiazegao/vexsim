@@ -4,9 +4,115 @@
 
 import type { ChartData } from "./analysis";
 import { ecdf } from "./charts";
+import type { CpuForm, CpuLimitsForm } from "./cpu";
+import { cpuOf, limitsOf } from "./cpu";
 import { MAX_SERIES } from "./plots";
 import { fixed } from "./pose";
-import type { BenchCompareRequest, BenchComparison, BenchResult, BenchSource, BenchSummary, Combination, ComparedMetric, ComparedSuccess, Stats } from "./protocol";
+import type { BenchCompareRequest, BenchComparison, BenchJob, BenchResult, BenchSource, BenchSummary, Combination, ComparedMetric, ComparedSuccess, ScenarioInfo, Stats } from "./protocol";
+import type { MotorRules } from "./runform";
+import { readSeeds, seedRanges } from "./seeds";
+
+// --- what a benchmark is asked for --------------------------------------------------------
+
+/** The form above *Run*, text as typed. */
+export interface BenchForm {
+  rules: "" | MotorRules; // the motor rules its robot is held to (--rules); "": its scenario's, or its own
+  grid: boolean; // the grid typed here (--robot-seeds, --run-seeds), in place of seeds, or of the scenario's own
+  seeds: string;
+  first: string;
+  robots: string;
+  runs: string;
+  workers: string; // "": as many as vexsim takes
+  localizers: string[];
+  controllers: string[];
+  worst: boolean;
+  cpu: CpuForm;
+  limits: CpuLimitsForm;
+}
+
+/** The most trials of a combination the page runs (vexsim/app/benchmarks.py's MOST_SEEDS): it
+ * holds every one. */
+export const MOST_TRIALS = 10_000;
+
+const many = (n: number, what: string) => `${n.toLocaleString("en-US")} ${what}${n === 1 ? "" : "s"}`;
+
+/** A grid in words: "10 robots × 10 runs". */
+export function gridWords(robots: readonly number[], runs: readonly number[]): string {
+  return `${many(robots.length, "robot")} × ${many(runs.length, "run")}`;
+}
+
+function whole(text: string, what: string, least: number, most = Number.MAX_SAFE_INTEGER): number {
+  const value = Number(text);
+  if (text.trim() && Number.isInteger(value) && value >= least && value <= most) return value;
+  const range = most === Number.MAX_SAFE_INTEGER ? `, ${least} or more` : ` from ${least} to ${most}`;
+  throw new Error(`${what} must be a whole number${range}.`);
+}
+
+/** The grid the form asks for: its own, or else the scenario's; null: a list of seeds. Throws,
+ * saying why, where what's typed isn't one. */
+export function gridOf(form: BenchForm, info: ScenarioInfo): { robots: number[]; runs: number[] } | null {
+  if (!form.grid) return info.robot_seeds && info.run_seeds ? { robots: info.robot_seeds, runs: info.run_seeds } : null;
+  const read = (text: string, whose: string) => {
+    if (!text.trim()) throw new Error(`Give ${whose[0].toLowerCase()}${whose.slice(1)}, like 0-9 or 0, 1, 2.`);
+    return readSeeds(text, whose);
+  };
+  return { robots: read(form.robots, "The robots' seeds"), runs: read(form.runs, "The runs' seeds") };
+}
+
+/** Whether a controller picked is robot code, which has CPU time to measure. */
+export function runsCode(form: BenchForm, info: ScenarioInfo): boolean {
+  return info.controllers.some((c) => c.native && form.controllers.includes(c.name));
+}
+
+/** What *Run* asks for, and how many trials that is; or why it can't. */
+export function benchJob(form: BenchForm, info: ScenarioInfo, scenario: string): { job: BenchJob; trials: number } | { why: string } {
+  try {
+    const picked = info.controllers.filter((c) => form.controllers.includes(c.name));
+    const localizers = info.localizers.filter((name) => form.localizers.includes(name));
+    // robot code (a PROS project, vexsim's own motions) localizes itself: one combination; the
+    // others, one per localizer
+    const code = picked.filter((c) => c.native).length;
+    if (!picked.length) return { why: "Pick a controller to run." };
+    if (picked.length > code && !localizers.length) return { why: "Pick a localizer for the controllers to go by." };
+    const grid = gridOf(form, info);
+    const seeds = grid ? null : whole(form.seeds, "Seeds", 1);
+    const first = grid ? 0 : whole(form.first, "The first seed", 0);
+    const each = grid ? grid.robots.length * grid.runs.length : seeds!;
+    if (each > MOST_TRIALS) {
+      return { why: `${many(each, "trial")} of each combination: this page holds ${many(MOST_TRIALS, "trial")} at most (vexsim bench, at a terminal, as many as you like).` };
+    }
+    const workers = form.workers.trim() ? whole(form.workers, "Workers", 1, 64) : null;
+    const cpu = cpuOf(form.cpu);
+    const some = (chosen: string[], every: number) => (chosen.length && chosen.length < every ? chosen : null);
+    const job: BenchJob = {
+      kind: "bench",
+      scenario,
+      rules: form.rules || null,
+      ...(seeds !== null ? { seeds, first_seed: first } : {}),
+      ...(form.grid && grid ? { robot_seeds: grid.robots, run_seeds: grid.runs } : {}),
+      workers,
+      localizers: some(localizers, info.localizers.length),
+      controllers: some(picked.map((c) => c.name), info.controllers.length),
+      worst_cases: form.worst,
+      cpu,
+      cpu_limits: cpu ? limitsOf(form.limits) : null,
+    };
+    return { job, trials: each * (code + (picked.length - code) * localizers.length) };
+  } catch (error) {
+    const why = (error as Error).message;
+    return { why: why.endsWith(".") ? why : `${why}.` };
+  }
+}
+
+/** The motor rules a robot is held to, and its motors in watts: "override (88 W total, 55 W
+ * drive)", as the command prints them. */
+export function rulesText(of: { rules?: string | null; total_w?: number | null; drive_w?: number | null }): string {
+  const watts = of.total_w == null || of.drive_w == null ? "" : `${of.total_w} W total, ${of.drive_w} W drive`;
+  if (!of.rules) return watts && `none (${watts})`;
+  return watts ? `${of.rules} (${watts})` : of.rules;
+}
+
+// --- what one found ------------------------------------------------------------------------
 
 export const ROBOT_CODE = "robot code"; // the localizer of a PROS project: its own
 
@@ -89,11 +195,71 @@ export function percent(share: number | null | undefined): string {
   return share === null || share === undefined || !Number.isFinite(share) ? "—" : `${Math.round(share * 100)}%`;
 }
 
+/** A share of a run, to a tenth of a percent: a drive is seldom at its limit for long. */
+export function sharePercent(share: number | null | undefined): string {
+  return share === null || share === undefined || !Number.isFinite(share) ? "—" : `${fixed(share * 100, 1)}%`;
+}
+
 /** A controller's options, as its scenario gives them: "angular_kp = 120, angular_kd = 8". */
 export function optionsText(options: Record<string, unknown> | undefined): string {
   return Object.entries(options ?? {})
     .map(([key, value]) => `${key} = ${typeof value === "object" && value !== null ? JSON.stringify(value) : String(value)}`)
     .join(", ");
+}
+
+/** How a benchmark's trials were run, as its report's table of settings says it: what each is,
+ * and what it was. Without what an older result doesn't say. */
+export function settingsFacts(result: BenchResult): [string, string][] {
+  const { scenario, robot_seeds: robots, run_seeds: runs } = result;
+  const last = result.first_seed + result.seeds - 1;
+  const awp = result.check_awp ?? null;
+  const facts: [string, string][] = [
+    ["Task", scenario.task && `${scenario.task}${scenario.time_limit_s ? `, within ${scenario.time_limit_s} s` : ""}`],
+    ["Robot", scenario.robot && `${scenario.robot}${scenario.field ? ` on ${scenario.field}` : ""}`],
+    ["Motor rules", rulesText(result)],
+    ["Sensor preset", result.sensor_preset ?? ""],
+    ["Seeds", robots && runs ? `${gridWords(robots, runs)} (robots ${seedRanges(robots)}; runs ${seedRanges(runs)})` : `${result.seeds} (${result.first_seed}${last > result.first_seed ? ` to ${last}` : ""})`],
+    ["Trials", `${result.rows.length} on ${many(result.workers, "worker")} in ${fixed(result.wall_time_s, 0)} s`],
+    ["Each seed varies", scenario.randomized.join("; ")],
+    ["What goes wrong", scenario.disturbances.join("; ")],
+    ["15 s check", awp === null ? "" : awpText(awp)],
+  ];
+  return facts.filter(([, what]) => what);
+}
+
+/** How a benchmark's controllers rank under each voltage cap (`cap_ranking`, a line of the
+ * command's), whether that changes with the cap first, then a line for each cap. */
+export function capLines(ranking: string): string[] {
+  const found = /^(Ranking .*?\.) ((?:none|rated): .*)$/s.exec(ranking);
+  return found ? [found[1], ...found[2].split(/ \| (?=none: |rated: )/)] : [ranking];
+}
+
+export function awpText(on: boolean): string {
+  return on ? "on: each trial is watched to 15 s, and checked there" : "off";
+}
+
+/** A controller's settings as its trials ran with them (bench.json's), defaults included. */
+export function controllerFacts(settings: Record<string, unknown>): { name: string; text: string } {
+  const said = (values: unknown) => optionsText(Object.fromEntries(Object.entries(values ?? {}).map(([key, value]) => [key, typeof value === "number" ? Number(value.toPrecision(5)) : value])));
+  const parts = [said(settings.options)];
+  const limits = said(settings.default_limits);
+  if (limits) parts.push(`limits: ${limits}`);
+  return { name: `${settings.name} (${[settings.kind, settings.project].filter(Boolean).join(", ")})`, text: parts.filter(Boolean).join("; ") || "no options" };
+}
+
+/** Each metric a benchmark has, a row: its name, and for each combination what its trials came
+ * to (null where none has a number). */
+export function metricRows(result: BenchResult): { label: string; cells: ({ text: string; more: string } | null)[] }[] {
+  return result.metrics
+    .map(({ key, label }) => {
+      const say = key === "sat_share" ? sharePercent : (value: number) => fixed(value, 2);
+      const cells = result.combos.map((c) => {
+        const stats = summaryOf(result, c)?.stats[key];
+        return stats ? { text: `${say(stats.mean)} / ${say(stats.p95)}`, more: `median ${say(stats.median)}, most ${say(stats.max)}` } : null;
+      });
+      return { label: label[0].toUpperCase() + label.slice(1), cells };
+    })
+    .filter((row) => row.cells.some(Boolean));
 }
 
 /** The summary entry of a combination. */
@@ -243,6 +409,26 @@ export function pText(p: number | null | undefined): string {
     return `${digits.replace(/\.0$/, "")}e${power < 0 ? "-" : "+"}${String(Math.abs(power)).padStart(2, "0")}`;
   }
   return String(rounded);
+}
+
+/** A metric as it's read: a share of the run in percent, as the command prints it, since in two
+ * decimals most of one's changes are 0.00. */
+export function readable(m: ComparedMetric): ComparedMetric {
+  if (m.metric !== "sat_share") return m;
+  const by = (value: number | null) => (value === null ? null : value * 100);
+  return {
+    ...m,
+    label: "drive samples saturated",
+    unit: "%",
+    mean_a: by(m.mean_a),
+    mean_b: by(m.mean_b),
+    diff: by(m.diff),
+    low: by(m.low),
+    high: by(m.high),
+    p95_a: by(m.p95_a),
+    p95_b: by(m.p95_b),
+    p95_change: by(m.p95_change),
+  };
 }
 
 /** A metric's name, with its unit. */

@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useDialogFocus } from "../dialogfocus";
 
 export const GROUPS: { title: string; keys: [string, string][] }[] = [
   {
@@ -82,8 +82,7 @@ export const GROUPS: { title: string; keys: [string, string][] }[] = [
 
 /** Every key, as a dialog. */
 export function KeysHelp(props: { onClose: () => void }) {
-  const close = useRef<HTMLButtonElement>(null);
-  useEffect(() => close.current?.focus(), []);
+  const close = useDialogFocus<HTMLButtonElement>();
   return (
     <div className="overlay" role="presentation" onClick={props.onClose}>
       <div className="dialog" role="dialog" aria-modal="true" aria-labelledby="keys-title" onClick={(e) => e.stopPropagation()} data-testid="keys-help">

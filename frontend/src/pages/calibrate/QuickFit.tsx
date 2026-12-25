@@ -5,6 +5,7 @@ import { FileLink } from "../../components/FileLink";
 import { JobStatus, ProblemBox, ResultList } from "../../components/JobPanel";
 import { LineChart } from "../../components/LineChart";
 import { isActive, latest, useJob } from "../../jobs";
+import { useOpened } from "../../opened";
 import { fixed } from "../../pose";
 import type { CalibrationResult, FitParameter, FittedDrive, ResultAbout, RoutinePlan, RunProblem, RunRecord, WorkspaceInfo, WorkspaceItem } from "../../protocol";
 import { when } from "../../recording";
@@ -61,20 +62,13 @@ export function QuickFit(props: {
   const [workers, setWorkers] = useState(""); // "": vexsim's own number
   const [problem, setProblem] = useState<RunProblem | null>(null);
   const [saved, setSaved] = useState<ResultAbout[]>([]);
-  const [shown, setShown] = useState<CalibrationResult | null>(null);
+  const { shown, open, close, gone } = useOpened<CalibrationResult>("calibrations", (why) => setProblem({ error: `Couldn't open that calibration: ${why}`, issues: [] }));
 
   const loadSaved = useCallback(() => {
     api
       .results("calibrations")
       .then(setSaved)
       .catch(() => {});
-  }, []);
-  const open = useCallback(async (id: string) => {
-    try {
-      setShown(await api.result<CalibrationResult>("calibrations", id));
-    } catch (error) {
-      setProblem({ error: `Couldn't open that calibration: ${(error as Error).message}`, issues: [] });
-    }
   }, []);
   const job = useJob((ended) => {
     loadSaved();
@@ -132,7 +126,7 @@ export function QuickFit(props: {
   const running = isActive(job.job?.state);
   const maxIterations = Math.floor(Number(iterations));
   const run = async () => {
-    setShown(null);
+    close();
     setProblem(
       await job.start({
         kind: "calibrate",
@@ -330,7 +324,7 @@ export function QuickFit(props: {
             onOpen={(about) => open(about.id)}
             onDelete={async (about) => {
               await api.deleteResult("calibrations", about.id).catch(() => {});
-              if (shown?.about.id === about.id) setShown(null);
+              gone(about.id);
               loadSaved();
             }}
             empty="Fits you run are kept here."

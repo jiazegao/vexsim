@@ -17,7 +17,15 @@ Levenberg-Marquardt minimizes the sum of squares over the logarithms of the
 parameters (so they stay positive and steps are relative), with a
 finite-difference Jacobian: one replay per parameter, in parallel when
 ``workers`` > 1. The parameter uncertainty comes from the Jacobian at the
-solution.
+solution. How old each device's readings were when the code read them isn't
+known either, and a robot that's harder to turn looks much like one whose IMU
+is read later: each step allows for the ages it would change (``_Ages``), and
+they're judged again after it.
+
+A fit may work out the robot's body too (``BODY``): where it balances, and how
+hard it is to turn, which a ruler and a scale can't tell well. And it may be
+told what it takes for granted, and how far off that may be (``doubts``): what
+each does to the values counts in their uncertainty.
 
 Some parameters are read directly off the log instead: the battery's internal
 resistance is the slope of its voltage against its current.
@@ -48,11 +56,23 @@ from vexsim.workers import clean_start, process_pool
 
 RATE_SAMPLES = 3  # rates from differences over 3 samples (30 ms)
 STEP = 0.02  # finite-difference step in log-parameter space (2%)
+# A step is the last if it takes off less than this share of what's left between the log and its
+# replay, or moves no value by more than this much of its uncertainty
+LAST_GAIN, SETTLED = 1e-3, 0.1
 WHEEL_PARAMS = {
     "omni": ("longitudinal_mu", "lateral_mu", "rolling_resistance"),
     "traction": ("mu", "rolling_resistance"),
     "mecanum": ("grip_mu", "roller_mu", "rolling_resistance"),
 }
+# The numbers of a robot's body that a fit can work out: where it balances (in: how far ahead of
+# its middle, how far to its left, how high), and its yaw inertia. They're its config's, not
+# overrides. The first two can be 0 or less, so they're fitted as they are, not as logarithms.
+BODY = ("body.cg_in[0]", "body.cg_in[1]", "body.cg_in[2]", "body.inertia_kgm2")
+SIGNED = BODY[:2]
+MASS = "body.mass_kg"  # which a scale tells, and no fit works out
+STEP_IN = 0.05  # and their finite-difference step
+# How far from what its config says a fit looks for them: inches, and for the other two a factor
+BODY_IN, BODY_FACTOR = 2.0, 2.0
 GROUPS = ("motor velocity", "motor current", "tracking wheels", "heading rate")
 UNITS = {
     "motor velocity": "rpm",
@@ -69,8 +89,30 @@ def default_parameters(config: RobotConfig) -> list[str]:
 
 
 def current_value(config: RobotConfig, key: str) -> float:
-    """A parameter's value for this robot: its override if it has one, else the default."""
+    """A parameter's value for this robot: its override if it has one, else the default; or one
+    of its body's numbers (``BODY``, ``MASS``)."""
+    body = config.body
+    if key in BODY:
+        return float((*body.cg_in, body.yaw_inertia_kgm2())[BODY.index(key)])
+    if key == MASS:
+        return body.mass_kg
     return resolve_params(config.overrides).value(key)
+
+
+def with_values(config: RobotConfig, values: Mapping[str, float]) -> RobotConfig:
+    """The robot with these values: its body's numbers, and the rest as overrides."""
+    cg = tuple(values.get(k, v) for k, v in zip(BODY[:3], config.body.cg_in, strict=True))
+    changed: dict[str, Any] = {"cg_in": cg}
+    changed |= {k.split(".")[1]: values[k] for k in (BODY[3], MASS) if k in values}
+    return config.model_copy(
+        update={
+            "body": config.body.model_copy(update=changed),
+            "overrides": {
+                **config.overrides,
+                **{k: v for k, v in values.items() if not k.startswith("body.")},
+            },
+        }
+    )
 
 
 def fittable_parameters(config: RobotConfig | None = None) -> list[str]:
@@ -258,6 +300,35 @@ def best_age(log: RobotLog, states: RobotLog, chans: Sequence[Channel]) -> dict[
     return {name: AGES_MS[int(np.argmin(cost))] for name, cost in costs.items()}
 
 
+class _Ages:
+    """What the residuals change by with each device's age (each has one of its own in each log):
+    with that taken out of them, what's left is what no age explains."""
+
+    def __init__(self, logs, states, ages, chans):
+        rows, slopes, first = [], [], 0
+        for log, st, age, ch in zip(logs, states, ages, chans, strict=True):
+            devices = {name: first + k for k, name in enumerate(age)}
+            first += len(age)
+            rows += [
+                np.full(len(signal_of(log, c)), devices[c.name.split("_")[0]])
+                for c in ch
+                if c.name in st
+            ]
+            later, sooner = (
+                residuals(log, at_age(st, log, {n: max(a + by, 0) for n, a in age.items()}), ch)
+                for by in (1, -1)
+            )
+            slopes.append((later - sooner) / 2)
+        self.device = np.concatenate(rows) if rows else np.zeros(0, int)
+        self.slope = np.concatenate(slopes) if slopes else np.zeros(0)
+        self.size = np.maximum(np.bincount(self.device, self.slope**2, minlength=first), 1e-300)
+
+    def without(self, values: np.ndarray) -> np.ndarray:
+        """Residuals, or what they change by with something, less what the ages could make up."""
+        told = np.bincount(self.device, self.slope * values, minlength=len(self.size))
+        return values - self.slope * (told / self.size)[self.device]
+
+
 def _median_age(ages: dict[str, int]) -> int:
     return int(round(float(np.median(list(ages.values()))))) if ages else 0
 
@@ -314,7 +385,8 @@ class FitResult:
     parameters: list[str]
     before: dict[str, float]
     after: dict[str, float]
-    uncertainty: dict[str, float]  # one standard deviation, as a fraction of the value
+    # one standard deviation, as a fraction of the value (of SIGNED ones, in inches)
+    uncertainty: dict[str, float]
     rms_before: dict[str, float]
     rms_after: dict[str, float]
     iterations: int
@@ -325,10 +397,12 @@ class FitResult:
     sim_before: RobotLog | None = None  # the (first) log's replay, before and after
     sim_after: RobotLog | None = None
     sims_after: list[RobotLog] = field(default_factory=list)  # each log's, fitted (fit_logs)
+    cost: float = math.nan  # what's left between the logs and their replays: less is better
 
     @property
     def overrides(self) -> dict[str, float]:
-        """Every fitted value, ready for a robot config's ``overrides``."""
+        """Every fitted value, ready for a robot config's ``overrides`` (or, with its body's
+        numbers, for ``with_values``)."""
         return {**self.after, **self.direct}
 
 
@@ -370,10 +444,14 @@ def fit_logs(
     progress: Callable[[str], None] | None = None,
     lifted: Sequence[bool] | None = None,
     motors: Collection[int] | None = None,
+    body: Sequence[str] = (),
+    doubts: Mapping[str, float] | None = None,
 ) -> FitResult:
     """``fit`` to several logs at once, each weighing the same (``lifted``: which of them had
     the robot off the ground). Each log gets its own replay and its own timing. ``motors``:
-    the drive motors (ports) whose readings are compared, if not all of them."""
+    the drive motors (ports) whose readings are compared, if not all of them. ``body``: which of
+    its body's numbers (``BODY``) to fit too. ``doubts``: values the fit takes as they are, and
+    the factor each may be off by."""
     logs = list(logs)
     up = list(lifted) if lifted is not None else [False] * len(logs)
     names = list(default_parameters(config) if parameters is None else parameters)
@@ -394,15 +472,29 @@ def fit_logs(
                 f"can't fit {name}: a fit scales its value, which is "
                 f"{current_value(config, name):g} now (give it one in the robot's overrides)"
             )
-    start = np.log([current_value(config, n) for n in names])
+    names += body
+    steps = np.array([STEP_IN if n in SIGNED else STEP for n in names])
+    start = np.array(
+        [v if n in SIGNED else math.log(v) for n in names for v in [current_value(config, n)]]
+    )
+    near = np.array(
+        [
+            BODY_IN if n in SIGNED else math.log(BODY_FACTOR) if n in BODY else math.inf
+            for n in names
+        ]
+    )
 
     def values(theta: np.ndarray) -> dict[str, float]:
-        return dict(zip(names, np.exp(theta).tolist(), strict=True))
+        return {
+            n: v if n in SIGNED else math.exp(v) for n, v in zip(names, theta.tolist(), strict=True)
+        }
 
     def valid(theta: np.ndarray) -> bool:
         """Whether the values make a robot: a fraction no more than 1, a current limit no more
         than the stall current... A step that leaves them isn't taken."""
-        return makes_a_robot({**base, **values(theta)})
+        if np.any(np.abs(theta - start) > near + 1e-9):
+            return False
+        return makes_a_robot(with_values(config, values(theta)).overrides)
 
     # a fit may run beside threads (a simulation's, the app's): forking those can deadlock
     pool = process_pool(workers, clean_start()) if workers > 1 and names else None
@@ -410,12 +502,13 @@ def fit_logs(
     ages = [{} for _ in logs]
     leads = [0] * len(logs)
 
-    def states_at(thetas: list[np.ndarray]) -> list[list[RobotLog]]:
-        """Each theta's replay of every log."""
+    def states_at(thetas: list[np.ndarray], *but: dict[str, float]) -> list[list[RobotLog]]:
+        """Each theta's replay of every log (``but``: with these values, each)."""
         nonlocal count
+        made = [values(t) for t in thetas]
         jobs = [
-            (config, log, values(t), lead, lift)
-            for t in thetas
+            (with_values(config, {**v, **b}), log, {}, lead, lift)
+            for v, b in zip(made, but or [{}] * len(made), strict=True)
             for log, lead, lift in zip(logs, leads, up, strict=True)
         ]
         count += len(jobs)
@@ -427,7 +520,7 @@ def fit_logs(
         n = len(logs)
         return [done[k * n : (k + 1) * n] for k in range(len(thetas))]
 
-    def resid(states: list[RobotLog]) -> np.ndarray:
+    def resid(states: list[RobotLog], ages: list[dict[str, int]]) -> np.ndarray:
         return np.concatenate(
             [
                 residuals(log, at_age(st, log, age), ch)
@@ -435,11 +528,14 @@ def fit_logs(
             ]
         )
 
+    def judged(states: list[RobotLog]) -> list[dict[str, int]]:
+        return [best_age(log, st, ch) for log, st, ch in zip(logs, states, chans, strict=True)]
+
     try:
         theta = start.copy()
         states = []
         for k, log in enumerate(logs):
-            leads[k], ages[k], replayed = timing(config, log, values(theta), chans[k], up[k])
+            leads[k], ages[k], replayed = timing(config, log, {}, chans[k], up[k])
             states.append(replayed)
             count += 1 if commands_logged(log) else len(LEADS_MS)
         if all(commands_logged(log) for log in logs):
@@ -450,23 +546,48 @@ def fit_logs(
                 f"voltages {'/'.join(map(str, leads))} ms early"
             )
         states_before = states
-        r = resid(states)
+        r = resid(states, ages)
         cost = float(r @ r)
         say(f"start: cost {cost:.4g}")
+        blocks = [
+            residual_blocks(log, st, ch) for log, st, ch in zip(logs, states, chans, strict=True)
+        ]
+        many = 1 + max((int(b.max(initial=0)) for b in blocks), default=0)
+        stretch = np.concatenate([k * many + b for k, b in enumerate(blocks)])
         damping, iterations = 1e-2, 0
         jac = np.zeros((len(r), len(names)))
+
+        def spreads(left: np.ndarray) -> np.ndarray:
+            """Each one's spread from the Jacobian, of those the logs moved at all: one they didn't
+            (a traction wheel's on an omni drive) is unknown, and leaves the others' known."""
+            out = np.full(len(names), math.inf)
+            told = np.any(jac, axis=0)
+            if told.any():
+                try:
+                    out[told] = standard_errors(jac[:, told], left, stretch)
+                except np.linalg.LinAlgError:
+                    pass
+            return out
+
+        freed = _Ages(logs, states, ages, chans)
         for iterations in range(1, max_iterations + 1):
             if not names:
                 break
             # each parameter's probe a step up, or down where up isn't valid (at its limit)
             unit = np.eye(len(names))
-            steps = [next((s for s in (STEP, -STEP) if valid(theta + s * u)), 0.0) for u in unit]
-            moved = [i for i, s in enumerate(steps) if s]
+            tried = [
+                next((s for s in (step, -step) if valid(theta + s * u)), 0.0)
+                for step, u in zip(steps, unit, strict=True)
+            ]
+            moved = [i for i, s in enumerate(tried) if s]
+            freed = _Ages(logs, states, ages, chans)
             jac[:] = 0.0  # (one that can't move either way tells nothing)
-            probes = states_at([theta + steps[i] * unit[i] for i in moved])
+            probes = states_at([theta + tried[i] * unit[i] for i in moved])
             for i, probe in zip(moved, probes, strict=True):
-                jac[:, i] = (resid(probe) - r) / steps[i]
-            jtj, jtr = jac.T @ jac, jac.T @ r
+                jac[:, i] = freed.without((resid(probe, ages) - r) / tried[i])
+            left = freed.without(r)
+            enough = np.maximum(1e-4, SETTLED * spreads(left))
+            jtj, jtr = jac.T @ jac, jac.T @ left
             lower, upper = search_range(valid, start, theta)
             improved = False
             for _ in range(8):
@@ -476,31 +597,47 @@ def fit_logs(
                     damping *= 4
                     continue
                 trial_states = states_at([candidate])[0]
-                trial_r = resid(trial_states)
+                trial_ages = judged(trial_states)
+                trial_r = resid(trial_states, trial_ages)
                 trial_cost = float(trial_r @ trial_r)
                 if trial_cost < cost:
-                    step = np.abs(candidate - theta).max()
+                    step = np.abs(candidate - theta)
                     gain = (cost - trial_cost) / cost
-                    theta, states, r, cost = candidate, trial_states, trial_r, trial_cost
+                    theta, states, ages, r, cost = (
+                        candidate,
+                        trial_states,
+                        trial_ages,
+                        trial_r,
+                        trial_cost,
+                    )
                     damping, improved = max(damping / 3, 1e-6), True
                     break
                 damping *= 4
-            shown = ", ".join(
-                f"{n.rsplit('.', 1)[1]} {v:.4g}" for n, v in zip(names, np.exp(theta), strict=True)
-            )
+            shown = ", ".join(f"{n.rsplit('.', 1)[1]} {v:.4g}" for n, v in values(theta).items())
             say(f"iteration {iterations}: cost {cost:.4g} ({shown})")
-            converged = not improved or gain < 1e-4 or step < 1e-4
-            if converged:
-                # The timing was judged with the starting parameters; check it with the fit's.
-                new_ages = [
-                    best_age(log, st, ch) for log, st, ch in zip(logs, states, chans, strict=True)
-                ]
-                if new_ages == ages:
-                    break
-                ages = new_ages
-                say(f"timing: median reading age {_show_ages(ages)} ms")
-                r = resid(states)
-                cost = float(r @ r)
+            if not improved or gain < LAST_GAIN or np.all(step < enough):
+                break
+        spread = np.zeros(0)
+        if names:
+            say(f"timing: median reading age {_show_ages(ages)} ms")
+            left = freed.without(r)
+            spread = spreads(left)
+            # It stopped where a step takes off less than LAST_GAIN of what's left, and a replay is
+            # no smoother than that itself. A value may be anywhere that costs so little: far, for
+            # two that make up for each other, as two kinds of wheel's rolling resistance do
+            known = np.isfinite(spread)
+            curved = np.linalg.inv(jac[:, known].T @ jac[:, known])
+            spread[known] = np.hypot(
+                spread[known], np.sqrt(LAST_GAIN * float(left @ left) * np.diag(curved))
+            )
+        # What the residuals would be with what's taken for granted as far off as it may be: and
+        # how far each value would have gone to make up for it
+        doubted = [{k: by * current_value(config, k)} for k, by in (doubts or {}).items() if names]
+        for other in states_at([theta] * len(doubted), *doubted):
+            known = np.isfinite(spread)
+            slope, swayed = jac[:, known], freed.without(resid(other, ages) - r)
+            gone = np.linalg.solve(slope.T @ slope, slope.T @ swayed)
+            spread[known] = np.hypot(spread[known], gone)
         sims = [at_age(st, log, age) for st, log, age in zip(states, logs, ages, strict=True)]
         sims_before = [
             at_age(st, log, age) for st, log, age in zip(states_before, logs, ages, strict=True)
@@ -509,26 +646,12 @@ def fit_logs(
         if pool is not None:
             pool.shutdown()
 
-    # Each one's spread from the Jacobian, of those the logs moved at all: one they didn't (a
-    # traction wheel's on an omni drive) is unknown, and leaves the others' known
-    spread = np.full(len(names), math.inf)
-    told = [i for i in range(len(names)) if np.any(jac[:, i])]
-    if told:
-        blocks = [
-            residual_blocks(log, sim, ch) for log, sim, ch in zip(logs, sims, chans, strict=True)
-        ]
-        many = 1 + max((int(b.max(initial=0)) for b in blocks), default=0)
-        stretch = np.concatenate([k * many + b for k, b in enumerate(blocks)])
-        try:
-            spread[told] = standard_errors(jac[:, told], r, stretch)
-        except np.linalg.LinAlgError:
-            pass
-    after = {n: float(f"{v:.4g}") for n, v in zip(names, np.exp(theta), strict=True)}
-    if not makes_a_robot({**base, **after}):  # (rounded past a limit: as found, then)
+    after = {n: float(f"{v:.4g}") for n, v in values(theta).items()}
+    if not makes_a_robot(with_values(config, after).overrides):  # (rounded past a limit)
         after = values(theta)
     return FitResult(
         parameters=names,
-        before=dict(zip(names, np.exp(start).tolist(), strict=True)),
+        before=values(start),
         after=after,
         uncertainty=dict(zip(names, spread.tolist(), strict=True)),
         rms_before=rms_over(logs, sims_before, chans),
@@ -541,6 +664,7 @@ def fit_logs(
         sim_before=sims_before[0],
         sim_after=sims[0],
         sims_after=sims,
+        cost=cost,
     )
 
 

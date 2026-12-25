@@ -4,6 +4,7 @@ import {
   FIELD_STEPS,
   fieldParts,
   issuesOf,
+  lineAt,
   moveEdits,
   ROBOT_STEPS,
   robotParts,
@@ -14,6 +15,7 @@ import {
 } from "../configdoc";
 import type { ShapePart } from "../design";
 import { circleTo, handlesOf, isFootprint, mirroredPart, movedPart, outlineProblem, partAt, partEdits, rectBetween, reshaped, shapeOf, snapTo, written } from "../design";
+import { linesText } from "../draw";
 import type { Palette } from "../palette";
 import { readPalette } from "../palette";
 import type { PlanPicture, ShapePicture } from "../plan";
@@ -191,6 +193,7 @@ export function ConfigDiagram(props: {
       };
       drawPlan(ctx, view!, colors, picture);
       element.dataset.view = `${view!.scale.toFixed(4)},${view!.cx.toFixed(3)},${view!.cy.toFixed(3)}`;
+      element.dataset.lines = picture.field ? linesText(shown.flatMap((part) => lineAt(picture.field!, part) ?? [])) : "";
     };
     const schedule = () => {
       if (!pending) pending = requestAnimationFrame(draw);

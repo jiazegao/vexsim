@@ -146,6 +146,7 @@ class CppProgram:
         self.finished_serials: set[int] = set()
         self._serial = 0
         self._pose: Pose | None = None  # the code's own estimate, as it last said it
+        self._lost_said = False  # that it wasn't a number, once
         self._beginning = False  # (start_phase)
         self._pending: list[str] = []
         self._next_wake: int | None = 0
@@ -430,6 +431,12 @@ class CppProgram:
         if reply.pose is not None:
             x, y, theta = reply.pose
             self._pose = Pose(x, y, 90.0 - theta)
+            if not self._lost_said and not all(map(math.isfinite, reply.pose)):
+                self._lost_said = True
+                sim.log(
+                    f"vexsim: the code's own pose isn't a number (x {x:g}, y {y:g}, theta "
+                    f"{theta:g}): it isn't shown or measured while it's so"
+                )
         if reply.began == self._serial:
             self._beginning = False
         sim.reported_pose = None if self._beginning else self._pose
@@ -440,7 +447,7 @@ class CppProgram:
             record = self.route_record
             if record is not None and record.reported:
                 true = Pose.from_si(sim.robot.pose)
-                thought = sim.reported_pose
+                thought = sim.estimate
                 now = sim.motions.moment()
                 record.motion_event(
                     event,

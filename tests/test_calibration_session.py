@@ -20,6 +20,7 @@ from vexsim.calibration import feedforward, sweep_fit
 from vexsim.calibration import fit as fit_module
 from vexsim.calibration import session as sessions
 from vexsim.calibration import session_fit as fits
+from vexsim.calibration.fit import BODY, FitResult
 from vexsim.calibration.log import BEGIN, END, RobotLog
 from vexsim.calibration.plan import balanced
 from vexsim.calibration.replay import simulate
@@ -32,7 +33,7 @@ from vexsim.calibration.report import (
     why_not,
 )
 from vexsim.calibration.routine import Step as Drive
-from vexsim.calibration.routine import run_routine, standard_routine
+from vexsim.calibration.routine import drive_tests, run_routine, standard_routine
 from vexsim.calibration.session import Session, check, collect
 from vexsim.calibration.session_fit import (
     Calibration,
@@ -134,6 +135,33 @@ def test_a_log_of_the_same_name_is_kept_beside_the_first(tmp_path):
     (run,) = collect(session, [later / "vexsim_0001_spin.csv"])
     assert run.file == "vexsim_0001_spin.2.csv" and run.run == 2
     assert {r.file for r in session.runs} == {"vexsim_0001_spin.csv", "vexsim_0001_spin.2.csv"}
+
+
+def test_a_log_thats_gone_is_put_back_by_collecting_it_again(tmp_path):
+    """It was added a second time under its old name, so the fits counted that run twice."""
+    logs = [
+        ("vexsim_0001_spin.csv", program_log("spin")),
+        ("vexsim_0002_arc.csv", program_log("arc", started=9)),
+    ]
+    sd = card(tmp_path / "card", logs)
+    session = Session.open(tmp_path / "session")
+    collect(session, sessions.card_logs(sd))
+    session.runs[0].use = False  # (left out by hand: it stays so)
+    session.save()
+    for run in session.runs:
+        (session.runs_dir / run.file).unlink()
+    said = []
+    again = Session.open(tmp_path / "session")
+    back = collect(again, sessions.card_logs(sd), say=said.append)
+    assert [r.file for r in back] == [r.file for r in again.runs] == [name for name, _ in logs]
+    assert said[0] == "vexsim_0001_spin.csv: put back: spin, run 1"
+    assert [r.use for r in Session.open(tmp_path / "session").runs] == [False, True]
+    assert [run.test for run, _ in again.logs()] == ["arc"]
+    # another run's log under the name of one that's gone isn't it
+    (again.runs_dir / "vexsim_0001_spin.csv").unlink()
+    later = card(tmp_path / "b", [("vexsim_0001_spin.csv", program_log("spin", run=2, started=5))])
+    (run,) = collect(again, sessions.card_logs(later))
+    assert run.file == "vexsim_0001_spin.2.csv" and len(again.runs) == 3
 
 
 @pytest.mark.parametrize(
@@ -1042,6 +1070,107 @@ def carried(config, made, spot):
     return RobotLog(columns, info=log.info)
 
 
+def balance(height: float, left: float, sure: float = 0.02) -> list[str]:
+    """What the drive's step warns of, with the robot found to balance there (its config: 5.55 in
+    up, in its middle)."""
+    step = fits.Step("Drive")
+    step.values = [
+        fits.Value("body.cg_in[1]", 0.0, left, sure, 0.15),
+        fits.Value("body.cg_in[2]", 5.55, height, 0.45, 0.15),
+    ]
+    fits.say_balance(step)
+    return step.warnings
+
+
+def test_a_balance_point_that_cant_be_right_is_said():
+    """The logs check how high a robot balances, no better than tipping it does, so that isn't
+    written; and one side that drags looks like weight on that side."""
+    assert balance(6.3, 0.9) == []
+    (high,) = balance(7.1, 0.0)
+    assert "balances 7.1 in above the floor, and its config says 5.55" in high and "tip it" in high
+    (left,) = balance(5.5, 1.2)
+    assert "1.2 in further to its left" in left and "rub or drag" in left
+    assert "to its right" in balance(5.5, -1.2)[0]
+    assert balance(5.5, 1.2, sure=0.3) == []  # (not certain: nothing is written either)
+
+
+def driven(*tests) -> list:
+    """These driving tests of the example robot: the run and its log, each."""
+    steps = drive_tests(CONFIG)
+    return [
+        (
+            types.SimpleNamespace(file=f"{n}_{test}.csv", test=test),
+            run_routine(CONFIG, steps[test], seed=n, noise="ideal"),
+        )
+        for n, test in enumerate(tests)
+    ]
+
+
+def test_without_an_arc_where_it_balances_stays_as_the_config_has_it():
+    """Straight runs left the grip sideways, the rollers' speed and the balance point to make up
+    for each other. The fit found some that suited them, 2 in and six times off, was sure of
+    each, and the run it was checked with matched: that was a straight one as well."""
+    _, step, held = fits.fit_drive(CONFIG, driven("straight", "straight"), max_iterations=1)
+    assert not any(step.value(key) for key in (*BODY, "wheel.omni.lateral_velocity_m_s"))
+    assert not step.value("wheel.omni.lateral_mu").pinned
+    assert any("no arc to fit" in note for note in step.notes) and held.matches
+
+
+def test_a_balance_point_that_doesnt_explain_the_runs_is_looked_for_further_off(monkeypatch):
+    """A robot turns near the axle with more weight on it, so a fit that begins with the weight
+    on the other one can end there. It said so of a robot 1.7 in off, and was certain."""
+    runs = driven("arc", "arc")
+    sims, starts = [log for _, log in runs[:1]], []
+    ends = {0.0: (0.6, 9.0), -1.5: (-1.7, 1.0), 1.5: (0.7, 8.0)}  # where each ends, what's left
+
+    def fit(config, logs, parameters, **_):
+        begun = config.body.cg_in[0]
+        starts.append(begun)
+        ahead, cost = ends[begun]
+        names = [*parameters, *BODY]
+        after = {name: fits.current_value(config, name) for name in names} | {BODY[0]: ahead}
+        sure = dict.fromkeys(names, 1e-3)
+        return FitResult(names, after, after, sure, {}, {}, 1, 1, 10, 0, sims_after=sims, cost=cost)
+
+    left = {0.6: 4.0, -1.7: 1.0}
+    unexplained = lambda config, runs, result: left[result.after[BODY[0]]]  # noqa: E731
+    monkeypatch.setattr(fits, "fit_logs", fit)
+    monkeypatch.setattr(fits, "_unexplained", unexplained)
+    monkeypatch.setattr(fits, "as_configured", lambda *_, **__: fit(CONFIG, [], []))
+    _, step, _ = fits.fit_drive(CONFIG, runs)
+    assert starts == [0.0, -1.5, 1.5, 0.0] and step.value(BODY[0]).after == -1.7
+    assert step.value(BODY[0]).pinned
+    height = step.value(BODY[2])  # (which the logs only check, however sure of it they are)
+    assert not height.pinned and "tip the robot" in height.note and why_not(height)
+
+    # nothing explains them: it's known that much less well (and the second round doesn't look)
+    starts.clear()
+    _, step, _ = fits.fit_drive(CONFIG, runs, look_around=False)
+    assert starts == [0.0, 0.0]
+    assert step.value(BODY[0]).uncertainty == pytest.approx(1e-3 * 4 / fits.NOISE_MARGIN)
+    assert any("4.0 times the sensors' noise" in note for note in step.notes)
+
+
+def test_a_push_leaves_out_a_wheel_it_doesnt_turn():
+    """An H-drive's strafing wheel rolls across the push. It came out as 0 in across, certain."""
+    config = load_robot(ROOT / "examples" / "robots" / "hdrive_5m.yaml")
+    across = fits.drive_ports(config)["strafe"]
+    runs = []
+    for back in (False, True):
+        log = made_push(config, back=back, seed=int(back))
+        for port in across:  # (it hardly moves, on a bearing that isn't quite free)
+            log.columns[f"m{port}_deg"] = 0.01 * log.columns[f"m{port}_deg"]
+        runs.append((types.SimpleNamespace(file=f"push_{back}.csv"), log))
+    diameters, _, step = fits.fit_push(config, runs)
+    of = {w.name: w.diameter_in for w in config.drivetrain.wheels}
+    assert diameters["strafe"] == of[config.drivetrain.gearing["strafe"].wheels[0]]
+    assert [v.key for v in step.values if v.key.startswith("wheels.")] == [
+        "wheels.left.diameter_in",
+        "wheels.right.diameter_in",
+    ]
+    assert any("doesn't turn the strafe wheels" in note for note in step.notes)
+
+
 def test_tracking_wheels_are_placed_whatever_the_configs_balance_point():
     """A robot on four omni wheels turns about a point near the axle with more weight on it. With
     its balance point 0.4 in from where its config says that's another axle, 6 in away, and the
@@ -1055,7 +1184,7 @@ def test_tracking_wheels_are_placed_whatever_the_configs_balance_point():
     assert forward.pinned and forward.after == pytest.approx(-0.3, abs=0.1)
     assert found == {9: {"pos_in": (0.14, forward.after)}}  # (as far ahead as configured)
     assert not sideways.pinned and abs(sideways.after + 3.3) > 1  # what the replay made of it
-    assert any("tracking wheel 12" in note and "balance point" in note for note in step.notes)
+    assert any("tracking wheel 12" in note and "turned about" in note for note in step.notes)
 
     made = [made_sweep(SIX_BAR, spot, seed=k) for k, spot in enumerate(SPOTS)]
     logs = [carried(built, m, spot) for m, spot in zip(made, SPOTS, strict=True)]

@@ -11,10 +11,10 @@ import pytest
 from tests.conftest import EXAMPLE_ROBOT, ROOT
 from vexsim.algorithms.localization.base import Pose
 from vexsim.app.frames import field_scene, off_field
-from vexsim.app.runspec import start_blocked
 from vexsim.config import load_field, load_robot, validate_field
 from vexsim.config.yaml_io import load_yaml_file
 from vexsim.physics.arena import Arena, Shape, cast_rays
+from vexsim.physics.starts import start_blocked
 from vexsim.runtime.simulation import Simulation
 from vexsim.units import in_to_m, m_to_in
 
@@ -364,6 +364,31 @@ def test_a_run_follows_the_code_for_every_part():
 
 
 # --- the scene, the viewer, the start, the calibration plan ---------------------------------
+
+
+def test_the_scene_has_the_tape_on_the_floor():
+    """A run is judged by crossing an ``autonomous_line``, which the page couldn't draw: it was
+    left out of the scene. A field without any has a scene as it was."""
+    from vexsim.app.frames import preview_of
+    from vexsim.ui.protocol import FieldScene
+
+    zone = {"type": "autonomous_line", "name": "zone", "pos_in": [-47, 52], "heading_deg": 0,
+            "role": "load_zone", "length_in": 34.5, "width_in": 1, "color": "#d50032"}  # fmt: skip
+    taped = field({"type": "autonomous_line", "pos_in": [0, 1]}, BALL | {"pos_in": [9, 9]}, zone)
+    drawn = [
+        {"name": "line 0", "role": "divider", "x": 0, "y": 1, "heading": 90, "length": None,
+         "width": None, "color": None},
+        {"name": "zone", "role": "load_zone", "x": -47, "y": 52, "heading": 0, "length": 34.5,
+         "width": 1, "color": "#d50032"},
+    ]  # fmt: skip
+    scene = field_scene(taped, Arena.of(taped))
+    assert scene["lines"] == drawn
+    assert FieldScene.model_validate(scene).model_dump()["lines"] == drawn
+    assert preview_of(CONFIG, taped)["field"]["lines"] == drawn  # before a run too
+    only = field(zone)  # (a field with nothing on it but tape)
+    assert field_scene(only, None)["lines"] == [drawn[1]]
+    bare = field_scene(field(BALL | {"pos_in": [9, 9]}), None)
+    assert "lines" not in bare and FieldScene.model_validate(bare).lines == []
 
 
 def test_the_scene_has_each_parts_outline_top_and_bottom():

@@ -7,7 +7,7 @@ import type { Place } from "../address";
 import { formatPlace, HOME, isStep, parsePlace } from "../address";
 import type { RunConfiguration, WorkspaceInfo, WorkspaceItem } from "../protocol";
 import { openRun } from "../recording";
-import { routineKey, splitKey } from "../routine";
+import { routineKey, splitKey } from "../tabkey";
 import type { RunForm } from "../runform";
 import { sameRun, specToForm } from "../runform";
 import type { Calibration, PageId } from "./shared";

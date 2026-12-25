@@ -197,6 +197,11 @@ class RotationDevice(Device):
             if spec.yaw_error_deg:
                 self.heading += math.radians(static_rng.normal(0, spec.yaw_error_deg))
 
+    def lift(self, now_s: float, seconds: float) -> None:
+        """Off the floor from ``now_s`` on, for ``seconds``: it doesn't turn in the steps that end
+        in them."""
+        self._lifted_until = now_s + seconds
+
     def integrate(self, robot: Robot, dt: float) -> None:
         if not self.tracking:
             return
@@ -208,13 +213,14 @@ class RotationDevice(Device):
                 not o.solid and o.bottom == 0 and o.height and o.signed_distance(point)[0] <= 0
                 for o in self.arena.obstacles
             ):
-                self._lifted_until = robot.time + self.spec.liftoff_duration_s
+                self.lift(robot.time, self.spec.liftoff_duration_s)
                 return
-        if robot.time < self._lifted_until:
+        # (half a step's room: which of two equal times came out the later made one a step longer)
+        if robot.time < self._lifted_until + dt / 2:
             return
         spec = self.spec
         if spec.liftoff_rate_hz > 0 and self.rng.random() < spec.liftoff_rate_hz * dt:
-            self._lifted_until = robot.time + spec.liftoff_duration_s
+            self.lift(robot.time - dt, spec.liftoff_duration_s)  # (this step is its first)
             return
         # The wheel's contact velocity, as robot.point_velocity(self.rel) gives it, and the
         # noise as rng.normal(0.0, sigma) does: the same arithmetic on plain floats (this

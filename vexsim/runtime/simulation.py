@@ -51,7 +51,7 @@ from vexsim.runtime.motions import MotionLog
 from vexsim.runtime.program import Coroutine, as_generator
 from vexsim.runtime.recorder import Recorder
 from vexsim.runtime.settings import Setting, Settings, text_of
-from vexsim.units import in_to_m
+from vexsim.units import in_to_m, m_to_in
 
 ORIGIN = Pose(0.0, 0.0, 0.0)
 
@@ -330,7 +330,8 @@ class Simulation:
             self.robot, self.world.rng, field=self.field, noise=noise, arena=self.arena
         )
         self.sensors.attach(self.world)
-        self.pushes: list[tuple[float, float]] = []  # (s, inches to its left) as they came
+        # (s, how far it really went to its left, in), as they came
+        self.pushes: list[tuple[float, float]] = []
         if self.field.pushes is not None:
             self._schedule_pushes(self.field.pushes)
         native = bool(getattr(program, "native", False))
@@ -353,6 +354,8 @@ class Simulation:
         self.sensor_use: dict[int, str] | None = None
         self._zero_volt_noted: set[str] = set()  # the motor kinds told 0 V in HOLD so far
         self._echo = echo
+        if self.arena is not None:
+            self.arena.say = self.log  # that it moved a robot that starts on top of something
         # what the robot code drew on the field
         self.drawings = Drawings(warn=self.log, enabled=drawings)
         self.bot = Bot(self)
@@ -429,7 +432,8 @@ class Simulation:
 
     def _schedule_pushes(self, pushes) -> None:
         """Other robots shove this one (phase 25.10): at random moments, it's moved sideways,
-        at once, keeping its speed, so nothing on board feels it but the sensors."""
+        at once, keeping its speed, so nothing on board feels it but the sensors. What's in
+        the way stops it (``Robot.shove``)."""
         rng = self.world.rng.stream("field.pushes")
         moments = np.sort(rng.uniform(pushes.after_s, pushes.after_s + pushes.within_s,
                                       pushes.count))  # fmt: skip
@@ -438,8 +442,8 @@ class Simulation:
 
         def shove(world, side: float) -> None:
             left = np.array([-math.sin(robot.heading), math.cos(robot.heading)])
-            robot.cg_position = robot.cg_position + left * side * in_to_m(pushes.distance_in)
-            self.pushes.append((round(world.time, 3), side * pushes.distance_in))
+            went = robot.shove(left * side * in_to_m(pushes.distance_in))
+            self.pushes.append((round(world.time, 3), round(m_to_in(float(went @ left)), 3)))
 
         for at, side in zip(moments, sides, strict=True):
             self.world.after(round(float(at) * 1000), lambda w, side=side: shove(w, float(side)))
@@ -476,6 +480,15 @@ class Simulation:
         if self.localizer is None or not self.localizer_ready:
             return self.believed_start
         return self.localizer.pose
+
+    @property
+    def estimate(self) -> Pose | None:
+        """Where the robot's code thinks it is, to show and to measure: None before it has said,
+        and while what it says isn't a number (an IMU that isn't there reads infinity)."""
+        if not self.localizer_ready and self.reported_pose is None:
+            return None
+        pose = self.estimated_pose
+        return pose if all(map(math.isfinite, (pose.x, pose.y, pose.heading))) else None
 
     def reset_localizer(self, pose: Pose) -> None:
         if self.localizer is None:

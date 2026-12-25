@@ -21,7 +21,7 @@
   "placement_tolerance_in": 0.0,
   "cap_ranking": "",
   "ambient_c": 25.0,
-  "workers": 12,
-  "wall_time_s": 12.6,
+  "workers": 9,
+  "wall_time_s": 18.6,
   "vexsim": "0.1.0"
 }

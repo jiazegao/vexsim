@@ -36,6 +36,7 @@ def default_angular() -> PID:
 # drive it straight
 STATIC_VOLTS = 1.5
 ROLL_VOLTS = 1.0
+HOLD_VOLTS = 0.3  # for each in/s a robot creeps forward as it turns on the spot
 
 
 @dataclass
@@ -65,7 +66,7 @@ class TurnToHeading(Arrival):
         if abs(error) > self.exit.tolerance:
             out += math.copysign(self.static_volts, error)
         out = max(-self.max_volts, min(self.max_volts, out))
-        return DriveCommand(-out, out)
+        return self.told(DriveCommand(-out, out))
 
 
 def _prioritize_turning(lateral: float, angular: float, max_volts: float) -> tuple[float, float]:
@@ -157,7 +158,7 @@ class MoveToPoint(Arrival):
         if not self.forwards:
             lateral = -lateral
         left, right = _prioritize_turning(lateral, angular, self.max_volts)
-        return DriveCommand(left, right)
+        return self.told(DriveCommand(left, right))
 
 
 @dataclass
@@ -169,6 +170,11 @@ class Boomerang(Arrival):
     Within ``settle_radius_in`` the carrot locks onto the target and the
     angular output squares up to the target heading. Once level with the target, a robot
     that came in to the side of it turns to it, drives there and turns back (``approach``).
+
+    What chases it is the point of the robot that goes the way it faces in a hard bend
+    (``ChassisGeometry.steer_point``), to where that is once the robot is at its pose. The
+    middle of a robot that turns about its front wheels goes the wrong way first: chased with
+    that, the carrot stays out of reach, and the robot spins round it.
     """
 
     x: float
@@ -182,17 +188,25 @@ class Boomerang(Arrival):
     settle_radius_in: float = 4.0
     position_tolerance_in: float = 1.5
     heading_tolerance_deg: float = HEADING_TOLERANCE
+    geometry: ChassisGeometry | None = None  # (none: it steers the robot's middle)
 
     def __post_init__(self) -> None:
         super().__post_init__()
         self._close = False
         self._slew = _Slew(self.slew_volts_per_s)
+        known = self.geometry
+        self._steer = known.steer_point(known.limits.max_lateral_accel) if known else 0.0
 
     def step(self, pose: Pose, frame: SensorFrame, dt: float) -> DriveCommand:
-        dx, dy = self.x - pose.x, self.y - pose.y
-        distance = math.hypot(dx, dy)
         heading_error = wrap_degrees(self.heading - pose.heading)
-        h = math.radians(self.heading)
+        h, facing = math.radians(self.heading), math.radians(pose.heading)
+        # the point it steers, and where that has to end
+        x = pose.x + self._steer * math.cos(facing)
+        y = pose.y + self._steer * math.sin(facing)
+        end_x = self.x + self._steer * math.cos(h)
+        end_y = self.y + self._steer * math.sin(h)
+        dx, dy = end_x - x, end_y - y
+        distance = math.hypot(dx, dy)
         self._close = self._close or distance < self.settle_radius_in
         tolerance = min(0.5, self.position_tolerance_in)
         # Level with the target it has nothing left to chase. Until it has slowed down as well, it
@@ -207,7 +221,7 @@ class Boomerang(Arrival):
         if self.check(
             pose,
             dt,
-            distance,
+            math.hypot(self.x - pose.x, self.y - pose.y),
             ready=ready,
             heading_ok=faces(pose, self.heading, self.heading_tolerance_deg),
             tolerance=tolerance,
@@ -215,17 +229,17 @@ class Boomerang(Arrival):
         ):
             return DriveCommand.stop()
         if self._arriving:
+            if self.resting:
+                self.lateral.update(along, dt)
+                return self.told(DriveCommand.stop())
             return self._settle(along, turn, dt)
 
-        if self._close:
-            cx, cy = self.x, self.y
-        else:
-            cx = self.x - self.lead * distance * math.cos(h)
-            cy = self.y - self.lead * distance * math.sin(h)
-        to_carrot = math.degrees(math.atan2(cy - pose.y, cx - pose.x))
-        facing = math.radians(pose.heading)
+        if not self._close:
+            dx -= self.lead * distance * math.cos(h)
+            dy -= self.lead * distance * math.sin(h)
+        to_carrot = math.degrees(math.atan2(dy, dx))
         # Signed distance along the robot's heading: negative means the carrot is behind.
-        along = (cx - pose.x) * math.cos(facing) + (cy - pose.y) * math.sin(facing)
+        along = dx * math.cos(facing) + dy * math.sin(facing)
         lateral = self.lateral.update(along, dt)
         if self._close:
             angular = self.angular.update(heading_error, dt)
@@ -234,21 +248,26 @@ class Boomerang(Arrival):
             angular = self.angular.update(wrap_degrees(to_carrot - pose.heading), dt)
         lateral = self._slew(lateral, dt)
         left, right = _prioritize_turning(lateral, angular, self.max_volts)
-        return DriveCommand(left, right)
+        return self.told(DriveCommand(left, right))
 
     def _settle(self, along: float, turn: float, dt: float) -> DriveCommand:
         """Drive ``along`` inches and turn ``turn`` degrees, the turn first, with what friction
-        takes on top of the PIDs: without it the robot creeps the last inch."""
+        takes on top of the PIDs: without it the robot creeps the last inch.
+
+        Turning, it's held where it is: a robot that turns about a point off its middle, on
+        nothing but opposite volts to its sides, creeps ahead, and ends beside its target again.
+        """
         lateral, angular = self.lateral.update(along, dt), 0.0
         lateral += ROLL_VOLTS * max(-1.0, min(1.0, 4 * along))
-        lateral *= math.cos(math.radians(3 * turn)) if abs(turn) < 30 else 0.0
+        driving = math.cos(math.radians(3 * turn)) if abs(turn) < 30 else 0.0
+        lateral = driving * lateral - (1 - driving) * HOLD_VOLTS * self.forward
         if turn:  # (what it turns to changes: the robot's own spin is what's to be damped)
             angular = self.angular.kp * turn - self.angular.kd * math.degrees(self.spin)
             angular += STATIC_VOLTS * max(-1.0, min(1.0, turn))
         most = min(self.max_volts, max(4.5, self.max_volts / 2))  # (less hardly turns a robot)
         angular = max(-most, min(most, angular))
         lateral = self._slew(lateral, dt)
-        return DriveCommand(*_prioritize_turning(lateral, angular, self.max_volts))
+        return self.told(DriveCommand(*_prioritize_turning(lateral, angular, self.max_volts)))
 
 
 @dataclass
@@ -320,6 +339,6 @@ class ProfiledDrive(Arrival):
         ):
             return DriveCommand.stop()
         if finished:
-            return go(along, to_turn, self.geometry, self.tolerance_in, self.spin)
+            return self.told(go(along, to_turn, self.geometry, self.tolerance_in, self.spin))
         left, right = self.geometry.wheel_speeds(speed, turn)
-        return DriveCommand(left, right, mode="velocity")
+        return self.told(DriveCommand(left, right, mode="velocity"))

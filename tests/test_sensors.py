@@ -189,6 +189,50 @@ def test_liftoff_loses_distance():
     assert travelled < 0.8 * robot.pose[0]
 
 
+@pytest.mark.parametrize("seconds", [0.005, 0.02, 0.15])
+def test_a_liftoff_lasts_as_long_as_it_says(seconds):
+    """Its end was two times compared for being equal, so half of them took a step more: a fifth
+    more of a 5 ms one."""
+    data = copy.deepcopy(ROBOT_DATA)
+    data["overrides"] = {
+        "sensor.rotation.liftoff_rate_hz": 1.0,
+        "sensor.rotation.liftoff_duration_s": seconds,
+    }
+    world, robot, sensors = setup("ideal", data=data)
+    wheel, lengths, still, before = sensors.device(VERTICAL), [], 0, 0.0
+
+    def moved(world):
+        nonlocal still, before
+        if wheel.angle == before:
+            still += 1
+        elif still:
+            lengths.append(still)
+            still = 0
+        before = wheel.angle
+
+    drive(robot, 0.6, 0.6)
+    world.run_for(0.2)
+    world.every(1, moved)
+    world.run_for(20.0)
+    steps = round(seconds * 1000)
+    assert len(lengths) > 10 and set(lengths) <= {steps, 2 * steps}  # (twice: another at once)
+
+
+def test_a_scenarios_liftoff_lasts_as_long_as_it_says():
+    data = copy.deepcopy(ROBOT_DATA)
+    for start in range(40):
+        world, robot, sensors = setup("ideal", data=data)
+        drive(robot, 0.6, 0.6)
+        world.run_for(0.2 + start / 1000)
+        wheel = sensors.device(VERTICAL)
+        wheel.lift(robot.time, 0.02)
+        before, still = wheel.angle, 0
+        for _ in range(30):
+            world.run_for(0.001)
+            still += wheel.angle == before
+        assert still == 20
+
+
 # --- IMU ----------------------------------------------------------------------------------------
 
 

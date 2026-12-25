@@ -148,7 +148,9 @@ test("says what `vexsim run --headless` prints of a run: the autonomous period o
   await page.setViewportSize({ width: 1280, height: 720 });
   await expect(facts).toBeHidden();
   await expect(whole).toBeVisible();
-  await expect(whole.locator("p")).toHaveText([(await facts.locator("span").first().textContent())!, (await facts.locator("span").last().textContent())!]);
+  const said = await facts.locator("span").allTextContents();
+  expect(said.length).toBe(4); // the pose, the motors' heat, what it was told, what it assumed
+  await expect(whole.locator("p")).toHaveText(said);
   await page.setViewportSize({ width: 1280, height: 860 });
   // and hovering over the run in the list says it too
   const run = await newestRun(page);

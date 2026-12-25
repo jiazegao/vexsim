@@ -12,6 +12,7 @@ def cmd_bench(args: argparse.Namespace) -> int:
     import math
     from pathlib import Path
 
+    from vexsim.app.runspec import Cpu, RunError
     from vexsim.bench.runner import BenchError, run_bench
     from vexsim.bench.scenario import validate_scenario
     from vexsim.bridge import cpu
@@ -39,6 +40,7 @@ def cmd_bench(args: argparse.Namespace) -> int:
         robots = [int(x) for x in args.robot_seeds.split(",")] if args.robot_seeds else None
         runs = [int(x) for x in args.run_seeds.split(",")] if args.run_seeds else None
         _say_ignored(args, robots, runs, report.config)
+        timed = Cpu.from_args(args)
         result = run_bench(
             args.scenario,
             seeds,
@@ -51,20 +53,25 @@ def cmd_bench(args: argparse.Namespace) -> int:
             progress=progress,
             log=lambda line: print(f"  {line}", flush=True),
             isolate=True,
-            cpu=cpu.config(args),
+            cpu=timed and timed.request(Path.cwd()),
         )
     except ConfigError as exc:  # its robot or its field, or how it varies the field
         same = Path(exc.source) == Path(args.scenario).resolve()
         print(f"Scenario  {report.source}" if same else f"error: {exc.source} doesn't load")
         _print_issues(exc.issues)
         return EXIT_INVALID
-    except (ValueError, OSError, BenchError) as exc:
+    except (ValueError, OSError, BenchError, RunError) as exc:
         print(f"error: {exc}")
         return EXIT_INVALID
     except KeyboardInterrupt:
         print("stopped: nothing was written")
         return EXIT_STOPPED
-    from vexsim.bench.report import describe_assumptions, ending_notes, rerun_notes
+    from vexsim.bench.report import (
+        describe_assumptions,
+        describe_told,
+        ending_notes,
+        rerun_notes,
+    )
 
     print(
         f"\n{result.loaded.scenario.name}: {len(result.rows)} trials in {result.wall_time_s:.0f} s"
@@ -77,6 +84,8 @@ def cmd_bench(args: argparse.Namespace) -> int:
             f"{result.drive_w:g} W drive)"
         )
     print(f"  sensor preset: {result.sensor_preset}")
+    if told := describe_told(result.assumes):
+        print(f"  with {told}")
     print(f"  assuming {describe_assumptions(result.assumes)} (not measured on a robot)")
     width = max(len(f"{e['localizer']} / {e['controller']}") for e in result.summary())
     # a turn's result is its heading, and how long it took: it has nowhere to drive to
@@ -131,10 +140,8 @@ def cmd_bench(args: argparse.Namespace) -> int:
         write_settings(out / "bench.json", result)
         print('note: install the viz extra for the HTML report: pip install -e ".[viz]"')
     if args.cpu != "off":
-        if not result.executables:
-            print("No PROS controllers to profile.")
-        elif not result.cpu_trials:
-            print("No PROS trial ran to its end: there's no CPU to report.")
+        if why := result.no_cpu():
+            print(why)
         else:
             print(*cpu.summary_lines(result.cpu_summary or result.write_cpu(out)), sep="\n")
     for line in rerun_notes(result):

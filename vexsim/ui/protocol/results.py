@@ -177,13 +177,37 @@ class MclLogStats(_Message):
     lag_ms: float | None
 
 
+class MclTruth(_Message):
+    """One simulated log's used readings against the team's map (``--truth``): how many are more
+    than 3 in off it, cast from the poses in the log, and from where the robot really was."""
+
+    start_s: float  # when its clock started on the telemetry's: as given, or found from the two
+    updates: int
+    counted: int  # the readings counted: a parked robot's once
+    used_per_update: float | None
+    off_pct: float | None
+    truth_off_pct: float | None
+
+
 class MclStats(_Message):
     """MCL logs scored with the MCL review's numbers (``vexsim mcl-stats --json``): pooled over
-    every log, and each log's few."""
+    every log, and each log's few; and one log's against the truth, where that was asked."""
 
     logs: int
     pooled: MclPooled
     each: list[MclLogStats]
+    truth: MclTruth | None = None
+
+
+class MclStart(_Message):
+    """When an MCL log's clock started on its run's telemetry (``GET /api/mclstart``), found by
+    lining up the pose the robot's code had in each (``vexsim.mcltruth``); or why it can't be."""
+
+    log: str
+    truth: str
+    start_s: float | None
+    apart_in: float | None  # how far apart the two poses still are then, on average
+    why: str | None = None
 
 
 class ResultAbout(_Message):
@@ -206,7 +230,8 @@ class ResultUpdate(_Message):
 class ScenarioController(_Message):
     name: str
     kind: str
-    project: str | None
+    project: str | None  # as the scenario names it
+    program: str | None = None  # the same folder, by its workspace path
     native: bool = False  # robot code (a PROS project) that localizes itself: one combination
     options: dict[str, Any] = {}  # as the scenario gives them (an FBLib project's gains, say)
 
@@ -223,8 +248,15 @@ class ScenarioInfo(_Message):
     tolerance_in: float | None
     time_limit_s: float
     noise: str | None
+    sensor_preset: str | None = None  # the noise, or what the robot's own sensors have
     disturbances: list[str]
+    # the motor rules its robot is held to (the ones asked for, ``rules=``, or else its own, which
+    # are the scenario's or the robot's), and the robot's motors in watts, all told and the drive's
     rules: str | None = None
+    own_rules: str | None = None
+    total_w: float | None = None
+    drive_w: float | None = None
+    check_awp: bool | None = None  # its trials are watched to 15 s, and checked there
     randomized: list[str]  # what each seed changes
     robot_seeds: list[int] | None = None
     run_seeds: list[int] | None = None
@@ -289,6 +321,7 @@ class CpuPoint(_Message):
     trials: int  # those that gave a result
     asked: int = 0  # of these many seeds; fewer: it isn't compared with the others
     complete: bool = True  # (results kept before these were counted have neither)
+    uncosted: list[str] = []  # its tasks that the costs charged have nothing for: in no budget
     front: bool
     cheapest_near_best: bool
     best_in_budget: bool
@@ -317,6 +350,9 @@ class CpuFront(_Message):
     budget: float
     epsilon: float
     control_ms: float
+    # a sweep's saved runs whose time was counted in another way than its first's (charged, or at
+    # another factor): what each way came to
+    others: list[CpuFront] = []
 
 
 class BenchResult(_Message):
@@ -324,6 +360,7 @@ class BenchResult(_Message):
     trials.csv has them."""
 
     cpu: CpuFront | None = None
+    no_cpu: str = ""  # why there's none, of one that asked for it
     about: ResultAbout
     scenario: ScenarioInfo
     first_seed: int
@@ -336,16 +373,31 @@ class BenchResult(_Message):
     robot_spread: list[dict[str, str | int | float | None]] = []
     rows: list[dict[str, Any]]
     worst: list[WorstCase]
+    rerun_notes: list[str] = []  # the worst trials that didn't run again, to watch, and why
     report: str | None  # report.html, when matplotlib is there to draw its charts
     files: list[str]
     command: str  # the vexsim bench command that runs the same benchmark
-    # what its trials assumed of what nobody has measured on a robot (motor.zero_voltage,
-    # motor.hold_target), and the motors' surroundings (results kept before have neither)
+    # How its trials ran, as bench.json says (results kept before it said have none of it): the
+    # motor rules, and the robot's motors in watts; its sensors' noise; whether each was watched to
+    # 15 s and checked there; the grid they are, if they're one; and each controller's options,
+    # the defaults it left out among them
     rules: str | None = None
+    total_w: float | None = None
+    drive_w: float | None = None
+    sensor_preset: str | None = None
+    check_awp: bool | None = None
+    robot_seeds: list[int] | None = None
+    run_seeds: list[int] | None = None
+    controller_settings: list[dict[str, Any]] = []
+    # what they assumed of what nobody has measured on a robot (motor.zero_voltage,
+    # motor.hold_target), and the motors' surroundings
     assumes: dict[str, str] = {}
     # what was said of the scenario before its first trial (a GPS with no code strip to read, a
     # layout that comes apart), as ``vexsim bench`` prints it
     notes: list[str] = []
+    # a scenario that assumes both voltage caps: its controllers' order under each, and whether
+    # it hangs on the cap (empty: it assumes one)
+    cap_ranking: str = ""
     ambient_c: float | None = None
     # the workspace folder it was read from (a benchmark run at a terminal, ``vexsim bench
     # --out``: ``about.id`` is the same); None: a result the app keeps
@@ -503,6 +555,21 @@ class SaveSweeps(_Message):
     sweeps: list[Sweep]
 
 
+class RenamedInSweep(_Message):
+    """A saved sweep that varies FBLIB_AUTON over a name a routine no longer has: each such value,
+    and what to write there."""
+
+    name: str  # the sweep's
+    values: dict[str, str]
+
+
+class RenameInSweeps(_Message):
+    """A renamed routine's new name into the saved sweeps that have the old one (``PATCH
+    /api/sweeps``), as ``RenameInRuns`` has it for the saved runs."""
+
+    sweeps: list[RenamedInSweep]
+
+
 class SweepVariation(_Message):
     label: str
     env: dict[str, str]
@@ -517,6 +584,16 @@ class MotionTarget(_Message):
     facing: bool  # to end facing (x, y), not there
     tolerance_in: float | None
     tolerance_deg: float | None
+
+
+class RouteMotionResult(_Message):
+    """What one of vexsim's own motions said of itself as it ended (its ``Result``)."""
+
+    status: str
+    error_in: float  # how far its own odometry left it from its target
+    exit_speed_in_s: float
+    duration_ms: int
+    max_lag_in: float  # how far it fell behind its plan
 
 
 class MotionRow(_Message):
@@ -548,6 +625,8 @@ class MotionRow(_Message):
     exit_yaw_deg_s: float | None
     moving: bool  # called settled while moving
     missed: bool  # called settled or passed outside its tolerance
+    # a route's step that's one of vexsim's own motions: its own account of how it went
+    motion_result: RouteMotionResult | None = None
 
 
 class PeriodRow(_Message):
@@ -568,10 +647,10 @@ class PeriodRow(_Message):
     estimate: tuple[float, float, float] | None
     perimeter_gap_in: float | None  # from the robot's outline to the nearest wall then
     perimeter_clear: bool | None
-    awp_perimeter_gap_in: float | None = None
+    awp_perimeter_gap_in: float | None = None  # the same 15 s into autonomous; None: not seen
     awp_perimeter_clear: bool | None = None
-    line_crossed: bool | None = None
-    contacts: list[str] = []
+    line_crossed: bool | None = None  # of the autonomous line; None: the field has no divider
+    contacts: list[str] = []  # the field elements it touched, by name
     toggle_contact: bool = False
     loader_contact: bool = False
 
@@ -596,6 +675,7 @@ class CpuTask(_Message):
     brain_p95_ms: float
     brain_pct: float
     work_ms: float | None = None  # what it does each time round its loop (p95, on the Brain)
+    alive_s: list[float] | None = None  # from when to when it was there
     response_ms: float | None = None
     response_low_ms: float | None = None  # at the ends of the profile's band
     response_high_ms: float | None = None

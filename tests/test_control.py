@@ -56,6 +56,21 @@ def test_geometry_from_config():
     assert GEOMETRY.wheel_speeds(10.0, 1.0) == pytest.approx((4.0, 16.0))
 
 
+def test_which_point_of_a_robot_goes_the_way_it_faces():
+    """On a hard bend omni wheels need nearly all their sideways grip, so it's by the front ones;
+    on a gentle one a middle pair does. Grippy wheels hold it where they are, and more weight at
+    one end counts as grip."""
+    assert GEOMETRY.steer_point(40) == 5.5 and GEOMETRY.steer_point(15) == 0
+    assert sum(push for _, push in GEOMETRY.grip) == pytest.approx(0.2 * 386.09, rel=1e-3)
+    grippy = load_robot(ROOT / "examples" / "robots" / "traction_6m.yaml")
+    assert ChassisGeometry.from_config(grippy).steer_point(40) == 0
+    points = {how: ChassisGeometry.from_config(off_centre(how)).steer_point(0.1) for how in OFF}
+    assert points["grip in front"] == points["weight far ahead"] == 5.5
+    # never one behind the middle: it answers too late to steer by
+    assert points["grip at the back"] == points["weight at the back"] == 0
+    assert ChassisGeometry(12, 3.25, 60).steer_point(40) == 0  # (where nothing is known of it)
+
+
 def test_helpers():
     assert wrap_degrees(190) == pytest.approx(-170)
     assert wrap_degrees(-180) == pytest.approx(180)
@@ -180,14 +195,16 @@ def test_aim_lines_up_the_point_the_robot_turns_about():
 
 @pytest.mark.parametrize("ahead", [2.0, -3.0])
 def test_a_motion_measures_the_point_the_robot_turns_about(ahead):
-    turning, driving = Arrival(), Arrival()
+    turning, driving, shoved = Arrival(), Arrival(), Arrival()
     for i in range(50):
         h = 0.03 * i  # 3 rad/s
         c, s = math.cos(h), math.sin(h)
         turning.check(Pose(5 + ahead * c, ahead * s, math.degrees(h)), 0.01, 9, ready=False)
         driving.check(Pose(8 * s, -8 * c, math.degrees(h)), 0.01, 9, ready=False)  # round a bend
+        # and one that another robot pushes sideways, at 30 in/s, as it turns: it slides
+        shoved.check(Pose(-10 * c, -10 * s, math.degrees(h)), 0.01, 9, ready=False)
     assert turning.ahead == pytest.approx(ahead, abs=0.01)
-    assert driving.ahead == 0
+    assert driving.ahead == shoved.ahead == 0
 
 
 def test_a_motion_gives_up_once_the_robot_comes_no_nearer():
@@ -263,6 +280,17 @@ def test_what_a_motion_leaves_is_within_what_it_settles_for():
     for degrees in (3.0, 1.0, 0.5):
         off = Pose(0, 0, 1.01 * degrees)
         assert Arrival().approach(off, 0, 0, 0, heading_tolerance=degrees)[1] < 0
+
+
+def test_a_motion_turns_back_before_it_turns_aside_again():
+    """Halfway back, an inch it thought it was beside its target was half an inch it was wrong
+    about where the robot turns: it turned aside again, until its tries were used up."""
+    motion = Arrival()
+    assert abs(motion.approach(Pose(0, 3, 0), 0, 0, 0)[1]) == 90  # to its target first
+    motion.approach(Pose(0, 0.1, 90), 0, 0, 0)
+    assert motion.approach(Pose(0, 1, 80), 0, 0, 0)[1] == -80  # there: it turns back
+    assert motion.approach(Pose(0, 1, 40), 0, 0, 0)[1] == -40
+    assert motion.approach(Pose(0, 1, 20), 0, 0, 0)[1] != -20  # it's beside it still
 
 
 def test_a_motion_whose_tries_are_used_up_goes_for_the_point_alone():
@@ -405,16 +433,25 @@ def test_ordinary_motions_settle(how, where):
     assert motion.believed_in < 0.6 and motion.error_in < 1.5
 
 
-def off_centre(how):
-    """The example robot with its weight 1.5 in back or ahead, or with grippy wheels at the back:
-    it doesn't turn about its middle, which is what its odometry follows."""
-    robot = CONFIG.model_dump(mode="json")
-    if how == "grip at the back":
+OFF = {  # how far ahead a robot's weight is (in), or the end its grippy wheels are at
+    "weight at the back": -1.5,
+    "weight ahead": 1.5,
+    "weight far ahead": 2.0,
+    "grip at the back": "back",
+    "grip in front": "front",
+}
+
+
+def off_centre(how, robot=CONFIG):
+    """The example robot with its weight back or ahead, or with grippy wheels at one end: it
+    doesn't turn about its middle, which is what its odometry follows."""
+    robot, off = robot.model_dump(mode="json"), OFF.get(how, how)
+    if off in ("back", "front"):
         for wheel in robot["drivetrain"]["wheels"]:
-            if wheel["pos_in"][0] < -1:
+            if wheel["pos_in"][0] * (1 if off == "front" else -1) > 1:
                 wheel["type"] = "traction"
     else:
-        robot["body"]["cg_in"][0] = {"weight at the back": -1.5, "weight ahead": 1.5}[how]
+        robot["body"]["cg_in"][0] = off
     return RobotConfig.model_validate(robot)
 
 
@@ -465,6 +502,96 @@ def test_move_to_pose_puts_a_sideways_miss_right(robot, inches):
     motion = sim.motions.motions[-1]
     assert motion.result == "SETTLED" and not motion.moving and ms < 4500
     assert motion.believed_in < 0.8 and motion.believed_deg < 3
+
+
+@pytest.mark.parametrize("target", [(20, -21, -106), (31.6, -7.7, -29), (24, 24, 135)])
+@pytest.mark.parametrize("robot", ["grip in front", "weight far ahead"])
+def test_move_to_pose_gets_a_robot_there_that_turns_about_its_front(robot, target):
+    """Turning, its middle goes the wrong way first. The robot chased the target with that, and
+    spun round it until its 5 s were up."""
+    sim, ms = run_chassis(
+        lambda c: c.move_to_pose(*target), noise="default", config=off_centre(robot)
+    )
+    motion = sim.motions.motions[-1]
+    assert motion.result == "SETTLED" and motion.believed_in < 0.8 and motion.believed_deg < 3
+    assert ms < 3500
+
+
+@pytest.mark.parametrize("target", [(20, -20.9, -106), (39.8, -12.6, 51), (19.4, 19, 110)])
+def test_move_to_pose_settles_with_the_weight_far_back(target):
+    """Turning on the spot, on opposite volts, it crept ahead, so each turn left it beside its
+    target again: it used up its tries."""
+    robot = off_centre(-2.5, load_robot(ROOT / "examples" / "robots" / "lemlib_example.yaml"))
+    sim, ms = run_chassis(lambda c: c.move_to_pose(*target), noise="default", config=robot)
+    motion = sim.motions.motions[-1]
+    assert motion.result == "SETTLED" and motion.believed_in < 0.8 and ms < 4700
+
+
+def on_four_wheels(robot=CONFIG):
+    """The example robot without its middle wheels."""
+    robot = robot.model_dump(mode="json")
+    wheels = [w for w in robot["drivetrain"]["wheels"] if abs(w["pos_in"][0]) > 1]
+    robot["drivetrain"]["wheels"], corners = wheels, {w["name"] for w in wheels}
+    for group in robot["drivetrain"]["gearing"].values():
+        group["wheels"] = [name for name in group["wheels"] if name in corners]
+    return RobotConfig.model_validate(robot)
+
+
+@pytest.mark.parametrize("path", [[(-27, 14)], [(-20, -20)]], ids=str)
+@pytest.mark.parametrize("method", ["ramsete", "pure_pursuit"])
+def test_a_path_settles_on_four_omni_wheels(method, path):
+    """With none in the middle, nothing stops a robot that slides as it turns on the spot: the
+    front wheels push one way and the back ones the other. It turned while it still slid, went on
+    for inches each time, and used up its tries."""
+    settled = []
+    for seed in range(3):
+        sim = Simulation(
+            on_four_wheels(),
+            program=types.SimpleNamespace(
+                autonomous=lambda bot: bot.chassis.follow([(0, 0), *path], method=method)
+            ),
+            seed=seed,
+            noise="default",
+            echo=None,
+        )
+        sim.start("autonomous")
+        assert sim.run_until_finished(13)
+        settled.append(sim.motions.motions[-1])
+    assert all(m.result == "SETTLED" and m.believed_in < 0.8 for m in settled), settled
+
+
+def test_a_robot_comes_to_rest_before_it_turns_only_where_nothing_else_stops_its_slide():
+    """3 in beside its target, and still sliding at 20 in/s: with wheels in the middle, or grippy
+    ones at one end, it turns to it at once."""
+
+    def asked(config):
+        motion = PurePursuit([(0, 0), (30, 0)], ChassisGeometry.from_config(config))
+        for i in range(6):
+            pose = Pose(30, 4 - 0.2 * i, 0)
+            motion.check(pose, 0.01, 3, ready=False)  # (on its way until now)
+        return motion, motion.approach(pose, 30, 0, 0)[1]
+
+    four = on_four_wheels()
+    grippy = off_centre("grip at the back", four)
+    for config in (CONFIG, grippy):
+        motion, turn = asked(config)
+        assert not motion.resting and abs(turn) == 90
+    motion, turn = asked(four)
+    assert motion.resting and turn == 0
+    pose = Pose(30, 3, 0)
+    for _ in range(12):  # it has stopped
+        motion.check(pose, 0.01, 3)
+        turn = motion.approach(pose, 30, 0, 0)[1]
+    assert not motion.resting and abs(turn) == 90
+
+
+@pytest.mark.parametrize("robot", ["grip in front", "weight far ahead"])
+def test_pure_pursuit_steers_a_robot_that_turns_about_its_front(robot):
+    """It swung out in every bend, and took 7 to 10 s to turn round for this."""
+    path = [(0, 0), (-20, -20)]
+    sim, ms = run_chassis(lambda c: c.follow(path), noise="default", config=off_centre(robot))
+    motion = sim.motions.motions[-1]
+    assert motion.result == "SETTLED" and motion.believed_in < 0.8 and ms < 6800
 
 
 @pytest.mark.parametrize("options", [{"heading_tolerance_deg": 0.5}, {"max_volts": 4}], ids=str)
@@ -530,3 +657,103 @@ def test_a_robot_held_off_its_target_gives_up_soon(how):
     sim, ms = run_chassis(make, start=Pose(30, 0, 0))
     motion = sim.motions.motions[-1]
     assert motion.result == "TIMEOUT" and 5 < motion.error_in < 6 and ms < 3000
+
+
+FAR = {  # each to a target 30 in past the wall, which is 23 in ahead of the robot
+    "drive": lambda c, y: c.drive(60, max_speed_fraction=0.1, timeout_ms=10000),
+    "scurve": lambda c, y: c.drive(60, profile="scurve", max_speed_fraction=0.1, timeout_ms=10000),
+    "point": lambda c, y: c.move_to_point(100, y, timeout_ms=10000),
+    "pose": lambda c, y: c.move_to_pose(100, y, 0, timeout_ms=10000),
+    "pure_pursuit": lambda c, y: c.follow([(40, y), (100, y), (100, y - 40), (40, y - 40)]),
+    "ramsete": lambda c, y: c.follow(
+        [(40, y), (100, y), (100, y - 40), (40, y - 40)],
+        method="ramsete",
+        max_speed_fraction=0.15,
+    ),
+}
+
+
+@pytest.mark.parametrize("how", FAR)
+@pytest.mark.parametrize("ahead", [0, 23])
+def test_a_motion_a_wall_stops_on_its_way_gives_up_soon(how, ahead):
+    """At the start, and further on. It drove at the wall until its timeout, or its plan, was
+    over: 10 s."""
+    start = Pose(70.2 - 7.5 - ahead - 0.2, 10, 0)
+
+    def make(chassis):
+        chassis.set_pose(40, 10, 0)
+        return FAR[how](chassis, 10)
+
+    sim, ms = run_chassis(make, noise="default", start=start, timeout_s=12)
+    motion = sim.motions.motions[-1]
+    assert motion.result == "TIMEOUT" and not motion.moving
+    # its way to the wall, at 7.5 in/s where it's told to go so slowly, then 1.5 s or so
+    slow = how in ("drive", "scurve", "ramsete")
+    assert 1400 < ms < 2600 + ahead / (7.5 if slow else 25) * 1000
+
+
+def test_a_turn_that_is_held_gives_up_soon():
+    def make(chassis):
+        chassis._sim.robot.external_torque = -8.0  # N·m: as much as its wheels can push against
+        return chassis.turn_to_heading(90, timeout_ms=5000)
+
+    sim, ms = run_chassis(make, noise="default")
+    motion = sim.motions.motions[-1]
+    assert motion.result == "TIMEOUT" and 1400 < ms < 2500
+
+
+@pytest.mark.parametrize("how", FAR)
+def test_a_push_that_ends_on_a_motions_way_is_recovered_from(how):
+    """Another robot in its way for a second, which holds it there or carries it back."""
+    make = {
+        "drive": lambda c: c.drive(60),
+        "scurve": lambda c: c.drive(60, profile="scurve"),
+        "point": lambda c: c.move_to_point(10, 5),
+        "pose": lambda c: c.move_to_pose(10, 15, 60),
+        "pure_pursuit": lambda c: c.follow([(-50, 0), (-20, 0), (10, 15)]),
+        "ramsete": lambda c: c.follow([(-50, 0), (-20, 0), (10, 15)], method="ramsete"),
+    }[how]
+    for at in (0.0, 0.6):
+
+        def autonomous(bot, at=at):
+            for tick, _ in enumerate(make(bot.chassis)):
+                pushed = at <= tick * 0.01 < at + 1
+                bot._sim.robot.external_force = np.array((-50.0 * pushed, 0.0))
+                yield
+
+        sim = Simulation(
+            CONFIG,
+            program=types.SimpleNamespace(autonomous=autonomous),
+            seed=0,
+            noise="default",
+            start=Pose(-50, 0, 0),
+            echo=None,
+        )
+        sim.start("autonomous")
+        assert sim.run_until_finished(13)
+        motion = sim.motions.motions[-1]
+        assert motion.result == "SETTLED" and motion.believed_in < 0.8, at
+
+
+def test_a_motion_told_to_go_slowly_isnt_given_up():
+    """1.5 in/s and less, which counts as stopped where a robot is told to go faster."""
+    for make, seconds in (
+        (lambda c: c.drive(6, max_speed_fraction=0.02), 4),
+        (lambda c: c.follow([(0, 0), (6, 0), (9, 3)], max_speed_fraction=0.05), 4),
+        (lambda c: c.move_to_point(8, 0, max_volts=1.1), 2),
+    ):
+        sim, ms = run_chassis(make, noise="default", timeout_s=20)
+        assert sim.motions.motions[-1].result == "SETTLED" and ms > 1000 * seconds
+
+
+def test_pure_pursuit_thrown_against_a_wall_gives_up():
+    """S-curve, another robot in its way from 2.2 to 3.2 s: it was turned round and thrown
+    against the wall behind it, and drove at that until the time limit."""
+    loaded = load_scenario(ROOT / "examples" / "scenarios" / "s_curve.yaml")
+    push = dict(type="push", at_s=2.2, duration_s=1.0, force_n=[-50, 0])
+    loaded.scenario = type(loaded.scenario).model_validate(
+        {**loaded.scenario.model_dump(), "disturbances": [push]}
+    )
+    trial = run_trial(loaded, 0, "tracking wheels + IMU", loaded.controllers[0]).metrics
+    assert trial.reported == "TIMEOUT" and trial.gave_up and not trial.timed_out
+    assert trial.final_error_in > 50 and trial.completion_time_s < 7

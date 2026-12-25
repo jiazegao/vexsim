@@ -16,13 +16,13 @@ overrides:
 - The motor queue preserves voltage, velocity, position and stop requests, brake modes and current limits in order. A request at 20 ms with 12 ms of latency first drives the 32–33 ms plant step. Field disable immediately stops the motor and discards pending requests to move. The 5.5 W drive inherits the delay unless `motor_5_5w.command_latency_ms` overrides it. The delay is an integer number of milliseconds.
 - Each device gets a timing stream per seed and port, independent of its noise. All presets keep the synchronized start (`together`) by default. Set `sensor.<kind>.phase: random` to stagger the initial samples of motors, IMUs, GPS, rotation or distance sensors. A reading may initially be unavailable.
 - Calling `set_data_rate` on an IMU or a rotation sensor rounds the requested interval down to a multiple of 5 ms with a 5 ms minimum. Each sensor keeps its own clock, sampling at whole intervals from its first reading, and the code gets the latest sample every 10 ms, when it did before. So asking for the 10 ms a sensor already has changes nothing, going back to it gives the old timing back, and a rate below 10 ms makes no reading newer: each is `latency_ms` old when it arrives. A C++ program's IMU refuses it while it calibrates (`EAGAIN`). A GPS's rate is only its gyro's, which is read here with its position, so it changes nothing. These are [PROS 4.2.3's rules](https://github.com/purduesigbots/pros/tree/4.2.3) (`src/devices/vdml_imu.c`, `vdml_rotation.c` and `vdml_gps.c`; `include/pros/imu.h` says values are copied into shared memory only every 10 ms, and `gps.h` that its rate "only applies to IMU on GPS"). Whether a real sensor's clock starts again with a new rate isn't documented.
-- Both thermal nodes start at the configured temperature. Set `--motor-temp 45` on a run to start **both** motor sizes at 45 °C. The temperature sensor reports the lower 5 °C band. Internal heat, telemetry and current limiting use the continuous model. The headless summary and benchmark `derated_s` count elapsed time with at least one derated motor, sampled at 10 ms intervals: the summary's over the whole run, a benchmark's within the trial (as its energy and peak temperature are), not while the IMU calibrates before it. Concurrent derating counts once.
+- Both thermal nodes start at the configured temperature. Set `--motor-temp 45` on a run to start **both** motor sizes at 45 °C (*Motors start at (°C)*, in the app's *More*). The temperature sensor reports the lower 5 °C band. Internal heat, telemetry and current limiting use the continuous model. The headless summary, the line under a run's timeline in the app and benchmark `derated_s` count elapsed time with at least one derated motor, sampled at 10 ms intervals: the summary's over the whole run, a benchmark's within the trial (as its energy and peak temperature are), not while the IMU calibrates before it. Concurrent derating counts once.
 - A scenario can draw starting temperatures with `randomize: {params: {thermal.initial_c: [40, 50]}}`. Specify `thermal_5_5w.initial_c` separately for a mixed drive. The same seed makes the same draw across controllers and assumptions.
-- The run record and bench header include the voltage cap. In robot YAML, `motor.voltage_cap` is a fraction of rated speed, with 0 disabling the cap and 1 limiting speed to rated. The 5.5 W motors inherit it, as they do the delay, unless `motor_5_5w.voltage_cap` overrides it. In a scenario, `assume: {voltage_cap: [none, rated]}` pairs both models on the same seeds for **both** motor sizes. The report and `bench.json` rank the combinations by success rate, then lower mean final error and lower mean completion time.
+- The run record and bench header include the voltage cap. In robot YAML, `motor.voltage_cap` is a fraction of rated speed, with 0 disabling the cap and 1 limiting speed to rated. The 5.5 W motors inherit it, as they do the delay, unless `motor_5_5w.voltage_cap` overrides it. In a scenario, `assume: {voltage_cap: [none, rated]}` (*Voltage cap* in its Design view) pairs both models on the same seeds for **both** motor sizes. The report and `bench.json` rank the combinations by success rate, then lower mean final error and lower mean completion time, and say whether [the order hangs on the cap](benchmarking.md#under-both-voltage-caps).
 
 ```sh
 vexsim run examples/robots/full_omni_6m.yaml --program examples/programs/hot_skills.py --mode skills --headless --motor-temp 45
-vexsim bench examples/scenarios/s_curve_caps.yaml --seeds 100 --workers 6 --no-worst
+vexsim bench examples/scenarios/straight_caps.yaml --seeds 100 --workers 6 --no-worst
 python examples/scripts/hardware_checks.py
 ```
 
@@ -50,9 +50,10 @@ vexsim calibration hardware ROBOT.yaml SESSION --field FIELD.yaml --room-c 22 --
 ```
 
 - The session's last device check must have passed, as for `vexsim calibrate`: swapped sensors or a motor wired backward would be fitted as if they were right.
-- It prints what each test found and, for one it can't tell, why. `--apply` writes that into the robot's file, its comments kept, with a line naming the session. Only what was measured is written, and only what the file doesn't say already (for the heat, the IMU and the distance sensors, to within half of what it can be known to). `--out NEW_FOLDER` writes `hardware.json` and `robot.yaml`, a copy of the robot's file with the same changes, whether or not they're applied.
+- It prints what each test found and, for one it can't tell, why. `--apply` writes that into the robot's file, its comments kept, with a line naming the session. Only what was measured is written, and only what the file doesn't say already (for the heat, the IMU and the distance sensors, to within half of what it can be known to). `--out NEW_FOLDER` writes `hardware.json` and `robot.yaml`, a copy of the robot's file with the same changes, whether or not they're applied. The session keeps the fit too, in its `report/`: the app's card opens with it.
 - It exits with 1 if the session can't be used or tells none of the tests anything.
 - The drive and geometry fit is `vexsim calibrate`. Neither needs the other first.
+- *In the app:* the *Calibrate* page's *Session* tab fits them in step 6. It says each test by its number and in words, and *Apply* opens the robot's config with the changes written in. It keeps `hardware.json` in the session's `report/`.
 
 The generated menu keeps the session's test numbers and adds the optional CPU, Latency, Stop comparison, Tape survey and Heat log items after Drive mode. Stop comparison appears if the plan has room for its lane, Heat log on drives with at least one 11 W motor. The [students' guide](calibration_guide.md#59-the-optional-tests) says what to do for each. T5 is reported first.
 
@@ -90,6 +91,8 @@ python examples/scripts/hardware_session.py parked --tape
 vexsim calibration hardware examples/robots/1239e_six_bar_cad.yaml parked --field examples/fields/v5rc_empty.yaml --tape parked/tape.yaml --out survey-results
 ```
 
+*In the app:* step 6 has the survey as a form: the three spans each way, and a row for each finished **Tape survey** log in use. It keeps the survey in this format, as `tape.yaml` in the session's folder, which `--tape` takes too. A `tape.yaml` written there by hand shows in the form, and its comments stay when the form changes it.
+
 ### Localization timing
 
 With the current [logger](cpp.md) in the team's program, time one update in the running log, outside any loop delay. Use the same particle count and sensor configuration on the host and Brain.
@@ -100,4 +103,4 @@ update_localization();  // the team's update function
 vexsim_log::localization_update_us(pros::c::micros() - begin);
 ```
 
-The logger stores a count, mean duration and source. Pass `--profile host.json --localization-log team.csv` to `calibration hardware`, with a single run's `--cpu measure --cpu-out host.json` as the profile. The host task name must contain `MCL`. The separate localization ratio is a cross-check on the seven-kernel factor. A simulator log is excluded. See [CPU calibration](calibration.md#brain-cpu-calibration).
+The logger stores a count, mean duration and source. Pass `--profile host.json --localization-log team.csv` to `calibration hardware`, with a single run's `--cpu measure --cpu-out host.json` as the profile. The host task name must contain `MCL`. In the app, step 6 lists the folder's profiles and logs that have these to pick from. The separate localization ratio is a cross-check on the seven-kernel factor. A simulator log is excluded. See [CPU calibration](calibration.md#brain-cpu-calibration).

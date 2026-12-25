@@ -25,6 +25,7 @@ from vexsim.bench.runner import (
     trial_name,
 )
 from vexsim.bench.trial import TrialResult, describe_error, run_trial
+from vexsim.physics.params import told_and_assumed
 from vexsim.workers import WorkerDied, run_jobs
 
 # Reference palette (dataviz skill): categorical slots in fixed order, light surface.
@@ -250,8 +251,14 @@ def _worst_case_chart(result: BenchResult, trials: dict) -> bytes:
 
 
 def describe_assumptions(assumes: dict[str, str]) -> str:
-    """``motor.zero_voltage: brake_mode, motor.hold_target: command``."""
-    return ", ".join(f"{key}: {value}" for key, value in assumes.items()) or "not recorded"
+    """``motor.zero_voltage: brake_mode, motor.hold_target: command``: what its trials assume
+    that nobody has measured, not what they were told (``describe_told``)."""
+    return told_and_assumed(assumes)[1] or "not recorded"
+
+
+def describe_told(assumes: dict[str, str]) -> str:
+    """``thermal.initial_c: 45``: how hot its motors start, where the robot's overrides say."""
+    return told_and_assumed(assumes)[0]
 
 
 def write_settings(path: Path, result: BenchResult) -> Path:
@@ -304,9 +311,11 @@ def write_report(result: BenchResult, out_dir: str | Path, *, worst_cases: bool 
         if trials:
             charts.append(("Worst case of each combination", _worst_case_chart(result, trials)))
         robot = _display(result.loaded.path(s.robot))
+        rules = f" --rules {s.rules}" if s.rules else ""  # (what its robot's own may refuse)
         items = "".join(
             f"<li><b>{html.escape(loc)} / {html.escape(ctrl)}</b>: seed {seed}. "
-            f"<code>vexsim replay {html.escape(robot)} {html.escape(_display(out / name))}</code></li>"
+            f"<code>vexsim replay {html.escape(robot)} {html.escape(_display(out / name))}{rules}"
+            "</code></li>"
             for loc, ctrl, seed, name in replays
         )
         items += "".join(f"<li>{html.escape(note)}</li>" for note in rerun_notes(result))
@@ -533,6 +542,8 @@ def _html(result: BenchResult, charts: list[tuple[str, bytes | None]], worst_htm
         ("time limit", f"{s.time_limit_s:g} s"),
         ("assuming (not measured on a robot)", html.escape(describe_assumptions(result.assumes))),
     ]
+    if told := describe_told(result.assumes):
+        settings.append(("with", html.escape(told)))
     if result.cap_ranking():
         settings.append(("voltage cap ranking", html.escape(result.cap_ranking())))
     settings.append(

@@ -4,14 +4,15 @@
 
 import { configPoints, partPoints } from "./body";
 import type { Part } from "./configdoc";
+import { lineAt } from "./configdoc";
 import type { ShapePart } from "./design";
 import { handlesOf } from "./design";
-import { drawField, elementStyle, fromAbove } from "./draw";
+import { drawField, elementStyle, fromAbove, MIN_TAPE_PX } from "./draw";
 import type { Palette } from "./palette";
 import { withAlpha } from "./palette";
 import type { FieldConfig, RobotConfig } from "./protocol";
 import type { View } from "./view";
-import { toScreen } from "./view";
+import { toField, toScreen } from "./view";
 
 export const HANDLE_GAP_PX = 16; // from a part's edge to its turn handle
 export const HANDLE_RADIUS_PX = 6;
@@ -330,37 +331,24 @@ function drawCg(ctx: CanvasRenderingContext2D, view: View, colors: Palette, part
 // --- fields ----------------------------------------------------------------------------------
 
 function drawFieldPlan(ctx: CanvasRenderingContext2D, view: View, colors: Palette, field: FieldConfig, picture: PlanPicture): void {
-  drawField(ctx, view, colors, field.size_in ?? [144, 144]);
+  const lines = picture.parts.flatMap((part) => {
+    const line = lineAt(field, part);
+    const state = partState(part, picture);
+    // (its edges in the color of what the check says of it, or of its being picked)
+    return line ? [{ ...line, edge: state.error || state.warning ? outline(colors, state, "") : state.selected || state.hovered ? colors.focus : undefined }] : [];
+  });
+  drawField(ctx, view, colors, field.size_in ?? [144, 144], lines);
   const elements = field.elements ?? [];
   const placed = picture.parts.flatMap((part) => {
     const element = elements[Number(/\[(\d+)\]/.exec(part.path)?.[1] ?? -1)];
     // (pieces over the obstacles, as on a run's field; obstacles lower ones first, as seen from above)
     return element ? [{ part, element, height: element.type === "obstacle" ? element.height_in : Infinity }] : [];
   });
-  for (const { part, element } of placed) {
-    if (element.type !== "autonomous_line") continue;
-    const [width, height] = field.size_in ?? [144, 144];
-    const [x, y] = toScreen(view, -width / 2, height / 2);
-    const angle = ((part.heading ?? 90) * Math.PI) / 180;
-    const length = element.length_in ? element.length_in / 2 : 2 * Math.hypot(width, height);
-    const dx = length * Math.cos(angle), dy = length * Math.sin(angle);
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(x, y, width * view.scale, height * view.scale);
-    ctx.clip();
-    ctx.beginPath();
-    ctx.moveTo(...toScreen(view, part.x - dx, part.y - dy));
-    ctx.lineTo(...toScreen(view, part.x + dx, part.y + dy));
-    if (!element.length_in) ctx.setLineDash([6, 4]);
-    if (element.width_in) ctx.lineWidth = Math.max(1, element.width_in * view.scale);
-    ctx.strokeStyle = element.color ?? colors.ink;
-    ctx.stroke();
-    ctx.restore();
-  }
   const pieces = placed.filter(({ element }) => element.type === "piece");
   for (const { part, element } of [...fromAbove(placed.filter(({ element }) => element.type === "obstacle")), ...pieces]) {
     const state = partState(part, picture);
-    if (element.type === "autonomous_line") continue;
+    if (element.type === "autonomous_line") continue; // (on the floor already)
+    if (element.type === "obstacle" && state.selected && element.trajectory?.length) drawWay(ctx, view, colors, part, element.trajectory);
     const color = element.color ?? (element.type === "piece" ? colors.piece : colors.obstacle);
     if (element.type === "obstacle" && element.shape === "rect") {
       const [length, width] = element.size_in ?? [1, 1];
@@ -383,7 +371,28 @@ function drawFieldPlan(ctx: CanvasRenderingContext2D, view: View, colors: Palett
     ctx.setLineDash([]);
     if (state.hovered || state.selected) label(ctx, view, colors, part.x, part.y, part.label, "center", 0, -((part.size / 2) * view.scale + 6));
   }
+  for (const { part, element } of placed) {
+    if (element.type === "autonomous_line" && (part.path === picture.hovered || part.path === picture.selected)) label(ctx, view, colors, part.x, part.y, part.label, "center", 0, -(grabRadius(part, view) + 6));
+  }
   drawSelection(ctx, view, colors, picture);
+}
+
+/** The way a scripted obstacle goes, from where it starts to each point of its path in turn. */
+function drawWay(ctx: CanvasRenderingContext2D, view: View, colors: Palette, part: Part, path: readonly (readonly number[])[]): void {
+  const points = [[part.x, part.y], ...path.map(([, x, y]) => [x, y])].map(([x, y]) => toScreen(view, x, y));
+  ctx.beginPath();
+  points.forEach(([sx, sy], i) => (i ? ctx.lineTo(sx, sy) : ctx.moveTo(sx, sy)));
+  ctx.setLineDash([5, 4]);
+  ctx.strokeStyle = colors.focus;
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+  ctx.setLineDash([]);
+  for (const [sx, sy] of points.slice(1)) {
+    ctx.beginPath();
+    ctx.arc(sx, sy, 3, 0, 2 * Math.PI);
+    ctx.fillStyle = colors.focus;
+    ctx.fill();
+  }
 }
 
 // --- selection and handles -------------------------------------------------------------------
@@ -429,19 +438,33 @@ export function handlePoint(part: Part, view: View): [number, number] | null {
   return [sx + reach * Math.cos(heading), sy - reach * Math.sin(heading)];
 }
 
+/** Whether (px, py) is on a line's tape, as near as a part is grabbed. */
+function onTape(part: Part, tape: NonNullable<Part["tape"]>, view: View, px: number, py: number): boolean {
+  const slop = GRAB_SLOP_PX / view.scale;
+  const [x, y] = toField(view, px, py);
+  const [c, s] = [Math.cos((part.heading ?? 0) * DEG), Math.sin((part.heading ?? 0) * DEG)];
+  const [along, aside] = [(x - part.x) * c + (y - part.y) * s, (y - part.y) * c - (x - part.x) * s].map(Math.abs);
+  if (aside > Math.max(tape.width, MIN_TAPE_PX / view.scale) / 2 + slop) return false;
+  if (tape.length !== null) return along <= tape.length / 2 + slop;
+  return Math.abs(x) <= tape.walls[0] / 2 + slop && Math.abs(y) <= tape.walls[1] / 2 + slop;
+}
+
 /** What's under the pointer at (px, py): the selected part's turn handle first, then the
- * nearest part that can be grabbed there (the smallest, when they overlap). */
+ * nearest part that can be grabbed there (the smallest, when they overlap; a line is as big as
+ * it's long). */
 export function hitPart(parts: Part[], view: View, px: number, py: number, selected: string | null): { part: Part; turn: boolean } | null {
   const chosen = parts.find((p) => p.path === selected);
   const handle = chosen ? handlePoint(chosen, view) : null;
   if (chosen && handle && Math.hypot(px - handle[0], py - handle[1]) <= HANDLE_RADIUS_PX + GRAB_SLOP_PX) {
     return { part: chosen, turn: true };
   }
+  const across = ({ size, tape }: Part) => (tape ? (tape.length ?? Infinity) : size);
   let best: Part | null = null;
   for (const part of parts) {
     const [sx, sy] = toScreen(view, part.x, part.y);
-    if (Math.hypot(px - sx, py - sy) > grabRadius(part, view) + GRAB_SLOP_PX) continue;
-    if (!best || part.size < best.size) best = part;
+    const near = Math.hypot(px - sx, py - sy) <= grabRadius(part, view) + GRAB_SLOP_PX;
+    if (!near && !(part.tape && onTape(part, part.tape, view, px, py))) continue;
+    if (!best || across(part) < across(best)) best = part;
   }
   return best ? { part: best, turn: false } : null;
 }

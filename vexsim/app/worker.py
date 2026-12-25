@@ -354,6 +354,8 @@ class Worker:
                 physics=sim.robot.step_name,  # the step its robot took ("" if it took none)
                 assumes=sim.assumptions,
                 robot_log=robot_log,
+                derated_s=sim.robot.derated_s,
+                cpu=profile,
             )
             prune(self.runs)
         except (OSError, ValueError) as exc:

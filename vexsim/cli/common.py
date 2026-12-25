@@ -4,6 +4,8 @@ config read from the command line."""
 from __future__ import annotations
 
 import argparse
+import os
+from pathlib import Path
 
 from vexsim.config.issues import ConfigIssue
 from vexsim.config.loader import validate_robot
@@ -11,6 +13,14 @@ from vexsim.config.loader import validate_robot
 EXIT_OK = 0
 EXIT_INVALID = 1
 EXIT_STOPPED = 130  # by Ctrl+C, as shells have it
+
+
+def named_here(path: str | os.PathLike[str]) -> str:
+    """A file as the app names it, from this folder (the one ``vexsim ui`` opens); one outside it
+    by its full path."""
+    root, found = Path.cwd().resolve(), Path(path).resolve()
+    inside = found == root or root in found.parents
+    return Path(os.path.relpath(found, root) if inside else found).as_posix()
 
 
 def _print_issues(issues: list[ConfigIssue]) -> None:
@@ -39,8 +49,8 @@ def _parse_start(text: str):
     return Pose(x, y, heading)
 
 
-def _load_config(path: str):
-    report = validate_robot(path)
+def _load_config(path: str, rules: str | None = None):
+    report = validate_robot(path, rules=rules)
     if not report.ok or report.config is None:
         _print_issues(report.issues)
         return None

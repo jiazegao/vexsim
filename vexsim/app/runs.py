@@ -21,8 +21,10 @@ A run's folder holds:
   (``RunSpec.sd``, kept from run to run), which has none here
 - ``robot_log.csv``: what the robot's own sensors read and what its code told its motors, as
   ``vexsim run --robot-log`` writes it, for a run asked to log them
+- ``cpu.json``: the time its code took, as ``vexsim run --cpu-out`` writes it, for a run that
+  measured it (``RunSpec.cpu``: its costs can then be charged to another) or was charged
 
-What a run left besides its record (its card's files, its robot log) is listed by
+What a run left besides its record (its card's files, its robot log, its CPU time) is listed by
 ``list_files``, each file found as the workspace's list finds it. Only the newest ``KEEP``
 runs stay, plus the ones marked kept. ``VEXSIM_RUNS_DIR`` puts them somewhere else; the app
 names their files as the workspace's .vexsim/runs all the same, and a log of them is read by
@@ -57,8 +59,10 @@ REPORTED_FILE = "reported.json"
 CONSOLE_FILE = "console.txt"
 SD_DIR = "sd"
 ROBOT_LOG_FILE = "robot_log.csv"
+CPU_FILE = "cpu.json"
 ROBOT_LOG_LIMIT_S = 600.0  # a run's robot log keeps its first 10 minutes (a match is 2)
 MAX_FILES = 500  # a run's files listed, at most
+LISTED = ("robotlog", "mcllog", "cpucosts")  # what a run's file can be, but for "other"
 KEEP = 50
 TAPE_PERIOD_S = 0.05
 MAX_SAMPLES = 36_000  # 30 min at TAPE_PERIOD_S; past that, every other sample goes
@@ -111,6 +115,9 @@ class RunRecord(BaseModel):
     # What it assumed of what nobody has measured: motor.zero_voltage and motor.hold_target
     # (docs/models.md). None: recorded before vexsim said.
     assumes: dict[str, str] | None = None
+    # How long the brain held some motor back for its heat (s). None: recorded before vexsim said.
+    derated_s: float | None = None
+    cpu_costs: bool = False  # its cpu.json has the time its code took, to charge another run
 
 
 def runs_root(workspace: str | Path) -> Path:
@@ -239,11 +246,13 @@ class TapeRecorder:
         routine: dict[str, Any] | None = None,
         reported: dict[str, Any] | None = None,
         robot_log=None,
+        derated_s: float | None = None,
+        cpu: dict[str, Any] | None = None,
     ) -> RunRecord:
         """Write the run's folder (once) and return its record. ``reported``: the motions its
         code reported and its periods, as ``vexsim run --motions`` writes them; ``robot_log``:
         what its sensors read (a ``vexsim.calibration.log.RobotLog``), for a run asked to log
-        them."""
+        them; ``cpu``: the profile of a run that measured its code's time, or was charged."""
         self.finished = True
         self.folder.mkdir(parents=True, exist_ok=True)
         # while the program ran the robot, as a sweep measures it and `vexsim run` prints it:
@@ -261,6 +270,8 @@ class TapeRecorder:
             follow_start=None if follow_start is None else round(follow_start, 4),
             physics=physics or None,
             assumes=assumes or None,
+            derated_s=None if derated_s is None else round(derated_s, 3),
+            cpu_costs=bool(cpu and cpu.get("costs")),
         )
         tape = {"scene": self.scene, "samples": self.samples, "events": self.events}
         with gzip.open(self.folder / "tape.json.gz", "wt", encoding="utf-8") as f:
@@ -276,6 +287,10 @@ class TapeRecorder:
             (self.folder / REPORTED_FILE).write_text(json.dumps(finite(reported)), encoding="utf-8")
         if robot_log is not None:
             robot_log.write(self.folder / ROBOT_LOG_FILE)
+        if cpu is not None:
+            from vexsim.bridge.cpu import write
+
+            write(self.folder / CPU_FILE, finite(cpu))
         _write_record(self.folder, record)  # last: a run with a record has all of its files
         return record
 
@@ -365,8 +380,9 @@ def read_reported(root: Path, run_id: str) -> dict | None:
 
 def list_files(root: Path, run_id: str) -> list[dict[str, Any]]:
     """What a recorded run left besides its record (``RunFile``): the robot log it recorded,
-    and each file its code wrote to its SD card (``sd/``: what it opened under /usd/), each
-    found as the workspace's list finds a file (a robot log, an MCL log, or another), named
+    the time its code took, and each file its code wrote to its SD card (``sd/``: what it
+    opened under /usd/), each found as the workspace's list finds a file (a robot log, an MCL
+    log, CPU costs, or another), named
     both in the run's folder (``name``) and as the workspace names it (``path``, in
     .vexsim/runs), and for a log, whether it plays on the field and a run can follow it
     (``vexsim.app.logtape.how_it_plays``). Raises FileNotFoundError for a run that isn't
@@ -381,13 +397,13 @@ def list_files(root: Path, run_id: str) -> list[dict[str, Any]]:
     on_card = () if card.is_symlink() else _files_in(card)  # (a card that's a link isn't its own)
     reader = Workspace(folder)  # (what it lists is read as the workspace's files are)
     listed = []
-    for path in itertools.chain([folder / ROBOT_LOG_FILE], on_card):
+    for path in itertools.chain([folder / ROBOT_LOG_FILE, folder / CPU_FILE], on_card):
         if path.is_symlink() or not path.is_file() or inside not in path.resolve().parents:
             continue  # (the code's own files only: a link could lead out of the run)
         if len(listed) == MAX_FILES:
             break
         item = reader.classify(path)
-        kind = item.kind if item is not None and item.kind in ("robotlog", "mcllog") else "other"
+        kind = item.kind if item is not None and item.kind in LISTED else "other"
         plays = "pose" if kind == "mcllog" else how_it_plays(path) if kind == "robotlog" else None
         name = path.relative_to(folder).as_posix()
         listed.append(
@@ -446,6 +462,8 @@ def telemetry_path(root: Path, run_id: str) -> Path:
 def telemetry_columns(path: Path, points: int = PLOT_POINTS) -> dict:
     """A telemetry log as columns for plots: at most ``points`` rows, every column, the
     pose error (in, deg) when there's an estimate, and where each phase begins."""
+    import numpy as np
+
     from vexsim.runtime.recorder import Log
 
     log = Log.read(path)
@@ -453,7 +471,8 @@ def telemetry_columns(path: Path, points: int = PLOT_POINTS) -> dict:
     rows = slice(None, None, stride)
     columns = {c: _column(log[c][rows]) for c in log.columns}
     dx, dy = log["x_in"] - log["est_x_in"], log["y_in"] - log["est_y_in"]
-    turn = (log["heading_deg"] - log["est_heading_deg"] + 180.0) % 360.0 - 180.0
+    with np.errstate(invalid="ignore"):  # (an older log's infinite heading: no number)
+        turn = (log["heading_deg"] - log["est_heading_deg"] + 180.0) % 360.0 - 180.0
     columns["error_in"] = _column(((dx**2 + dy**2) ** 0.5)[rows])
     columns["error_deg"] = _column(abs(turn)[rows])
     phases, last = [], None
@@ -503,7 +522,7 @@ def replay_of(
                 "t": round(float(log["time_s"][i]), 3),
                 "phase": log.phase[i],
                 "pose": [round(x, 3), round(y, 3), round(heading, 2)],
-                "estimate": None if any(math.isnan(v) for v in est) else [round(v, 3) for v in est],
+                "estimate": [round(v, 3) for v in est] if all(map(math.isfinite, est)) else None,
                 "speed_in_s": round(float(log["speed_in_s"][i]), 2),
                 "battery": [round(float(log["battery_v"][i]), 2), float(log["battery_soc"][i])],
                 "wheels": [

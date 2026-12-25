@@ -17,11 +17,12 @@ from pathlib import Path
 
 from vexsim import __version__
 from vexsim.app import preferences, results
-from vexsim.app.benchmarks import describe_scenario
+from vexsim.app.benchmarks import check_seeds, describe_scenario
 from vexsim.app.jobs import JobManager
 from vexsim.app.launch import read_configurations
 from vexsim.app.runfiles import run_files
 from vexsim.app.runspec import (
+    Cpu,
     Prepared,
     RunError,
     RunSpec,
@@ -31,7 +32,7 @@ from vexsim.app.runspec import (
 )
 from vexsim.app.session import Session
 from vexsim.app.sweeps import as_run, expand, replay_seconds
-from vexsim.app.workspace import Workspace
+from vexsim.app.workspace import SESSION_FILES, Workspace
 from vexsim.ui.protocol import AppInfo, StartSession
 from vexsim.ui.server.hub import Hub
 
@@ -208,11 +209,12 @@ class UIServer:
 
     def check(self, spec: RunSpec):
         """``check`` the spec's files, which must be inside the workspace (raises RunError;
-        the log to follow may be a run's file, which is only read), and the folder that stands
-        in for its SD card, which must be a folder of its own there: its code writes in it."""
+        the log to follow and the CPU costs may be a run's file, which is only read), and the
+        folder that stands in for its SD card, which must be a folder of its own there: its
+        code writes in it."""
         follow = spec.follow.log if spec.follow else None
         named = [(p, False) for p in (spec.robot, spec.program, spec.route, spec.field)]
-        named += [(spec.input, False), (follow, True), (spec.sd, False)]
+        named += [(spec.input, False), (follow, True), (spec.sd, False), *_cpu_files(spec.cpu)]
         for path, read in named:
             if path:
                 try:
@@ -401,12 +403,30 @@ class UIServer:
         if kind == "mcl_stats":  # the workspace's logs, or a recorded run's (only read)
             logs = [self.log_file(log) for log in request.logs]
             params.update(logs=[str(log) for log in logs], log_names=list(request.logs))
+            if request.truth is None and request.mcl_start_s is not None:
+                raise ValueError("a start goes with the telemetry of the log's run")
+            if request.truth is not None:
+                if len(logs) != 1:
+                    raise ValueError("a run's telemetry says where the robot was in one log only")
+                params.update(truth=str(self.log_file(request.truth)), truth_name=request.truth)
             named = ", ".join(log.name for log in logs[:3])
             more = f" and {len(logs) - 3} more" if len(logs) > 3 else ""
             return self.jobs.submit(kind, params, title=f"MCL statistics: {named}{more}")
+        if kind in ("bench", "sweep") and request.cpu not in (None, "off"):
+            for path, read in _cpu_files(request.cpu):
+                if path:
+                    ws.path(path, run_file=read)
+            request.cpu.request(ws.root)  # fails early on files it can't use
         if kind == "bench":
+            from vexsim.bench.runner import check_grid
+
             scenario = ws.path(request.scenario)
-            info = describe_scenario(scenario, ws.root)  # fails early on a broken one
+            grid = request.robot_seeds, request.run_seeds
+            if grid != (None, None):
+                check_grid(*grid)
+            # fails early on a broken one, or a robot its motor rules don't allow
+            info = describe_scenario(scenario, ws.root, request.rules)
+            check_seeds(request.seeds, *grid, info)
             store = results.results_root(ws.root, "bench")
             params.update(scenario=str(scenario), root=root, results=str(store))
             return self.jobs.submit(kind, params, title=f"Bench: {info['name']}")
@@ -511,7 +531,7 @@ class UIServer:
                 )
             return job
         if kind == "calibration_practice":
-            session = folder(request.session)
+            session = ws.session_folder(request.session)
             params.update(
                 robot=str(self.robot_file(request.robot)),
                 field=str(self.robot_file(request.field)),
@@ -521,12 +541,12 @@ class UIServer:
             title = f"Practice in vexsim: {session.name}"
             return self.jobs.submit(kind, params, title=title, key=f"{kind}:{session}")
         if kind == "calibration_usb":
-            session = folder(request.session)
+            session = ws.session_folder(request.session)
             params.update(session=str(session))
             title = f"Collect over USB: {session.name}"
             return self.jobs.submit(kind, params, title=title, key=kind)  # one port, one listener
         if kind == "calibration_fit":
-            session = folder(request.session)
+            session = ws.session_folder(request.session)
             params.update(
                 robot=str(self.robot_file(request.robot)),
                 robot_name=request.robot,
@@ -534,6 +554,22 @@ class UIServer:
                 field=str(self.robot_file(request.field)) if request.field else None,
             )
             title = f"Fit the session: {session.name}"
+            return self.jobs.submit(kind, params, title=title, key=f"{kind}:{session}")
+        if kind == "calibration_hardware":
+            session = ws.session_folder(request.session)
+            field, profile, log = request.field, request.profile, request.localization_log
+            params.update(
+                robot=str(self.robot_file(request.robot)),
+                robot_name=request.robot,
+                session=str(session),
+                field=str(self.robot_file(field)) if field else None,
+                field_name=field,
+                profile=str(self.log_file(profile)) if profile else None,
+                profile_name=profile,
+                localization_log=str(self.log_file(log)) if log else None,
+                localization_log_name=log,
+            )
+            title = f"Fit the hardware tests: {session.name}"
             return self.jobs.submit(kind, params, title=title, key=f"{kind}:{session}")
         if kind == "calibration_check":
             if len(request.ends) != len(request.logs):
@@ -613,6 +649,14 @@ class UIServer:
         for session in list(self.sessions.values()):
             session.stop()
         self.jobs.shutdown()
+
+
+def _cpu_files(cpu: Cpu | None) -> list[tuple[str | None, bool]]:
+    """The files a CPU choice names, each with whether it may be a recorded run's (only read)."""
+    if cpu is None:
+        return []
+    session = [cpu.session, *(f"{cpu.session}/{part}" for part in SESSION_FILES)]
+    return [(cpu.costs, True), *((path, False) for path in session if cpu.session)]
 
 
 def _check_routine(project: Path, name: str, routine: str) -> None:

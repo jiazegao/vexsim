@@ -28,7 +28,8 @@ export interface SessionStepState {
 export function sessionSteps(robot: string, field: string, plan: ProgramPlan | null, session: CalibrationSessionState | null, written = true): SessionStepState[] {
   const runs = session?.runs ?? [];
   const good = runs.filter((run) => run.use && run.quality === "good");
-  const tests = plan?.tests.map((test) => test.key) ?? [...new Set(runs.map((run) => run.test))];
+  // (without its plan, the tests it has runs of, but the optional ones: the fit doesn't need them)
+  const tests = plan?.tests.map((test) => test.key) ?? (session?.tests ?? []).filter((test) => !test.optional).map((test) => test.key);
   const covered = tests.filter((test) => good.some((run) => run.test === test));
   const count = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`;
   const found: [SessionStepKey, boolean, string][] = [

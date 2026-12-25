@@ -21,7 +21,7 @@ from pathlib import Path
 import numpy as np
 
 KEYS = ("trig", "rays", "branch", "stream64", "stream1024", "mat2", "mat3")
-PROTOCOL = "2"  # the robot host's accounting this reads (cpp/runtime/scheduler.cpp: cpu_init)
+PROTOCOL = "3"  # the robot host's accounting this reads (cpp/runtime/scheduler.cpp: cpu_init)
 FACTOR, BAND = 25.0, (15.0, 35.0)  # assumed: how many times slower than the PC a Brain is
 LOOP = 8  # the most waits a task's loop is looked for with
 ADVICE = (
@@ -29,15 +29,22 @@ ADVICE = (
     "cadence, precomputation and logging. Heavier control laws or loops faster than "
     "the sensors' 10 ms updates seldom help."
 )
+# where a factor came from, where it was told (--cpu-session, --cpu-factor)
+FROM_SESSION, FROM_FACTOR = "V5 session", "uncalibrated assumption"
 RECORD = "record one with vexsim run --cpu measure --cpu-out FILE"
 
 
-def options(parser, *, run=False):
+def options(parser, *, run=False, saved=False):
+    """The ``--cpu`` options. ``saved``: a sweep's, whose saved runs may each ask for their own:
+    they do unless it's given, ``off`` among them."""
+    asked = "profile PROS tasks or replay a previously recorded CPU table"
+    if saved:
+        asked += ", for every run; off: neither (default: as each saved run asks)"
     parser.add_argument(
         "--cpu",
         choices=("off", "measure", "charge"),
-        default="off",
-        help="profile PROS tasks or replay a previously recorded CPU table",
+        default=None if saved else "off",
+        help=asked,
     )
     parser.add_argument(
         "--cpu-costs", help="CPU JSON recorded by --cpu measure (required for charge)"
@@ -84,8 +91,15 @@ def brain_times(folder):
 
 
 def config(args):
-    mode = args.cpu
-    if mode == "off":
+    """What the command's ``--cpu`` options ask of a run's host (None: nothing), its files read."""
+    asked = chosen(args)
+    return None if asked is None else request(**asked)
+
+
+def chosen(args) -> dict | None:
+    """What the command's ``--cpu`` options say, as ``request`` takes it (None: ``--cpu off``, or
+    none given). Raises ValueError for options that don't go together; no file is read."""
+    if args.cpu in (None, "off"):
         if (
             args.cpu_costs
             or args.cpu_factor is not None
@@ -98,23 +112,38 @@ def config(args):
         value = getattr(args, key, 1)
         if not math.isfinite(value) or value < 0:
             raise ValueError(f"{key} must be nonnegative and finite")
-    factor = args.cpu_factor
+    asked = {
+        "mode": args.cpu,
+        "costs": args.cpu_costs,
+        "session": args.cpu_session,
+        "factor": args.cpu_factor,
+    }
+    _go_together(**asked)
+    return asked
+
+
+def _go_together(mode, costs, session, factor) -> None:
     if factor is not None and (not math.isfinite(factor) or factor <= 0):
         raise ValueError("CPU factor must be finite and positive")
     if mode == "charge":
-        if not args.cpu_costs or args.cpu_session:
+        if not costs or session:
             raise ValueError(
                 "--cpu charge requires --cpu-costs FILE, and takes no --cpu-session: its costs "
                 "are the recording's"
             )
-        return charge(read_table(args.cpu_costs), factor)
-    if args.cpu_costs or (args.cpu_session and factor is not None):
+    elif costs or (session and factor is not None):
         raise ValueError("measure with a session or an assumed factor, never a cost table")
-    return {
-        "mode": mode,
-        "brain": brain_times(args.cpu_session) if args.cpu_session else None,
-        "factor": factor,
-    }
+
+
+def request(mode, costs=None, session=None, factor=None) -> dict:
+    """What a run's host is asked for (``CppProgram(cpu=...)``): its tasks timed (``measure``;
+    ``session`` or ``factor`` say how slow a Brain is), or charged with a recording's ``costs``.
+    Reads the files named; raises ValueError (or OSError) for one it can't use."""
+    _go_together(mode, costs, session, factor)
+    if mode == "charge":
+        return charge(read_table(costs), factor)
+    brain = brain_times(session) if session else None
+    return {"mode": mode, "brain": brain, "factor": factor}
 
 
 def read_table(path):
@@ -172,11 +201,15 @@ def _is_task(task) -> bool:
 
 
 def _is_slice(cost) -> bool:
-    """[total, call, spent, call, spent...]: whole microseconds, the marks in order."""
+    """[total, call, spent, call, spent...]: whole microseconds, the marks in order. A call is the
+    nth of its kind: n, for a mutex taken 1,000,000 + n and for one given 2,000,000 + n."""
     if not isinstance(cost, list) or len(cost) % 2 == 0 or any(type(n) is not int for n in cost):
         return False
     total, calls, spent = cost[0], cost[1::2], cost[2::2]
-    in_order = calls == sorted(set(calls)) and spent == sorted(spent)
+    kinds = [
+        [c for c in calls if c // 1_000_000 == kind] for kind in {c // 1_000_000 for c in calls}
+    ]
+    in_order = all(of == sorted(set(of)) for of in kinds) and spent == sorted(spent)
     return (
         in_order
         and 0 <= total <= 60_000_000
@@ -190,17 +223,7 @@ def charge(table, factor=None):
     recorded, (low, high) = table["factor"], table["band"]
     costs = table["costs"]
     if factor is not None and factor != recorded:
-        by = factor / recorded
-        costs = [
-            {
-                **task,
-                "slices": [
-                    [n if k % 2 else round(n * by) for k, n in enumerate(cost)]
-                    for cost in task["slices"]
-                ],
-            }
-            for task in costs
-        ]
+        costs = _scaled(costs, factor / recorded)
     # A task that goes on after its last recorded slice costs what that did each time (the
     # scheduler's find_cost). It may be an odd one, so its median one comes after it
     costs = [
@@ -217,6 +240,20 @@ def charge(table, factor=None):
         "made_from": table["made_from"],
         "file": table.get("file", "the cost table"),
     }
+
+
+def _scaled(costs, by):
+    """Recorded costs ``by`` times as long: the times of their slices and marks."""
+    return [
+        {
+            **task,
+            "slices": [
+                [n if k % 2 else round(n * by) for k, n in enumerate(cost)]
+                for cost in task["slices"]
+            ],
+        }
+        for task in costs
+    ]
 
 
 @lru_cache(maxsize=64)
@@ -273,9 +310,9 @@ def scale(host, brain=None, factor=None):
     if brain:
         ratios = {k: brain[k] / host[k] for k in KEYS}
         values = list(ratios.values())
-        return statistics.geometric_mean(values), min(values), max(values), ratios, "V5 session"
+        return statistics.geometric_mean(values), min(values), max(values), ratios, FROM_SESSION
     if factor:
-        return factor, factor, factor, {}, "uncalibrated assumption"
+        return factor, factor, factor, {}, FROM_FACTOR
     return FACTOR, *BAND, {}, "uncalibrated estimate (PLAN.md)"
 
 
@@ -314,9 +351,9 @@ def response(task, others, times=1.0):
 
 def responses(tasks, band=(1.0, 1.0)):
     """Each periodic task's response, reading age and whether it overruns its period, from what
-    the tasks alive with it (their ``alive``) ask for at the worst moment of its life; and with
+    the tasks alive with it (their ``alive_s``) ask for at the worst moment of its life; and with
     costs at the ends of ``band``."""
-    lives = [(*t.get("alive", (0, 0)), t) for t in tasks if t["period_ms"]]
+    lives = [(*t.get("alive_s", (0, 0)), t) for t in tasks if t["period_ms"]]
     # The most of them are alive as one begins. (One that begins as another ends comes after it)
     together = {
         at: [t for began, ended, t in lives if began <= at < ended or at == began]
@@ -341,6 +378,50 @@ def responses(tasks, band=(1.0, 1.0)):
             reading_age_ms=None if found is None else task["period_ms"] + found,
             overrun=found is None or found > task["period_ms"],
         )
+
+
+def _on_brain(task, times, band):
+    """A task's times on a Brain ``times`` slower than the clock they were taken by, and at the
+    ends of ``band``."""
+    mean = task["mean_ms"] * times
+    return {
+        "brain_mean_ms": mean,
+        "brain_low_ms": mean * band[0],
+        "brain_high_ms": mean * band[1],
+        "brain_p95_ms": task["p95_ms"] * times,
+        "brain_pct": task["utilization_pct"] * times,
+    }
+
+
+def _total(tasks, band):
+    total = sum(t["brain_pct"] for t in tasks)
+    return {
+        "total_pct": total,
+        "total_low_pct": total * band[0],
+        "total_high_pct": total * band[1],
+    }
+
+
+def at_factor(profile, factor, band=None):
+    """A measured profile with a Brain taken to be ``factor`` times slower than the PC (and at
+    ``band``'s ends the least and the most): what ``--cpu-factor`` would have given, from what it
+    has of the PC's times. Nothing runs again."""
+    low, high = band or (factor, factor)
+    by, band = factor / profile["factor"], (low / factor, high / factor)
+    tasks = [
+        {**task, **_on_brain(task, factor, band), "work_ms": task["work_ms"] * by}
+        for task in profile["tasks"]
+    ]
+    responses(tasks, band)
+    costs = {"costs": _scaled(profile["costs"], by)} if "costs" in profile else {}
+    return {
+        **profile,
+        "factor": factor,
+        "band": [low, high],
+        "tasks": tasks,
+        **_total(tasks, band),
+        **costs,
+    }
 
 
 def loop(starts):
@@ -429,8 +510,6 @@ def summarize(lines, duration_s, request, made_from=None):
         gaps = np.diff(starts) / 1000
         periods = np.subtract(starts[waits:], starts[:-waits]) / 1000
         period = statistics.median(periods.tolist()) if len(periods) >= 2 else None
-        mean = statistics.mean(times)
-        util = sum(times) / (max(duration_s, 1e-6) * 10)
         if not replay:
             costs.append(
                 {
@@ -450,26 +529,20 @@ def summarize(lines, duration_s, request, made_from=None):
             period_ms=period,
             period_p95_ms=p95(periods if len(periods) >= 2 else gaps) if len(gaps) else None,
             calls_per_s=sum(calls for *_, calls in slices) / max(duration_s, 1e-6),
-            mean_ms=mean,
+            mean_ms=statistics.mean(times),
             p95_ms=p95(times),
             max_ms=max(times),
-            utilization_pct=util,
-            brain_mean_ms=mean * unit,
-            brain_low_ms=mean * unit * band[0],
-            brain_high_ms=mean * unit * band[1],
-            brain_p95_ms=p95(times) * unit,
-            brain_pct=util * unit,
+            utilization_pct=sum(times) / (max(duration_s, 1e-6) * 10),
             # what it does each time round its loop, which the others have to wait for
             work_ms=p95(summed(work, waits)) * unit,
+            alive_s=[slices[0][0] / 1e6, slices[-1][1] / 1e6],  # from when to when it was there
         )
-        rows.append((row, (slices[0][0], slices[-1][1]), p95(summed(done, waits))))
-    for row, alive, _ in rows:
-        row["alive"] = alive
-    tasks = [row for row, _, _ in rows]
+        row.update(_on_brain(row, unit, band))
+        rows.append((row, p95(summed(done, waits))))
+    tasks = [row for row, _ in rows]
     if not replay:
         responses(tasks, band)
-    for row, _, took in rows:
-        del row["alive"]
+    for row, took in rows:
         if replay and row["period_ms"]:  # what the processor took, not an estimate
             row.update(
                 response_ms=took,
@@ -478,7 +551,6 @@ def summarize(lines, duration_s, request, made_from=None):
                 reading_age_ms=row["period_ms"] + took,
                 overrun=took > row["period_ms"],
             )
-    total = sum(t["brain_pct"] for t in tasks)
     return dict(
         mode=request["mode"],
         source=source,
@@ -488,9 +560,7 @@ def summarize(lines, duration_s, request, made_from=None):
         host_kernels_us=host,
         duration_s=duration_s,
         tasks=tasks,
-        total_pct=total,
-        total_low_pct=total * band[0],
-        total_high_pct=total * band[1],
+        **_total(tasks, band),
         **({"made_from": made_from} if made_from else {}),
         **(
             {"changed": differences(request["made_from"], made_from)}
@@ -644,7 +714,9 @@ def _point(run, setting, rows, seeds, budget, control_ms):
         cheapest_near_best=False,
     )
     profiles = [r["profile"] for r in rows]
-    charged = not any(t.get("missing_cost") for p in profiles for t in p["tasks"])
+    # tasks the costs charged have nothing for: they took no time, so it's in no budget
+    uncosted = sorted({t["name"] for p in profiles for t in p["tasks"] if t.get("missing_cost")})
+    point["uncosted"] = uncosted
     periodic = [t for p in profiles for t in p["tasks"] if t["period_ms"]]
     mcl = [t for t in periodic if "mcl" in t["name"].lower()]
     for end, (total, brain, response) in ENDS.items():
@@ -675,7 +747,7 @@ def _point(run, setting, rows, seeds, budget, control_ms):
                 f"control{end}_ms": worst,
                 f"brain{end}_ms": cost,
                 f"within_budget{end}": complete
-                and charged
+                and not uncosted
                 and used <= budget
                 and worst is not None
                 and worst < control_ms,
@@ -700,14 +772,21 @@ def in_budget(point, result) -> str:
 
 
 def summary_lines(result):
+    """What ``write_trials`` found, in lines."""
     if not result:
         return []
+    ways = [result, *result.get("others", ())]
+    return [*(line for way in ways for line in _way_lines(way)), ADVICE]
+
+
+def _way_lines(result):
     band = result.get("band")
     ranged = band and band[0] < band[1]
     lines = [
         f"Brain CPU • {result['source']} • {result['budget']}% budget, "
         f"control R < {result['control_ms']} ms, ε={result['epsilon']} in"
-        + (f" • k={result['factor']:g}, range {band[0]:g}–{band[1]:g}" if ranged else "")
+        + (f" • k={result['factor']:g}" if band else "")
+        + (f", range {band[0]:g}–{band[1]:g}" if ranged else "")
     ]
     if result.get("changed"):
         lines.append("  since the costs were recorded: " + "; ".join(result["changed"]))
@@ -726,6 +805,8 @@ def summary_lines(result):
             if p[key]
         ]
         flags += filter(None, [in_budget(p, result)])
+        if p.get("uncosted"):
+            flags.append(f"no recorded cost for {', '.join(p['uncosted'])}, so in no budget")
         if not p["complete"]:
             flags = [f"not compared: {p['trials']} of its {p['asked']} seeds gave a result"]
         if not p["trials"]:
@@ -740,34 +821,63 @@ def summary_lines(result):
         )
     if not any(p["best_in_budget"] for p in result["points"]):
         lines.append(
-            "  No setting with every seed's result and a known control response met both limits"
-            + (f" at {result['factor']:g}×." if ranged else ".")
+            "  No setting with every seed's result, every task's cost and a known control response "
+            "met both limits" + (f" at {result['factor']:g}×." if ranged else ".")
         )
-    lines.append(ADVICE)
     return lines
 
 
-def write_trials(folder, trials, *, asked=(), seeds=None, budget=60, epsilon=0.1, control_ms=2):
-    """Separate timing rows keep trials.csv byte-identical with profiling on and off. ``asked``
-    and ``seeds`` as ``frontier`` has them: a trial that crashed left no profile to say it was
-    run."""
-    if not trials:
-        return {}
-    kwargs = dict(budget=budget, epsilon=epsilon, control_ms=control_ms)
+def _way(profile):
+    """How a trial's time was counted: alike for all the trials of a run. (With a session the
+    factor is each trial's own, as its host timed the kernels anew: the Brain's times aren't.)"""
+    if ratios := profile.get("ratios"):
+        host = profile["host_kernels_us"]
+        speed = tuple(round(ratio * host[kernel], 6) for kernel, ratio in ratios.items())
+    else:
+        speed = (profile["factor"], *profile["band"])
+    return profile["mode"], profile["source"], speed
+
+
+def _report(trials, asked, *, seeds, **limits):
+    """What trials whose time was counted in one way came to."""
     profiles = [trial["profile"] for trial in trials]
-    # (with a session, each trial's own: its host timed the kernels anew)
     bands = [p["band"] for p in profiles]
     changed = dict.fromkeys(note for p in profiles for note in p.get("changed", ()))
-    report = dict(
+    return dict(
         mode=profiles[0]["mode"],
         source=profiles[0]["source"],
         factor=statistics.median(p["factor"] for p in profiles),
         band=[statistics.median(band[k] for band in bands) for k in (0, 1)],
         changed=list(changed),
-        points=frontier(trials, asked=asked, seeds=seeds, **kwargs),
+        points=frontier(trials, asked=asked, seeds=seeds, **limits),
         advice=ADVICE,
-        **kwargs,
+        **limits,
     )
+
+
+def write_trials(folder, trials, *, asked=(), seeds=None, budget=60, epsilon=0.1, control_ms=2):
+    """Separate timing rows keep trials.csv byte-identical with profiling on and off. ``asked``
+    and ``seeds`` as ``frontier`` has them: a trial that crashed left no profile to say it was
+    run. A sweep's saved runs can each have their time counted in a way of their own (one
+    measured, one charged at 50×): the first way's report has the others' in ``others``."""
+    if not trials:
+        return {}
+    seeds = {trial["seed"] for trial in trials} if seeds is None else seeds
+    kwargs = dict(seeds=seeds, budget=budget, epsilon=epsilon, control_ms=control_ms)
+    ways = {}  # each run's, by its first trial
+    for trial in trials:
+        ways.setdefault(trial["run"], _way(trial["profile"]))
+    first = next(iter(ways.values()))
+    report, *others = (
+        _report(
+            [trial for trial in trials if ways[trial["run"]] == way],
+            [pair for pair in asked if ways.get(pair[0], first) == way],
+            **kwargs,
+        )
+        for way in dict.fromkeys(ways.values())
+    )
+    if others:
+        report["others"] = others
     rows = []
     for trial in trials:
         for t in trial["profile"]["tasks"]:
@@ -776,7 +886,7 @@ def write_trials(folder, trials, *, asked=(), seeds=None, budget=60, epsilon=0.1
                     run=trial["run"],
                     setting=trial["setting"],
                     seed=trial["seed"],
-                    **{"cpu_" + k: v for k, v in t.items()},
+                    **{"cpu_" + k: v for k, v in t.items() if k != "alive_s"},
                 )
             )
     with (Path(folder) / "cpu_trials.csv").open("w", newline="", encoding="utf-8") as stream:

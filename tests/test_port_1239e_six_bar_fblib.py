@@ -9,6 +9,7 @@ scores and replays (examples/pros_projects/1239e_six_bar_fblib)."""
 
 import math
 import re
+import statistics
 
 import pytest
 
@@ -229,6 +230,13 @@ def test_the_sweep_runs_every_routine_both_ways():
     robots = {pick(t.spec): t.spec.robot for t in trials}  # (each routine's saved run's)
     assert robots.pop("skills") == "examples/robots/1239e_six_bar_cad.yaml"
     assert set(robots.values()) == {"examples/robots/1239e_six_bar_cad_match.yaml"}
+    # and the one of MCL's particles, which examples/scripts/mcl_particles.py reads the results of
+    trials = expand(sweeps["1239E six-bar on FBLib: MCL particles"], configurations)
+    assert {pick(t.spec) for t in trials} == {"skills"} and len({t.seed for t in trials}) == 160
+    particles = [t.variation["FBLIB_MCL_PARTICLES"] for t in trials]
+    assert {p: particles.count(p) for p in particles} == dict.fromkeys(
+        ("256", "512", "1024", "2048"), 160
+    )
 
 
 def test_the_maker_reads_its_routines_moves_and_pauses():
@@ -516,6 +524,61 @@ def test_a_match_is_charged_what_it_was_measured_to_cost(port_exe):
     assert (charged, report) == again and charged != rows
     assert report["changed"] == [] and report["total_pct"] > 1
     assert not [task["name"] for task in report["tasks"] if task.get("missing_cost")]
+
+
+def test_a_charged_mcl_update_takes_its_cost_and_lets_the_others_in(port_exe, monkeypatch):
+    """The mark for charging the team's MCL (2,048 particles). By the program's clock an update
+    takes what it was recorded to, at the factor asked for, and what the other tasks had to do
+    meanwhile, to a tick; and none of those waits until it's over. (How far apart the updates are
+    doesn't say: the loop waits for what's left of its 25 or 35 ms.)"""
+    monkeypatch.setattr(brain, "summarize", lambda lines, *_: list(lines))
+
+    def slices_of(cpu):
+        """Each task's slices, (from when it could begin, when it was done), us."""
+        found, name = {}, ""
+        run = _run(port_exe, {"FBLIB_AUTON": "L_5P"}, seconds=6.0, cpu=cpu)
+        for line in run.program.cpu_report:
+            if line.startswith("T "):
+                name = line.split(" ", 4)[4]
+                found.setdefault(name, [])
+            elif not line.startswith("K "):
+                found[name].append(tuple(map(int, line.split()[:2])))
+        return found
+
+    # A recording made up for the tasks it has: 4 to 12 ms for MCL's updates, 0.6 for the rest
+    measured = slices_of({"mode": "measure"})
+    (mcl,) = (name for name in measured if "MclTracking" in name)
+    updates = [4000 + 2000 * (k % 5) for k in range(len(measured[mcl]))]
+
+    def table(times=1):
+        costs = {name: [600] * len(slices) for name, slices in measured.items()} | {mcl: updates}
+        costs = [
+            {"name": name, "loop": 1, "slices": [[times * c] for c in of]}
+            for name, of in costs.items()
+        ]
+        made_from = brain.built(port_exe)
+        return {"costs": costs, "factor": 25, "band": [15, 35], "made_from": made_from}
+
+    def off(found, factor):
+        """How far each update's time is from its cost and the work others got done, ms."""
+        by = factor / 25
+        others = [done for name, of in found.items() if name != mcl for _, done in of]
+        return [
+            (end - at - by * (cost + 600 * sum(at < done <= end for done in others))) / 1000
+            for (at, end), cost in zip(found[mcl], updates, strict=False)
+        ]
+
+    for factor in (15, 25, 35):
+        found = slices_of(brain.charge(table(), factor))
+        assert len(found[mcl]) > 70 and max(map(abs, off(found, factor))) <= 1
+        longest = max(end - at for at, end in found[mcl])
+        assert all(
+            end - at < longest / 2 for name, of in found.items() if name != mcl for at, end in of
+        )
+    # Not so for a run that isn't charged, one charged twice, or one at another factor
+    assert statistics.median(off(measured, 25)) == -8
+    assert statistics.median(off(slices_of(brain.charge(table(times=2))), 25)) > 8
+    assert statistics.median(off(slices_of(brain.charge(table(), 35)), 25)) > 3
 
 
 def test_a_log_replays_through_its_mcl(port_exe, left, tmp_path):

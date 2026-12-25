@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
-import type { RunConfiguration, Spread, StepSummary, Sweep, SweepSummary, SweepTrial, WorkspaceItem } from "../src/protocol";
+import { CPU_LIMITS, NO_CPU } from "../src/cpu";
+import type { CpuFront, RunConfiguration, Spread, StepSummary, Sweep, SweepSummary, SweepTrial, WorkspaceItem } from "../src/protocol";
 import { runFileLabel } from "../src/runfiles";
-import { countText, emptyForm, endedWell, endRows, followers, formToSweep, logName, missingRuns, otherLog, programRuns, rankColumn, valuesHint, resultsText, runsWithSteps, seedsOf, spreadText, stepBelieved, stepNotes, stepOff, stepRows, sweepTable, sweepToForm, traceCharts, trialCount, trialName, variationLabel, variationsOf, waitingForLogs, waitingText } from "../src/sweeps";
+import { countText, cpuAsked, cpuNote, emptyForm, endedWell, endRows, failures, followers, formToSweep, logName, lostText, missingRuns, otherLog, pickedCpu, programRuns, rankColumn, valuesHint, valuesOf, valuesText, resultsText, runsWithSteps, seedsOf, spreadText, stepBelieved, stepNotes, stepOff, stepRows, sweepTable, sweepToForm, traceCharts, trialCount, trialName, variationLabel, variationsOf, waitingForLogs, waitingText, watchText } from "../src/sweeps";
 
 const SWEEP: Sweep = {
   name: "1239E six-bar on FBLib: RCL + MCL vs odometry",
@@ -75,6 +76,78 @@ describe("a sweep's form", () => {
   });
 });
 
+describe("a variable's values", () => {
+  it("read back as they were saved, one with a comma of its own among them", () => {
+    const saved: Sweep = { ...SWEEP, vary: { START: ["12,30", "14,30"], NAME: ["", " a ", 'say "hi"', '"quoted"'] } };
+    const form = sweepToForm(saved);
+    expect(form.vary[0]).toEqual({ key: "START", values: '"12,30", "14,30"' });
+    expect(formToSweep(form)).toEqual({ sweep: saved });
+    expect(countText(saved)).toBe("2 runs × 8 variations × 3 seeds = 48 trials");
+  });
+
+  it("are what's between the commas, but in quotes", () => {
+    expect(valuesOf(" rcl+mcl, odom ,,")).toEqual(["rcl+mcl", "odom"]);
+    expect(valuesOf("")).toEqual([]);
+    expect(valuesOf('"a, b" , 5", "c')).toEqual(["a, b", '5"', '"c']); // (a quote that isn't closed is only a quote)
+    expect(valuesText(["1", "2.5"])).toBe("1, 2.5");
+  });
+});
+
+describe("the time a sweep's programs take on a Brain", () => {
+  const projects = new Set(["pros/a", "pros/b"]);
+  const saved = [
+    { name: "Plain", robot: "r.yaml", program: "pros/a" },
+    { name: "Measured", robot: "r.yaml", program: "pros/a", cpu: { mode: "measure" } },
+    { name: "Before", robot: "r.yaml", program: "pros/b", env: { VEXSIM_CPU: "measure" } }, // (saved before a run had `cpu`)
+    { name: "Charged", robot: "r.yaml", program: "pros/a", cpu: { mode: "charge", costs: "cpu.json" } },
+    { name: "Python", robot: "r.yaml", program: "tour.py", env: { VEXSIM_CPU: "measure" } },
+  ] as RunConfiguration[];
+  const picked = (...runs: string[]) => pickedCpu(runs, saved, projects);
+
+  it("is for the chosen runs of PROS projects, some of them saved with a choice of their own", () => {
+    expect(picked("Plain", "Measured", "Before", "Charged", "Python", "Gone")).toEqual({ programs: ["pros/a", "pros/b"], untimed: ["Python"], measured: ["Measured", "Before"], charged: ["Charged"] });
+    expect(picked("Python").programs).toEqual([]);
+  });
+
+  it("is asked of the job as it's typed, with the limits wherever some run's time is counted", () => {
+    const typed = { budget: "40", epsilon: "", control: "1.5" };
+    const held = { budget: 40, epsilon: 0.1, control_ms: 1.5 };
+    expect(cpuAsked(NO_CPU, typed, picked("Plain"))).toEqual({ cpu: null, cpu_limits: null, measuring: false });
+    expect(cpuAsked({ ...NO_CPU, mode: "measure", factor: "30" }, typed, picked("Plain"))).toEqual({ cpu: { mode: "measure", factor: 30 }, cpu_limits: held, measuring: true });
+    expect(cpuAsked({ ...NO_CPU, mode: "charge", costs: "cpu.json" }, typed, picked("Plain", "Measured"))).toEqual({ cpu: { mode: "charge", costs: "cpu.json" }, cpu_limits: held, measuring: false });
+    // a saved run's own choice, where the sweep makes none
+    expect(cpuAsked(NO_CPU, typed, picked("Plain", "Before"))).toEqual({ cpu: null, cpu_limits: held, measuring: true });
+    expect(cpuAsked(NO_CPU, typed, picked("Charged"))).toEqual({ cpu: null, cpu_limits: held, measuring: false });
+    expect(cpuAsked({ ...NO_CPU, mode: "off" }, typed, picked("Measured", "Charged"))).toEqual({ cpu: "off", cpu_limits: null, measuring: false }); // (--cpu off, whatever they ask)
+    expect(cpuAsked({ ...NO_CPU, mode: "measure" }, CPU_LIMITS, picked("Python"))).toMatchObject({ measuring: false }); // nothing to time
+    expect(cpuAsked({ ...NO_CPU, mode: "charge" }, typed, picked("Plain"))).toEqual({ error: "Pick the CPU costs to charge: a run that was measured, or a file of them." });
+    expect(cpuAsked({ ...NO_CPU, mode: "measure" }, { ...typed, budget: "most" }, picked("Plain"))).toEqual({ error: "The CPU budget must be a number, 0 or more." });
+  });
+
+  it("says when a chosen run brings a choice of its own, and whose code isn't timed", () => {
+    expect(cpuNote("", picked("Plain", "Python"))).toBe("");
+    expect(cpuNote("", picked("Measured", "Charged"))).toBe("Measured is measured, as saved. Charged is charged, as saved.");
+    expect(cpuNote("off", picked("Measured", "Charged", "Python"))).toBe("This goes for every chosen run, in place of what Measured and Charged were saved with.");
+    expect(cpuNote("", picked("Measured", "Before", "Python"))).toBe("Measured and Before are measured, as saved. Only PROS programs' code is timed: Python has none.");
+    expect(cpuNote("charge", picked("Plain", "Measured"))).toBe("This goes for every chosen run, in place of what Measured was saved with.");
+    expect(cpuNote("measure", picked("Plain", "Python"))).toBe("Only PROS programs' code is timed: Python has none.");
+    expect(cpuNote("", { programs: [], untimed: [], measured: ["a", "b", "c", "d", "e"], charged: [] })).toBe("a, b, c and 2 more are measured, as saved.");
+  });
+
+  it("goes with a trial watched again, but for a result from before its trials kept it", () => {
+    const [charge, measure] = [{ mode: "charge" }, { mode: "measure" }] as CpuFront[];
+    const spec = (mode?: "charge" | "measure") => [trial("Plain", "x", 0, { spec: { robot: "r.yaml", ...(mode ? { cpu: { mode } } : {}) } })];
+    expect(watchText(spec(), null)).toBe("it runs again exactly, with its seed and placement");
+    expect(watchText(spec("charge"), charge)).toBe("it runs again exactly, with its seed and placement, charged the same CPU time");
+    expect(watchText(spec("measure"), measure)).toBe("it runs again exactly, with its seed and placement, its CPU time measured again");
+    expect(watchText(spec(), measure)).toBe("it runs again exactly, with its seed and placement"); // (measuring changes nothing in it)
+    expect(watchText([...spec("measure"), ...spec("charge")], measure)).toBe("it runs again exactly, with its seed and placement, its CPU time counted as it was"); // (saved runs, each in its own way)
+    expect(watchText(spec(), charge)).toBe("it runs again with its seed and placement, but not the CPU time it was charged: this result is from before its trials kept that");
+    expect(watchText(spec(), { source: "recorded • uncalibrated estimate" } as CpuFront)).toContain("but not the CPU time it was charged"); // (from before it had its mode)
+    expect(watchText(spec(), { source: "uncalibrated estimate" } as CpuFront)).toBe("it runs again exactly, with its seed and placement");
+  });
+});
+
 describe("a sweep that replays logs", () => {
   const LOGS = ["logs/mcl_log1.1239e", ".vexsim/runs/20261207-101500-ab12/sd/mcl_log2.1239e"];
   const saved: RunConfiguration[] = [
@@ -137,6 +210,15 @@ describe("a sweep's results", () => {
     trial("1239E six-bar on FBLib: R_5P", "odom", 0, { error: "it broke", finished: false, mean_in: null, max_in: null, final_in: null, seconds: null }),
   ];
   const labels = ["rcl+mcl", "odom"];
+
+  it("says why trials failed, each reason once with the trials it stopped", () => {
+    const more = [...trials, trial("1239E six-bar on FBLib: R_5P", "odom", 1, { error: "it broke" }), trial("1239E six-bar on FBLib: R_5P", "rcl+mcl", 1, { error: "another way" })];
+    expect(failures(more, true)).toEqual([
+      { error: "it broke", trials: ["1239E six-bar on FBLib: R_5P, odom, seed 0", "1239E six-bar on FBLib: R_5P, odom, seed 1"] },
+      { error: "another way", trials: ["1239E six-bar on FBLib: R_5P, rcl+mcl, seed 1"] },
+    ]);
+    expect(failures(trials.slice(0, 3), true)).toEqual([]);
+  });
 
   it("averages each run's errors over the seeds, per variation, and marks the best", () => {
     const [left, right] = sweepTable(trials, SWEEP.runs, labels);
@@ -204,10 +286,16 @@ describe("how a sweep's routine went, step by step", () => {
       group("Driver", "120", [], { estimated: 0, final_in: null }), // keeps no pose: no row
     ];
     expect(endRows(summary, ["Left", "Driver"], ["120", "240"])).toEqual([
-      { run: "Left", cells: ["1.23 / 2.50 / 2.75", "0.80 / 1.60 / 1.60; lost in 1 of 3"] },
+      { run: "Left", cells: ["1.23 / 2.50 / 2.75; lost in 0 of 3", "0.80 / 1.60 / 1.60; lost in 1 of 3"] },
     ]);
     expect(endRows(summary, ["Left"], ["120", "999"])[0].cells[1]).toBe("–"); // a variation it didn't run
     expect(endRows([], ["Left"], ["120"])).toEqual([]); // a live sweep: nothing summed up yet
+  });
+
+  it("says in how many trials the code was lost, and never 0 where nobody counted", () => {
+    const { lost: _, ...uncounted } = group("Left", "120", [], { final_in: spread(1) });
+    expect([lostText({ lost: 0, estimated: 3 }), lostText({ lost: 2, estimated: 3 }), lostText(uncounted), lostText({ lost: null, estimated: 3 })]).toEqual(["0 of 3", "2 of 3", "not counted", "not counted"]);
+    expect(endRows([uncounted as SweepSummary], ["Left"], ["120"])[0].cells).toEqual(["1.00 / 1.00 / 1.00; lost: not counted"]);
   });
 
   it("says how far off a step ended, in inches or (a turn) degrees, and what its code believed", () => {
@@ -215,7 +303,7 @@ describe("how a sweep's routine went, step by step", () => {
     expect(stepOff(move)).toEqual({ spread: spread(0.8, 0.9), unit: "in" });
     expect(stepOff(turn)?.unit).toBe("°");
     expect(stepOff(unreached)).toBeNull();
-    expect([stepBelieved(move), stepBelieved(SUMMARY[0].steps[1]), stepBelieved(unreached)]).toEqual(["0.60 in", "0.9°", "–"]);
+    expect([stepBelieved(move), stepBelieved(SUMMARY[0].steps[1]), stepBelieved(unreached)]).toEqual(["0.60 in", "0.90°", "–"]);
     expect(spreadText(spread(1.234, 5.678))).toBe("1.23 / 5.68 / 5.68");
     expect(spreadText(null)).toBe("–");
   });

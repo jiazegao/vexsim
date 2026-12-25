@@ -5,6 +5,7 @@ import { workersOf } from "../../calibration";
 import { FileLink } from "../../components/FileLink";
 import { JobStatus, ProblemBox, ResultList } from "../../components/JobPanel";
 import { isActive, latest, useJob } from "../../jobs";
+import { useOpened } from "../../opened";
 import type { AutonCheckResult, EndFound, PassMarks, ProjectRoutines, ResultAbout, RunProblem, WorkspaceInfo } from "../../protocol";
 import { when } from "../../recording";
 import { parseEnv } from "../../runform";
@@ -99,7 +100,7 @@ export function AutonCheck(props: { workspace: WorkspaceInfo | null; robot: stri
   const [marksProblem, setMarksProblem] = useState<RunProblem | null>(null);
   const [problem, setProblem] = useState<RunProblem | null>(null);
   const [saved, setSaved] = useState<ResultAbout[]>([]);
-  const [shown, setShown] = useState<AutonCheckResult | null>(null);
+  const { shown, open, close, gone } = useOpened<AutonCheckResult>("checks", (why) => setProblem({ error: `Couldn't open that check: ${why}`, issues: [] }));
 
   const loadMarks = useCallback(async () => {
     try {
@@ -116,13 +117,6 @@ export function AutonCheck(props: { workspace: WorkspaceInfo | null; robot: stri
       .results("checks")
       .then(setSaved)
       .catch(() => {});
-  }, []);
-  const open = useCallback(async (id: string) => {
-    try {
-      setShown(await api.result<AutonCheckResult>("checks", id));
-    } catch (error) {
-      setProblem({ error: `Couldn't open that check: ${(error as Error).message}`, issues: [] });
-    }
   }, []);
   const job = useJob((ended) => {
     loadSaved();
@@ -175,14 +169,14 @@ export function AutonCheck(props: { workspace: WorkspaceInfo | null; robot: stri
   const skipped = imported && imported.listing !== workspace ? notRoutineLogs(imported.paths, items) : [];
   const running = isActive(job.job?.state);
   const run = async () => {
-    setShown(null);
+    close();
     let environment: Record<string, string>;
     try {
       environment = parseEnv(env);
     } catch (error) {
       return setProblem(problemOf(error));
     }
-    const count = Math.floor(Number(seeds));
+    const count = seeds.trim() === "" ? 3 : Math.floor(Number(seeds)); // (one out of range is the server's to refuse, saying so)
     setProblem(
       await job.start({
         kind: "calibration_check",
@@ -193,7 +187,7 @@ export function AutonCheck(props: { workspace: WorkspaceInfo | null; robot: stri
         ends: picked.map((log) => ends[log] ?? ""),
         routine: routine || null,
         env: environment,
-        seeds: count >= 1 && count <= 10 ? count : 3,
+        seeds: count,
         workers: workersOf(workers),
         max_distance_in: changedMarks ? Number(distance) : null,
         max_heading_deg: changedMarks ? Number(heading) : null,
@@ -334,7 +328,7 @@ export function AutonCheck(props: { workspace: WorkspaceInfo | null; robot: stri
           <div className="form-row">
             <label className="field narrow-ish">
               <span>Simulated runs</span>
-              <input type="number" min={1} max={10} value={seeds} onChange={(e) => setSeeds(e.target.value)} />
+              <input type="number" min={1} max={10} value={seeds} onChange={(e) => setSeeds(e.target.value)} placeholder="3" data-testid="check-seeds" />
             </label>
             <WorkersField value={workers} onChange={setWorkers} testid="check-workers" />
             <span className="spacer" />
@@ -361,7 +355,7 @@ export function AutonCheck(props: { workspace: WorkspaceInfo | null; robot: stri
           onOpen={(about) => open(about.id)}
           onDelete={async (about) => {
             await api.deleteResult("checks", about.id).catch(() => {});
-            if (shown?.about.id === about.id) setShown(null);
+            gone(about.id);
             loadSaved();
           }}
           empty="Checks you run are kept here."

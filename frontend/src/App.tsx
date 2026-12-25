@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Place } from "./address";
 import { formatPlace, HOME, parsePlace } from "./address";
 import { api, onFolderMoved, reloadHome } from "./api";
@@ -13,18 +13,12 @@ import { useRunForm } from "./app/useRunForm";
 import { useSettings } from "./app/useSettings";
 import { useRuns } from "./app/useRuns";
 import { useWorkspace } from "./app/useWorkspace";
-import { AppDialogs, Stopped, useAppMenu } from "./components/AppMenu";
+import { Stopped, useAppMenu } from "./components/AppMenu";
 import { FirstRun, firstSteps } from "./components/FirstRun";
-import { KeysHelp } from "./components/KeysHelp";
-import { NewFieldDialog } from "./components/NewFieldDialog";
-import { NewRobotDialog } from "./components/NewRobotDialog";
-import { ExportDialog } from "./components/ExportDialog";
-import { NewRouteDialog } from "./components/NewRouteDialog";
-import { NewScenarioDialog } from "./components/NewScenarioDialog";
+import { later } from "./components/later";
 import { useRunFiles } from "./components/RunFiles";
 import { RunsList } from "./components/RunsList";
 import { Sidebar } from "./components/Sidebar";
-import { fileName } from "./configdoc";
 import type { AppDialog } from "./desktop";
 import type { Layers } from "./draw";
 import { embedded, hostTheme, onHostTheme } from "./host";
@@ -33,24 +27,33 @@ import type { AnalyzeTool, ScoreRequest } from "./pages/AnalyzePage";
 import type { CalibrateTab } from "./pages/CalibratePage";
 import { Playhead, usePlayheadClock } from "./playhead";
 import type { Editor } from "./problems";
-import type { RunProblem, WorkspaceItem } from "./protocol";
+import type { ConvertedRoute, RunProblem, WorkspaceItem } from "./protocol";
 import type { RunFileActions } from "./runfiles";
 import type { RunForm } from "./runform";
+import { NO_CPU } from "./cpu";
 import { useRoving } from "./roving";
-import { routineKey, splitKey, tabTitle } from "./routine";
-import { emptyForm, following, formToRun, sameRun } from "./runform";
+import { fileName, routineKey, splitKey, tabTitle } from "./tabkey";
+import { emptyForm, following, formToRun, sameRun, specToForm, withCpu, withProgram } from "./runform";
 import type { Theme } from "./theme";
 import { applyTheme, loadTheme, nextTheme } from "./theme";
 
-// The editors (and CodeMirror) load when a config is first opened, the pages when first shown
-const ConfigEditor = lazy(() => import("./components/ConfigEditor").then((m) => ({ default: m.ConfigEditor })));
-const RouteEditor = lazy(() => import("./components/RouteEditor").then((m) => ({ default: m.RouteEditor })));
-const SweepsPage = lazy(() => import("./pages/SweepsPage").then((m) => ({ default: m.SweepsPage })));
-const BenchPage = lazy(() => import("./pages/BenchPage").then((m) => ({ default: m.BenchPage })));
-const CalibratePage = lazy(() => import("./pages/CalibratePage").then((m) => ({ default: m.CalibratePage })));
-const AnalyzePage = lazy(() => import("./pages/AnalyzePage").then((m) => ({ default: m.AnalyzePage })));
-const BuildPage = lazy(() => import("./pages/BuildPage").then((m) => ({ default: m.BuildPage })));
-const GuidePage = lazy(() => import("./pages/GuidePage").then((m) => ({ default: m.GuidePage })));
+// The editors (and CodeMirror) load when a config is first opened, the pages when first shown, and
+// the dialogs when they're first asked for (components/later.tsx)
+const ConfigEditor = later("editor", () => import("./components/ConfigEditor").then((m) => m.ConfigEditor));
+const RouteEditor = later("editor", () => import("./components/RouteEditor").then((m) => m.RouteEditor));
+const SweepsPage = later("page", () => import("./pages/SweepsPage").then((m) => m.SweepsPage));
+const BenchPage = later("page", () => import("./pages/BenchPage").then((m) => m.BenchPage));
+const CalibratePage = later("page", () => import("./pages/CalibratePage").then((m) => m.CalibratePage));
+const AnalyzePage = later("page", () => import("./pages/AnalyzePage").then((m) => m.AnalyzePage));
+const BuildPage = later("page", () => import("./pages/BuildPage").then((m) => m.BuildPage));
+const GuidePage = later("page", () => import("./pages/GuidePage").then((m) => m.GuidePage));
+const AppDialogs = later("dialog", () => import("./components/AppDialogs").then((m) => m.AppDialogs));
+const ExportDialog = later("dialog", () => import("./components/ExportDialog").then((m) => m.ExportDialog));
+const KeysHelp = later("dialog", () => import("./components/KeysHelp").then((m) => m.KeysHelp));
+const NewFieldDialog = later("dialog", () => import("./components/NewFieldDialog").then((m) => m.NewFieldDialog));
+const NewRobotDialog = later("dialog", () => import("./components/NewRobotDialog").then((m) => m.NewRobotDialog));
+const NewRouteDialog = later("dialog", () => import("./components/NewRouteDialog").then((m) => m.NewRouteDialog));
+const NewScenarioDialog = later("dialog", () => import("./components/NewScenarioDialog").then((m) => m.NewScenarioDialog));
 
 /** The app's shell: the header and its pages, the workspace list, and whichever page is on
  * show. What each feature keeps is in a file of its own in app/: the folder (useWorkspace), the
@@ -121,7 +124,10 @@ export function App() {
   const settings = useSettings({ ready: !!info, program: form.program, robot: form.robot, field: form.field, rescans: ws.rescans, store });
   const log = useRealLog({ runs, playhead, form, setForm, workspace, configurations, routines: runForm.routines, setProblem, setPage, setCalibration });
   const { realLog, openRealLog } = log;
-  const editors = useEditors({ ws, setForm, setPage });
+  const showEditor = () => {
+    if (narrow) setSidebarOpen(false); // the list it was opened from was over the page
+  };
+  const editors = useEditors({ ws, setForm, setPage, onOpen: showEditor });
   const { openConfig, openRoute, openConfigs, unsaved } = editors;
   // routes with changes not saved, in the maker: an export reads their files as last saved
   const unsavedRoutes = useMemo(() => editors.openRoutes.filter((path) => unsaved[path]), [editors.openRoutes, unsaved]);
@@ -220,6 +226,23 @@ export function App() {
     else await startRun(result.spec, null, result.length);
   };
 
+  /** An FBLib route written into its project as a routine: the run bar takes it, with the route's
+   * robot, field and start (a routine names no robot or field), so it runs as the route did; and
+   * it opens in the maker. (A robot or field the list doesn't have, inside the project say, can't
+   * be picked: the bar keeps the one it has.) */
+  const routeConverted = async (made: ConvertedRoute) => {
+    const key = routineKey(made.path, made.routine);
+    const set = await runForm.routeForm(key);
+    const listed = (kind: WorkspaceItem["kind"], path: string | null | undefined) => !!workspace?.items.some((item) => item.kind === kind && item.path === path);
+    setForm((current) => ({
+      ...set(current),
+      config: "",
+      ...(listed("robot", made.robot) ? { robot: made.robot! } : {}),
+      ...(!made.field || listed("field", made.field) ? { field: made.field ?? "" } : {}),
+    }));
+    await editors.routeCreated(key);
+  };
+
   /** What a recorded run's files' menu does with a log its code wrote to its SD card: plays it
    * on the field, sets the run up to follow it (from where it starts), fits to it; its rays and
    * its fit are the run's robot's, whichever the form has now. */
@@ -242,6 +265,12 @@ export function App() {
       setCalibration((c) => ({ ...c, robot: run.spec.robot, log: file.path, tab: "quick" }));
       if (narrow) setSidebarOpen(false);
       setPage("calibrate");
+    },
+    charge: (file, run) => {
+      setForm(withCpu(specToForm(run.spec), { ...NO_CPU, mode: "charge", costs: file.path }));
+      setProblem(null);
+      if (narrow) setSidebarOpen(false);
+      setPage("simulate");
     },
   };
   const runFiles = useRunFiles(fileActions);
@@ -307,8 +336,9 @@ export function App() {
       runs.openTelemetryLog(item.path);
       return;
     }
-    const key = item.kind === "project" ? "program" : (item.kind as keyof RunForm);
-    if (key in form && key !== "config") setForm({ ...form, [key]: item.path });
+    if (item.kind === "program" || item.kind === "project") return setForm(withProgram(form, item.path, item.kind === "project"));
+    if (item.kind === "cpucosts") return setForm(withCpu(form, { ...NO_CPU, mode: "charge", costs: item.path }));
+    if (item.kind === "robot" || item.kind === "field" || item.kind === "input") setForm({ ...form, [item.kind]: item.path });
   };
   // what the page on show has picked from the sidebar, to mark there
   const picked: string[] | null =
@@ -344,7 +374,7 @@ export function App() {
   };
   /** Run what the form names, but for `change`: the first run's steps. */
   const runWith = async (change: Partial<RunForm>) => {
-    const next: RunForm = { ...form, config: "", routine: "", route: "", input: "", follow: "", following: false, ...change };
+    const next: RunForm = { ...form, config: "", routine: "", route: "", input: "", follow: "", following: false, cpu: NO_CPU, ...change };
     setForm(next);
     const result = formToRun(next);
     if ("error" in result) setProblem({ error: result.error, issues: [] });
@@ -357,7 +387,7 @@ export function App() {
       const made = await api.starterProgram();
       if (info) await scan(info, false);
       editors.showMade(made.path, "program");
-      setForm((current) => ({ ...current, config: "", program: made.path, routine: "", route: "", mode: "" }));
+      setForm((current) => ({ ...withProgram(current, made.path, false), config: "", mode: "" }));
       setProblem(null);
     } catch (error) {
       setProblem({ error: `Couldn't add a starter program: ${(error as Error).message}`, issues: [] });
@@ -399,6 +429,18 @@ export function App() {
     });
   };
 
+  // the tab of the page on show in view: with files open, the tabs can be wider than their room
+  const tabs = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    // (not scrollIntoView: Tab would go on from there, past the link to Run)
+    const room = tabs.current;
+    const at = room?.querySelector(".pagetab.on")?.getBoundingClientRect();
+    if (!room || !at) return;
+    const { left, right } = room.getBoundingClientRect();
+    if (at.right > right) room.scrollLeft += at.right - right;
+    else if (at.left < left) room.scrollLeft -= left - at.left;
+  }, [page, openConfigs.length]);
+
   if (stopped) return <Stopped />;
   return (
     <div className="app">
@@ -419,7 +461,7 @@ export function App() {
           <span aria-hidden="true">☰</span>
         </button>
         <span className="wordmark">vexsim</span>
-        <div className="pagetabs">
+        <div className="pagetabs" ref={tabs}>
           <div className="pagetabs-pages" role="tablist" aria-label="Pages" {...pageTabs.props}>
             {PAGES.map(([id, label, hint]) => (
               <button key={id} role="tab" aria-selected={page === id} className={`pagetab${page === id ? " on" : ""}`} onClick={() => setPage(id)} title={hint} data-testid={`page-${id}`}>
@@ -569,7 +611,7 @@ export function App() {
             onEditor={setEditor}
             runFiles={runFiles}
           />
-          <Suspense fallback={<p className="muted pad">Opening the editor…</p>}>
+          <>
             {openConfigs.map((path) =>
               editors.openRoutes.includes(path) ? (
                 <RouteEditor
@@ -583,9 +625,17 @@ export function App() {
                   onKeepOpen={() => editors.setClosing(null)}
                   onDirty={editors.markUnsaved}
                   onRenamed={editors.renameRoute}
+                  onRoutineSaved={(file, was, now) => {
+                    runForm.routineSaved(file, was, now);
+                    ws.readSweeps();
+                  }}
+                  savedRuns={configurations}
+                  savedSweeps={ws.sweeps}
+                  onRenameInSaved={ws.renameInSaved}
                   onSaved={() => info && scan(info, false)}
                   onWatch={watchRoute}
                   onOpen={editors.routeCreated}
+                  onConverted={routeConverted}
                   unsavedRoutes={unsavedRoutes}
                   request={editors.driveRequests[path] ?? null}
                 />
@@ -605,16 +655,16 @@ export function App() {
                 />
               ),
             )}
-          </Suspense>
-          <Suspense fallback={<p className="muted pad">Opening the page…</p>}>
+          </>
+          <>
             {visited.includes("sweeps") && (
               <div className="pagebox" hidden={page !== "sweeps"}>
-                <SweepsPage workspace={workspace} configurations={configurations} onWatch={runs.watchTrial} runs={runs.runs} />
+                <SweepsPage workspace={workspace} configurations={configurations} written={ws.sweepsWritten} onSaved={ws.setSweeps} onWatch={runs.watchTrial} runs={runs.runs} />
               </div>
             )}
             {visited.includes("bench") && (
               <div className="pagebox" hidden={page !== "bench"}>
-                <BenchPage workspace={workspace} scenario={benchScenario} rescans={ws.rescans} onScenario={setBenchScenario} onWorstCase={runs.watchWorstCase} />
+                <BenchPage workspace={workspace} scenario={benchScenario} rescans={ws.rescans} onScenario={setBenchScenario} onWorstCase={runs.watchWorstCase} runs={runs.runs} />
               </div>
             )}
             {visited.includes("calibrate") && (
@@ -677,7 +727,7 @@ export function App() {
                 <GuidePage doc={guide.doc} at={guide.at} onGo={openGuide} />
               </div>
             )}
-          </Suspense>
+          </>
         </main>
       </div>
       {runFiles.menu}

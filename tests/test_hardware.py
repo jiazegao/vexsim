@@ -12,6 +12,8 @@ import pytest
 from examples.scripts import hardware_checks as checks
 from examples.scripts.hardware_session import FIELD, ROOM_C, STARTS_C, collect, hidden
 from tests.conftest import EXAMPLE_ROBOT, ROOT
+from vexsim.bench.runner import BenchResult, run_bench
+from vexsim.bench.scenario import load_scenario
 from vexsim.bridge import cpu
 from vexsim.calibration import hardware, session_fit
 from vexsim.calibration.log import RobotLog
@@ -21,6 +23,7 @@ from vexsim.config import load_field, load_robot
 from vexsim.devices.suite import SensorSuite
 from vexsim.physics import compiled
 from vexsim.physics.motor import BrakeMode, ControlMode, MotorSpec, V5Motor
+from vexsim.physics.params import resolve_params
 from vexsim.physics.robot import Robot
 from vexsim.physics.thermal import MotorThermal, ThermalSpec
 from vexsim.physics.world import World
@@ -352,31 +355,71 @@ def test_held_out_maneuver_and_position(practice, curve):
     assert fit[0] < 0.25 and fit[1] < baseline[1] and fit[2] < 0.5
 
 
-def test_cap_comparison_identifies_a_ranking_change():
-    from vexsim.bench.runner import BenchResult
-    from vexsim.bench.scenario import load_scenario
-
-    path = Path("examples/scenarios/s_curve_caps.yaml")
-    loaded = load_scenario(path)
-    rows = []
-    names = []
+def cap_ranking(succeeds, errors=None, seeds=20):
+    """What a benchmark of controllers A and B under both caps says of their ranking.
+    ``succeeds(name, cap, seed)``; ``errors``: each controller's final error under each cap."""
+    path = ROOT / "examples/scenarios/straight_caps.yaml"
+    rows, names = [], []
     for cap in ("none", "rated"):
-        for name in ("A", "B"):
-            label = f"{name} [cap={cap}]"
-            names.append(label)
-            rows.append(
-                dict(
-                    localizer="encoders",
-                    controller=label,
-                    success=(name == "A") == (cap == "none"),
-                    final_error_in=1.0,
-                    completion_time_s=1.0,
+        for name in "AB":
+            names.append(f"{name} [cap={cap}]")
+            for seed in range(seeds):
+                wobble = 0.3 * math.sin(1.7 * seed + (name == "A"))
+                rows.append(
+                    dict(
+                        seed=seed,
+                        localizer="encoders",
+                        controller=names[-1],
+                        success=succeeds(name, cap, seed),
+                        timed_out=False,
+                        final_error_in=(errors or {}).get((name, cap), 1.0) + wobble,
+                        completion_time_s=2.0 + wobble / 10,
+                        loc_error_max_in=1.0,
+                        peak_motor_temp_c=30.0,
+                    )
                 )
-            )
-    result = BenchResult(path, loaded, [0], ["encoders"], names, rows=rows)
-    assert "Ranking flips" in result.cap_ranking()
-    rows[2]["success"], rows[3]["success"] = True, False
-    assert "Ranking unchanged" in result.cap_ranking()
+    result = BenchResult(path, load_scenario(path), [*range(seeds)], ["encoders"], names, rows=rows)
+    return result.cap_ranking()
+
+
+def test_a_ranking_that_hangs_on_the_cap_says_so():
+    said = cap_ranking(lambda name, cap, seed: (name == "A") == (cap == "none"))
+    assert "Ranking flips" in said and "encoders / A and encoders / B change places. " in said
+    assert said.endswith("none: encoders / A > encoders / B | rated: encoders / B > encoders / A")
+    assert "Ranking unchanged by" in cap_ranking(lambda name, cap, seed: name == "A")
+    # As many successes, and one is surely nearer under one cap and further off under the other
+    errors = {("A", "none"): 0.5, ("A", "rated"): 1.5}
+    assert "Ranking flips" in cap_ranking(lambda *_: True, errors)
+
+
+def test_two_controllers_as_good_as_each_other_dont_flip_a_ranking():
+    """With the caps telling, a seed won or lost puts one of two like controllers first: of the
+    Override twin's 200 seeds, two in ten batches of 20 "flipped" its ranking, and none of 40."""
+
+    def a_seed_apart(name, cap, seed):
+        return seed % 2 == 0 or (seed == 1 and (name == "A") == (cap == "none"))
+
+    said = cap_ranking(a_seed_apart)
+    assert "Ranking flips" not in said
+    assert "Ranking unchanged but for chance" in said
+    assert "encoders / A and encoders / B change places, by no more than chance. " in said
+
+
+def test_the_straight_run_tells_the_caps_apart():
+    """The S-curve never gets near the motors' rated speed, so its trials are the same under both
+    caps. Full power across the field is held back by one, and 10 V isn't."""
+    straight = run_bench(
+        ROOT / "examples/scenarios/straight_caps.yaml",
+        [0, 1],
+        controllers=[f"Python at {v} V [cap={cap}]" for v in (12, 10) for cap in ("none", "rated")],
+        workers=1,
+    )
+    free, held, *ten = (straight.rows_for("tracking wheels + IMU", c) for c in straight.controllers)
+    for a, b in zip(free, held, strict=True):
+        assert 0.04 < b["completion_time_s"] - a["completion_time_s"] < 0.12
+    numbers = ("completion_time_s", "final_error_in", "energy_j")
+    for a, b in zip(*ten, strict=True):
+        assert [a[key] for key in numbers] == [b[key] for key in numbers]
 
 
 def test_request_log_precedes_the_actual_current():
@@ -405,7 +448,6 @@ def test_small_samples_cannot_set_latency_or_heat():
 
 
 def test_temperature_draw_is_stable_across_paired_trials(tmp_path):
-    from vexsim.bench.scenario import load_scenario
     from vexsim.bench.trial import _setup
 
     path = tmp_path / "hot.yaml"
@@ -572,6 +614,31 @@ def test_what_the_file_says_already_isnt_written_again():
     for write in writes:
         write.into(data)
     assert hardware.changes(load_robot(data), found) == []
+
+
+def test_what_is_as_near_the_configs_as_a_test_can_tell_isnt_written():
+    """A free speed of 200.2 rpm over the config's 200, and a resistance 1% off, went into the
+    file as if something had been found."""
+    config = load_robot(EXAMPLE_ROBOT)
+    params = resolve_params(config.overrides)
+    ohm, small = params.battery.internal_resistance_ohm, params.motor_5_5w
+    near = {
+        "T2": {"battery.internal_resistance_ohm": 1.02 * ohm},
+        "T4": {"motor.command_latency_ms": params.motor.command_latency_ms + 1},
+        "T6": {
+            "motor_5_5w.natural_free_rpm": 1.005 * small.natural_free_rpm,
+            "motor_5_5w.natural_stall_current_a": 0.99 * small.natural_stall_current_a,
+        },
+    }
+    assert hardware.changes(config, near) == []
+    assert [f.same for f in hardware.values(config, near)] == [True] * 4  # (the page shows them)
+    far = {
+        "T2": {"battery.internal_resistance_ohm": 1.2 * ohm},
+        "T4": {"motor.command_latency_ms": params.motor.command_latency_ms + 12},
+        "T5": {"motor.voltage_cap": 1.0},
+        "T6": {"motor_5_5w.natural_free_rpm": 1.03 * small.natural_free_rpm},
+    }
+    assert len(hardware.changes(config, far)) == 4
 
 
 def test_what_nobody_measured_stays_unsaid(tmp_path):

@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { frontOf } from "../body";
-import { dot, drawElements, drawField, markFront, place, traceBody } from "../draw";
+import { dot, drawElements, drawField, linesText, markFront, place, traceBody } from "../draw";
 import type { Palette } from "../palette";
 import { mix, readPalette, withAlpha } from "../palette";
 import type { Preview, RouteRun, RouteStepData } from "../protocol";
@@ -56,6 +56,7 @@ export function marksOf(planned: readonly Planned[], preview: Preview | null): s
  * the background: pan; double-click: the whole field. */
 export function RouteField(props: {
   preview: Preview | null;
+  empty?: string; // said where there's no preview (left out: that its robot or field doesn't read)
   start: LemPose | null;
   startFixed?: boolean; // drawn, not dragged (no handle): a function the routine calls first sets it
   steps: readonly RouteStepData[];
@@ -229,7 +230,7 @@ export function RouteField(props: {
       ctx.fillStyle = colors.page;
       ctx.fillRect(0, 0, v.width, v.height);
       const [w, h] = size();
-      drawField(ctx, v, colors, [w, h]);
+      drawField(ctx, v, colors, [w, h], p.preview?.field.lines);
       if (p.preview) drawElements(ctx, v, colors, p.preview, p.preview.pieces);
       ctx.globalAlpha = p.stale ? 0.45 : 1;
       // the library's own plan of the route (FBLib's dry run), then the last run: the path it drove
@@ -342,6 +343,7 @@ export function RouteField(props: {
       ctx.globalAlpha = 1;
       ctx.restore();
       element.dataset.view = `${v.scale.toFixed(4)},${v.cx.toFixed(3)},${v.cy.toFixed(3)}`;
+      element.dataset.lines = linesText(p.preview?.field.lines);
       element.dataset.markers = ends.map((e) => `${e.numbers.join("+")}@${p.planned[shownOf(e)].pose.map((n) => n.toFixed(2)).join(",")}`).join(" ");
       element.dataset.trajectories = p.planned.flatMap((planned, i) => (planned.speeds ? [`${i + 1}:${planned.seconds?.toFixed(2)}s`] : [])).join(" ");
     };
@@ -548,7 +550,7 @@ export function RouteField(props: {
       <canvas ref={canvas} tabIndex={0} aria-label="The route on its field: drag the start, and the selected step's target, heading or points" data-testid="route-canvas" />
       <div className="readout-tip" ref={readout} hidden aria-live="polite" data-testid="route-drag-readout" />
       {p.tool && <div className="hint">Click the field to add {p.tool === "ramsete" ? "a smooth path to" : p.tool === "move_through" || p.tool === "moveThrough" ? "a path to" : (p.toolTitle ?? p.tool).toLowerCase()} there (Esc: done)</div>}
-      {!p.preview && <div className="hint">The robot or field doesn't read: fix the route's robot and field</div>}
+      {!p.preview && <div className="hint">{p.empty ?? "The robot or field doesn't read: fix the route's robot and field"}</div>}
     </div>
   );
 }

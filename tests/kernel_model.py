@@ -1,19 +1,22 @@
 """A model of the PROS kernel's scheduler (FreeRTOS), to check a replay's against: test_cpu.py.
 
-Written from list.c, tasks.c and queue.c in PROS 4.2.3's src/rtos, for programs whose tasks each go
-through a list of PROS calls, `(letter, arguments...)`:
+Written from list.c, tasks.c, queue.c and task_notify_when_deleting.c in PROS 4.2.3's src/rtos, for
+programs whose tasks each go through a list of PROS calls, `(letter, arguments...)`:
 
     d ms            delay                       n task           notify
     u ms            delay_until                 w clear, ms      notify_take
     m               millis                      c task           create (one that starts so)
     k mutex, ms     mutex_take                  x task           delete
     g mutex         mutex_give                  s task, r task   suspend, resume
-                                                p task, to       set_priority
+    j task          join                        p task, to       set_priority
+    q task          get_state
 
-What they cost is as a recording has it: for each task its slices, `[total_us, call, us, ...]`.
+What they cost is as a recording has it: for each task its slices, `[total_us, call, us, ...]`. A
+call is the nth of its kind: n, TAKE + n for a mutex_take and GIVE + n for a mutex_give.
 """
 
 FOREVER = -1  # TIMEOUT_MAX
+TAKE, GIVE = 1_000_000, 2_000_000
 SWITCH = "switch"
 
 
@@ -74,14 +77,15 @@ class Task:
         self.held = 0  # mutexes
         self.state, self.event = Item(self), Item(self, 16 - self.priority)
         self.notices, self.waits_for_notice = 0, False
-        self.alive, self.is_suspended = True, False
+        self.alive = True
+        self.joiners = []  # those to notify when it's deleted
         self.last = 0  # what its delay_until counts from (ms)
         self.work = 0  # us the processor has to do before its code goes on
         self.slice = 0
         self.begin()
 
     def begin(self):
-        self.calls = self.charged = 0
+        self.calls, self.charged = {}, 0
         self.cost = self.slices[min(self.slice, len(self.slices) - 1)] if self.slices else [0]
 
 
@@ -97,6 +101,7 @@ class Kernel:
     def __init__(self, scripts, mutexes, costs):
         self.scripts, self.costs = scripts, costs
         self.mutexes = [Mutex(recursive) for recursive in mutexes]
+        self.joins = Mutex(False)  # (task_notify_when_deleting_mutex)
         self.ready = [List() for _ in range(17)]
         self.delayed, self.suspended = List(), List()
         self.now = self.tick = 0
@@ -138,11 +143,11 @@ class Kernel:
     # A replay's costs: a call with a mark waits for the work up to there, and one that ends the
     # slice for the rest of it
 
-    def point(self):
+    def point(self, kind=0):
         t = self.current
-        t.calls += 1
+        t.calls[kind] = t.calls.get(kind, kind) + 1
         marks = zip(t.cost[1::2], t.cost[2::2], strict=True)
-        yield from self.spend(max((us for call, us in marks if call <= t.calls), default=0))
+        yield from self.spend(max((us for c, us in marks if kind < c <= t.calls[kind]), default=0))
 
     def rest(self):
         yield from self.spend(self.current.cost[0])
@@ -167,6 +172,13 @@ class Kernel:
         return t
 
     def delete(self, t):
+        # Those that join it are notified first, while it's still there. Its own joins aren't
+        # forgotten: the kernel means to, and looks for the wrong thing (unsubscribe_hook_cb)
+        yield from self.take(self.joins, FOREVER)
+        joiners, t.joiners = t.joiners, []
+        for joiner in joiners:
+            yield from self.notify(joiner)
+        yield from self.give(self.joins)
         t.alive = False
         remove(t.state)
         remove(t.event)
@@ -184,7 +196,8 @@ class Kernel:
         yield from self.point()
         if t is me:
             yield from self.rest()
-        self.delete(t)
+        if t.alive:
+            yield from self.delete(t)
         if t is me:
             yield SWITCH
         return 0
@@ -221,28 +234,52 @@ class Kernel:
 
     def do_n(self, me, t, _):
         yield from self.point()
+        yield from self.notify(t)
+        return 1
+
+    def notify(self, t):
         waits, t.waits_for_notice = t.waits_for_notice, False
         t.notices += 1
         if waits and t.alive:
             remove(t.state)
             self.add_ready(t)
-            if t.priority > me.priority:
+            if t.priority > self.current.priority:
                 yield SWITCH
-        return 1
 
     def do_w(self, me, clear, ms):
         yield from self.point()
         if ms:
             yield from self.rest()
-            if not me.notices:
-                me.waits_for_notice = True
-                self.delay_current(ms)
-                yield SWITCH
+        got = yield from self.notify_take(clear, ms)
+        if ms:
             self.next_slice(me)
+        return got
+
+    def notify_take(self, clear, ms):
+        me = self.current
+        if ms and not me.notices:
+            me.waits_for_notice = True
+            self.delay_current(ms)
+            yield SWITCH
         got, me.waits_for_notice = me.notices, False
         if got:
             me.notices = 0 if clear else got - 1
         return got
+
+    def do_j(self, me, t, _):
+        yield from self.point()
+        yield from self.rest()
+        if t is not me and t.alive:
+            yield from self.take(self.joins, FOREVER)
+            if me not in t.joiners:
+                t.joiners.insert(0, me)
+            yield from self.give(self.joins)
+        while True:
+            alive = t.alive
+            if (yield from self.notify_take(True, 20)) or not alive:
+                break
+        self.next_slice(me)
+        return 0
 
     def do_s(self, me, t, _):
         yield from self.point()
@@ -253,9 +290,7 @@ class Kernel:
         remove(t.state)
         remove(t.event)
         self.suspended.insert_end(t.state)
-        # (vexsim's resume() leaves a wait for a notification alone. This kernel ends one that has
-        # no timeout, as if it had been suspended)
-        t.is_suspended, t.waits_for_notice = True, False
+        t.waits_for_notice = False
         if t is me:
             yield SWITCH
             self.next_slice(me)
@@ -263,13 +298,26 @@ class Kernel:
 
     def do_r(self, me, t, _):
         yield from self.point()
-        if t.alive and t.is_suspended:
-            t.is_suspended = False
+        if self.is_suspended(t):
             remove(t.state)
             self.add_ready(t)
             if t.priority >= me.priority:
                 yield SWITCH
         return 0
+
+    def is_suspended(self, t):
+        # So is one that waits for a notification, for as long as it takes: that's on no list
+        return t.state.box is self.suspended and t.event.box is None
+
+    def do_q(self, me, t, _):
+        yield from ()  # (no call that others can come between)
+        if t is me:
+            return 0
+        if self.is_ready(t):
+            return 1
+        if not t.alive:
+            return 4
+        return 3 if self.is_suspended(t) else 2
 
     def do_p(self, me, t, priority):
         yield from self.point()
@@ -303,15 +351,19 @@ class Kernel:
         m = self.mutexes[number]
         if m.holder is me and not m.recursive:
             return -1  # (never asked: it would wait for itself)
-        yield from self.point()
+        yield from self.point(TAKE)
         if m.holder is me:
             m.count += 1
             return 1
+        if m.holder and not ms:
+            yield from self.point()  # (this one too)
+            return 0
+        return (yield from self.take(m, ms))
+
+    def take(self, m, ms):
+        me = self.current
         inherited, until = False, self.tick + ms
         while m.holder:
-            if not ms:
-                yield from self.point()  # (this one too)
-                return 0
             if ms != FOREVER and self.tick >= until:
                 least = 16 - m.waiting.end.next.value if len(m.waiting) else 0
                 priority = max(m.holder.base, least)
@@ -330,10 +382,14 @@ class Kernel:
         m = self.mutexes[number]
         if m.holder is not me:
             return -1
-        yield from self.point()
+        yield from self.point(GIVE)
         m.count -= 1
-        if m.count:
-            return 1
+        if not m.count:
+            yield from self.give(m)
+        return 1
+
+    def give(self, m):
+        me = self.current
         me.held -= 1
         lowered = me.priority != me.base and not me.held
         if lowered:
@@ -348,14 +404,13 @@ class Kernel:
                 yield SWITCH
         elif lowered:
             yield SWITCH
-        return 1
 
     def code(self, me):
         me.last = self.tick
         for _ in range(me.script["repeat"]):
             for place, (letter, *arguments) in enumerate(me.script["calls"]):
                 a, b = (*arguments, 0, 0)[:2]
-                if letter in "nxsrp":
+                if letter in "nxsrpjq":
                     a = self.tasks.get(a)
                 result = -1
                 if a is not None:
@@ -363,7 +418,7 @@ class Kernel:
                 if me.number is not None:
                     self.said.append((me.number, place, letter, result, me.priority, self.now))
         yield from self.rest()
-        self.delete(me)
+        yield from self.delete(me)
         yield SWITCH
 
     def run(self, until_ms):

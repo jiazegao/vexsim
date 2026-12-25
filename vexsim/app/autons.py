@@ -426,6 +426,9 @@ class Conversion:
     name: str
     display: str
     notes: list[str] = field(default_factory=list)
+    # the robot and field configs the route ran with, which a routine doesn't name
+    robot: Path | None = None
+    field_config: Path | None = None
 
 
 def convert(route_path: str | os.PathLike[str], write: bool = True) -> Conversion:
@@ -442,7 +445,9 @@ def convert(route_path: str | os.PathLike[str], write: bool = True) -> Conversio
     checked = load_route(route_path, libraries=READABLE)
     if checked.route is None or checked.errors:
         first = checked.errors[0] if checked.errors else None
-        raise ExportError(f"{route_path} has errors{': ' + str(first) if first else ''}")
+        where = f"{first.location}: " if first is not None and first.location else ""
+        why = f": {where}{first.message}" if first is not None else ""
+        raise ExportError(f"{route_path} has errors{why}")
     route = checked.route
     if route.library != FBLIB.key:
         raise ExportError(
@@ -471,9 +476,12 @@ def convert(route_path: str | os.PathLike[str], write: bool = True) -> Conversio
         f"(vexsim route run . {made.name})"
     )
     done = Conversion(
-        project, shown, FileChange(rel, before, after), made.name, made.display, notes
-    )
+        project, shown, FileChange(rel, before, after), made.name, made.display, notes,
+        *(route_path.parent / named if named else None for named in (route.robot, route.field)),
+    )  # fmt: skip
     if write:
+        if path.exists() and not os.access(path, os.W_OK):
+            raise ExportError(f"can't write {rel}: read-only. Nothing was changed")
         path.parent.mkdir(parents=True, exist_ok=True)
         with open(path, "w", encoding="utf-8", newline="") as out:
             out.write(after)

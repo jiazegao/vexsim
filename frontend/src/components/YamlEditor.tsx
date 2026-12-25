@@ -1,5 +1,4 @@
 import { defaultKeymap, history, historyKeymap, indentWithTab, redo, undo } from "@codemirror/commands";
-import { cpp } from "@codemirror/lang-cpp";
 import { yaml } from "@codemirror/lang-yaml";
 import {
   bracketMatching,
@@ -13,7 +12,7 @@ import {
 import type { Diagnostic } from "@codemirror/lint";
 import { lintGutter, lintKeymap, setDiagnostics } from "@codemirror/lint";
 import { highlightSelectionMatches, searchKeymap } from "@codemirror/search";
-import { EditorSelection, EditorState } from "@codemirror/state";
+import { Compartment, EditorSelection, EditorState } from "@codemirror/state";
 import {
   drawSelection,
   EditorView,
@@ -77,6 +76,7 @@ export function YamlEditor(props: {
   onSave: () => void;
   label: string;
   language?: "yaml" | "cpp";
+  onPlain?: () => void; // the C++'s colors didn't load: its text is plain
 }) {
   const box = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
@@ -84,6 +84,7 @@ export function YamlEditor(props: {
   callbacks.current = props;
 
   useEffect(() => {
+    const language = new Compartment();
     const editor = new EditorView({
       parent: box.current!,
       state: EditorState.create({
@@ -100,7 +101,7 @@ export function YamlEditor(props: {
           highlightActiveLine(),
           highlightSelectionMatches(),
           lintGutter(),
-          props.language === "cpp" ? cpp() : yaml(),
+          language.of(props.language === "cpp" ? [] : yaml()),
           syntaxHighlighting(highlight),
           EditorState.tabSize.of(props.language === "cpp" ? 4 : 2),
           indentUnit.of(props.language === "cpp" ? "    " : "  "), // YAML indents with spaces, never tabs
@@ -134,6 +135,14 @@ export function YamlEditor(props: {
       }),
     });
     view.current = editor;
+    // (what reads C++ is as big as the rest of the page's YAML editor put together with it, and
+    // only an FBLib routine's file needs it)
+    if (props.language === "cpp") {
+      import("@codemirror/lang-cpp").then(
+        ({ cpp }) => view.current === editor && editor.dispatch({ effects: language.reconfigure(cpp()) }),
+        () => view.current === editor && callbacks.current.onPlain?.(),
+      );
+    }
     return () => {
       editor.destroy();
       view.current = null;

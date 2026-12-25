@@ -1,8 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
+  addCornerEdits,
+  addWayPointEdits,
   changesEdits,
   colorEdits,
   colorHex,
+  convexProblem,
+  cornerEdits,
   defaultedEdits,
   describeElement,
   describePushes,
@@ -14,13 +18,19 @@ import {
   nameEdits,
   NEW_POLYGON,
   newElement,
+  nextWayPoint,
   numberEdits,
   obstacleNames,
   presentEdits,
   pushesEdits,
+  removeCornerEdits,
+  removeWayPointEdits,
   RULES,
   SPOT_GAP,
   shapeEdits,
+  solidEdits,
+  wayPointEdits,
+  wordEdits,
 } from "../src/fielddesign";
 import type { FieldConfig, ObstacleConfig } from "../src/protocol";
 
@@ -334,4 +344,98 @@ it("adds an autonomous divider without reserving space for a physical object", (
   const line = { type: "autonomous_line", pos_in: [0, 0] } as const;
   expect(newElement({ elements: [] }, "autonomous_line")).toEqual(line);
   expect(distanceTo({ ...line, pos_in: [0, 0] }, [0, 0])).toBe(Infinity);
+});
+
+describe("lines on the floor", () => {
+  const lines: FieldConfig = {
+    elements: [
+      { type: "autonomous_line", pos_in: [0, 0] },
+      { type: "obstacle", shape: "circle", pos_in: [20, 0], diameter_in: 4 },
+      { type: "autonomous_line", name: "red zone", pos_in: [-47.09, 52.76], heading_deg: 90, role: "load_zone", length_in: 34.88, width_in: 1 },
+      { type: "autonomous_line", pos_in: [11.775, 11.775], heading_deg: -45, role: "midfield", length_in: 33.305 },
+    ],
+  };
+
+  it("are named and described by what they are, the first of no name line 0", () => {
+    expect([0, 2, 3].map((i) => elementLabel(lines, i))).toEqual(["line 0", "red zone", "line 2"]);
+    expect([0, 2, 3].map((i) => describeElement(lines.elements![i]))).toEqual([
+      "divider across the field, at 0, 0, 90°",
+      "load zone tape 34.88 in long, at -47.09, 52.76, 90°",
+      "midfield tape 33.305 in long, at 11.775, 11.775, -45°",
+    ]);
+  });
+
+  it("run along y and across the field when their keys are left out", () => {
+    expect(numberEdits("elements[2].heading_deg", "its heading", RULES.lineHeading, 0, null)).toEqual([remove("elements[2].heading_deg")]);
+    expect(numberEdits("elements[2].heading_deg", "its heading", RULES.lineHeading, 0, 90)).toEqual([remove("elements[2].heading_deg")]);
+    expect(numberEdits("elements[2].length_in", "its length", RULES.lineLength, 34.88, null)).toEqual([remove("elements[2].length_in")]);
+    expect(() => numberEdits("elements[2].width_in", "its width", RULES.lineWidth, 1, 0)).toThrow("its width is more than 0.");
+    expect(wordEdits("elements[1].wall", null, "left")).toEqual([set("elements[1].wall", "left")]);
+    expect(wordEdits("elements[1].wall", "left", "")).toEqual([remove("elements[1].wall")]);
+    expect(wordEdits("elements[1].wall", undefined, " ")).toEqual([]);
+  });
+});
+
+describe("a polygon's corners", () => {
+  // a loader's trapezoid, clockwise
+  const loader: FieldConfig = { elements: [{ type: "obstacle", name: "loader", shape: "polygon", pos_in: [60, 50], points_in: [[1.87, 2.12], [1.87, -2.12], [-1.23, -1.35], [-1.23, 1.35]] }] };
+
+  it("are convex as field.py has it: three or more, going round once, never inward", () => {
+    expect(convexProblem([[0, 0], [4, 0]])).toBe("it needs three corners or more");
+    expect(convexProblem([[0, 0], [4, 0], [4, 4]])).toBeNull();
+    expect(convexProblem([[0, 0], [4, 4], [4, 0]])).toBeNull(); // either way round
+    expect(convexProblem([[0, 0], [2, 0], [4, 0], [4, 4]])).toBeNull(); // a corner on an edge is one still
+    expect(convexProblem([[0, 0], [4, 0], [4, 0], [4, 4]])).toBe("corners 2 and 3 are in one place");
+    expect(convexProblem([[0, 0], [2, 2], [4, 4]])).toBe("it would have no area");
+    expect(convexProblem([[0, 0], [4, 0], [1, 1], [0, 4]])).toBe("it would turn inward at corner 3, and it has to be convex: a shape with a notch is two of them");
+    const star = [0, 2, 4, 1, 3].map((k): [number, number] => [Math.cos((2 * Math.PI * k) / 5), Math.sin((2 * Math.PI * k) / 5)]);
+    expect(convexProblem(star)).toBe("its edges would cross");
+    expect(convexProblem(NEW_POLYGON)).toBeNull();
+  });
+
+  it("change a number at a time, and one that would break the shape isn't made", () => {
+    expect(cornerEdits(loader, 0, 2, 0, -2)).toEqual([set("elements[0].points_in[2][0]", -2)]);
+    expect(cornerEdits(loader, 0, 2, 0, -1.23)).toEqual([]);
+    expect(() => cornerEdits(loader, 0, 2, 0, 5)).toThrow(/^loader's corners can't be that: it would turn inward at corner \d, and it has to be convex: a shape with a notch is two of them\.$/);
+  });
+
+  it("are added on the last edge and taken away, down to three", () => {
+    expect(addCornerEdits(loader, 0)).toEqual([{ location: "elements[0].points_in", op: "add", value: [0.32, 1.735] }]);
+    expect(removeCornerEdits(loader, 0, 1)).toEqual([remove("elements[0].points_in[1]")]);
+    const three: FieldConfig = { elements: [{ ...(loader.elements![0] as ObstacleConfig), points_in: [[1 / 3, 0], [2, 0], [0, 2 / 7]] }] };
+    expect(() => removeCornerEdits(three, 0, 1)).toThrow("it needs three corners or more");
+    // halfway along an edge of numbers with no end, where rounding would fall inside it
+    const [edit] = addCornerEdits(three, 0);
+    expect(convexProblem([...((three.elements![0] as ObstacleConfig).points_in as [number, number][]), edit.value as [number, number]])).toBeNull();
+  });
+});
+
+describe("a scripted obstacle's path", () => {
+  const robot: ObstacleConfig = { type: "obstacle", name: "blue robot", shape: "rect", pos_in: [36, -36], size_in: [15, 15], solid: false };
+  const on = (element: Partial<ObstacleConfig>): FieldConfig => ({ size_in: [140, 140], elements: [{ ...robot, ...element }] });
+
+  it("starts a second in, a foot toward the middle, and goes on as its last step went, inside the walls", () => {
+    expect(nextWayPoint(on({}), robot)).toEqual([1, 27.515, -27.515]);
+    expect(nextWayPoint(on({}), { ...robot, pos_in: [0, 0] })).toEqual([1, 12, 0]);
+    expect(nextWayPoint(on({}), { ...robot, trajectory: [[3, 36, 0]] })).toEqual([4, 36, 36]);
+    expect(nextWayPoint(on({}), { ...robot, trajectory: [[3, 36, 0], [5.5, 36, 60]] })).toEqual([6.5, 36, 69]);
+    expect(addWayPointEdits(on({}), 0)).toEqual([{ location: "elements[0].trajectory", op: "add", value: [1, 27.515, -27.515] }]);
+  });
+
+  it("is only for one that isn't solid", () => {
+    expect(() => addWayPointEdits(on({ solid: true }), 0)).toThrow("blue robot is solid, and only the sensors can meet one on a path: untick Solid first.");
+    expect(() => solidEdits(on({ trajectory: [[3, 36, 0]] }), 0, true)).toThrow("take its path away first");
+    expect(solidEdits(on({}), 0, true)).toEqual([remove("elements[0].solid")]);
+    expect(solidEdits(on({ solid: undefined }), 0, false)).toEqual([set("elements[0].solid", false)]);
+  });
+
+  it("keeps its times going up, and goes with its last point", () => {
+    const moving = on({ trajectory: [[3, 36, 0], [5, 36, 36]] });
+    expect(wayPointEdits(moving, 0, 1, 2, 30)).toEqual([set("elements[0].trajectory[1][2]", 30)]);
+    expect(wayPointEdits(moving, 0, 0, 0, 4.5)).toEqual([set("elements[0].trajectory[0][0]", 4.5)]);
+    expect(() => wayPointEdits(moving, 0, 0, 0, 5)).toThrow("Point 1's time is after 0 s and before 5 s: a path's times go up.");
+    expect(() => wayPointEdits(moving, 0, 1, 0, 3)).toThrow("Point 2's time is after 3 s: a path's times go up.");
+    expect(removeWayPointEdits(moving, 0, 0)).toEqual([remove("elements[0].trajectory[0]")]);
+    expect(removeWayPointEdits(on({ trajectory: [[3, 36, 0]] }), 0, 0)).toEqual([remove("elements[0].trajectory")]);
+  });
 });

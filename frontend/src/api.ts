@@ -24,15 +24,18 @@ import type {
   ConfigFile,
   ConfigKind,
   ConfigPatched,
+  ConvertedRoute,
   EndFound,
   FieldExample,
   Folders,
   FoundSettings,
   GuideIndex,
   GuideText,
+  HardwareState,
   JobInfo,
   LogStart,
   MclLogTape,
+  MclStart,
   FblibRoutineMade,
   MirroredRoute,
   NewFieldRequest,
@@ -62,6 +65,8 @@ import type {
   RoutesExport,
   RoutinePlan,
   RunConfiguration,
+  RenamedInSweep,
+  RenamedRun,
   RunConfigurations,
   RunDetails,
   RunFile,
@@ -71,6 +76,7 @@ import type {
   RunUpdate,
   ScenarioInfo,
   SessionApplied,
+  SessionApplyRequest,
   SessionCollected,
   SessionInfo,
   Shortcuts,
@@ -79,6 +85,7 @@ import type {
   Sweep,
   SweepsFile,
   Tape,
+  TapeSurvey,
   Telemetry,
   WorkspaceFile,
   WorkspaceInfo,
@@ -183,6 +190,19 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return (await response.json()) as T;
 }
 
+/** What the server can't do, with the issues of the config that stops it. */
+export class ProblemError extends Error {
+  constructor(readonly problem: RunProblem) {
+    super(problem.error);
+  }
+}
+
+/** What a request gave, or throws the problem that stopped it. */
+function orThrow<T>(found: { ok: T } | { problem: RunProblem }): T {
+  if ("problem" in found) throw new ProblemError(found.problem);
+  return found.ok;
+}
+
 export type StartResult = { session: SessionInfo } | { problem: RunProblem };
 
 /** How long a run lasts, and when it gives up on its program (null: to its end; never). */
@@ -243,25 +263,25 @@ export const api = {
     request<ResultAbout>(`/api/results/${kind}/${path(id)}`, { method: "PATCH", body: JSON.stringify({ kept }) }),
   /** A file a job wrote in its result's folder (a report, a CSV), to open or download. */
   resultFileUrl: (kind: ResultKind, id: string, name: string) => withToken(`/api/results/${kind}/${path(id)}/files/${path(name)}`),
-  benchReplay: (id: string, file: string) => request<Replay>(`/api/results/bench/${path(id)}/replay`, post({ file })),
-  scenario: (scenario: string) => orProblem<ScenarioInfo>(`/api/bench/scenario?path=${encodeURIComponent(scenario)}`, { method: "GET" }),
+  /** A benchmark's worst case, drawn with its scenario's robot on the field its trial had (a
+   * ProblemError where it can't be: a robot that no longer loads, say). */
+  benchReplay: async (id: string, file: string) => orThrow(await orProblem<Replay>(`/api/results/bench/${path(id)}/replay`, post({ file }))),
+  /** A scenario, described; `rules`: the motor rules its robot is held to ("": its own). */
+  scenario: (scenario: string, rules = "") => orProblem<ScenarioInfo>(`/api/bench/scenario?path=${encodeURIComponent(scenario)}${rules && `&rules=${rules}`}`, { method: "GET" }),
   /** The folder's benchmarks run at a terminal (vexsim bench --out), newest first. */
   benchFolders: () => request<BenchFolder[]>("/api/bench/folders"),
   /** One of them, as the page shows a saved one. */
   benchFolder: (folder: string) => request<BenchResult>(`/api/bench/folder?path=${encodeURIComponent(folder)}`),
   /** A file of a benchmark's folder (its report, a CSV), to open or download. */
   benchFileUrl: (file: string) => withToken(`/api/bench/file?path=${encodeURIComponent(file)}`),
-  /** A worst case of a benchmark in a folder, drawn with its scenario's robot (an Error that
-   * says why it can't be: no robot to draw it with, say). */
-  async benchFolderReplay(folder: string, file: string): Promise<Replay> {
-    const found = await orProblem<Replay>("/api/bench/replay", post({ folder, file }));
-    if ("problem" in found) throw new Error(found.problem.error);
-    return found.ok;
-  },
+  /** The same of a benchmark in a folder. */
+  benchFolderReplay: async (folder: string, file: string) => orThrow(await orProblem<Replay>("/api/bench/replay", post({ folder, file }))),
   /** Two benchmarks compared, paired by seed, as vexsim bench compare does. */
   compareBench: (compare: BenchCompareRequest) => request<BenchComparison[]>("/api/bench/compare", post(compare)),
   sweeps: () => request<SweepsFile>("/api/sweeps"),
   saveSweeps: (sweeps: Sweep[]) => request<SweepsFile>("/api/sweeps", { method: "PUT", body: JSON.stringify({ sweeps }) }),
+  /** The same into the saved sweeps that vary FBLIB_AUTON over the old one (`renameInRuns`). */
+  renameInSweeps: (sweeps: RenamedInSweep[]) => request<SweepsFile>("/api/sweeps", { method: "PATCH", body: JSON.stringify({ sweeps }) }),
   calibrationSetup: (robot: string) => orProblem<CalibrationSetup>(`/api/calibrate/parameters?robot=${encodeURIComponent(robot)}`, { method: "GET" }),
   routine: (robot: string, project: string, write = false) => orProblem<RoutinePlan>("/api/calibrate/routine", post({ robot, project, write })),
   setOverrides: (text: string, values: Record<string, number>) => request<ConfigPatched>("/api/config/overrides", post({ text, values })),
@@ -295,6 +315,8 @@ export const api = {
   mclLog: (log: string) => orProblem<MclLogTape>(`/api/mcllog?path=${encodeURIComponent(log)}`, { method: "GET" }),
   /** Where a log a run can follow starts (an MCL log, or a robot log with its code's pose), as
    * `vexsim run --follow` starts the robot; a RunProblem if a run can't follow it. */
+  /** When an MCL log's clock started on the telemetry `truth` of its run; or why that can't be told. */
+  mclStart: (log: string, truth: string) => request<MclStart>(`/api/mclstart?log=${encodeURIComponent(log)}&truth=${encodeURIComponent(truth)}`),
   logStart: (log: string) => orProblem<LogStart>(`/api/logstart?path=${encodeURIComponent(log)}`, { method: "GET" }),
   /** A robot log (vexsim's logger), to play on the field: its rays drawn from where `robot` mounts the sensors. */
   robotLog: (log: string, robot: string) =>
@@ -314,8 +336,14 @@ export const api = {
   /** Leave a run out of the fit, or put it back. */
   setRunUse: (session: string, file: string, use: boolean, robot: string) =>
     orProblem<CalibrationSessionState>(`/api/calibration/use${robot ? `?robot=${encodeURIComponent(robot)}` : ""}`, post({ session, file, use })),
-  /** A robot config's text with the session's fitted changes written in. */
-  applySession: (session: string, text: string) => request<SessionApplied>("/api/calibration/apply", post({ session, text })),
+  /** A robot config's text with the session's fitted changes written in; or its hardware tests', or a field's with its taped size (`fit`). */
+  applySession: (session: string, text: string, fit: SessionApplyRequest["fit"] = "session") => request<SessionApplied>("/api/calibration/apply", post({ session, text, fit })),
+  /** A session's hardware tests: whether they can be fitted, its taped survey, its latest fit. */
+  hardware: (session: string, robot: string) =>
+    orProblem<HardwareState>(`/api/calibration/hardware?session=${encodeURIComponent(session)}${robot ? `&robot=${encodeURIComponent(robot)}` : ""}`, { method: "GET" }),
+  /** Keep a taped survey in the session's tape.yaml. */
+  saveTape: (session: string, survey: TapeSurvey, robot: string) =>
+    orProblem<HardwareState>(`/api/calibration/tape${robot ? `?robot=${encodeURIComponent(robot)}` : ""}`, { method: "PUT", body: JSON.stringify({ session, survey }) }),
   /** The autonomous check's pass marks: the team's, or vexsim's. */
   passMarks: () => request<PassMarks>("/api/calibration/marks"),
   savePassMarks: (max_distance_in: number, max_heading_deg: number) =>
@@ -326,7 +354,7 @@ export const api = {
   logger: (project: string) => orProblem<ProjectLogger>(`/api/logger?project=${encodeURIComponent(project)}`, { method: "GET" }),
   /** Add vexsim's logger to a PROS project (`vexsim logger add`). */
   addLogger: (project: string) => orProblem<ProjectLogger>("/api/logger", post({ project })),
-  /** A text file a plan or a session's fit wrote (plan.txt, plan.yaml, report.md, changes.yaml), to download. */
+  /** A text file a plan or a session's fit wrote (plan.txt, plan.yaml, report.md, changes.yaml, hardware.json), to download. */
   calibrationFileUrl: (path: string) => withToken(`/api/calibration/file?path=${encodeURIComponent(path)}`),
   /** A picture in the workspace (a plan's map, a report's plot), for an <img>. */
   imageUrl: (path: string, version = "") => withToken(`/api/image?path=${encodeURIComponent(path)}${version ? `&v=${encodeURIComponent(version)}` : ""}`),
@@ -340,6 +368,8 @@ export const api = {
   routines: (project: string) => orProblem<ProjectRoutines>(`/api/routines?project=${encodeURIComponent(project)}`, { method: "GET" }),
   saveConfigurations: (configurations: RunConfiguration[]) =>
     request<RunConfigurations>("/api/configurations", { method: "PUT", body: JSON.stringify({ configurations }) }),
+  /** A renamed routine's new name into the saved runs that start it by the old one, where they have it. */
+  renameInRuns: (runs: RenamedRun[]) => request<RunConfigurations>("/api/configurations", { method: "PATCH", body: JSON.stringify({ runs }) }),
   config: (path: string) => request<ConfigFile>(`/api/config?path=${encodeURIComponent(path)}`),
   /** A config's text checked as it's typed; with its file's `path`, a scenario's robot and field
    * are looked for too, from its folder. */
@@ -376,6 +406,9 @@ export const api = {
   /** What exporting a project's routes into it as routines would write; and writing it. */
   planExport: (project: string, updateLibrary = false) => request<RoutesExport>(`/api/routes/export?project=${encodeURIComponent(project)}${updateLibrary ? "&update_library=true" : ""}`),
   exportRoutes: (project: string, updateLibrary = false) => request<RoutesExport>("/api/routes/export", post({ project, update_library: updateLibrary })),
+  /** What converting an FBLib route from before into a routine of its auton file would write; and writing it. */
+  planConversion: (path: string) => request<ConvertedRoute>(`/api/routes/convert?path=${encodeURIComponent(path)}`),
+  convertRoute: (path: string) => request<ConvertedRoute>("/api/routes/convert", post({ path })),
   duplicateFile: (path: string) => request<WorkspaceFile>("/api/files/duplicate", { method: "POST", body: JSON.stringify({ path }) }),
   /** A first program written into the folder (never over a file): its path. */
   starterProgram: () => request<WorkspaceFile>("/api/programs/starter", { method: "POST" }),

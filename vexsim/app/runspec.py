@@ -2,8 +2,9 @@
 
 ``RunSpec`` holds what decides what is simulated: the robot, program (and for a PROS
 project, the autonomous routine picked), field, start pose, mode, seed, noise, scripted
-input or a log to follow, the program's environment and the battery's charge. It
-converts to and from ``vexsim run``'s arguments, so the UI can show any run as a command.
+input or a log to follow, the program's environment, the battery's charge, how hot its motors
+start and what its code's time costs. It converts to and from ``vexsim run``'s arguments, so
+the UI can show any run as a command.
 
 Getting a run ready takes three steps, which the CLI runs one after another and the UI
 spreads over its server, a build job and a worker process:
@@ -65,6 +66,67 @@ class Follow(BaseModel):
     curve: tuple[float, float, float] | None = None
 
 
+class Cpu(BaseModel):
+    """The time a PROS run's code takes on a Brain (``vexsim.bridge.cpu``): measured on this
+    computer as it runs, or charged as a recording has it, so that the code takes that long."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    mode: Literal["measure", "charge"]
+    costs: str | None = None  # charge: what one run was measured at (--cpu-costs)
+    session: str | None = None  # measure: a calibration session whose CPU test timed the Brain
+    # how many times slower than this computer a Brain is (--cpu-factor); None: as recorded, or
+    # as vexsim assumes
+    factor: Annotated[float, Field(gt=0, allow_inf_nan=False)] | None = None
+
+    @classmethod
+    def from_args(cls, args: argparse.Namespace) -> Cpu | None:
+        """What a command's ``--cpu`` options ask for (None: nothing); RunError where they
+        don't go together."""
+        from vexsim.bridge.cpu import chosen
+
+        try:
+            asked = chosen(args)
+        except ValueError as exc:
+            raise RunError(str(exc)) from None
+        return None if asked is None else cls(**asked)
+
+    def to_args(self) -> list[str]:
+        """The command's options for it."""
+        args = ["--cpu", self.mode]
+        for flag, value in (("--cpu-costs", self.costs), ("--cpu-session", self.session)):
+            if value:
+                args += [flag, value]
+        return args if self.factor is None else [*args, "--cpu-factor", _number(self.factor)]
+
+    def resolved(self, base: str | os.PathLike[str] | None) -> Cpu:
+        """A copy with its files' paths made absolute against ``base`` (None: as is). The costs
+        can be a recorded run's, by the name the app gives its file (``followed``)."""
+        costs = _absolute(followed(self.costs), base) if self.costs else None
+        return self.model_copy(update={"costs": costs, "session": _absolute(self.session, base)})
+
+    def request(self, base: str | os.PathLike[str] | None) -> dict:
+        """What a robot host is asked for (``vexsim.bridge.cpu.request``), its files read from
+        ``base``. Raises RunError, naming a file as it's named here, for one that isn't there or
+        can't be used."""
+        from vexsim.bridge.cpu import request
+
+        there = self.resolved(base)
+        if there.costs and not Path(there.costs).is_file():
+            raise RunError(f"CPU costs not found: {self.costs}")
+        try:
+            return request(**there.model_dump())
+        except (ValueError, OSError) as exc:
+            raise RunError(str(exc)) from None
+
+
+def _absolute(path: str | None, base: str | os.PathLike[str] | None) -> str | None:
+    """``path`` from ``base``, if it's a relative one and there's a base."""
+    if path is None or base is None or Path(path).is_absolute():
+        return path
+    return str(Path(base) / path)
+
+
 class RunSpec(BaseModel):
     """Everything ``vexsim run`` takes that decides what is simulated.
 
@@ -92,6 +154,10 @@ class RunSpec(BaseModel):
     busy_timeout: float = DEFAULT_BUSY_TIMEOUT_S
     # the battery's state of charge as the run starts, 0 to 1 (``--battery``, in percent)
     battery_soc: Annotated[float, Field(ge=0.0, le=1.0, allow_inf_nan=False)] = 1.0
+    # how hot every motor is as the run starts (``--motor-temp``, °C); None: as the robot's
+    # overrides have it, or the room's temperature
+    motor_temp_c: Annotated[float, Field(allow_inf_nan=False)] | None = None
+    cpu: Cpu | None = None  # PROS projects: its code's time measured, or charged (``--cpu``)
 
     @classmethod
     def from_args(cls, args: argparse.Namespace) -> RunSpec:
@@ -121,6 +187,9 @@ class RunSpec(BaseModel):
         battery = getattr(args, "battery", None)
         if battery is not None and not 0.0 <= battery <= 100.0:
             raise RunError(f"--battery is a charge in percent, 0 to 100, not {battery:g}")
+        motor_temp = getattr(args, "motor_temp", None)
+        if motor_temp is not None and not math.isfinite(motor_temp):
+            raise RunError("--motor-temp must be finite")
         return cls(
             robot=robot,
             program=args.program or given.get("program"),
@@ -138,6 +207,8 @@ class RunSpec(BaseModel):
             sd=getattr(args, "sd", None),
             busy_timeout=args.busy_timeout,
             battery_soc=1.0 if battery is None else battery / 100.0,
+            motor_temp_c=motor_temp,
+            cpu=Cpu.from_args(args) if hasattr(args, "cpu") else None,
         )
 
     def to_args(self) -> list[str]:
@@ -178,6 +249,10 @@ class RunSpec(BaseModel):
             args += ["--busy-timeout", _number(self.busy_timeout)]
         if self.battery_soc != 1.0:
             args += ["--battery", _number(round(self.battery_soc * 100.0, 8))]
+        if self.motor_temp_c is not None:
+            args += ["--motor-temp", _number(self.motor_temp_c)]
+        if self.cpu is not None:
+            args += self.cpu.to_args()
         return args
 
     def command_line(self) -> str:
@@ -186,32 +261,15 @@ class RunSpec(BaseModel):
 
     def resolved(self, base: str | os.PathLike[str] | None) -> RunSpec:
         """A copy with every relative path made absolute against ``base`` (None: as is). The
-        log to follow can be a run's file, by the name the app gives it: it's where the runs
-        are kept, in a terminal as in the app (``followed``)."""
-        root = None if base is None else Path(base)
-
-        def absolute(path: str | None) -> str | None:
-            if path is None or root is None or Path(path).is_absolute():
-                return path
-            return str(root / path)
-
+        log to follow and the CPU costs can be a run's file, by the name the app gives it: it's
+        where the runs are kept, in a terminal as in the app (``followed``)."""
         follow = self.follow
         if follow is not None and follow.log:
-            log = followed(follow.log)
-            follow = follow.model_copy(update={"log": absolute(log)})
-        if root is None:
-            return self.model_copy(update={"follow": follow})
-        return self.model_copy(
-            update={
-                "robot": absolute(self.robot),
-                "program": absolute(self.program),
-                "route": absolute(self.route),
-                "field": absolute(self.field),
-                "input": absolute(self.input),
-                "follow": follow,
-                "sd": absolute(self.sd),
-            }
-        )
+            follow = follow.model_copy(update={"log": _absolute(followed(follow.log), base)})
+        cpu = None if self.cpu is None else self.cpu.resolved(base)
+        named = ("robot", "program", "route", "field", "input", "sd")
+        paths = {key: _absolute(getattr(self, key), base) for key in named}
+        return self.model_copy(update={**paths, "follow": follow, "cpu": cpu})
 
 
 def route_defaults(
@@ -297,9 +355,10 @@ def logged_path(
 
 
 def followed(log: str) -> str:
-    """Where a log to follow is: a run's file, by the name the app gives it
-    (.vexsim/runs/<id>/...), where the runs are kept (``vexsim.app.runs.kept_elsewhere``),
-    so a run's command works in a terminal too; any other log as it's named."""
+    """Where a log to follow (or a recording's CPU costs) is: a run's file, by the name the app
+    gives it (.vexsim/runs/<id>/...), where the runs are kept
+    (``vexsim.app.runs.kept_elsewhere``), so a run's command works in a terminal too; any other
+    file as it's named."""
     from vexsim.app.runs import kept_elsewhere
 
     found = kept_elsewhere(log)
@@ -374,6 +433,8 @@ class Prepared:
     route: Any = None  # the route to run, checked (vexsim.app.routes.CheckedRoute), if any
     # an FBLib project's routine to run by its name, read (vexsim.app.cppread.CppRoutine)
     fblib_routine: Any = None
+    # what its robot host is asked for (vexsim.bridge.cpu.request): the spec's ``cpu``, read
+    cpu: dict | None = None
     warnings: list[ConfigIssue] = field(default_factory=list)
 
     @property
@@ -416,7 +477,8 @@ def check(
             raise RunError(message, report.issues, source=named.field or "")
         field_config = report.config
         warnings += report.warnings
-    prepared = Prepared(spec, robot.config, field_config, warnings=warnings)
+    config = robot.config if spec.motor_temp_c is None else _warm(robot.config, spec.motor_temp_c)
+    prepared = Prepared(spec, config, field_config, warnings=warnings)
     if spec.program:
         if is_pros_project(spec.program):
             project = Path(spec.program)
@@ -435,6 +497,12 @@ def check(
         prepared.follow = _path_to_follow(spec, named)
     if spec.sd and Path(spec.sd).exists() and not Path(spec.sd).is_dir():
         raise RunError(f"the SD card is a folder, and {named.sd} is a file")
+    if spec.cpu is not None:
+        if prepared.project is None:
+            raise RunError("CPU profiling requires a PROS program")
+        prepared.cpu = named.cpu.request(base)
+    from vexsim.physics.starts import WALLS, start_blocked
+
     for where in start_blocked(robot.config, field_config, spec.start):
         message = (
             "the robot starts partly outside the walls; move its start in"
@@ -443,6 +511,12 @@ def check(
         )
         prepared.warnings.append(ConfigIssue("warning", "start", message))
     return prepared
+
+
+def _warm(config: RobotConfig, temperature_c: float) -> RobotConfig:
+    """The robot with every motor, whichever its size, at this temperature as the run starts."""
+    heat = dict.fromkeys(("thermal.initial_c", "thermal_5_5w.initial_c"), temperature_c)
+    return config.model_copy(update={"overrides": {**config.overrides, **heat}})
 
 
 def _check_routine(
@@ -561,118 +635,6 @@ def _path_to_follow(spec: RunSpec, named: RunSpec):
     return LoggedPath(*logged_path(spec.follow.log, shown))
 
 
-WALLS = "the walls"
-
-
-def start_blocked(
-    config: RobotConfig, field: FieldConfig | None, start: tuple[float, float, float]
-) -> list[str]:
-    """What the robot would start on top of: solid field elements its footprint overlaps
-    (each name once, of an element of several parts), and the walls if it sticks out past
-    them. The physics can't untangle that well."""
-    import math
-
-    from vexsim.physics.arena import Arena
-    from vexsim.physics.params import resolve_params
-    from vexsim.units import in_to_m
-
-    field = field or FieldConfig()
-    x, y, heading = in_to_m(start[0]), in_to_m(start[1]), math.radians(start[2])
-    if config.body.shape is not None:
-        return _shape_blocked(config, field, (x, y, heading))
-    length, width = (in_to_m(v) / 2 for v in config.body.footprint_in)
-    c, s = math.cos(heading), math.sin(heading)
-    box = [(length, width), (-length, width), (-length, -width), (length, -width)]
-    corners = [(x + c * u - s * v, y + s * u + c * v) for u, v in box]
-    blocked = []
-    room_x, room_y = (in_to_m(v) / 2 for v in field.size_in)
-    if any(abs(px) > room_x + 1e-4 or abs(py) > room_y + 1e-4 for px, py in corners):
-        blocked.append(WALLS)
-    if field.elements:
-        for shape in Arena.of(field, resolve_params(config.overrides).field).obstacles:
-            if shape.solid and _overlaps(corners, (x, y, heading, length, width), shape):
-                blocked.append(shape.name)
-    return list(dict.fromkeys(blocked))
-
-
-def _shape_blocked(
-    config: RobotConfig, field: FieldConfig, pose: tuple[float, float, float]
-) -> list[str]:
-    """``start_blocked`` for a robot with a ``body.shape``: in its own frame, meters."""
-    import math
-
-    import numpy as np
-
-    from vexsim.geometry import Polygon
-    from vexsim.physics.arena import Arena
-    from vexsim.physics.params import resolve_params
-    from vexsim.units import in_to_m
-
-    tolerance = 1e-4  # touching isn't overlapping
-    outline = config.body.outline.mapped(in_to_m(1.0))
-    x, y, heading = pose
-    c, s = math.cos(heading), math.sin(heading)
-    blocked = []
-    room = [in_to_m(v) / 2 for v in field.size_in]
-    for axis, sign in ((0, 1.0), (0, -1.0), (1, 1.0), (1, -1.0)):
-        # how far the robot reaches toward this wall: the wall's direction in its frame
-        toward = (sign * c, -sign * s) if axis == 0 else (sign * s, sign * c)
-        if sign * (x, y)[axis] + outline.extreme(toward) > room[axis] + tolerance:
-            blocked.append(WALLS)
-            break
-    if field.elements:
-        for shape in Arena.of(field, resolve_params(config.overrides).field).obstacles:
-            if not shape.solid:
-                continue
-            dx, dy = shape.center[0] - x, shape.center[1] - y
-            center = (c * dx + s * dy, -s * dx + c * dy)
-            if shape.circle:
-                inside = outline.signed_distance(center)[0] < shape.half[0] - tolerance
-            elif shape.polygon:  # its corners in the robot's frame, each moved in a little
-                rel = shape.corners() - (x, y)
-                local = rel @ np.array([[c, -s], [s, c]])
-                middle = local.mean(axis=0)
-                away = np.hypot(*(local - middle).T)
-                shrunk = middle + (local - middle) * np.maximum(1 - tolerance / away, 0)[:, None]
-                inside = outline.overlaps(Polygon.of(shrunk.tolist()))
-            else:
-                half = (shape.half[0] - tolerance, shape.half[1] - tolerance)
-                inside = min(half) > 0 and outline.overlaps(
-                    Polygon.rect(center, (2 * half[0], 2 * half[1]), shape.heading - heading)
-                )
-            if inside:
-                blocked.append(shape.name)
-    return list(dict.fromkeys(blocked))
-
-
-def _overlaps(corners, box, shape, tolerance: float = 1e-4) -> bool:
-    """Whether a rectangle (its corners, and center, heading, half sizes) overlaps a field
-    obstacle by more than ``tolerance`` meters (touching isn't overlapping)."""
-    import math
-
-    x, y, heading, half_x, half_y = box
-    if shape.circle:  # the circle's center, in the box's frame, to the box's nearest point
-        c, s = math.cos(heading), math.sin(heading)
-        dx, dy = shape.center[0] - x, shape.center[1] - y
-        u, v = c * dx + s * dy, -s * dx + c * dy
-        nearest = math.hypot(u - max(-half_x, min(half_x, u)), v - max(-half_y, min(half_y, v)))
-        return nearest < shape.half[0] - tolerance
-    other = [tuple(p) for p in shape.corners()]
-    angles = [heading, heading + math.pi / 2]
-    if shape.polygon:  # (each of its edges' directions; a rectangle's are its two)
-        edges = zip(other, other[1:] + other[:1], strict=True)
-        angles += [math.atan2(b[1] - a[1], b[0] - a[0]) for a, b in edges]
-    else:
-        angles += [shape.heading, shape.heading + math.pi / 2]
-    for angle in angles:
-        axis = (math.cos(angle), math.sin(angle))  # separating axis test
-        a = [px * axis[0] + py * axis[1] for px, py in corners]
-        b = [px * axis[0] + py * axis[1] for px, py in other]
-        if min(max(a), max(b)) - max(min(a), min(b)) <= tolerance:
-            return False
-    return True
-
-
 def build_options(prepared: Prepared) -> dict[str, Any]:
     """What ``build_project`` takes for the run, besides its project: for a route, the
     headers of the team's functions and whose motions its runner makes (the route's
@@ -743,7 +705,8 @@ def program_factory(
     A Python program is imported here, in this process, with the spec's environment
     variables set; a PROS project needs its ``executable`` (see ``build``) and gets them
     through its robot host process. ``plan``: the run's route planned (its library's own dry
-    run of it, bridge/runner.py), not run.
+    run of it, bridge/runner.py), not run. ``cpu``: what its robot host is asked for in place
+    of what the spec asks (a benchmark's or a sweep's own ``--cpu``).
     """
     spec = prepared.spec
     if prepared.project is not None:
@@ -768,7 +731,8 @@ def program_factory(
             folder.mkdir(parents=True, exist_ok=True)
             env["VEXSIM_SD_DIR"] = str(folder)
 
-        if cpu is None and env.get("VEXSIM_CPU") == "measure":
+        cpu = cpu or prepared.cpu
+        if cpu is None and env.get("VEXSIM_CPU") == "measure":  # (a saved run's, from before `cpu`)
             cpu = {"mode": "measure"}
 
         def make_cpp():

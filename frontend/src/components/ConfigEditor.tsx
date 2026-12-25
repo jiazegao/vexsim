@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import { fieldParts, partAtLine, robotParts, spanRange, textChange, unreadable } from "../configdoc";
 import { copiedPart, copyOf, copyPart, DRIVE_PRESETS, pasteEdits, shapeOf } from "../design";
-import type { ConfigCheck, ConfigEdit, ConfigFile, ConfigPatched, FieldConfig, PlacedIssue, RobotConfig, ScenarioChoices, TextSpan, WorkspaceInfo } from "../protocol";
+import type { ConfigCheck, ConfigEdit, ConfigFile, ConfigPatched, FieldConfig, PlacedIssue, RobotConfig, ScenarioChoices, SessionApplyRequest, TextSpan, WorkspaceInfo } from "../protocol";
 import type { Written } from "../scenariodesign";
 import type { DesignTools, Tool } from "./ConfigDiagram";
 import { ConfigDiagram } from "./ConfigDiagram";
@@ -39,8 +39,9 @@ interface Shown {
  * written into it. A benchmark scenario is its YAML, checked as `vexsim bench` loads it, with a
  * Design view of forms beside its text. */
 /** What a page asks an open config's editor to write in: a fit's values under overrides, or a
- * calibration session's changes (its report's), each a new request (by id). */
-export type ConfigRequest = { id: number; overrides: Record<string, number> } | { id: number; session: string };
+ * calibration session's changes (`fit`: its report's, its hardware tests', or the field's size its
+ * taped survey measured), each a new request (by id). */
+export type ConfigRequest = { id: number; overrides: Record<string, number> } | { id: number; session: string; fit?: SessionApplyRequest["fit"] };
 
 export function ConfigEditor(props: {
   path: string;
@@ -132,7 +133,7 @@ export function ConfigEditor(props: {
     (async () => {
       try {
         const before = textRef.current;
-        const patched = "session" in request ? await api.applySession(request.session, before) : await api.setOverrides(before, request.overrides);
+        const patched = "session" in request ? await api.applySession(request.session, before, request.fit) : await api.setOverrides(before, request.overrides);
         editor.current?.replace(patched.text);
         setText(patched.text);
         take(patched.text, patched.check);
@@ -140,7 +141,8 @@ export function ConfigEditor(props: {
         if (change) editor.current?.select(change.from, change.from + change.insert.length); // in view
         if ("session" in request) {
           const count = "changes" in patched ? patched.changes : 0;
-          setNotice({ bad: false, text: `Wrote what ${request.session} found in (${count} change${count === 1 ? "" : "s"}): look them over, then save (Ctrl+Z takes them out).` });
+          const what = { session: `what ${request.session} found`, hardware: `what ${request.session}'s hardware tests found`, field_size: `the size ${request.session}'s taped survey measured` }[request.fit ?? "session"];
+          setNotice({ bad: false, text: `Wrote ${what} in (${count} change${count === 1 ? "" : "s"}): look ${count === 1 ? "it" : "them"} over, then save (Ctrl+Z takes ${count === 1 ? "it" : "them"} out).` });
         } else {
           const count = Object.keys(request.overrides).length;
           setNotice({ bad: false, text: `Added ${count} fitted value${count === 1 ? "" : "s"} under overrides: look them over, then save (Ctrl+Z takes them out).` });

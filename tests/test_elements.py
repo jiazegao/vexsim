@@ -9,6 +9,7 @@ from tests.conftest import EXAMPLE_ROBOT, ROOT
 from vexsim.algorithms.localization.base import Pose
 from vexsim.config import load_field, load_robot, validate_field
 from vexsim.config.yaml_io import load_yaml_file
+from vexsim.geometry import Outline, Polygon
 from vexsim.physics.arena import Arena, Shape
 from vexsim.physics.robot import Robot
 from vexsim.runtime.simulation import Simulation
@@ -248,6 +249,220 @@ def test_a_piece_pushed_into_a_toggle_stops_there():
     assert pose_in(sim)[0] == pytest.approx(72 - 0.1 - 7 - 7.5, abs=0.05)
 
 
+# --- never in an obstacle ------------------------------------------------------------------------
+
+
+def deep_in(robot, arena) -> float:
+    """How far (in) the robot and the solid obstacles go into each other, by points a quarter of
+    an inch apart along the edges of each: the furthest of them from the other's edge."""
+    outline = robot.outline
+    if outline is None:
+        outline = Outline([Polygon.of(robot.footprint_corners.tolist())])
+    c, s = math.cos(robot.heading), math.sin(robot.heading)
+    rotate = np.array([[c, s], [-s, c]])
+
+    def along(corners):
+        for a, b in zip(corners, np.roll(corners, -1, axis=0), strict=True):
+            yield from (
+                a + (b - a) * np.linspace(0, 1, 2 + int(m_to_in(math.dist(a, b)) / 0.25))[:, None]
+            )
+
+    edge = [
+        robot.cg_position + p @ rotate for loop in outline.loops() for p in along(np.array(loop))
+    ]
+    deep = 0.0
+    for shape in arena.solid:
+        if math.dist(shape.center, robot.cg_position) > shape.radius + robot.footprint_radius:
+            continue
+        angles = np.linspace(0, 2 * math.pi, 48, endpoint=False)
+        corners = (
+            shape.center + shape.radius * np.column_stack((np.cos(angles), np.sin(angles)))
+            if shape.circle
+            else shape.corners()
+        )
+        deep = max([deep, *(-shape.signed_distance(p)[0] for p in edge)])
+        for p in along(corners):
+            local = rotate @ (p - robot.cg_position)
+            if np.hypot(*local) < robot.footprint_radius:
+                deep = max(deep, -outline.signed_distance(local)[0])
+    return m_to_in(deep)
+
+
+def shoved(fld, distance: float):
+    """The field, with one shove in its first 20 ms."""
+    pushes = {"count": 1, "distance_in": distance, "after_s": 0, "within_s": 0.02}
+    return fld.model_copy(update={"pushes": load_field({"pushes": pushes}).pushes})
+
+
+SHAPES = {
+    "half an inch thick": {"shape": "rect", "size_in": [40, 0.5]},
+    "2 in thick": {"shape": "rect", "size_in": [40, 2]},
+    "a wedge": {"shape": "polygon", "points_in": [[-20, -3], [20, -3], [0, 3]]},
+    "narrow and thin": {"shape": "rect", "size_in": [5, 0.1]},
+    "a post": {"shape": "circle", "diameter_in": 2.4},
+}
+
+
+@pytest.mark.parametrize("config", [CONFIG, SHAPED], ids=["footprint", "shape"])
+@pytest.mark.parametrize("kind", SHAPES)
+def test_a_shove_stops_at_what_is_in_its_way(config, kind):
+    """It was a jump of its whole distance: past an obstacle too thick to cross in a step, or
+    narrower than the robot, its corners were on the far side, or it was, and it stayed."""
+    side = 7.0 if config is SHAPED else 7.5  # from its center to its left and right edges
+    post = SHAPES[kind]
+    thick = post.get("diameter_in") or (post["size_in"][1] if "size_in" in post else 6)
+    y = side + 1 + thick / 2  # an inch clear, on each side
+    pair = [
+        {"type": "obstacle", "name": "it", "pos_in": [0, sign * y], "heading_deg": turned, **post}
+        for sign, turned in ((1, 180), (-1, 0))
+    ]
+    for distance in (4, 8, 12):
+        sim = Simulation(config, field=shoved(field(*pair), distance), seed=distance, echo=None)
+        sim.run_for(0.03)
+        assert deep_in(sim.robot, sim.arena) < 0.05
+        assert abs(pose_in(sim)[1]) == pytest.approx(1.0, abs=0.02)
+        ((_, left),) = sim.pushes  # how far it really went
+        assert left == pytest.approx(pose_in(sim)[1], abs=0.02)
+        assert sim.robot.contact_names == {"it"}
+
+
+def test_a_shove_slides_along_what_it_meets():
+    slope = {"type": "obstacle", "shape": "rect", "pos_in": [0, 14], "size_in": [60, 2]}
+    sim = sim_on(field({**slope, "heading_deg": 30}), Pose(0, 0, 0))
+    drive(sim)
+    sim.run_for(0.01)
+    speed = sim.robot.qdot.copy()
+    sim.robot.shove((0.0, in_to_m(10)))
+    assert speed[0] > 0 and np.array_equal(sim.robot.qdot, speed)
+    x, y, heading = pose_in(sim)
+    assert x > 1 and 1 < y < 9 and heading == pytest.approx(0, abs=1e-3)
+    assert deep_in(sim.robot, sim.arena) < 0.05
+
+
+def test_a_shove_past_nothing_is_one_jump():
+    goal = {"type": "obstacle", "shape": "circle", "pos_in": [0, 30], "diameter_in": 10}
+    sim = sim_on(field(goal, {**BALL, "pos_in": [-30, 0]}), Pose(0, 0, 20))
+    drive(sim)
+    sim.run_for(0.5)
+    robot = sim.robot
+    by = np.array([0.05, -0.09])
+    for _ in range(2):  # by itself, and near enough to the goal to look
+        there, speed = robot.cg_position + by, robot.qdot.copy()
+        went = robot.shove(by)
+        assert np.array_equal(robot.cg_position, there) and np.array_equal(robot.qdot, speed)
+        assert went == pytest.approx(by, abs=1e-15)
+        robot.place((0.0, in_to_m(30 - 5 - 7.6), 0.0))
+        by = np.array([in_to_m(8), 0.0])
+
+
+@pytest.mark.parametrize("fld", [field(), field({**BALL, "pos_in": [-40, 0]})])
+def test_a_shove_never_leaves_the_field(fld):
+    """Until the step after it, the robot was past the wall: its sensors and the run's log had
+    it there."""
+    sides = set()
+    for seed in range(6):
+        sim = sim_on(shoved(fld, 6), Pose(62, 0, 90), seed=seed)
+        seen = []
+        sim.world.every(1, lambda w, sim=sim, seen=seen: seen.append(pose_in(sim)[0]), priority=99)
+        sim.run_for(0.05)
+        assert max(seen) < 72 - 7.5 + 1e-6
+        ((_, left),) = sim.pushes
+        sides.add(round(left, 2))
+        assert bool(sim.robot.wall_hits) == (left < 0)  # (its right is the wall's side)
+    assert sides == {6.0, -2.5}
+
+
+def test_pieces_go_ahead_of_a_shove_or_stop_it():
+    """The robot jumped onto them, and they came out of it by its nearest side."""
+    balls = [{**BALL, "pos_in": [0, y]} for y in (11.2, -11.2)]  # 7 in across
+    sim = sim_on(shoved(field(*balls), 12), Pose(0, 0, 0))
+    sim.run_for(0.03)
+    side = math.copysign(1, sim.pushes[0][1])
+    assert sim.pushes[0][1] == 12 * side
+    assert pose_in(sim)[1] == pytest.approx(12 * side, abs=0.02)
+    ahead, behind = sorted((piece_in(sim, i)[1] * side for i in (0, 1)), reverse=True)
+    assert ahead == pytest.approx(12 + 7.5 + 3.5, abs=0.05)
+    assert behind == pytest.approx(-11.2)
+    # against the walls, with 2 in to go
+    room = {"size_in": [144, 2 * (7.5 + 2 + 7)]}
+    balls = [{**BALL, "pos_in": [0, y]} for y in (13, -13)]
+    sim = sim_on(shoved(field(*balls).model_copy(update=room), 9), Pose(0, 0, 0))
+    sim.run_for(0.03)
+    assert abs(sim.pushes[0][1]) == pytest.approx(2, abs=0.01)
+    assert abs(pose_in(sim)[1]) == pytest.approx(2, abs=0.02)
+
+
+# Barriers met at an end, corner against corner: x, y and heading of the robot (in, deg), its
+# speed (in/s) and the push on it (N); the barrier's middle, size and heading. All but the last
+# leave a gap to the wall.
+ENDS = [
+    ((-12.39, 62.8, 0), (35.8, 5.6), 400, (-1.89, 40.94), (59.73, 0.26), 90),
+    ((-9.42, 63.07, 0), (93.7, 3.5), 400, (1.89, 41.8), (57.21, 0.41), 88),
+    ((15.82, 61.96, 289.84), (-35.5, 13.4), 400, (4.35, 58.46), (22.99, 0.43), 90),
+    ((-12.79, 3.88, 270), (-49.4, -35.2), 60, (-22.87, 9.7), (30.14, 0.95), 90),
+]
+
+
+@pytest.mark.parametrize("start, speed, push, middle, size, heading", ENDS)
+def test_a_corner_never_slips_past_a_barriers_end(start, speed, push, middle, size, heading):
+    """A corner of the robot that met the barrier's was sent out by the side nearest to it, not
+    the one it came in by: over the end, and then right through."""
+    config = load_robot(ROOT / "examples" / "robots" / "lemlib_example.yaml")  # 15 x 14 in
+    if start[2] == 0:
+        config = CONFIG
+    barrier = {"type": "obstacle", "shape": "rect", "pos_in": middle, "size_in": size}
+    arena = Arena.of(field({**barrier, "heading_deg": heading}))
+    turn = math.radians(start[2])
+    c, s = math.cos(turn), math.sin(turn)
+    for k in range(-3, 4):
+        pose = in_to_m(start[0] + 0.03 * k), in_to_m(start[1]), turn
+        robot = Robot(config, pose=pose, walls=arena)
+        robot.qdot[:2] = np.array([[c, s], [-s, c]]) @ (in_to_m(1.0) * np.array(speed))
+        robot.external_force = push * np.array(speed) / math.hypot(*speed)
+        met = False
+        for _ in range(5):
+            robot.run(0.05)
+            met |= bool(robot.contact_names)
+            assert deep_in(robot, arena) < 0.06
+        assert met
+
+
+@pytest.mark.parametrize("config", [CONFIG, SHAPED], ids=["footprint", "shape"])
+@pytest.mark.parametrize("thick", [0.1, 2.0])
+@pytest.mark.parametrize("start", [(3, 0, 0), (-2, 5, 90), (1, 0, 45), (0, 0, 0)])
+def test_a_robot_that_starts_astride_a_barrier_is_set_down_beside_it(config, thick, start):
+    """It was held there: neither end nor corner of either is in the other, or the corners that
+    are push it both ways. It's moved off by the shorter way, is told, and drives away."""
+    net = {"type": "obstacle", "name": "net", "shape": "rect", "pos_in": [0, 0]}
+    fld = field({**net, "size_in": [thick, 60]})
+    sim = Simulation(config, field=fld, start=Pose(*start), echo=None)
+    sim.run_for(0.001)
+    assert deep_in(sim.robot, sim.arena) < 0.01
+    x, y, heading = pose_in(sim)
+    assert y == pytest.approx(start[1], abs=0.01) and heading == pytest.approx(start[2], abs=0.1)
+    assert abs(x) < 12 and (x > 0) == (start[0] >= 0)  # ahead, where both ways are as long
+    (said,) = sim.console
+    assert "on top of net" in said
+    moved = float(said.split("moved ")[1].split(" in")[0])
+    assert moved == pytest.approx(abs(x - start[0]), abs=0.06)
+    away = np.array([math.copysign(200.0, x), 0.0])
+    for _ in range(30):
+        sim.robot.external_force = away
+        sim.run_for(0.01)
+    assert abs(pose_in(sim)[0]) > 30
+
+
+def test_an_obstacle_put_back_under_the_robot_moves_it_off():
+    post = {"type": "obstacle", "name": "post", "shape": "circle", "diameter_in": 3}
+    fld = field({**post, "pos_in": [2, 0], "changes": True, "present": False})
+    sim = sim_on(fld, Pose(0, 0, 0))
+    sim.run_for(0.01)
+    sim.arena.set_present("post", True)
+    sim.run_for(0.002)
+    assert pose_in(sim)[0] == pytest.approx(2 - 1.5 - 7.5, abs=0.02)
+    assert "on top of post" in sim.console[-1]
+
+
 # --- pieces ----------------------------------------------------------------------------------
 
 
@@ -319,19 +534,21 @@ def test_obstacles_out_of_reach_are_skipped_and_nothing_changes(monkeypatch):
             if not skip:
                 patch.setattr(Arena, "_remember_room", lambda self, robot: None)
             sim = sim_on(field(barrier, goal), Pose(-6, -50, 80))
-            states, skipped, touched = [], 0, 0
+            states, skipped, close, touched = [], 0, 0, 0
             for k in range(500):
                 drive(sim, 0.5, 0.5) if k < 300 else drive(sim, -0.4, -0.6)  # in, then away
                 sim.run_for(0.01)
                 skipped += bool(sim.arena._room)
+                close += bool(sim.arena._clear)
                 touched += bool(sim.robot.wall_contacts)
                 states.append((*sim.robot.pose, *sim.robot.qdot))
-            return states, skipped, touched
+            return states, skipped, close, touched
 
-    plain, never, _ = run(skip=False)
-    quick, skipped, touched = run(skip=True)
+    plain, *never, _ = run(skip=False)
+    quick, skipped, close, touched = run(skip=True)
     assert quick == plain
-    assert never == 0 and skipped > 100  # the open floor, on the way in and out
+    assert never == [0, 0] and skipped > 100  # the open floor, on the way in and out
+    assert close > 20  # and beside the barrier, touching nothing
     assert touched > 50  # and it did meet the barrier
 
 

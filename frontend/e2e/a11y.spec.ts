@@ -3,7 +3,8 @@ import { createRequire } from "node:module";
 import type { Page } from "@playwright/test";
 import { expect, test } from "@playwright/test";
 import { NEW_URL, TOKEN } from "../playwright.config";
-import { makeTeam, removeFolder, stopJobs, type Team } from "./fixtures";
+import { makeHardwareSession, makeOldFblibRoute, makeTeam, removeFolder, stopJobs, type Team } from "./fixtures";
+import { dropResults, keepResult, troubledResult } from "./sweepresult";
 
 // Phase 15.5: an accessibility audit of every page (axe-core), in the light theme and the dark
 // one: nothing serious or critical (text that's hard to read, a control with no name, a role
@@ -109,6 +110,25 @@ test("the Simulate page: set up, with a run on show, its plots, its dialogs", as
   await expect(page.getByTestId("new-field-dialog")).toBeVisible();
   await audit(page, "New field");
   await page.keyboard.press("Escape");
+  await expect(page.getByTestId("new-field")).toBeFocused(); // (a dialog gives the keyboard back)
+});
+
+test("the Simulate page: all that More holds for a PROS project, and a measured run's files and its time with its motions", async ({ page }) => {
+  test.setTimeout(150_000); // (its first build here compiles vexsim's runtime too)
+  await page.getByTestId("program").selectOption("examples/pros_projects/minimal_pros4");
+  await page.locator(".controls .speed select").selectOption("0");
+  await page.locator("details.more:not(.settings) summary").click();
+  await page.getByTestId("cpu").selectOption("charge");
+  await audit(page, "Simulate, More, CPU costs to charge");
+  await page.getByTestId("cpu").selectOption("measure");
+  await page.getByTestId("stop-at").fill("3");
+  await page.getByTestId("run").click();
+  await expect(page.getByTestId("timeline")).toBeVisible({ timeout: 120_000 });
+  await page.getByTestId("motions-tab").click();
+  await expect(page.getByTestId("brain-cpu")).toBeVisible();
+  await page.getByTestId("run-files").click();
+  await expect(page.getByTestId("charge-cpu.json")).toBeVisible();
+  await audit(page, "Simulate, a measured run, its files");
 });
 
 test("the other pages", async ({ page }) => {
@@ -127,6 +147,9 @@ test("the other pages", async ({ page }) => {
   await page.getByTestId("run-mcl").click();
   await expect(page.getByTestId("mcl-result")).toBeVisible();
   await audit(page, "Analyze, MCL logs scored");
+  await page.getByTestId("mcl-truth").check();
+  await expect(page.getByTestId("mcl-truth-log")).toBeVisible();
+  await audit(page, "Analyze, an MCL log against its run's telemetry");
   await page.getByTestId("page-calibrate").click();
   for (const tab of ["session", "check", "quick"]) {
     await page.getByTestId(`calibrate-tab-${tab}`).click();
@@ -138,10 +161,45 @@ test("the other pages", async ({ page }) => {
   await audit(page, "Guide");
 });
 
+test("the Sweeps page: what's asked of its programs' CPU time, and a result with a trial that failed", async ({ page }) => {
+  const id = "20261201-120006-eeee";
+  keepResult(id, troubledResult("One went wrong"));
+  try {
+    await page.getByTestId("page-sweeps").click();
+    await expect(page.getByTestId("sweep-pick")).not.toHaveValue(""); // (the folder's sweeps have come)
+    await page.getByTestId("sweep-editor").getByLabel("Tour (Python)").check();
+    for (const mode of ["measure", "charge"]) {
+      await page.getByTestId("sweep-cpu").selectOption(mode);
+      await expect(page.getByTestId(mode === "charge" ? "sweep-cpu-costs" : "sweep-cpu-session")).toBeVisible();
+      await expect(page.getByTestId("sweep-cpu-note")).toBeVisible();
+      await audit(page, `Sweeps, Brain CPU: ${mode}`);
+    }
+    await page.getByTestId("result").filter({ hasText: "One went wrong" }).click();
+    for (const part of ["cpu-budget", "sweep-failed", "sweep-ranking", "sweep-end"]) await expect(page.getByTestId(part)).toBeVisible();
+    await page.locator("details.trials summary").click();
+    await audit(page, "Sweeps, a result");
+  } finally {
+    dropResults(id);
+  }
+});
+
 test("the Bench page: a benchmark run here, what it assumed and how its trials ended, and two compared", async ({ page }) => {
   test.setTimeout(210_000); // a benchmark of two trials, on a slow machine
   await page.getByTestId("page-bench").click();
   await page.getByTestId("bench-scenario").selectOption("examples/scenarios/s_curve.yaml");
+  // every option of the form: the robot refused by motor rules, a grid typed, CPU time measured
+  await page.getByTestId("bench-rules").selectOption("override");
+  await expect(page.getByTestId("bench-page")).toContainText("exceeds 55 W");
+  await audit(page, "Bench, a robot its motor rules don't allow");
+  problems = problems.filter((problem) => !problem.includes("status of 422")); // (the refusal, as the browser notes it)
+  await page.getByTestId("bench-rules").selectOption("");
+  await page.getByTestId("bench-trials").selectOption("grid");
+  await page.getByTestId("bench-robot-seeds").fill("none");
+  await page.getByTestId("bench-cpu").selectOption("measure");
+  await expect(page.getByTestId("bench-cpu-control")).toBeVisible();
+  await audit(page, "Bench, its form with a grid and CPU time");
+  await page.getByTestId("bench-cpu").selectOption("");
+  await page.getByTestId("bench-trials").selectOption("");
   const scenario = page.getByTestId("scenario-info");
   await scenario.getByLabel("drive encoders + IMU").uncheck();
   for (const name of ["LTV", "LTV on drive encoders", "RAMSETE", "textbook RAMSETE (Python)"]) await scenario.getByLabel(name, { exact: true }).uncheck();
@@ -150,6 +208,7 @@ test("the Bench page: a benchmark run here, what it assumed and how its trials e
   await page.getByTestId("bench-run").click();
   await expect(page.getByTestId("bench-endings")).toBeVisible({ timeout: 150_000 });
   await expect(page.getByTestId("bench-assumes")).toBeVisible();
+  for (const id of ["bench-settings", "bench-metrics"]) await page.getByTestId(id).locator("summary").click();
   // against the folder's benchmark, run at a terminal: the verdict, each metric, each rule
   await page.getByTestId("compare-b").selectOption("folder:docs/benchmarks/s_curve_100");
   await page.getByTestId("compare-run").click();
@@ -158,12 +217,37 @@ test("the Bench page: a benchmark run here, what it assumed and how its trials e
   await audit(page, "Bench, a benchmark run here and compared");
 });
 
+test.describe("the hardware tests", () => {
+  const HARDWARE = "a11y-hardware-e2e";
+  test.beforeAll(() => {
+    removeFolder(HARDWARE);
+    makeHardwareSession(`${HARDWARE}/parked`, true);
+  });
+  test.afterAll(() => removeFolder(HARDWARE));
+
+  test("the Calibrate page's hardware tests: the taped survey, what was found and what's open", async ({ page }) => {
+    await page.getByTestId("page-calibrate").click();
+    await page.getByTestId("session-robot").selectOption("examples/robots/1239e_six_bar_cad.yaml");
+    await page.getByTestId("session-field").selectOption("examples/fields/v5rc_empty.yaml");
+    await page.getByTestId("session-path").fill(`${HARDWARE}/parked`);
+    await expect(page.getByTestId("survey-spot")).toHaveCount(13);
+    await page.getByLabel("park-01.csv: x (in)").fill("0.5"); // (changed: its buttons are on)
+    await page.getByTestId("survey-save").click();
+    await expect(page.getByTestId("survey-saved")).toBeVisible();
+    await page.getByTestId("hardware-fit").click();
+    await expect(page.getByTestId("hardware-survey")).toBeVisible({ timeout: 60_000 });
+    await audit(page, "Calibrate, the hardware tests");
+  });
+});
+
 test.describe("the editors", () => {
   // a small team's project on LemLib with a route (e2e/fixtures.ts), for the maker
   const FOLDER = "a11y-team-e2e";
   let team: Team;
+  let old: { route: string };
   test.beforeAll(() => {
     team = makeTeam(FOLDER);
+    old = makeOldFblibRoute(`${FOLDER}/pros_projects/old`);
   });
   test.afterAll(async ({ playwright }) => {
     await stopJobs(playwright); // (the route's run, building its project)
@@ -175,6 +259,8 @@ test.describe("the editors", () => {
     await expect(page.getByTestId("config-state")).toContainText("no problems");
     await audit(page, "a robot's YAML");
     await page.getByTestId("view-design").click();
+    await page.getByTestId("add-unplugged").click();
+    await expect(page.getByLabel("Unplugged motor 1 power")).toBeVisible();
     await page.waitForTimeout(300);
     await audit(page, "a robot's Design view");
     await edit(page, FIELD);
@@ -185,7 +271,11 @@ test.describe("the editors", () => {
     await field.getByTestId("view-design").click();
     await page.getByTestId("element-1-pick").click(); // a goal's band, its form open
     await expect(page.getByTestId("element-1-form")).toBeVisible();
+    for (const part of ["path", "placement"]) await page.getByTestId(`element-1-${part}`).locator("summary").click();
     await audit(page, "a field's Design view");
+    await field.getByTestId("add-autonomous_line").click();
+    await expect(field.getByLabel("line 0 role")).toBeVisible();
+    await audit(page, "a line on a field's floor, in its Design view");
     await edit(page, SCENARIO);
     const scenario = page.locator('[data-testid="config-editor"]:not([hidden])');
     await expect(scenario).toHaveAttribute("data-path", SCENARIO);
@@ -198,6 +288,11 @@ test.describe("the editors", () => {
     await page.getByTestId("step-2").click();
     await page.waitForTimeout(500);
     await audit(page, "the autonomous maker");
+    // a route from before FBLib's routines were C++, and what converting it writes
+    await edit(page, old.route);
+    await page.getByTestId("convert").click();
+    await expect(page.getByTestId("convert-routine")).toBeVisible();
+    await audit(page, "Convert a route");
   });
 });
 

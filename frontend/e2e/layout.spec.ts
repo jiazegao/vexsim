@@ -1,6 +1,7 @@
 import type { Page } from "@playwright/test";
 import { expect, test } from "@playwright/test";
 import { TOKEN } from "../playwright.config";
+import { FBLIB_STAND_IN, removeFolder, writeWorkspaceFile } from "./fixtures";
 
 // Phase 15.2: the Simulate page is built around the field, so the field gets the window: on a
 // laptop's short one the run bar folds to a line and the bottom panel to its tabs, and in a
@@ -197,6 +198,68 @@ test.describe("in a narrow window (1024 x 700)", () => {
     expect((await box(page, "field")).width).toBe(field.width);
     await page.getByTestId("readout-toggle").click();
     await expect(page.getByTestId("readout")).toBeHidden();
+  });
+
+  test("the timeline's controls keep clear of the run's name, at any width", async ({ page }) => {
+    await page.goto(`/?token=${TOKEN}`);
+    await page.getByTestId("robot").selectOption("examples/robots/full_omni_6m.yaml");
+    await page.getByTestId("program").selectOption("examples/programs/tour.py");
+    await page.locator("details.more:not(.settings) summary").click();
+    await page.getByTestId("stop-at").fill("1");
+    await page.locator(".controls .speed select").selectOption("0");
+    await page.getByTestId("run").click();
+    await expect(page.getByTestId("shown-run")).toHaveText("tour.py · Example 6-motor full omni", { timeout: 60_000 });
+    for (const spacing of ["normal", "0.06em"]) {
+      await page.addStyleTag({ content: `* { letter-spacing: ${spacing} !important; }` });
+      for (let width = 960; width <= 1360; width += 40) {
+        await page.setViewportSize({ width, height: 700 });
+        // each control ends before the next begins, or is on another line
+        const over = () =>
+          page.getByTestId("timeline").evaluate((timeline) => {
+            const shown = [...timeline.querySelectorAll(".timeline-row > *")].map((part) => part.getBoundingClientRect()).filter((r) => r.width > 0);
+            return shown.filter((a, i) => shown.slice(i + 1).some((b) => a.right > b.left + 1 && a.left < b.right - 1 && a.bottom > b.top + 1 && a.top < b.bottom - 1)).length;
+          });
+        await expect.poll(over, { message: `${width} px wide, letters ${spacing}` }).toBe(0);
+        expect((await box(page, "shown-run")).width).toBeGreaterThan(40);
+        await expect.poll(async () => (await spill(page))[0]).toBe(0);
+      }
+    }
+  });
+
+  test("a routine's function and its file are whole in the maker's panel, with wide letters too", async ({ page }) => {
+    const project = "examples/pros_projects/e2e_a_team_of_a_longer_name"; // made, then deleted
+    for (const [file, text] of Object.entries(FBLIB_STAND_IN)) writeWorkspaceFile(`${project}/${file}`, text);
+    try {
+      await page.goto(`/?token=${TOKEN}`);
+      const item = `${project}/src/robot/autons.cpp#routine=Right side`;
+      await page.getByTestId("sidebar-toggle").click();
+      await page.getByTestId(`item-${item}`).click({ button: "right" });
+      await page.getByTestId(`edit-${item}`).click();
+      const panel = page.getByTestId("route-panel");
+      await expect(panel).toContainText(`robot::rightSide() in ${project}/src/robot/autons.cpp`);
+      for (const spacing of ["normal", "0.06em"]) {
+        await page.addStyleTag({ content: `* { letter-spacing: ${spacing} !important; }` });
+        await expect.poll(() => panel.evaluate((box) => box.scrollWidth - box.clientWidth), { message: `letters ${spacing}` }).toBe(0);
+      }
+    } finally {
+      removeFolder(project);
+    }
+  });
+
+  test("files open in editors don't push the page wider than the window, and the one on show has its tab in view", async ({ page }) => {
+    await page.goto(`/?token=${TOKEN}`);
+    for (const path of ["examples/scenarios/robot_consistency.yaml", "examples/fields/override_2026-27.yaml"]) {
+      await page.getByTestId("sidebar-toggle").click();
+      await page.getByTestId(`item-${path}`).click({ button: "right" });
+      await page.getByTestId(`edit-${path}`).click();
+      await expect(page.locator(`[data-testid="config-editor"][data-path="${path}"]`)).toBeVisible();
+      await expect(page.getByTestId(`page-${path}`)).toBeInViewport({ ratio: 1 });
+      expect(await spill(page)).toEqual([0, 0]);
+      await expect(page.getByTestId("workspace")).toBeHidden(); // the list isn't over the editor it opened
+    }
+    await page.getByTestId("page-simulate").click();
+    await expect(page.getByTestId("page-simulate")).toBeInViewport({ ratio: 1 });
+    await expect(page.getByTestId("keys")).toBeInViewport({ ratio: 1 });
   });
 });
 

@@ -12,6 +12,7 @@ import {
   freePorts,
   frontOf,
   mirroredPart,
+  motorPower,
   movedPart,
   nameProblem,
   newFieldPath,
@@ -40,11 +41,13 @@ import {
   pairEdits,
   readPair,
   removeMechanismEdits,
+  removeUnpluggedEdits,
   removeWheelEdits,
   renameMechanismEdits,
   renameWheelEdits,
   reshaped,
   robotFolder,
+  scaleBlanks,
   shapeOf,
   shown,
   snapTo,
@@ -113,6 +116,14 @@ describe("the robot's shape", () => {
         ],
       },
     ]);
+  });
+
+  it("stays a footprint when all that changes is the rectangle's size", () => {
+    const base = shapeOf(TANK.body)[0];
+    expect(partEdits(TANK, 0, { ...base, size_in: [16.5, 14] } as ShapePart)).toEqual([{ location: "body.footprint_in", op: "set", value: [16.5, 14] }]);
+    // moved or turned, it can't be one
+    expect(partEdits(TANK, 0, movedPart(base, 1, 0)).map((e) => e.location)).toEqual(["body.footprint_in", "body.shape"]);
+    expect(partEdits(TANK, 0, { ...base, heading_deg: 45 } as ShapePart).map((e) => e.location)).toEqual(["body.footprint_in", "body.shape"]);
   });
 
   it("changes part by part, and in a part just what changed", () => {
@@ -296,6 +307,27 @@ describe("motors and sensors", () => {
       { location: "drivetrain.wheels[0].type", op: "set", value: "omni" },
       { location: "drivetrain.wheels[0].roller_angle_deg", op: "remove" },
     ]);
+  });
+
+  it("count their power as the motor rules do, the unplugged ones too", () => {
+    expect(motorPower(TANK)).toEqual({ total: 55, drive: 44 });
+    const mixed: RobotConfig = {
+      ...TANK,
+      drivetrain: { ...TANK.drivetrain, gearing: { ...TANK.drivetrain.gearing, left: { ...TANK.drivetrain.gearing.left, motors: [1, 2, -9], motors_5_5w: [9] } } },
+      mechanisms: { intake: { motors: [5], cartridge: "5.5w" } },
+      unplugged_motors: [{ power_w: 11 }, { power_w: 5.5, drive: true }],
+    };
+    expect(motorPower(mixed)).toEqual({ total: 71.5, drive: 55 }); // drive 22 + 5.5 + 22 + 5.5, and 5.5 + 11
+    expect(removeUnpluggedEdits(mixed, 0)).toEqual([{ location: "unplugged_motors[0]", op: "remove" }]);
+    expect(removeUnpluggedEdits({ ...TANK, unplugged_motors: [{ power_w: 11 }] }, 0)).toEqual([{ location: "unplugged_motors", op: "remove" }]);
+    expect(removeUnpluggedEdits(TANK, 0)).toEqual([]);
+  });
+
+  it("say what an IMU's blank scale boxes stand for", () => {
+    expect(scaleBlanks({})).toEqual({ both: "random", way: "random" });
+    expect(scaleBlanks({ scale_error: 0.0025 })).toEqual({ both: "random", way: "0.0025" }); // each way takes the full turn's
+    expect(scaleBlanks({ scale_error_cw: -0.009 })).toEqual({ both: "random", way: "random" }); // the other way still draws one
+    expect(scaleBlanks({ scale_error_cw: -0.009, scale_error_ccw: 0 })).toEqual({ both: "not used", way: "random" });
   });
 
   it("read ports, ratios, names and numbers as typed", () => {

@@ -28,7 +28,7 @@ from yaml.nodes import MappingNode, Node, ScalarNode, SequenceNode
 from vexsim.bench.scenario import Scenario
 from vexsim.config.field import FieldConfig
 from vexsim.config.issues import ConfigIssue
-from vexsim.config.robot import RobotConfig
+from vexsim.config.robot import RULES, RobotConfig
 
 ConfigKind = Literal["robot", "field", "scenario"]
 Path_ = list[str | int]  # "drivetrain.wheels[2].pos_in" as ["drivetrain", "wheels", 2, "pos_in"]
@@ -297,7 +297,7 @@ def _scenario_checked(
     a trial would fail on: a parameter to vary that no robot has, and (its robot and field
     loaded) a localizer or a sensor its robot hasn't, or a layout its field can't have. With what
     it says, and what its forms offer."""
-    from vexsim.bench.placement import placement_problems
+    from vexsim.bench.placement import placement_problems, start_problems
     from vexsim.bench.scenario import validate_scenario
 
     report = validate_scenario(data)
@@ -306,6 +306,8 @@ def _scenario_checked(
     found += files.issues
     if report.config is not None:
         found += placement_problems(files.field, report.config.randomize)
+        if files.robot is not None:
+            found += start_problems(files.robot, files.field, report.config.start)
         found += _blind_gps(report.config, files)
     issues = [
         _located(ConfigIssue(i.severity, _untagged(i.location), i.message), root, text)
@@ -335,6 +337,9 @@ def _scenario_files(data: Mapping, folder: Path, workspace: Path | None) -> _Sce
     loads is checked against what the scenario asks of it."""
     from vexsim.config.loader import validate_field, validate_robot
 
+    rules = data.get("rules")
+    if rules not in RULES:  # none, or misspelled: the scenario's to put right, not the robot's
+        rules = None
     inside = None if workspace is None else workspace.resolve()
     found = _ScenarioFiles()
     issues = found.issues
@@ -356,7 +361,7 @@ def _scenario_files(data: Mapping, folder: Path, workspace: Path | None) -> _Sce
             continue
         if inside is not None:
             found.paths[key] = Path(os.path.relpath(path, inside)).as_posix()
-        report = validate(path, rules=data.get("rules")) if key == "robot" else validate(path)
+        report = validate(path, rules=rules) if key == "robot" else validate(path)
         if errors := report.errors:
             where = f"{errors[0].location}: " if errors[0].location else ""
             more = f" (and {len(errors) - 1} more)" if len(errors) > 1 else ""
@@ -594,7 +599,15 @@ def scenario_summary(s: Scenario) -> list[str]:
         + (f"; battery at {s.battery_soc:.0%}" if s.battery_soc != 1 else ""),
     ]
     lines += [f"disturbance: {html.unescape(describe_disturbance(d))}" for d in s.disturbances]
-    lines += [f"each seed varies {what}" for what in describe_randomized(s)]
+    lines += [f"each seed varies {what}" for what in describe_randomized(s.randomize)]
+    if s.robot_seeds and s.run_seeds:
+        lines.append(f"seeds: {len(s.robot_seeds)} robots, {len(s.run_seeds)} runs of each")
+    if s.rules:
+        lines.append(f"motor rules: {s.rules}")
+    if s.assume.voltage_cap:
+        lines.append(f"under each voltage cap: {', '.join(s.assume.voltage_cap)}")
+    if s.observes_awp:
+        lines.append("checks the perimeter 15 s in")
     lines.append(f"localizers: {', '.join(s.localizers)}")
     default = CONTROLLER_KINDS[s.task.type][0]
     controllers = s.controllers or ()
