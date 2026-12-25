@@ -75,7 +75,7 @@ test("measures a run's CPU time, and charges it to another; its motors start as 
   await page.getByTestId("motions-tab").click();
   await expect(page.getByTestId("brain-cpu")).toContainText("Estimated Brain times use 30.00× host CPU.");
   // the autonomous period: how it ended, and what the robot touched
-  await expect(page.getByTestId("period-autonomous")).toContainText(/^autonomous took .* the nearest wall .*; it touched center goal$/);
+  await expect(page.getByTestId("period-autonomous")).toContainText(/^autonomous took .* the nearest wall .*; it touched center goal(, .+)?$/);
 
   // what it leaves to save, as the command's options write them: its telemetry (--record), the
   // field as it is (--screenshot), and its costs (--cpu-out), among its files

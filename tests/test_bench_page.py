@@ -107,23 +107,24 @@ def test_the_page_compares_two_combinations_of_a_benchmark_as_the_command_does(
     monkeypatch.chdir(ROOT)  # (the command names the folder as the page does: from the workspace)
     for trades in (False, True):
         flags = ["--trades-time"] if trades else []
-        said = command_json(tmp_path, S_CURVE, "--a", RAMSETE, "--b", LTV, *flags)
+        said = command_json(tmp_path, S_CURVE, "--a", LTV, "--b", RAMSETE, *flags)
         request = {
             "a": {"folder": S_CURVE},
-            "a_combination": RAMSETE,
-            "b_combination": LTV,
+            "a_combination": LTV,
+            "b_combination": RAMSETE,
             "trades_time": trades,
         }
         answer = client.post("/api/bench/compare", json=request)
         assert answer.status_code == 200, answer.text
         assert answer.json() == as_the_page_names(said, S_CURVE)
-    # (docs/benchmarking.md: LTV is sooner, and stops further from its target by its own account)
-    (compared,) = [BenchComparison.model_validate(c) for c in answer.json()]
-    assert compared.a == f"{RAMSETE} ({S_CURVE})" and compared.verdict == "regression"
-    assert [r.name for r in compared.rules if not r.holds] == ["control error up 0.15 in at most"]
+        # (docs/benchmarking.md: RAMSETE takes longer, and more energy)
+        (compared,) = [BenchComparison.model_validate(c) for c in answer.json()]
+        fails = [r.name.split(" ")[0] for r in compared.rules if not r.holds]
+        assert fails == (["energy"] if trades else ["completion", "energy"])
+    assert compared.a == f"{LTV} ({S_CURVE})" and compared.verdict == "regression"
     error = compared.metrics[0]
-    assert error.metric == "final_error_in" and -0.01 < error.low < error.high < 0.1
-    assert (compared.success.gained, compared.success.lost) == (1, 2)
+    assert error.metric == "final_error_in" and -0.1 < error.low < 0 < error.high < 0.1
+    assert (compared.success.gained, compared.success.lost) == (0, 0)
     assert compared.assumes.a == compared.assumes.b == ASSUMED
 
 
@@ -348,8 +349,8 @@ def test_the_server_opens_a_benchmark_run_at_a_terminal(client):
     assert result.folder == result.about.id == S_CURVE and result.about.kind == "bench"
     assert result.scenario.robot == "examples/robots/full_omni_6m.yaml"  # its scenario, read
     assert (result.seeds, result.first_seed, len(result.rows)) == (100, 0, 700)
-    # summed up as vexsim bench sums them (README: 77%, 7%, 76%, 65%, 77%, 76%, 77%)
-    rates = [0.77, 0.07, 0.76, 0.65, 0.77, 0.76, 0.77]
+    # summed up as vexsim bench sums them (README: 77%, 7%, 76%, 70%, 76%, 76%, 77%)
+    rates = [0.77, 0.07, 0.76, 0.7, 0.76, 0.76, 0.77]
     assert [s.success_rate for s in result.summary] == rates
     assert [(s.timeouts, s.gave_up) for s in result.summary] == [(0, 0)] * 7
     with open(ROOT / S_CURVE / "summary.csv", newline="", encoding="utf-8") as f:

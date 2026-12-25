@@ -50,10 +50,10 @@ From `vexsim_0002_free_spin.csv`.
 | Value | Before | After | Known to | Pinned down | |
 |---|---:|---:|---:|:---:|---|
 | `motor.voltage_cap` | 0 | 1 | ±0 | yes |  |
-| `motor.natural_free_rpm` | 121 | 121 | ±0.03142 | yes | not written: the same as the config's, as near as the logs tell |
-| `motor.free_current_a` | 0.15 | 0.1496 | ±0.00094 | yes | not written: the same as the config's, as near as the logs tell |
-| `motor.coulomb_fraction` | 0.3 | 0.3022 | ±0.004473 | yes | not written: the same as the config's, as near as the logs tell |
-| `motor.velocity_kp` | 2 | 1.974 | ±0.0268 | yes | not written: the same as the config's, as near as the logs tell |
+| `motor.natural_free_rpm` | 121 | 121 | ±0.0716 | yes | not written: the same as the config's, as near as the logs tell |
+| `motor.free_current_a` | 0.15 | 0.1496 | ±0.003256 | yes | not written: the same as the config's, as near as the logs tell |
+| `motor.coulomb_fraction` | 0.3 | 0.3022 | ±0.0155 | yes | not written: the same as the config's, as near as the logs tell |
+| `motor.velocity_kp` | 2 | 1.974 | ±0.05492 | yes | not written: the same as the config's, as near as the logs tell |
 | `sensor.motor.velocity_noise` | 0.005 | 0.00506 | ±0.000126 | yes | not written: the same as the config's, as near as the logs tell |
 
 Simulated against logged (RMS), before → after: motor velocity 31.74 → 3.046 rpm, motor current 0.06449 → 0.004714 A, tracking wheels 0.9524 → 0.9524 deg/s, heading rate 0.4544 → 0.4544 deg/s.
@@ -93,15 +93,15 @@ From `vexsim_0008_straight.csv`, `vexsim_0009_straight.csv`, `vexsim_0010_straig
 
 | Value | Before | After | Known to | Pinned down | |
 |---|---:|---:|---:|:---:|---|
-| `wheel.omni.longitudinal_mu` | 0.9 | 0.7508 | ±0.008311 | yes |  |
-| `wheel.omni.lateral_mu` | 0.2 | 0.2502 | ±0.003453 | yes |  |
-| `wheel.omni.rolling_resistance` | 0.1 | 0.1299 | ±0.001371 | yes |  |
-| `wheel.omni.lateral_velocity_m_s` | 0.02 | 0.03166 | ±0.003247 | yes |  |
-| `body.cg_in[0]` | -0.19 | 0.2148 | ±0.005731 | yes |  |
-| `body.cg_in[1]` | -0.07 | 0.08329 | ±0.009196 | yes |  |
-| `body.inertia_kgm2` | 0.1242 | 0.1428 | ±0.001377 | yes |  |
+| `wheel.omni.longitudinal_mu` | 0.9 | 0.7508 | ±0.008499 | yes |  |
+| `wheel.omni.lateral_mu` | 0.2 | 0.2502 | ±0.003463 | yes |  |
+| `wheel.omni.rolling_resistance` | 0.1 | 0.1299 | ±0.001375 | yes |  |
+| `wheel.omni.lateral_velocity_m_s` | 0.02 | 0.03166 | ±0.003487 | yes |  |
+| `body.cg_in[0]` | -0.19 | 0.2148 | ±0.01228 | yes |  |
+| `body.cg_in[1]` | -0.07 | 0.08329 | ±0.01153 | yes |  |
+| `body.inertia_kgm2` | 0.1242 | 0.1428 | ±0.00141 | yes |  |
 | `battery.internal_resistance_ohm` | 0.1 | 0.0998 | ±0.00499 | yes | not written: the same as the config's, as near as the logs tell; voltage vs current |
-| `body.cg_in[2]` | 5.55 | 5.754 | ±0.3485 | no | not written: the logs don't pin it down (+/-0.348) |
+| `body.cg_in[2]` | 5.55 | 5.754 | ±0.3544 | no | not written: the logs don't pin it down (+/-0.354); the logs only check it: tip the robot to measure it |
 
 Simulated against logged (RMS), before → after: motor velocity 24.06 → 2.505 rpm, motor current 0.07709 → 0.000622 A, tracking wheels 110 → 1.456 deg/s, heading rate 17.5 → 0.4858 deg/s.
 
@@ -115,7 +115,7 @@ From `vexsim_0017_slow_spin.csv`.
 
 | Value | Before | After | Known to | Pinned down | |
 |---|---:|---:|---:|:---:|---|
-| `sensors.9.tracking_wheel.pos_in` | 0 | -0.112 | ±0.02114 | yes | y, across its wheel, by the slow spin |
+| `sensors.9.tracking_wheel.pos_in` | 0 | -0.112 | ±0.02127 | yes | y, across its wheel, by the slow spin |
 
 ## 6. Distance sweeps: the distance sensors
 

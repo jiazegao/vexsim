@@ -1395,15 +1395,15 @@ A benchmark runs one task many times (seeds) for every combination of the locali
 vexsim bench examples/scenarios/s_curve.yaml --seeds 100
 ```
 ```
-S-curve under a mid-path shove: 700 trials in 14 s
+S-curve under a mid-path shove: 700 trials in 19 s
   sensor preset: default (legacy)
   assuming motor.zero_voltage: brake_mode, motor.hold_target: command, motor.voltage_cap: none (not measured on a robot)
   localizer / controller                             success  final error mean/p95  loc error mean/p95
   tracking wheels + IMU / pure pursuit                   77%     1.48 /  3.22 in      1.43 /  3.22 in
-  drive encoders + IMU / pure pursuit                     7%     4.12 /  6.60 in      4.22 /  6.70 in
-  robot code / LTV                                       76%     1.50 /  3.12 in      1.43 /  3.22 in
-  robot code / LTV on drive encoders                     65%     1.80 /  3.51 in      1.76 /  3.53 in
-  robot code / RAMSETE                                   77%     1.46 /  3.19 in      1.44 /  3.23 in
+  drive encoders + IMU / pure pursuit                     7%     4.13 /  6.60 in      4.22 /  6.70 in
+  robot code / LTV                                       76%     1.45 /  3.22 in      1.44 /  3.23 in
+  robot code / LTV on drive encoders                     70%     1.61 /  3.52 in      1.63 /  3.54 in
+  robot code / RAMSETE                                   76%     1.46 /  3.09 in      1.44 /  3.22 in
   tracking wheels + IMU / textbook RAMSETE (Python)      76%     1.49 /  3.07 in      1.43 /  3.23 in
   drive encoders + IMU / textbook RAMSETE (Python)       77%     1.43 /  3.42 in      1.52 /  3.49 in
 ```

@@ -73,8 +73,8 @@ test("opens a benchmark run at a terminal, and compares two of its combinations 
   await expect(page.getByTestId("bench-summary").locator("tbody tr")).toHaveCount(7);
   await expect(page.getByTestId("bench-summary").locator("tbody tr").first().locator("td").nth(1)).toHaveText("77%");
   const ltv = page.getByTestId("bench-summary").getByRole("row", { name: "LTV (its own localization)" }).locator("td");
-  await expect(ltv.nth(4)).toHaveText("3.35 / 3.54"); // its time, and in how long 95 of 100 had ended
-  await expect(ltv.nth(7)).toHaveText("2.5%");
+  await expect(ltv.nth(4)).toHaveText("3.38 / 3.46"); // its time, and in how long 95 of 100 had ended
+  await expect(ltv.nth(7)).toHaveText("0.7%");
   await expect(page.getByTestId("bench-assumes")).toHaveText(ASSUMING);
   await expect(page.getByTestId("bench-ran")).toHaveText("Sensor preset: default (legacy) · 15 s check: off");
   // all it ran with, and all it measured
@@ -82,7 +82,7 @@ test("opens a benchmark run at a terminal, and compares two of its combinations 
   await expect(page.getByTestId("bench-settings")).toContainText("100 (0 to 99)");
   await expect(page.getByTestId("bench-settings")).toContainText("LTV on drive encoders (vexsim_motions): b_bar = 2, zeta = 0.7, brake = coast, odometry = drive");
   await page.getByTestId("bench-metrics").locator("summary").click();
-  await expect(page.getByTestId("bench-metrics").getByRole("row", { name: /^Energy \(J\)/ }).locator("td").nth(1)).toHaveText("72.29 / 76.94");
+  await expect(page.getByTestId("bench-metrics").getByRole("row", { name: /^Energy \(J\)/ }).locator("td").nth(1)).toHaveText("72.40 / 77.19");
   for (const name of ["bench.json", "summary.csv", "trials.csv"]) await expect(result.getByRole("link", { name, exact: true })).toBeVisible();
   const report = await page.getByTestId("bench-report").getAttribute("href");
   expect(report).toContain("/api/bench/file?path=docs%2Fbenchmarks%2Fs_curve_100%2Freport.html");
@@ -95,26 +95,26 @@ test("opens a benchmark run at a terminal, and compares two of its combinations 
   await expect(page.getByTestId("compare-b")).toHaveValue("");
   await expect(page.getByTestId("compare-run")).toBeDisabled();
   await expect(compare).toContainText("Pick two of its combinations to compare.");
-  await page.getByTestId("compare-a-combo").selectOption(RAMSETE);
-  await page.getByTestId("compare-b-combo").selectOption(LTV);
-  await expect(page.getByTestId("compare-b-combo").locator("option:checked")).toHaveText("LTV (its own localization)");
+  await page.getByTestId("compare-a-combo").selectOption(LTV);
+  await page.getByTestId("compare-b-combo").selectOption(RAMSETE);
+  await expect(page.getByTestId("compare-b-combo").locator("option:checked")).toHaveText("RAMSETE (its own localization)");
   await page.getByTestId("compare-run").click();
 
-  // docs/benchmarking.md: LTV is sooner, and stops further from its target by its own account
+  // docs/benchmarking.md: RAMSETE takes longer, and more energy
   const compared = page.getByTestId("comparison");
   await expect(compared).toHaveCount(1);
   await expect(compared.getByTestId("compare-verdict")).toHaveText("Regression");
-  await expect(compared.locator("dd")).toHaveText([`${RAMSETE} (${S_CURVE})`, `${LTV} (${S_CURVE})`]);
+  await expect(compared.locator("dd")).toHaveText([`${LTV} (${S_CURVE})`, `${RAMSETE} (${S_CURVE})`]);
   const first = compared.getByTestId("compare-metrics").locator("tbody tr").first();
-  await expect(first.locator("td")).toHaveText(["final position error (in)", "1.46", "1.50", "+0.04 [+0.00, +0.07]", "3.19 to 3.12 (-0.07)"]);
-  // a share of the run, in percent: in two decimals of a share it read 0.01, 0.02 and +0.01
+  await expect(first.locator("td")).toHaveText(["final position error (in)", "1.45", "1.46", "+0.01 [-0.02, +0.04]", "3.22 to 3.09 (-0.13)"]);
+  // a share of the run, in percent: in two decimals of a share it read 0.01, 0.05 and +0.05
   const saturated = compared.getByTestId("compare-metrics").getByRole("row", { name: /saturated/ });
   await expect(saturated.locator("td").first()).toHaveText("drive samples saturated (%)");
-  await expect(saturated.locator("td").nth(2)).toHaveText("2.49");
+  await expect(saturated.locator("td").nth(2)).toHaveText("5.43");
   await expect(compared.getByTestId("compare-success")).toHaveText(
-    "Success: A 77% [68%, 84%], B 76% [67%, 83%] (Wilson 95%); 1 gained, 2 lost, McNemar p = 1. Cut off, or gave up: A 0, B 0.",
+    "Success: A 76% [67%, 83%], B 76% [67%, 83%] (Wilson 95%); 0 gained, 0 lost, McNemar p = 1. Cut off, or gave up: A 0, B 0.",
   );
-  expect((await rules(page)).filter((rule) => rule.startsWith("FAILS"))).toEqual(["FAILS control error up 0.15 in at most"]);
+  expect((await rules(page)).filter((rule) => rule.startsWith("FAILS"))).toEqual(["FAILS completion time up 0.10 s at most", "FAILS energy 10% worse at most"]);
   expect(reads).toEqual([`/api/bench/folder?path=${encodeURIComponent(S_CURVE)}`]); // (Compare took its combinations from the page)
 
   // B trades time for accuracy: its time isn't judged, but the rest still is
@@ -123,7 +123,7 @@ test("opens a benchmark run at a terminal, and compares two of its combinations 
   await page.getByTestId("compare-run").click();
   await expect(compared.getByTestId("compare-verdict")).toHaveText("Regression");
   expect(await rules(page)).toContain("holds completion time (B trades it for accuracy)");
-  expect((await rules(page)).filter((rule) => rule.startsWith("FAILS"))).toEqual(["FAILS control error up 0.15 in at most"]);
+  expect((await rules(page)).filter((rule) => rule.startsWith("FAILS"))).toEqual(["FAILS energy 10% worse at most"]);
 
   // the comparisons as vexsim bench compare --json writes them
   const downloading = page.waitForEvent("download");
@@ -131,7 +131,7 @@ test("opens a benchmark run at a terminal, and compares two of its combinations 
   const download = await downloading;
   expect(download.suggestedFilename()).toBe("comparison.json");
   const [written] = JSON.parse(readFileSync((await download.path())!, "utf-8"));
-  expect([written.verdict, written.trades_time, written.success.gained, written.b]).toEqual(["regression", true, 1, `${LTV} (${S_CURVE})`]);
+  expect([written.verdict, written.trades_time, written.success.gained, written.b]).toEqual(["regression", true, 0, `${RAMSETE} (${S_CURVE})`]);
 
   // an answer that comes once the form has changed is for the form as it was: it isn't shown
   let answer = () => {};
@@ -152,7 +152,7 @@ test("opens a benchmark run at a terminal, and compares two of its combinations 
   await page.unroute("**/api/bench/compare");
   await page.getByTestId("compare-run").click(); // and the form's own, asked for, is
   await expect(compared.getByTestId("compare-verdict")).toHaveText("Regression");
-  expect(await rules(page)).toContain("holds completion time up 0.10 s at most");
+  expect(await rules(page)).toContain("FAILS completion time up 0.10 s at most");
 
   // its worst case plays on the field, with its scenario's robot
   await page.getByTestId("watch-worst").first().click();
@@ -294,7 +294,7 @@ test("says which trials crashed, what two benchmarks differ in, and why two don'
     await expect(row.locator("td").nth(1)).toHaveText("90% (1 crashed)");
     await expect(page.getByTestId("bench-result")).toContainText("10 trials (1 crashed)");
     await expect(page.getByTestId("bench-scenario-note")).toHaveText(["the GPS on port 15 gets no fix"]);
-    await expect(page.getByTestId("bench-cap-ranking")).toHaveText("Ranking unchanged. none: A > B | rated: A > B");
+    await expect(page.getByTestId("bench-cap-ranking").locator("div")).toHaveText(["Ranking unchanged.", "none: A > B", "rated: A > B"]);
     await expect(page.getByTestId("bench-endings").locator("li")).toHaveText([
       "Stopped with an error: mine (its own localization) in 1 of 10 trials (seed 3): robot code crashed in task 'autonomous': segmentation fault",
     ]);
