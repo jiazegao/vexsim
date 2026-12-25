@@ -216,6 +216,33 @@ describe("an FBLib routine's editor", () => {
     expect(ours).not.toEqual(lemlibs);
   });
 
+  it("draws a step dashed, as its target alone says, where its params are code: only a run knows how it goes", () => {
+    const fast = { name: "params", type: "const Params&", kind: "struct", enum: null, default: "{}", struct: "Params" } as const;
+    const api: FblibApiInfo = { ...NEWER, motions: NEWER.motions.map((m) => ({ ...m, params: [...m.params, fast] })) };
+    const coded = (kind: string, target: number[], code: Record<string, string>) => {
+      const steps = [step(kind, target, { code }), step("wait", [100])];
+      const route: RouteData = { name: "Coded", library: "fblib", start: [0, 0, 0], robot: null, field: null, functions: [], steps };
+      const drawn = drawnRoute(route, api);
+      return { drawn, first: plan(drawn, [], 12)[0], ran: plan(drawn, [], 12, [[1, 2, 3], null])[0] };
+    };
+    const NOWHERE = { pose: [0, 0, 0], path: [], known: false };
+    const params = { params: "FAST" };
+    // backwards or not, an arc or a distance goes the one way or the other
+    expect(coded("movePlannedArc", [18, 90], params).first).toMatchObject(NOWHERE);
+    expect(coded("movePlannedDistance", [24], { forwards: "BACK" }).first).toMatchObject(NOWHERE);
+    // a path, a settling or a swing ends by its target, which still drags; a run then says where
+    for (const [kind, target, code] of [["movePlanned", [0, 24], params], ["settleAt", [1, 1], { heading: "EAST" }], ["swingToPoint", [0, 24], params]] as const) {
+      const { drawn, first, ran } = coded(kind, [...target], code);
+      expect(first.known, kind).toBe(false);
+      expect(first.path.length, kind).toBeGreaterThan(1);
+      expect(ran, kind).toMatchObject({ pose: [1, 2, 3], path: [], ran: true });
+      expect(drawn.steps[0].kind, kind).not.toBe("invalid");
+    }
+    // speeds don't move where it goes, and a turn's way round isn't drawn
+    expect(coded("movePlanned", [0, 24], { maxVelocity: "SLOW", timeout: "LONG" }).first.known).toBe(true);
+    expect(coded("turnToHeading", [90], { direction: "WAY" }).first).toMatchObject({ pose: [0, 0, 90], known: true });
+  });
+
   it("drops a drag where the routine writes its motion, by its own method name", () => {
     const route: RouteData = { name: "Left", library: "fblib", start: [0, 0, 90], robot: null, field: null, functions: [], steps: [step("moveThrough", [10, 0, 20, 10])] };
     const drawn = drawnRoute(route, API);

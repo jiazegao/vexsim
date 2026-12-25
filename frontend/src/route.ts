@@ -225,6 +225,12 @@ export interface Planned {
   result?: string | null; // and how its motion ended there, in the library's word
 }
 
+/** A step as the plan draws it. `unsure`: how it goes there, or how it faces then, is written as
+ * code (a routine's), so it's drawn as its target alone says, and dashed, until a run says. */
+export interface DrawnStep extends RouteStepData {
+  unsure?: boolean;
+}
+
 /** Where each step of `route` is planned to end, and the way there: LemLib's targets for its
  * motions (a swing turns about its locked side, `track` inches across), vexsim's own motions
  * as they plan, with the `drive` model's limits, and for the team's functions, what their
@@ -245,10 +251,11 @@ export function plan(
     if (typeof entry === "number" && entry > 0 && step.options.start_velocity == null)
       step = { ...step, options: { ...step.options, start_velocity: entry } };
     const made = planStep(at, step, byName.get(step.function ?? ""), track, drive);
-    let planned: Planned = { ...made, ran: false };
+    const { unsure } = step as DrawnStep;
+    let planned: Planned = { ...made, known: made.known && !unsure, ran: false };
     const dry = own?.steps[k];
-    if (dry?.pose) planned = { ...planned, pose: dry.pose, known: true, own: true, seconds: dry.seconds ?? undefined, result: dry.result };
-    else if (!made.known && ran[k]) planned = { pose: ran[k]!, path: [], known: false, ran: true };
+    if (dry?.pose) planned = { ...planned, path: unsure ? [] : planned.path, pose: dry.pose, known: true, own: true, seconds: dry.seconds ?? undefined, result: dry.result };
+    else if (!planned.known && ran[k]) planned = { pose: ran[k]!, path: [], known: false, ran: true };
     at = planned.pose;
     return planned;
   });

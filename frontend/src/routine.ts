@@ -7,7 +7,7 @@
 // target is drawn as, and whether it moves, turns or swings.
 
 import type { FblibApiInfo, FblibMotionInfo, RouteData, RouteDriveInfo, RouteFunctionInfo, RouteStepData } from "./protocol";
-import type { Dragged, LemPose, Planned, StepValue } from "./route";
+import type { Dragged, DrawnStep, LemPose, Planned, StepValue } from "./route";
 import { dropEdit, infoOf, mergedPoints, mergesPoints, newStep, pointsOf, startsFrom } from "./route";
 import type { StepOption } from "./stepsearch";
 
@@ -62,16 +62,31 @@ const DRAWN_OPTIONS: Record<string, string> = {
   earlyExitRange: "early_exit",
 };
 
+/** Those of them that say how a motion goes, or how it ends facing. (A turn goes on the spot,
+ * whichever way round.) */
+const waysOf = (motion: FblibMotionInfo) => ["forwards", "offset", "heading", "endHeading", "smooth", "lead", ...(motion.kind === "swing" ? ["direction"] : [])];
+
+/** Whether a step says one of those in code: a field, or the params struct that has it. */
+function saysInCode(motion: FblibMotionInfo, code: Record<string, string>): boolean {
+  const ways = waysOf(motion);
+  return Object.keys(code).some((key) => {
+    const struct = motion.params.find((p) => p.name === key)?.struct;
+    return motion.fields.some((f) => (f.key === key || (struct && f.struct === struct)) && ways.includes(f.name));
+  });
+}
+
 /** A routine's step as the plan draws it: the shape of its motion, with the options the plan
  * reads (each as the step writes it, else its params struct's default); or (a motion only
- * FBLib's plan places, or one whose target is written as code) a step whose end only a run
- * knows. A call, a pause and code are as they are. */
-export function drawnStep(step: RouteStepData, api: FblibApiInfo | null | undefined): RouteStepData {
+ * FBLib's plan places, one whose target is written as code, or whether an arc or a distance is
+ * driven backwards) a step whose end only a run knows. A call, a pause and code are as they are. */
+export function drawnStep(step: RouteStepData, api: FblibApiInfo | null | undefined): DrawnStep {
   const motion = motionOf(api, step.kind);
   if (!motion) return step.kind === "code" ? { ...step, kind: "invalid" } : step;
   const kind = drawnAs(motion);
   const code = step.code ?? {};
   if (!kind || Object.keys(code).some((k) => k.startsWith("target"))) return { ...step, kind: "invalid" };
+  const unsure = saysInCode(motion, code);
+  if (unsure && (motion.shape === "arc" || motion.shape === "distance")) return { ...step, kind: "invalid" };
   const options: Record<string, number | boolean | string> = {};
   const given = (name: string, value: number | boolean | string) => {
     const as = DRAWN_OPTIONS[name];
@@ -79,7 +94,7 @@ export function drawnStep(step: RouteStepData, api: FblibApiInfo | null | undefi
   };
   for (const field of motion.fields) if (field.default !== null && !field.hidden) given(field.name, field.default);
   for (const [name, value] of Object.entries(step.options)) given(name, value);
-  return { ...step, kind, library: "fblib", options };
+  return { ...step, kind, library: "fblib", options, ...(unsure ? { unsure } : {}) };
 }
 
 /** A routine as the plan and the field draw it. */

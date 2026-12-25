@@ -8,7 +8,7 @@ import { spanRange } from "../configdoc";
 import { saveFile } from "../host";
 import { isActive, useJob } from "../jobs";
 import type { ConvertedRoute, FblibApiInfo, NotRouteFunctionInfo, RenamedInSweep, RenamedRun, RouteCheck, RouteDriveInfo, RouteEdit, RouteFile, RouteFunctionInfo, RouteParamInfo, RouteRun, RoutesExport, RouteStepData, RunConfiguration, Sweep, TextSpan, WorkspaceInfo } from "../protocol";
-import type { Dragged, LemPose, Library, Motion, Planned, Point, StepValue } from "../route";
+import type { Dragged, DrawnStep, LemPose, Library, Motion, Planned, Point, StepValue } from "../route";
 import { ahead, bearing, copiedSteps, copySteps, describe, dropEdit, enoughMs, infoOf, isOwn, LIBRARY_TITLE, motionInfo, newStep, optionDefault, plan, planAdvice, pointsOf, relativePath, settles, stepValue, tracker, withDrag } from "../route";
 import { callDropEdits, callTargets, drawnAs, drawnRoute, motionOf, motionsOf, motionTitle, newRoutineStep, pathAdvice, projectOfFile, routineDropEdit, routineKey, routineStepOptions, routineStepValue, splitKey, withCallDrag } from "../routine";
 import { GAVE_UP, lastWord, planText, runFileName, runJson, runRows, runSummary } from "../routerun";
@@ -915,7 +915,7 @@ export function RouteEditor(props: {
                               {isRoutine ? step.kind === "code" ? <code>{step.label}</code> : step.label : describe(step)}
                             </span>
                             <span className="step-end small" data-testid={`step-end-${i}`} data-pose={end?.pose?.map((v) => v.toFixed(2)).join(",") ?? ""}>
-                              {!planned[i]?.known && !planned[i]?.ran ? <span title="Nothing says where it goes: it's carried on unmoved until a run says">?</span> : null}
+                              {!planned[i]?.known && !planned[i]?.ran ? <span title={(drawn?.steps[i] as DrawnStep | undefined)?.unsure ? "How it goes, or ends facing, is written as code: it's drawn as its target alone says until a run says" : "Nothing says where it goes: it's carried on unmoved until a run says"}>?</span> : null}
                               {marks[i]?.length ? <span className="bad" title={`Its end hits ${marks[i].join(" and ")}`}>⚠</span> : null}
                               {end?.ended_s != null ? ` ${end.ended_s.toFixed(2)} s` : ""}
                               {off != null ? ` · ${off.toFixed(1)} in off` : ""}
