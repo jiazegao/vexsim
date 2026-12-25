@@ -156,7 +156,7 @@ vexsim bench examples/scenarios/s_curve.yaml --seeds 20
 ### The example files
 | Folder | Contents |
 |---|---|
-| `examples/robots/` | `full_omni_6m` (6-motor full-omni tank with tracking wheels, IMU and a distance sensor: the main example), `traction_6m` (traction wheels in the middle), `xdrive_4m`, `mecanum_4m`, `hdrive_5m`, `shaped_6m` (a body that isn't a rectangle: a round bumper and a clamp), `lemlib_example` (the robot LemLib's example program configures), `1239e_six_bar_cad` (a real team's six-bar robot as its CAD has it: four 2.75 in omni wheels, a tracking wheel, six distance sensors, a six-bar lift with a claw, and 5.5 W motors among its 11 W ones), and `1239e_six_bar_cad_match`, the same robot as it plays a match (lift motor 20 unplugged) |
+| `examples/robots/` | `full_omni_6m` (6-motor full-omni tank with tracking wheels, IMU and a distance sensor: the main example), `traction_6m` (traction wheels in the middle), `xdrive_4m`, `mecanum_4m`, `hdrive_5m`, `shaped_6m` (a body that isn't a rectangle: a round bumper and a clamp), `lemlib_example` (the robot LemLib's example program configures), `1239e_six_bar_cad` (a real team's six-bar robot as its CAD has it, with the middle pair of wheels it leaves out: six 2.75 in omni wheels, a tracking wheel, six distance sensors, a six-bar lift with a claw, and 5.5 W motors among its 11 W ones), and `1239e_six_bar_cad_match`, the same robot as it plays a match (lift motor 20 unplugged) |
 | `examples/fields/` | `v5rc_empty` (walls only), `v5rc_override` and `v5rc_override_skills` (the 2026-27 game's field as its drawings and CAD have it, head to head and as Skills starts: below) |
 | `examples/programs/` | `tour.py`: a Python program that runs every chassis motion, and numbers its stops on the field; `tank_drive.py`: tank driver control only, to drive or to follow a log |
 | `examples/inputs/` | `strafe_square.csv`: scripted controller input |
@@ -165,7 +165,7 @@ vexsim bench examples/scenarios/s_curve.yaml --seeds 20
 | `examples/scripts/` | `calibration_guide_pictures.py`: makes [the calibration guide](docs/calibration_guide.md)'s pictures, from a whole session on a simulated 1239E six-bar; `fetch_fblib.py`: gets [FBLib](docs/fblib.md) as vexsim runs it; `make_override_field.py`: writes the game's field from its drawings and CAD; `exported_motions.py`: runs vexsim's own motions, as an export has them, on many paths and robots, shoved and blocked, and says how they end; `python_motions.py`: the same for the Python chassis' motions; `plan_marks.py`: runs the marks of the plan's phases 18 to 25 again, and says which are met ([docs/benchmarking.md](docs/benchmarking.md#the-plans-marks)); `brain_factor.py`: how much slower than this PC a Brain is, by a robot's MCL logs; `mcl_particles.py`: what more MCL particles buy and what they cost ([docs/benchmarking.md](docs/benchmarking.md#cpu-budgets-for-pros-programs)) |
 | `examples/fblib/` | how [FBLib](docs/fblib.md), which is another repository, is fetched and tested here ([section 9](#another-library-fblib)) |
 | `examples/logs/` | `full_omni_routine.csv`: the calibration routine as a robot logs it, recorded in the simulator by `full_omni_6m` with its wheels' friction and its battery changed, to fit the parameters back ([section 12](#12-calibrating-to-your-robot)); `left40_simulated.1239e`: an MCL log in 1239E's format, written in the simulator by the team's 2026-27 robot running its Left 40 (that robot and its code are no longer among the examples), to play and replay ([section 7](#7-the-browser-app-vexsim-ui)) |
-| `.vexsim/` | for `vexsim ui` ([section 7](#7-the-browser-app-vexsim-ui)): `launch.yaml`, the saved runs (the examples, the six-bar program's routines among them, and two that replay MCL logs), and `sweeps.yaml`, one sweep: the six-bar program's localization against odometry alone |
+| `.vexsim/` | for `vexsim ui` ([section 7](#7-the-browser-app-vexsim-ui)): `launch.yaml`, the saved runs (the examples, the six-bar program's routines among them, and two that replay MCL logs), and `sweeps.yaml`, two sweeps: the six-bar program's localization against odometry alone, and its Skills run with 256 to 2,048 particles |
 
 ---
 
@@ -496,27 +496,28 @@ For each run and variation it prints, over the seeds:
 vexsim sweep "1239E six-bar on FBLib: RCL + MCL vs odometry"
 ```
 ```
-1239E six-bar on FBLib: RCL + MCL vs odometry: 4 runs x 2 variations x 6 seeds: 48 trials in 54 s
+1239E six-bar on FBLib: RCL + MCL vs odometry: 4 runs x 2 variations x 6 seeds: 48 trials in 68 s
 1239E six-bar on FBLib: L_5P, rcl+mcl: 6 trials
-  autonomous: 14.89 / 14.89 / 14.89 s (mean / p95 / max), all within its 15 s
-  at its end: clear of the perimeter in 6 of 6 (the nearest wall 14.62 in away at the closest)
-  the code's position: off by 0.91 in on average, 0.43 / 0.68 / 0.71 in at the end (mean / p95 / max); lost (over 6 in off at some point) in 0 of 6
+  autonomous: 14.87 / 14.87 / 14.87 s (mean / p95 / max), all within its 15 s
+  at its end: clear of the perimeter in 6 of 6 (the nearest wall 14.90 in away at the closest)
+  clear of the walls at 15 s in 6 of 6
+  the code's position: off by 0.84 in on average, 0.39 / 0.47 / 0.49 in at the end (mean / p95 / max); lost (over 6 in off at some point) in 0 of 6
     #  step                                         ended (s)  really off: mean / p95 / max    it thought    how it ended
-    1  moveDistance (34.5189, 20.4155)                   3.02  0.88 / 1.20 / 1.25 in           0.62 in       settled 6 (settled while moving 4; outside its tolerance 2; not the same step in every trial)
-    2  turnToPoint to face (23.5, 23.5), 180° off        3.80  3.0 / 6.4 / 7.3°                3.41°         timeout 6
-    3  moveToPoint (23.5, 23.5)                          4.40  4.12 / 7.56 / 8.37 in           4.03 in       timeout 6
-    4  turnToHeading 240°                                4.76  7.6 / 12.7 / 13.5°              9.32°         timeout 6
-    5  moveToPoint (47, 23)                              5.36  8.56 / 8.68 / 8.71 in           8.01 in       timeout 6
+    1  moveToPoint (35, 17)                              3.29  3.14 / 4.29 / 4.30 in           3.36 in       timeout 4, settled 2 (outside its tolerance 2; not the same step in every trial)
+    2  turnToPoint to face (23.5, 23.5), 180° off        3.80  2.1 / 3.1 / 3.1°                3.63°         timeout 6
+    3  moveToPoint (23.5, 23.5)                          4.40  2.51 / 5.16 / 5.67 in           2.42 in       timeout 6
+    4  turnToHeading 240°                                4.76  2.0 / 4.4 / 5.3°                1.59°         timeout 6
+    5  moveToPoint (47, 23)                              5.36  8.25 / 8.46 / 8.49 in           8.56 in       timeout 6
    ...
-   18  moveToPoint (47.5, -23.5)                        16.02  7.86 / 7.91 / 7.93 in           8.03 in       stalled 4, timeout 2
+   18  moveToPoint (47.5, -23.5)                        15.96  7.84 / 7.87 / 7.87 in           7.95 in       stalled 4, timeout 2
 1239E six-bar on FBLib: L_5P, odom: 6 trials
   ...
 ranked by how far the code's position was from the truth, each over 24 trials (4 runs):
    #  FBLIB_TRACKING  on average  at the end   at worst  lost (over 6 in off)
-   1  rcl+mcl            0.97 in     0.80 in    6.86 in  4 of 24
-   2  odom               7.42 in     8.09 in   15.98 in  24 of 24
+   1  rcl+mcl            1.00 in     1.21 in    9.49 in  4 of 24
+   2  odom               7.07 in     7.75 in   14.43 in  24 of 24
 ```
-Here the six-bar program's moves into a goal (step 5, to (47, 23)) time out 8.6 in from the goal's center every time: the goal is solid, and the robot stops against it, as it would on the real field. With odometry alone, FBLib's position is lost in every trial; with its MCL and wall resets, it is within an inch on average.
+Here the six-bar program's moves into a goal (step 5, to (47, 23)) time out some 8.3 in from the goal's center every time: the goal is solid, and the robot stops against it, as it would on the real field. With odometry alone, FBLib's position is lost in every trial; with its MCL and wall resets, it is within an inch on average.
 
 `result.json` has everything, `trials.csv` a row per trial and `steps.csv` a row per step of every trial. `--vary FBLIB_ANGULAR_KP=120,171.9,240` (repeatable; every combination runs) tries values without a rebuild, for code that reads its settings from the environment. `--cpu measure` times what a PROS program's code costs a Brain, for each variation beside its error, and `--cpu charge` makes it take that long ([CPU budgets](docs/benchmarking.md#cpu-budgets-for-pros-programs)).
 
@@ -1608,12 +1609,12 @@ void autonomous() {
 ---
 
 ## 13. Porting a team's code
-Team 1239E's program for its six-bar robot is here as a PROS project, [examples/pros_projects/1239e_six_bar_fblib](examples/pros_projects/1239e_six_bar_fblib/README.md): the team's own code (their `six-bar` branch of 12/7) on [FBLib](docs/fblib.md) in place of LemLib and their own MCL and RCL, as FBLib's `six-bar` branch has it, copied with no edits of its own. Its robot is the six-bar as its CAD has it ([examples/robots/1239e_six_bar_cad.yaml](examples/robots/1239e_six_bar_cad.yaml): the CAD's wheels, gearing, outline, mass and lift, the code's ports, IMU, tracking wheel and six distance sensors; [`1239e_six_bar_cad_match.yaml`](examples/robots/1239e_six_bar_cad_match.yaml) is the same robot as it plays a match, lift motor 20 unplugged, which its match runs use), and its saved runs are on the game's field:
+Team 1239E's program for its six-bar robot is here as a PROS project, [examples/pros_projects/1239e_six_bar_fblib](examples/pros_projects/1239e_six_bar_fblib/README.md): the team's own code (their `six-bar` branch of 12/7) on [FBLib](docs/fblib.md) in place of LemLib and their own MCL and RCL, as FBLib's `six-bar` branch has it, copied with no edits of its own. Its robot is the six-bar as its CAD has it ([examples/robots/1239e_six_bar_cad.yaml](examples/robots/1239e_six_bar_cad.yaml): the CAD's wheels, gearing, outline, mass and lift, the middle pair of wheels it leaves out, the code's ports, IMU, tracking wheel and six distance sensors; [`1239e_six_bar_cad_match.yaml`](examples/robots/1239e_six_bar_cad_match.yaml) is the same robot as it plays a match, lift motor 20 unplugged, which its match runs use), and its saved runs are on the game's field:
 ```
 vexsim run examples/robots/1239e_six_bar_cad_match.yaml --program examples/pros_projects/1239e_six_bar_fblib --field examples/fields/v5rc_override.yaml --start=62,6.5,0 --env FBLIB_AUTON=L_5P
 vexsim sweep "1239E six-bar on FBLib: RCL + MCL vs odometry"
 ```
-`--env FBLIB_TRACKING=odom|rcl|mcl|rcl+mcl` switches the program's localization (FBLib's odometry alone, RCL's wall resets, MCL, or both; both by default), and the sweep runs its four routines both ways from six placements each, measuring FBLib's pose against the truth: within about an inch on average with RCL and MCL, 6 to 8.5 in off with odometry alone. What step 3 below makes of a team's code, the branch has already, each line inert on the robot: a clock on `pros::micros()`, the routine picked by its name, MCL seeded from the run's seed, and switches of its own. Its README has what the program does for the simulator, each routine's run, and what the simulation found.
+`--env FBLIB_TRACKING=odom|rcl|mcl|rcl+mcl` switches the program's localization (FBLib's odometry alone, RCL's wall resets, MCL, or both; both by default), and the sweep runs its four routines both ways from six placements each, measuring FBLib's pose against the truth: within about an inch on average with RCL and MCL, 5.7 to 9.4 in off with odometry alone. What step 3 below makes of a team's code, the branch has already, each line inert on the robot: a clock on `pros::micros()`, the routine picked by its name, MCL seeded from the run's seed, and switches of its own. Its README has what the program does for the simulator, each routine's run, and what the simulation found.
 
 **The steps for any team's code:**
 1. **Take stock** of every device, library and system call, against [what's simulated](#whats-simulated).
