@@ -4,6 +4,7 @@ import type { Page } from "@playwright/test";
 import { expect, test } from "@playwright/test";
 import { NEW_URL, TOKEN } from "../playwright.config";
 import { makeHardwareSession, makeOldFblibRoute, makeTeam, removeFolder, stopJobs, type Team } from "./fixtures";
+import { dropResults, keepResult, troubledResult } from "./sweepresult";
 
 // Phase 15.5: an accessibility audit of every page (axe-core), in the light theme and the dark
 // one: nothing serious or critical (text that's hard to read, a control with no name, a role
@@ -139,6 +140,28 @@ test("the other pages", async ({ page }) => {
   await page.getByTestId("page-guide").click();
   await expect(page.getByTestId("guide-document").locator("h1").first()).toBeVisible();
   await audit(page, "Guide");
+});
+
+test("the Sweeps page: what's asked of its programs' CPU time, and a result with a trial that failed", async ({ page }) => {
+  const id = "20261201-120006-eeee";
+  keepResult(id, troubledResult("One went wrong"));
+  try {
+    await page.getByTestId("page-sweeps").click();
+    await expect(page.getByTestId("sweep-pick")).not.toHaveValue(""); // (the folder's sweeps have come)
+    await page.getByTestId("sweep-editor").getByLabel("Tour (Python)").check();
+    for (const mode of ["measure", "charge"]) {
+      await page.getByTestId("sweep-cpu").selectOption(mode);
+      await expect(page.getByTestId(mode === "charge" ? "sweep-cpu-costs" : "sweep-cpu-session")).toBeVisible();
+      await expect(page.getByTestId("sweep-cpu-note")).toBeVisible();
+      await audit(page, `Sweeps, Brain CPU: ${mode}`);
+    }
+    await page.getByTestId("result").filter({ hasText: "One went wrong" }).click();
+    for (const part of ["cpu-budget", "sweep-failed", "sweep-ranking", "sweep-end"]) await expect(page.getByTestId(part)).toBeVisible();
+    await page.locator("details.trials summary").click();
+    await audit(page, "Sweeps, a result");
+  } finally {
+    dropResults(id);
+  }
 });
 
 test("the Bench page: a benchmark run here, what it assumed and how its trials ended, and two compared", async ({ page }) => {

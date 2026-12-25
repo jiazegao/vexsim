@@ -88,9 +88,9 @@ test("keeps the six-bar program's evaluation as a sweep, and runs a sweep to wat
   await expect(result.getByRole("link", { name: "trials.csv" })).toBeVisible({ timeout: JOB });
   const row = page.getByTestId("sweep-table").locator("tbody tr");
   await expect(row).toHaveCount(1);
-  await expect(row.locator("td")).toHaveText([/^Tour \(Python\)$/, /\d/, /^\d+\.\d \/ \d+\.\d \/ \d+\.\d/, /^\d+\.\d \/ \d+\.\d \/ \d+\.\d/]);
-  // where the code thought the robot was at the end, as vexsim sweep prints it: mean / p95 / max
-  const end = /^\d+\.\d\d \/ \d+\.\d\d \/ \d+\.\d\d/;
+  await expect(row.locator("td")).toHaveText([/^Tour \(Python\)$/, /\d/, /^\d+\.\d\d \/ \d+\.\d\d \/ \d+\.\d\d/, /^\d+\.\d\d \/ \d+\.\d\d \/ \d+\.\d\d/]);
+  // where the code thought the robot was at the end, as vexsim sweep prints it: mean / p95 / max, and the trials it was lost in
+  const end = /^\d+\.\d\d \/ \d+\.\d\d \/ \d+\.\d\d; lost in [01] of 1$/;
   await expect(page.getByTestId("sweep-end").locator("tbody tr td")).toHaveText([/^Tour \(Python\)$/, end, end]);
   await expect(page.getByTestId("sweep-charts").locator(".plot")).toHaveCount(1);
   await expect(page.getByTestId("results").getByTestId("result").first()).toContainText("Tour, twice");
@@ -167,6 +167,10 @@ test("calibrates the simulated robot with a robot log, into its config", async (
 });
 
 test("analyzes a motor, a robot's drift and its odometry", async ({ page }) => {
+  // the last curves asked for were cancelled (the page left as it opened, say): it has nothing to show, so they're made
+  const { id } = await (await page.request.post("/api/jobs", { data: { kind: "motor_curves" } })).json();
+  await page.request.delete(`/api/jobs/${id}`);
+  await expect.poll(async () => (await (await page.request.get(`/api/jobs/${id}`)).json()).state).toBe("cancelled");
   await page.getByTestId("page-analyze").click();
   await expect(page.getByTestId("motor-charts").locator(".plot")).toHaveCount(3); // shown on arrival
   await page.getByTestId("cartridge").selectOption("blue");

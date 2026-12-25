@@ -129,7 +129,7 @@ def cmd_sweep(args: argparse.Namespace) -> int:
         for line in cpu.summary_lines(result.get("cpu")):
             print(line)
         folder = results.result_dir(store, done["id"])
-        print(f"wrote {folder} (result.json, trials.csv, steps.csv)")
+        print(f"wrote {folder} ({', '.join(['result.json', *result['files']])})")
     failed = sum(bool(trial["error"]) for trial in result["trials"])
     return EXIT_INVALID if failed else EXIT_OK
 

@@ -554,7 +554,7 @@ textarea {
 }
 
 .cpu-fields .field:not(.narrow-ish) {
-  flex: 0 1 260px;
+  flex: 0 1 280px;
 }
 
 .cpu-fields .field.cpu-costs {
@@ -2901,6 +2901,25 @@ fieldset.vary .form-row {
 
 .choice-list input {
   flex: none;
+}
+
+/* (a saved run's whole name, and whether it replays logs) */
+.runs-choice .choice-list label {
+  white-space: normal;
+}
+
+.runs-choice .choice-list label > span {
+  flex: none;
+}
+
+/* (how a sweep's autonomous periods went: its headings wrap, so that every column is in view) */
+table.data.sweep-periods th {
+  white-space: normal;
+  vertical-align: bottom;
+}
+
+table.data.sweep-periods td {
+  white-space: nowrap;
 }
 
 .choice-list .missing {

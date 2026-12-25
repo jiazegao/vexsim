@@ -1,17 +1,20 @@
-import { CpuBudget } from "../components/CpuBudget";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
+import { CpuBudget } from "../components/CpuBudget";
+import { CpuFields } from "../components/CpuFields";
 import { FileLink } from "../components/FileLink";
 import { JobLog, JobStatus, ProblemBox, ResultList } from "../components/JobPanel";
 import { LineChart } from "../components/LineChart";
 import { RunLogPicker } from "../components/RunLogPicker";
+import { CPU_LIMITS, NO_CPU } from "../cpu";
 import { isActive, latest, poolWorkers, useJob } from "../jobs";
+import { useOpened } from "../opened";
 import { fixed } from "../pose";
 import type { ProgramSetting, ResultAbout, RunConfiguration, RunProblem, RunRecord, StepSummary, Sweep, SweepRank, SweepResult, SweepSummary, SweepTrial, SweepVariation, SweepsFile, WorkspaceInfo } from "../protocol";
 import { when } from "../recording";
 import { logsToFollow } from "../runform";
 import type { SweepForm } from "../sweeps";
-import { countText, emptyForm, endedWell, endRows, followers, formToSweep, missingRuns, otherLog, programRuns, rankColumn, resultsText, runsWithSteps, seedsOf, spreadText, stepBelieved, stepNotes, stepOff, stepRows, sweepTable, sweepToForm, traceCharts, trialCount, trialName, valuesHint, variationsOf, waitingForLogs, waitingText } from "../sweeps";
+import { countText, cpuAsked, cpuNote, emptyForm, endedWell, endRows, failures, followers, formToSweep, lostText, missingRuns, otherLog, pickedCpu, programRuns, rankColumn, resultsText, runsWithSteps, seedsOf, spreadText, stepBelieved, stepNotes, stepOff, stepRows, sweepTable, sweepToForm, traceCharts, trialCount, trialName, valuesHint, variationsOf, waitingForLogs, waitingText, watchText } from "../sweeps";
 
 const NEW = ""; // the picker's value for a sweep not saved yet
 
@@ -19,6 +22,8 @@ const NEW = ""; // the picker's value for a sweep not saved yet
 const FILE_TITLES: Record<string, string> = {
   "trials.csv": "A row per trial: its run, variation and seed, and how it went",
   "steps.csv": "A row per step of every trial",
+  "cpu_trials.csv": "A row per task of every trial: the time its code took, as a Brain would take",
+  "cpu.json": "The Brain CPU table, and every trial's tasks in full",
   "result.json": "Everything: the summary and the ranking (what vexsim sweep --json prints), and every trial",
 };
 
@@ -50,38 +55,20 @@ export function SweepsPage(props: {
   const [picked, setPicked] = useState<string>(NEW);
   const [form, setForm] = useState<SweepForm>(emptyForm);
   const [workers, setWorkers] = useState("");
-  const [measureCpu, setMeasureCpu] = useState(false);
+  const [cpu, setCpu] = useState(NO_CPU);
+  const [limits, setLimits] = useState(CPU_LIMITS);
   const [filter, setFilter] = useState("");
   const [message, setMessage] = useState<{ text: string; bad: boolean } | null>(null);
   const [problem, setProblem] = useState<RunProblem | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [saved, setSaved] = useState<ResultAbout[]>([]);
-  const [shown, setShown] = useState<Shown | null>(null);
+  const { shown: opened, open, close, gone } = useOpened<SweepResult>("sweeps", (why) => setMessage({ text: `Couldn't open that sweep's result: ${why}`, bad: true }));
 
   const loadSaved = useCallback(() => {
     api
       .results("sweeps")
       .then(setSaved)
       .catch(() => {});
-  }, []);
-  const open = useCallback(async (id: string) => {
-    try {
-      const result = await api.result<SweepResult>("sweeps", id);
-      setShown({
-        sweep: result.sweep,
-        runs: result.sweep.runs,
-        variations: result.variations,
-        trials: result.trials,
-        step: result.trace_step_s,
-        about: result.about,
-        summary: result.summary ?? [],
-        ranking: result.ranking ?? [],
-        files: result.files,
-        cpu: result.cpu,
-      });
-    } catch (error) {
-      setMessage({ text: `Couldn't open that sweep's result: ${(error as Error).message}`, bad: true });
-    }
   }, []);
   const job = useJob((ended) => {
     loadSaved();
@@ -128,18 +115,25 @@ export function SweepsPage(props: {
   const waiting = draft ? waitingForLogs(draft, props.configurations) : [];
   const running = isActive(job.job?.state);
 
+  // the time the chosen runs' code takes on a Brain: this sweep's choice, or what a run was saved with
+  const picks = useMemo(() => pickedCpu(form.runs, props.configurations, new Set((props.workspace?.items ?? []).filter((item) => item.kind === "project").map((item) => item.path))), [form.runs, props.configurations, props.workspace]);
+  const asked = cpuAsked(cpu, limits, picks);
+  const cpuSaid = cpuNote(cpu.mode !== "", picks);
+
   // a saved result on show, else the trials of the sweep run here so far (as they come,
   // and what a cancelled or failed one got through), named as the runs it runs: the server
   // says so of a sweep that replays logs (each run once per log)
-  const live = !shown && job.job && job.job.state !== "succeeded" && job.job.items.length > 0 ? job.job : null;
+  const live = !opened && job.job && job.job.state !== "succeeded" && job.job.items.length > 0 ? job.job : null;
   const liveSweep = live ? (live.params.sweep as Sweep) : null;
   const liveRuns = live ? ((live.params.runs as string[] | undefined) ?? liveSweep?.runs ?? null) : null;
   const liveTrials = live ? (live.items as unknown as SweepTrial[]) : null; // the same until more come
   const liveVariations = useMemo(() => (liveSweep ? variationsOf(liveSweep) : []), [liveSweep]);
   const view: Shown | null = useMemo(() => {
     if (liveTrials && liveSweep && liveRuns) return { sweep: liveSweep, runs: liveRuns, variations: liveVariations, trials: liveTrials, step: 0.1, about: null, summary: [], ranking: [], files: [] };
-    return shown;
-  }, [liveTrials, liveSweep, liveRuns, liveVariations, shown]);
+    if (!opened) return null;
+    const { sweep, variations, trials, about, files, cpu, trace_step_s: step, summary = [], ranking = [] } = opened;
+    return { sweep, runs: sweep.runs, variations, trials, step, about, summary, ranking, files, cpu };
+  }, [liveTrials, liveSweep, liveRuns, liveVariations, opened]);
 
   const save = async () => {
     if (!draft) return;
@@ -171,17 +165,15 @@ export function SweepsPage(props: {
     }
   };
   const run = async () => {
-    if (!draft) return;
-    setShown(null);
-    setProblem(await job.start({ kind: "sweep", sweep: draft, cpu: measureCpu ? { mode: "measure" } : null, workers: workers ? Math.max(1, Math.floor(Number(workers))) : null }));
+    if (!draft || "error" in asked) return;
+    close();
+    setProblem(await job.start({ kind: "sweep", sweep: draft, cpu: asked.cpu, cpu_limits: asked.cpu_limits, workers: workers ? Math.max(1, Math.floor(Number(workers))) : null }));
   };
 
   // the settings the chosen runs' programs say they read, to offer as the variables to vary:
   // what each said the last time it ran, or, for one that hasn't run here, what it says when
   // the server asks it (once: one that can't be asked isn't asked again)
   const programs = useMemo(() => programRuns(form.runs, props.configurations), [form.runs, props.configurations]);
-  // (a saved run may ask to be measured itself)
-  const measuring = measureCpu || props.configurations.some((c) => form.runs.includes(c.name) && c.env?.VEXSIM_CPU === "measure");
   const [known, setKnown] = useState<ProgramSetting[]>([]);
   const refused = useRef(new Set<string>());
   useEffect(() => {
@@ -263,7 +255,7 @@ export function SweepsPage(props: {
             </div>
             <label className="field">
               <span>Description</span>
-              <input value={form.description} onChange={(e) => set({ description: e.target.value })} />
+              <input value={form.description} onChange={(e) => set({ description: e.target.value })} data-testid="sweep-description" />
             </label>
             <fieldset className="choices runs-choice">
               <legend>
@@ -366,6 +358,7 @@ export function SweepsPage(props: {
                     value={row.values}
                     onChange={(e) => set({ vary: form.vary.map((r, j) => (j === i ? { ...r, values: e.target.value } : r)) })}
                     aria-label="Values"
+                    title={'Separated by commas; a value with a comma of its own goes in quotes: "12,30"'}
                     data-testid="vary-values"
                   />
                   <button type="button" className="ghost small" onClick={() => set({ vary: form.vary.filter((_, j) => j !== i) })} aria-label="Remove">
@@ -393,7 +386,7 @@ export function SweepsPage(props: {
               </label>
               <label className="field narrow-ish">
                 <span>From seed</span>
-                <input type="number" min={0} value={form.firstSeed} onChange={(e) => set({ firstSeed: e.target.value })} />
+                <input type="number" min={0} value={form.firstSeed} onChange={(e) => set({ firstSeed: e.target.value })} data-testid="sweep-first-seed" />
               </label>
               <fieldset className="start" title="How far off its start a hand puts the robot down: standard deviations">
                 <legend>Placement error (σ)</legend>
@@ -406,6 +399,7 @@ export function SweepsPage(props: {
                       step={0.1}
                       value={form.placement[i]}
                       onChange={(e) => set({ placement: form.placement.map((v, j) => (j === i ? e.target.value : v)) as [string, string, string] })}
+                      data-testid={`sweep-placement-${axis}`}
                     />
                     {axis === "heading" ? "°" : "in"}
                   </label>
@@ -417,13 +411,34 @@ export function SweepsPage(props: {
               </label>
               <label className="field narrow-ish" title="Worker processes (default: all but one of this computer's cores, or half of them to measure Brain CPU)">
                 <span>Workers</span>
-                <input type="number" min={1} max={64} placeholder={String(poolWorkers(measuring))} value={workers} onChange={(e) => setWorkers(e.target.value)} />
+                <input type="number" min={1} max={64} placeholder={String(poolWorkers("measuring" in asked && asked.measuring))} value={workers} onChange={(e) => setWorkers(e.target.value)} data-testid="sweep-workers" />
               </label>
             </div>
-            <label className="check"><input type="checkbox" checked={measureCpu} onChange={e => setMeasureCpu(e.target.checked)} /> Measure Brain CPU for PROS runs</label>
+            {(picks.programs.length > 0 || cpu.mode !== "") && (
+              <>
+                <div className="cpu-fields">
+                  <CpuFields
+                    value={cpu}
+                    onChange={setCpu}
+                    limits={limits}
+                    onLimits={setLimits}
+                    counted={picks.measured.length + picks.charged.length > 0}
+                    runs={props.runs}
+                    items={props.workspace?.items ?? []}
+                    programs={picks.programs}
+                    testid="sweep-cpu"
+                  />
+                </div>
+                {cpuSaid && (
+                  <p className="muted small" data-testid="sweep-cpu-note">
+                    {cpuSaid}
+                  </p>
+                )}
+              </>
+            )}
             <div className="form-row actions-row">
-              <span className={`small${draft && !waiting.length ? " muted" : " bad"}`} data-testid="sweep-count">
-                {"error" in checked ? checked.error : waiting.length ? waitingText(waiting) : countText(draft!)}
+              <span className={`small${draft && !waiting.length && !("error" in asked) ? " muted" : " bad"}`} data-testid="sweep-count">
+                {"error" in checked ? checked.error : waiting.length ? waitingText(waiting) : "error" in asked ? asked.error : countText(checked.sweep)}
               </span>
               <span className="spacer" />
               {picked !== NEW &&
@@ -452,7 +467,7 @@ export function SweepsPage(props: {
                   Cancel
                 </button>
               ) : (
-                <button type="button" className="primary" disabled={!draft || missing.length > 0 || waiting.length > 0} onClick={run} data-testid="sweep-run">
+                <button type="button" className="primary" disabled={!draft || missing.length > 0 || waiting.length > 0 || "error" in asked} onClick={run} data-testid="sweep-run">
                   Run
                 </button>
               )}
@@ -471,8 +486,11 @@ export function SweepsPage(props: {
           <h2>Results</h2>
           <ResultList
             results={saved}
-            shown={shown?.about?.id ?? null}
-            onOpen={(about) => open(about.id)}
+            shown={opened?.about.id ?? null}
+            onOpen={(about) => {
+              setMessage(null);
+              open(about.id);
+            }}
             onKeep={async (about, kept) => {
               try {
                 const changed = await api.keepResult("sweeps", about.id, kept);
@@ -483,7 +501,7 @@ export function SweepsPage(props: {
             }}
             onDelete={async (about) => {
               await api.deleteResult("sweeps", about.id).catch(() => {});
-              if (shown?.about?.id === about.id) setShown(null);
+              gone(about.id);
               loadSaved();
             }}
             empty="Sweeps you run are kept here: the newest 20, and any you keep."
@@ -512,7 +530,8 @@ function SweepView(props: { shown: Shown; live: boolean; onWatch: (trial: SweepT
   const [watching, setWatching] = useState<number | null>(null);
   const varied = labels.length > 1;
   const sorted = useMemo(() => [...trials].sort((a, b) => a.index - b.index), [trials]);
-  const failed = trials.filter((t) => t.error);
+  const failed = useMemo(() => failures(trials, varied), [trials, varied]);
+  const countFailed = failed.reduce((n, reason) => n + reason.trials.length, 0);
 
   const watch = async (trial: SweepTrial) => {
     setWatching(trial.index);
@@ -565,8 +584,13 @@ function SweepView(props: { shown: Shown; live: boolean; onWatch: (trial: SweepT
                       <span className="muted">…</span>
                     ) : (
                       <>
-                        {fixed(cell.mean, 1)} / {fixed(cell.max, 1)} / {fixed(cell.final, 1)}
-                        {cell.unfinished > 0 && <span className="muted small"> ({cell.unfinished} unfinished)</span>}
+                        {fixed(cell.mean, 2)} / {fixed(cell.max, 2)} / {fixed(cell.final, 2)}
+                        {cell.unfinished > 0 && (
+                          <span className="muted small">
+                            {" "}
+                            ({cell.unfinished} unfinished{cell.failed > 0 && `, ${cell.failed} failed`})
+                          </span>
+                        )}
                       </>
                     )}
                   </td>
@@ -578,10 +602,18 @@ function SweepView(props: { shown: Shown; live: boolean; onWatch: (trial: SweepT
       </div>
       <EndTable summary={summary} runs={runs} labels={labels} />
       {failed.length > 0 && (
-        <div className="problem" role="alert">
+        <div className="problem" role="alert" data-testid="sweep-failed">
           <strong>
-            <span aria-hidden="true">⚠</span> {failed.length} trial{failed.length === 1 ? "" : "s"} failed: {failed[0].error}
+            <span aria-hidden="true">⚠</span> {countFailed} trial{countFailed === 1 ? "" : "s"} failed
           </strong>
+          <ul>
+            {failed.map(({ error, trials: names }) => (
+              <li key={error}>
+                {names.slice(0, 6).join("; ")}
+                {names.length > 6 && ` and ${names.length - 6} more`}: {error}
+              </li>
+            ))}
+          </ul>
         </div>
       )}
       {props.shown.cpu && <CpuBudget result={props.shown.cpu} />}
@@ -609,8 +641,7 @@ function SweepView(props: { shown: Shown; live: boolean; onWatch: (trial: SweepT
         <summary>
           Every trial ({trials.length}){" "}
           <span className="muted small">
-            — watch one on the field: it runs again exactly, with its seed and placement
-            {props.shown.cpu?.mode === "charge" && ", but for the CPU time these were charged"}
+            — watch one on the field: {watchText(trials, props.shown.cpu)}
           </span>
         </summary>
         <div className="table-scroll">
@@ -687,7 +718,10 @@ function Ranking(props: { sweep: Sweep; ranking: SweepRank[] }) {
             {ranking.map((r, i) => (
               <tr key={r.variation}>
                 <td className="num">{r.missed ? "–" : i + 1}</td>
-                <td className={i === 0 && !r.missed && r.mean_in !== null ? "best" : ""}>{r.variation}</td>
+                <td className={i === 0 && !r.missed && r.mean_in !== null ? "best" : ""}>
+                  {r.variation}
+                  {!!r.missed && <span className="muted small"> no result in {r.missed} trial{r.missed === 1 ? "" : "s"} others have</span>}
+                </td>
                 {r.mean_in === null ? (
                   <td colSpan={4} className="muted">
                     its code reported no position
@@ -697,9 +731,7 @@ function Ranking(props: { sweep: Sweep; ranking: SweepRank[] }) {
                     <td className={`num${i === 0 && !r.missed ? " best" : ""}`}>{fixed(r.mean_in, 2)}</td>
                     <td className="num">{fixed(r.final_in, 2)}</td>
                     <td className="num">{fixed(r.max_in, 2)}</td>
-                    <td className="num">
-                      {r.lost} of {r.estimated}
-                    </td>
+                    <td className="num">{lostText(r)}</td>
                   </>
                 )}
                 {failed && <td className="num">{r.failed}</td>}
@@ -727,7 +759,7 @@ function EndTable(props: { summary: SweepSummary[]; runs: string[]; labels: stri
   if (!rows.length) return null;
   return (
     <>
-      <p className="muted small">At the end: how far the robot code's position was from the truth (inches), mean / p95 / max over the trials, and the trials it was lost in.</p>
+      <p className="muted small">At the end: how far the robot code's position was from the truth (inches), mean / p95 / max over the trials, and the trials it was lost in (over 6 in off at some point).</p>
       <div className="table-scroll">
         <table className="data sweep-table" data-testid="sweep-end">
           <thead>
@@ -799,7 +831,7 @@ function RoutineSteps(props: { sweep: Sweep; runs: string[]; labels: string[]; s
         )}
       </div>
       <div className="table-scroll">
-        <table className="data" data-testid="sweep-periods">
+        <table className="data sweep-periods" data-testid="sweep-periods">
           <thead>
             <tr>
               {varied && <th>{rankColumn(sweep)}</th>}
@@ -825,7 +857,7 @@ function RoutineSteps(props: { sweep: Sweep; runs: string[]; labels: string[]; s
                   <td className="num">{g.awp_checked ? g.awp_perimeter_clear + " of " + g.awp_checked : "–"}</td>
                   <td className="num">{g.line_checked ? g.line_crossed + " of " + g.line_checked : "–"}</td>
                   <td className="num">{g.toggle_contact ?? "–"} / {g.loader_contact ?? "–"}</td>
-                  <td className="num">{g.estimated ? `${g.lost} of ${g.estimated}` : "–"}</td>
+                  <td className="num">{g.estimated ? lostText(g) : "–"}</td>
                 </tr>
               ),
             )}

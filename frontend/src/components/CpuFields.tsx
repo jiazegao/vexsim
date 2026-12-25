@@ -15,6 +15,7 @@ export function CpuFields(props: {
   programs?: readonly string[] | null; // whose costs can be charged (a program's are no other's); null: any
   limits?: CpuLimitsForm;
   onLimits?: (limits: CpuLimitsForm) => void;
+  counted?: boolean; // some run's time is counted though nothing is asked here (a saved run asks it): the limits hold
   testid?: string;
 }) {
   const { value, onChange, limits, onLimits } = props;
@@ -98,7 +99,7 @@ export function CpuFields(props: {
           />
         </label>
       )}
-      {value.mode !== "" && limits && onLimits && (
+      {(value.mode !== "" || props.counted) && limits && onLimits && (
         <>
           <Limit label="CPU budget (%)" title="The most of a Brain's time a setting may use to count as within budget (--cpu-budget)" value={limits.budget} usual={CPU_LIMITS.budget} onChange={(budget) => onLimits({ ...limits, budget })} testid={`${id}-budget`} />
           <Limit

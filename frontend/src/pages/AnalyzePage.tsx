@@ -129,7 +129,8 @@ export function AnalyzePage(props: {
 }
 
 /** A tool's job: the one it starts, or once the server's `jobs` are known, the last of its
- * kind the server still keeps (after a reload), unless one was started first. `onPicked` hears
+ * kind the server still keeps (after a reload; one that was cancelled has nothing to show),
+ * unless one was started first. `onPicked` hears
  * that one. `picked`: null until the tool has looked, then whether it found one. */
 function useToolJob(kind: string, jobs: JobInfo[] | null, onPicked?: (job: JobInfo) => void) {
   const job = useJob();
@@ -140,7 +141,7 @@ function useToolJob(kind: string, jobs: JobInfo[] | null, onPicked?: (job: JobIn
   const started = job.job !== null;
   useEffect(() => {
     if (jobs === null || picked !== null) return;
-    const last = started ? null : latest(jobs, kind);
+    const last = started ? null : latest(jobs.filter((j) => j.state !== "cancelled"), kind);
     if (last) {
       follow(last.id);
       heard.current?.(last);

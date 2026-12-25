@@ -1220,7 +1220,7 @@ def test_a_charged_trial_that_runs_again_is_charged_again(tmp_path, in_cache):
 
 
 def test_a_sweep_measures_the_runs_that_ask_for_it_and_can_charge_all(
-    tmp_path, in_cache, monkeypatch
+    tmp_path, in_cache, monkeypatch, capsys
 ):
     """The app's check box for it is a run's own, and is saved with it. Any trial's profile is a
     recording to charge others with."""
@@ -1253,7 +1253,10 @@ def test_a_sweep_measures_the_runs_that_ask_for_it_and_can_charge_all(
 
     said, folder = sweep("It")
     assert said["mode"] == "measure"
+    files = "(result.json, trials.csv, steps.csv, cpu_trials.csv, cpu.json)"
+    assert f"wrote {folder} {files}" in capsys.readouterr().out  # every file there is
     assert sweep("Other")[0] is None
+    assert "(result.json, trials.csv, steps.csv)" in capsys.readouterr().out
     (trial,) = json.loads((folder / "cpu.json").read_text(encoding="utf-8"))["trials"]
     recorded = tmp_path / "recorded.json"
     recorded.write_text(json.dumps(trial["profile"]), encoding="utf-8")

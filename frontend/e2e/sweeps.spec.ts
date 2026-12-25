@@ -4,6 +4,7 @@ import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import { expect, test } from "@playwright/test";
 import { RUNS, TOKEN } from "../playwright.config";
+import { dropResults, keepResult, oldResult, RUN, troubledResult } from "./sweepresult";
 
 // Phase 27.7: sweeps over replays, a sweep's files, scenarios in the app. A sweep replays a real
 // robot's logs (here two copies of the example MCL log) through a saved run that follows
@@ -183,6 +184,150 @@ test("keeps a sweep's logs with it", async ({ page }) => {
   await sweeps.getByRole("button", { name: "Delete", exact: true }).click();
   await sweeps.getByRole("button", { name: "Delete E2E: the second log" }).click();
   await expect(sweeps.getByText("Deleted from .vexsim/sweeps.yaml.")).toBeVisible();
+});
+
+test("writes every key a sweep has, as its boxes have it, and runs what's typed", async ({ page }) => {
+  await newSweep(page);
+  const sweeps = page.getByTestId("sweeps-page");
+  await sweeps.getByTestId("sweep-name").fill("E2E: every key");
+  await sweeps.getByTestId("sweep-description").fill("Two starts: near and far");
+  await sweeps.getByTestId("sweep-editor").getByLabel(REPLAY).check();
+  await sweeps.getByTestId("sweep-logs").getByLabel("first.1239e", { exact: true }).check();
+  await sweeps.getByTestId("vary-add").click();
+  await sweeps.getByTestId("vary-key").fill("START");
+  await sweeps.getByTestId("vary-values").fill('"12,30", 5, off'); // a value with a comma of its own
+  await sweeps.getByTestId("sweep-seeds").fill("2");
+  await sweeps.getByTestId("sweep-first-seed").fill("7");
+  for (const [axis, sd] of Object.entries({ x: "0.25", y: "0.75", heading: "2" })) await sweeps.getByTestId(`sweep-placement-${axis}`).fill(sd);
+  await sweeps.getByTestId("sweep-seconds").fill("12.5");
+  await expect(sweeps.getByTestId("sweep-count")).toHaveText("1 run × 1 log × 3 variations × 2 seeds = 6 trials");
+  await sweeps.getByTestId("sweep-save").click();
+  await expect(sweeps.getByText("Saved in .vexsim/sweeps.yaml.")).toBeVisible();
+  expect(readFileSync(SWEEPS, "utf-8")).toContain(
+    `  - name: 'E2E: every key'
+    description: 'Two starts: near and far'
+    runs:
+      - ${REPLAY}
+    follow:
+      - ${HERE}/logs/first.1239e
+    vary:
+      START: ['12,30', '5', 'off']
+    seeds: 2
+    first_seed: 7
+    placement_sd: [0.25, 0.75, 2]
+    max_seconds: 12.5
+`,
+  );
+
+  // read back, it's the same sweep: nothing to save, and Run sends it as it's saved
+  await page.reload();
+  await page.getByTestId("page-sweeps").click();
+  await sweeps.getByTestId("sweep-pick").selectOption("E2E: every key");
+  await expect(sweeps.getByTestId("vary-values")).toHaveValue('"12,30", 5, off');
+  await expect(sweeps.getByTestId("sweep-count")).toHaveText("1 run × 1 log × 3 variations × 2 seeds = 6 trials");
+  await expect(sweeps.getByTestId("sweep-save")).toBeDisabled();
+  await sweeps.getByTestId("sweep-workers").fill("1");
+  const [asked] = await Promise.all([page.waitForRequest((r) => r.method() === "POST" && r.url().endsWith("/api/jobs")), sweeps.getByTestId("sweep-run").click()]);
+  expect(asked.postDataJSON()).toMatchObject({ workers: 1, cpu: null, sweep: { vary: { START: ["12,30", "5", "off"] }, seeds: 2, first_seed: 7, placement_sd: [0.25, 0.75, 2] } });
+  await sweeps.getByTestId("job-cancel").click();
+  await expect(sweeps.getByTestId("sweep-run")).toBeEnabled();
+});
+
+test("shows the last result asked for, whichever answers first, and none that's gone", async ({ page }) => {
+  test.setTimeout(JOB);
+  const [older, newer] = ["20261201-120000-aaaa", "20261201-120001-bbbb"];
+  keepResult(older, oldResult("The older sweep"));
+  keepResult(newer, oldResult("The newer sweep"));
+  try {
+    // the older one's answer is held back until it's let go
+    let letGo = () => {};
+    await page.route(`**/api/results/sweeps/${older}`, async (route) => {
+      if (route.request().method() !== "GET") return route.continue();
+      const answer = await route.fetch();
+      await new Promise<void>((resolve) => (letGo = resolve));
+      await route.fulfill({ response: answer });
+    });
+    const answered = async (act: () => Promise<void> | void) => {
+      const response = page.waitForResponse((r) => r.request().method() === "GET" && r.url().endsWith(older));
+      await act();
+      await (await response).finished();
+    };
+    const asking = () => page.waitForRequest((r) => r.method() === "GET" && r.url().endsWith(older));
+    await newSweep(page);
+    const sweeps = page.getByTestId("sweeps-page");
+    const result = (title: string) => sweeps.getByTestId("result").filter({ hasText: title });
+    const shown = sweeps.getByTestId("sweep-result").getByRole("heading", { level: 2 });
+
+    // two opened quickly
+    await Promise.all([asking(), result("The older sweep").click()]);
+    await result("The newer sweep").click();
+    await expect(shown).toHaveText("The newer sweep");
+    await answered(() => letGo());
+    await expect(result("The newer sweep")).toHaveAttribute("aria-pressed", "true");
+    await expect(shown).toHaveText("The newer sweep");
+
+    // a sweep started while one is on its way: its trials are what's shown
+    await Promise.all([asking(), result("The older sweep").click()]);
+    await sweeps.getByTestId("sweep-name").fill("E2E: started meanwhile");
+    await sweeps.getByTestId("sweep-editor").getByLabel("Tour (Python)").check();
+    await sweeps.getByTestId("sweep-seeds").fill("400");
+    await sweeps.getByTestId("sweep-workers").fill("1");
+    await sweeps.getByTestId("sweep-run").click();
+    await answered(() => letGo());
+    await expect(sweeps.getByTestId("sweep-result").locator(".result-head")).toContainText(/running: \d+ of 400 trials done/, { timeout: JOB / 2 });
+    await expect(shown).toHaveText("E2E: started meanwhile");
+    await sweeps.getByTestId("job-cancel").click();
+    await expect(sweeps.getByTestId("sweep-run")).toBeEnabled();
+
+    // one deleted while it's on its way
+    await result("The newer sweep").click();
+    await expect(shown).toHaveText("The newer sweep");
+    await Promise.all([asking(), result("The older sweep").click()]);
+    const row = sweeps.getByTestId("results").locator("li").filter({ hasText: "The older sweep" });
+    await row.getByTitle("Delete this result").click();
+    await row.getByRole("button", { name: "Delete", exact: true }).click();
+    await expect(result("The older sweep")).toHaveCount(0);
+    await answered(() => letGo());
+    await expect(result("The newer sweep")).toHaveAttribute("aria-pressed", "true");
+    await expect(shown).toHaveText("The newer sweep");
+  } finally {
+    dropResults(older, newer);
+  }
+});
+
+test("says how often the code was lost where it was counted, and why each trial failed", async ({ page }) => {
+  const ids = ["20261201-120002-aaaa", "20261201-120003-bbbb", "20261201-120004-cccc"];
+  keepResult(ids[0], oldResult("Saved long ago"));
+  keepResult(ids[1], troubledResult("One went wrong"));
+  const uncounted = JSON.parse(JSON.stringify(troubledResult("Not counted"))) as ReturnType<typeof troubledResult>;
+  for (const row of [...uncounted.summary!, ...uncounted.ranking!, ...uncounted.trials]) delete (row as { lost?: unknown }).lost;
+  keepResult(ids[2], uncounted);
+  try {
+    await page.getByTestId("page-sweeps").click();
+    const sweeps = page.getByTestId("sweeps-page");
+    const result = sweeps.getByTestId("sweep-result");
+    const open = (title: string) => sweeps.getByTestId("result").filter({ hasText: title }).click();
+    // from before losses were counted: its trials, and not a word of losses
+    await open("Saved long ago");
+    await expect(sweeps.getByTestId("sweep-table").locator("tbody tr td")).toHaveText([RUN, "4.0", "0.50 / 1.00 / 1.00", "1.50 / 3.00 / 3.00"]);
+    await expect(result).not.toContainText(/lost/i);
+
+    await open("One went wrong");
+    await expect(sweeps.getByTestId("sweep-end").locator("tbody tr td")).toHaveText([RUN, "1.00 / 1.50 / 1.50; lost in 0 of 2", "2.50 / 2.50 / 2.50; lost in 1 of 1"]);
+    await expect(sweeps.getByTestId("sweep-table").locator("tbody tr td").nth(3)).toHaveText("1.25 / 8.00 / 2.50 (1 unfinished, 1 failed)");
+    const ranked = sweeps.getByTestId("sweep-ranking").locator("tbody tr");
+    await expect(ranked.nth(0).locator("td")).toHaveText(["1", "plain", "0.50", "1.00", "1.50", "0 of 2", "0"]);
+    await expect(ranked.nth(1).locator("td")).toHaveText(["–", "spicy no result in 1 trial others have", "1.25", "2.50", "8.00", "1 of 1", "1"]);
+    await expect(sweeps.getByTestId("sweep-failed")).toContainText("1 trial failed");
+    await expect(sweeps.getByTestId("sweep-failed").locator("li")).toHaveText(["Tour (Python), spicy, seed 1: the program stopped: tour.py, line 12: division by zero"]);
+
+    // one that has the rest and not that (no version of vexsim left one so)
+    await open("Not counted");
+    await expect(sweeps.getByTestId("sweep-end").locator("tbody tr td").nth(1)).toHaveText("1.00 / 1.50 / 1.50; lost: not counted");
+    await expect(ranked.nth(0).locator("td").nth(5)).toHaveText("not counted");
+  } finally {
+    dropResults(...ids);
+  }
 });
 
 test("makes a scenario from a robot, a field and a task, changes it in its YAML editor, and benches it", async ({ page }) => {
