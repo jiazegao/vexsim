@@ -298,6 +298,22 @@ class Robot:
         self.qdot[:3] = 0.0
         self.settled = None
 
+    def shove(self, by: Iterable[float]) -> np.ndarray:
+        """Something moves the robot ``by`` (field frame, m) at once, as far as what's in the way
+        lets it. It keeps its heading and its speed, so nothing on board feels it. Returns how
+        far it went."""
+        start, by = self.cg_position.copy(), np.asarray(by, dtype=float)
+        if self.walls is None:
+            self.cg_position = start + by
+            return by
+        touching = any(c.hit == "wall" for c in self.wall_contacts)
+        contacts = self.walls.shove(self, by)
+        if contacts:
+            self.wall_contacts = list({c.hit: c for c in contacts}.values())  # each one's last
+            self.contact_names.update(c.hit for c in contacts)
+            self.wall_hits += not touching and any(c.hit == "wall" for c in contacts)
+        return self.cg_position - start
+
     @property
     def body_velocity(self) -> tuple[float, float, float]:
         """(forward m/s, left m/s, yaw rad/s) of the footprint center, in the body frame."""

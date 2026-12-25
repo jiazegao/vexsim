@@ -185,7 +185,7 @@ export function FieldDesignPanel(props: {
           {pushes ? (
             <>
               <p className="muted small" data-testid="pushes-summary">
-                Other robots shoving yours: {describePushes(pushes)}, each moving it sideways at once, to its left or right. Nothing on board feels them but the sensors.
+                Other robots shoving yours: {describePushes(pushes)}, each moving it sideways at once, to its left or right, unless something in the way stops it. Nothing on board feels them but the sensors.
               </p>
               <Row label="Count" title="How many shoves in a run: 1 to 100">
                 <Num label="Pushes count" value={pushes.count} act={act} onSet={(v) => numberEdits("pushes.count", "The pushes' count", RULES.count, pushes.count, v)} testid="pushes-count" />

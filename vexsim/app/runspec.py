@@ -569,7 +569,7 @@ def start_blocked(
 ) -> list[str]:
     """What the robot would start on top of: solid field elements its footprint overlaps
     (each name once, of an element of several parts), and the walls if it sticks out past
-    them. The physics can't untangle that well."""
+    them. The run moves it off them (physics/arena.py)."""
     import math
 
     from vexsim.physics.arena import Arena

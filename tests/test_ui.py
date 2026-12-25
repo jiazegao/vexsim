@@ -109,7 +109,9 @@ def test_check_warns_when_the_robot_starts_on_an_obstacle(practice, capsys):
     assert start_warnings((0, 9, 0)) == []  # half its 15 in width + the barrier's 1.5: touching
     robot, field = str(ROOT / ROBOT), str(practice)
     assert main(["run", robot, "--field", field, "--headless", "--seconds", "0.05"]) == 0
-    assert "warning: the robot starts on top of barrier" in capsys.readouterr().out
+    said = capsys.readouterr().out
+    assert "warning: the robot starts on top of barrier" in said
+    assert "The robot was on top of barrier: it's been moved" in said
 
 
 # --- saved runs ---------------------------------------------------------------------------

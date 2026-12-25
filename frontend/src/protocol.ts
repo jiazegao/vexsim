@@ -1316,7 +1316,7 @@ export interface AutonomousLine {
   color?: string | null;
 }
 
-/** Other robots shoving yours (phase 25.10): `count` times, at random moments between `after_s` and `after_s + within_s` into the run, it moves `distance_in` sideways, to its left or right, at once, and keeps going: nothing on board feels it but the sensors. */
+/** Other robots shoving yours (phase 25.10): `count` times, at random moments between `after_s` and `after_s + within_s` into the run, it moves `distance_in` sideways, to its left or right, at once, and keeps going: nothing on board feels it but the sensors. Walls, obstacles and pinned pieces stop it on its way. */
 export interface PushesConfig {
   count: number;
   distance_in?: number;

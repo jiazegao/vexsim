@@ -16,7 +16,7 @@ from __future__ import annotations
 import math
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from functools import cached_property
+from functools import cached_property, lru_cache
 
 import numpy as np
 
@@ -85,6 +85,41 @@ class Polygon:
 
     def mapped(self, scale: float, offset: Sequence[float]) -> Polygon:
         return Polygon(tuple(_map(p, scale, offset) for p in self.points))
+
+    def convex_parts(self) -> tuple[tuple[Point, ...], ...]:
+        """Convex polygons that make it up, side by side, each one's points counter-clockwise."""
+        return _convex_parts(self.points)
+
+
+@lru_cache(maxsize=64)
+def _convex_parts(points: tuple[Point, ...]) -> tuple[tuple[Point, ...], ...]:
+    """The longest run of corners that makes a convex polygon with nothing else of the outline
+    in it is cut off, until nothing's left. (A run grows by a triangle at a time, each one that
+    could be cut off by itself: an ear.)"""
+    least = 1e-12 * max(abs(v) for p in points for v in p) ** 2
+    parts, left = [], list(points)
+    while len(left) > 2:
+        best: list[Point] = []
+        for i in range(len(left)):
+            turned = left[i:] + left[:i]
+            k = 2
+            while k < len(left):
+                a, b, c = turned[0], turned[k - 1], turned[k]
+                if _orient(a, b, c) <= least or _orient(turned[k - 2], b, c) < -least:
+                    break
+                if _orient(c, a, turned[1]) < -least or any(
+                    min(_orient(a, b, q), _orient(b, c, q), _orient(c, a, q)) >= -least
+                    for q in turned[k + 1 :]
+                ):
+                    break
+                k += 1
+            if k > max(2, len(best)):
+                best, rest = turned[:k], [*turned[k - 1 :], turned[0]]
+        if not best:
+            break  # what's left has no area
+        parts.append(tuple(best))
+        left = rest
+    return tuple(parts)
 
 
 Part = Circle | Polygon

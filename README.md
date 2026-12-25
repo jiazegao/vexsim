@@ -398,7 +398,7 @@ elements:
 | `reflectivity` | obstacles: how strongly it returns a distance sensor's light, against a wall's (default 1): the object size it reads |
 | `present`, `changes` | obstacles: whether it's on the field at the start (default true), and whether the robot code may take it away or put it back with `vexsim::set_element(name, present)` (default false: it stays, whatever the code says). The code changes every obstacle of that name at once, so an object of several parts (a cup and the pin standing in it) is changed whole: its parts share a name, every one `changes`, and they all start alike (`present`). No obstacle that stays may have that name too. |
 
-Beside `elements`, a field can have `pushes: {count, distance_in, after_s, within_s}`: other robots shoving yours, `count` times at random moments between `after_s` (3) and `after_s + within_s` (12) seconds into the run, each moving it `distance_in` (4) sideways at once, which nothing on board feels but the sensors ([docs/models.md](docs/models.md#sensors-vexsimdevices)).
+Beside `elements`, a field can have `pushes: {count, distance_in, after_s, within_s}`: other robots shoving yours, `count` times at random moments between `after_s` (3) and `after_s + within_s` (12) seconds into the run, each moving it `distance_in` (4) sideways at once, or as far as what's in the way lets it, which nothing on board feels but the sensors ([docs/models.md](docs/models.md#game-elements-vexsimphysicsarenapy)).
 
 **Competition layout.** [Override 2026–27](examples/fields/override_2026-27.yaml) adds mid-wall Toggles, finite tape segments and bounded placement offsets to the match geometry. Try `vexsim bench examples/scenarios/override_field_drive.yaml --seeds 40`.
 
@@ -412,7 +412,7 @@ Validation: elements must be inside the walls; a polygon's corners must go once 
 ```
 vexsim run ROBOT.yaml [--program FILE.py | --program PROS_PROJECT] [options]
 ```
-Without `--program`, you drive the robot from the keyboard or a gamepad. To start runs from the browser instead, see [`vexsim ui`](#7-the-browser-app-vexsim-ui). If the robot would start on top of a solid field element, or partly outside the walls, `vexsim run` warns.
+Without `--program`, you drive the robot from the keyboard or a gamepad. To start runs from the browser instead, see [`vexsim ui`](#7-the-browser-app-vexsim-ui). If the robot would start on top of a solid field element, or partly outside the walls, `vexsim run` warns. The run then sets it down beside the element, and its console says how far it was moved.
 
 | Option | Meaning |
 |---|---|
