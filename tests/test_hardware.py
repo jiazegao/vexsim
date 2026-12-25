@@ -104,9 +104,10 @@ def test_seeded_phases_do_not_share_a_clock():
 RATED = (10, 11, 12)  # the example robot's IMU and rotation sensors
 
 
-def rated(rate=None, at_ms=0, ms=80, noise=None, **overrides):
-    """Each of ``RATED``'s readings over ``ms``, the code calling ``set_data_rate(rate)`` on each
-    at ``at_ms``: when they were taken, and what it had after each ms, with when it got that."""
+def rated(rates=None, ms=80, noise=None, **overrides):
+    """Each of ``RATED``'s readings over ``ms``, the code calling ``set_data_rate`` on each as
+    ``rates`` has it, by the ms: when they were taken, and what it had after each ms, with when
+    it got that."""
     config = load_robot(EXAMPLE_ROBOT).model_copy(update={"overrides": overrides})
     world = World(seed=3)
     robot = world.add_system(Robot(config))
@@ -124,8 +125,8 @@ def rated(rate=None, at_ms=0, ms=80, noise=None, **overrides):
         device.measure = measure
     for k in range(ms):
         for port in RATED:
-            if k == at_ms and rate is not None:
-                suite.device(port).set_data_rate(rate)
+            if k in (rates or {}):
+                suite.device(port).set_data_rate(rates[k])
         world.run_for(0.001)
         for port in RATED:
             had[port].append((suite.device(port).published_at_us, suite.device(port).value))
@@ -139,7 +140,7 @@ APART = {"sensor.imu.phase": "random", "sensor.rotation.phase": "random"}
 def test_a_data_rate_a_sensor_already_has_changes_nothing(phases):
     """PROS's default is 10 ms. Asked for, it put every sensor in step, and made each reading
     10 ms old when the code got it, not 5."""
-    assert rated(10, at_ms=23, **phases) == rated(**phases)
+    assert rated({23: 10}, **phases) == rated(**phases)
 
 
 def test_a_data_rate_keeps_each_sensors_own_clock():
@@ -147,22 +148,33 @@ def test_a_data_rate_keeps_each_sensors_own_clock():
     phases = {port: taken[0] for port, taken in before.items()}
     assert len(set(phases.values())) > 1
     for rate, period in ((3, 5), (18, 15), (20, 20)):  # in steps of 5 ms, 5 at least
-        taken, had = rated(rate, at_ms=33, ms=200, **APART)
+        taken, had = rated({33: rate}, ms=200, **APART)
         for port, phase in phases.items():
-            last = max(t for t in before[port] if t < 33)
             assert [t for t in taken[port] if t < 33] == [t for t in before[port] if t < 33]
             after = [t for t in taken[port] if t >= 33]
-            assert set(np.diff(after)) == {period}  # on from its last reading...
-            assert (after[0] - last) % period == 0 and after[0] - 33 <= period
+            assert set(np.diff(after)) == {period}  # at whole periods from its first reading...
+            assert (after[0] - phase) % period == 0 and after[0] - 33 < period
             # ...and the code gets them when it did: every 10 ms, 5 ms after the sensor's own
             got = {us // 1000 for us, _ in had[port][40:] if us}
             assert {t % 10 for t in got} == {(phase + 5) % 10}
             assert min(np.diff(sorted(got))) == (10 if period < 20 else 20)
 
 
+def test_a_sensor_given_its_old_rate_back_reads_when_it_did():
+    """Back at 10 ms on the other 5 ms step, each reading reached the code 5 ms later for good."""
+    steady, had = rated(ms=200, **APART)
+    for rate in (5, 20):
+        for back in range(100, 110):
+            taken, got = rated({33: rate, back: 10}, ms=200, **APART)
+            for port in RATED:
+                assert taken[port][-9:] == steady[port][-9:]
+                arrived = [[us for us, _ in reads[port][120:]] for reads in (got, had)]
+                assert arrived[0] == arrived[1]
+
+
 def test_a_reading_is_no_older_than_its_rate_and_latency_make_it():
     for rate, most in ((5, 14), (10, 14), (20, 24)):
-        taken, had = rated(rate, ms=100)
+        taken, had = rated({0: rate}, ms=100)
         for port in RATED:
             arrivals = sorted({us // 1000 for us, _ in had[port] if us is not None})
             oldest = 0
@@ -175,7 +187,7 @@ def test_a_reading_is_no_older_than_its_rate_and_latency_make_it():
 def test_a_speed_is_over_the_time_between_its_readings():
     """The first reading after a change of rate can be longer after the last than the new rate."""
     steady = rated(noise="ideal", ms=300)[1][11]
-    changed = rated(5, at_ms=207, noise="ideal", ms=300)[1][11]
+    changed = rated({207: 5}, noise="ideal", ms=300)[1][11]
     for ms in range(200, 300):
         a, b = steady[ms][1].velocity_cdeg_s, changed[ms][1].velocity_cdeg_s
         assert b == pytest.approx(a, rel=0.05)

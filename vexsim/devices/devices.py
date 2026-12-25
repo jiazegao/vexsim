@@ -60,11 +60,14 @@ class Device:
         self._event = None
 
     def attach(self, world, offset_ms: float) -> None:
-        from vexsim.physics.world import PRIORITY_SENSOR
-
         self._world = world
         self._first_us = world.clock.us + round(offset_ms * 1000)
-        self._event = world.every(
+        self._sample_every_period(offset_ms)
+
+    def _sample_every_period(self, offset_ms: float) -> None:
+        from vexsim.physics.world import PRIORITY_SENSOR
+
+        self._event = self._world.every(
             self.period_ms,
             lambda w: self.sample(w.clock.us),
             offset_ms=offset_ms,
@@ -73,9 +76,10 @@ class Device:
         )
 
     def set_data_rate(self, ms: int) -> None:
-        """How often the sensor takes a reading, as PROS sets it. It goes on from its last one,
-        by its own clock. The code gets a copy every 10 ms, when it got them before, so a rate
-        under 10 ms gives it no more readings, nor newer ones than ``latency_ms`` allows."""
+        """How often the sensor takes a reading, as PROS sets it: by its own clock still, a
+        whole number of the new periods from its first, so that the rate it had gives it back the
+        times it had. The code gets a copy every 10 ms, when it got them before, so a rate under
+        10 ms gives it no more readings, nor newer ones than ``latency_ms`` allows."""
         period = max(RATE_STEP_MS, int(ms) // RATE_STEP_MS * RATE_STEP_MS)
         if period == self.period_ms:
             return
@@ -86,12 +90,11 @@ class Device:
             return
         if self._copied_at_us is None:
             self._copied_at_us = (self._first_us + self._latency_us) % COPY_US
-        now, last, step = self._world.clock.us, self._sampled_us, period * 1000
-        next_us = self._first_us
-        if last is not None:
-            next_us = last + max(1, math.ceil((now - last) / step)) * step
+        now, step = self._world.clock.us, period * 1000
+        after = now if self._sampled_us is None else max(now, self._sampled_us + 1)
+        next_us = self._first_us + max(0, math.ceil((after - self._first_us) / step)) * step
         self._event.cancel()
-        self.attach(self._world, (next_us - now) / 1000)
+        self._sample_every_period((next_us - now) / 1000)
 
     def sample(self, now_us: int) -> None:
         if self._sampled_us is not None:
