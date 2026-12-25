@@ -487,7 +487,7 @@ test("says how well a fitted drive model is known, under a quick fit's and a ses
     drive: {
       kS: 1.21, kV: 0.112, kA: 0.021, kT: 0.9, kP: 0.05, max_velocity: 55, max_accel: 120, max_lateral_accel: 60, top_speed: 63.6, samples: 1548, r2: 0.99812, turned: true,
       section: "drive: {kS: 1.21, kV: 0.112, kA: 0.021, kT: 0.9}",
-      ...(n ? {} : { velocity_rmse: 0.4123, standard_errors: { kS: 0.0312, kV: 0.000612 }, cpp: ".maxLateralAccel = 60.0f, .driveModel = {.kS = 1.21f}," }),
+      ...(n ? {} : { velocity_rmse: 0.4123, standard_errors: { kS: 0.0312, kV: 0.000612 }, cpp: ".maxLateralAccel = 60.0f, .driveModel = {.kS = 1.21f},", cpp_note: "its maxLateralAccel is the config's, not measured on the robot" }),
     },
   }));
   await page.getByTestId("page-calibrate").click();
@@ -499,7 +499,7 @@ test("says how well a fitted drive model is known, under a quick fit's and a ses
   await expect(model).toContainText("1548 samples, R² 0.998");
   await expect(model.getByTestId("drive-section")).toHaveText("drive: {kS: 1.21, kV: 0.112, kA: 0.021, kT: 0.9}");
   // and for a project on FBLib, what its ChassisConfig takes
-  await expect(model).toContainText("put this in its ChassisConfig after any stallTimeoutMs, in place of its own:");
+  await expect(model).toContainText("put this in its ChassisConfig after any stallTimeoutMs, in place of its own (its maxLateralAccel is the config's, not measured on the robot):");
   await expect(model.getByTestId("drive-cpp")).toHaveText(".maxLateralAccel = 60.0f, .driveModel = {.kS = 1.21f},");
   await part.getByTestId("result").filter({ hasText: "without them" }).click(); // (one fitted before they were kept)
   await expect(model.getByTestId("drive-diagnostics")).toHaveText("Held-out one-step velocity RMSE unavailable. Coefficient standard errors unavailable.");
@@ -512,6 +512,7 @@ test("says how well a fitted drive model is known, under a quick fit's and a ses
   const report = page.getByTestId("session-report");
   await expect(report.locator(".drive-fit")).toContainText("Held-out one-step velocity RMSE 0.412 in/s. Standard errors kS 0.031, kV 0.0006");
   await expect(report.getByTestId("session-drive-section")).toHaveText("drive: {kS: 1.2, kV: 0.11, kA: 0.02}");
+  await expect(report.locator(".drive-fit")).toContainText("in its ChassisConfig after any stallTimeoutMs, in place of its own:"); // (all of it the robot's)
   await expect(report.getByTestId("session-drive-cpp")).toHaveText(".maxLateralAccel = 12.9f, .driveModel = {.kS = 1.2f},");
   await expect(report.locator("details.step tbody tr")).toHaveText("battery.internal_resistance_ohm0.10.16±0.008written; voltage vs current");
   // a plan without the stop comparison's lane says it's left out, as its plan.txt does

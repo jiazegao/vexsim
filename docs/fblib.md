@@ -59,7 +59,7 @@ What a LemLib route of vexsim's or a Python controller does, FBLib has a call fo
 
 **The planned ones are vexsim's.** FBLib has vexsim's planner and its regulator, and a test there holds them to vexsim's numbers, so a planned motion drives what the maker draws: within 0.07 in of FBLib's own dry run, in a row of eight.
 
-**The robot's numbers.** The planned motions need `ChassisConfig`'s `driveModel`, how the drive answers voltage, and every motion that curves goes by its `maxLateralAccel`. `vexsim calibrate ROBOT.yaml` prints both in C++ from the robot's config, and with a log after it, fitted to the real robot:
+**The robot's numbers.** The planned motions need `ChassisConfig`'s `driveModel`, how the drive answers voltage, and every motion that curves goes by its `maxLateralAccel`. `vexsim calibrate ROBOT.yaml` prints both in C++ from the robot's config: the limit from its wheels' sideways grip (or its own `max_lateral_accel`), the model by driving it. With a log after it they're the real robot's, and what the log can't tell it says is the config's:
 
 ```
 For a project on FBLib, in its ChassisConfig after any stallTimeoutMs, in place of its own:

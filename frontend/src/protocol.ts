@@ -2503,6 +2503,7 @@ export interface FittedDrive {
   arc_accel?: number | null;
   section: string;
   cpp?: string | null;
+  cpp_note?: string | null;
 }
 
 /** A calibration's result (`GET /api/results/calibrations/{id}`). */
@@ -2655,6 +2656,7 @@ export interface SessionReport {
   drive: string | null;
   drive_section: string | null;
   drive_cpp?: string | null;
+  drive_cpp_note?: string | null;
   changes: SessionChange[];
   warnings: string[];
   plots: SessionPlot[];

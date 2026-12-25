@@ -121,15 +121,16 @@ def _session_field(session, robot_path: str, given: str | None):
     return None
 
 
-def _print_drive(config, found, what: str) -> None:
-    """A drive model fitted to a log, as the robot's routes and an FBLib project take it."""
-    from vexsim.calibration.feedforward import drive_section
+def _print_drive(config, found, told, what: str) -> None:
+    """A drive model fitted to a log, as the robot's routes and an FBLib project take it.
+    ``config``: the robot as the log has it, and ``told``: the names of the values it told."""
+    from vexsim.calibration.feedforward import cpp_note, drive_section
 
     print(f"Drive model {what}: {found.describe()}")
     print(f"For the robot's routes, add to them:\n  {drive_section(found)}")
     _print_cpp(config, found)
-    if not found.turned:
-        print("  (its kT is the config's: the log doesn't turn the robot)")
+    if note := cpp_note(config, found, told):
+        print(f"  ({note})")
 
 
 def _print_cpp(config, found) -> None:
@@ -150,7 +151,7 @@ def _drive_of_config(args: argparse.Namespace, config) -> int:
             return EXIT_INVALID
     try:
         found = characterize(config)
-    except ValueError as exc:  # (a drive with no left and right sides)
+    except ValueError as exc:  # (a drive with no left and right sides, or too weak to move it)
         print(f"error: {exc}")
         return EXIT_INVALID
     print(f"Drive model of the robot as its config has it, with no log: {found.describe()}")
@@ -217,7 +218,7 @@ def _calibrate_session(args: argparse.Namespace, config) -> int:
         print(f"\nThe held-out run ({held.run}) {verdict} within the sensors' noise.")
     if result.drive is not None:
         print()
-        _print_drive(config, result.drive, "for vexsim's own motions")
+        _print_drive(result.config, result.drive, result.told, "for vexsim's own motions")
     print(f"\nwrote {report} (and changes.yaml, with the plots)")
     if not writes:
         print("Nothing to write: the logs agree with the robot config as it is.")
@@ -240,7 +241,7 @@ def _calibrate_session(args: argparse.Namespace, config) -> int:
 def cmd_calibrate(args: argparse.Namespace) -> int:
     from pathlib import Path
 
-    from vexsim.calibration.fit import UNITS, compare, fit, worker_count
+    from vexsim.calibration.fit import UNITS, UNSURE, compare, fit, with_values, worker_count
     from vexsim.calibration.log import RobotLog
 
     config = _load_config(args.robot)
@@ -283,6 +284,7 @@ def cmd_calibrate(args: argparse.Namespace) -> int:
         for group, value in rms.items():
             print(f"  {group} ({UNITS[group]}): {value:.3g}")
         overrides: dict[str, float] = {}
+        told: dict[str, float] = {}
     else:
         names = [n.strip() for n in args.fit.split(",") if n.strip()] if args.fit else None
         try:
@@ -302,7 +304,7 @@ def cmd_calibrate(args: argparse.Namespace) -> int:
         print(f"\n{'parameter':<{width}}  {'before':>9}  {'after':>9}  uncertainty")
         for name in result.parameters:
             spread = result.uncertainty[name]
-            note = f"+/-{spread * 100:.2g}%" if spread < 0.5 else "poorly determined by this log"
+            note = f"+/-{spread * 100:.2g}%" if spread < UNSURE else "poorly determined by this log"
             print(
                 f"{name:<{width}}  {result.before[name]:>9.4g}  {result.after[name]:>9.4g}  {note}"
             )
@@ -313,17 +315,18 @@ def cmd_calibrate(args: argparse.Namespace) -> int:
         print(f"\nRMS difference, simulated vs. logged ({result.replays} replays):")
         for group, value in result.rms_after.items():
             print(f"  {group} ({UNITS[group]}): {result.rms_before[group]:.3g} -> {value:.3g}")
-        overrides = result.overrides
+        overrides, told = result.overrides, result.told
         print("\nAdd to the robot config:\noverrides:")
         for name, value in overrides.items():
             print(f"  {name}: {value:g}")
 
     from vexsim.calibration.feedforward import drive_section, fit_log
 
-    drive = fit_log(config, log)  # for vexsim's own motions, on the real robot
+    known = with_values(config, told)  # the robot as the log has it
+    drive = fit_log(known, log)  # for vexsim's own motions, on the real robot
     if drive is not None:
         print()
-        _print_drive(config, drive, "for vexsim's own motions (arcs, smooth paths)")
+        _print_drive(known, drive, told, "for vexsim's own motions (arcs, smooth paths)")
     if args.out:
         out = Path(args.out)
         out.mkdir(parents=True, exist_ok=True)

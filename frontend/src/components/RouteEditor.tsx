@@ -1880,7 +1880,7 @@ function RoutineHead(props: {
           <summary className="small">Drive model for FBLib's planned motions: vexsim's, from the robot</summary>
           <p className="muted small">How hard the robot may go round a bend, which each motion that curves slows down for, and how its drive answers voltage, which movePlanned and the motions like it plan with. They go in the project's ChassisConfig after any stallTimeoutMs, in place of its own:</p>
           <Snippet text={props.check.drive_cpp} testid="routine-drive-cpp" copyTestid="copy-routine-drive" />
-          <p className="muted small">vexsim works them out by driving the robot's config; for the real robot, fit them to its log on the Calibrate page.</p>
+          <p className="muted small">vexsim works them out from the robot's config: the bend limit from its wheels' sideways grip (or its own max_lateral_accel), the rest by driving it. A log of the real robot gives its own, on the Calibrate page.</p>
         </details>
       )}
     </section>

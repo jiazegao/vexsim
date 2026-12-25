@@ -786,7 +786,7 @@ def write_session_report(
     when = when or datetime.date.today().isoformat()
     report = Path(folder) / "report"
     path, writes = write_report(config, found, report, when=when)
-    data = report_data(config, found, writes, when, robot_file, digest(config_text))
+    data = report_data(found, writes, when, robot_file, digest(config_text))
     data["plots"] = [
         {"title": title, "file": name}
         for name, title in REPORT_PLOTS.items()
@@ -796,11 +796,9 @@ def write_session_report(
     return path, writes
 
 
-def report_data(
-    config: RobotConfig, found, writes, when: str, robot_file: str, config_digest: str
-) -> dict:
-    """A session's fit to ``config`` as the page shows it (``SessionReport``)."""
-    from vexsim.calibration.feedforward import drive_cpp, drive_section
+def report_data(found, writes, when: str, robot_file: str, config_digest: str) -> dict:
+    """A session's fit as the page shows it (``SessionReport``)."""
+    from vexsim.calibration.feedforward import cpp_note, drive_cpp, drive_section
     from vexsim.calibration.fit import UNITS
     from vexsim.calibration.report import why_not
 
@@ -865,7 +863,10 @@ def report_data(
         },
         "drive": None if found.drive is None else found.drive.describe(),
         "drive_section": None if found.drive is None else drive_section(found.drive),
-        "drive_cpp": None if found.drive is None else drive_cpp(config, found.drive),
+        "drive_cpp": None if found.drive is None else drive_cpp(found.config, found.drive),
+        "drive_cpp_note": None
+        if found.drive is None
+        else cpp_note(found.config, found.drive, found.told),
         "changes": [
             {
                 "location": w.location,

@@ -818,9 +818,9 @@ def test_the_report_says_what_was_found_and_why_some_isnt_written():
     text = report_text(CONFIG, calibration, writes, {}, when="2026-11-01")
     assert f"    {feedforward.drive_section(calibration.drive)}\n" in text
     cpp = feedforward.drive_cpp(CONFIG, calibration.drive)
-    assert (
-        f"`ChassisConfig` after any `stallTimeoutMs`, in place of its own:\n\n    {cpp}\n" in text
-    )
+    said = "`ChassisConfig` after any `stallTimeoutMs`, in place of its own"
+    limit = "its maxLateralAccel is the config's, not measured on the robot"  # (it gives one)
+    assert f"{said} ({limit}):\n\n    {cpp}\n" in text
     assert [w for w in writes if isinstance(w, Write)]
 
 

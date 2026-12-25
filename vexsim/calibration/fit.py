@@ -73,6 +73,7 @@ MASS = "body.mass_kg"  # which a scale tells, and no fit works out
 STEP_IN = 0.05  # and their finite-difference step
 # How far from what its config says a fit looks for them: inches, and for the other two a factor
 BODY_IN, BODY_FACTOR = 2.0, 2.0
+UNSURE = 0.5  # of itself: a value a log tells no nearer than this, it hardly tells
 GROUPS = ("motor velocity", "motor current", "tracking wheels", "heading rate")
 UNITS = {
     "motor velocity": "rpm",
@@ -404,6 +405,12 @@ class FitResult:
         """Every fitted value, ready for a robot config's ``overrides`` (or, with its body's
         numbers, for ``with_values``)."""
         return {**self.after, **self.direct}
+
+    @property
+    def told(self) -> dict[str, float]:
+        """Those of ``overrides`` that the log tells: not the ones it hardly does (``UNSURE``)."""
+        spread = self.uncertainty
+        return {k: v for k, v in self.overrides.items() if spread.get(k, 0.0) < UNSURE}
 
 
 def _simulate_job(args: tuple[RobotConfig, RobotLog, dict[str, float], int, bool]) -> RobotLog:

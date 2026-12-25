@@ -89,8 +89,8 @@ def calibrate(params: dict, report: Report) -> dict:
     ``max_iterations`` and ``workers``."""
     from vexsim.app import results
     from vexsim.app.analyze import robot_config
-    from vexsim.calibration.feedforward import drive_cpp, drive_section, fit_log
-    from vexsim.calibration.fit import UNITS, compare, fit, worker_count
+    from vexsim.calibration.feedforward import cpp_note, drive_cpp, drive_section, fit_log
+    from vexsim.calibration.fit import UNITS, compare, fit, with_values, worker_count
     from vexsim.calibration.log import RobotLog
 
     config = robot_config(params)
@@ -107,6 +107,7 @@ def calibrate(params: dict, report: Report) -> dict:
         before = after = None
         table, direct, rms = [], [], []
         overrides: dict[str, float] = {}
+        told: dict[str, float] = {}  # those of them that the log pins down
         if params.get("compare_only"):
             values, after = compare(config, log)
             rms = [
@@ -141,12 +142,13 @@ def calibrate(params: dict, report: Report) -> dict:
                 {"group": g, "unit": UNITS[g], "before": fitted.rms_before[g], "after": v}
                 for g, v in fitted.rms_after.items()
             ]
-            overrides = fitted.overrides
+            overrides, told = fitted.overrides, fitted.told
             replays = fitted.replays
         if overrides:
             text = "overrides:\n" + "".join(f"  {k}: {v:g}\n" for k, v in overrides.items())
             (folder / "overrides.yaml").write_text(text, encoding="utf-8")
-        drive = fit_log(config, log)  # for vexsim's own motions, on the real robot
+        known = with_values(config, told)  # the robot as the log has it
+        drive = fit_log(known, log)  # for vexsim's own motions, on the real robot
         if drive is not None:
             (folder / "drive.yaml").write_text(drive_section(drive) + "\n", encoding="utf-8")
         after.write(folder / "simulated.csv")
@@ -176,7 +178,8 @@ def calibrate(params: dict, report: Report) -> dict:
                 else {
                     **dataclasses.asdict(drive),
                     "section": drive_section(drive),
-                    "cpp": drive_cpp(config, drive),
+                    "cpp": drive_cpp(known, drive),
+                    "cpp_note": cpp_note(known, drive, told),
                 },
                 "panels": _panels(config, log, before, after),
                 "files": sorted(p.name for p in folder.iterdir() if p.suffix in (".csv", ".yaml")),
