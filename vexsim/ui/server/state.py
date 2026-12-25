@@ -416,7 +416,7 @@ class UIServer:
             for path, read in _cpu_files(request.cpu):
                 if path:
                     ws.path(path, run_file=read)
-            request.cpu.resolved(ws.root).request()  # fails early on files it can't use
+            request.cpu.request(ws.root)  # fails early on files it can't use
         if kind == "bench":
             from vexsim.bench.runner import check_grid
 

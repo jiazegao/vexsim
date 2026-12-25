@@ -538,6 +538,25 @@ test("measures its robot code's CPU time, or charges it, and holds each setting 
   await page.getByTestId("bench-run").click();
   await expect(command).toHaveText(`${asked} --controllers "FBLib as it is" --cpu charge --cpu-costs ${SET}/cpu.json --cpu-factor 30 --cpu-budget 40 --cpu-epsilon 0.2 --cpu-control-ms 3 --no-worst`, { timeout: JOB });
   await expect(budget.locator("h3")).toHaveText("Brain CPU · recorded • uncalibrated estimate (PLAN.md)");
+  // (the one task those costs have isn't the program's: what its tasks cost isn't known)
+  await expect(budget).toContainText("no recorded cost for ");
+  await expect(budget).toContainText("No setting with every seed's result, every task's cost and a known control response met both limits");
+
+  // another program's: said before it's built; and refused, or gone, without what the last one said
+  writeWorkspaceFile(`${SET}/theirs.json`, JSON.stringify({ ...costs, made_from: { ...costs.made_from, program: "somebody_else" } }, null, 1));
+  await page.getByRole("button", { name: "Refresh" }).click();
+  await page.getByTestId("bench-cpu-costs").selectOption(`${SET}/theirs.json`);
+  await expect(page.getByTestId("bench-cpu-theirs")).toHaveText("These are somebody_else's: no other program can be charged with them.");
+  await page.getByTestId("bench-run").click();
+  const bench = page.getByTestId("bench-page");
+  await expect(bench).toContainText("theirs.json was recorded from somebody_else", { timeout: JOB });
+  rmSync(resolve(WORKSPACE, SET, "theirs.json"));
+  await page.getByRole("button", { name: "Refresh" }).click();
+  await expect(page.getByTestId("bench-cpu-costs").locator("option:checked")).toHaveText(`${SET}/theirs.json (not found)`);
+  await page.getByTestId("bench-run").click();
+  await expect(bench).toContainText(`CPU costs not found: ${SET}/theirs.json`);
+  await expect(bench).not.toContainText("was recorded from somebody_else");
+  problems = problems.filter((problem) => !problem.includes("status of 422")); // (refused, as the browser notes it)
 
   // and none of it for controllers in Python alone
   await controllers.getByLabel("FBLib as it is").uncheck();

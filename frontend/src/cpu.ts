@@ -51,12 +51,22 @@ export function costsToCharge(runs: readonly RunRecord[], items: readonly Worksp
   };
 }
 
-/** Why the costs picked are no use to `programs` (what runs now), as far as the page can tell:
- * they're a recorded run's of another. Null for a file's, which the server reads. */
-export function othersCosts(costs: string, runs: readonly RunRecord[], programs: readonly string[] | null): string | null {
-  const theirs = runs.find((run) => costs === `${RUNS_DIR}${run.id}/cpu.json`)?.spec.program;
-  if (!theirs || !programs?.length || programs.includes(theirs)) return null;
-  return `These are ${theirs.split("/").at(-1)}'s: no other program can be charged with them.`;
+/** Why the costs picked are likely no use to `programs` (what runs now): they're another's, as a
+ * recorded run or a file of them says. Only the build tells for sure, and the server has it once
+ * it's made: the same build in a folder of another name can be charged with them. */
+export function othersCosts(costs: string, runs: readonly RunRecord[], items: readonly WorkspaceItem[], programs: readonly string[] | null): string | null {
+  const run = runs.find((run) => costs === `${RUNS_DIR}${run.id}/cpu.json`)?.spec.program;
+  const file = items.find((item) => item.kind === "cpucosts" && item.path === costs);
+  const theirs = run ? named(run) : /^CPU costs of (.+)$/.exec(file?.detail ?? "")?.[1];
+  if (!theirs || !programs?.length || (run ? programs.includes(run) : programs.map(named).includes(theirs))) return null;
+  return `These are ${theirs}'s: no other program can be charged with them.`;
+}
+
+const named = (program: string) => program.split("/").at(-1) ?? program;
+
+/** Whether the costs picked are still there: a recorded run's, or a file's. */
+export function costsThere(costs: string, runs: readonly RunRecord[], items: readonly WorkspaceItem[]): boolean {
+  return runs.some((run) => run.cpu_costs && costs === `${RUNS_DIR}${run.id}/cpu.json`) || items.some((item) => item.path === costs);
 }
 
 /** What a benchmark's or a sweep's settings are held to, text as typed: a share of a Brain (%),
@@ -117,7 +127,8 @@ export function brainText(front: CpuFront): string {
 /** What a setting is picked for, or why it isn't compared. */
 export function picks(point: CpuPoint, front: CpuFront): string {
   if (point.complete === false) return `not compared: ${point.trials} of its ${point.asked} seeds gave a result`;
-  const found = [point.front && "Pareto front", point.cheapest_near_best && "cheapest near best", inBudget(point, front)];
+  const uncosted = !!point.uncosted?.length && `no recorded cost for ${point.uncosted.join(", ")}, so in no budget`;
+  const found = [point.front && "Pareto front", point.cheapest_near_best && "cheapest near best", inBudget(point, front), uncosted];
   return found.filter(Boolean).join(" · ") || "–";
 }
 

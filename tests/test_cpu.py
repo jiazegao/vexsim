@@ -1124,6 +1124,25 @@ def test_a_setting_that_lost_seeds_isnt_compared():
     CpuFront(source="test", points=points, advice="", **limits)  # (as the page takes them)
 
 
+def test_a_setting_whose_costs_lack_a_tasks_says_so():
+    """Its task took no time, so it's in no budget: the table gave a control response and seeds'
+    results that were there as the reason."""
+
+    def trial(setting, **more):
+        profile = profiled(10)
+        profile["tasks"].append({**profile["tasks"][0], "name": "moveToPose", **more})
+        return dict(run="A", setting=setting, seed=0, error_in=1.0, profile=profile)
+
+    whole, lacks = cpu.frontier([trial("whole"), trial("lacks", missing_cost=True)])
+    assert (whole["uncosted"], whole["within_budget"]) == ([], True)
+    assert (lacks["uncosted"], lacks["within_budget"]) == (["moveToPose"], False)
+    limits = dict(budget=60, epsilon=0.1, control_ms=2)
+    said = cpu.summary_lines(dict(source="test", points=[lacks], **limits))
+    assert said[1].endswith("no recorded cost for moveToPose, so in no budget")
+    assert "every task's cost" in said[2]
+    CpuFront(source="test", points=[whole, lacks], advice="", **limits)  # (as the page has them)
+
+
 def test_results_kept_from_before_still_open():
     """A run and a benchmark the app kept before the range, the names and the marks came."""
     task = dict(id=1, name="control", priority=8, approximate=False, slices=2, period_ms=10.0,

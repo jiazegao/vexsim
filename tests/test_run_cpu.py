@@ -265,6 +265,21 @@ def test_a_sweeps_trials_run_again_as_they_ran_charged_or_measured(
         assert sum(line == ADVICE for line in lines) == 1
 
 
+def test_costs_that_are_gone_are_named_as_they_were_picked(measured):
+    """Bench and Sweeps gave this computer's whole path to them, where a run gave their name."""
+    workspace, _, _ = measured
+    gone = {"mode": "charge", "costs": "gone.json"}
+    sweep = {"name": "It", "runs": ["Plain"], "seeds": 1}
+    with serving(workspace) as client:
+        for job in (
+            {"kind": "bench", "scenario": "any.yaml", "cpu": gone},
+            {"kind": "sweep", "sweep": sweep, "cpu": gone},
+        ):
+            refused = client.post("/api/jobs", json=job)
+            assert refused.status_code == 422, refused.text
+            assert refused.json()["error"] == "CPU costs not found: gone.json"
+
+
 @pytest.mark.parametrize("elsewhere", [False, True])
 def test_a_charged_sweep_run_at_a_terminal_is_watched_in_the_app(
     measured, in_cache, tmp_path, monkeypatch, elsewhere

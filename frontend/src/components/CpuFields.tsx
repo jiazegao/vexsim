@@ -1,5 +1,5 @@
 import type { CpuForm, CpuLimitsForm } from "../cpu";
-import { CPU_LIMITS, costsToCharge, othersCosts } from "../cpu";
+import { CPU_LIMITS, costsThere, costsToCharge, othersCosts } from "../cpu";
 import type { RunRecord, WorkspaceItem } from "../protocol";
 import { runFileLabel } from "../runfiles";
 
@@ -25,7 +25,7 @@ export function CpuFields(props: {
   const listed = [...costs.runs, ...costs.files].some((found) => found.path === value.costs);
   const sessions = props.items.filter((item) => item.kind === "calsession");
   const timed = value.mode === "measure" && value.session !== "";
-  const theirs = value.mode === "charge" ? othersCosts(value.costs, props.runs, props.programs ?? null) : null;
+  const theirs = value.mode === "charge" ? othersCosts(value.costs, props.runs, props.items, props.programs ?? null) : null;
   return (
     <>
       <label
@@ -44,7 +44,7 @@ export function CpuFields(props: {
           <span>Costs to charge</span>
           <select value={value.costs} onChange={(e) => set({ costs: e.target.value })} data-testid={`${id}-costs`}>
             <option value="">{costs.runs.length + costs.files.length ? "Pick a measured run…" : "None yet: measure a run first"}</option>
-            {value.costs && !listed && <option value={value.costs}>{runFileLabel(value.costs)}</option>}
+            {value.costs && !listed && <option value={value.costs}>{`${runFileLabel(value.costs)}${costsThere(value.costs, props.runs, props.items) ? "" : " (not found)"}`}</option>}
             {costs.runs.length > 0 && (
               <optgroup label="Measured runs">
                 {costs.runs.map((found) => (

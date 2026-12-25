@@ -40,7 +40,7 @@ function CpuTable({ result }: { result: CpuFront }) {
         ))}</tbody>
       </table>
       {!result.points.some(p => p.best_in_budget) && (
-        <p>No setting with every seed's result and a known control response met both limits{ranged ? ` at ${fixed(result.factor, 0)}×` : ""}.</p>
+        <p>No setting with every seed's result, every task's cost and a known control response met both limits{ranged ? ` at ${fixed(result.factor, 0)}×` : ""}.</p>
       )}
     </>
   );

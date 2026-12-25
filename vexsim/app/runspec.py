@@ -105,15 +105,17 @@ class Cpu(BaseModel):
         costs = _absolute(followed(self.costs), base) if self.costs else None
         return self.model_copy(update={"costs": costs, "session": _absolute(self.session, base)})
 
-    def request(self) -> dict:
-        """What a robot host is asked for (``vexsim.bridge.cpu.request``), its files read.
-        Raises RunError for one that isn't there, or can't be used."""
+    def request(self, base: str | os.PathLike[str] | None) -> dict:
+        """What a robot host is asked for (``vexsim.bridge.cpu.request``), its files read from
+        ``base``. Raises RunError, naming a file as it's named here, for one that isn't there or
+        can't be used."""
         from vexsim.bridge.cpu import request
 
-        if self.costs and not Path(self.costs).is_file():
+        there = self.resolved(base)
+        if there.costs and not Path(there.costs).is_file():
             raise RunError(f"CPU costs not found: {self.costs}")
         try:
-            return request(**self.model_dump())
+            return request(**there.model_dump())
         except (ValueError, OSError) as exc:
             raise RunError(str(exc)) from None
 
@@ -496,7 +498,9 @@ def check(
     if spec.sd and Path(spec.sd).exists() and not Path(spec.sd).is_dir():
         raise RunError(f"the SD card is a folder, and {named.sd} is a file")
     if spec.cpu is not None:
-        prepared.cpu = _cpu_request(prepared, named)
+        if prepared.project is None:
+            raise RunError("CPU profiling requires a PROS program")
+        prepared.cpu = named.cpu.request(base)
     for where in start_blocked(robot.config, field_config, spec.start):
         message = (
             "the robot starts partly outside the walls; move its start in"
@@ -511,17 +515,6 @@ def _warm(config: RobotConfig, temperature_c: float) -> RobotConfig:
     """The robot with every motor, whichever its size, at this temperature as the run starts."""
     heat = dict.fromkeys(("thermal.initial_c", "thermal_5_5w.initial_c"), temperature_c)
     return config.model_copy(update={"overrides": {**config.overrides, **heat}})
-
-
-def _cpu_request(prepared: Prepared, named: RunSpec) -> dict:
-    """What the run's robot host is asked for: its tasks timed, or charged with a recording's
-    costs."""
-    asked = prepared.spec.cpu
-    if prepared.project is None:
-        raise RunError("CPU profiling requires a PROS program")
-    if asked.costs and not Path(asked.costs).is_file():  # (named as the run names it)
-        raise RunError(f"CPU costs not found: {named.cpu.costs}")
-    return asked.request()
 
 
 def _check_routine(

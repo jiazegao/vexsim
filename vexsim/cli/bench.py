@@ -53,7 +53,7 @@ def cmd_bench(args: argparse.Namespace) -> int:
             progress=progress,
             log=lambda line: print(f"  {line}", flush=True),
             isolate=True,
-            cpu=timed and timed.resolved(Path.cwd()).request(),
+            cpu=timed and timed.request(Path.cwd()),
         )
     except ConfigError as exc:  # its robot or its field, or how it varies the field
         same = Path(exc.source) == Path(args.scenario).resolve()

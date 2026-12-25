@@ -709,7 +709,9 @@ def _point(run, setting, rows, seeds, budget, control_ms):
         cheapest_near_best=False,
     )
     profiles = [r["profile"] for r in rows]
-    charged = not any(t.get("missing_cost") for p in profiles for t in p["tasks"])
+    # tasks the costs charged have nothing for: they took no time, so it's in no budget
+    uncosted = sorted({t["name"] for p in profiles for t in p["tasks"] if t.get("missing_cost")})
+    point["uncosted"] = uncosted
     periodic = [t for p in profiles for t in p["tasks"] if t["period_ms"]]
     mcl = [t for t in periodic if "mcl" in t["name"].lower()]
     for end, (total, brain, response) in ENDS.items():
@@ -740,7 +742,7 @@ def _point(run, setting, rows, seeds, budget, control_ms):
                 f"control{end}_ms": worst,
                 f"brain{end}_ms": cost,
                 f"within_budget{end}": complete
-                and charged
+                and not uncosted
                 and used <= budget
                 and worst is not None
                 and worst < control_ms,
@@ -798,6 +800,8 @@ def _way_lines(result):
             if p[key]
         ]
         flags += filter(None, [in_budget(p, result)])
+        if p.get("uncosted"):
+            flags.append(f"no recorded cost for {', '.join(p['uncosted'])}, so in no budget")
         if not p["complete"]:
             flags = [f"not compared: {p['trials']} of its {p['asked']} seeds gave a result"]
         if not p["trials"]:
@@ -812,8 +816,8 @@ def _way_lines(result):
         )
     if not any(p["best_in_budget"] for p in result["points"]):
         lines.append(
-            "  No setting with every seed's result and a known control response met both limits"
-            + (f" at {result['factor']:g}×." if ranged else ".")
+            "  No setting with every seed's result, every task's cost and a known control response "
+            "met both limits" + (f" at {result['factor']:g}×." if ranged else ".")
         )
     return lines
 

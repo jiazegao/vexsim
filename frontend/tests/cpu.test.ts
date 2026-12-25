@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { brainText, CPU_LIMITS, costsToCharge, cpuForm, cpuOf, inBudget, limitsOf, NO_CPU, othersCosts, picks, range, responseText, timesText } from "../src/cpu";
+import { brainText, CPU_LIMITS, costsThere, costsToCharge, cpuForm, cpuOf, inBudget, limitsOf, NO_CPU, othersCosts, picks, range, responseText, timesText } from "../src/cpu";
 import { poolWorkers } from "../src/jobs";
 import type { Cpu, CpuFront, CpuPoint, CpuProfile, RunRecord, WorkspaceItem } from "../src/protocol";
 
@@ -43,8 +43,10 @@ describe("what a form asks of its programs' CPU time", () => {
     expect(mine.files).toEqual([{ path: "logs/cpu.json", label: "logs/cpu.json (CPU costs of a)" }]);
     // costs picked, then another program's runs in place of theirs: said to be no use to it
     const picked = ".vexsim/runs/3/cpu.json";
-    expect(othersCosts(picked, runs, ["pros/b"])).toBe("These are a's: no other program can be charged with them.");
-    expect([othersCosts(picked, runs, ["pros/b", "pros/a"]), othersCosts(picked, runs, []), othersCosts(picked, runs, null), othersCosts("logs/cpu.json", runs, ["pros/b"])]).toEqual([null, null, null, null]);
+    expect(othersCosts(picked, runs, items, ["pros/b"])).toBe("These are a's: no other program can be charged with them.");
+    expect(othersCosts("logs/cpu.json", runs, items, ["pros/b"])).toBe("These are a's: no other program can be charged with them.");
+    expect([othersCosts(picked, runs, items, ["pros/b", "pros/a"]), othersCosts(picked, runs, items, []), othersCosts(picked, runs, items, null), othersCosts("logs/cpu.json", runs, items, ["team/a"])]).toEqual([null, null, null, null]);
+    expect([picked, "logs/cpu.json", ".vexsim/runs/1/cpu.json", "logs/gone.json"].map((costs) => costsThere(costs, runs, items))).toEqual([true, true, false, false]);
     const any = costsToCharge(runs, items, null); // (a benchmark's or a sweep's: each named with its program)
     expect(any.runs.map((c) => c.label.replace(/ \(.*\)/, ""))).toEqual(["Run 3 · a", "Run 2 · b"]);
   });
@@ -81,6 +83,7 @@ describe("Brain CPU's numbers", () => {
     expect(brainText(front({ band: undefined, factor: undefined }))).toBe("");
     expect(picks(point(), front())).toBe("Pareto front · best in budget at 15× and 25×");
     expect(picks(point({ front: false, best_in_budget: false, best_in_budget_low: false }), front())).toBe("–");
+    expect(picks(point({ best_in_budget: false, best_in_budget_low: false, uncosted: ["MCL", "moveToPose"] }), front())).toBe("Pareto front · no recorded cost for MCL, moveToPose, so in no budget");
     expect(picks(point({ complete: false, trials: 3 }), front())).toBe("not compared: 3 of its 5 seeds gave a result");
   });
 

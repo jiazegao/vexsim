@@ -476,7 +476,7 @@ def run_sweep(params: dict, report: Report) -> dict:
     root = Path(params["root"])
     asked = Cpu.model_validate(params["cpu"]) if params.get("cpu") else None
     try:
-        request = None if asked is None else asked.resolved(root).request()
+        request = None if asked is None else asked.request(root)
     except RunError as exc:
         raise SweepError(exc.message) from None
     sweep = Sweep.model_validate(params["sweep"])

@@ -1944,6 +1944,7 @@ export interface CpuPoint {
   trials: number;
   asked?: number;
   complete?: boolean;
+  uncosted?: string[];
   front: boolean;
   cheapest_near_best: boolean;
   best_in_budget: boolean;

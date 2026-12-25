@@ -321,6 +321,7 @@ class CpuPoint(_Message):
     trials: int  # those that gave a result
     asked: int = 0  # of these many seeds; fewer: it isn't compared with the others
     complete: bool = True  # (results kept before these were counted have neither)
+    uncosted: list[str] = []  # its tasks that the costs charged have nothing for: in no budget
     front: bool
     cheapest_near_best: bool
     best_in_budget: bool
