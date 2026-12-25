@@ -396,14 +396,15 @@ MotionResult Motions::follow(const Trajectory& plan, int timeout, bool settling,
 				restBy = ms + params.timeoutMs + turnMs;
 			}
 			// A sideways correction can rotate in place for longer than the
-			// large window. Don't count the turn itself as a stop.
+			// large window, and the last of a turn back outlast the small one.
+			// Don't count the turn itself as a stop.
 			const bool quiet = std::fabs(spin) < radians(10);
-			const bool precise = small.held(slow && close && faced, ms, params.smallMs);
+			const bool precise = small.held(slow && quiet && close && faced, ms, params.smallMs);
 			const bool near = large.held(slow && quiet && faced && result.errorIn < params.largeTolerance,
 			                             ms, params.largeMs);
 			// Allow for a small difference between the filtered tracking
 			// wheel estimate and chassis speed on the last tick.
-			if (quiet && (precise || near) && (!tracking || result.exitSpeedInS < .9 * params.stopSpeed)) {
+			if ((precise || near) && (!tracking || result.exitSpeedInS < .9 * params.stopSpeed)) {
 				result.status = MotionStatus::SETTLED;
 				break;
 			}

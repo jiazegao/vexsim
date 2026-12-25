@@ -735,8 +735,10 @@ def test_the_exported_tracker_is_ready_for_its_slide(in_cache, tmp_path):
         for name, pushes in (("alone", []), ("shoved", text["disturbances"]), ("held", [blocked])):
             path = tmp_path / f"{name}.yaml"
             path.write_text(yaml.safe_dump({**text, "disturbances": pushes}), encoding="utf-8")
-            rows = run_bench(path, range(8), workers=2).rows
+            rows = run_bench(path, [*range(7), 14], workers=2).rows
             assert all(row["reported"] == "SETTLED" for row in rows)
+            # (seed 14's, shoved, still turned back at 12 deg/s as it said so)
+            assert not any(row["settled_while_moving"] for row in rows)
             keys = ("control_error_in", "sat_share", "completion_time_s")
             mean[name] = {key: sum(row[key] for row in rows) / len(rows) for key in keys}
     for name in ("alone", "shoved"):
