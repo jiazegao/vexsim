@@ -11,12 +11,13 @@ from __future__ import annotations
 
 import math
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 PI = 3.14159265358979323846
 STEP = 0.25  # inches between the samples a path is timed at
 MERGE = 0.5  # inches: a point nearer than this to the one before is the same point
 MERGE_START = 1.5  # ...and one nearer than this to where the robot stands: it's there
+EASE = 1.0  # inches either way that a path's bend is averaged over
 MOST_STATES = 6000  # a minute's: a longer plan has them further apart
 SAME_TIME = 1e-9  # s: a state this near the end is the end, however the last bit rounds
 TURNING = 0.15  # rad/s: turning faster than this, the scrub is all there
@@ -79,6 +80,39 @@ def _wrap(angle: float) -> float:
 
 def _distance(x0: float, y0: float, x1: float, y1: float) -> float:
     return math.sqrt((x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0))
+
+
+def _eased(path: list[_Sample]) -> list[_Sample]:
+    """The path's samples, with how it bends averaged over ``EASE`` either way. Where two of its
+    pieces join, the bend jumps from one sample to the next. No robot's turning can, and a plan
+    that keeps its wheels within their volts would all but stop there."""
+    n = len(path)
+    if n < 3:
+        return path
+    turned = [0.0] * n  # up to each sample (radians)
+    for j in range(1, n):
+        p, q = path[j - 1], path[j]
+        turned[j] = turned[j - 1] + (q.curvature + p.curvature) / 2 * (q.s - p.s)
+
+    def up_to(s: float, j: int) -> tuple[float, int]:
+        """How far it has turned by ``s``; and the sample just past that, from ``j`` on."""
+        while j < n - 1 and path[j].s <= s:
+            j += 1
+        p, q = path[j - 1], path[j]
+        ds = q.s - p.s
+        f = (s - p.s) / ds if ds > 1e-12 else 0.0
+        there = p.curvature + f * (q.curvature - p.curvature)
+        return turned[j - 1] + (p.curvature + there) / 2 * (s - p.s), j
+
+    out, i, k = list(path), 1, 1  # (the samples just past either end of the stretch)
+    for j in range(1, n - 1):
+        s = path[j].s
+        reach = min(EASE, min(s - path[0].s, path[n - 1].s - s))
+        if reach > 1e-9:
+            start, i = up_to(s - reach, i)
+            end, k = up_to(s + reach, k)
+            out[j] = replace(path[j], curvature=(end - start) / (2 * reach))
+    return out
 
 
 def _profile(
@@ -243,7 +277,7 @@ def plan_path(
         way = heading if end_heading is None else end_heading
         return [State(x=float(tx), y=float(ty), heading=way)]
     path = _path(x, y, heading, kept, forwards, end_heading, limits.c2)
-    return _profile(path, forwards, speed, limits, dt)
+    return _profile(_eased(path), forwards, speed, limits, dt)
 
 
 def merged(x: float, y: float, points: Sequence[tuple[float, float]]) -> list[tuple[float, float]]:

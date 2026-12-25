@@ -48,38 +48,69 @@ using Trajectory = std::vector<State>;
 // or heap allocation in the tracker loop.
 struct Gain {
 	double vx, vy, vh, wx, wy, wh;
+	double v, w;  // and what the slide still to come asks for, with no error yet (m/s, rad/s)
 };
 
-inline std::vector<Gain> ltvGains(const Trajectory& plan) {
+/** The gains for a robot that slides as it turns: on omni wheels it turns about a point `pivot`
+ * inches ahead of its odometry's in a hard bend, so that one goes sideways, outwards, by that
+ * much for each radian. The regulator knows (its steering slides it too), and gets ready for the
+ * slide the plan itself brings. A bend is hard from `hardest` in/s^2 of turning at speed, and the
+ * slide lasts as long as it goes on turning that way. Braking puts the weight on the wheels in
+ * front, and the point further ahead: by half as much again when it brakes as hard as it can. */
+inline std::vector<Gain> ltvGains(const Trajectory& plan, double pivot = 0, double hardest = 0) {
 	std::vector<Gain> gains(plan.size());
 	if (plan.empty()) return gains;
-	// Diagonal state cost (forward, cross-track, heading), input cost I.
-	// Terminal cost includes the remaining stop, approximately 0.25 s.
+	std::vector<double> slide(plan.size());  // metres, for each radian
+	double turning = 0, hard = 0;
+	for (std::size_t i = 0; i < plan.size(); ++i) {
+		const auto& s = plan[i];
+		if (s.omega * turning <= 0) hard = 0;  // it turns the other way now
+		turning = s.omega;
+		hard = std::max(hard, hardest > 0 ? std::min(1.0, std::fabs(s.v * s.omega) / hardest) : 1.0);
+		const double way = s.v < 0 ? -1 : 1, braking = std::clamp(-s.a * way / 160, 0.0, 1.0);  // of 0.4 g
+		slide[i] = way * pivot * .0254 * hard * (1 + braking / 2);
+	}
+	// Diagonal state cost (forward, cross-track, heading), input cost I. Where it
+	// ends counts for more than how it gets there, and sideways most: nothing
+	// after the plan puts that right in passing.
 	constexpr double qx = 25, qy = 196, qh = 12;
-	double xx = qx * .25, xy = 0, xh = 0, yy = qy * .25, yh = 0, hh = qh * .25;
+	double xx = qx * .25, xy = 0, xh = 0, yy = qy * 4, yh = 0, hh = qh * .25;
+	double ox = 0, oy = 0, oh = 0;  // the cost's part that's linear in the error
 	for (std::size_t i = plan.size() - 1; i > 0; --i) {
 		const auto& s = plan[i - 1];
-		const double dt = plan[i].t - s.t;
+		const double dt = plan[i].t - s.t, p = slide[i - 1];
 		const double w = dt * s.omega, v = dt * s.v * .0254;
-		// A = [1 w 0; -w 1 v; 0 0 1], B = dt [e_x e_heading].
+		// A = [1 w 0; -w 1 v; 0 0 1], B = dt [e_x, e_heading - p e_y], and
+		// the plan's own turning adds p w to the error sideways.
 		// Cancel dt from (dt I + B' P B)^-1 B' before the 2x2 solve.
-		const double a = 1 + dt * xx, b = dt * xh, d = 1 + dt * hh;
+		const double a = 1 + dt * xx, b = dt * (xh - p*xy), d = 1 + dt * (hh - 2*p*yh + p*p*yy);
 		const double inv = 1 / (a * d - b * b);
-		const double f = xx - w * xy, g = xy + w * xx, h = xh + v * xy;
-		const double j = xh - w * yh, k = yh + w * xh, l = hh + v * yh;
-		const Gain u{(d*f-b*j)*inv, (d*g-b*k)*inv, (d*h-b*l)*inv,
-		             (a*j-b*f)*inv, (a*k-b*g)*inv, (a*l-b*h)*inv};
-		gains[i - 1] = u;
-		// P = dt Q + A' P A - (B' P A)' K. Store only its upper triangle.
 		const double r = xy - w * yy, t = yy + w * xy, z = yh + v * yy;
+		const double f = xx - w * xy, g = xy + w * xx, h = xh + v * xy;
+		const double j = xh - w * yh - p * r, k = yh + w * xh - p * t, l = hh + v * yh - p * z;
+		const double ex = ox + p*w*xy, ey = oy + p*w*yy, eh = oh + p*w*yh, m = eh - p * ey;
+		const Gain u{(d*f-b*j)*inv, (d*g-b*k)*inv, (d*h-b*l)*inv,
+		             (a*j-b*f)*inv, (a*k-b*g)*inv, (a*l-b*h)*inv, (d*ex-b*m)*inv, (a*m-b*ex)*inv};
+		gains[i - 1] = u;
+		ox = ex - w*ey - dt * (u.vx*ex + u.wx*m);
+		oy = ey + w*ex - dt * (u.vy*ex + u.wy*m);
+		oh = eh + v*ey - dt * (u.vh*ex + u.wh*m);
+		// P = dt Q + A' P A - (B' P A)' K. Store only its upper triangle.
+		const double q = hh + v * yh;
 		xx = f - w*r + dt * (qx - f*u.vx - j*u.wx);
 		xy = g - w*t - dt * (f*u.vy + j*u.wy);
 		xh = h - w*z - dt * (f*u.vh + j*u.wh);
 		yy = t + w*g + dt * (qy - g*u.vy - k*u.wy);
 		yh = z + w*h - dt * (g*u.vh + k*u.wh);
-		hh = l + v*z + dt * (qh - h*u.vh - l*u.wh);
+		hh = q + v*z + dt * (qh - h*u.vh - l*u.wh);
 	}
 	return gains;
+}
+
+/** The same regulator for a straight line that never ends, driven at `speed` in/s. */
+inline Gain straightGain(double speed) {
+	const double wy = 14;  // the roots of ltvGains' costs
+	return {5, 0, 0, 0, speed < 0 ? -wy : wy, std::sqrt(12 + 2 * wy * std::fabs(speed) * .0254), 0, 0};
 }
 
 namespace trajectory_detail {
@@ -88,6 +119,7 @@ constexpr double PI = 3.14159265358979323846;
 constexpr double STEP = 0.25;  // inches between the samples a path is timed at
 constexpr double MERGE = 0.5;        // inches: a point nearer than this to the one before is the same point
 constexpr double MERGE_START = 1.5;  // ...and one nearer than this to where the robot stands: it's there
+constexpr double EASE = 1;            // inches either way that a path's bend is averaged over
 constexpr double MOST_STATES = 6000;  // a minute's: a longer plan has them further apart
 constexpr double SAME_TIME = 1e-9;    // s: a state this near the end is the end, however the last bit rounds
 constexpr double TURNING = 0.15;     // rad/s: turning faster than this, the scrub is all there
@@ -106,6 +138,33 @@ inline double wrap(double angle) {  // into (-pi, pi]
 
 inline double distance(double x0, double y0, double x1, double y1) {
 	return std::sqrt((x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0));
+}
+
+/** The path's samples, with how it bends averaged over EASE either way. Where two of its pieces
+ * join, the bend jumps from one sample to the next. No robot's turning can, and a plan that
+ * keeps its wheels within their volts would all but stop there. */
+inline std::vector<Sample> eased(const std::vector<Sample>& path) {
+	const std::size_t n = path.size();
+	if (n < 3) return path;
+	std::vector<double> turned(n, 0.0);  // up to each sample (radians)
+	for (std::size_t j = 1; j < n; j++)
+		turned[j] = turned[j - 1] + (path[j].curvature + path[j - 1].curvature) / 2 * (path[j].s - path[j - 1].s);
+	std::size_t i = 1, k = 1;  // the samples just past either end of the stretch
+	auto upTo = [&](double s, std::size_t& j) {
+		while (j < n - 1 && path[j].s <= s) j++;
+		const Sample &p = path[j - 1], &q = path[j];
+		const double ds = q.s - p.s, f = ds > 1e-12 ? (s - p.s) / ds : 0.0;
+		return turned[j - 1] + (p.curvature + (p.curvature + f * (q.curvature - p.curvature))) / 2 * (s - p.s);
+	};
+	std::vector<Sample> out = path;
+	for (std::size_t j = 1; j + 1 < n; j++) {
+		const double s = path[j].s, reach = std::min(EASE, std::min(s - path[0].s, path[n - 1].s - s));
+		if (reach > 1e-9) {
+			const double from = upTo(s - reach, i), to = upTo(s + reach, k);
+			out[j].curvature = (to - from) / (2 * reach);
+		}
+	}
+	return out;
 }
 
 /** The path's samples timed: as fast as the limits let it go at each sample, with the states every `dt` seconds (and at the end). */
@@ -316,7 +375,7 @@ inline Trajectory planPath(double x, double y, double heading, const std::vector
 			previous = h;
 		}
 	}
-	return profile(path, forwards, speed, limits, dt);
+	return profile(eased(path), forwards, speed, limits, dt);
 }
 
 /** Where a plan has the robot `time` seconds in: between the states either side, or the first

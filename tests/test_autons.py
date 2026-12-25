@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import math
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -324,7 +325,8 @@ def test_an_old_copy_says_nothing_of_ltv_with_a_gain(tmp_path):
     said = [str(issue) for issue in load_route(route).issues]
     assert any("RAMSETE tracks this motion in place of LTV" in line for line in said)
     files = {
-        rel: text.replace("VERSION 3", "VERSION 2") for rel, text in motionlib.library().items()
+        rel: re.sub(r"(MOTIONS_VERSION) \d+", r"\1 2", text)
+        for rel, text in motionlib.library().items()
     }
     for rel, text in files.items():
         (project / rel).parent.mkdir(parents=True, exist_ok=True)

@@ -180,6 +180,29 @@ def test_a_plan_doesnt_hang_on_the_last_bit_of_a_number():
             same(arc(turn, speed), arc(math.nextafter(turn, 0), speed))
 
 
+def test_a_plan_doesnt_all_but_stop_where_two_pieces_join():
+    """The bend jumps there, from one sample to the next, and wheels can't: the plan braked to 15
+    in/s for it from 20, at 126 in/s^2, and sped up again."""
+    model = characterize(load_robot(ROBOTS / "full_omni_6m.yaml"))
+    limits = Limits(
+        model.max_velocity, model.max_accel, 30, 12,
+        kS=model.kS, kV=model.kV, kA=model.kA, kT=model.kT,
+    )  # fmt: skip
+    points = [(-10, -20), (10, 10), (40, 10)]
+    plan = plan_path(-40, -20, 0, points, True, None, model.max_velocity, limits)
+    for x, y in points[:2]:
+        join = min(plan, key=lambda s: math.hypot(s.x - x, s.y - y)).s
+        near = [s.v for s in plan if abs(s.s - join) < 1]
+        around = [s.v for s in plan if 1 <= abs(s.s - join) < 3]
+        assert min(near) > min(around) - 1
+    # What it plans is the same path, and all of its turning
+    assert plan[-1].x == pytest.approx(40) and plan[-1].heading == pytest.approx(0, abs=1e-9)
+    turned = sum(
+        (b.omega + a.omega) / 2 * (b.t - a.t) for a, b in zip(plan, plan[1:], strict=False)
+    )
+    assert turned == pytest.approx(0, abs=0.01)
+
+
 def test_smoother_joins_bend_evenly_through_uneven_points():
     """``c2``: the bend is the same just before a point as just after it, however near the next."""
     points = [(20.0, 0.0), (23.0, 2.0), (50.0, 20.0), (56.0, 22.0)]

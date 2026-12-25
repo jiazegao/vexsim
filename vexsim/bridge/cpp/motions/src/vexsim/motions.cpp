@@ -240,7 +240,6 @@ MotionResult Motions::follow(const Trajectory& plan, int timeout, bool settling,
 	if (plan.empty()) return finish({MotionStatus::IMPOSSIBLE});
 	const bool ramsete = !ltv || std::isfinite(gain) || std::isfinite(damping) || std::isfinite(b) ||
 	                     std::isfinite(bBar) || std::isfinite(zeta);
-	const auto table = ramsete ? std::vector<Gain>{} : ltvGains(plan);
 	const bool passing = std::fabs(plan.back().v) > 1e-6;
 	const bool tracking = plan.size() > 1;
 	const double step = tracking ? plan[1].t - plan[0].t : 0.01;  // between its states
@@ -250,11 +249,20 @@ MotionResult Motions::follow(const Trajectory& plan, int timeout, bool settling,
 	const double kP = drive.kP > 0 ? drive.kP : 4 * l.kV;
 	// Whether a limit of the tracker's own held a side back on this tick (vexsim counts it)
 	[[maybe_unused]] bool clipped = false;
+	// The wheels' speeds are two ticks old by the time the volts they ask for act. So they're
+	// compared with what the wheels were told two ticks ago: with what they're told now, they'd
+	// be behind whenever the plan speeds up, and get volts for it that it has already.
+	const std::size_t old = ramsete ? 0 : 2;
+	std::deque<double> told[2];
 	// A side's volts: the model, for its wheels at v (in/s) speeding up at a (in/s^2) while the
 	// robot turns at w (rad/s, `side` -1 left, 1 right), and how far its wheels are behind
 	auto volts = [&](double v, double a, double w, double side, double now) {
 		double sign = v > 1e-3 ? 1.0 : v < -1e-3 ? -1.0 : 0.0;
-		double behind = std::isfinite(now) ? v - now : 0.0;
+		std::deque<double>& then = told[side > 0];
+		if (then.empty()) then.assign(old, std::isfinite(now) ? now : 0.0);
+		then.push_back(v);
+		double behind = std::isfinite(now) ? then.front() - now : 0.0;
+		then.pop_front();
 		double request = drive.kS * sign + l.kV * v + drive.kA * a + side * drive.kT * std::tanh(w / TURNING) + kP * behind;
 		// Limit the voltage across the winding relative to estimated back EMF: it
 		// drives the motor's current, which its firmware limits (2.5 A, at about
@@ -275,24 +283,29 @@ MotionResult Motions::follow(const Trajectory& plan, int timeout, bool settling,
 	// Feed forward one control cycle of wheel speed. Keep the position error
 	// referenced to the current point in the plan.
 	constexpr double SPEED_LEAD = 0.010, YAW_HORIZON = 0.040;
-	// In a bend, omni wheels slide before the robot follows its nose round, so it has to face the way
-	// the path goes a moment later. How much later is its sideways speed over its speed times its
-	// turning, which its odometry has: measured in hard bends (in gentle ones it hardly slides), and
-	// kept for the motions after this one. Odometry that can't see a slide measures none, which is
-	// right for it: by its account the robot goes where it points.
-	constexpr double MOST_SLIDE = 0.12, LEARNING = 0.25;  // s
+	// In a bend, omni wheels slide until those at the front hold: the robot turns about a point that
+	// far ahead of the one its odometry follows, which goes sideways, outwards. How far ahead is its
+	// sideways speed over its turning, which its odometry has: measured in hard bends (in gentle
+	// ones it hardly slides), and kept for the motions after this one. LTV gets ready for it
+	// (ltvGains). RAMSETE faces the way the path goes a moment later, by as much. Odometry that can't
+	// see a slide measures none, which is right for it: by its account the robot goes where it points.
+	constexpr double MOST_PIVOT = 6, MOST_SLIDE = 0.12, LEARNING = 0.25;  // in, s, s
 	// It turns about a point of its own, which may not be the one its odometry follows: with its
 	// weight or its grip at one end it's nearer that end. How far ahead of it the other is shows when
 	// it turns on the spot, in how fast that one goes sideways for its turning. Until that's steady
 	// the robot still slides from a push or a bend. Kept for the next motions too.
 	constexpr double STEADY = 8, MEMORY = 0.3;  // in/s^2, s
-	double slide, ahead;                        // s, in
+	double slide, pivot, ahead;                 // s, in, in
 	{
 		std::lock_guard<pros::Mutex> lock(history->mutex);
 		history->count++;
 		slide = history->slide;
+		pivot = history->pivot;
 		ahead = history->ahead;
 	}
+	const double hardest = 0.7 * l.maxLateralAccel;  // in/s^2, from which a bend is a hard one
+	double worked = pivot;                           // out with this one
+	auto table = ramsete ? std::vector<Gain>{} : ltvGains(plan, worked, hardest);
 	double turned = 10, swung = ahead * turned;  // rad^2/s^2, in rad/s^2: what it was counts a little
 	// Drift that the bend doesn't account for is a push, met before it has moved the robot far
 	constexpr double PUSH_HORIZON = 0.40, UNSURE = 8;  // s, in/s
@@ -339,8 +352,11 @@ MotionResult Motions::follow(const Trajectory& plan, int timeout, bool settling,
 				ahead = std::clamp(swung / turned, -8.0, 8.0);
 			}
 			const double bend = forward * spin;  // (a slide is out of it: a drift inwards is a push)
-			if (tracking && std::fabs(bend) > 0.7 * l.maxLateralAccel && bend * lateral <= 0)
-				slide += (1 - std::exp(-dt / LEARNING)) * (std::min(-lateral / bend, MOST_SLIDE) - slide);
+			if (tracking && std::fabs(bend) > hardest && bend * lateral <= 0) {
+				const double learned = 1 - std::exp(-dt / LEARNING), point = std::fabs(lateral / spin);
+				slide += learned * (std::min(-lateral / bend, MOST_SLIDE) - slide);
+				if (point < 8) pivot += learned * (std::min(point, MOST_PIVOT) - pivot);  // (further off: a push)
+			}
 		}
 		last = pose;
 		travelled += delta;
@@ -454,11 +470,12 @@ MotionResult Motions::follow(const Trajectory& plan, int timeout, bool settling,
 			rate = !scale ? 1 : stalled ? 0 : std::clamp(1 - (lag - l.maxLead) / 4, 0.0, 1.0);
 			// Slow the reference clock, keeping drive authority to catch up even at zero rate.
 			const double c = std::cos(pose.theta), s = std::sin(pose.theta);
-			const State led = sample(plan, t + std::min(slide, 0.5 * t));  // (at rest it doesn't slide yet)
+			const State led = ramsete ? sample(plan, t + std::min(slide, 0.5 * t)) : want;  // (at rest it doesn't slide yet)
 			const double ex = (c * dx + s * dy) * M_PER_IN, ey = (-s * dx + c * dy) * M_PER_IN;
 			const double eh = std::remainder(led.heading - pose.theta, 2 * PI);
 			const double vd = sample(plan, t + SPEED_LEAD).v * M_PER_IN, wd = want.omega;
-			double push = lateral + slide * forward * spin;
+			double push = lateral + spin * (ramsete ? slide * forward : std::copysign(pivot, forward));
+			const double drift = std::max(0.0, std::fabs(push) - UNSURE);
 			const bool inwards = lateral * want.v * want.omega > 0;  // no bend slides it that way
 			push = std::copysign(std::max(0.0, std::fabs(push) - (inwards ? 0 : UNSURE)), push);
 			const double lateralError = ey - push * M_PER_IN * PUSH_HORIZON;
@@ -469,21 +486,33 @@ MotionResult Motions::follow(const Trajectory& plan, int timeout, bool settling,
 				v = (vd * std::cos(eh) + k * ex) / M_PER_IN;
 				w = led.omega + k * headingError + beta * vd * sinc * lateralError;
 			} else {
-				// The regulator is worked out for small errors. Thrown far off its path, the robot
-				// would turn right round, or stop where its terms cancel: it comes back to the path
-				// at most so steeply, and the rest is held to what the regulator is good for.
+				if (std::fabs(pivot - worked) > 0.5) table = ltvGains(plan, worked = pivot, hardest);
+				Gain u = table[std::min(table.size() - 2, static_cast<std::size_t>(t / step))];
+				// The regulator is worked out for small errors, and for as long as the plan has left. (Near
+				// its end it turns away from an error, which swings the robot's middle the right way.)
+				// Further off than any plan it keeps to, the robot has longer, for the plan waits.
+				const double off = std::max({std::fabs(ey) / 0.04, std::fabs(ex) / 0.10, std::fabs(eh) / 0.5});
+				const double far = std::clamp(off - 1, 0.0, 1.0);  // (m, m, rad)
+				const Gain line = straightGain(std::copysign(std::max(10.0, std::fabs(want.v)), want.v));
+				for (double Gain::*g : {&Gain::vx, &Gain::vy, &Gain::vh, &Gain::wx, &Gain::wy, &Gain::wh, &Gain::v, &Gain::w})
+					u.*g += far * (line.*g - u.*g);
+				// And it would turn right round, or stop where its terms cancel: it comes back to the
+				// path at most so steeply, and the rest is held to what the regulator is good for.
 				constexpr double STEEPEST = 1.2, FAR = 0.3;  // rad, m
-				const auto& u = table[std::min(table.size() - 2, static_cast<std::size_t>(t / step))];
-				const double back = STEEPEST * std::tanh(u.wy * lateralError / (u.wh * STEEPEST));
-				v = (vd * std::cos(eh) + u.vx * ex + u.vy * std::clamp(lateralError, -FAR, FAR) +
+				const double most = std::max(1e-6, STEEPEST * std::fabs(u.wh));
+				v = (vd * std::cos(eh) + u.v + u.vx * ex + u.vy * std::clamp(lateralError, -FAR, FAR) +
 				     u.vh * std::clamp(headingError, -1.0, 1.0)) / M_PER_IN;
-				w = led.omega + u.wx * std::clamp(ex, -FAR, FAR) + u.wh * (headingError + back);
+				w = want.omega + u.w + u.wx * std::clamp(ex, -FAR, FAR) + u.wh * headingError +
+				    most * std::tanh(u.wy * lateralError / most);
 			}
 			a = want.a;
 			alpha = want.alpha;
 			// Limit the lateral acceleration of a catch-up manoeuvre. Asking for
-			// speed and yaw together during a shove otherwise grows the slide.
-			const double lateralLimit = std::max(50.0, std::fabs(want.v * want.omega));
+			// speed and yaw together during a shove otherwise grows the slide. And
+			// thrown sideways, the robot needs its wheels' grip to stop that first:
+			// turning on at speed with the plan, it slides for seconds.
+			double lateralLimit = std::max(50.0, std::fabs(want.v * want.omega));
+			if (!ramsete) lateralLimit = std::max(l.maxLateralAccel / 4, lateralLimit - drift / 0.2);  // s
 			if (std::fabs(v * w) > lateralLimit) v = std::copysign(lateralLimit / std::fabs(w), v);
 		}
 		demand = v;
@@ -507,6 +536,7 @@ MotionResult Motions::follow(const Trajectory& plan, int timeout, bool settling,
 	{
 		std::lock_guard<pros::Mutex> lock(history->mutex);
 		history->slide = slide;
+		history->pivot = pivot;
 		history->ahead = ahead;
 	}
 	return finish(result, passing);

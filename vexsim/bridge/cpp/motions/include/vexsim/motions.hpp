@@ -14,7 +14,7 @@
 // maker writes these calls when it exports a route; this file is a copy of vexsim's, to read
 // and change as you like.
 #pragma once
-#define VEXSIM_MOTIONS_VERSION 3  // goes up when an exported copy should be updated
+#define VEXSIM_MOTIONS_VERSION 4  // goes up when an exported copy should be updated
 #define VEXSIM_HAS_PROFILE_OPTIONS 1
 
 #define VEXSIM_HAS_MOTION_RESULTS 1  // route runner also supports earlier exported copies
@@ -134,6 +134,7 @@ class Motions {
 		pros::Mutex mutex;
 		MotionResult result;
 		double slide = 0.06;      // s: how long it slides before it follows its nose round a bend
+		double pivot = 2.5;       // in: how far ahead of its odometry's point it turns about in one
 		double ahead = 0;         // in: how far its odometry's point is ahead of the one it turns about
 		std::uint32_t count = 0;  // motions begun
 	};

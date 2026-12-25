@@ -42,6 +42,7 @@ const PI = 3.14159265358979323846;
 const STEP = 0.25; // inches between the samples a path is timed at
 export const MERGE = 0.5; // inches: a point nearer than this to the one before is the same point
 export const MERGE_START = 1.5; // ...and one nearer than this to where the robot stands: it's there
+const EASE = 1; // inches either way that a path's bend is averaged over
 const MOST_STATES = 6000; // a minute's: a longer plan has them further apart
 const SAME_TIME = 1e-9; // s: a state this near the end is the end, however the last bit rounds
 const TURNING = 0.15; // rad/s: turning faster than this, the scrub is all there
@@ -67,6 +68,32 @@ function distance(x0: number, y0: number, x1: number, y1: number): number {
 
 function still(): State {
   return { t: 0, s: 0, x: 0, y: 0, heading: 0, v: 0, omega: 0, a: 0, alpha: 0 };
+}
+
+/** The path's samples, with how it bends averaged over EASE either way. Where two of its pieces
+ * join, the bend jumps from one sample to the next. No robot's turning can, and a plan that
+ * keeps its wheels within their volts would all but stop there. */
+function eased(path: readonly Sample[]): readonly Sample[] {
+  const n = path.length;
+  if (n < 3) return path;
+  const turned = new Array<number>(n).fill(0); // up to each sample (radians)
+  for (let j = 1; j < n; j++) turned[j] = turned[j - 1] + ((path[j].curvature + path[j - 1].curvature) / 2) * (path[j].s - path[j - 1].s);
+  const past = [1, 1]; // the samples just past either end of the stretch
+  const upTo = (s: number, end: 0 | 1) => {
+    while (past[end] < n - 1 && path[past[end]].s <= s) past[end]++;
+    const p = path[past[end] - 1];
+    const q = path[past[end]];
+    const ds = q.s - p.s;
+    const f = ds > 1e-12 ? (s - p.s) / ds : 0;
+    return turned[past[end] - 1] + ((p.curvature + (p.curvature + f * (q.curvature - p.curvature))) / 2) * (s - p.s);
+  };
+  return path.map((sample, j) => {
+    const reach = Math.min(EASE, Math.min(sample.s - path[0].s, path[n - 1].s - sample.s));
+    if (j === 0 || j === n - 1 || !(reach > 1e-9)) return sample;
+    const from = upTo(sample.s - reach, 0);
+    const to = upTo(sample.s + reach, 1);
+    return { ...sample, curvature: (to - from) / (2 * reach) };
+  });
 }
 
 /** The path's samples timed: as fast as the limits let it go at each sample, with the states every `dt` seconds (and at the end). */
@@ -204,7 +231,7 @@ export function planPath(x: number, y: number, heading: number, points: readonly
     const [tx, ty] = points[points.length - 1];
     return [{ ...still(), x: tx, y: ty, heading: endHeading ?? heading }];
   }
-  return profile(pathSamples(x, y, heading, kept, forwards, endHeading, limits.c2), forwards, speed, limits, dt);
+  return profile(eased(pathSamples(x, y, heading, kept, forwards, endHeading, limits.c2)), forwards, speed, limits, dt);
 }
 
 /** The points a path from (x, y) goes through: those that aren't as good as at the one before

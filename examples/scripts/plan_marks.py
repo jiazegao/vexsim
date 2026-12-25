@@ -262,11 +262,16 @@ def _(runs: Runs):
     return met, f"{said}, the furthest SETTLED one {off:.2f} in off by its own account"
 
 
-@mark("18.3", "shoved, RAMSETE's control error is under the old gain's (b = 2, a b_bar of 0.19)")
+@mark("18.3", "shoved, RAMSETE's control error is under 0.985 in, what it was before phase 18")
 def _(runs: Runs):
+    """With the gain it had then, b = 2 (a b_bar of 0.19), it ends as near now: the settle sees to
+    that. So what the gain does is said too."""
+    error = mean(runs.of("shoved", RAMSETE), "control_error_in")
     c = compare(runs.of("shoved", OLD_GAIN["name"]), runs.of("shoved", RAMSETE))
-    m = c.metric("control_error_in")
-    return m.high < 0, f"{m.mean_a:.3f} to {m.mean_b:.3f} in, {change(c, m.metric)}"
+    said = f"control error {change(c, 'control_error_in')} in"
+    return error < 0.985, (
+        f"{error:.3f} in; against the gain it had: {said}, time {change(c, 'completion_time_s')} s"
+    )
 
 
 @mark("18.3", "blocked early, it succeeds on 75% of the seeds or more")
