@@ -230,6 +230,13 @@ def test_the_sweep_runs_every_routine_both_ways():
     robots = {pick(t.spec): t.spec.robot for t in trials}  # (each routine's saved run's)
     assert robots.pop("skills") == "examples/robots/1239e_six_bar_cad.yaml"
     assert set(robots.values()) == {"examples/robots/1239e_six_bar_cad_match.yaml"}
+    # and the one of MCL's particles, which examples/scripts/mcl_particles.py reads the results of
+    trials = expand(sweeps["1239E six-bar on FBLib: MCL particles"], configurations)
+    assert {pick(t.spec) for t in trials} == {"skills"} and len({t.seed for t in trials}) == 160
+    particles = [t.variation["FBLIB_MCL_PARTICLES"] for t in trials]
+    assert {p: particles.count(p) for p in particles} == dict.fromkeys(
+        ("256", "512", "1024", "2048"), 160
+    )
 
 
 def test_the_maker_reads_its_routines_moves_and_pauses():

@@ -71,6 +71,7 @@ python examples/scripts/mcl_field_logs.py $logs "$work/real.csv"
 python examples/scripts/mcl_sensors.py $logs $robot $field $work
 python examples/scripts/paired_mcl.py $logs $robot $field $exe "$work/paired.csv" --pairs 256 --workers 4
 python examples/scripts/mcl_motion.py $logs $robot $field $work --grid
+python examples/scripts/brain_factor.py $logs/mcl_log1001.1239e $logs/mcl_log1018.1239e
 ```
 
 `real.csv` scores each whole log with its own stack face. `height_off_pct` recasts the same used rays with the center base visible to the front, back and side beams, and unscored alliance bases to the back and sides. The team code and its normal map stay unchanged.
@@ -123,6 +124,10 @@ The simulated robot then makes the same swings. Its drive closes the loop on the
 - `opening.csv` has the routines' opening: left and right drive commands of −15 and −127 for a second. `deg`, `back_in`, `x_in` and `y_in` are the turn, the wheel's travel, and the slide in the field's frame at 250, 500, 750 and 1,000 ms, on a clock that has every robot turned 20° at 300 ms. The logs' rows are the medians of each generation, read three ways: with the field as mapped, 143.7 in wide, or with the sensors reading 3% long and the wheel rolling 3% short. The simulated rows compare robots and bases. `solid_bases()` gives the bases the game's shape.
 - `swings.csv` has every other hard swing in the 38 logs. `fast` ones back up at over 45 in/s and turn 35° or more. `tight` ones have 2.2 m/s² or more toward the inside of the turn. `left_in` is the slide to the left of the heading halfway. The columns give it by the walls under the same three readings and with the IMU 1° off, and for the simulated robot at several frictions. `wheel_error_in` and `heading_error_deg` say how closely the simulated drive followed.
 - `grid.csv` (`--grid`) repeats the opening over the robot's mass, the rollers' friction and the drive's voltage.
+
+### How much slower the Brain is
+
+`brain_factor.py` prints how much longer the robot's updates took than the like of them take on this PC. The logs' loop waits for what's left of 25 or 35 ms, so the time between updates says little of what they take. `compute_ms` says it: 3.8 ms on average in log 1001 (2.0 sensors used an update) and 5.4 in 1018 (2.5), other tasks' turns included. [What that says of a Brain's speed](cpp.md#from-the-pc-to-a-brain).
 
 ### What they showed
 

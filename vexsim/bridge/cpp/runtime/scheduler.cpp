@@ -472,7 +472,8 @@ void yield(Lock& lk) {
 void let_in(Lock& lk, const Tcb* woken, bool equal = false) {
 	const Tcb* self = t_current;
 	if (!self) return;
-	if (woken->priority + equal > self->priority || (!S().replay && outranked(self))) yield(lk);
+	const bool first = equal && woken->priority == self->priority;
+	if (first || (S().replay ? woken->priority > self->priority : outranked(self))) yield(lk);
 }
 
 void change_priority(Tcb* t, std::uint32_t priority) {

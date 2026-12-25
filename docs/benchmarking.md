@@ -24,12 +24,12 @@ Select **Measure Brain CPU for PROS runs** on Bench or Sweeps, or pass `--cpu me
 
 ```sh
 vexsim bench examples/scenarios/1239e_six_bar_fblib_turn_90.yaml --seeds 10 --cpu measure
-vexsim sweep "Particle budgets" --runs "1239E six-bar on FBLib: Skills" --vary FBLIB_TRACKING=rcl+mcl --vary FBLIB_MCL_PARTICLES=256,512,1024,2048 --seeds 5 --max-seconds 75 --cpu measure
+vexsim sweep "1239E six-bar on FBLib: MCL particles" --seeds 5 --cpu measure
 ```
 
-For the second command, the team program's `autonomous()` must reach `runAuton()` for the chosen routine to run. Check the reported steps before interpreting a sweep. Use `--cpu-session` to supply [Brain timings](calibration.md#brain-cpu-calibration). Until then the default estimates use the plan's 25× assumption, and its range of 15 to 35.
+The second is a saved sweep ([below](#particles-against-cpu-an-example)). Check that the routine ran, by the reported steps, before interpreting one. Use `--cpu-session` to supply [Brain timings](calibration.md#brain-cpu-calibration). Until then the default estimates use the plan's 25× assumption, and its range of 15 to 35.
 
-The Pareto front minimizes mean total CPU utilization and the p95 final localization error across seeds of the same run. No other setting improves either value without worsening the other. The table shows mean MCL cost in Brain ms, or the highest periodic task mean when there is no MCL. The cheapest setting within `--cpu-epsilon` (default 0.1 in) of the best accuracy and the most accurate within budget are highlighted independently. Defaults are `--cpu-budget 60` percent and `--cpu-control-ms 2`. Give control tasks a name containing `control`, `motion` or `autonomous`. Unknown control response times cannot qualify. A setting is compared only if every seed it was asked to run gave a result: one that crashed on the hard seeds looks its best on the rest. The table says how many did.
+The Pareto front minimizes mean total CPU utilization and the p95 final localization error across seeds of the same run. No other setting improves either value without worsening the other. The table shows mean MCL cost in Brain ms, or the highest periodic task mean when there is no MCL. The cheapest setting within `--cpu-epsilon` (default 0.1 in) of the best accuracy and the most accurate within budget are highlighted independently. (With a few seeds, a p95 is about the worst of them: [settings may well rank otherwise with more](#particles-against-cpu-an-example).) Defaults are `--cpu-budget 60` percent and `--cpu-control-ms 2`. Give control tasks a name containing `control`, `motion` or `autonomous`. Unknown control response times cannot qualify. A setting is compared only if every seed it was asked to run gave a result: one that crashed on the hard seeds looks its best on the rest. The table says how many did.
 
 **The range.** The table has its CPU numbers at both ends of the range too, in brackets, and the budget is judged at each: *best in budget at 15× and 25×* is a setting that a slower Brain would have no time for. A dash at the upper end is a response that never comes: more work than the processor has time for. The front and the cheapest setting are the same at any speed.
 
@@ -40,6 +40,36 @@ The estimate flags overruns and reports reading age as T + R. It's the worst cas
 Spare budget can fund more particles or beams up to the sensors' 33 ms cadence, precomputation or logging. Sampling controls faster than 10 ms cannot make fresh readings arrive sooner.
 
 **Charging trials.** `--cpu charge --cpu-costs cpu.json` charges one run's recording to every trial. All the PROS programs have to be the one it was recorded from. Trials that vary a setting are charged what the recorded one cost, and the command says so: for what each value costs, record a run with each.
+
+#### Particles against CPU: an example
+
+How many particles should team 1239E's MCL have? The saved sweep *1239E six-bar on FBLib: MCL particles* does the Skills run with 256 to 2,048. How accurate each is takes many seeds, on a PC as busy as you like. What each costs takes a few, on a quiet one. So they run apart, and a script puts them together:
+
+```sh
+vexsim sweep "1239E six-bar on FBLib: MCL particles" --out particles
+vexsim sweep "1239E six-bar on FBLib: MCL particles" --out particles --seeds 5 --workers 2 --cpu measure
+python examples/scripts/mcl_particles.py particles
+```
+
+It compares the settings seed by seed, as a seed puts all of them through the same noise. On 25 December 2026, with 160 seeds a setting for the accuracy and 10 measured trials for the costs:
+
+| Particles | Off through the run, mean (in) | Off at the end, mean (in) | At the end, 95% within (in) | Over 6 in off at some moment | An update at 15× / 25× / 35× (ms) | All tasks at 15× / 25× / 35× |
+|---:|---:|---:|---:|---:|---:|---:|
+| 256 | 0.94 ± 0.02 | 1.58 ± 0.17 | 3.9 (3.5 to 4.1) | 16 of 160 | 0.8 / 1.3 / 1.8 | 5 / 9 / 13% |
+| 512 | 0.91 ± 0.02 | 1.37 ± 0.13 | 2.9 (2.5 to 3.7) | 14 of 160 | 1.3 / 2.2 / 3.1 | 7 / 12 / 17% |
+| 1,024 | 0.90 ± 0.02 | 1.41 ± 0.15 | 3.7 (2.8 to 4.1) | 17 of 160 | 2.2 / 3.7 / 5.2 | 10 / 17 / 24% |
+| 2,048 | 0.86 ± 0.02 | 1.49 ± 0.18 | 3.8 (3.6 to 4.0) | 3 of 160 | 4.1 / 6.8 / 9.5 | 17 / 28 / 39% |
+
+- **Through the run, 2,048 particles are the best, by little:** 0.08 ± 0.04 in ahead of 256 and 0.05 ± 0.04 ahead of 512, while 1,024 are within a tenth of an inch of them. (These intervals all hold at once, 19 times in 20.) With the robot put down as a hand does it (`--placement 0.5,0.5,1`, 48 seeds) they are ahead too, of 256 by 0.09 ± 0.07 in. The moments over 6 in off are nearly all at one place in the route, for 0.1 to 0.4 s.
+- **At the end, no two can be told apart.** From seed to seed the difference between two settings varies by 1.3 to 1.5 in there, so to see one of 0.1 in takes 2,000 seeds or more. Through the run it varies by 0.2, and 50 seeds do. By the 95th percentile of five seeds, 256 came first at the end and 512 last. With 160, 512 comes first.
+- **The budget doesn't choose between them.** All are far under 60%. Where one fails, all do: the limit of 2 ms for the control loop's response holds up to a Brain 19 to 21 times slower than the PC, and for none at 25. That estimate goes by ticks. A little more work, and it's over 3 ms where it was under 2, so costs that read 5% higher can turn the verdict. It's also the worst that can come together: in a replay at 25× the loop's work was done within 0.6 ms 95% of the time. A higher priority for the control task leaves it 0.2 ms at 35×, by the same estimate, whatever MCL costs.
+
+**Once a Brain is measured, nothing has to run again.** What the script needs of these runs is kept in [`docs/benchmarks/mcl_particles`](benchmarks/mcl_particles) (`--keep` writes it), and it judges the budget at any factor:
+
+```sh
+python examples/scripts/mcl_particles.py --cpu-session SESSION
+python examples/scripts/mcl_particles.py --cpu-factor 29
+```
 
 ### Under both voltage caps
 At 12 V a free 11 W motor turns at 113% of its rated speed, unless its firmware holds it to 100%, which nobody has measured ([models.md](models.md#firmware-behavior-modeled)). Until your robot [says which](hardware.md#measurements-for-t1t10), `assume: {voltage_cap: [none, rated]}` in a scenario runs each controller under both, on the same seeds.

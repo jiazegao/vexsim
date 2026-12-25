@@ -123,6 +123,14 @@ By default the report labels the 25× factor and 15–35× range from the plan *
 
 The range goes with the numbers: the report has each task's Brain mean and response, and the total, at both ends of it, and [a benchmark's recommendations](benchmarking.md#cpu-budgets-for-pros-programs) say at which end they hold.
 
+**What a robot's logs say.** Team 1239E's MCL logs have how long each update took on their Brain (`compute_ms`). A script follows such a log here, and compares each of the robot's updates with what the like of it takes on this PC (as many sensors used, resampled or not):
+
+```sh
+python examples/scripts/brain_factor.py mcl_log1001.1239e mcl_log1018.1239e
+```
+
+By two logs of 3 December 2026 (1,492 updates of 2,048 particles, 4.7 ms on average), a Brain is about 29 times slower than the PC the plan's numbers are from. It's 22 by the tenth of the updates that took the least, and 32 if all the turns that other tasks had in them are counted as MCL's. That's in the assumed range, above its middle, and it's no measurement: that robot ran the team's own filter, and the script FBLib's version of it. A log that FBLib's writes on a robot (its template does, with a card in) would compare the same code. The default stays at 25 until a Brain has run the [CPU test](calibration.md#brain-cpu-calibration).
+
 ### Charging
 
 **Charge** takes the `cpu.json` of a single run (`--cpu-out`).
@@ -137,6 +145,8 @@ The range goes with the numbers: the report has each task's Brain mean and respo
 - A task that holds a mutex has the priority of the highest one waiting for it, until it has given back every mutex it holds. One it gives is free until the task that waited for it has the processor. So a loop that gives it and takes it again at once can keep out others of its priority.
 - A loop that never waits keeps the processor. Its equals get their ticks, and lower priorities nothing.
 - The competition status changes at its moment, whatever a task is in the middle of. A period's end cuts its function short there.
+
+**Is it right?** Look at what an update takes, not at how far apart updates are. A loop that waits for what's left of its period comes round every 25 ms whatever its work takes, until that's more than there's time for. What the program's own clock says of one of the team's MCL updates is its recorded cost and the work that other tasks got done meanwhile. In a Skills run (2,048 particles, at 25×) that holds to 1 ms for all but 5 of 2,075 updates. They took 7.4 ms (median), of which 0.4 was the others'. FBLib's MCL logs have it in `compute_ms`, as the team's from a robot do, and `vexsim mcl-stats` sums it up.
 
 The run's first period has to get to its first wait before the code's pose is compared with the true one. Its function may take some milliseconds to say where the robot starts, and what the code thought before that is no estimate.
 

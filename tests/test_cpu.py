@@ -403,6 +403,10 @@ def test_a_wait_for_a_mutex_outlasts_a_resume(said_as_the_kernel):
         (8, ("d", 1), ("k", 0, FOREVER)), has_it, other, mutexes=[False]
     )
     assert waits == [("d", 0, 1), ("k", 1, 30)] and other[1] == ("q", BLOCKED, 5)
+    # One whose time is up looks once more before it gives up
+    has_it = (9, ("k", 0, FOREVER), ("d", 10), ("g", 0))
+    _, waits = said_as_the_kernel(has_it, (8, ("k", 0, 10)), mutexes=[False])
+    assert waits == [("k", 1, 10)]
 
 
 @pytest.mark.parametrize("charged", [False, True])
@@ -924,6 +928,70 @@ def test_a_profile_can_be_judged_at_another_factor_with_nothing_run_again():
     assert mcl["response_ms"] > mcl["work_ms"] + motion["work_ms"] + early["work_ms"] - 0.01
     assert early["response_ms"] == pytest.approx(1.6)
     CpuProfile.model_validate({**again, "tasks": []})
+
+
+def test_a_particle_sweep_is_judged_once_a_brain_is_measured(tmp_path, monkeypatch, capsys):
+    """examples/scripts/mcl_particles.py: which settings' errors differ, by seeds that share their
+    noise, and which fit a Brain at any factor, from what it keeps of a sweep's results."""
+    from examples.scripts import mcl_particles
+    from vexsim.app.sweeps import CSV_COLUMNS
+
+    r = random.Random(1)
+    noise = [r.gauss(1.5, 0.6) for _ in range(60)]
+    worse, lost = {256: 0.5, 512: 0.0, 1024: 0.02}, set()
+    motion = ["T 1 8 0 motion control"]
+    motion += [f"{10000 * k} {10000 * k} 20000 1" for k in range(99)]
+
+    def result(name, seeds, measured):
+        folder = tmp_path / "results" / name
+        folder.mkdir(parents=True)
+        lines, held = [",".join(CSV_COLUMNS)], []
+        for setting, more in worse.items():
+            for seed in range(seeds):
+                error = noise[seed] + more + random.Random(setting * seed).gauss(0, 0.1)
+                row = {"variation": setting, "seed": seed, "max_in": "3.0", "lost": error > 2}
+                if error > 2:
+                    lost.add((setting, seed))
+                row |= {"mean_in": f"{error:.4f}", "final_in": f"{error:.4f}"}
+                lines.append(",".join(str(row.get(name, "")) for name in CSV_COLUMNS))
+                mcl = [f"{25000 * k} {25000 * k} {setting * 300} 9" for k in range(39)]
+                profile = cpu.summarize([*motion, "T 2 8 0 MCL", *mcl], 1.0, {"mode": "measure"})
+                held.append(
+                    dict(run="It", setting=str(setting), seed=seed, error_in=1, profile=profile)
+                )
+        (folder / "trials.csv").write_text("\n".join(lines) + "\n", encoding="utf-8")
+        if measured:
+            (folder / "cpu.json").write_text(json.dumps({"trials": held}), encoding="utf-8")
+
+    def go(*args):
+        assert mcl_particles.main([str(a) for a in args]) == 0
+        return capsys.readouterr().out
+
+    result("accuracy", 60, False)
+    result("costs", 2, True)
+    first = go(tmp_path / "results", "--keep", tmp_path / "kept")
+    assert first.startswith("60 seeds a setting")
+    pairs = {
+        line.split()[0] + line.split()[2]: line for line in first.splitlines() if " – " in line
+    }
+    assert pairs["256512"].count("they differ") == pairs["2561024"].count("they differ") == 3
+    assert pairs["5121024"].count("alike to 0.1 in") == 2
+    said = [line.split()[-3:] for line in first.splitlines()[2:5]]
+    assert said == [[str(sum(p == q for p, _ in lost)), "of", "60"] for q in worse]
+    # 512 particles are the best, until a Brain is so slow that nothing fits
+    best = "512 is the best that fits"
+    assert [line.split("-> ")[1] for line in first.splitlines() if "->" in line] == [best] * 3
+    assert go(tmp_path / "kept") == first  # what's kept is all it takes
+    slow = go(tmp_path / "kept", "--cpu-factor", 40, "--cpu-factor", 80)
+    chosen = [line.split("-> ")[1] for line in slow.splitlines() if "->" in line]
+    assert chosen == [best, "none fits"]
+    # a session's kernels give a factor of their own: the PC's times 40
+    monkeypatch.setattr(cpu, "brain_times", lambda folder: {"trig": 80.0})
+    monkeypatch.setattr(cpu, "scale", lambda host, brain: (40.0, 35.0, 45.0, {}, "V5 session"))
+    assert go(tmp_path / "kept", "--cpu-session", "here").count("\n          40 ") == 3
+    # and the sweep that docs/benchmarking.md tells of is kept, for when there's a Brain to ask
+    said = go("--cpu-factor", 15)
+    assert said.startswith("160 seeds a setting") and "-> 2048 is the best that fits\n" in said
 
 
 def test_a_robots_log_says_how_much_slower_its_brain_is(monkeypatch, capsys):

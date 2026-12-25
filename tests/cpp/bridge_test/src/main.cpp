@@ -98,6 +98,12 @@ static void scheduler_scenarios() {
 		pros::Task worker([] { pros::delay(40); }, "worker");
 		worker.join();
 		printf("joined %u state %u\n", now(), worker.get_state());
+	} else if (is("priority_asleep")) {
+		pros::Task sleeper([] { pros::delay(100); }, TASK_PRIORITY_DEFAULT, TASK_STACK_DEPTH_DEFAULT, "sleeper");
+		pros::delay(1);
+		pros::Task equal([] { printf("equal\n"); }, "equal");
+		sleeper.set_priority(TASK_PRIORITY_DEFAULT + 1);
+		printf("raised\n");
 	} else if (is("priority_max")) {
 		pros::Task top([] {
 			printf("made %u\n", unsigned(pros::Task::current().get_priority()));

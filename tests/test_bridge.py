@@ -236,6 +236,11 @@ def test_priorities_go_up_to_15(test_exe):
     assert any("stops the whole program on a Brain" in line for line in lines(out))
 
 
+def test_a_priority_raised_for_a_task_that_sleeps_changes_no_ones_turn(test_exe):
+    out, _ = run_host(test_exe, "priority_asleep")
+    assert lines(out) == ["raised", "equal"]
+
+
 def test_suspend_resume_and_remove(test_exe):
     out, _ = run_host(test_exe, "suspend")
     assert lines(out) == ["count 0", "count 10", "count 20", "count 55", "removed 60 state 4"]
