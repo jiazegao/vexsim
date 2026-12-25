@@ -509,7 +509,7 @@ def identify(
     sweeps = [(r, g) for r, g in runs if r.test.startswith("sweep")]
     report["T8"] = {}
     if field is not None and sweeps:
-        pushes = [(r, g) for r, g in runs if r.test == "push"]
+        pushes = sf.last_pushes([(r, g) for r, g in runs if r.test == "push"])
         report["T8"], misplaced = distance(measured, field, sweeps, pushes, bool(survey))
         if misplaced:
             notes["T8"] = "; ".join(misplaced)

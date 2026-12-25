@@ -597,6 +597,17 @@ class Spot:
         default_factory=list
     )  # tape lines on the floor (the push lane's)
 
+    def measured_from(self, size_in: Sequence[float]) -> tuple[float, float]:
+        """The walls its distances along x, and along y, are measured from: 1 the + wall, -1 the
+        - one (between them, if some are from each). It moves with those if the field turns out
+        another size."""
+        sides: tuple[list[float], list[float]] = ([], [])
+        for wall, point, _ in self.measures:
+            axis = 0 if wall[1] == point[1] else 1
+            if math.isclose(abs(wall[axis]), size_in[axis] / 2):  # (not from a line on the floor)
+                sides[axis].append(math.copysign(1.0, wall[axis]))
+        return tuple(sum(s) / len(s) if s else 0.0 for s in sides)
+
     def to_dict(self) -> dict:
         x, y, h = self.pose
         return {

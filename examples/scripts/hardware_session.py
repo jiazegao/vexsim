@@ -222,7 +222,8 @@ def collect(folder):
             sensor.publish(ms * 1000)
             rows.append([ms, turned, sensor.value if sensor.value is not None else math.nan])
         direction = "forward" if way > 0 else "back"
-        save("push", ["r11_cdeg", "d13_mm"], rows, length_in=96, direction=direction)
+        info = dict(length_in=96, direction=direction, spot="-48 0 0")
+        save("push", ["r11_cdeg", "d13_mm"], rows, **info)
     session.save()
     return config, session
 

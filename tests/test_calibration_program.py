@@ -178,7 +178,9 @@ def test_the_header_holds_the_robot_and_the_plan(plan):
         volts = ", ".join(str(mv.get(p, 0)) for p in DRIVE)
         brake = int(step.brake == "brake")
         assert f'\t{{"{step.name}", {end - start}, {brake}, {{{volts}}}}},' in header
-    assert "{-29.45, -0.11, 0.0, {" in header  # the straight test's spot
+    # the straight test's spot, measured from the -x and -y walls, on a field of this size
+    assert '{-29.45, -0.11, 0.0, {-1.0, -1.0}, {"facing the +x wall", ' in header
+    assert "constexpr double FIELD_IN[2] = {144.0, 144.0};" in header
 
 
 def test_the_stop_comparison_has_a_lane_and_an_envelope_of_its_own(plan):
@@ -315,6 +317,7 @@ def test_the_stop_comparison_tells_what_0_v_does(plan, program, tmp_path, zero, 
         assert log.info["mode"] == "driver" and log.info["ended"] == "finished"
         assert [name for _, name in log.marks] == ["stop", "push"]
         assert log.info["spot"].startswith(f"{plan.stops.spot.pose[0]:.2f} ")
+        assert log.info["field_in"] == "144.00 144.00" and len(log.info["spot_from"].split()) == 2
         at = next(t for t, name in log.marks if name == "stop")
         for port in DRIVE:  # stopped either way; its velocity command says which
             assert np.all(log[f"m{port}_cmd_mv"][log.time_ms > at] == 0)
@@ -572,6 +575,42 @@ def test_a_turn_without_its_imu_stops(plan, program, tmp_path):
         sim.run_for(0.3)
         assert all(abs(m.velocity) < 0.1 for m in sim.robot.motors.values())
         sim.run_for(0.7)
+        assert student.runs[0].how == "stopped: the IMU stopped answering"
+    finally:
+        sim.close()
+
+
+@pytest.mark.parametrize("test", ["slow_spin", "straight", "stops"])
+def test_a_test_that_goes_by_the_imu_wants_its_answer_first(plan, program, tmp_path, test):
+    """An IMU in its port that reads nothing: a turn by it was over before it began, and saved as
+    finished; a driving test had no limit to how far it may turn."""
+    student = Student(plan, CONFIG, [test])
+    sim = simulated(program, student, tmp_path)
+    try:
+        assert sim.world.run_until(lambda w: student._current == test, timeout_s=60)
+        imu = next(d for d in sim.sensors.devices.values() if d.kind == "imu")
+        imu.calibrate(sim.world.clock.us)
+        imu._calibration_end_us = 10**12
+        assert sim.run_until_finished(60.0)
+    finally:
+        sim.close()
+    assert student.problems == ["port 6: the device doesn't answer"]
+    assert not student.runs and not logs(tmp_path)
+
+
+def test_an_imu_that_goes_between_a_sweeps_turns_ends_it(plan, program, tmp_path):
+    student = Student(plan, CONFIG, ["sweep_1"])
+    sim = simulated(program, student, tmp_path)
+    motor = sim.robot.motors[14]
+    try:
+        assert sim.world.run_until(lambda w: bool(student.runs), timeout_s=60)
+        sim.run_for(3.0)
+        assert sim.world.run_until(lambda w: abs(motor.velocity) < 0.02, timeout_s=10)
+        imu = next(d for d in sim.sensors.devices.values() if d.kind == "imu")
+        imu.calibrate(sim.world.clock.us)
+        imu._calibration_end_us = 10**12
+        sim.run_for(3.0)
+        assert abs(motor.velocity) < 0.1
         assert student.runs[0].how == "stopped: the IMU stopped answering"
     finally:
         sim.close()

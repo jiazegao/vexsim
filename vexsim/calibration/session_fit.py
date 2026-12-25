@@ -33,7 +33,7 @@ from __future__ import annotations
 
 import math
 import types
-from collections.abc import Callable, Collection, Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
@@ -106,6 +106,8 @@ LANE_IN = 0.2  # how well the push lane's length is known: two lines taped, and 
 FIELD_IN = 0.25  # and the field's size, measured between its walls
 UNEVEN = 0.003  # how unevenly coasting drive wheels creep along a push (a tracking wheel doesn't)
 ALONG_DEG = 10.0  # beams this close to the push's way tell a sensor's scale by it
+AIM_DEG = 1.4  # how far off that a beam may be: its mount a degree, the push another
+LANE_TELLS = 0.005  # a push that knows the sensors' scale less well than this tells nothing
 TURN_LINEUP_DEG = 1.0  # how well a robot turned by hand lines up on its tape again
 SPLIT_SD = 2.0  # an IMU's two directions differ if they're this many standard deviations apart
 NOISE_MARGIN = 1.5  # a held-out run matches if each group is within this many times its noise
@@ -702,12 +704,14 @@ def fit_push(
     config: RobotConfig,
     pushes: Sequence[tuple[Run, RobotLog]],
     *,
+    doubt: float = 0.0,
     original: RobotConfig | None = None,
     say: Say = _quiet,
 ) -> tuple[dict[str, float], dict[int, float], Step]:
     """Each drive group's wheel diameter (in), and each tracking wheel's that rolls along the
-    push (by port), from the push logs (each says its length and which way). ``original``:
-    the config as it was, for the step's before."""
+    push (by port), from the push logs (each says its length and which way). ``doubt``: how far
+    off that length may be (a fraction), if there's reason to think so. ``original``: the config
+    as it was, for the step's before."""
     original = original or config
     groups = drive_ports(config)
     first = {
@@ -737,7 +741,7 @@ def fit_push(
         estimates = found
         diameters = {g: float(np.mean(v)) for g, v in found.items()}
     step = Step("Push: wheel diameters", runs=[r.file for r, _ in pushes])
-    lane = LANE_IN / min(length for _, length, _ in logs)  # (the same each way)
+    lane = max(LANE_IN / min(length for _, length, _ in logs), doubt)  # (the same each way)
     for g, values in estimates.items():
         spread = float(np.std(values, ddof=1)) / math.sqrt(len(values)) if len(values) > 1 else 0
         spread = math.hypot(spread, lane * diameters[g])
@@ -1152,17 +1156,35 @@ def _unique_samples(log: RobotLog) -> RobotLog:
     return RobotLog({k: v[keep] for k, v in log.columns.items()}, info=log.info, marks=log.marks)
 
 
-def _logged_sweeps(config, sweeps, imu) -> dict[int, sweep_fit.Sweep]:
+def _spot(log: RobotLog, field: FieldConfig) -> tuple[float, float, float] | None:
+    """Where the log's test was to start on this field (in, in, deg), or None if it doesn't say.
+    The spot was measured from two walls: if the field has another size now than when the plan was
+    made, it's as far from those."""
+    try:
+        x, y, heading = (float(v) for v in log.info["spot"].split())
+        planned = [float(v) for v in log.info.get("field_in", "").split()] or field.size_in
+        walls = [float(v) for v in log.info.get("spot_from", "0 0").split()]
+        x += walls[0] * (field.size_in[0] - planned[0]) / 2
+        y += walls[1] * (field.size_in[1] - planned[1]) / 2
+    except (KeyError, ValueError, IndexError):
+        return None
+    return x, y, heading
+
+
+def _logged_sweeps(config, field, sweeps, imu) -> dict[int, sweep_fit.Sweep]:
     """The sweeps whose logs say where they were and how far the robot turned, by which each is."""
     params = resolve_params(config.overrides)
     spec = sensor_spec("imu", imu.noise, params.sensor_overrides.get("imu"))
     found = {}
     for k, (_, log) in enumerate(sweeps):
+        spot = _spot(log, field)
         try:
-            x_in, y_in, h_deg = (float(v) for v in log.info["spot"].split())
             age = float(log.info.get("imu_age_ms", spec.latency_ms + spec.period_ms / 2))
-        except (KeyError, ValueError):
+        except ValueError:
             continue
+        if spot is None:
+            continue
+        x_in, y_in, h_deg = spot
         if len(log) < 2 or not np.isfinite(log.time_ms).all() or np.any(np.diff(log.time_ms) < 0):
             continue
         if not all(math.isfinite(v) for v in (x_in, y_in, h_deg, age)):
@@ -1190,6 +1212,7 @@ class Swept:
     field_sd: float = 0.0
     field_wrong: str = ""
     by_lane: dict[int, tuple[float, float]] = field(default_factory=dict)
+    lane_doubt: float = 0.0  # how far off the push lane's length may be (a fraction), if it's that
 
 
 def follow_sweeps(config, field, sweeps) -> Swept:
@@ -1198,7 +1221,7 @@ def follow_sweeps(config, field, sweeps) -> Swept:
     bare = _field_without_pieces(field)
     arena = Arena.of(bare)
     imu = next((s for s in config.sensors if s.type == "imu"), None)
-    logged = {} if imu is None else _logged_sweeps(config, sweeps, imu)
+    logged = {} if imu is None else _logged_sweeps(config, field, sweeps, imu)
     turns, beams = sweep_fit.locate(config, bare, list(logged.values())) if logged else ([], {})
     spec = sensor_spec("distance", "ideal")
     rng = np.random.default_rng(0)
@@ -1211,10 +1234,12 @@ def follow_sweeps(config, field, sweeps) -> Swept:
     return Swept(dict(zip(logged, turns, strict=True)), beams, devices, robot)
 
 
-def _pushed(config: RobotConfig, log: RobotLog) -> tuple[np.ndarray, float] | None:
-    """How far ahead of where the push began the robot was at each row (in), and how well the
-    lane's length and the wheels say so (a fraction): by a tracking wheel that rolls along it,
-    or else by the drive's own. None if the log doesn't say."""
+def _pushed(
+    config: RobotConfig, field: FieldConfig, log: RobotLog
+) -> tuple[tuple[np.ndarray, ...], float] | None:
+    """Where the push had the robot at each row (in, in, rad), and how well the lane's length and
+    the wheels say how far along it (a fraction): by a tracking wheel that rolls along it, or
+    else by the drive's own. None if the log doesn't say."""
     length = float(log.info.get("length_in") or 0)
     travel, uneven = (
         _travel(log, [p for ports in drive_ports(config).values() for p in ports]),
@@ -1230,58 +1255,79 @@ def _pushed(config: RobotConfig, log: RobotLog) -> tuple[np.ndarray, float] | No
             travel, uneven = np.abs(turned - turned[known][0]), 0.0
             break
     known = np.isfinite(travel)
-    if length <= 0 or known.sum() < FEW or travel[known][-1] <= 0:
+    spot = _spot(log, field)
+    if length <= 0 or spot is None or known.sum() < FEW or travel[known][-1] <= 0:
         return None
-    way = -1.0 if log.info.get("direction") == "back" else 1.0
+    x, y, way = spot[0], spot[1], math.radians(spot[2])
     gone = np.interp(log.time_ms, log.time_ms[known], travel[known]) / travel[known][-1]
-    return way * length * gone, math.hypot(LANE_IN / length, uneven)
+    ahead = length * (1 - gone if log.info.get("direction") == "back" else gone)
+    heading = np.full(len(log), way)
+    for s in config.sensors:  # as it was pushed: nobody pushes quite straight
+        if s.type == "imu" and (turned := _sweep_headings(log, s)) is not None:
+            heading = way + np.radians(turned)
+            break
+    pose = x + ahead * math.cos(way), y + ahead * math.sin(way), heading
+    return pose, math.hypot(LANE_IN / length, uneven)
 
 
 def lane_scales(
-    config: RobotConfig, pushes: Sequence[tuple[Run, RobotLog]], ports: Collection[int]
+    config: RobotConfig,
+    field: FieldConfig,
+    pushes: Sequence[tuple[Run, RobotLog]],
+    beams: dict[int, sweep_fit.Beam],
 ) -> tuple[dict[int, tuple[float, float]], float]:
     """The scale of each of these distance sensors that faces along the push lane (by port, with
-    how well its readings tell it): how much nearer the wall ahead, or further the one behind,
-    read for how far the robot was pushed. And how well that length itself is known. It was
-    taped, so this owes nothing to the field's size."""
+    how well its readings tell it): how much more its reading changed than what it looked at came
+    nearer, or went further off, as the robot was pushed. And how well the lane's length is known.
+    That was taped, so this owes nothing to the field's size: only which way what it looked at
+    faces. Seen squarely that makes no odds; at 30 degrees, a beam a degree from where it should
+    point reads as one with 1% more scale, which counts in how well it's told."""
+    bare = _field_without_pieces(field)
     lane, parts = math.inf, {}
     for k, (_, log) in enumerate(pushes):
         log = _unique_samples(log)
-        if (pushed := _pushed(config, log)) is None:
+        if (pushed := _pushed(config, field, log)) is None:
             continue
-        ahead, known = pushed
+        pose, known = pushed
         lane, t = min(lane, known), log.time_ms.astype(float)
-        speed = np.pad(np.gradient(ahead, t), 3, mode="edge")  # in/ms, over 70 ms
-        speed = np.convolve(speed, np.full(7, 1 / 7), "valid")
         for sensor in config.sensors:
-            if sensor.type != "distance" or sensor.port not in ports:
-                continue
-            beam = math.cos(math.radians(sensor.heading_deg))
             mm = log.columns.get(f"d{sensor.port}_mm")
-            if mm is None or abs(beam) < math.cos(math.radians(ALONG_DEG)):
+            if sensor.port not in beams or mm is None:
                 continue
+            if abs(math.cos(math.radians(sensor.heading_deg))) < math.cos(math.radians(ALONG_DEG)):
+                continue
+            placed = beams[sensor.port].placed(sensor)
+            should, aside = (
+                sweep_fit.ranges_in(bare, placed, *pose, tilt=math.radians(tilt))
+                for tilt in (0.0, AIM_DEG)
+            )
+            rate = np.convolve(
+                np.pad(np.gradient(should, t), 3, mode="edge"), np.full(7, 1 / 7), "valid"
+            )  # in/ms, over 70 ms
             use = sweep_fit.new_readings(mm) & (mm > 25.4 * sweep_fit.NEAREST_IN) & (mm < 9999)
+            use &= (np.abs(rate) < 0.1) & (np.abs(aside - should) < 0.1 * should)  # one thing
             if use.sum() < FEW:
                 continue
-            read, far, fast = mm[use] / 25.4, -ahead[use] / beam, -speed[use] / beam
-            # one thing after another in its beam: each as far off as it is
-            thing = np.cumsum(np.abs(np.diff(read - far, prepend=read[0] - far[0])) > 3.0)
-            rows = read, far, fast, 1000 * k + thing, 1e6 * k + t[use] // 500
+            read, should, aside, rate = mm[use] / 25.4, should[use], aside[use], rate[use]
+            # each thing it looked at as far off as it is, whatever the field's config says
+            thing = np.cumsum(np.abs(np.diff(read - should, prepend=read[0] - should[0])) > 3.0)
+            rows = read, should, aside, rate, 1000 * k + thing, 1e6 * k + t[use] // 500
             parts.setdefault(sensor.port, []).append(rows)
     found = {}
     for port, logs in parts.items():
-        read, far, fast, thing, block = map(np.concatenate, zip(*logs, strict=True))
-        # by its scale, how late it is, and how far off each thing was
-        slope = np.column_stack([far, -fast, *(thing == k for k in np.unique(thing))]).astype(float)
-        weight = np.ones(len(read))
+        read, should, aside, rate, thing, block = map(np.concatenate, zip(*logs, strict=True))
+        # by its scale, how late it is, and how much further off each thing was
+        slope = np.column_stack([should, -rate, *(thing == k for k in np.unique(thing))])
+        slope, weight = slope.astype(float), np.ones(len(read))
         for _ in range(30):
-            root = np.sqrt(weight)[:, None]
-            fitted = np.linalg.lstsq(slope * root, read * root[:, 0], rcond=None)[0]
+            root = np.sqrt(weight)
+            fitted = np.linalg.lstsq(slope * root[:, None], read * root, rcond=None)[0]
             miss = read - slope @ fitted
             noise = max(0.08, 1.4826 * float(np.median(np.abs(miss))))  # in
             weight = 1 / (1 + (miss / (2.5 * noise)) ** 2)
-        sd = standard_errors(slope * root, miss * root[:, 0], block)[0]
-        found[port] = float(fitted[0]) - 1.0, float(sd)
+        sd = standard_errors(slope * root[:, None], miss * root, block)[0]
+        askew = np.linalg.lstsq(slope * root[:, None], aside * root, rcond=None)[0][0] - 1.0
+        found[port] = float(fitted[0]) - 1.0, math.hypot(sd, askew)
     return found, lane
 
 
@@ -1295,53 +1341,74 @@ def check_field(
 ) -> None:
     """A robot turning on the spot can't tell sensors that all read 1% short from a field that's
     1% smaller: everything it sees is the same. So the sweeps' scales go by the size in the
-    field's config, and this says how far that can be trusted (``Swept.field_off``): as far as a
-    tape measure if it was ``surveyed``, or if the push agrees. Where the push doesn't, the
-    scales are put right by it. With no push to tell, what the scales have in common is doubt.
-    (A sensor that faces along the lane has its scale from there too: ``Swept.by_lane``.)"""
+    field's config, and the push says how far that can be trusted: its lane was taped. Either may
+    be wrong, so the truth is taken to be midway between the two, give or take half of what they
+    differ by (``Swept.field_off``). A field that was ``surveyed`` is known as well as a tape
+    measure tells. With no push that tells, what the scales have in common is doubt, and so is
+    how far a sweep began from its spot."""
     size = math.sqrt(field.size_in[0] * field.size_in[1])
     taped = FIELD_IN / size
-    swept.field_off, swept.field_sd, swept.field_wrong, swept.by_lane = 0.0, taped, "", {}
+    swept.field_off, swept.field_sd, swept.field_wrong = 0.0, taped, ""
+    swept.by_lane, swept.lane_doubt = {}, 0.0
     beams = {
         port: beam
         for port, beam in swept.beams.items()
         if not _mount_off(beam) and abs(beam.scale) <= SCALE_FAR
     }
-    if not beams:
+    if surveyed or not beams:
         return
-    by_lane, lane = lane_scales(config, pushes, beams)
-    swept.by_lane = {port: (scale, math.hypot(sd, lane)) for port, (scale, sd) in by_lane.items()}
-    if surveyed:
-        return
+    by_lane, lane = lane_scales(config, field, pushes, beams)
+    off, sd = 0.0, math.inf
     if by_lane:
         off, sd = _mean(
             [
-                (beams[p].scale - s, math.hypot(beams[p].scale_sd, e))
-                for p, (s, e) in by_lane.items()
+                (beams[port].scale - scale, math.hypot(beams[port].scale_sd, known))
+                for port, (scale, known) in by_lane.items()
             ]
         )
         sd = math.hypot(sd, lane)
-        if abs(off) > 2 * sd:
-            swept.field_off, swept.field_sd = off, sd
-            # (one or two sensors don't tell it apart well from where they are on the robot)
-            across = f"about {size * (1 + off):.1f} in across, and its config says {size:g}"
-            if len(beams) < 3:
-                across = f"{'smaller' if off < 0 else 'larger'} than its config says ({size:g} in)"
-            swept.field_wrong = (
-                f"by the push lane the field is {across}. Measure it between its walls: if that's "
-                "it, correct its size_in and fit again. If it isn't, the lane's lines weren't as "
-                "far apart as the map says, and the wheels' sizes are off too"
-            )
+    if sd <= LANE_TELLS:
+        swept.field_off = off / 2
+        swept.field_sd = max(math.hypot(sd, taped), abs(off)) / 2
+        if abs(off) <= 2 * math.hypot(sd, taped):
+            swept.by_lane = {
+                port: (scale, max(math.hypot(known, lane), abs(off) / 2))
+                for port, (scale, known) in by_lane.items()
+            }
+            return
+        swept.field_sd = swept.lane_doubt = abs(off)  # (one of the two is this far off)
+        # (one or two sensors don't tell it apart well from where they are on the robot)
+        across = f"about {size * (1 + off):.1f} in across, and its config says {size:g}"
+        if len(beams) < 3:
+            across = f"{'smaller' if off < 0 else 'larger'} than its config says ({size:g} in)"
+        swept.field_wrong = (
+            f"by the push lane the field is {across}. Measure it between its walls: if that's it, "
+            "correct its size_in and fit again. If it isn't, the lane's lines weren't as far "
+            "apart as the map says: tape it again, and push again. Until then neither the "
+            "sensors' scales nor the wheels' sizes are certain"
+        )
         return
     shared, _ = _mean([(b.scale, b.scale_sd) for b in beams.values()])
-    swept.field_sd = math.hypot(taped, shared)
+    # (a spot this far from where it was measured to be says so too: its walls aren't there)
+    begun = max(math.hypot(*turn.put[:2]) for turn in swept.turns.values())
+    far = 2 * begun / size if begun > SPOT_FAR_IN else 0.0
+    swept.field_sd = math.hypot(taped, max(abs(shared), far))
     if abs(shared) > 2 * taped:
         swept.field_wrong = (
             f"the distance sensors read {abs(shared):.1%} {'short' if shared < 0 else 'long'} "
             f"between them, or the field is {abs(shared) * size:.1f} in "
             f"{'smaller' if shared < 0 else 'larger'} than its config says: the sweeps can't tell "
-            "which. Measure the field between its walls, and correct its size_in if that's it"
+            "which. Measure the field between its walls, and correct its size_in if that's it. If "
+            f"it isn't, they do read {'short' if shared < 0 else 'long'}: give each its scale in "
+            "the config yourself"
         )
+
+
+def last_pushes(pushes: Sequence[tuple[Run, RobotLog]]) -> list[tuple[Run, RobotLog]]:
+    """The last push there and back. One done again stands for those before it, whose lane may
+    have been taped wrong."""
+    begins = [k for k, (_, log) in enumerate(pushes) if log.info.get("direction") != "back"]
+    return list(pushes[begins[-1] :] if begins else pushes)
 
 
 def _mean(values: Sequence[tuple[float, float]]) -> tuple[float, float]:
@@ -1415,6 +1482,7 @@ def _readings(swept: Swept) -> dict[int, Readings]:
 RANGE_SD_MM = 25.0  # how well a sensor's range is known at best: some come back a little further
 FADES_MM = (5.0, 15.0, 30.0, 60.0, 120.0, 240.0)  # over how far a range may end, as it's fitted
 STRAY = 0.01  # beams that do otherwise than their distance says
+LOST = (0.01, 0.05, 0.15)  # the share of beams a sensor may lose at any distance, as it's fitted
 
 
 def _range(readings: Sequence[Readings], spec) -> tuple[float | None, float, str]:
@@ -1430,16 +1498,17 @@ def _range(readings: Sequence[Readings], spec) -> tuple[float | None, float, str
         return None, math.inf, "no beam near square came back: is the field config the real field?"
     longest = float(true[seen].max())
 
-    def unlikely(at: float, fade: float) -> float:
-        """How unlikely these beams are if half come back at a distance, and the rest fade out
-        around it (a logistic curve)."""
-        back = STRAY + (1 - 2 * STRAY) / (1 + np.exp(np.clip((true - at) / fade, -50, 50)))
+    def unlikely(at: float, fade: float, lost: float) -> float:
+        """How unlikely these beams are if half come back at a distance, the rest fade out
+        around it (a logistic curve), and some are lost wherever they go."""
+        back = STRAY + (1 - STRAY - lost) / (1 + np.exp(np.clip((true - at) / fade, -50, 50)))
         return -float(np.sum(np.log(np.where(seen, back, 1 - back))))
 
     tried = np.arange(math.floor(true.min() / 10) * 10, true.max() + 10, 10.0)
-    fits = [(unlikely(at, fade), fade, at) for fade in FADES_MM for at in tried]
+    fits = [(unlikely(at, f, lost), f, at) for lost in LOST for f in FADES_MM for at in tried]
     least, fade, _ = min(fits)
-    if unlikely(math.inf, 1.0) - least < 5 * -math.log(STRAY):  # (five misses past an end)
+    endless = min(unlikely(math.inf, 1.0, lost) for lost in LOST)
+    if endless - least < 5 * -math.log(STRAY):  # (five misses past an end)
         if longest > spec.max_range_mm:
             how = (
                 f"beams near square came back out to {longest:.0f} mm, as far as the sweeps "
@@ -1636,7 +1705,7 @@ def beam_values(config: RobotConfig, swept: Swept) -> list[Value]:
         scale_sd = math.hypot(beam.scale_sd, swept.field_sd)
         by_lane, lane_sd = swept.by_lane.get(sensor.port, (0.0, math.inf))
         by = note
-        if lane_sd < scale_sd:
+        if lane_sd < 0.8 * scale_sd:  # (clearly the better known)
             scale, scale_sd, by = by_lane, lane_sd, f"{note}; by the push lane's length"
         sd = math.hypot(beam.delay_sd, clock)
         values += [
@@ -1688,19 +1757,20 @@ def fit_distance(
 ) -> tuple[dict[str, float], Step]:
     """The distance sensors' noise, range, glancing misses and confidence from the sweeps,
     against what each should have read from where it was: the overrides and the step.
-    ``swept``: the sweeps followed already (``follow_sweeps``); ``pushes``: the push, whose
-    length checks the field's size."""
+    ``swept``: the sweeps followed already (``follow_sweeps``) and checked (``check_field``);
+    or ``pushes``: the push, whose length checks the field's size."""
     step = Step("Distance sweeps: the distance sensors", runs=[r.file for r, _ in sweeps])
     params = resolve_params(config.overrides)
     spec = sensor_spec("distance", "default", params.sensor_overrides.get("distance"))
-    swept = swept or follow_sweeps(config, field, sweeps)
+    if swept is None:
+        swept = follow_sweeps(config, field, sweeps)
+        check_field(config, field, swept, pushes)
     readings = _readings(swept)
     step.readings = readings
     found: dict[str, float] = {}
     if not readings:
         step.skipped = "no sweep has a spot and both IMU and distance readings"
         return found, step
-    check_field(config, field, swept, pushes)
     say_where(step, swept)
     step.values.extend(beam_values(config, swept))
     for r in readings.values():  # a sensor that reads far from what it should is set up wrong
@@ -1846,7 +1916,7 @@ def calibrate(
         overrides.update(imu_noise_found)
         config = with_overrides(with_sensor_values(config, step), imu_noise_found)
 
-    pushes = session.logs("push")
+    pushes = last_pushes(session.logs("push"))
     if not pushes:
         raise SessionError("the session has no push (test 5): run it and collect its logs")
     runs = driving_runs(session)
@@ -1865,11 +1935,15 @@ def calibrate(
     if sweeps and field is not None:
         say("following the distance sweeps")
         swept = follow_sweeps(config, field, sweeps)
+        check_field(config, field, swept, pushes)
+    doubt = 0.0 if swept is None else swept.lane_doubt
     # The push replays with the friction the drive finds, so both go twice; the tracking
     # wheels go between, as the drive's fit compares their readings too.
     for round_ in (1, 2):
         say(f"push (round {round_} of 2)")
-        diameters, rolled, push_step = fit_push(config, pushes, original=original, say=say)
+        diameters, rolled, push_step = fit_push(
+            config, pushes, doubt=doubt, original=original, say=say
+        )
         for port, d in rolled.items():
             tracking.setdefault(port, {})["diameter_in"] = d
         config = with_tracking(with_diameters(config, diameters), tracking)
@@ -1911,7 +1985,7 @@ def calibrate(
             steps.append(step)
         else:
             say("distance sweeps")
-            found, step = fit_distance(config, field, sweeps, swept=swept, pushes=pushes)
+            found, step = fit_distance(config, field, sweeps, swept=swept)
             steps.append(step)
             overrides.update(found)
             config = with_overrides(with_sensor_values(config, step), found)

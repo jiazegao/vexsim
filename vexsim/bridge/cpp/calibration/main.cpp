@@ -330,8 +330,12 @@ void log_start(const char* log_name, const char* test, int run, bool stopped = f
 	say("log %s %s %d", name, test, run);
 }
 
+// Where the test starts, on a field of the size the plan took it to be, and which walls that was
+// measured from: on one of another size, the spot is as far from those.
 void log_spot(const cal::Spot& spot) {
 	vexsim_log::info("spot", f("%.2f %.2f %.1f", spot.x, spot.y, spot.heading));
+	vexsim_log::info("spot_from", f("%.2f %.2f", spot.from[0], spot.from[1]));
+	vexsim_log::info("field_in", f("%.2f %.2f", FIELD_IN[0], FIELD_IN[1]));
 }
 
 // Saves the log, with how the run ended ("finished", or why it stopped).
@@ -395,6 +399,16 @@ bool ready() {
 		say("ask hot %d", port);
 		if (wait_for({A, B}) == B) return false;
 	}
+}
+
+// Before a test that goes by the IMU: it answers. False to go back to the menu.
+bool imu_answers() {
+	if (!IMU_PORT || std::isfinite(rotation())) return true;
+	page("The IMU doesn't answer", {"Check its cable, then run \"IMU, still\"", "again: that calibrates it."}, "B: back",
+	     "IMU: no answer", "B:back");
+	say("ask device %d", IMU_PORT);
+	wait_for({B});
+	return false;
 }
 
 // Until the robot is still: no wheel turning and the IMU steady, for half a second.
@@ -491,8 +505,10 @@ const char* stop_reason(const double start[], double start_turn, double max_moto
 		double braking = from * v > 0 ? v * v / (2 * BRAKE_DEG_S2) : 0;
 		if (std::fabs(from) + braking > max_motor_deg) return "went further than planned";
 	}
-	if (IMU_PORT && max_turn_deg > 0 && std::fabs(rotation() - start_turn) > max_turn_deg) {
-		return "turned further than planned";
+	if (IMU_PORT && max_turn_deg > 0) {
+		double turned = std::fabs(rotation() - start_turn);
+		if (!std::isfinite(turned)) return "the IMU stopped answering";
+		if (turned > max_turn_deg) return "turned further than planned";
 	}
 	return nullptr;
 }
@@ -593,9 +609,15 @@ Outcome turn_in_place(double degrees, double deg_per_s, int way = 1) {
 	for (int i = 0; i < MOTOR_COUNT; i++) {
 		pros::c::motor_set_brake_mode(MOTORS[i].port, pros::E_MOTOR_BRAKE_BRAKE);
 	}
-	while (way * (r0 - rotation()) < degrees) {  // counter-clockwise: PROS's rotation goes down
-		history[k % 11] = rotation();
-		if (k >= 10 && std::isfinite(history[(k - 10) % 11] - history[k % 11])) {
+	while (true) {
+		double here = rotation(), turned = way * (r0 - here);  // (PROS's goes down counter-clockwise)
+		if (!std::isfinite(turned)) {
+			out.stopped = "the IMU stopped answering";
+			break;
+		}
+		if (turned >= degrees) break;
+		history[k % 11] = here;
+		if (k >= 10) {
 			double rate = way * (history[(k - 10) % 11] - history[k % 11]) / 0.1;
 			fraction += 0.00004 * (deg_per_s - rate);  // toward the rate, slowly
 			fraction = std::fmin(std::fmax(fraction, 0.03), 1.0);
@@ -606,8 +628,6 @@ Outcome turn_in_place(double degrees, double deg_per_s, int way = 1) {
 		pros::c::task_delay_until(&now, 10);
 		out.top_in_s = std::fmax(out.top_in_s, wheel_speed());
 		if ((out.stopped = halted())) {
-		} else if (!std::isfinite(rotation())) {
-			out.stopped = "the IMU stopped answering";
 		} else if ((pros::c::millis() - began) / 1000.0 > limit_s) {
 			out.stopped = "too slow: is it stuck?";
 		} else {
@@ -1006,7 +1026,7 @@ void imu_turns(Item& item) {
 	if (!again(item)) return;  // (at another temperature, say)
 	while (item.done < 2) {
 		const char* way = item.done == 0 ? "left" : "right";
-		if (!ready()) return;
+		if (!ready() || !imu_answers()) return;
 		page(f("IMU: %d turns to the %s", IMU_TURNS, way),
 		     {"Line the robot up along a tape line, one", "side against it, then press A. Then turn",
 		      f("it %d full turns to the %s by hand, and", IMU_TURNS, way), "line it up on the tape again."},
@@ -1098,7 +1118,7 @@ void drive_test(Item& item, const cal::DriveTest& test) {
 	if (!again(item)) return;
 	while (item.done < item.runs) {
 		int run = item.done + 1;
-		if (!ready()) return;
+		if (!ready() || !imu_answers()) return;
 		page(f("%s, run %d of %d (map %d)", test.title, run, item.runs, item.number),
 		     {"Put the robot on its spot:", test.spot.place[0], test.spot.place[1], test.spot.place[2]},
 		     "A: start  B: back", f("%s %d/%d", test.key, run, item.runs), "A:start B:back");
@@ -1119,7 +1139,7 @@ void drive_test(Item& item, const cal::DriveTest& test) {
 }
 
 void spin_test(Item& item, const cal::Spin& spin) {
-	if (!ready()) return;
+	if (!ready() || !imu_answers()) return;
 	page(f("%s (map %d)", spin.title, item.number),
 	     {"Put the robot on its spot:", spin.spot.place[0], spin.spot.place[1], spin.spot.place[2]},
 	     "A: start  B: back", f("%s", spin.key), "A:start B:back");
@@ -1212,7 +1232,7 @@ void stops_test(Item& item) {
 	while (item.done < item.runs) {
 		int trial = item.done, mode = trial / 2;
 		bool zero = trial % 2 == 0;
-		if (!ready()) return;
+		if (!ready() || !imu_answers()) return;
 		page(f("Stops, run %d of %d: %s, %s (map %d)", trial + 1, item.runs, modes[mode], zero ? "0 V" : "brake()", item.number),
 		     {"Put the robot on its spot:", STOPS.spot.place[0], STOPS.spot.place[1], STOPS.spot.place[2]},
 		     "A: start  B: back", f("Stops %d/%d", trial + 1, item.runs), "A:start B:back");

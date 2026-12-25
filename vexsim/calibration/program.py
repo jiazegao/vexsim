@@ -58,7 +58,7 @@ DRIVE_RUNS = 3
 SPINS_DEG_S = {"slow_spin": 120.0}  # a spin in place's speed; the distance sweeps' otherwise
 FREE_SPIN_MV = (3000, 6000, 9000, 12000)
 DEVICE_TYPES = {"motor": 2, "rotation": 4, "imu": 6, "distance": 7, "gps": 20}
-NO_SPOT = '{0.0, 0.0, 0.0, {"", "", ""}}'  # where a test that isn't there would start
+NO_SPOT = '{0.0, 0.0, 0.0, {0.0, 0.0}, {"", "", ""}}'  # where a test that isn't there would start
 
 
 class ProgramError(Exception):
@@ -138,6 +138,7 @@ def header_text(config: RobotConfig, plan: Plan) -> str:
         "",
         f"constexpr const char* ROBOT = {_c(config.name or 'robot')};",
         f"constexpr const char* FIELD = {_c(plan.field)};",
+        "constexpr double FIELD_IN[2] = {" + ", ".join(map(_num, plan.fmap.field.size_in)) + "};",
         "",
         "// The drive's motors: raw port, the config's direction (-1: reversed), its group, its",
         "// rated rpm, the wheels' inches per turn of this motor, and the inches the robot goes",
@@ -281,10 +282,12 @@ def _devices(config: RobotConfig) -> list[str]:
     return lines
 
 
-def _spot(test: TestPlan) -> str:
+def _spot(test: TestPlan, plan: Plan) -> str:
     x, y, h = test.spot.pose
     short = [*test.spot.short, "", "", ""][:3]
-    return f"{{{_num(x)}, {_num(y)}, {_num(h)}, {{{', '.join(_c(t) for t in short)}}}}}"
+    walls = ", ".join(_num(side) for side in test.spot.measured_from(plan.fmap.field.size_in))
+    place = ", ".join(_c(line) for line in short)
+    return f"{{{_num(x)}, {_num(y)}, {_num(h)}, {{{walls}}}, {{{place}}}}}"
 
 
 def _stop_lane(plan: Plan) -> str:
@@ -293,7 +296,7 @@ def _stop_lane(plan: Plan) -> str:
         return f"{{0.0, 0.0, 0.0, {NO_SPOT}}}"
     motor, turn = round(stops.max_motor_deg), round(stops.max_turn_deg or 0)
     speed = _num(stops.scale * STOPS_IN_S)
-    return f"{{{speed}, {_num(motor)}, {_num(turn)}, {_spot(stops)}}}"
+    return f"{{{speed}, {_num(motor)}, {_num(turn)}, {_spot(stops, plan)}}}"
 
 
 def _tests(config: RobotConfig, plan: Plan, motors: list) -> list[str]:
@@ -308,12 +311,14 @@ def _tests(config: RobotConfig, plan: Plan, motors: list) -> list[str]:
         "\tint mv[MOTOR_COUNT];",
         "};",
         "",
-        "// Where a test starts: the pose (field inches; degrees counter-clockwise from +x), and",
-        "// how to put the robot there.",
+        "// Where a test starts: the pose (field inches; degrees counter-clockwise from +x), the",
+        "// walls it's measured from along x and y (1: the + wall, -1: the - one), and how to put",
+        "// the robot there.",
         "struct Spot {",
         "\tdouble x;",
         "\tdouble y;",
         "\tdouble heading;",
+        "\tdouble from[2];",
         "\tconst char* place[3];",
         "};",
         "",
@@ -348,14 +353,14 @@ def _tests(config: RobotConfig, plan: Plan, motors: list) -> list[str]:
         lines.append(
             f"\t{{{_c(test.key)}, {_c(DRIVE_TESTS[test.key])}, {_num(test.scale)}, "
             f"sizeof {steps} / sizeof {steps}[0], {steps}, {_num(round(test.max_motor_deg))}, "
-            f"{_num(round(test.max_turn_deg or 0))}, {_spot(test)}}},"
+            f"{_num(round(test.max_turn_deg or 0))}, {_spot(test, plan)}}},"
         )
     lines += [f'\t{{"", "", 1.0, 0, nullptr, 0.0, 0.0, {NO_SPOT}}},', "};", ""]
     push = plan.push if plan.push is not None and plan.push.spot is not None else None
     lines += [
         "// The push lane: how long, and its start.",
         f"constexpr double PUSH_IN = {_num(push.length_in if push else 0.0)};",
-        f"constexpr Spot PUSH_SPOT = {_spot(push) if push else NO_SPOT};",
+        f"constexpr Spot PUSH_SPOT = {_spot(push, plan) if push else NO_SPOT};",
         "",
         "// Spins in place, by the IMU: how many turns, how fast (deg/s), whether it turns back",
         "// again (the distance sweeps: a late reading is off the other way then), where.",
@@ -378,7 +383,7 @@ def _tests(config: RobotConfig, plan: Plan, motors: list) -> list[str]:
         title = test.title.split(",")[0]
         lines.append(
             f"\t{{{_c(test.key)}, {_c(title)}, {_num(test.turns)}, {_num(speed)}, "
-            f"{'false' if test.key == 'slow_spin' else 'true'}, {_spot(test)}}},"
+            f"{'false' if test.key == 'slow_spin' else 'true'}, {_spot(test, plan)}}},"
         )
     lines += [
         f'\t{{"", "", 0.0, 0.0, false, {NO_SPOT}}},',

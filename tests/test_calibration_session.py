@@ -604,6 +604,25 @@ def test_a_range_the_sweeps_cant_tell_isnt_certain(back, furthest, said):
         assert known > fits.TOLERANCE_OF["sensor.distance.max_range_mm"] and said in how, how
 
 
+@pytest.mark.parametrize("lost", [0.0, 0.1])
+def test_a_range_that_ends_is_found_however_many_beams_are_lost(lost):
+    rng = np.random.default_rng(1)
+    true = rng.uniform(200, 2900, 3000)
+    back = (true < 2300) & (rng.random(3000) >= lost)
+    r = Readings(
+        port=1,
+        time_ms=np.arange(3000) * 33.0,
+        reading=np.where(back, true, np.nan),
+        confidence=np.full(3000, 63.0),
+        true_mm=true,
+        angle=np.zeros(3000),
+        new=np.ones(3000, dtype=bool),
+        sweep=np.zeros(3000, dtype=int),
+    )
+    reach, known, _ = fits._range([r], sensor_spec("distance"))
+    assert reach == pytest.approx(2300, abs=20) and known <= 1.5 * fits.RANGE_SD_MM
+
+
 def test_a_miss_logged_in_several_rows_is_one_miss():
     """The program logs every 10 ms and a sensor reads every 33: each beam, missed or not, is in
     three rows or four. Taken as that many beams, a rate looked twice as sure as it was."""
@@ -851,8 +870,9 @@ def made_sweep(
         mm = np.round(mm * (1 + scale) * (1 + rng.normal(0.0, 0.003, len(taken))))
         last = np.searchsorted(taken + delay, ms[rows], side="right") - 1
         columns[f"d{sensor.port}_mm"] = np.where(last >= 0, mm[np.maximum(last, 0)], np.nan)
-    log = RobotLog(columns, info={"spot": " ".join(str(v) for v in spot)})
-    return log, np.column_stack([x, y])[rows]
+    walls = " ".join("1" if v > 0 else "-1" for v in spot[:2])  # measured from the nearer ones
+    info = {"spot": " ".join(map(str, spot)), "spot_from": walls, "field_in": "144.0 144.0"}
+    return RobotLog(columns, info=info), np.column_stack([x, y])[rows]
 
 
 def swept(config, made, field=EMPTY, pushes=()):
@@ -861,32 +881,65 @@ def swept(config, made, field=EMPTY, pushes=()):
     return fits.fit_distance(config, field, runs, pushes=[(None, log) for log in pushes])[1]
 
 
-def made_push(config, *, beams=None, field=EMPTY, back=False, tracking=True, seed=0):
-    """The push as the calibration program logs it: 96 in along a lane that starts 24 in from
-    the -x wall, or back, and a sensor facing along it reading the walls."""
+def made_push(
+    config,
+    *,
+    beams=None,
+    field=EMPTY,
+    lane=(None, 0.0, 0.0),
+    length=96.0,
+    turned=0.0,
+    moved=None,
+    back=False,
+    tracking=True,
+    seed=0,
+):
+    """The push as the calibration program logs it: 96 in along a lane, or back, with the sensors
+    that face along it reading what's there. ``lane``: where it starts (in, in; None: 24 in from
+    the -x wall) and its way (deg). ``length``: how long it really is; ``turned``: how far the
+    robot turns on it (deg); ``moved``: sensors that don't face where the config says (deg)."""
     rng = np.random.default_rng(seed)
     ms = np.arange(10_000, dtype=float)
-    gone = 48.0 * (1 - np.cos(np.pi * np.clip((ms - 1000) / 8000, 0, 1)))  # in, by a hand
-    x = 24.0 - field.size_in[0] / 2 + (96.0 - gone if back else gone)
+    part = 0.5 * (1 - np.cos(np.pi * np.clip((ms - 1000) / 8000, 0, 1)))  # by a hand
+    gone, along = part * length, (1 - part if back else part)
+    x0 = 24.0 - field.size_in[0] / 2 if lane[0] is None else lane[0]
+    way = math.radians(lane[2])
+    x = x0 + along * length * math.cos(way)
+    y = lane[1] + along * length * math.sin(way)
+    heading = way + np.radians(turned) * along
     rows = np.arange(0, len(ms), 10)
-    way = -1 if back else 1
+    sign = -1 if back else 1
     columns = {"time_ms": ms[rows]}
+    for sensor in config.sensors:
+        if sensor.type == "imu":
+            degrees = np.degrees(heading - heading[0]) * (1 + (sensor.scale_error or 0.0))
+            columns[f"imu{sensor.port}_deg"] = -degrees[rows]
     for port in (p for ports in fits.drive_ports(config).values() for p in ports):
-        columns[f"m{port}_deg"] = way * gone[rows] / (2.7 * math.pi) * 360 * 1.02
+        columns[f"m{port}_deg"] = sign * gone[rows] / (2.7 * math.pi) * 360 * 1.02
     for sensor in config.sensors:
         if sensor.type == "rotation" and tracking:
-            columns[f"r{sensor.port}_cdeg"] = np.round(way * gone[rows] / (2.75 * math.pi) * 36000)
+            columns[f"r{sensor.port}_cdeg"] = np.round(sign * gone[rows] / (2.75 * math.pi) * 36000)
         if sensor.type != "distance":
             continue
+        off = (moved or {}).get(sensor.port, 0.0)
+        real = sensor.model_copy(update={"heading_deg": sensor.heading_deg + off})
         scale, delay = (beams or {}).get(sensor.port, (0.0, 10))
         taken = np.arange(int(rng.integers(0, 33)), len(ms) - delay, 33)
-        still = np.zeros(len(taken))
-        mm = 25.4 * sweep_fit.ranges_in(field, sensor, x[taken], still, still)
+        mm = 25.4 * sweep_fit.ranges_in(field, real, x[taken], y[taken], heading[taken])
         read = np.round(mm * (1 + scale) * (1 + rng.normal(0.0, 0.003, len(taken))))
         read[mm > 2300] = np.nan
         last = np.searchsorted(taken + delay, ms[rows], side="right") - 1
         columns[f"d{sensor.port}_mm"] = np.where(last >= 0, read[np.maximum(last, 0)], np.nan)
-    return RobotLog(columns, info={"length_in": "96.0", "direction": "back" if back else "forward"})
+    info = {"length_in": "96.0", "direction": "back" if back else "forward"}
+    if lane[0] is None:  # by the config: its start line is measured from the -x wall
+        info |= {"spot": f"-48.0 {lane[1]} 0.0", "spot_from": "-1 0", "field_in": "144.0 144.0"}
+    else:
+        info["spot"] = " ".join(map(str, lane))
+    return RobotLog(columns, info=info)
+
+
+def there_and_back(config, **how):
+    return [made_push(config, back=back, seed=int(back), **how) for back in (False, True)]
 
 
 HIDDEN = {
@@ -1062,50 +1115,128 @@ def test_a_robot_that_wasnt_on_its_spot_is_named():
 def test_a_biased_sensor_is_flagged_and_its_scale_not_written():
     beams = {**HIDDEN, 4: (0.12, 19)}
     made = [made_sweep(SIX_BAR, spot, beams=beams, seed=k) for k, spot in enumerate(SPOTS)]
-    step = swept(SIX_BAR, made, pushes=[made_push(SIX_BAR, beams=beams)])
+    step = swept(SIX_BAR, made, pushes=there_and_back(SIX_BAR, beams=beams))
     assert any("port 4 reads 12% off" in w for w in step.warnings), step.warnings
     assert not step.value("sensors.4.scale").pinned
     others = [w for w in step.warnings if "port 4" not in w]
     assert not others and step.value("sensors.2.scale").pinned
 
 
-@pytest.mark.parametrize("size", [144.0, 143.0, 140.4])
-def test_a_field_that_isnt_the_size_its_config_says_is_measured(size):
-    """Turning on the spot, sensors that all read 2.5% short see just what they'd see on a field
-    2.5% smaller, and 1239E's field is, by its config's 144 in. Every scale came out that far
-    off, and certain. The push tells: its lane was taped."""
+def on_a_field(size):
+    """The field as it is, and sweeps on it from spots the student measures from the walls."""
     real = EMPTY.model_copy(update={"size_in": (size, size)})
-    out = (144.0 - size) / 2  # the student measures each spot from the two walls it's nearer
+    out = (144.0 - size) / 2  # (each from the two it's nearer, in from the config's 144)
     made = [
         made_sweep(SIX_BAR, spot, beams=HIDDEN, field=real, seed=k, put=(*put, 0.0))
         for k, (spot, put) in enumerate(zip(SPOTS, ((out, -out), (-out, -out)), strict=True))
     ]
-    pushes = [made_push(SIX_BAR, beams=HIDDEN, field=real, back=back) for back in (False, True)]
+    return real, made
+
+
+def scales_of(step) -> dict:
+    """Each sensor's scale as the step found it, and how far that is from the truth."""
+    values = {port: step.value(f"sensors.{port}.scale") for port in HIDDEN}
+    return {port: (v, abs(v.after - HIDDEN[port][0])) for port, v in values.items()}
+
+
+@pytest.mark.parametrize("size", [143.0, 140.4])
+def test_a_field_that_isnt_the_size_its_config_says_is_measured(size):
+    """Turning on the spot, sensors that all read 2.5% short see just what they'd see on a field
+    2.5% smaller, and 1239E's field is, by its config's 144 in. Every scale came out that far
+    off, and certain. The push tells: its lane was taped."""
+    real, made = on_a_field(size)
+    pushes = there_and_back(SIX_BAR, beams=HIDDEN, field=real)
     step = swept(SIX_BAR, made, pushes=pushes)
-    for port, (scale, _) in HIDDEN.items():
-        found = step.value(f"sensors.{port}.scale")
-        assert found.pinned and found.after == pytest.approx(scale, abs=found.tolerance), port
-    said = [w for w in step.warnings if "the field is about" in w]
-    assert len(said) == (0 if size == 144.0 else 1)
-    if said:
-        across = float(said[0].split("about ")[1].split(" in")[0])
-        assert across == pytest.approx(size, abs=0.3)
-        # the sweeps alone can't tell, and say so
-        alone = swept(SIX_BAR, made)
-        assert not any(alone.value(f"sensors.{port}.scale").pinned for port in HIDDEN)
-        assert any("the sweeps can't tell which" in w for w in alone.warnings)
+    (said,) = [w for w in step.warnings if "the field is about" in w]
+    assert float(said.split("about ")[1].split(" in")[0]) == pytest.approx(size, abs=0.3)
+    assert not any(v.pinned for v, _ in scales_of(step).values())  # (it could be the lane, too)
+    # with its size put right, everything is found
+    step = swept(SIX_BAR, made, field=real, pushes=pushes)
+    assert not step.warnings
+    assert all(v.pinned and off <= v.tolerance for v, off in scales_of(step).values())
+    # the sweeps alone can't tell, and say so
+    alone = swept(SIX_BAR, made)
+    assert not any(v.pinned for v, _ in scales_of(alone).values())
+    assert any("the sweeps can't tell which" in w for w in alone.warnings)
+
+
+def test_a_smaller_field_isnt_missed_where_the_sensors_read_as_much_long():
+    """Between them they read right, but the robot wasn't where its spot was measured to be."""
+    real, _ = on_a_field(140.4)
+    out = (144.0 - 140.4) / 2
+    beams = {port: (0.025, late) for port, (_, late) in HIDDEN.items()}
+    made = [
+        made_sweep(SIX_BAR, spot, beams=beams, field=real, seed=k, put=(*put, 0.0))
+        for k, (spot, put) in enumerate(zip(SPOTS, ((out, -out), (-out, -out)), strict=True))
+    ]
+    step = swept(SIX_BAR, made)
+    assert all("from its spot" in w for w in step.warnings) and step.warnings
+    assert not any(step.value(f"sensors.{port}.scale").pinned for port in HIDDEN)
+
+
+def test_a_lane_taped_wrong_leaves_what_goes_by_it_open():
+    """Two inches short: every scale came out 2% off, and certain, and so did the wheels."""
+    _, made = on_a_field(144.0)
+    pushes = there_and_back(SIX_BAR, beams=HIDDEN, length=94.0)
+    step = swept(SIX_BAR, made, pushes=pushes)
+    assert any("the lane's lines weren't as far apart" in w for w in step.warnings)
+    assert not any(v.pinned for v, _ in scales_of(step).values())
+    followed = fits.follow_sweeps(SIX_BAR, EMPTY, [(None, log) for log, _ in made])
+    runs = [(types.SimpleNamespace(file="push.csv"), log) for log in pushes]
+    fits.check_field(SIX_BAR, EMPTY, followed, runs)
+    *_, wheels = fits.fit_push(SIX_BAR, runs, doubt=followed.lane_doubt)
+    assert wheels.values and not any(v.pinned for v in wheels.values)
+    *_, wheels = fits.fit_push(SIX_BAR, runs)  # (with no reason to doubt it)
+    assert all(v.pinned for v in wheels.values)
+
+
+@pytest.mark.parametrize("size", [144.0, 143.6, 143.2])
+@pytest.mark.parametrize("tracking", [True, False])
+def test_a_scale_is_as_certain_as_the_field_and_the_lane_make_it(size, tracking):
+    """A field that's a little off by the push, but not clearly: it was taken to be the size its
+    config says, to a quarter inch."""
+    real, made = on_a_field(size)
+    pushes = there_and_back(SIX_BAR, beams=HIDDEN, field=real, tracking=tracking)
+    step = swept(SIX_BAR, made, pushes=pushes)
+    for v, off in scales_of(step).values():
+        assert off < 1.5 * v.uncertainty and (size < 144.0 or v.pinned)
+
+
+def test_a_lane_at_an_angle_to_the_walls_says_little():
+    """At 30 degrees a sensor that faces a degree aside, or a robot pushed a degree off its way,
+    reads as one with 1% more scale. Every scale came out that far off, and certain."""
+    _, made = on_a_field(144.0)
+    beams = fits.follow_sweeps(SIX_BAR, EMPTY, [(None, log) for log, _ in made]).beams
+    lane = (-42.0, -24.0, 30.0)
+    for off in ({"turned": 1.0}, {"moved": {2: 1.0, 21: 1.0}}):
+        pushes = there_and_back(SIX_BAR, beams=HIDDEN, lane=lane, **off)
+        found, _ = fits.lane_scales(SIX_BAR, EMPTY, [(None, log) for log in pushes], beams)
+        for port, (scale, known) in found.items():
+            assert known > fits.LANE_TELLS and abs(scale - HIDDEN[port][0]) < 1.5 * known
+        step = swept(SIX_BAR, made, pushes=pushes)
+        assert all(off < v.tolerance for v, off in scales_of(step).values())
 
 
 def test_the_push_lane_tells_the_scale_of_a_sensor_that_faces_along_it():
-    pushes = [(None, made_push(SIX_BAR, beams=HIDDEN, back=back)) for back in (False, True)]
-    found, lane = fits.lane_scales(SIX_BAR, pushes, HIDDEN)
+    log, _ = made_sweep(SIX_BAR, SPOTS[0], beams=HIDDEN)
+    beams = fits.follow_sweeps(SIX_BAR, EMPTY, [(None, log)]).beams
+    pushes = [(None, log) for log in there_and_back(SIX_BAR, beams=HIDDEN, turned=3.0)]
+    found, lane = fits.lane_scales(SIX_BAR, EMPTY, pushes, beams)
     assert set(found) == {2, 21}  # ahead and behind
     for port, (scale, known) in found.items():
         assert scale == pytest.approx(HIDDEN[port][0], abs=0.0015) and known < 0.001
     assert lane == pytest.approx(fits.LANE_IN / 96)
     # by the drive's own wheels, which creep unevenly, less well
     pushes = [(None, made_push(SIX_BAR, beams=HIDDEN, tracking=False))]
-    assert fits.lane_scales(SIX_BAR, pushes, HIDDEN)[1] > 1.5 * lane
+    assert fits.lane_scales(SIX_BAR, EMPTY, pushes, beams)[1] > 1.5 * lane
+
+
+def test_a_push_done_again_stands_for_the_ones_before():
+    logs = [types.SimpleNamespace(info={"direction": way}) for way in ("forward", "back")] * 2
+    pushes = list(enumerate(logs))
+    assert fits.last_pushes(pushes) == pushes[2:]
+    assert fits.last_pushes(pushes[:3]) == pushes[2:3]  # (not back yet, on the new lane)
+    assert fits.last_pushes(pushes[1:2]) == pushes[1:2] and fits.last_pushes([]) == []
 
 
 @pytest.mark.parametrize("odd", ["silent", "stuck", "short"])
