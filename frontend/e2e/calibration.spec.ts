@@ -167,6 +167,14 @@ test("checks the routine picked, with the program's environment", async ({ page 
   await expect(runs.getByTestId("page-problem")).toContainText('environment lines are KEY=VALUE, not "VEXSIM_TRACKING"');
   await env.fill("VEXSIM_TRACKING=odom");
   await page.getByTestId("check-workers").fill("1");
+  // more seeds than a check takes are refused, not swapped for the usual three
+  await page.getByTestId("check-seeds").fill("15");
+  await page.getByTestId("check-run").click();
+  await expect(runs.getByTestId("page-problem")).toContainText("less than or equal to 10");
+  problems = problems.filter((problem) => !/^Failed to load resource: .* 422 /.test(problem)); // (as the page logs the refusal)
+  await page.getByTestId("check-seeds").fill("1");
+  await page.getByTestId("mark-distance").fill("5.5"); // (this check's: not saved as the team's)
+  await page.getByTestId("mark-heading").fill("7");
   await page.getByTestId("check-run").click();
   await expect(runs.getByTestId("job")).toBeVisible();
   await expect(runs.getByTestId("page-problem")).toHaveCount(0);
@@ -174,7 +182,7 @@ test("checks the routine picked, with the program's environment", async ({ page 
   const check = jobs.filter((j: { kind: string }) => j.kind === "calibration_check").at(-1);
   expect(check.params.routine).toBe("left40");
   expect(check.params.env).toEqual({ VEXSIM_TRACKING: "odom" });
-  expect(check.params.workers).toBe(1);
+  expect(check.params).toMatchObject({ workers: 1, seeds: 1, max_distance_in: 5.5, max_heading_deg: 7 });
   // a project with no routines says so: the check runs one of them
   await page.getByTestId("check-program").selectOption("examples/pros_projects/calibration");
   await expect(page.getByTestId("check-no-routines")).toContainText("calibration has no include/custom/auton.hpp");
@@ -228,14 +236,20 @@ test("plans the session alone, then writes its program over another's main.cpp w
   await page.getByTestId("program-folder").fill(`${HERE}/team`);
   await page.getByTestId("program-workers").fill("2");
 
-  // the plan alone: each test's spot, with its room to spare, and the plan's files
+  // the plan alone: each test's spot, with its room to spare, and the plan's files. More room than
+  // there can be is refused, not taken for less
+  await page.getByTestId("program-margin").fill("30");
+  await page.getByTestId("program-plan").click();
+  await expect(page.getByTestId("session-program").getByTestId("page-problem")).toContainText("less than or equal to 24");
+  problems = problems.filter((problem) => !/^Failed to load resource: .* 422 /.test(problem)); // (as the page logs the refusal)
+  await page.getByTestId("program-margin").fill("5");
   await page.getByTestId("program-plan").click();
   const rows = page.getByTestId("plan-tests").locator("tbody tr");
   await expect(rows).toHaveCount(12, { timeout: 3 * MINUTE }); // its tracking wheel's slow spin among them
   // the stop comparison has a spot too, on its number in the menu, and isn't one to practice
   await expect(rows.last()).toContainText(/^15Stop comparison \(6 runs\) \(optional\)6/);
   await expect(rows.last()).toContainText(/\d+\.\d in/);
-  expect((await newest(page, "calibration_plan")).params.workers).toBe(2);
+  expect((await newest(page, "calibration_plan")).params).toMatchObject({ workers: 2, margin: 5 });
   await expect(page.getByTestId("plan-tests").locator("thead")).toContainText("Room to spare");
   await expect(rows.filter({ hasText: "Straight" })).toContainText(/\d+\.\d in/);
   const downloading = page.waitForEvent("download");
@@ -634,6 +648,16 @@ test("fits a recorded run's robot log, and looks for the brain's card", async ({
     await card.locator("summary").click();
     await expect(card.getByTestId("card-says")).toHaveText(/^(No SD card with vexsim's logs found: put the brain's card in this computer|The card at )/);
   }
+  // and a session's logs from it: the card the server finds, no folder named (none is written here)
+  await page.route("**/api/calibration/collect*", async (route) => {
+    expect(route.request().postDataJSON()).toEqual({ session: `${HERE}/from-the-card`, folder: null });
+    await route.fulfill({ status: 422, json: { error: "no card here", issues: [] } });
+  });
+  await page.getByTestId("calibrate-tab-session").click();
+  await page.getByTestId("session-path").fill(`${HERE}/from-the-card`);
+  await page.getByTestId("collect-card").click();
+  await expect(page.getByTestId("session-panel").getByTestId("page-problem")).toContainText("no card here");
+  problems = problems.filter((problem) => !/^Failed to load resource: .* 422 /.test(problem));
 });
 
 /** The brain's card, as the server would find one: its logs listed, and those asked for copied

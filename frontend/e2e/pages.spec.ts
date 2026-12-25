@@ -197,4 +197,9 @@ test("builds a PROS project and checks the compiler", async ({ page }) => {
   await page.getByTestId("doctor").click();
   // the compiler, a build, a run, and the physics step it compiles for itself (phase 16)
   await expect(page.getByTestId("doctor-lines").locator("li.ok")).toHaveCount(4, { timeout: 120_000 });
+  // and for a debugger (asked for, then let go: it compiles all of vexsim's runtime again)
+  await page.getByTestId("build-debug-examples/pros_projects/minimal_pros4").click();
+  const debug = async () => ((await (await page.request.get("/api/jobs")).json()) as { id: string; kind: string; params: { debug?: boolean } }[]).filter((job) => job.kind === "build" && job.params.debug);
+  await expect.poll(async () => (await debug()).length).toBe(1);
+  await page.request.delete(`/api/jobs/${(await debug())[0].id}`);
 });

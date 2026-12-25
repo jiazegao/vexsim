@@ -127,6 +127,100 @@ test("says why a run can't start", async ({ page }) => {
   await expect(page.getByTestId("problem")).toContainText("Start x must be a number");
 });
 
+test("starts a run with all that More has, and a run that follows a log with how it's driven", async ({ page }, testInfo) => {
+  // what the bar asks the server for: held there, so nothing runs
+  const asked: Record<string, unknown>[] = [];
+  await page.route("**/api/sessions", async (route) => {
+    if (route.request().method() !== "POST") return route.continue();
+    asked.push(route.request().postDataJSON());
+    await route.fulfill({ status: 422, json: { error: "held", issues: [] } });
+  });
+  const input = relative(WORKSPACE, testInfo.outputPath("sticks.csv")).split("\\").join("/");
+  mkdirSync(dirname(resolve(WORKSPACE, input)), { recursive: true });
+  writeFileSync(resolve(WORKSPACE, input), "time_s,LEFT_Y\n0,127\n1,0\n");
+  await page.getByRole("button", { name: "Refresh" }).click();
+  await expect(page.getByTestId(`item-${input}`)).toBeVisible();
+
+  await page.getByTestId("robot").selectOption(ROBOT);
+  await page.getByTestId("field-select").selectOption(FIELD);
+  await page.getByTestId("program").selectOption(PROGRAM);
+  await page.getByTestId("mode").selectOption("driver");
+  await page.getByLabel("Start x (in)").fill("-12");
+  await page.getByLabel("Seed", { exact: true }).fill("4");
+  await page.locator("details.more:not(.settings) summary").click();
+  await page.getByTestId("rules").selectOption("pinnacle");
+  await page.getByTestId("noise").selectOption("harsh");
+  await page.getByTestId("input").selectOption(input);
+  await page.getByTestId("battery").fill("80");
+  await page.getByTestId("motor-temp").fill("45");
+  await page.getByTestId("stop-at").fill("5");
+  await page.getByTestId("give-up-after").fill("9");
+  await page.getByTestId("busy").fill("7");
+  await page.getByTestId("sd").fill("card");
+  await page.getByTestId("env").fill("KP=2");
+  await page.getByTestId("robot-log").check();
+  await page.getByTestId("run").click();
+  await expect(page.getByTestId("problem")).toContainText("held");
+  expect(asked[0]).toMatchObject({
+    robot_log: true, seconds: 5, max_seconds: 9,
+    spec: { robot: ROBOT, field: FIELD, program: PROGRAM, mode: "driver", start: [-12, 0, 0], seed: 4, rules: "pinnacle", noise: "harsh", input, battery_soc: 0.8, motor_temp_c: 45, busy_timeout: 7, sd: "card", env: { KP: "2" }, follow: null },
+  }); // prettier-ignore
+
+  // a log to follow, in place of the recorded input: which sticks its program is driven by, and its curve
+  await page.getByTestId("input").selectOption("");
+  await page.getByTestId("follow").selectOption("examples/logs/left40_simulated.1239e");
+  await page.getByTestId("sticks").selectOption("arcade");
+  await page.getByTestId("curve").fill("15, 20, 1.05");
+  await page.getByTestId("run").click();
+  await expect.poll(() => asked.length).toBe(2);
+  expect(asked[1].spec).toMatchObject({ input: null, follow: { log: "examples/logs/left40_simulated.1239e", sticks: "arcade", curve: [15, 20, 1.05] } });
+  problems = problems.filter((problem) => !/^Failed to load resource: .* 422 /.test(problem)); // (as the page logs each refusal)
+});
+
+test("keeps a run as it's set up, picks it again as it was, and deletes it", async ({ page }) => {
+  const launch = resolve(WORKSPACE, ".vexsim/launch.yaml"); // the repository's: put back as it was after
+  const before = readFileSync(launch);
+  const NAME = "E2E: late in the day";
+  try {
+    await page.getByTestId("robot").selectOption(ROBOT);
+    await page.getByTestId("program").selectOption("examples/pros_projects/minimal_pros4");
+    await page.locator("details.more:not(.settings) summary").click();
+    await page.getByTestId("battery").fill("60");
+    await page.getByTestId("motor-temp").fill("45");
+    await page.getByTestId("cpu").selectOption("measure");
+    await page.getByTestId("cpu-factor").fill("30");
+    await page.getByTestId("config-new").click();
+    await page.getByTestId("config-name").fill(NAME);
+    await page.getByTestId("config-save-as").click();
+    await expect(page.getByTestId("config")).toHaveValue(NAME);
+    const kept = readFileSync(launch, "utf-8").split(`- name: "${NAME}"`)[1] ?? readFileSync(launch, "utf-8").split(`- name: '${NAME}'`)[1];
+    expect(kept).toContain("battery_soc: 0.6\n");
+    expect(kept).toContain("motor_temp_c: 45\n");
+    expect(kept).toContain("cpu: {mode: measure, factor: 30}\n");
+
+    // another picked, and this one again: as it was saved
+    await page.getByTestId("config").selectOption("Tour (Python)");
+    await expect(page.getByTestId("motor-temp")).toHaveValue("");
+    await expect(page.getByTestId("cpu")).toHaveCount(0);
+    await page.getByTestId("config").selectOption(NAME);
+    await expect(page.getByTestId("battery")).toHaveValue("60");
+    await expect(page.getByTestId("motor-temp")).toHaveValue("45");
+    await expect(page.getByTestId("cpu")).toHaveValue("measure");
+    await expect(page.getByTestId("cpu-factor")).toHaveValue("30");
+    await expect(page.locator(".changed")).toHaveCount(0);
+    await page.getByTestId("cpu").selectOption("");
+    await expect(page.locator(".changed")).toHaveCount(1);
+
+    const saved = page.locator(".configs");
+    await saved.getByRole("button", { name: "Delete" }).click();
+    await saved.getByRole("button", { name: "Delete" }).click(); // (asked first)
+    await expect(page.getByTestId("config").locator("option", { hasText: NAME })).toHaveCount(0);
+    expect(readFileSync(launch, "utf-8")).not.toContain(NAME);
+  } finally {
+    writeFileSync(launch, before);
+  }
+});
+
 test("fills the run in from a saved run: start, routine and environment too", async ({ page }) => {
   await page.getByTestId("config").selectOption("1239E six-bar on FBLib: Skills");
   await expect(page.getByTestId("robot")).toHaveValue("examples/robots/1239e_six_bar_cad.yaml");

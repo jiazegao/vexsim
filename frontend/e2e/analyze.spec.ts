@@ -308,16 +308,17 @@ test("saves each analysis as its command does: a picture, and every sample as CS
   await expect(page.getByTestId("run-motors")).toBeDisabled();
   await points.fill("11");
   await page.getByTestId("cartridge").selectOption("red");
+  await page.getByTestId("supply-voltage").fill("12.5");
   await page.getByTestId("run-motors").click();
-  await expect(page.getByTestId("motor-caption")).toContainText("A red cartridge at 12.8 V");
+  await expect(page.getByTestId("motor-caption")).toContainText("A red cartridge at 12.5 V");
   await expect(page.getByTestId("motor-caption")).toContainText("at 11 speeds");
   let csv = await saved(page, "motor-csv");
-  expect(csv.name).toBe("motor-curves-red-12.8V.csv");
+  expect(csv.name).toBe("motor-curves-red-12.5V.csv");
   expect(lines(csv.bytes)[0]).toBe("command,speed_rpm,torque_nm,current_a,power_out_w");
   expect(lines(csv.bytes)).toHaveLength(1 + 2 * 11); // each command's 11 speeds
   expect(lines(csv.bytes)[1]).toMatch(/^velocity,0\.00,\d+\.\d{4},\d+\.\d{4},\d+\.\d{3}$/);
   let picture = await saved(page, "motor-picture");
-  expect(picture.name).toBe("motor-curves-red-12.8V.png");
+  expect(picture.name).toBe("motor-curves-red-12.5V.png");
   const [width, height] = pngSize(picture.bytes) ?? [0, 0];
   expect(width).toBeGreaterThan(300);
   expect(height).toBeGreaterThan(3 * 170); // its three charts, one above the other
@@ -339,21 +340,23 @@ test("saves each analysis as its command does: a picture, and every sample as CS
 
   // odometry: the truth and each localizer, at every sample
   await page.getByTestId("tool-odometry").click();
+  await page.getByTestId("odometry-noise").selectOption("ideal");
+  await page.getByTestId("odometry-seed").fill("3");
   await page.getByTestId("run-odometry").click();
-  await expect(page.getByTestId("odometry-caption")).toHaveText("full_omni_6m.yaml: the aggressive drive, default (legacy) sensor noise, seed 0.");
+  await expect(page.getByTestId("odometry-caption")).toHaveText("full_omni_6m.yaml: the aggressive drive, ideal sensor noise, seed 3.");
   csv = await saved(page, "odometry-csv");
-  expect(csv.name).toBe("odometry-full_omni_6m-aggressive-seed0.csv");
+  expect(csv.name).toBe("odometry-full_omni_6m-aggressive-seed3.csv");
   expect(lines(csv.bytes)[0]).toBe("time_s,source,x_in,y_in,heading_deg");
   expect(lines(csv.bytes).slice(1, 5).map((line) => line.split(",")[1])).toEqual(["truth", "drive encoders", "drive encoders + IMU", "tracking wheels + IMU"]);
   expect(lines(csv.bytes)).toHaveLength(1 + 4 * 420);
   picture = await saved(page, "odometry-picture");
-  expect(picture.name).toBe("odometry-full_omni_6m-aggressive-seed0.png");
+  expect(picture.name).toBe("odometry-full_omni_6m-aggressive-seed3.png");
   expect(pngSize(picture.bytes)?.[1]).toBeGreaterThan(360 + 2 * 150); // the path, and both errors
 
   // after a reload, each tool shows its last result again, saying what it was run with
   await page.reload();
   await page.getByTestId("page-analyze").click();
-  await expect(page.getByTestId("motor-caption")).toContainText("A red cartridge at 12.8 V");
+  await expect(page.getByTestId("motor-caption")).toContainText("A red cartridge at 12.5 V");
   await page.getByTestId("tool-drift").click();
   await expect(page.getByTestId("drift-caption")).toContainText("full_omni_6m.yaml: an arc");
   await page.getByTestId("tool-odometry").click();

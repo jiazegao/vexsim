@@ -184,7 +184,7 @@ export function SessionPanel(props: {
     if (usbLines > 1) loadSession();
   }, [usbLines, loadSession]);
 
-  const planned = { robot, field: fieldPath, folder: folder.trim(), margin: Number(margin) > 0 ? Number(margin) : 6, workers: workersOf(workers) };
+  const planned = { robot, field: fieldPath, folder: folder.trim(), margin: margin.trim() === "" ? 6 : Number(margin), workers: workersOf(workers) };
   const writeProgram = async () => {
     if (force && !confirming) return setConfirming(true); // (asked first: that main.cpp is lost)
     setConfirming(false);
@@ -316,7 +316,7 @@ export function SessionPanel(props: {
             </label>
             <label className="field narrow-ish" title="Room to keep between each test and the walls and elements">
               <span>Room (in)</span>
-              <input type="number" min={1} max={24} step={0.5} value={margin} onChange={(e) => setMargin(e.target.value)} />
+              <input type="number" min={1} max={24} step={0.5} value={margin} onChange={(e) => setMargin(e.target.value)} placeholder="6" data-testid="program-margin" />
             </label>
             <WorkersField value={workers} onChange={setWorkers} testid="program-workers" />
             <span className="spacer" />

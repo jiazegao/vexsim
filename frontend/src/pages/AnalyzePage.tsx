@@ -207,7 +207,7 @@ function MotorTool(props: { active: boolean; jobs: JobInfo[] | null }) {
         </label>
         <label className="field">
           <span>Battery (V)</span>
-          <input type="number" min={6} max={14} step={0.1} value={volts} onChange={(e) => setVolts(e.target.value)} />
+          <input type="number" min={6} max={14} step={0.1} value={volts} onChange={(e) => setVolts(e.target.value)} data-testid="supply-voltage" />
         </label>
         <label className="field narrow-ish" title="How many speeds each command is measured at, from stalled to free running (--points)">
           <span>Samples</span>
@@ -422,14 +422,14 @@ function OdometryTool(props: { robots: WorkspaceInfo["items"]; robot: string; on
         </label>
         <label className="field">
           <span>Sensor noise</span>
-          <select value={noise} onChange={(e) => setNoise(e.target.value)}>
+          <select value={noise} onChange={(e) => setNoise(e.target.value)} data-testid="odometry-noise">
             <option value="">as configured</option>
             {NOISE.map((n) => <option key={n} value={n}>{noiseLabel(n)}</option>)}
           </select>
         </label>
         <label className="field narrow-ish">
           <span>Seed</span>
-          <input type="number" min={0} step={1} value={seed} onChange={(e) => setSeed(e.target.value)} />
+          <input type="number" min={0} step={1} value={seed} onChange={(e) => setSeed(e.target.value)} data-testid="odometry-seed" />
         </label>
         <RulesSelect rules={rules} onRules={setRules} testid="odometry-rules" />
         <label className="check" title="The walls carry the code strip a GPS reads, as a Skills field's do">

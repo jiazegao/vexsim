@@ -93,7 +93,7 @@ export function Timeline(props: {
         <span className="muted small">of {formatTime(end)}</span>
         <label className="speed" title="Playback speed">
           Speed
-          <select value={playhead.speed} onChange={(event) => playhead.setSpeed(Number(event.target.value))}>
+          <select value={playhead.speed} onChange={(event) => playhead.setSpeed(Number(event.target.value))} data-testid="playback-speed">
             {PLAY_SPEEDS.map((speed) => (
               <option key={speed} value={speed}>
                 {speed}×

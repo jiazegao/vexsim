@@ -111,7 +111,7 @@ export function BuildPage(props: {
                           <button type="button" className="small" disabled={building} onClick={() => start(project.path, false)} data-testid={`build-${project.path}`}>
                             Build
                           </button>
-                          <button type="button" className="small" disabled={building} onClick={() => start(project.path, true)} title="Compile with -O0 -g, for a debugger">
+                          <button type="button" className="small" disabled={building} onClick={() => start(project.path, true)} title="Compile with -O0 -g, for a debugger" data-testid={`build-debug-${project.path}`}>
                             Debug build
                           </button>
                           <button

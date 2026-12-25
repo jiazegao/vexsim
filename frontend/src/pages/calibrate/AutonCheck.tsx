@@ -176,7 +176,7 @@ export function AutonCheck(props: { workspace: WorkspaceInfo | null; robot: stri
     } catch (error) {
       return setProblem(problemOf(error));
     }
-    const count = Math.floor(Number(seeds));
+    const count = seeds.trim() === "" ? 3 : Math.floor(Number(seeds)); // (one out of range is the server's to refuse, saying so)
     setProblem(
       await job.start({
         kind: "calibration_check",
@@ -187,7 +187,7 @@ export function AutonCheck(props: { workspace: WorkspaceInfo | null; robot: stri
         ends: picked.map((log) => ends[log] ?? ""),
         routine: routine || null,
         env: environment,
-        seeds: count >= 1 && count <= 10 ? count : 3,
+        seeds: count,
         workers: workersOf(workers),
         max_distance_in: changedMarks ? Number(distance) : null,
         max_heading_deg: changedMarks ? Number(heading) : null,
@@ -328,7 +328,7 @@ export function AutonCheck(props: { workspace: WorkspaceInfo | null; robot: stri
           <div className="form-row">
             <label className="field narrow-ish">
               <span>Simulated runs</span>
-              <input type="number" min={1} max={10} value={seeds} onChange={(e) => setSeeds(e.target.value)} />
+              <input type="number" min={1} max={10} value={seeds} onChange={(e) => setSeeds(e.target.value)} placeholder="3" data-testid="check-seeds" />
             </label>
             <WorkersField value={workers} onChange={setWorkers} testid="check-workers" />
             <span className="spacer" />

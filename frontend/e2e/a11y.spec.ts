@@ -110,6 +110,25 @@ test("the Simulate page: set up, with a run on show, its plots, its dialogs", as
   await expect(page.getByTestId("new-field-dialog")).toBeVisible();
   await audit(page, "New field");
   await page.keyboard.press("Escape");
+  await expect(page.getByTestId("new-field")).toBeFocused(); // (a dialog gives the keyboard back)
+});
+
+test("the Simulate page: all that More holds for a PROS project, and a measured run's files and its time with its motions", async ({ page }) => {
+  test.setTimeout(150_000); // (its first build here compiles vexsim's runtime too)
+  await page.getByTestId("program").selectOption("examples/pros_projects/minimal_pros4");
+  await page.locator(".controls .speed select").selectOption("0");
+  await page.locator("details.more:not(.settings) summary").click();
+  await page.getByTestId("cpu").selectOption("charge");
+  await audit(page, "Simulate, More, CPU costs to charge");
+  await page.getByTestId("cpu").selectOption("measure");
+  await page.getByTestId("stop-at").fill("3");
+  await page.getByTestId("run").click();
+  await expect(page.getByTestId("timeline")).toBeVisible({ timeout: 120_000 });
+  await page.getByTestId("motions-tab").click();
+  await expect(page.getByTestId("brain-cpu")).toBeVisible();
+  await page.getByTestId("run-files").click();
+  await expect(page.getByTestId("charge-cpu.json")).toBeVisible();
+  await audit(page, "Simulate, a measured run, its files");
 });
 
 test("the other pages", async ({ page }) => {

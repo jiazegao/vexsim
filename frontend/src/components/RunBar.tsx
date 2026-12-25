@@ -290,7 +290,7 @@ export function RunBar(props: {
           <div className="more-body">
             <label className="field">
               <span>Motor rules</span>
-              <select value={form.rules} onChange={(e) => set("rules")(e.target.value as RunForm["rules"])}>
+              <select value={form.rules} onChange={(e) => set("rules")(e.target.value as RunForm["rules"])} data-testid="rules">
                 {MOTOR_RULES.map(([rules, words]) => (
                   <option key={rules} value={rules}>
                     {words}
@@ -300,7 +300,7 @@ export function RunBar(props: {
             </label>
             <label className="field">
               <span>Sensor noise</span>
-              <select value={form.noise} onChange={(e) => set("noise")(e.target.value as RunForm["noise"])}>
+              <select value={form.noise} onChange={(e) => set("noise")(e.target.value as RunForm["noise"])} data-testid="noise">
                 <option value="">As configured</option>
                 {NOISE.map((noise) => (
                   <option key={noise} value={noise}>
@@ -332,6 +332,7 @@ export function RunBar(props: {
                   set("input")(e.target.value);
                 }}
                 disabled={following}
+                data-testid="input"
               >
                 <option value="">None</option>
                 {of("input").map((item) => (
@@ -374,7 +375,7 @@ export function RunBar(props: {
               <>
                 <label className="field narrow-ish" title="How the program drives from the sticks: tank (both sticks' y) or arcade (left y forward, right x turning)">
                   <span>Its sticks</span>
-                  <select value={form.sticks} onChange={(e) => set("sticks")(e.target.value as RunForm["sticks"])}>
+                  <select value={form.sticks} onChange={(e) => set("sticks")(e.target.value as RunForm["sticks"])} data-testid="sticks">
                     {STICKS.map((sticks) => (
                       <option key={sticks} value={sticks}>
                         {sticks}
@@ -384,7 +385,7 @@ export function RunBar(props: {
                 </label>
                 <label className="field narrow-ish" title="The program's LemLib ExpoDriveCurve(deadband, min output, curve), if it shapes the sticks with one">
                   <span>Its drive curve</span>
-                  <input value={form.curve} onChange={(e) => set("curve")(e.target.value)} placeholder="none" aria-label="Drive curve" spellCheck={false} />
+                  <input value={form.curve} onChange={(e) => set("curve")(e.target.value)} placeholder="none" aria-label="Drive curve" spellCheck={false} data-testid="curve" />
                 </label>
               </>
             )}
@@ -404,7 +405,7 @@ export function RunBar(props: {
             </label>
             <label className="field narrow" title="PROS projects: stop the run if one task runs this many seconds of real time without waiting (0 = never)">
               <span>Busy timeout (s){project ? "" : " · PROS"}</span>
-              <input inputMode="decimal" value={form.busy} onChange={(e) => set("busy")(e.target.value)} aria-label="Busy timeout (s)" />
+              <input inputMode="decimal" value={form.busy} onChange={(e) => set("busy")(e.target.value)} aria-label="Busy timeout (s)" data-testid="busy" />
             </label>
             <label
               className="field"

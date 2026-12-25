@@ -394,7 +394,7 @@ export function FieldView(props: FieldViewProps) {
         <button type="button" className="ghost small" onClick={() => box.current?.dispatchEvent(new Event("vexsim:fit"))} title="The whole field (or double-click it)">
           Fit
         </button>
-        <button type="button" className="ghost small" onClick={savePicture} title="Save the field as it is now, as a PNG picture">
+        <button type="button" className="ghost small" onClick={savePicture} title="Save the field as it is now, as a PNG picture" data-testid="save-picture">
           Save picture
         </button>
         {props.tools}

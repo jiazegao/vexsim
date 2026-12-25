@@ -77,10 +77,22 @@ test("measures a run's CPU time, and charges it to another; its motors start as 
   // the autonomous period: how it ended, and what the robot touched
   await expect(page.getByTestId("period-autonomous")).toContainText(/^autonomous took .* the nearest wall .*; it touched center goal$/);
 
-  // its costs, among its files: the same run again, charged with them
+  // what it leaves to save, as the command's options write them: its telemetry (--record), the
+  // field as it is (--screenshot), and its costs (--cpu-out), among its files
+  await expect(page.getByTestId("run-csv")).toHaveAttribute("download", "telemetry.csv");
+  const saves = async (testid: string): Promise<string> => {
+    const downloading = page.waitForEvent("download");
+    await page.getByTestId(testid).click();
+    return (await downloading).suggestedFilename();
+  };
+  expect(await saves("save-picture")).toMatch(/\.png$/);
   await page.getByTestId("run-files").click();
   const menu = page.getByRole("menu", { name: /^The files of/ });
   await expect(menu).toContainText("CPU costs of minimal_pros4");
+  expect(await saves("download-cpu.json")).toBe("cpu.json");
+  await page.getByTestId("run-files").click();
+
+  // the same run again, charged with them
   await menu.getByTestId("charge-cpu.json").click();
   await expect(cpu).toHaveValue("charge");
   const costs = `.vexsim/runs/${measured.id}/cpu.json`;
@@ -92,6 +104,14 @@ test("measures a run's CPU time, and charges it to another; its motors start as 
   expect(charged.cpu_costs).toBe(false); // (its costs are the other's)
   await page.getByTestId("motions-tab").click();
   await expect(page.getByTestId("brain-cpu")).toContainText("Recorded costs were replayed at 50.00× host CPU");
+  // played back as fast as asked: four times
+  const at = async () => Number(await page.getByTestId("playhead-time").getAttribute("data-t"));
+  await page.getByTestId("playback-speed").selectOption("4");
+  await page.getByRole("button", { name: "To start" }).click();
+  const began = Date.now();
+  await page.getByRole("button", { name: "Play", exact: true }).click();
+  await expect.poll(at).toBeGreaterThan(12);
+  expect(Date.now() - began).toBeLessThan(10_000); // (12 s of it takes 3 s, and 12 at the usual speed)
 
   // measured runs of this program are picked from the list; with none picked, the bar says what to do
   await page.getByTestId("cpu-costs").selectOption("");
