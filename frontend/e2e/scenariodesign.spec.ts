@@ -388,3 +388,71 @@ test("a change that would leave a scenario vexsim bench can't load isn't made, a
   await expect(line(editor, /^time_limit_s: 6$/)).toHaveCount(1);
   await expect(editor.getByTestId("config-state")).toHaveText("no problems"); // nothing written
 });
+
+test("a scenario's seeds, its 15 s check, its voltage cap and how its field varies", async ({ page }) => {
+  const original = readFileSync(resolve(WORKSPACE, POSE), "utf-8");
+  const editor = await design(page, POSE);
+  const notice = editor.getByTestId("config-notice");
+
+  // the check 15 s in: by the time limit (6 s here), or as it's said
+  const check = editor.getByTestId("scenario-check_awp");
+  await expect(check.locator("option").first()).toHaveText("By the time limit: off (under 15 s)");
+  await put(editor.getByTestId("scenario-time_limit_s"), "15");
+  await expect(check.locator("option").first()).toHaveText("By the time limit: on");
+  await check.selectOption("false");
+  await toEnd(editor);
+  await expect(line(editor, /^check_awp: false$/)).toHaveCount(1);
+  await check.selectOption("");
+  await expect(line(editor, /^check_awp:/)).toHaveCount(0);
+
+  // the voltage cap: one assumed, both compared, or the robot's own
+  const cap = editor.getByTestId("scenario-voltage_cap");
+  await cap.selectOption("rated");
+  await expect(line(editor, /^assume: \{voltage_cap: \[rated\]\}$/)).toHaveCount(1);
+  await cap.selectOption("both");
+  await expect(line(editor, /^assume: \{voltage_cap: \[none, rated\]\}$/)).toHaveCount(1);
+  await expect(cap).toHaveValue("both");
+  await cap.selectOption("");
+  await expect(line(editor, /^assume:/)).toHaveCount(0);
+
+  // a grid's seeds: a list of robots brings a run, and either one taken out takes both
+  const seeds = editor.getByTestId("scenario-seeds");
+  await expect(seeds.getByTestId("seeds-summary")).toHaveText("As many as each benchmark is run for, every seed a robot and a run of its own.");
+  await put(editor.getByTestId("scenario-robot_seeds"), "0-3, 7");
+  await expect(notice).toHaveText("A grid has both, so its runs' seeds are 0 to start with.");
+  await expect(line(editor, /^robot_seeds: \[0, 1, 2, 3, 7\]$/)).toHaveCount(1);
+  await expect(line(editor, /^run_seeds: \[0\]$/)).toHaveCount(1);
+  await put(editor.getByTestId("scenario-run_seeds"), "10, 11, 11");
+  await expect(notice).toHaveText("The runs' seeds: 11 is there twice.");
+  await put(editor.getByTestId("scenario-run_seeds"), "10, 11, 12");
+  await expect(editor.getByTestId("scenario-run_seeds")).toHaveValue("10-12");
+  await expect(seeds.getByTestId("seeds-summary")).toHaveText("5 robots × 3 runs: 15 trials of each combination");
+  await put(editor.getByTestId("scenario-robot_seeds"), "");
+  await expect(notice).toHaveText("A grid needs both its robots' seeds and its runs', so both are taken out.");
+  await expect(line(editor, /^(robot|run)_seeds:/)).toHaveCount(0);
+
+  // places vary by an offset or by a spread, not both; one field for each robot
+  await put(editor.getByTestId("randomize-field_xy_in"), "0.5");
+  await expect(line(editor, /^ {2}field_xy_in: 0\.5$/)).toHaveCount(1);
+  await put(editor.getByTestId("randomize-element_offset_in"), "1");
+  await expect(notice).toHaveText("Places vary by Spread as it is: clear that first, to give an offset.");
+  await expect(editor.getByTestId("randomize-element_offset_in")).toHaveValue("");
+  await put(editor.getByTestId("randomize-field_xy_in"), "");
+  await expect(line(editor, /field_xy_in/)).toHaveCount(0);
+  await put(editor.getByTestId("randomize-element_offset_in"), "1");
+  await editor.getByTestId("randomize-fix_field_offsets").click();
+  await expect(line(editor, /^ {2}fix_field_offsets: true$/)).toHaveCount(1);
+  await editor.getByTestId("randomize-fix_field_offsets").click();
+  await expect(line(editor, /fix_field_offsets/)).toHaveCount(0);
+  await expect(editor.getByTestId("config-state")).toHaveText("no problems · unsaved changes");
+
+  // rules misspelled in the text are its own mistake, said once (the robot was blamed too)
+  await editor.locator(".cm-content").press("Control+End");
+  await page.keyboard.type("rules: overide");
+  await expect(editor.getByTestId("config-state")).toHaveText("1 error, 0 warnings · unsaved changes");
+  await expect(editor.getByTestId("config-problems")).toContainText("rules");
+  await expect(editor.getByTestId("config-problems")).not.toContainText("isn't a robot config that loads");
+
+  await undoAll(editor);
+  expect(readFileSync(resolve(WORKSPACE, POSE), "utf-8")).toBe(original); // never saved
+});

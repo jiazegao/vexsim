@@ -8,7 +8,7 @@
 
 import { elementName } from "./configdoc";
 import { shown } from "./design";
-import type { ConfigEdit, FieldConfig, ObstacleConfig, PieceConfig, PushesConfig } from "./protocol";
+import type { AutonomousLine, ConfigEdit, FieldConfig, ObstacleConfig, PieceConfig, PushesConfig } from "./protocol";
 
 export type Element = NonNullable<FieldConfig["elements"]>[number];
 export type NewKind = "rect" | "circle" | "polygon" | "piece" | "autonomous_line";
@@ -33,6 +33,10 @@ export const DEFAULTS = {
   distance_in: 4,
   after_s: 3,
   within_s: 12,
+  placement_tolerance_in: 0,
+  placement: "element" as NonNullable<ObstacleConfig["placement"]>,
+  line_heading_deg: 90,
+  role: "divider" as NonNullable<AutonomousLine["role"]>,
 };
 
 // --- numbers -----------------------------------------------------------------------------------
@@ -64,6 +68,11 @@ export const RULES = {
   distance: { above: 0, fallback: DEFAULTS.distance_in },
   after: { least: 0, fallback: DEFAULTS.after_s },
   within: { above: 0, fallback: DEFAULTS.within_s },
+  tolerance: { least: 0, fallback: DEFAULTS.placement_tolerance_in },
+  lineHeading: { fallback: DEFAULTS.line_heading_deg },
+  lineLength: { above: 0, fallback: null },
+  lineWidth: { above: 0, fallback: null },
+  time: { above: 0 },
 } satisfies Record<string, NumberRule>;
 
 /** Why `value` can't be `what` (a number the rule refuses), or null. */
@@ -125,13 +134,25 @@ export function elementLabel(field: FieldConfig, index: number): string {
   return elementName(field, index);
 }
 
+const LINE_WORDS = { divider: "divider", midfield: "midfield tape", load_zone: "load zone tape" } as const;
+
+/** What a line on the floor is, as the form offers it. */
+export const LINE_ROLES: readonly (readonly [NonNullable<AutonomousLine["role"]>, string])[] = [
+  ["divider", "Divider: a run is judged by it"],
+  ["midfield", "Midfield tape"],
+  ["load_zone", "Load zone tape"],
+];
+
 /** An element in a few words: "rectangle 48 × 3 in at 0, 0", "polygon of 8 corners, 6.4 in
  * across at 0, 0", "piece ⌀ 7 in, 0.25 kg at -24, 24". */
 export function describeElement(element: Element): string {
   const at = `at ${shown(element.pos_in[0])}, ${shown(element.pos_in[1])}`;
   if (element.type === "piece") return `piece ⌀ ${shown(element.diameter_in)} in, ${shown(element.mass_kg)} kg ${at}`;
-  if (element.type === "autonomous_line") return (element.role === "load_zone" ? "load zone " : element.role === "midfield" ? "midfield " : "autonomous line ") + at + ", " + (element.heading_deg ?? 90) + "°";
-  const away = element.present === false ? ", away at the start" : "";
+  if (element.type === "autonomous_line") {
+    const long = element.length_in ? `${shown(element.length_in)} in long` : "across the field";
+    return `${LINE_WORDS[element.role ?? DEFAULTS.role]} ${long}, ${at}, ${shown(element.heading_deg ?? DEFAULTS.line_heading_deg)}°`;
+  }
+  const away = (element.trajectory?.length ? ", on a path" : "") + (element.present === false ? ", away at the start" : "");
   const raised = element.bottom_in ? `, ${shown(element.bottom_in)} in up` : "";
   if (element.shape === "circle") return `circle ⌀ ${shown(element.diameter_in)} in ${at}${raised}${away}`;
   const turned = element.heading_deg ? `, turned ${shown(element.heading_deg)}°` : "";
@@ -402,6 +423,134 @@ export function colorHex(color: string | null | undefined): string | null {
   const hex = color?.trim().toLowerCase().match(/^#([0-9a-f]{3}|[0-9a-f]{6})$/)?.[1];
   if (!hex) return null;
   return `#${hex.length === 3 ? [...hex].map((c) => c + c).join("") : hex}`;
+}
+
+// --- a polygon's corners -----------------------------------------------------------------------
+
+export type Corner = [number, number];
+
+/** Why `points` can't be a polygon's corners (field.py's `convex_problem`), or null: three or
+ * more, none twice in a row, going round a shape that never turns inward, once. */
+export function convexProblem(points: readonly Corner[]): string | null {
+  const n = points.length;
+  if (n < 3) return "it needs three corners or more";
+  const at = (k: number) => points[(k + n) % n];
+  const turn = (k: number) => {
+    const [[ax, ay], [bx, by], [cx, cy]] = [at(k - 1), at(k), at(k + 1)];
+    return (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+  };
+  for (let k = 0; k < n; k++) if (at(k)[0] === at(k + 1)[0] && at(k)[1] === at(k + 1)[1]) return `corners ${k + 1} and ${((k + 1) % n) + 1} are in one place`;
+  let area = 0;
+  points.forEach(([x, y], k) => (area += x * at(k + 1)[1] - at(k + 1)[0] * y));
+  const size = Math.max(...points.flat().map(Math.abs));
+  if (Math.abs(area) <= 1e-9 * size * size) return "it would have no area";
+  for (let k = 0; k < n; k++) if (turn(k) * Math.sign(area) < -1e-9 * size * size) return `it would turn inward at corner ${k + 1}, and it has to be convex: a shape with a notch is two of them`;
+  // (every turn the one way, but more than once round: a star)
+  const around = points.reduce((sum, _, k) => {
+    const [a, b] = [Math.atan2(at(k)[1] - at(k - 1)[1], at(k)[0] - at(k - 1)[0]), Math.atan2(at(k + 1)[1] - at(k)[1], at(k + 1)[0] - at(k)[0])];
+    return sum + Math.abs(Math.atan2(Math.sin(b - a), Math.cos(b - a)));
+  }, 0);
+  return around > 2.5 * Math.PI ? "its edges would cross" : null;
+}
+
+/** A polygon's corners changed to `points`, by `edits`; throws, saying why, where they'd make
+ * no convex shape. */
+function corners(field: FieldConfig, index: number, points: readonly Corner[], edits: ConfigEdit[]): ConfigEdit[] {
+  const problem = convexProblem(points);
+  if (problem) throw new Error(`${elementLabel(field, index)}'s corners can't be that: ${problem}.`);
+  return edits;
+}
+
+const cornersIn = (field: FieldConfig, index: number): Corner[] => ((field.elements ?? [])[index] as ObstacleConfig).points_in ?? [];
+
+/** One number of one of a polygon's corners changed. */
+export function cornerEdits(field: FieldConfig, index: number, corner: number, axis: number, value: number): ConfigEdit[] {
+  const points = cornersIn(field, index);
+  if (points[corner]?.[axis] === value) return [];
+  const next = points.map((p, k): Corner => (k === corner ? (axis ? [p[0], value] : [value, p[1]]) : p));
+  return corners(field, index, next, [set(`elements[${index}].points_in[${corner}][${axis}]`, value)]);
+}
+
+/** A corner added, halfway along the edge from the last back to the first (on it, so the shape
+ * is as it was until the corner's moved). */
+export function addCornerEdits(field: FieldConfig, index: number): ConfigEdit[] {
+  const points = cornersIn(field, index);
+  const [[ax, ay], [bx, by]] = [points[points.length - 1], points[0]];
+  const exact: Corner = [(ax + bx) / 2, (ay + by) / 2];
+  const round = exact.map((v) => Number(v.toFixed(6)) + 0) as Corner;
+  const middle = convexProblem([...points, round]) ? exact : round; // (rounded, it can fall inside the edge)
+  return corners(field, index, [...points, middle], [{ location: `elements[${index}].points_in`, op: "add", value: middle }]);
+}
+
+/** A corner taken away. */
+export function removeCornerEdits(field: FieldConfig, index: number, corner: number): ConfigEdit[] {
+  return corners(field, index, cornersIn(field, index).filter((_, k) => k !== corner), [remove(`elements[${index}].points_in[${corner}]`)]);
+}
+
+/** A number to a thousandth (never -0). */
+function tidy(value: number): number {
+  return Number(value.toFixed(3)) + 0;
+}
+
+// --- a scripted path ---------------------------------------------------------------------------
+
+/** A point of an obstacle's path (`trajectory`): seconds into the run, and where it is then. */
+export type WayPoint = [number, number, number];
+
+/** A path's point one step on: a second after the last, as far on again as its last step went
+ * (from the start alone: 12 in, toward the field's middle), but inside the walls. */
+export function nextWayPoint(field: FieldConfig, element: ObstacleConfig): WayPoint {
+  const path = element.trajectory ?? [];
+  const from: WayPoint = [0, element.pos_in[0], element.pos_in[1]];
+  const [a, b] = [from, ...path].slice(-2) as [WayPoint, WayPoint | undefined];
+  const size = field.size_in ?? DEFAULTS.size_in;
+  const inside = (v: number, side: number) => Math.min(Math.max(v, 1 - side / 2), side / 2 - 1);
+  if (!b) {
+    const away = Math.hypot(a[1], a[2]);
+    const [dx, dy] = away > 12 ? [(-12 * a[1]) / away, (-12 * a[2]) / away] : [12, 0];
+    return [1, tidy(inside(a[1] + dx, size[0])), tidy(inside(a[2] + dy, size[1]))];
+  }
+  return [tidy(b[0] + 1), tidy(inside(2 * b[1] - a[1], size[0])), tidy(inside(2 * b[2] - a[2], size[1]))];
+}
+
+/** A point added to an obstacle's path (its first makes the path). One on a path is there for
+ * the sensors alone, so a solid obstacle has to stop being one first (else this throws). */
+export function addWayPointEdits(field: FieldConfig, index: number): ConfigEdit[] {
+  const element = (field.elements ?? [])[index] as ObstacleConfig;
+  if (element.solid ?? DEFAULTS.solid) throw new Error(`${elementLabel(field, index)} is solid, and only the sensors can meet one on a path: untick Solid first.`);
+  return [{ location: `elements[${index}].trajectory`, op: "add", value: nextWayPoint(field, element) }];
+}
+
+/** One number of one of a path's points changed: a time stays between the ones beside it. */
+export function wayPointEdits(field: FieldConfig, index: number, point: number, axis: number, value: number): ConfigEdit[] {
+  const path = ((field.elements ?? [])[index] as ObstacleConfig).trajectory ?? [];
+  if (path[point]?.[axis] === value) return [];
+  if (axis === 0) {
+    const [before, after] = [path[point - 1]?.[0] ?? 0, path[point + 1]?.[0] ?? Infinity];
+    if (!(value > before && value < after)) {
+      throw new Error(`Point ${point + 1}'s time is after ${shown(before)} s${after === Infinity ? "" : ` and before ${shown(after)} s`}: a path's times go up.`);
+    }
+  }
+  return [set(`elements[${index}].trajectory[${point}][${axis}]`, value)];
+}
+
+/** A path's point taken away (the path with the last one). */
+export function removeWayPointEdits(field: FieldConfig, index: number, point: number): ConfigEdit[] {
+  const path = ((field.elements ?? [])[index] as ObstacleConfig).trajectory ?? [];
+  if (point >= path.length) return [];
+  return [remove(`elements[${index}].trajectory${path.length === 1 ? "" : `[${point}]`}`)];
+}
+
+/** Whether an obstacle is solid. One on a path can't be (else this throws, saying so). */
+export function solidEdits(field: FieldConfig, index: number, solid: boolean): ConfigEdit[] {
+  const element = (field.elements ?? [])[index] as ObstacleConfig;
+  if (solid && element.trajectory?.length) throw new Error(`${elementLabel(field, index)} is on a path, and only the sensors can meet one that is: take its path away first.`);
+  return defaultedEdits(`elements[${index}].solid`, solid, element.solid ?? DEFAULTS.solid, DEFAULTS.solid);
+}
+
+/** A word typed for a key that can be left out (blank: none). */
+export function wordEdits(location: string, current: string | null | undefined, text: string): ConfigEdit[] {
+  return defaultedEdits(location, text.trim() || null, current ?? null, null);
 }
 
 /** An element's color picked ("#rrggbb"), or taken away (null: the viewer's own color). */

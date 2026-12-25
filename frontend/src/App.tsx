@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Place } from "./address";
 import { formatPlace, HOME, parsePlace } from "./address";
 import { api, onFolderMoved, reloadHome } from "./api";
@@ -399,6 +399,18 @@ export function App() {
     });
   };
 
+  // the tab of the page on show in view: with files open, the tabs can be wider than their room
+  const tabs = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    // (not scrollIntoView: Tab would go on from there, past the link to Run)
+    const room = tabs.current;
+    const at = room?.querySelector(".pagetab.on")?.getBoundingClientRect();
+    if (!room || !at) return;
+    const { left, right } = room.getBoundingClientRect();
+    if (at.right > right) room.scrollLeft += at.right - right;
+    else if (at.left < left) room.scrollLeft -= left - at.left;
+  }, [page, openConfigs.length]);
+
   if (stopped) return <Stopped />;
   return (
     <div className="app">
@@ -419,7 +431,7 @@ export function App() {
           <span aria-hidden="true">☰</span>
         </button>
         <span className="wordmark">vexsim</span>
-        <div className="pagetabs">
+        <div className="pagetabs" ref={tabs}>
           <div className="pagetabs-pages" role="tablist" aria-label="Pages" {...pageTabs.props}>
             {PAGES.map(([id, label, hint]) => (
               <button key={id} role="tab" aria-selected={page === id} className={`pagetab${page === id ? " on" : ""}`} onClick={() => setPage(id)} title={hint} data-testid={`page-${id}`}>

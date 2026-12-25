@@ -48,9 +48,23 @@ async function yamlLine(page: Page, text: string, end = false) {
   return page.locator(".cm-line", { hasText: text });
 }
 
+// a loader's trapezoid on the wall, another robot, and the autonomous line
+const MOVING = `${HERE}/moving.yaml`;
+const MOVING_FIELD = `version: 1
+name: Moving
+size_in: [144, 144]
+elements:
+  - {type: obstacle, name: loader, shape: polygon, pos_in: [66, 50], points_in: [[1.87, 2.12], [1.87, -2.12], [-1.23, -1.35], [-1.23, 1.35]]}
+  - {type: obstacle, name: blue robot, shape: rect, pos_in: [36, -36], size_in: [15, 15]}
+  - {type: autonomous_line, pos_in: [0, 0]}
+`;
+
 let problems: string[] = []; // the page's errors, which fail the test
 
-test.beforeAll(() => writeWorkspaceFile(PRACTICE, PRACTICE_FIELD));
+test.beforeAll(() => {
+  writeWorkspaceFile(PRACTICE, PRACTICE_FIELD);
+  writeWorkspaceFile(MOVING, MOVING_FIELD);
+});
 test.afterAll(() => removeFolder(HERE));
 
 test.beforeEach(async ({ page }) => {
@@ -89,6 +103,8 @@ test("a field's Design view writes its forms into the YAML, which Undo takes bac
   await page.getByLabel("Field width (y) (in)").focus();
   await page.keyboard.press("Tab");
   await expect(page.getByLabel("GPS strip")).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(page.getByLabel("Placement tolerance (in)")).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(page.getByTestId("element-0-pick")).toBeFocused();
   await expect(page.getByTestId("element-0-form")).toBeVisible();
@@ -282,7 +298,7 @@ test("New field opens in the Design view: elements and pushes added and taken aw
   }
 });
 
-test("A polygon is added, moved, turned and raised like any obstacle, its corners in the YAML, and its shape changed", async ({ page }) => {
+test("A polygon is added, moved, turned and raised like any obstacle, its corners in its form, and its shape changed", async ({ page }) => {
   const made = "examples/fields/polygon_field.yaml"; // beside the other fields; taken away after
   const file = resolve(WORKSPACE, made);
   try {
@@ -292,10 +308,11 @@ test("A polygon is added, moved, turned and raised like any obstacle, its corner
     await page.getByTestId("new-field-create").click();
     await expect(page.getByTestId("field-design")).toBeVisible();
 
-    // a hexagon in the middle, its corners said to be in the YAML
+    // a hexagon in the middle, with its corners
     await page.getByTestId("add-polygon").click();
     await expect(page.getByTestId("element-0-pick")).toHaveText("obstacle 1 polygon of 6 corners, 6 in across at 0, 0");
-    await expect(page.getByTestId("element-0-corners")).toHaveText("6 corners, in the YAML (points_in)");
+    await expect(page.getByTestId("element-0-corners").locator("tbody tr")).toHaveCount(6);
+    await expect(page.getByLabel("obstacle 1 corner 2 y (in)")).toHaveValue("2.598");
     await type(page, "obstacle 1 x (in)", "24");
     await type(page, "obstacle 1 heading (degrees)", "30");
     await type(page, "obstacle 1 bottom (in)", "3.4");
@@ -372,4 +389,86 @@ test("what the field's YAML can't take isn't written: an anchor's values, and a 
   } finally {
     rmSync(join(NEW, path), { force: true });
   }
+});
+
+test("a polygon's corners, an obstacle's path, what a benchmark moves and the lines on the floor are set in their forms", async ({ page }) => {
+  await design(page, MOVING);
+  const notice = page.getByTestId("config-notice");
+
+  // the loader's corners: one that would put a notch in it isn't written
+  await page.getByTestId("element-0-pick").click();
+  const corners = page.getByTestId("element-0-corners").locator("tbody tr");
+  await expect(corners).toHaveCount(4);
+  await type(page, "loader corner 3 x (in)", "5");
+  await expect(notice).toContainText("loader's corners can't be that: it would turn inward at corner");
+  await expect(page.getByLabel("loader corner 3 x (in)")).toHaveValue("-1.23");
+  await type(page, "loader corner 3 x (in)", "-2");
+  await expect(page.getByTestId("element-0-pick")).toContainText("polygon of 4 corners");
+  await page.getByTestId("element-0-add-corner").click(); // halfway from the last back to the first
+  await expect(corners).toHaveCount(5);
+  await expect(page.getByLabel("loader corner 5 x (in)")).toHaveValue("0.32");
+  await page.getByRole("button", { name: "Remove corner 5 of loader" }).click();
+  await expect(corners).toHaveCount(4);
+  await page.getByRole("button", { name: "Remove corner 1 of loader" }).click();
+  await expect(corners).toHaveCount(3);
+  await expect(page.getByRole("button", { name: "Remove corner 1 of loader" })).toBeDisabled();
+  await page.getByTestId("undo").click();
+  await expect(corners).toHaveCount(4);
+  // what it's on, for a benchmark that moves things
+  await page.getByTestId("element-0-placement").locator("summary").click();
+  await page.getByLabel("loader wall").selectOption("right");
+  await expect(page.getByLabel("loader wall")).toHaveValue("right");
+  await type(page, "Placement tolerance (in)", "-1");
+  await expect(notice).toHaveText("The placement tolerance is 0 or more.");
+  await type(page, "Placement tolerance (in)", "1");
+  await expect(page.getByLabel("Placement tolerance (in)")).toHaveValue("1");
+
+  // the other robot's path: only one that isn't solid has one, its times go up, and a point past
+  // the walls is written but wrong, said under its form
+  await page.getByTestId("element-1-pick").click();
+  await page.getByTestId("element-1-path").locator("summary").click();
+  await page.getByTestId("element-1-add-way").click();
+  await expect(notice).toHaveText("blue robot is solid, and only the sensors can meet one on a path: untick Solid first.");
+  await page.getByLabel("blue robot solid").click();
+  await expect(page.getByLabel("blue robot solid")).not.toBeChecked();
+  await page.getByTestId("element-1-add-way").click();
+  await expect(page.getByLabel("blue robot path point 1 time (s)")).toHaveValue("1");
+  await type(page, "blue robot path point 1 time (s)", "3");
+  await expect(page.getByLabel("blue robot path point 1 time (s)")).toHaveValue("3");
+  await page.getByTestId("element-1-add-way").click();
+  await expect(page.getByLabel("blue robot path point 2 time (s)")).toHaveValue("4");
+  await type(page, "blue robot path point 2 time (s)", "2");
+  await expect(notice).toHaveText("Point 2's time is after 3 s: a path's times go up.");
+  await type(page, "blue robot path point 2 y (in)", "80");
+  await expect(page.getByTestId("element-1-issues")).toContainText("is outside the walls");
+  await type(page, "blue robot path point 2 y (in)", "36");
+  await expect(page.getByTestId("element-1-issues")).toHaveCount(0);
+  await page.getByLabel("blue robot solid").click();
+  await expect(notice).toHaveText("blue robot is on a path, and only the sensors can meet one that is: take its path away first.");
+  await expect(page.getByLabel("blue robot solid")).not.toBeChecked();
+
+  // the line: across the field, then a length of the game's other tape, drawn as it's changed
+  await page.getByTestId("element-2-pick").click();
+  await expect(page.getByTestId("element-2-pick")).toHaveText("line 0 divider across the field, at 0, 0, 90°");
+  await expect(page.getByTestId("diagram")).toHaveAttribute("data-lines", "line 0:divider");
+  await page.getByLabel("line 0 role").selectOption("load_zone");
+  await type(page, "line 0 length (in)", "30");
+  await type(page, "line 0 name", "red zone");
+  await expect(page.getByTestId("element-2-pick")).toHaveText("red zone load zone tape 30 in long, at 0, 0, 90°");
+  await expect(page.getByTestId("diagram")).toHaveAttribute("data-lines", "red zone:load_zone");
+  await type(page, "red zone width (in)", "0");
+  await expect(notice).toHaveText("red zone's width is more than 0.");
+  await type(page, "red zone length (in)", ""); // wall to wall again
+  await expect(page.getByLabel("red zone length (in)")).toHaveAttribute("placeholder", "all");
+  await expect(page.getByTestId("config-state")).toHaveText("no problems · unsaved changes");
+
+  await expect(await yamlLine(page, "placement_tolerance_in: 1")).toHaveCount(1);
+  for (const text of [
+    "- {type: obstacle, name: loader, shape: polygon, pos_in: [66, 50], points_in: [[1.87, 2.12], [1.87, -2.12], [-2, -1.35], [-1.23, 1.35]], wall: right}",
+    "- {type: obstacle, name: blue robot, shape: rect, pos_in: [36, -36], size_in: [15, 15], solid: false, trajectory: [[3, 27.515, -27.515], [4, 19.03, 36]]}",
+    "- {type: autonomous_line, pos_in: [0, 0], role: load_zone, name: red zone}",
+  ]) {
+    await expect(page.locator(".cm-line", { hasText: text })).toHaveCount(1);
+  }
+  expect(readFileSync(resolve(WORKSPACE, MOVING), "utf-8")).toBe(MOVING_FIELD); // never saved
 });

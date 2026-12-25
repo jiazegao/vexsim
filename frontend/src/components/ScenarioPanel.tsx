@@ -4,15 +4,20 @@ import { useRef, useState } from "react";
 import { shown } from "../design";
 import type { ConfigEdit, PlacedIssue, ScenarioChoices, WorkspaceInfo } from "../protocol";
 import { relativePath } from "../route";
-import type { NumberRule, TaskType, Written } from "../scenariodesign";
+import type { CapChoice, NumberRule, TaskType, Written } from "../scenariodesign";
 import {
   add,
   addLocalizerEdits,
   addParamEdits,
+  AWP_S,
+  awpChoice,
+  capChoice,
+  capEdits,
   cleared,
   controllerNameProblem,
   DISTURBANCES,
   factoryProblem,
+  gridText,
   kindChoice,
   kindEdits,
   listed,
@@ -28,6 +33,7 @@ import {
   optionValue,
   paramsOf,
   place,
+  placementProblem,
   pointsOf,
   remove,
   removeControllerEdits,
@@ -35,6 +41,8 @@ import {
   removeOptionEdits,
   removeParamEdits,
   rename,
+  seedEdits,
+  seedsText,
   set,
   startEdits,
   startOf,
@@ -54,6 +62,8 @@ type Act = (make: () => ConfigEdit[], done?: () => string | null) => Promise<voi
 type Run = (make: () => ConfigEdit[], done?: () => string | null) => void;
 
 const DISTURBANCE_TITLES: Record<string, string> = { push: "Push", imu_bias_step: "IMU bias step", tracking_wheel_liftoff: "Tracking wheel liftoff" };
+
+const TRIAL = ["start", "noise", "battery_soc", "time_limit_s", "settle_window_s", "check_awp", "assume"]; // each trial's
 
 /** A benchmark scenario's Design view: a form for each part of it (what it is, where the
  * robot starts, the task, what goes wrong, what each seed varies, the localizers and the
@@ -116,6 +126,12 @@ export function ScenarioPanel(props: {
   const fieldWritten = typeof w.field === "string" ? w.field : null;
   const fieldListed = fields.some((f) => f.path === choices?.field_path);
   const noise = typeof w.noise === "string" ? w.noise : "";
+  const awp = awpChoice(w, choices?.defaults?.time_limit_s);
+  const cap = capChoice(w);
+  const placed = (key: Parameters<typeof placementProblem>[1], value: number) => {
+    const problem = placementProblem(w, key, value);
+    return problem ? fail(problem) : [set(`randomize.${key}`, value)];
+  };
 
   return (
     <div className="design-panel scenario-panel" ref={box} data-testid="scenario-panel">
@@ -174,7 +190,7 @@ export function ScenarioPanel(props: {
           <Problems issues={about("name", "description", "robot", "field")} />
         </section>
 
-        <section className={flag("start", "noise", "battery_soc", "time_limit_s", "settle_window_s")} data-testid="scenario-trial">
+        <section className={flag(...TRIAL)} data-testid="scenario-trial">
           <h3>Each trial</h3>
           <Row label="Start" unit="in, °" title="Where the robot starts, and where its odometry believes it starts: x and y in inches, its heading in degrees counter-clockwise (blank: 0)">
             {(["x", "y", "heading"] as const).map((key) => (
@@ -212,7 +228,59 @@ export function ScenarioPanel(props: {
               <NumberBox label={`${label}${unit ? ` (${unit})` : " (0 to 1)"}`} value={w[key]} rule={rule} placeholder={valueText(choices?.defaults?.[key])} act={act} onSet={(v) => [set(key, v)]} onClear={() => cleared(w, key, key)} testid={`scenario-${key}`} />
             </Row>
           ))}
-          <Problems issues={about("start", "noise", "battery_soc", "time_limit_s", "settle_window_s")} />
+          <Row label="15 s check" title="Whether each trial is watched to 15 s, as long as a match's autonomous, and what the win point goes by is noted there: how far the robot is from the walls, and what it has touched (check_awp). A shorter trial's own result stays as it was">
+            <select
+              className="wide"
+              value={awp.choice}
+              onChange={(e) => run(() => (e.target.value ? [set("check_awp", e.target.value === "true")] : cleared(w, "check_awp", "check_awp")))}
+              aria-label="The check 15 s in"
+              data-testid="scenario-check_awp"
+            >
+              <option value="">By the time limit: {awp.choice ? `on from ${AWP_S} s` : awp.on ? "on" : `off (under ${AWP_S} s)`}</option>
+              <option value="true">On</option>
+              <option value="false">Off</option>
+            </select>
+          </Row>
+          <Row label="Voltage cap" title="What a motor told a voltage does past its rated speed isn't settled for every robot (assume: voltage_cap). Rated: it's held to it. None: it goes as fast as the voltage takes it. Both: every controller runs once each way, on the same seeds">
+            <select className="wide" value={cap} onChange={(e) => run(() => capEdits(w, e.target.value as CapChoice))} aria-label="Voltage cap" data-testid="scenario-voltage_cap">
+              <option value="">As the robot has it</option>
+              <option value="none">None</option>
+              <option value="rated">Rated speed</option>
+              <option value="both">Both, compared</option>
+              {cap === "other" && <option value="other">{valueText(mapOf(w.assume)?.voltage_cap ?? w.assume)}</option>}
+            </select>
+          </Row>
+          <Problems issues={about(...TRIAL)} />
+        </section>
+
+        <section className={flag("robot_seeds", "run_seeds")} data-testid="scenario-seeds">
+          <h3>Seeds</h3>
+          <p className="muted small" data-testid="seeds-summary">
+            {gridText(w) ?? "As many as each benchmark is run for, every seed a robot and a run of its own."}
+          </p>
+          {(
+            [
+              ["robot_seeds", "Robots", "The robots a grid runs, each a seed: one's sensors err the same way in all its runs. Every robot does every run"],
+              ["run_seeds", "Runs", "The runs each robot of a grid does, each a seed: its start, its battery, its sensors' noise, and what else a seed varies"],
+            ] as const
+          ).map(([key, label, hint]) => (
+            <Row key={key} label={label} title={`${hint}. Like 0-9, or 0, 1, 2 (${key}). Blank: no grid`}>
+              <Entry
+                value={seedsText(w[key])}
+                label={`${label.slice(0, -1)} seeds`}
+                placeholder="none"
+                wide
+                onCommit={(text) =>
+                  act(
+                    () => seedEdits(w, key, text),
+                    () => (!text ? "A grid needs both its robots' seeds and its runs', so both are taken out." : w[key === "robot_seeds" ? "run_seeds" : "robot_seeds"] == null ? `A grid has both, so its ${key === "robot_seeds" ? "runs'" : "robots'"} seeds are 0 to start with.` : null),
+                  )
+                }
+                testid={`scenario-${key}`}
+              />
+            </Row>
+          ))}
+          <Problems issues={about("robot_seeds", "run_seeds")} />
         </section>
 
         <section className={flag("task")} data-testid="scenario-task">
@@ -314,9 +382,12 @@ export function ScenarioPanel(props: {
           <h3>Each seed varies</h3>
           {(["element_offset_in", "piece_offset_in"] as const).map((key) => (
             <Row key={key} label={key === "element_offset_in" ? "Elements" : "Pieces"} unit="in" title="Maximum placement error. Blank uses the field tolerance. Zero fixes the positions.">
-              <NumberBox label={key === "element_offset_in" ? "Element offset (in)" : "Piece offset (in)"} value={randomize[key]} rule="nonnegative" placeholder="field" act={act} onSet={(v) => [set("randomize." + key, v)]} onClear={() => cleared(randomize, key, "randomize." + key)} testid={"randomize-" + key} />
+              <NumberBox label={key === "element_offset_in" ? "Element offset (in)" : "Piece offset (in)"} value={randomize[key]} rule="nonnegative" placeholder="field" act={act} onSet={(v) => placed(key, v)} onClear={() => cleared(randomize, key, "randomize." + key)} testid={"randomize-" + key} />
             </Row>
           ))}
+          <Row label="Spread" unit="in" title="Instead of the two above: each thing's place, along each axis, drawn from a bell curve this wide (field_xy_in: its standard deviation). Blank: 0">
+            <NumberBox label="Placement spread (in)" value={randomize.field_xy_in} rule="nonnegative" placeholder="0" act={act} onSet={(v) => placed("field_xy_in", v)} onClear={() => cleared(randomize, "field_xy_in", "randomize.field_xy_in")} testid="randomize-field_xy_in" />
+          </Row>
           <Row label="Field side" unit="in" title="Inside wall span, or a uniform range written low, high">
             <Entry
               label="Field side (in)"
@@ -330,6 +401,15 @@ export function ScenarioPanel(props: {
                 return [set("randomize.field_size_in", value)];
               })}
               testid="randomize-field_size_in"
+            />
+          </Row>
+          <Row label="Per robot" title="One field for each robot of a grid, its places and side drawn from the robot's seed (fix_field_offsets). Unticked: each run has its own">
+            <input
+              type="checkbox"
+              checked={randomize.fix_field_offsets === true}
+              onChange={(e) => run(() => (e.target.checked ? [set("randomize.fix_field_offsets", true)] : cleared(randomize, "fix_field_offsets", "randomize.fix_field_offsets")))}
+              aria-label="One field for each robot"
+              data-testid="randomize-fix_field_offsets"
             />
           </Row>
           <Row label="Start" unit="in" title="How far the robot really starts from where its odometry believes: a standard deviation (blank: 0)">

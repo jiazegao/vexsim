@@ -6,7 +6,7 @@ They ask three questions, each with a script of its own: whether the simulated s
 
 ## A robot crossing a beam
 
-Open [Scripted match practice](../examples/fields/scripted_match.yaml) or add a non-solid obstacle to a field.
+Open [Scripted match practice](../examples/fields/scripted_match.yaml) or add a non-solid obstacle to a field. In the app, *Its path during a run*, in the obstacle's form, has a row for each point.
 
 ```yaml
 - type: obstacle

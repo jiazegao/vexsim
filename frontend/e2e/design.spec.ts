@@ -53,7 +53,35 @@ const comments = (text: string) => text.match(/#.*/g) ?? [];
 
 let problems: string[] = []; // the page's errors, which fail the test
 
-test.beforeAll(() => writeWorkspaceFile(OCCLUDED, occludedSixBar()));
+// A tank drive with motors on the books: 77 W, one of them unplugged; an IMU each of whose ways was
+// measured, on a preset that's for distance sensors
+const BOOKS = `${HERE}/on_the_books.yaml`;
+const ON_THE_BOOKS = `version: 1
+name: On the books
+rules: override
+unplugged_motors: [{power_w: 11}]
+body: {mass_kg: 6, footprint_in: [15, 15], cg_in: [0, 0, 4]}
+drivetrain:
+  type: differential
+  wheels:
+    - {name: lf, pos_in: [5, 6], type: omni, diameter_in: 3.25}
+    - {name: lb, pos_in: [-5, 6], type: omni, diameter_in: 3.25}
+    - {name: rf, pos_in: [5, -6], type: omni, diameter_in: 3.25}
+    - {name: rb, pos_in: [-5, -6], type: omni, diameter_in: 3.25}
+  gearing:
+    left: {motors: [1, 2], cartridge: blue, wheels: [lf, lb]}
+    right: {motors: [-3, -4], cartridge: blue, wheels: [rf, rb]}
+mechanisms:
+  lift: {motors: [5, 6], cartridge: green}
+sensors:
+  - {type: imu, port: 10, noise: measured, scale_error_cw: -0.009, scale_error_ccw: -0.007}
+  - {type: gps, port: 11, pos_in: [0, 0], noise: spec}
+`;
+
+test.beforeAll(() => {
+  writeWorkspaceFile(OCCLUDED, occludedSixBar());
+  writeWorkspaceFile(BOOKS, ON_THE_BOOKS);
+});
 test.afterAll(() => removeFolder(HERE));
 
 test.beforeEach(async ({ page }) => {
@@ -382,4 +410,79 @@ test("a robot's Design view writes its forms into the YAML, which an undo takes 
   await expect(page.getByLabel("Mass (kg)")).toHaveValue("6.5");
   await expect(page.getByTestId("config-state")).toHaveText("no problems");
   expect(readFileSync(resolve(WORKSPACE, path), "utf-8")).toBe(original); // never saved
+});
+
+test("counts the motors the rules count, and shows an IMU's scale and preset as they're written", async ({ page }) => {
+  await page.getByTestId(`item-${BOOKS}`).click({ button: "right" }); // its menu
+  await page.getByTestId(`edit-${BOOKS}`).click();
+  await page.getByTestId("view-design").click();
+  const state = page.getByTestId("config-state");
+  const notice = page.getByTestId("config-notice");
+  const commit = async (label: string, text: string) => {
+    const box = page.getByLabel(label, { exact: true });
+    await box.fill(text);
+    await box.press("Enter");
+  };
+  await expect(state).toHaveText("no problems");
+
+  // the motors: another unplugged one puts it over, said where it's added; the last goes with its key
+  const power = page.getByTestId("robot-power");
+  await expect(power.getByTestId("motor-power")).toHaveText("77 W of motors, 44 W on the drive");
+  await power.getByTestId("add-unplugged").click();
+  await power.getByLabel("Unplugged motor 2 power").selectOption("5.5");
+  await power.getByLabel("Unplugged motor 2 is one of the drive's").click();
+  await expect(power.getByTestId("motor-power")).toHaveText("82.5 W of motors, 49.5 W on the drive");
+  await expect(power.getByTestId("power-issues")).toHaveCount(0);
+  await power.getByLabel("Unplugged motor 2 power").selectOption("11");
+  await power.getByTestId("add-unplugged").click();
+  await expect(power.getByTestId("power-issues")).toHaveText("override robot total 99 W exceeds 88 W including mechanisms and unplugged motors");
+  await power.getByLabel("Unplugged motor 3 is one of the drive's").click(); // and one more on the drive
+  await expect(page.getByTestId("gearing-issues")).toHaveText("override R11a drive 66 W exceeds 55 W");
+  for (const n of [3, 2, 1]) await power.getByRole("button", { name: `Remove unplugged motor ${n}` }).click();
+  await expect(power.getByTestId("motor-power")).toHaveText("66 W of motors, 44 W on the drive");
+  await expect(state).toHaveText("no problems · unsaved changes");
+
+  // a lift the drive powers, which Override doesn't allow
+  const lift = page.getByTestId("mechanism-lift");
+  await lift.getByLabel("lift is powered by the drive").click();
+  await expect(lift).toContainText("override R11b prohibits powering a mechanism from the drive");
+  await lift.getByLabel("lift is powered by the drive").click();
+  await expect(lift).not.toContainText("R11b");
+  await expect(state).toHaveText("no problems · unsaved changes");
+
+  // a footprint of another size is one still; how hard a path may turn, then its grip again
+  await page.getByTestId("shape-part-0").click();
+  await commit("Part 1 width (in)", "14.5");
+  await expect(page.getByTestId("shape-part-0")).toHaveText("Rectangle 15 × 14.5 in at 0, 0");
+  await expect(page.getByTestId("shape")).toContainText("body.footprint_in");
+  await commit("Cornering limit (in/s²)", "0");
+  await expect(notice).toHaveText("Cornering limit is more than 0.");
+  await commit("Cornering limit (in/s²)", "80");
+  await expect(page.getByLabel("Cornering limit (in/s²)")).toHaveValue("80");
+  await commit("Cornering limit (in/s²)", "");
+  await expect(page.getByLabel("Cornering limit (in/s²)")).toHaveAttribute("placeholder", "its grip");
+
+  // the IMU's: each way has its own error, so the one for both isn't used (it said "random")
+  const both = page.getByLabel("IMU scale error", { exact: true });
+  await expect(both).toHaveValue("");
+  await expect(both).toHaveAttribute("placeholder", "not used");
+  await commit("IMU scale error, clockwise", "0.6");
+  await expect(notice).toHaveText("An IMU's scale error is between -0.5 and 0.5.");
+  await commit("IMU scale error, clockwise", "");
+  await expect(both).toHaveAttribute("placeholder", "random");
+  await commit("IMU scale error", "0.0025");
+  await expect(page.getByLabel("IMU scale error, clockwise")).toHaveAttribute("placeholder", "0.0025"); // clockwise as both
+  // and its preset, and the GPS's, are the ones written (the list showed its first), though the
+  // list offers them only to distance sensors
+  await expect(page.getByLabel("IMU noise")).toHaveValue("measured");
+  await expect(page.getByLabel("GPS noise")).toHaveValue("spec");
+  await page.getByLabel("IMU noise").selectOption("calibrated");
+  await expect(page.getByLabel("IMU noise").locator("option", { hasText: "measured" })).toHaveCount(0);
+
+  await page.getByTestId("view-yaml").click();
+  for (const text of ["body: {mass_kg: 6, footprint_in: [15, 14.5], cg_in: [0, 0, 4]}", "  lift: {motors: [5, 6], cartridge: green}", "  - {type: imu, port: 10, noise: calibrated, scale_error_ccw: -0.007, scale_error: 0.0025}"]) {
+    await expect(page.locator(".cm-line", { hasText: text })).toHaveCount(1);
+  }
+  await expect(page.locator(".cm-line", { hasText: /unplugged_motors|max_lateral_accel|powered_by_drive/ })).toHaveCount(0);
+  expect(readFileSync(resolve(WORKSPACE, BOOKS), "utf-8")).toBe(ON_THE_BOOKS); // never saved
 });

@@ -1,9 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import type { NewKind, NumberRule } from "../fielddesign";
 import {
+  addCornerEdits,
+  addWayPointEdits,
   changesEdits,
   colorEdits,
   colorHex,
+  cornerEdits,
   DEFAULTS,
   defaultedEdits,
   describeElement,
@@ -11,19 +14,25 @@ import {
   elementLabel,
   fieldNameEdits,
   fieldSizeEdits,
+  LINE_ROLES,
   nameEdits,
   newElement,
   numberEdits,
   presentEdits,
   pushesEdits,
+  removeCornerEdits,
+  removeWayPointEdits,
   RULES,
   shapeEdits,
+  solidEdits,
+  wayPointEdits,
+  wordEdits,
 } from "../fielddesign";
 import type { AutonomousLine, ConfigEdit, FieldConfig, ObstacleConfig, PieceConfig, PlacedIssue } from "../protocol";
 import { useRoving } from "../roving";
 import { useScrollFocus } from "../scrollfocus";
 import type { Act } from "./DesignPanel";
-import { Entry, Num, Row } from "./DesignPanel";
+import { Entry, Issues, issuesAt, Num, Row } from "./DesignPanel";
 
 /** For buttons, boxes to tick and lists: the change, then `then` once it's made (what went wrong
  * is said in the editor). */
@@ -32,8 +41,8 @@ type Run = (make: () => ConfigEdit[], then?: () => void) => void;
 const ADD: readonly (readonly [NewKind, string, string])[] = [
   ["rect", "Rectangle", "A fixed obstacle, a 6 in square to start with: a goal, a barrier, a base"],
   ["circle", "Circle", "A fixed round obstacle, 4 in across to start with: a post, a pole"],
-  ["polygon", "Polygon", "A fixed obstacle of any convex outline, a 6 in hexagon to start with: a goal's octagon, a loader (its corners are written in the YAML)"],
-  ["autonomous_line", "Autonomous line", "A divider for autonomous crossing checks"],
+  ["polygon", "Polygon", "A fixed obstacle of any convex outline, a 6 in hexagon to start with: a goal's octagon, a loader"],
+  ["autonomous_line", "Line", "Tape on the floor, which nothing touches: the autonomous line across the field to start with, which a run is judged by crossing"],
   ["piece", "Piece", "A game piece the robot pushes about, like the field's last one: a ball, a ring"],
 ];
 
@@ -77,7 +86,7 @@ export function FieldDesignPanel(props: {
   }, [selected, box]);
 
   const flag = (path: string): string => {
-    const found = props.issues.filter((i) => i.location === path || i.location.startsWith(`${path}.`) || i.location.startsWith(`${path}[`));
+    const found = issuesAt(props.issues, path);
     return found.some((i) => i.severity === "error") ? " error" : found.length ? " warning" : "";
   };
   const pick = (path: string) => {
@@ -116,6 +125,16 @@ export function FieldDesignPanel(props: {
               <option value="false">Absent</option>
             </select>
           </Row>
+          <Row label="Placement" unit="± in" title="How far from its place a real field's crew may put each thing (placement_tolerance_in): every seed of a benchmark on this field moves each up to this far, unless its scenario says how far. Blank: 0, always as drawn here">
+            <Num
+              label="Placement tolerance (in)"
+              value={field.placement_tolerance_in ?? DEFAULTS.placement_tolerance_in}
+              act={act}
+              onClear={() => numberEdits("placement_tolerance_in", "The placement tolerance", RULES.tolerance, field.placement_tolerance_in, null)}
+              onSet={(v) => numberEdits("placement_tolerance_in", "The placement tolerance", RULES.tolerance, field.placement_tolerance_in, v)}
+              testid="field-tolerance"
+            />
+          </Row>
         </section>
 
         <section data-testid="elements">
@@ -144,18 +163,13 @@ export function FieldDesignPanel(props: {
                   </div>
                   {open &&
                     (element.type === "autonomous_line" ? (
-                      <div className="element-form">
-                        <Center field={field} index={i} element={element} act={act} run={run} />
-                        <Row label="Heading" unit="°">
-                          <Num label="Line heading (degrees)" value={element.heading_deg ?? 90} act={act}
-                            onSet={(v) => numberEdits(path + ".heading_deg", "heading", { fallback: 90 }, element.heading_deg, v)} />
-                        </Row>
-                      </div>
+                      <LineForm field={field} index={i} element={element} act={act} run={run} />
                     ) : element.type === "obstacle" ? (
                       <ObstacleForm field={field} index={i} element={element} act={act} run={run} />
                     ) : (
                       <PieceForm field={field} index={i} element={element} act={act} run={run} />
                     ))}
+                  {open && <Issues issues={issuesAt(props.issues, path)} testid={`element-${i}-issues`} />}
                 </li>
               );
             })}
@@ -309,11 +323,7 @@ function ObstacleForm(props: FormProps<ObstacleConfig>) {
         </Row>
       )}
       {element.shape === "polygon" && (
-        <Row label="Corners" title="Its corners, x and y from its center before it's turned, in order either way round: a convex shape. Edit them in the YAML view (points_in)">
-          <span className="muted small" data-testid={`element-${index}-corners`}>
-            {(element.points_in ?? []).length} corners, in the YAML (points_in)
-          </span>
-        </Row>
+        <Corners {...props} />
       )}
       {element.shape === "circle" ? (
         <Row label="Diameter" unit="in">
@@ -334,7 +344,7 @@ function ObstacleForm(props: FormProps<ObstacleConfig>) {
         <input
           type="checkbox"
           checked={element.solid ?? DEFAULTS.solid}
-          onChange={(e) => run(() => defaultedEdits(`${at}.solid`, e.target.checked, element.solid ?? DEFAULTS.solid, DEFAULTS.solid))}
+          onChange={(e) => run(() => solidEdits(field, index, e.target.checked))}
           aria-label={`${label} solid`}
         />
       </Row>
@@ -352,6 +362,171 @@ function ObstacleForm(props: FormProps<ObstacleConfig>) {
       </Row>
       <Row label="Reflectivity" title={`How strongly it returns a distance sensor's light, against a wall's (blank: ${DEFAULTS.reflectivity}, a wall's)`}>
         <Num label={`${label} reflectivity`} value={element.reflectivity ?? DEFAULTS.reflectivity} act={act} {...number("reflectivity", "reflectivity", RULES.reflectivity)} />
+      </Row>
+      <Way {...props} />
+      <details className="design-more" open={(element.placement ?? DEFAULTS.placement) !== DEFAULTS.placement || !!element.placement_group || !!element.wall} data-testid={`element-${index}-placement`}>
+        <summary className="small">When a benchmark moves things</summary>
+        <Row label="Placed as" title="Which of a scenario's two offsets it's moved by, elements or pieces (placement): a game object the robot drives through is an obstacle here, but a crew sets it down as a piece">
+          <select value={element.placement ?? DEFAULTS.placement} onChange={(e) => run(() => defaultedEdits<string>(`${at}.placement`, e.target.value, element.placement ?? DEFAULTS.placement, DEFAULTS.placement))} aria-label={`${label} is placed as`}>
+            <option value="element">Field element</option>
+            <option value="piece">Game piece</option>
+          </select>
+        </Row>
+        <Row label="Moves with" title="Its group (placement_group): all of one group move as one, a pin with the goal it stands on, say. Give it that goal's name. Blank: with the others of its own name">
+          <Entry value={element.placement_group ?? ""} label={`${label} placement group`} wide placeholder="those of its name" onCommit={(text) => act(() => wordEdits(`${at}.placement_group`, element.placement_group, text))} />
+        </Row>
+        <Row label="On wall" title="The wall it's mounted on (wall): it slides along that one, and goes with it where the field's side varies">
+          <select value={element.wall ?? ""} onChange={(e) => run(() => wordEdits(`${at}.wall`, element.wall, e.target.value))} aria-label={`${label} wall`}>
+            <option value="">None</option>
+            {WALLS.map(([wall, name]) => (
+              <option key={wall} value={wall}>
+                {name}
+              </option>
+            ))}
+          </select>
+        </Row>
+      </details>
+    </div>
+  );
+}
+
+const WALLS: readonly (readonly [NonNullable<ObstacleConfig["wall"]>, string])[] = [
+  ["left", "Left (-x)"],
+  ["right", "Right (+x)"],
+  ["top", "Top (+y)"],
+  ["bottom", "Bottom (-y)"],
+];
+
+/** A polygon's corners, x and y from its center, each a number to change; one that would leave
+ * a shape that isn't convex isn't made. */
+function Corners(props: FormProps<ObstacleConfig>) {
+  const { field, index, element, act, run } = props;
+  const label = elementLabel(field, index);
+  const points = element.points_in ?? [];
+  return (
+    <>
+      <table className="design-table points" data-testid={`element-${index}-corners`}>
+        <thead>
+          <tr>
+            <th title="In order, either way round: the shape is convex">Corner</th>
+            <th title="inches from its center, before it's turned">x</th>
+            <th title="inches from its center, before it's turned">y</th>
+            <th aria-label="Remove" />
+          </tr>
+        </thead>
+        <tbody>
+          {points.map((point, k) => (
+            <tr key={k}>
+              <td className="muted">{k + 1}</td>
+              {point.map((value, axis) => (
+                <td key={axis}>
+                  <Num label={`${label} corner ${k + 1} ${"xy"[axis]} (in)`} value={value} act={act} onSet={(v) => cornerEdits(field, index, k, axis, v)} />
+                </td>
+              ))}
+              <td>
+                <button type="button" className="ghost small" aria-label={`Remove corner ${k + 1} of ${label}`} title={points.length <= 3 ? "A polygon needs three corners" : "Take this corner away"} disabled={points.length <= 3} onClick={() => run(() => removeCornerEdits(field, index, k))}>
+                  ×
+                </button>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <div className="design-add">
+        <button type="button" className="small" title="A corner halfway along the edge from the last back to the first" onClick={() => run(() => addCornerEdits(field, index))} data-testid={`element-${index}-add-corner`}>
+          Add a corner
+        </button>
+      </div>
+    </>
+  );
+}
+
+/** The path a scripted obstacle follows (another robot, say), for the sensors to see: where it
+ * is at each time, in a straight line between them. */
+function Way(props: FormProps<ObstacleConfig>) {
+  const { field, index, element, act, run } = props;
+  const label = elementLabel(field, index);
+  const path = element.trajectory ?? [];
+  return (
+    <details className="design-more" open={path.length > 0} data-testid={`element-${index}-path`}>
+      <summary className="small">Its path during a run{path.length ? "" : ": none, it stays put"}</summary>
+      {path.length > 0 && (
+        <table className="design-table points">
+          <thead>
+            <tr>
+              <th>Point</th>
+              <th title="seconds into the run">s</th>
+              <th title="inches from the field's center">x</th>
+              <th title="inches from the field's center">y</th>
+              <th aria-label="Remove" />
+            </tr>
+          </thead>
+          <tbody>
+            {path.map((point, k) => (
+              <tr key={k}>
+                <td className="muted">{k + 1}</td>
+                {point.map((value, axis) => (
+                  <td key={axis}>
+                    <Num label={`${label} path point ${k + 1} ${["time (s)", "x (in)", "y (in)"][axis]}`} value={value} positive={axis === 0} act={act} onSet={(v) => wayPointEdits(field, index, k, axis, v)} />
+                  </td>
+                ))}
+                <td>
+                  <button type="button" className="ghost small" aria-label={`Remove point ${k + 1} of ${label}'s path`} title={path.length === 1 ? "Take its path away: it stays put" : "Take this point away"} onClick={() => run(() => removeWayPointEdits(field, index, k))}>
+                    ×
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      <p className="muted small">Where the sensors see it go, from its center here in straight lines: another robot, say. The robot drives through it.</p>
+      <div className="design-add">
+        <button type="button" className="small" title="Where it is a second later. It can't be solid" onClick={() => run(() => addWayPointEdits(field, index))} data-testid={`element-${index}-add-way`}>
+          Add a point
+        </button>
+      </div>
+    </details>
+  );
+}
+
+/** Tape on the field's floor: the line a run's autonomous is judged by, or the game's other
+ * tape. Nothing touches it. */
+function LineForm(props: FormProps<AutonomousLine>) {
+  const { field, index, element, act, run } = props;
+  const at = `elements[${index}]`;
+  const label = elementLabel(field, index);
+  const number = (key: "heading_deg" | "length_in" | "width_in", what: string, rule: NumberRule) => ({
+    onClear: () => numberEdits(`${at}.${key}`, `${label}'s ${what}`, rule, element[key], null),
+    onSet: (v: number) => numberEdits(`${at}.${key}`, `${label}'s ${what}`, rule, element[key], v),
+  });
+  const role = element.role ?? DEFAULTS.role;
+  return (
+    <div className="element-form" data-testid={`element-${index}-form`}>
+      <Row label="Name">
+        <Entry value={element.name ?? ""} label={`${label} name`} wide placeholder="none" onCommit={(text) => act(() => nameEdits(field, index, text))} />
+      </Row>
+      <Row label="Kind" title="Whether a run is judged by it (role): a robot that crosses a divider in autonomous is reported. The game's other tape is only drawn">
+        <select className="wide" value={role} onChange={(e) => run(() => defaultedEdits<string>(`${at}.role`, e.target.value, role, DEFAULTS.role))} aria-label={`${label} role`}>
+          {LINE_ROLES.map(([value, name]) => (
+            <option key={value} value={value}>
+              {name}
+            </option>
+          ))}
+        </select>
+      </Row>
+      <Center {...props} />
+      <Row label="Turned" unit="°" title="Which way it runs, degrees counter-clockwise from +x (or turn it by its handle on the diagram). Blank: 90, along y">
+        <Num label={`${label} heading (degrees)`} value={element.heading_deg ?? DEFAULTS.line_heading_deg} act={act} {...number("heading_deg", "heading", RULES.lineHeading)} />
+      </Row>
+      <Row label="Length" unit="in" title="Blank: across the whole field, wall to wall">
+        <Num label={`${label} length (in)`} value={element.length_in ?? null} placeholder="all" act={act} {...number("length_in", "length", RULES.lineLength)} />
+      </Row>
+      <Row label="Width" unit="in" title="The tape's width: a robot has crossed a divider once it's past its far edge. Blank: a line with no width">
+        <Num label={`${label} width (in)`} value={element.width_in ?? null} placeholder="none" act={act} {...number("width_in", "width", RULES.lineWidth)} />
+      </Row>
+      <Row label="Color" title="How the viewer draws it: with none, white, as tape is">
+        <ColorEntry color={element.color} location={`${at}.color`} label={`${label} color`} act={act} run={run} />
       </Row>
     </div>
   );

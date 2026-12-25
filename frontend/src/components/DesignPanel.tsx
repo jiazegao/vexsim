@@ -10,6 +10,7 @@ import {
   describeUser,
   isFootprint,
   mirroredPart,
+  motorPower,
   nameProblem,
   newGroup,
   newOccluder,
@@ -30,9 +31,11 @@ import {
   readRatio,
   readSmallMotors,
   removeMechanismEdits,
+  removeUnpluggedEdits,
   removeWheelEdits,
   renameMechanismEdits,
   renameWheelEdits,
+  scaleBlanks,
   sensorName,
   shapeOf,
   shown,
@@ -114,8 +117,9 @@ export function DesignPanel(props: {
     box.current?.querySelector(`[data-path="${CSS.escape(path)}"]`)?.scrollIntoView({ block: "nearest" });
   }, [selected]);
 
-  const flag = (path: string): string => {
-    const found = props.issues.filter((i) => i.location === path || i.location.startsWith(`${path}.`) || i.location.startsWith(`${path}[`));
+  const about = (...paths: string[]) => issuesAt(props.issues, ...paths);
+  const flag = (...paths: string[]): string => {
+    const found = about(...paths);
     return found.some((i) => i.severity === "error") ? " error" : found.length ? " warning" : "";
   };
   const isOn = (path: string) => selected === path || !!selected?.startsWith(`${path}.`);
@@ -133,6 +137,8 @@ export function DesignPanel(props: {
   const mechanisms = Object.entries(robot.mechanisms ?? {});
   const sensors = robot.sensors ?? [];
   const mecanum = wheels.some((w) => w.type === "mecanum");
+  const unplugged = robot.unplugged_motors ?? [];
+  const power = motorPower(robot);
 
   return (
     <div className="design-panel" ref={box} data-testid="design-panel">
@@ -142,8 +148,11 @@ export function DesignPanel(props: {
         </p>
       )}
       <fieldset disabled={props.stale}>
-        <section>
+        <section className={flag("rules", "unplugged_motors").trim() || undefined} data-testid="robot-power">
           <h3>Robot</h3>
+          <Row label="Name">
+            <Entry value={robot.name ?? ""} label="Robot name" wide onCommit={(text) => act(() => (text ? [set("name", text)] : [remove("name")]))} testid="robot-name" />
+          </Row>
           <Row label="Motor rules">
             <select aria-label="Motor rules" value={robot.rules ?? ""} onChange={(e) => run(() => e.target.value ? [set("rules", e.target.value)] : [remove("rules")])}>
               <option value="">No profile</option>
@@ -151,10 +160,31 @@ export function DesignPanel(props: {
                 <option value="pinnacle">Pinnacle · 99 W total</option>
             </select>
           </Row>
-          {!!robot.unplugged_motors?.length && <p className="muted small">Mounted, unplugged motors add {robot.unplugged_motors.reduce((sum, m) => sum + m.power_w, 0)} W to the total. Edit the inventory in YAML.</p>}
-          <Row label="Name">
-            <Entry value={robot.name ?? ""} label="Robot name" wide onCommit={(text) => act(() => (text ? [set("name", text)] : [remove("name")]))} testid="robot-name" />
+          <Row label="Power" title="What the motor rules count: each motor's rating, plugged in or not">
+            <span className="muted small" data-testid="motor-power">
+              {power.total} W of motors, {power.drive} W on the drive
+            </span>
           </Row>
+          {unplugged.map((motor, i) => (
+            <Row key={i} label="Unplugged" title="A motor still on the robot with no port and no torque: the motor rules count it, and nothing else does">
+              <select value={String(motor.power_w)} onChange={(e) => run(() => [set(`unplugged_motors[${i}].power_w`, Number(e.target.value))])} aria-label={`Unplugged motor ${i + 1} power`}>
+                <option value="11">11 W</option>
+                <option value="5.5">5.5 W</option>
+              </select>
+              <label className="small way">
+                <input type="checkbox" checked={!!motor.drive} onChange={(e) => run(() => (e.target.checked ? [set(`unplugged_motors[${i}].drive`, true)] : [remove(`unplugged_motors[${i}].drive`)]))} aria-label={`Unplugged motor ${i + 1} is one of the drive's`} /> the drive's
+              </label>
+              <button type="button" className="ghost small" aria-label={`Remove unplugged motor ${i + 1}`} title="It isn't on the robot" onClick={() => run(() => removeUnpluggedEdits(robot, i))}>
+                ×
+              </button>
+            </Row>
+          ))}
+          <div className="design-add">
+            <button type="button" className="small" onClick={() => run(() => [{ location: "unplugged_motors", op: "add", value: { power_w: 11 } }])} title="A motor still on the robot with nothing plugged into it: the motor rules count it" data-testid="add-unplugged">
+              Add an unplugged motor
+            </button>
+          </div>
+          <Issues issues={about("rules", "unplugged_motors")} testid="power-issues" />
         </section>
 
         <section className={item("body", "")} data-path="body" onFocus={() => pick("body")}>
@@ -220,6 +250,18 @@ export function DesignPanel(props: {
                 </option>
               ))}
             </select>
+          </Row>
+
+          <Row label="Cornering" unit="in/s²" title="How hard a path that vexsim's own motions plan may turn at speed (max_lateral_accel: speed² × curvature), on a route or in a benchmark. Blank: half the sideways grip its wheels have as it turns">
+            <Num
+              label="Cornering limit (in/s²)"
+              value={robot.drivetrain.max_lateral_accel ?? null}
+              positive
+              placeholder="its grip"
+              act={act}
+              onClear={() => (robot.drivetrain.max_lateral_accel == null ? [] : [remove("drivetrain.max_lateral_accel")])}
+              onSet={(v) => [set("drivetrain.max_lateral_accel", v)]}
+            />
           </Row>
 
           <h4>Wheels</h4>
@@ -327,6 +369,7 @@ export function DesignPanel(props: {
           </div>
 
           <h4>Motor groups</h4>
+          <Issues issues={props.issues.filter((i) => i.location === "drivetrain.gearing")} testid="gearing-issues" />
           {groups.map(([name, group]) => {
             const path = `drivetrain.gearing.${name}`;
             const rpm = CARTRIDGE_RPM[group.cartridge] * ratioValue(group.ratio);
@@ -378,6 +421,7 @@ export function DesignPanel(props: {
                       <label key={wheel} className="check">
                         <input
                           type="checkbox"
+                          aria-label={`${name} turns ${wheel}`}
                           checked={group.wheels.includes(wheel)}
                           onChange={(e) =>
                             run(() => {
@@ -423,6 +467,7 @@ export function DesignPanel(props: {
 
         <section data-testid="mechanisms">
           <h3>Mechanisms</h3>
+          <Issues issues={props.issues.filter((i) => i.location === "mechanisms")} />
           {mechanisms.length === 0 && <p className="muted small">Motors that aren't the drive's: an intake, a lift, an arm.</p>}
           {mechanisms.map(([name, mechanism]) => {
             const path = `mechanisms.${name}`;
@@ -449,6 +494,15 @@ export function DesignPanel(props: {
                   </button>
                 </div>
                 <Motors path={path} motors={mechanism.motors} cartridge={mechanism.cartridge} small={mechanism.motors_5_5w ?? []} ratio={mechanism.ratio} act={act} run={run} name={name} output="output" />
+                <Row label="Drive power" title="The drive's motors turn it too, by gears or a chain (powered_by_drive): the simulation doesn't model that, and Override's rule R11b doesn't allow it">
+                  <input
+                    type="checkbox"
+                    checked={!!mechanism.powered_by_drive}
+                    onChange={(e) => run(() => (e.target.checked ? [set(`${path}.powered_by_drive`, true)] : [remove(`${path}.powered_by_drive`)]))}
+                    aria-label={`${name} is powered by the drive`}
+                  />
+                </Row>
+                <Issues issues={about(`${path}.powered_by_drive`)} />
                 <Row label="Load" unit="kg·m²" title="The inertia of what it moves, at its output">
                   <Num label={`${name} load inertia (kg·m²)`} value={mechanism.inertia_kgm2 ?? 0} min={0} act={act} onSet={(v) => [set(`${path}.inertia_kgm2`, v)]} />
                 </Row>
@@ -522,7 +576,7 @@ export function DesignPanel(props: {
           </div>
         </section>
 
-        <Overrides overrides={robot.overrides ?? {}} issues={props.issues.filter((i) => i.location === "overrides" || i.location.startsWith("overrides."))} className={flag("overrides").trim()} act={act} run={run} />
+        <Overrides overrides={robot.overrides ?? {}} issues={about("overrides")} className={flag("overrides").trim()} act={act} run={run} />
 
         <section>
           <h3>Ports</h3>
@@ -624,15 +678,7 @@ function Overrides(props: {
           </div>
         );
       })}
-      {props.issues.length > 0 && (
-        <ul className="design-issues small" data-testid="override-issues">
-          {props.issues.map((issue, i) => (
-            <li key={i} className={issue.severity === "error" ? "bad" : "warning-text"}>
-              {issue.location.replace(/^overrides\.?/, "") || "overrides"}: {issue.message}
-            </li>
-          ))}
-        </ul>
-      )}
+      <Issues issues={props.issues} named={(location) => location.replace(/^overrides\.?/, "") || "overrides"} testid="override-issues" />
       <div className="design-add design-override-add">
         <select
           value={shownGroup}
@@ -731,7 +777,7 @@ function ShapeSection(props: { robot: RobotConfig; act: Act; run: (make: () => C
       <h3>Shape</h3>
       {isFootprint(robot.body) && (
         <p className="muted small">
-          A rectangle (<code>body.footprint_in</code>). Draw on it, or change it here, and it becomes a shape of parts.
+          A rectangle (<code>body.footprint_in</code>), whatever size you give it here. Draw on it, or move or turn it, and it becomes a shape of parts.
         </p>
       )}
       <ol className="design-parts">
@@ -984,6 +1030,23 @@ function SensorItem(props: {
       <Num label={`${title} ${label.toLowerCase()} (degrees)`} value={value ?? 0} act={act} onSet={(v) => [set(`${path}.${key}`, v)]} />
     </Row>
   );
+  const imu = sensor.type === "imu" ? sensor : null;
+  const blanks = scaleBlanks(imu ?? {});
+  const scale = (key: "scale_error" | "scale_error_cw" | "scale_error_ccw", label: string, placeholder: string) => (
+    <Num
+      label={label}
+      value={imu?.[key] ?? null}
+      placeholder={placeholder}
+      act={act}
+      onClear={() => (imu?.[key] == null ? [] : [remove(`${path}.${key}`)])}
+      onSet={(v) => {
+        if (Math.abs(v) >= 0.5) throw new Error("An IMU's scale error is between -0.5 and 0.5.");
+        return [set(`${path}.${key}`, v)];
+      }}
+    />
+  );
+  // the presets that say something of this kind of sensor, and whichever is written
+  const presets = NOISE.filter((n) => sensor.type === "distance" || (n !== "measured" && n !== "spec") || n === sensor.noise);
   return (
     <div className={props.className} data-path={path} onFocus={props.onFocus} data-testid={`sensor-${props.index}`}>
       <div className="design-item-head">
@@ -1010,18 +1073,12 @@ function SensorItem(props: {
         <>
           {position(path, sensor.pos_in, title)}
           {turned("mount_yaw_deg", sensor.mount_yaw_deg, "Mounted", "Which way it faces, degrees counter-clockwise from forward")}
-          <Row label="Scale error" title="Its own error over a full turn, if measured: (reading - true) / true, e.g. 0.0025. Blank: each run draws one at random">
-            <Num
-              label="IMU scale error"
-              value={sensor.scale_error ?? null}
-              placeholder="random"
-              act={act}
-              onClear={() => (sensor.scale_error == null ? [] : [remove(`${path}.scale_error`)])}
-              onSet={(v) => {
-                if (Math.abs(v) >= 0.5) throw new Error("An IMU's scale error is between -0.5 and 0.5.");
-                return [set(`${path}.scale_error`, v)];
-              }}
-            />
+          <Row label="Scale error" title="Its own error over a full turn, if measured: (reading - true) / true, e.g. 0.0025. Blank: each run draws one at random. Not used once each way has its own, below">
+            <span className="way">{scale("scale_error", "IMU scale error", blanks.both)}</span>
+          </Row>
+          <Row label="Each way" title="Its error turning clockwise (cw) and counterclockwise (ccw), where they were measured apart. Blank: the one above">
+            <label className="small way">cw {scale("scale_error_cw", "IMU scale error, clockwise", blanks.way)}</label>
+            <label className="small way">ccw {scale("scale_error_ccw", "IMU scale error, counterclockwise", blanks.way)}</label>
           </Row>
         </>
       )}
@@ -1077,7 +1134,7 @@ function SensorItem(props: {
       )}
       <Row label="Noise" title="Default preserves the legacy estimates. Choose uncalibrated or calibrated for realistic error models.">
         <select value={sensor.noise ?? "default"} onChange={(e) => props.run(() => [set(`${path}.noise`, e.target.value)])} aria-label={`${title} noise`}>
-          {NOISE.filter((n) => sensor.type === "distance" || (n !== "measured" && n !== "spec")).map((noise) => (
+          {presets.map((noise) => (
             <option key={noise} value={noise}>{noiseLabel(noise)}</option>
           ))}
         </select>
@@ -1089,7 +1146,7 @@ function SensorItem(props: {
 type Distance = Extract<Sensor, { type: "distance" }>;
 
 /** A distance sensor's readings beyond what the field gives (phases 25.1 to 25.9): its own bias,
- * walls met at a glancing angle read short, its object sizes, episodes of something in front of
+ * its delay, walls met at a glancing angle read short, its object sizes, episodes of something in front of
  * it, and the robot's own parts in front of it while a mechanism is in a range. Each left out
  * is its default (none, or the model's own). */
 function DistanceModel(props: { sensor: Distance; path: string; robot: RobotConfig; act: Act; run: (make: () => ConfigEdit[]) => void }) {
@@ -1099,7 +1156,7 @@ function DistanceModel(props: { sensor: Distance; path: string; robot: RobotConf
   const mechanisms = Object.keys(props.robot.mechanisms ?? {});
   const fractions = (a: number, b: number) => (a < 0 || a > 1 || b < 0 || b > 1 ? "each is a fraction, 0 to 1" : null);
   const ordered = (a: number, b: number) => fractions(a, b) ?? (a > b ? "the lowest first" : null);
-  const given = !!occlusion || occluders.length > 0 || !!sensor.glancing_short || (sensor.size_gain ?? 1) !== 1 || !!sensor.scale || !!sensor.offset_in;
+  const given = !!occlusion || occluders.length > 0 || !!sensor.glancing_short || (sensor.size_gain ?? 1) !== 1 || !!sensor.scale || !!sensor.offset_in || sensor.latency_ms != null;
   return (
     <details className="design-more" open={given} data-testid="distance-model">
       <summary className="small">What it reads besides the field{given ? "" : ": nothing (the defaults)"}</summary>
@@ -1125,6 +1182,17 @@ function DistanceModel(props: { sensor: Distance; path: string; robot: RobotConf
             if (!(v >= -12 && v <= 12)) throw new Error("A distance sensor's offset is -12 to 12 in.");
             return orDefault(`${path}.offset_in`, v, sensor.offset_in, 0);
           }}
+        />
+      </Row>
+      <Row label="Delay" unit="ms" title="How long after it measures a distance the code can read it (latency_ms), as a calibration finds each sensor's. Blank: its noise preset's">
+        <Num
+          label="Distance sensor delay (ms)"
+          value={sensor.latency_ms ?? null}
+          min={0}
+          placeholder="preset's"
+          act={act}
+          onClear={() => (sensor.latency_ms == null ? [] : [remove(`${path}.latency_ms`)])}
+          onSet={(v) => [set(`${path}.latency_ms`, v)]}
         />
       </Row>
       <Row label="Size gain" title="Its object sizes against the other sensors', for the same target (blank or 1: the same)">
@@ -1292,6 +1360,26 @@ function DistanceModel(props: { sensor: Distance; path: string; robot: RobotConf
 }
 
 // --- fields ------------------------------------------------------------------------------------
+
+/** The issues about the places named, or anything in them. */
+export function issuesAt(issues: readonly PlacedIssue[], ...paths: string[]): PlacedIssue[] {
+  return issues.filter((i) => paths.some((path) => i.location === path || i.location.startsWith(`${path}.`) || i.location.startsWith(`${path}[`)));
+}
+
+/** What the check says of a part, under its form (`named`: where, in a few words, if that helps). */
+export function Issues(props: { issues: readonly PlacedIssue[]; named?: (location: string) => string; testid?: string }) {
+  if (!props.issues.length) return null;
+  return (
+    <ul className="design-issues small" data-testid={props.testid}>
+      {props.issues.map((issue, i) => (
+        <li key={i} className={issue.severity === "error" ? "bad" : "warning-text"}>
+          {props.named ? `${props.named(issue.location)}: ` : ""}
+          {issue.message}
+        </li>
+      ))}
+    </ul>
+  );
+}
 
 export function Row(props: { label: string; unit?: string; title?: string; children: ReactNode }) {
   return (

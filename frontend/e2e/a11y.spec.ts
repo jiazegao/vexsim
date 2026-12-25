@@ -175,6 +175,8 @@ test.describe("the editors", () => {
     await expect(page.getByTestId("config-state")).toContainText("no problems");
     await audit(page, "a robot's YAML");
     await page.getByTestId("view-design").click();
+    await page.getByTestId("add-unplugged").click();
+    await expect(page.getByLabel("Unplugged motor 1 power")).toBeVisible();
     await page.waitForTimeout(300);
     await audit(page, "a robot's Design view");
     await edit(page, FIELD);
@@ -185,7 +187,11 @@ test.describe("the editors", () => {
     await field.getByTestId("view-design").click();
     await page.getByTestId("element-1-pick").click(); // a goal's band, its form open
     await expect(page.getByTestId("element-1-form")).toBeVisible();
+    for (const part of ["path", "placement"]) await page.getByTestId(`element-1-${part}`).locator("summary").click();
     await audit(page, "a field's Design view");
+    await field.getByTestId("add-autonomous_line").click();
+    await expect(field.getByLabel("line 0 role")).toBeVisible();
+    await audit(page, "a line on a field's floor, in its Design view");
     await edit(page, SCENARIO);
     const scenario = page.locator('[data-testid="config-editor"]:not([hidden])');
     await expect(scenario).toHaveAttribute("data-path", SCENARIO);

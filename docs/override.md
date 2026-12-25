@@ -32,12 +32,14 @@ unplugged_motors:
 
 The two current 1239E six-bar files have 55 W drives and 99 W mounted. In the match file motor 20 is unplugged. Both exceed the Override total by 11 W. The [88 W comparison build](../examples/robots/override_1239e_six_bar.yaml) assumes motor 20 has been physically removed. It keeps the original body parameters to isolate the motor change. Use new mass and center-of-gravity measurements for a real conversion.
 
+In the app, the robot's Design view has both: *Motor rules* with the power they count, and *Add an unplugged motor*.
+
 ## Field geometry and placement
 
 [override_2026-27.yaml](../examples/fields/override_2026-27.yaml) starts from the [CAD-based match geometry](research/v5rc_override_field.md). It uses 140.4 in between the walls, nine tiered goals, four lowered loaders, the placed pins, twelve interior groups of pins and cups, and eight wall stacks. The older match and Skills files retain their original geometry for replay. They take the same placement options as the new one. Regenerate all three with `python examples/scripts/make_override_field.py` or check them with `--check`.
 
 - Each Toggle is a solid 26 in by 0.10 in strip along the inside of the wall, spanning heights 10.67–14.35 in. This approximates the bracket projection along the bar. The plan-view contact model tests the robot outline, while low distance beams pass underneath. The robot stops at it, 0.10 in from the wall, however fast it comes. Toggle, loader and wall contacts are reported separately.
-- Floor markings use finite `autonomous_line` segments. Only `role: divider` participates in the outline crossing metric. The two diagonal sections stop at the central diamond. A 2.5 in band represents the line pair. The four Midfield edges join the tile intersections at ±23.55 in. The four Load Zones each have two legs along the corner tiles. Their centerlines at |x| = 47.09 and |y| = 35.32 in and the 1 in display width approximate tape placement. See the [Appendix A11 tape drawing](https://manuals.vex.com/pdf/vex-v5-override-game-manual-v2.2.pdf?v=860f770d#page=139). Crossing is a geometric observation, independent of referee judgments about interactions.
+- Floor markings use finite `autonomous_line` segments. Only `role: divider` participates in the outline crossing metric, and it alone is drawn with dashes down its middle. The two diagonal sections stop at the central diamond. A 2.5 in band represents the line pair. The four Midfield edges join the tile intersections at ±23.55 in. The four Load Zones each have two legs along the corner tiles. Their centerlines at |x| = 47.09 and |y| = 35.32 in and the 1 in display width approximate tape placement. See the [Appendix A11 tape drawing](https://manuals.vex.com/pdf/vex-v5-override-game-manual-v2.2.pdf?v=860f770d#page=139). Crossing is a geometric observation, independent of referee judgments about interactions.
 - As in the existing match field, pin and cup assemblies use height bands to model the surfaces the sensors see. The robot can drive through the non-solid objects. The program can change the presence of named groups. Pickup and scoring physics are outside this model.
 - With `gps_strip` omitted, Skills has a strip and other modes do not. Explicit `true` or `false` takes precedence. The field controls visibility even with ideal sensors. The Toggles don't hide the strip: the manual draws it below them, 9.16–11.40 in up ([research](research/v5rc_override_field.md), section 4).
 
@@ -54,7 +56,7 @@ randomize:
 
 Each offset is a maximum radial displacement in inches. Both default to the field's `placement_tolerance_in`, which is 1 on the new field and 0 on earlier fields. An explicit zero disables that type of variation. The 1 in bound comes from the plan's T5 tolerance. A uniform distribution over a disk is a simulation choice. Wall-attached groups slide along their wall. A single draw moves every band of a named assembly. Pins supported by goals follow their support via `placement_group`. Free objects marked `placement: piece` use the piece tolerance, as do movable discs. A scripted obstacle's whole `trajectory` moves with its start.
 
-In a field of your own, say what's on what, or it comes apart:
+In a field of your own, say what's on what, or it comes apart. An obstacle's form in the app has these under *When a benchmark moves things*; in the YAML:
 
 ```yaml
 elements:

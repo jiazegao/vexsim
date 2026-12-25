@@ -24,7 +24,7 @@ Explicit per-device values take priority over the matching draws, including expl
 | Random lift-off rate and duration | 0.1 per second, 150 ms | off |
 | IMU scale error, mean ± standard deviation | −0.85% ± 0.5% | 0 ± 0.1% |
 
-These optional settings belong in the robot YAML. Merge the examples into the corresponding sections and use the actual sensor ports.
+These optional settings belong in the robot YAML, or in the app, its Design view: *Overrides*, and each sensor's own form. For the YAML, merge the examples into the corresponding sections and use the actual sensor ports.
 
 ```yaml
 overrides:

@@ -92,7 +92,7 @@ On the S-curve (`s_curve_caps.yaml`) all of a seed's trials are the same under b
 **The verdict.** The command, the report and `bench.json` give the order under each cap: by success, then mean final error, then mean time. The ranking *flips* if two controllers change places and their pairs say so beyond chance under each cap, by the first of the three that can tell. If they change places otherwise, it's *unchanged but for chance*: with 20 seeds, two like controllers often do.
 
 ### Repeated runs on one robot
-[`robot_consistency.yaml`](../examples/scenarios/robot_consistency.yaml) crosses `robot_seeds` with `run_seeds`. Set both lists in YAML or pass both on the command line.
+[`robot_consistency.yaml`](../examples/scenarios/robot_consistency.yaml) crosses `robot_seeds` with `run_seeds`. Set both lists in YAML (or in the scenario's Design view, as `0-9`), or pass both on the command line.
 
 ```sh
 vexsim bench examples/scenarios/robot_consistency.yaml --robot-seeds 0,1 --run-seeds 10,11,12
@@ -324,7 +324,7 @@ A controller that says "done" while the robot still rolls, or 3 in from where it
 | `contacts`, `toggle_contact`, `loader_contact` | what the robot hit, with named Toggle and Loader contacts flagged separately from the walls |
 | `line_crossed` | whether any of the robot's outline entered the opposite half during observation. Empty without an autonomous line. |
 
-The 15 s check is enabled by default for a `time_limit_s` of at least 15. Set `check_awp: true` on a short scenario to continue observing the robot after the trial. This leaves completion, final error and end-of-trial clearance at their original times. To define an autonomous boundary, add `- {type: autonomous_line, pos_in: [0, 0], heading_deg: 90}` to the field's `elements`. This example marks x = 0 and has no collision geometry. The simulator checks the outline every millisecond. A contact or crossing flag alone cannot establish the alliance's score, which vexsim doesn't keep. If your own script counts it, `vexsim.runtime.motions.awp_thresholds_met(event, pin_halves, goals_with_two, perimeter_clear)` says whether it meets the autonomous win point's thresholds.
+The 15 s check is enabled by default for a `time_limit_s` of at least 15. Set `check_awp: true` on a short scenario to continue observing the robot after the trial. This leaves completion, final error and end-of-trial clearance at their original times. To define an autonomous boundary, add `- {type: autonomous_line, pos_in: [0, 0], heading_deg: 90}` to the field's `elements` (*Add*, *Line* in its Design view). This example marks x = 0 and has no collision geometry. The simulator checks the outline every millisecond. A contact or crossing flag alone cannot establish the alliance's score, which vexsim doesn't keep. If your own script counts it, `vexsim.runtime.motions.awp_thresholds_met(event, pin_halves, goals_with_two, perimeter_clear)` says whether it meets the autonomous win point's thresholds.
 
 `vexsim bench` prints a note for each that happened ("reported done while the robot still moved … in 30 of 30 trials"), and `summary.csv` and the report count them per combination. The app's *Bench* page lists the same notes under its table.
 

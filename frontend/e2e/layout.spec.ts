@@ -198,6 +198,22 @@ test.describe("in a narrow window (1024 x 700)", () => {
     await page.getByTestId("readout-toggle").click();
     await expect(page.getByTestId("readout")).toBeHidden();
   });
+
+  test("files open in editors don't push the page wider than the window, and the one on show has its tab in view", async ({ page }) => {
+    await page.goto(`/?token=${TOKEN}`);
+    for (const path of ["examples/scenarios/robot_consistency.yaml", "examples/fields/override_2026-27.yaml"]) {
+      await page.getByTestId("sidebar-toggle").click();
+      await page.getByTestId(`item-${path}`).click({ button: "right" });
+      await page.getByTestId(`edit-${path}`).click();
+      await expect(page.locator(`[data-testid="config-editor"][data-path="${path}"]`)).toBeVisible();
+      await expect(page.getByTestId(`page-${path}`)).toBeInViewport({ ratio: 1 });
+      expect(await spill(page)).toEqual([0, 0]);
+      await page.keyboard.press("Escape"); // (the list, over the page)
+    }
+    await page.getByTestId("page-simulate").click();
+    await expect(page.getByTestId("page-simulate")).toBeInViewport({ ratio: 1 });
+    await expect(page.getByTestId("keys")).toBeInViewport({ ratio: 1 });
+  });
 });
 
 test("in a roomy window everything is open, and each panel folds by hand", async ({ page }) => {

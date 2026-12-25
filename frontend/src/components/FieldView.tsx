@@ -489,7 +489,7 @@ export function FieldKey(props: {
           {row("line beam", "Distance beams", "beams", "Show distance sensor beams (3)")}
           {row("line force", "Wheel side forces", "forces", "Show the sideways force on each wheel (4)")}
           {row("slip", "Wheel grip used")}
-          {props.lines.some((line) => line.role === "divider") && row("tape divider", "Autonomous line (a run is judged by crossing it)")}
+          {props.lines.some((line) => line.role === "divider") && row("tape divider", "Autonomous line (not to be crossed)")}
           {props.lines.some((line) => line.role !== "divider") && row("tape", "Other tape (load zones, midfield)")}
           {row("drawn", "Drawn by the robot code", "drawings", "Show what the robot code draws (5)")}
           {layers.drawings &&

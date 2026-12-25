@@ -244,6 +244,7 @@ textarea {
 
 .app {
   display: grid;
+  grid-template-columns: minmax(0, 1fr); /* the window's width: open files' tabs scroll in it */
   grid-template-rows: auto auto minmax(0, 1fr);
   height: 100%;
 }
