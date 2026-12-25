@@ -15,7 +15,7 @@ import pytest
 from tests.conftest import ROOT
 from tests.test_bench_compare import DRIVE, FIELDS, RAN, rows
 from vexsim.app import results
-from vexsim.app.benchmarks import read_bench_folder, run_benchmark
+from vexsim.app.benchmarks import check_seeds, read_bench_folder, run_benchmark
 from vexsim.app.jsonsafe import finite
 from vexsim.bench.compare import read_run
 from vexsim.bench.report import write_csv, write_settings
@@ -532,3 +532,237 @@ def test_a_benchmark_says_its_task_for_a_folder_without_its_scenario(tmp_path):
         # a bench.json from before it said, or one edited by hand: no task known
         assert task({k: v for k, v in settings.items() if k != "task"}) == ("", None)
         assert task({**settings, "task": {"type": "fly"}}) == ("", None)
+
+
+# --- a worst case, on the field its trial had --------------------------------------------------
+
+
+def grid_workspace(folder: Path) -> None:
+    """A workspace whose robot breaks its own motor rules, and a scenario that holds it to
+    others, on a field whose elements each seed puts somewhere else, inside walls of another
+    size."""
+    robot = (ROOT / "examples/robots/full_omni_6m.yaml").read_text(encoding="utf-8")
+    (folder / "robot.yaml").write_text(f"{robot}\nrules: override\n", encoding="utf-8")
+    shutil.copy(ROOT / "examples/fields/override_2026-27.yaml", folder / "field.yaml")
+    scenario = {
+        "name": "Shifted",
+        "robot": "robot.yaml",
+        "field": "field.yaml",
+        "rules": "pinnacle",
+        "start": {"x": -59, "y": -36},
+        "time_limit_s": 4,
+        "task": {"type": "drive", "distance_in": 20},
+        "randomize": {"element_offset_in": 1, "piece_offset_in": 0.5, "field_size_in": 141},
+        "localizers": ["tracking wheels + IMU"],
+    }
+    (folder / "scenario.yaml").write_text(json.dumps(scenario), encoding="utf-8")  # (is YAML)
+    scenario = {k: v for k, v in scenario.items() if k != "rules"}  # its robot's rules stop it
+    (folder / "ruled.yaml").write_text(json.dumps(scenario), encoding="utf-8")
+
+
+def test_a_worst_case_is_drawn_on_the_field_its_trial_had(tmp_path, monkeypatch):
+    """It was drawn on the layout as the field's file has it, and one whose robot only the
+    benchmark's motor rules allow wasn't drawn at all."""
+    from tests.test_pages import finished
+    from vexsim.app.frames import preview_of
+    from vexsim.bench.placement import place_field
+    from vexsim.bench.scenario import load_scenario
+    from vexsim.config import load_field
+
+    grid_workspace(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    grid = ["--robot-seeds", "3,4", "--run-seeds", "6", "--workers", "1"]
+    assert main(["bench", "scenario.yaml", *grid, "--out", "terminal"]) == 0
+    assert main(["bench", "ruled.yaml", "--rules", "pinnacle", *grid, "--out", "ruled"]) == 0
+    randomize = load_scenario(tmp_path / "scenario.yaml").scenario.randomize
+
+    def check(replay, row: dict) -> None:
+        assert replay.status_code == 200, replay.text
+        played, field = replay.json(), load_field(tmp_path / "field.yaml")
+        placed, _ = place_field(field, randomize, row["run_seed"], row["robot_seed"])
+        drawn = played["tape"]["scene"]["field"]
+        assert drawn == preview_of(None, placed)["field"] and drawn["size"] == [141, 141]
+        assert drawn["obstacles"] != preview_of(None, field)["field"]["obstacles"]
+        # named by the robot's seed and the run's, not by the key that pairs them
+        name = f"Shifted: the worst of tracking wheels + IMU / {row['controller']}"
+        assert played["name"] == f"{name} (robot {row['robot_seed']} run {row['run_seed']})"
+
+    with serve(tmp_path) as client:
+        listed = {f["path"]: f["summary"] for f in client.get("/api/bench/folders").json()}
+        assert listed["terminal"].startswith("1 combination x 2 robots x 1 run in ")
+        for folder in ("terminal", "ruled"):
+            result = client.get(f"/api/bench/folder?path={folder}").json()
+            (worst,) = result["worst"]
+            (row,) = [r for r in result["rows"] if r["seed"] == worst["seed"]]
+            request = {"folder": folder, "file": worst["file"]}
+            check(client.post("/api/bench/replay", json=request), row)
+
+        # the app's own, its rules and its grid asked for on the page
+        job = {"kind": "bench", "scenario": "ruled.yaml", "rules": "pinnacle", "workers": 1}
+        done = finished(client, {**job, "robot_seeds": [3, 4], "run_seeds": [6]})
+        assert done["state"] == "succeeded", done["error"]
+        kept = f"/api/results/bench/{done['result']['id']}"
+        result = client.get(kept).json()
+        assert result["command"] == (
+            "vexsim bench ruled.yaml --robot-seeds 3,4 --run-seeds 6 --rules pinnacle --workers 1"
+        )
+        (worst,) = result["worst"]
+        (row,) = [r for r in result["rows"] if r["seed"] == worst["seed"]]
+        check(client.post(f"{kept}/replay", json={"file": worst["file"]}), row)
+        assert client.post(f"{kept}/replay", json={"file": "trials.csv"}).status_code == 404
+
+        # from before a trial said where its field was laid out: as the field's file has it
+        trials = tmp_path / "terminal" / "trials.csv"
+        old = [
+            {k: v for k, v in r.items() if k != "field_placement"} for r in read_run(trials).rows
+        ]
+        write_csv(trials, old)
+        worst = client.get("/api/bench/folder?path=terminal").json()["worst"][0]
+        request = {"folder": "terminal", "file": worst["file"]}
+        replay = client.post("/api/bench/replay", json=request).json()
+        assert replay["tape"]["scene"]["field"]["size"] == [140.4, 140.4]
+        # and one mangled by hand says so
+        write_csv(trials, [{**r, "field_placement": '{"size_in": 3}'} for r in old])
+        refused = client.post("/api/bench/replay", json=request)
+        assert refused.status_code == 422 and "doesn't read" in refused.json()["error"]
+
+
+# --- what a benchmark is asked for, and what it ran under --------------------------------------
+
+
+def test_a_benchmark_is_held_to_the_motor_rules_asked_for(client):
+    """--rules: a robot that breaks them is refused before the job starts, with the reason the
+    command gives."""
+    path = "examples/scenarios/pose_approach.yaml"  # (its robot's drive has 66 W)
+    info = client.get(f"/api/bench/scenario?path={path}").json()
+    assert (info["rules"], info["own_rules"]) == (None, None)
+    assert (info["total_w"], info["drive_w"], info["check_awp"]) == (66, 66, False)
+    assert info["sensor_preset"] == "default (legacy)"
+    info = client.get(f"/api/bench/scenario?path={path}&rules=pinnacle").json()
+    assert (info["rules"], info["own_rules"]) == ("pinnacle", None)
+    twin = "examples/scenarios/override_pose_approach.yaml"
+    info = client.get(f"/api/bench/scenario?path={twin}&rules=pinnacle").json()
+    assert (info["rules"], info["own_rules"], info["drive_w"]) == ("pinnacle", "override", 55)
+
+    job = {"kind": "bench", "scenario": path, "rules": "override"}
+    for refused in (
+        client.get(f"/api/bench/scenario?path={path}&rules=override"),
+        client.post("/api/jobs", json=job),
+    ):
+        assert refused.status_code == 422
+        assert refused.json()["error"] == "examples/robots/full_omni_6m.yaml: invalid robot config"
+        (issue,) = refused.json()["issues"]
+        assert issue["message"] == "override R11a drive 66 W exceeds 55 W"
+    assert client.get("/api/jobs").json() == []
+    assert client.get(f"/api/bench/scenario?path={path}&rules=mine").status_code == 422
+
+
+def test_a_benchmarks_seeds_or_grid_are_checked_before_it_starts(client, tmp_path):
+    """The page ran 1,000 trials of a combination at most, a scenario's own grid included."""
+    path = "examples/scenarios/robot_consistency.yaml"
+
+    def refused(**asked) -> str:
+        answer = client.post("/api/jobs", json={"kind": "bench", "scenario": path, **asked})
+        assert answer.status_code == 422, answer.text
+        return answer.json()["detail"]
+
+    assert "robot_seeds" in refused(robot_seeds=[], run_seeds=[1])
+    for grid in ({"robot_seeds": [1]}, {"robot_seeds": [1, 1], "run_seeds": [2]}):
+        assert refused(**grid) == "give two lists of unique, nonnegative robot and run seeds"
+    said = "trials of each combination are more than the 10,000 the page holds"
+    many = {"robot_seeds": list(range(101)), "run_seeds": list(range(100))}
+    assert refused(**many).startswith(f"10,100 {said}")
+    path = "examples/scenarios/s_curve.yaml"
+    assert refused(seeds=10_001).startswith(f"10,001 {said}")
+    assert client.get("/api/jobs").json() == []
+
+    own = {"robot_seeds": list(range(40)), "run_seeds": list(range(40))}  # a scenario's: 1,600
+    check_seeds(20, None, None, own)
+    check_seeds(10_000, None, None, {"robot_seeds": None, "run_seeds": None})
+
+
+def test_a_benchmark_says_what_it_ran_under_here_and_from_a_terminal(tmp_path, monkeypatch):
+    """What vexsim bench prints above its table: the ranking under each voltage cap, the motor
+    rules in watts, the sensors' preset, what it was told; and whether each trial is checked at
+    15 s."""
+    from tests.test_pages import finished
+
+    grid_workspace(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    robot = (tmp_path / "robot.yaml").read_text(encoding="utf-8")
+    robot += "overrides: {thermal.initial_c: 45}\n"
+    (tmp_path / "robot.yaml").write_text(robot, encoding="utf-8")
+    scenario = json.loads((tmp_path / "scenario.yaml").read_text(encoding="utf-8"))
+    kinds = ("profiled_trapezoid", "profiled_scurve")
+    scenario |= {
+        "assume": {"voltage_cap": ["none", "rated"]},
+        "noise": "measured",
+        "check_awp": True,
+        "time_limit_s": 3,
+        "controllers": [{"name": kind, "kind": kind} for kind in kinds],
+    }
+    (tmp_path / "scenario.yaml").write_text(json.dumps(scenario), encoding="utf-8")
+    flags = ["--seeds", "1", "--workers", "1", "--no-worst"]
+    assert main(["bench", "scenario.yaml", *flags, "--out", "terminal"]) == 0
+    with serve(tmp_path) as client:
+        job = {"kind": "bench", "scenario": "scenario.yaml", "seeds": 1, "workers": 1}
+        job |= {"worst_cases": False, "cpu": {"mode": "measure"}, "cpu_limits": {"budget": 30}}
+        done = finished(client, job)
+        assert done["state"] == "succeeded", done["error"]
+        here = client.get(f"/api/results/bench/{done['result']['id']}").json()
+        there = client.get("/api/bench/folder?path=terminal").json()
+        for result in (here, there):
+            read = BenchResult.model_validate(result)
+            assert read.cap_ranking.startswith("Ranking unchanged by success")
+            assert (read.rules, read.total_w, read.drive_w) == ("pinnacle", 66, 66)
+            assert (read.sensor_preset, read.check_awp) == ("measured", True)
+            assert read.assumes["thermal.initial_c"] == "45"
+            assert read.controller_settings[0]["options"]  # (its defaults, which it left out)
+            assert len(read.controller_settings) == 4 and read.cpu is None
+            assert read.scenario.time_limit_s == 3 and len(read.scenario.randomized) == 3
+        # measured, with nothing to measure: as the command says it
+        said = "No PROS controllers to profile."
+        assert here["no_cpu"] == said and said in done["log"] and "no_cpu" not in there
+        cpu = "--cpu measure --cpu-budget 30"
+        assert here["command"] == (
+            f"vexsim bench scenario.yaml --seeds 1 {cpu} --workers 1 --no-worst"
+        )
+        # its rules are the scenario's own, which needn't be said
+        assert there["command"] == "vexsim bench scenario.yaml --seeds 1 --no-worst --out terminal"
+
+        # the scenario changed since: the trials ran as bench.json has it
+        scenario |= {"rules": "override", "time_limit_s": 9, "randomize": {}}
+        (tmp_path / "scenario.yaml").write_text(json.dumps(scenario), encoding="utf-8")
+        there = client.get("/api/bench/folder?path=terminal").json()
+        assert there["scenario"]["time_limit_s"] == 3 and len(there["scenario"]["randomized"]) == 3
+        assert there["scenario"]["robot"] == "robot.yaml" and "--rules pinnacle" in there["command"]
+
+
+def test_a_benchmark_made_at_a_terminal_has_its_cpu_table(tmp_path):
+    """The folder's cpu.json was left out of what the page read."""
+    from tests.test_cpu import profiled
+    from vexsim.bridge import cpu
+
+    folder = tmp_path / "measured"
+    folder.mkdir()
+    for name in ("trials.csv", "bench.json"):
+        shutil.copy(ROOT / S_CURVE / name, folder / name)
+    profile = {**profiled(20), "source": cpu.FROM_FACTOR, "factor": 40}
+    trials = [dict(run="A", setting="a", seed=seed, error_in=1, profile=profile) for seed in (0, 1)]
+    report = cpu.write_trials(folder, trials, budget=30, epsilon=0.1, control_ms=2)
+
+    def read() -> BenchResult:
+        answer = client.get("/api/bench/folder?path=measured")
+        assert answer.status_code == 200, answer.text
+        assert "trials" not in (answer.json().get("cpu") or {})  # (each one's profile: a lot)
+        return BenchResult.model_validate(answer.json())
+
+    with serve(tmp_path) as client:
+        result = read()
+        assert result.cpu.points[0].utilization_pct == 20 == report["points"][0]["utilization_pct"]
+        assert "cpu.json" in result.files and result.notes == []
+        asked = "--seeds 100 --cpu measure --cpu-factor 40 --cpu-budget 30 --no-worst --out"
+        assert asked in result.command
+        (folder / "cpu.json").write_text("{}", encoding="utf-8")
+        result = read()
+        assert result.cpu is None and "cpu.json doesn't read" in result.notes[0]

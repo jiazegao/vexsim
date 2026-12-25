@@ -20,7 +20,7 @@ vexsim bench examples/scenarios/s_curve.yaml --seeds 100
 
 ### CPU budgets for PROS programs
 
-Select **Measure Brain CPU for PROS runs** on Bench or Sweeps, or pass `--cpu measure` on the command line. Each task's measurements go in `cpu_trials.csv`, keyed by run, setting and seed. `cpu.json` contains the profiles and the accuracy versus CPU comparison. Keeping these diagnostics separate leaves `trials.csv` byte-identical with measurement on or off. Python controllers have no PROS tasks to profile. The trials run on half the processors unless `--workers` says otherwise, since code [reads slower on a busy PC](cpp.md#measuring).
+Pick *Measured on this computer* under **Brain CPU** on the app's *Bench* or *Sweeps* page, or pass `--cpu measure` on the command line. Each task's measurements go in `cpu_trials.csv`, keyed by run, setting and seed. `cpu.json` contains the profiles and the accuracy versus CPU comparison. Keeping these diagnostics separate leaves `trials.csv` byte-identical with measurement on or off. Python controllers have no PROS tasks to profile. The trials run on half the processors unless `--workers` says otherwise, since code [reads slower on a busy PC](cpp.md#measuring).
 
 ```sh
 vexsim bench examples/scenarios/1239e_six_bar_fblib_turn_90.yaml --seeds 10 --cpu measure
@@ -29,7 +29,9 @@ vexsim sweep "1239E six-bar on FBLib: MCL particles" --seeds 5 --cpu measure
 
 The second is a saved sweep ([below](#particles-against-cpu-an-example)). Check that the routine ran, by the reported steps, before interpreting one. Use `--cpu-session` to supply [Brain timings](calibration.md#brain-cpu-calibration). Until then the default estimates use the plan's 25× assumption, and its range of 15 to 35.
 
-The Pareto front minimizes mean total CPU utilization and the p95 final localization error across seeds of the same run. No other setting improves either value without worsening the other. The table shows mean MCL cost in Brain ms, or the highest periodic task mean when there is no MCL. The cheapest setting within `--cpu-epsilon` (default 0.1 in) of the best accuracy and the most accurate within budget are highlighted independently. (With a few seeds, a p95 is about the worst of them: [settings may well rank otherwise with more](#particles-against-cpu-an-example).) Defaults are `--cpu-budget 60` percent and `--cpu-control-ms 2`. Give control tasks a name containing `control`, `motion` or `autonomous`. Unknown control response times cannot qualify. A setting is compared only if every seed it was asked to run gave a result: one that crashed on the hard seeds looks its best on the rest. The table says how many did.
+A sweep's own choice goes before what its saved runs ask. With `--cpu off`, a run saved to be measured or charged still is, and runs that ask for different things (one measured, one charged at 50×) get a table each. Each trial keeps what it was charged, so one watched on the field from the Sweeps page takes the same time.
+
+The Pareto front minimizes mean total CPU utilization and the p95 final localization error across seeds of the same run. No other setting improves either value without worsening the other. The table shows mean MCL cost in Brain ms, or the highest periodic task mean when there is no MCL. The cheapest setting within `--cpu-epsilon` (default 0.1 in) of the best accuracy and the most accurate within budget are highlighted independently. (With a few seeds, a p95 is about the worst of them: [settings may well rank otherwise with more](#particles-against-cpu-an-example).) Defaults are `--cpu-budget 60` percent and `--cpu-control-ms 2`. Give control tasks a name containing `control`, `motion` or `autonomous`. (On the page: *As good as the best*, *CPU budget* and *Control within*.) Unknown control response times cannot qualify. A setting is compared only if every seed it was asked to run gave a result: one that crashed on the hard seeds looks its best on the rest. The table says how many did.
 
 **The range.** The table has its CPU numbers at both ends of the range too, in brackets, and the budget is judged at each: *best in budget at 15× and 25×* is a setting that a slower Brain would have no time for. A dash at the upper end is a response that never comes: more work than the processor has time for. The front and the cheapest setting are the same at any speed.
 
@@ -39,7 +41,7 @@ The estimate flags overruns and reports reading age as T + R. It's the worst cas
 
 Spare budget can fund more particles or beams up to the sensors' 33 ms cadence, precomputation or logging. Sampling controls faster than 10 ms cannot make fresh readings arrive sooner.
 
-**Charging trials.** `--cpu charge --cpu-costs cpu.json` charges one run's recording to every trial. All the PROS programs have to be the one it was recorded from. Trials that vary a setting are charged what the recorded one cost, and the command says so: for what each value costs, record a run with each.
+**Charging trials.** `--cpu charge --cpu-costs cpu.json` charges one run's recording to every trial. All the PROS programs have to be the one it was recorded from. Trials that vary a setting are charged what the recorded one cost, and the command says so: for what each value costs, record a run with each. A task that the recorded run never started costs nothing, so its setting is in no budget, and the table names it: record a run that does what the trials do. In the app, pick *Charged, from a measured run*, then the costs: a recorded run's of the same program, or a file's.
 
 #### Particles against CPU: an example
 
@@ -100,7 +102,7 @@ vexsim bench examples/scenarios/robot_consistency.yaml --robot-seeds 0,1 --run-s
 
 For an Override run, `vexsim bench examples/scenarios/override_field_drive.yaml --seeds 40 --rules override` checks the motor ratings before starting. See [competition profiles and placement](override.md) for `randomize.element_offset_in`, `piece_offset_in`, `field_size_in` and the `field_placement` JSON column. The 55 W scenario twins use the same tasks and seeds as their originals.
 
-A scenario with a grid runs it whatever `--seeds` says, and the command says that it's ignored.
+A scenario with a grid runs it whatever `--seeds` says, and the command says that it's ignored. The app's *Bench* page takes a grid under *Trials*, in place of a scenario's own too, and the rules under *Motor rules*.
 
 The grid command above runs each of two robots three times. The robot seed fixes static sensor errors such as IMU scale and tracking-wheel diameter. The run seed selects placement, charge, varying physics parameters and sensor noise. To vary element positions, set `randomize.field_xy_in` to the standard deviation in inches per axis. Parts with the same name move together. Set `randomize.fix_field_offsets: true` to keep that layout for all runs of a robot.
 
@@ -366,6 +368,8 @@ A grid's trials share a robot along one side and a run along the other, so they 
 In simulations of grids from 2 × 3 to 20 × 5, 95% intervals made so held the truth 94–99% of the time (under 90% only for very lopsided numbers or grids), and those of success rates about 90–99%. Taken for independent trials, they held it as little as 27%.
 
 A small grid's intervals are wide, since a few robots say little of the next one. It can seldom clear a change: a B that's just as good will mostly get "regression", with *too few trials to tell*. To compare two controllers, use a plain list of seeds. It tells more for the same number of trials, since each has a robot and a run of its own.
+
+**Shares are in percent.** The drive's saturation is a share of the run (`sat_share`), mostly a few percent, so the comparison says it so. `--json` has it as `trials.csv` does, from 0 to 1.
 
 **In the app.** The *Bench* page's *Compare* (`vexsim ui`, [README section 7](../README.md#7-the-browser-app-vexsim-ui)) does the same for a benchmark run there or one in the folder (a `vexsim bench --out` folder, or `docs/benchmarks/s_curve_100`): A and B, each with its combination (B left as *A's benchmark*: two of A's; two benchmarks with no combination picked: each one they share), and *B trades time for accuracy* for `--trades-time`. It shows the same comparisons, notes, rules and verdict, or why the two don't pair, and *Download JSON* saves what `--json` writes.
 

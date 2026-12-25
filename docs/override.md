@@ -12,7 +12,7 @@ The [reference tank](../examples/robots/override_tank_55w.yaml) retains the geom
 
 ### Select the motor budget
 
-Set `rules: override` or `rules: pinnacle` in a robot, run or scenario YAML. The browser offers the same choice in robot and scenario design, under **More** for a run, and on *Analyze* for *Drift in an arc* and *Odometry*. An explicit `--rules` on `validate-config`, `run`, `bench`, `drift` or `odometry` wins over a run or scenario, which wins over the robot. With no selection, more than 88 W is a warning, whether the drive has it or the whole robot does.
+Set `rules: override` or `rules: pinnacle` in a robot, run or scenario YAML. The browser offers the same choice in robot and scenario design, under **More** for a run, beside the scenario on *Bench*, and on *Analyze* for *Drift in an arc* and *Odometry*. An explicit `--rules` on `validate-config`, `run`, `bench`, `drift` or `odometry` wins over a run or scenario, which wins over the robot. With no selection, more than 88 W is a warning, whether the drive has it or the whole robot does.
 
 | Profile | All mounted motors | Mobile base | Other checks |
 |---|---:|---:|---|
@@ -71,6 +71,6 @@ A scenario that could put something outside the walls, on any seed, is refused b
 
 `field_size_in` is either a fixed inside side length or a uniform range for the square perimeter. Omit it to preserve the field dimensions. Resizing moves the wall-mounted objects with the walls and keeps the nominal floor layout in field coordinates. Tape is fixed. `fix_field_offsets: true` ties placement and size to the robot seed in a two-seed grid. The older `field_xy_in` uses a Gaussian per axis and cannot be combined with explicit bounded offsets.
 
-A randomized trial's `field_placement` cell in `trials.csv` contains JSON. `size_in` holds the resulting dimensions. `offsets_in` maps group names to [dx, dy] after any wall resizing. The same seed pair gives every controller the same layout. The bounds, selected rules and motor ratings are in `bench.json`. See [benchmarking](benchmarking.md) for replay and comparisons.
+A randomized trial's `field_placement` cell in `trials.csv` contains JSON. `size_in` holds the resulting dimensions. `offsets_in` maps group names to [dx, dy] after any wall resizing. The same seed pair gives every controller the same layout, and the app draws a benchmark's worst case on its own. The bounds, selected rules and motor ratings are in `bench.json`. See [benchmarking](benchmarking.md) for replay and comparisons.
 
 The eight `override_` twins keep each original task, disturbances, localizers and controllers. They also keep the original empty floor so the routes remain comparable. Use [override_field_drive](../examples/scenarios/override_field_drive.yaml) to drive a clear corridor on the competition layout. To reproduce the 12 V comparison, motor inventories and 40 placement draws, run `python -m examples.scripts.override_checks OUT_DIR` from the project root with a new output directory. Times are first crossings from rest at 1 ms resolution, with no stopping requirement.

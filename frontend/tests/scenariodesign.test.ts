@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ScenarioChoices } from "../src/protocol";
 import type { Written } from "../src/scenariodesign";
+import { readSeeds } from "../src/seeds";
 import {
   addLocalizerEdits,
   addParamEdits,
@@ -25,7 +26,6 @@ import {
   place,
   placementProblem,
   pointsOf,
-  readSeeds,
   removeControllerEdits,
   removeLocalizerEdits,
   removeOptionEdits,

@@ -145,6 +145,19 @@ test("the Bench page: a benchmark run here, what it assumed and how its trials e
   test.setTimeout(210_000); // a benchmark of two trials, on a slow machine
   await page.getByTestId("page-bench").click();
   await page.getByTestId("bench-scenario").selectOption("examples/scenarios/s_curve.yaml");
+  // every option of the form: the robot refused by motor rules, a grid typed, CPU time measured
+  await page.getByTestId("bench-rules").selectOption("override");
+  await expect(page.getByTestId("bench-page")).toContainText("exceeds 55 W");
+  await audit(page, "Bench, a robot its motor rules don't allow");
+  problems = problems.filter((problem) => !problem.includes("status of 422")); // (the refusal, as the browser notes it)
+  await page.getByTestId("bench-rules").selectOption("");
+  await page.getByTestId("bench-trials").selectOption("grid");
+  await page.getByTestId("bench-robot-seeds").fill("none");
+  await page.getByTestId("bench-cpu").selectOption("measure");
+  await expect(page.getByTestId("bench-cpu-control")).toBeVisible();
+  await audit(page, "Bench, its form with a grid and CPU time");
+  await page.getByTestId("bench-cpu").selectOption("");
+  await page.getByTestId("bench-trials").selectOption("");
   const scenario = page.getByTestId("scenario-info");
   await scenario.getByLabel("drive encoders + IMU").uncheck();
   for (const name of ["LTV", "LTV on drive encoders", "RAMSETE", "textbook RAMSETE (Python)"]) await scenario.getByLabel(name, { exact: true }).uncheck();
@@ -153,6 +166,7 @@ test("the Bench page: a benchmark run here, what it assumed and how its trials e
   await page.getByTestId("bench-run").click();
   await expect(page.getByTestId("bench-endings")).toBeVisible({ timeout: 150_000 });
   await expect(page.getByTestId("bench-assumes")).toBeVisible();
+  for (const id of ["bench-settings", "bench-metrics"]) await page.getByTestId(id).locator("summary").click();
   // against the folder's benchmark, run at a terminal: the verdict, each metric, each rule
   await page.getByTestId("compare-b").selectOption("folder:docs/benchmarks/s_curve_100");
   await page.getByTestId("compare-run").click();

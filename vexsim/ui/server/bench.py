@@ -9,10 +9,9 @@ from pathlib import Path
 from fastapi import FastAPI
 from fastapi.responses import FileResponse, JSONResponse, Response
 
-from vexsim.app import benchmarks, results, runs
+from vexsim.app import benchmarks, results
 from vexsim.app.jsonsafe import dumps
-from vexsim.app.runspec import RunError, RunSpec
-from vexsim.config.field import FieldConfig
+from vexsim.app.runspec import RunError
 from vexsim.ui.protocol import (
     BenchCompareRequest,
     BenchFolder,
@@ -95,8 +94,8 @@ def add_bench(app: FastAPI, server: UIServer) -> None:
 
     @app.post("/api/bench/replay", responses={404: {}, 422: {"model": RunProblem}})
     def bench_replay(request: BenchReplayRequest) -> Response:
-        """A worst case of a benchmark run at a terminal on the field, drawn with its
-        scenario's robot and field (``Replay``), as a kept result's is."""
+        """A worst case of a benchmark run at a terminal, drawn with its scenario's robot on the
+        field its trial had (``Replay``), as a kept result's is."""
         ws = server.workspace
         try:
             data = benchmarks.read_bench_folder(_folder(request.folder), ws.root)
@@ -115,17 +114,11 @@ def add_bench(app: FastAPI, server: UIServer) -> None:
             return JSONResponse(problem.model_dump(), 422)
         try:  # (its own file: a link to one outside is refused, and isn't listed anyway)
             log = ws.path(f"{request.folder}/{worst['file']}")
-            prepared = server.check(RunSpec(robot=scenario["robot"], field=scenario["field"]))
-            field, robot = prepared.field or FieldConfig(), scenario["robot"]
-            result = runs.replay_of(log, prepared.config, field, robot, ws.relative(log))
+            result = benchmarks.replay_worst(data, worst, log, ws.relative(log), server.check)
         except RunError as exc:
             return run_problem(exc)
         except (OSError, ValueError) as exc:
             return JSONResponse(RunProblem(error=str(exc), issues=[]).model_dump(), 422)
-        result["name"] = (
-            f"{scenario['name']}: the worst of {worst['localizer']} / {worst['controller']} "
-            f"(seed {worst['seed']})"
-        )
         return Response(dumps(result), media_type=JSON)
 
     @app.post("/api/bench/compare", responses={404: {}, 422: {}})

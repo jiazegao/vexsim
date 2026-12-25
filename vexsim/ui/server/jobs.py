@@ -10,13 +10,13 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import TypeAdapter, ValidationError
 from starlette.concurrency import run_in_threadpool
 
-from vexsim.app import results, runs
-from vexsim.app.benchmarks import ScenarioProblem, describe_scenario
+from vexsim.app import results
+from vexsim.app.benchmarks import ScenarioProblem, describe_scenario, replay_worst
 from vexsim.app.jsonsafe import dumps
 from vexsim.app.launch import LaunchFileError
-from vexsim.app.runspec import RunError, RunSpec
+from vexsim.app.runspec import RunError
 from vexsim.app.sweeps import SWEEPS_FILE, SweepError, read_sweeps, write_sweeps
-from vexsim.config.field import FieldConfig
+from vexsim.config.robot import Rules
 from vexsim.ui.protocol import (
     JobInfo,
     ResultAbout,
@@ -137,44 +137,34 @@ def add_jobs(app: FastAPI, server: UIServer) -> None:
 
     @app.post("/api/results/bench/{result_id}/replay", responses={404: {}, 422: {}})
     def bench_replay(result_id: str, request: ResultReplayRequest) -> Response:
-        """A benchmark's worst case on the field, drawn with its scenario's robot and field."""
+        """A benchmark's worst case, drawn with its scenario's robot on the field its trial had."""
         store = _results_root("bench")
         try:
             data = results.read_result(store, result_id)
             log = results.result_file(store, result_id, request.file)
         except (OSError, ValueError):
             return JSONResponse({"detail": f"no file {request.file} in {result_id}"}, 404)
-        scenario = data["scenario"]
+        worst = next((w for w in data.get("worst", []) if w["file"] == request.file), None)
+        if worst is None:
+            return JSONResponse({"detail": f"no worst case {request.file} in {result_id}"}, 404)
         ws = server.workspace
-        inside = ws.root in log.parents
+        shown = ws.relative(log) if ws.root in log.parents else str(log)
         try:
-            prepared = server.check(RunSpec(robot=scenario["robot"], field=scenario["field"]))
-            result = runs.replay_of(
-                log,
-                prepared.config,
-                prepared.field or FieldConfig(),
-                scenario["robot"],
-                ws.relative(log) if inside else str(log),
-            )
+            result = replay_worst(data, worst, log, shown, server.check)
         except RunError as exc:
             return run_problem(exc)
         except (OSError, ValueError) as exc:
             return JSONResponse(RunProblem(error=str(exc), issues=[]).model_dump(), 422)
-        for worst in data.get("worst", []):
-            if worst["file"] == request.file:
-                result["name"] = (
-                    f"{scenario['name']}: the worst of {worst['localizer']} / "
-                    f"{worst['controller']} (seed {worst['seed']})"
-                )
         return Response(dumps(result), media_type=JSON)
 
     # --- benchmark scenarios, sweeps, calibration ------------------------------------------
 
     @app.get("/api/bench/scenario", responses={422: {"model": RunProblem}})
-    def scenario_info(path: str):
-        """A scenario, described for the Bench page (``ScenarioInfo``)."""
+    def scenario_info(path: str, rules: Rules | None = None):
+        """A scenario, described for the Bench page (``ScenarioInfo``), its robot held to
+        ``rules`` (none: its own)."""
         try:
-            info = describe_scenario(server.workspace.path(path), server.workspace.root)
+            info = describe_scenario(server.workspace.path(path), server.workspace.root, rules)
         except ScenarioProblem as exc:
             return run_problem(RunError(str(exc), exc.issues))
         except (OSError, ValueError) as exc:

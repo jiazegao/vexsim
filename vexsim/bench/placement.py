@@ -77,55 +77,80 @@ def place_field(
     if field is None and r.field_size_in is None:
         return None, {}
     field = field or FieldConfig()
+    placement = _draw(field, r, seed, robot_seed)
+    if not placement:
+        return field, {}
+    placed = lay_out(field, placement)
+    if not r.field_xy_in and (key := _outside_walls(placed)):
+        raise ValueError(f"field placement puts {key!r} outside the walls")
+    return placed, placement
+
+
+def _draw(field: FieldConfig, r: Randomize, seed: int, robot_seed: int | None) -> dict:
+    """Where a seed puts things, as a trial's row says it (``field_placement``): how far apart the
+    walls are, and how far each assembly is off, besides moving with its wall. {}: nothing
+    varies."""
     streams = RngStreams(seed, robot_seed=robot_seed)
     suffix = ".static" if r.fix_field_offsets else ""
     size = r.field_size_in
     if isinstance(size, tuple):
         size = float(streams.stream("field.size" + suffix).uniform(*size))
-    dimensions = field.size_in if size is None else (size, size)
     element_radius, piece_radius = _radii(field, r)
     if not (size or r.field_xy_in or element_radius or piece_radius):
-        return field, {}
+        return {}
 
-    offsets, moved = {}, {}
+    offsets: dict[str, tuple[float, float]] = {}
     for part in _placed(field):
-        obj, key = part.obj, part.key
-        if key not in offsets:
-            radius = piece_radius if part.piece else element_radius
-            rng = streams.stream(f"field.offset.{key}{suffix}")
-            if r.field_xy_in:
-                # Preserve the original Gaussian model as a separate experiment.
-                dx, dy = map(float, rng.normal(0, r.field_xy_in, size=2))
-            elif part.slides in ("left", "right"):
-                dx, dy = 0.0, float(rng.uniform(-radius, radius))
-            elif part.slides:
-                dx, dy = float(rng.uniform(-radius, radius)), 0.0
-            else:
-                # Uniform in area, so even the diagonal displacement is bounded.
-                angle = rng.uniform(0, math.tau)
-                distance = radius * math.sqrt(rng.random())
-                dx, dy = distance * math.cos(angle), distance * math.sin(angle)
-            offsets[key] = (dx, dy)
-        dx, dy = offsets[key]
+        if part.key in offsets:
+            continue
+        radius = piece_radius if part.piece else element_radius
+        rng = streams.stream(f"field.offset.{part.key}{suffix}")
+        if r.field_xy_in:
+            # Preserve the original Gaussian model as a separate experiment.
+            dx, dy = map(float, rng.normal(0, r.field_xy_in, size=2))
+        elif part.slides in ("left", "right"):
+            dx, dy = 0.0, float(rng.uniform(-radius, radius))
+        elif part.slides:
+            dx, dy = float(rng.uniform(-radius, radius)), 0.0
+        else:
+            # Uniform in area, so even the diagonal displacement is bounded.
+            angle = rng.uniform(0, math.tau)
+            distance = radius * math.sqrt(rng.random())
+            dx, dy = distance * math.cos(angle), distance * math.sin(angle)
+        offsets[part.key] = (dx, dy)
+    return {"size_in": field.size_in if size is None else (size, size), "offsets_in": offsets}
+
+
+def lay_out(field: FieldConfig, placement: dict) -> FieldConfig:
+    """The field as a trial had it, from what its row says of it (``field_placement``)."""
+    size, offsets = tuple(placement["size_in"]), placement["offsets_in"]
+    moved = {}
+    for part in _placed(field):
+        obj, (dx, dy) = part.obj, offsets.get(part.key, (0.0, 0.0))
 
         def place(at, wall=part.wall, dx=dx, dy=dy) -> tuple[float, float]:
-            x, y = _on_wall(at, wall, field, dimensions)
+            x, y = _on_wall(at, wall, field, size)
             return x + dx, y + dy
 
         update = {"pos_in": place(obj.pos_in)}
         if path := getattr(obj, "trajectory", ()):
             update["trajectory"] = tuple((t, *place((x, y))) for t, x, y in path)
-        if not r.field_xy_in and any(
-            abs(v) >= side / 2
-            for at in (update["pos_in"], *(p[1:] for p in update.get("trajectory", ())))
-            for v, side in zip(at, dimensions, strict=True)
-        ):
-            raise ValueError(f"field placement puts {key!r} outside the walls")
         moved[id(obj)] = obj.model_copy(update=update)
-
     elements = tuple(moved.get(id(obj), obj) for obj in field.elements)
-    result = field.model_copy(update={"size_in": dimensions, "elements": elements})
-    return result, {"size_in": dimensions, "offsets_in": offsets}
+    return field.model_copy(update={"size_in": size, "elements": elements})
+
+
+def _outside_walls(field: FieldConfig) -> str | None:
+    """The first assembly with a part, or a point of its path, outside the walls."""
+    for part in _placed(field):
+        path = (point[1:] for point in getattr(part.obj, "trajectory", ()))
+        if any(
+            abs(v) >= side / 2
+            for at in (part.obj.pos_in, *path)
+            for v, side in zip(at, field.size_in, strict=True)
+        ):
+            return part.key
+    return None
 
 
 def placement_problems(field: FieldConfig | None, r: Randomize) -> list[ConfigIssue]:

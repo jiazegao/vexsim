@@ -1,10 +1,13 @@
 import { describe, expect, it } from "vitest";
-import type { CompareForm } from "../src/bench";
+import type { BenchForm, CompareForm } from "../src/bench";
 import {
   assumedDifferently,
+  benchJob,
+  capLines,
   comboName,
   compareRequest,
   comparisonsJson,
+  controllerFacts,
   crashNotes,
   cutShort,
   differenceNotes,
@@ -14,23 +17,133 @@ import {
   finalError,
   intervalText,
   metricName,
+  metricRows,
   optionsText,
   p95Text,
   pText,
+  readable,
   resultKey,
+  rulesText,
   SAME,
   seedsText,
+  settingsFacts,
+  sharePercent,
   signed,
   sourceKey,
   sourceOf,
   successText,
   xUnitOf,
 } from "../src/bench";
-import type { BenchComparison, BenchResult, BenchSummary, Combination, ComparedMetric } from "../src/protocol";
+import { CPU_LIMITS, NO_CPU } from "../src/cpu";
+import type { BenchComparison, BenchResult, BenchSummary, Combination, ComparedMetric, ScenarioInfo } from "../src/protocol";
 
 function entry(localizer: string, controller: string, patch: Partial<BenchSummary> = {}): BenchSummary {
   return { localizer, controller, trials: 30, success_rate: 0.5, timeouts: 0, stats: {}, ...patch };
 }
+
+describe("what Run asks for", () => {
+  const info = {
+    localizers: ["wheels", "encoders"],
+    controllers: [
+      { name: "pursuit", kind: "pure_pursuit", project: null, native: false },
+      { name: "LTV", kind: "vexsim_motions", project: null, native: true },
+    ],
+  } as unknown as ScenarioInfo;
+  const gridded = { ...info, robot_seeds: [0, 1], run_seeds: [5, 6, 7] } as ScenarioInfo;
+  const all: BenchForm = { rules: "", grid: false, seeds: "20", first: "0", robots: "", runs: "", workers: "", localizers: info.localizers, controllers: ["pursuit", "LTV"], worst: true, cpu: NO_CPU, limits: CPU_LIMITS };
+  const asked = (change: Partial<BenchForm>, of = info) => benchJob({ ...all, ...change }, of, "s.yaml");
+  const plain = { kind: "bench", scenario: "s.yaml", rules: null, seeds: 20, first_seed: 0, workers: null, localizers: null, controllers: null, worst_cases: true, cpu: null, cpu_limits: null };
+
+  it("is the command's options, those left alone left out", () => {
+    expect(asked({})).toEqual({ job: plain, trials: 60 }); // (robot code localizes itself: one combination)
+    expect(asked({ rules: "pinnacle", seeds: "3", first: "1000", workers: "2", localizers: ["encoders"], controllers: ["pursuit"], worst: false })).toEqual({
+      job: { ...plain, rules: "pinnacle", seeds: 3, first_seed: 1000, workers: 2, localizers: ["encoders"], controllers: ["pursuit"], worst_cases: false },
+      trials: 3,
+    });
+    // robot code alone needs no localizer
+    expect(asked({ localizers: [], controllers: ["LTV"] })).toMatchObject({ job: { localizers: null, controllers: ["LTV"] }, trials: 20 });
+  });
+
+  it("is a grid: the scenario's own, or the one typed in its place", () => {
+    const { seeds: _, first_seed: __, ...rest } = plain;
+    expect(asked({}, gridded)).toEqual({ job: rest, trials: 18 });
+    expect(asked({ grid: true, robots: "0-3", runs: "10, 12" }, gridded)).toEqual({ job: { ...rest, robot_seeds: [0, 1, 2, 3], run_seeds: [10, 12] }, trials: 24 });
+  });
+
+  it("asks for its robot code's CPU time, with what a setting is held to", () => {
+    const cpu = { ...NO_CPU, mode: "measure" as const, factor: "30" };
+    expect(asked({ cpu, limits: { ...CPU_LIMITS, budget: "40" } })).toMatchObject({ job: { cpu: { mode: "measure", factor: 30 }, cpu_limits: { budget: 40, epsilon: 0.1, control_ms: 2 } } });
+  });
+
+  it("can't be, and says why", () => {
+    const why = (change: Partial<BenchForm>, of = info) => (asked(change, of) as { why: string }).why;
+    expect(why({ controllers: [] })).toBe("Pick a controller to run.");
+    expect(why({ localizers: [] })).toBe("Pick a localizer for the controllers to go by.");
+    expect(why({ seeds: "" })).toBe("Seeds must be a whole number, 1 or more.");
+    expect(why({ seeds: "2.5" })).toBe("Seeds must be a whole number, 1 or more.");
+    expect(why({ first: "-1" })).toBe("The first seed must be a whole number, 0 or more.");
+    expect(why({ workers: "65" })).toBe("Workers must be a whole number from 1 to 64.");
+    expect(why({ grid: true, runs: "1" })).toBe("Give the robots' seeds, like 0-9 or 0, 1, 2.");
+    expect(why({ grid: true, robots: "0-4, 3", runs: "1" })).toBe("The robots' seeds: 3 is there twice.");
+    expect(why({ cpu: { ...NO_CPU, mode: "charge" } })).toBe("Pick the CPU costs to charge: a run that was measured, or a file of them.");
+    const many = "10,100 trials of each combination: this page holds 10,000 trials at most (vexsim bench, at a terminal, as many as you like).";
+    expect(why({ grid: true, robots: "0-100", runs: "0-99" })).toBe(many);
+    expect(why({ seeds: "10100" })).toBe(many);
+    const big = { ...info, robot_seeds: Array.from({ length: 40 }, (_, i) => i), run_seeds: Array.from({ length: 40 }, (_, i) => i) } as ScenarioInfo;
+    expect(asked({}, big)).toMatchObject({ trials: 4800 }); // (1,600 of each: Run was off, with no reason given)
+  });
+});
+
+describe("how a benchmark was run", () => {
+  const stats = (mean: number) => ({ mean, median: mean, p95: 2 * mean, max: 3 * mean });
+  const result = {
+    first_seed: 0,
+    seeds: 100,
+    rows: Array.from({ length: 6 }, () => ({})),
+    workers: 1,
+    wall_time_s: 12.4,
+    rules: "override",
+    total_w: 88,
+    drive_w: 55,
+    sensor_preset: "default (legacy)",
+    check_awp: true,
+    scenario: { task: "drive 24 in, tolerance 1 in", time_limit_s: 5, robot: "r.yaml", field: "f.yaml", randomized: ["battery charge 60% to 100%"], disturbances: [] },
+    combos: [{ localizer: "a", controller: "b" }, { localizer: "a", controller: "c" }],
+    metrics: [{ key: "energy_j", label: "energy (J)" }, { key: "sat_share", label: "fraction of drive samples saturated" }, { key: "plan_rms_in", label: "plan RMS (in)" }],
+    summary: [entry("a", "b", { stats: { energy_j: stats(10), sat_share: stats(0.0249), plan_rms_in: null } }), entry("a", "c", { stats: { energy_j: null } })],
+  } as unknown as BenchResult;
+
+  it("is said as the report's settings say it", () => {
+    expect(settingsFacts(result)).toEqual([
+      ["Task", "drive 24 in, tolerance 1 in, within 5 s"],
+      ["Robot", "r.yaml on f.yaml"],
+      ["Motor rules", "override (88 W total, 55 W drive)"],
+      ["Sensor preset", "default (legacy)"],
+      ["Seeds", "100 (0 to 99)"],
+      ["Trials", "6 on 1 worker in 12 s"],
+      ["Each seed varies", "battery charge 60% to 100%"],
+      ["15 s check", "on: each trial is watched to 15 s, and checked there"],
+    ]);
+    const grid = { ...result, robot_seeds: [0, 1, 2], run_seeds: [10], check_awp: null, rules: null };
+    expect(Object.fromEntries(settingsFacts(grid))).toMatchObject({ Seeds: "3 robots × 1 run (robots 0-2; runs 10)", "Motor rules": "none (88 W total, 55 W drive)" });
+    expect(rulesText({ rules: "pinnacle" })).toBe("pinnacle"); // (one kept before it said the watts)
+    expect(controllerFacts({ name: "S", kind: "profiled_scurve", project: null, options: { kp: 2 }, default_limits: { max_accel: 53.60342465 } })).toEqual({ name: "S (profiled_scurve)", text: "kp = 2; limits: max_accel = 53.603" });
+  });
+
+  it("has every metric some combination has a number for", () => {
+    expect(metricRows(result)).toEqual([
+      { label: "Energy (J)", cells: [{ text: "10.00 / 20.00", more: "median 10.00, most 30.00" }, null] },
+      { label: "Fraction of drive samples saturated", cells: [{ text: "2.5% / 5.0%", more: "median 2.5%, most 7.5%" }, null] },
+    ]);
+    expect([sharePercent(0.0015), sharePercent(null)]).toEqual(["0.1%", "—"]);
+  });
+
+  it("ranks its controllers under each voltage cap, a line each", () => {
+    const said = "Ranking flips by success, mean final error and mean time. none: a / b > a / c | rated: a / c > a / b";
+    expect(capLines(said)).toEqual(["Ranking flips by success, mean final error and mean time.", "none: a / b > a / c", "rated: a / c > a / b"]);
+    expect(capLines("Cap comparison incomplete")).toEqual(["Cap comparison incomplete"]);
+  });
+});
 
 describe("how a benchmark's trials ended", () => {
   it("says what stands out, a line for each kind, as vexsim bench's notes do", () => {
@@ -243,6 +356,14 @@ describe("a comparison, as the command says it", () => {
     expect(intervalText(METRIC)).toBe("-0.53 [-0.81, -0.26]");
     expect(p95Text(METRIC)).toBe("3.76 to 3.47 (-0.29)");
     expect(intervalText({ ...METRIC, low: null, high: null })).toBe("-0.53 [—, —]");
+  });
+
+  it("says a share of the run in percent, as the command does", () => {
+    const share = { ...METRIC, metric: "sat_share", label: "fraction of drive samples saturated", unit: "", mean_a: 0.0015, mean_b: 0.0249, diff: 0.0234, low: 0.0225, high: 0.0242, p95_a: 0.0023, p95_b: 0.0303, p95_change: 0.028 };
+    const said = readable(share);
+    expect([metricName(said), intervalText(said), p95Text(said)]).toEqual(["drive samples saturated (%)", "+2.34 [+2.25, +2.42]", "0.23 to 3.03 (+2.80)"]);
+    expect(readable(METRIC)).toBe(METRIC);
+    expect(readable({ ...share, low: null }).low).toBeNull();
   });
 
   it("says success with Wilson intervals and McNemar's p", () => {

@@ -548,6 +548,7 @@ textarea {
 .cpu-fields {
   display: flex;
   flex-wrap: wrap;
+  align-items: flex-end;
   gap: 10px;
   flex: 1 1 100%;
 }
@@ -2941,6 +2942,24 @@ table.data .num {
   font-variant-numeric: tabular-nums;
 }
 
+/* (many columns of numbers: their headings wrap, so that they fit, and a number doesn't) */
+table.data.wide th {
+  white-space: normal;
+  vertical-align: bottom;
+}
+
+table.data.wide td.num {
+  white-space: nowrap;
+}
+
+table.data.wide td.num .muted {
+  white-space: normal; /* (words beside one: how many timed out) */
+}
+
+table.data.wide td:first-child {
+  min-width: 150px;
+}
+
 table.data tr.chosen td {
   background: var(--accent-wash);
 }
@@ -3173,7 +3192,12 @@ ul.files li {
   padding: 2px 0;
 }
 
-/* the Bench page: how the trials ended, and two benchmarks compared (vexsim bench compare) */
+/* the Bench page: no controller picked has CPU time to count; how the trials ended; and two
+   benchmarks compared (vexsim bench compare) */
+.cpu-fields .cpu-none {
+  flex: 1 1 100%;
+}
+
 .bench-endings ul {
   margin: 4px 0 0;
   padding-left: 18px;

@@ -310,6 +310,14 @@ class BenchResult:
             said += f"{pairs} change places{'' if surely else ', by no more than chance'}. "
         return said + " | ".join(f"{cap}: " + " > ".join(names) for cap, names in orders.items())
 
+    def no_cpu(self) -> str:
+        """Why there's no CPU to report of a benchmark that was asked for it ("": there is)."""
+        if not self.cpu_request or self.cpu_trials:
+            return ""
+        if not self.executables:
+            return "No PROS controllers to profile."
+        return "No PROS trial ran to its end: there's no CPU to report."
+
     def write_cpu(self, folder: Path) -> dict:
         """Its PROS programs' CPU measurements beside trials.csv, and what they come to."""
         from vexsim.bridge.cpu import write_trials
@@ -462,6 +470,17 @@ def crash_notes(rows: list[dict]) -> list[str]:
     return notes
 
 
+def check_grid(robot_seeds: Sequence[int] | None, run_seeds: Sequence[int] | None) -> None:
+    """Raises ValueError unless they're a grid's: robots' seeds and runs', none twice."""
+    for axis in (robot_seeds, run_seeds):
+        if (
+            not axis
+            or any(type(n) is not int or n < 0 for n in axis)
+            or len(set(axis)) != len(axis)
+        ):
+            raise ValueError("give two lists of unique, nonnegative robot and run seeds")
+
+
 def run_bench(
     scenario_path: str | os.PathLike[str],
     seeds: Sequence[int] = (),
@@ -492,13 +511,7 @@ def run_bench(
     if robot_seeds is None and run_seeds is None:
         robot_seeds, run_seeds = loaded.scenario.robot_seeds, loaded.scenario.run_seeds
     if robot_seeds is not None or run_seeds is not None:
-        for axis in (robot_seeds, run_seeds):
-            if (
-                not axis
-                or any(type(n) is not int or n < 0 for n in axis)
-                or len(set(axis)) != len(axis)
-            ):
-                raise ValueError("give two lists of unique, nonnegative robot and run seeds")
+        check_grid(robot_seeds, run_seeds)
         cases = list(product(robot_seeds, run_seeds))
         seeds = [pair_id(robot, run) for robot, run in cases]
     else:

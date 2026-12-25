@@ -17,7 +17,7 @@ from pathlib import Path
 
 from vexsim import __version__
 from vexsim.app import preferences, results
-from vexsim.app.benchmarks import describe_scenario
+from vexsim.app.benchmarks import check_seeds, describe_scenario
 from vexsim.app.jobs import JobManager
 from vexsim.app.launch import read_configurations
 from vexsim.app.runfiles import run_files
@@ -418,8 +418,15 @@ class UIServer:
                     ws.path(path, run_file=read)
             request.cpu.resolved(ws.root).request()  # fails early on files it can't use
         if kind == "bench":
+            from vexsim.bench.runner import check_grid
+
             scenario = ws.path(request.scenario)
-            info = describe_scenario(scenario, ws.root)  # fails early on a broken one
+            grid = request.robot_seeds, request.run_seeds
+            if grid != (None, None):
+                check_grid(*grid)
+            # fails early on a broken one, or a robot its motor rules don't allow
+            info = describe_scenario(scenario, ws.root, request.rules)
+            check_seeds(request.seeds, *grid, info)
             store = results.results_root(ws.root, "bench")
             params.update(scenario=str(scenario), root=root, results=str(store))
             return self.jobs.submit(kind, params, title=f"Bench: {info['name']}")

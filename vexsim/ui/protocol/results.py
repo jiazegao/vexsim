@@ -229,7 +229,8 @@ class ResultUpdate(_Message):
 class ScenarioController(_Message):
     name: str
     kind: str
-    project: str | None
+    project: str | None  # as the scenario names it
+    program: str | None = None  # the same folder, by its workspace path
     native: bool = False  # robot code (a PROS project) that localizes itself: one combination
     options: dict[str, Any] = {}  # as the scenario gives them (an FBLib project's gains, say)
 
@@ -246,8 +247,15 @@ class ScenarioInfo(_Message):
     tolerance_in: float | None
     time_limit_s: float
     noise: str | None
+    sensor_preset: str | None = None  # the noise, or what the robot's own sensors have
     disturbances: list[str]
+    # the motor rules its robot is held to (the ones asked for, ``rules=``, or else its own, which
+    # are the scenario's or the robot's), and the robot's motors in watts, all told and the drive's
     rules: str | None = None
+    own_rules: str | None = None
+    total_w: float | None = None
+    drive_w: float | None = None
+    check_awp: bool | None = None  # its trials are watched to 15 s, and checked there
     randomized: list[str]  # what each seed changes
     robot_seeds: list[int] | None = None
     run_seeds: list[int] | None = None
@@ -347,6 +355,7 @@ class BenchResult(_Message):
     trials.csv has them."""
 
     cpu: CpuFront | None = None
+    no_cpu: str = ""  # why there's none, of one that asked for it
     about: ResultAbout
     scenario: ScenarioInfo
     first_seed: int
@@ -359,12 +368,25 @@ class BenchResult(_Message):
     robot_spread: list[dict[str, str | int | float | None]] = []
     rows: list[dict[str, Any]]
     worst: list[WorstCase]
+    rerun_notes: list[str] = []  # the worst trials that didn't run again, to watch, and why
     report: str | None  # report.html, when matplotlib is there to draw its charts
     files: list[str]
     command: str  # the vexsim bench command that runs the same benchmark
-    # what its trials assumed of what nobody has measured on a robot (motor.zero_voltage,
-    # motor.hold_target), and the motors' surroundings (results kept before have neither)
+    # How its trials ran, as bench.json says (results kept before it said have none of it): the
+    # motor rules, and the robot's motors in watts; its sensors' noise; whether each was watched to
+    # 15 s and checked there; the grid they are, if they're one; each controller's options, the
+    # defaults it left out among them; and how it ranks its controllers under each voltage cap
     rules: str | None = None
+    total_w: float | None = None
+    drive_w: float | None = None
+    sensor_preset: str | None = None
+    check_awp: bool | None = None
+    robot_seeds: list[int] | None = None
+    run_seeds: list[int] | None = None
+    controller_settings: list[dict[str, Any]] = []
+    cap_ranking: str = ""
+    # what they assumed of what nobody has measured on a robot (motor.zero_voltage,
+    # motor.hold_target), and the motors' surroundings
     assumes: dict[str, str] = {}
     # what was said of the scenario before its first trial (a GPS with no code strip to read, a
     # layout that comes apart), as ``vexsim bench`` prints it

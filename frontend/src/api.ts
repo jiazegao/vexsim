@@ -188,6 +188,19 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return (await response.json()) as T;
 }
 
+/** What the server can't do, with the issues of the config that stops it. */
+export class ProblemError extends Error {
+  constructor(readonly problem: RunProblem) {
+    super(problem.error);
+  }
+}
+
+/** What a request gave, or throws the problem that stopped it. */
+function orThrow<T>(found: { ok: T } | { problem: RunProblem }): T {
+  if ("problem" in found) throw new ProblemError(found.problem);
+  return found.ok;
+}
+
 export type StartResult = { session: SessionInfo } | { problem: RunProblem };
 
 /** How long a run lasts, and when it gives up on its program (null: to its end; never). */
@@ -248,21 +261,19 @@ export const api = {
     request<ResultAbout>(`/api/results/${kind}/${path(id)}`, { method: "PATCH", body: JSON.stringify({ kept }) }),
   /** A file a job wrote in its result's folder (a report, a CSV), to open or download. */
   resultFileUrl: (kind: ResultKind, id: string, name: string) => withToken(`/api/results/${kind}/${path(id)}/files/${path(name)}`),
-  benchReplay: (id: string, file: string) => request<Replay>(`/api/results/bench/${path(id)}/replay`, post({ file })),
-  scenario: (scenario: string) => orProblem<ScenarioInfo>(`/api/bench/scenario?path=${encodeURIComponent(scenario)}`, { method: "GET" }),
+  /** A benchmark's worst case, drawn with its scenario's robot on the field its trial had (a
+   * ProblemError where it can't be: a robot that no longer loads, say). */
+  benchReplay: async (id: string, file: string) => orThrow(await orProblem<Replay>(`/api/results/bench/${path(id)}/replay`, post({ file }))),
+  /** A scenario, described; `rules`: the motor rules its robot is held to ("": its own). */
+  scenario: (scenario: string, rules = "") => orProblem<ScenarioInfo>(`/api/bench/scenario?path=${encodeURIComponent(scenario)}${rules && `&rules=${rules}`}`, { method: "GET" }),
   /** The folder's benchmarks run at a terminal (vexsim bench --out), newest first. */
   benchFolders: () => request<BenchFolder[]>("/api/bench/folders"),
   /** One of them, as the page shows a saved one. */
   benchFolder: (folder: string) => request<BenchResult>(`/api/bench/folder?path=${encodeURIComponent(folder)}`),
   /** A file of a benchmark's folder (its report, a CSV), to open or download. */
   benchFileUrl: (file: string) => withToken(`/api/bench/file?path=${encodeURIComponent(file)}`),
-  /** A worst case of a benchmark in a folder, drawn with its scenario's robot (an Error that
-   * says why it can't be: no robot to draw it with, say). */
-  async benchFolderReplay(folder: string, file: string): Promise<Replay> {
-    const found = await orProblem<Replay>("/api/bench/replay", post({ folder, file }));
-    if ("problem" in found) throw new Error(found.problem.error);
-    return found.ok;
-  },
+  /** The same of a benchmark in a folder. */
+  benchFolderReplay: async (folder: string, file: string) => orThrow(await orProblem<Replay>("/api/bench/replay", post({ folder, file }))),
   /** Two benchmarks compared, paired by seed, as vexsim bench compare does. */
   compareBench: (compare: BenchCompareRequest) => request<BenchComparison[]>("/api/bench/compare", post(compare)),
   sweeps: () => request<SweepsFile>("/api/sweeps"),

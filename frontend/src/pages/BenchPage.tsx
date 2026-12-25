@@ -1,19 +1,42 @@
-import { CpuBudget } from "../components/CpuBudget";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
-import { comboLabel, crashNotes, cutShort, ecdfCharts, endingNotes, finalError, meanP95, optionsText, percent, stillPicked, summaryOf, trialName, xUnitOf } from "../bench";
+import type { BenchForm } from "../bench";
+import { awpText, benchJob, comboLabel, crashNotes, cutShort, ecdfCharts, endingNotes, finalError, gridWords, meanP95, optionsText, percent, rulesText, sharePercent, stillPicked, summaryOf, trialName, xUnitOf } from "../bench";
+import { CpuBudget } from "../components/CpuBudget";
 import { FileLink } from "../components/FileLink";
 import { JobLog, JobStatus, ProblemBox, ResultList } from "../components/JobPanel";
 import { LineChart } from "../components/LineChart";
 import { openInBrowser } from "../host";
-import { isActive, latest, poolWorkers, useJob } from "../jobs";
+import { CPU_LIMITS, NO_CPU } from "../cpu";
+import { isActive, latest, useJob } from "../jobs";
+import { useOpened } from "../opened";
 import { MAX_SERIES } from "../plots";
 import { fixed } from "../pose";
-import type { BenchFolder, BenchResult, ResultAbout, RunProblem, ScenarioInfo, WorkspaceInfo } from "../protocol";
-import { assumed, when } from "../recording";
+import type { BenchFolder, BenchResult, ResultAbout, RunProblem, RunRecord, ScenarioInfo, WorkspaceInfo } from "../protocol";
+import { when } from "../recording";
+import type { MotorRules } from "../runform";
+import { MOTOR_RULES } from "../runform";
+import { useScrollFocus } from "../scrollfocus";
+import { BenchOptions } from "./bench/BenchOptions";
+import { BenchSettings, EveryMetric } from "./bench/BenchSettings";
 import { ComparePanel } from "./bench/ComparePanel";
 
-type WatchWorstCase = (result: string, file: string, robot: string, field: string, folder?: boolean) => Promise<void>;
+type WatchWorstCase = (result: string, file: string, robot: string, field: string, rules: MotorRules | "", folder?: boolean) => Promise<void>;
+
+const NEW_FORM: BenchForm = {
+  rules: "",
+  grid: false,
+  seeds: "20",
+  first: "0",
+  robots: "",
+  runs: "",
+  workers: "",
+  localizers: [],
+  controllers: [],
+  worst: true,
+  cpu: NO_CPU,
+  limits: CPU_LIMITS,
+};
 
 /** `vexsim bench`: a scenario run for many seeds with each localizer and controller it
  * compares; how often each combination succeeds and how well, how its trials ended, and each
@@ -25,6 +48,7 @@ export function BenchPage(props: {
   rescans: number; // the folder was read again: so is the scenario
   onScenario: (path: string) => void;
   onWorstCase: WatchWorstCase;
+  runs: readonly RunRecord[]; // the recorded runs: some have CPU costs to charge
 }) {
   const scenarios = useMemo(() => props.workspace?.items.filter((i) => i.kind === "scenario") ?? [], [props.workspace]);
   const path = props.scenario || scenarios[0]?.path || "";
@@ -34,17 +58,11 @@ export function BenchPage(props: {
   }, [path, props.scenario, onScenario]);
   const [info, setInfo] = useState<ScenarioInfo | null>(null);
   const [scenarioProblem, setScenarioProblem] = useState<RunProblem | null>(null);
-  const [seeds, setSeeds] = useState("20");
-  const [firstSeed, setFirstSeed] = useState("0");
-  const [workers, setWorkers] = useState("");
-  const [measureCpu, setMeasureCpu] = useState(false);
-  const [localizers, setLocalizers] = useState<string[]>([]);
-  const [controllers, setControllers] = useState<string[]>([]);
-  const [worst, setWorst] = useState(true);
+  const [form, setForm] = useState(NEW_FORM);
+  const change = (part: Partial<BenchForm>) => setForm((now) => ({ ...now, ...part }));
   const [problem, setProblem] = useState<RunProblem | null>(null);
   const [saved, setSaved] = useState<ResultAbout[]>([]);
   const [folders, setFolders] = useState<BenchFolder[]>([]);
-  const [shown, setShown] = useState<BenchResult | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
 
   const loadSaved = useCallback(() => {
@@ -53,14 +71,12 @@ export function BenchPage(props: {
       .then(setSaved)
       .catch(() => {});
   }, []);
-  const open = useCallback(async (id: string, folder = false) => {
-    try {
-      setShown(folder ? await api.benchFolder(id) : await api.result<BenchResult>("bench", id));
-      setLoadError(null);
-    } catch (error) {
-      setLoadError(`Couldn't open that benchmark: ${(error as Error).message}`);
-    }
-  }, []);
+  const opened = useOpened<BenchResult>("bench", (why) => setLoadError(`Couldn't open that benchmark: ${why}`));
+  const { shown } = opened;
+  const open = (id: string, folder = false) => {
+    setLoadError(null);
+    opened.open(id, folder ? api.benchFolder : undefined); // (one run at a terminal, by its folder)
+  };
   // the benchmarks run at a terminal into the folder: looked for again as the folder changes
   useEffect(() => {
     api
@@ -93,11 +109,12 @@ export function BenchPage(props: {
       .catch(() => {});
   }, [loadSaved, follow]);
 
-  // the scenario, read as it's picked, and again whenever the folder is (it, or its robot, may
-  // have been changed and saved, here or in another editor): what's on show stays meanwhile, and
-  // so does what's picked of it
+  // the scenario, read as it's picked, and again under other motor rules and whenever the folder is
+  // (it, or its robot, may have been changed and saved, here or in another editor): what's on show
+  // stays meanwhile, and so does what's picked of it, also once one that didn't load does again
   const read = useRef<{ path: string; info: ScenarioInfo | null }>({ path: "", info: null });
   const { rescans } = props;
+  const { rules } = form;
   useEffect(() => {
     if (!path) return;
     let current = true;
@@ -108,52 +125,31 @@ export function BenchPage(props: {
     }
     const show = (found: ScenarioInfo | null, problem: RunProblem | null) => {
       const before = again ? read.current.info : null;
-      read.current = { path, info: found };
+      read.current = { path, info: found ?? before };
       setInfo(found);
       setScenarioProblem(problem);
       if (!found) return;
-      setLocalizers((picked) => stillPicked(picked, before?.localizers ?? [], found.localizers));
       const names = (of: ScenarioInfo | null) => of?.controllers.map((c) => c.name) ?? [];
-      setControllers((picked) => stillPicked(picked, names(before), names(found)));
+      setForm((now) => ({
+        ...now,
+        localizers: stillPicked(now.localizers, before?.localizers ?? [], found.localizers),
+        controllers: stillPicked(now.controllers, names(before), names(found)),
+      }));
     };
     api
-      .scenario(path)
+      .scenario(path, rules)
       .then((found) => current && ("problem" in found ? show(null, found.problem) : show(found.ok, null)))
       .catch((error: Error) => current && show(null, { error: error.message, issues: [] }));
     return () => {
       current = false;
     };
-  }, [path, rescans]);
+  }, [path, rescans, rules]);
 
   const running = isActive(job.job?.state);
-  const grid = info?.robot_seeds && info?.run_seeds ? { robots: info.robot_seeds, runs: info.run_seeds } : null;
-  const count = grid ? grid.robots.length * grid.runs.length : Math.floor(Number(seeds));
-  const valid = info && count >= 1 && count <= 1000 && localizers.length > 0 && controllers.length > 0 && Number(firstSeed) >= 0;
+  const asked = info ? benchJob(form, info, path) : null;
   const run = async () => {
-    if (!info) return;
-    const all = (chosen: string[], every: string[]) => (chosen.length === every.length ? null : chosen);
-    setProblem(
-      await job.start({
-        kind: "bench",
-        scenario: path,
-        seeds: count,
-        first_seed: Math.floor(Number(firstSeed) || 0),
-        workers: workers ? Math.max(1, Math.floor(Number(workers))) : null,
-        localizers: all(localizers, info.localizers),
-        controllers: all(
-          controllers,
-          info.controllers.map((c) => c.name),
-        ),
-        worst_cases: worst,
-        cpu: measureCpu ? { mode: "measure" } : null,
-      }),
-    );
+    if (asked && "job" in asked) setProblem(await job.start(asked.job));
   };
-  const toggle = (list: string[], name: string) => (list.includes(name) ? list.filter((n) => n !== name) : [...list, name]);
-  // robot code (a PROS project, vexsim's own motions) localizes itself: one combination; the
-  // others, one per localizer
-  const combos = info ? info.controllers.filter((c) => controllers.includes(c.name)).reduce((n, c) => n + (c.native ? 1 : localizers.length), 0) : 0;
-  const trials = count > 0 ? count * combos : 0;
 
   return (
     <div className="page" data-testid="bench-page">
@@ -179,6 +175,16 @@ export function BenchPage(props: {
                   ))}
                 </select>
               </label>
+              <label className="field" title="The motor budget its robot is held to (--rules), in place of the scenario's rules or the robot's own. A robot that breaks them isn't run.">
+                <span>Motor rules</span>
+                <select value={rules} onChange={(e) => change({ rules: e.target.value as BenchForm["rules"] })} data-testid="bench-rules">
+                  {MOTOR_RULES.map(([value, words]) => (
+                    <option key={value} value={value}>
+                      {value ? words : `The scenario's own${info ? ` (${info.own_rules ?? "none"})` : ""}`}
+                    </option>
+                  ))}
+                </select>
+              </label>
             </div>
             {scenarioProblem && <ProblemBox problem={scenarioProblem} />}
             {info && (
@@ -193,9 +199,11 @@ export function BenchPage(props: {
                   <dd>
                     {info.robot}
                     {info.field ? ` on ${info.field}` : ""}
-                    {info.rules ? `, ${info.rules} motor rules` : ""}
-                    {info.noise ? `, ${info.noise} sensor noise` : ""}
                   </dd>
+                  <dt>Motor rules</dt>
+                  <dd data-testid="scenario-rules">{rulesText(info)}</dd>
+                  <dt>Sensor preset</dt>
+                  <dd>{info.sensor_preset}</dd>
                   {info.disturbances.length > 0 && (
                     <>
                       <dt>What goes wrong</dt>
@@ -208,6 +216,8 @@ export function BenchPage(props: {
                       <dd>{info.randomized.join("; ")}</dd>
                     </>
                   )}
+                  <dt>15 s check</dt>
+                  <dd data-testid="scenario-awp">{awpText(!!info.check_awp)}</dd>
                   {info.controllers.some((c) => optionsText(c.options)) && (
                     <>
                       <dt>Controllers' options</dt>
@@ -223,50 +233,21 @@ export function BenchPage(props: {
                     </>
                   )}
                 </dl>
-                <div className="form-row">
-                  <fieldset className="choices">
-                    <legend>Localizers</legend>
-                    {info.localizers.map((name) => (
-                      <label key={name}>
-                        <input type="checkbox" checked={localizers.includes(name)} onChange={() => setLocalizers(toggle(localizers, name))} /> {name}
-                      </label>
-                    ))}
-                  </fieldset>
-                  <fieldset className="choices">
-                    <legend>Controllers</legend>
-                    {info.controllers.map((c) => (
-                      <label key={c.name} title={c.project ? `PROS project ${c.project}` : c.kind}>
-                        <input type="checkbox" checked={controllers.includes(c.name)} onChange={() => setControllers(toggle(controllers, c.name))} /> {c.name}
-                      </label>
-                    ))}
-                  </fieldset>
-                </div>
-                <div className="form-row">
-                  <label className="field narrow-ish">
-                    <span>{grid ? "Seed pairs" : "Seeds"}</span>
-                    <input type="number" min={1} max={1000} disabled={!!grid} value={grid ? count : seeds} onChange={(e) => setSeeds(e.target.value)} data-testid="bench-seeds" />
-                  </label>
-                  <label className="field narrow-ish">
-                    <span>{grid ? "Robot × run seeds" : "From seed"}</span>
-                    {grid ? <span>{grid.robots.length} × {grid.runs.length} (scenario)</span> :
-                      <input type="number" min={0} value={firstSeed} onChange={(e) => setFirstSeed(e.target.value)} />}
-                  </label>
-                  <label className="field narrow-ish" title="Worker processes (default: all but one of this computer's cores, or half of them to measure Brain CPU)">
-                    <span>Workers</span>
-                    <input type="number" min={1} max={64} placeholder={String(poolWorkers(measureCpu))} value={workers} onChange={(e) => setWorkers(e.target.value)} />
-                  </label>
-                  <label className="check"><input type="checkbox" checked={measureCpu} onChange={e => setMeasureCpu(e.target.checked)} /> Measure Brain CPU for PROS runs</label>
-                  <label className="check" title="Run each combination's worst trial again with full telemetry, to watch on the field">
-                    <input type="checkbox" checked={worst} onChange={(e) => setWorst(e.target.checked)} /> Keep the worst cases
-                  </label>
+                <BenchOptions info={info} form={form} onChange={change} runs={props.runs} items={props.workspace?.items ?? []} />
+                <div className="form-row actions-row">
+                  <span className="muted small" data-testid="bench-why">
+                    {asked && "why" in asked ? asked.why : ""}
+                  </span>
                   <span className="spacer" />
-                  <span className="muted small num">{trials > 0 ? `${trials} trials` : ""}</span>
+                  <span className="muted small num" data-testid="bench-count">
+                    {asked && "job" in asked ? `${asked.trials.toLocaleString("en-US")} trial${asked.trials === 1 ? "" : "s"}` : ""}
+                  </span>
                   {running ? (
                     <button type="button" onClick={job.cancel} data-testid="bench-cancel">
                       Cancel
                     </button>
                   ) : (
-                    <button type="button" className="primary" onClick={run} disabled={!valid} data-testid="bench-run">
+                    <button type="button" className="primary" onClick={run} disabled={!asked || "why" in asked} data-testid="bench-run">
                       Run
                     </button>
                   )}
@@ -289,7 +270,7 @@ export function BenchPage(props: {
             onKeep={keep}
             onDelete={async (about) => {
               await api.deleteResult("bench", about.id).catch(() => {});
-              if (shown?.about.id === about.id && !shown.folder) setShown(null);
+              opened.gone(about.id);
               loadSaved();
             }}
             empty="Benchmarks you run are kept here: the newest 20, and any you keep."
@@ -308,6 +289,11 @@ export function BenchPage(props: {
   );
 }
 
+const FILES: Record<string, string> = {
+  "bench.json": "How its trials were run, for vexsim bench compare",
+  "cpu.json": "What its robot code's CPU time came to, with each trial's profile",
+};
+
 function BenchView(props: { result: BenchResult; onWorstCase: WatchWorstCase }) {
   const { result } = props;
   const charts = useMemo(() => ecdfCharts(result), [result]);
@@ -319,7 +305,8 @@ function BenchView(props: { result: BenchResult; onWorstCase: WatchWorstCase }) 
   const { folder } = result;
   const file = (name: string) => (folder ? api.benchFileUrl(`${folder}/${name}`) : api.resultFileUrl("bench", result.about.id, name));
   const robot = result.scenario.robot;
-  const assumptions = assumed(result);
+  const { robot_seeds: robots, run_seeds: runs, rerun_notes: missing = [] } = result;
+  const box = useScrollFocus<HTMLDivElement>();
   return (
     <section className="card" data-testid="bench-result">
       <header className="result-head">
@@ -346,24 +333,14 @@ function BenchView(props: { result: BenchResult; onWorstCase: WatchWorstCase }) 
         {result.files
           .filter((name) => (name.endsWith(".csv") && !name.startsWith("worst_")) || name.endsWith(".json"))
           .map((name) => (
-            <FileLink key={name} className="button" href={file(name)} name={name} title={name === "bench.json" ? "How its trials were run, for vexsim bench compare" : undefined}>
+            <FileLink key={name} className="button" href={file(name)} name={name} title={FILES[name]}>
               {name}
             </FileLink>
           ))}
       </header>
-      {result.rules && <p className="muted small">Motor rules · {result.rules}</p>}
-      {assumptions && (
-        <p className="muted small" data-testid="bench-assumes">
-          {assumptions}
-        </p>
-      )}
-      {result.cap_ranking && (
-        <p className="muted small" data-testid="bench-cap-ranking">
-          {result.cap_ranking}
-        </p>
-      )}
+      <BenchSettings result={result} />
       {result.notes?.map((note) => (
-        <p key={note} className="warn small" data-testid="bench-scenario-note">
+        <p key={note} className="small warning-text" data-testid="bench-scenario-note">
           {note}
         </p>
       ))}
@@ -373,47 +350,59 @@ function BenchView(props: { result: BenchResult; onWorstCase: WatchWorstCase }) 
         </p>
       )}
       {result.cpu && <CpuBudget result={result.cpu} />}
-      <table className="data" data-testid="bench-summary">
-        <thead>
-          <tr>
-            <th>Localizer / controller</th>
-            <th className="num">Succeeded</th>
-            <th className="num" title={`${final.title}: mean / 95th percentile`}>
-              Final error ({final.unit})
-            </th>
-            <th className="num" title="Mean / 95th percentile">
-              Localization error (in)
-            </th>
-            <th className="num">Time (s)</th>
-            <th className="num">Path RMS (in)</th>
-            <th className="num">Plan RMS (in)</th>
-            <th className="num">Saturated</th>
-          </tr>
-        </thead>
-        <tbody>
-          {result.combos.map((c, i) => {
-            const s = summaryOf(result, c);
-            return (
-              <tr key={comboLabel(c)}>
-                <td>
-                  <span className="dot" style={{ background: `var(--series-${(i % MAX_SERIES) + 1})` }} aria-hidden="true" />
-                  {comboLabel(c)}
-                </td>
-                <td className="num">
-                  {percent(s?.success_rate)}
-                  {cutShort(s) ? <span className="muted small">{cutShort(s)}</span> : null}
-                </td>
-                <td className="num">{meanP95(s?.stats[final.key])}</td>
-                <td className="num">{meanP95(s?.stats.loc_error_final_in)}</td>
-                <td className="num">{fixed(s?.stats.completion_time_s?.mean, 2)}</td>
-                <td className="num">{fixed(s?.stats.path_rms_in?.mean, 2)}</td>
-                <td className="num">{fixed(s?.stats.plan_rms_in?.mean, 2)}</td>
-                <td className="num">{s?.stats.sat_share ? percent(s.stats.sat_share.mean) : "–"}</td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
+      {result.no_cpu && (
+        <p className="muted small" data-testid="bench-no-cpu">
+          {result.no_cpu}
+        </p>
+      )}
+      <div className="table-scroll" ref={box} role="group" aria-label="How each combination did">
+        <table className="data wide" data-testid="bench-summary">
+          <thead>
+            <tr>
+              <th>Localizer / controller</th>
+              <th className="num">Succeeded</th>
+              <th className="num" title={`${final.title}: mean / 95th percentile`}>
+                Final error ({final.unit})
+              </th>
+              <th className="num" title="Mean / 95th percentile">
+                Localization error (in)
+              </th>
+              <th className="num" title="Mean / 95th percentile">
+                Time (s)
+              </th>
+              <th className="num">Path RMS (in)</th>
+              <th className="num">Plan RMS (in)</th>
+              <th className="num" title="How much of the run the drive had no more to give">
+                Saturated
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {result.combos.map((c, i) => {
+              const s = summaryOf(result, c);
+              return (
+                <tr key={comboLabel(c)}>
+                  <td>
+                    <span className="dot" style={{ background: `var(--series-${(i % MAX_SERIES) + 1})` }} aria-hidden="true" />
+                    {comboLabel(c)}
+                  </td>
+                  <td className="num">
+                    {percent(s?.success_rate)}
+                    {cutShort(s) ? <span className="muted small">{cutShort(s)}</span> : null}
+                  </td>
+                  <td className="num">{meanP95(s?.stats[final.key])}</td>
+                  <td className="num">{meanP95(s?.stats.loc_error_final_in)}</td>
+                  <td className="num">{meanP95(s?.stats.completion_time_s)}</td>
+                  <td className="num">{fixed(s?.stats.path_rms_in?.mean, 2)}</td>
+                  <td className="num">{fixed(s?.stats.plan_rms_in?.mean, 2)}</td>
+                  <td className="num">{sharePercent(s?.stats.sat_share?.mean)}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      <EveryMetric result={result} />
       {!!result.robot_spread?.length && (
         <details open data-testid="robot-spread">
           <summary>Run-to-run spread by robot</summary>
@@ -441,7 +430,7 @@ function BenchView(props: { result: BenchResult; onWorstCase: WatchWorstCase }) 
         </div>
       )}
       <p className="muted small">
-        Errors are the mean / the 95th percentile over {result.seeds} seeds. The charts show, for each value, the share of trials that did at
+        Errors and times are the mean / the 95th percentile over {robots && runs ? gridWords(robots, runs) : `${result.seeds} seeds`}. The charts show, for each value, the share of trials that did at
         least that well: further left and higher is better.
       </p>
       <div className="charts" data-testid="bench-charts">
@@ -449,10 +438,15 @@ function BenchView(props: { result: BenchResult; onWorstCase: WatchWorstCase }) 
           <LineChart key={c.id} title={c.title} unit={c.unit} x={c.x} xUnit={xUnitOf(c)} series={c.series} digits={2} refs={c.refs} stepped yRange={[0, 1]} testid={`ecdf-${c.id}`} />
         ))}
       </div>
-      {result.worst.length > 0 && (
+      {result.worst.length + missing.length > 0 && (
         <>
           <h3>Worst cases</h3>
-          {!robot && (
+          {missing.map((note) => (
+            <p key={note} className="small warning-text" data-testid="worst-missing">
+              {note[0].toUpperCase() + note.slice(1)}
+            </p>
+          ))}
+          {!robot && result.worst.length > 0 && (
             <p className="muted small" data-testid="worst-no-robot">
               Its scenario ({result.scenario.path || "not named"}) isn't in this folder: there's no robot to watch them with.
             </p>
@@ -472,7 +466,7 @@ function BenchView(props: { result: BenchResult; onWorstCase: WatchWorstCase }) 
                     onClick={async () => {
                       setWatching(key);
                       try {
-                        await props.onWorstCase(folder ?? result.about.id, w.file, robot, result.scenario.field ?? "", !!folder);
+                        await props.onWorstCase(folder ?? result.about.id, w.file, robot, result.scenario.field ?? "", (result.rules ?? "") as MotorRules | "", !!folder);
                       } finally {
                         setWatching(null);
                       }

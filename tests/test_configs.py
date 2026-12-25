@@ -442,7 +442,7 @@ def test_a_scenario_s_summary_says_what_each_seed_varies():
     assert [line for line in checked.summary if line.startswith("each seed varies ")] == [
         f"each seed varies {what}" for what in varies
     ]
-    assert describe_randomized(validate_scenario(s_curve).config) == varies
+    assert describe_randomized(validate_scenario(s_curve).config.randomize) == varies
     assert describe_scenario(s_curve, ROOT)["randomized"] == varies  # as the Bench page says it
 
 

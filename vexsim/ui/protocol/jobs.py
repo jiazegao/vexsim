@@ -111,13 +111,21 @@ class CpuLimits(_Message):
     control_ms: Annotated[float, Field(ge=0, allow_inf_nan=False)] = 2  # (--cpu-control-ms)
 
 
+SeedList = Annotated[list[Annotated[int, Field(ge=0)]], Field(min_length=1)]
+
+
 class BenchJob(_Message):
     """``vexsim bench``; its result is the id of a ``BenchResult``."""
 
     kind: Literal["bench"]
     scenario: str
-    seeds: Annotated[int, Field(ge=1, le=1000)] = 20
+    seeds: Annotated[int, Field(ge=1)] = 20  # (as many as ``benchmarks.check_seeds`` lets it)
     first_seed: Annotated[int, Field(ge=0)] = 0
+    # a grid of robots by runs in place of those seeds, or of the scenario's own grid (both, or
+    # neither: --robot-seeds, --run-seeds)
+    robot_seeds: SeedList | None = None
+    run_seeds: SeedList | None = None
+    rules: Rules | None = None  # the motor budget its robot is held to (--rules); None: its own
     workers: Workers | None = None  # None: all but one core, or half of them to measure CPU
     localizers: list[str] | None = None  # None: all of the scenario's
     controllers: list[str] | None = None

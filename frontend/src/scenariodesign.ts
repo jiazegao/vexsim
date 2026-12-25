@@ -5,6 +5,7 @@
 
 import { shown } from "./design";
 import type { ConfigEdit, Scenario, ScenarioChoices } from "./protocol";
+import { readSeeds, seedRanges } from "./seeds";
 
 export type Written = Record<string, unknown>;
 export type Task = Scenario["task"];
@@ -129,38 +130,12 @@ export function capEdits(written: Written, choice: CapChoice): ConfigEdit[] {
   return [remove(assume && Object.keys(assume).length > 1 ? "assume.voltage_cap" : "assume")];
 }
 
-export const MOST_SEEDS = 1000; // in one list, as many as the Bench page runs
-
-/** Seeds as typed: "0-9", "0, 1, 2" or both ("0-4, 7"). Throws, saying why, where they aren't. */
-export function readSeeds(text: string, what: string): number[] {
-  const seeds: number[] = [];
-  for (const part of text.replace(/\s*-\s*/g, "-").split(/[\s,]+/).filter(Boolean)) {
-    const range = /^(\d+)(?:-(\d+))?$/.exec(part);
-    if (!range) throw new Error(`${what} are whole numbers, like 0-9 or 0, 1, 2: "${part}" isn't.`);
-    const [first, last] = [Number(range[1]), Number(range[2] ?? range[1])];
-    if (last < first) throw new Error(`${what}: ${part} goes from high to low.`);
-    if (seeds.length + last - first >= MOST_SEEDS) throw new Error(`${what}: that's more than ${MOST_SEEDS}.`);
-    for (let seed = first; seed <= last; seed++) seeds.push(seed);
-  }
-  const twice = seeds.find((seed, i) => seeds.indexOf(seed) !== i);
-  if (twice !== undefined) throw new Error(`${what}: ${twice} is there twice.`);
-  return seeds;
-}
-
 /** Seeds as their box shows them: three or more in a row as a range ("0-9, 20"). Anything else
  * written there, as it is. */
 export function seedsText(value: unknown): string {
   const seeds = listOf(value);
   if (!seeds?.every((seed) => Number.isInteger(seed))) return valueText(value);
-  const parts: string[] = [];
-  for (let i = 0; i < seeds.length; ) {
-    let j = i;
-    while (j + 1 < seeds.length && seeds[j + 1] === (seeds[j] as number) + 1) j++;
-    if (j - i < 2) j = i;
-    parts.push(j > i ? `${seeds[i]}-${seeds[j]}` : String(seeds[i]));
-    i = j + 1;
-  }
-  return parts.join(", ");
+  return seedRanges(seeds as number[]);
 }
 
 /** The edits for a list of seeds typed (`key`; blank: none). A grid has robots and runs both, or

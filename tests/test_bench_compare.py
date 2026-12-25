@@ -189,6 +189,17 @@ def test_a_comparison_of_grids_says_so():
     assert "40 seeds paired" in describe(compare(rows(), rows()))
 
 
+def test_the_share_of_a_run_that_saturated_is_said_in_percent():
+    """In two decimals of a share, a drive at its limit 2.5% of the time read "0.00 to 0.03"."""
+    a, b = (rows(sat_share=lambda seed, _, share=share: share) for share in (0.0015, 0.0249))
+    c = compare(a, b)
+    (line,) = [line for line in describe(c).splitlines() if "saturated" in line]
+    assert line.split() == (
+        "drive samples saturated (%) 0.15 2.49 +2.34 [+2.34, +2.34] 0.15 to 2.49 (+2.34)".split()
+    )
+    assert c.metric("sat_share").mean_b == pytest.approx(0.0249)  # (--json: as trials.csv has it)
+
+
 # --- the verdict, rule by rule -----------------------------------------------------------------
 
 

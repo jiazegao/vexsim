@@ -29,6 +29,8 @@ ADVICE = (
     "cadence, precomputation and logging. Heavier control laws or loops faster than "
     "the sensors' 10 ms updates seldom help."
 )
+# where a factor came from, where it was told (--cpu-session, --cpu-factor)
+FROM_SESSION, FROM_FACTOR = "V5 session", "uncalibrated assumption"
 RECORD = "record one with vexsim run --cpu measure --cpu-out FILE"
 
 
@@ -303,9 +305,9 @@ def scale(host, brain=None, factor=None):
     if brain:
         ratios = {k: brain[k] / host[k] for k in KEYS}
         values = list(ratios.values())
-        return statistics.geometric_mean(values), min(values), max(values), ratios, "V5 session"
+        return statistics.geometric_mean(values), min(values), max(values), ratios, FROM_SESSION
     if factor:
-        return factor, factor, factor, {}, "uncalibrated assumption"
+        return factor, factor, factor, {}, FROM_FACTOR
     return FACTOR, *BAND, {}, "uncalibrated estimate (PLAN.md)"
 
 

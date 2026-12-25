@@ -597,7 +597,7 @@ def scenario_summary(s: Scenario) -> list[str]:
         + (f"; battery at {s.battery_soc:.0%}" if s.battery_soc != 1 else ""),
     ]
     lines += [f"disturbance: {html.unescape(describe_disturbance(d))}" for d in s.disturbances]
-    lines += [f"each seed varies {what}" for what in describe_randomized(s)]
+    lines += [f"each seed varies {what}" for what in describe_randomized(s.randomize)]
     if s.robot_seeds and s.run_seeds:
         lines.append(f"seeds: {len(s.robot_seeds)} robots, {len(s.run_seeds)} runs of each")
     if s.rules:

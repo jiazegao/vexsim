@@ -793,7 +793,7 @@ def test_the_server_benchmarks_a_scenario_and_keeps_it(client):
     assert bench.summary[0].stats["final_error_in"] is not None
     assert bench.command == (
         f'vexsim bench {scenario} --seeds 2 --localizers "tracking wheels + IMU" '
-        '--controllers "pure pursuit,textbook RAMSETE (Python)"'
+        '--controllers "pure pursuit,textbook RAMSETE (Python)" --workers 1'
     )
     assert len(bench.worst) == 2 and bench.worst[0].file in bench.files
 

@@ -138,10 +138,8 @@ def cmd_bench(args: argparse.Namespace) -> int:
         write_settings(out / "bench.json", result)
         print('note: install the viz extra for the HTML report: pip install -e ".[viz]"')
     if args.cpu != "off":
-        if not result.executables:
-            print("No PROS controllers to profile.")
-        elif not result.cpu_trials:
-            print("No PROS trial ran to its end: there's no CPU to report.")
+        if why := result.no_cpu():
+            print(why)
         else:
             print(*cpu.summary_lines(result.cpu_summary or result.write_cpu(out)), sep="\n")
     for line in rerun_notes(result):

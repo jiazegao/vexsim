@@ -199,6 +199,9 @@ export interface BenchJob {
   scenario: string;
   seeds?: number;
   first_seed?: number;
+  robot_seeds?: number[] | null;
+  run_seeds?: number[] | null;
+  rules?: "override" | "pinnacle" | null;
   workers?: number | null;
   localizers?: string[] | null;
   controllers?: string[] | null;
@@ -1853,6 +1856,7 @@ export interface ScenarioController {
   name: string;
   kind: string;
   project: string | null;
+  program?: string | null;
   native?: boolean;
   options?: Record<string, unknown>;
 }
@@ -1868,8 +1872,13 @@ export interface ScenarioInfo {
   tolerance_in: number | null;
   time_limit_s: number;
   noise: string | null;
+  sensor_preset?: string | null;
   disturbances: string[];
   rules?: string | null;
+  own_rules?: string | null;
+  total_w?: number | null;
+  drive_w?: number | null;
+  check_awp?: boolean | null;
   randomized: string[];
   robot_seeds?: number[] | null;
   run_seeds?: number[] | null;
@@ -1964,6 +1973,7 @@ export interface CpuFront {
 /** A benchmark's result (`GET /api/results/bench/{id}`). `rows` are the trials, as trials.csv has them. */
 export interface BenchResult {
   cpu?: CpuFront | null;
+  no_cpu?: string;
   about: ResultAbout;
   scenario: ScenarioInfo;
   first_seed: number;
@@ -1976,10 +1986,19 @@ export interface BenchResult {
   robot_spread?: (Record<string, string | number | null>)[];
   rows: Record<string, unknown>[];
   worst: WorstCase[];
+  rerun_notes?: string[];
   report: string | null;
   files: string[];
   command: string;
   rules?: string | null;
+  total_w?: number | null;
+  drive_w?: number | null;
+  sensor_preset?: string | null;
+  check_awp?: boolean | null;
+  robot_seeds?: number[] | null;
+  run_seeds?: number[] | null;
+  controller_settings?: Record<string, unknown>[];
+  cap_ranking?: string;
   assumes?: Record<string, string>;
   notes?: string[];
   cap_ranking?: string;

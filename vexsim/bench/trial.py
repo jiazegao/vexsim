@@ -9,7 +9,7 @@ import math
 import sys
 import traceback
 import types
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -30,7 +30,7 @@ from vexsim.algorithms.localization.baselines import GPS_BASELINE, baseline_loca
 from vexsim.bench.metrics import TrialMetrics, no_metrics, score
 from vexsim.bench.motions import KIND as MOTIONS_KIND
 from vexsim.bench.motions import robot_options
-from vexsim.bench.placement import place_field
+from vexsim.bench.placement import lay_out, place_field
 from vexsim.bench.scenario import CONTROLLER_KINDS, ControllerSpec, LoadedScenario
 from vexsim.config.field import FieldConfig
 from vexsim.config.loader import load_field, load_robot
@@ -292,6 +292,18 @@ def _setup(
     dh = draw("start_heading").normal(0.0, r.start_heading_deg) if r.start_heading_deg else 0.0
     true_start = Pose(nominal.x + dx, nominal.y + dy, nominal.heading + dh)
     return _Setup(config, field_cfg, soc, nominal, true_start, params, placement)
+
+
+def field_of(row: Mapping[str, Any], field: FieldConfig | None) -> FieldConfig | None:
+    """The field a trial was on: ``field``, laid out as the trial's row says its seed put it. As it
+    is where the row says nothing: no seed moves it, or the row is from before they said."""
+    said = row.get("field_placement")
+    if not said:
+        return field
+    try:
+        return lay_out(field or FieldConfig(), json.loads(said))
+    except (ValueError, KeyError, TypeError, AttributeError) as exc:
+        raise ValueError(f"where its trial's field was laid out doesn't read: {exc!r}") from None
 
 
 def _lemlib(pose_x: float, pose_y: float, heading: float) -> str:

@@ -1,4 +1,5 @@
-// The saved result a page has on show, asked for by its id. Two opened quickly can answer in
+// The saved result a page has on show, asked for by its id (or a benchmark run at a terminal, by
+// its folder). Two opened quickly can answer in
 // either order, a job can end while another result is being opened, and one can be deleted
 // meanwhile: the last one asked for is the one shown, and never one that's gone.
 
@@ -8,8 +9,9 @@ import type { ResultAbout, ResultKind } from "./protocol";
 
 export interface Opened<T> {
   shown: T | null;
-  /** Show the result with this id, in place of the one on show or on its way. */
-  open: (id: string) => void;
+  /** Show the result with this id, in place of the one on show or on its way. `read`: how it's
+   * read, if it isn't one the app keeps. */
+  open: (id: string, read?: (id: string) => Promise<T>) => void;
   /** Show none, nor one on its way. */
   close: () => void;
   /** This one is deleted: it isn't shown, nor if it's on its way. */
@@ -23,11 +25,11 @@ export function useOpened<T extends { about: ResultAbout }>(kind: ResultKind, fa
   const tell = useRef(failed);
   tell.current = failed;
   const open = useCallback(
-    async (id: string) => {
+    async (id: string, read: (id: string) => Promise<T> = (kept) => api.result<T>(kind, kept)) => {
       const mine = { id };
       asked.current = mine;
       try {
-        const found = await api.result<T>(kind, id);
+        const found = await read(id);
         if (asked.current === mine) setShown(found);
       } catch (error) {
         if (asked.current === mine) tell.current((error as Error).message);
