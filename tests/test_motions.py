@@ -15,7 +15,7 @@ import sys
 import numpy as np
 import pytest
 
-from tests.conftest import ROOT
+from tests.conftest import ROOT, on_four_wheels
 from tests.test_autons import where_it_drove
 from tests.test_routes import HEAD, route_file, team_project
 from vexsim.algorithms.control.trajectory import Limits, path_poses, plan_arc, plan_path
@@ -335,10 +335,14 @@ def test_a_robot_with_cone_beam_sensors_is_characterized_too():
     drive runs it open-loop with no walls, so it leaves the field, and its sensors then have the
     walls behind them: that raised, and with it a route of that robot wouldn't open in the
     maker."""
-    model = characterize(load_robot(ROBOTS / "1239e_six_bar_cad.yaml"))
+    robot = load_robot(ROBOTS / "1239e_six_bar_cad.yaml")
+    model = characterize(robot)
     assert 0.1 < model.kV < 0.3 and model.max_velocity > 30
-    # none of its four wheels is in its middle: in a turn a quarter of their sideways grip holds
-    assert model.max_lateral_accel == pytest.approx(0.5 * 0.25 * 0.2 * 386.09, abs=0.1)
+    # two of its six wheels are in its middle, and hold it in a turn: half their sideways grip
+    assert model.max_lateral_accel == pytest.approx(0.5 * 0.2 * 2 / 6 * 386.09, abs=0.1)
+    # with none there, a quarter of the four corner wheels' does
+    four = characterize(on_four_wheels(robot))
+    assert four.max_lateral_accel == pytest.approx(0.5 * 0.25 * 0.2 * 386.09, abs=0.1)
     assert fit_log(load_robot(ROBOTS / "mecanum_4m.yaml"), None) is None
 
 
@@ -793,14 +797,8 @@ def test_a_robot_on_four_omni_wheels_settles_after_a_shove(tmp_path, build):
     from vexsim.bench.scenario import LoadedScenario, validate_scenario
     from vexsim.bench.trial import run_trial
 
-    robot = load_robot(ROBOTS / "full_omni_6m.yaml").model_dump(mode="json")
-    drivetrain = robot["drivetrain"]
-    drivetrain["wheels"] = [w for w in drivetrain["wheels"] if abs(w["pos_in"][0]) > 1]
-    corners = {w["name"] for w in drivetrain["wheels"]}
-    assert len(corners) == 4
-    for group in drivetrain["gearing"].values():
-        group["wheels"] = [name for name in group["wheels"] if name in corners]
-    (tmp_path / "four.yaml").write_text(json.dumps(robot), encoding="utf-8")
+    robot = on_four_wheels(load_robot(ROBOTS / "full_omni_6m.yaml"))
+    (tmp_path / "four.yaml").write_text(robot.model_dump_json(), encoding="utf-8")
     scenario = {
         "version": 1,
         "name": "shoved as it ends",

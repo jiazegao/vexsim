@@ -560,12 +560,13 @@ def test_a_charged_mcl_update_takes_its_cost_and_lets_the_others_in(port_exe, mo
         return {"costs": costs, "factor": 25, "band": [15, 35], "made_from": made_from}
 
     def off(found, factor):
-        """How far each update's time is from its cost and the work others got done, ms."""
+        """How far each update's time is from its cost and the work others got done, ms. (Not
+        the last one's: the run may end in the middle of it.)"""
         by = factor / 25
         others = [done for name, of in found.items() if name != mcl for _, done in of]
         return [
             (end - at - by * (cost + 600 * sum(at < done <= end for done in others))) / 1000
-            for (at, end), cost in zip(found[mcl], updates, strict=False)
+            for (at, end), cost in zip(found[mcl][:-1], updates, strict=False)
         ]
 
     for factor in (15, 25, 35):
