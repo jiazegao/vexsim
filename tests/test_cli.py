@@ -1,6 +1,6 @@
 import pytest
 
-from tests.conftest import EXAMPLE_FIELD, EXAMPLE_ROBOT
+from tests.conftest import EXAMPLE_FIELD, EXAMPLE_ROBOT, ROOT
 from vexsim.cli import main
 
 
@@ -52,8 +52,6 @@ def test_version_and_usage(capsys):
 
 
 def test_tank_only_commands_reject_holonomic_robots(capsys):
-    from tests.conftest import ROOT
-
     xdrive = str(ROOT / "examples" / "robots" / "xdrive_4m.yaml")
     assert main(["drift", xdrive]) == 1
     assert "drift runs need a differential drivetrain, not xdrive" in capsys.readouterr().out
@@ -72,3 +70,22 @@ def test_run_passes_environment_variables(capsys, monkeypatch):
     assert "--env needs KEY=VALUE" in capsys.readouterr().out
     assert main([*args, "--env", "VEXSIM_PORT_TEST=a=b"]) == 0
     assert os.environ["VEXSIM_PORT_TEST"] == "a=b"  # a Python program runs in this process
+
+
+def test_calibrate_without_a_log_prints_the_drive_model_of_the_config(capsys):
+    """An FBLib project's planned motions drive with numbers its own code has to give: those of
+    a robot not logged yet come from its config, by the command that fits them to a log."""
+    from vexsim.calibration.feedforward import characterize, drive_cpp
+    from vexsim.config import load_robot
+
+    model = characterize(load_robot(EXAMPLE_ROBOT))
+    assert main(["calibrate", str(EXAMPLE_ROBOT)]) == 0
+    out = capsys.readouterr().out
+    assert model.describe() in out
+    said = "For a project on FBLib, add to its ChassisConfig, after any stallTimeoutMs:"
+    assert f"{said}\n  {drive_cpp(load_robot(EXAMPLE_ROBOT), model)}\n" in out
+    # what only a log or a session takes, and a drive with no left and right sides
+    assert main(["calibrate", str(EXAMPLE_ROBOT), "--fit", "none"]) == 1
+    assert "error: --fit is for a calibration session or a robot log" in capsys.readouterr().out
+    assert main(["calibrate", str(ROOT / "examples" / "robots" / "mecanum_4m.yaml")]) == 1
+    assert "this robot's is mecanum" in capsys.readouterr().out

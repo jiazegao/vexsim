@@ -302,6 +302,30 @@ def drive_section(found: DriveModel) -> str:
     return "drive: {" + ", ".join(f"{k}: {getattr(found, k):g}" for k in keys) + "}"
 
 
+def drive_cpp(config: RobotConfig, found: DriveModel) -> str:
+    """The model as an FBLib project's ``ChassisConfig`` has it, in C++: two of its fields, in
+    the order FBLib declares them (which C++ holds them to): how hard the robot may go round a
+    bend, and the ``driveModel`` its planned motions drive with, which a robot's program can't
+    work out as a route's run does. kT is the one the config gives where the log didn't turn the
+    robot; kP is left out, since FBLib takes the same four times kV for it."""
+    values = {
+        "kS": found.kS,
+        "kV": found.kV,
+        "kA": found.kA,
+        "kT": found.kT if found.turned else characterize(config).kT,
+        "maxVelocity": found.max_velocity,
+        "maxAccel": found.max_accel,
+    }
+
+    def literal(value: float) -> str:
+        text = f"{value:g}"
+        return text + ("f" if "." in text or "e" in text else ".0f")
+
+    model = ", ".join(f".{name} = {literal(value)}" for name, value in values.items())
+    limit = literal(found.max_lateral_accel)
+    return f".maxLateralAccel = {limit}, .driveModel = {{{model}}},"
+
+
 def track_width(config: RobotConfig) -> float:
     """How far apart the left and right wheels are (in)."""
     from vexsim.algorithms.control.base import ChassisGeometry

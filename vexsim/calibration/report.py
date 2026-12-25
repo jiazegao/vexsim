@@ -26,7 +26,7 @@ from typing import Any
 import yaml
 
 from vexsim.app.yamledit import Change, apply
-from vexsim.calibration.feedforward import drive_section
+from vexsim.calibration.feedforward import drive_cpp, drive_section
 from vexsim.calibration.fit import UNITS
 from vexsim.calibration.session_fit import Calibration, Step, Value
 from vexsim.config.robot import RobotConfig
@@ -224,6 +224,12 @@ def report_text(
         lines.append(f"{c.drive.describe()}. Add to the robot's routes:")
         lines.append("")
         lines.append(f"    {drive_section(c.drive)}")
+        lines.append("")
+        lines.append(
+            "Or, for a project on FBLib, add to its `ChassisConfig`, after any `stallTimeoutMs`:"
+        )
+        lines.append("")
+        lines.append(f"    {drive_cpp(config, c.drive)}")
         lines.append("")
     for number, step in enumerate(c.steps, 1):
         lines.append(f"## {number}. {step.name}")

@@ -493,11 +493,11 @@ export interface FblibParamInfo {
   struct: string | null;
 }
 
-/** One of `FBLIB::Chassis`'s motions: what its target is drawn as (`shape`, from its parameters' names; None: from FBLib's plan alone), and whether it moves, turns or swings. */
+/** One of `FBLIB::Chassis`'s motions: what its target is drawn as (`shape`, from its parameters' names; None: from FBLib's plan alone), and whether it moves, turns, swings or settles on a point close by. */
 export interface FblibMotionInfo {
   name: string;
-  kind: "move" | "turn" | "swing";
-  shape: "point" | "pose" | "heading" | "distance" | "arc_to" | "path" | "poses" | null;
+  kind: "move" | "turn" | "swing" | "settle";
+  shape: "point" | "pose" | "heading" | "distance" | "arc" | "arc_to" | "path" | "poses" | null;
   code_only: boolean;
   params: FblibParamInfo[];
   fields: FblibFieldInfo[];
@@ -509,6 +509,8 @@ export interface FblibApiInfo {
   enums: Record<string, string[]>;
   pause: boolean;
   registration: boolean;
+  wait_turned?: boolean;
+  drive_model?: boolean;
 }
 
 /** A route's text, checked: its issues where they're written, and when it reads, the route, the functions its headers declare, its robot and field to draw, and where each step is written (`steps[3]`). */
@@ -528,6 +530,7 @@ export interface RouteCheck {
   robot_path: string | null;
   field_path: string | null;
   api?: FblibApiInfo | null;
+  drive_cpp?: string | null;
   convertible?: boolean;
   own_library?: boolean;
 }
@@ -2499,6 +2502,7 @@ export interface FittedDrive {
   standard_errors?: Record<string, number>;
   arc_accel?: number | null;
   section: string;
+  cpp?: string | null;
 }
 
 /** A calibration's result (`GET /api/results/calibrations/{id}`). */
@@ -2650,6 +2654,7 @@ export interface SessionReport {
   held_out: HeldOutRun | null;
   drive: string | null;
   drive_section: string | null;
+  drive_cpp?: string | null;
   changes: SessionChange[];
   warnings: string[];
   plots: SessionPlot[];

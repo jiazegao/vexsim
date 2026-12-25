@@ -812,6 +812,13 @@ def test_the_report_says_what_was_found_and_why_some_isnt_written():
     assert "the left wheels look worn" in text
     assert 'overrides["motor.voltage_cap"]' in text
     assert "don't pin it down" in text and "the same as the config's" in text
+    assert "ChassisConfig" not in text
+    # the drive model it fitted, as a route takes it and as an FBLib project does
+    calibration.drive = feedforward.characterize(CONFIG)
+    text = report_text(CONFIG, calibration, writes, {}, when="2026-11-01")
+    assert f"    {feedforward.drive_section(calibration.drive)}\n" in text
+    cpp = feedforward.drive_cpp(CONFIG, calibration.drive)
+    assert f"to its `ChassisConfig`, after any `stallTimeoutMs`:\n\n    {cpp}\n" in text
     assert [w for w in writes if isinstance(w, Write)]
 
 

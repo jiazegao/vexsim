@@ -239,11 +239,12 @@ class FblibParamInfo(_Message):
 
 class FblibMotionInfo(_Message):
     """One of ``FBLIB::Chassis``'s motions: what its target is drawn as (``shape``, from its
-    parameters' names; None: from FBLib's plan alone), and whether it moves, turns or swings."""
+    parameters' names; None: from FBLib's plan alone), and whether it moves, turns, swings or
+    settles on a point close by."""
 
     name: str
-    kind: Literal["move", "turn", "swing"]
-    shape: Literal["point", "pose", "heading", "distance", "arc_to", "path", "poses"] | None
+    kind: Literal["move", "turn", "swing", "settle"]
+    shape: Literal["point", "pose", "heading", "distance", "arc", "arc_to", "path", "poses"] | None
     code_only: bool  # it takes something only code can give (runMotion)
     params: list[FblibParamInfo]
     fields: list[FblibFieldInfo]
@@ -256,6 +257,8 @@ class FblibApiInfo(_Message):
     enums: dict[str, list[str]]
     pause: bool  # FBLIB::wait, which a preview skips
     registration: bool  # FBLIB_AUTON
+    wait_turned: bool = False  # Chassis::waitUntilTurned
+    drive_model: bool = False  # ChassisConfig has a driveModel, for its planned motions
 
 
 class RouteCheck(_Message):
@@ -280,6 +283,10 @@ class RouteCheck(_Message):
     robot_path: str | None
     field_path: str | None
     api: FblibApiInfo | None = None  # an FBLib routine's: its project's FBLib
+    # and what vexsim works out from the robot's config for the project's
+    # ChassisConfig, in C++ (vexsim.calibration.feedforward.drive_cpp), where its FBLib has a
+    # drive model and the robot two sides to drive
+    drive_cpp: str | None = None
     # an FBLib route from before FBLib's routines were C++, which only converts into one
     # (``POST /api/routes/convert``): it doesn't read, and `issues` says why
     convertible: bool = False

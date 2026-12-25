@@ -283,6 +283,7 @@ def api_info(api) -> FblibApiInfo:
             for m in data["motions"]
         ],
         enums=data["enums"], pause=data["pause"], registration=data["registration"],
+        wait_turned=data["wait_turned"], drive_model=data["drive_model"],
     )  # fmt: skip
 
 
@@ -339,6 +340,7 @@ def _routine_checked(
     """An FBLib routine of ``file`` (its text ``text``) read and checked, as the editor takes
     it (``RouteCheck``): drawn with the run's ``robot`` and ``field`` (workspace paths)."""
     from vexsim.app.cppread import check_routine
+    from vexsim.calibration.feedforward import characterize, drive_cpp
     from vexsim.config.loader import validate_field, validate_robot
     from vexsim.runtime.follow import drive_geometry
 
@@ -408,13 +410,16 @@ def _routine_checked(
                 severity=issue.severity, location=issue.location, message=issue.message, span=at
             )
         )
-    preview = track = None
+    preview = track = cpp = None
     if robot_config is not None:
         preview = Preview.model_validate(preview_of(robot_config, field_config or FieldConfig()))
         track = drive_geometry(robot_config)[0]
+        sides = robot_config.drivetrain.type in ("differential", "hdrive")
+        if sides and api is not None and api.drive_model:
+            cpp = drive_cpp(robot_config, characterize(robot_config))
     return RouteCheck(
         issues=issues, route=data, functions=functions, more_functions=[], others=[],
         headers=[], libraries=["fblib"], preview=preview, track=track, drive=None,
         places=places, project=ws.relative(project), robot_path=robot, field_path=field,
-        api=api,
+        api=api, drive_cpp=cpp,
     )  # fmt: skip
