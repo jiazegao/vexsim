@@ -225,7 +225,7 @@ test("a benchmark run at a terminal whose scenario isn't in the folder says why 
 });
 
 /** A benchmark run at a terminal, made up: ten trials of a drive, one of which may have crashed. */
-function madeUp(folder: string, ran: { distance?: number; robot?: string; crashed?: number; notes?: string[] }) {
+function madeUp(folder: string, ran: { distance?: number; robot?: string; crashed?: number; notes?: string[]; ranking?: string }) {
   rmSync(folder, { recursive: true, force: true });
   mkdirSync(folder);
   const columns = "seed,localizer,controller,success,timed_out,final_error_in,completion_time_s,loc_error_final_in,loc_error_max_in,energy_j,peak_motor_temp_c,error";
@@ -249,6 +249,7 @@ function madeUp(folder: string, ran: { distance?: number; robot?: string; crashe
     time_limit_s: 10,
     settle_window_s: 0.5,
     notes: ran.notes,
+    cap_ranking: ran.ranking,
   };
   writeFileSync(join(folder, "bench.json"), JSON.stringify(settings));
 }
@@ -258,7 +259,7 @@ test("says which trials crashed, what two benchmarks differ in, and why two don'
   const folder = (name: string) => resolve(WORKSPACE, `bench-e2e-${name}`);
   try {
     madeUp(folder("a"), {});
-    madeUp(folder("b"), { robot: "tank", crashed: 3, notes: ["the GPS on port 15 gets no fix"] });
+    madeUp(folder("b"), { robot: "tank", crashed: 3, notes: ["the GPS on port 15 gets no fix"], ranking: "Ranking unchanged. none: A > B | rated: A > B" });
     madeUp(folder("c"), { distance: 48 });
     await page.getByTestId("page-bench").click();
     await page.getByTestId("bench-folders").getByTestId("result").filter({ hasText: "bench-e2e-b" }).click();
@@ -266,6 +267,7 @@ test("says which trials crashed, what two benchmarks differ in, and why two don'
     await expect(row.locator("td").nth(1)).toHaveText("90% (1 crashed)");
     await expect(page.getByTestId("bench-result")).toContainText("10 trials (1 crashed)");
     await expect(page.getByTestId("bench-scenario-note")).toHaveText(["the GPS on port 15 gets no fix"]);
+    await expect(page.getByTestId("bench-cap-ranking")).toHaveText("Ranking unchanged. none: A > B | rated: A > B");
     await expect(page.getByTestId("bench-endings").locator("li")).toHaveText([
       "Stopped with an error: mine (its own localization) in 1 of 10 trials (seed 3): robot code crashed in task 'autonomous': segmentation fault",
     ]);

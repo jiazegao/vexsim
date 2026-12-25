@@ -223,6 +223,7 @@ def run_benchmark(params: dict, report: Report) -> dict:
                 "rules": bench.rules,
                 "assumes": bench.assumes,
                 "notes": bench.notes,
+                "cap_ranking": bench.cap_ranking(),
                 "ambient_c": bench.ambient_c,
             },
         )
@@ -493,6 +494,7 @@ def read_bench_folder(folder: Path, root: Path) -> dict:
         "rules": settings.get("rules"),
         "assumes": run.assumes,
         "notes": [str(note) for note in settings.get("notes") or []],
+        "cap_ranking": str(settings.get("cap_ranking") or ""),
         "ambient_c": float(ambient) if isinstance(ambient, int | float) else None,
         "folder": where,
     }

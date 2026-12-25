@@ -269,6 +269,34 @@ def test_a_benchmark_keeps_what_it_assumed_and_its_bench_json_without_matplotlib
     assert run.assumes == ASSUMED and run.ambient_c == 25.0 and run.settings["seeds"] == [0, 1]
 
 
+def test_a_benchmark_under_both_voltage_caps_says_their_ranking(tmp_path):
+    """As ``vexsim bench`` prints it: for one the page ran, and for one run at a terminal."""
+
+    class Report:
+        def __call__(self, line):
+            pass
+
+        def progress(self, done, total):
+            pass
+
+    controllers = [f"Python at {v} V [cap={cap}]" for cap in ("none", "rated") for v in (12, 10)]
+    params = {
+        "scenario": str(ROOT / "examples" / "scenarios" / "straight_caps.yaml"),
+        "root": str(ROOT),
+        "results": str(tmp_path / "bench"),
+        "seeds": 1,
+        "workers": 1,
+        "controllers": controllers,
+        "worst_cases": False,
+    }
+    result_id = run_benchmark(params, Report())["id"]
+    ran = BenchResult.model_validate(results.read_result(tmp_path / "bench", result_id))
+    assert ran.cap_ranking.startswith("Ranking ") and "Python at 12 V" in ran.cap_ranking
+    folder = results.result_dir(tmp_path / "bench", result_id)
+    assert read_bench_folder(folder, tmp_path)["cap_ranking"] == ran.cap_ranking
+    assert read_bench_folder(ROOT / S_CURVE, ROOT)["cap_ranking"] == ""
+
+
 # --- benchmarks run at a terminal ------------------------------------------------------------
 
 

@@ -41,6 +41,24 @@ Spare budget can fund more particles or beams up to the sensors' 33 ms cadence, 
 
 **Charging trials.** `--cpu charge --cpu-costs cpu.json` charges one run's recording to every trial. All the PROS programs have to be the one it was recorded from. Trials that vary a setting are charged what the recorded one cost, and the command says so: for what each value costs, record a run with each.
 
+### Under both voltage caps
+At 12 V a free 11 W motor turns at 113% of its rated speed, unless its firmware holds it to 100%, which nobody has measured ([models.md](models.md#firmware-behavior-modeled)). Until your robot [says which](hardware.md#measurements-for-t1t10), `assume: {voltage_cap: [none, rated]}` in a scenario runs each controller under both, on the same seeds.
+
+[`straight_caps.yaml`](../examples/scenarios/straight_caps.yaml) is where it tells: 110 in straight across the field, by the Python point move and LemLib's `moveToPoint`, each at full power and at 10 V. Uncapped → capped, over 100 seeds:
+
+| | Time (s) | Control error (in) | Success |
+|---|---|---|---|
+| Python at 12 V | 1.91 → 1.98 | 0.14 → 0.10 | 69 → 70% |
+| Python at 10 V | 2.18, the same | 0.03, the same | 70%, the same |
+| LemLib at 12 V | 2.04 → 2.09 | 0.61 → 0.68 | 62 → 62% |
+| LemLib at 10 V | 2.29, the same | 0.78, the same | 59%, the same |
+
+The cap is worth 0.05–0.07 s here, and doesn't change which is best. On the 55 W tank (`override_straight_caps.yaml`) it's worth 0.09 s at 12 V, and 0.005 s at 10 V, where its 5.5 W motors reach their own cap. The order stays the same there too.
+
+On the S-curve (`s_curve_caps.yaml`) all of a seed's trials are the same under both caps, to the last digit: no controller there drives near the rated speed. So a scenario that ranks alike under both says nothing of the cap unless its trials differ.
+
+**The verdict.** The command, the report and `bench.json` give the order under each cap: by success, then mean final error, then mean time. The ranking *flips* if two controllers change places and their pairs say so beyond chance under each cap, by the first of the three that can tell. If they change places otherwise, it's *unchanged but for chance*: with 20 seeds, two like controllers often do.
+
 ### Repeated runs on one robot
 [`robot_consistency.yaml`](../examples/scenarios/robot_consistency.yaml) crosses `robot_seeds` with `run_seeds`. Set both lists in YAML or pass both on the command line.
 

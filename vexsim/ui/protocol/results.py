@@ -346,6 +346,9 @@ class BenchResult(_Message):
     # what was said of the scenario before its first trial (a GPS with no code strip to read, a
     # layout that comes apart), as ``vexsim bench`` prints it
     notes: list[str] = []
+    # a scenario that assumes both voltage caps: its controllers' order under each, and whether
+    # it hangs on the cap (empty: it assumes one)
+    cap_ranking: str = ""
     ambient_c: float | None = None
     # the workspace folder it was read from (a benchmark run at a terminal, ``vexsim bench
     # --out``: ``about.id`` is the same); None: a result the app keeps

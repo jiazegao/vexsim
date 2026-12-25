@@ -357,6 +357,11 @@ function BenchView(props: { result: BenchResult; onWorstCase: WatchWorstCase }) 
           {assumptions}
         </p>
       )}
+      {result.cap_ranking && (
+        <p className="muted small" data-testid="bench-cap-ranking">
+          {result.cap_ranking}
+        </p>
+      )}
       {result.notes?.map((note) => (
         <p key={note} className="warn small" data-testid="bench-scenario-note">
           {note}

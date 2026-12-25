@@ -1893,6 +1893,7 @@ export interface BenchResult {
   rules?: string | null;
   assumes?: Record<string, string>;
   notes?: string[];
+  cap_ranking?: string;
   ambient_c?: number | null;
   folder?: string | null;
 }
