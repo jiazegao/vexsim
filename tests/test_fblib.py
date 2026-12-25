@@ -9,6 +9,7 @@ from __future__ import annotations
 import math
 import os
 import shutil
+import statistics
 from pathlib import Path
 
 import pytest
@@ -28,6 +29,7 @@ from vexsim.app.runspec import build as build_run
 from vexsim.app.sweeps import expand, read_sweeps, run_trial
 from vexsim.bench.scenario import load_scenario
 from vexsim.bench.trial import run_trial as bench_trial
+from vexsim.bridge import cpu as brain
 from vexsim.bridge.fblib_api import read_api
 from vexsim.bridge.program import CppProgram
 from vexsim.cli import main
@@ -51,11 +53,13 @@ def executable(build):
     return build(FBLIB).executable
 
 
-def run(executable, env: dict[str, str], *, seed: int = 0, start=(62, 6.5, 0)) -> Simulation:
+def run(
+    executable, env: dict[str, str], *, seed: int = 0, start=(62, 6.5, 0), cpu=None
+) -> Simulation:
     """The template's autonomous on its own robot and field (FBLib's sim/ folder)."""
     sim = Simulation(
         load_robot(FBLIB / "sim" / "robot.yaml"),
-        program=CppProgram(executable, env=env),
+        program=CppProgram(executable, env=env, cpu=cpu),
         field=load_field(FBLIB / "sim" / "field.yaml"),
         seed=seed,
         start=Pose(*start),
@@ -271,6 +275,24 @@ def test_mcl_stats_scores_its_log_as_it_scores_the_teams(logged, capsys):
     assert main(["mcl-stats", str(card / "mcl_log1.1239e")]) == 0
     printed = capsys.readouterr().out
     assert "1 log(s)" in printed and "used_per_update" in printed and "back right" in printed
+
+
+def test_a_charged_runs_log_has_what_its_updates_took(executable, logged, tmp_path):
+    """compute_ms, by which a robot's log says how long its Brain took (`vexsim mcl-stats`): 0 in
+    a plain run, and in a charged one what an update costs, with the turns that other tasks had."""
+    env = {"FBLIB_AUTON": LEFT}
+    measured = run(executable, env, seed=3, cpu={"mode": "measure"}).program.cpu_report
+    # (all of it by an update's fourth PROS call, the first after it has looked at the clock)
+    cost = {t["name"]: [5000, 4, 5000] if "Mcl" in t["name"] else [300] for t in measured["costs"]}
+    assert sum(len(of) == 3 for of in cost.values()) == 1
+    costs = [t | {"slices": [cost[t["name"]]] * len(t["slices"])} for t in measured["costs"]]
+    env["VEXSIM_SD_DIR"] = str(tmp_path)
+    run(executable, env, seed=3, cpu=brain.charge({**measured, "costs": costs}))
+    took = [u.stat("compute_ms") for u in MclLog.read(tmp_path / "mcl_log1.1239e").updates]
+    assert len(took) > 400 and min(took) >= 4.99 and max(took) < 9
+    assert 5.2 < statistics.mean(took) < 6
+    plain = MclLog.read(logged[1] / "mcl_log1.1239e").updates
+    assert {u.stat("compute_ms") for u in plain} == {0.0}
 
 
 def test_a_log_replays_through_its_filter(executable, logged, tmp_path):
