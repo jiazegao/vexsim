@@ -186,7 +186,7 @@ For example, with the six-bar's wheels 9.5 in apart, 2.75 in wheels (r = 1.375 i
 
 Type them into *Body*, *CG* (x, y and height). Most robots are balanced side to side: leave y at 0 unless one side is clearly heavier.
 
-The driving tests find x and y better than this does, to a few hundredths of an inch, and the robot's *Inertia* (how hard it is to turn) too: leave that at `auto`. Your x and y are where the fit starts looking, up to 2 in away. The height is yours to measure. The tests only check it, and the report says if it looks more than half an inch or so off.
+The driving tests find x and y better than this does, to a few hundredths of an inch, and the robot's *Inertia* (how hard it is to turn) too: leave that at `auto`. Your x and y are where the fit starts looking, some 3 in either way. The height is yours to measure. The tests only check it, and the report says if it looks more than half an inch or so off.
 
 ### 3.5 The sensors
 Under *Sensors*, each sensor has its port and where it is:

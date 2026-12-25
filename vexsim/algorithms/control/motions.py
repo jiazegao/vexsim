@@ -229,6 +229,9 @@ class Boomerang(Arrival):
         ):
             return DriveCommand.stop()
         if self._arriving:
+            if self.resting:
+                self.lateral.update(along, dt)
+                return self.told(DriveCommand.stop())
             return self._settle(along, turn, dt)
 
         if not self._close:

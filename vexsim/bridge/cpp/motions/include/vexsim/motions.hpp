@@ -134,7 +134,7 @@ class Motions {
 		pros::Mutex mutex;
 		MotionResult result;
 		double slide = 0.06;      // s: how long it slides before it follows its nose round a bend
-		double pivot = 2.5;       // in: how far ahead of its odometry's point it turns about in one
+		double pivot = 0;         // in: how far ahead of its odometry's point it turns about in one
 		double ahead = 0;         // in: how far its odometry's point is ahead of the one it turns about
 		std::uint32_t count = 0;  // motions begun
 	};

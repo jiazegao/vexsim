@@ -71,10 +71,10 @@ inline std::vector<Gain> ltvGains(const Trajectory& plan, double pivot = 0, doub
 		slide[i] = way * pivot * .0254 * hard * (1 + braking / 2);
 	}
 	// Diagonal state cost (forward, cross-track, heading), input cost I. Where it
-	// ends counts for more than how it gets there, and sideways most: nothing
-	// after the plan puts that right in passing.
+	// ends counts for more than how it gets there: a motion that doesn't settle
+	// ends as its plan does.
 	constexpr double qx = 25, qy = 196, qh = 12;
-	double xx = qx * .25, xy = 0, xh = 0, yy = qy * 4, yh = 0, hh = qh * .25;
+	double xx = qx * 4, xy = 0, xh = 0, yy = qy * 4, yh = 0, hh = qh * .25;
 	double ox = 0, oy = 0, oh = 0;  // the cost's part that's linear in the error
 	for (std::size_t i = plan.size() - 1; i > 0; --i) {
 		const auto& s = plan[i - 1];

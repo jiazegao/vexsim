@@ -18,6 +18,14 @@ TRIES = 4  # how often it turns aside to its target before it goes for the point
 # degrees: having turned aside, it turns back this near its heading before it does so again. Until
 # then, where the last turn leaves it hangs on how well it knows the point it turns about
 TURNED_BACK = 30.0
+# Omni wheels at the corners, with none in the middle, don't stop a robot that slides while it
+# turns on the spot: those in front push one way and those behind the other. Where less than this
+# share of the wheels' grip is left to stop it, the robot comes to rest (in/s) before it turns by
+# more than this (degrees), but waits no longer than this (s)
+HOLDS, AT_REST, ON_THE_SPOT, REST_S = 0.3, 3.0, 30.0, 0.8
+# And how steadily such a robot's pose goes sideways (in/s²) where that's from turning, not from a
+# slide
+STEADY = 20.0
 # A robot is stuck if it's as good as stopped while its wheels are told to go this fast (in/s),
 # or get volts that drive it faster than this (a volt: more than 3 in/s)
 DRIVEN, IN_S_PER_VOLT = 10.0, 3.3
@@ -60,8 +68,12 @@ class Arrival:
         self._off, self._carried = False, 0  # whether it's being carried off now, and how often
         self.ahead = 0.0  # in
         # It turns about a point among its wheels: where that looks further off, it slides
-        wheels = [abs(at) for at, _ in getattr(getattr(self, "geometry", None), "grip", ())]
-        self._reach = max(wheels) + 1 if wheels else 8.0
+        grip = getattr(getattr(self, "geometry", None), "grip", ())
+        self._reach = max(abs(at) for at, _ in grip) + 1 if grip else 8.0
+        # What stops a slide as it turns: the wheels in the middle, and what one end has more
+        middle = sum(push for at, push in grip if abs(at) < 2)
+        ends = sum(math.copysign(push, at) for at, push in grip if abs(at) >= 2)
+        self._holds = middle + abs(ends) >= HOLDS * sum(push for _, push in grip)
         # rad/s, in/s, and in/s along its heading, over the last 30 ms or so
         self.spin = self.speed = self.forward = 0.0
         # Ending at a heading (``approach``)
@@ -73,6 +85,10 @@ class Arrival:
         self._astray = False  # its tries were in vain: it goes for the point alone
         self._quiet = False
         self._swing = self._turning = 0.0  # sideways travel by rotation, and rotation squared
+        self._sideways = 0.0  # in/s, as ``forward``
+        self._sideways_rate = self._spin_rate = 0.0  # in/s², rad/s²: how fast those change
+        # Turning on the spot now, or since when it has been coming to rest for that
+        self._pivoting, self._waits, self.resting, self._tick = False, None, False, 0.0
 
     def done(self) -> bool:
         return self.result is not None
@@ -94,7 +110,7 @@ class Arrival:
         if self._last is not None:
             dx, dy = pose.x - self._last.x, pose.y - self._last.y
             turned = wrap_degrees(pose.heading - self._last.heading)
-            self._elapsed += dt
+            self._elapsed, self._tick = self._elapsed + dt, dt
             self._travel += math.hypot(dx, dy)
             self._rotation += abs(turned)
             self._measure_ahead(dx, dy, turned, dt)
@@ -179,11 +195,18 @@ class Arrival:
         forward = dx * math.cos(facing) + dy * math.sin(facing)
         sideways = dy * math.cos(facing) - dx * math.sin(facing)
         weight = 1 - math.exp(-dt / 0.03)
+        spin, slide = self.spin, self._sideways
         self.spin += weight * (math.radians(turned) / dt - self.spin)
         self.speed += weight * (math.hypot(dx, dy) / dt - self.speed)
         self.forward += weight * (forward / dt - self.forward)
+        self._sideways += weight * (sideways / dt - self._sideways)
+        self._spin_rate += weight * ((self.spin - spin) / dt - self._spin_rate)
+        self._sideways_rate += weight * ((self._sideways - slide) / dt - self._sideways_rate)
         angle, keep = math.radians(turned), math.exp(-dt / 0.1)
         slides = abs(sideways) > self._reach * abs(angle)
+        if not self._holds:
+            change = self._sideways_rate * self.spin - self._sideways * self._spin_rate
+            slides = slides or abs(change) > STEADY * abs(self.spin)
         if abs(turned) > 60 * dt and abs(forward) < 4 * dt and not slides:  # (deg/s, in/s)
             self._swing = keep * self._swing + sideways * angle
             self._turning = keep * self._turning + angle * angle
@@ -242,11 +265,29 @@ class Arrival:
         facing = math.radians(pose.heading)
         along = dx * math.cos(facing) + dy * math.sin(facing)
         if self._aside:
-            return along, (first if away > tolerance else 0.0)
+            return self._from_rest(along, first if away > tolerance else 0.0)
         if away <= 0.3 * tolerance:
             along = 0.0
         # (Half a degree is left, but not while it still drives: it can turn that on the way)
-        return along, (last if along or abs(last) > heading_tolerance / 6 else 0.0)
+        turn = last if along or abs(last) > heading_tolerance / 6 else 0.0
+        return self._from_rest(along, turn)
+
+    def _from_rest(self, along: float, turn: float) -> tuple[float, float]:
+        """``along`` and ``turn``, or nothing while the robot still has to come to rest for that
+        turn (``resting``)."""
+        if self._holds:
+            return along, turn
+        if abs(turn) < ON_THE_SPOT:
+            self._pivoting, self._waits = False, None
+        elif not self._pivoting:
+            if self._waits is None:
+                self._waits = self._elapsed
+            waited = self._elapsed - self._waits >= REST_S
+            self._pivoting = self.speed < AT_REST or waited
+            if not self._pivoting and self._since is not None:
+                self._since += self._tick  # (meanwhile it can't come any nearer)
+        self.resting = abs(turn) >= ON_THE_SPOT and not self._pivoting
+        return (0.0, 0.0) if self.resting else (along, turn)
 
     def _to_go(self, pose: Pose) -> tuple[float, float, float, float]:
         """The way the point the robot turns about has yet to go (in), to where the last turn

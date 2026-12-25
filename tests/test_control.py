@@ -527,6 +527,64 @@ def test_move_to_pose_settles_with_the_weight_far_back(target):
     assert motion.result == "SETTLED" and motion.believed_in < 0.8 and ms < 4700
 
 
+def on_four_wheels(robot=CONFIG):
+    """The example robot without its middle wheels."""
+    robot = robot.model_dump(mode="json")
+    wheels = [w for w in robot["drivetrain"]["wheels"] if abs(w["pos_in"][0]) > 1]
+    robot["drivetrain"]["wheels"], corners = wheels, {w["name"] for w in wheels}
+    for group in robot["drivetrain"]["gearing"].values():
+        group["wheels"] = [name for name in group["wheels"] if name in corners]
+    return RobotConfig.model_validate(robot)
+
+
+@pytest.mark.parametrize("path", [[(-27, 14)], [(-20, -20)]], ids=str)
+@pytest.mark.parametrize("method", ["ramsete", "pure_pursuit"])
+def test_a_path_settles_on_four_omni_wheels(method, path):
+    """With none in the middle, nothing stops a robot that slides as it turns on the spot: the
+    front wheels push one way and the back ones the other. It turned while it still slid, went on
+    for inches each time, and used up its tries."""
+    settled = []
+    for seed in range(3):
+        sim = Simulation(
+            on_four_wheels(),
+            program=types.SimpleNamespace(
+                autonomous=lambda bot: bot.chassis.follow([(0, 0), *path], method=method)
+            ),
+            seed=seed,
+            noise="default",
+            echo=None,
+        )
+        sim.start("autonomous")
+        assert sim.run_until_finished(13)
+        settled.append(sim.motions.motions[-1])
+    assert all(m.result == "SETTLED" and m.believed_in < 0.8 for m in settled), settled
+
+
+def test_a_robot_comes_to_rest_before_it_turns_only_where_nothing_else_stops_its_slide():
+    """3 in beside its target, and still sliding at 20 in/s: with wheels in the middle, or grippy
+    ones at one end, it turns to it at once."""
+
+    def asked(config):
+        motion = PurePursuit([(0, 0), (30, 0)], ChassisGeometry.from_config(config))
+        for i in range(6):
+            pose = Pose(30, 4 - 0.2 * i, 0)
+            motion.check(pose, 0.01, 3, ready=False)  # (on its way until now)
+        return motion, motion.approach(pose, 30, 0, 0)[1]
+
+    four = on_four_wheels()
+    grippy = off_centre("grip at the back", four)
+    for config in (CONFIG, grippy):
+        motion, turn = asked(config)
+        assert not motion.resting and abs(turn) == 90
+    motion, turn = asked(four)
+    assert motion.resting and turn == 0
+    pose = Pose(30, 3, 0)
+    for _ in range(12):  # it has stopped
+        motion.check(pose, 0.01, 3)
+        turn = motion.approach(pose, 30, 0, 0)[1]
+    assert not motion.resting and abs(turn) == 90
+
+
 @pytest.mark.parametrize("robot", ["grip in front", "weight far ahead"])
 def test_pure_pursuit_steers_a_robot_that_turns_about_its_front(robot):
     """It swung out in every bend, and took 7 to 10 s to turn round for this."""

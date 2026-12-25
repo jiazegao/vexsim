@@ -286,15 +286,16 @@ MotionResult Motions::follow(const Trajectory& plan, int timeout, bool settling,
 	// In a bend, omni wheels slide until those at the front hold: the robot turns about a point that
 	// far ahead of the one its odometry follows, which goes sideways, outwards. How far ahead is its
 	// sideways speed over its turning, which its odometry has: measured in hard bends (in gentle
-	// ones it hardly slides), and kept for the motions after this one. LTV gets ready for it
-	// (ltvGains). RAMSETE faces the way the path goes a moment later, by as much. Odometry that can't
-	// see a slide measures none, which is right for it: by its account the robot goes where it points.
+	// ones it hardly slides), and kept for the motions after this one. Until then it's taken for a
+	// robot that doesn't slide, as on grippy wheels. LTV gets ready for a slide (ltvGains). RAMSETE
+	// faces the way the path goes a moment later, by as much. Odometry that can't see a slide
+	// measures none, which is right for it: by its account the robot goes where it points.
 	constexpr double MOST_PIVOT = 6, MOST_SLIDE = 0.12, LEARNING = 0.25;  // in, s, s
 	// It turns about a point of its own, which may not be the one its odometry follows: with its
 	// weight or its grip at one end it's nearer that end. How far ahead of it the other is shows when
 	// it turns on the spot, in how fast that one goes sideways for its turning. Until that's steady
 	// the robot still slides from a push or a bend. Kept for the next motions too.
-	constexpr double STEADY = 20, MEMORY = 0.3;  // in/s^2, s
+	constexpr double STEADY = 20, MEMORY = 0.3, MOST_AHEAD = 8;  // in/s^2, s, in (further off: a push)
 	// Turning on the spot, omni wheels at the corners don't stop a slide: those in front push one
 	// way and those behind the other. With none in the middle the robot slid on for inches, and
 	// took that for a point off its middle that it turns about. So it comes to rest before such a
@@ -353,11 +354,11 @@ MotionResult Motions::follow(const Trajectory& plan, int timeout, bool settling,
 			lateralRate += weight * ((lateral - lateralWas) / dt - lateralRate);
 			spinRate += weight * ((spin - spinWas) / dt - spinRate);
 			if (std::fabs(spin) > 1 && std::fabs(forward) < 4 &&
-			    std::fabs(lateralRate - lateral / spin * spinRate) < STEADY) {
+			    std::fabs(lateralRate - lateral / spin * spinRate) < STEADY && std::fabs(lateral / spin) < MOST_AHEAD) {
 				const double keep = std::exp(-dt / MEMORY);
 				swung = keep * swung + lateral * spin;
 				turned = keep * turned + spin * spin;
-				ahead = std::clamp(swung / turned, -8.0, 8.0);
+				ahead = swung / turned;
 			}
 			const double bend = forward * spin;  // (a slide is out of it: a drift inwards is a push)
 			if (tracking && std::fabs(bend) > hardest && bend * lateral <= 0) {
@@ -397,7 +398,7 @@ MotionResult Motions::follow(const Trajectory& plan, int timeout, bool settling,
 			const bool close = result.errorIn <= params.tolerance;
 			const double turn = faces ? std::remainder(facing - pose.theta, 2 * PI) : 0;
 			const bool faced = std::fabs(turn) <= radians(params.headingTolerance);
-			const double yawLimit = tracking ? 3.5 : 5.0;
+			constexpr double yawLimit = 3.5;  // rad/s: quicker, grippy wheels at one end lose their hold
 			const auto turnMs = static_cast<std::uint32_t>(std::fabs(turn) / yawLimit * 1000);
 			if (!atEnd && (!scale || close || spent)) {
 				atEnd = true;
@@ -447,13 +448,15 @@ MotionResult Motions::follow(const Trajectory& plan, int timeout, bool settling,
 				// Face the point in the gear that turns it least. At large angles remove the
 				// sideways error by turning first, never by projecting it away.
 				if (turning(!reverse) + 0.35 < turning(reverse)) reverse = !reverse;
-				const double bearing = std::remainder(bearing0 + (reverse ? PI : 0), 2 * PI);
+				double bearing = std::remainder(bearing0 + (reverse ? PI : 0), 2 * PI);
+				// (With no way to face it's enough to pass near. A target close to the point it turns
+				// about is one way and then the other from there)
+				if (!faces && std::fabs(ty * c - tx * s) < 0.5 * params.tolerance) bearing = 0;
 				if (!there) w = std::clamp(9 * bearing - 0.2 * spin, -yawLimit, yawLimit);
 				// Taper smoothly to zero at 30 degrees. A full-speed step at that
 				// boundary can carry the chassis across the target before it turns.
 				if (there) v = 9 * along;
-				else if (std::fabs(bearing) <= PI / 6)
-					v = (reverse ? -1 : 1) * std::min(24.0, 9 * away) * std::cos(3 * bearing);
+				else if (std::fabs(bearing) <= PI / 6) v = std::clamp(9 * along, -24.0, 24.0) * std::cos(3 * bearing);
 			} else if (faces) {
 				// Turn the way it has to face, and take up what's left along that line
 				// (inside tolerance too, while it comes to rest).
@@ -520,9 +523,14 @@ MotionResult Motions::follow(const Trajectory& plan, int timeout, bool settling,
 				// path at most so steeply, and the rest is held to what the regulator is good for.
 				constexpr double STEEPEST = 1.2, FAR = 0.3;  // rad, m
 				const double most = std::max(1e-6, STEEPEST * std::fabs(u.wh));
+				// For a slide to come it would back up first where a bend is near and tight, by inches
+				u.v = std::clamp(u.v, -0.5 * std::fabs(vd), 0.5 * std::fabs(vd));
+				// Where the plan all but waits for it, it doesn't turn on with the plan either: that and
+				// its way back can cancel out, and it stood there
+				const double turning = std::min(1.0, 2 * rate) * (want.omega + u.w);
 				v = (vd * std::cos(eh) + u.v + u.vx * ex + u.vy * std::clamp(lateralError, -FAR, FAR) +
 				     u.vh * std::clamp(headingError, -1.0, 1.0)) / M_PER_IN;
-				w = want.omega + u.w + u.wx * std::clamp(ex, -FAR, FAR) + u.wh * headingError +
+				w = turning + u.wx * std::clamp(ex, -FAR, FAR) + u.wh * headingError +
 				    most * std::tanh(u.wy * lateralError / most);
 			}
 			a = want.a;

@@ -44,6 +44,7 @@ import pytest
 from tests.conftest import ROOT, practice_field
 from vexsim.bridge.program import CppProgram
 from vexsim.calibration import hardware, session_fit
+from vexsim.calibration.fit import BODY, with_values
 from vexsim.calibration.plan import make_plan
 from vexsim.calibration.program import write_program
 from vexsim.calibration.report import STAMP
@@ -459,6 +460,19 @@ def test_omni_session_recovers_each_hidden_value(fit_omni, omni):
         },
     )
     assert fit_omni.tracking[11]["pos_in"][1] == pytest.approx(forward["pos_in"][1], abs=0.1)
+
+
+def test_the_omni_robot_is_found_from_a_config_that_balances_on_its_other_side(omni):
+    """1.7 in behind where the robot balances, on the other side of its middle, so that the fit
+    begins with the wrong axle carrying more. It ended 2.2 in behind, certain, and the sideways
+    tracking wheel an inch out with it."""
+    behind = with_values(omni.config, {BODY[0]: omni.real.body.cg_in[0] - 1.7})
+    calibrated = fitted(omni._replace(config=behind))
+    values = found(calibrated)
+    ahead, left = (values[key] for key in BODY[:2])
+    assert ahead.pinned and ahead.after == pytest.approx(omni.real.body.cg_in[0], abs=0.1)
+    assert left.pinned and left.after == pytest.approx(omni.real.body.cg_in[1], abs=0.1)
+    assert calibrated.held_out.matches
 
 
 def test_omni_held_out_run_matches_within_the_sensors_noise(fit_omni):

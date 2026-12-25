@@ -397,6 +397,7 @@ class FitResult:
     sim_before: RobotLog | None = None  # the (first) log's replay, before and after
     sim_after: RobotLog | None = None
     sims_after: list[RobotLog] = field(default_factory=list)  # each log's, fitted (fit_logs)
+    cost: float = math.nan  # what's left between the logs and their replays: less is better
 
     @property
     def overrides(self) -> dict[str, float]:
@@ -619,7 +620,16 @@ def fit_logs(
         spread = np.zeros(0)
         if names:
             say(f"timing: median reading age {_show_ages(ages)} ms")
-            spread = spreads(freed.without(r))
+            left = freed.without(r)
+            spread = spreads(left)
+            # It stopped where a step takes off less than LAST_GAIN of what's left, and a replay is
+            # no smoother than that itself. A value may be anywhere that costs so little: far, for
+            # two that make up for each other, as two kinds of wheel's rolling resistance do
+            known = np.isfinite(spread)
+            curved = np.linalg.inv(jac[:, known].T @ jac[:, known])
+            spread[known] = np.hypot(
+                spread[known], np.sqrt(LAST_GAIN * float(left @ left) * np.diag(curved))
+            )
         # What the residuals would be with what's taken for granted as far off as it may be: and
         # how far each value would have gone to make up for it
         doubted = [{k: by * current_value(config, k)} for k, by in (doubts or {}).items() if names]
@@ -654,6 +664,7 @@ def fit_logs(
         sim_before=sims_before[0],
         sim_after=sims[0],
         sims_after=sims,
+        cost=cost,
     )
 
 

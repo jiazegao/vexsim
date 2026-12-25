@@ -731,6 +731,60 @@ def test_motions_settle_on_a_robot_that_turns_about_a_point_off_its_middle(tmp_p
         assert float(error) <= 1.5, (call, error)
 
 
+def test_a_tight_bend_right_away_isnt_begun_backwards(tmp_path, build):
+    """To be ready for the slide a bend will bring, the robot would have to be behind its path by
+    then. Where the bend comes at once it backed up for that, by up to 5 in, and took up to five
+    times as long. Whatever the robot: until it has measured its slide it was taken for one that
+    slides, and afterwards an omni robot's is larger."""
+    short = ("m.moveArc(6, 30, 4000)", "m.ramsete({{-1, 3}}, 4000)", "m.moveArc(10, -90, 4000)")
+    body = (
+        SHOW
+        + """
+    float back = 0;
+    auto watch = [&] {
+        back = 0;
+        while (chassis.isInMotion()) {
+            back = std::max(back, -chassis.getPose().y);
+            pros::delay(10);
+        }
+    };
+"""
+    )
+    calls = [*short, "m.ramsete({{0, 30}, {25, 45}, {40, 20}}, 6000)", *short]
+    for call in calls:
+        body += f"    chassis.setPose(0, 0, 0);\n    {call};\n    watch();\n    show(m.last());\n"
+        body += '    printf("back %.3f\\n", back);\n'
+    for name, grippy in (("omni", False), ("traction", True)):
+        config = with_wheels(lambda x, grippy=grippy: grippy)
+        lines = in_autonomous(tmp_path / name, build, body, robot=config, seconds=60)
+        ended = [line for line in lines if line[0] == "outcome"]
+        back = [float(line[1]) for line in lines if line[0] == "back"]
+        assert len(ended) == len(back) == len(calls)
+        for call, (_, status, _, took, *_), inches in zip(calls, ended, back, strict=True):
+            assert status == "SETTLED" and inches < 0.2, (name, call, status, inches)
+            assert call not in short or int(took) < 2000, (name, call, took)
+
+
+def test_a_robot_with_grip_at_one_end_gets_round_corners_and_to_a_point(tmp_path, build):
+    """Thrown wide at a corner, it stood still where its way back and the plan's own turning
+    cancelled out, for the plan waited for it there. And sent to a point close to the one it
+    turns about, it rocked to and fro: from there the target was one way and then the other."""
+    config = with_wheels(lambda x: x < -1)
+    calls = [
+        "m.ramsete({{-36, -12}, {12, 0}, {48, 36}}, 12000, {.forwards = false}, false)",
+        "m.settle(4, -4.5, {.timeoutMs = 6000})",
+        "m.settle(-5.6, -10.6, {.timeoutMs = 6000})",
+        "m.settle(0.2, 1, {.timeoutMs = 6000})",
+        "m.settle(3, -1, {.timeoutMs = 6000, .heading = 90})",
+    ]
+    body = SHOW + "".join(f"    chassis.setPose(0, 0, 0);\n    show({call});\n" for call in calls)
+    lines = in_autonomous(tmp_path, build, body, robot=config, seconds=60)
+    ended = [line for line in lines if line[0] == "outcome"]
+    assert len(ended) == len(calls)
+    for call, (_, status, error, *_) in zip(calls, ended, strict=True):
+        assert status == "SETTLED" and float(error) < 1.5, (call, status, error)
+
+
 def test_a_robot_on_four_omni_wheels_settles_after_a_shove(tmp_path, build):
     """With none in the middle, nothing stops a robot that slides as it turns on the spot: the
     front wheels push one way and the back ones the other. It turned while it still slid, went on
