@@ -464,6 +464,15 @@ def test_the_heat_fit_finds_where_in_its_step_each_log_started(starts, room, fac
         assert found[f"thermal.{key}"] == pytest.approx(factor * getattr(ThermalSpec(), key), 0.02)
 
 
+def test_the_heat_fit_is_the_same_on_a_numpy_whose_eigenvalues_are_complex(monkeypatch):
+    """NumPy 2.5's eig gives complex numbers, real or not, and the fit stopped with an error."""
+    logs = [warming(start, 22.0) for start in (27.3, 42.6)]
+    found = hardware.heat(logs, ThermalSpec(), MotorSpec(), 22.0)
+    eig = np.linalg.eig
+    monkeypatch.setattr(np.linalg, "eig", lambda a: tuple(np.asarray(p, complex) for p in eig(a)))
+    assert found[0] and hardware.heat(logs, ThermalSpec(), MotorSpec(), 22.0) == found
+
+
 def test_the_heat_fit_needs_the_rooms_temperature():
     """In a 20 C room, motors taken to be in one of 25 seem to have 1.2 times the heat constants."""
     logs = [warming(start, 20.0) for start in (25, 45)]

@@ -172,7 +172,8 @@ def heat(logs, spec, motor, room_c: float | None) -> tuple[dict, dict]:
         return {}, {"note": "give the room's temperature as the motors warmed (--room-c)"}
     cw, ch, rw, rh = (getattr(spec, k) for k in THERMAL)
     a = np.array([[-1 / (cw * rw), 1 / (cw * rw)], [1 / (ch * rw), -(1 / rw + 1 / rh) / ch]])
-    roots, basis = np.linalg.eig(a)
+    # (real, as two bodies that only exchange heat don't swing; NumPy 2.5 gives them as complex)
+    roots, basis = (part.real for part in np.linalg.eig(a))
     inverse = np.linalg.inv(basis)
     # The housing's share of each mode: warmed by a steady watt, and from a start 1 °C warmer
     # (both nodes). A factor on all four stretches the times by its square.
