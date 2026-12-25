@@ -339,5 +339,20 @@ A small grid's intervals are wide, since a few robots say little of the next one
 
 **How many seeds.** 100 seeds for development and 300 for a release; tune on seeds from 1000 up (`--first-seed 1000`) and check on 0–99. [PLAN.md section 20](../PLAN.md#20-motion-control-the-way-the-research-measures-it-phases-1824) has where these rules come from, but for the heading's, which is ours: half a degree is 0.2 in after the next 24 in.
 
+## The plan's marks
+[PLAN.md](../PLAN.md#20-motion-control-the-way-the-research-measures-it-phases-1824) set a mark for each change of its phases 18 to 25: blocked for a second, a motion still arrives, chaining saves 0.3 s, and so on. [`examples/scripts/plan_marks.py`](../examples/scripts/plan_marks.py) runs them again and says what each comes to now, met or not:
+
+```sh
+python examples/scripts/plan_marks.py                  # all of them on 40 seeds: 4 minutes on 4 cores
+python examples/scripts/plan_marks.py 18.2 24          # one, or a phase's
+python examples/scripts/plan_marks.py --list           # what checks each mark, the tests' among them
+python examples/scripts/plan_marks.py --out before     # keep the trials, and after a change:
+python examples/scripts/plan_marks.py --against before
+```
+
+Most run on variants of [`s_curve.yaml`](../examples/scenarios/s_curve.yaml): left alone, on ideal sensors, blocked early or late, at five turning limits, in two halves. The script makes them from that one file, so a change to it reaches them all. `--scenarios FOLDER` writes them out as scenarios of their own, to open in the app or change.
+
+A block has to find a controller on its way. Phase 18's late one starts at 3 s, two thirds of the way through pure pursuit's run. The exported motions are quicker since, and it outlasts them: they have settled, and are then pushed off their target. The late one that tells for them starts at 2.2 s, two thirds of the way through theirs, where pure pursuit would be caught side on in the last bend.
+
 ## Drivetrains
 The built-in Python controllers drive the `left` and `right` sides, so they work on differential drives and H-drives. To benchmark an X-drive or mecanum robot, use a PROS project controller (`kind: pros`), which drives whatever motors its code drives, or your own Python controller (`file.py:factory`).

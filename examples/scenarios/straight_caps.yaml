@@ -8,8 +8,8 @@ assume: {voltage_cap: [none, rated]}
 description: >
   Drive to a point 110 in away, straight ahead. Uncapped, 12 V takes this drive past its motors'
   rated speed, so the two controllers at full power go faster than they can with the cap. The two
-  that keep to 10 V never get there, and do the same under either. Each seed varies where the
-  robot really starts, the battery charge and the omni roller friction.
+  that keep to 10 V don't get there, and hardly notice it. Each seed varies where the robot
+  really starts, the battery charge and the omni roller friction.
 robot: ../robots/full_omni_6m.yaml
 start: {x: -55, y: 0, heading: 0}
 noise: default

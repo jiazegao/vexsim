@@ -101,7 +101,7 @@ def trial(job: tuple) -> dict:
     sim.start("autonomous")
     sim.run_until_finished(13)
     row = sim.motions.rows()[-1]
-    keep = ("result", "duration_s", "believed_in", "error_in")
+    keep = ("result", "duration_s", "believed_in", "error_in", "moving")
     off = abs(wrap_degrees(FACING[motion](k) - facing[0])) if motion in FACING else math.nan
     return {
         "robot": Path(robot).stem,
