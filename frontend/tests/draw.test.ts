@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Drawings } from "../src/draw";
-import { beamStyle, draw, drawBeams, drawElements, drawShapes, elementStyle, elementsOn, faintBeams, fromAbove, shapeCount } from "../src/draw";
-import type { FieldScene, FrameMessage, FrameState, RobotScene } from "../src/protocol";
+import { beamStyle, draw, drawBeams, drawElements, drawField, drawShapes, elementStyle, elementsOn, faintBeams, fromAbove, linesText, shapeCount, tapeStyle } from "../src/draw";
+import type { FieldLine, FieldScene, FrameMessage, FrameState, RobotScene } from "../src/protocol";
 import type { Palette } from "../src/palette";
 import { leftOut, sensorUse, useText } from "../src/sensoruse";
 import type { View } from "../src/view";
@@ -105,6 +105,53 @@ describe("the field as seen from above", () => {
     expect(moves).toEqual(["moveTo(194,206)", "moveTo(198,202)"]); // the base's corner, then the top's
     expect(calls.filter((c) => c.startsWith("lineTo(")).length).toBe(6);
     expect(calls.filter((c) => c === "stroke()").length).toBe(2); // each edged
+  });
+});
+
+describe("the tape on the field's floor", () => {
+  const colors = { surface: "#fcfcfb", muted: "#666560" } as unknown as Palette;
+  const line = (more: Partial<FieldLine>): FieldLine => ({ name: "line", role: "divider", x: 0, y: 0, heading: 90, length: null, width: null, color: null, ...more });
+  /** What a field of 144 in with `lines` on its floor strokes in their colors, in order. */
+  const strokes = (...lines: FieldLine[]) => {
+    const { context, calls } = canvas();
+    drawField(context, VIEW, colors, [144, 144], lines);
+    const from = calls.indexOf("clip()");
+    return from < 0 ? [] : calls.slice(from, calls.indexOf("restore()", from)).filter((c) => /^(moveTo|lineTo|strokeStyle|setLineDash)/.test(c));
+  };
+
+  it("keeps its color, edged so it shows on any floor; dashes down the middle tell a divider", () => {
+    expect(tapeStyle(line({}), colors)).toEqual({ fill: "#ffffff", edge: "#666560", dash: "#000000" }); // white, as the game's is
+    expect(tapeStyle(line({ color: "#d50032" }), colors)).toEqual({ fill: "#d50032", edge: "#666560", dash: "#ffffff" });
+    expect(tapeStyle(line({ color: "#00a3e0", role: "load_zone" }), colors)).toEqual({ fill: "#00a3e0", edge: "#666560", dash: null });
+    expect(tapeStyle(line({ color: "#00a3e0" }), colors).dash).toBe("#000000"); // (what shows best on it)
+    expect(tapeStyle({ ...line({ color: "white" }), edge: "#2a78d6" }, colors)).toEqual({ fill: "white", edge: "#2a78d6", dash: "#000000" });
+  });
+
+  it("goes from wall to wall with no length, clipped at them, and as far as it's long with one", () => {
+    const across = strokes(line({}));
+    expect(across.slice(0, 3).map((c) => c.split("=")[0].split("(")[0])).toEqual(["moveTo", "lineTo", "strokeStyle"]);
+    const [, , y] = /^moveTo\((-?[\d.]+),(-?[\d.]+)\)$/.exec(across[0])!.map(Number);
+    expect(y).toBeGreaterThan(200 + 72 * VIEW.scale); // past the wall, where the clip ends it
+    expect(strokes(line({ length: 20, heading: 0, x: 10, role: "midfield" })).slice(3)).toEqual(["moveTo(200,200)", "lineTo(240,200)", "strokeStyle=#ffffff"]);
+  });
+
+  it("draws every line's edges first, then the other tape, then the dividers with their dashes", () => {
+    const all = strokes(line({ color: "#111111", length: 10 }), line({ color: "#d50032", role: "load_zone", length: 10 }));
+    expect(all.filter((c) => /^(strokeStyle|setLineDash)/.test(c))).toEqual([
+      "strokeStyle=#666560",
+      "strokeStyle=#666560",
+      "strokeStyle=#d50032",
+      "strokeStyle=#111111",
+      "setLineDash(8,6)",
+      "strokeStyle=#ffffff",
+      "setLineDash()",
+    ]);
+  });
+
+  it("is none on a field without any, or one recorded before lines were sent", () => {
+    expect(strokes()).toEqual([]);
+    expect(linesText(undefined)).toBe("");
+    expect(linesText([line({ name: "autonomous line SE" }), line({ name: "midfield 1", role: "midfield" })])).toBe("autonomous line SE:divider|midfield 1:midfield");
   });
 });
 

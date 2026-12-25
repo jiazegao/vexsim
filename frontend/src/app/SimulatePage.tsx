@@ -2,7 +2,7 @@ import type { Dispatch, ReactNode, SetStateAction } from "react";
 import { api } from "../api";
 import { ConsolePanel } from "../components/ConsolePanel";
 import { Controls } from "../components/Controls";
-import { FieldKey, FieldView } from "../components/FieldView";
+import { FieldKey, FieldView, shownShape } from "../components/FieldView";
 import { Plots } from "../components/Plots";
 import { Readout } from "../components/Readout";
 import { RunBar } from "../components/RunBar";
@@ -185,6 +185,7 @@ export function SimulatePage(props: {
           <FieldKey
             layers={layers}
             onLayers={props.onLayers}
+            lines={shownShape(source, preview)?.field.lines ?? []}
             drawn={drawnLayers}
             hidden={hiddenDrawings}
             onHidden={props.onHiddenDrawings}

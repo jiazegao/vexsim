@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   fieldParts,
   issuesOf,
+  lineAt,
   moveEdits,
   partAtLine,
   robotParts,
@@ -49,6 +50,20 @@ describe("the parts of a config", () => {
     const imu = parts[2];
     expect([imu.x, imu.y, imu.heading, imu.headingKey]).toEqual([0, 0, 0, "mount_yaw_deg"]); // defaults
     expect(parts[4].place).toBe("sensors[2]");
+  });
+
+  it("has a line on the floor as it's drawn, where its part has been dragged", () => {
+    const field: FieldConfig = {
+      elements: [
+        { type: "autonomous_line", pos_in: [0, 0] },
+        { type: "autonomous_line", name: "zone", pos_in: [-47, 52], heading_deg: 0, role: "load_zone", length_in: 34, width_in: 1, color: "#d50032" },
+        { type: "piece", pos_in: [24, 24], diameter_in: 7, mass_kg: 0.25 },
+      ],
+    };
+    const parts = fieldParts(field);
+    expect(lineAt(field, parts[0])).toEqual({ name: "line 0", role: "divider", x: 0, y: 0, heading: 90, length: null, width: null, color: null });
+    expect(lineAt(field, { ...parts[1], x: 10, heading: 45 })).toEqual({ name: "zone", role: "load_zone", x: 10, y: 52, heading: 45, length: 34, width: 1, color: "#d50032" });
+    expect(lineAt(field, parts[2])).toBeNull();
   });
 
   it("lists a field's elements; only rect obstacles turn", () => {

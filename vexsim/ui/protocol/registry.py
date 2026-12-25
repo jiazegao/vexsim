@@ -247,6 +247,7 @@ from vexsim.ui.protocol.runs import (
 )
 from vexsim.ui.protocol.scene import (
     CircleObstacle,
+    FieldLine,
     FieldScene,
     MechanismMount,
     PieceStyle,
@@ -379,6 +380,7 @@ MODELS: list[type[BaseModel]] = [
     CircleObstacle,
     PolygonObstacle,
     PieceStyle,
+    FieldLine,
     FieldScene,
     SessionMessage,
     StatusMessage,

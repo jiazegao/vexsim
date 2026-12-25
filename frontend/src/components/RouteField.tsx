@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { frontOf } from "../body";
-import { dot, drawElements, drawField, markFront, place, traceBody } from "../draw";
+import { dot, drawElements, drawField, linesText, markFront, place, traceBody } from "../draw";
 import type { Palette } from "../palette";
 import { mix, readPalette, withAlpha } from "../palette";
 import type { Preview, RouteRun, RouteStepData } from "../protocol";
@@ -229,7 +229,7 @@ export function RouteField(props: {
       ctx.fillStyle = colors.page;
       ctx.fillRect(0, 0, v.width, v.height);
       const [w, h] = size();
-      drawField(ctx, v, colors, [w, h]);
+      drawField(ctx, v, colors, [w, h], p.preview?.field.lines);
       if (p.preview) drawElements(ctx, v, colors, p.preview, p.preview.pieces);
       ctx.globalAlpha = p.stale ? 0.45 : 1;
       // the library's own plan of the route (FBLib's dry run), then the last run: the path it drove
@@ -342,6 +342,7 @@ export function RouteField(props: {
       ctx.globalAlpha = 1;
       ctx.restore();
       element.dataset.view = `${v.scale.toFixed(4)},${v.cx.toFixed(3)},${v.cy.toFixed(3)}`;
+      element.dataset.lines = linesText(p.preview?.field.lines);
       element.dataset.markers = ends.map((e) => `${e.numbers.join("+")}@${p.planned[shownOf(e)].pose.map((n) => n.toFixed(2)).join(",")}`).join(" ");
       element.dataset.trajectories = p.planned.flatMap((planned, i) => (planned.speeds ? [`${i + 1}:${planned.seconds?.toFixed(2)}s`] : [])).join(" ");
     };

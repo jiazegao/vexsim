@@ -3,8 +3,8 @@
 
 import { frontOf, outlineOf } from "./body";
 import type { Palette } from "./palette";
-import { mix, withAlpha } from "./palette";
-import type { DrawColor, Shape as DrawnShape, FieldScene, FrameMessage, FrameState, OverlayMessage, RobotScene } from "./protocol";
+import { contrast, mix, withAlpha } from "./palette";
+import type { DrawColor, Shape as DrawnShape, FieldLine, FieldScene, FrameMessage, FrameState, OverlayMessage, RobotScene } from "./protocol";
 import { leftOut, sensorUse } from "./sensoruse";
 import { handlePoint } from "./startpose";
 import type { View } from "./view";
@@ -79,6 +79,9 @@ const LEFT_OUT_ALPHA = 1 / 3; // a beam the robot code's localizer left out: a t
 const WHEEL_WIDTH_IN = 1.1;
 const DEFAULT_FIELD: [number, number] = [144, 144];
 const POSE_TICK_PX = 14; // a drawn pose's heading tick
+const TAPE = "#ffffff"; // tape with no color of its own: white, as the game's is
+const MIN_TAPE_PX = 4; // how wide a line is drawn at least (one with no width of its own, say)
+const TAPE_EDGE_PX = 1.5;
 const LABEL_FONT = "12px system-ui, -apple-system, 'Segoe UI', sans-serif";
 
 export function draw(ctx: CanvasRenderingContext2D, view: View, colors: Palette, picture: Picture, layers: Layers): void {
@@ -87,7 +90,7 @@ export function draw(ctx: CanvasRenderingContext2D, view: View, colors: Palette,
   ctx.fillStyle = colors.page;
   ctx.fillRect(0, 0, view.width, view.height);
   const size = scene?.field.size ?? DEFAULT_FIELD;
-  drawField(ctx, view, colors, size);
+  drawField(ctx, view, colors, size, scene?.field.lines);
   if (scene) drawElements(ctx, view, colors, scene, frame?.pieces ?? picture.pieces ?? [], frame);
   if (layers.trails) {
     drawTrail(ctx, view, picture.truth, colors.truth);
@@ -118,7 +121,8 @@ export function draw(ctx: CanvasRenderingContext2D, view: View, colors: Palette,
   ctx.restore();
 }
 
-export function drawField(ctx: CanvasRenderingContext2D, view: View, colors: Palette, [w, h]: [number, number]): void {
+/** A field from above: its floor's tiles, the tape on it (`lines`), its walls and its axes. */
+export function drawField(ctx: CanvasRenderingContext2D, view: View, colors: Palette, [w, h]: [number, number], lines: readonly TapeLine[] = []): void {
   const [x0, y0] = toScreen(view, -w / 2, h / 2);
   const [x1, y1] = toScreen(view, w / 2, -h / 2);
   ctx.fillStyle = colors.surface;
@@ -136,6 +140,14 @@ export function drawField(ctx: CanvasRenderingContext2D, view: View, colors: Pal
     ctx.lineTo(x1, Math.round(gy) + 0.5);
   }
   ctx.stroke();
+  if (lines.length) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(x0, y0, x1 - x0, y1 - y0); // (tape stops at the walls)
+    ctx.clip();
+    drawTape(ctx, view, colors, Math.hypot(w, h), lines);
+    ctx.restore();
+  }
   // walls
   ctx.strokeStyle = colors.ink2;
   ctx.lineWidth = 3;
@@ -151,6 +163,55 @@ export function drawField(ctx: CanvasRenderingContext2D, view: View, colors: Pal
   ctx.font = "11px system-ui, -apple-system, 'Segoe UI', sans-serif";
   ctx.fillText("x", ox + length + 4, oy + 4);
   ctx.fillText("y", ox - 3, oy - length - 5);
+}
+
+/** A line on the floor to draw; `edge`: the color of its edges, when they say something of it
+ * (the config editor's). */
+export type TapeLine = FieldLine & { edge?: string };
+
+/** How a line on the floor is drawn: its own color (the tape's), edged so it shows on a floor of
+ * its color too (white tape in the light theme). Down the middle of a divider, whose crossing a
+ * run is judged by, go dashes (`dash`: their color), which the field's other tape hasn't. */
+export function tapeStyle(line: Pick<TapeLine, "color" | "role" | "edge">, colors: Palette): { fill: string; edge: string; dash: string | null } {
+  const color = line.color ?? TAPE;
+  const hex = sixDigits(color);
+  const dash = !hex || contrast(hex, "#000000") >= contrast(hex, "#ffffff") ? "#000000" : "#ffffff";
+  return { fill: hex ?? color, edge: line.edge ?? colors.muted, dash: line.role === "divider" ? dash : null };
+}
+
+/** The tape on the floor: every line's edges first, so lines that meet do so without a seam,
+ * then their tape, the dividers' over the others'. A line with no length goes on for `across`
+ * each way: to the walls and past them. */
+function drawTape(ctx: CanvasRenderingContext2D, view: View, colors: Palette, across: number, lines: readonly TapeLine[]): void {
+  const drawn = [...lines].sort((a, b) => Number(a.role === "divider") - Number(b.role === "divider")).map((line) => {
+    const reach = line.length === null ? across + Math.hypot(line.x, line.y) : line.length / 2;
+    const [dx, dy] = [reach * Math.cos(line.heading * DEG), reach * Math.sin(line.heading * DEG)];
+    const ends = [toScreen(view, line.x - dx, line.y - dy), toScreen(view, line.x + dx, line.y + dy)];
+    return { ends, width: Math.max(MIN_TAPE_PX, (line.width ?? 0) * view.scale), style: tapeStyle(line, colors) };
+  });
+  const stroke = ([[ax, ay], [bx, by]]: number[][], color: string, width: number, past = 0) => {
+    const length = Math.hypot(bx - ax, by - ay) || 1;
+    const [ux, uy] = [((bx - ax) / length) * past, ((by - ay) / length) * past];
+    ctx.beginPath();
+    ctx.moveTo(ax - ux, ay - uy);
+    ctx.lineTo(bx + ux, by + uy);
+    ctx.strokeStyle = color;
+    ctx.lineWidth = width;
+    ctx.stroke();
+  };
+  for (const { ends, width, style } of drawn) stroke(ends, style.edge, width + 2 * TAPE_EDGE_PX, TAPE_EDGE_PX);
+  for (const { ends, width, style } of drawn) {
+    stroke(ends, style.fill, width);
+    if (!style.dash) continue;
+    ctx.setLineDash([8, 6]);
+    stroke(ends, style.dash, 1.5);
+    ctx.setLineDash([]);
+  }
+}
+
+/** The lines on a field, for its canvas's `data-lines`: each one's name and what it is. */
+export function linesText(lines: readonly FieldLine[] | undefined): string {
+  return (lines ?? []).map((line) => `${line.name}:${line.role}`).join("|");
 }
 
 /** The field's elements on it at a moment: those on it as the run started and those the robot

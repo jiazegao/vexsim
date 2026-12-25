@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { useEffect, useRef, useState } from "react";
 import type { Drawings, Ghost, Layers, Picture, Shape, StartMarker } from "../draw";
-import { draw, elementsOn, faintBeams, HANDLE_GAP_PX, HANDLE_RADIUS_PX, shapeCount } from "../draw";
+import { draw, elementsOn, faintBeams, HANDLE_GAP_PX, HANDLE_RADIUS_PX, linesText, shapeCount } from "../draw";
 import type { Palette } from "../palette";
 import { saveFile } from "../host";
 import { usePanel } from "../layout";
@@ -9,7 +9,7 @@ import { readPalette } from "../palette";
 import type { LogPlayback } from "../mcllog";
 import type { Playback } from "../playback";
 import type { Playhead } from "../playhead";
-import type { FrameMessage, Preview } from "../protocol";
+import type { FieldLine, FrameMessage, Preview } from "../protocol";
 import type { SessionStore } from "../session";
 import type { Pose } from "../startpose";
 import { blockedBy, FINE, hitStart, moved, SNAP, turned } from "../startpose";
@@ -59,6 +59,14 @@ export interface FieldViewProps {
   notice?: ReactNode; // something to say about what's on the field, over its foot
 }
 
+/** The robot and the field that's drawn: the run's, or before any, the preview's. */
+export function shownShape(source: FieldSource, preview: Preview | null): Shape | null {
+  if (source.kind === "live" && source.store.scene) return source.store.scene;
+  if (source.kind === "recording") return source.playback.tape.scene;
+  if (source.kind === "log") return source.shape;
+  return preview ? { robot: preview.robot, field: preview.field } : null;
+}
+
 /** The robot code's drawings without the hidden layers. */
 export function shownDrawings(drawings: Drawings, hidden: readonly string[]): Drawings {
   if (!hidden.length) return drawings;
@@ -92,13 +100,7 @@ export function FieldView(props: FieldViewProps) {
     let draws = 0;
     let drag: { kind: "pan" | "move" | "rotate"; x: number; y: number; id: number; offset: [number, number] } | null = null;
 
-    const shape = (): Shape | null => {
-      const { source, preview } = live.current;
-      if (source.kind === "live" && source.store.scene) return source.store.scene;
-      if (source.kind === "recording") return source.playback.tape.scene;
-      if (source.kind === "log") return source.shape;
-      return preview ? { robot: preview.robot, field: preview.field } : null;
-    };
+    const shape = () => shownShape(live.current.source, live.current.preview);
     /** The run's frame now, and its time (null before any run). */
     const now = (): { frame: FrameMessage | null; t: number | null } => {
       const { source } = live.current;
@@ -236,10 +238,11 @@ export function FieldView(props: FieldViewProps) {
       draw(ctx, view!, colors, picture, layers);
       // for tests and the curious: frames received, the time shown, the view (px per inch,
       // center), how many compared runs are drawn, how many shapes the robot code drew,
-      // which of the field's elements are on it (each name once, an element of several parts), and
-      // the ports of the beams drawn faint
+      // which of the field's elements are on it (each name once, an element of several parts), the
+      // lines on its floor, and the ports of the beams drawn faint
       element.dataset.frames = String(source.kind === "live" ? source.store.frames : 0);
       element.dataset.elements = picture.scene ? [...new Set(elementsOn(picture.scene.field, picture.frame).map((e) => e.name))].join("|") : "";
+      element.dataset.lines = linesText(picture.scene?.field.lines);
       element.dataset.faintBeams = picture.scene && picture.frame && layers.beams ? faintBeams(picture.scene.robot, picture.frame).join("|") : "";
       element.dataset.time = t === null ? "" : t.toFixed(3);
       element.dataset.view = `${view!.scale.toFixed(4)},${view!.cx.toFixed(3)},${view!.cy.toFixed(3)}`;
@@ -449,6 +452,7 @@ export interface KeyedRun {
 export function FieldKey(props: {
   layers: Layers;
   onLayers: (layers: Layers) => void;
+  lines: readonly FieldLine[]; // the tape on the field's floor
   drawn: readonly string[]; // the layers the robot code drew in
   hidden: readonly string[];
   onHidden: (hidden: string[]) => void;
@@ -485,6 +489,8 @@ export function FieldKey(props: {
           {row("line beam", "Distance beams", "beams", "Show distance sensor beams (3)")}
           {row("line force", "Wheel side forces", "forces", "Show the sideways force on each wheel (4)")}
           {row("slip", "Wheel grip used")}
+          {props.lines.some((line) => line.role === "divider") && row("tape divider", "Autonomous line (a run is judged by crossing it)")}
+          {props.lines.some((line) => line.role !== "divider") && row("tape", "Other tape (load zones, midfield)")}
           {row("drawn", "Drawn by the robot code", "drawings", "Show what the robot code draws (5)")}
           {layers.drawings &&
             props.drawn.map((name) => (

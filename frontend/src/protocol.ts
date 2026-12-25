@@ -723,12 +723,25 @@ export interface PieceStyle {
   color: string | null;
 }
 
+/** A line on the floor (a field config's `autonomous_line`), which nothing touches. */
+export interface FieldLine {
+  name: string;
+  role: "divider" | "midfield" | "load_zone";
+  x: number;
+  y: number;
+  heading: number;
+  length: number | null;
+  width: number | null;
+  color: string | null;
+}
+
 export interface FieldScene {
   name: string;
   size: [number, number];
   obstacles: (CircleObstacle | PolygonObstacle)[];
   pieces: PieceStyle[];
   off_field?: (CircleObstacle | PolygonObstacle)[];
+  lines?: FieldLine[];
 }
 
 export interface SessionMessage {

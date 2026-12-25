@@ -87,6 +87,20 @@ def _obstacle(shape) -> dict[str, Any]:
     return item
 
 
+def _line(line, index: int) -> dict[str, Any]:
+    """A line on the floor (a field config's ``autonomous_line``) as the UI draws it."""
+    return {
+        "name": line.name or f"line {index}",
+        "role": line.role,
+        "x": _r(line.pos_in[0]),
+        "y": _r(line.pos_in[1]),
+        "heading": _r(line.heading_deg),
+        "length": None if line.length_in is None else _r(line.length_in),
+        "width": None if line.width_in is None else _r(line.width_in),
+        "color": line.color,
+    }
+
+
 def off_field(arena) -> list[str] | None:
     """The names of the elements the robot code can change (``changes: true``) that are off the
     field now (``Arena.set_present``), each once, however many parts it has; None for a field
@@ -100,7 +114,7 @@ def field_scene(field, arena) -> dict[str, Any]:
     """A field as the UI draws it: its size, obstacles and pieces (from ``arena``, the
     physics' view of the elements, or None for a field without any). The elements on the field
     now are its obstacles; those the robot code can put on it, but which are off it, are
-    ``off_field``."""
+    ``off_field``; the tape on its floor (``autonomous_line``) is its ``lines``."""
     obstacles, pieces, off = [], [], []
     if arena is not None:
         obstacles = [_obstacle(shape) for shape in arena.obstacles]
@@ -120,6 +134,9 @@ def field_scene(field, arena) -> dict[str, Any]:
     }
     if off:
         scene["off_field"] = off
+    tape = [e for e in field.elements if e.type == "autonomous_line"]
+    if tape:
+        scene["lines"] = [_line(line, n) for n, line in enumerate(tape)]
     return scene
 
 

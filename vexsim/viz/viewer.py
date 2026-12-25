@@ -20,6 +20,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from vexsim.algorithms.localization.base import Pose
+from vexsim.config.field import FieldConfig
 from vexsim.config.robot import RobotConfig
 from vexsim.geometry import signed_area
 from vexsim.runtime.recorder import Log
@@ -38,6 +39,8 @@ ESTIMATE = (42, 120, 214)  # series 1
 TARGET = (235, 104, 52)  # series 2
 OBSTACLE = (150, 149, 145)
 PIECE = (237, 161, 0)
+TAPE = (255, 255, 255)
+TAPE_EDGE = (102, 101, 96)
 
 
 def _tint(color: tuple[int, int, int], share: float) -> tuple[int, int, int]:
@@ -113,6 +116,9 @@ class Snapshot:
     # as (x, y, r, color).
     obstacles: list[tuple[str, tuple, str | None, bool]] = field(default_factory=list)
     pieces: list[tuple[float, float, float, str | None]] = field(default_factory=list)
+    # The tape on its floor, inches: each line's corners, its color, and whether it's a divider,
+    # whose crossing a run is judged by.
+    tape: list[tuple[tuple, str | None, bool]] = field(default_factory=list)
 
 
 class KeyboardInput:
@@ -271,6 +277,7 @@ class LiveSource:
             sticks=dict(sim.controller.analog),
             field_in=sim.field.size_in,
             wall_contacts=[(m_to_in(c.point[0]), m_to_in(c.point[1])) for c in robot.wall_contacts],
+            tape=_tape(sim.field),
             **_elements(sim),
             **_shape(cfg),
         )
@@ -303,6 +310,27 @@ def _elements(sim) -> dict:
         for (x, y), r, color in zip(p.position, p.radius, p.colors, strict=True)
     ]
     return {"obstacles": obstacles, "pieces": pieces}
+
+
+MIN_TAPE_IN = 0.8  # a line narrower than this (or with no width) is drawn as wide
+
+
+def _tape(cfg: FieldConfig) -> list[tuple[tuple, str | None, bool]]:
+    """A field's ``autonomous_line``s; one with no length goes on past the walls (drawing it
+    stops there)."""
+    found = []
+    for line in cfg.elements:
+        if line.type != "autonomous_line":
+            continue
+        (x, y), h = line.pos_in, math.radians(line.heading_deg)
+        along = (line.length_in or 2 * math.hypot(*cfg.size_in)) / 2
+        across = max(line.width_in or 0.0, MIN_TAPE_IN) / 2
+        corners = tuple(
+            (x + a * math.cos(h) - b * math.sin(h), y + a * math.sin(h) + b * math.cos(h))
+            for a, b in ((along, across), (-along, across), (-along, -across), (along, -across))
+        )
+        found.append((corners, line.color, line.role == "divider"))
+    return found
 
 
 class ReplaySource:
@@ -485,7 +513,12 @@ class Viewer:
         half_x, half_y = snap.field_in[0] / 2, snap.field_in[1] / 2
         left, top = self._to_px(-half_x, half_y)
         right, bottom = self._to_px(half_x, -half_y)
-        pg.draw.rect(scr, WALL, (left, top, right - left, bottom - top), 3)
+        walls = pg.Rect(left, top, right - left, bottom - top)
+        scr.set_clip(walls)
+        for corners, color, divider in snap.tape:
+            self._draw_tape([self._to_px(x, y) for x, y in corners], _color(color, TAPE), divider)
+        scr.set_clip(None)
+        pg.draw.rect(scr, WALL, walls, 3)
         for kind, geometry, color, solid in snap.obstacles:
             fill = _color(color, OBSTACLE)
             # drive-over elements faint, in outline: an opaque tint, so a taller part drawn
@@ -576,6 +609,28 @@ class Viewer:
             pg.draw.circle(scr, TARGET, self._to_px(x, y), 5)
 
         self._draw_panel(snap)
+
+    def _draw_tape(self, corners: list, color: tuple, divider: bool) -> None:
+        """A line on the floor, edged so white tape shows on it, with dashes down the middle of
+        one a run is judged by crossing, as the app draws them."""
+        pg, scr = self.pg, self.screen
+        pg.draw.polygon(scr, color, corners)
+        pg.draw.polygon(scr, TAPE_EDGE, corners, 1)
+        if not divider:
+            return
+        (ax, ay), (bx, by), (cx, cy), (dx, dy) = corners
+        start, end = ((ax + dx) / 2, (ay + dy) / 2), ((bx + cx) / 2, (by + cy) / 2)
+        length = math.dist(start, end) or 1.0
+        ux, uy = (end[0] - start[0]) / length, (end[1] - start[1]) / length
+        ink = TEXT if sum(color) > 382 else SURFACE
+        for at in range(0, round(length), 12):
+            a, b = at, min(at + 7, length)
+            pg.draw.line(
+                scr,
+                ink,
+                (start[0] + a * ux, start[1] + a * uy),
+                (start[0] + b * ux, start[1] + b * uy),
+            )
 
     def _text(self, text: str, pos: tuple[int, int], font=None, color=TEXT) -> int:
         surface = (font or self.font).render(text, True, color)

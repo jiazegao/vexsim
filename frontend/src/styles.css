@@ -939,6 +939,19 @@ label.keyrow {
   background: linear-gradient(90deg, var(--wheel), var(--series-8));
 }
 
+/* tape on the field's floor (draw.ts, tapeStyle): edged, and dashed down the middle where it's
+   the line a run is judged by */
+.swatch.tape {
+  height: 8px;
+  border: 1.5px solid var(--text-muted);
+  border-width: 1.5px 0;
+  background: #ffffff;
+}
+
+.swatch.tape.divider {
+  background: linear-gradient(90deg, #000000 60%, #ffffff 60%) 0 50% / 7px 1.5px repeat-x #ffffff;
+}
+
 /* what the robot code draws: its own colors, so the key shows a few of its dots */
 .swatch.drawn {
   background: radial-gradient(circle, var(--series-7) 2px, transparent 2.5px) 0 50% / 6px 6px repeat-x;
@@ -2433,6 +2446,16 @@ button.pagetab,
 
 .design-table input.name {
   width: 58px;
+}
+
+/* corners, or points of a path: numbers in a few narrow columns */
+.design-table.points {
+  width: auto;
+}
+
+.design-table.points th:first-child,
+.design-table.points td.muted {
+  padding-right: 12px;
 }
 
 .design-table tr.error td:first-child {
@@ -4698,6 +4721,18 @@ button.step-head:hover .step-title {
 
 .design-override-add select {
   max-width: 190px;
+}
+
+/* a word beside its box (one way an IMU turns, say), kept together */
+.design-values .way {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--text-secondary);
+}
+
+.design-panel .way input.num {
+  width: 78px; /* a scale error has several decimals */
 }
 
 .design-issues {

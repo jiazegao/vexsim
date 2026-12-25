@@ -148,3 +148,34 @@ def test_mecanum_strafes_on_the_arrow_keys_and_hits_walls(tmp_path):
     v.save(str(out))
     assert out.stat().st_size > 5_000
     pygame.quit()
+
+
+def test_the_field_s_tape_is_drawn_under_the_robot():
+    """The lines a run is judged by, which the viewer left out: a divider from wall to wall, with
+    dashes down it, and a short length of the game's other tape, in its color."""
+    from vexsim.config import load_field
+    from vexsim.viz.viewer import TAPE, TAPE_EDGE, TEXT
+
+    field = load_field(
+        {
+            "size_in": [120, 120],
+            "elements": [
+                {"type": "autonomous_line", "pos_in": [0, 0], "width_in": 3},
+                {"type": "autonomous_line", "pos_in": [-40, 30], "heading_deg": 0,
+                 "role": "load_zone", "length_in": 20, "width_in": 3, "color": "#d50032"},
+            ],
+        }
+    )  # fmt: skip
+    viewer = Viewer(
+        LiveSource(lambda: Simulation(CONFIG, field=field, noise="ideal", echo=None)), headless=True
+    )
+    try:
+        viewer.draw(viewer.source.snapshot())
+        color = lambda x, y: tuple(viewer.screen.get_at(viewer._to_px(x, y)))[:3]  # noqa: E731
+        down = {color(0, y / 4) for y in range(60, 236)}  # its middle, from the robot to the wall
+        assert {TAPE, TEXT} <= down  # the tape, and its dashes
+        assert TAPE_EDGE in {color(1.5 + d / 10, 40) for d in range(-3, 4)}
+        assert color(0, 66) not in down  # past the wall
+        assert color(-40, 30) == (213, 0, 50) and color(-28, 30) != (213, 0, 50)
+    finally:
+        pygame.quit()
