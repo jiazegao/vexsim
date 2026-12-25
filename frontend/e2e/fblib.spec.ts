@@ -199,6 +199,9 @@ test("draws, drags and edits FBLib's planned motions, its paths and its swings t
     await expect(steps).toHaveCount(4);
     await editor.getByTestId("tool-select").click();
     await expect(steps.nth(3).locator(".step-label")).toHaveText(/^movePlanned \(-12, -24\) \(6, -18\)/);
+    // each field of its two structs by its whole name
+    const cut = await editor.locator(".route-step-form .design-label").evaluateAll((all) => all.filter((e) => e.scrollWidth > e.clientWidth).map((e) => e.textContent));
+    expect(cut).toEqual([]);
     const drawn = await steps.nth(3).getAttribute("data-planned");
     await editor.getByTestId("step-option-smooth").selectOption("true");
     await expect(steps.nth(3)).not.toHaveAttribute("data-planned", drawn!); // (rounder, so it ends another way)

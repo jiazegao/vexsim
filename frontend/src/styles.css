@@ -2288,6 +2288,11 @@ button.pagetab,
   font-size: 12px;
 }
 
+/* a routine's step: FBLib's own names (useVelocityProfile), whole */
+.route-step-form .design-row {
+  grid-template-columns: 124px minmax(0, 1fr) 44px;
+}
+
 .design-values {
   display: flex;
   flex-wrap: wrap;
