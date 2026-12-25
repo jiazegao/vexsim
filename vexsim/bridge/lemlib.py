@@ -14,6 +14,7 @@ import os
 import shutil
 import stat
 import subprocess
+import tempfile
 import urllib.request
 import zipfile
 from collections.abc import Callable
@@ -111,18 +112,22 @@ def source_dir(version: str, log: Callable[[str], None] | None = None) -> Path:
             raise BuildError(f"VEXSIM_LEMLIB_SOURCE={path} is not a LemLib source checkout")
         return path
     dest = cache_root() / "lemlib-src" / version
-    if (dest / "src" / "lemlib").is_dir():
+    there = lambda: (dest / "src" / "lemlib").is_dir()  # noqa: E731
+    if there():
         return dest
     if log:
         log(f"fetching LemLib {version} source from {REPO}")
-    work = dest.with_name(version + ".download")
-    _remove(work)
-    work.mkdir(parents=True)
+    # Into a folder of its own: a cancelled job's git goes on for a while, and another build may be
+    # fetching the same (each then takes what the first to be done has put there)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    work = Path(tempfile.mkdtemp(prefix=f"{version}.download-", dir=dest.parent))
     repo = work / "repo"
     try:
         try:
             _fetch_git(version, repo)
         except (BuildError, OSError) as git_error:
+            if there():
+                return dest
             try:
                 _fetch_zip(version, repo)
             except BuildError as zip_error:
@@ -137,15 +142,19 @@ def source_dir(version: str, log: Callable[[str], None] | None = None) -> Path:
                 shutil.copy2(src, keep / rel)
         if not (keep / "src" / "lemlib").is_dir():
             raise BuildError(f"LemLib {version} has no src/lemlib")
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        os.replace(keep, dest)
-    except BuildError as exc:
+        if not there():
+            os.replace(keep, dest)
+    except (BuildError, OSError) as exc:
+        if there():
+            return dest
         raise BuildError(
             f"couldn't get LemLib {version}'s source ({exc}). Check your internet connection, "
             "or point VEXSIM_LEMLIB_SOURCE at a LemLib checkout of that version."
         ) from None
     finally:
         _remove(work)
+    for left in dest.parent.glob(f"{version}.download*"):  # by those that were cut short
+        _remove(left)
     return dest
 
 

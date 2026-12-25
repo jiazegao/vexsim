@@ -71,6 +71,29 @@ def test_a_download_cut_short_doesnt_stop_the_next(tmp_path, monkeypatch):
     assert not work.exists()  # nor does a finished one leave its own
 
 
+def test_a_download_still_going_doesnt_stop_another(tmp_path, monkeypatch):
+    """A cancelled job's git goes on for a while. On Windows what it has open can't be deleted, and
+    the next build ended with "[WinError 183]"; and of two builds at once, the second took away the
+    first's folder."""
+    monkeypatch.setenv("VEXSIM_CACHE_DIR", str(tmp_path))
+    monkeypatch.delenv("VEXSIM_LEMLIB_SOURCE", raising=False)
+    folder = tmp_path / "lemlib-src"
+    going = write(folder / "0.5.6.download" / "repo" / "pack.tmp", "half a clone")
+    asked = []
+
+    def clone(version: str, dest: Path) -> None:
+        asked.append(dest)
+        if len(asked) == 1:  # another build asks while this one's git is at it, and is done first
+            assert lemlib.source_dir(version) == folder / version
+        write(dest / "src" / "lemlib" / "pid.cpp", "// LemLib's")
+
+    monkeypatch.setattr(lemlib, "_fetch_git", clone)
+    with going.open("rb"):  # (as git has it)
+        found = lemlib.source_dir("0.5.6")
+    assert (found / "src" / "lemlib" / "pid.cpp").is_file()
+    assert len(asked) == 2 and asked[0] != asked[1]
+
+
 def test_staging_leaves_out_template_files(tmp_path):
     project = tmp_path / "p"
     write(project / "src" / "main.cpp", "")
