@@ -18,6 +18,12 @@ from vexsim.units import M_PER_IN
 Point = tuple[float, float]
 
 
+def ahead_of(heading: float, inches: float) -> np.ndarray:
+    """The way to a point that far ahead of a robot's middle, facing ``heading`` (degrees)."""
+    h = math.radians(heading)
+    return np.array([inches * math.cos(h), inches * math.sin(h)])
+
+
 def densify(waypoints: Sequence[Point], spacing_in: float = 1.0) -> np.ndarray:
     """Points every ``spacing_in`` along the polyline through ``waypoints``."""
     pts = np.asarray(waypoints, dtype=float)
@@ -93,7 +99,12 @@ def spline(waypoints: Sequence[Point], spacing_in: float = 0.5) -> np.ndarray:
 @dataclass
 class PurePursuit(Arrival):
     """Chase a point ``lookahead_in`` ahead on the path; slow down for curvature and the end,
-    and end facing the way the path does."""
+    and end facing the way the path does.
+
+    What follows the path is the point of the robot that goes the way it faces in a bend of
+    its (``ChassisGeometry.steer_point``), to as far past the path's end as it is ahead of the
+    robot's middle. With a pair of wheels there that hold it, that's the middle itself, unless
+    its weight or its grip is at the front."""
 
     waypoints: Sequence[Point]
     geometry: ChassisGeometry
@@ -117,16 +128,28 @@ class PurePursuit(Arrival):
             if self.max_speed_fraction is None
             else (self.max_speed_fraction * self.geometry.max_speed_in_s)
         )
+        self._steer, self._way = 0.0, self.path
+        if self.heading is not None:
+            bend = 1 / max(1.0, self.lookahead_in)  # a usual one, as hard as it drives that
+            self._steer = self.geometry.steer_point(self._speed_in(bend) ** 2 * bend)
+        if self._steer:
+            past = self.path[-1] + ahead_of(self.heading, self._steer)
+            self._way = np.vstack([self.path, densify([self.path[-1], past])[1:]])
+
+    def _speed_in(self, curvature: float) -> float:
+        """How fast it drives a bend (radians per inch)."""
+        bend = abs(curvature) * self.geometry.track_width_in
+        return self._v_max / (1.0 + self.turn_slowdown * bend)
 
     def step(self, pose: Pose, frame: SensorFrame, dt: float) -> DriveCommand:
-        p = np.array([pose.x, pose.y])
+        p = np.array([pose.x, pose.y]) + ahead_of(pose.heading, self._steer)
         # Never search backwards: the closest point only moves forward along the path.
-        window = self.path[self._index : self._index + 50]
+        window = self._way[self._index : self._index + 50]
         self._index += int(np.argmin(np.hypot(*(window - p).T)))
-        remaining = self.path[self._index :]
-        end_distance = float(np.hypot(*(self.path[-1] - p)))
+        remaining = self._way[self._index :]
+        end_distance = float(np.hypot(*(self._way[-1] - p)))
         tolerance = min(0.5, self.end_tolerance_in)
-        near_end = self._index >= len(self.path) - 3
+        near_end = self._index >= len(self._way) - 3
         if near_end:
             self._nearest_end = min(self._nearest_end, end_distance)
         # Gone past its end, it has nothing left to pursue: it would go round it for ever
@@ -139,7 +162,7 @@ class PurePursuit(Arrival):
         if self.check(
             pose,
             dt,
-            end_distance,
+            float(np.hypot(*(self.path[-1] - (pose.x, pose.y)))),
             ready=ready,
             heading_ok=faces(pose, self.heading),
             tolerance=tolerance,
@@ -147,11 +170,11 @@ class PurePursuit(Arrival):
         ):
             return DriveCommand.stop()
         if self._arriving:
-            return go(along, turn, self.geometry, tolerance, self.spin)
+            return self.told(go(along, turn, self.geometry, tolerance, self.spin))
 
         ahead = np.hypot(*(remaining - p).T)
         beyond = np.nonzero(ahead >= self.lookahead_in)[0]
-        goal = remaining[beyond[0]] if len(beyond) else self.path[-1]
+        goal = remaining[beyond[0]] if len(beyond) else self._way[-1]
         h = math.radians(pose.heading)
         dx, dy = goal - p
         local_y = -math.sin(h) * dx + math.cos(h) * dy  # lateral offset of the goal (+left)
@@ -160,14 +183,11 @@ class PurePursuit(Arrival):
             local_y = math.copysign(math.sqrt(chord2), local_y)
         curvature = 2.0 * local_y / chord2 if chord2 > 1e-9 else 0.0
 
-        target = self._v_max / (
-            1.0 + self.turn_slowdown * abs(curvature) * self.geometry.track_width_in
-        )
-        target = min(target, math.sqrt(2 * self.max_accel_in_s2 * end_distance))
+        target = min(self._speed_in(curvature), math.sqrt(2 * self.max_accel_in_s2 * end_distance))
         self._speed = min(target, self._speed + self.max_accel_in_s2 * dt)
         left, right = self.geometry.wheel_speeds(self._speed, self._speed * curvature)
         left, right = scale_to_limit(left, right, self.geometry.max_speed_in_s)
-        return DriveCommand(left, right, mode="velocity")
+        return self.told(DriveCommand(left, right, mode="velocity"))
 
 
 @dataclass(frozen=True)
@@ -288,7 +308,7 @@ class Ramsete(Arrival):
         ):
             return DriveCommand.stop()
         if finished:
-            return go(along, turn, self.geometry, 0.5, self.spin)
+            return self.told(go(along, turn, self.geometry, 0.5, self.spin))
         xd, yd, hd, _, _ = self.trajectory.sample(self._t)
         self.reference = (xd, yd)
         _, _, _, vd, wd = self.trajectory.sample(self._t + self.lead_s)
@@ -309,7 +329,7 @@ class Ramsete(Arrival):
             v = math.copysign(limit / abs(w), v)
         left, right = self.geometry.wheel_speeds(v / m, w)
         left, right = scale_to_limit(left, right, self.geometry.max_speed_in_s)
-        return DriveCommand(left, right, mode="velocity")
+        return self.told(DriveCommand(left, right, mode="velocity"))
 
 
 def make_ramsete(waypoints: Sequence[Point], geometry: ChassisGeometry, **options) -> Ramsete:

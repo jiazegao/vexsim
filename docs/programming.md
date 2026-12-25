@@ -124,16 +124,21 @@ Every motion is also a plain controller (`vexsim/algorithms/control/`) with `ste
 ### How a motion ends
 A built-in motion ends in one of three ways, by where the chassis thinks it is (its odometry):
 - **`SETTLED`:** the robot has stopped at its target. Stopped means under 2 in/s and 10°/s over 30 ms. At its target means within 0.5 in for 60 ms or, if it comes to rest a little further out, within 1.5 in for 200 ms. A turn must be within 1° for 60 ms, and `move_to_pose`, `drive` and `follow` must also be within 3° of the heading they end at.
-- **`TIMEOUT`:** it gave up. Either `timeout_ms` was over, or, with only the target left to reach, the robot came no nearer to it for 0.75 s (nor turned nearer the heading it has to end at) and hadn't settled, as at a wall. (While another robot carries it off, that time doesn't run.)
+- **`TIMEOUT`:** it gave up. One of three things happened:
+  - `timeout_ms` was over.
+  - With only the target left to reach, the robot came no nearer to it for 0.75 s (nor turned nearer the heading it has to end at) and hadn't settled. (While another robot carries it off, that time doesn't run.)
+  - It was stuck, at a wall or against another robot, anywhere on its way. "Nearer" says little there, since a path may lead away from its end first. So a robot is stuck when it has been as good as stopped for 1.5 s: no more than 3 in and 15° from one place, though its motion drives it. (For a motion told to go slowly, it's less.) Most robots that only get in its way are gone by then, and it goes on. With odometry from the drive's own encoders, wheels that spin at a wall look like a robot that moves.
 - **`CANCELLED`:** the period ended, or the program went on, before either.
 
 **Near the target.** `move_to_point` doesn't turn any more inside 0.5 in: it stops. Further out, it turns until driving straight would take it well inside, then drives there, forwards or backwards. So it can end facing another way than it came.
 
 `drive`, `follow` and `move_to_pose` end facing the way they should: the way the drive started, the way the path ends, the pose's heading. A miss of up to 0.75 in to the side is left. For a larger one the robot turns to the target, drives there and turns back, four times at most. (One that another robot leans on all the while can't always do both: then it goes for the point alone, and ends in `TIMEOUT`.) That takes 0.1–0.4 s on average, and 0.4–0.8 s after a hard shove.
 
-A robot with its weight or its grippy wheels at one end doesn't turn about its middle, where its pose is: turning to a target close by swings the pose round, or even away from it. The motions measure how far off that point is as the robot turns on the spot, and bring that into line instead, to where the last turn leaves the pose on the target. (`move_to_pose` can still spin out on the way, on a robot whose only grippy wheels are at the front.)
+A robot with its weight or its grippy wheels at one end doesn't turn about its middle, where its pose is: turning to a target close by swings the pose round, or even away from it. The motions measure how far off that point is as the robot turns on the spot, and bring that into line instead, to where the last turn leaves the pose on the target.
 
-`stop_speed_in_s` (2), `stop_yaw_deg_s` (10) and `settle_timeout_s` (0.75), which every motion takes, change what counts as stopped and how long it may go without coming nearer.
+**On the way there,** `move_to_pose` and pure pursuit don't steer the robot's middle but the point of it that goes the way it faces. In a bend the rest of the robot swings about that point, and what's behind it goes the wrong way first. Steered by its middle, a robot that turns about its front wheels never gets to its target: it spins round it. The chassis works the point out from the robot's wheels and balance (`ChassisGeometry.steer_point`). It's by the front wheels where the grip or the weight is in front, and on most robots with four omni wheels; in the hard bends of `move_to_pose`, on most with six too. It's the middle on one with grippy wheels in the middle or at the back.
+
+`stop_speed_in_s` (2), `stop_yaw_deg_s` (10) and `settle_timeout_s` (0.75), which every motion takes, change what counts as stopped and how long it may go without coming nearer (twice as long on its way).
 
 **Each motion is reported to the run.** `vexsim run --headless` prints a row for each, and the app's *Motions* tab lists them as the run goes: the motion with its target as you wrote it, how it ended (your own controller's words are `done`, `timeout` and `cancelled`), how far the robot really was from the target, how far the chassis thought it was, and how fast the robot still moved.
 ```
@@ -143,11 +148,11 @@ $ vexsim run examples/robots/full_omni_6m.yaml --program examples/programs/tour.
       1     0.95    0.95  move_to_point (30, 0)             SETTLED       0.29 in           0.07 in           0.0 in/s, 0°/s
       2     1.48    0.53  turn_to_heading 90°               SETTLED       0.3°              0.5°              0.0 in/s, 0°/s
       3     2.86    1.38  drive 24 in                       SETTLED       0.35 in, 0.2°     0.12 in, 0.0°     0.5 in/s, 0°/s
-      4     5.19    2.33  move_to_pose (0, 40) at 180°      SETTLED       0.20 in, 1.0°     0.22 in, 1.4°     0.5 in/s, 0°/s
+      4     4.79    1.93  move_to_pose (0, 40) at 180°      SETTLED       0.35 in, 0.4°     0.14 in, 0.0°     0.0 in/s, 0°/s
      ...
-      7    13.02    2.86  follow (ramsete) (0, 0)           SETTLED       0.53 in, 2.9°     0.50 in, 2.0°     0.0 in/s, 7°/s
-      8    13.61    0.59  turn_to_heading 0°                SETTLED       1.1°              0.4°              0.0 in/s, 0°/s  (outside its tolerance)
-  autonomous took 13.81 s; when it ended the robot was 63.98 in from the nearest wall (clear of the perimeter)
+      7    12.61    2.86  follow (ramsete) (0, 0)           SETTLED       0.53 in, 2.9°     0.50 in, 2.0°     0.0 in/s, 8°/s
+      8    13.20    0.59  turn_to_heading 0°                SETTLED       1.1°              0.4°              0.0 in/s, 0°/s  (outside its tolerance)
+  autonomous took 13.40 s; when it ended the robot was 63.91 in from the nearest wall (clear of the perimeter)
 ```
 - A `drive(d)` aims for the point that far along the heading it started on, and that heading. `follow` aims for its last waypoint, facing the way the path ends.
 - `chassis.run(my_controller, timeout_ms, name="my motion", target=...)` lists your own controller under that name (its class's, if none), against a `vexsim.runtime.motions.Target` if you give one.
@@ -157,7 +162,7 @@ $ vexsim run examples/robots/full_omni_6m.yaml --program examples/programs/tour.
 These were measured on the example 6-motor full-omni robot, with the tests in `tests/test_control.py`.
 
 - **Turning gets priority over forward speed.** A controller that drives at full speed while still turning makes a full-omni robot slide out of the curve, because it has little sideways grip. Turning first fixed `move_to_point` on targets 90° away; before, the robot spiraled away.
-- **Boomerang runs at 9 V by default.** At 12 V it slides wide on the way in, and came in 5–9 in to the side of the test poses. With a 9 V limit, a 0.6 lead and a 4 in settle radius it comes in within 1.4 in and 2° of all of them, which leaves little to put right.
+- **Boomerang runs at 9 V by default.** At 12 V it slides wide on the way in, and comes in up to 4.4 in to the side of the test poses. With a 9 V limit, a 0.6 lead and a 4 in settle radius it comes in within 0.25 in and 1.5° of all of them, which leaves nothing to put right.
 - **RAMSETE is capped by sideways grip.** RAMSETE assumes wheels never slide sideways. When it falls behind, it speeds up to catch up, and through a turn that exceeds the rollers' grip: the robot slides, falls further behind, and spirals off. Planning trajectories at 40 in/s² of sideways acceleration (about half the roller limit), capping RAMSETE's speed × yaw rate, and splining the waypoints brings the robot from 8–44 in off to 1–4 in off as the trajectory ends, and the motion then drives out the rest. Expect a few inches of cross-track error at sharp waypoints at 70% speed. Slow down, or add waypoints, for tighter tracking.
 - **Turns get a static-friction term.** Turning in place must first overcome roller and rolling friction. That takes about 1.7 V, so a P-only turn stalls about 7° short. With `static_volts` = 1.5, a 90° turn settles in about 0.5 s. `move_to_point` steers with the same 1.5 V: without it the last few degrees stayed, and it arrived about 0.6 in to the side.
 

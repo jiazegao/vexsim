@@ -15,6 +15,12 @@ TURN_IN = 0.07  # in: what a degree left to turn counts for beside an inch left 
 # heading it turns to, most of all one whose grippy wheels are at one end
 MAX_TURN, TURN_GAIN, SPIN_DAMPING = 3.5, 12.0, 0.3  # rad/s, (rad/s)/rad, (rad/s)/(rad/s)
 TRIES = 4  # how often it turns aside to its target before it goes for the point alone
+# degrees: having turned aside, it turns back this near its heading before it does so again. Until
+# then, where the last turn leaves it hangs on how well it knows the point it turns about
+TURNED_BACK = 30.0
+# A robot is stuck if it's as good as stopped while its wheels are told to go this fast (in/s),
+# or get volts that drive it faster than this (a volt: more than 3 in/s)
+DRIVEN, IN_S_PER_VOLT = 10.0, 3.3
 
 
 @dataclass(kw_only=True)
@@ -25,6 +31,10 @@ class Arrival:
     its own budget within the caller's overall timeout: the time since the robot last
     came nearer to its target, or with a heading to end at (``approach``) had less left to
     drive and to turn.
+
+    On its way, what's nearer is hard to say: a path may lead away from its end first. There a
+    robot is stuck, at a wall or against another robot, once it has been as good as stopped for
+    twice as long: a robot that only got in its way is mostly gone by then.
 
     It also measures how far ahead of the point the robot turns about its pose is, which
     turning on the spot shows: that point has to line up with the target, not the pose.
@@ -38,6 +48,8 @@ class Arrival:
 
     def __post_init__(self) -> None:
         self._samples: deque[tuple[float, float, float]] = deque()
+        self._place: tuple[Pose, float] | None = None  # where it is, and since when
+        self._pace = 0.0  # how fast its wheels were last told to go (in/s)
         self._elapsed = self._travel = self._rotation = 0.0
         self._last: Pose | None = None
         self._since: float | None = None
@@ -47,7 +59,11 @@ class Arrival:
         self._nearest = math.inf  # how near it has come since it was last carried off
         self._off, self._carried = False, 0  # whether it's being carried off now, and how often
         self.ahead = 0.0  # in
-        self.spin = self.speed = 0.0  # rad/s and in/s, over the last 30 ms or so
+        # It turns about a point among its wheels: where that looks further off, it slides
+        wheels = [abs(at) for at, _ in getattr(getattr(self, "geometry", None), "grip", ())]
+        self._reach = max(wheels) + 1 if wheels else 8.0
+        # rad/s, in/s, and in/s along its heading, over the last 30 ms or so
+        self.spin = self.speed = self.forward = 0.0
         # Ending at a heading (``approach``)
         self._goal = (0.0, 0.0, 0.0)
         self._before: Pose | None = None
@@ -99,10 +115,12 @@ class Arrival:
             )
         self._quiet = quiet
         self._arriving = self._arriving or ready
+        if self._arriving and self._since is None:
+            self._since, self._place = t, None
+        stuck = self._stuck(pose, t, error)
         if not self._arriving:  # tracking
-            return False
-        if self._since is None:
-            self._since = t
+            self.result = "TIMEOUT" if stuck else None
+            return self.done()
         left = error if self._left is None else self._left
         if left < self._nearest - 0.05:  # on its way in
             self._nearest, self._since, self._off = left, t, False
@@ -126,24 +144,50 @@ class Arrival:
             self._large is not None and t - self._large >= max(hold_s, 0.2) - 1e-10
         ):
             self.result = "SETTLED"
-        elif self._large is None and t - self._since >= self.settle_timeout_s - 1e-10:
+        elif self._large is None and (stuck or t - self._since >= self.settle_timeout_s - 1e-10):
             self.result = "TIMEOUT"
         return self.done()
 
+    def _stuck(self, pose: Pose, t: float, error: float) -> bool:
+        """Whether the robot has got nowhere for twice ``settle_timeout_s``, away from its
+        target: no further than at the speeds that count as stopped (it creeps along a wall), or
+        less where it's told to go slowly. One that isn't told to go anywhere isn't stuck."""
+        window = 2 * self.settle_timeout_s
+        far = window * min(1.0, self._pace / DRIVEN)
+        if (
+            self._place is None
+            or not self._pace
+            or math.hypot(pose.x - self._place[0].x, pose.y - self._place[0].y)
+            > self.stop_speed_in_s * far
+            or abs(wrap_degrees(pose.heading - self._place[0].heading)) > self.stop_yaw_deg_s * far
+        ):
+            self._place = pose, t
+        there = self._arriving and error <= self.stop_speed_in_s * window
+        return not there and t - self._place[1] >= window - 1e-10
+
+    def told(self, command: DriveCommand) -> DriveCommand:
+        """``command``, which a motion gives its robot: what it's told tells whether it's stuck."""
+        most = max(abs(command.left), abs(command.right))
+        self._pace = most if command.mode == "velocity" else IN_S_PER_VOLT * most
+        return command
+
     def _measure_ahead(self, dx: float, dy: float, turned: float, dt: float) -> None:
         """Turning on the spot, how far the pose goes sideways for each radian: over the last
-        tenth of a second, the fastest turning counting most."""
+        tenth of a second, the fastest turning counting most. A robot that's shoved aside as it
+        turns isn't turning on the spot."""
         facing = math.radians(self._last.heading + turned / 2)
         forward = dx * math.cos(facing) + dy * math.sin(facing)
         sideways = dy * math.cos(facing) - dx * math.sin(facing)
         weight = 1 - math.exp(-dt / 0.03)
         self.spin += weight * (math.radians(turned) / dt - self.spin)
         self.speed += weight * (math.hypot(dx, dy) / dt - self.speed)
-        if abs(turned) > 60 * dt and abs(forward) < 4 * dt:  # (deg/s, in/s)
-            angle, keep = math.radians(turned), math.exp(-dt / 0.1)
+        self.forward += weight * (forward / dt - self.forward)
+        angle, keep = math.radians(turned), math.exp(-dt / 0.1)
+        slides = abs(sideways) > self._reach * abs(angle)
+        if abs(turned) > 60 * dt and abs(forward) < 4 * dt and not slides:  # (deg/s, in/s)
             self._swing = keep * self._swing + sideways * angle
             self._turning = keep * self._turning + angle * angle
-            self.ahead = max(-8.0, min(8.0, self._swing / self._turning))
+            self.ahead = self._swing / self._turning
 
     def approach(
         self,
@@ -176,7 +220,7 @@ class Arrival:
             return aim(pose, x, y, tolerance, self.ahead)
         if was and (away < 0.6 * tolerance or (away <= tolerance and self._quiet)):
             self._aside = False
-        elif not was and self._tries < TRIES:
+        elif not was and self._tries < TRIES and (not self._tries or abs(last) < TURNED_BACK):
             end = math.radians(heading)
             beside = abs(dy * math.cos(end) - dx * math.sin(end))
             self._aside = beside > min(1.5 * tolerance, 0.8 * enough)
@@ -201,7 +245,8 @@ class Arrival:
             return along, (first if away > tolerance else 0.0)
         if away <= 0.3 * tolerance:
             along = 0.0
-        return along, (last if abs(last) > heading_tolerance / 2 else 0.0)
+        # (Half a degree is left, but not while it still drives: it can turn that on the way)
+        return along, (last if along or abs(last) > heading_tolerance / 6 else 0.0)
 
     def _to_go(self, pose: Pose) -> tuple[float, float, float, float]:
         """The way the point the robot turns about has yet to go (in), to where the last turn

@@ -251,11 +251,11 @@ steps:
 
 | localizer / controller | success (≤ 2 in, 3°) | final error mean / p95 | completion time mean / p95 | localization error mean |
 |---|---|---|---|---|
-| tracking wheels + IMU / Python boomerang | **95%** | **0.93 / 1.90 in** | 2.88 / 3.56 s | 0.91 in |
+| tracking wheels + IMU / Python boomerang | **96%** | **0.94 / 1.92 in** | 2.34 / 3.06 s | 0.90 in |
 | robot code / LemLib moveToPose | 86% | 1.28 / 2.28 in | 4.16 / 4.72 s | 0.90 in |
 
-- Neither ever timed out, and LemLib took 1.28 s longer on average. LemLib's boomerang ends where it came in. The Python one turns aside, drives and turns back if that's over 0.75 in to the side. Before it did, it waited out the 6 s limit in 28 of these trials.
-- Mean localization error differed by only 0.01 in.
+- Neither ever timed out, and LemLib took 1.82 s longer on average. LemLib's boomerang ends where it came in. The Python one turns aside, drives and turns back if that's over 0.75 in to the side. It had to in 22 of these trials. It steers the point of the robot that goes the way it faces in a bend ([how](programming.md#how-a-motion-ends)): steered by its middle, it had to in 70, and took 2.88 s.
+- They localized equally well.
 
 ## Metrics
 | Column | Meaning |

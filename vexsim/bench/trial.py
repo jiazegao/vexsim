@@ -114,7 +114,7 @@ def make_controller(
     if kind == "move_to_point":
         return MoveToPoint(task.x, task.y, forwards=task.forwards, **opts)
     if kind == "boomerang":
-        return Boomerang(task.x, task.y, task.heading, **opts)
+        return Boomerang(task.x, task.y, task.heading, geometry=geometry, **opts)
     if kind == "turn_pid":
         return TurnToHeading(task.heading, **opts)
     if kind in ("profiled_trapezoid", "profiled_scurve"):

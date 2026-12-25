@@ -150,7 +150,7 @@ class Chassis:
     def move_to_pose(
         self, x: float, y: float, heading: float, timeout_ms: float = 5000, **kw
     ) -> Iterator[None]:
-        move = Boomerang(x, y, heading, **kw)
+        move = Boomerang(x, y, heading, geometry=self.geometry, **kw)
         aim = Target(
             x, y, _theta(heading), tolerance_in=_tolerance(move),
             shown=f"({x:g}, {y:g}) at {heading:g}°",
