@@ -2296,6 +2296,11 @@ button.pagetab,
   min-width: 0;
 }
 
+.design-path {
+  min-width: 0;
+  overflow-wrap: anywhere; /* (a file's path has nowhere else to break) */
+}
+
 .design-unit {
   font-size: 12px;
 }

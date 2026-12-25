@@ -1,6 +1,7 @@
 import type { Page } from "@playwright/test";
 import { expect, test } from "@playwright/test";
 import { TOKEN } from "../playwright.config";
+import { FBLIB_STAND_IN, removeFolder, writeWorkspaceFile } from "./fixtures";
 
 // Phase 15.2: the Simulate page is built around the field, so the field gets the window: on a
 // laptop's short one the run bar folds to a line and the bottom panel to its tabs, and in a
@@ -222,6 +223,26 @@ test.describe("in a narrow window (1024 x 700)", () => {
         expect((await box(page, "shown-run")).width).toBeGreaterThan(40);
         await expect.poll(async () => (await spill(page))[0]).toBe(0);
       }
+    }
+  });
+
+  test("a routine's function and its file are whole in the maker's panel, with wide letters too", async ({ page }) => {
+    const project = "examples/pros_projects/e2e_a_team_of_a_longer_name"; // made, then deleted
+    for (const [file, text] of Object.entries(FBLIB_STAND_IN)) writeWorkspaceFile(`${project}/${file}`, text);
+    try {
+      await page.goto(`/?token=${TOKEN}`);
+      const item = `${project}/src/robot/autons.cpp#routine=Right side`;
+      await page.getByTestId("sidebar-toggle").click();
+      await page.getByTestId(`item-${item}`).click({ button: "right" });
+      await page.getByTestId(`edit-${item}`).click();
+      const panel = page.getByTestId("route-panel");
+      await expect(panel).toContainText(`robot::rightSide() in ${project}/src/robot/autons.cpp`);
+      for (const spacing of ["normal", "0.06em"]) {
+        await page.addStyleTag({ content: `* { letter-spacing: ${spacing} !important; }` });
+        await expect.poll(() => panel.evaluate((box) => box.scrollWidth - box.clientWidth), { message: `letters ${spacing}` }).toBe(0);
+      }
+    } finally {
+      removeFolder(project);
     }
   });
 

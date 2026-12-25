@@ -1843,7 +1843,7 @@ function RoutineHead(props: {
         />
       </Row>
       <Row label="Function">
-        <span className="small" data-testid="routine-function">
+        <span className="small design-path" data-testid="routine-function">
           <code>{route.routine}()</code> in {props.file}
         </span>
       </Row>
@@ -1868,9 +1868,8 @@ function RoutineHead(props: {
         </p>
       )}
       <Row label="Run with">
-        <span className="small muted" title="A routine names no robot or field of its own: the run bar's are drawn and simulated">
-          {props.check.robot_path ?? "no robot: pick one in the run bar"}
-          {props.check.field_path ? `, on ${props.check.field_path}` : ", on an empty field"}
+        <span className="small muted design-path" title="A routine names no robot or field of its own: the run bar's are drawn and simulated">
+          {`${props.check.robot_path ?? "no robot (pick one in the run bar)"} on ${props.check.field_path ?? "an empty field"}`}
         </span>
       </Row>
     </section>
