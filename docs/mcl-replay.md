@@ -70,7 +70,7 @@ $exe = python examples/scripts/mcl_inputs.py "$work/program"
 python examples/scripts/mcl_field_logs.py $logs "$work/real.csv"
 python examples/scripts/mcl_sensors.py $logs $robot $field $work
 python examples/scripts/paired_mcl.py $logs $robot $field $exe "$work/paired.csv" --pairs 256 --workers 4
-python examples/scripts/mcl_motion.py $logs $robot $field $work --grid
+python examples/scripts/mcl_motion.py $logs $robot $field $work --grid --fit
 python examples/scripts/brain_factor.py $logs/mcl_log1001.1239e $logs/mcl_log1018.1239e
 ```
 
@@ -89,7 +89,7 @@ The historical files and today's program differ from the robot, field and code t
 | Match loaders, on 11/29 only | read | unread | of the readings straight at one that fit it or the wall behind, three in four are the wall's (three in five on the logs it was checked on); on 11/30 most are the loader's |
 | Readings of nothing on any map (`occlusion`), front, back, left, right, back left, back right | 0.12, 0.06, 0.40, 0.05, 0.12, 0.15 | 0, 0.10, 0.27, 0.13, 0, 0 | each sensor's short readings, once the field is right |
 | Sensors' scale and offset | a fit each | 1.0235 and none | opposite sensors read 143.7 in across a 140.4 in map. A field that much wider would do as well |
-| Body and wheels | six wheels, 9 kg, a rectangle | the CAD robot's: four, 6.2 kg, a V at the back | [below](#how-far-the-robot-slides) |
+| Body and wheels | six wheels, 9 kg, a rectangle | the CAD robot's: 6.2 kg, a V at the back, and six wheels, the middle ones level with the others (assumed) | [below](#how-far-the-robot-slides) |
 | Rollers' sideways friction | 0.5 | 0.45 | [below](#how-far-the-robot-slides) |
 
 The program is a copy of the six-bar's with three changes, which `mcl_inputs.py` makes and builds. The original has none of them.
@@ -122,8 +122,9 @@ Nothing on the robot measures a sideways slide, so `mcl_motion.py` infers it. It
 The simulated robot then makes the same swings. Its drive closes the loop on the logged wheel travel and heading, both of which are measured. So its slide depends on its wheels and their friction, and not on a guess about where the robot went. (The first version of this script followed the logged estimate, slide and all.)
 
 - `opening.csv` has the routines' opening: left and right drive commands of −15 and −127 for a second. `deg`, `back_in`, `x_in` and `y_in` are the turn, the wheel's travel, and the slide in the field's frame at 250, 500, 750 and 1,000 ms, on a clock that has every robot turned 20° at 300 ms. The logs' rows are the medians of each generation, read three ways: with the field as mapped, 143.7 in wide, or with the sensors reading 3% long and the wheel rolling 3% short. The simulated rows compare robots and bases. `solid_bases()` gives the bases the game's shape.
-- `swings.csv` has every other hard swing in the 38 logs. `fast` ones back up at over 45 in/s and turn 35° or more. `tight` ones have 2.2 m/s² or more toward the inside of the turn. `left_in` is the slide to the left of the heading halfway. The columns give it by the walls under the same three readings and with the IMU 1° off, and for the simulated robot at several frictions. `wheel_error_in` and `heading_error_deg` say how closely the simulated drive followed.
-- `grid.csv` (`--grid`) repeats the opening over the robot's mass, the rollers' friction and the drive's voltage.
+- `swings.csv` has every other hard swing in the 38 logs. `fast` ones back up at over 45 in/s and turn 35° or more. `tight` ones have 2.2 m/s² or more toward the inside of the turn. `left_in` is the slide to the left of the heading halfway. The columns give it by the walls under the same three readings and with the IMU 1° off, and for the simulated robot at several frictions, with less weight on its middle wheels, and without them. `outward` is the way a robot with hardly any grip slides: 1 for left, −1 for right. `wheel_error_in` and `heading_error_deg` say how closely the simulated drive followed.
+- `grid.csv` (`--grid`) repeats the opening over the middle wheels' height (which sets how much of the weight they carry), the robot's mass, the rollers' friction and the drive's voltage.
+- `fit.csv` (`--fit`) scores the opening and the swings together over the first three. `opening_misfit` is the mean square of the opening's twelve numbers' errors, each over what a good fit may be off by (`OFF_BY`), counted as four, as they hang together. `swings_misfit` is the squared errors of the two kinds' mean slides, over how well the logs' are known. `misfit` is their sum, by whichever of the three readings of the logs suits the robot best (`logs_read`).
 
 ### How much slower the Brain is
 
@@ -139,41 +140,63 @@ The simulated robot then makes the same swings. Its drive closes the loop on the
 | Left (7) | 2.59, 2.67, 2.47 | 29.5%, 26.8%, 22.3% |
 | Others (22, the ranges' source among them) | 3.21, 4.08, 3.12 | 36.0%, 38.1%, 30.4% |
 
-Then 256 pairs a group, with the occlusion episodes on:
+Then 256 pairs a group, with the occlusion episodes on (run again on 2026-12-25 with six wheels, which hardly change them):
 
 | Group | Sensors used per update: logs, before, now | Off the map from the estimate | From the truth: before, now |
 |---|---|---|---|
-| Mixed | 3.39, 4.20, 3.21 | 27.6%, 37.6%, 21.5% | 45.0%, 29.0% |
-| Left | 2.60, 2.60, 2.50 | 29.5%, 26.7%, 23.3% | 34.9%, 28.6% |
+| Mixed | 3.39, 4.20, 3.22 | 27.6%, 37.6%, 21.0% | 45.0%, 29.0% |
+| Left | 2.60, 2.60, 2.53 | 29.5%, 26.7%, 21.4% | 34.9%, 29.4% |
 
 - The model used more sensors on the mixed routes because its field showed them more. A sensor that looks past the middle of the field met a pin or a goal at 40 to 90 in, where the real one reads nothing. The exclusion lines hide most of that on the left routes, so those had agreed by luck.
-- Logs 110 and 119 have most of the off-map share still missing on the mixed routes: 47% and 33% against the model's 20% and 17%. Both are mostly parked, with few readings counted and something unmapped in view, a carried pin in log 110. The other six have 23.5% against 22.4%.
+- Logs 110 and 119 have most of the off-map share still missing on the mixed routes: 47% and 33% against the model's 21% and 18%. Both are mostly parked, with few readings counted and something unmapped in view, a carried pin in log 110. The other six have 23.5% against 21.5%.
 - With the review's occlusion shares and all else as now, but for the sensors' gain and the CAD's drive, the totals come closer: 3.33 and 27.2% on the mixed routes, 2.57 and 30.6% on the left (32 and 28 runs). That is by chance. The front, left and both back corner sensors then read short 4 to 8 points too often, which makes up for the long readings the model lacks. With the shares fitted sensor by sensor, each is within 5 points of the mixed logs, and 2 on average.
 - What else is missing are readings longer than the map's. They come with the real estimate's own errors, above all after the opening's slide, and the simulated estimate doesn't make those.
 
-The robot's slides fit one set of values: the CAD's four wheels and 6.2 kg, rollers at 0.45, and a solid alliance base that the V at the back takes in.
+**2026-12-25.** The slides again, with six wheels. The robot's file had four until then, from a CAD that lacks the middle pair, and one set of values fitted the opening and the swings: four wheels, 6.2 kg, rollers at 0.45, and a solid alliance base that the V at the back takes in. The robot has a middle pair. With it, level with the others, nothing fits as well at that weight.
 
 | The opening, at 0.25, 0.5, 0.75 and 1 s | Turned (degrees) | Backed by the wheel (in) | Slid along x (in) |
 |---|---|---|---|
 | Logs of 11/29 (25) | 14, 50, 91, 123 | 3.6, 10.8, 16.6, 17.0 | 0, −0.8, −3.1, −4.7 |
 | Logs of 11/30 (8) | 14, 51, 93, 118 | 3.6, 10.6, 16.7, 16.8 | 0, −0.6, −3.1, −4.2 |
 | Logs of 12/3 (2) | 14, 51, 97, 121 | 3.5, 10.4, 17.1, 17.2 | 0, −0.9, −3.8, −4.7 |
-| As logged, the game's base | 13, 52, 107, 118 | 3.4, 12.0, 17.3, 17.2 | 0.1, −0.7, −4.7, −5.5 |
-| As logged, driving over the base | 13, 52, 105, 165 | 3.4, 12.0, 20.4, 27.9 | 0.1, −0.7, −4.9, −8.3 |
-| As logged, the game's base, rollers at 0.15 | 11, 69, 117, 149 | 1.6, 9.0, 13.8, 13.4 | 0, −2.2, −10.6, −13.9 |
+| As logged: six wheels, rollers at 0.45, the game's base | 12, 59, 94, 94 | 2.3, 10.5, 15.6, 15.6 | 0, −0.6, −3.8, −3.8 |
+| ...driving over the base | 12, 59, 114, 175 | 2.3, 10.5, 18.9, 26.5 | 0, −0.6, −4.6, −7.3 |
+| ...rollers at 0.15 | 11, 71, 113, 126 | 1.4, 8.8, 13.2, 12.8 | 0, −2.0, −9.6, −11.3 |
+| ...rollers at 0.6 | 13, 53, 93, 94 | 3.1, 11.6, 16.5, 16.5 | 0, −0.3, −1.9, −1.9 |
+| ...9 kg, rollers at 0.4 | 14, 51, 95, 101 | 3.1, 10.6, 16.5, 16.3 | 0, −0.4, −3.0, −3.3 |
+| ...the middle wheels 0.01 in higher | 13, 57, 100, 101 | 2.7, 11.0, 16.3, 16.3 | 0, −0.8, −3.8, −3.8 |
+| ...four wheels | 13, 52, 107, 118 | 3.4, 12.0, 17.3, 17.2 | 0.1, −0.7, −4.7, −5.5 |
 | Historical, over the base | 14, 48, 87, 128 | 3.9, 11.6, 20.2, 28.5 | 0, −0.1, −1.2, −3.6 |
 | Historical, solid 5 in base | 14, 48, 91, 92 | 3.9, 11.6, 15.4, 15.4 | 0, −0.1, −1.0, −1.0 |
 
 | Mean slide outward (in) | 10 fast swings | 18 tight ones |
 |---|---|---|
-| Logs, field as mapped, wide, sensors long | 3.7, 3.0, 3.0 (± 0.9) | 1.6, 1.6, 1.5 (± 0.8) |
+| Logs, field as mapped, wide, sensors long | 3.7, 3.0, 3.0 (± 0.9) | 1.6, 1.7, 1.6 (± 0.8) |
 | Historical | 0.9 | 0.6 |
-| As logged | 3.4 | 2.4 |
-| Rollers at 0.6, 0.3, 0.2, 0.1 | 3.3, 3.6, 3.9, 6.2 | 1.9, 3.4, 5.0, 7.9 |
+| As logged | 1.6 | 0.6 |
+| Rollers at 0.6, 0.3, 0.2, 0.1 | 1.1, 2.3, 2.9, 5.1 | 0.2, 1.6, 3.1, 6.7 |
+| The middle wheels 0.01 in higher | 2.4 | 1.3 |
+| Four wheels | 3.4 | 2.3 |
 
-- A turning robot's front and back wheels slide opposite ways, so their friction cancels until the whole robot slides as fast as they do. Four wheels without a middle pair slide some 5 in through log 128's swing at any friction from 0.2 to 0.6. The historical file's middle pair, which the robot doesn't have, is what held it to 2.
-- The opening gives friction × mass best: 0.40 to 0.50 at 6.2 kg, 0.35 at 8, 0.30 at 9. The tight swings, where mass doesn't matter, rule out 0.2 and less, and fit 0.45 to 0.6 best. Neither tells the mass on its own.
-- Log 128's slide is 8.2 in along x with a wider field or longer-reading sensors, not 10. The model's is 5.2. In the logs one swing differs from the next by 2 to 3 in, so log 128, chosen for the size of its slide, is within what they do.
-- The simulated opening turns 107° by 0.75 s where the logs' turn 91–97°. At 85% of the voltage and 0.40 it's 94°, and everything else fits as well or better. But the logs' fastest stretches, 66–71 in/s, need the full voltage. Motor voltages in a log would tell.
+How well both fit together, the friction fitted for each robot (`misfit` in `fit.csv`: 0 would be the logs themselves):
+
+| The middle wheels carry | Weight | Rollers | Misfit |
+|---|---|---|---|
+| a third (level with the others) | 6.2 kg | 0.45 | 11.1 |
+| | 7, 8, 9 kg | 0.45, 0.40, 0.40 | 9.7, 7.4, 5.6 |
+| 22% (0.01 in higher) | 6.2 kg | 0.45 | 5.2 |
+| | 7, 8, 9 kg | 0.45, 0.40, 0.35 | 4.5, 3.6, 3.4 |
+| 11% (0.02 in higher) | 6.2 kg | 0.45 | 4.8 |
+| nothing (four wheels) | 6.2 kg | 0.40 | 6.0 |
+
+- **The base still does.** The robot backs about 16 in and stops, as in the logs. Over the base it goes on to 26. But the simulated one meets the goal at 94° and stays there, where the real one turns on to 118–123°.
+- **One friction no longer does.** At 6.2 kg the opening alone gives 0.45 to 0.6, and the swings alone 0.25 to 0.35. 0.45 is still the best for both, so the replays keep it, but the simulated swings are then half as wide as the logs' or less.
+- **Nor does the weight.** With four wheels 6.2 kg fitted best. With six, the heavier the better, up to the 9 kg tried.
+- **What would fit as well as four wheels did, or better,** is a robot whose middle wheels carry less than their third, or one of about 9 kg. The logs can't tell which. The rollers come to 0.35 to 0.55 over all of those (every friction within 2 of a robot's best misfit), less the heavier it is. A hundredth of an inch is enough to take a third of the load off the middle wheels, so a frame that bows, or worn rollers, could be all of it. A scale under each wheel would tell.
+- **A low grip is ruled out,** whatever the wheels carry: at 0.2, vexsim's default, the opening slides 9.5 in by 1 s, twice as far as the logs'.
+- Nothing else tried closes the gap as well, the friction fitted again each time: the balance point from 1.5 in further back to 0.75 ahead, the yaw inertia 25% less to 50% more, the middle wheels 1.5 in ahead or behind, the wheels' forward grip and rolling resistance, how fast the rollers slide before they grip less, the height it balances at, the goal's place by an inch, or 85% of the voltage. The best of them, half as much inertia again, comes to 7.4.
+- Why the middle pair matters: a turning robot's front and back wheels slide opposite ways, so their friction cancels until the whole robot slides as fast as they do. Four wheels slide some 5 in through log 128's swing at any friction from 0.2 to 0.6. The middle wheels resist from the start, by the weight they carry: with them level it's 4.5 in at 0.2 and 2 in at 0.6.
+- Log 128's slide is 8.2 in along x with a wider field or longer-reading sensors, not 10. The model's is 3.2 (4.0 with the middle wheels 0.01 in higher, 5.2 with four wheels). In the logs one swing differs from the next by 2 to 3 in, and log 128 was chosen for the size of its slide, but 5 in short is more than that explains.
+- At half a second the simulated opening has turned 59° where the logs' has 50–51°. At 85% of the voltage it's 53°. But the logs' fastest stretches, 66–71 in/s, need the full voltage. Motor voltages in a log would tell.
 
 An IMU 1° out moves a swing's slide by about an inch. So does the field's width. The opening's comes to 7 in, not 4 to 5, if the left sensor is left out: it looks at the wall 35° off square there, where the side sensors often read short. A robot test for this is a scale that pulls the robot sideways over the tiles: 0.45 is 27 N (6 lbf) at 6.2 kg. Weigh the robot as well.
