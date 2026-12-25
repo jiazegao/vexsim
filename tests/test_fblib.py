@@ -6,14 +6,18 @@ elsewhere."""
 
 from __future__ import annotations
 
+import json
 import math
 import os
 import shutil
 import statistics
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 
+from tests.conftest import ROOT
 from vexsim.algorithms.control.trajectory import path_poses
 from vexsim.algorithms.localization.base import Pose
 from vexsim.app.cppread import read_routine
@@ -163,9 +167,9 @@ def test_it_says_which_settings_it_reads(left):
     rows = left.settings.rows()
     said = {row["name"]: row for row in rows}
     assert len(said) >= 40
-    # the form starts with the routine, then the gains, the exits and localization
+    # the form starts with the routine, then the gains, the exits, the robot and localization
     assert list(dict.fromkeys(row["group"] for row in rows)) == [
-        "Routine", "Lateral PID", "Angular PID", "Exits", "MCL",
+        "Routine", "Lateral PID", "Angular PID", "Exits", "Bends and the drive", "MCL",
     ]  # fmt: skip
     auton = said["FBLIB_AUTON"]  # a list of the routines the selector has registered
     assert auton["kind"] == "choice" and auton["choices"][:2] == [LEFT, RIGHT]
@@ -651,7 +655,6 @@ def test_the_routine_commands_show_fblibs_plan(in_cache, capsys, sample, monkeyp
         args = ["run", "sim/robot.yaml", "--program", ".", "--field", "sim/field.yaml"]
         args += ["--routine", SAMPLE, "--start", "57,6.75,0", "--headless", "--motions", str(out)]
         assert main(args) == 0
-    import json
 
     rows = json.loads(out.read_text())["motions"]
     assert [row["name"] for row in rows] == [
@@ -723,32 +726,39 @@ STRUCTS = {
     "MoveDistanceParams": [
         ("forwards", "bool", True), ("maxSpeed", "float", 127.0), ("minSpeed", "float", 0.0),
         ("targetTolerance", "float", 1.0), ("earlyExitRange", "float", 0.0),
+        ("slew", "float", 0.0),
     ],
     "MoveToPointParams": [
         ("forwards", "bool", True), ("maxSpeed", "float", 127.0), ("minSpeed", "float", 0.0),
         ("targetTolerance", "float", 1.0), ("earlyExitRange", "float", 0.0),
-        ("lead", "float", 0.0),
+        ("lead", "float", 0.0), ("maxLateralAccel", "float", 0.0), ("slew", "float", 0.0),
     ],
     "TurntoHeadingParams": [
         ("direction", "TurnDirection", "SHORTEST"), ("maxSpeed", "float", 127.0),
         ("minSpeed", "float", 0.0), ("targetTolerance", "float", 2.0),
+        ("earlyExitRange", "float", 0.0),
     ],
     "TurnToPointParams": [
         ("direction", "TurnDirection", "SHORTEST"), ("maxSpeed", "float", 127.0),
         ("minSpeed", "float", 0.0), ("targetTolerance", "float", 2.0), ("offset", "float", 0.0),
+        ("earlyExitRange", "float", 0.0),
     ],
     "SwingParams": [
         ("direction", "TurnDirection", "SHORTEST"), ("maxSpeed", "float", 127.0),
         ("minSpeed", "float", 0.0), ("targetTolerance", "float", 2.0),
+        ("earlyExitRange", "float", 0.0),
     ],
     "ArcParams": [
         ("forwards", "bool", True), ("maxSpeed", "float", 127.0), ("minSpeed", "float", 0.0),
         ("targetTolerance", "float", 1.0), ("lead", "float", 0.0),
+        ("maxLateralAccel", "float", 0.0), ("headingTolerance", "float", 5.0),
+        ("earlyExitRange", "float", 0.0), ("slew", "float", 0.0),
     ],
     "BoomerangParams": [
         ("forwards", "bool", True), ("maxSpeed", "float", 127.0), ("minSpeed", "float", 0.0),
         ("targetTolerance", "float", 1.0), ("headingTolerance", "float", 2.0),
-        ("lead", "float", 0.5), ("leadDecay", "float", 0.0),
+        ("lead", "float", 0.5), ("leadDecay", "float", 0.0), ("maxLateralAccel", "float", 0.0),
+        ("earlyExitRange", "float", 0.0), ("slew", "float", 0.0),
     ],
     "RAMSETEParams": [
         ("bBar", "float", 2.0), ("b", "float", 0.0), ("zeta", "float", 0.7),
@@ -756,9 +766,30 @@ STRUCTS = {
         ("targetTolerance", "float", 1.0), ("headingTolerance", "float", 2.0),
         ("lookaheadDist", "float", 2.0), ("useVelocityProfile", "bool", True),
         ("maxAccel", "float", 100.0), ("settlePush", "float", 100.0),
-        ("approachDist", "float", 12.0),
+        ("approachDist", "float", 12.0), ("maxLateralAccel", "float", 0.0),
+        ("forwards", "bool", True), ("earlyExitRange", "float", 0.0),
     ],
-    "PathParams": [("endHeading", "float", None), ("spacing", "float", 0.5)],
+    "PathParams": [
+        ("endHeading", "float", None), ("spacing", "float", 0.5), ("smooth", "bool", False),
+    ],
+    "PlanParams": [
+        ("forwards", "bool", True), ("maxVelocity", "float", 0.0), ("maxAccel", "float", 0.0),
+        ("maxLateralAccel", "float", 0.0), ("startVelocity", "float", None),
+        ("endVelocity", "float", 0.0), ("maxVolts", "float", 10.5), ("maxJerk", "float", 0.0),
+        ("targetTolerance", "float", 1.0), ("headingTolerance", "float", 3.0),
+        ("earlyExitRange", "float", 0.0), ("settle", "bool", True), ("timeScaling", "bool", True),
+        ("ltv", "bool", True), ("bBar", "float", None), ("zeta", "float", None),
+    ],
+    "SettleParams": [
+        ("targetTolerance", "float", 0.5), ("heading", "float", None),
+        ("headingTolerance", "float", 3.0),
+    ],
+    "PurePursuitParams": [
+        ("forwards", "bool", True), ("lookahead", "float", 12.0), ("maxSpeed", "float", 127.0),
+        ("minSpeed", "float", 0.0), ("maxAccel", "float", 100.0),
+        ("maxLateralAccel", "float", 0.0), ("targetTolerance", "float", 1.0),
+        ("headingTolerance", "float", 2.0), ("earlyExitRange", "float", 0.0),
+    ],
 }  # fmt: skip
 AUTONS = "src/robot/autons.cpp"
 
@@ -769,19 +800,25 @@ def test_its_api_is_read_from_its_own_headers():
     api = read_api(FBLIB)
     assert list(api.methods) == [
         "moveDistance", "moveToPoint", "turnToHeading", "turnToPoint", "moveArc",
-        "moveBoomerang", "moveRAMSETE", "moveThrough", "swingToHeading", "runMotion",
-        "backOffFromWall",
+        "moveBoomerang", "moveRAMSETE", "moveThrough", "swingToHeading", "swingToPoint",
+        "movePurePursuit", "movePlanned", "movePlannedArc", "movePlannedDistance", "settleAt",
+        "runMotion", "backOffFromWall",
     ]  # fmt: skip
     assert api.methods["runMotion"].code_only  # (a std::unique_ptr: only code can give one)
     shapes = {name: m.shape for name, m in api.methods.items()}
-    assert shapes["moveToPoint"] == "point" and shapes["moveThrough"] == "path"
+    assert shapes["moveToPoint"] == shapes["swingToPoint"] == shapes["settleAt"] == "point"
+    assert {shapes[f"move{name}"] for name in ("Through", "PurePursuit", "Planned")} == {"path"}
     assert shapes["moveRAMSETE"] == "poses" and shapes["moveArc"] == "arc_to"
+    assert shapes["movePlannedArc"] == "arc" and shapes["movePlannedDistance"] == "distance"
+    assert api.methods["settleAt"].motion_kind == "settle"
+    assert api.methods["swingToPoint"].motion_kind == "swing"
     for name, fields in STRUCTS.items():
         assert [(f.name, f.type, f.default) for f in api.structs[name].fields] == fields, name
     hidden = {(s.name, f.name) for s in api.structs.values() for f in s.fields if f.hidden}
     assert hidden == {("MoveToPointParams", "lead"), ("ArcParams", "lead"), ("RAMSETEParams", "b")}
     assert api.pause and api.registration  # wait() and FBLIB_AUTON
-    assert list(api.method_fields("moveThrough"))[-2:] == ["endHeading", "spacing"]
+    assert api.wait_turned and api.drive_model  # waitUntilTurned(), ChassisConfig::driveModel
+    assert list(api.method_fields("moveThrough"))[-3:] == ["endHeading", "spacing", "smooth"]
 
 
 def test_a_field_added_to_its_structs_appears_with_no_change_to_vexsim(tmp_path):
@@ -800,7 +837,186 @@ def test_a_field_added_to_its_structs_appears_with_no_change_to_vexsim(tmp_path)
     assert (
         added and added[0].default == 0.25 and added[0].help == "seconds to hold still at the end"
     )
-    assert [f.name for f in fields][-2:] == ["settle", "offset"]
+    assert [f.name for f in fields][-3:] == ["settle", "offset", "earlyExitRange"]
+
+
+# --- the motions of FBLib's that plan, pursue, settle and swing to a point -----------------------
+
+CURVES = ROOT / "frontend" / "tests" / "fixtures" / "fblib_paths.json"
+
+
+def compiled(folder: Path, sources: list[Path], *options: str) -> Path:
+    """A program of ``sources`` and FBLib's headers, compiled with vexsim's compiler."""
+    from vexsim.bridge.build import SHIM_INCLUDE, _run, find_toolchain
+
+    exe = folder / ("fblib.exe" if sys.platform == "win32" else "fblib")
+    command = [find_toolchain().cxx, "-std=gnu++20", "-O1", *options]
+    command += [f"-I{FBLIB / 'include'}", f"-I{SHIM_INCLUDE}", *map(str, sources)]
+    if sys.platform == "win32":
+        command.append("-static")  # so it needs none of MinGW's DLLs to run
+    built = _run([*command, "-o", str(exe)])
+    assert built.returncode == 0, f"it didn't compile:\n{built.stdout}{built.stderr}"
+    return exe
+
+
+def fblibs_curves(cases: list[dict], folder: Path) -> list[list[tuple[float, ...]]]:
+    """The curve FBLib drives for each of the page's cases (its curveThrough(), asked as its
+    motions along a path ask it): each place's s, x, y, heading and curvature."""
+    harness = ROOT / "tests" / "cpp" / "fblib_paths" / "main.cpp"
+    exe = compiled(folder, [harness, FBLIB / "src" / "FBLib" / "Movement_Control" / "Path.cpp"])
+    lines = []
+    for case in cases:
+        x, y, theta = case["start"]
+        round_ = 0 if case["forwards"] else 180  # (its back leads)
+        end = case["end_heading"]
+        end = "nan" if end is None else repr(math.radians(90 - end + round_))
+        points = " ".join(f"{px} {py}" for px, py in case["points"])
+        way = math.radians(90 - theta + round_)
+        count = len(case["points"])
+        lines.append(f"{x} {y} {way!r} {end} {int(case['smooth'])} {count} {points}")
+    out = subprocess.run([str(exe)], input="\n".join(lines), capture_output=True, text=True)
+    assert out.returncode == 0, out.stderr
+    curves = out.stdout.split(".\n")[:-1]
+    return [[tuple(map(float, row.split())) for row in curve.splitlines()] for curve in curves]
+
+
+def test_its_paths_are_the_ones_the_maker_draws(cache_dir, tmp_path):
+    """The curve FBLib's motions along a path make (its Path.cpp) is the page's drawing of it:
+    forwards and backwards, smooth and not, ending facing a way, and with points that nearly
+    coincide. The fixture has FBLib's own numbers, to which the page's code is held
+    (frontend/tests/route.test.ts), and so is vexsim's Python here."""
+    cases = json.loads(CURVES.read_text(encoding="utf-8"))
+    for case, curve in zip(cases, fblibs_curves(cases, tmp_path), strict=True):
+        assert len(curve) == case["count"], case["name"]
+        for k, *expected in case["curve"]:
+            assert curve[k] == pytest.approx(expected, abs=1e-6), (case["name"], k)
+        x, y, theta = case["start"]
+        turned = 0 if case["forwards"] else 180
+        end = case["end_heading"]
+        poses = path_poses(
+            x, y, math.radians(90 - theta + turned), case["points"],
+            None if end is None else math.radians(90 - end + turned), smooth=case["smooth"],
+        )  # fmt: skip
+        assert poses[-1] == pytest.approx(curve[-1][1:4], abs=1e-6), case["name"]
+        assert len(poses) == (round(curve[-1][0] / 0.5) + 1 if len(curve) > 1 else 1), case["name"]
+
+
+# Each motion from where the one before ends, and where the maker draws that it ends: the numbers
+# frontend/tests/routine.test.ts has for the same steps
+GAINED = [
+    ("chassis.movePlannedArc(18.0f, 90.0f, 3000);", (-30, -30, 90)),
+    ("chassis.movePlannedArc(18.0f, 90.0f, 3000, {.forwards = false});", (-48, -12, 180)),
+    ("chassis.movePlannedDistance(-12.0f, 2000);", (-48, 0, 180)),
+    ("chassis.movePlannedDistance(6.0f, 2000, {.forwards = false});", (-48, 6, 180)),
+    (
+        "chassis.movePlanned({{-30.0f, 12.0f}, {-24.0f, 36.0f}}, 4000, {.forwards = false}, "
+        "{.endHeading = 180.0f, .smooth = true});",
+        (-24, 36, 180),
+    ),
+    ("chassis.settleAt(-24.0f, 35.0f, 1500, {.heading = 180.0f});", (-24, 35, 180)),
+    ("chassis.movePurePursuit({{-12.0f, 12.0f}, {-12.0f, -12.0f}}, 4000);", (-12, -12, 180)),
+    (
+        "chassis.moveThrough({{-6.0f, 12.0f}, {12.0f, 24.0f}}, 4000, {.forwards = false}, "
+        "{.endHeading = 270.0f});",
+        (12, 24, 270),
+    ),
+]
+
+
+def run_lines(name: str, start: tuple[float, float, float], lines: list[str]):
+    """A routine of ``lines``, started at LemLib's ``start``, in the template's auton file as
+    the maker has it before it's saved: read, and run by its name on an empty field."""
+    from vexsim.app.cppedit import new_routine
+    from vexsim.app.routes import run_routine
+
+    text = (FBLIB / AUTONS).read_bytes().decode("utf-8")
+    text = new_routine(FBLIB, AUTONS, text, name, start=start, body=lines).text
+    read = read_routine(FBLIB, name, text, file=AUTONS)
+    field = ROOT / "examples" / "fields" / "v5rc_empty.yaml"
+    ran = run_routine(
+        FBLIB, name, text=text, file=AUTONS, robot=str(FBLIB / "sim" / "robot.yaml"),
+        field=str(field), start=read.route.start_pose(), noise="ideal",
+    )  # fmt: skip
+    assert ran["error"] is None and ran["finished"] and ran["plan"]["error"] is None
+    return read, ran
+
+
+def test_the_motions_it_gained_run_by_name_and_end_where_the_maker_draws_them(in_cache):
+    """A routine of them, its text as the maker has it: each statement a step, FBLib's dry run
+    of it the plan, and each ends where its target's geometry puts it (the maker's drawing
+    until a run brings that plan)."""
+    with in_cache():
+        read, ran = run_lines("Gained", (-48, -48, 0), [line for line, _ in GAINED])
+    assert [step.text for step in read.route.steps] == [line for line, _ in GAINED]
+    assert all(step.motion is not None for step in read.route.steps)
+    for (line, (x, y, theta)), planned, step in zip(
+        GAINED, ran["plan"]["steps"], ran["steps"], strict=True
+    ):
+        assert planned["result"] == "settled", (line, planned)
+        px, py, ptheta = planned["pose"]
+        assert math.hypot(px - x, py - y) < 1.05, (line, planned)
+        assert abs(math.remainder(ptheta - theta, 360)) < 3.05, (line, planned)
+        # and the simulated robot, whose motors aren't ideal, gets there too
+        assert step["result"] in ("settled", "stopped"), (line, step)
+        assert math.hypot(step["pose"][0] - x, step["pose"][1] - y) < 4, (line, step)
+
+
+def test_it_swings_to_a_point_hands_over_early_and_waits_for_a_turn(in_cache):
+    from vexsim.runtime.follow import drive_geometry
+
+    lines = [
+        "chassis.swingToPoint(40.0f, 20.0f, SwingSide::Right, 1500);",
+        "chassis.turnToHeading(180.0f, 1500, {.maxSpeed = 60.0f}, true);",
+        "chassis.waitUntilTurned(45.0f);",
+        "chassis.waitUntilSettled();",
+        "chassis.turnToHeading(0.0f, 1500, {.earlyExitRange = 20.0f});",
+    ]
+    with in_cache():
+        read, ran = run_lines("Turns", (0, 0, 0), lines)
+    kinds = ["swingToPoint", "turnToHeading", "wait_until_turned", "wait_until_done"]
+    assert [step.kind for step in read.route.steps] == [*kinds, "turnToHeading"]
+    swung, turning, waited, done, early = ran["steps"]
+    # it faces the point from where the swing took it, about its right side, which stays: half
+    # the robot's track to the right of where it was (as the maker draws it)
+    x, y, theta = ran["plan"]["steps"][0]["pose"]
+    assert theta == pytest.approx(math.degrees(math.atan2(40 - x, 20 - y)), abs=2.05)
+    half = drive_geometry(load_robot(FBLIB / "sim" / "robot.yaml"))[0] / 2
+    way = math.radians(theta)
+    assert (x, y) == pytest.approx((half * (1 - math.cos(way)), half * math.sin(way)), abs=0.3)
+    assert swung["result"] in ("settled", "stopped", "timeout")
+    # the wait ends 45 degrees into the turn, well before the turn does
+    assert turning["ended_s"] > waited["ended_s"] + 0.2
+    assert 44 < abs(math.remainder(waited["pose"][2] - swung["pose"][2], 360)) < 60
+    assert early["result"] == "early exit"
+    assert abs(math.remainder(early["pose"][2], 360)) < 21
+
+
+def test_the_drive_model_vexsim_gives_it_is_c_plus_plus_it_takes(cache_dir, tmp_path):
+    """What ``vexsim calibrate ROBOT`` prints for its ChassisConfig: in its place among the
+    others, after stallTimeoutMs and before slew, its numbers the model's."""
+    from vexsim.calibration.feedforward import characterize, drive_cpp
+
+    robot = load_robot(FBLIB / "sim" / "robot.yaml")
+    model = characterize(robot)
+    source = tmp_path / "main.cpp"
+    source.write_text(
+        '#include <cstdio>\n#include "FBLib/Chassis.hpp"\n'
+        "const FBLIB::ChassisConfig config = {.stallTimeoutMs = 900.0f, "
+        f"{drive_cpp(robot, model)} .slew = 600.0f}};\n"
+        "int main() {\n    const FBLIB::DriveModel& d = config.driveModel;\n"
+        '    std::printf("%g %g %g %g %g %g %g %g", config.maxLateralAccel, d.kS, d.kV, '
+        "d.kA, d.kT, d.kP, d.maxVelocity, d.maxAccel);\n}\n",
+        encoding="utf-8",
+    )
+    out = subprocess.run([str(compiled(tmp_path, [source]))], capture_output=True, text=True)
+    # (kP is left at 0: FBLib takes four times kV for it, as the model does)
+    assert list(map(float, out.stdout.split())) == pytest.approx(
+        [
+            model.max_lateral_accel, model.kS, model.kV, model.kA, model.kT, 0.0,
+            model.max_velocity, model.max_accel,
+        ]
+    )  # fmt: skip
+    assert model.kP == pytest.approx(4 * model.kV, abs=1e-3)
 
 
 @pytest.mark.parametrize("name", ["left5pinAWP", "right5pinAWP"])
