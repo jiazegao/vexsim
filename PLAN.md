@@ -2480,7 +2480,7 @@ The S-curve on 100 seeds, how long it took and how far from its target it ended 
 
 So 24.1 is met, and 24.5: LTV breaks none of 19.3's rules against RAMSETE. A single block says little of the two, as which is thrown further hangs on where in a bend it comes (from 2.2 s alone LTV is 0.17 s slower), so they're judged over six. Chaining (24.3) saves 0.49 s left alone and 0.28 shoved, where stopping between the halves has become quicker too.
 
-On many paths and robots (`python examples/scripts/exported_motions.py`, and with `--off-centre` seven robots off balance), 208 trials a row, before and now:
+On many paths and robots (`python examples/scripts/exported_motions.py`, and with `--off-centre --seeds 2` seven robots off balance), 208 trials a row, before and now:
 
 | | Settled | Off its target by its own account | Time |
 |---|---|---|---|
@@ -2636,8 +2636,8 @@ The same swing varies by 2 to 3 in from log to log, and log 128's was the larges
 
 | kB, before compression | Before | Now |
 |---|---:|---:|
-| The main file | 506 | 404 |
-| A first visit in all | 553 | 428 |
+| The main file | 506 | 406 |
+| A first visit in all | 553 | 430 |
 
 The maker, the editors, the dialogs and the plots load when they're asked for. While one does, the keyboard stays where it was. One that can't load says so: a page whose file was missing used to leave everything blank.
 
@@ -2648,7 +2648,7 @@ The maker, the editors, the dialogs and the plots load when they're asked for. W
 - **`vexsim mcl-stats --truth`** finds when the log starts from the two logs themselves, to a millisecond, and prints it. It had to be typed, and 10 ms either way moves the readings said to be off the map, judged from where the robot really was, from 23% to 18 or 29%.
 - **The maker's first simulation** on a computer that hasn't built LemLib yet could end with "[WinError 183]": it cancels one as the route changes, and the cancelled one's git was still fetching.
 - **An open file's name** pushed the page past a 1024 px window, *Save* with it.
-- **Saved runs keep up with a rename.** The maker says which of them still start a routine by its old name, and changes them if it's asked to. The team commits that file, so it never does so by itself.
+- **Saved runs and sweeps keep up with a rename.** The maker says which of them still have a routine's old name, and changes them if it's asked to. The team commits those files, so it never does so by itself.
 - **`vexsim calibration hardware`** keeps its fit in the session, so the app opens with it.
 - **`vexsim sweep --cpu off`** goes for the saved runs too, which still did as they were saved. That's what leaving `--cpu` out does now.
 - **A line in the field editor** was picked near its middle only, and is anywhere along it.
@@ -2657,4 +2657,4 @@ The maker, the editors, the dialogs and the plots load when they're asked for. W
 
 **Still open.** No robot's log of the optional calibration tests exists, nor a Brain's timing, so those cards have only been tried on simulated and made-up ones.
 
-**Checked:** pytest 1,736 passed with every endpoint answered, and the 31 `session` tests; Vitest 520; all 217 browser tests, FBLib's included. Five C++ programs, FBLib's and LemLib's among them, run as they did to the last byte of their telemetry. (Numbers of this half alone: change them for the merged ones.)
+**Checked,** sections 35 and 36 together: pytest 1,878 passed with every endpoint answered, and again with both physics steps compared; the 34 `session` tests; Vitest 524; all 219 browser tests, FBLib's included; CI's command-line steps; and with NumPy 2.5 the tests that lean on it. Five C++ programs, FBLib's and LemLib's among them, run as they did to the last byte of their telemetry.
