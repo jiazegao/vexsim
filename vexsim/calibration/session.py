@@ -109,13 +109,28 @@ class Session:
         os.replace(partial, self.file)
         return self.file
 
+    def check_logs(self, test: str | None = None) -> None:
+        """Raises OSError, saying what to do, where the log of a run the fit uses (of one test, if
+        given) is gone."""
+        used = [run.file for run in self.runs if run.use and test in (None, run.test)]
+        gone = [file for file in used if not (self.runs_dir / file).is_file()]
+        if gone:
+            are, them, runs = ("is", "it", "run") if len(gone) == 1 else ("are", "them", "runs")
+            raise FileNotFoundError(
+                f"{', '.join(gone)} {are} gone from the session's runs folder: put {them} back, or "
+                f"leave the {runs} out of the fit (use: false in session.yaml)"
+            )
+
     def logs(self, test: str | None = None, *, used: bool = True) -> list[tuple[Run, RobotLog]]:
         """The session's runs (of one test, if given) and their logs, oldest first; only those
-        the fit uses, unless ``used`` is False."""
+        the fit uses, unless ``used`` is False (then one that's gone is left out). Raises OSError
+        where one the fit uses is gone."""
+        self.check_logs(test)
         out = []
         for run in sorted(self.runs, key=lambda r: (r.started_ms, r.file)):
-            if (test is None or run.test == test) and (run.use or not used):
-                out.append((run, RobotLog.read(self.runs_dir / run.file)))
+            path = self.runs_dir / run.file
+            if test in (None, run.test) and (run.use or (not used and path.is_file())):
+                out.append((run, RobotLog.read(path)))
         return out
 
 

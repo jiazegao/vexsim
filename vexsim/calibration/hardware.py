@@ -628,7 +628,8 @@ def values(config, tests) -> list[Found]:
 
 
 def check_session(config, session) -> None:
-    """Raises ValueError unless the session has runs to fit, of this robot."""
+    """Raises ValueError unless the session has runs to fit, of this robot, and OSError where a
+    log of theirs is gone."""
     if not session.file.is_file() or not session.runs:
         raise ValueError("expected an existing calibration session with collected runs")
     if session.robot and config.name and session.robot != config.name:
@@ -636,6 +637,7 @@ def check_session(config, session) -> None:
             f"the session is {session.robot}'s, and the config is {config.name}'s: "
             "pick the robot's config"
         )
+    session.check_logs()
 
 
 def _text(path: str) -> str:

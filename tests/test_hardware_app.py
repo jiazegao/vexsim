@@ -557,12 +557,29 @@ def test_a_tape_log_left_out_of_the_fit_takes_its_place_with_it(client, workspac
     assert says in capsys.readouterr().out
 
 
-def test_a_tape_log_thats_gone_is_one_place_less(client, workspace):
-    """Every row said its log wasn't there."""
-    session_of(workspace / SESSION, tape_log(1000, 400), tape_log(600, 800))
-    names = [f"vexsim_000{n}_tape.csv" for n in (2, 3)]
-    (workspace / SESSION / "runs" / names[1]).unlink()
-    assert [log["file"] for log in hardware(client, SESSION)["tape_logs"]] == names[:1]
+def test_a_tape_log_thats_gone_is_one_place_less(client, workspace, made):
+    """Every row said its log wasn't there, and the fit that there was "No such file", with the
+    whole path and no way on."""
+    shutil.copytree(made / "parked", workspace / PARKED)
+    (workspace / PARKED / "runs" / "park-03.csv").unlink()
+    state = hardware(client, PARKED)
+    assert len(state["tape_logs"]) == 12
+    why = "park-03.csv is gone from the session's runs folder: put it back, or leave the run out"
+    assert state["refused"] == f"{why} of the fit (use: false in session.yaml)"
+    job = fit(client, PARKED, tape=True)
+    assert (job["state"], job["error"]) == ("failed", state["refused"])
+    # what needs none of that run's test goes on: a Brain's speed, the device check
+    session = Session.open(workspace / PARKED)
+    assert session.logs("device_check") and not session.logs("cpu")
+    with pytest.raises(OSError, match="park-03.csv is gone"):
+        session.logs("tape")
+    # and left out, it's gone from the fit alone
+    use = {"session": PARKED, "file": "park-03.csv", "use": False}
+    assert client.post("/api/calibration/use", json=use).status_code == 200
+    assert not hardware(client, PARKED)["refused"]
+    assert len(Session.open(workspace / PARKED).logs("tape", used=False)) == 12
+    job = fit(client, PARKED, tape=True)
+    assert job["state"] == "succeeded", job["error"]
 
 
 def test_a_field_edited_while_it_was_fitted_isnt_written_into(workspace, made, monkeypatch):
