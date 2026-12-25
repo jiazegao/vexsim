@@ -135,8 +135,8 @@ def _print_drive(config, found, what: str) -> None:
 def _print_cpp(config, found) -> None:
     from vexsim.calibration.feedforward import drive_cpp
 
-    cpp = drive_cpp(config, found)
-    print(f"For a project on FBLib, add to its ChassisConfig, after any stallTimeoutMs:\n  {cpp}")
+    where = "in its ChassisConfig after any stallTimeoutMs, in place of its own"
+    print(f"For a project on FBLib, {where}:\n  {drive_cpp(config, found)}")
 
 
 def _drive_of_config(args: argparse.Namespace, config) -> int:

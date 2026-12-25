@@ -226,7 +226,8 @@ def report_text(
         lines.append(f"    {drive_section(c.drive)}")
         lines.append("")
         lines.append(
-            "Or, for a project on FBLib, add to its `ChassisConfig`, after any `stallTimeoutMs`:"
+            "Or, for a project on FBLib, in its `ChassisConfig` after any `stallTimeoutMs`, "
+            "in place of its own:"
         )
         lines.append("")
         lines.append(f"    {drive_cpp(config, c.drive)}")

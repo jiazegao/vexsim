@@ -82,7 +82,7 @@ def test_calibrate_without_a_log_prints_the_drive_model_of_the_config(capsys):
     assert main(["calibrate", str(EXAMPLE_ROBOT)]) == 0
     out = capsys.readouterr().out
     assert model.describe() in out
-    said = "For a project on FBLib, add to its ChassisConfig, after any stallTimeoutMs:"
+    said = "in its ChassisConfig after any stallTimeoutMs, in place of its own:"
     assert f"{said}\n  {drive_cpp(load_robot(EXAMPLE_ROBOT), model)}\n" in out
     # what only a log or a session takes, and a drive with no left and right sides
     assert main(["calibrate", str(EXAMPLE_ROBOT), "--fit", "none"]) == 1

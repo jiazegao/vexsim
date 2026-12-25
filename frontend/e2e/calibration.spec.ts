@@ -499,7 +499,7 @@ test("says how well a fitted drive model is known, under a quick fit's and a ses
   await expect(model).toContainText("1548 samples, R² 0.998");
   await expect(model.getByTestId("drive-section")).toHaveText("drive: {kS: 1.21, kV: 0.112, kA: 0.021, kT: 0.9}");
   // and for a project on FBLib, what its ChassisConfig takes
-  await expect(model).toContainText("add this to its ChassisConfig, after any stallTimeoutMs:");
+  await expect(model).toContainText("put this in its ChassisConfig after any stallTimeoutMs, in place of its own:");
   await expect(model.getByTestId("drive-cpp")).toHaveText(".maxLateralAccel = 60.0f, .driveModel = {.kS = 1.21f},");
   await part.getByTestId("result").filter({ hasText: "without them" }).click(); // (one fitted before they were kept)
   await expect(model.getByTestId("drive-diagnostics")).toHaveText("Held-out one-step velocity RMSE unavailable. Coefficient standard errors unavailable.");

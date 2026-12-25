@@ -880,7 +880,7 @@ function ReportView(props: {
           <DriveToRoute section={report.drive_section} routes={props.routes} onWrite={props.onDriveToRoute} />
           {report.drive_cpp && (
             <>
-              <p className="muted small">For a project on FBLib, whose planned motions drive with it, add this to its ChassisConfig, after any stallTimeoutMs:</p>
+              <p className="muted small">For a project on FBLib, whose planned motions drive with it, put this in its ChassisConfig after any stallTimeoutMs, in place of its own:</p>
               <Snippet text={report.drive_cpp} testid="session-drive-cpp" copyTestid="session-copy-drive-cpp" />
             </>
           )}

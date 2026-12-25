@@ -1878,7 +1878,7 @@ function RoutineHead(props: {
       {props.check.drive_cpp && (
         <details className="route-drive" data-testid="routine-drive">
           <summary className="small">Drive model for FBLib's planned motions: vexsim's, from the robot</summary>
-          <p className="muted small">How hard the robot may go round a bend, and how its drive answers voltage: what movePlanned and the motions like it plan with. The project gives them in its ChassisConfig, after any stallTimeoutMs:</p>
+          <p className="muted small">How hard the robot may go round a bend, which each motion that curves slows down for, and how its drive answers voltage, which movePlanned and the motions like it plan with. They go in the project's ChassisConfig after any stallTimeoutMs, in place of its own:</p>
           <Snippet text={props.check.drive_cpp} testid="routine-drive-cpp" copyTestid="copy-routine-drive" />
           <p className="muted small">vexsim works them out by driving the robot's config; for the real robot, fit them to its log on the Calibrate page.</p>
         </details>
@@ -1997,7 +1997,7 @@ function RoutineStepForm(props: {
           return (
             <Row key={f.key} label={f.name}>
               <span title={help} className="design-pair">
-                <NumberBox value={typeof value === "number" ? value : null} placeholder={f.default_text.endsWith("quiet_NaN()") ? "NaN" : f.default_text || "—"} label={help} whole={f.kind === "integer"} onCommit={(v) => (v === null ? props.onTakeOut(f.key) : props.onSet(f.key, v))} testid={`step-option-${f.key}`} />
+                <NumberBox value={typeof value === "number" ? value : null} placeholder={f.default_text.endsWith("quiet_NaN()") ? "—" : f.default_text || "—"} label={help} whole={f.kind === "integer"} onCommit={(v) => (v === null ? props.onTakeOut(f.key) : props.onSet(f.key, v))} testid={`step-option-${f.key}`} />
               </span>
             </Row>
           );

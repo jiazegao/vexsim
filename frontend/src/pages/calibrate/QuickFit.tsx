@@ -476,7 +476,7 @@ function DriveFit(props: { drive: FittedDrive; routes: WorkspaceItem[]; onWrite:
       <DriveToRoute section={drive.section} routes={props.routes} onWrite={props.onWrite} />
       {drive.cpp && (
         <>
-          <p className="muted small">For a project on FBLib, whose planned motions drive with it, add this to its ChassisConfig, after any stallTimeoutMs{drive.turned ? "" : " (its kT is the one vexsim works out from the robot's config)"}:</p>
+          <p className="muted small">For a project on FBLib, whose planned motions drive with it, put this in its ChassisConfig after any stallTimeoutMs, in place of its own{drive.turned ? "" : " (its kT is the one vexsim works out from the robot's config)"}:</p>
           <Snippet text={drive.cpp} testid="drive-cpp" copyTestid="copy-drive-cpp" />
         </>
       )}

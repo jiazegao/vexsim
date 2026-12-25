@@ -407,7 +407,9 @@ def test_six_bar_apply_writes_the_config_with_its_comments(
     assert main([*args, "--apply"]) == 0
     out = capsys.readouterr().out
     assert "matches within the sensors' noise" in out and "drive: {kS:" in out
-    assert "to its ChassisConfig, after any stallTimeoutMs:\n  .maxLateralAccel = " in out
+    assert (
+        "ChassisConfig after any stallTimeoutMs, in place of its own:\n  .maxLateralAccel = " in out
+    )
     after = robot.read_text(encoding="utf-8")
     for line in before.splitlines():
         if line.strip().startswith("#"):
