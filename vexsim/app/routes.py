@@ -139,6 +139,8 @@ class Motion:
     # tolerance isn't a move's); and whether it's a turn (to face its point)
     fields: tuple[tuple[str, Option], ...] = ()
     turn: bool = False
+    # its params structs, by their parameters' names, each with the names of its fields
+    structs: tuple[tuple[str, tuple[str, ...]], ...] = ()
 
     @property
     def shape(self) -> str:
@@ -1677,8 +1679,8 @@ def mirror_changes(route: Route, functions, axis: str) -> tuple[list, list[str]]
     across its middle line x = 0 (``axis`` "x": x becomes -x) or y = 0 ("y"). Turns go the
     other way and swings lock the other side; the team's functions are mirrored as their
     ``// vexsim:`` comments say. Also, what it can't mirror. A routine read from C++
-    (app/cppread.py) gets changes app/cppedit.py makes: by FBLib's names, and nothing for a
-    value written as code."""
+    (app/cppread.py) gets changes app/cppedit.py makes: by FBLib's names, and for what's
+    written as code a word that it's as it was."""
     from vexsim.app.yamledit import Change
 
     if axis not in ("x", "y"):
@@ -1704,12 +1706,20 @@ def mirror_changes(route: Route, functions, axis: str) -> tuple[list, list[str]]
     for k, step in enumerate(route.steps):
         where = f"steps[{k}]"
         shape = step.motion.shape if step.motion is not None else ""
-        if step.motion is not None and not all(is_number(v) for v in step.target):
-            notes.append(f"step {k + 1}: its target is written as code: change it by hand")
-            continue
+        coded = _coded(step)
+        if coded:
+            many = len(coded) > 1 or coded[0].endswith("s")
+            notes.append(
+                f"step {k + 1}: its {_listed(coded)} {'are' if many else 'is'} written as code: "
+                f"change {'them' if many else 'it'} by hand"
+            )
         if shape == "poses":
-            notes.append(f"step {k + 1}: {step.kind}'s poses are as they were: change them by hand")
+            if not coded:
+                why = f"{step.kind}'s poses are as they were: change them by hand"
+                notes.append(f"step {k + 1}: {why}")
             continue
+        if "target" in coded:  # (what else it says is mirrored)
+            shape = ""
         if shape == "arc":  # the other way round
             changes.append(
                 Change("set", f"{where}.{step.kind}", tidy([step.target[0], -step.target[1]]))
@@ -1717,25 +1727,26 @@ def mirror_changes(route: Route, functions, axis: str) -> tuple[list, list[str]]
         elif shape == "path":
             points = [tidy(point(x, y)) for x, y in step.points]
             changes.append(Change("set", f"{where}.{step.kind}", points))
+        elif shape == "heading":
+            changes.append(
+                Change("set", f"{where}.{step.kind}", tidy([heading(step.target[0])])[0])
+            )
+        elif shape == "point":
+            changes.append(Change("set", f"{where}.{step.kind}", tidy(point(*step.target))))
+        elif shape == "arc_to":  # to the mirrored point, bending the other way
+            x, y, radius = step.target
+            changes.append(Change("set", f"{where}.{step.kind}", tidy([*point(x, y), -radius])))
+        elif shape == "pose":
+            x, y, theta = step.target
+            value = tidy([*point(x, y), heading(theta)])
+            changes.append(Change("set", f"{where}.{step.kind}", value))
+        if step.motion is not None:  # (a distance is as far, along wherever it faces)
             end = step.setting("end_heading")
             if is_number(end):
                 key = "endHeading" if cpp else "end_heading"
                 changes.append(Change("set", f"{where}.{key}", tidy([heading(end)])[0]))
-        elif shape == "distance":
-            pass  # as far, along wherever it faces
-        elif step.motion is not None:
-            target = step.target
-            if shape == "heading":
-                value = tidy([heading(target[0])])[0]
-            elif shape == "point":
-                value = tidy(point(*target))
-            elif shape == "arc_to":  # to the mirrored point, bending the other way
-                value = tidy([*point(target[0], target[1]), -target[2]])
-            else:
-                value = tidy([*point(target[0], target[1]), heading(target[2])])
-            changes.append(Change("set", f"{where}.{step.kind}", value))
             direction = step.option("direction")
-            if isinstance(direction, str) and direction.lower() in ("cw", "ccw"):
+            if "direction" not in coded and str(direction).lower() in ("cw", "ccw"):
                 other = {"cw": "ccw", "ccw": "cw", "CW": "CCW", "CCW": "CW"}[direction]
                 changes.append(Change("set", f"{where}.direction", other))
             offset = step.option("offset")  # so far clockwise of a point: counter-clockwise
@@ -1744,12 +1755,61 @@ def mirror_changes(route: Route, functions, axis: str) -> tuple[list, list[str]]
             facing = step.option("heading")  # the way FBLib's settleAt ends facing
             if is_number(facing):
                 changes.append(Change("set", f"{where}.heading", tidy([heading(facing)])[0]))
-            if step.side in ("left", "right"):
+            if "side" not in coded and step.side in ("left", "right"):
                 other = "right" if step.side == "left" else "left"
                 changes.append(Change("set", f"{where}.{'side' if cpp else 'locked_side'}", other))
         elif step.kind == "call" and functions is not None:
             changes += _mirror_call(step, where, functions, axis, notes, point, heading)
+        elif step.kind == "code" and _drives(step, route, functions):
+            notes.append(f"step {k + 1}: its code drives the chassis: change it by hand")
     return changes, notes
+
+
+# What a mirror changes of a motion's params, by FBLib's names
+_SIDED = ("direction", "offset", "heading", "endHeading")
+
+
+def _coded(step: Step) -> list[str]:
+    """What a mirror would change of a motion, but that it's written as code: its target, its
+    side, a field of its params structs, or a whole one that has such a field."""
+    if step.motion is None:
+        return []
+    structs = dict(step.motion.structs)
+    turned = step.motion.shape != "distance"  # (that's as far on the other side)
+    found = ["target"] if turned and any(isinstance(v, Code) for v in step.target) else []
+    found += ["side"] if isinstance(step.side, Code) else []
+    for name, value in step.options:
+        if isinstance(value, Code) and set(structs.get(name, [name])) & set(_SIDED):
+            found.append(name)
+    return found
+
+
+def _listed(words: list[str]) -> str:
+    return " and ".join([", ".join(words[:-1]), words[-1]] if len(words) > 1 else words)
+
+
+def _drives(step: Step, route: Route, functions) -> bool:
+    """Whether a routine's step kept as code (an ``if``, a loop, a declaration) moves the robot
+    another way on the other side: it calls one of FBLib's motions, sets the pose or drives by
+    power, or calls a function whose ``// vexsim:`` comment says it moves the robot."""
+    from vexsim.bridge.routines import _tokens
+
+    motions = route.lib.motions if route.lib is not None else {}
+    names = {name for name, motion in motions.items() if motion.shape != "distance"}
+    names |= {"runMotion", "setPosition", "setHeading", "tank", "arcade", "curvature"}
+    if route.start is not None:  # (else it's the start, which a note of its own is about)
+        names.add("setPose")
+    words = [t.text for t in _tokens(step.text or "")]
+    for before, word, after in zip(["", *words], words, words[1:], strict=False):
+        if after != "(":
+            continue
+        if before in (".", "->"):
+            if word in names:
+                return True
+        elif functions is not None and (fn := functions.named(word)) is not None:
+            if fn.hint is not None and fn.hint.motion not in ("drive", "pause", "none"):
+                return True
+    return False
 
 
 def _mirror_call(step: Step, where: str, functions, axis: str, notes: list[str], point, heading):

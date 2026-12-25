@@ -819,6 +819,46 @@ def test_a_routine_of_them_is_mirrored(project):
         assert line in body, line
 
 
+LEFT_AS_CODE = """\
+void gained() {
+    chassis.setPose({-48.0f, -48.0f, vexToStdRad(0.0f)});
+    chassis.settleAt(-24.0f, 12.0f, 900, {.heading = EAST});
+    chassis.swingToPoint(FAR, 24.0f, SwingSide::Left, 1000,
+                         {.direction = TurnDirection::CW, .offset = AWAY});
+    chassis.movePlanned({{-30.0f, 0.0f}}, 4000, {.maxVelocity = SLOW}, SHAPE);
+    chassis.movePlannedArc(18.0f, 90.0f, 2000, FAST);
+    chassis.movePlannedDistance(FAR, 1500);
+    if (chassis.lastResult().distanceError > 1) chassis.settleAt(-24.0f, 12.0f);
+    if (scored) lift(Height::LOW);
+}
+
+}  // namespace robot
+"""
+
+
+def test_a_mirror_says_what_it_left_as_it_was(project):
+    """What it would change but that's written as code: a heading, an offset, a direction, a side
+    or a target, or a params struct with one of them in it. Not a distance, or speeds."""
+    newer(project)
+    text = saved(project).replace(GAINED_ROUTINE, LEFT_AS_CODE)
+    made, notes = cppedit.mirror_routine(project, text, "robot::gained", "x", file=AUTON_FILE)
+    assert notes == [
+        "step 1: its heading is written as code: change it by hand",
+        "step 2: its target and offset are written as code: change them by hand",
+        "step 3: its path is written as code: change it by hand",
+        "step 6: its code drives the chassis: change it by hand",
+    ]
+    body = made.text[made.text.index("void robotGainedMirrored") :]
+    for line in (
+        "chassis.settleAt(24.0f, 12.0f, 900, {.heading = EAST});",
+        "chassis.swingToPoint(FAR, 24.0f, SwingSide::Right, 1000,",  # (all it could)
+        "{.direction = TurnDirection::CCW, .offset = AWAY});",
+        "chassis.movePlanned({{30.0f, 0.0f}}, 4000, {.maxVelocity = SLOW}, SHAPE);",
+        "chassis.movePlannedArc(18.0f, -90.0f, 2000, FAST);",
+    ):
+        assert line in body, line
+
+
 COMMAS = """\
 void gained() {
     chassis.movePlanned(

@@ -66,6 +66,10 @@ def library(api: fblib_api.Api) -> Library:
             swing=method.motion_kind == "swing",
             params=method.structs[0].struct if method.structs else "",
             fields=tuple(fields), turn=method.motion_kind == "turn",
+            structs=tuple(
+                (p.name, tuple(k for k, (q, _) in api.method_fields(name).items() if q is p))
+                for p in method.structs
+            ),
         )  # fmt: skip
     sides = api.enums.get("SwingSide")
     turns = api.enums.get("TurnDirection")
@@ -410,6 +414,8 @@ def _pieces(group: list[_Token], text: str) -> list[Piece]:
             pieces.append([])
         else:
             pieces[-1].append(t)
+    if group[0].text == "{" and not pieces[-1]:
+        pieces.pop()
     if pieces == [[]]:
         return []
     return [
