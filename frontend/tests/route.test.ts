@@ -370,6 +370,11 @@ group("an FBLib routine's steps, as they're drawn", () => {
     }
   });
 
+  it("turns to a path's end heading where there's nowhere to go but there", () => {
+    const [there] = plan(fbRoute([10, -10, 45], [fb("move_through", [10.25, -10], { options: { smooth: false, end_heading: 180 } })]), [], 12);
+    close(there.pose, [10, -10, 180]);
+  });
+
   it("draws the path of an FBLib from before it took points that nearly coincide as one through each", () => {
     const near = [24, 12, 24.125, 12.25, 48, 0];
     const kept = (options: RouteStepData["options"]) => planStep([0, 0, 90], fb("move_through", near, { options }), undefined, 12).path;

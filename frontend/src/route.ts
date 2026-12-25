@@ -355,7 +355,8 @@ function planFblib(at: LemPose, step: RouteStepData, track: number): Omit<Planne
       const end = step.options.end_heading;
       const way = pathPoints(at[0], at[1], (90 - at[2] + round) * DEG, pointsOf(step), typeof end === "number" ? (90 - end + round) * DEG : null, step.options.smooth === true, mergesPoints(step));
       const last = way[way.length - 1];
-      return { pose: [last.x, last.y, wrap360(90 - last.heading / DEG + round)], path: way.map((p) => [p.x, p.y] as const), known: true };
+      const ends = way.length < 2 && typeof end === "number" ? end : 90 - last.heading / DEG + round; // (nowhere to go: it turns there)
+      return { pose: [last.x, last.y, wrap360(ends)], path: way.map((p) => [p.x, p.y] as const), known: true };
     }
     default:
       return null;
