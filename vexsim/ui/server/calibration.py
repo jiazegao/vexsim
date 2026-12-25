@@ -59,10 +59,7 @@ def add_session(app: FastAPI, server: UIServer) -> None:
         return JSONResponse(RunProblem(error=str(exc), issues=[]).model_dump(), 422)
 
     def _session_folder(relative: str) -> Path:
-        path = server.workspace.path(relative)
-        if path == server.workspace.root or path.is_file():
-            raise ValueError(f"{relative} isn't a session's folder")
-        return path
+        return server.workspace.session_folder(relative)
 
     def _session_state(relative: str, robot: str | None) -> CalibrationSessionState:
         from vexsim.app.calsession import session_state

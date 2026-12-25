@@ -6,7 +6,7 @@ import type { SpotDraft, SurveyDraft } from "../../hardware";
 import { draftOf, HARDWARE_TESTS, listed, NO_SPOT, offset, sameDraft, share, stillOpen, surveyOf, surveyRows, valueLabel, valueText } from "../../hardware";
 import { isActive, latest, useJob } from "../../jobs";
 import { fixed } from "../../pose";
-import type { CalibrationSessionState, HardwareFile, HardwareReport, HardwareState, HardwareTest, RunProblem, SessionApplyRequest } from "../../protocol";
+import type { CalibrationSessionState, HardwareFile, HardwareReport, HardwareState, HardwareTest, RunProblem, RunRecord, SessionApplyRequest, WorkspaceInfo } from "../../protocol";
 import { isRunFile, runFileLabel } from "../../runfiles";
 import { useScrollFocus } from "../../scrollfocus";
 import { GuideLink } from "./GuideLink";
@@ -37,6 +37,8 @@ export function HardwareTests(props: {
   field: string;
   fieldName: string;
   state: CalibrationSessionState | null; // the session, read again whenever its runs change
+  workspace: WorkspaceInfo | null; // the folder's files and
+  runs: RunRecord[]; // the recorded runs, some of them what the brain's speed is told by
   onApply: (config: string, session: string, fit: ApplyFit) => void;
   guide: (doc: string, at?: string | null) => { href: string; go: () => void };
 }) {
@@ -62,9 +64,10 @@ export function HardwareTests(props: {
     if ("ok" in answer) setFound({ of: session, state: answer.ok });
     else setFound(null); // (the card above says what's wrong with the session)
   }, [session, robot]);
+  const { workspace, runs: recorded } = props;
   useEffect(() => {
-    if (state) load(); // (and again whenever its runs change)
-  }, [load, state]);
+    if (state) load(); // (and again whenever its runs change, or the files the lists are of)
+  }, [load, state, workspace, recorded]);
   useEffect(() => {
     setProblem(null);
     setSaved(false);
@@ -128,18 +131,17 @@ export function HardwareTests(props: {
     setProblem(null);
     if (useSurvey && changed && !(await save())) return;
     setJobOf(session);
-    setProblem(
-      await job.start({
-        kind: "calibration_hardware",
-        robot,
-        session,
-        field: props.field || null,
-        room_c: roomC,
-        tape: useSurvey,
-        profile: profilePath || null,
-        localization_log: localizationPath || null,
-      }),
-    );
+    const why = await job.start({
+      kind: "calibration_hardware",
+      robot,
+      session,
+      field: props.field || null,
+      room_c: roomC,
+      tape: useSurvey,
+      profile: profilePath || null,
+      localization_log: localizationPath || null,
+    });
+    if (about === picked.current) setProblem(why); // (another session picked meanwhile: it isn't of that one)
   };
 
   const ours = !jobOf || jobOf === session; // (another session's, still going, has nothing to say here)
@@ -280,14 +282,18 @@ function SurveyForm(props: {
   const { state, draft } = props;
   const box = useScrollFocus<HTMLDivElement>();
   const logs = state?.tape_logs ?? [];
-  const rows = surveyRows(draft, logs);
+  const rows = surveyRows(draft, logs, state?.tape_unused ?? []);
   const placed = state?.survey?.spots.length ?? 0;
   const setSpan = (axis: "x" | "y", i: number, text: string) => props.onChange({ ...draft, [axis]: draft[axis].map((v, k) => (k === i ? text : v)) });
   const setSpot = (file: string, more: Partial<SpotDraft>) => props.onChange({ ...draft, spots: { ...draft.spots, [file]: { ...(draft.spots[file] ?? NO_SPOT), ...more } } });
+  // what the keyboard goes to where the button it's on goes away (Undo, Take out): Save, next
+  const save = useRef<HTMLButtonElement>(null);
   const drop = (file: string) => {
     const { [file]: _, ...rest } = draft.spots;
     props.onChange({ ...draft, spots: rest });
+    save.current?.focus();
   };
+  const canSave = props.changed && !props.saving;
   // open while there's something to fill in; once closed or opened by hand, as it's left
   const [open, setOpen] = useState<boolean | null>(null);
   const shown = open ?? (logs.length > 0 || !!state?.survey);
@@ -347,11 +353,13 @@ function SurveyForm(props: {
                 </tr>
               </thead>
               <tbody>
-                {rows.map(({ file, log, spot }) => (
+                {rows.map(({ file, log, unused, spot }) => (
                   <tr key={file} data-testid="survey-spot">
                     <td className="small">
                       <code>{file}</code>
-                      <div className={log ? "muted" : "warning-text"}>{log ? props.reads(file).replace("parked, its distance sensors ", "") : "no finished Tape survey log of this name in use"}</div>
+                      <div className={log || unused ? "muted" : "warning-text"}>
+                        {log ? props.reads(file).replace("parked, its distance sensors ", "") : unused ? "left out of the fits (Use, in the runs' table), and this place with it" : "no finished Tape survey log of this name"}
+                      </div>
                     </td>
                     {(["x", "y", "heading"] as const).map((key) => (
                       <td key={key}>
@@ -369,7 +377,7 @@ function SurveyForm(props: {
                       <input type="checkbox" checked={spot.holdOut} onChange={(e) => setSpot(file, { holdOut: e.target.checked })} aria-label={`Hold out ${file}`} />
                     </td>
                     <td>
-                      {!log && (
+                      {!log && !unused && (
                         <button type="button" className="ghost small" onClick={() => drop(file)} aria-label={`Take ${file} out of the survey`}>
                           Take out
                         </button>
@@ -386,11 +394,19 @@ function SurveyForm(props: {
           empty stays out of the survey. <i>Hold out</i> keeps a place from the fit, to check it with.
         </p>
         <div className="form-row">
-          <button type="button" disabled={!props.changed || props.saving} onClick={props.onSave} data-testid="survey-save">
+          <button type="button" ref={save} aria-disabled={!canSave} onClick={() => canSave && props.onSave()} data-testid="survey-save">
             Save the survey
           </button>
           {props.changed && (
-            <button type="button" className="ghost" onClick={props.onUndo} data-testid="survey-undo">
+            <button
+              type="button"
+              className="ghost"
+              onClick={() => {
+                props.onUndo();
+                save.current?.focus();
+              }}
+              data-testid="survey-undo"
+            >
               Undo the changes
             </button>
           )}

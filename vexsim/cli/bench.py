@@ -12,6 +12,7 @@ def cmd_bench(args: argparse.Namespace) -> int:
     import math
     from pathlib import Path
 
+    from vexsim.app.runspec import Cpu, RunError
     from vexsim.bench.runner import BenchError, run_bench
     from vexsim.bench.scenario import validate_scenario
     from vexsim.bridge import cpu
@@ -39,6 +40,7 @@ def cmd_bench(args: argparse.Namespace) -> int:
         robots = [int(x) for x in args.robot_seeds.split(",")] if args.robot_seeds else None
         runs = [int(x) for x in args.run_seeds.split(",")] if args.run_seeds else None
         _say_ignored(args, robots, runs, report.config)
+        timed = Cpu.from_args(args)
         result = run_bench(
             args.scenario,
             seeds,
@@ -51,14 +53,14 @@ def cmd_bench(args: argparse.Namespace) -> int:
             progress=progress,
             log=lambda line: print(f"  {line}", flush=True),
             isolate=True,
-            cpu=cpu.config(args),
+            cpu=timed and timed.resolved(Path.cwd()).request(),
         )
     except ConfigError as exc:  # its robot or its field, or how it varies the field
         same = Path(exc.source) == Path(args.scenario).resolve()
         print(f"Scenario  {report.source}" if same else f"error: {exc.source} doesn't load")
         _print_issues(exc.issues)
         return EXIT_INVALID
-    except (ValueError, OSError, BenchError) as exc:
+    except (ValueError, OSError, BenchError, RunError) as exc:
         print(f"error: {exc}")
         return EXIT_INVALID
     except KeyboardInterrupt:

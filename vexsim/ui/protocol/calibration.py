@@ -481,6 +481,7 @@ class HardwareState(_Message):
     refused: str  # why they can't be fitted ("": they can)
     heat_logs: int
     tape_logs: list[TapeLog]  # the runs the survey places
+    tape_unused: list[str]  # those left out of its fits: a place the survey has for one is too
     survey: TapeSurvey | None  # its tape.yaml, as far as it reads
     survey_problem: str  # what's wrong with it ("": nothing)
     report: HardwareReport | None

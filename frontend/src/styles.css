@@ -187,7 +187,9 @@ button:hover:not(:disabled) {
   background: var(--surface-3);
 }
 
-button:disabled {
+/* (one that can't be pressed now but keeps the keyboard, which a disabled one lets go of) */
+button:disabled,
+button[aria-disabled="true"]:not([role="menuitem"]) {
   opacity: 0.45;
   cursor: default;
 }
@@ -2482,6 +2484,10 @@ button.pagetab,
 /* corners, or points of a path: numbers in a few narrow columns */
 .design-table.points {
   width: auto;
+}
+
+.design-table.points input.num {
+  width: 62px; /* -20.125, its letters wide */
 }
 
 .design-table.points th:first-child,

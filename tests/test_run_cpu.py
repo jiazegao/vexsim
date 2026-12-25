@@ -249,6 +249,28 @@ def test_a_sweeps_trials_run_again_as_they_ran_charged_or_measured(
     assert result.cpu.mode == "measure" and result.cpu.budget == 5
 
 
+def test_the_bench_command_takes_a_runs_costs_by_the_name_the_app_gives_them(
+    measured, tmp_path, monkeypatch, capsys
+):
+    """The Bench page shows ``--cpu-costs .vexsim/runs/ID/cpu.json``: in a terminal, with the
+    runs kept elsewhere, ``vexsim run`` and ``vexsim sweep`` found it and this didn't."""
+    workspace, _, run = measured
+    elsewhere = tmp_path / "recorded-runs"
+    source = runs.runs_root(workspace) / run["id"] / "cpu.json"
+    shutil.copy(source, recorded(elsewhere, run["id"]) / "cpu.json")
+    monkeypatch.setenv("VEXSIM_RUNS_DIR", str(elsewhere))
+    monkeypatch.chdir(tmp_path)
+    asked = []
+    monkeypatch.setattr("vexsim.bench.runner.run_bench", lambda *_, cpu, **__: asked.append(cpu))
+    scenario = str(ROOT / "examples" / "scenarios" / "s_curve.yaml")
+    args = ["bench", scenario, "--cpu", "charge", "--cpu-costs"]
+    with pytest.raises(AttributeError):  # (no result: nothing ran)
+        main([*args, f".vexsim/runs/{run['id']}/cpu.json"])
+    assert asked[0]["made_from"]["program"] == "minimal"
+    assert main([*args, "gone.json"]) == 1 and len(asked) == 1
+    assert "error: CPU costs not found: " in capsys.readouterr().out
+
+
 # --- the motors' heat ----------------------------------------------------------------------------
 
 

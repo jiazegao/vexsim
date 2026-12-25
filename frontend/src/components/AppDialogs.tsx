@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { useEffect, useRef, useState } from "react";
 import { api, reloadHome } from "../api";
 import type { AppDialog, Editor } from "../desktop";
+import { useDialogFocus } from "../dialogfocus";
 import { afterInstall, EDITORS, editorName, folderRows, KEPT, keptNote, shortcutsChanged, unsavedReason } from "../desktop";
 import { isActive, latest, useJob } from "../jobs";
 import type { About, AppInfo, Folders, Shortcuts } from "../protocol";
@@ -27,15 +28,7 @@ export function AppDialogs(props: { which: AppDialog; info: AppInfo | null; unsa
 /** A dialog over the page: the keyboard on it as it opens, and back where it was when it
  * closes; Escape or Close closes it. */
 function Frame(props: { title: string; testid: string; className: string; onClose: () => void; children: ReactNode }) {
-  const box = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const opener = document.activeElement as HTMLElement | null; // (the menu's button)
-    box.current?.focus();
-    return () => {
-      const at = document.activeElement;
-      if (opener?.isConnected && (!at || at === document.body)) opener.focus();
-    };
-  }, []);
+  const box = useDialogFocus<HTMLDivElement>();
   const id = `${props.testid}-title`;
   return (
     <div className="overlay" role="presentation" onClick={props.onClose}>

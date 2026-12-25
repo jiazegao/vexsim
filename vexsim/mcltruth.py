@@ -99,7 +99,7 @@ def against_truth(
 ) -> dict[str, Any]:
     """``log``'s used readings against the team's map from its own poses, and from where the
     robot really was (``mclstats.used_residuals``), its clock having started ``start_s`` into
-    ``telemetry``: what ``vexsim mcl-stats --json`` has under ``truth``."""
+    ``telemetry``: what ``vexsim mcl-stats --json`` has under ``truth``, that start with it."""
     clock = telemetry["time_s"]
     times = [start_s + u.t for u in log.updates]
     if times and (min(times) < clock[0] or max(times) > clock[-1]):
@@ -110,4 +110,4 @@ def against_truth(
     truth = np.column_stack(
         [clock - start_s, *(telemetry[c] for c in ("x_in", "y_in", "heading_deg"))]
     )
-    return used_residuals(log, team_map or TeamMap(), truth=truth)
+    return {"start_s": start_s, **used_residuals(log, team_map or TeamMap(), truth=truth)}

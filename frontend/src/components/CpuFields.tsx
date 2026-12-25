@@ -1,5 +1,5 @@
 import type { CpuForm, CpuLimitsForm } from "../cpu";
-import { CPU_LIMITS, costsToCharge } from "../cpu";
+import { CPU_LIMITS, costsToCharge, othersCosts } from "../cpu";
 import type { RunRecord, WorkspaceItem } from "../protocol";
 import { runFileLabel } from "../runfiles";
 
@@ -25,6 +25,7 @@ export function CpuFields(props: {
   const listed = [...costs.runs, ...costs.files].some((found) => found.path === value.costs);
   const sessions = props.items.filter((item) => item.kind === "calsession");
   const timed = value.mode === "measure" && value.session !== "";
+  const theirs = value.mode === "charge" ? othersCosts(value.costs, props.runs, props.programs ?? null) : null;
   return (
     <>
       <label
@@ -98,6 +99,11 @@ export function CpuFields(props: {
             data-testid={`${id}-factor`}
           />
         </label>
+      )}
+      {theirs && (
+        <p className="small warning-text cpu-none" role="status" data-testid={`${id}-theirs`}>
+          {theirs}
+        </p>
       )}
       {(value.mode !== "" || props.counted) && limits && onLimits && (
         <>

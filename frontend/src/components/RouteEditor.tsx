@@ -29,6 +29,7 @@ const RUN_DELAY_MS = 600; // after the last edit: then the route runs headless
 // the maker's own changes kept, oldest first: where a change asked for before they were made
 // was aimed is found through them (aim.ts)
 const MADE_KEPT = 50;
+const TEXTS_KEPT = 200; // texts of a routine's file whose name for it is remembered, for an undo
 // The motions a click on the field adds a step of, there: LemLib's (and vexsim's own), and
 // (a routine's) FBLib's of these shapes
 const FIELD_TOOLS: Record<Library, readonly Motion[]> = {
@@ -130,37 +131,63 @@ export function RouteEditor(props: {
   const renamedRef = useRef(props.onRenamed);
   renamedRef.current = props.onRenamed;
 
-  // the routine's names in this tab so far (a rename undone gives it one of them back), and
-  // those its file has (a save that changes them tells the run bar, which may have it picked)
+  // the routine's names in this tab so far, the latest last (a rename undone gives it one of them
+  // back); its name in each text read lately; and those its file has (a save that changes them
+  // tells the run bar, which may have it picked)
   const names = useRef<string[]>(opened.routine === null ? [] : [opened.routine]);
+  const nameIn = useRef(new Map<string, string>());
   const savedAs = useRef<RoutineNames | null>(null);
 
   const checkRef = useRef<Checked | null>(null); // the latest check, for a queued change
+  const readRef = useRef<Checked | null>(null); // and the latest whose route read, as shownAs
   const take = useCallback((forText: string, result: RouteCheck) => {
     checkRef.current = { text: forText, result };
     setChecked({ text: forText, result });
-    if (result.route) setShown({ text: forText, result });
-    if (result.route?.routine && routineRef.current && result.route.name !== routineRef.current.name) {
+    if (!result.route) return;
+    readRef.current = { text: forText, result };
+    setShown({ text: forText, result });
+    const { name, routine } = result.route;
+    if (!routine || !routineRef.current) return;
+    nameIn.current.delete(forText);
+    nameIn.current.set(forText, name);
+    if (nameIn.current.size > TEXTS_KEPT) nameIn.current.delete(nameIn.current.keys().next().value!);
+    if (name !== routineRef.current.name) {
       // renamed (or the rename undone): this tab takes the routine's new key, the address too
-      if (!names.current.includes(result.route.name)) names.current.push(result.route.name);
-      setRoutineName(result.route.name);
-      routineRef.current = { ...routineRef.current, name: result.route.name };
-      renamedRef.current?.(pathRef.current, routineKey(splitKey(pathRef.current).file, result.route.name));
+      names.current = [...names.current.filter((had) => had !== name), name];
+      setRoutineName(name);
+      routineRef.current = { ...routineRef.current, name };
+      renamedRef.current?.(pathRef.current, routineKey(splitKey(pathRef.current).file, name));
     }
   }, []);
 
-  /** A text of the file's checked: a routine by its name, or, where the text has none of that
-   * name, by one it had before in this tab. An undo, a redo or Revert changes the name back in
-   * the text, and nothing else says so. */
+  /** A text of the file's checked, its routine by whichever name it has there: the one it had in
+   * that text before (an undo, a redo or Revert gives a text back), the one it has now, its
+   * function's (the name it's listed by typed over in the C++ view), or one it had earlier in this
+   * tab: not one that's another routine's now, made since. */
   const checkText = useCallback(
     async (forText: string): Promise<RouteCheck> => {
       const of = routineRef.current;
-      const result = await api.checkRoute(filePath, forText, of);
-      if (!of || result.route) return result;
-      for (const name of names.current) {
+      if (!of) return api.checkRoute(filePath, forText, of);
+      const by = (name: string, text = forText) => api.checkRoute(filePath, text, { ...of, name });
+      const had = nameIn.current.get(forText);
+      if (had !== undefined && had !== of.name) {
+        const again = await by(had);
+        if (again.route?.name === had) return again;
+      }
+      const result = await by(of.name);
+      if (result.route) return result;
+      const last = readRef.current;
+      const known = last && namesIn(last.result);
+      if (known) {
+        const again = await by(known.routine);
+        if (again.route) return again;
+      }
+      for (const name of [...names.current].reverse()) {
         if (name === of.name) continue;
-        const again = await api.checkRoute(filePath, forText, { ...of, name });
-        if (again.route?.name === name) return again;
+        const again = await by(name);
+        if (again.route?.name !== name) continue;
+        if (last && (await by(name, last.text)).route?.name === name) continue; // (it stood beside this one)
+        return again;
       }
       return result;
     },

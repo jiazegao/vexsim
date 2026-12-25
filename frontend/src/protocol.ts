@@ -1813,6 +1813,7 @@ export interface MclLogStats {
 
 /** One simulated log's used readings against the team's map (`--truth`): how many are more than 3 in off it, cast from the poses in the log, and from where the robot really was. */
 export interface MclTruth {
+  start_s: number;
   updates: number;
   counted: number;
   used_per_update: number | null;
@@ -2810,6 +2811,7 @@ export interface HardwareState {
   refused: string;
   heat_logs: number;
   tape_logs: TapeLog[];
+  tape_unused: string[];
   survey: TapeSurvey | null;
   survey_problem: string;
   report: HardwareReport | null;

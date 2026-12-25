@@ -51,6 +51,14 @@ export function costsToCharge(runs: readonly RunRecord[], items: readonly Worksp
   };
 }
 
+/** Why the costs picked are no use to `programs` (what runs now), as far as the page can tell:
+ * they're a recorded run's of another. Null for a file's, which the server reads. */
+export function othersCosts(costs: string, runs: readonly RunRecord[], programs: readonly string[] | null): string | null {
+  const theirs = runs.find((run) => costs === `${RUNS_DIR}${run.id}/cpu.json`)?.spec.program;
+  if (!theirs || !programs?.length || programs.includes(theirs)) return null;
+  return `These are ${theirs.split("/").at(-1)}'s: no other program can be charged with them.`;
+}
+
 /** What a benchmark's or a sweep's settings are held to, text as typed: a share of a Brain (%),
  * how near the best localization is as good (in), a control loop's response (ms). */
 export interface CpuLimitsForm {

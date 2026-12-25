@@ -166,11 +166,14 @@ def mcl_stats(params: dict, report: Report) -> dict:
 
 def read_telemetry(path: str | Path, name: str | None = None):
     """A telemetry log (``vexsim.runtime.recorder.Log``), called ``name`` if it can't be read."""
+    import csv
+    import zlib
+
     from vexsim.runtime.recorder import Log
 
     try:
         return Log.read(path)
-    except (ValueError, OSError, IndexError, StopIteration, EOFError):
+    except (ValueError, OSError, IndexError, StopIteration, EOFError, csv.Error, zlib.error):
         raise ValueError(f"{name or path} isn't a vexsim telemetry log") from None
 
 

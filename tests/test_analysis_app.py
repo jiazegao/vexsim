@@ -153,13 +153,21 @@ def test_a_runs_log_is_scored_against_where_its_robot_really_was(tmp_path, capsy
             assert job["state"] == "succeeded", job["error"]
             assert job["result"] == written
             assert job["params"]["truth_name"] == truth
-        assert MclStats.model_validate(job["result"]).truth.truth_off_pct == 100
+        scored = MclStats.model_validate(job["result"]).truth
+        assert scored.truth_off_pct == 100 and scored.start_s == found["start_s"]
 
         assert "moves too little" in start("parked.1239e", "parked.csv")["why"]
         assert start(log, "parked.1239e")["why"] == "parked.1239e isn't a vexsim telemetry log"
         assert start("parked.csv", truth)["why"].startswith("parked.csv: not an MCL log")
         assert "outside the workspace" in start(log, "../telemetry.csv")["why"]
         assert start(log, f".vexsim/runs/{RUN}/none.csv")["start_s"] is None
+        # a damaged log is said to be one: a gzip cut about, and a line that never ends
+        data = bytearray((folder / "telemetry.csv.gz").read_bytes())
+        data[40:60] = b"\xff" * 20
+        (workspace / "damaged.csv.gz").write_bytes(bytes(data))
+        (workspace / "long.csv").write_text("x" * 200_000 + "\n1\n", encoding="utf-8")
+        for name in ("damaged.csv.gz", "long.csv"):
+            assert start(log, name)["why"] == f"{name} isn't a vexsim telemetry log"
         late = finished(client, asked | {"mcl_start_s": 7})
         assert late["state"] == "failed" and "doesn't cover the MCL log" in late["error"]
         for wrong, why in (

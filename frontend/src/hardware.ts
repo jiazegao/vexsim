@@ -129,14 +129,15 @@ export function draftOf(survey: TapeSurvey | null): SurveyDraft {
 }
 
 /** The form's rows: every Tape survey log of the session, then what the survey names that isn't
- * one (`log` null: a file taken away, or left out of the fit). */
-export function surveyRows(draft: SurveyDraft, logs: readonly TapeLog[]): { file: string; log: TapeLog | null; spot: SpotDraft }[] {
+ * one of those (`log` null): `unused`, a log left out of the session's fits, and its place with
+ * it; or a file that's gone. */
+export function surveyRows(draft: SurveyDraft, logs: readonly TapeLog[], unused: readonly string[] = []): { file: string; log: TapeLog | null; unused: boolean; spot: SpotDraft }[] {
   const known = new Set(logs.map((l) => l.file));
   return [
-    ...logs.map((log) => ({ file: log.file, log, spot: draft.spots[log.file] ?? NO_SPOT })),
+    ...logs.map((log) => ({ file: log.file, log, unused: false, spot: draft.spots[log.file] ?? NO_SPOT })),
     ...Object.keys(draft.spots)
       .filter((file) => !known.has(file))
-      .map((file) => ({ file, log: null, spot: draft.spots[file] })),
+      .map((file) => ({ file, log: null, unused: unused.includes(file), spot: draft.spots[file] })),
   ];
 }
 

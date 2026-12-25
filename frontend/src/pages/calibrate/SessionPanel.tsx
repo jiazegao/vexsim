@@ -6,7 +6,7 @@ import { JobStatus, ProblemBox } from "../../components/JobPanel";
 import type { Step } from "../../components/Steps";
 import { Steps } from "../../components/Steps";
 import { isActive, latest, useJob } from "../../jobs";
-import type { CalibrationProgram, CalibrationSessionState, MissingTest, ProgramPlan, RunProblem, SessionReport, SessionRun, WorkspaceInfo, WorkspaceItem } from "../../protocol";
+import type { CalibrationProgram, CalibrationSessionState, MissingTest, ProgramPlan, RunProblem, RunRecord, SessionReport, SessionRun, WorkspaceInfo, WorkspaceItem } from "../../protocol";
 import { DriveToRoute } from "./DriveToRoute";
 import type { ApplyFit } from "./HardwareTests";
 import { HardwareTests } from "./HardwareTests";
@@ -43,6 +43,7 @@ function problemOf(error: unknown): RunProblem {
  * vexsim), each test's runs, and the fit with its report, to apply to the robot's config. */
 export function SessionPanel(props: {
   workspace: WorkspaceInfo | null;
+  runs: RunRecord[]; // the recorded runs
   robot: string;
   onRobot: (path: string) => void;
   session: string;
@@ -556,6 +557,8 @@ export function SessionPanel(props: {
           field={fieldPath}
           fieldName={fields.find((f) => f.path === fieldPath)?.name ?? fieldPath}
           state={state}
+          workspace={props.workspace}
+          runs={props.runs}
           onApply={props.onApplySession}
           guide={props.guide}
         />

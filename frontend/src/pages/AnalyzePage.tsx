@@ -530,7 +530,7 @@ function MclTool(props: {
   const [face, setFace] = useState(STACK_FACE);
   const [against, setAgainst] = useState(false);
   const [pickedTruth, setPicked] = useState("");
-  const [start, setStart] = useState({ of: "", text: "" }); // the log and telemetry it's for
+  const [start, setStart] = useState({ of: "", text: "" }); // typed, for that log and telemetry
   const [found, setFound] = useState<MclStart | null>(null);
   const [problem, setProblem] = useState<RunProblem | null>(null);
   // after a reload, its last scoring: the logs it scored ticked again (unless some are)
@@ -550,32 +550,29 @@ function MclTool(props: {
   const missing = logs.filter((path) => !listed.includes(path)); // gone, or not listed yet
   const chosen = [...listed.filter((path) => logs.includes(path)), ...missing];
   // one log against where its robot really was (--truth, --mcl-start-s): the telemetry of the
-  // run it's from, a recorded run's own or one picked, and when the log's clock started on it,
-  // found by the server for that pair, unless it's typed
+  // run it's from, a recorded run's own or one picked, and when the log's clock started on it.
+  // Unless it's typed the scoring finds that itself, from the files as they are then; what's
+  // found here says so beforehand, and is looked for again as the folder changes
   const log = chosen.length === 1 ? chosen[0] : null;
   const own = log && runTelemetry(log);
   const truth = own ?? pickedTruth;
   const pair = against && log && truth ? `${log}|${truth}` : "";
   const startText = start.of === pair ? start.text : "";
-  const startAt = Number(startText);
-  const truthOk = !against || (!!pair && startText.trim() !== "" && Number.isFinite(startAt));
+  const startAt = startText.trim() === "" ? null : Number(startText);
   const foundHere = found && `${found.log}|${found.truth}` === pair ? found : null;
+  const foundAt = foundHere?.start_s ?? null;
+  const truthOk = !against || (!!pair && (startAt === null ? foundAt !== null : Number.isFinite(startAt)));
   useEffect(() => {
     if (!pair || !log) return;
     let current = true;
     api
       .mclStart(log, truth)
-      .then((answer) => {
-        if (!current) return;
-        setFound(answer);
-        const at = answer.start_s;
-        if (at !== null) setStart((was) => (was.of === pair && was.text !== "" ? was : { of: pair, text: String(at) }));
-      })
+      .then((answer) => current && setFound(answer))
       .catch((error: Error) => current && setFound({ log, truth, start_s: null, apart_in: null, why: error.message }));
     return () => {
       current = false;
     };
-  }, [pair, log, truth]);
+  }, [pair, log, truth, props.workspace]);
   const telemetry = props.workspace?.items.filter((item) => item.kind === "log") ?? [];
   const stackFace = Number(face);
   const faceOk = face.trim() !== "" && stackFace >= FACE_MIN && stackFace <= FACE_MAX;
@@ -692,9 +689,18 @@ function MclTool(props: {
                 </select>
               </label>
             )}
-            <label className="field narrow-ish" title="When the log's clock started: the telemetry's time at the log's zero, in seconds (--mcl-start-s)">
+            <label className="field narrow-ish" title="When the log's clock started: the telemetry's time at the log's zero, in seconds (--mcl-start-s). Empty: found from the two, as they are when it's scored">
               <span>Log starts at (s)</span>
-              <input type="number" step="any" value={startText} disabled={!pair} onChange={(e) => setStart({ of: pair, text: e.target.value })} aria-invalid={!!pair && !truthOk} data-testid="mcl-start" />
+              <input
+                type="number"
+                step="any"
+                value={startText}
+                placeholder={foundAt === null ? "" : foundAt.toFixed(3)}
+                disabled={!pair}
+                onChange={(e) => setStart({ of: pair, text: e.target.value })}
+                aria-invalid={!!foundHere && !truthOk}
+                data-testid="mcl-start"
+              />
             </label>
             {pair && (
               <p className="muted small mcl-start-note" role="status" data-testid="mcl-start-note">
@@ -706,7 +712,7 @@ function MclTool(props: {
       </div>
       <ProblemBox problem={problem} />
       {shown?.state !== "succeeded" && <JobStatus job={shown} onCancel={job.cancel} unit="logs" />}
-      {result && <MclResult stats={result} logs={scored} face={scoredFace} start={typeof shown?.params.mcl_start_s === "number" ? shown.params.mcl_start_s : null} />}
+      {result && <MclResult stats={result} logs={scored} face={scoredFace} />}
     </section>
   );
 }
@@ -730,7 +736,7 @@ function StatTable(props: { title: string; rows: StatRow[]; testid: string }) {
 
 /** What `vexsim mcl-stats` prints, as tables: the sensors, the filter, readings by confidence,
  * each sensor's delay behind the tracking wheel, and each log's few numbers; and its --json. */
-function MclResult(props: { stats: MclStats; logs: string[]; face: number | null; start: number | null }) {
+function MclResult(props: { stats: MclStats; logs: string[]; face: number | null }) {
   const { stats, logs } = props;
   const box = useScrollFocus<HTMLDivElement>();
   const eachBox = useScrollFocus<HTMLDivElement>(); // a row a log, the whole width: its names are long
@@ -741,7 +747,7 @@ function MclResult(props: { stats: MclStats; logs: string[]; face: number | null
         <p data-testid="mcl-summary">
           {mclSummary(stats)}
           {props.face !== null ? `, the wall stacks' face at ${props.face} in` : ""}
-          {stats.truth && props.start !== null ? `, against its run's telemetry from ${props.start} s` : ""}. <span className="muted">{NOT_IN_LOGS}: not in the logs.</span>
+          {stats.truth ? `, against its run's telemetry from ${stats.truth.start_s} s` : ""}. <span className="muted">{NOT_IN_LOGS}: not in the logs.</span>
         </p>
         <span className="spacer" />
         <button type="button" className="small" onClick={save} title="Save the numbers as vexsim mcl-stats --json writes them" data-testid="mcl-json">

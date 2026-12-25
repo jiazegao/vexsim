@@ -5,6 +5,7 @@ against the command, the taped survey kept in the session, applying what was fou
 import json
 import re
 import shutil
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -500,3 +501,112 @@ def test_a_survey_that_doesnt_read_says_so_and_isnt_lost(client, workspace):
     assert saved.status_code == 200 and not saved.json()["survey_problem"]
     kept = file.with_name("tape.yaml.bak").read_text(encoding="utf-8")
     assert kept == "x_in: [143.7, 143.7\ny_in: 1\n"  # somebody measured it
+
+
+def test_a_survey_can_be_typed_before_the_first_log(client, workspace):
+    """The form is there for today's session, whose folder nothing has made yet."""
+    assert not (workspace / SESSION).exists()
+    assert hardware(client, SESSION)["survey"] is None
+    body = {"session": SESSION, "survey": survey()}
+    saved = client.put("/api/calibration/tape", json=body)
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["survey"]["x_in"] == [143.7, 143.7, 143.8]
+    assert [p.name for p in (workspace / SESSION).iterdir()] == ["tape.yaml"]
+
+
+def test_a_survey_in_another_encoding_isnt_lost_nor_is_one_kept_before(client, workspace):
+    session_of(workspace / SESSION, tape_log(1000, 400))
+    file, body = workspace / SESSION / "tape.yaml", {"session": SESSION, "survey": survey()}
+    ours = "# \u573a\u5730\nx_in: [143, 143, 143]\ny_in: [143, 143, 143]\nspots: []\n".encode("gbk")
+    file.write_bytes(ours)
+    assert "doesn't read" in hardware(client, SESSION)["survey_problem"]
+    saved = client.put("/api/calibration/tape", json=body)
+    assert saved.status_code == 200, saved.text
+    assert file.with_name("tape.yaml.bak").read_bytes() == ours
+    file.write_text("x_in: [2, \n", encoding="utf-8")
+    assert client.put("/api/calibration/tape", json=body).status_code == 200
+    assert file.with_name("tape.yaml.bak").read_bytes() == ours
+    assert file.with_name("tape.yaml.bak2").read_text(encoding="utf-8") == "x_in: [2, \n"
+
+
+def test_a_tape_log_left_out_of_the_fit_takes_its_place_with_it(client, workspace, made, capsys):
+    """Unticking *Use* on one of the 13 stopped the whole survey, and the way out offered was to
+    throw its measured place away."""
+    shutil.copytree(made / "parked", workspace / PARKED)
+    use = {"session": PARKED, "file": "park-03.csv", "use": False}
+    assert client.post("/api/calibration/use", json=use).status_code == 200
+    state = hardware(client, PARKED)
+    assert state["tape_unused"] == ["park-03.csv"] and not state["survey_problem"]
+    assert len(state["tape_logs"]) == 12 and len(state["survey"]["spots"]) == 13
+    job = fit(client, PARKED, tape=True)
+    assert job["state"] == "succeeded", job["error"]
+    says = "without park-03.csv: left out of the session's fits"
+    # what it found isn't "0 values" either: the field's size, and each sensor's
+    assert job["log"][-1] == f"T10: the field's size and 12 values: {says}"
+    report = hardware(client, PARKED)["report"]
+    assert by_test(hardware(client, PARKED))["T10"]["note"] == says
+    assert report["survey"]["size_in"] == pytest.approx([143.7, 143.2])
+    # its place is kept through a save, for when it's used again
+    now = {**state["survey"], "x_in": [143.7, 143.7, 143.7]}
+    saved = client.put("/api/calibration/tape", json={"session": PARKED, "survey": now})
+    assert saved.status_code == 200, saved.text
+    assert "park-03.csv" in (workspace / PARKED / "tape.yaml").read_text(encoding="utf-8")
+    # and the command says the same of the same file
+    args = ["calibration", "hardware", str(workspace / ROBOT), str(workspace / PARKED)]
+    assert main([*args, "--tape", str(workspace / PARKED / "tape.yaml")]) == 0
+    assert says in capsys.readouterr().out
+
+
+def test_a_tape_log_thats_gone_is_one_place_less(client, workspace):
+    """Every row said its log wasn't there."""
+    session_of(workspace / SESSION, tape_log(1000, 400), tape_log(600, 800))
+    names = [f"vexsim_000{n}_tape.csv" for n in (2, 3)]
+    (workspace / SESSION / "runs" / names[1]).unlink()
+    assert [log["file"] for log in hardware(client, SESSION)["tape_logs"]] == names[:1]
+
+
+def test_a_field_edited_while_it_was_fitted_isnt_written_into(workspace, made, monkeypatch):
+    """The mark that says which text was fitted was of the field as it was after the fit."""
+    from vexsim.calibration import hardware as fits
+
+    shutil.copytree(made / "parked", workspace / PARKED)
+    field = workspace / FIELD
+    text = field.read_text(encoding="utf-8")
+    identify = fits.identify
+
+    def edited_meanwhile(*args, **kwargs):
+        found = identify(*args, **kwargs)
+        field.write_text(text + "# edited while it was fitted\n", encoding="utf-8")
+        return found
+
+    monkeypatch.setattr(fits, "identify", edited_meanwhile)
+    params = {"robot": str(workspace / ROBOT), "session": str(workspace / PARKED),
+              "field": str(field), "field_name": FIELD, "tape": True}  # fmt: skip
+    calhardware.hardware_job(params, lambda line: None)
+    with pytest.raises(ValueError, match="the field's config has changed"):
+        calhardware.apply_field_size(workspace / PARKED, field.read_text(encoding="utf-8"))
+    assert "size_in: [143.7, 143.2]" in calhardware.apply_field_size(workspace / PARKED, text)[0]
+
+
+def test_a_sessions_own_files_dont_lead_out_of_the_folder(client, workspace, tmp_path):
+    """Its report, its logs and its survey are written and read where the session is."""
+    session_of(workspace / SESSION, tape_log(1000, 400))
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    link = workspace / SESSION / "report"
+    if sys.platform == "win32":  # (a junction: a link to a folder takes a right most don't have)
+        import _winapi
+
+        _winapi.CreateJunction(str(outside), str(link))
+    else:
+        link.symlink_to(outside, target_is_directory=True)
+    for kind in ("calibration_hardware", "calibration_fit"):
+        request = {"kind": kind, "robot": ROBOT, "session": SESSION}
+        refused = client.post("/api/jobs", json=request)
+        assert refused.status_code == 422 and "outside the workspace" in refused.json()["detail"]
+    body = {"session": SESSION, "survey": survey()}
+    assert client.put("/api/calibration/tape", json=body).status_code == 422
+    asked = {"robot": ROBOT, "program": ROBOT, "cpu": {"mode": "measure", "session": SESSION}}
+    refused = client.post("/api/sessions", json={"spec": asked})
+    assert refused.status_code == 422 and "outside the workspace" in refused.json()["error"]
+    assert list(outside.iterdir()) == []

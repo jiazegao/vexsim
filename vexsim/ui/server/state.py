@@ -32,7 +32,7 @@ from vexsim.app.runspec import (
 )
 from vexsim.app.session import Session
 from vexsim.app.sweeps import as_run, expand, replay_seconds
-from vexsim.app.workspace import Workspace
+from vexsim.app.workspace import SESSION_FILES, Workspace
 from vexsim.ui.protocol import AppInfo, StartSession
 from vexsim.ui.server.hub import Hub
 
@@ -531,7 +531,7 @@ class UIServer:
                 )
             return job
         if kind == "calibration_practice":
-            session = folder(request.session)
+            session = ws.session_folder(request.session)
             params.update(
                 robot=str(self.robot_file(request.robot)),
                 field=str(self.robot_file(request.field)),
@@ -541,12 +541,12 @@ class UIServer:
             title = f"Practice in vexsim: {session.name}"
             return self.jobs.submit(kind, params, title=title, key=f"{kind}:{session}")
         if kind == "calibration_usb":
-            session = folder(request.session)
+            session = ws.session_folder(request.session)
             params.update(session=str(session))
             title = f"Collect over USB: {session.name}"
             return self.jobs.submit(kind, params, title=title, key=kind)  # one port, one listener
         if kind == "calibration_fit":
-            session = folder(request.session)
+            session = ws.session_folder(request.session)
             params.update(
                 robot=str(self.robot_file(request.robot)),
                 robot_name=request.robot,
@@ -556,7 +556,7 @@ class UIServer:
             title = f"Fit the session: {session.name}"
             return self.jobs.submit(kind, params, title=title, key=f"{kind}:{session}")
         if kind == "calibration_hardware":
-            session = folder(request.session)
+            session = ws.session_folder(request.session)
             field, profile, log = request.field, request.profile, request.localization_log
             params.update(
                 robot=str(self.robot_file(request.robot)),
@@ -653,7 +653,10 @@ class UIServer:
 
 def _cpu_files(cpu: Cpu | None) -> list[tuple[str | None, bool]]:
     """The files a CPU choice names, each with whether it may be a recorded run's (only read)."""
-    return [] if cpu is None else [(cpu.costs, True), (cpu.session, False)]
+    if cpu is None:
+        return []
+    session = [cpu.session, *(f"{cpu.session}/{part}" for part in SESSION_FILES)]
+    return [(cpu.costs, True), *((path, False) for path in session if cpu.session)]
 
 
 def _check_routine(project: Path, name: str, routine: str) -> None:

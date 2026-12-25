@@ -181,6 +181,7 @@ class MclTruth(_Message):
     """One simulated log's used readings against the team's map (``--truth``): how many are more
     than 3 in off it, cast from the poses in the log, and from where the robot really was."""
 
+    start_s: float  # when its clock started on the telemetry's: as given, or found from the two
     updates: int
     counted: int  # the readings counted: a parked robot's once
     used_per_update: float | None

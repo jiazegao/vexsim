@@ -62,6 +62,7 @@ export function CalibratePage(props: {
       <div hidden={tab !== "session"}>
         <SessionPanel
           workspace={props.workspace}
+          runs={props.runs}
           robot={props.robot}
           onRobot={props.onRobot}
           session={props.session}

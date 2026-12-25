@@ -20,7 +20,7 @@ import json
 import math
 import os
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 import yaml
 
@@ -30,8 +30,7 @@ from vexsim.app.jsonsafe import finite
 if TYPE_CHECKING:
     from vexsim.app.jobs import Report
     from vexsim.app.workspace import Workspace
-    from vexsim.calibration.log import RobotLog
-    from vexsim.calibration.session import Session
+    from vexsim.calibration.session import Run, Session
     from vexsim.config.robot import RobotConfig
 
 TAPE = "tape.yaml"  # the survey, in the session's folder
@@ -62,6 +61,7 @@ def hardware_job(params: dict, report: Report) -> dict:
     text = robot.read_text(encoding="utf-8")
     config = load_robot(robot)
     session = Session.open(params["session"])
+    field_text = _text(params["field"]) if params.get("field") else None
     field = load_field(params["field"]) if params.get("field") else None
     hardware.check_session(config, session)
     tape = None
@@ -99,8 +99,8 @@ def hardware_job(params: dict, report: Report) -> dict:
 
     shown = report_data(config, session, result, field, params)
     shown["config_digest"] = digest(text)
-    if params.get("field"):
-        shown["field_digest"] = digest(_text(params["field"]))
+    if field_text is not None:  # (as it was read: one edited meanwhile isn't what was fitted)
+        shown["field_digest"] = digest(field_text)
     folder = session.folder / "report"
     folder.mkdir(parents=True, exist_ok=True)
     (folder / KEPT).write_text(
@@ -108,14 +108,23 @@ def hardware_job(params: dict, report: Report) -> dict:
     )
     (folder / SHOWN).write_text(json.dumps(finite(shown), indent=1) + "\n", encoding="utf-8")
     for test in shown["tests"]:
-        found = len(test["values"])
-        said = f"{found} value{'' if found == 1 else 's'}" if test["found"] else "nothing"
-        report(f"{test['test']}: {said}" + (f": {test['note']}" if test["note"] else ""))
+        report(f"{test['test']}: {_told(test)}" + (f": {test['note']}" if test["note"] else ""))
     return {
         "session": session.folder.name,
         "changes": len(shown["changes"]),
         "found": [t["test"] for t in shown["tests"] if t["found"]],
     }
+
+
+def _told(test: dict) -> str:
+    """What a test told, in a few words, for the fit's log."""
+    if not test["found"]:
+        return "nothing"
+    count = len(test["values"])
+    said = [{"T9": "the brain's speed", "T10": "the field's size"}.get(test["test"])]
+    if count or said == [None]:
+        said.append(f"{count} value{'' if count == 1 else 's'}")
+    return " and ".join(filter(None, said))
 
 
 def report_data(config: RobotConfig, session: Session, result: dict, field, params: dict) -> dict:
@@ -285,14 +294,31 @@ def _timed_on_a_brain(session: Session) -> bool:
 # --- the taped field --------------------------------------------------------------------------
 
 
-def tape_logs(session: Session) -> list[tuple[Any, RobotLog]]:
-    """The Tape survey logs the fit takes: finished, and in use."""
-    return [(run, log) for run, log in session.logs("tape") if run.ended == "finished"]
+def tape_logs(session: Session) -> list[Run]:
+    """The Tape survey logs the fit takes: finished, in use, and there to read (the runs' table
+    says of one that isn't)."""
+    from vexsim.calibration.log import RobotLog
+
+    found = []
+    for run in sorted(session.runs, key=lambda r: (r.started_ms, r.file)):
+        if run.test == "tape" and run.use and run.ended == "finished":
+            try:
+                RobotLog.read(session.runs_dir / run.file)
+            except (OSError, ValueError):
+                continue
+            found.append(run)
+    return found
 
 
-def read_survey(folder: Path, names) -> tuple[dict | None, str]:
+def left_out(session: Session) -> list[str]:
+    """The Tape survey logs left out of the session's fits: their places are out with them."""
+    return [run.file for run in session.runs if run.test == "tape" and not run.use]
+
+
+def read_survey(folder: Path, names, unused=()) -> tuple[dict | None, str]:
     """The session's survey (``TapeSurvey``), however it was written, as far as it reads, and
-    what's wrong with it ('': nothing). ``names``: the session's Tape survey logs."""
+    what's wrong with it ('': nothing). ``names``: the session's Tape survey logs; ``unused``:
+    those left out of its fits."""
     from vexsim.calibration import hardware
 
     path = folder / TAPE
@@ -314,7 +340,7 @@ def read_survey(folder: Path, names) -> tuple[dict | None, str]:
             row = {"log": str(spot["log"]), "x": x, "y": y, "heading": heading, "hold_out": held}
             survey["spots"].append(row)
     try:
-        hardware.read_survey(data, names)
+        hardware.read_survey(data, names, unused)
     except (TypeError, ValueError) as exc:
         return survey, str(exc)
     return survey, ""
@@ -322,8 +348,9 @@ def read_survey(folder: Path, names) -> tuple[dict | None, str]:
 
 def save_survey(folder: Path, survey: dict) -> None:
     """Keep a survey in the session's tape.yaml, checked as the fit checks it (ValueError), and
-    written in place where there's one already: its comments kept. One that doesn't read as YAML
-    is kept beside the new one (tape.yaml.bak): somebody measured it."""
+    written in place where there's one already: its comments kept. One that doesn't read is kept
+    beside the new one (tape.yaml.bak): somebody measured it. The session's folder is made if
+    nothing has been collected into it yet."""
     from vexsim.calibration import hardware
     from vexsim.calibration.session import Session
 
@@ -334,18 +361,32 @@ def save_survey(folder: Path, survey: dict) -> None:
         if spot.get("hold_out"):
             row["hold_out"] = True
         tape["spots"].append(row)
-    names = {run.file for run, _ in tape_logs(Session.open(folder))}
-    hardware.read_survey(tape, names)
+    session = Session.open(folder)
+    hardware.read_survey(tape, {run.file for run in tape_logs(session)}, left_out(session))
 
+    folder.mkdir(parents=True, exist_ok=True)
     path = folder / TAPE
-    old = path.read_text(encoding="utf-8") if path.is_file() else ""
-    text = _in_place(old, tape)
+    try:
+        old = path.read_text(encoding="utf-8") if path.is_file() else ""
+    except UnicodeDecodeError:  # (saved in another encoding)
+        old = None
+    text = None if old is None else _in_place(old, tape)
     if text is None:
-        if old.strip():
-            os.replace(path, path.with_name(f"{TAPE}.bak"))
+        if old is None or old.strip():
+            os.replace(path, _beside(path))
         text = _written(tape)
     if text != old:
         path.write_text(text, encoding="utf-8", newline="\n")
+
+
+def _beside(path: Path) -> Path:
+    """Where a file that's about to be replaced is kept: PATH.bak, or, where one is kept there
+    already, PATH.bak2 and so on."""
+    kept = path.with_name(f"{path.name}.bak")
+    number = 2
+    while kept.exists():
+        kept, number = path.with_name(f"{path.name}.bak{number}"), number + 1
+    return kept
 
 
 def _in_place(old: str, tape: dict) -> str | None:
@@ -439,11 +480,9 @@ def hardware_state(folder: Path, name: str, config: RobotConfig | None) -> dict:
             passed_device_check(session)
         except (OSError, SessionError, ValueError) as exc:
             refused = str(exc)
-        try:
-            taped = [{"file": run.file, "run": run.run} for run, _ in tape_logs(session)]
-        except (OSError, ValueError):
-            pass  # (a log that's gone, or doesn't read: the runs' table says so)
-    survey, problem = read_survey(folder, {log["file"] for log in taped})
+        taped = [{"file": run.file, "run": run.run} for run in tape_logs(session)]
+    unused = left_out(session)
+    survey, problem = read_survey(folder, {log["file"] for log in taped}, unused)
     try:
         report = json.loads((folder / "report" / SHOWN).read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -454,6 +493,7 @@ def hardware_state(folder: Path, name: str, config: RobotConfig | None) -> dict:
         "refused": refused,
         "heat_logs": sum(r.test == "heat" and r.use for r in session.runs),
         "tape_logs": taped,
+        "tape_unused": unused,
         "survey": survey,
         "survey_problem": problem,
         "report": report,

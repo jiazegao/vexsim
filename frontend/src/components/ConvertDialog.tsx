@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { api } from "../api";
+import { useDialogFocus } from "../dialogfocus";
 import type { ConvertedRoute } from "../protocol";
 import { splitKey } from "../tabkey";
 import { ChangedFiles } from "./ExportDialog";
@@ -13,8 +14,8 @@ export function ConvertDialog(props: { route: string; unsaved: readonly string[]
   const [plan, setPlan] = useState<ConvertedRoute | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const box = useRef<HTMLDivElement>(null);
-  useEffect(() => box.current?.focus(), []); // for Escape
+  const box = useDialogFocus<HTMLDivElement>(); // for Escape
+  const close = () => !busy && props.onClose(); // (a routine that's being written will open: it's too late to cancel)
   useEffect(() => {
     let current = true;
     api
@@ -37,7 +38,7 @@ export function ConvertDialog(props: { route: string; unsaved: readonly string[]
     }
   };
   return (
-    <div className="overlay" role="presentation" onClick={props.onClose}>
+    <div className="overlay" role="presentation" onClick={close}>
       <div
         ref={box}
         tabIndex={-1}
@@ -48,7 +49,7 @@ export function ConvertDialog(props: { route: string; unsaved: readonly string[]
         onClick={(e) => e.stopPropagation()}
         onKeyDown={(e) => {
           e.stopPropagation(); // not the route's keys, behind it
-          if (e.key === "Escape") props.onClose();
+          if (e.key === "Escape") close();
         }}
         data-testid="convert-dialog"
       >
@@ -85,7 +86,7 @@ export function ConvertDialog(props: { route: string; unsaved: readonly string[]
           </p>
         )}
         <div className="actions">
-          <button type="button" onClick={props.onClose} data-testid="convert-close">
+          <button type="button" onClick={close} aria-disabled={busy || undefined} data-testid="convert-close">
             Cancel
           </button>
           <button type="button" className="primary" disabled={!plan || busy} onClick={write} title="Write it into the auton file (vexsim route convert)" data-testid="convert-write">

@@ -256,4 +256,4 @@ def test_truth_scores_the_same_parked_rays_in_a_rotated_frame(tmp_path):
     args = ["mcl-stats", str(path), "--truth", str(csv), "--json", str(out)]
     assert main(args) != 0
     assert main(args + ["--mcl-start-s", "2"]) == 0
-    assert json.loads(out.read_text())["truth"] == result
+    assert json.loads(out.read_text())["truth"] == {"start_s": 2, **result}

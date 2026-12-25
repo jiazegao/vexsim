@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CPU_LIMITS, costsToCharge, cpuForm, cpuOf, inBudget, limitsOf, NO_CPU, picks, range, responseText, timesText } from "../src/cpu";
+import { CPU_LIMITS, costsToCharge, cpuForm, cpuOf, inBudget, limitsOf, NO_CPU, othersCosts, picks, range, responseText, timesText } from "../src/cpu";
 import { poolWorkers } from "../src/jobs";
 import type { Cpu, CpuFront, CpuPoint, CpuProfile, RunRecord, WorkspaceItem } from "../src/protocol";
 
@@ -41,6 +41,10 @@ describe("what a form asks of its programs' CPU time", () => {
     const mine = costsToCharge(runs, items, ["pros/a"]);
     expect(mine.runs.map((c) => c.path)).toEqual([".vexsim/runs/3/cpu.json"]);
     expect(mine.files).toEqual([{ path: "logs/cpu.json", label: "logs/cpu.json (CPU costs of a)" }]);
+    // costs picked, then another program's runs in place of theirs: said to be no use to it
+    const picked = ".vexsim/runs/3/cpu.json";
+    expect(othersCosts(picked, runs, ["pros/b"])).toBe("These are a's: no other program can be charged with them.");
+    expect([othersCosts(picked, runs, ["pros/b", "pros/a"]), othersCosts(picked, runs, []), othersCosts(picked, runs, null), othersCosts("logs/cpu.json", runs, ["pros/b"])]).toEqual([null, null, null, null]);
     const any = costsToCharge(runs, items, null); // (a benchmark's or a sweep's: each named with its program)
     expect(any.runs.map((c) => c.label.replace(/ \(.*\)/, ""))).toEqual(["Run 3 · a", "Run 2 · b"]);
   });

@@ -168,6 +168,13 @@ test("measures a sweep's CPU time against a timed Brain, and charges it to anoth
   expect(again.pose_error?.final_in).toBeCloseTo(trial.final_in, 2);
   await page.getByTestId("motions-tab").click();
   await expect(page.getByTestId("brain-cpu")).toContainText("Recorded costs were replayed at 100.00× host CPU");
+
+  // another program's run in place of theirs: the costs picked are no use to it, and that's said
+  await page.getByTestId("page-sweeps").click();
+  await expect(sweeps.getByTestId("sweep-cpu-theirs")).toHaveCount(0);
+  await sweeps.getByTestId("sweep-editor").getByLabel(PLAIN, { exact: true }).uncheck();
+  await sweeps.getByTestId("sweep-editor").getByLabel("1239E six-bar on FBLib: Skills", { exact: true }).check();
+  await expect(sweeps.getByTestId("sweep-cpu-theirs")).toHaveText("These are minimal_pros4's: no other program can be charged with them.");
 });
 
 test("says what a saved run asks of its CPU time itself, and whose code has none to count", async ({ page }) => {

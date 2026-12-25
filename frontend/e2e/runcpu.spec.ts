@@ -98,7 +98,10 @@ test("measures a run's CPU time, and charges it to another; its motors start as 
   await page.getByTestId("run").click();
   await expect(page.getByTestId("problem")).toContainText("Pick the CPU costs to charge");
   await expect(page.getByTestId("cpu-costs").locator("optgroup[label='Measured runs'] option").first()).toHaveAttribute("value", costs);
-  // a Python program's code isn't timed: nothing to choose
+  // another project's code is charged with none of them; a Python program's isn't timed at all
+  await page.getByTestId("cpu-costs").selectOption(costs);
+  await page.getByTestId("program").selectOption("examples/pros_projects/1239e_six_bar_fblib");
+  await expect(cpu).toHaveValue("");
   await page.getByTestId("program").selectOption("examples/programs/tour.py");
   await expect(cpu).toHaveCount(0);
 });

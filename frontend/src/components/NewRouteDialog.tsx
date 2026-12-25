@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { api } from "../api";
+import { useDialogFocus } from "../dialogfocus";
 import type { WorkspaceItem } from "../protocol";
 import type { Library } from "../route";
 import { LIBRARY_TITLE, newRoutePath } from "../route";
@@ -31,8 +32,7 @@ export function NewRouteDialog(props: {
   const routine = libraries.includes("fblib") && (!asked || library === "fblib");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const first = useRef<HTMLInputElement>(null);
-  useEffect(() => first.current?.select(), []);
+  const first = useDialogFocus<HTMLInputElement>();
   const start = props.start ?? [0, 0, 90];
 
   const create = async () => {

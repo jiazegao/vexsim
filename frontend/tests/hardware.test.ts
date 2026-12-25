@@ -67,6 +67,12 @@ describe("the taped survey's form", () => {
       ["c.csv", 2, ""],
       ["a.csv", null, "62"],
     ]);
+    // one left out of the fits isn't gone: its place is out with it, and kept
+    const left = surveyRows(draftOf(SURVEY), [], ["a.csv"]);
+    expect(left.map((r) => [r.file, r.unused, r.spot.x])).toEqual([
+      ["a.csv", true, "62"],
+      ["b.csv", false, "-26"],
+    ]);
   });
 
   const typed = (more: Partial<SurveyDraft>): SurveyDraft => ({ ...draftOf(SURVEY), ...more });

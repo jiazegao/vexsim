@@ -398,10 +398,11 @@ def processor(logs, profile, localization=None):
     return {}
 
 
-def read_survey(tape, names):
+def read_survey(tape, names, unused=()):
     """A taped survey as its file has it, checked: the field's size (in), how much each axis's
     three spans vary, and each spot's log, pose (in, in, degrees) and whether it's held out.
-    ``names``: the session's enabled, finished tape logs. Raises ValueError."""
+    ``names``: the session's enabled, finished tape logs. ``unused``: those left out of its fits,
+    whose spots are left out too. Raises ValueError."""
     if not isinstance(tape, dict):
         raise ValueError("expected a tape survey mapping")
     size, spread = [], []
@@ -419,6 +420,8 @@ def read_survey(tape, names):
         if name in seen:
             raise ValueError(f"duplicate tape log {name}")
         seen.add(name)
+        if name in unused:
+            continue
         if name not in names:
             raise ValueError(f"no enabled, finished tape log named {name}")
         try:
@@ -431,7 +434,7 @@ def read_survey(tape, names):
     return size, spread, spots
 
 
-def tape_fit(config, tape, logs):
+def tape_fit(config, tape, logs, unused=()):
     """Separate beam bias from field dimensions using surveyed parked poses.
 
     One median per spot prevents longer recordings dominating the regression.
@@ -442,7 +445,7 @@ def tape_fit(config, tape, logs):
     from vexsim.physics.robot import Robot
     from vexsim.physics.world import World
 
-    size, spread, spots = read_survey(tape, logs)
+    size, spread, spots = read_survey(tape, logs, unused)
     field = load_field({"size_in": size})
     robot = Robot(config)
     devices = SensorSuite(robot, World().rng, field=field, noise="ideal")
@@ -500,16 +503,20 @@ def identify(
     sf.passed_device_check(session)
     grouped = defaultdict(list)
     runs = [(r, g) for r, g in session.logs() if r.ended == "finished"]
-    survey = {}
+    survey, notes = {}, {}
     if tape is not None:
-        survey = tape_fit(config, tape, {r.file: g for r, g in runs if r.test == "tape"})
+        unused = {r.file for r in session.runs if r.test == "tape" and not r.use}
+        taped = {r.file: g for r, g in runs if r.test == "tape"}
+        survey = tape_fit(config, tape, taped, unused)
+        without = [s["log"] for s in tape.get("spots") or [] if s["log"] in unused]
+        if without:
+            notes["T10"] = f"without {', '.join(without)}: left out of the session's fits"
         if field is not None:
             field = field.model_copy(update={"size_in": tuple(survey["size_in"])})
     for run, g in runs:
         grouped[run.test].append(g)
     free = grouped["free_spin"]
     params = resolve_params(config.overrides)
-    notes = {}
     report = {"T5": {}}
     if free:
         cap, _ = sf.voltage_cap(config, free[-1])

@@ -720,6 +720,74 @@ test("a routine renamed in the maker keeps its place in the run bar: by its new 
   }
 });
 
+test("a routine renamed to make room for a new one of its old name stays the one its tab has", async ({ page }) => {
+  const project = "examples/pros_projects/e2e_routine_replaced"; // made, then deleted
+  for (const [file, text] of Object.entries(STAND_IN)) {
+    mkdirSync(resolve(WORKSPACE, project, file, ".."), { recursive: true });
+    writeFileSync(resolve(WORKSPACE, project, file), text);
+  }
+  const autons = `${project}/src/robot/autons.cpp`;
+  const editor = page.locator('[data-testid="route-editor"]:not([hidden])');
+  const at = (name: string) => expect(editor).toHaveAttribute("data-path", `${autons}#routine=${name}`);
+  const save = async () => {
+    await editor.getByTestId("save-route").click();
+    await expect(editor.getByTestId("route-notice")).toContainText("Saved");
+  };
+  const FRESH = 'void rightSide() {\n    startRight();\n    chassis.moveToPoint(-10.0f, 10.0f, 1000);\n}\nFBLIB_AUTON("Right side", rightSide);\n\n';
+  try {
+    const item = `${autons}#routine=Right side`;
+    await expect(page.getByTestId(`item-${item}`)).toHaveCount(1, { timeout: 15_000 });
+    await page.getByTestId("program").selectOption(project);
+    await page.getByTestId("routine").selectOption({ label: "Right side" });
+    await page.getByTestId(`menu-${item}`).click();
+    await page.getByTestId(`edit-${item}`).click();
+    await at("Right side");
+    await editor.getByTestId("route-name").fill("Right old");
+    await editor.getByTestId("route-name").press("Enter");
+    await at("Right old");
+    await save();
+
+    // a new "Right side" typed above it in the C++ view, then the name Right old is listed by
+    await editor.getByTestId("view-yaml").click();
+    await editor.locator(".cm-line", { hasText: "void rightOld()" }).click();
+    await page.keyboard.press("Home");
+    await page.keyboard.insertText(FRESH);
+    await expect(editor.locator(".cm-line", { hasText: 'FBLIB_AUTON("Right side"' })).toHaveCount(1);
+    await editor.locator(".cm-line", { hasText: 'FBLIB_AUTON("Right old"' }).click();
+    await page.keyboard.press("Home");
+    for (let k = 0; k < 'FBLIB_AUTON("Right old'.length; k++) await page.keyboard.press("ArrowRight");
+    await page.keyboard.type("er");
+    await at("Right older"); // (by its function: rightOld)
+    await save();
+    await expect.poll(() => page.getByTestId("routine").evaluate((list: HTMLSelectElement) => [list.value, list.selectedOptions[0]?.textContent ?? ""])).toEqual(["robot::rightOld", "Right older"]);
+
+    // renamed here and not saved, with the file changed on disk: the file's own is the one it was
+    // saved as, not the one that has its first name now
+    await editor.getByTestId("view-steps").click();
+    await editor.getByTestId("route-name").fill("Right oldest");
+    await editor.getByTestId("route-name").press("Enter");
+    await at("Right oldest");
+    writeFileSync(resolve(WORKSPACE, autons), readFileSync(resolve(WORKSPACE, autons), "utf-8").replace("2000", "2100"));
+    await editor.getByTestId("save-route").click();
+    await editor.getByRole("button", { name: "Load the file's" }).click();
+    await at("Right older");
+    await expect(editor.locator(".step-label").nth(1)).toContainText("2100");
+    problems = problems.filter((problem) => !/^Failed to load resource: .* 409 /.test(problem)); // (the save refused, as the page logs it)
+    // a slip as it's typed (a brace too many) doesn't turn the tab into the other one either
+    await editor.getByTestId("view-yaml").click();
+    await editor.locator(".cm-line", { hasText: "chassis.moveToPoint(-35.0f, 14.0f, 2100);" }).click();
+    await page.keyboard.press("End");
+    const checked = page.waitForResponse((response) => response.url().endsWith("/api/route/check"));
+    await page.keyboard.type(" {");
+    await checked;
+    await page.keyboard.press("Backspace");
+    await expect(editor.getByTestId("route-notice")).toBeVisible();
+    await at("Right older");
+  } finally {
+    rmSync(resolve(WORKSPACE, project), { recursive: true, force: true });
+  }
+});
+
 test("converts an FBLib route from before FBLib's routines were C++: the change shown first, then written, and the routine opened", async ({ page }) => {
   const project = "examples/pros_projects/e2e_route_convert"; // made, then deleted
   const autons = `${project}/src/robot/autons.cpp`;
@@ -741,12 +809,25 @@ test("converts an FBLib route from before FBLib's routines were C++: the change 
     const call = "chassis.moveToPoint(35.0f, 14.0f, 2000, {.forwards = false, .maxSpeed = 60.0f});";
     await expect(dialog.locator(".export-diff .added", { hasText: call })).toBeVisible(); // the change, open to read
     await expect(dialog.getByTestId("convert-note")).toContainText("routes/two_pins.yaml is left as it was: delete it once the routine runs as the route did");
-    // Escape puts it away, and nothing's written
+    // Escape puts it away, the keyboard back on what opened it, and nothing's written
     await page.keyboard.press("Escape");
     await expect(dialog).toHaveCount(0);
+    await expect(editor.getByTestId("convert")).toBeFocused();
     expect(readFileSync(resolve(WORKSPACE, autons), "utf-8")).toBe(STAND_IN["src/robot/autons.cpp"]);
     await editor.getByTestId("convert").click();
+    // once it's being written it's too late to put away: the dialog stays until it's done
+    let go = () => {};
+    const held = new Promise<void>((resolve) => (go = resolve));
+    await page.route("**/api/routes/convert", async (request) => {
+      if (request.request().method() === "POST") await held;
+      await request.continue();
+    });
     await dialog.getByTestId("convert-write").click();
+    await expect(dialog.getByTestId("convert-write")).toHaveText("Converting…");
+    await expect(dialog.getByTestId("convert-close")).toBeDisabled();
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeVisible();
+    go();
     // written, listed, and open in the maker
     await expect(editor).toHaveAttribute("data-path", `${autons}#routine=Two pins`);
     await expect(editor.locator(".step-label")).toHaveText([/^moveToPoint \(35, 14\)/, "wait 300 ms"]);

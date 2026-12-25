@@ -231,14 +231,27 @@ test("fills in the taped survey, keeps it with the session, and fits it", async 
   // changed and undone; then left out of a fit
   await survey.getByLabel("park-01.csv: x (in)").fill("5");
   await expect(survey.getByTestId("survey-state")).toContainText("changed since");
-  await survey.getByTestId("survey-undo").click();
+  await survey.getByTestId("survey-undo").focus();
+  await page.keyboard.press("Enter");
   await expect(survey.getByLabel("park-01.csv: x (in)")).toHaveValue("0");
+  await expect(survey.getByTestId("survey-save")).toBeFocused(); // (Undo is gone: the keyboard isn't)
   await card.getByTestId("hardware-tape").uncheck();
   await card.getByTestId("hardware-fit").click();
   await expect(card.getByTestId("hardware-verdict")).toHaveText("The session's logs tell none of the tests anything.", { timeout: MINUTE });
+  // a log left out of the fits takes its place with it, and the rest are fitted
+  const use = page.getByTestId("session-run").filter({ hasText: "park-05.csv" }).getByRole("checkbox");
+  await use.click(); // (unticked once the server has it)
+  await expect(use).not.toBeChecked();
+  await expect(survey.getByTestId("survey-spot").filter({ hasText: "park-05.csv" })).toContainText("left out of the fits (Use, in the runs' table), and this place with it");
+  await expect(survey.getByTestId("survey-problem")).toHaveCount(0);
+  await expect(survey.getByLabel("park-05.csv: x (in)")).toHaveValue("18"); // (kept, for when it's used again)
   await card.getByTestId("hardware-tape").check();
   await card.getByTestId("hardware-fit").click();
-  await expect(card.getByTestId("hardware-apply-field")).toBeVisible({ timeout: MINUTE });
+  await expect(card.getByTestId("hardware-note-T10")).toContainText("without park-05.csv: left out of the session's fits", { timeout: MINUTE });
+  await use.click();
+  await expect(use).toBeChecked();
+  await expect(survey.getByTestId("survey-spot").filter({ hasText: "park-05.csv" })).toContainText("read ");
+  await expect(card.getByTestId("hardware-apply-field")).toBeVisible();
 
   // the size into the field's config, to look over and save there
   await card.getByTestId("hardware-apply-field").click();
@@ -276,9 +289,49 @@ test("names the optional tests in the runs table, says what each measured, and o
   });
 });
 
+test("takes a survey before the first log, and says only of its own session why a fit can't start", async ({ page }) => {
+  const today = `${HERE}/today`;
+  await page.getByTestId("page-calibrate").click();
+  await page.getByTestId("session-robot").selectOption(ROBOT);
+  await page.getByTestId("session-path").fill(today);
+  const card = page.getByTestId("session-hardware");
+  const survey = card.getByTestId("survey");
+  await survey.locator("summary").click();
+  for (const axis of ["x", "y"]) for (const i of [0, 1, 2]) await survey.getByTestId(`span-${axis}-${i}`).fill("143.5");
+  await survey.getByTestId("survey-save").click();
+  await expect(survey.getByTestId("survey-saved")).toBeVisible();
+  expect(file(`${today}/tape.yaml`)).toContain("x_in: [143.5, 143.5, 143.5]");
+
+  // refused after another session is picked: that one's card has nothing to say of it
+  await page.getByTestId("session-path").fill(PARKED);
+  await expect(page.getByTestId("session-run").first()).toBeVisible();
+  let answer = () => {};
+  const held = new Promise<void>((resolve) => (answer = resolve));
+  await page.route("**/api/jobs", async (route) => {
+    if (route.request().method() !== "POST") return route.continue();
+    await held;
+    await route.fulfill({ status: 422, contentType: "application/json", body: JSON.stringify({ detail: "the parked one can't start" }) });
+  });
+  await card.getByTestId("hardware-fit").click();
+  await page.getByTestId("session-path").fill(PRACTICE);
+  await expect(card.getByTestId("hardware-practice")).toBeVisible();
+  const refused = page.waitForResponse((response) => response.status() === 422);
+  answer();
+  await refused;
+  await expect(card.getByTestId("hardware-fit")).toHaveText(/Fit/); // (drawn again since)
+  await expect(card.getByTestId("page-problem")).toHaveCount(0);
+  problems = problems.filter((problem) => !/^Failed to load resource: .* 422 /.test(problem)); // (as the page logs the refusal)
+});
+
 test("tells the brain's speed by a CPU profile and a log of the team's program", async ({ page }) => {
   await open(page, REAL);
   const card = page.getByTestId("session-hardware");
+  // one made while the page is open is there once the folder is looked at again
+  await expect(card.getByTestId("hardware-profile")).toContainText("host_cpu.json");
+  await expect(card.getByTestId("hardware-profile")).not.toContainText("made_since.json");
+  writeWorkspaceFile(`${HERE}/made_since.json`, file(`${HERE}/host_cpu.json`));
+  await page.getByRole("button", { name: "Refresh" }).click();
+  await expect(card.getByTestId("hardware-profile")).toContainText("made_since.json");
   await card.getByTestId("hardware-profile").selectOption(`${HERE}/host_cpu.json`);
   await expect(card.getByTestId("hardware-profile").locator("option:checked")).toHaveText(`${HERE}/host_cpu.json (times MCL)`);
   await card.getByTestId("hardware-localization").selectOption(`${HERE}/left_40.csv`);
@@ -296,8 +349,9 @@ test("tells the brain's speed by a CPU profile and a log of the team's program",
   await page.reload();
   await open(page, REAL);
   await expect(card.getByTestId("survey-problem")).toHaveText("⚠ no enabled, finished tape log named gone.csv");
-  await expect(card.getByTestId("survey-spot").last()).toContainText("no finished Tape survey log of this name in use");
+  await expect(card.getByTestId("survey-spot").last()).toContainText("no finished Tape survey log of this name");
   await card.getByRole("button", { name: "Take gone.csv out of the survey" }).click();
+  await expect(card.getByTestId("survey-save")).toBeFocused();
   await card.getByTestId("survey-save").click();
   await expect(card.getByTestId("survey-state")).toHaveText(`0 places, kept in ${tape}`);
   await expect(card.getByTestId("survey-problem")).toHaveCount(0);

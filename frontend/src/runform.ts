@@ -270,10 +270,11 @@ export function reconcile(form: RunForm, items: WorkspaceItem[]): RunForm {
 }
 
 /** The form with another program picked: a routine or a route of the last one's isn't this one's,
- * and only a PROS project's code (`project`) has its CPU time measured or charged. */
+ * nor are the CPU costs it was charged with; and only a PROS project's code (`project`) has its
+ * CPU time measured. */
 export function withProgram(form: RunForm, program: string, project: boolean): RunForm {
   if (program === form.program) return form;
-  return { ...form, program, routine: "", route: "", ...(project ? {} : { cpu: NO_CPU }) };
+  return { ...form, program, routine: "", route: "", cpu: project && form.cpu.mode !== "charge" ? form.cpu : NO_CPU };
 }
 
 /** What the form asks of its program's CPU time: what it has picked, or what its environment says

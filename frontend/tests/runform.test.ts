@@ -203,6 +203,8 @@ describe("the run form", () => {
     const form = { ...emptyForm(), program: "pros/a", routine: "left40", cpu: { ...NO_CPU, mode: "measure" as const } };
     expect(withProgram(form, "pros/a", true)).toBe(form); // (the same one again)
     expect(withProgram(form, "pros/b", true)).toEqual({ ...form, program: "pros/b", routine: "" });
+    const charged = { ...form, cpu: { ...NO_CPU, mode: "charge" as const, costs: ".vexsim/runs/1/cpu.json" } };
+    expect(withProgram(charged, "pros/b", true).cpu).toEqual(NO_CPU); // (one program's costs are no other's)
     expect(withProgram(form, "still.py", false)).toEqual({ ...form, program: "still.py", routine: "", cpu: NO_CPU }); // (only a PROS project's is timed)
   });
 

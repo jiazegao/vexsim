@@ -2,6 +2,7 @@ import { copyFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import { NEW, NEW_URL, RUNS, TOKEN } from "../playwright.config";
+import { removeFolder, writeWorkspaceFile } from "./fixtures";
 
 // Phase 27.6: the Analyze page as the commands are. `vexsim mcl-stats` as the MCL logs tool,
 // over the workspace's logs and those a recorded run's code wrote to its SD card; each analysis's
@@ -12,6 +13,7 @@ import { NEW, NEW_URL, RUNS, TOKEN } from "../playwright.config";
 const WORKSPACE = resolve(import.meta.dirname, "../.."); // what the test server opened
 const LOG = "examples/logs/left40_simulated.1239e"; // a simulated 1239E run's MCL log
 const TOUR = "Tour (Python)";
+const AGAIN = "analyze-e2e"; // files a test makes in the workspace, and takes away
 const ROBOT = "examples/robots/full_omni_6m.yaml";
 
 let problems: string[] = []; // the page's errors, which fail the test
@@ -199,7 +201,8 @@ test("scores a run's MCL log against where its robot really was, its start found
   await expect(page.getByTestId("mcl-truth-log")).toHaveCount(0); // nothing to pick
   const start = page.getByTestId("mcl-start");
   await expect(page.getByTestId("mcl-start-note")).toHaveText(/^Found: \d+\.\d{3} s, where the pose the log has and the one the code reported in the telemetry are nearest \(0\.0\d in apart, on average\)\.$/);
-  const found = Number(await start.inputValue());
+  await expect(start).toHaveValue(""); // (not typed: found, and found again as it's scored)
+  const found = Number(await start.getAttribute("placeholder"));
   expect(Math.abs(found - started)).toBeLessThan(0.003);
   await page.getByTestId("run-mcl").click();
   await expect(page.getByTestId("mcl-summary")).toContainText(`against its run's telemetry from ${found} s`);
@@ -213,9 +216,7 @@ test("scores a run's MCL log against where its robot really was, its start found
   await page.getByTestId("mcl-json").click();
   expect(JSON.parse(readFileSync((await (await saved).path())!, "utf-8")).truth).toEqual(truth); // as --json has it
 
-  // a start typed is the one scored with, and kept over what's found; none is no score
-  await start.fill("");
-  await expect(page.getByTestId("run-mcl")).toBeDisabled();
+  // a start typed is the one scored with, and kept over what's found
   const typed = String(Number((started - 0.1).toFixed(3)));
   await start.fill(typed);
   await page.getByTestId("run-mcl").click();
@@ -240,6 +241,46 @@ test("scores a run's MCL log against where its robot really was, its start found
   await expect(page.getByTestId("run-mcl")).toBeDisabled();
   await start.fill("0");
   await expect(page.getByTestId("run-mcl")).toBeEnabled();
+});
+
+test("finds a log's start again when its run is made again under the same names", async ({ page }) => {
+  test.setTimeout(180_000);
+  const id = await runToTheEnd(page, TOUR);
+  const first = await (await page.request.get(`/api/runs/${id}/telemetry.csv`)).text();
+  const { text, started } = mclLogOf(first);
+  // the same run a second later: its telemetry has everything a second on, and its log's clock too
+  const [header, ...rows] = first.trimEnd().split("\n");
+  const wait = Array.from({ length: 100 }, (_, k) => [(k / 100).toFixed(3), ...rows[0].split(",").slice(1)].join(","));
+  const later = [header, ...wait, ...rows.map((row) => [(Number(row.split(",")[0]) + 1).toFixed(3), ...row.split(",").slice(1)].join(","))].join("\n") + "\n";
+  const [log, run] = [`${AGAIN}/log.1239e`, `${AGAIN}/run.csv`];
+  writeWorkspaceFile(log, text);
+  writeWorkspaceFile(run, first);
+  try {
+    await page.getByRole("button", { name: "Refresh" }).click();
+    await page.getByTestId("page-analyze").click();
+    await page.getByTestId("tool-mcl").click();
+    await expect(page.getByTestId(`mcl-log-${log}`)).toBeVisible();
+    if (await page.getByTestId("mcl-none").isEnabled()) await page.getByTestId("mcl-none").click();
+    await page.getByTestId(`mcl-log-${log}`).check();
+    await page.getByTestId("mcl-truth").check();
+    await page.getByTestId("mcl-truth-log").selectOption(run);
+    const note = page.getByTestId("mcl-start-note");
+    await expect(note).toContainText(`Found: ${started.toFixed(2)}`);
+    await page.getByTestId("run-mcl").click();
+    const summary = page.getByTestId("mcl-summary");
+    await expect(summary).toContainText(`against its run's telemetry from ${started.toFixed(2)}`);
+    const off = page.getByTestId("mcl-against").getByRole("row", { name: "Off the map from where the robot really was" }).getByRole("cell");
+    const right = (await off.textContent())!;
+
+    writeWorkspaceFile(run, later); // (its log is the same: it counts from when its code opened it)
+    await page.getByTestId("run-mcl").click();
+    await expect(summary).toContainText(`against its run's telemetry from ${(started + 1).toFixed(2)}`);
+    await expect(off).toHaveText(right); // the start before would say the robot was elsewhere
+    await page.getByRole("button", { name: "Refresh" }).click();
+    await expect(note).toContainText(`Found: ${(started + 1).toFixed(2)}`);
+  } finally {
+    removeFolder(AGAIN);
+  }
 });
 
 test("holds the robot to the motor rules picked: one that breaks them isn't driven, and the tool says why", async ({ page }) => {

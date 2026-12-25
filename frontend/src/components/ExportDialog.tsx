@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { api } from "../api";
+import { useDialogFocus } from "../dialogfocus";
 import type { ExportedFile, RoutesExport } from "../protocol";
 import { plain, unsavedNote, unsavedRoutes } from "../routines";
 
@@ -52,8 +53,8 @@ export function ExportDialog(props: { project: string; unsaved: readonly string[
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<string | null>(null);
-  const box = useRef<HTMLDivElement>(null);
-  useEffect(() => box.current?.focus(), []); // for Escape
+  const box = useDialogFocus<HTMLDivElement>(); // for Escape
+  const close = () => !busy && props.onClose(); // (what's being written is told of here)
   useEffect(() => {
     let current = true;
     api
@@ -87,7 +88,7 @@ export function ExportDialog(props: { project: string; unsaved: readonly string[
     }
   };
   return (
-    <div className="overlay" role="presentation" onClick={props.onClose}>
+    <div className="overlay" role="presentation" onClick={close}>
       <div
         ref={box}
         tabIndex={-1}
@@ -98,7 +99,7 @@ export function ExportDialog(props: { project: string; unsaved: readonly string[
         onClick={(e) => e.stopPropagation()}
         onKeyDown={(e) => {
           e.stopPropagation(); // not the route's keys, behind it
-          if (e.key === "Escape") props.onClose();
+          if (e.key === "Escape") close();
         }}
         data-testid="export-dialog"
       >
@@ -176,7 +177,7 @@ export function ExportDialog(props: { project: string; unsaved: readonly string[
           </p>
         )}
         <div className="actions">
-          <button type="button" onClick={props.onClose} data-testid="export-close">
+          <button type="button" onClick={close} aria-disabled={busy || undefined} data-testid="export-close">
             {done ? "Close" : "Cancel"}
           </button>
           <button type="button" className="primary" disabled={!plan || plannedFor !== updateLibrary || !changes || busy || !!done} onClick={write} data-testid="export-write">

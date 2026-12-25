@@ -73,6 +73,7 @@ _ROBOT_LOG_HEADER = "time_ms,battery_mv"  # vexsim.calibration.log
 _ROBOT_LOG_INFO = "# vexsim-log:"  # format 2 opens with its "# key: value" lines
 _SESSION_FILE = "session.yaml"  # a calibration session's (vexsim.calibration.session)
 _SESSION_PARTS = ("runs", "report")  # its logs and its report: the session's, not listed
+SESSION_FILES = (_SESSION_FILE, "tape.yaml", *_SESSION_PARTS)  # what vexsim reads and writes there
 _ROBOT_LOG_BEGIN = "#vexsim-log begin"  # a robot log in a terminal capture
 _CAPTURES = (".txt", ".log")
 MAX_CAPTURE = 20 * 1024 * 1024  # bytes: bigger text files aren't looked into
@@ -146,6 +147,17 @@ class Workspace:
             folder, path = found[0].resolve(), found[1].resolve()
         if path != folder and folder not in path.parents:
             raise ValueError(f"{relative} is outside the workspace")
+        return path
+
+    def session_folder(self, relative: str) -> Path:
+        """A calibration session's folder, there or not yet. Raises ValueError for one that isn't
+        a folder of its own in the workspace, or that has a link that leads out of it where
+        vexsim reads or writes (its logs, its report, its survey)."""
+        path = self.path(relative)
+        if path == self.root or path.is_file():
+            raise ValueError(f"{relative} isn't a folder of its own")
+        for part in SESSION_FILES:
+            self.path(f"{relative}/{part}")
         return path
 
     def relative(self, path: str | os.PathLike[str]) -> str:

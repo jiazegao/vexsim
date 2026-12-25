@@ -217,7 +217,7 @@ describe("an MCL log against where its robot really was", () => {
   it("gives the command's two numbers, where they were asked for", () => {
     const pooled = { logs: 1, pooled: {} as MclStats["pooled"], each: [] };
     expect(mclTruthRows(pooled)).toEqual([]);
-    const rows = mclTruthRows({ ...pooled, truth: { updates: 552, counted: 1036, used_per_update: 3.027, off_pct: 15.154440154440154, truth_off_pct: null } });
+    const rows = mclTruthRows({ ...pooled, truth: { start_s: 2.09, updates: 552, counted: 1036, used_per_update: 3.027, off_pct: 15.154440154440154, truth_off_pct: null } });
     expect(rows.map((row) => [row.key, row.value])).toEqual([["off_pct", "15.15"], ["truth_off_pct", "-"], ["counted", "1036"]]);
   });
 });
