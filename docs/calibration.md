@@ -398,7 +398,7 @@ The tests (`tests/test_calibration_sessions.py`, `pytest -m session`; CI runs th
 | IMU scale error | −0.01821 | 0.00398 | −0.0182, 0.0040 |
 | voltage cap | 1 | 1 | 1 |
 | longitudinal, lateral, rolling | 0.751, 0.250, 0.130 | 0.749, 0.250, 0.130 | 0.75, 0.25, 0.13 |
-| the rollers' speed | 0.032 ± 0.003 m/s | 0.032 ± 0.004 m/s | 0.03 m/s |
+| the rollers' speed | 0.032 ± 0.003 m/s | 0.032 ± 0.005 m/s | 0.03 m/s |
 | balance point (ahead, to the left) | 0.21, 0.08 in | 0.41, −0.20 in | 0.21, 0.08; 0.40, −0.20 in |
 | yaw inertia | 0.1428 kg·m² | 0.1416 kg·m² | 0.1428, 0.1415 kg·m² |
 | tracking wheels | 2.7404 in; y −0.112 in | 2.0444 in; y −1.758 in; x −3.276 ± 0.06 in | as built: 2.7404; −0.112; and 2.0444; −1.759; −3.321 |

@@ -1799,6 +1799,7 @@ vexsim/
 | `mechanism.py` | `Mechanism`: a lift, intake or arm: its motors through a ratio, inertia, load, friction and hard stops. |
 | `field.py` | `Walls` and `FieldSpec`: the perimeter. Footprint corners past a wall (and a shape's round edges' furthest points) are resolved with impulses (bounce, wall friction), then pushed back inside. `robot_impulses` is shared with obstacles. |
 | `arena.py` | `Arena`: game elements. Robot contacts with solid obstacles, by footprint or by shape; pieces (`Pieces`) sliding, bouncing and being pushed; ray casts for sensors (`ray`, with a beam height). `Shape` is a rectangle or a circle. |
+| `starts.py` | `start_blocked`: what a robot would start on top of (solid elements, or the walls), said before a run or a benchmark. |
 | `params.py` | `PhysicsParams` and `resolve_params`: every parameter group with the config's `overrides` applied; `check_overrides` validates the keys. |
 | `rig.py` | `ShaftRig` (a motor driving an inertia), and the dynamometer behind `motor-curves` (`torque_speed_curve`, `free_speed`, `hold_speed`). |
 
@@ -1869,7 +1870,7 @@ vexsim/
 |---|---|
 | `scenario.py` | The scenario YAML schema: tasks, disturbances, randomization and controllers; `load_scenario`. |
 | `trial.py` | One trial: builds the robot with the seed's randomization, runs the localizer and controller (or the PROS project), applies disturbances, and records. |
-| `placement.py` | Where a seed puts a field's things (`place_field`), what a scenario can't ask of a field (`placement_problems`), and a field laid out as a trial's row says it was (`lay_out`), for the app to draw its worst case on. |
+| `placement.py` | Where a seed puts a field's things (`place_field`), what a scenario can't ask of a field (`placement_problems`), what its robot would start on top of (`start_problems`), and a field laid out as a trial's row says it was (`lay_out`), for the app to draw its worst case on. |
 | `metrics.py` | `score`: the metrics, from a trial's true and estimated poses. |
 | `runner.py` | `run_bench`: every seed × localizer × controller in parallel processes (a trial that crashes is a row with its error); the trials summed up; what they ran under and assumed. |
 | `motions.py` | `kind: vexsim_motions`: what vexsim's bench project (`bridge/cpp/bench_motions`) is told of the robot, from its config (`robot_options`), and which robots it can drive. |

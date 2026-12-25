@@ -1,6 +1,6 @@
 # VEX V5 Mechanics Simulator — Plan
 
-**Status:** v1.3, updated 2026-12-24. The [calibration and selector follow-up](#28-calibration-sweep-and-selector-reliability) closes the six-bar test failures and the simulated sweep discrepancy. Phases 1–19 and 25–31 are done, with the exceptions listed under 25. The [motion-control backlog](#20-motion-control-the-way-the-research-measures-it-phases-1824) has software and simulation checks through Phase 24. [Section 29](#29-one-meaning-of-success-and-phases-1825-made-ready-to-commit) judges every controller's trials alike, and [section 30](#30-motion-control-and-comparisons-finished) finishes motion control and comparisons, with 24.1's saturation mark still unmet (2.5% of the S-curve's steps, for under 1%). [Section 31](#31-what-section-30-left-open) has the Python motions end facing the way they should, and [section 32](#32-cpu-time-that-can-be-trusted) makes measured and charged CPU time hold up. [Section 33](#33-calibration-that-holds-on-a-real-robot) makes the calibration and the program on the robot ready for a real one, and [section 34](#34-motors-sensors-and-the-field) puts right what a review found in the motors, the sensors and the field. The Phase 22 results qualify the square’s directional error. Physical measurements remain open, including the V5 Brain reference (20.2 and T9) and the field survey (T10). Phase 24 passed its simulation checks. The LTV timing is an uncalibrated estimate. Phase 30 is the team's six-bar program in the tuning tools ([section 26](#26-the-teams-six-bar-program-in-the-tuning-tools-phase-30)). Phase 31, the game's field as it is and what FBLib's MCL does on it ([section 27](#27-the-games-field-as-it-is-and-what-mcl-does-on-it-phase-31)), is done: FBLib's pull requests #5 and #6 were merged on 12/10, and the examples were cut down to team 1239E's six-bar on FBLib (31.7).
+**Status:** v1.3, updated 2026-12-25. Phases 1–31 are done in software and simulation. Every mark they set that simulation can tell is met but two, and both wait for a measurement on the robot: which way uncalibrated odometry drifts (22.1), and how far the robot slid in log 128 (25.8). So do the V5 Brain reference (20.2 and T9), the other hardware tests and the field survey (T10). [Section 20](#20-motion-control-the-way-the-research-measures-it-phases-1824) has phases 18–24, and [section 21](#21-distance-sensors-the-field-and-timing-as-1239es-logs-show-them-phase-25) phase 25. What came after is in sections of its own: the calibration sweep and the routine selector ([28](#28-calibration-sweep-and-selector-reliability)), one meaning of success ([29](#29-one-meaning-of-success-and-phases-1825-made-ready-to-commit)), motion control and comparisons ([30](#30-motion-control-and-comparisons-finished) and [31](#31-what-section-30-left-open)), CPU time ([32](#32-cpu-time-that-can-be-trusted)), calibration on a real robot ([33](#33-calibration-that-holds-on-a-real-robot)), the motors, the sensors and the field ([34](#34-motors-sensors-and-the-field)), the marks that weren't met ([35](#35-the-marks-that-werent-met-and-what-was-found-on-the-way)), and everything in the app, again ([36](#36-everything-in-the-app-again)). Phase 30 is the team's six-bar program in the tuning tools ([section 26](#26-the-teams-six-bar-program-in-the-tuning-tools-phase-30)). Phase 31, the game's field as it is and what FBLib's MCL does on it ([section 27](#27-the-games-field-as-it-is-and-what-mcl-does-on-it-phase-31)), is done: FBLib's pull requests #5 and #6 were merged on 12/10, and the examples were cut down to team 1239E's six-bar on FBLib (31.7).
 
 **v1.1:** Phase 7 runs robot code in a separate host process over pipes instead of a DLL loaded with `ctypes`, and compiles with g++ directly instead of CMake and Ninja. Sections 0, 2, 3 and 7 are updated.
 
@@ -347,7 +347,7 @@ Python algorithms use the same device and port model as C++. A C++ algorithm run
 | 17.2 | **[done]** Robot code and the app see it: the motor's type, its fixed gearing, the Design view, the editor, the Analyze page, the motor budget | A PROS program reads `E_MOTOR_TYPE_EXP` for a 5.5 W motor and can't change its gearing; a robot with 5.5 W motors is made and driven from the Design view |
 | 17.3 | **[done]** 1239E's six-bar robot with its 5.5 W motors; a calibration session's free spin with them | Its routines run with them; its README's numbers are its sweep's again; the free spin fits the 11 W motors without the 5.5 W ones |
 | 18.1 | **[done]** vexsim's motions end on arrival: a settle, exits over a window, and a result for every motion ([section 20](#20-motion-control-the-way-the-research-measures-it-phases-1824)) | Undisturbed S5 with ideal sensors ends within 0.5 in at p95, the settle adding 0.25 s or less on average; no S5 variant gives a SETTLED result above 2 in/s; a 1.5 in cross-track offset alone is never SETTLED |
-| 18.2 | **[done]** A plan that waits for the robot; the timeout means "give up" | The late-block S5 succeeds at least as often as pure pursuit (64%); without the block, completion time's paired CI is +0.10 s or less and final error's +0.15 in or less; held for 1 s, a motion returns STALLED or SETTLED, never "done" 9 in short |
+| 18.2 | **[done](#35-the-marks-that-werent-met-and-what-was-found-on-the-way)** A plan that waits for the robot; the timeout means "give up" | The late-block S5 (each controller blocked two thirds of the way through its own run) succeeds at least as often as pure pursuit (64%); without the block, completion time's paired CI is +0.10 s or less and final error's +0.15 in or less; held for 1 s, a motion returns STALLED or SETTLED, never "done" 9 in short |
 | 18.3 | **[done]** RAMSETE's gains in the textbooks' units (b = b̄/W², b̄ 2, ζ 0.7), landed with 18.1 | b = b̄/W² for two track widths; the shoved S5's control error below today's (CI under 0); with the settle, undisturbed S5 within 0.5 in at p95; the early-block S5 succeeds 75% or more |
 | 18.4 | **[done]** Small things: `delay_until`, CANCELLED, async gains documented | As listed |
 | 19.1 | **[done]** The bench runs vexsim's exported motions (`kind: vexsim_motions`) | `vexsim bench examples/scenarios/s_curve.yaml` runs them, reproducing the 73% of the check; the published RAMSETE results are theirs; one trial runs in CI |
@@ -373,9 +373,9 @@ Python algorithms use the same device and port model as C++. A C++ algorithm run
 | 23.2 | **[done]** The Override field: its elements, lines and offsets, and the GPS strip | It validates; per-seed offsets logged and within 1 in; with no strip, GPS never fixes |
 | 24.1 | **[done](#35-the-marks-that-werent-met-and-what-was-found-on-the-way)** Plans the motors can follow at every speed | No planned state needs more than the planning voltage; under 1% of S5's ticks saturate, its final error no worse |
 | 24.2 | **[done]** The turning limit, fitted and swept | S5 10% faster or more at equal final error, its paired table documented |
-| 24.3 | **[done]** Chaining: entry and exit speeds | Two chained S-curve halves 0.3 s faster than unchained at equal final error |
+| 24.3 | **[done](#35-the-marks-that-werent-met-and-what-was-found-on-the-way)** Chaining: entry and exit speeds | Two chained S-curve halves 0.3 s faster than unchained at equal final error, on average left alone and shoved |
 | 24.4 | **[done]** The feedforward fit | kA within 10% and kV within 3% from a made-up log |
-| 24.5 | **[done in simulation]** An LTV unicycle tracker | No worse than b̄-RAMSETE on S5 and both blocks; its table built in under 2 ms of Brain time |
+| 24.5 | **[done in simulation](#35-the-marks-that-werent-met-and-what-was-found-on-the-way)** An LTV unicycle tracker | No worse than b̄-RAMSETE on S5 and blocked from six moments; its table built in under 2 ms of Brain time |
 | 25.0 | **[done]** The groundwork for 1239E's logs ([section 21](#21-distance-sensors-the-field-and-timing-as-1239es-logs-show-them-phase-25)): the six-bar code re-ported from the team's latest, with its own MCL log; the new log formats read; a tool that computes the packet's targets alike on real and simulated logs; PROS's exact distance outputs | The re-port's routines run, and a simulated run's MCL log reads in the same tool as a real one; on the real logs the tool gets the packet's sensor-level numbers (what "nothing" reads as, confidence at 20–200 mm, the 36 ms period) |
 | 25.1 | **[done](#35-the-marks-that-werent-met-and-what-was-found-on-the-way)** Readings that don't come from the map: occlusion episodes, the lift and claw in front of their sensors, clutter, other robots | On several logged paths, the share of used readings more than 3 in off the map and the sensors used per tick fall within the real logs' range |
 | 25.2 | **[done]** Glancing walls read short, as the logs' incidence table says | The median residual and the share more than 3 in short, by incidence, within the table's spread |
@@ -399,18 +399,18 @@ Python algorithms use the same device and port model as C++. A C++ algorithm run
 | 26.10 | **[done]** FBLib's `six-bar` branch, 1239E's own program on FBLib, ported as a PROS project | Its routines run in vexsim, picked by name or `--routine` from their FBLib `setPose`; FBLib's pose is measured against the truth; a seed repeats a run; its MCL log reads, scores and replays; vexsim's tests of FBLib pass as before |
 | 27.1 | **[done]** Routes, projects and the toolchain in the app ([section 23](#23-everything-in-the-app-phase-27)): an FBLib route runs live; the maker's seed, noise, *Simulate again* and each step's numbers; a project's routines and what isn't one; the compiler, LemLib, physics step and PROS CLI as settings | An FBLib route picked in the run bar runs to its end; a route's table lists each step's time, true end and the library's pose for the seed and noise picked; a compiler named on the Build page builds every project the app builds |
 | 27.2 | **[done]** A run's files: its SD card listed, downloaded, played, followed and fitted; a card folder of the workspace's; the robot's sensors logged; the console, motions and settings saved | A simulated 1239E run's MCL log plays on the field and replays from its run; a run logged with the robot's sensors quick-fits like a real log |
-| 27.3 | **[done]** A run on the page as `vexsim run --headless` prints it: robot logs followed from where they start; the autonomous time and the perimeter for code with no motions; the full pose error; the assumptions; a run's length and time limit; elements the code takes off the field; plots saved as a picture; a 1 ms step; the battery's charge | Each line of the headless summary is on the page; a robot log picked under *Follow* moves the start to the log's |
+| 27.3 | **[done, and more in section 36](#36-everything-in-the-app-again)** A run on the page as `vexsim run --headless` prints it: robot logs followed from where they start; the autonomous time and the perimeter for code with no motions; the full pose error; the assumptions; a run's length and time limit; elements the code takes off the field; plots saved as a picture; a 1 ms step; the battery's charge | Each line of the headless summary is on the page; a robot log picked under *Follow* moves the start to the log's |
 | 27.4 | **[done]** Calibration all in the app: `vexsim logger add`; the check's routine and env; any parameter for the quick fit; the plan alone; `--force` and workers; logs from the card; the reports; a fit made at a terminal seen on the page | The calibration guide's steps from section 4 on have an app way each but PROS's own commands |
 | 27.5 | **[done]** Bench: `vexsim bench compare` on the page; how trials ended and what was assumed; results kept from pruning; benchmark folders made at a terminal | Two saved results compare with the same verdict as the command; `docs/benchmarks/s_curve_100` opens on the page |
 | 27.6 | **[done]** Analyze: `vexsim mcl-stats` as a tool; the CSV and picture of each analysis; motor curves' samples; a tool's last result kept; *New field…*; configs with a misspelled key listed | The tool's tables equal the command's JSON on the example log; each analysis downloads the command's CSV |
 | 27.7 | **[done]** Sweeps over replays of logs; a sweep's files; scenarios made and edited in the app | `vexsim sweep --follow`'s ranking from the page; a scenario edited in the app is checked at the line, as a robot is |
 | 27.8 | **[done]** The app itself: another folder opened from it; shortcuts and the VS Code extension made from it; *Stop vexsim*; where runs, results and builds are kept | A folder opened before, or one inside this one, opens without a terminal; the browser still reaches only folders opened from outside it and the folders inside them |
-| 27.9 | **[done]** The documents say what the app does: no claim the audit found wrong is left | README section 7, the calibration guide and docs/fblib.md each name the app's way for every command they show |
+| 27.9 | **[done](#36-everything-in-the-app-again)** The documents say what the app does: no claim the audit found wrong is left | README section 7, the calibration guide and docs/fblib.md each name the app's way for every command they show |
 | 28.1 | **[done]** What the app couldn't set ([section 24](#24-what-the-app-couldnt-set-phase-28)): a mechanism renamed in the occluders that wait for it, and one they wait for kept; README's sensors and New route | A robot whose lift an occluder waits for checks clean after the lift is renamed in the Design view |
 | 28.2 | **[done]** Small gaps: the physics step `check`; a wheel's drop; a route's library, its `drive:` (and a fit written into it), every header it lists, a path's points put in between and reordered | Each has its control and a browser test; a fitted drive line goes into a route from Calibrate in one click |
-| 28.3 | **[done]** Medium gaps: a distance sensor's model; a robot's overrides, words too; a recorded run's card logs replayed in a sweep; a session's run quick-fitted; USB on a port named | Every key a distance sensor and `overrides` take is set from the Design view, written in place |
-| 28.4 | **[done]** A field's Design view: its name and size, each element (every key an obstacle or a piece takes), the pushes; elements added and taken away | A field is made and changed from the Design view alone, each change written in place and taken back by Undo |
-| 28.5 | **[done]** A benchmark scenario's Design view: its name, description, robot and field; a trial's start, noise, battery and times; the task and its fields; the disturbances; what each seed varies; localizers; controllers and their options | A scenario is made and changed from the Design view alone, each change written in place, and none that would stop `vexsim bench` loading it is made |
+| 28.3 | **[done, and more in section 36](#36-everything-in-the-app-again)** Medium gaps: a distance sensor's model; a robot's overrides, words too; a recorded run's card logs replayed in a sweep; a session's run quick-fitted; USB on a port named | Every key a distance sensor and `overrides` take is set from the Design view, written in place |
+| 28.4 | **[done, and more in section 36](#36-everything-in-the-app-again)** A field's Design view: its name and size, each element (every key an obstacle or a piece takes), the pushes; elements added and taken away | A field is made and changed from the Design view alone, each change written in place and taken back by Undo |
+| 28.5 | **[done, and more in section 36](#36-everything-in-the-app-again)** A benchmark scenario's Design view: its name, description, robot and field; a trial's start, noise, battery and times; the task and its fields; the disturbances; what each seed varies; localizers; controllers and their options | A scenario is made and changed from the Design view alone, each change written in place, and none that would stop `vexsim bench` loading it is made |
 | 28.6 | **[done]** What the app leaves to the commands: `--out` of the calibration commands, the folders' variables; its boxes' limits and two debugging variables documented | README section 7 says each |
 | 29.1 | **[done]** FBLib's routines in their own C++ ([section 25](#25-fblibs-routines-in-their-own-c-phase-29)): FBLib registers a routine from its own file, and pauses except in a dry run | A routine registered by `FBLIB_AUTON` is listed and runs; `wait()` takes a preview no time |
 | 29.2 | **[done]** The routine model: FBLib's API from its headers, a routine read into steps and edited in place, run by its name, a route converted | Every statement of the template's routines reads; each edit keeps every other byte; a routine run by name reports each step and FBLib's plan; a converted route drives as it did, within 0.25 in |
@@ -2282,7 +2282,7 @@ A review of it found five more, all fixed:
 - With a low voltage limit it hadn't the volts to turn back.
 - Leaned on by another robot all the while, it can't be at its target and face the way it should. Its tries used up, it goes for the point alone, and ends in `TIMEOUT`.
 
-**Still so:** on a robot whose only grippy wheels are at the front, `move_to_pose` spins out on the way in, as it did (17 of the 27 runs that didn't settle off balance). With the weight far back it can use up its four tries.
+**Still so then:** on a robot whose only grippy wheels are at the front, `move_to_pose` spun out on the way in, as it did (17 of the 27 runs that didn't settle off balance). With the weight far back it could use up its four tries. ([Section 35](#35-the-marks-that-werent-met-and-what-was-found-on-the-way) has why, and both settle now.)
 
 ### The rest
 
@@ -2456,3 +2456,205 @@ PROS 4.2.3 copies the readings for the code every 10 ms, so a faster rate gives 
 An independent review found that a group was checked part by part and moved as one, that a sensor given its old rate back could read 5 ms later for good, and four smaller things. Each is fixed.
 
 **Still open.** Motor 20: the six-bar's 99 W against rule R10's 88. Whether a real sensor's clock starts again at a new rate. Where the strip is on a metal perimeter, which the manual doesn't draw. (A shove through an obstacle was the last here: [section 35](#35-the-marks-that-werent-met-and-what-was-found-on-the-way) stops it.)
+
+## 35. The marks that weren't met, and what was found on the way
+
+**2026-12-25.** Every mark of phases 18 to 25 that wasn't met, or couldn't fail, and what sections 31 to 34 left open. `python examples/scripts/plan_marks.py` measures the marks again, each with what it asks and what it comes to; `--list` says what checks the rest. Everything here is in simulation, but for the replays of the team's logs.
+
+### The exported motions
+
+**They get ready for their slide.** On omni wheels a robot slides outwards in every bend: it turns about a point 4 to 5 in ahead of its middle, near its front axle. LTV's regulator took it for one that goes where it points. So it was 1.9 in beside its path in the bends, and stopped 0.3 in off, always to the same side. Now the slide is in the regulator: it steers against what its own steering slides, and ahead of time for the slide the plan will bring. How far ahead the point is, the motions measure as they drive. Braking moves it further forward, by up to half as much again.
+- *Far off its path,* a plain regulator takes over. Near a plan's end the other one turns away from an error, which swings the middle the right way, but only for an error it can put right in the time left.
+- *Thrown sideways,* the robot slows down until its wheels hold. Blocked in a bend, it used to turn on with its plan at 35 in/s of slide for a second and a half.
+- *Its wheels' speeds* are compared with what they were told when those speeds were read, two ticks before. Against what they're told now, they looked 3 in/s behind whenever the plan sped up, and got 2 V they had already.
+- *A path's bend* is averaged over an inch either way where two of its pieces join (the C++, Python and TypeScript planners). It jumped there from one sample to the next, and the plan braked for it from 20 to 15 in/s.
+
+The S-curve on 100 seeds, how long it took and how far from its target it ended by its own account:
+
+| | RAMSETE | LTV before | LTV now |
+|---|---|---|---|
+| Left alone | 4.32 s, 0.21 in | 3.32 s, 0.29 in | 3.41 s, 0.08 in |
+| Shoved | 4.29 s, 0.22 in | 3.35 s, 0.32 in | 3.38 s, 0.12 in |
+| Blocked for a second, from six moments | 4.95 s, 0.33 in | 4.97 s, 0.22 in | 4.39 s, 0.40 in |
+| Steps at a limit, left alone and shoved | 6.7, 5.4% | 2.8, 2.5% | 0.1, 0.7% |
+
+So 24.1 is met, and 24.5: LTV breaks none of 19.3's rules against RAMSETE. A single block says little of the two, as which is thrown further hangs on where in a bend it comes (from 2.2 s alone LTV is 0.17 s slower), so they're judged over six. Chaining (24.3) saves 0.49 s left alone and 0.28 shoved, where stopping between the halves has become quicker too.
+
+On many paths and robots (`python examples/scripts/exported_motions.py`, and with `--off-centre` seven robots off balance), 208 trials a row, before and now:
+
+| | Settled | Off its target by its own account | Time |
+|---|---|---|---|
+| Left alone | 208 → 208 | 0.21 → 0.13 in | 2.94 → 2.91 s |
+| Shoved half way | 203 → 208 | 0.30 → 0.16 in | 3.38 → 3.26 s |
+| Shoved as it ends | 206 → 208 | 0.28 → 0.21 in | 4.84 → 4.52 s |
+| Blocked | 206 → 208 | 0.51 → 0.20 in | 4.02 → 3.54 s |
+
+**On four omni wheels, a robot comes to rest before it turns on the spot.** With none in the middle, nothing stops one that slides while it turns: the front wheels push one way and the back ones the other. After a shove it went on for inches at each turn, took that for a point it turns about, and gave up beside its target. Of 576 runs on nine such robots 543 settled, and 574 do.
+
+**`motions.settle()` on its own** gave up on robots with their grip or weight at one end: 79 of 120 runs settled, and all do. A target near the point such a robot turns about was ahead of it one moment and behind it the next, so it rocked to and fro.
+
+**Thrown far off at a sharp corner,** a robot could stand still until its time was up: the plan waits for it there, and its way back and the plan's own turning cancelled out. The plan's turning stops with its clock now.
+
+A motion could also report `SETTLED` while it still turned back at 12°/s: resting was asked of its last tick alone, and is of the whole 60 ms now.
+
+### The Python motions
+
+**They steer the point of the robot that goes the way it faces.** With its grippy wheels or its weight in front, a robot turns about its front wheels, so as it turns right its middle goes left first. `move_to_pose` and pure pursuit steered the middle: the robot ran wide, the target came round behind it, and it spun after it until its time was up. It hadn't lost its grip, as section 31 had it. The chassis works the right point out from the wheels and the balance (`ChassisGeometry.steer_point`). In hard bends it's by the front axle on an ordinary omni robot too, so `move_to_pose` takes 0.2 to 0.6 s less there. A robot with no sideways tracking wheel can't see itself slide. For it, steering that point only makes the curve gentler, so it takes longer and really ends nearer: the six-bar 2.49 s for 1.98, and 4.1 in off for 5.6.
+
+**With the weight far back,** the robot crept forward as it turned on the spot, and turned aside again when it was halfway back. It's held in place now, and judges where it is once it's within 30° of the way it should face.
+
+**A motion that's stuck gives up wherever it is,** once the robot has been as good as stopped for 1.5 s while its wheels are told to go. Only the end of a motion looked. Pure pursuit thrown against the wall by the S-curve's 2.2 s block drove at it until 10 s were up, and gives up at 4.9. Of 540 runs into a wall, 414 lasted until their timeout, and 6 do now. A robot that's held for a second and let go still goes on: held longer than about 1.3 s, it may give up where it used to recover.
+
+**On four omni wheels** they come to rest before they turn on the spot, as the exported ones do. The chassis knows its wheels, so only a robot that nothing else holds waits. Of 1,080 motions on six such robots 809 settled, and 1,044 do. Shoved, 662 did, and 890 do.
+
+`python examples/scripts/python_motions.py`, the same seeds before and now:
+
+| | Settled | Facing off, mean | Time, mean |
+|---|---|---|---|
+| Four robots, of 720 | 720 → 720 | 1.11 → 0.78° | 2.01 → 1.97 s |
+| ...shoved | 718 → 720 | 1.27 → 0.86° | 2.82 → 2.81 s |
+| Off balance, of 1,260 | 1,233 → 1,260 | 2.21 → 0.81° | 2.44 → 2.21 s |
+| ...shoved | 1,220 → 1,257 | 3.07 → 1.08° | 3.23 → 2.98 s |
+
+### A session finds what a ruler can't
+
+The held-out run didn't match with the balance point 0.1 in from where the config had it, nor with the yaw inertia 20% off, which nobody can measure. The drive's fit works both out now, and how slowly the rollers slide before they grip less ([docs/calibration.md](docs/calibration.md#a-calibration-session-the-plan-and-the-program)). On 19 simulated sessions, of two robots made unlike their configs (up to 1.2 in off balance, 20% more or less inertia, rollers twice or half as quick):
+
+| | Found within |
+|---|---|
+| Balance point, ahead and to the side | 0.02 in |
+| Yaw inertia | 0.2% |
+| The rollers' speed | 9% |
+| Every held-out run | matches |
+
+- *With the weight 4–5% wrong too,* the values are up to 2.3 times their stated uncertainty off, and the held-out run says something is.
+- *A sideways tracking wheel* on a robot with one distance sensor couldn't be placed (± 0.26 in). Now it is, to 0.06.
+- *How high it balances* the logs know to 0.4 in at best, and one dragging side sends it 1.5 in off. So they only check it: the report says to tip the robot again.
+- *From the wrong side.* A robot turns near the axle with more weight on it, so a fit that begins with the weight on the other one could end there: 2.1 in ahead for a robot that balances 2.6 in behind its middle, and certain of it. Where the replays aren't explained the fit looks further ahead and further back as well.
+- *Without an arc* to go by, the body stays as the config has it. From straight runs alone, the grip, the rollers and the balance point make up for each other.
+- *How sure it is* allows for how finely a fit can tell, and for what a model leaves unexplained. The split of rolling resistance between two kinds of wheel was called certain when it wasn't.
+- *An H-drive's strafing wheel* isn't measured by a push, which doesn't turn it. It came out as 0 in across.
+- *Quicker:* how old each reading was and what the robot is like were judged by turns, each holding the other back. Found together, a log's fit takes 4 steps for 8 to 12, and 6 s for 15 to 20.
+
+### Obstacles and shoves
+
+A shove moved the robot its whole distance at once, past anything too thick to cross in a step or narrower than the robot. It goes 0.1 in at a time now, each settled as a step is, and stops against what it meets or slides along it. Every step ends with the robot no more than 0.05 in into anything solid: where the contacts, which go by corners and nearest sides, leave it deeper, they're found again from the robot's convex parts. A robot that starts on top of an obstacle is set down beside it by the shortest clear way, and the console says so.
+
+| The same random cases | Before | Now |
+|---|---|---|
+| Shoves of 1–12 in through something, or further than sliding takes them | 2,501 of 4,774 | 0 |
+| Driven, more than 0.05 in into something | 11 of 2,390 | 0 |
+| Started on something, and still in it after 0.2 s | 947 of 2,301 | 0 |
+| Through a thin barrier's end by a wall | 7 of 1,000 | 0 |
+
+198 scripted runs that start clear and aren't shoved are the same to the last bit. Driving on the Override fields is 4 to 51% quicker to simulate. A run on them with no start given began on top of the center goal, which threw it up to 13.8 in away; it's set down 8 to 10 in away now. `vexsim bench` and the scenario editor say it when a scenario starts so. One thing is still simpler than it should be: a field's shove that catches the robot off its centre doesn't turn it. (A benchmark's `push`, a force, does.)
+
+### The kernel and the CPU's marks
+
+**`join()` and `resume()` do what PROS 4.2.3's kernel does.** A join is made of notifications, 20 ms at a time. So it takes 20 ms for a task that has ended, any notification ends it, and the other task's end still notifies the one that has given up waiting. `resume()` ends a wait for a notification that has no timeout, and `get_state()` calls a task in one suspended. Both hold in plain runs and charged ones ([docs/cpp.md](docs/cpp.md#how-simulated-time-works)), and the kernel's model has both calls: 5,000 random programs (192,424 PROS calls) go call by call as it says. No program here uses either call, and all run as they did, to the byte.
+
+**Charged MCL has a mark that can fail (20.4).** How far apart updates are says nothing, since the loop waits for what's left of its 25 or 35 ms. What an update takes by the program's clock does: its recorded cost at the factor asked for and the work other tasks got done meanwhile, to 1 ms. A run that isn't charged, is charged twice or at another factor, or lets no other task in fails it. On a recorded Skills run it holds for all but 7 of 2,089 updates.
+
+**A replay that went another way than its recording could hold a mutex for a whole update.** A cost's marks counted every PROS call alike, so one sensor read more moved MCL's work into the moment it has odometry's mutex. At 35× the motion loop's work then took 4.5 ms (p95), and takes 0.7 now. A mutex's calls are counted apart.
+
+**The team's logs point to a Brain about 29 times slower than this computer,** likely 22 to 35. They have how long each update took, which `examples/scripts/brain_factor.py` compares with what the like of it takes here. The robot ran the team's own filter and vexsim FBLib's version of it, so it's a hint and no measurement. The default stays 25 until a Brain has run the CPU test.
+
+**Particles against CPU (20.3), with 160 seeds a setting for section 32's 5.** Seeds 0–4 give the same four numbers as then.
+
+| Particles | MCL update, Brain ms at 15 / 25 / 35× | All tasks at 25× | Off through the run (in) | Off at the end (in) | 95% end within (in) |
+|---:|---:|---:|---:|---:|---:|
+| 256 | 0.8 / 1.3 / 1.8 | 9% | 0.94 ± 0.02 | 1.58 ± 0.17 | 3.9 |
+| 512 | 1.3 / 2.2 / 3.1 | 12% | 0.91 ± 0.02 | 1.37 ± 0.13 | 2.9 |
+| 1,024 | 2.2 / 3.7 / 5.2 | 17% | 0.90 ± 0.02 | 1.41 ± 0.15 | 3.7 |
+| 2,048 | 4.1 / 6.8 / 9.5 | 28% | 0.86 ± 0.02 | 1.49 ± 0.18 | 3.8 |
+
+Section 32 called 256 the most accurate. By seed, it's the least accurate through the run: 0.08 ± 0.04 in behind 2,048. At the end no two settings can be told apart, and 2,000 seeds would be needed to. The budget doesn't choose between them: all four keep the control loop's response under 2 ms up to a Brain 19 to 21 times slower, and none does at 25. That estimate goes by whole ticks, so section 32's verdict at 25× was on the edge of a step. Charged at 35×, 2,048 particles are no better than 256. `python examples/scripts/mcl_particles.py --cpu-session FOLDER` (or `--cpu-factor K`) gives the budget for a measured Brain, with nothing run again.
+
+**Still open.** The factor, from a Brain. And in FBLib, `syncUnlocked()` seems to compare where the robot was as an update began with odometry as it ends: in charged runs the estimate is 0.3 in behind while moving.
+
+### The team's logs
+
+**The mixed routes (25.1)** had 4.2 sensors an update where the real robot had 3.4, and it isn't the filters: with each log's own rules on both sides and no filter at all, the gap is the same. It's the field. The real sensors lose a pin, a cup or the center pole past about 30 in, and a neutral base from 18 in, where the replay's field showed them at any range. The replays also left on it the pins the robot had taken, and never put the lift or claw in front of a sensor. 256 pairs a group ([docs/mcl-replay.md](docs/mcl-replay.md)):
+
+| | Sensors an update: real, before, now | Off the map: real, before, now |
+|---|---|---|
+| Mixed | 3.39, 4.20, 3.21 | 27.6%, 37.6%, 21.5% |
+| Left | 2.60, 2.60, 2.50 | 29.5%, 26.7%, 23.3% |
+
+What's missing on the mixed routes is mostly logs 110 and 119, parked beside something that isn't on the map; the other six average 23.5% real and 22.4% simulated. The ranges and occlusion shares were fitted on logs outside both groups.
+
+**Log 128's slide (25.8)** and the open-loop opening have one set of values that fits both, which no friction alone does: the CAD's four wheels and 6.2 kg (the historical file had six and 9), a solid alliance base in the game's shape, caught in the V at the robot's back, and roller friction 0.45.
+
+| | Logs | Now | Before |
+|---|---|---|---|
+| Opening: turned, and backed, by 1 s | 118–123°, 17 in | 118°, 17.2 in | 128°, 28.5 in |
+| Ten fast swings, mean slide | 3.0–3.7 ± 0.9 in | 3.4 in | 0.9 in |
+| Log 128 itself | 8–10 in | 5.2 in | 1.9 in |
+
+The same swing varies by 2 to 3 in from log to log, and log 128's was the largest. The logs rule out a low grip. They give friction times weight: 0.40 to 0.50 at 6.2 kg. Item 77's measurements would settle it.
+
+### Marks that can fail
+
+- **21.4, the voltage cap.** The S-curve never reaches it. [`straight_caps.yaml`](examples/scenarios/straight_caps.yaml), 110 in straight at 12 V and at 10 V, does: a capped drive takes 0.05 to 0.07 s longer on every seed, and the ranking stays. The ranking said "flips" for a single seed's difference, and says so only beyond chance now.
+- **22.1, which way the uncalibrated odometry drifts.** The check took the larger of the field's two axes, and an IMU's scale error puts a square off along the diagonal between them: random errors scored 94%, that line 52%. It takes the share along the best single line now, and `uncalibrated` has 53 to 67% where "mostly" would be 80. No lift-offs give both the size and the line: 9,238 settings tried in a quick model, 23 in the real check. The research's figures (1.2–1.8 in per 100 in, mostly along one line, an IMU within 1%) don't fit together in this model, so the preset stays, and a robot has to say which is off. A lift-off could also last 1 ms too long.
+- **18.2's late block** started at 3 s, when today's motions are all but home. Each controller is blocked two thirds of the way through its own run now.
+
+**Review.** An engineer who hadn't seen the reasoning tried the new tracker and fit on robots, motions and sessions of their own, thousands of runs in all, and found ten things. The worst: to be ready for a bend right at its start, a motion first backed up, by up to 5 in; and a session of straight runs alone gave a wrong robot, called certain, that matched its held-out run. Both, and what else gave a wrong result, are fixed with tests that fail on the code before. One stands and is documented: a plan takes a hairpin narrower than 2 in for one that wide. What's written above is of the code after.
+
+## 36. Everything in the app, again
+
+**2026-12-25.** Section 23 put everything vexsim does in its app. Phases 18 to 25 and what followed added options, keys and results that only the command line had. They're in the app now, and a test keeps it so. What the app showed wrongly, or not at all, is fixed with them. Each defect was reproduced first and has a test that fails on the page as it was.
+
+### What it couldn't do
+
+| Where | Now |
+|---|---|
+| Run | *Motors start at (°C)*. *Brain CPU*: measured, or charged from a recorded run or a file, for a Brain timed by a calibration session or slower by a factor. Each run keeps its `cpu.json`. The time its motors spent derated is under the timeline. |
+| Motions | The 15 s gap and the moment it was taken, the line crossed or not, what was touched. *By its own account*: how far off and how fast one of vexsim's motions says it ended. The CPU table. |
+| Calibrate | *The hardware tests*, all of `vexsim calibration hardware`: the taped survey filled in on the page, every test's result or why it has none, and *Apply*. |
+| Bench | Motor rules, a grid of robots' and runs' seeds, CPU limits, the ranking under each voltage cap, the 15 s check, how the trials were run, every metric. |
+| Sweeps | Every CPU option. A charged trial watched on the field is charged the same time: its pose error is the trial's to 0.005 in. |
+| Analyze | *Against where the robot really was*: an MCL log scored by the run's telemetry. Motor rules for drift and odometry. |
+| Design views | Every key of a robot, a field and a scenario: unplugged motors, an obstacle's path, lines with a name, role, size and color, the seeds' two lists, both voltage caps. |
+| Maker | *Convert…*: an FBLib route from before to its C++ (`vexsim route convert`). |
+
+**A test holds it to that.** `tests/test_app_covers.py` walks every option of every command (196) and every key of the files vexsim reads. Each needs a control that a browser test uses, or a place on README section 7's list with the reason it has none. For the keys of a robot, a field, a scenario and a route the browser tests carry out a table of 333 rows: the control, what's done to it, and what the file says after.
+
+**Left out, beside what section 23 lists:** `validate-config --quiet`; `--out` for a quick fit, a plan, a check and the hardware tests, whose results stay with the app's others; a lone `trials.csv` in *Compare*, which nothing says is a benchmark's; more than 10,000 trials of a combination, as the page holds every one; cutting a replayed log short in a sweep; and keys with one value (`version`, `body.battery`, a route's `library`).
+
+### What it showed wrongly
+
+- **A benchmark's worst case** was drawn on the field file's layout, walls 140.4 in apart where the trial had 141, and refused for a robot that only the scenario's rules allow. The trial and its replay lay the field out by one function now, under the rules it ran with. If the robot's file or the field's has changed since, the console says so.
+- **Autonomous lines and tape** weren't drawn anywhere, so a run could cross a line nobody saw. Every field shows them.
+- **What you told a run** (the sensors' preset, the motor rules) was listed as *not measured on a robot*. That's kept for what vexsim assumes.
+- **An older answer over a newer one.** Of two results opened quickly the first could stay on show, on Bench, Sweeps and Calibrate. The last asked for wins.
+- **Words that misled:** `SETTLED` after every motion that went well, credited to LemLib; saturation compared as "0.00", which is in percent now, in the command too; a grid trial's internal seed; the optional calibration tests by their keys, with *Play* on a CPU test; a scenario's misspelled `rules:` blamed on its robot; an IMU's scale called random where each way was set.
+- **A routine renamed in the maker** kept its old name in the run bar.
+- **"Lost 0" for results from before losses were counted isn't so:** no version kept the one without the other. A real 0 wasn't said, though. It's "lost in 0 of 6" now.
+
+### The page's size
+
+| kB, before compression | Before | Now |
+|---|---:|---:|
+| The main file | 506 | 404 |
+| A first visit in all | 553 | 428 |
+
+The maker, the editors, the dialogs and the plots load when they're asked for. While one does, the keyboard stays where it was. One that can't load says so: a page whose file was missing used to leave everything blank.
+
+### Found on the way
+
+- **A code's pose that isn't a number ended the app's run,** with nothing recorded. A program on a robot without the IMU it reads thinks its heading is infinite. Such a pose is no estimate now, and the console says so once.
+- **A sweep's value with a comma** (`START: ["12,30"]`) was split in two by the form, so *Run* ran another sweep than the command.
+- **`vexsim mcl-stats --truth`** finds when the log starts from the two logs themselves, to a millisecond, and prints it. It had to be typed, and 10 ms either way moves the readings said to be off the map, judged from where the robot really was, from 23% to 18 or 29%.
+- **The maker's first simulation** on a computer that hasn't built LemLib yet could end with "[WinError 183]": it cancels one as the route changes, and the cancelled one's git was still fetching.
+- **An open file's name** pushed the page past a 1024 px window, *Save* with it.
+- **Saved runs keep up with a rename.** The maker says which of them still start a routine by its old name, and changes them if it's asked to. The team commits that file, so it never does so by itself.
+- **`vexsim calibration hardware`** keeps its fit in the session, so the app opens with it.
+- **`vexsim sweep --cpu off`** goes for the saved runs too, which still did as they were saved. That's what leaving `--cpu` out does now.
+- **A line in the field editor** was picked near its middle only, and is anywhere along it.
+
+**Review.** An engineer who hadn't seen the reasoning read the whole change in three rounds, and found 11, 6 and 5 things. Each was confirmed and fixed, with a test. The ones that gave a wrong result: a start found for one MCL log kept for the next; a sweep whose saved runs count their CPU time in different ways under one heading, at a factor neither had; a session's log collected again counted twice; and costs that lack a task, which blamed the control loop.
+
+**Still open.** No robot's log of the optional calibration tests exists, nor a Brain's timing, so those cards have only been tried on simulated and made-up ones.
+
+**Checked:** pytest 1,736 passed with every endpoint answered, and the 31 `session` tests; Vitest 520; all 217 browser tests, FBLib's included. Five C++ programs, FBLib's and LemLib's among them, run as they did to the last byte of their telemetry. (Numbers of this half alone: change them for the merged ones.)
