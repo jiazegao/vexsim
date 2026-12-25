@@ -27,7 +27,14 @@ describe("a calibration session's steps", () => {
   const plan = { tests: [{ key: "free_spin" }, { key: "drive" }] } as unknown as ProgramPlan;
   const run = (test: string, quality = "good", use = true) => ({ file: `${test}.csv`, test, run: 1, quality, use }) as unknown as SessionRun;
   const session = (runs: SessionRun[], report = false, practice = false) =>
-    ({ path: "calibration/today", exists: true, runs, practice, report: report ? { fitted: "today" } : null }) as unknown as CalibrationSessionState;
+    ({
+      path: "calibration/today",
+      exists: true,
+      runs,
+      tests: [...new Set(runs.map((r) => r.test))].map((key) => ({ key, title: key, runs: 1, optional: key === "tape" || key === "cpu" })),
+      practice,
+      report: report ? { fitted: "today" } : null,
+    }) as unknown as CalibrationSessionState;
   const states = (...args: Parameters<typeof sessionSteps>) => sessionSteps(...args).map((s) => s.state);
 
   it("go from the robot to the fit, one next at a time", () => {
@@ -56,5 +63,10 @@ describe("a calibration session's steps", () => {
   it("go by the session's own tests when its program isn't in the folder", () => {
     // logs collected from a card, their program written elsewhere: the steps before stay to do
     expect(states("robot.yaml", "field.yaml", null, session([run("drive")], true))).toEqual(["done", "next", "done", "done", "done"]);
+  });
+
+  it("don't count the optional tests, which the fit doesn't need", () => {
+    const some = session([run("free_spin"), run("tape", "it didn't finish"), run("cpu")]);
+    expect(sessionSteps("robot.yaml", "field.yaml", null, some)[3]).toMatchObject({ key: "runs", state: "done", detail: "1 of 1 test has a good run" });
   });
 });

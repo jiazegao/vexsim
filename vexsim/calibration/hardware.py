@@ -11,6 +11,7 @@ import math
 from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
@@ -243,6 +244,15 @@ def heat(logs, spec, motor, room_c: float | None) -> tuple[dict, dict]:
     return {"thermal." + k: round(getattr(spec, k) * factor, 5) for k in THERMAL}, about
 
 
+def read_age_ms(config) -> float:
+    """How old a motor's reading is when the code gets it, midway between two of them (ms)."""
+    from vexsim.devices.specs import sensor_spec
+
+    params = resolve_params(config.overrides)
+    motor = sensor_spec("motor", "default", params.sensor_overrides.get("motor"))
+    return motor.latency_ms + motor.period_ms / 2
+
+
 def latency(logs, read_age_ms):
     """Locate leading current edges after a zero-current dwell in a lifted step log."""
     delays = []
@@ -388,6 +398,39 @@ def processor(logs, profile, localization=None):
     return {}
 
 
+def read_survey(tape, names):
+    """A taped survey as its file has it, checked: the field's size (in), how much each axis's
+    three spans vary, and each spot's log, pose (in, in, degrees) and whether it's held out.
+    ``names``: the session's enabled, finished tape logs. Raises ValueError."""
+    if not isinstance(tape, dict):
+        raise ValueError("expected a tape survey mapping")
+    size, spread = [], []
+    for axis in ("x_in", "y_in"):
+        spans = np.asarray(tape.get(axis), dtype=float)
+        if spans.shape != (3,) or not np.all(np.isfinite(spans) & (spans > 0)):
+            raise ValueError(f"give three positive spans for {axis}")
+        size.append(float(np.median(spans)))
+        spread.append(float(np.ptp(spans)))
+    spots, seen = [], set()
+    for spot in tape.get("spots") or []:
+        name = spot.get("log") if isinstance(spot, dict) else None
+        if not name:
+            raise ValueError("each spot needs its log and its pose")
+        if name in seen:
+            raise ValueError(f"duplicate tape log {name}")
+        seen.add(name)
+        if name not in names:
+            raise ValueError(f"no enabled, finished tape log named {name}")
+        try:
+            x, y, theta = map(float, spot["pose"])
+        except (KeyError, TypeError, ValueError):
+            raise ValueError(f"{name}: its pose isn't three numbers (x, y, heading)") from None
+        if not (abs(x) < size[0] / 2 and abs(y) < size[1] / 2 and math.isfinite(theta)):
+            raise ValueError(f"{name}: its pose is outside the field")
+        spots.append((name, (x, y, theta), bool(spot.get("hold_out", False))))
+    return size, spread, spots
+
+
 def tape_fit(config, tape, logs):
     """Separate beam bias from field dimensions using surveyed parked poses.
 
@@ -399,33 +442,15 @@ def tape_fit(config, tape, logs):
     from vexsim.physics.robot import Robot
     from vexsim.physics.world import World
 
-    if not isinstance(tape, dict):
-        raise ValueError("expected a tape survey mapping")
-    size, spread = [], []
-    for axis in ("x_in", "y_in"):
-        spans = np.asarray(tape[axis], dtype=float)
-        if spans.shape != (3,) or not np.all(np.isfinite(spans) & (spans > 0)):
-            raise ValueError(f"give three positive spans for {axis}")
-        size.append(float(np.median(spans)))
-        spread.append(float(np.ptp(spans)))
+    size, spread, spots = read_survey(tape, logs)
     field = load_field({"size_in": size})
     robot = Robot(config)
     devices = SensorSuite(robot, World().rng, field=field, noise="ideal")
-    seen = set()
     train, hold = defaultdict(list), defaultdict(list)
-    for spot in tape["spots"]:
-        name = spot["log"]
-        if name in seen:
-            raise ValueError(f"duplicate tape log {name}")
-        seen.add(name)
-        if name not in logs:
-            raise ValueError(f"no enabled, finished tape log named {name}")
+    for name, (x, y, theta), held in spots:
         log = logs[name]
-        x, y, theta = map(float, spot["pose"])
-        if not (abs(x) < size[0] / 2 and abs(y) < size[1] / 2 and math.isfinite(theta)):
-            raise ValueError(f"invalid taped pose {name}")
         robot.place((x * 0.0254, y * 0.0254, math.radians(theta)))
-        group = hold if spot.get("hold_out", False) else train
+        group = hold if held else train
         for p, device in devices.devices.items():
             col = f"d{p}_mm"
             if device.kind != "distance" or col not in log:
@@ -484,9 +509,6 @@ def identify(
         grouped[run.test].append(g)
     free = grouped["free_spin"]
     params = resolve_params(config.overrides)
-    from vexsim.devices.specs import sensor_spec
-
-    motor = sensor_spec("motor", "default", params.sensor_overrides.get("motor"))
     notes = {}
     report = {"T5": {}}
     if free:
@@ -498,7 +520,7 @@ def identify(
         notes["T1"] = unclear
     report["T2"] = rail(free + grouped["launch"] + grouped["straight"])
     report["T3"], heated = heat(grouped["heat"], params.thermal, params.motor, room_c)
-    report["T4"] = latency(grouped["latency"], motor.latency_ms + motor.period_ms / 2)
+    report["T4"] = latency(grouped["latency"], read_age_ms(config))
     report["T6"] = small_motor(config, free)
     report["T7"], detail = imu_scales(config, grouped["imu_turns"])
     # The sweeps are read by the IMU, and against each sensor's own bias: with those as found.
@@ -538,9 +560,13 @@ def identify(
 
 @dataclass
 class Found(Write):
-    """A change to the robot's YAML, and where it goes in the config's data."""
+    """What a test found: where it goes in the robot's YAML and in the config's data, what the
+    config has there, and whether that's the same, as near as it's known."""
 
     path: tuple = ()
+    test: str = ""
+    before: Any = None
+    same: bool = False
 
     def into(self, data: dict) -> None:
         *inside, last = self.path
@@ -558,8 +584,13 @@ def _differs(before, after, tolerance: float) -> bool:
 
 
 def changes(config, tests) -> list[Found]:
-    """What the tests found that the robot's config doesn't say already: where it goes in its
-    YAML, and the value. A survey's scale and offset win over a sweep's scale."""
+    """What the tests found that the robot's config doesn't say already."""
+    return [found for found in values(config, tests) if not found.same]
+
+
+def values(config, tests) -> list[Found]:
+    """Everything the tests found that has a place in the robot's config. A survey's scale and
+    offset win over a sweep's scale."""
     params = resolve_params(config.overrides)
     out = []
     for test in ("T1", "T2", "T3", "T4", "T5", "T6"):
@@ -568,20 +599,36 @@ def changes(config, tests) -> list[Found]:
             before = getattr(params.motor, key.rpartition(".")[2]) if word else params.value(key)
             within = HEAT_KNOWN * abs(value) if test == "T3" else 0.0
             tidy = float(f"{value:.6g}") if isinstance(value, float) else value
-            if _differs(before, tidy, within):
-                out.append(Found(f'overrides["{key}"]', tidy, path=("overrides", key)))
+            same = not _differs(before, tidy, within)
+            location, path = f'overrides["{key}"]', ("overrides", key)
+            out.append(Found(location, tidy, None, path, test, before, same))
     surveyed = tests.get("T10", {}).get("sensors", {})
     for i, sensor in enumerate(config.sensors):
         fields = {}
         for test in ("T7", "T8"):
-            fields.update(tests.get(test, {}).get(sensor.port, {}))
+            for name, value in tests.get(test, {}).get(sensor.port, {}).items():
+                fields[name] = (test, value)
         if sensor.port in surveyed:
             fit = surveyed[sensor.port]
-            fields.update(scale=round(fit["scale"], 6), offset_in=round(fit["offset_in"], 4))
-        for name, value in fields.items():
-            if _differs(getattr(sensor, name), value, SENSOR_TOLERANCE[name]):
-                out.append(Found(f"sensors[{i}].{name}", value, path=("sensors", i, name)))
+            fields["scale"] = ("T10", round(fit["scale"], 6))
+            fields["offset_in"] = ("T10", round(fit["offset_in"], 4))
+        for name, (test, value) in fields.items():
+            before = getattr(sensor, name)
+            same = not _differs(before, value, SENSOR_TOLERANCE[name])
+            location, path = f"sensors[{i}].{name}", ("sensors", i, name)
+            out.append(Found(location, value, None, path, test, before, same))
     return out
+
+
+def check_session(config, session) -> None:
+    """Raises ValueError unless the session has runs to fit, of this robot."""
+    if not session.file.is_file() or not session.runs:
+        raise ValueError("expected an existing calibration session with collected runs")
+    if session.robot and config.name and session.robot != config.name:
+        raise ValueError(
+            f"the session is {session.robot}'s, and the config is {config.name}'s: "
+            "pick the robot's config"
+        )
 
 
 def _text(path: str) -> str:
@@ -611,10 +658,7 @@ def command(args):
     try:
         config = load_robot(args.robot)
         session = Session.open(args.session)
-        if not session.file.is_file() or not session.runs:
-            raise ValueError("expected an existing calibration session with collected runs")
-        if session.robot and config.name and session.robot != config.name:
-            raise ValueError("session and robot names differ")
+        check_session(config, session)
         profile = (
             json.loads(Path(args.profile).read_text(encoding="utf8")) if args.profile else None
         )

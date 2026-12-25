@@ -5,6 +5,7 @@ import { workersOf } from "../../calibration";
 import { FileLink } from "../../components/FileLink";
 import { JobStatus, ProblemBox, ResultList } from "../../components/JobPanel";
 import { isActive, latest, useJob } from "../../jobs";
+import { useOpened } from "../../opened";
 import type { AutonCheckResult, EndFound, PassMarks, ProjectRoutines, ResultAbout, RunProblem, WorkspaceInfo } from "../../protocol";
 import { when } from "../../recording";
 import { parseEnv } from "../../runform";
@@ -99,7 +100,7 @@ export function AutonCheck(props: { workspace: WorkspaceInfo | null; robot: stri
   const [marksProblem, setMarksProblem] = useState<RunProblem | null>(null);
   const [problem, setProblem] = useState<RunProblem | null>(null);
   const [saved, setSaved] = useState<ResultAbout[]>([]);
-  const [shown, setShown] = useState<AutonCheckResult | null>(null);
+  const { shown, open, close, gone } = useOpened<AutonCheckResult>("checks", (why) => setProblem({ error: `Couldn't open that check: ${why}`, issues: [] }));
 
   const loadMarks = useCallback(async () => {
     try {
@@ -116,13 +117,6 @@ export function AutonCheck(props: { workspace: WorkspaceInfo | null; robot: stri
       .results("checks")
       .then(setSaved)
       .catch(() => {});
-  }, []);
-  const open = useCallback(async (id: string) => {
-    try {
-      setShown(await api.result<AutonCheckResult>("checks", id));
-    } catch (error) {
-      setProblem({ error: `Couldn't open that check: ${(error as Error).message}`, issues: [] });
-    }
   }, []);
   const job = useJob((ended) => {
     loadSaved();
@@ -175,7 +169,7 @@ export function AutonCheck(props: { workspace: WorkspaceInfo | null; robot: stri
   const skipped = imported && imported.listing !== workspace ? notRoutineLogs(imported.paths, items) : [];
   const running = isActive(job.job?.state);
   const run = async () => {
-    setShown(null);
+    close();
     let environment: Record<string, string>;
     try {
       environment = parseEnv(env);
@@ -361,7 +355,7 @@ export function AutonCheck(props: { workspace: WorkspaceInfo | null; robot: stri
           onOpen={(about) => open(about.id)}
           onDelete={async (about) => {
             await api.deleteResult("checks", about.id).catch(() => {});
-            if (shown?.about.id === about.id) setShown(null);
+            gone(about.id);
             loadSaved();
           }}
           empty="Checks you run are kept here."

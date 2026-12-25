@@ -17,6 +17,7 @@ export function LoggerBox(props: { project: string }) {
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
   const [looks, setLooks] = useState(0); // the window got the focus back: look again
+  const asked = useRef(0); // the last one asked for is the one shown: a look from before it was added isn't
 
   useEffect(() => {
     let last = -Infinity;
@@ -34,13 +35,13 @@ export function LoggerBox(props: { project: string }) {
   }, []);
   useEffect(() => setWrote(null), [project]);
   useEffect(() => {
+    const mine = ++asked.current;
     if (!project) return setLogger(null);
-    let current = true; // (another project picked meanwhile: its answer, not this one's)
     api
       .logger(project)
       .catch((error: Error) => ({ problem: { error: error.message, issues: [] } }))
       .then((found) => {
-        if (!current) return;
+        if (mine !== asked.current) return; // (another project picked meanwhile, say)
         if ("ok" in found) {
           setLogger(found.ok);
           setProblem(null);
@@ -49,9 +50,6 @@ export function LoggerBox(props: { project: string }) {
           setProblem(found.problem.error);
         }
       });
-    return () => {
-      current = false;
-    };
   }, [project, looks]);
 
   const add = async () => {
@@ -60,6 +58,7 @@ export function LoggerBox(props: { project: string }) {
       const found = await api.addLogger(project).catch((error: Error) => ({ problem: { error: error.message, issues: [] } }));
       if (shown.current !== project) return; // (another project picked meanwhile: its card stands)
       if ("ok" in found) {
+        asked.current++;
         setLogger(found.ok);
         setProblem(null);
         setWrote(wroteSays(found.ok.wrote));

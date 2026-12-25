@@ -8,7 +8,7 @@ import { api } from "../api";
 import type { ConfigRequest } from "../components/ConfigEditor";
 import type { RouteRequest } from "../components/RouteEditor";
 import type { MadeItem } from "../components/Sidebar";
-import type { ItemKind, WorkspaceItem } from "../protocol";
+import type { ItemKind, SessionApplyRequest, WorkspaceItem } from "../protocol";
 import { routineKey } from "../tabkey";
 import type { RunForm } from "../runform";
 import type { Workspace } from "./useWorkspace";
@@ -165,10 +165,11 @@ export function useEditors(deps: { ws: Workspace; setForm: Dispatch<SetStateActi
     setOverrideRequests((all) => ({ ...all, [robot]: { id: (all[robot]?.id ?? 0) + 1, overrides } }));
   };
 
-  /** What a calibration session's fit found, written into its robot's config in its editor (to save there). */
-  const applySession = async (robot: string, session: string) => {
-    openConfig(robot);
-    setOverrideRequests((all) => ({ ...all, [robot]: { id: (all[robot]?.id ?? 0) + 1, session } }));
+  /** What a calibration session's fit found, or its hardware tests, written into its robot's config in its
+   * editor (to save there); or its taped size, into the field's. */
+  const applySession = async (config: string, session: string, fit: SessionApplyRequest["fit"] = "session") => {
+    openConfig(config);
+    setOverrideRequests((all) => ({ ...all, [config]: { id: (all[config]?.id ?? 0) + 1, session, fit } }));
   };
 
   /** A fitted drive model, written into a route's drive: section in the maker (to save there). */

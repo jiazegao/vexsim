@@ -184,7 +184,7 @@ vexsim calibration program ROBOT.yaml FIELD.yaml vexsim_calibration   # in a pro
 
 ### Hardware checks
 
-The menu's last items (CPU, Latency, Stop comparison, Tape survey and Heat log) are optional: `vexsim calibrate` doesn't use them. `vexsim calibration hardware` fits them, with some of the session's own logs, and `--apply` writes what it finds into the robot's file ([T1–T10](hardware.md#measurements-for-t1t10)). The [students' guide](calibration_guide.md#59-the-optional-tests) says how to run each safely.
+The menu's last items (CPU, Latency, Stop comparison, Tape survey and Heat log) are optional: `vexsim calibrate` doesn't use them. `vexsim calibration hardware` fits them, with some of the session's own logs, and `--apply` writes what it finds into the robot's file ([T1–T10](hardware.md#measurements-for-t1t10)). The app does it in the *Calibrate* page's step 6. The [students' guide](calibration_guide.md#59-the-optional-tests) says how to run each safely.
 
 ### Brain CPU calibration
 

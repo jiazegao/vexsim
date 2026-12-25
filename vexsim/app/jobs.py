@@ -50,6 +50,7 @@ JOB_KINDS: dict[str, str] = {
     "calibration_usb": "vexsim.app.calsession:usb_job",
     "calibration_fit": "vexsim.app.calsession:fit_job",
     "calibration_check": "vexsim.app.calsession:check_job",
+    "calibration_hardware": "vexsim.app.calhardware:hardware_job",
     "vscode": "vexsim.app.jobs:vscode",
 }
 GRACEFUL = {"calibration_usb"}  # asked to stop, they finish with what they have

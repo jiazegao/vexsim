@@ -8,7 +8,7 @@ export type ConfigKind = "robot" | "field" | "scenario";
 export type ResultKind = "bench" | "sweeps" | "calibrations" | "checks";
 export type DrawColor = "violet" | "blue" | "orange" | "aqua" | "yellow" | "magenta" | "green" | "red" | "ink" | "muted";
 export type Shape = ["point", number, number, DrawColor, number] | ["points", DrawColor, number, number[]] | ["line", number, number, number, number, DrawColor] | ["circle", number, number, number, DrawColor] | ["ellipse", number, number, number, number, number, DrawColor] | ["pose", number, number, number, DrawColor] | ["text", number, number, string, DrawColor];
-export type StartJob = BuildJob | DoctorJob | MotorCurvesJob | DriftJob | OdometryJob | MclStatsJob | BenchJob | CalibrateJob | SweepJob | RouteJob | CalibrationProgramJob | CalibrationPracticeJob | CalibrationUsbJob | CalibrationFitJob | CalibrationCheckJob | CalibrationPlanJob | VscodeJob;
+export type StartJob = BuildJob | DoctorJob | MotorCurvesJob | DriftJob | OdometryJob | MclStatsJob | BenchJob | CalibrateJob | SweepJob | RouteJob | CalibrationProgramJob | CalibrationPracticeJob | CalibrationUsbJob | CalibrationFitJob | CalibrationCheckJob | CalibrationPlanJob | CalibrationHardwareJob | VscodeJob;
 export type ServerMessage = SessionMessage | StatusMessage | SceneMessage | FrameMessage | OverlayMessage | DrawingsMessage | FollowingMessage | MotionsMessage | SettingsMessage | ConsoleMessage | BuildMessage | ErrorMessage | RecordedMessage | ChangedMessage;
 export type ClientCommand = SimpleCommand | StepCommand | SpeedCommand | InputCommand;
 
@@ -296,6 +296,18 @@ export interface CalibrationPlanJob {
   folder: string;
   margin?: number;
   workers?: number | null;
+}
+
+/** Fit a session's hardware tests (`vexsim calibration hardware ROBOT SESSION`): kept in its report/, for the page (`HardwareReport`). */
+export interface CalibrationHardwareJob {
+  kind: "calibration_hardware";
+  robot: string;
+  session: string;
+  field?: string | null;
+  room_c?: number | null;
+  tape?: boolean;
+  profile?: string | null;
+  localization_log?: string | null;
 }
 
 /** `vexsim vscode [--code EDITOR]`: vexsim's VS Code extension packaged and installed in VS Code, or another editor of its kind; its result says where the package is. */
@@ -2463,6 +2475,7 @@ export interface ProgramPlan {
   tests: ProgramTest[];
   optional?: ProgramTest[];
   missing: MissingTest[];
+  optional_missing?: MissingTest[];
 }
 
 /** A calibration program's folder (`GET /api/calibration/program`): whether the program and a PROS project are there, and the plan it was written with. */
@@ -2489,6 +2502,16 @@ export interface SessionRun {
   use: boolean;
   warnings: string[];
   result: string;
+  plays: boolean;
+  quick_fit: boolean;
+}
+
+/** A test the session has runs of, as the program's menu names it, whatever plan is there. */
+export interface SessionTest {
+  key: string;
+  title: string;
+  runs: number;
+  optional: boolean;
 }
 
 /** A value a step of the fit found. */
@@ -2571,6 +2594,7 @@ export interface CalibrationSessionState {
   field: string | null;
   practice: boolean;
   runs: SessionRun[];
+  tests: SessionTest[];
   report: SessionReport | null;
 }
 
@@ -2617,9 +2641,142 @@ export interface SessionUseRequest {
   use: boolean;
 }
 
+/** Where the robot was parked for a Tape survey log, from the field's center (in, and degrees counterclockwise from +x). None: not measured, or not a number in the file. */
+export interface TapeSpot {
+  log: string;
+  x: number | null;
+  y: number | null;
+  heading: number | null;
+  hold_out?: boolean;
+}
+
+/** The taped field, as the session's tape.yaml has it (docs/hardware.md). */
+export interface TapeSurvey {
+  x_in: (number | null)[];
+  y_in: (number | null)[];
+  spots: TapeSpot[];
+}
+
+export interface SaveTapeSurvey {
+  session: string;
+  survey: TapeSurvey;
+}
+
+export interface TapeLog {
+  file: string;
+  run: number;
+}
+
+/** A file of the workspace the brain's speed (T9) is told by. */
+export interface HardwareFile {
+  path: string;
+  detail: string;
+}
+
+/** A value the hardware tests found. */
+export interface HardwareValue {
+  key: string;
+  port: number | null;
+  location: string | null;
+  before: number | string | null;
+  after: number | string;
+  why_not: string;
+}
+
+/** One of the hardware tests, T1 to T10 (docs/hardware.md). */
+export interface HardwareTest {
+  test: string;
+  found: boolean;
+  values: HardwareValue[];
+  note: string;
+}
+
+/** How the heat logs fitted: one factor on the heat model's four constants. */
+export interface HeatFit {
+  factor: number;
+  sd: number | null;
+  room_c: number | null;
+  starts_c: number[];
+  rms_c: number | null;
+}
+
+/** How far off an IMU read by hand's ten turns, as a fraction, each way. */
+export interface ImuTurns {
+  port: number;
+  condition: string;
+  cw: number | null;
+  ccw: number | null;
+}
+
+export interface BrainSpeed {
+  factor: number;
+  band: number[];
+  ratios: Record<string, number>;
+  predicted_us: number | null;
+  measured_us: number | null;
+  ratio: number | null;
+}
+
+export interface SurveyedSensor {
+  port: number;
+  scale: number;
+  offset_in: number;
+  spots: number;
+  max_residual_mm: number;
+  holdout_max_mm: number | null;
+}
+
+export interface SurveyFit {
+  size_in: number[];
+  before_in: number[] | null;
+  spread_in: number[];
+  sensors: SurveyedSensor[];
+  missing_ports: number[];
+}
+
+export interface HardwareChange {
+  location: string;
+  value: number | string;
+}
+
+/** What a session's hardware tests found (its report/hardware_report.json). */
+export interface HardwareReport {
+  robot: string;
+  robot_file: string;
+  field_file: string | null;
+  config_digest: string;
+  field_digest: string | null;
+  fitted: string;
+  room_c: number | null;
+  profile: string | null;
+  localization_log: string | null;
+  tests: HardwareTest[];
+  heat: HeatFit | null;
+  imu: ImuTurns[];
+  brain: BrainSpeed | null;
+  survey: SurveyFit | null;
+  changes: HardwareChange[];
+  field_size: number[] | null;
+}
+
+/** A session's hardware tests (`GET /api/calibration/hardware`). */
+export interface HardwareState {
+  session: string;
+  practice: boolean;
+  refused: string;
+  heat_logs: number;
+  tape_logs: TapeLog[];
+  survey: TapeSurvey | null;
+  survey_problem: string;
+  report: HardwareReport | null;
+  profiles: HardwareFile[];
+  localization_logs: HardwareFile[];
+}
+
 export interface SessionApplyRequest {
   session: string;
   text: string;
+  fit?: "session" | "hardware" | "field_size";
 }
 
 export interface SessionApplied {

@@ -1,7 +1,8 @@
-import type { ReactNode } from "react";
 import type { RunRecord, WorkspaceInfo } from "../protocol";
 import { useRoving } from "../roving";
 import { AutonCheck } from "./calibrate/AutonCheck";
+import { GuideLink } from "./calibrate/GuideLink";
+import type { ApplyFit } from "./calibrate/HardwareTests";
 import { QuickFit } from "./calibrate/QuickFit";
 import { SessionPanel } from "./calibrate/SessionPanel";
 import { GUIDE } from "./calibrate/steps";
@@ -28,7 +29,7 @@ export function CalibratePage(props: {
   tab: CalibrateTab;
   onTab: (tab: CalibrateTab) => void;
   onApply: (robot: string, values: Record<string, number>) => Promise<void>;
-  onApplySession: (robot: string, session: string) => void;
+  onApplySession: (config: string, session: string, fit?: ApplyFit) => void;
   onDriveToRoute: (route: string, values: Record<string, number>) => void; // a fitted drive model, into a route in the maker
   onEdit: (path: string) => void;
   onPlayLog: (path: string) => void;
@@ -96,22 +97,5 @@ export function CalibratePage(props: {
         />
       </div>
     </div>
-  );
-}
-
-/** A link into the guide: a click goes there in the app; its address opens it in another tab. */
-export function GuideLink(props: { to: { href: string; go: () => void }; testid?: string; children: ReactNode }) {
-  return (
-    <a
-      href={props.to.href}
-      onClick={(event) => {
-        if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey) return;
-        event.preventDefault();
-        props.to.go();
-      }}
-      data-testid={props.testid}
-    >
-      {props.children}
-    </a>
   );
 }

@@ -20,6 +20,7 @@ from vexsim.ui.protocol import (
     CardLogs,
     EndFound,
     EndRequest,
+    HardwareState,
     LoggerRequest,
     PassMarks,
     ProjectLogger,
@@ -27,6 +28,7 @@ from vexsim.ui.protocol import (
     RoutineRequest,
     RunProblem,
     SavePassMarks,
+    SaveTapeSurvey,
     SessionApplied,
     SessionApplyRequest,
     SessionCollected,
@@ -44,6 +46,7 @@ TEXT_FILES = {
     ("plan", "plan.yaml"),
     ("report", "report.md"),
     ("report", "changes.yaml"),
+    ("report", "hardware.json"),
 }
 
 
@@ -162,15 +165,61 @@ def add_session(app: FastAPI, server: UIServer) -> None:
     @app.post("/api/calibration/apply", responses={422: {"model": RunProblem}})
     def calibration_apply(request: SessionApplyRequest):
         """A robot config's text with what the session's fit found written in (to look over in
-        its editor, and save)."""
+        its editor, and save), or what its hardware tests did; or a field's, with the size its
+        taped survey measured."""
+        from vexsim.app.calhardware import apply_field_size, apply_hardware
         from vexsim.app.calsession import apply_session
 
+        fits = {
+            "session": (apply_session, "robot"),
+            "hardware": (apply_hardware, "robot"),
+            "field_size": (apply_field_size, "field"),
+        }
+        apply, kind = fits[request.fit]
         try:
-            text, count = apply_session(_session_folder(request.session), request.text)
+            text, count = apply(_session_folder(request.session), request.text)
         except (OSError, ValueError) as exc:
             return _detail(exc)
-        checked = configs.check_text(text, "robot")
+        checked = configs.check_text(text, kind)
         return SessionApplied(text=text, check=_checked(checked), changes=count)
+
+    # --- its hardware tests (vexsim.app.calhardware) ---------------------------------------
+
+    def _hardware_state(relative: str, robot: str | None) -> HardwareState:
+        from vexsim.app.calhardware import cpu_profiles, hardware_state, localization_logs
+
+        folder = _session_folder(relative)
+        config = robot_config(server, robot) if robot else None
+        state = hardware_state(folder, server.workspace.relative(folder), config)
+        # what the brain's speed (T9) is told by; a practice session has none to tell
+        files = not state["practice"]
+        state["profiles"] = cpu_profiles(server.workspace) if files else []
+        state["localization_logs"] = localization_logs(server.workspace) if files else []
+        return HardwareState.model_validate(state)
+
+    @app.get("/api/calibration/hardware", responses={422: {"model": RunProblem}})
+    def calibration_hardware(session: str, robot: str | None = None):
+        """A session's hardware tests: whether they can be fitted, the taped survey, what the
+        latest fit found."""
+        try:
+            return _hardware_state(session, robot)
+        except RunError as exc:
+            return run_problem(exc)
+        except (OSError, ValueError) as exc:
+            return _detail(exc)
+
+    @app.put("/api/calibration/tape", responses={422: {"model": RunProblem}})
+    def save_tape_survey(request: SaveTapeSurvey, robot: str | None = None):
+        """The taped survey, checked as the fit checks it, into the session's tape.yaml."""
+        from vexsim.app.calhardware import save_survey
+
+        try:
+            save_survey(_session_folder(request.session), request.survey.model_dump())
+            return _hardware_state(request.session, robot)
+        except RunError as exc:
+            return run_problem(exc)
+        except (OSError, ValueError) as exc:
+            return _detail(exc)
 
     @app.get("/api/calibration/marks")
     def calibration_marks() -> PassMarks:

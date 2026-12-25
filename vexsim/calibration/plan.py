@@ -70,6 +70,24 @@ STOPS_LAUNCH_MS, STOPS_PUSH_MS = 750, 2250  # when it's stopped, and when it's p
 STOPS_RUNS = 6  # each brake mode's 0 V and brake()
 SWEEPS = 3  # distance sweep spots, at most
 SWEEP_STEP_DEG = 5.0
+# Each test's title on the program's menu, by its key in the logs (``title_of``)
+TITLES = {
+    "device_check": "Device check",
+    "free_spin": "Free spin, on its side",
+    "imu_still": f"IMU, still for {IMU_STILL_S} s",
+    "imu_turns": f"IMU, {IMU_TURNS} turns by hand each way",
+    "push": "Push, each way",
+    **{key: f"{title} (3 runs)" for key, title in DRIVE_TESTS.items()},
+    "slow_spin": f"Slow spin, {SLOW_SPIN_TURNS} turns (tracking wheels)",
+    "drive": "Drive mode (move it between spots)",
+    "cpu": "CPU (stationary, 5 seconds)",
+    "latency": "Latency, on its side",
+    "stops": f"Stop comparison ({STOPS_RUNS} runs)",
+    "tape": "Tape survey (stationary)",
+    "heat": "Heat log (by hand, fixed load)",
+}
+# The menu's last tests: vexsim calibration hardware fits them, and the session's fit doesn't
+OPTIONAL = ("cpu", "latency", "stops", "tape", "heat")
 RANGE_MM = (20.0, 2600.0)  # what a distance sensor may read, and just past it: to see where it ends
 BIN_MM = 100.0  # the sweep spots are picked to cover readings in bins this wide
 ENVELOPE = (1.15, 20.0, 15.0)  # the paths' most motor travel and turn x 1.15, + 20, + 15 deg
@@ -759,6 +777,14 @@ def spot_for(
 # --- the plan ------------------------------------------------------------------------------
 
 
+def title_of(key: str) -> str:
+    """A test's title on the menu, by its key: a log has only that, and its plan may not be
+    there."""
+    if key.startswith("sweep_"):
+        return f"Distance sweep {key.removeprefix('sweep_')}, a slow turn each way"
+    return TITLES.get(key) or key.replace("_", " ").capitalize()
+
+
 @dataclass
 class TestPlan:
     """One test's spot: a driving test's (its steps at a scale, every variant's path, the
@@ -844,13 +870,13 @@ class Plan:
         """Every test in the session's order, as the program's menu lists them: (key, title,
         the plan of those that need room on the field)."""
         out: list[tuple[str, str, TestPlan | None]] = [
-            ("device_check", "Device check", None),
-            ("free_spin", "Free spin, on its side", None),
+            ("device_check", TITLES["device_check"], None),
+            ("free_spin", TITLES["free_spin"], None),
         ]
         if any(s.type == "imu" for s in self.config.sensors):
             out += [
-                ("imu_still", f"IMU, still for {IMU_STILL_S} s", None),
-                ("imu_turns", f"IMU, {IMU_TURNS} turns by hand each way", None),
+                ("imu_still", TITLES["imu_still"], None),
+                ("imu_turns", TITLES["imu_turns"], None),
             ]
         return out + [(t.key, t.title, t) for t in self.tests if t.spot is not None]
 
@@ -861,12 +887,12 @@ class Plan:
         eleven = any(g.motor_cartridge(p) != "5.5w" for g in gearing for p in g.motors)
         return [
             *self.session(),
-            ("drive", "Drive mode (move it between spots)", None),
-            ("cpu", "CPU (stationary, 5 seconds)", None),
-            ("latency", "Latency, on its side", None),
+            ("drive", TITLES["drive"], None),
+            ("cpu", TITLES["cpu"], None),
+            ("latency", TITLES["latency"], None),
             *(("stops", t.title, t) for t in self.optional),
-            ("tape", "Tape survey (stationary)", None),
-            *([("heat", "Heat log (by hand, fixed load)", None)] if eleven else []),
+            ("tape", TITLES["tape"], None),
+            *([("heat", TITLES["heat"], None)] if eleven else []),
         ]
 
     def number(self, test: TestPlan) -> int:
@@ -939,7 +965,7 @@ def make_plan(
         )
         slow = TestPlan(
             "slow_spin",
-            f"Slow spin, {SLOW_SPIN_TURNS} turns (tracking wheels)",
+            TITLES["slow_spin"],
             None if best is None else spot_for(config, fmap, points, best),
             points,
             turns=SLOW_SPIN_TURNS,
@@ -982,7 +1008,7 @@ def _plan_drive(config, fmap, margin, workers, say) -> list[TestPlan]:
                 continue
             plan = TestPlan(
                 key,
-                f"{DRIVE_TESTS[key]} (3 runs)",
+                TITLES[key],
                 None if best is None else spot_for(config, fmap, points, best),
                 points,
                 steps=steps[key],
@@ -1017,7 +1043,7 @@ def _plan_stops(config, fmap, margin, workers) -> TestPlan:
             break
     plan = TestPlan(
         "stops",
-        f"Stop comparison ({STOPS_RUNS} runs)",
+        TITLES["stops"],
         None if best is None else spot_for(config, fmap, points, best),
         points,
         scale=scale,
@@ -1052,7 +1078,7 @@ def _plan_push(config: RobotConfig, fmap: FieldMap) -> TestPlan:
         best = search.best(PUSH_MARGIN_IN)
         if best is not None:
             break
-    title = "Push, each way"
+    title = TITLES["push"]
     if best is None:
         where = _moved(points, search.closest(PUSH_MARGIN_IN))
         blocked = fmap.near(where, PUSH_MARGIN_IN + SLACK_IN)
@@ -1148,7 +1174,7 @@ def _plan_sweeps(
         plans.append(
             TestPlan(
                 f"sweep_{n}",
-                f"Distance sweep {n}, a slow turn each way",
+                title_of(f"sweep_{n}"),
                 spot_for(config, fmap, points, pose),
                 points,
                 turns=1,
@@ -1164,7 +1190,8 @@ def _plan_sweeps(
 def session_order(plan: Plan) -> dict:
     """The session as the program's menu has it, for the app (plan.json): each test's number,
     key, title and kind, and for those that need room, the spot and its map; the optional tests
-    that need room, the same way; and the tests left out, with what's in their way."""
+    that need room, the same way; and the tests left out (of the session, and of the optional
+    ones), with what's in their way."""
 
     def entry_of(number: int, key: str, title: str, test: TestPlan | None) -> dict:
         entry: dict = {"number": number, "key": key, "title": title, "kind": "on_hand"}
@@ -1182,6 +1209,10 @@ def session_order(plan: Plan) -> dict:
                 entry["turns"] = test.turns
         return entry
 
+    def left_out(tests: list[TestPlan]) -> list[dict]:
+        return [{"key": t.key, "title": t.title, "blocked_by": list(t.blocked_by)} for t in tests]
+
+    no_lane = [t for t in (plan.stops,) if t is not None and t.spot is None]
     session = [entry_of(n, *item) for n, item in enumerate(plan.session(), 1)]
     return {
         "robot": plan.robot,
@@ -1189,9 +1220,8 @@ def session_order(plan: Plan) -> dict:
         "margin_in": plan.margin_in,
         "session": session,
         "optional": [entry_of(plan.number(t), t.key, t.title, t) for t in plan.optional],
-        "missing": [
-            {"key": t.key, "title": t.title, "blocked_by": list(t.blocked_by)} for t in plan.missing
-        ],
+        "missing": left_out(plan.missing),
+        "optional_missing": left_out(no_lane),
     }
 
 

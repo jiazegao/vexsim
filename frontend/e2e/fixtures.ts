@@ -13,7 +13,7 @@ export const WORKSPACE = resolve(import.meta.dirname, "../..");
 const PYTHON = process.env.VEXSIM_PYTHON ?? "python";
 
 /** The folders the specs below make (setup.ts removes them before a run). */
-export const MADE_FOLDERS = ["a11y-team-e2e", "app-team-e2e", "routes-team-e2e", "design-e2e", "fielddesign-e2e", "scenariodesign-e2e", "shapes-e2e", "keys-e2e", "lines-e2e"];
+export const MADE_FOLDERS = ["a11y-team-e2e", "app-team-e2e", "routes-team-e2e", "design-e2e", "fielddesign-e2e", "scenariodesign-e2e", "shapes-e2e", "keys-e2e", "lines-e2e", "hardware-e2e", "a11y-hardware-e2e"];
 
 /** A folder of the workspace's (its path from the top) taken away, with all in it. */
 export function removeFolder(folder: string): void {
@@ -53,6 +53,14 @@ export async function stopJobs(playwright: PlaywrightWorkerArgs["playwright"]): 
   } finally {
     await api.dispose();
   }
+}
+
+/** A practice session of the hardware tests (docs/hardware.md), made in `folder`: every test but the
+ * brain's speed and the taped field, on the mixed drive of its nominal.yaml; or (`tape`) the taped
+ * field, the six-bar parked at 13 places, with its tape.yaml. */
+export function makeHardwareSession(folder: string, tape = false): void {
+  const made = spawnSync(PYTHON, ["examples/scripts/hardware_session.py", folder, ...(tape ? ["--tape"] : [])], { cwd: WORKSPACE, encoding: "utf-8" });
+  if (made.status !== 0) throw new Error(`the practice session couldn't be made: ${made.error?.message ?? made.stderr}`);
 }
 
 /** The team's project made afresh in `folder` (at the workspace's top). */

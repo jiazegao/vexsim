@@ -4711,6 +4711,75 @@ button.step-head:hover .step-title {
   width: 11em;
 }
 
+/* The hardware tests (Calibrate): the taped survey's form, and what each test found */
+.refused {
+  white-space: pre-line;
+}
+
+details.survey .survey-state {
+  font-weight: 400;
+}
+
+.survey-spans {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+fieldset.spans {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin: 0;
+  padding: 4px 10px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  min-width: 0;
+}
+
+fieldset.spans legend {
+  padding: 0 4px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+fieldset.spans .field,
+.field.room {
+  flex: 0 0 auto;
+}
+
+fieldset.spans input,
+.field.room input,
+input.spot {
+  width: 7em;
+}
+
+/* a run's Play and Quick fit, side by side */
+table.data .play-or-fit {
+  white-space: nowrap;
+}
+
+table.hardware-found th[scope="rowgroup"] {
+  min-width: 11em;
+  padding-left: 2.9em; /* a second line under the first's words, not its number */
+  text-indent: -2.9em;
+  color: inherit;
+  font-size: 13px;
+  white-space: normal;
+  vertical-align: top;
+}
+
+table.hardware-found th[scope="rowgroup"] .test-number {
+  display: inline-block;
+  min-width: 2.6em;
+  color: var(--text-secondary);
+  text-indent: 0;
+}
+
+table.hardware-found .found-value {
+  min-width: 9em;
+}
+
 /* A distance sensor's readings besides the field, and each occluder in them (Design view) */
 .design-more {
   margin-top: 4px;

@@ -31,6 +31,7 @@ import type {
   FoundSettings,
   GuideIndex,
   GuideText,
+  HardwareState,
   JobInfo,
   LogStart,
   MclLogTape,
@@ -73,6 +74,7 @@ import type {
   RunUpdate,
   ScenarioInfo,
   SessionApplied,
+  SessionApplyRequest,
   SessionCollected,
   SessionInfo,
   Shortcuts,
@@ -81,6 +83,7 @@ import type {
   Sweep,
   SweepsFile,
   Tape,
+  TapeSurvey,
   Telemetry,
   WorkspaceFile,
   WorkspaceInfo,
@@ -318,8 +321,14 @@ export const api = {
   /** Leave a run out of the fit, or put it back. */
   setRunUse: (session: string, file: string, use: boolean, robot: string) =>
     orProblem<CalibrationSessionState>(`/api/calibration/use${robot ? `?robot=${encodeURIComponent(robot)}` : ""}`, post({ session, file, use })),
-  /** A robot config's text with the session's fitted changes written in. */
-  applySession: (session: string, text: string) => request<SessionApplied>("/api/calibration/apply", post({ session, text })),
+  /** A robot config's text with the session's fitted changes written in; or its hardware tests', or a field's with its taped size (`fit`). */
+  applySession: (session: string, text: string, fit: SessionApplyRequest["fit"] = "session") => request<SessionApplied>("/api/calibration/apply", post({ session, text, fit })),
+  /** A session's hardware tests: whether they can be fitted, its taped survey, its latest fit. */
+  hardware: (session: string, robot: string) =>
+    orProblem<HardwareState>(`/api/calibration/hardware?session=${encodeURIComponent(session)}${robot ? `&robot=${encodeURIComponent(robot)}` : ""}`, { method: "GET" }),
+  /** Keep a taped survey in the session's tape.yaml. */
+  saveTape: (session: string, survey: TapeSurvey, robot: string) =>
+    orProblem<HardwareState>(`/api/calibration/tape${robot ? `?robot=${encodeURIComponent(robot)}` : ""}`, { method: "PUT", body: JSON.stringify({ session, survey }) }),
   /** The autonomous check's pass marks: the team's, or vexsim's. */
   passMarks: () => request<PassMarks>("/api/calibration/marks"),
   savePassMarks: (max_distance_in: number, max_heading_deg: number) =>
@@ -330,7 +339,7 @@ export const api = {
   logger: (project: string) => orProblem<ProjectLogger>(`/api/logger?project=${encodeURIComponent(project)}`, { method: "GET" }),
   /** Add vexsim's logger to a PROS project (`vexsim logger add`). */
   addLogger: (project: string) => orProblem<ProjectLogger>("/api/logger", post({ project })),
-  /** A text file a plan or a session's fit wrote (plan.txt, plan.yaml, report.md, changes.yaml), to download. */
+  /** A text file a plan or a session's fit wrote (plan.txt, plan.yaml, report.md, changes.yaml, hardware.json), to download. */
   calibrationFileUrl: (path: string) => withToken(`/api/calibration/file?path=${encodeURIComponent(path)}`),
   /** A picture in the workspace (a plan's map, a report's plot), for an <img>. */
   imageUrl: (path: string, version = "") => withToken(`/api/image?path=${encodeURIComponent(path)}${version ? `&v=${encodeURIComponent(version)}` : ""}`),

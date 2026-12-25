@@ -568,7 +568,9 @@ Only if you ran some of [section 5.9's tests](#59-the-optional-tests). Collect t
 ```
 vexsim calibration hardware examples/robots/1239e_six_bar_cad.yaml calibration/2026-11-07 --field examples/fields/v5rc_empty.yaml --room-c 22
 ```
-`--room-c` is the room's temperature as you ran the heat log, in Celsius. The command says what each test found, by its number in [hardware.md](hardware.md#measurements-for-t1t10) (T1 is the stop comparison, T3 the heat log, T4 the latency), and which are still open and why. It changes nothing until you add `--apply`, which writes what it found into the robot's config, every comment kept, as `calibrate --apply` does. Like `calibrate`, it won't start unless the session's device check passed. It's a command only: the app doesn't have it.
+`--room-c` is the room's temperature as you ran the heat log, in Celsius. The command says what each test found, by its number in [hardware.md](hardware.md#measurements-for-t1t10) (T1 is the stop comparison, T3 the heat log, T4 the latency), and which are still open and why. It changes nothing until you add `--apply`, which writes what it found into the robot's config, every comment kept, as `calibrate --apply` does. Like `calibrate`, it won't start unless the session's device check passed.
+
+*In the app:* in step 6, type the room's temperature and click *Fit the hardware tests*. For the tape survey, fill in the form there first: the field's three spans each way, and where the robot was parked for each log. The table says what each test found beside what the config has, or what it needs; *Apply the changes* opens the config with them written in, to look over and save.
 
 ---
 

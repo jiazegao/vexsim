@@ -3,7 +3,7 @@ import { createRequire } from "node:module";
 import type { Page } from "@playwright/test";
 import { expect, test } from "@playwright/test";
 import { NEW_URL, TOKEN } from "../playwright.config";
-import { makeOldFblibRoute, makeTeam, removeFolder, stopJobs, type Team } from "./fixtures";
+import { makeHardwareSession, makeOldFblibRoute, makeTeam, removeFolder, stopJobs, type Team } from "./fixtures";
 
 // Phase 15.5: an accessibility audit of every page (axe-core), in the light theme and the dark
 // one: nothing serious or critical (text that's hard to read, a control with no name, a role
@@ -159,6 +159,29 @@ test("the Bench page: a benchmark run here, what it assumed and how its trials e
   await expect(page.getByTestId("compare-verdict")).toBeVisible();
   await expect(page.getByTestId("compare-rules").locator("li").first()).toBeVisible();
   await audit(page, "Bench, a benchmark run here and compared");
+});
+
+test.describe("the hardware tests", () => {
+  const HARDWARE = "a11y-hardware-e2e";
+  test.beforeAll(() => {
+    removeFolder(HARDWARE);
+    makeHardwareSession(`${HARDWARE}/parked`, true);
+  });
+  test.afterAll(() => removeFolder(HARDWARE));
+
+  test("the Calibrate page's hardware tests: the taped survey, what was found and what's open", async ({ page }) => {
+    await page.getByTestId("page-calibrate").click();
+    await page.getByTestId("session-robot").selectOption("examples/robots/1239e_six_bar_cad.yaml");
+    await page.getByTestId("session-field").selectOption("examples/fields/v5rc_empty.yaml");
+    await page.getByTestId("session-path").fill(`${HARDWARE}/parked`);
+    await expect(page.getByTestId("survey-spot")).toHaveCount(13);
+    await page.getByLabel("park-01.csv: x (in)").fill("0.5"); // (changed: its buttons are on)
+    await page.getByTestId("survey-save").click();
+    await expect(page.getByTestId("survey-saved")).toBeVisible();
+    await page.getByTestId("hardware-fit").click();
+    await expect(page.getByTestId("hardware-survey")).toBeVisible({ timeout: 60_000 });
+    await audit(page, "Calibrate, the hardware tests");
+  });
 });
 
 test.describe("the editors", () => {

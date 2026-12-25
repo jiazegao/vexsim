@@ -51,8 +51,18 @@ test.beforeAll(() => {
   // ...and one whose fit found the drive's model (a two-sided drive): the line a route takes
   const straight = "{file: vexsim_0002_straight.csv, test: straight, run: 1, name: straight, started_ms: 0, ended: finished, quality: good, use: true}";
   write(`${HERE}/drive_session/session.yaml`, `robot: 1239E\nfield: null\nruns:\n- ${run}\n- ${straight}\n`);
-  const drive = { drive: "kS 1.2 V, kV 0.11 V per in/s, kA 0.02 V per in/s²", drive_section: "drive: {kS: 1.2, kV: 0.11, kA: 0.02}" };
-  write(`${HERE}/drive_session/report/report.json`, JSON.stringify({ ...report, session: "drive_session", ...drive, changes: [], warnings: [], plots: [] }));
+  const drive = {
+    drive: "kS 1.200 V, kV 0.1100 V per in/s, kA 0.0200 V per in/s^2, kT 0.000 V (fits 1548 samples, R² 0.998); top speed 63.6 in/s. Held-out one-step velocity RMSE 0.412 in/s. Standard errors kS 0.031, kV 0.0006",
+    drive_section: "drive: {kS: 1.2, kV: 0.11, kA: 0.02}",
+  };
+  const value = { before: 0.1, after: 0.16, uncertainty: 0.008, tolerance: 0.0128, pinned: true, why_not: "" };
+  const step = { name: "Free spin: the motors", runs: ["vexsim_0001_free_spin.csv"], skipped: "", values: [{ key: "battery.internal_resistance_ohm", ...value, note: "voltage vs current" }], rms: [], notes: [], warnings: [] };
+  write(`${HERE}/drive_session/report/report.json`, JSON.stringify({ ...report, session: "drive_session", steps: [step], ...drive, changes: [], warnings: [], plots: [] }));
+  // its driving run's log, for a quick fit to take
+  write(`${HERE}/drive_session/runs/vexsim_0002_straight.csv`, "# vexsim-log: 2\n# program: vexsim calibration\n# test: straight\n# ended: finished\ntime_ms,m7_rpm\n0,0\n10,0\n");
+  // a plan with no room for the stop comparison's lane
+  const missing = [{ key: "stops", title: "Stop comparison (6 runs)", blocked_by: ["center_goal"] }];
+  write(`${HERE}/no-lane/plan/plan.json`, JSON.stringify({ robot: "1239E", field: "V5RC field", margin_in: 6, session: [{ number: 1, key: "device_check", title: "Device check", kind: "on_hand" }], optional: [], missing: [], optional_missing: missing }));
   write(`${HERE}/drive_session/report/report.md`, "# Calibration of 1239E\n");
   write(`${HERE}/drive_session/report/changes.yaml`, "changes: {}\n");
 });
@@ -96,8 +106,29 @@ test("adds vexsim's logger to the competition code, and says what its main.cpp a
   await expect(logger.getByTestId("logger-files").locator("li")).toHaveText([`${AUTON}/include/vexsim_log.hpp new`, `${AUTON}/src/vexsim_log.cpp new`]);
   await expect(logger.getByTestId("logger-main")).toContainText('vexsim_log::start("my routine");');
 
+  // (read again as the window gets the focus back, just before it's added: that answer, coming
+  // after, says it isn't there)
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  const looked = new Promise<void>((resolve) => {
+    page.route("**/api/logger?*", async (route) => {
+      const answer = await route.fetch();
+      resolve();
+      await held;
+      await route.fulfill({ response: answer });
+    });
+  });
+  await expect(async () => {
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await Promise.race([looked, new Promise((_, reject) => setTimeout(() => reject(new Error("not read again yet")), 1500))]);
+  }).toPass({ timeout: 30_000 });
   await logger.getByTestId("logger-add").click();
   await expect(logger.getByTestId("logger-wrote")).toHaveText("Added: include/vexsim_log.hpp (new), src/vexsim_log.cpp (new).");
+  const late = page.waitForResponse("**/api/logger?*");
+  release();
+  await late;
+  await page.waitForTimeout(300); // as long as the page takes to show it
+  await page.unroute("**/api/logger?*");
   await expect(logger.getByTestId("logger-files").locator(".badge")).toHaveText(["already there", "already there"]);
   await expect(logger.getByTestId("logger-add")).toBeDisabled();
   // A Windows checkout can have CRLF while the logger writer emits LF.
@@ -345,6 +376,126 @@ test("an answer about the session, folder or project picked before isn't shown o
   await expect(add).toHaveText(`Add the routine to ${team.project}`);
   await late(routine(AUTON), () => project.selectOption(AUTON), routine(team.project), () => project.selectOption(team.project));
   await expect(add).toHaveText(`Add the routine to ${team.project}`);
+});
+
+/** Two results kept with the page's others, the newest first in its list: an older and a newer. */
+function keepTwo(kind: "calibrations" | "checks", titles: [string, string], result: (n: number) => object): [string, string] {
+  const ids: [string, string] = ["20261207-101500-aa11", "20261207-111500-bb22"];
+  for (const [n, id] of ids.entries()) {
+    mkdirSync(join(RESULTS, kind, id), { recursive: true });
+    const about = { id, kind, title: titles[n], created: Date.now() / 1000 - 100 + n, summary: "kept" };
+    writeFileSync(join(RESULTS, kind, id, "result.json"), JSON.stringify({ about, ...result(n) }));
+  }
+  return ids;
+}
+
+test("a kept result opened last is the one shown, whichever answer comes last, and one deleted stays gone", async ({ page }) => {
+  /** The answer about a result held back once the server has given it (`given`), until it's let go. */
+  const hold = async (url: string) => {
+    let release = () => {};
+    let got = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const given = new Promise<void>((resolve) => (got = resolve));
+    await page.route(url, async (route) => {
+      if (route.request().method() !== "GET") return route.fallback();
+      const answer = await route.fetch();
+      got();
+      await held;
+      await route.fulfill({ response: answer });
+    });
+    const letGo = async () => {
+      const came = page.waitForResponse((response) => response.request().method() === "GET" && response.url().endsWith(url.slice(2)));
+      release();
+      await came;
+      await page.waitForTimeout(300); // as long as the page takes to show it
+      await page.unroute(url);
+    };
+    return { given, letGo };
+  };
+  const drive = { kS: 1.21, kV: 0.112, kA: 0.021, kT: 0.9, kP: 0.05, max_velocity: 55, max_accel: 120, max_lateral_accel: 60, top_speed: 63.6, samples: 1548, r2: 0.998, turned: true, section: "drive: {kS: 1.21, kV: 0.112, kA: 0.021, kT: 0.9}" };
+  const log = { robot: ROBOT, log: "examples/logs/full_omni_routine.csv", log_facts: { rows: 10, seconds: 1, found: "4 motors", skipped_lines: 0, ignored_motors: [] } };
+  const [older] = keepTwo("calibrations", ["the older fit", "the newer fit"], (n) => ({
+    ...log, compare_only: false, parameters: [], direct: [], rms: [], overrides: {}, replays: 1, panels: [], files: [],
+    drive: n ? { ...drive, velocity_rmse: null, standard_errors: {} } : { ...drive, velocity_rmse: 0.4123, standard_errors: { kS: 0.0312, kV: 0.000612 } },
+  }));
+  const marks = { max_distance_in: 2, max_heading_deg: 2, source: "vexsim's defaults" };
+  const [olderCheck] = keepTwo("checks", ["the older check", "the newer check"], () => ({
+    routine: "left40", env: {}, robot: null, field: null, program: null, start: null, marks, passed: true, failures: [], warnings: [], runs: [], sims: [], sim_end: null, end_off: null, run_rms_in: null, sim_spread: null, real_spread: null, plots: [],
+  }));
+
+  await page.getByTestId("page-calibrate").click();
+  for (const [tab, kind, panel, id, what] of [
+    ["quick", "calibrations", "calibration-result", older, "fit"],
+    ["check", "checks", "check-result", olderCheck, "check"],
+  ] as const) {
+    await page.getByTestId(`calibrate-tab-${tab}`).click();
+    const part = page.getByTestId(tab === "quick" ? "quick-fit" : "auton-check");
+    const title = part.getByTestId(panel).locator("h2");
+    const pick = (name: string) => part.getByTestId("result").filter({ hasText: name }).click();
+    const url = `**/api/results/${kind}/${id}`;
+    // the older one, then the newer before it has answered: it stayed on show under the newer's name
+    let answer = await hold(url);
+    await pick(`the older ${what}`);
+    await pick(`the newer ${what}`);
+    await expect(title).toHaveText(`the newer ${what}`);
+    await answer.letGo();
+    await expect(title).toHaveText(`the newer ${what}`);
+    // one deleted while it's being opened doesn't come up after
+    answer = await hold(url);
+    await pick(`the older ${what}`);
+    await answer.given;
+    const row = part.getByTestId("results").locator("li").filter({ hasText: `the older ${what}` });
+    await row.getByTitle("Delete this result").click();
+    await row.getByRole("button", { name: "Delete", exact: true }).click();
+    await expect(row).toHaveCount(0);
+    await answer.letGo();
+    await expect(title).toHaveText(`the newer ${what}`);
+  }
+  // nor one asked for before a fit was started: the fit's own result is what's to come
+  await page.getByTestId("calibrate-tab-quick").click();
+  const part = page.getByTestId("quick-fit");
+  const newer = `**/api/results/calibrations/20261207-111500-bb22`;
+  const answer = await hold(newer);
+  await part.getByTestId("result").filter({ hasText: "the newer fit" }).click();
+  await part.getByTestId("calibrate-robot").selectOption("examples/robots/full_omni_6m.yaml");
+  await part.getByTestId("calibrate-log").selectOption("examples/logs/full_omni_routine.csv");
+  await part.getByTestId("calibrate-run").click();
+  await expect(part.getByTestId("job")).toBeVisible();
+  await answer.letGo();
+  await expect(part.getByTestId("calibration-result")).toHaveCount(0);
+});
+
+test("says how well a fitted drive model is known, under a quick fit's and a session's", async ({ page }) => {
+  keepTwo("calibrations", ["with its figures", "without them"], (n) => ({
+    robot: ROBOT, log: "examples/logs/full_omni_routine.csv", log_facts: { rows: 10, seconds: 1, found: "4 motors", skipped_lines: 0, ignored_motors: [] },
+    compare_only: false, parameters: [], direct: [], rms: [], overrides: {}, replays: 1, panels: [], files: [],
+    drive: {
+      kS: 1.21, kV: 0.112, kA: 0.021, kT: 0.9, kP: 0.05, max_velocity: 55, max_accel: 120, max_lateral_accel: 60, top_speed: 63.6, samples: 1548, r2: 0.99812, turned: true,
+      section: "drive: {kS: 1.21, kV: 0.112, kA: 0.021, kT: 0.9}",
+      ...(n ? {} : { velocity_rmse: 0.4123, standard_errors: { kS: 0.0312, kV: 0.000612 } }),
+    },
+  }));
+  await page.getByTestId("page-calibrate").click();
+  await page.getByTestId("calibrate-tab-quick").click();
+  const part = page.getByTestId("quick-fit");
+  await part.getByTestId("result").filter({ hasText: "with its figures" }).click();
+  const model = part.getByTestId("drive-fit");
+  await expect(model.getByTestId("drive-diagnostics")).toHaveText("Held-out one-step velocity RMSE 0.412 in/s. Coefficient standard errors kS 0.0312, kV 0.000612.");
+  await expect(model).toContainText("1548 samples, R² 0.998");
+  await expect(model.getByTestId("drive-section")).toHaveText("drive: {kS: 1.21, kV: 0.112, kA: 0.021, kT: 0.9}");
+  await part.getByTestId("result").filter({ hasText: "without them" }).click(); // (one fitted before they were kept)
+  await expect(model.getByTestId("drive-diagnostics")).toHaveText("Held-out one-step velocity RMSE unavailable. Coefficient standard errors unavailable.");
+
+  // a session's, in its report's words; and what each value rests on, as report.md has it
+  await page.getByTestId("calibrate-tab-session").click();
+  await page.getByTestId("session-robot").selectOption(ROBOT);
+  await page.getByTestId("session-path").fill(`${HERE}/drive_session`);
+  const report = page.getByTestId("session-report");
+  await expect(report.locator(".drive-fit")).toContainText("Held-out one-step velocity RMSE 0.412 in/s. Standard errors kS 0.031, kV 0.0006");
+  await expect(report.locator("details.step tbody tr")).toHaveText("battery.internal_resistance_ohm0.10.16±0.008written; voltage vs current");
+  // a plan without the stop comparison's lane says it's left out, as its plan.txt does
+  await page.getByTestId("program-folder").fill(`${HERE}/no-lane`);
+  await expect(page.getByTestId("plan-optional-missing")).toHaveText("An optional test left out, with no room on this field: Stop comparison (6 runs) (in the way: center_goal).");
 });
 
 test("quick-fits a session's driving run, its log picked on the Quick fit tab", async ({ page }) => {

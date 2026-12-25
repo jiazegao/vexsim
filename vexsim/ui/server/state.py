@@ -541,6 +541,22 @@ class UIServer:
             )
             title = f"Fit the session: {session.name}"
             return self.jobs.submit(kind, params, title=title, key=f"{kind}:{session}")
+        if kind == "calibration_hardware":
+            session = folder(request.session)
+            field, profile, log = request.field, request.profile, request.localization_log
+            params.update(
+                robot=str(self.robot_file(request.robot)),
+                robot_name=request.robot,
+                session=str(session),
+                field=str(self.robot_file(field)) if field else None,
+                field_name=field,
+                profile=str(self.log_file(profile)) if profile else None,
+                profile_name=profile,
+                localization_log=str(self.log_file(log)) if log else None,
+                localization_log_name=log,
+            )
+            title = f"Fit the hardware tests: {session.name}"
+            return self.jobs.submit(kind, params, title=title, key=f"{kind}:{session}")
         if kind == "calibration_check":
             if len(request.ends) != len(request.logs):
                 raise ValueError("give where each run ended: two corners' tape marks per log")

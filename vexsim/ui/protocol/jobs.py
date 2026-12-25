@@ -215,6 +215,20 @@ class CalibrationFitJob(_Message):
     workers: Workers | None = None
 
 
+class CalibrationHardwareJob(_Message):
+    """Fit a session's hardware tests (``vexsim calibration hardware ROBOT SESSION``): kept in
+    its report/, for the page (``HardwareReport``)."""
+
+    kind: Literal["calibration_hardware"]
+    robot: str
+    session: str
+    field: str | None = None  # the field the distance sweeps ran on
+    room_c: Annotated[float, Field(ge=-20, le=60)] | None = None  # as the heat logs ran
+    tape: bool = False  # fit the session's taped survey (its tape.yaml)
+    profile: str | None = None  # a CPU profile recorded on this computer
+    localization_log: str | None = None  # a log of the team's program, on the brain
+
+
 class CalibrationCheckJob(_Message):
     """The autonomous check (``vexsim calibration check-auton``); its result is the id of an
     ``AutonCheckResult``."""
@@ -246,7 +260,7 @@ StartJob = Annotated[
         BuildJob, DoctorJob, MotorCurvesJob, DriftJob, OdometryJob, MclStatsJob, BenchJob,
         CalibrateJob, SweepJob, RouteJob, CalibrationProgramJob, CalibrationPracticeJob,
         CalibrationUsbJob, CalibrationFitJob, CalibrationCheckJob, CalibrationPlanJob,
-        VscodeJob,
+        CalibrationHardwareJob, VscodeJob,
     ],
     Field(discriminator="kind"),
 ]  # fmt: skip
