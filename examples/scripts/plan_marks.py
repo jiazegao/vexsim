@@ -660,11 +660,15 @@ CHECKED: dict[str, list[tuple[str, str]]] = {
             "the front and its choices",
             "test_cpu.py::test_front_includes_near_best_and_budget_choice",
         ),
-        ("the sweep of 256 to 2,048 particles", "by hand: docs/benchmarking.md has the command"),
+        ("the sweep of 256 to 2,048 particles", "mcl_particles.py, on its published trials"),
     ],
     "20.4": [
         ("nothing changes uncharged", "test_cpu.py::test_work_that_costs_nothing_changes_nothing"),
-        ("MCL's interval, charged", "by hand: docs/cpp.md has the commands"),
+        (
+            "an update takes its cost and lets the others in",
+            "test_port_1239e_six_bar_fblib.py"
+            "::test_a_charged_mcl_update_takes_its_cost_and_lets_the_others_in",
+        ),
     ],
     "21.1": [
         (
@@ -770,7 +774,10 @@ CHECKED: dict[str, list[tuple[str, str]]] = {
         ),
         ("the packet's numbers", "mcl_field_logs.py, with the team's logs"),
     ],
-    "25.1": [("readings off the map", "paired_mcl.py, with the team's logs")],
+    "25.1": [
+        ("the sensors, with no filter", "mcl_sensors.py, with the team's logs"),
+        ("readings used and off the map", "paired_mcl.py, with the team's logs"),
+    ],
     "25.2": [
         ("the setting", "test_sensors.py::test_glancing_walls_read_short"),
         ("the logs' table", "nothing: the robot with these settings was retired in 31.7"),
@@ -810,7 +817,7 @@ CHECKED: dict[str, list[tuple[str, str]]] = {
             "test_sensors.py::test_a_mechanism_in_front_of_a_sensor_is_what_it_reads",
         ),
     ],
-    "25.8": [("log 128's slide", "mcl_motion.py, with the team's logs")],
+    "25.8": [("the opening and the swings", "mcl_motion.py, with the team's logs")],
     "25.9": [
         ("the settings", "test_sensors.py::test_a_sensors_own_bias_and_its_noise"),
         ("the real sensors' fits", "nothing until T10 is taped"),

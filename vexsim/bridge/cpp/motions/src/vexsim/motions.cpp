@@ -294,7 +294,15 @@ MotionResult Motions::follow(const Trajectory& plan, int timeout, bool settling,
 	// weight or its grip at one end it's nearer that end. How far ahead of it the other is shows when
 	// it turns on the spot, in how fast that one goes sideways for its turning. Until that's steady
 	// the robot still slides from a push or a bend. Kept for the next motions too.
-	constexpr double STEADY = 8, MEMORY = 0.3;  // in/s^2, s
+	constexpr double STEADY = 20, MEMORY = 0.3;  // in/s^2, s
+	// Turning on the spot, omni wheels at the corners don't stop a slide: those in front push one
+	// way and those behind the other. With none in the middle the robot slid on for inches, and
+	// took that for a point off its middle that it turns about. So it comes to rest before such a
+	// turn, for no longer than this: one that's pushed all the while turns as it can.
+	constexpr double AT_REST = 3, ON_THE_SPOT = 1.5;  // in/s, rad/s
+	constexpr std::uint32_t REST_MS = 400;
+	bool pivoting = false;       // it turns on the spot
+	std::uint32_t resting = 0;  // ms, before it does
 	double slide, pivot, ahead;                 // s, in, in
 	{
 		std::lock_guard<pros::Mutex> lock(history->mutex);
@@ -458,6 +466,17 @@ MotionResult Motions::follow(const Trajectory& plan, int timeout, bool settling,
 			// (They hold twice what a plan asks of them in a bend.)
 			const double held = 2 * l.maxLateralAccel / std::max(std::fabs(spin), 0.1);
 			v = std::clamp(v, -held, held);
+			if (std::fabs(w) < ON_THE_SPOT || std::fabs(v) > 1) {
+				pivoting = false;
+				resting = 0;
+			} else if (!pivoting) {
+				pivoting = std::hypot(forward, lateral) < AT_REST || resting >= REST_MS;
+				if (!pivoting) {
+					w = 0;
+					const auto tick = static_cast<std::uint32_t>(std::lround(dt * 1000));
+					for (std::uint32_t* time : {&resting, &aimBy, &restBy}) *time += tick;
+				}
+			}
 		} else {
 			const State want = sample(plan, t);
 #ifdef VEXSIM

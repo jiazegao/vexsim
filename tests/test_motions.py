@@ -731,6 +731,43 @@ def test_motions_settle_on_a_robot_that_turns_about_a_point_off_its_middle(tmp_p
         assert float(error) <= 1.5, (call, error)
 
 
+def test_a_robot_on_four_omni_wheels_settles_after_a_shove(tmp_path, build):
+    """With none in the middle, nothing stops a robot that slides as it turns on the spot: the
+    front wheels push one way and the back ones the other. It turned while it still slid, went on
+    for inches each time, and gave up beside its target after 8 s."""
+    from vexsim.bench.motions import PROJECT
+    from vexsim.bench.scenario import LoadedScenario, validate_scenario
+    from vexsim.bench.trial import run_trial
+
+    robot = load_robot(ROBOTS / "full_omni_6m.yaml").model_dump(mode="json")
+    drivetrain = robot["drivetrain"]
+    drivetrain["wheels"] = [w for w in drivetrain["wheels"] if abs(w["pos_in"][0]) > 1]
+    corners = {w["name"] for w in drivetrain["wheels"]}
+    assert len(corners) == 4
+    for group in drivetrain["gearing"].values():
+        group["wheels"] = [name for name in group["wheels"] if name in corners]
+    (tmp_path / "four.yaml").write_text(json.dumps(robot), encoding="utf-8")
+    scenario = {
+        "version": 1,
+        "name": "shoved as it ends",
+        "robot": "four.yaml",
+        "start": {"x": -40, "y": -20, "heading": 0},
+        "noise": "default",
+        "time_limit_s": 12,
+        "task": {"type": "follow", "waypoints": [[-40, -20], [8, -20]], "tolerance_in": 2},
+        # to its left as it comes in: 12 in off its line, and still sliding at 30 in/s
+        "disturbances": [{"type": "push", "at_s": 0.65, "duration_s": 0.35, "force_n": [0, 30]}],
+        "controllers": [{"name": "motions", "kind": "vexsim_motions"}],
+    }
+    loaded = LoadedScenario(validate_scenario(scenario).raise_for_errors(), tmp_path)
+    executable = build(PROJECT, motions=True).executable
+    for seed in (0, 1):
+        trial = run_trial(loaded, seed, "robot code", loaded.controllers[0], executable=executable)
+        m = trial.metrics
+        assert m.reported == "SETTLED" and m.control_error_in < 0.75, (seed, m.reported)
+        assert m.completion_time_s < 6  # (the plan takes 1.1)
+
+
 def test_a_drive_that_scrubs_hard_still_goes(tmp_path, build):
     """Six traction wheels under 8 kg take 5.2 V to turn: more than a plan lets the motors have
     over their back EMF. Every motion was IMPOSSIBLE, a straight one too, which doesn't scrub."""
