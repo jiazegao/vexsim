@@ -39,7 +39,7 @@ from vexsim.config.field import FieldConfig
 from vexsim.config.robot import RobotConfig
 from vexsim.devices.devices import ImuDevice
 from vexsim.devices.specs import preset_label
-from vexsim.devices.suite import SensorSuite
+from vexsim.devices.suite import SensorSuite, gps_note
 from vexsim.physics.arena import Arena
 from vexsim.physics.field import Walls
 from vexsim.physics.motor import BrakeMode, V5Motor, zero_volt_note
@@ -384,11 +384,11 @@ class Simulation:
         ):
             raise ValueError("the program has no autonomous() function")
         self.mode = mode
-        if self.field.gps_strip is None:
-            # Skills fields have codes. An explicit field setting always wins.
-            for device in self.sensors.devices.values():
-                if device.kind == "gps":
-                    device.strip = mode == "skills"
+        for device in self.sensors.devices.values():
+            if device.kind == "gps":
+                device.strip = self.field.has_strip(mode)
+        if note := gps_note(self.config, self.field, mode):
+            self.log(note)
         # (name, its time limit, whether field control holds it to that time). A period
         # field control times (a match's, a skills run's) lasts its whole time, whenever
         # its function returns; a limit given to a mode without one only caps the period.

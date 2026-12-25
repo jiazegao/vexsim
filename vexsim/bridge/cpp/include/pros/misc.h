@@ -96,6 +96,7 @@ typedef enum {
 namespace c {
 #endif
 
+// 0: not connected, 1: by its cable, 2: by radio
 int32_t controller_is_connected(controller_id_e_t id);
 int32_t controller_get_analog(controller_id_e_t id, controller_analog_e_t channel);
 int32_t controller_get_battery_capacity(controller_id_e_t id);

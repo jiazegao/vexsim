@@ -211,11 +211,21 @@ def test_the_server_makes_robots_and_changes_them_as_the_design_view_does(tmp_pa
         words = ["brake_mode", "no_hold", "short", "coast"]
         assert params["motor.zero_voltage"]["choices"] == words
         assert params["motor.max_drive_v"]["default"] is None  # no limit
+        for heat in ("thermal", "thermal_5_5w"):  # a motor starts as warm as the room, by default
+            start = params[f"{heat}.initial_c"]
+            assert start["default"] == params[f"{heat}.ambient_c"]["default"] == 25
+            assert "unless it's set, the room's temperature, ambient_c" in start["about"]
         assert params["sensor.distance.beam"]["about"].startswith("The beam (phase 25.5)")
         # a comment above a few fields is theirs where it names them, and no one else's
         assert params["sensor.distance.beam_rays"]["about"].startswith("The beam (phase 25.5)")
         assert "HOLD_TARGET" in params["motor.hold_target"]["about"]
         assert params["thermal.ambient_c"]["about"] == ""
+        # what's the 11W motor's unless it's set says so
+        shared = {k for k, p in params.items() if "Unless it's set, motor." in p["about"]}
+        assert shared == {
+            f"motor_5_5w.{name}"
+            for name in ("zero_voltage", "hold_target", "command_latency_ms", "voltage_cap")
+        }
         overrides = [
             {"location": 'overrides["motor.zero_voltage"]', "op": "set", "value": "no_hold"},
             {"location": 'overrides["motor.free_current_a"]', "op": "set", "value": 9},

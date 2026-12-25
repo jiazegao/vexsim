@@ -94,6 +94,7 @@ struct GpsPort {
 };
 
 struct Controller {
+	bool connected = true;
 	std::array<std::int32_t, 4> analog{};
 	std::uint32_t buttons = 0;
 	std::array<bool, 13> pressed{};
@@ -417,8 +418,11 @@ void devices_reading(const char* line) {
 		case 'c': {
 			Controller& c = D().controller;
 			unsigned buttons;
-			std::sscanf(line + 1, "%d %d %d %d %u", &c.analog[0], &c.analog[1], &c.analog[2], &c.analog[3], &buttons);
+			int connected;
+			std::sscanf(line + 1, "%d %d %d %d %u %d", &c.analog[0], &c.analog[1], &c.analog[2], &c.analog[3], &buttons,
+			            &connected);
 			c.buttons = buttons;
+			c.connected = connected != 0;
 			return;
 		}
 		case 'b': {
@@ -837,7 +841,7 @@ int32_t imu_reset_blocking(uint8_t port) {
 }
 
 int32_t imu_set_data_rate(uint8_t port, uint32_t rate) {
-	if (!imu(port)) return PROS_ERR;
+	if (!imu_ready(imu(port))) return PROS_ERR;  // (nor does PROS while it calibrates)
 	host_emit("RATE " + std::to_string(port) + " " + std::to_string(rate));
 	return PROS_SUCCESS;
 }
@@ -1173,9 +1177,10 @@ double gps_get_accel_z(uint8_t port) { return gps_get_accel(port).z; }
 
 // ---- controller ------------------------------------------------------------------------
 
+// As VEXos says it, which PROS passes on: 0 for not at all, 1 for its cable, 2 for the radio.
 int32_t controller_is_connected(controller_id_e_t id) {
 	if (!controller_ok(id)) return PROS_ERR;
-	return id == E_CONTROLLER_MASTER;
+	return id == E_CONTROLLER_MASTER && D().controller.connected ? 2 : 0;
 }
 
 int32_t controller_get_analog(controller_id_e_t id, controller_analog_e_t channel) {
@@ -1234,6 +1239,10 @@ int32_t controller_get_digital_new_release(controller_id_e_t id, controller_digi
 int32_t controller_set_text(controller_id_e_t id, uint8_t line, uint8_t col, const char* str) {
 	if (!controller_ok(id)) return PROS_ERR;
 	if (id != E_CONTROLLER_MASTER || line > 2 || col > 18) return PROS_SUCCESS;
+	if (!D().controller.connected) {  // it can't get there
+		errno = EAGAIN;
+		return PROS_ERR;
+	}
 	std::string& row = D().controller.screen[line];
 	std::string before = row;
 	for (std::size_t k = 0; str[k] && col + k < row.size(); k++) row[col + k] = str[k];

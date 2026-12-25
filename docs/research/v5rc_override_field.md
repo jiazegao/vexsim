@@ -38,6 +38,7 @@ Origin: the field centre (tile-seam intersection under the centre goal; also the
 
 ## 4. Toggles (4)
 - Triangular bars on top of each wall's centre: (0, ±70.2), (±70.2, 0). 25.8–26.0 long, faces ≈2.05; CAD body H 12.11–14.30 entirely above the wall top and within its thickness; end brackets H 10.67–14.35, inner face 0.10 inside the wall face. Invisible to any sensor below ≈10.6 in, and outside the field's inside face.
+- **They don't hide the GPS code strip** (added 2026-12-24). [A8] (v2.2 p. 136) draws the strip on the wall's inside face with a Toggle over it. Scaled from the sheet's 25.99 and 13.20 in dimensions (±0.04): two rows of blocks, H 9.16–11.40, their middle line at 10.28. The bar is above all of it. Each end bracket, 2.0 wide, covers the top row down to 10.65 and leaves the bottom row whole, with 21.9 in clear between the two. A strip is required in Autonomous Coding Skills [RSC4]. VEX recommends mounting the sensor "high enough off of the ground to be in line with the Field Code" (https://kb.vex.com/hc/en-us/articles/360061932711), so its line of sight passes under the brackets and over every Goal (8.77 at most). Loaders (to 14.7) and the Pin in the centre goal (to 12.09) do stand in the way. No sheet draws the strip on a metal perimeter.
 
 ## 5. Cups (56)
 - [GL] "approximately 3.15" (80mm) in diameter and 6.5" (164.5mm) tall. Each Cup consists of two halves: one transparent and one opaque."
@@ -70,4 +71,4 @@ Match Loads and Preloads start outside the field. Skills: all goals start empty 
 - Field size 140.41 (portable) or 140.50 (metal).
 
 ## Unsure / not found
-Cup wall thickness and all nesting heights come from the CAD (moulded parts may differ ≈0.1 in). The Loader's starting position (lowered assumed). Whether lying Pins lie flat or tilt. GPS strip dimensions. The VEX Forum couldn't be read (403).
+Cup wall thickness and all nesting heights come from the CAD (moulded parts may differ ≈0.1 in). The Loader's starting position (lowered assumed). Whether lying Pins lie flat or tilt. The VEX Forum couldn't be read (403).

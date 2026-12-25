@@ -37,6 +37,9 @@ from vexsim.physics.motor import V5Motor
 from vexsim.physics.robot import Robot
 from vexsim.units import in_to_m, rad_s_to_rpm
 
+RATE_STEP_MS = 5  # a sensor's data rate is in steps of this, and at least one (PROS)
+COPY_US = 10_000  # the brain copies the sensors' latest readings for the code this often (PROS)
+
 
 class Device:
     """Latency queue shared by all devices."""
@@ -50,15 +53,21 @@ class Device:
         self._pending: deque[tuple[int, Any]] = deque()
         self.value: Any = None
         self.published_at_us: int | None = None
-        self._copy_ms = 0
+        self.dt = period_ms / 1000.0  # s from the reading before to the one being taken
+        self._sampled_us: int | None = None
+        # when the brain copies its readings, of every COPY_US (None: as each arrives)
+        self._copied_at_us: int | None = None
         self._event = None
 
-    def attach(self, world, offset_ms: int) -> None:
+    def attach(self, world, offset_ms: float) -> None:
+        self._world = world
+        self._first_us = world.clock.us + round(offset_ms * 1000)
+        self._sample_every_period(offset_ms)
+
+    def _sample_every_period(self, offset_ms: float) -> None:
         from vexsim.physics.world import PRIORITY_SENSOR
 
-        self._world = world
-        self.phase_ms = (world.clock.us // 1000 + offset_ms) % self.period_ms
-        self._event = world.every(
+        self._event = self._world.every(
             self.period_ms,
             lambda w: self.sample(w.clock.us),
             offset_ms=offset_ms,
@@ -67,20 +76,33 @@ class Device:
         )
 
     def set_data_rate(self, ms: int) -> None:
-        """Sensor transactions use 5 ms increments. The user copy refreshes every 10 ms."""
-        period = max(5, int(ms) // 5 * 5)
-        self._copy_ms = 10
-        if period != self.period_ms:
-            self.period_ms = period
-            if self._event is not None:
-                self._event.cancel()
-                self.attach(self._world, period)
+        """How often the sensor takes a reading, as PROS sets it: by its own clock still, a
+        whole number of the new periods from its first, so that the rate it had gives it back the
+        times it had. The code gets a copy every 10 ms, when it got them before, so a rate under
+        10 ms gives it no more readings, nor newer ones than ``latency_ms`` allows."""
+        period = max(RATE_STEP_MS, int(ms) // RATE_STEP_MS * RATE_STEP_MS)
+        if period == self.period_ms:
+            return
+        self.period_ms = period
+        if self._sampled_us is None:
+            self.dt = period / 1000.0
+        if self._event is None:  # not at work yet
+            return
+        if self._copied_at_us is None:
+            self._copied_at_us = (self._first_us + self._latency_us) % COPY_US
+        now, step = self._world.clock.us, period * 1000
+        after = now if self._sampled_us is None else max(now, self._sampled_us + 1)
+        next_us = self._first_us + max(0, math.ceil((after - self._first_us) / step)) * step
+        self._event.cancel()
+        self._sample_every_period((next_us - now) / 1000)
 
     def sample(self, now_us: int) -> None:
+        if self._sampled_us is not None:
+            self.dt = (now_us - self._sampled_us) / 1e6
+        self._sampled_us = now_us
         due = now_us + self._latency_us
-        if self._copy_ms:
-            tick = self._copy_ms * 1000
-            due = (due + tick - 1) // tick * tick
+        if self._copied_at_us is not None:
+            due += (self._copied_at_us - due) % COPY_US
         self._pending.append((due, self.measure(now_us)))
         self.publish(now_us)
 
@@ -214,7 +236,7 @@ class RotationDevice(Device):
         spec = self.spec
         degrees = _quantize(self.sign * math.degrees(self.angle), spec.resolution_deg)
         degrees += self.rng.normal(0.0, spec.noise_deg) if spec.noise_deg else 0.0
-        velocity = (degrees - self._last_angle_deg) / (self.period_ms / 1000.0)
+        velocity = (degrees - self._last_angle_deg) / self.dt
         self._last_angle_deg = degrees
         return RotationReading(position_cdeg=round(degrees * 100), velocity_cdeg_s=velocity * 100)
 
@@ -280,8 +302,7 @@ class ImuDevice(Device):
         self.published_at_us = now_us
 
     def measure(self, now_us: int) -> ImuReading | None:
-        spec = self.spec
-        dt = self.period_ms / 1000.0
+        spec, dt = self.spec, self.dt
         true = self.robot.heading
         true_rate = (true - self._last_true) / dt
         self._last_true = true
@@ -603,13 +624,19 @@ class DistanceDevice(Device):
             self.confidence, self.object_size, self.object_velocity = self._besides.popleft()
 
 
+# The middle of the code strip, above the tiles: its two rows of blocks are drawn from 9.16 to
+# 11.40 in up the walls on the manual's Toggle sheet ([A8], docs/research/v5rc_override_field.md)
+STRIP_HEIGHT_M = in_to_m(10.28)
+
+
 class GpsDevice(Device):
     """V5 GPS Sensor: a camera that reads the code strip around the field perimeter.
 
     It has a fix while its camera ray meets a wall between ``min_range_m`` and
     ``max_range_m`` away; position noise grows with that distance. Without a fix
     its internal gyro carries the heading, the position holds, and the error it
-    reports grows. Field elements (obstacles, not pieces) block its view.
+    reports grows. Field elements (obstacles, not pieces) as high as the strip block
+    its view: the camera is taken to be in line with it, as VEX says to mount it.
     Readings are for the sensor itself: the robot code applies its offset
     (``set_offset``), as PROS does.
     """
@@ -627,7 +654,7 @@ class GpsDevice(Device):
     ):
         super().__init__(cfg.port, spec.period_ms, spec.latency_ms)
         self.spec, self.rng, self.robot, self.arena = spec, rng, robot, arena
-        self.strip = bool(field.gps_strip)
+        self.strip = field.has_strip()  # until a run says its mode
         self.mount = (in_to_m(cfg.pos_in[0]), in_to_m(cfg.pos_in[1]))
         self.yaw = math.radians(cfg.mount_yaw_deg)
         self.half_size = (in_to_m(field.size_in[0]) / 2, in_to_m(field.size_in[1]) / 2)
@@ -638,6 +665,9 @@ class GpsDevice(Device):
         self._position = (0.0, 0.0)
         self._error = 0.0
         self._since_fix = 0.0
+
+    def set_data_rate(self, ms: int) -> None:
+        """Nothing: PROS's is only for the gyro inside, which is read with the camera here."""
 
     def sensor_pose(self) -> tuple[float, float, float]:
         """(x m, y m, camera direction rad CCW) of the sensor in the field frame."""
@@ -655,7 +685,7 @@ class GpsDevice(Device):
         if mm is None:
             return None
         if self.arena is not None and self.arena.obstacles:
-            seen = self.arena.ray((x, y), yaw, pieces=False)
+            seen = self.arena.ray((x, y), yaw, pieces=False, height=STRIP_HEIGHT_M)
             if seen is not None and seen < mm / 1000.0 - 1e-6:
                 return None  # an obstacle hides the strip
         return mm / 1000.0

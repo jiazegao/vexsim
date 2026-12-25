@@ -7,11 +7,15 @@ from __future__ import annotations
 import json
 import os
 
+import numpy as np
 import pytest
 
 from tests.conftest import EXAMPLE_ROBOT
 from vexsim.algorithms.localization.base import Pose
 from vexsim.api.devices import Motor
+from vexsim.calibration.log import RobotLog
+from vexsim.calibration.record import RobotLogger
+from vexsim.calibration.replay import replay
 from vexsim.cli import main
 from vexsim.config import load_robot
 from vexsim.physics import compiled
@@ -184,6 +188,65 @@ def test_the_settings_are_words_and_the_5_5w_motor_shares_them():
         "motor.voltage_cap": "none",
     }
     assert config_assumptions(ROBOT) == HEADER
+
+
+def test_what_the_firmware_does_goes_for_both_motors():
+    """A robot file with only ``motor.voltage_cap``, as a calibration writes it, left its 5.5W
+    motors uncapped. The rest is each motor's own."""
+    both = {"motor.voltage_cap": 1.0, "motor.command_latency_ms": 12, "motor.velocity_kp": 3.0}
+    params = resolve_params(both)
+    small, default = params.motor_5_5w, Motor55Spec()
+    assert (small.voltage_cap, small.command_latency_ms) == (1.0, 12)
+    assert small.velocity_kp == default.velocity_kp != params.motor.velocity_kp
+    said = assumptions(params, {"blue", "5.5w"})
+    assert said["motor.voltage_cap"] == "rated" and "motor_5_5w.voltage_cap" not in said
+
+    apart = resolve_params(
+        {**both, "motor_5_5w.voltage_cap": 0, "motor_5_5w.command_latency_ms": 5}
+    )
+    assert (apart.motor.voltage_cap, apart.motor_5_5w.voltage_cap) == (1.0, 0)
+    assert apart.motor_5_5w.command_latency_ms == 5
+    assert assumptions(apart, {"blue", "5.5w"})["motor_5_5w.voltage_cap"] == "none"
+    assert resolve_params({"motor_5_5w.voltage_cap": 1.0}).motor.voltage_cap == 0
+
+
+# --- in a robot log -------------------------------------------------------------------------------
+
+
+def logged(how, overrides):
+    """A log of the example robot at 8 V for 0.6 s and then stopped, in BRAKE, and its config."""
+    sim = sim_of(overrides)
+    logger = RobotLogger(sim.robot, sim.sensors).attach(sim.world)
+    for group in sim.robot.groups:
+        group.brake_mode = BRAKE
+        group.set_voltage(8.0)
+    sim.run_for(0.6)
+    for group in sim.robot.groups:
+        group.set_voltage(0.0) if how == "0 V" else group.stop()
+    sim.run_for(1.0)
+    return RobotLog.parse(logger.log().to_csv()), sim.config
+
+
+@pytest.mark.parametrize("latency", [0, 12])
+def test_a_log_tells_brake_from_0_v_and_its_replay_stops_the_same_way(latency):
+    """Both were logged as 0 mV, and a replay took either for 0 V: here, coasting."""
+    overrides = {"motor.zero_voltage": "coast", "motor.command_latency_ms": latency}
+    rolled = {}
+    for how in ("0 V", "brake()"):
+        log, config = logged(how, overrides)
+        driven, stopped = log.time_ms < 600, log.time_ms >= 600
+        assert set(log["m1_cmd_mv"][driven]) == {8000} and set(log["m1_cmd_mv"][stopped]) == {0}
+        rpm = log["m1_cmd_rpm"]
+        assert np.isnan(rpm[driven]).all()
+        assert set(rpm[stopped]) == {0} if how == "brake()" else np.isnan(rpm[stopped]).all()
+        again = replay(config, log)
+        rolled[how] = log["m1_deg"][-1]
+        assert again["m1_deg"][-1] == pytest.approx(rolled[how], rel=0.01)
+    assert rolled["brake()"] < 0.8 * rolled["0 V"]
+    # a log from before says only that it stopped: 0 V, as it was read then
+    for port in range(1, 7):
+        log.columns[f"m{port}_cmd_rpm"][:] = np.nan
+    assert replay(config, log)["m1_deg"][-1] == pytest.approx(rolled["0 V"], rel=0.01)
 
 
 # --- saying so ------------------------------------------------------------------------------------

@@ -206,7 +206,8 @@ def test_session_fit_writes_resolved_per_port_values(tmp_path):
     config, session = collect(tmp_path / "input")
     field = load_field(FIELD)
     means, _, turn = sf.fit_imu(config, [], session.logs("imu_turns"))
-    _, sweep = sf.fit_distance(config, field, session.logs("sweep_1"))
+    pushes = session.logs("push")
+    _, sweep = sf.fit_distance(config, field, session.logs("sweep_1"), pushes=pushes)
     candidate = sf.with_sensor_values(sf.with_sensor_values(config, turn), sweep)
     result = sf.Calibration(
         config.name, session.folder, [turn, sweep], candidate, {}, {}, {}, means

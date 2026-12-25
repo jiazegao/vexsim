@@ -178,29 +178,29 @@ def program_info(root: Path, folder: Path) -> dict:
         plan = json.loads((folder / "plan" / "plan.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return out
-    tests = []
-    for entry in plan.get("session", []):
+
+    def shown(entry: dict) -> dict:
         key, kind = entry["key"], entry.get("kind", "on_hand")
         spot = entry.get("spot")
         image = folder / "plan" / entry["map"] if entry.get("map") else None
-        tests.append(
-            {
-                "number": entry["number"],
-                "key": key,
-                "title": entry["title"],
-                "kind": kind,
-                "runs": RUNS.get(key, DRIVE_RUNS if kind == "drive" else 1),
-                "place": spot["place"] if spot else [],
-                "clearance_in": spot["clearance_in"] if spot else None,
-                "map": _relative(root, image) if image is not None and image.is_file() else None,
-                "scale": entry.get("scale"),
-            }
-        )
+        return {
+            "number": entry["number"],
+            "key": key,
+            "title": entry["title"],
+            "kind": kind,
+            "runs": RUNS.get(key, DRIVE_RUNS if kind == "drive" else 1),
+            "place": spot["place"] if spot else [],
+            "clearance_in": spot["clearance_in"] if spot else None,
+            "map": _relative(root, image) if image is not None and image.is_file() else None,
+            "scale": entry.get("scale"),
+        }
+
     out["plan"] = {
         "robot": plan.get("robot", ""),
         "field": plan.get("field", ""),
         "margin_in": plan.get("margin_in", 0.0),
-        "tests": tests,
+        "tests": [shown(entry) for entry in plan.get("session", [])],
+        "optional": [shown(entry) for entry in plan.get("optional", [])],
         "missing": plan.get("missing", []),
     }
     return out
@@ -213,17 +213,24 @@ def _practice_plan(folder: Path) -> SimpleNamespace:
         plan = json.loads((folder / "plan" / "plan.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         raise ValueError(f"{folder.name} has no plan: write the program first") from None
-    tests = [
-        SimpleNamespace(
-            key=entry["key"],
-            spot=SimpleNamespace(
-                pose=(entry["spot"]["x_in"], entry["spot"]["y_in"], entry["spot"]["heading_deg"])
-            ),
-        )
-        for entry in plan["session"]
-        if entry.get("spot")
-    ]
-    return SimpleNamespace(tests=tests, keys=[entry["key"] for entry in plan["session"]])
+
+    def spots(entries: list[dict]) -> list[SimpleNamespace]:
+        return [
+            SimpleNamespace(
+                key=entry["key"],
+                spot=SimpleNamespace(
+                    pose=tuple(entry["spot"][k] for k in ("x_in", "y_in", "heading_deg"))
+                ),
+            )
+            for entry in entries
+            if entry.get("spot")
+        ]
+
+    return SimpleNamespace(
+        tests=spots(plan["session"]),
+        optional=spots(plan.get("optional", [])),
+        keys=[entry["key"] for entry in plan["session"]],
+    )
 
 
 def practice_job(params: dict, report: Report) -> dict:

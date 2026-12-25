@@ -170,7 +170,8 @@ def test_the_1239e_robot_keeps_its_comments_when_a_sensor_moves():
     assert before.endswith("# front") and after.endswith("# front")
     assert "pos_in: [ 3.25,  6.500079]" in after
     checked = check_text(moved, "robot")
-    assert checked.issues == [] and checked.config.sensors[2].pos_in == (3.25, 6.500079)
+    assert [i.location for i in checked.issues] == ["mechanisms"]  # (its 99 W of motors, as before)
+    assert checked.config.sensors[2].pos_in == (3.25, 6.500079)
 
 
 def test_robots_fields_and_scenarios_are_told_apart_even_when_broken():
@@ -304,6 +305,7 @@ def test_a_scenario_s_check_has_what_its_forms_show_and_offer(tmp_path):
     keys = [f"{group}.{name}" for group in PARAM_GROUPS for name in scalar_fields(group)]
     assert list(choices["params"]) == keys  # every number a robot's overrides set
     assert choices["params"]["wheel.omni.lateral_mu"] > 0  # the model's own
+    assert choices["params"]["thermal.initial_c"] == 25  # the room's: a range to vary starts there
     assert choices["robot_path"] == "robots/full_omni_6m.yaml" and choices["field_path"] is None
     assert choices["robot"] == {
         "localizers": ["drive encoders", "drive encoders + IMU", "tracking wheels + IMU"],

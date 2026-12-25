@@ -269,10 +269,11 @@ def test_the_variants_spread_the_parameters_each_test_measures():
 def test_every_test_fits_on_a_field_clear_of_every_element(practice_plan):
     plan = practice_plan
     fmap = plan.fmap
-    keys = ["push", "straight", "spin", "arc", "slow_spin", "sweep_1", "sweep_2", "sweep_3"]
+    # (two sweeps: with the room the robot takes wandering as it turns, a third has none)
+    keys = ["push", "straight", "spin", "arc", "slow_spin", "sweep_1", "sweep_2"]
     assert [t.key for t in plan.tests] == keys
     assert plan.missing == []
-    for test in plan.drive:
+    for test in (*plan.drive, plan.stops):
         assert test.scale == 1.0 and test.spot.pose[2] % 90 == 0  # full speed, square
         # what every variant's path covers, from the spot, by the shape's edge
         edge = np.concatenate([covered(CONFIG, p.poses, test.spot.pose) for p in test.paths])
@@ -304,6 +305,10 @@ def test_the_session_numbers_its_tests_as_the_maps_do(plan):
         "sweep_2",
     ]
     assert [plan.number(t) for t in plan.tests] == [5, 6, 7, 8, 9, 10, 11]
+    # then the menu's others: the stop comparison's lane is on its number too
+    after = [key for key, _, _ in plan.menu()][len(keys) :]
+    assert after == ["drive", "cpu", "latency", "stops", "tape", "heat"]
+    assert plan.number(plan.stops) == 15
 
 
 def test_a_tape_measure_is_enough_to_put_the_robot_on_its_spot(plan):
@@ -314,6 +319,9 @@ def test_a_tape_measure_is_enough_to_put_the_robot_on_its_spot(plan):
         for a, b, label in spot.measures:
             inches = float(label.removesuffix(" in"))
             assert math.dist(a, b) == pytest.approx(inches, abs=0.051)
+            if test.key == "push" and (a, b, label) == spot.measures[-1]:
+                assert label == f"{test.length_in:g} in"  # the end line, from the start line:
+                continue  # the wheels' size goes by it, and mustn't by the field's
             assert any(abs(abs(v) - FIELD.size_in[0] / 2) < 1e-9 for v in a)  # from a wall
             if test.key != "push":  # to the robot's side (the push lane's are its tape lines)
                 bx, by = moved([b], (0, 0, 0))[0] - spot.pose[:2]
@@ -324,7 +332,7 @@ def test_a_tape_measure_is_enough_to_put_the_robot_on_its_spot(plan):
         numbers = [float(n) for line in spot.short for n in re.findall(r"([\d.]+) in", line)]
         measured = [float(m[2].removesuffix(" in")) for m in spot.measures]
         if test.key == "push":  # its side, then where the start line goes, and how far
-            assert numbers == [measured[1], measured[2], test.length_in]
+            assert numbers == measured[1:] and measured[-1] == test.length_in
         else:
             assert numbers == measured
 
@@ -336,6 +344,7 @@ def test_the_plan_is_written_with_a_map_of_each_spot(plan, tmp_path):
     assert names == [
         "map_10_sweep_1.png",
         "map_11_sweep_2.png",
+        "map_15_stops.png",
         "map_5_push.png",
         "map_6_straight.png",
         "map_7_spin.png",
@@ -353,6 +362,9 @@ def test_the_plan_is_written_with_a_map_of_each_spot(plan, tmp_path):
         (7, "spin", "drive"),
     ]
     assert order["session"][4]["map"] == "map_5_push.png" and order["missing"] == []
+    (stops,) = order["optional"]  # what the session does without, and needs a spot
+    assert (stops["number"], stops["key"], stops["kind"]) == (15, "stops", "drive")
+    assert stops["map"] == "map_15_stops.png" and len(stops["spot"]["place"]) == 3
     text = (tmp_path / "plan.txt").read_text()
     assert "6. Straight (3 runs)" in text and "Its back 35 in from the -x wall" in text
     data = yaml.safe_load((tmp_path / "plan.yaml").read_text())

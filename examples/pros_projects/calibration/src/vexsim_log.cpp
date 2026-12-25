@@ -614,7 +614,7 @@ void command_velocity(int port, double rpm) {
 	if (port < 1 || port > PORTS) return;
 	Locked lock;
 	g_cmd_rpm[port] = rpm;
-	g_cmd_mv[port] = NAN;
+	g_cmd_mv[port] = rpm == 0 ? 0 : NAN;  // (stopped, whichever way, is 0 mV: log.py)
 }
 
 int stop() {

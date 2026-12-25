@@ -19,8 +19,10 @@ its distance sensors only ``d<p>_mm``; both read. Columns (``<p>`` is the smart 
   time_ms                    since the log started
   battery_mv, battery_ma     pros::battery
   m<p>_cmd_mv                voltage command the code gave (move_voltage), raw direction;
-                             0 means stopped with the brake mode; empty if unknown
-  m<p>_cmd_rpm               velocity command (move_velocity); empty if unknown
+                             0 when it's stopped; empty if unknown, or it was a velocity
+  m<p>_cmd_rpm               velocity command (move_velocity); empty if unknown, or it was a
+                             voltage. Stopped, 0 says by brake(), which is move_velocity(0),
+                             and empty by 0 V (or, in a log from before December 2026, by either)
   m<p>_brake                 brake mode: 0 coast, 1 brake, 2 hold
   m<p>_deg m<p>_rpm m<p>_ma m<p>_mv m<p>_temp
                              position, actual velocity, current, voltage, temperature
@@ -89,6 +91,26 @@ def columns_for(config: RobotConfig) -> list[str]:
         elif sensor.type == "gps":
             columns += [f"gps{p}_{name}" for name in GPS_FIELDS]
     return columns
+
+
+BLOCK_ROWS = 50  # half a second of a log: what a model gets wrong, it gets wrong that long
+
+
+def standard_errors(slope: np.ndarray, miss: np.ndarray, block: np.ndarray) -> np.ndarray:
+    """One standard deviation of each value a least-squares fit found. ``slope``: what each miss
+    changes by with each value; ``miss``: what the fit left; ``block``: which stretch of which log
+    each is from. A log's misses in a row err together (its noise is filtered, and a model that's
+    a little off is off the same way all through a maneuver), so a stretch of them counts as one,
+    and no value is known better than if each stood alone."""
+    n, p = slope.shape
+    inverse = np.linalg.inv(slope.T @ slope)
+    _, which = np.unique(block, return_inverse=True)
+    blocks = int(which.max()) + 1
+    pulls = np.zeros((blocks, p))
+    np.add.at(pulls, which, slope * miss[:, None])
+    alone = inverse * float(miss @ miss) / max(n - p, 1)
+    together = inverse @ (pulls.T @ pulls) @ inverse * blocks / max(blocks - 1, 1)
+    return np.sqrt(np.maximum(np.maximum(np.diag(alone), np.diag(together)), 0.0))
 
 
 @dataclass

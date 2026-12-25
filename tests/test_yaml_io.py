@@ -1,3 +1,5 @@
+import pickle
+
 import pytest
 
 from vexsim.config.issues import ConfigError
@@ -51,6 +53,14 @@ def test_missing_and_empty_files(tmp_path):
     empty.write_text("# only a comment\n", encoding="utf-8")
     with pytest.raises(ConfigError, match="file is empty"):
         load_yaml_file(empty)
+
+
+def test_an_error_comes_back_whole_from_a_worker_process(tmp_path):
+    """A pool pickles it. One it couldn't read back broke the pool, and said nothing of why."""
+    with pytest.raises(ConfigError) as info:
+        load_yaml_file(tmp_path / "nope.yaml")
+    back = pickle.loads(pickle.dumps(info.value))
+    assert str(back) == str(info.value) and back.issues == info.value.issues
 
 
 def test_utf8_is_read_regardless_of_platform_default(tmp_path):

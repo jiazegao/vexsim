@@ -39,6 +39,7 @@ def _check(spec: Any, prefix: str) -> None:
 class MotorSensorSpec:
     phase: str = "together"
     choices: ClassVar[dict[str, tuple[str, ...]]] = {"phase": ("random", "together")}
+    whole: ClassVar[tuple[str, ...]] = ("period_ms",)  # its settings that are whole numbers
     period_ms: float = 10.0  # motors report every 10 ms
     latency_ms: float = 5.0  # estimate
     counts_per_core_rev: float = (
@@ -58,6 +59,7 @@ class RotationSensorSpec:
         "phase": ("random", "together"),
         "liftoff_over_elements": ("off", "on"),
     }
+    whole: ClassVar[tuple[str, ...]] = ("period_ms",)
     period_ms: float = 10.0  # PROS default data rate
     latency_ms: float = 5.0  # estimate
     resolution_deg: float = 0.088  # 4096 counts/rev; 0 = exact
@@ -79,6 +81,7 @@ class RotationSensorSpec:
 class ImuSpec:
     phase: str = "together"
     choices: ClassVar[dict[str, tuple[str, ...]]] = {"phase": ("random", "together")}
+    whole: ClassVar[tuple[str, ...]] = ("period_ms",)
     period_ms: float = 10.0
     latency_ms: float = 5.0  # estimate
     calibration_s: float = 2.0  # robot must stay still; heading reads PROS_ERR meanwhile
@@ -152,6 +155,7 @@ class DistanceSensorSpec:
         "beam": ("ray", "cone"),
         "object_size": ("fixed", "model"),
     }
+    whole: ClassVar[tuple[str, ...]] = ("period_ms", "beam_rays")
 
     @property
     def own_clock(self) -> bool:
@@ -179,6 +183,7 @@ class DistanceSensorSpec:
 class GpsSpec:
     phase: str = "together"
     choices: ClassVar[dict[str, tuple[str, ...]]] = {"phase": ("random", "together")}
+    whole: ClassVar[tuple[str, ...]] = ("period_ms",)
     period_ms: float = 20.0  # PROS's default data rate (estimate)
     latency_ms: float = 20.0  # camera exposure and processing (estimate)
     position_noise_m: float = 0.005  # std. dev. close to the code strip (estimate)

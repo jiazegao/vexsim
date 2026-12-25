@@ -1,13 +1,15 @@
 """Supplementary T1–T10 identification from enabled calibration session logs.
 
 Never substitute the robot being fitted for an observation. A partial session
-returns only the properties its logs can identify. The original YAML is left alone.
+returns only the properties its logs can identify. The original YAML is left alone unless
+``--apply`` asks for it, and then only what was found is written.
 """
 
 from __future__ import annotations
 
 import math
 from collections import defaultdict
+from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
@@ -15,6 +17,7 @@ import numpy as np
 from vexsim.bridge import cpu
 from vexsim.calibration import session_fit as sf
 from vexsim.calibration.fit import battery_resistance
+from vexsim.calibration.report import Write, apply_changes, why_not
 from vexsim.physics.params import resolve_params
 
 THERMAL = (
@@ -23,10 +26,22 @@ THERMAL = (
     "winding_to_housing_k_per_w",
     "housing_to_ambient_k_per_w",
 )
+BAND_C = 5.0  # a motor's temperature sensor reads in steps this wide: the lower edge of each
+ROOM_SD_C = 1.0  # how well a room's temperature is known, read off a thermometer
+CROSSING_SD_C = 0.3  # and the housing's as its reading steps up, at best
+HEAT_KNOWN = 0.1  # the factor is told if it's known to this fraction of it
+SENSOR_TOLERANCE = {  # how close each is known, at best: nearer the config's is the same
+    **dict.fromkeys(("scale_error", "scale_error_cw", "scale_error_ccw"), 0.0005),
+    "scale": 0.003,
+    "latency_ms": 5.0,
+    "offset_in": 0.05,
+}
+STAMP = "# Hardware tests from session "  # the comment --apply leaves (one, the latest)
 
 
-def stops(logs):
-    """Classify 0 V against three brake() references on this same robot.
+def stops(logs) -> tuple[dict, str]:
+    """Classify 0 V against three brake() references on this same robot: what it found, and if
+    it can't tell, why.
 
     The features are runout, rest position and displacement under the push.
     A hold at rest is distinguishable from a short only with the push.
@@ -49,12 +64,20 @@ def stops(logs):
             if np.all(np.isfinite(x)) and np.all(np.isfinite(movement)):
                 traces[action, mode].append([max(x), x[-1], max(movement)])
     modes = ("coast", "brake", "hold")
-    if not all(traces[a, m] for a in ("zero", "brake") for m in modes):
-        return {}
+    missing = [
+        f"{m} with {'0 V' if a == 'zero' else 'brake()'}"
+        for m in modes
+        for a in ("zero", "brake")
+        if not traces[a, m]
+    ]
+    if missing:
+        return {}, f"no whole run of {', '.join(missing)}" if len(missing) < 6 else ""
     ref = np.array([np.median(traces["brake", m], axis=0) for m in modes])
     observed = np.array([np.median(traces["zero", m], axis=0) for m in modes])
-    if ref[0, 0] <= ref[1, 0] or ref[1, 2] <= 2 * ref[2, 2]:
-        return {}
+    if ref[0, 0] <= ref[1, 0]:
+        return {}, "it rolled no further coasting than braking"
+    if ref[1, 2] <= 2 * ref[2, 2]:
+        return {}, "it was as hard to push braking as holding: push it when the controller says so"
     scale = np.maximum(np.ptp(ref, axis=0), 1)
     candidates = {
         "brake_mode": [0, 1, 2],
@@ -67,11 +90,11 @@ def stops(logs):
         for rule, order in candidates.items()
     )
     if scores[0][0] >= 0.8 * scores[1][0]:
-        return {}
+        return {}, f"0 V stops it as much like {scores[0][1]} as like {scores[1][1]}"
     return {
         "motor.zero_voltage": scores[0][1],
         "motor.hold_target": "rest" if ref[2, 1] > 0.5 * ref[1, 1] else "command",
-    }
+    }, ""
 
 
 def rail(logs):
@@ -96,77 +119,128 @@ def rail(logs):
     return {"battery.internal_resistance_ohm": float(np.mean(list(fits.values())))}
 
 
-def heat(logs, spec, motor):
-    """Fit one common scale to the thermal network from 5 °C band crossings.
+@dataclass
+class _Warming:
+    """One heat log: the power that went into the motor, and when each new reading came."""
 
-    Four independent constants are not identifiable from a housing trace alone.
-    Integrate the two-node ODE against the measured current, using exact
-    constant-power intervals rather than the simulator's millisecond Euler step.
-    """
-    records = []
-    resistance = motor.reference_voltage_v / motor.natural_stall_current_a
+    band: float  # the first reading: it started somewhere in its step
+    dt: np.ndarray  # s, between the rows kept
+    power: np.ndarray  # W, over each
+    crossed: np.ndarray  # the rows where the reading stepped up
+    edges: np.ndarray  # and what it stepped up to
+
+
+def _warmings(logs, resistance: float) -> list[_Warming]:
+    found = []
     for log in logs:
-        if not {"port", "initial_c"} <= log.info.keys() or len(log) < 3:
+        if "port" not in log.info or len(log) < 3:
             continue
         port = int(log.info["port"])
         if f"m{port}_ma" not in log or f"m{port}_temp" not in log:
             continue
-        current = log[f"m{port}_ma"] * 0.001
-        temps = log[f"m{port}_temp"]
-        times = log.time_s
+        current, temps, times = log[f"m{port}_ma"] * 0.001, log[f"m{port}_temp"], log.time_s
         use = np.isfinite(current) & np.isfinite(temps)
         current, temps, times = current[use], temps[use], times[use]
-        crossings = np.flatnonzero(np.diff(temps) > 0) + 1
-        if len(crossings) and temps.max() >= spec.derate_start_c:
-            # Thin constant plateaus but keep each temperature or power edge.
-            keep = np.unique(
-                np.r_[
-                    0,
-                    crossings,
-                    np.flatnonzero(abs(np.diff(current)) > 0.05) + 1,
-                    np.arange(0, len(times), max(1, len(times) // 1000)),
-                ]
-            )
-            records.append(
-                (
-                    float(log.info["initial_c"]),
-                    np.diff(times[keep]),
-                    current[keep[:-1]] ** 2 * resistance,
-                    np.searchsorted(keep, crossings),
-                    temps[crossings],
-                )
-            )
-    if len({row[0] for row in records}) < 2:
-        return {}
+        steps = np.flatnonzero(np.diff(temps) > 0) + 1
+        if len(steps) < 2:  # where it started takes one
+            continue
+        # Thin constant plateaus but keep each temperature or power edge.
+        edges = np.flatnonzero(abs(np.diff(current)) > 0.05) + 1
+        plateau = np.arange(0, len(times), max(1, len(times) // 1000))
+        keep = np.unique(np.r_[0, steps, edges, plateau])
+        power = current[keep[:-1]] ** 2 * resistance
+        crossed = np.searchsorted(keep, steps)
+        found.append(_Warming(float(temps[0]), np.diff(times[keep]), power, crossed, temps[steps]))
+    return found
 
-    def loss(f):
-        cw, ch, rw, rh = (getattr(spec, k) * f for k in THERMAL)
-        a = np.array([[-1 / (cw * rw), 1 / (cw * rw)], [1 / (ch * rw), -(1 / rw + 1 / rh) / ch]])
-        roots, basis = np.linalg.eig(a)
-        inverse = np.linalg.inv(basis)
-        cost = 0
-        for start, dt, power, at, observed in records:
-            state = inverse @ np.array([start - spec.ambient_c] * 2)
-            target = inverse @ np.array([rw + rh, rh])
-            decay = np.exp(dt[:, None] * roots)
-            values = [start]
-            for alpha, p in zip(decay, power, strict=True):
-                state = alpha * state + (1 - alpha) * target * p
-                values.append(spec.ambient_c + basis[1] @ state)
-            cost += np.mean((np.array(values)[at] - observed) ** 2)
-        return cost
 
-    lo, hi = 0.2, 3.0
-    for _ in range(22):
-        x, y = (2 * lo + hi) / 3, (lo + 2 * hi) / 3
-        if loss(x) < loss(y):
-            hi = y
-        else:
-            lo = x
-    scale = (lo + hi) / 2
-    if not 0.201 < scale < 2.999 or loss(scale) > 2:
-        return {}
-    return {"thermal." + k: round(getattr(spec, k) * scale, 5) for k in THERMAL}
+def heat(logs, spec, motor, room_c: float | None) -> tuple[dict, dict]:
+    """One factor on the thermal model's four constants, from when each log's reading stepped up:
+    the constants ({} if the logs don't tell the factor well enough), and what was found.
+
+    Four independent constants are not identifiable from a housing trace alone. A reading says
+    only which 5 °C step the motor is in, so where in its first step each log started is fitted
+    with the factor. How fast a motor warms depends on the room as much as on the motor (5 °C is
+    20% or more of the factor), so nothing is fitted without the room's temperature, measured.
+    Integrate the two-node ODE against the measured current, using exact constant-power
+    intervals rather than the simulator's millisecond Euler step.
+    """
+    runs = _warmings(logs, motor.reference_voltage_v / motor.natural_stall_current_a)
+    if not runs:
+        return {}, {}
+    if room_c is None:
+        return {}, {"note": "give the room's temperature as the motors warmed (--room-c)"}
+    cw, ch, rw, rh = (getattr(spec, k) for k in THERMAL)
+    a = np.array([[-1 / (cw * rw), 1 / (cw * rw)], [1 / (ch * rw), -(1 / rw + 1 / rh) / ch]])
+    # (real, as two bodies that only exchange heat don't swing; NumPy 2.5 gives them as complex)
+    roots, basis = (part.real for part in np.linalg.eig(a))
+    inverse = np.linalg.inv(basis)
+    # The housing's share of each mode: warmed by a steady watt, and from a start 1 °C warmer
+    # (both nodes). A factor on all four stretches the times by its square.
+    by_power = basis[1] * (inverse @ np.array([rw + rh, rh]))
+    by_start = basis[1] * inverse.sum(axis=1)
+
+    def misses(factor: float, room: float) -> tuple[np.ndarray, list[float]]:
+        """How far each step up is from the model's housing (°C), and where each log started."""
+        out, starts = [], []
+        for run in runs:
+            rise = np.zeros(len(run.dt) + 1)
+            left = np.zeros(len(run.dt) + 1)
+            since = np.r_[0.0, np.cumsum(run.dt)]
+            for root, warm, start in zip(roots, by_power * factor, by_start, strict=True):
+                decay = np.exp(run.dt * root / factor**2).tolist()
+                state, mode = 0.0, [0.0]
+                for keep, p in zip(decay, run.power.tolist(), strict=True):
+                    state = keep * state + (1 - keep) * warm * p
+                    mode.append(state)
+                rise += mode
+                left += start * np.exp(since * root / factor**2)
+            rise, left = rise[run.crossed], left[run.crossed]
+            above = run.edges - room - rise  # what's left to a start over the room's
+            begin = room + float(left @ above) / float(left @ left)
+            begin = min(max(begin, run.band), run.band + BAND_C)
+            starts.append(begin)
+            out.append(left * (begin - room) - above)
+        return np.concatenate(out), starts
+
+    def cost(factor: float, room: float) -> float:
+        off, _ = misses(factor, room)
+        return float(off @ off)
+
+    def best(room: float) -> float:
+        tries = np.geomspace(0.2, 3.0, 28)
+        k = int(np.argmin([cost(f, room) for f in tries]))
+        lo, hi = tries[max(k - 1, 0)], tries[min(k + 1, len(tries) - 1)]
+        for _ in range(18):
+            x, y = (2 * lo + hi) / 3, (lo + 2 * hi) / 3
+            lo, hi = (lo, y) if cost(x, room) < cost(y, room) else (x, hi)
+        return float((lo + hi) / 2)
+
+    factor = best(room_c)
+    off, starts = misses(factor, room_c)
+    rms = float(np.sqrt(np.mean(off**2)))
+    # How well it's known: from how sharply the misses grow beside it, and from the room's
+    h = 0.02 * factor
+    bend = (cost(factor + h, room_c) + cost(factor - h, room_c) - 2 * float(off @ off)) / h**2
+    free = max(len(off) - 1 - len(runs), 1)
+    spread = max(math.sqrt(float(off @ off) / free), CROSSING_SD_C)
+    by_fit = spread / math.sqrt(max(bend / 2, 1e-12))
+    by_room = abs(best(room_c + ROOM_SD_C) - best(room_c - ROOM_SD_C)) / 2
+    sd = math.hypot(by_fit, by_room)
+    about = {
+        "factor": round(factor, 3),
+        "sd": round(sd, 3),
+        "room_c": room_c,
+        "starts_c": [round(s, 1) for s in starts],
+        "rms_c": round(rms, 2),
+    }
+    if not 0.21 < factor < 2.95 or rms > 1.4:
+        about["note"] = "the logs don't fit the heat model: was the load fixed, and the room right?"
+        return {}, about
+    if sd > HEAT_KNOWN * factor:
+        about["note"] = f"the factor is known only to {sd / factor:.0%}: log another start"
+        return {}, about
+    return {"thermal." + k: round(getattr(spec, k) * factor, 5) for k in THERMAL}, about
 
 
 def latency(logs, read_age_ms):
@@ -238,46 +312,49 @@ def small_motor(config, logs):
     }
 
 
-def directional_scales(config, logs):
-    """CW is positive in PROS logs. Retain the cold and warm estimates separately."""
-    estimates = defaultdict(list)
-    for log in logs:
-        for p in sf.imu_ports(config):
-            angle = sf._turned(log, p)
-            if angle is None:
-                continue
-            turns = abs(float(log.info.get("turns", 10)))
-            if not turns or abs(abs(angle) / 360 / turns - 1) > 0.05:
-                continue
-            side = "cw" if angle > 0 else "ccw"
-            estimates[p, side, log.info.get("condition", "unspecified")].append(
-                abs(angle) / (360 * turns) - 1
-            )
-    result = {}
-    for p in sf.imu_ports(config):
-        both = {}
-        for side in ("cw", "ccw"):
-            values = [
-                float(np.median(v))
-                for (port, d, _), v in estimates.items()
-                if port == p and d == side
-            ]
-            if values:
-                both["scale_error_" + side] = round(float(np.mean(values)), 6)
-        if len(both) == 2:
-            result[p] = both
-    detail = {f"{p}.{side}.{temp}": float(np.median(v)) for (p, side, temp), v in estimates.items()}
+def imu_scales(config, logs):
+    """Each IMU's scale error, by the session fit's own rule (each way's only where the two
+    differ), and what each way read cold and warm."""
+    result, detail = {}, {}
+    for sensor in config.sensors:
+        if sensor.type != "imu":
+            continue
+        port = sensor.port
+        scale, _ = sf.imu_scale([("", log) for log in logs], port)
+        if scale is None:
+            continue
+        ways = [f"scale_error_{side}" for side in ("cw", "ccw")]
+        within = sf.TOLERANCE_OF["scale_error"]
+        if scale.split:
+            known = {side: v for side, (v, sd) in scale.ways.items() if sd <= within}
+            if known:
+                result[port] = {f"scale_error_{side}": round(v, 6) for side, v in known.items()}
+        elif scale.sd <= within:
+            shared = round(scale.value, 6)
+            own = [w for w in ways if getattr(sensor, w) is not None]  # (they had, and agree now)
+            result[port] = {"scale_error": shared, **dict.fromkeys(own, shared)}
+        for condition in dict.fromkeys(log.info.get("condition", "unspecified") for log in logs):
+            these = [("", g) for g in logs if g.info.get("condition", "unspecified") == condition]
+            one, _ = sf.imu_scale(these, port)
+            for side, (value, _) in one.ways.items() if one else ():
+                detail[f"{port}.{side}.{condition}"] = value
     return result, detail
 
 
-def distance(config, field, sweeps):
-    """Use the same per-port fit and confidence limits as a full calibration session."""
+def distance(config, field, sweeps, pushes=(), surveyed=False):
+    """Use the same per-port fit and confidence limits as a full calibration session: what the
+    sweeps pin down, and what they say isn't where it should be. The push checks the field's
+    size, unless it was ``surveyed``."""
     result = defaultdict(dict)
-    for v in sf.beam_calibration(config, field, sweeps):
+    swept = sf.follow_sweeps(config, field, sweeps)
+    sf.check_field(config, field, swept, pushes, surveyed=surveyed)
+    for v in sf.beam_values(config, swept):
         if v.pinned:
             _, port, name = v.key.split(".")
             result[int(port)][name] = v.after
-    return dict(result)
+    step = sf.Step("T8")
+    sf.say_where(step, swept)
+    return dict(result), step.warnings
 
 
 def processor(logs, profile, localization=None):
@@ -379,10 +456,23 @@ def tape_fit(config, tape, logs):
     return dict(size_in=size, span_spread_in=spread, sensors=found, missing_ports=missing)
 
 
-def identify(config, session, *, field=None, profile=None, localization=None, tape=None):
-    """Return a report and a validated candidate robot. Never modify the input."""
+def _with_sensors(config, found: dict[int, dict]):
+    """The config with these sensors' fields (by port) as found."""
+    sensors = tuple(
+        s.model_copy(update=found[s.port]) if s.port in found else s for s in config.sensors
+    )
+    return config.model_copy(update={"sensors": sensors})
+
+
+def identify(
+    config, session, *, field=None, profile=None, localization=None, tape=None, room_c=None
+):
+    """Return a report and a validated candidate robot. Never modify the input. Raises
+    SessionError where the session's device check failed, or it has none: its ports and
+    directions are what every test here takes for granted."""
     from vexsim.config import load_robot
 
+    sf.passed_device_check(session)
     grouped = defaultdict(list)
     runs = [(r, g) for r, g in session.logs() if r.ended == "finished"]
     survey = {}
@@ -397,47 +487,126 @@ def identify(config, session, *, field=None, profile=None, localization=None, ta
     from vexsim.devices.specs import sensor_spec
 
     motor = sensor_spec("motor", "default", params.sensor_overrides.get("motor"))
+    notes = {}
     report = {"T5": {}}
     if free:
         cap, _ = sf.voltage_cap(config, free[-1])
         if cap is not None:
             report["T5"] = {"motor.voltage_cap": cap}
-    report["T1"] = stops(grouped["stops"])
+    report["T1"], unclear = stops(grouped["stops"])
+    if unclear:
+        notes["T1"] = unclear
     report["T2"] = rail(free + grouped["launch"] + grouped["straight"])
-    report["T3"] = heat(grouped["heat"], params.thermal, params.motor)
+    report["T3"], heated = heat(grouped["heat"], params.thermal, params.motor, room_c)
     report["T4"] = latency(grouped["latency"], motor.latency_ms + motor.period_ms / 2)
     report["T6"] = small_motor(config, free)
-    directions, detail = directional_scales(config, grouped["imu_turns"])
-    report["T7"] = directions
+    report["T7"], detail = imu_scales(config, grouped["imu_turns"])
+    # The sweeps are read by the IMU, and against each sensor's own bias: with those as found.
+    surveyed = {
+        port: {"scale": fit["scale"], "offset_in": fit["offset_in"]}
+        for port, fit in survey.get("sensors", {}).items()
+    }
+    measured = _with_sensors(_with_sensors(config, report["T7"]), surveyed)
     sweeps = [(r, g) for r, g in runs if r.test.startswith("sweep")]
-    report["T8"] = distance(config, field, sweeps) if field is not None else {}
+    report["T8"] = {}
+    if field is not None and sweeps:
+        pushes = sf.last_pushes([(r, g) for r, g in runs if r.test == "push"])
+        report["T8"], misplaced = distance(measured, field, sweeps, pushes, bool(survey))
+        if misplaced:
+            notes["T8"] = "; ".join(misplaced)
+    elif sweeps:
+        notes["T8"] = "give the field the sweeps ran on (--field)"
     report["T9"] = {} if session.practice else processor(grouped["cpu"], profile, localization)
     report["T10"] = survey
-    data = config.model_dump(mode="json", exclude_none=True)
-    for key in ("T1", "T2", "T3", "T4", "T5", "T6"):
-        data.setdefault("overrides", {}).update(report.get(key, {}))
-    for s in data["sensors"]:
-        for key in ("T7", "T8"):
-            s.update(report[key].get(s["port"], {}))
-        if s["port"] in survey.get("sensors", {}):
-            fit = survey["sensors"][s["port"]]
-            s.update(scale=fit["scale"], offset_in=fit["offset_in"])
+    if "note" in heated:
+        notes["T3"] = heated.pop("note")
+    writes = changes(config, report)
+    data = config.model_dump(mode="json", exclude_unset=True)  # what nobody measured stays unsaid
+    for write in writes:
+        write.into(data)
     result = load_robot(data)
     missing = [f"T{i}" for i in range(1, 11) if not report.get(f"T{i}")]
     if survey and survey["missing_ports"]:
         missing.append("T10 sensor coverage")
     if report["T9"] and "localization_ratio" not in report["T9"]:
         missing.append("T9 localization cross-check")
-    return dict(tests=report, imu_by_condition=detail, missing=missing), result
+    return (
+        dict(tests=report, heat=heated, imu_by_condition=detail, notes=notes, missing=missing),
+        result,
+    )
+
+
+@dataclass
+class Found(Write):
+    """A change to the robot's YAML, and where it goes in the config's data."""
+
+    path: tuple = ()
+
+    def into(self, data: dict) -> None:
+        *inside, last = self.path
+        for key in inside:
+            data = data.setdefault(key, {}) if isinstance(key, str) else data[key]
+        data[last] = self.value
+
+
+def _differs(before, after, tolerance: float) -> bool:
+    """Whether a value found is another than the config's, by the session fit's own rule."""
+    if isinstance(after, str) or isinstance(before, str):
+        return before != after
+    was = math.nan if before is None else before
+    return not why_not(sf.Value("", was, after, 0.0, tolerance))
+
+
+def changes(config, tests) -> list[Found]:
+    """What the tests found that the robot's config doesn't say already: where it goes in its
+    YAML, and the value. A survey's scale and offset win over a sweep's scale."""
+    params = resolve_params(config.overrides)
+    out = []
+    for test in ("T1", "T2", "T3", "T4", "T5", "T6"):
+        for key, value in tests.get(test, {}).items():
+            word = isinstance(value, str)  # (what 0 V does: the motors')
+            before = getattr(params.motor, key.rpartition(".")[2]) if word else params.value(key)
+            within = HEAT_KNOWN * abs(value) if test == "T3" else 0.0
+            tidy = float(f"{value:.6g}") if isinstance(value, float) else value
+            if _differs(before, tidy, within):
+                out.append(Found(f'overrides["{key}"]', tidy, path=("overrides", key)))
+    surveyed = tests.get("T10", {}).get("sensors", {})
+    for i, sensor in enumerate(config.sensors):
+        fields = {}
+        for test in ("T7", "T8"):
+            fields.update(tests.get(test, {}).get(sensor.port, {}))
+        if sensor.port in surveyed:
+            fit = surveyed[sensor.port]
+            fields.update(scale=round(fit["scale"], 6), offset_in=round(fit["offset_in"], 4))
+        for name, value in fields.items():
+            if _differs(getattr(sensor, name), value, SENSOR_TOLERANCE[name]):
+                out.append(Found(f"sensors[{i}].{name}", value, path=("sensors", i, name)))
+    return out
+
+
+def _text(path: str) -> str:
+    """A file's text as it is, its line ends too."""
+    with open(path, encoding="utf-8", newline="") as file:
+        return file.read()
+
+
+def _save(path: Path, text: str) -> None:
+    with open(path, "w", encoding="utf-8", newline="") as file:
+        file.write(text)
 
 
 def command(args):
+    import datetime
     import json
 
     import yaml
 
+    from vexsim.app.yamledit import Change, apply
+    from vexsim.calibration.log import RobotLog
     from vexsim.calibration.session import Session
+    from vexsim.cli.common import EXIT_INVALID, EXIT_OK
     from vexsim.config import load_field, load_robot
+    from vexsim.config.yaml_io import load_yaml_file
 
     try:
         config = load_robot(args.robot)
@@ -449,51 +618,54 @@ def command(args):
         profile = (
             json.loads(Path(args.profile).read_text(encoding="utf8")) if args.profile else None
         )
-        from vexsim.calibration.log import RobotLog
-
         localization = RobotLog.read(args.localization_log) if args.localization_log else None
-        field = load_field(args.field) if args.field else None
-        from vexsim.config.yaml_io import load_yaml_file
-
-        result, candidate = identify(
+        result, _ = identify(
             config,
             session,
-            field=field,
+            field=load_field(args.field) if args.field else None,
             tape=load_yaml_file(args.tape) if args.tape else None,
             profile=profile,
             localization=localization,
+            room_c=args.room_c,
         )
         for test, found in result["tests"].items():
             print(test, json.dumps(found) if found else "insufficient data")
+            if test in result["notes"]:
+                print(f"   {result['notes'][test]}")
         if result["missing"]:
             print("Still open", ", ".join(result["missing"]))
+        when = datetime.date.today().isoformat()
+        original = _text(args.robot)
+        writes = changes(config, result["tests"])
+        fitted = original
+        if writes:
+            by = "vexsim calibration hardware --apply"
+            fitted = apply_changes(original, writes, session.folder.name, when, STAMP, by)
+        load_robot(yaml.safe_load(fitted))  # what's written is a robot
         if args.out:
             folder = Path(args.out)
             folder.mkdir(parents=True, exist_ok=False)
             if args.tape:
-                base = field.model_dump(mode="json", exclude_none=True) if field else {}
-                base["size_in"] = result["tests"]["T10"]["size_in"]
-                measured = load_field(base)
-                (folder / "field.yaml").write_text(
-                    yaml.safe_dump(
-                        measured.model_dump(mode="json", exclude_none=True),
-                        sort_keys=False,
-                        allow_unicode=True,
-                    ),
-                    encoding="utf8",
-                )
+                size = [round(v, 3) for v in result["tests"]["T10"]["size_in"]]
+                text = _text(args.field) if args.field else "version: 1\n"
+                _save(folder / "field.yaml", apply(text, [Change("set", "size_in", size)]))
+                load_field(folder / "field.yaml")
             (folder / "hardware.json").write_text(
                 json.dumps(result, allow_nan=False, indent=2) + "\n", encoding="utf8"
             )
-            (folder / "robot.yaml").write_text(
-                yaml.safe_dump(
-                    candidate.model_dump(mode="json", exclude_none=True),
-                    sort_keys=False,
-                    allow_unicode=True,
-                ),
-                encoding="utf8",
-            )
-        return 0
-    except (OSError, ValueError, KeyError, TypeError) as exc:
+            _save(folder / "robot.yaml", fitted)
+            print(f"wrote {folder} (hardware.json, and robot.yaml with what was found)")
+        if not any(result["tests"].values()):
+            print("error: the session's logs tell none of the tests anything")
+            return EXIT_INVALID
+        if not writes:
+            print("Nothing to write: the robot config says what the tests found.")
+        elif not args.apply:
+            print(f"{len(writes)} change(s) to write into {args.robot}: add --apply")
+        else:
+            _save(Path(args.robot), fitted)
+            print(f"wrote {len(writes)} change(s) into {args.robot}, its comments kept")
+        return EXIT_OK
+    except (OSError, ValueError, KeyError, TypeError, sf.SessionError) as exc:
         print(f"error: {exc}")
-        return 2
+        return EXIT_INVALID

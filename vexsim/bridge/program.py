@@ -365,8 +365,11 @@ class CppProgram:
         controller = sim.controller
         buttons = sum(1 << i for i, b in enumerate(DIGITAL) if b in controller.digital)
         axes = tuple(controller.analog[a] for a in ANALOG)
-        if self._changed("controller", (axes, buttons)):
-            lines.append("c {} {} {} {} {}".format(*axes, buttons))
+        if not controller.connected:  # it reads as one nobody touches, as on the robot
+            axes, buttons = (0,) * len(ANALOG), 0
+        state = (*axes, buttons, int(controller.connected))
+        if self._changed("controller", state):
+            lines.append("c {} {} {} {} {} {}".format(*state))
         power = sim.robot.power
         battery = (
             round(power.bus_voltage * 1000),

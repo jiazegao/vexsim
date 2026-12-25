@@ -22,8 +22,18 @@ import math
 from pathlib import Path
 
 from vexsim.bridge.logger import file_state, logger_files
-from vexsim.calibration.plan import IMU_STILL_S, IMU_TURNS, Plan, TestPlan
-from vexsim.calibration.routine import DRIVE_TESTS, MAX_MV, schedule
+from vexsim.calibration.plan import (
+    IMU_STILL_S,
+    IMU_TURNS,
+    SPIN_DEG_S,
+    STOPS_IN_S,
+    STOPS_LAUNCH_MS,
+    STOPS_PUSH_MS,
+    STOPS_RUNS,
+    Plan,
+    TestPlan,
+)
+from vexsim.calibration.routine import DRIVE_TESTS, MAX_MV, inches_per_rev, schedule
 from vexsim.config.robot import RobotConfig
 from vexsim.physics.kinematics import DriveKinematics
 from vexsim.units import in_to_m
@@ -33,13 +43,22 @@ MAIN_H = Path(__file__).resolve().parent.parent / "bridge" / "cpp" / "calibratio
 HEADER = "include/vexsim_calibration_tests.hpp"
 MARK = "vexsim's calibration program"  # in its main.cpp: a file it may write over
 PROS_TEMPLATE = "Hello PROS User!"  # in the main.cpp `pros c n` makes
-RUNS = {"device_check": 1, "free_spin": 1, "imu_still": 1, "imu_turns": 2, "push": 2}
+RUNS = {
+    "device_check": 1,
+    "free_spin": 1,
+    "imu_still": 1,
+    "imu_turns": 2,
+    "push": 2,
+    "stops": STOPS_RUNS,
+    "heat": 2,  # from cold, and from warm
+    "drive": 0,  # as often as they're wanted
+    "tape": 0,
+}
 DRIVE_RUNS = 3
-SPIN_DEG_S = {"slow_spin": 120.0}  # a spin in place's speed; the distance sweeps' otherwise
-SWEEP_DEG_S = 60.0
+SPINS_DEG_S = {"slow_spin": 120.0}  # a spin in place's speed; the distance sweeps' otherwise
 FREE_SPIN_MV = (3000, 6000, 9000, 12000)
 DEVICE_TYPES = {"motor": 2, "rotation": 4, "imu": 6, "distance": 7, "gps": 20}
-NO_SPOT = '{0.0, 0.0, 0.0, {"", "", ""}}'  # where a test that isn't there would start
+NO_SPOT = '{0.0, 0.0, 0.0, {0.0, 0.0}, {"", "", ""}}'  # where a test that isn't there would start
 
 
 class ProgramError(Exception):
@@ -119,6 +138,7 @@ def header_text(config: RobotConfig, plan: Plan) -> str:
         "",
         f"constexpr const char* ROBOT = {_c(config.name or 'robot')};",
         f"constexpr const char* FIELD = {_c(plan.field)};",
+        "constexpr double FIELD_IN[2] = {" + ", ".join(map(_num, plan.fmap.field.size_in)) + "};",
         "",
         "// The drive's motors: raw port, the config's direction (-1: reversed), its group, its",
         "// rated rpm, the wheels' inches per turn of this motor, and the inches the robot goes",
@@ -136,13 +156,13 @@ def header_text(config: RobotConfig, plan: Plan) -> str:
         f"constexpr int HEAT_MOTOR = {heat_motor};  // index of an 11 W motor, or -1",
         "constexpr Motor MOTORS[MOTOR_COUNT] = {",
     ]
+    around = inches_per_rev(config)
     for port, direction, g, name in motors:
         gear = gearing[g]
         # how fast this motor turns for its group's cartridge motors' speed (1/3 for a 5.5 W
         # motor among blue ones): the group's gear ratio and kinematics are theirs
         own = gear.motor_gear(port)
-        wheel = config.drivetrain.wheel(gear.wheels[0])
-        per_rev = math.pi * wheel.diameter_in * gear.speed_ratio / own
+        per_rev = around[port]
         forward = math.degrees(abs(rows[name][0])) * in_to_m(1.0) * own  # its degrees per inch
         per_deg = 1 / forward if forward > 1e-6 else 0.0
         rpm = round(gear.motor_free_rpm * own)
@@ -262,14 +282,25 @@ def _devices(config: RobotConfig) -> list[str]:
     return lines
 
 
-def _spot(test: TestPlan) -> str:
+def _spot(test: TestPlan, plan: Plan) -> str:
     x, y, h = test.spot.pose
     short = [*test.spot.short, "", "", ""][:3]
-    return f"{{{_num(x)}, {_num(y)}, {_num(h)}, {{{', '.join(_c(t) for t in short)}}}}}"
+    walls = ", ".join(_num(side) for side in test.spot.measured_from(plan.fmap.field.size_in))
+    place = ", ".join(_c(line) for line in short)
+    return f"{{{_num(x)}, {_num(y)}, {_num(h)}, {{{walls}}}, {{{place}}}}}"
+
+
+def _stop_lane(plan: Plan) -> str:
+    stops = next((t for t in plan.optional if t.key == "stops"), None)
+    if stops is None:  # no room for one: it isn't in the menu
+        return f"{{0.0, 0.0, 0.0, {NO_SPOT}}}"
+    motor, turn = round(stops.max_motor_deg), round(stops.max_turn_deg or 0)
+    speed = _num(stops.scale * STOPS_IN_S)
+    return f"{{{speed}, {_num(motor)}, {_num(turn)}, {_spot(stops, plan)}}}"
 
 
 def _tests(config: RobotConfig, plan: Plan, motors: list) -> list[str]:
-    session = plan.session()
+    menu = plan.menu()
     lines = [
         "// An open-loop step: how long, how the motors stop (0 coast, 1 brake), each motor's",
         "// raw voltage (mV; 0: stopped).",
@@ -280,12 +311,14 @@ def _tests(config: RobotConfig, plan: Plan, motors: list) -> list[str]:
         "\tint mv[MOTOR_COUNT];",
         "};",
         "",
-        "// Where a test starts: the pose (field inches; degrees counter-clockwise from +x), and",
-        "// how to put the robot there.",
+        "// Where a test starts: the pose (field inches; degrees counter-clockwise from +x), the",
+        "// walls it's measured from along x and y (1: the + wall, -1: the - one), and how to put",
+        "// the robot there.",
         "struct Spot {",
         "\tdouble x;",
         "\tdouble y;",
         "\tdouble heading;",
+        "\tdouble from[2];",
         "\tconst char* place[3];",
         "};",
         "",
@@ -320,21 +353,23 @@ def _tests(config: RobotConfig, plan: Plan, motors: list) -> list[str]:
         lines.append(
             f"\t{{{_c(test.key)}, {_c(DRIVE_TESTS[test.key])}, {_num(test.scale)}, "
             f"sizeof {steps} / sizeof {steps}[0], {steps}, {_num(round(test.max_motor_deg))}, "
-            f"{_num(round(test.max_turn_deg or 0))}, {_spot(test)}}},"
+            f"{_num(round(test.max_turn_deg or 0))}, {_spot(test, plan)}}},"
         )
     lines += [f'\t{{"", "", 1.0, 0, nullptr, 0.0, 0.0, {NO_SPOT}}},', "};", ""]
     push = plan.push if plan.push is not None and plan.push.spot is not None else None
     lines += [
         "// The push lane: how long, and its start.",
         f"constexpr double PUSH_IN = {_num(push.length_in if push else 0.0)};",
-        f"constexpr Spot PUSH_SPOT = {_spot(push) if push else NO_SPOT};",
+        f"constexpr Spot PUSH_SPOT = {_spot(push, plan) if push else NO_SPOT};",
         "",
-        "// Spins in place, by the IMU: how many turns, how fast (deg/s), where.",
+        "// Spins in place, by the IMU: how many turns, how fast (deg/s), whether it turns back",
+        "// again (the distance sweeps: a late reading is off the other way then), where.",
         "struct Spin {",
         "\tconst char* key;",
         "\tconst char* title;",
         "\tdouble turns;",
         "\tdouble deg_per_s;",
+        "\tbool back;",
         "\tSpot spot;",
         "};",
     ]
@@ -344,30 +379,43 @@ def _tests(config: RobotConfig, plan: Plan, motors: list) -> list[str]:
         "constexpr Spin SPINS[SPIN_COUNT + 1] = {",
     ]
     for test in spins:
-        speed = SPIN_DEG_S.get(test.key, SWEEP_DEG_S)
+        speed = SPINS_DEG_S.get(test.key, SPIN_DEG_S)
         title = test.title.split(",")[0]
         lines.append(
-            f"\t{{{_c(test.key)}, {_c(title)}, {_num(test.turns)}, {_num(speed)}, {_spot(test)}}},"
+            f"\t{{{_c(test.key)}, {_c(title)}, {_num(test.turns)}, {_num(speed)}, "
+            f"{'false' if test.key == 'slow_spin' else 'true'}, {_spot(test, plan)}}},"
         )
     lines += [
-        f'\t{{"", "", 0.0, 0.0, {NO_SPOT}}},',
+        f'\t{{"", "", 0.0, 0.0, false, {NO_SPOT}}},',
         "};",
+        "",
+        "// The stop comparison's lane: how fast it launches (in/s), its envelope (as a driving",
+        "// test's) and its start; when it's stopped, and when it's pushed by hand.",
+        "struct StopLane {",
+        "\tdouble in_per_s;",
+        "\tdouble max_motor_deg;",
+        "\tdouble max_turn_deg;",
+        "\tSpot spot;",
+        "};",
+        f"constexpr StopLane STOPS = {_stop_lane(plan)};",
+        f"constexpr int STOPS_LAUNCH_MS = {STOPS_LAUNCH_MS};",
+        f"constexpr int STOPS_PUSH_MS = {STOPS_PUSH_MS};",
         "",
         "constexpr int FREE_SPIN_MV[] = {" + ", ".join(map(str, FREE_SPIN_MV)) + "};",
         f"constexpr int IMU_STILL_S = {IMU_STILL_S};",
         f"constexpr int IMU_TURNS = {IMU_TURNS};",
         "",
-        "// The menu: the session's tests in order (each test's number, on its map too), and the",
-        "// runs each takes.",
+        "// The menu: the session's tests in order (each test's number, on its map too), Drive",
+        "// mode, then the optional tests; and the runs each takes (0: as often as it's wanted).",
         "struct MenuItem {",
         "\tconst char* key;",
         "\tconst char* title;",
         "\tint runs;",
         "};",
-        f"constexpr int MENU_COUNT = {len(session)};",
+        f"constexpr int MENU_COUNT = {len(menu)};",
         "constexpr MenuItem MENU[MENU_COUNT] = {",
     ]
-    for key, title, _ in session:
+    for key, title, _ in menu:
         runs = RUNS.get(key, DRIVE_RUNS if key in DRIVE_TESTS else 1)
         lines.append(f"\t{{{_c(key)}, {_c(title)}, {runs}}},")
     lines.append("};")

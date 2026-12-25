@@ -200,7 +200,10 @@ test("plans the session alone, then writes its program over another's main.cpp w
   // the plan alone: each test's spot, with its room to spare, and the plan's files
   await page.getByTestId("program-plan").click();
   const rows = page.getByTestId("plan-tests").locator("tbody tr");
-  await expect(rows).toHaveCount(11, { timeout: 3 * MINUTE }); // its tracking wheel's slow spin among them
+  await expect(rows).toHaveCount(12, { timeout: 3 * MINUTE }); // its tracking wheel's slow spin among them
+  // the stop comparison has a spot too, on its number in the menu, and isn't one to practice
+  await expect(rows.last()).toContainText(/^15Stop comparison \(6 runs\) \(optional\)6/);
+  await expect(rows.last()).toContainText(/\d+\.\d in/);
   expect((await newest(page, "calibration_plan")).params.workers).toBe(2);
   await expect(page.getByTestId("plan-tests").locator("thead")).toContainText("Room to spare");
   await expect(rows.filter({ hasText: "Straight" })).toContainText(/\d+\.\d in/);

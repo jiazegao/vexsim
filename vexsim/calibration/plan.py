@@ -15,7 +15,10 @@ tests can't count on open floor. ``make_plan(config, field)`` finds a spot for e
 - *The push lane*: a straight lane 8, 7 or 6 ft long, for pushing the robot by hand.
 - *Spins in place*: the slow spin (robots with tracking wheels) and 2 or 3 spots for the
   distance sweep (robots with distance sensors), each picked to see the walls and elements
-  at distances the others don't.
+  at distances the others don't. A robot turning in place turns about a point nearer one of its
+  axles than its middle, so they keep room for how far that takes it (``wander``).
+- *The stop comparison* (optional, for vexsim calibration hardware): simulated and placed as a
+  driving test is, by the longest of its stops, coasting.
 
 Each spot says where to put the robot as distances from two walls, so a tape measure is
 enough, and ``write_plan`` draws a map of each (matplotlib, if it's installed). The program
@@ -35,9 +38,17 @@ from pathlib import Path
 import numpy as np
 
 from vexsim.calibration.fit import WHEEL_PARAMS, current_value
-from vexsim.calibration.routine import DRIVE_TESTS, Step, drive_tests, run_routine
+from vexsim.calibration.routine import (
+    DRIVE_TESTS,
+    PERIOD_MS,
+    Step,
+    drive_tests,
+    inches_per_rev,
+    run_routine,
+)
 from vexsim.config.field import FieldConfig, ObstacleConfig
 from vexsim.config.robot import RobotConfig
+from vexsim.physics.params import resolve_params
 
 MARGIN_IN = 6.0  # room kept between a driving test's swept area and the walls or elements
 CELL_IN = 0.5  # the search grid
@@ -50,10 +61,16 @@ PUSH_MARGIN_IN = 3.0  # pushed by hand, slowly: less room is enough
 SLOW_SPIN_TURNS = 5
 IMU_STILL_S = 60
 IMU_TURNS = 10
-SPIN_DRIFT_IN = 3.0  # how far a robot turning in place may wander
+SPIN_DRIFT_IN = 3.0  # how far a robot turning in place may wander, at the least
+BALANCE_IN = 1.0  # how far ahead of where its config says, or behind, a balance point may be
+SPIN_DEG_S = 60.0  # how fast the sweeps turn it
+SPIN_MARGIN_IN = 3.0  # and a slow turn needs less room than the driving tests, where there's less
+STOPS_IN_S = 30.0  # how fast the stop comparison launches
+STOPS_LAUNCH_MS, STOPS_PUSH_MS = 750, 2250  # when it's stopped, and when it's pushed by hand
+STOPS_RUNS = 6  # each brake mode's 0 V and brake()
 SWEEPS = 3  # distance sweep spots, at most
 SWEEP_STEP_DEG = 5.0
-RANGE_MM = (20.0, 2000.0)  # what a distance sensor reads
+RANGE_MM = (20.0, 2600.0)  # what a distance sensor may read, and just past it: to see where it ends
 BIN_MM = 100.0  # the sweep spots are picked to cover readings in bins this wide
 ENVELOPE = (1.15, 20.0, 15.0)  # the paths' most motor travel and turn x 1.15, + 20, + 15 deg
 WALLS = {
@@ -134,6 +151,86 @@ def simulate(job: tuple[RobotConfig, Variant, list[Step]]) -> Trial:
     imus = log.ports("imu")
     turn = max((_travel(log[f"imu{p}_deg"]) for p in imus), default=None)
     return Trial(variant.name, np.array(truth, dtype=float), motor_deg, turn)
+
+
+def simulate_stop(job: tuple[RobotConfig, Variant, float]) -> Trial:
+    """The stop comparison in one variant (a job for a process pool): up to speed (in/s) by
+    velocity, as the program has it, then coasting until it would be pushed."""
+    from vexsim.physics.motor import BrakeMode
+    from vexsim.physics.robot import Robot
+    from vexsim.physics.world import World
+    from vexsim.units import m_to_in, rpm_to_rad_s
+
+    config, variant, speed = job
+    config, overrides = variant_robot(config, variant)
+    world = World(seed=0)
+    params = resolve_params({**config.overrides, **overrides})
+    robot = world.add_system(Robot(config, params=params))
+    per_rev = inches_per_rev(config)
+    motors = {p: robot.motors[p] for p in per_rev}
+    start = {p: m.position for p, m in motors.items()}
+    ahead = {
+        abs(p): math.copysign(1.0, p) for g in config.drivetrain.gearing.values() for p in g.motors
+    }
+    for port, motor in motors.items():
+        motor.brake_mode = BrakeMode.COAST
+        motor.set_velocity(ahead[port] * rpm_to_rad_s(60.0 * speed / per_rev[port]))
+    poses, turned = [], 0.0
+    for ms in range(0, STOPS_PUSH_MS + PERIOD_MS, PERIOD_MS):
+        x, y, heading = robot.pose
+        poses.append((m_to_in(x), m_to_in(y), math.degrees(heading)))
+        turned = max(turned, *(abs(m.position - start[p]) for p, m in motors.items()))
+        if ms == STOPS_LAUNCH_MS:
+            for motor in motors.values():
+                motor.stop()
+        world.run_for(PERIOD_MS / 1000)
+    path = np.array(poses)
+    imu = any(s.type == "imu" for s in config.sensors)
+    turn = float(np.max(np.abs(path[:, 2] - path[0, 2]))) if imu else None
+    return Trial(variant.name, path, math.degrees(turned), turn)
+
+
+def balanced(config: RobotConfig, ahead: float) -> RobotConfig:
+    """The robot with its balance point this far (in) ahead of where its config says."""
+    cg = (config.body.cg_in[0] + ahead, *config.body.cg_in[1:])
+    return config.model_copy(update={"body": config.body.model_copy(update={"cg_in": cg})})
+
+
+def simulate_turn(job: tuple[RobotConfig, float]) -> Trial:
+    """A slow turn in place (a job for a process pool), its balance point this far (in) ahead of
+    where its config says, at about the sweeps' speed, as the program turns it: the true pose."""
+    from vexsim.physics.kinematics import DriveKinematics
+    from vexsim.physics.robot import Robot
+    from vexsim.physics.world import World
+    from vexsim.units import m_to_in
+
+    config, ahead = job
+    config = balanced(config, ahead)
+    world = World(seed=0)
+    robot = world.add_system(Robot(config, params=resolve_params(config.overrides)))
+    kin = DriveKinematics.from_config(config)
+    turning = kin.fractions(0.0, 0.0, 1.0)
+    share = SPIN_DEG_S / math.degrees(kin.top_speeds()[2])
+    poses, headings = [], [0.0]
+    while abs(headings[-1]) < 360.0 and len(poses) < 1500:
+        if len(headings) > 10:  # toward the speed, slowly
+            share += 0.00004 * (SPIN_DEG_S - (headings[-1] - headings[-11]) / 0.1)
+        for group in robot.groups:
+            group.set_voltage(12.0 * min(max(share, 0.03), 1.0) * turning[group.name])
+        world.run_for(PERIOD_MS / 1000)
+        x, y, heading = robot.pose
+        headings.append(math.degrees(heading))
+        poses.append((m_to_in(x), m_to_in(y), headings[-1]))
+    return Trial(f"balanced {ahead:+g} in", np.array(poses), 0.0, None)
+
+
+def wander(config: RobotConfig, workers: int | None = 1) -> float:
+    """How far the robot's middle goes from where it was as it turns in place, slowly. A drive
+    whose wheels roll sideways turns about a point over the axle with more weight on it, which a
+    balance point known to an inch doesn't tell: so with it an inch either way."""
+    ways = (-BALANCE_IN, 0.0, BALANCE_IN)
+    turns = _run([(config, ahead) for ahead in ways], workers, simulate_turn)
+    return max(float(np.max(np.hypot(t.poses[:, 0], t.poses[:, 1]))) for t in turns)
 
 
 def _travel(values: np.ndarray) -> float:
@@ -500,6 +597,17 @@ class Spot:
         default_factory=list
     )  # tape lines on the floor (the push lane's)
 
+    def measured_from(self, size_in: Sequence[float]) -> tuple[float, float]:
+        """The walls its distances along x, and along y, are measured from: 1 the + wall, -1 the
+        - one (between them, if some are from each). It moves with those if the field turns out
+        another size."""
+        sides: tuple[list[float], list[float]] = ([], [])
+        for wall, point, _ in self.measures:
+            axis = 0 if wall[1] == point[1] else 1
+            if math.isclose(abs(wall[axis]), size_in[axis] / 2):  # (not from a line on the floor)
+                sides[axis].append(math.copysign(1.0, wall[axis]))
+        return tuple(sum(s) / len(s) if s else 0.0 for s in sides)
+
     def to_dict(self) -> dict:
         x, y, h = self.pose
         return {
@@ -711,10 +819,11 @@ class Plan:
     sweeps: list[TestPlan]
     config: RobotConfig
     fmap: FieldMap
+    stops: TestPlan | None = None  # optional: the stop comparison's lane
 
     @property
     def tests(self) -> list[TestPlan]:
-        """Every planned spot, in the session's order."""
+        """Every spot the session needs, in its order."""
         return [
             *([self.push] if self.push else []),
             *self.drive,
@@ -725,6 +834,11 @@ class Plan:
     @property
     def missing(self) -> list[TestPlan]:
         return [t for t in self.tests if t.spot is None]
+
+    @property
+    def optional(self) -> list[TestPlan]:
+        """The spots of tests the session can do without, that have room."""
+        return [t for t in (self.stops,) if t is not None and t.spot is not None]
 
     def session(self) -> list[tuple[str, str, TestPlan | None]]:
         """Every test in the session's order, as the program's menu lists them: (key, title,
@@ -740,9 +854,24 @@ class Plan:
             ]
         return out + [(t.key, t.title, t) for t in self.tests if t.spot is not None]
 
+    def menu(self) -> list[tuple[str, str, TestPlan | None]]:
+        """The program's whole menu: the session, Drive mode, then the optional tests for
+        ``vexsim calibration hardware`` (docs/hardware.md)."""
+        gearing = self.config.drivetrain.gearing.values()
+        eleven = any(g.motor_cartridge(p) != "5.5w" for g in gearing for p in g.motors)
+        return [
+            *self.session(),
+            ("drive", "Drive mode (move it between spots)", None),
+            ("cpu", "CPU (stationary, 5 seconds)", None),
+            ("latency", "Latency, on its side", None),
+            *(("stops", t.title, t) for t in self.optional),
+            ("tape", "Tape survey (stationary)", None),
+            *([("heat", "Heat log (by hand, fixed load)", None)] if eleven else []),
+        ]
+
     def number(self, test: TestPlan) -> int:
-        """A test's number in the session (and on its map)."""
-        return next(n for n, (_, _, t) in enumerate(self.session(), 1) if t is test)
+        """A test's number in the menu (and on its map)."""
+        return next(n for n, (_, _, t) in enumerate(self.menu(), 1) if t is test)
 
     def to_dict(self) -> dict:
         return {
@@ -750,6 +879,7 @@ class Plan:
             "field": self.field,
             "margin_in": self.margin_in,
             "tests": [t.to_dict() for t in self.tests],
+            **({"optional": [self.stops.to_dict()]} if self.stops is not None else {}),
         }
 
     def text(self) -> str:
@@ -757,10 +887,12 @@ class Plan:
             f"Calibration plan for {self.robot} on {self.field} (margin {self.margin_in:g} in)",
             "Clear the game pieces off the field first: the plan leaves them out.",
         ]
-        for test in self.tests:
+        for test in [*self.tests, *([self.stops] if self.stops is not None else [])]:
             lines.append("")
             what = test.title
-            if test.steps and test.scale != 1:
+            if test is self.stops:
+                lines += ["Optional, for vexsim calibration hardware:", ""]
+            if test.scale != 1:
                 what += f" (at {test.scale:.0%} speed: there's less room)"
             if test.spot is None:  # not in the session
                 lines.append(f"Left out: {what}")
@@ -789,13 +921,22 @@ def make_plan(
     drive = _plan_drive(config, fmap, margin, workers, say)
     say("planning the push lane")
     push = _plan_push(config, fmap)
+    say("planning the stop comparison")
+    stops = _plan_stops(config, fmap, margin, workers)
+    drift = SPIN_DRIFT_IN
+    if any(s.type in ("rotation", "distance") for s in config.sensors):
+        say("simulating a slow turn")
+        drift = max(drift, wander(config, workers))
     reach = config.body.outline.reach()
     slow = None
     imu = any(s.type == "imu" for s in config.sensors)  # the spins in place turn by it
     if imu and any(s.type == "rotation" and s.tracking_wheel for s in config.sensors):
         say("planning the slow spin")
-        points = disc(reach + SPIN_DRIFT_IN)
-        best = Search(fmap, points).best(margin, headings=(0,))
+        points = disc(reach + drift)
+        search = Search(fmap, points)
+        best = search.best(margin, headings=(0,)) or search.best(
+            min(margin, SPIN_MARGIN_IN), headings=(0,)
+        )
         slow = TestPlan(
             "slow_spin",
             f"Slow spin, {SLOW_SPIN_TURNS} turns (tracking wheels)",
@@ -806,7 +947,7 @@ def make_plan(
     sweeps = []
     if imu and any(s.type == "distance" for s in config.sensors):
         say("planning the distance sweeps")
-        sweeps = _plan_sweeps(config, fmap, margin)
+        sweeps = _plan_sweeps(config, fmap, margin, drift)
     return Plan(
         config.name or "robot",
         field.name,
@@ -817,6 +958,7 @@ def make_plan(
         sweeps,
         config,
         fmap,
+        stops,
     )
 
 
@@ -847,10 +989,7 @@ def _plan_drive(config, fmap, margin, workers, say) -> list[TestPlan]:
                 scale=scale,
                 paths=paths,
             )
-            k, motor_extra, turn_extra = ENVELOPE
-            plan.max_motor_deg = k * max(p.motor_deg for p in paths) + motor_extra
-            turns = [p.turn_deg for p in paths if p.turn_deg is not None]
-            plan.max_turn_deg = k * max(turns) + turn_extra if turns else None
+            _envelope(plan)
             if best is None:
                 where = search.closest(margin)
                 plan.blocked_by = fmap.near(_moved(points, where), margin + SLACK_IN)
@@ -858,7 +997,39 @@ def _plan_drive(config, fmap, margin, workers, say) -> list[TestPlan]:
     return [plans[key] for key in tests]
 
 
-def _run(jobs: list, workers: int | None) -> list[Trial]:
+def _envelope(plan: TestPlan) -> None:
+    """How far the test may go: what its simulations did, and some to spare."""
+    k, motor_extra, turn_extra = ENVELOPE
+    plan.max_motor_deg = k * max(p.motor_deg for p in plan.paths) + motor_extra
+    turns = [p.turn_deg for p in plan.paths if p.turn_deg is not None]
+    plan.max_turn_deg = k * max(turns) + turn_extra if turns else None
+
+
+def _plan_stops(config, fmap, margin, workers) -> TestPlan:
+    """The stop comparison's lane: as fast as there's room for, down to a floor."""
+    for scale in SCALES:
+        jobs = [(config, v, scale * STOPS_IN_S) for v in VARIANTS]
+        paths = _run(jobs, workers, simulate_stop)
+        points = swept(config, [p.poses for p in paths])
+        search = Search(fmap, points)
+        best = search.best(margin)
+        if best is not None:
+            break
+    plan = TestPlan(
+        "stops",
+        f"Stop comparison ({STOPS_RUNS} runs)",
+        None if best is None else spot_for(config, fmap, points, best),
+        points,
+        scale=scale,
+        paths=paths,
+    )
+    _envelope(plan)
+    if best is None:
+        plan.blocked_by = fmap.near(_moved(points, search.closest(margin)), margin + SLACK_IN)
+    return plan
+
+
+def _run(jobs: list, workers: int | None, simulate=simulate) -> list[Trial]:
     from vexsim.calibration.fit import worker_count
 
     n = min(worker_count(workers), len(jobs))
@@ -872,7 +1043,8 @@ def _run(jobs: list, workers: int | None) -> list[Trial]:
 
 def _plan_push(config: RobotConfig, fmap: FieldMap) -> TestPlan:
     """The longest lane (PUSH_LENGTHS_IN) that fits, and its two tape lines: where the
-    robot's front edge starts and where it's pushed to."""
+    robot's front edge starts and where it's pushed to. The second is measured from the first:
+    the wheels' size comes from how far apart they are, whatever size the field is."""
     best = None
     for length in PUSH_LENGTHS_IN:
         points = lane(config, length)
@@ -894,44 +1066,54 @@ def _plan_push(config: RobotConfig, fmap: FieldMap) -> TestPlan:
         middle = np.array([x, y]) + along * ahead
         ends = (middle + across * (y0 - 2), middle + across * (y1 + 2))
         spot.marks.append((tuple(ends[0]), tuple(ends[1]), f"{name} line"))
-        if heading % 90 == 0:  # measured along the lane's left edge, clear of the robot's
+        if name == "end":  # measured along the lane's left edge, clear of the robot's
+            from_start = middle + across * (y1 + 1)
+            spot.place.append(
+                f"Tape the end line across the lane {length:g} in past the start line: measure it "
+                "from that line, as the wheels' size goes by it."
+            )
+            spot.measures.append(
+                (tuple(from_start - along * length), tuple(from_start), f"{length:g} in")
+            )
+        elif heading % 90 == 0:
             axis = 0 if abs(along[0]) > 0.5 else 1
             wall, gap, measure = _wall_gap(fmap, middle + across * (y1 + 1), axis)
-            spot.place.append(
-                f"Tape the {name} line across the lane {_in(gap)} from {WALLS[wall]}."
-            )
+            spot.place.append(f"Tape the start line across the lane {_in(gap)} from {WALLS[wall]}.")
             spot.measures.append(measure)
-            if name == "start":  # how far its side is, where the start line is, what to do
-                spot.short = [
-                    spot.short[2 - axis],
-                    f"start line {_in(gap)} from the {wall} wall",
-                    f"front edge on it; push {length:g} in",
-                ]
+            spot.short = [  # how far its side is, where the start line is, what to do
+                spot.short[2 - axis],
+                f"start line {_in(gap)} from the {wall} wall",
+                f"front edge on it; push {length:g} in",
+            ]
         else:
             (wx, gx, mx), (wy, gy, my) = (_wall_gap(fmap, middle, axis) for axis in (0, 1))
             spot.place.append(
-                f"Tape the {name} line across the lane, its middle {_in(gx)} from {WALLS[wx]} "
+                f"Tape the start line across the lane, its middle {_in(gx)} from {WALLS[wx]} "
                 f"and {_in(gy)} from {WALLS[wy]}."
             )
             spot.measures += [mx, my]
-            if name == "start":
-                spot.short = [
-                    spot.short[0],
-                    f"start line middle {_in(gx)} from {wx}, {_in(gy)} from {wy}",
-                    f"front edge on it; push {length:g} in",
-                ]
+            spot.short = [
+                spot.short[0],
+                f"start line middle {_in(gx)} from {wx}, {_in(gy)} from {wy}",
+                f"front edge on it; push {length:g} in",
+            ]
     spot.place.append(
         f"Its front edge starts on the start line; push it {length:g} in, to the end line."
     )
     return TestPlan("push", title, spot, points, length_in=length)
 
 
-def _plan_sweeps(config: RobotConfig, fmap: FieldMap, margin: float) -> list[TestPlan]:
+def _plan_sweeps(
+    config: RobotConfig, fmap: FieldMap, margin: float, drift: float = SPIN_DRIFT_IN
+) -> list[TestPlan]:
     """Spots where one slow turn shows the distance sensors the walls and elements at the
     distances the other spots' turns don't: picked one at a time, each for the most readings
     in new 100 mm bins."""
-    points = disc(config.body.outline.reach() + SPIN_DRIFT_IN)
-    fits = Search(fmap, points).fits(0, margin)
+    points = disc(config.body.outline.reach() + drift)
+    search = Search(fmap, points)
+    fits = search.fits(0, margin)
+    if not fits.any():
+        fits = search.fits(0, min(margin, SPIN_MARGIN_IN))
     step = round(6 / fmap.cell)  # candidates 6 in apart
     cells = [(i, j) for i, j in np.argwhere(fits) if i % step == 0 and j % step == 0]
     sensors = [s for s in config.sensors if s.type == "distance"]
@@ -966,7 +1148,7 @@ def _plan_sweeps(config: RobotConfig, fmap: FieldMap, margin: float) -> list[Tes
         plans.append(
             TestPlan(
                 f"sweep_{n}",
-                f"Distance sweep {n}, one slow turn",
+                f"Distance sweep {n}, a slow turn each way",
                 spot_for(config, fmap, points, pose),
                 points,
                 turns=1,
@@ -981,29 +1163,32 @@ def _plan_sweeps(config: RobotConfig, fmap: FieldMap, margin: float) -> list[Tes
 
 def session_order(plan: Plan) -> dict:
     """The session as the program's menu has it, for the app (plan.json): each test's number,
-    key, title and kind, and for those that need room, the spot and its map; and the tests
-    left out, with what's in their way."""
-    session = []
-    for number, (key, title, test) in enumerate(plan.session(), 1):
+    key, title and kind, and for those that need room, the spot and its map; the optional tests
+    that need room, the same way; and the tests left out, with what's in their way."""
+
+    def entry_of(number: int, key: str, title: str, test: TestPlan | None) -> dict:
         entry: dict = {"number": number, "key": key, "title": title, "kind": "on_hand"}
         if test is not None and test.spot is not None:
             entry["kind"] = (
-                "drive" if test.steps else "push" if test.length_in is not None else "spin"
+                "push" if test.length_in is not None else "spin" if test.turns else "drive"
             )
             entry["spot"] = test.spot.to_dict()
             entry["map"] = f"map_{number}_{key}.png"
-            if test.steps and test.scale != 1:
+            if test.scale != 1:
                 entry["scale"] = test.scale
             if test.length_in is not None:
                 entry["length_in"] = test.length_in
             if test.turns is not None:
                 entry["turns"] = test.turns
-        session.append(entry)
+        return entry
+
+    session = [entry_of(n, *item) for n, item in enumerate(plan.session(), 1)]
     return {
         "robot": plan.robot,
         "field": plan.field,
         "margin_in": plan.margin_in,
         "session": session,
+        "optional": [entry_of(plan.number(t), t.key, t.title, t) for t in plan.optional],
         "missing": [
             {"key": t.key, "title": t.title, "blocked_by": list(t.blocked_by)} for t in plan.missing
         ],
@@ -1027,7 +1212,7 @@ def write_plan(plan: Plan, folder: str | Path) -> list[Path]:
         import matplotlib  # noqa: F401
     except ImportError:
         return out
-    for test in plan.tests:
+    for test in [*plan.tests, *plan.optional]:
         if test.spot is not None:  # a test with no room isn't in the session
             n = plan.number(test)
             out.append(draw_map(plan, test, folder / f"map_{n}_{test.key}.png", number=n))

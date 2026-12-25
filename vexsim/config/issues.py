@@ -28,6 +28,9 @@ class ConfigError(Exception):
         self.issues = issues
         super().__init__(str(self))
 
+    def __reduce__(self):  # how it comes back from a worker process
+        return type(self), (self.source, self.issues)
+
     def __str__(self) -> str:
         errors = [i for i in self.issues if i.severity == "error"]
         lines = [f"{self.source}: {len(errors)} error(s)"]

@@ -308,3 +308,32 @@ test("lists a robot whose drivetrain is misspelled under Unreadable configs, and
     await page.request.delete(`${NEW_URL}/api/files?path=${path}`);
   }
 });
+
+test("says when a robot's GPS has no code strip to read, and puts one up when asked", async ({ page }) => {
+  const path = "with_gps.yaml";
+  const gps = "\nsensors:\n  - {type: gps, port: 15, pos_in: [-6, 0], mount_yaw_deg: 180}";
+  writeFileSync(join(NEW, path), readFileSync(join(WORKSPACE, ROBOT), "utf-8").replace("\nsensors:", gps));
+  try {
+    await page.goto(`${NEW_URL}/?token=${TOKEN}`);
+    await page.getByTestId("page-analyze").click();
+    await page.getByTestId("tool-odometry").click();
+    await expect(page.getByTestId("run-odometry")).toBeEnabled(); // (the folder's one robot is picked)
+    const errors = async () => {
+      await page.getByTestId("run-odometry").click();
+      await expect(page.getByTestId("odometry-table")).toBeVisible();
+      const rows = page.getByTestId("odometry-table").locator("tbody tr");
+      const of = async (name: string) => rows.filter({ has: page.getByRole("cell", { name, exact: true }) }).locator("td").nth(1).textContent();
+      return [await of("tracking wheels + IMU"), await of("tracking wheels + IMU + GPS")];
+    };
+    const [plain, blind] = await errors();
+    expect(blind).toBe(plain);
+    await expect(page.getByTestId("odometry-note")).toContainText("the GPS on port 15 gets no fix, with no code strip on the field's walls for it to read");
+    await page.getByTestId("odometry-strip").check();
+    await page.getByTestId("run-odometry").click();
+    await expect(page.getByTestId("odometry-note")).toHaveCount(0);
+    const [, seeing] = await errors();
+    expect(seeing).not.toBe(plain);
+  } finally {
+    await page.request.delete(`${NEW_URL}/api/files?path=${path}`);
+  }
+});

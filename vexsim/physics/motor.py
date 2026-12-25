@@ -28,9 +28,10 @@ from __future__ import annotations
 
 import math
 from collections import deque
+from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum
-from typing import ClassVar
+from typing import Any, ClassVar
 
 from vexsim.physics.power import IdealSupply, Supply
 from vexsim.physics.thermal import MotorThermal, Thermal55Spec, ThermalSpec
@@ -100,7 +101,9 @@ class MotorSpec:
     # Voltage commands held to this fraction of the rated speed, as a firmware that caps
     # them would (0: not capped). A free spin at 12 V tells: capped motors stop at rated speed.
     voltage_cap: float = 0.0
-    command_latency_ms: float = 0.0  # delay of a motion command in whole plant ticks
+    # How long a command (to move or stop, a brake mode, a current limit) takes to act, in
+    # whole ms
+    command_latency_ms: float = 0.0
     # The most voltage the motor puts on its windings, whatever the battery gives and the
     # command asks (inf: the battery's)
     max_drive_v: float = math.inf
@@ -113,6 +116,7 @@ class MotorSpec:
         "zero_voltage": ZERO_VOLTAGE,
         "hold_target": HOLD_TARGET,
     }
+    whole: ClassVar[tuple[str, ...]] = ("command_latency_ms",)  # and those in whole numbers
 
     def __post_init__(self) -> None:
         group = self.group
@@ -290,15 +294,19 @@ class V5Motor:
 
     @property
     def brake_mode(self) -> BrakeMode:
-        return self._brake_mode
+        """As the code last set it, though it may not have reached the motor yet."""
+        return self._last_sent(self._set_brake_mode, self._brake_mode)
 
     @brake_mode.setter
     def brake_mode(self, mode: BrakeMode) -> None:
+        self._send(self._set_brake_mode, BrakeMode(mode))
+
+    def _set_brake_mode(self, mode: BrakeMode) -> None:
         if mode is BrakeMode.HOLD and self._brake_mode is not BrakeMode.HOLD:
             self._hold_target = self.position
             self._hold_pending = self.spec.hold_target == "rest"
             self._integral_v = 0.0
-        self._brake_mode = BrakeMode(mode)
+        self._brake_mode = mode
 
     @property
     def stopping(self) -> BrakeMode:
@@ -318,11 +326,15 @@ class V5Motor:
 
     @property
     def current_limit_a(self) -> float:
-        return self._current_limit
+        """As the code last set it, as ``brake_mode`` is."""
+        return self._last_sent(self._set_current_limit, self._current_limit)
 
     @current_limit_a.setter
     def current_limit_a(self, amps: float) -> None:
-        self._current_limit = min(max(amps, 0.0), self.spec.current_limit_a)
+        self._send(self._set_current_limit, min(max(amps, 0.0), self.spec.current_limit_a))
+
+    def _set_current_limit(self, amps: float) -> None:
+        self._current_limit = amps
 
     @property
     def effective_current_limit_a(self) -> float:
@@ -330,6 +342,18 @@ class V5Motor:
         return min(self._current_limit, self.supply_current_cap) * self.thermal.derate_factor
 
     # --- commands (PROS move_* semantics; a zero command stops with the brake mode) ---
+
+    def _send(self, apply: Callable, *args) -> None:
+        """A command on its way to the motor: they get there in the order they're sent, each
+        ``command_latency_ms`` later."""
+        if self._delay_us:
+            self._commands.append((self._clock_us + self._delay_us, apply, args))
+        else:
+            apply(*args)
+
+    def _last_sent(self, kind: Callable, now: Any) -> Any:
+        """The latest command of a kind still on its way, or ``now`` if none is."""
+        return next((args[0] for _, fn, args in reversed(self._commands) if fn == kind), now)
 
     def advance_commands(self, dt: float) -> None:
         # Service the queue at the beginning of each physics step, before either
@@ -340,15 +364,14 @@ class V5Motor:
         self._clock_us += round(dt * 1e6)
 
     def disable(self) -> None:
-        """Field disable is immediate. No stale command may survive it."""
-        self._commands.clear()
+        """Field disable is immediate. No stale command to move may survive it (a brake mode or
+        a current limit does, as one sent while the robot is disabled works)."""
+        moves = (self._voltage, self._velocity, self._position)
+        self._commands = deque(sent for sent in self._commands if sent[1] not in moves)
         self._stop(zero_volts=False)
 
     def set_voltage(self, volts: float) -> None:
-        if self._delay_us:
-            self._commands.append((self._clock_us + self._delay_us, self._voltage, (volts,)))
-        else:
-            self._voltage(volts)
+        self._send(self._voltage, volts)
 
     def _voltage(self, volts: float) -> None:
         if volts == 0:
@@ -359,10 +382,7 @@ class V5Motor:
         self._voltage_cmd = min(max(volts, -limit), limit)
 
     def set_velocity(self, rad_s: float) -> None:
-        if self._delay_us:
-            self._commands.append((self._clock_us + self._delay_us, self._velocity, (rad_s,)))
-        else:
-            self._velocity(rad_s)
+        self._send(self._velocity, rad_s)
 
     def _velocity(self, rad_s: float) -> None:
         if rad_s == 0:
@@ -372,11 +392,7 @@ class V5Motor:
         self._velocity_cmd = min(max(rad_s, -self.rated_speed), self.rated_speed)
 
     def set_position(self, target_rad: float, max_speed: float | None = None) -> None:
-        if self._delay_us:
-            args = (target_rad, max_speed)
-            self._commands.append((self._clock_us + self._delay_us, self._position, args))
-        else:
-            self._position(target_rad, max_speed)
+        self._send(self._position, target_rad, max_speed)
 
     def _position(self, target_rad: float, max_speed: float | None) -> None:
         self._enter(ControlMode.POSITION)
@@ -428,15 +444,21 @@ class V5Motor:
 
     @property
     def requested(self) -> tuple[ControlMode, float]:
-        """Most recent request, including commands still travelling to the motor."""
-        if self._commands:
-            _, fn, args = self._commands[-1]
+        """Most recent request to move, including commands still travelling to the motor."""
+        for _, fn, args in reversed(self._commands):
             if fn == self._voltage:
                 return ControlMode.VOLTAGE, args[0]
             if fn == self._velocity:
                 return ControlMode.VELOCITY, args[0]
-            return ControlMode.POSITION, args[0]
+            if fn == self._position:
+                return ControlMode.POSITION, args[0]
         return self.mode, self.command
+
+    @property
+    def told_zero_volts(self) -> bool:
+        """Whether it's stopped by a 0 V command, not by ``brake()``, ``move_velocity(0)`` or
+        field control."""
+        return self._mode is ControlMode.STOPPED and self._zero_volt_stop
 
     @property
     def command(self) -> float:

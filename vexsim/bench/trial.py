@@ -9,6 +9,7 @@ import math
 import sys
 import traceback
 import types
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -25,17 +26,20 @@ from vexsim.algorithms.control.motions import (
 )
 from vexsim.algorithms.control.paths import PurePursuit, generate_trajectory, make_ramsete, spline
 from vexsim.algorithms.localization.base import Localizer, Pose
-from vexsim.algorithms.localization.baselines import baseline_localizers
+from vexsim.algorithms.localization.baselines import GPS_BASELINE, baseline_localizers
 from vexsim.bench.metrics import TrialMetrics, no_metrics, score
 from vexsim.bench.motions import KIND as MOTIONS_KIND
 from vexsim.bench.motions import robot_options
 from vexsim.bench.placement import place_field
 from vexsim.bench.scenario import CONTROLLER_KINDS, ControllerSpec, LoadedScenario
+from vexsim.config.field import FieldConfig
 from vexsim.config.loader import load_field, load_robot
 from vexsim.config.robot import RobotConfig
 from vexsim.core.rng import RngStreams
 from vexsim.devices.devices import ImuDevice, RotationDevice
+from vexsim.devices.suite import gps_note
 from vexsim.physics.motor import ControlMode
+from vexsim.physics.params import is_whole
 from vexsim.physics.world import PRIORITY_RECORD
 from vexsim.runtime.motions import GAVE_UP, SETTLED
 from vexsim.runtime.simulation import Simulation
@@ -69,6 +73,22 @@ def available_localizers(loaded: LoadedScenario, config: RobotConfig) -> list[st
         else:
             names.append(ref)
     return list(dict.fromkeys(names))
+
+
+def blind_gps(
+    config: RobotConfig,
+    field: FieldConfig,
+    localizers: Iterable[str],
+    controllers: Iterable[ControllerSpec],
+) -> str | None:
+    """``gps_note`` for trials of these localizers and controllers, if any of them may read the
+    robot's GPS: the baseline that does, a scenario's own, or a PROS project (vexsim's own
+    motions don't)."""
+    may = any(ref == GPS_BASELINE or ":" in ref for ref in localizers)
+    if not may and not any(controller.kind == "pros" for controller in controllers):
+        return None
+    remedy = "a benchmark's trials have one only if the field's file says gps_strip: true"
+    return gps_note(config, field, "autonomous", remedy if field.gps_strip is None else None)
 
 
 def make_localizer(ref: str, config: RobotConfig, base_dir: Path) -> Localizer:
@@ -253,8 +273,14 @@ def _setup(
         # others as it was, so the seed is still the same trial.
         return streams.stream(f"bench.{what}")
 
+    def number(key: str, lo: float, hi: float) -> float:
+        rng = draw(f"params.{key}")
+        if is_whole(key):  # any whole number in the range, each as likely
+            return float(rng.integers(math.ceil(lo), math.floor(hi), endpoint=True))
+        return float(rng.uniform(lo, hi))
+
     base_config = load_robot(loaded.path(s.robot), rules=s.rules)
-    params = {k: float(draw(f"params.{k}").uniform(lo, hi)) for k, (lo, hi) in r.params.items()}
+    params = {key: number(key, *ends) for key, ends in r.params.items()}
     if cap:
         params["motor.voltage_cap"] = params["motor_5_5w.voltage_cap"] = float(cap == "rated")
     config = base_config.model_copy(update={"overrides": {**base_config.overrides, **params}})

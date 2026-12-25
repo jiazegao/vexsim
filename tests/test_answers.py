@@ -165,7 +165,9 @@ def test_the_endpoints_only_slow_tests_ask_answer_as_the_protocol_has_them(tmp_p
             json.dumps({**found, "changes": [change]}), encoding="utf-8"
         )
         applied = client.post("/api/calibration/apply", json={"session": session, "text": text})
-        assert applied.json()["changes"] == 1 and applied.json()["check"]["issues"] == []
+        assert applied.json()["changes"] == 1
+        # what was there to say of the robot: its 99 W of motors
+        assert [i["location"] for i in applied.json()["check"]["issues"]] == ["mechanisms"]
         marks = client.put(
             "/api/calibration/marks", json={"max_distance_in": 1.5, "max_heading_deg": 3}
         )

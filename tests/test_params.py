@@ -1,6 +1,8 @@
 import pytest
 
 from vexsim.config import load_robot, validate_robot
+from vexsim.config.summary import robot_summary
+from vexsim.config.yaml_io import parse_yaml
 from vexsim.physics import BatterySpec, MotorSpec, ThermalSpec, resolve_params
 from vexsim.physics.params import check_overrides
 
@@ -77,3 +79,23 @@ def test_robot_config_reports_override_problems(robot_data):
     params = resolve_params(cfg.overrides)
     assert params.motor.free_current_a == 0.2
     assert params.omni_wheel.lateral_mu == 0.08
+
+
+def test_on_and_off_need_no_quotes(robot_data):
+    """YAML reads them as true and false, which weren't among the setting's words."""
+    key = "sensor.rotation.liftoff_over_elements"
+
+    def read(text: str):
+        return validate_robot({**robot_data, "overrides": parse_yaml(text)})
+
+    for written, word in (("on", "on"), ("off", "off"), ("'on'", "on"), ("false", "off")):
+        report = read(f"{key}: {written}")
+        assert report.issues == [] and report.config.overrides == {key: word}, written
+        rotation = resolve_params(report.config.overrides).sensor_overrides["rotation"]
+        assert rotation == {"liftoff_over_elements": word}
+        assert robot_summary(report.config)[-1].endswith(f"{key}={word}")
+    # a word where a number goes, and words of another setting's, are still mistakes
+    (number,) = read("motor.free_current_a: on").errors
+    assert number.message == "must be a number, got True"
+    (word,) = read("motor.zero_voltage: off").errors
+    assert word.message.startswith("must be one of brake_mode, no_hold")

@@ -33,7 +33,7 @@ from typing import Any
 
 import numpy as np
 
-from vexsim.calibration.log import RobotLog
+from vexsim.calibration.log import BLOCK_ROWS, RobotLog, standard_errors
 from vexsim.calibration.replay import AGES_MS, LEADS_MS, at_age, commands_logged, simulate
 from vexsim.config.robot import RobotConfig
 from vexsim.physics.params import (
@@ -218,6 +218,13 @@ def residuals(real: RobotLog, sim: RobotLog, chans: Sequence[Channel]) -> np.nda
         weight = 1.0 / (ch.scale * math.sqrt(counts[ch.group] * len(diff)))
         parts.append(diff * weight)
     return np.concatenate(parts) if parts else np.zeros(0)
+
+
+def residual_blocks(real: RobotLog, sim: RobotLog, chans: Sequence[Channel]) -> np.ndarray:
+    """Which half second of the log each of ``residuals`` is from (every channel's together:
+    what the model gets wrong there shows in all of them)."""
+    rows = [len(signal_of(real, c)) for c in chans if c.name in sim]
+    return np.concatenate([np.arange(n) // BLOCK_ROWS for n in rows]) if rows else np.zeros(0, int)
 
 
 def rms_by_group(real: RobotLog, sim: RobotLog, chans: Sequence[Channel]) -> dict[str, float]:
@@ -502,16 +509,18 @@ def fit_logs(
         if pool is not None:
             pool.shutdown()
 
-    dof = max(len(r) - len(names), 1)
-    sigma2 = cost / dof
     # Each one's spread from the Jacobian, of those the logs moved at all: one they didn't (a
     # traction wheel's on an omni drive) is unknown, and leaves the others' known
     spread = np.full(len(names), math.inf)
     told = [i for i in range(len(names)) if np.any(jac[:, i])]
     if told:
+        blocks = [
+            residual_blocks(log, sim, ch) for log, sim, ch in zip(logs, sims, chans, strict=True)
+        ]
+        many = 1 + max((int(b.max(initial=0)) for b in blocks), default=0)
+        stretch = np.concatenate([k * many + b for k, b in enumerate(blocks)])
         try:
-            cov = np.linalg.inv(jac[:, told].T @ jac[:, told]) * sigma2
-            spread[told] = np.sqrt(np.maximum(np.diag(cov), 0.0))
+            spread[told] = standard_errors(jac[:, told], r, stretch)
         except np.linalg.LinAlgError:
             pass
     after = {n: float(f"{v:.4g}") for n, v in zip(names, np.exp(theta), strict=True)}

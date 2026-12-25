@@ -122,23 +122,50 @@ def test_identification_and_validation():
     assert np.isnan(ff._slope(np.array([0, 1, 1, 2, 3]), np.arange(5.0))).all()
 
 
-def test_arc_fit_is_specific_to_the_arc_run():
+@pytest.mark.parametrize("rho", [0.0, 0.95])
+def test_the_drive_models_errors_count_noise_that_lasts(rho):
+    """A real log's misses in a row are alike: its readings are filtered, and a tile seam lasts.
+    Taken as each on its own, kV's error was said to be 5 times smaller than it was."""
+    robot = load_robot(ROBOT)
+    clean = synthetic(robot)
+    found, said = [], []
+    for seed in range(40):
+        rng = np.random.default_rng(seed)
+        log = RobotLog({k: v.copy() for k, v in clean.columns.items()})
+        for group in ff.sides(robot).values():
+            noise = rng.normal(0, 0.1, len(log))
+            for i in range(1, len(noise)):
+                noise[i] = rho * noise[i - 1] + math.sqrt(1 - rho**2) * noise[i]
+            for port, _ in group:
+                log.columns[f"m{abs(port)}_mv"] += 1000 * np.sign(port) * noise
+        model = ff.fit(robot, log)
+        found.append((model.kV, model.kA))
+        said.append([model.standard_errors[k] for k in ("kV", "kA")])
+    ratio = np.std(found, axis=0) / np.mean(said, axis=0)
+    assert np.all((0.6 < ratio) & (ratio < 1.6)), ratio
+
+
+def test_the_arc_test_sets_no_limit_for_routes():
+    """Half of what the robot did sliding round the arc, 62.5 in/s^2 on the six-bar, went into the
+    line students paste into their routes, where 30 is the most that has ever passed."""
     robot = load_robot(ROBOT)
     log = synthetic(robot)
-    assert ff.arc_limit(robot, [log]) is None
+    assert ff.arc_accel(robot, [log]) is None
     for side, group in zip((-1, 1), ff.sides(robot).values(), strict=True):
         for port, scale in group:
             log.columns[f"m{abs(port)}_rpm"] = np.full(
                 len(log), (20 + side * 6) * np.sign(port) / scale
             )
     log.columns["imu10_deg"] = -np.degrees(log.time_s)
-    assert ff.arc_limit(robot, [log]) == pytest.approx(10)
+    assert ff.arc_accel(robot, [log]) == pytest.approx(20)
     runs = [
         (SimpleNamespace(test="straight"), synthetic(robot)),
         (SimpleNamespace(test="arc"), log),
     ]
     model = drive_model(robot, runs)
-    assert model.arc_fitted and "max_lateral_accel: 10" in ff.drive_section(model)
+    assert model.arc_accel == pytest.approx(20) and "arc test turned it at 20" in model.describe()
+    assert model.max_lateral_accel == robot.drivetrain.max_lateral_accel == 30
+    assert "max_lateral_accel" not in ff.drive_section(model)
 
 
 def test_maker_forwards_speed_and_rejects_broken_chains(tmp_path):

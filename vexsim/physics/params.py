@@ -6,7 +6,8 @@ dataclass, e.g. ``motor.free_current_a: 0.2``, ``battery.internal_resistance_ohm
 settings that are words, e.g. ``motor.zero_voltage: no_hold``. Sensor keys
 (``sensor.imu.scale_error``) apply on top of each sensor's noise preset. ``motor`` and
 ``thermal`` are the 11W motor's; ``motor_5_5w`` and ``thermal_5_5w`` the 5.5W motor's,
-but for the motor's words, which are both motors' unless ``motor_5_5w``'s say otherwise.
+but for what the firmware does (``FIRMWARE``), which goes for both unless ``motor_5_5w``
+says otherwise.
 """
 
 from __future__ import annotations
@@ -39,6 +40,10 @@ PARAM_GROUPS: dict[str, type] = {
     **{f"sensor.{kind}": cls for kind, cls in SPEC_TYPES.items()},
 }
 
+# The motor's settings that are its firmware's doing, not its own (what 0 V does, how late
+# commands act, whether voltage commands are capped): the 11W motor's are the 5.5W motor's too
+FIRMWARE = (*MotorSpec.choices, "command_latency_ms", "voltage_cap")
+
 
 def scalar_fields(group: str) -> list[str]:
     return [
@@ -51,6 +56,22 @@ def scalar_fields(group: str) -> list[str]:
 def choice_fields(group: str) -> dict[str, tuple[str, ...]]:
     """The group's settings that are one of a few words, and what each can be."""
     return dict(getattr(PARAM_GROUPS[group], "choices", {}))
+
+
+def as_word(key: str, value: Any) -> Any:
+    """An override's value as a file gives it, but for a setting that's ``on`` or ``off``
+    (``sensor.rotation.liftoff_over_elements``), where YAML reads either word as true or false
+    unless it's in quotes: the word."""
+    group, _, name = key.rpartition(".")
+    words = getattr(PARAM_GROUPS.get(group), "choices", {}).get(name, ())
+    word = ("off", "on")[value] if isinstance(value, bool) else value
+    return word if word in words else value
+
+
+def is_whole(key: str) -> bool:
+    """Whether the setting a dotted key names is a whole number (``motor.command_latency_ms``)."""
+    group, _, name = key.rpartition(".")
+    return name in getattr(PARAM_GROUPS.get(group), "whole", ())
 
 
 @dataclass(frozen=True)
@@ -92,7 +113,7 @@ def _notes(cls: type) -> dict[str, str]:
                 continue
             if above:
                 blocks.append(" ".join(above))
-            found = re.match(r"(\w+)\s*:\s*[\w.\[\], ]+=\s*[^#]*?(?:#\s*(.*))?$", text)
+            found = re.match(r"(\w+)\s*:\s*[\w.\[\], |]+=\s*[^#]*?(?:#\s*(.*))?$", text)
             if found:
                 name, inline = found.group(1), found.group(2)
                 naming = re.compile(rf"\b{re.escape(name)}\b", re.IGNORECASE)
@@ -111,10 +132,14 @@ def override_catalog() -> list[OverrideParam]:
         choices = choice_fields(group)
         for name in [*scalar_fields(group), *choices]:
             value = getattr(defaults, name)
-            if isinstance(value, float) and not math.isfinite(value):
+            if value is None:  # initial_c: a motor starts at the room's temperature
+                value = defaults.ambient_c
+            elif isinstance(value, float) and not math.isfinite(value):
                 value = None
-            words = choices.get(name, ())
-            found.append(OverrideParam(group, name, value, words, notes.get(name, "")))
+            words, about = choices.get(name, ()), notes.get(name, "")
+            if group == "motor_5_5w" and name in FIRMWARE:
+                about = f"{about.rstrip('.')}. Unless it's set, motor.{name}'s"
+            found.append(OverrideParam(group, name, value, words, about))
     return found
 
 
@@ -258,9 +283,7 @@ def resolve_params(overrides: Mapping[str, Any] | None = None) -> PhysicsParams:
         group, _, name = key.rpartition(".")
         if group in PARAM_GROUPS:
             values[group][name] = value if name in choice_fields(group) else float(value)
-    # What 0 V does is the firmware's: the 11W motor's settings are the 5.5W motor's too,
-    # unless its own say otherwise
-    for name in (*choice_fields("motor"), "command_latency_ms"):
+    for name in FIRMWARE:
         if name in values["motor"]:
             values["motor_5_5w"].setdefault(name, values["motor"][name])
     sensors = {

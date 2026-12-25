@@ -188,11 +188,8 @@ def test_the_summary_and_the_motor_budget_count_them():
     assert not [i for i in check_robot(config) if "budget" in i.message]
     # 8 drive motors of 11 W are the budget; 7 and two 5.5 W ones are over it
     eight = {"motors": [-15, -14, -13, -12], "motors_5_5w": None}
-    assert not [
-        i
-        for i in check_robot(mixed(**{f"drivetrain.gearing.left.{k}": v for k, v in eight.items()}))
-        if "budget" in i.message
-    ]  # noqa: E501
+    drive = {f"drivetrain.gearing.left.{k}": v for k, v in eight.items()}
+    assert not [i for i in check_robot(mixed(mechanisms=None, **drive)) if "budget" in i.message]
     over = mixed(**{
         "drivetrain.gearing.left.motors": [-15, -14, -13, -12, -11],
         "drivetrain.gearing.left.motors_5_5w": [-11],
@@ -224,6 +221,24 @@ def test_a_mixed_drive_turns_its_5_5w_motors_at_their_gearing_and_shares_the_loa
         robot.advance(0.001)
     assert rad_s_to_rpm(blue.velocity) == pytest.approx(600, rel=0.01)
     assert rad_s_to_rpm(small.velocity) == pytest.approx(200, rel=0.01)
+
+
+def test_a_capped_drives_5_5w_motors_are_capped_with_the_rest():
+    """With ``motor.voltage_cap`` alone the 5.5W motors still ran for 150% of their rated speed,
+    and dragged on the others: 1.24 A each in a free spin."""
+
+    def spun(**overrides):
+        robot = Robot(mixed().model_copy(update={"overrides": overrides}))
+        robot.lifted = True
+        robot.group("right").set_voltage(12.0)
+        robot.run(2.0)
+        return robot.motors[8], robot.motors[10]
+
+    blue, small = spun(**{"motor.voltage_cap": 1.0})
+    assert rad_s_to_rpm(blue.velocity) == pytest.approx(600, rel=0.01)
+    assert abs(small.current) < 0.2 and abs(blue.current) < 0.2
+    blue, small = spun(**{"motor.voltage_cap": 1.0, "motor_5_5w.voltage_cap": 0})
+    assert abs(small.current) > 1.0  # only if the file says so
 
 
 def test_a_mixed_groups_rated_speed_is_its_cartridge_motors():

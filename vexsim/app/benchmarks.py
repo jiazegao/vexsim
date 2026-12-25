@@ -38,7 +38,8 @@ class ScenarioProblem(ValueError):
 
 def describe_scenario(path: Path, root: Path) -> dict:
     """What the page shows about a scenario before it runs (raises ScenarioProblem when it,
-    its robot or its field doesn't load)."""
+    its robot or its field doesn't load, or it can't vary the field as it asks)."""
+    from vexsim.bench.placement import placement_problems
     from vexsim.bench.report import describe_disturbance, describe_task
     from vexsim.bench.scenario import (
         CONTROLLER_KINDS,
@@ -70,6 +71,9 @@ def describe_scenario(path: Path, root: Path) -> dict:
     if field is not None and not field.ok:  # each trial loads it: none would run
         message = f"{named(loaded.path(s.field))}: invalid field config"
         raise ScenarioProblem(message, field.issues)
+    problems = placement_problems(field.config if field else None, s.randomize)
+    if any(problem.severity == "error" for problem in problems):
+        raise ScenarioProblem(f"{workspace.relative(path)}: invalid scenario", problems)
     default_kind = CONTROLLER_KINDS[s.task.type][0]
     return {
         "name": s.name,
@@ -218,6 +222,7 @@ def run_benchmark(params: dict, report: Report) -> dict:
                 # what its trials assumed of what nobody has measured (motor.zero_voltage, ...)
                 "rules": bench.rules,
                 "assumes": bench.assumes,
+                "notes": bench.notes,
                 "ambient_c": bench.ambient_c,
             },
         )
@@ -487,6 +492,7 @@ def read_bench_folder(folder: Path, root: Path) -> dict:
         "command": _command(scenario["path"] or "SCENARIO", first, count, {**settings, **params}),
         "rules": settings.get("rules"),
         "assumes": run.assumes,
+        "notes": [str(note) for note in settings.get("notes") or []],
         "ambient_c": float(ambient) if isinstance(ambient, int | float) else None,
         "folder": where,
     }

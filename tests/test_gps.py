@@ -2,18 +2,26 @@
 
 import copy
 import dataclasses
+import html
+import json
 import math
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
+import yaml
 
-from tests.conftest import EXAMPLE_ROBOT
+from tests.conftest import EXAMPLE_ROBOT, ROOT
 from vexsim.algorithms.localization.base import Pose
 from vexsim.algorithms.localization.runner import run_odometry
 from vexsim.api.devices import PROS_ERR_F
+from vexsim.bench.runner import run_bench
+from vexsim.bench.scenario import ControllerSpec
+from vexsim.bench.trial import blind_gps
 from vexsim.bridge.program import CppProgram
 from vexsim.calibration.log import columns_for
-from vexsim.config import load_robot, validate_robot
+from vexsim.cli import main
+from vexsim.config import load_field, load_robot, validate_robot
 from vexsim.config.field import FieldConfig
 from vexsim.config.yaml_io import load_yaml_file
 from vexsim.physics import BrakeMode
@@ -133,6 +141,128 @@ def test_gps_corrected_odometry_beats_plain_odometry():
     )
     sim = Simulation(cfg, echo=None)
     assert sim.localizer.name == "tracking wheels + IMU + GPS"  # the best-equipped baseline
+
+
+# --- a GPS that can't work ---------------------------------------------------------------------
+
+
+def said(field, mode, config=None) -> list[str]:
+    """What the console says as a run starts."""
+    program = SimpleNamespace(autonomous=lambda bot: iter(()))
+    sim = Simulation(config or robot_with_gps(), field=field, program=program, echo=None)
+    sim.start(mode)
+    return [line.split("] ", 1)[1] for line in sim.console]
+
+
+def test_a_run_says_when_its_gps_cannot_work():
+    [note] = said(FieldConfig(), "autonomous")
+    assert note.startswith(
+        "the GPS on port 15 gets no fix, with no code strip on the field's walls"
+    )
+    assert "gps_strip: true" in note
+    [note] = said(FieldConfig(gps_strip=False), "skills")
+    assert "its file says gps_strip: false" in note
+    assert said(FieldConfig(), "skills") == said(STRIP, "driver") == []
+    assert said(FieldConfig(), "autonomous", load_robot(BASE)) == []  # it has none
+
+
+def test_odometry_can_have_a_strip_and_says_when_its_gps_has_none(tmp_path, capsys):
+    """Without one the GPS baseline's line was the one without a GPS, and nothing said why."""
+    path = tmp_path / "gps.yaml"
+    path.write_text(yaml.safe_dump(robot_with_gps().model_dump(mode="json", exclude_unset=True)))
+
+    def lines(*options):
+        assert main(["odometry", str(path), "--seed", "1", *options]) == 0
+        out = capsys.readouterr().out.splitlines()
+        plain = next(line for line in out if line.startswith("  tracking wheels + IMU  "))
+        gps = next(line for line in out if line.startswith("  tracking wheels + IMU + GPS"))
+        return plain.split("final")[1], gps.split("final")[1], [x for x in out if "note:" in x]
+
+    plain, gps, notes = lines()
+    assert gps == plain
+    assert len(notes) == 1 and "port 15 gets no fix" in notes[0] and "--gps-strip" in notes[0]
+    plain, gps, notes = lines("--gps-strip")
+    assert gps != plain and notes == []
+
+
+def scenario(tmp_path):
+    """pose_approach.yaml for a robot with a GPS and every localizer it can have, in a folder of
+    its own."""
+    data = load_yaml_file(ROOT / "examples" / "scenarios" / "pose_approach.yaml")
+    robot = robot_with_gps().model_dump(mode="json", exclude_unset=True)
+    (tmp_path / "robot.yaml").write_text(yaml.safe_dump(robot), encoding="utf-8")
+    (tmp_path / "field.yaml").write_text("version: 1\nsize_in: [144, 144]\n", encoding="utf-8")
+    data.update(robot="robot.yaml", field="field.yaml", time_limit_s=1, localizers=["all"])
+    path = tmp_path / "scenario.yaml"
+    path.write_text(yaml.safe_dump(data), encoding="utf-8")
+    return path
+
+
+def test_a_benchmark_says_when_the_gps_it_compares_cannot_work(tmp_path):
+    from vexsim.app.configs import check_text
+    from vexsim.bench.report import write_report
+
+    path = scenario(tmp_path)
+    log = []
+    result = run_bench(path, [0], workers=1, log=log.append)
+    [note] = result.notes
+    assert log == [f"note: {note}"] and "the GPS on port 15 gets no fix" in note
+    assert "trials have one only if the field's file says gps_strip: true" in note
+    write_report(result, tmp_path / "out", worst_cases=False)
+    assert json.loads((tmp_path / "out" / "bench.json").read_text("utf-8"))["notes"] == [note]
+    assert html.escape(note) in (tmp_path / "out" / "report.html").read_text("utf-8")
+    # the app's editor says it as the scenario is written, at its field
+    [issue] = check_text(path.read_text("utf-8"), "scenario", tmp_path, tmp_path).issues
+    assert (issue.severity, issue.location, issue.message) == ("warning", "field", note)
+
+    # a benchmark that doesn't look at it, or a field with a strip: nothing to say
+    assert run_bench(path, [0], workers=1, localizers=["tracking wheels + IMU"]).notes == []
+    (tmp_path / "field.yaml").write_text("version: 1\ngps_strip: true\n", encoding="utf-8")
+    result = run_bench(path, [0], workers=1)
+    assert result.notes == [] and "notes" not in result.settings()
+
+
+def test_a_benchmark_says_it_only_of_what_may_read_a_gps():
+    robot = robot_with_gps()
+
+    def told(*kinds, localizer="tracking wheels + IMU"):
+        controllers = [ControllerSpec(name=kind, kind=kind, project=".") for kind in kinds]
+        return blind_gps(robot, FieldConfig(), [localizer], controllers) is not None
+
+    assert told("boomerang", "pros") and told("boomerang", localizer="mine.py:make")
+    assert told("boomerang", localizer="tracking wheels + IMU + GPS")
+    assert not told("boomerang") and not told("vexsim_motions")  # vexsim's own motions read none
+
+
+# --- what hides the strip ------------------------------------------------------------------------
+
+
+def test_only_what_stands_as_high_as_the_strip_hides_it():
+    """The strip is 9.16 to 11.40 in up the walls. A Toggle hangs above it, from 10.67 in, and the
+    goals are lower. Every element hid it, whatever its height: a third of the views of the new
+    field, and half of any."""
+    field = load_field(ROOT / "examples" / "fields" / "override_2026-27.yaml")
+    field = field.model_copy(update={"gps_strip": True})
+    sim = Simulation(robot_with_gps(pos=(0.0, 0.0), yaw=0.0), field=field, echo=None)
+    gps = sim.sensors.devices[15]
+
+    def sees(x, y, heading):
+        sim.robot.place((x / METER_IN, y / METER_IN, math.radians(heading)))
+        return gps.range_m() is not None
+
+    assert sees(40, 0, 0) and sees(0, -40, -90)  # square to two Toggles
+    assert sees(40, 23.55, 0)  # over a blue goal, 3.25 in tall
+    assert not sees(40, 58.76, 0)  # a loader, 14.7 in
+    assert not sees(-20, 0, 0)  # the pin in the center goal, up to 12.09 in
+    low = {"type": "obstacle", "shape": "rect", "pos_in": [20, 0], "size_in": [2, 40]}
+    for element, hidden in (({**low, "height_in": 9}, False), ({**low, "height_in": 12}, True),
+                            ({**low, "bottom_in": 11}, False), (low, True)):  # fmt: skip
+        sim = Simulation(
+            robot_with_gps(pos=(0.0, 0.0), yaw=0.0),
+            field=load_field({"gps_strip": True, "elements": [element]}),
+            echo=None,
+        )
+        assert (sim.sensors.devices[15].range_m() is None) == hidden
 
 
 GPS_PROGRAM = """\

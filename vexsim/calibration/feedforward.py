@@ -21,7 +21,7 @@ from functools import lru_cache
 
 import numpy as np
 
-from vexsim.calibration.log import RobotLog
+from vexsim.calibration.log import BLOCK_ROWS, RobotLog, standard_errors
 from vexsim.config.robot import RobotConfig
 
 G_IN_S2 = 386.09
@@ -60,7 +60,7 @@ class DriveModel:
 
     standard_errors: dict[str, float] = dataclasses.field(default_factory=dict)
     velocity_rmse: float | None = None
-    arc_fitted: bool = False
+    arc_accel: float | None = None  # in/s^2: how hard the arc test turned it (``arc_accel``)
 
     def describe(self) -> str:
         return (
@@ -78,7 +78,12 @@ class DriveModel:
                 if self.standard_errors
                 else ""
             )
-            + (f". Arc limit {self.max_lateral_accel:g} in/s²" if self.arc_fitted else "")
+            + (
+                f". The arc test turned it at {self.arc_accel:.0f} in/s², sliding: no limit for a "
+                "route to plan with"
+                if self.arc_accel is not None
+                else ""
+            )
         )
 
 
@@ -114,8 +119,10 @@ def _slope(t, v):
     return out
 
 
-def arc_limit(config: RobotConfig, logs: list[RobotLog]) -> float | None:
-    """Half the sustained |v ω| demonstrated on driven arcs with IMU-confirmed yaw."""
+def arc_accel(config: RobotConfig, logs: list[RobotLog]) -> float | None:
+    """The sustained |v ω| of driven arcs with IMU-confirmed yaw (in/s^2). What the robot did at
+    12 V, sliding, isn't what a route can plan for and hold its path: in simulation half of it
+    doubled the path error of 30 in/s^2, the most that has passed (PLAN.md 24.2)."""
     values = []
     for log in logs:
         ports = log.ports("imu")
@@ -129,7 +136,7 @@ def arc_limit(config: RobotConfig, logs: list[RobotLog]) -> float | None:
         use &= np.isfinite(yaw) & (np.abs(yaw) > 0.2) & ((right - left) * yaw > 0)
         if use.sum() >= 10:
             values.append(float(np.percentile(np.abs(speed[use] * yaw[use]), 75)))
-    return round(float(np.median(values)) * 0.5, 1) if values else None
+    return round(float(np.median(values)), 1) if values else None
 
 
 def side_samples(config: RobotConfig, log: RobotLog) -> list[tuple[np.ndarray, ...]]:
@@ -176,7 +183,10 @@ def fit_logs(config: RobotConfig, logs: list[RobotLog]) -> DriveModel | None:
     rows = [r for part in parts for r in part[0]]
     targets = [t for part in parts for t in part[1]]
     turns = [t for part in parts for t in part[2]]
-    result = _solve(config, rows, targets, turns)
+    # which half second of which log each row is from, both sides' together
+    many = 1 + max(int(i.max(initial=0)) for part in parts for _, _, i, _ in part[3]) // BLOCK_ROWS
+    blocks = [k * many + i // BLOCK_ROWS for k, part in enumerate(parts) for _, _, i, _ in part[3]]
+    result = _solve(config, rows, targets, turns, blocks)
     if result is None:
         return None
     # Hold out the last fifth of usable timestamps in each log, cutting both
@@ -252,7 +262,7 @@ def _nnls(x, y):
     return best
 
 
-def _solve(config: RobotConfig, rows, targets, turns) -> DriveModel | None:
+def _solve(config: RobotConfig, rows, targets, turns, blocks=None) -> DriveModel | None:
     if sum(len(r) for r in rows) < 20:
         return None
     x, y = np.vstack(rows), np.concatenate(targets)
@@ -270,9 +280,8 @@ def _solve(config: RobotConfig, rows, targets, turns) -> DriveModel | None:
     active = np.flatnonzero(found)
     z = x[:, active]
     se = {}
-    if np.linalg.matrix_rank(z) == len(active):
-        variance = residual @ residual / (len(y) - len(active))
-        errors = np.sqrt(variance * (np.linalg.pinv(z) ** 2).sum(axis=1))
+    if blocks is not None and np.linalg.matrix_rank(z) == len(active):
+        errors = standard_errors(z, residual, np.concatenate(blocks))
         se = {("kS", "kV", "kA", "kT")[i]: float(e) for i, e in zip(active, errors, strict=True)}
     return dataclasses.replace(
         model(config, ks, float(kv), ka, kt, len(y), r2), turned=turned, standard_errors=se
@@ -288,10 +297,8 @@ def fit_log(config: RobotConfig, log: RobotLog) -> DriveModel | None:
 
 def drive_section(found: DriveModel) -> str:
     """The model as a route's drive: section has it: its constants (kT only if its log turned
-    the robot; the limits follow from them)."""
+    the robot; the limits follow from them, and how hard a route may turn from the robot)."""
     keys = ("kS", "kV", "kA", *(("kT",) if found.turned else ()))
-    if found.arc_fitted:
-        keys += ("max_lateral_accel",)
     return "drive: {" + ", ".join(f"{k}: {getattr(found, k):g}" for k in keys) + "}"
 
 

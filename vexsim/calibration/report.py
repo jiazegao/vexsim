@@ -89,9 +89,17 @@ def changes(config: RobotConfig, calibration: Calibration) -> list[Write]:
     return out
 
 
-def apply_changes(text: str, writes: Sequence[Write], session: str, when: str) -> str:
+def apply_changes(
+    text: str,
+    writes: Sequence[Write],
+    session: str,
+    when: str,
+    stamp: str = STAMP,
+    by: str = "vexsim calibrate --apply",
+) -> str:
     """The robot YAML's text with the changes written in, its comments kept, and a comment
-    at the top naming the session (in place of an earlier one)."""
+    at the top naming the session (in place of an earlier one). ``stamp``: how that comment
+    begins, and ``by`` the command it names."""
     newline = "\r\n" if "\r\n" in text else "\n"
     loaded = yaml.safe_load(text) or {}
     edits: list[Change] = []
@@ -107,13 +115,12 @@ def apply_changes(text: str, writes: Sequence[Write], session: str, when: str) -
     if section:
         block = ["overrides:"] + [f"  {_key(w.location)}: {_scalar(w.value)}" for w in section]
         text = text.rstrip("\r\n") + newline + newline + newline.join(block) + newline
-    stamp = f"{STAMP}{session} on {when} (vexsim calibrate --apply)"
     lines = text.split(newline)
-    lines = [line for line in lines if not line.startswith(STAMP)]
+    lines = [line for line in lines if not line.startswith(stamp)]
     at = 0
     while at < len(lines) and lines[at].startswith("#"):
         at += 1  # after the file's opening comments
-    lines.insert(at, stamp)
+    lines.insert(at, f"{stamp}{session} on {when} ({by})")
     return newline.join(lines)
 
 

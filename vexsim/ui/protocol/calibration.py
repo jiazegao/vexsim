@@ -111,7 +111,7 @@ class FittedDrive(_Message):
     turned: bool  # whether the log turned the robot: kT is 0 if it didn't
     velocity_rmse: float | None = None
     standard_errors: dict[str, float] = {}
-    arc_fitted: bool = False
+    arc_accel: float | None = None  # in/s^2: how hard a session's arc turned it, sliding
     section: str  # the route's drive: line
 
 
@@ -160,6 +160,7 @@ class ProgramPlan(_Message):
     field: str
     margin_in: float
     tests: list[ProgramTest]
+    optional: list[ProgramTest] = []  # the hardware tests that need a spot (the stop comparison)
     missing: list[MissingTest]
 
 

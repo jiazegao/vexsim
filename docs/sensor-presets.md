@@ -31,7 +31,7 @@ overrides:
   sensor.rotation.diameter_bias: -0.01
   sensor.rotation.yaw_error_deg: 1
   sensor.rotation.scrub_bias: -0.008
-  sensor.rotation.liftoff_over_elements: "on"
+  sensor.rotation.liftoff_over_elements: on
   sensor.rotation.liftoff_duration_s: 0.05
   sensor.imu.scale_error_mean: -0.008
   sensor.imu.scale_temp_per_c: -0.0001
@@ -52,11 +52,11 @@ The reported length before noise is `(1 + scale) × distance + offset_in` in inc
 - `spec` uses synchronized samples every 33 ms and a 10 ms delay. Noise is 7.5 mm below 200 mm and 2.5% of range from 200 mm.
 - To reproduce the **six-bar** wheel-relative delay studied in Phase 25.3, override `sensor.rotation.period_ms: 20` and `sensor.distance.latency_ms: 19`. The 4 ms setting in the Phase 22 reference assumes an instantaneous wheel. With the six-bar's 5 ms wheel latency, average distance age minus wheel age is (18 + 19) − (10 + 5) = 22 ms. See the [timing measurements](models.md#sensors-vexsimdevices).
 
-The session fit compares the two turn directions against their combined alignment and repeat uncertainty. It keeps a shared gain when they agree. For each distance port it tests delays from 0 to 80 ms against the IMU trace, keeping the surveyed offset fixed. It needs at least 30 fresh returns, 150 mm of range variation and enough variation in the rate of change to separate scale from delay. The candidate and `--apply` use values pinned down to 0.0005 for IMU scale, 0.003 for distance scale and 5 ms for latency. A per-port `latency_ms` supersedes the shared setting. Check the proposed changes and field survey before applying them.
+The session fit compares the two turn directions against their combined alignment and repeat uncertainty. It keeps a shared gain unless they're more than two of those apart. It finds each distance port's scale and delay (up to 100 ms) together with where the robot was as it turned, from every sensor's readings at once, keeping the surveyed offset fixed ([how](calibration.md#fitting)). A port needs at least 30 new returns, and the sweep has to turn both ways for its delay to be told from a mount a degree off. `--apply` writes values pinned down to 0.0005 for IMU scale, 0.003 for distance scale and 5 ms for latency. A per-port `latency_ms` supersedes the shared setting. Check the proposed changes and field survey before applying them.
 
 ## GPS
 
-By default only Skills runs have a strip. In **field YAML**, set `gps_strip: true` to enable it in other modes, or `gps_strip: false` to disable it even in Skills. Without the strip the camera never fixes, including under `ideal`. A cached position or gyro heading can still be available.
+By default only Skills runs have a strip: a benchmark's trials don't, on the Skills field either. In **field YAML**, set `gps_strip: true` to enable it in other modes, or `gps_strip: false` to disable it even in Skills. Without the strip the camera never fixes, including under `ideal`. A cached position or gyro heading can still be available. The run's console says so as it starts, and so does a benchmark that would read the GPS. `vexsim odometry` runs on a bare floor: give it `--gps-strip`, or tick *GPS code strip* on the *Analyze* page, for a strip on the walls.
 
 Under `uncalibrated` and `calibrated`, the camera needs a clear view of the strip from 13.5 in to 4 m along its line of sight. Position and heading standard deviations are multiplied by three at 13.5 in, falling linearly to one at 20 in. Motion multiplies them by `1 + 0.6 × speed + 0.15 × |turn rate|` using camera speed in m/s and angular speed in rad/s. These coefficients are estimates.
 

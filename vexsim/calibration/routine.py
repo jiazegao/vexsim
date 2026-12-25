@@ -130,6 +130,18 @@ def drive_tests(config: RobotConfig, scale: float = 1.0) -> dict[str, list[Step]
     return tests
 
 
+def inches_per_rev(config: RobotConfig) -> dict[int, float]:
+    """The wheels' inches per turn of each drive motor, by its (raw) port: its own gearing's (a
+    5.5 W motor among blue ones, geared to turn the wheels as fast at its 200 rpm as they do at
+    their 600, has 3 times their inches)."""
+    out = {}
+    for gear in config.drivetrain.gearing.values():
+        around = math.pi * config.drivetrain.wheel(gear.wheels[0]).diameter_in
+        for port in gear.motors:
+            out[abs(port)] = around * gear.speed_ratio / gear.motor_gear(port)
+    return out
+
+
 def motor_millivolts(config: RobotConfig, step: Step) -> dict[int, int]:
     """Raw (positive-port) voltage command per motor for a step: 0 means stop."""
     fractions = DriveKinematics.from_config(config).fractions(step.forward, step.left, step.turn)

@@ -1195,7 +1195,9 @@ def test_the_server_edits_configs_in_place(tmp_path):
     with TestClient(app) as client:
         authorized(client)
         opened = client.get("/api/config", params={"path": "robot.yaml"}).json()
-        assert opened["kind"] == "robot" and opened["check"]["issues"] == []
+        assert opened["kind"] == "robot"
+        [issue] = opened["check"]["issues"]  # a warning: it has 99 W of motors
+        assert (issue["severity"], issue["location"]) == ("warning", "mechanisms")
         assert opened["check"]["robot"]["sensors"][2]["port"] == 2  # the front distance sensor
         assert opened["check"]["places"]["sensors[2]"]["line"] == 123
 

@@ -116,6 +116,7 @@ randomize:
   battery_soc: [0.6, 1.0]                      # uniform range per seed
   params:                                      # any robot override key, uniform range per seed
     wheel.omni.lateral_mu: [0.15, 0.25]
+    motor.command_latency_ms: [5, 15]          # a whole-number setting: any whole number in it
 localizers: [tracking wheels + IMU]            # baseline names, "all", or file.py:factory
 controllers:
   - {name: boomerang 9V, kind: boomerang}

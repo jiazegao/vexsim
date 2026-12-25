@@ -40,7 +40,7 @@ from vexsim.physics.motor import BrakeMode, V5Motor
 from vexsim.physics.params import resolve_params
 from vexsim.physics.robot import Robot
 from vexsim.physics.world import PRIORITY_RECORD, World
-from vexsim.units import m_to_in, rpm_to_rad_s
+from vexsim.units import rpm_to_rad_s
 
 BRAKE_MODES = {0: BrakeMode.COAST, 1: BrakeMode.BRAKE, 2: BrakeMode.HOLD}
 QUIESCENT_A = 0.3
@@ -91,15 +91,13 @@ def simulate(
     lifted: bool = False,
     distance: bool = True,
     noisy: bool = False,
-    record_pose: bool = False,
 ) -> RobotLog:
     """The simulated robot's readings every millisecond while it follows the log's commands
     (``time_ms`` from 0, the log's first row); ``lifted``: with its wheels off the ground,
     as for a free spin on its side; ``distance``: with its distance sensors' readings (the
     fit doesn't compare them, and they're read every millisecond here); ``noisy``: its
     sensors with their noise, as the config has it (against a replay without, that's what
-    noise alone leaves). When requested, pose_replay records the modeled motion
-    from the origin, in inches and VEX degrees, for the distance sweep fit."""
+    noise alone leaves)."""
     merged = {**config.overrides, **(overrides or {})}
     if not noisy:  # the replay's sensors read without errors, whatever the config's have
         merged = {k: v for k, v in merged.items() if not k.startswith("sensor.")}
@@ -132,19 +130,13 @@ def simulate(
     logged = [m for m in motors if m.logged]
     measured = [m for m in motors if not m.logged]
     logger = RobotLogger(robot, sensors)
-    if record_pose:
-        logger.names.extend(("pose_replay_x_in", "pose_replay_y_in", "pose_replay_theta_deg"))
     t0_us, rows = world.clock.us, []
     k_logged = k_measured = 0
 
     def tick(w: World) -> None:
         nonlocal k_logged, k_measured
         elapsed_ms = (w.clock.us - t0_us) // 1000
-        row = logger.row(float(elapsed_ms))
-        if record_pose:
-            x, y, heading = robot.pose
-            row.extend((m_to_in(x), m_to_in(y), 90.0 - math.degrees(heading)))
-        rows.append(row)
+        rows.append(logger.row(float(elapsed_ms)))
         while k_logged < len(times) and times[k_logged] <= elapsed_ms:
             for m in logged:
                 m.apply(k_logged)
@@ -202,10 +194,10 @@ class _MotorCommands:
         if brake == brake and int(brake) in BRAKE_MODES:  # not NaN
             motor.brake_mode = BRAKE_MODES[int(brake)]
         mv, rpm = self.cmd_mv[k], self.cmd_rpm[k]
-        if mv == mv:
-            motor.set_voltage(mv / 1000.0)  # 0 stops with the brake mode
-        elif rpm == rpm:
-            motor.set_velocity(rpm_to_rad_s(rpm))
+        if rpm == rpm:
+            motor.set_velocity(rpm_to_rad_s(rpm))  # 0: brake()
+        elif mv == mv:
+            motor.set_voltage(mv / 1000.0)
         else:
             measured = self.mv[k]
             if measured == measured:

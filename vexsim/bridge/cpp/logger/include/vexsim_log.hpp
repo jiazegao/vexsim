@@ -58,8 +58,9 @@ void info(const char* key, const char* value);
 void localization_update_us(double elapsed);
 
 // What the code told a motor (its port, without the sign), for logs vexsim replays: a
-// voltage (0: stopped with its brake mode) or a velocity. Without these, vexsim replays
-// the voltage each motor measured.
+// voltage, or a velocity. For motor.brake() it's command_velocity(port, 0), as PROS has it:
+// 0 V may stop the motor another way. Without these, vexsim replays the voltage each motor
+// measured.
 void command(int port, int millivolts);
 void command_velocity(int port, double rpm);
 
