@@ -6,7 +6,9 @@ No log has the truth or a motor command, except the opening's: left and right dr
 (``where``), and the simulated robot is driven so that its wheel and heading do what the log's did
 (``drive_as_logged``): what it slides then is the wheels' friction alone.
 
-    python mcl_motion.py LOGS ROBOT FIELD OUT [--grid]     (the files docs/mcl-replay.md names)
+    python mcl_motion.py LOGS ROBOT FIELD OUT [--grid] [--fit]
+
+docs/mcl-replay.md has the files that go in, and what comes out.
 """
 
 from __future__ import annotations
@@ -386,9 +388,34 @@ def with_drive(robot, **changes):
     return robot.model_copy(update={"body": body, "overrides": overrides})
 
 
+def with_middle(robot, up_in: float | None):
+    """``robot`` with its middle wheels this much higher than its others (in), which takes weight
+    off them: level they carry a third of 6.2 kg, 0.01 up 22%, 0.02 up 11%. None: without them."""
+
+    def middle(wheel):
+        return abs(wheel.pos_in[0]) < 1
+
+    drive = robot.drivetrain
+    if up_in is None:
+        wheels = tuple(w for w in drive.wheels if not middle(w))
+    else:
+        wheels = tuple(
+            w if middle(w) else w.model_copy(update={"drop_in": up_in}) for w in drive.wheels
+        )
+    names = {w.name for w in wheels}
+    gearing = {
+        side: g.model_copy(update={"wheels": tuple(n for n in g.wheels if n in names)})
+        for side, g in drive.gearing.items()
+    }
+    return robot.model_copy(
+        update={"drivetrain": drive.model_copy(update={"wheels": wheels, "gearing": gearing})}
+    )
+
+
 def openings(robot, field) -> dict:
     """The openings to compare: the historical robot over its base and against it, and the robot
-    as logged against the game's, over it, and with less grip."""
+    as logged against the game's, over it, with less grip and more, heavier, and with less weight
+    on its middle wheels or without them."""
     solid = field.model_copy(
         update={
             "elements": tuple(
@@ -409,6 +436,12 @@ def openings(robot, field) -> dict:
         "as logged, game's base, mu 0.15": (with_drive(logged, lateral_mu=0.15), game),
         "as logged, game's base, mu 0.3": (with_drive(logged, lateral_mu=0.3), game),
         "as logged, game's base, mu 0.6": (with_drive(logged, lateral_mu=0.6), game),
+        "as logged, game's base, 9 kg, mu 0.4": (
+            with_drive(logged, mass_kg=9.0, lateral_mu=0.4),
+            game,
+        ),
+        "as logged, game's base, middle 0.01 in up": (with_middle(logged, 0.01), game),
+        "as logged, game's base, four wheels": (with_middle(logged, None), game),
     }
 
 
@@ -419,7 +452,10 @@ ROBOTS = {
     "mu_0.30": lambda robot: with_drive(as_logged_robot(robot), lateral_mu=0.3),
     "as_logged": as_logged_robot,
     "mu_0.60": lambda robot: with_drive(as_logged_robot(robot), lateral_mu=0.6),
+    "middle_up": lambda robot: with_middle(as_logged_robot(robot), 0.01),
+    "four_wheels": lambda robot: with_middle(as_logged_robot(robot), None),
 }
+MIDDLES = {"level": 0.0, "0.01 up": 0.01, "0.02 up": 0.02, "none": None}  # the grid's
 
 
 def _swing_row(task):
@@ -436,15 +472,67 @@ def _swing_row(task):
     for name, change in ROBOTS.items():
         left, x, wheel, heading = simulated_slide(log, swing, change(robot))
         row[f"{name}_left_in"] = left
+        if name == "mu_0.10":  # outward is the way a robot with hardly any grip slides
+            row["outward"] = 1 if left > 0 else -1
         if name == "as_logged":
             row.update(as_logged_x_in=x, wheel_error_in=wheel, heading_error_deg=heading)
     return row
 
 
 def _grid_row(task):
-    robot, field, mass, mu, volts = task
-    found = opening(with_drive(robot, mass_kg=mass, lateral_mu=mu), field, volts=volts)
-    return dict(mass_kg=mass, lateral_mu=mu, volts=volts, **found)
+    robot, field, middle, mass, mu, volts = task
+    robot = with_middle(with_drive(robot, mass_kg=mass, lateral_mu=mu), MIDDLES[middle])
+    found = opening(robot, field, volts=volts)
+    return dict(middle=middle, mass_kg=mass, lateral_mu=mu, volts=volts, **found)
+
+
+# What a robot that fits may be off by in the opening, at each of AT_S
+OFF_BY = {"deg": (6, 6, 6, 8), "back_in": (0.6, 0.6, 0.6, 0.6), "x_in": (0.5, 0.7, 1, 1)}
+
+
+def from_logs(openings: list[dict], swung: list[dict], world: str) -> dict:
+    """What a robot is to fit by one of ``WORLDS``: the openings' medians, and the mean slide
+    outward of each kind of swing with its standard error."""
+    keys = [f"{name}_{round(1000 * at)}" for name in OFF_BY for at in AT_S]
+    slides = {}
+    for kind in ("fast", "tight"):
+        slid = [r["outward"] * r[f"{world}_left_in"] for r in swung if r["kind"] == kind]
+        slides[kind] = float(np.mean(slid)), float(np.std(slid, ddof=1) / math.sqrt(len(slid)))
+    return {k: float(np.median([o[k] for o in openings])) for k in keys} | slides
+
+
+def misfit(found: dict, logs: dict) -> tuple[float, float]:
+    """How far a robot's opening and swings are from the logs' (``from_logs``). The opening's: the
+    mean square of its numbers' errors over ``OFF_BY``, counted as four, as the twelve hang
+    together. The swings': the two means' squared errors over their standard errors."""
+    errors = [
+        (found[f"{name}_{round(1000 * at)}"] - logs[f"{name}_{round(1000 * at)}"]) / off
+        for name, offs in OFF_BY.items()
+        for at, off in zip(AT_S, offs, strict=True)
+    ]
+    slid = [(found[kind] - logs[kind][0]) / logs[kind][1] for kind in ("fast", "tight")]
+    return 4 * float(np.mean(np.square(errors))), float(np.sum(np.square(slid)))
+
+
+def _fit_row(task):
+    root, robot, field, swung, logs, middle, mass, mu = task
+    robot = with_middle(with_drive(robot, mass_kg=mass, lateral_mu=mu), MIDDLES[middle])
+    found = opening(robot, field)
+    for kind in ("fast", "tight"):
+        found[kind] = float(
+            np.mean(
+                [
+                    outward * simulated_slide(source(root, n), swing, robot)[0]
+                    for n, swing, outward in swung
+                    if swing["kind"] == kind
+                ]
+            )
+        )
+    by = {world: misfit(found, of) for world, of in logs.items()}
+    world = min(by, key=lambda w: sum(by[w]))  # (the reading of the logs that suits it best)
+    return dict(middle=middle, mass_kg=mass, lateral_mu=mu, misfit=sum(by[world]),
+                opening_misfit=by[world][0], swings_misfit=by[world][1], logs_read=world,
+                fast_in=found.pop("fast"), tight_in=found.pop("tight"), **found)  # fmt: skip
 
 
 def _write(path: Path, rows: list[dict]) -> None:
@@ -460,7 +548,15 @@ def main():
         parser.add_argument(name, type=Path)
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument(
-        "--grid", action="store_true", help="also the opening over mass, friction and voltage"
+        "--grid",
+        action="store_true",
+        help="also the opening over the middle wheels' height, mass, friction and voltage",
+    )
+    parser.add_argument(
+        "--fit",
+        action="store_true",
+        help="also how well the opening and the swings fit together, over the middle wheels' "
+        "height, mass and friction (minutes)",
     )
     args = parser.parse_args()
     robot, field = load_robot(args.robot), load_field(args.field)
@@ -469,9 +565,10 @@ def main():
     )
     args.out.mkdir(exist_ok=True, parents=True)
     numbers = [n for logs in GROUPS.values() for n in logs]
-    rows = []
+    rows, began = [], {}
     for world, given in WORLDS.items():
         found = {n: logged_opening(source(args.logs, n), **given) for n in numbers}
+        began[world] = [r for r in found.values() if r]
         for name in ("1129", "1130", "1203"):
             mine = [r for n, r in found.items() if r and generation(n) == name]
             middle = {k: float(np.median([r[k] for r in mine])) for k in mine[0]}
@@ -484,11 +581,23 @@ def main():
         tasks = [
             (args.logs, n, swing, robot) for n in numbers for swing in swings(source(args.logs, n))
         ]
-        _write(args.out / "swings.csv", list(pool.map(_swing_row, tasks)))
+        swung = list(pool.map(_swing_row, tasks))
+        _write(args.out / "swings.csv", swung)
+        as_logged, game = as_logged_robot(robot), solid_bases(field)
+        if args.fit:
+            logs = {world: from_logs(began[world], swung, world) for world in WORLDS}
+            each = [(n, s, r["outward"]) for (_, n, s, _), r in zip(tasks, swung, strict=True)]
+            fits = [
+                (args.logs, as_logged, game, each, logs, middle, mass, mu)
+                for middle in MIDDLES
+                for mass in (6.2, 7.0, 8.0, 9.0)
+                for mu in (0.2, 0.25, 0.3, 0.35, 0.4, 0.45, 0.5, 0.55, 0.6)
+            ]
+            _write(args.out / "fit.csv", list(pool.map(_fit_row, fits)))
         if args.grid:
-            logged, game = as_logged_robot(robot), solid_bases(field)
             tasks = [
-                (logged, game, mass, mu, volts)
+                (as_logged, game, middle, mass, mu, volts)
+                for middle in MIDDLES
                 for mass in (6.2, 7.0, 8.0, 9.0)
                 for mu in (0.1, 0.15, 0.2, 0.25, 0.3, 0.35, 0.4, 0.45, 0.5, 0.55, 0.6)
                 for volts in (12.0, 10.2)

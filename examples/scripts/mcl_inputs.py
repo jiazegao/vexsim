@@ -45,16 +45,19 @@ OCCLUDED = {2: 0.0, 21: 0.10, 3: 0.27, 5: 0.13, 4: 0.0, 11: 0.0}
 # What two sensors facing opposite walls read across the field, 143.7 in, over the map's 140.4.
 # A field that much wider would do as well: the logs can't tell (PLAN.md section 21, T10).
 SENSOR_GAIN = 0.0235
-ROLLER_MU = 0.45  # the omni wheels' sideways friction (mcl_motion.py: 0.35 to 0.5 does as well)
+# The omni wheels' sideways friction, the best single one for the logs' slides (mcl_motion.py). The
+# opening alone gives 0.45 to 0.6, the swings 0.25 to 0.35: docs/mcl-replay.md has why
+ROLLER_MU = 0.45
 MECHANISM_SENSORS = {0: 2, 1: 21}  # the front sensor, behind the lift, and the back, by the claw
 MECHANISM_MM = 200.0  # the furthest the review saw either read
 MAP_CLEAR_IN = 12.0
 
 
 def as_logged_robot(robot):
-    """The historical robot with the body and wheels its CAD has had since (four wheels, not six,
-    6.2 kg and a V at the back that a goal sits in), the rollers' friction the logs' slides give,
-    and its distance sensors' gain and unmapped readings as the logs show them."""
+    """The historical robot with the body and wheels of the CAD's file (6.2 kg, a V at the back that
+    a goal sits in, and six wheels, the middle ones level with the others: assumed), the rollers'
+    friction the logs' slides give, and its distance sensors' gain and unmapped readings as the
+    logs show them."""
     cad = load_robot(CAD_ROBOT)
 
     def corrected(sensor):

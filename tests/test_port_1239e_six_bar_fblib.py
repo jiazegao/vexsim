@@ -320,9 +320,9 @@ def test_the_selector_runs_the_routine_a_run_names(port_exe):
     """FBLIB_AUTON names a routine as the selector does, and FBLib's selector runs it as if an
     alliance color had been picked (on a field it runs nothing in Match mode until one is):
     L_5P's first move is to (35, 17), R_5P's to (14, 35). (The opening's drives, by voltage,
-    leave this robot within 7.5 in of L_5P's point and about that far from R_5P's, where the
-    team's moveToPoint() is FBLib's moveDistance.) A name the selector doesn't have runs nothing,
-    and FBLib says which names it has."""
+    leave this robot more than 7.5 in from both; nearer, as it is without its middle wheels at
+    L_5P's, the team's moveToPoint() is FBLib's moveDistance.) A name the selector doesn't have
+    runs nothing, and FBLib says which names it has."""
     firsts = {}
     for name, start in (("L_5P", LEFT_START), ("R_5P", RIGHT_START)):
         sim = _run(port_exe, {"FBLIB_AUTON": name}, start, seconds=6.0)
@@ -560,12 +560,13 @@ def test_a_charged_mcl_update_takes_its_cost_and_lets_the_others_in(port_exe, mo
         return {"costs": costs, "factor": 25, "band": [15, 35], "made_from": made_from}
 
     def off(found, factor):
-        """How far each update's time is from its cost and the work others got done, ms."""
+        """How far each update's time is from its cost and the work others got done, ms. (Not
+        the last one's: the run may end in the middle of it.)"""
         by = factor / 25
         others = [done for name, of in found.items() if name != mcl for _, done in of]
         return [
             (end - at - by * (cost + 600 * sum(at < done <= end for done in others))) / 1000
-            for (at, end), cost in zip(found[mcl], updates, strict=False)
+            for (at, end), cost in zip(found[mcl][:-1], updates, strict=False)
         ]
 
     for factor in (15, 25, 35):

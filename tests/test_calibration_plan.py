@@ -269,7 +269,7 @@ def test_the_variants_spread_the_parameters_each_test_measures():
 def test_every_test_fits_on_a_field_clear_of_every_element(practice_plan):
     plan = practice_plan
     fmap = plan.fmap
-    # (two sweeps: with the room the robot takes wandering as it turns, a third has none)
+    # (two sweeps: a third would show the sensors hardly any distance they haven't seen)
     keys = ["push", "straight", "spin", "arc", "slow_spin", "sweep_1", "sweep_2"]
     assert [t.key for t in plan.tests] == keys
     assert plan.missing == []
@@ -387,10 +387,10 @@ def test_the_plan_is_written_with_a_map_of_each_spot(plan, tmp_path):
 
 
 def test_a_test_with_less_room_is_slowed_down(monkeypatch):
-    monkeypatch.setattr(planning, "SCALES", (1.0, 0.85))
+    monkeypatch.setattr(planning, "SCALES", (1.0, 0.85, 0.7))
     small = make_plan(CONFIG, FieldConfig(size_in=(72, 72)), workers=4)  # 3 x 3 tiles
     scales = {t.key: t.scale for t in small.drive}
-    assert scales == {"straight": 0.85, "spin": 1.0, "arc": 0.85}
+    assert scales == {"straight": 0.85, "spin": 1.0, "arc": 0.7}
     for test in small.drive:
         assert test.spot.clearance_in >= MARGIN_IN
     assert small.push.spot is None and "the +x wall (right on the map)" in small.push.blocked_by

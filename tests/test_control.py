@@ -6,7 +6,7 @@ import types
 import numpy as np
 import pytest
 
-from tests.conftest import EXAMPLE_ROBOT, ROOT
+from tests.conftest import EXAMPLE_ROBOT, ROOT, on_four_wheels
 from vexsim.algorithms.control.arrival import TRIES, Arrival, aim, go
 from vexsim.algorithms.control.base import (
     ChassisGeometry,
@@ -527,16 +527,6 @@ def test_move_to_pose_settles_with_the_weight_far_back(target):
     assert motion.result == "SETTLED" and motion.believed_in < 0.8 and ms < 4700
 
 
-def on_four_wheels(robot=CONFIG):
-    """The example robot without its middle wheels."""
-    robot = robot.model_dump(mode="json")
-    wheels = [w for w in robot["drivetrain"]["wheels"] if abs(w["pos_in"][0]) > 1]
-    robot["drivetrain"]["wheels"], corners = wheels, {w["name"] for w in wheels}
-    for group in robot["drivetrain"]["gearing"].values():
-        group["wheels"] = [name for name in group["wheels"] if name in corners]
-    return RobotConfig.model_validate(robot)
-
-
 @pytest.mark.parametrize("path", [[(-27, 14)], [(-20, -20)]], ids=str)
 @pytest.mark.parametrize("method", ["ramsete", "pure_pursuit"])
 def test_a_path_settles_on_four_omni_wheels(method, path):
@@ -546,7 +536,7 @@ def test_a_path_settles_on_four_omni_wheels(method, path):
     settled = []
     for seed in range(3):
         sim = Simulation(
-            on_four_wheels(),
+            on_four_wheels(CONFIG),
             program=types.SimpleNamespace(
                 autonomous=lambda bot: bot.chassis.follow([(0, 0), *path], method=method)
             ),
@@ -571,7 +561,7 @@ def test_a_robot_comes_to_rest_before_it_turns_only_where_nothing_else_stops_its
             motion.check(pose, 0.01, 3, ready=False)  # (on its way until now)
         return motion, motion.approach(pose, 30, 0, 0)[1]
 
-    four = on_four_wheels()
+    four = on_four_wheels(CONFIG)
     grippy = off_centre("grip at the back", four)
     for config in (CONFIG, grippy):
         motion, turn = asked(config)

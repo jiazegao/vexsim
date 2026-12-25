@@ -13,7 +13,7 @@ import numpy as np
 import pytest
 import yaml
 
-from tests.conftest import EXAMPLE_ROBOT, ROOT
+from tests.conftest import EXAMPLE_ROBOT, ROOT, on_four_wheels
 from vexsim.app.configs import parse_location
 from vexsim.app.yamledit import Change, apply
 from vexsim.calibration import feedforward, sweep_fit
@@ -832,7 +832,9 @@ def test_calibrate_finds_the_sessions_field_by_the_name_its_logs_give(tmp_path, 
 
 # --- the distance sweeps: where the robot was, and each sensor's scale and delay --------------
 
-SIX_BAR = load_robot(ROBOT_CAD)
+# The six-bar on its corner wheels alone. Nothing in its middle holds it there as it turns, so it
+# turns about a point several inches from it, which is what these sweeps have to find
+SIX_BAR = on_four_wheels(load_robot(ROBOT_CAD))
 EMPTY = load_field(ROOT / "examples" / "fields" / "v5rc_empty.yaml")
 SPOTS = ((-48.0, 24.0, 0.0), (6.0, 48.0, 0.0))
 IMU_AGE_MS = 10.0  # its latency and half its period, as the fit takes it

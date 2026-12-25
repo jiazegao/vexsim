@@ -1328,7 +1328,7 @@ def test_the_server_edits_configs_in_place(tmp_path):
         [issue] = opened["check"]["issues"]  # a warning: it has 99 W of motors
         assert (issue["severity"], issue["location"]) == ("warning", "mechanisms")
         assert opened["check"]["robot"]["sensors"][2]["port"] == 2  # the front distance sensor
-        assert opened["check"]["places"]["sensors[2]"]["line"] == 123
+        assert opened["check"]["places"]["sensors[2]"]["line"] == 127
 
         # a drag on the diagram: one number changes, in place
         drag = {"location": "sensors[2].pos_in", "value": [3.25, 6.500079]}
@@ -1351,7 +1351,7 @@ def test_the_server_edits_configs_in_place(tmp_path):
         typo = patched["text"].replace(front, "hight_in: 3.327301}  # front")
         check = client.post("/api/config/check", json={"kind": "robot", "text": typo}).json()
         assert check["robot"] is None
-        assert check["issues"][0]["span"]["line"] == 123
+        assert check["issues"][0]["span"]["line"] == 127
 
         # saving writes the text; a save from an old version is refused
         save = {"path": "robot.yaml", "text": patched["text"], "version": opened["version"]}

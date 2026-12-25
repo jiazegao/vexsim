@@ -12,7 +12,7 @@ from typing import NamedTuple
 import numpy as np
 import pytest
 
-from tests.conftest import ROOT
+from tests.conftest import ROOT, on_four_wheels
 from vexsim.bridge.program import CppProgram
 from vexsim.calibration import plan as planning
 from vexsim.calibration.log import RobotLog
@@ -212,14 +212,17 @@ def test_a_field_with_no_room_for_the_stop_comparison_leaves_it_out_of_the_menu(
 
 
 def test_a_spin_keeps_room_for_how_far_the_robot_wanders(plan):
-    """In a sweep the six-bar turns about a point 3.4 in behind its middle, and with its weight
-    a little forward, as far ahead: its middle goes 7 in or more, where the plan allowed 3."""
-    assert 7 < planning.wander(CONFIG) < 10
+    """On its corner wheels alone the six-bar turns about a point 3.4 in behind its middle in a
+    sweep, and with its weight a little forward, as far ahead: its middle goes 7 in or more, where
+    the plan allowed 3. That's enough for a robot whose middle wheels hold it there."""
+    four = on_four_wheels(CONFIG)
+    assert 7 < planning.wander(four) < 10
     omni = load_robot(ROOT / "examples" / "robots" / "full_omni_6m.yaml")
-    assert planning.wander(omni) < 2  # its middle wheels hold it there
-    for test in [plan.slow_spin, *plan.sweeps]:
-        covered = np.max(np.hypot(*test.points.T))
-        assert covered > CONFIG.body.outline.reach() + 7
+    assert planning.wander(CONFIG) < 2 and planning.wander(omni) < 2
+    for made, room in ((make_plan(four, FIELD_CONFIG, workers=4), 7), (plan, 2)):
+        for test in [made.slow_spin, *made.sweeps]:
+            covered = np.max(np.hypot(*test.points.T))
+            assert covered > CONFIG.body.outline.reach() + room
 
 
 def test_tracking_wheels_count_the_way_their_config_says():

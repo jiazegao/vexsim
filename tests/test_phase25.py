@@ -17,6 +17,8 @@ from examples.scripts.mcl_motion import (
 from vexsim.config import load_robot
 from vexsim.config.field import FieldConfig
 from vexsim.mcllog import STATS, MclLog, Update
+from vexsim.physics.params import resolve_params
+from vexsim.physics.robot import Robot
 
 HALF = 70.2
 FLOOR = FieldConfig(size_in=(400, 400))
@@ -143,8 +145,44 @@ def test_the_simulated_robot_does_as_the_wheel_and_imu_say_and_slides_by_its_gri
         run = drive_as_logged(log, mcl_motion.with_drive(robot, lateral_mu=mu))
         assert run["wheel_error_in"] < 2.0 and run["heading_error_deg"] < 6.0
         slid[mu] = sideways(run, 0, len(run["t"]) - 1)
-    assert -10 < slid[0.45] < -2  # outward: backing, it turns to its right
+    assert -10 < slid[0.45] < -1  # outward: backing, it turns to its right
     assert slid[0.05] < slid[0.45] - 2
+
+
+def test_the_middle_wheels_carry_less_the_higher_they_are():
+    """A hundredth of an inch is a third of what they carry: the logs' slides are looked for with
+    them level, a little up, and gone."""
+    robot = load_robot(mcl_inputs.CAD_ROBOT)
+    carried = {}
+    for up in (0.0, 0.01, 0.02, None):
+        config = mcl_motion.with_middle(robot, up)
+        assert set(config.drivetrain.gearing["left"].wheels) <= {
+            w.name for w in config.drivetrain.wheels
+        }
+        body = Robot(config, params=resolve_params(config.overrides), pose=(0.0, 0.0, 0.0))
+        for _ in range(20):
+            body.advance(0.001)
+        middle = [abs(w.pos_in[0]) < 1 for w in config.drivetrain.wheels]
+        carried[up] = float(np.sum(body.contacts.normal[middle]) / np.sum(body.contacts.normal))
+    assert carried == pytest.approx({0.0: 0.33, 0.01: 0.22, 0.02: 0.11, None: 0.0}, abs=0.01)
+
+
+def test_a_robot_fits_the_logs_by_how_near_its_opening_and_its_swings_are():
+    keys = [f"{name}_{ms}" for name in mcl_motion.OFF_BY for ms in (250, 500, 750, 1000)]
+    began = [dict.fromkeys(keys, at) for at in (9.0, 10.0, 12.0)]
+    swung = [
+        {"kind": kind, "outward": outward, "map_left_in": outward * slid}
+        for kind in ("fast", "tight")
+        for outward, slid in ((1, 2.0), (-1, 3.0), (1, 4.0))
+    ]
+    logs = mcl_motion.from_logs(began, swung, "map")
+    assert logs["deg_250"] == 10 and logs["fast"] == pytest.approx((3.0, 1 / math.sqrt(3)))
+    robot = {**dict.fromkeys(keys, 10.0), "fast": 3.0, "tight": 3.0}
+    assert mcl_motion.misfit(robot, logs) == (0, 0)
+    turned = {**robot, **{f"deg_{ms}": 16.0 for ms in (250, 500, 750)}, "deg_1000": 18.0}
+    assert mcl_motion.misfit(turned, logs) == pytest.approx((4 / 3, 0))  # as far off as may be
+    slid = {**robot, "tight": 3.0 + 2 / math.sqrt(3)}
+    assert mcl_motion.misfit(slid, logs) == pytest.approx((0, 4))
 
 
 # --- the sensors by the logs' own rules -------------------------------------------------------
