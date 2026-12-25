@@ -45,15 +45,15 @@ FIELD = ROOT / "examples" / "fields" / "v5rc_empty.yaml"  # the session's
 GAME_FIELD = ROOT / "examples" / "fields" / "v5rc_override.yaml"  # the autonomous check's
 PROGRAM = ROOT / "examples" / "pros_projects" / "1239e_six_bar_fblib"  # copied, never changed
 ROUTINE = "L_5P"  # left5pin(), as the selector lists it
-# About three runs of L_5P in eight, real or simulated, go the other way round one of its
-# turns and end 5 or 6 degrees off. So the check simulates 12 runs, not the default 3, and
-# the team's heading mark is 4 degrees (docs/calibration.md); the real robot's two runs are
-# seeds the check doesn't simulate. As tests/test_calibration_sessions.py has them.
+# L_5P backs into its last goal and comes to rest against it at 84-87 degrees or at 88-90, by
+# how squarely it came in (37 and 11 of 48 seeds). So the check simulates 12 runs, not the
+# default 3, and the team's heading mark is 4 degrees (docs/calibration.md); the real robot's
+# two runs are seeds the check doesn't simulate. As tests/test_calibration_sessions.py has them.
 CHECK_SEEDS = 12
 REAL_SEEDS = (12, 13)
 MARKS = (  # the team's .vexsim/calibration.yaml
-    "# L_5P ends against a goal, but some runs go the other way round a turn and end\n"
-    "# 5 degrees off: our heading mark is 4\n"
+    "# L_5P ends against a goal, at 84-87 degrees or at 88-90 by how it came in:\n"
+    "# our heading mark is 4\n"
     "max_distance_in: 2\nmax_heading_deg: 4\n"
 )
 DAY = "2026-11-07"  # the session's, so the pictures come out the same any day

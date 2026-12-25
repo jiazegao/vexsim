@@ -389,22 +389,25 @@ Every value has an uncertainty (one standard deviation: from the fit's Jacobian,
 - `report.json`: the same as data for the app's *Calibrate* page, with a digest of the robot's config as it was fitted (*Apply* refuses a config changed since). The command writes it as the page's fit does, so a session fitted at a terminal shows on the page, and *Apply* works on it; *report.md* and *changes.yaml* download from there.
 
 ### How well it works
-The tests (`tests/test_calibration_sessions.py`, `pytest -m session`; CI runs them in a job of their own) run the program in vexsim on "real" robots that differ from their configs in ways the fit isn't told: wheels smaller than their configs say (2.70 in on team 1239E's six-bar, sold as 2.75; 3.21 in on `full_omni_6m`, whose config says 3.25), an IMU further off than the config says, omni friction 0.75 (vexsim's default is 0.9), roller friction 0.25, rolling resistance 0.13, voltage commands held to rated speed, and the real distance sensors (0.3% noise, 2300 mm range, 90% of beams lost past 45 degrees and 1500 mm, confidence falling 8 per meter and 0.25 per degree). The student runs the whole session, the six-bar's on an empty field and `full_omni_6m`'s on a practice field, `collect` takes the card, `calibrate` fits it:
+The tests (`tests/test_calibration_sessions.py`, `pytest -m session`; CI runs them in a job of their own) run the program in vexsim on "real" robots that differ from their configs in ways the fit isn't told: wheels smaller than their configs say (2.70 in on team 1239E's six-bar, sold as 2.75; 3.21 in on `full_omni_6m`, whose config says 3.25), an IMU further off than the config says, omni friction 0.75 (vexsim's default is 0.9), roller friction 0.25, rolling resistance 0.13, rollers that slide at 0.03 m/s before they grip less (0.02), a balance point 0.4 in from where the config has it, 15% more yaw inertia than a uniform plate (10% less on `full_omni_6m`), voltage commands held to rated speed, and the real distance sensors (0.3% noise, 2300 mm range, 90% of beams lost past 45 degrees and 1500 mm, confidence falling 8 per meter and 0.25 per degree). The student runs the whole session, the six-bar's on an empty field and `full_omni_6m`'s on a practice field, `collect` takes the card, `calibrate` fits it:
 
 | | 1239E's six-bar (`1239e_six_bar_cad.yaml`: a tracking wheel, 6 distance sensors) | `full_omni_6m` (two tracking wheels) | truth |
 |---|---|---|---|
-| wheel diameter | 2.6983 in left, 2.6986 in right | 3.2082 in | 2.70, 3.21 in |
+| wheel diameter | 2.6987 in left, 2.6991 in right | 3.2086 in | 2.70, 3.21 in |
 | IMU scale error | −0.01821 | 0.00398 | −0.0182, 0.0040 |
 | voltage cap | 1 | 1 | 1 |
-| longitudinal, lateral, rolling | 0.750, 0.250, 0.130 | 0.750, 0.250, 0.130 | 0.75, 0.25, 0.13 |
-| tracking wheels | 2.7404 in; y −0.112 in | 2.0444 in; y −1.759 in; x −3.323 ± 0.26 in (not pinned down: one distance sensor) | as built: 2.7404; −0.112; and 2.0444; −1.759; −3.321 |
-| distance noise, range | 0.32%, 2300 mm | 0.31%, 2300 mm | 0.3%, 2300 mm |
-| glancing misses | 89% past 45° and 1500 mm | 80% ± 12% (not pinned down: one sensor meets few) past 45° and 1500 mm | 90%, 45°, 1500 mm |
-| confidence per m, per degree | 8.006, 0.250 | 8.006, 0.250 | 8, 0.25 |
-| each distance sensor's scale, delay | within 0.0007; 8 to 11 ms | 0.0003 (by the push lane); 6 ms | 0; 10 ms |
-| held-out run (motor speed; IMU rate) | 2.41 rpm (noise 2.58); 0.44 deg/s (0.51) | 3.00 rpm (3.05); 0.52 deg/s (0.46) | |
+| longitudinal, lateral, rolling | 0.751, 0.250, 0.130 | 0.749, 0.250, 0.130 | 0.75, 0.25, 0.13 |
+| the rollers' speed | 0.032 ± 0.003 m/s | 0.032 ± 0.004 m/s | 0.03 m/s |
+| balance point (ahead, to the left) | 0.21, 0.08 in | 0.41, −0.20 in | 0.21, 0.08; 0.40, −0.20 in |
+| yaw inertia | 0.1428 kg·m² | 0.1416 kg·m² | 0.1428, 0.1415 kg·m² |
+| tracking wheels | 2.7404 in; y −0.112 in | 2.0444 in; y −1.758 in; x −3.276 ± 0.06 in | as built: 2.7404; −0.112; and 2.0444; −1.759; −3.321 |
+| distance noise, range | 0.30%, 2300 mm | 0.39% ± 0.04% (one sensor has few readings to tell it by), 2300 mm | 0.3%, 2300 mm |
+| glancing misses | 88% past 45° and 1500 mm | 92% ± 8% past 45° and 1500 mm | 90%, 45°, 1500 mm |
+| confidence per m, per degree | 8.006, 0.249 | 7.989, 0.247 | 8, 0.25 |
+| each distance sensor's scale, delay | within 0.0014; 8 to 11 ms | 0.0002 (by the push lane); 3 ± 4 ms | 0; 10 ms |
+| held-out run (motor speed; tracking wheels; IMU rate) | 2.41 rpm (noise 2.58); 1.79 deg/s (1.47); 0.45 deg/s (0.51) | 3.00 rpm (3.05); 2.11 deg/s (2.01); 0.53 deg/s (0.45) | |
 
-The motors (121 rpm, 0.15 A, 0.3, kp 2) and the battery (0.1 Ω) come back as vexsim's own, as they should, so `--apply` leaves them; the six-bar's free spin fits its 11 W drive motors, and its two 5.5 W ones keep vexsim's values. The six-bar's center travels up to 6.7 in from its starting spot in each sweep. The sweeps' fit finds that to about 0.2 in, and the median absolute relative error near square is 0.2 to 0.3% on each of the six ports. With other friction, the balance point elsewhere, or the robot put down half an inch and a degree off, a sensor's scale comes back within 0.004 and its delay within 6 ms. The [example report](img/guide/report_example.md) lists each sensor's scale and latency. A six-bar whose motor 7 runs backward and whose left and right distance sensors (ports 3 and 5) are swapped stops at the device check, and the error names both.
+The motors (121 rpm, 0.15 A, 0.3, kp 2) and the battery (0.1 Ω) come back as vexsim's own, as they should, so `--apply` leaves them; the six-bar's free spin fits its 11 W drive motors, and its two 5.5 W ones keep vexsim's values. The six-bar's center travels up to 5.7 in from its starting spot in each sweep. The sweeps' fit finds that to about 0.2 in, and the median absolute relative error near square is 0.2 to 0.3% on each of the six ports. With other friction, the balance point elsewhere, or the robot put down half an inch and a degree off, a sensor's scale comes back within 0.004 and its delay within 6 ms. The [example report](img/guide/report_example.md) lists each sensor's scale and latency. A six-bar whose motor 7 runs backward and whose left and right distance sensors (ports 3 and 5) are swapped stops at the device check, and the error names both.
 
 ## The autonomous check
 The last test of a session is the team's own autonomous: does the calibrated simulator drive it as the real robot does? The competition program, with vexsim's logger in it (`vexsim logger add`, or *Add vexsim's logger* on the app's *Autonomous check* tab; and `vexsim_log::start` in `autonomous()`), runs a routine on the real robot with a card in. Then:
@@ -442,7 +445,7 @@ The command also keeps the check with the app's checks, in the current folder's 
 
 | | the end, from the simulated | through the run (RMS) | at 2 in and 4 degrees |
 |---|---|---|---|
-| calibrated (the session's `--apply`) | 0.16 in, −2.5 degrees; 0.23 in, +1.7 degrees | 1.55 in; 1.34 in | passes |
-| vexsim's default config | 0.36 in, −3.1 degrees; 0.47 in, +1.1 degrees | 2.34 in; 2.34 in | fails |
+| calibrated (the session's `--apply`) | 0.03 in, −1.6 degrees; 0.26 in, −2.1 degrees | 1.17 in; 0.88 in | passes |
+| vexsim's default config | 0.07 in, −4.2 degrees; 0.35 in, −4.7 degrees | 3.50 in; 3.03 in | fails |
 
-The calibrated simulation ends where the real robot did, and follows it through the run within the 2 in mark on average. The uncalibrated one ends near it too: the routine backs into a goal at its end, and FBLib's MCL corrects the position. But it gets there differently, 2.3 in from the real one through the run, parting from it in the open-loop pivot that opens the routine (its wheels, their grip and the motors' cap aren't the real ones), so it fails. The team's marks, 2 in and 4 degrees, are in its `.vexsim/calibration.yaml`: about three runs of L_5P in eight, real or simulated, go the other way round one of its turns and end 5 or 6 degrees off (18 of 48 seeds), which can fail a 2 degree mark on its own. It was one in fourteen while a voltage cap left the 5.5 W motors out. For the same reason it's checked against 12 seeds, not the default 3.
+The calibrated simulation ends where the real robot did, and follows it through the run within the 2 in mark on average. The uncalibrated one ends near it too: the routine backs into a goal at its end, and FBLib's MCL corrects the position. But it gets there differently, 3.3 in from the real one through the run, parting from it in the open-loop pivot that opens the routine (its wheels, their grip, its balance and the motors' cap aren't the real ones), and comes in at another angle, so it fails. The team's marks, 2 in and 4 degrees, are in its `.vexsim/calibration.yaml`: L_5P backs into its last goal and comes to rest against it at 84–87 degrees or at 88–90, by how squarely it came in (37 and 11 of 48 seeds), which can fail a 2 degree mark on its own. For the same reason it's checked against 12 seeds, not the default 3.

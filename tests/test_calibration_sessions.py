@@ -533,10 +533,9 @@ def test_tolerances_are_finite_for_every_value(fit_six_bar):
 
 GAME_FIELD = FIELDS / "v5rc_override.yaml"  # the routine's: it scores on the goals
 ROUTINE = "L_5P"  # left5pin(), as the selector lists it
-# About three runs of L_5P in eight, real or simulated, go the other way round one of the
-# routine's turns and end 5 or 6 degrees off. Among the check's default three simulated runs one
-# such run can fail a 2 degree mark on its own (two of eight fits within a few parts in 10^4 of
-# this session's did), and so can a real one (seed 13 does on Linux). So the check simulates
+# L_5P backs into its last goal and comes to rest against it at 84-87 degrees or at 88-90, by
+# how squarely it came in (37 and 11 of 48 seeds). Over the check's default three simulated runs
+# that alone can fail a 2 degree mark, and so can a real run or two. So the check simulates
 # seeds 0 to 11, and the team's heading mark is 4 degrees; the real robot's runs are seeds the
 # check doesn't simulate: four, as the averages of two runs and of twelve could be 4 degrees
 # apart by luck alone. The default config still fails, through the run.
@@ -592,8 +591,8 @@ def test_six_bar_l_5p_passes_with_the_calibrated_config_and_fails_with_the_defau
     team = tmp_path / "team"  # the team's workspace, with its pass marks
     (team / ".vexsim").mkdir(parents=True)
     (team / ".vexsim" / "calibration.yaml").write_text(
-        "# L_5P ends against a goal, but some runs go the other way round a turn and end\n"
-        "# 5 degrees off: our heading mark is 4\n"
+        "# L_5P ends against a goal, at 84-87 degrees or at 88-90 by how it came in:\n"
+        "# our heading mark is 4\n"
         "max_distance_in: 2\nmax_heading_deg: 4\n"
     )
     monkeypatch.chdir(team)
