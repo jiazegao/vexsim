@@ -6,6 +6,7 @@ and the runs LemLib's source."""
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import math
 import shutil
@@ -30,7 +31,7 @@ from vexsim.app.routes import (
     runner_input,
 )
 from vexsim.bridge.motionlib import FILES as LIBRARY
-from vexsim.calibration.feedforward import characterize, drive_section, fit, fit_log
+from vexsim.calibration.feedforward import characterize, drive_cpp, drive_section, fit, fit_log
 from vexsim.calibration.routine import Step, run_routine, standard_routine
 from vexsim.config.loader import load_robot
 from vexsim.config.robot import RobotConfig
@@ -138,12 +139,9 @@ def test_points_that_all_but_coincide_are_one_point():
     # the last fraction of an inch isn't worth a curve: it's settled, facing the way it was
     (still,) = plan_path(0, 0, 0.7, [(0.2, 0.1)], True, None, 61, Limits())
     assert (still.x, still.y, still.heading, still.v) == (0.2, 0.1, 0.7, 0.0)
-    # (the path FBLib follows is FBLib's own: it goes through every point it's given)
-    assert (
-        len(path_poses(0, 0, 0, [(0.3, 0.0), (24.0, 0.0)]))
-        > 49
-        == len(path_poses(0, 0, 0, [(24.0, 0.0)]))
-    )
+    # and FBLib's paths are these: the same points are one there, but it settles where it starts
+    assert path_poses(0, 0, 0, [(0.3, 0.0), (24.0, 0.0)]) == path_poses(0, 0, 0, [(24.0, 0.0)])
+    assert path_poses(0, 0, 0.7, [(0.2, 0.1)]) == [(0, 0, 0.7)]
 
 
 def test_a_plan_has_one_state_at_its_end():
@@ -324,6 +322,16 @@ def test_the_drive_model_is_worked_out_from_the_robot_and_fitted_to_its_log(tmp_
     assert not flat.turned and flat.kT == 0
     assert drive_section(flat) == f"drive: {{kS: {flat.kS:g}, kV: {flat.kV:g}, kA: {flat.kA:g}}}"
     assert drive_section(logged).endswith(f", kT: {logged.kT:g}}}")
+    # an FBLib project's code can't work out the limits, nor a kT its log doesn't tell: those
+    # are written too, as C++'s floats (the config's kT; kP is four times kV there as here)
+    cpp = drive_cpp(robot, flat)
+    assert cpp.startswith(f".maxLateralAccel = {flat.max_lateral_accel:g}f, .driveModel = {{.kS = ")
+    assert f".kV = {flat.kV:g}f, .kA = {flat.kA:g}f, .kT = {model.kT:g}f, .maxVelocity = " in cpp
+    assert f".kT = {logged.kT:g}f," in drive_cpp(robot, logged) and ".kP" not in cpp
+    whole = dataclasses.replace(model, max_accel=120.0, max_lateral_accel=30.0, kA=0.00001)
+    cpp = drive_cpp(robot, whole)
+    assert ".maxLateralAccel = 30.0f" in cpp and ".kA = 1e-05f" in cpp
+    assert cpp.endswith(".maxAccel = 120.0f},")
     # traction wheels in the middle hold a turn far better; an H-drive's strafe wheel doesn't
     # scrub; a mecanum drive has no left and right sides for the model
     assert characterize(load_robot(ROBOTS / "traction_6m.yaml")).max_lateral_accel > 60
@@ -539,6 +547,7 @@ def test_a_calibration_fits_the_drive_model_to_its_log(tmp_path):
     assert (tmp_path / found["id"] / "drive.yaml").read_text(encoding="utf-8") == drive[
         "section"
     ] + "\n"
+    assert drive["cpp"].startswith(".maxLateralAccel = 30.0f, .driveModel = {.kS = ")
 
 
 # --- the done-when: a route with a RAMSETE path and an arc runs, and exported, drives the same --

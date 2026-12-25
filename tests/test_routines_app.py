@@ -5,9 +5,11 @@ test_cpproutines.py's stand-in for FBLib, so no compiler is needed."""
 
 from __future__ import annotations
 
+import re
+
 import pytest
 
-from tests.test_cpproutines import AUTON_FILE, project, saved  # noqa: F401  (a fixture)
+from tests.test_cpproutines import AUTON_FILE, newer, project, saved  # noqa: F401  (a fixture)
 from tests.test_ui import TOKEN, authorized
 
 pytest.importorskip("fastapi")
@@ -73,6 +75,29 @@ def test_a_routine_opens_as_a_route_its_steps_from_its_statements(client):
     names = {f["name"] for f in check["functions"]}
     assert {"openClaw", "lift", "hold"} <= names  # (as the routine's namespace calls them)
     assert check["preview"] is not None and check["track"] is not None
+
+
+def test_an_fblib_with_a_drive_model_is_given_the_robots(client, project):  # noqa: F811
+    """What its ChassisConfig takes, in C++, worked out from the run bar's robot
+    (its examples/robots/traction_6m.yaml): for an FBLib whose planned motions drive with it."""
+
+    def check(robot: str | None) -> dict:
+        body = {"path": PATH, "routine": "Left side", "text": saved(project), "robot": robot}
+        answer = client.post("/api/route/check", json=body)
+        assert answer.status_code == 200, answer.text
+        return answer.json()
+
+    assert check("robot.yaml")["drive_cpp"] is None  # (this FBLib has none)
+    newer(project)
+    given = check("robot.yaml")
+    assert given["api"]["drive_model"] and given["api"]["wait_turned"]
+    number = r"\d+\.\d+f"
+    names = ("kS", "kV", "kA", "kT", "maxVelocity", "maxAccel")
+    fields = ", ".join(rf"\.{name} = {number}" for name in names)
+    assert re.fullmatch(
+        rf"\.maxLateralAccel = {number}, \.driveModel = {{{fields}}},", given["drive_cpp"]
+    ), given["drive_cpp"]
+    assert check(None)["drive_cpp"] is None  # (no robot to work it out from)
 
 
 def test_a_routines_text_is_checked_and_patched_in_place(client, project):  # noqa: F811

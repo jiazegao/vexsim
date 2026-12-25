@@ -35,14 +35,17 @@ def add_calibrate(sub) -> None:
             "drive (one run held out to check it), the tracking wheels and the distance "
             "sensors; write SESSION/report/ and, with --apply, the robot config. Given a robot "
             "log, replay it in the simulator and fit model parameters until the simulated "
-            "sensors match the logged ones."
+            "sensors match the logged ones. Given neither, print the drive model that vexsim "
+            "works out from the config: for a robot's routes, and an FBLib project's "
+            "ChassisConfig."
         ),
     )
     p.add_argument("robot", help="robot YAML file")
     p.add_argument(
         "log",
+        nargs="?",
         help="a calibration session's folder, or a robot log (the CSV, or terminal output "
-        "that contains it)",
+        "that contains it); left out, the drive model comes from the config alone",
     )
     p.add_argument(
         "--field",
@@ -118,12 +121,50 @@ def _session_field(session, robot_path: str, given: str | None):
     return None
 
 
+def _print_drive(config, found, what: str) -> None:
+    """A drive model fitted to a log, as the robot's routes and an FBLib project take it."""
+    from vexsim.calibration.feedforward import drive_section
+
+    print(f"Drive model {what}: {found.describe()}")
+    print(f"For the robot's routes, add to them:\n  {drive_section(found)}")
+    _print_cpp(config, found)
+    if not found.turned:
+        print("  (its kT is the config's: the log doesn't turn the robot)")
+
+
+def _print_cpp(config, found) -> None:
+    from vexsim.calibration.feedforward import drive_cpp
+
+    where = "in its ChassisConfig after any stallTimeoutMs, in place of its own"
+    print(f"For a project on FBLib, {where}:\n  {drive_cpp(config, found)}")
+
+
+def _drive_of_config(args: argparse.Namespace, config) -> int:
+    """The drive model of the robot its config describes, with no log to fit it to: what its
+    routes drive with where they give none, and an FBLib project has to be told."""
+    from vexsim.calibration.feedforward import characterize
+
+    for option in ("field", "apply", "fit", "out"):
+        if getattr(args, option):
+            print(f"error: --{option} is for a calibration session or a robot log: give one")
+            return EXIT_INVALID
+    try:
+        found = characterize(config)
+    except ValueError as exc:  # (a drive with no left and right sides)
+        print(f"error: {exc}")
+        return EXIT_INVALID
+    print(f"Drive model of the robot as its config has it, with no log: {found.describe()}")
+    print("A route with no drive: section of its own drives with it as it is.")
+    _print_cpp(config, found)
+    print("With a log of the real robot after the config, the model is fitted to that.")
+    return EXIT_OK
+
+
 def _calibrate_session(args: argparse.Namespace, config) -> int:
     import datetime
     from pathlib import Path
 
     from vexsim.app.calsession import write_session_report
-    from vexsim.calibration.feedforward import drive_section
     from vexsim.calibration.fit import UNITS, worker_count
     from vexsim.calibration.report import apply_changes, why_not
     from vexsim.calibration.session import Session
@@ -175,8 +216,8 @@ def _calibrate_session(args: argparse.Namespace, config) -> int:
         verdict = "matches" if held.matches else "DOESN'T match"
         print(f"\nThe held-out run ({held.run}) {verdict} within the sensors' noise.")
     if result.drive is not None:
-        print(f"\nDrive model for vexsim's own motions: {result.drive.describe()}")
-        print(f"For the robot's routes, add to them:\n  {drive_section(result.drive)}")
+        print()
+        _print_drive(config, result.drive, "for vexsim's own motions")
     print(f"\nwrote {report} (and changes.yaml, with the plots)")
     if not writes:
         print("Nothing to write: the logs agree with the robot config as it is.")
@@ -205,6 +246,8 @@ def cmd_calibrate(args: argparse.Namespace) -> int:
     config = _load_config(args.robot)
     if config is None:
         return EXIT_INVALID
+    if args.log is None:
+        return _drive_of_config(args, config)
     if Path(args.log).is_dir():
         return _calibrate_session(args, config)
     try:
@@ -279,8 +322,8 @@ def cmd_calibrate(args: argparse.Namespace) -> int:
 
     drive = fit_log(config, log)  # for vexsim's own motions, on the real robot
     if drive is not None:
-        print(f"\nDrive model for vexsim's own motions (arcs, smooth paths): {drive.describe()}")
-        print(f"For the robot's routes, add to them:\n  {drive_section(drive)}")
+        print()
+        _print_drive(config, drive, "for vexsim's own motions (arcs, smooth paths)")
     if args.out:
         out = Path(args.out)
         out.mkdir(parents=True, exist_ok=True)

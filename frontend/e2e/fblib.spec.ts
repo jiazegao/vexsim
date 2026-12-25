@@ -102,7 +102,7 @@ test("makes a routine in FBLib's auton file, draws and drags its motions, and sa
     await expect(editor.getByTestId("route-start-theta")).toHaveValue("270");
 
     // the field's tools are FBLib's motions, by FBLib's own names
-    await expect(editor.locator("[data-testid^='tool-']")).toHaveText(["Select", "Move to point", "Move boomerang", "Move arc", "Move through", "Turn to point"]);
+    await expect(editor.locator("[data-testid^='tool-']")).toHaveText(["Select", "Move to point", "Move boomerang", "Move arc", "Move through", "Move pure pursuit", "Move planned", "Turn to point", "Swing to point", "Settle at"]);
     await editor.getByTestId("tool-moveToPoint").click();
     const canvas = editor.getByTestId("route-canvas");
     await page.mouse.click(...(await onField(canvas, 24, -40)));
@@ -147,6 +147,129 @@ test("makes a routine in FBLib's auton file, draws and drags its motions, and sa
   }
 });
 
+test("draws, drags and edits FBLib's planned motions, its paths and its swings to a point, and runs them", async ({ page }) => {
+  test.setTimeout(BUILD + 240_000);
+  const original = readFileSync(resolve(FBLIB, AUTONS));
+  try {
+    await page.getByTestId("program").selectOption(".");
+    await page.getByTestId("robot").selectOption("sim/robot.yaml");
+    await page.getByTestId("field-select").selectOption(""); // (walls alone: nothing in the way)
+    await page.getByTestId("new-route").click();
+    const dialog = page.getByTestId("new-route-dialog");
+    await dialog.getByTestId("new-route-name").fill("E2E planned");
+    await dialog.getByTestId("new-route-project").selectOption(".");
+    await dialog.getByTestId("new-route-create").click();
+    const editor = page.locator('[data-testid="route-editor"]:not([hidden])');
+    const steps = editor.locator("[data-testid^='step-'][data-planned]");
+    const canvas = editor.getByTestId("route-canvas");
+    for (const [box, value] of [["x", "-48"], ["y", "-48"], ["theta", "0"]]) await setBox(editor, `route-start-${box}`, value);
+    await expect(editor.getByTestId("route-start-theta")).toHaveValue("0");
+    // its planned motions drive with numbers its ChassisConfig has to give: the robot's, in C++
+    const drive = editor.getByTestId("routine-drive");
+    await drive.locator("summary").click();
+    await expect(drive.getByTestId("routine-drive-cpp")).toHaveText(/^\.maxLateralAccel = [\d.]+f, \.driveModel = \{\.kS = [\d.]+f, \.kV = [\d.]+f, \.kA = [\d.]+f, \.kT = [\d.]+f, \.maxVelocity = [\d.]+f, \.maxAccel = [\d.]+f\},$/);
+
+    // an arc by its radius and degrees, from where the robot is: the other way round, driven backwards
+    const add = async (typed: string, kind: string) => {
+      await editor.getByTestId("add-step").fill(typed);
+      await editor.getByTestId(`add-step-option-${kind}`).click();
+    };
+    await add("planned arc", "movePlannedArc");
+    await expect(steps.nth(0)).toHaveAttribute("data-planned", "-30.00,-30.00,90.00");
+    await setBox(editor, "step-target-1", "-90");
+    await expect(steps.nth(0)).toHaveAttribute("data-planned", "-66.00,-30.00,270.00");
+    await editor.getByTestId("step-option-forwards").selectOption("false");
+    await expect(steps.nth(0)).toHaveAttribute("data-planned", "-30.00,-66.00,270.00");
+    await setBox(editor, "step-target-1", "90");
+    await editor.getByTestId("step-option-forwards").selectOption("");
+    await setBox(editor, "step-option-maxLateralAccel", "30");
+    await expect(steps.nth(0).locator(".step-label")).toHaveText("movePlannedArc 90°, radius 18 in timeout 2100 maxLateralAccel 30");
+    // (it goes on at once, and the next line waits for its turn)
+    await editor.getByTestId("step-async").click();
+    await expect(editor.getByTestId("step-async")).toBeChecked();
+    await add("turned", "wait_until_turned");
+    await expect(steps.nth(1).locator(".step-label")).toHaveText("wait_until_turned 45°");
+    await setBox(editor, "step-wait", "60");
+    await add("until the motion is done", "wait_until_done");
+
+    // a path to where the field's clicked: its points drag, and it ends facing the robot's heading
+    await editor.getByTestId("tool-movePlanned").click();
+    await expect(editor.locator(".route-field .hint")).toHaveText("Click the field to add a path to there (Esc: done)");
+    await page.mouse.click(...(await onField(canvas, 6, -18)));
+    await expect(steps).toHaveCount(4);
+    await editor.getByTestId("tool-select").click();
+    await expect(steps.nth(3).locator(".step-label")).toHaveText(/^movePlanned \(-12, -24\) \(6, -18\)/);
+    // each field of its two structs by its whole name
+    const cut = await editor.locator(".route-step-form .design-label").evaluateAll((all) => all.filter((e) => e.scrollWidth > e.clientWidth).map((e) => e.textContent));
+    expect(cut).toEqual([]);
+    const drawn = await steps.nth(3).getAttribute("data-planned");
+    await editor.getByTestId("step-option-smooth").selectOption("true");
+    await expect(steps.nth(3)).not.toHaveAttribute("data-planned", drawn!); // (rounder, so it ends another way)
+    await setBox(editor, "step-option-endHeading", "0");
+    await expect(steps.nth(3)).toHaveAttribute("data-planned", "6.00,-18.00,0.00");
+    await page.mouse.move(...(await onField(canvas, 6, -18)));
+    await page.mouse.down();
+    await page.mouse.move(...(await onField(canvas, 6, -12)), { steps: 6 });
+    await expect(editor.getByTestId("route-drag-readout")).toHaveText("step 4, point 2: (6, -12)");
+    await page.mouse.up();
+    await expect(steps.nth(3)).toHaveAttribute("data-planned", "6.00,-12.00,0.00");
+    // two points all but in one place are one to FBLib, which the step says
+    await editor.getByLabel("Point 1 x (in)").fill("6.1");
+    await editor.getByLabel("Point 1 x (in)").press("Enter");
+    await editor.getByLabel("Point 1 y (in)").fill("-12.2");
+    await editor.getByLabel("Point 1 y (in)").press("Enter");
+    await expect(editor.getByTestId("step-form-3")).toContainText("0.2 in from point 2 (less than 0.5), so point 2 stands for both");
+    await editor.getByLabel("Point 1 x (in)").fill("-12");
+    await editor.getByLabel("Point 1 x (in)").press("Enter");
+    await editor.getByLabel("Point 1 y (in)").fill("-24");
+    await editor.getByLabel("Point 1 y (in)").press("Enter");
+    await expect(editor.getByTestId("step-form-3")).not.toContainText("stands for both");
+
+    // what it left put right, where it ends, and dragged; then a swing to face a point, at a click
+    await add("settle", "settleAt");
+    await expect(steps).toHaveCount(5);
+    await expect(steps.nth(4)).toHaveAttribute("data-planned", "6.00,-12.00,0.00");
+    await page.mouse.move(...(await onField(canvas, 6, -12)));
+    await page.mouse.down();
+    await page.mouse.move(...(await onField(canvas, 6, -11)), { steps: 4 });
+    await page.mouse.up();
+    await expect(steps.nth(4)).toHaveAttribute("data-planned", "6.00,-11.00,0.00");
+    await editor.getByTestId("tool-swingToPoint").click();
+    await page.mouse.click(...(await onField(canvas, 40, 10)));
+    await expect(steps).toHaveCount(6);
+    await editor.getByTestId("tool-select").click();
+    await editor.getByTestId("step-side").selectOption("right");
+    await expect(steps.nth(5).locator(".step-label")).toHaveText(/^swingToPoint \(40, 10\) right side/);
+    const [x, y, theta] = (await steps.nth(5).getAttribute("data-planned"))!.split(",").map(Number);
+    expect(theta).toBeCloseTo((Math.atan2(40 - x, 10 - y) * 180) / Math.PI, 1); // it faces the point from where it swung to
+
+    // simulated by its name, against FBLib's own dry run of it: each step ends where it was drawn
+    await expect(editor.getByTestId("route-sim")).toContainText("FBLib's own plan (dotted)", { timeout: BUILD });
+    await expect(editor.getByTestId("route-sim")).toContainText("Simulated: done");
+    for (const [k, ends] of [[0, [-30, -30, 90]], [3, [6, -12, 0]], [4, [6, -11, 0]]] as const) {
+      const [px, py, turned] = (await steps.nth(k).getAttribute("data-planned"))!.split(",").map(Number);
+      expect(Math.hypot(px - ends[0], py - ends[1]), `step ${k + 1}`).toBeLessThan(1.05);
+      expect(Math.abs(((turned - ends[2] + 540) % 360) - 180), `step ${k + 1}`).toBeLessThan(3.05);
+    }
+
+    await editor.getByTestId("save-route").click();
+    await expect(editor.getByTestId("route-notice")).toHaveText("Saved.");
+    const text = readFileSync(resolve(FBLIB, AUTONS), "utf-8");
+    const body = text.slice(text.indexOf("void e2ePlanned() {")).split("\n}")[0].split("\n").slice(1);
+    expect(body).toEqual([
+      "    chassis.setPose({-48.0f, -48.0f, vexToStdRad(0.0f)});",
+      "    chassis.movePlannedArc(18.0f, 90.0f, 2100, {.maxLateralAccel = 30.0f}, true);",
+      "    chassis.waitUntilTurned(60.0f);",
+      "    chassis.waitUntilSettled();",
+      expect.stringMatching(/^ {4}chassis\.movePlanned\(\{\{-12\.0f, -24\.0f\}, \{6\.0f, -12\.0f\}\}, \d+, \{\}, \{\.endHeading = 0\.0f, \.smooth = true\}\);$/),
+      expect.stringMatching(/^ {4}chassis\.settleAt\(6\.0f, -11\.0f, \d+\);$/),
+      expect.stringMatching(/^ {4}chassis\.swingToPoint\(40\.0f, 10\.0f, SwingSide::Right, \d+\);$/),
+    ]);
+  } finally {
+    writeFileSync(resolve(FBLIB, AUTONS), original);
+  }
+});
+
 /** What changed from one text to another: the part between what they share at each end. */
 function changedPart(before: string, after: string): string {
   let start = 0;
@@ -181,7 +304,7 @@ test("lists a run's motions as it makes them, offers the program's settings as a
   // Settings: what FBLib says it reads from the run, as a form, each with the code's own value
   await settings.locator("summary").click();
   const form = settings.getByTestId("settings-form");
-  await expect(form.locator("legend")).toHaveText(["Routine", "Lateral PID", "Angular PID", "Exits", "MCL"]);
+  await expect(form.locator("legend")).toHaveText(["Routine", "Lateral PID", "Angular PID", "Exits", "Bends and the drive", "MCL"]);
   const routine = form.locator('select[data-testid="setting-FBLIB_AUTON"]'); // (the selector's routines)
   await expect(routine).toHaveValue(LEFT);
   await expect(routine.locator("option")).toContainText(["as the code has it (nothing)", LEFT, "Right 5 pin AWP"]);

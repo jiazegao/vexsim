@@ -89,7 +89,7 @@ def calibrate(params: dict, report: Report) -> dict:
     ``max_iterations`` and ``workers``."""
     from vexsim.app import results
     from vexsim.app.analyze import robot_config
-    from vexsim.calibration.feedforward import drive_section, fit_log
+    from vexsim.calibration.feedforward import drive_cpp, drive_section, fit_log
     from vexsim.calibration.fit import UNITS, compare, fit, worker_count
     from vexsim.calibration.log import RobotLog
 
@@ -173,7 +173,11 @@ def calibrate(params: dict, report: Report) -> dict:
                 "replays": replays,
                 "drive": None
                 if drive is None
-                else {**dataclasses.asdict(drive), "section": drive_section(drive)},
+                else {
+                    **dataclasses.asdict(drive),
+                    "section": drive_section(drive),
+                    "cpp": drive_cpp(config, drive),
+                },
                 "panels": _panels(config, log, before, after),
                 "files": sorted(p.name for p in folder.iterdir() if p.suffix in (".csv", ".yaml")),
             },

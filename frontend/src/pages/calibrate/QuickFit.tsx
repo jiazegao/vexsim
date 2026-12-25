@@ -13,6 +13,7 @@ import { runFileLabel } from "../../runfiles";
 import { CardImport } from "./CardImport";
 import { DriveToRoute } from "./DriveToRoute";
 import { RunLogPicker } from "../../components/RunLogPicker";
+import { Snippet } from "../../components/Snippet";
 import { WorkersField } from "./WorkersField";
 
 /** The quick fit, from one run (`vexsim calibration-routine` and `vexsim calibrate ROBOT LOG`):
@@ -455,18 +456,10 @@ function CalibrationView(props: {
 }
 
 /** The model of the drive fitted to the log, for vexsim's own motions (its arcs and smooth
- * paths, PLAN.md 13.4): the line a route's drive: section takes, to copy. */
+ * paths, PLAN.md 13.4) and FBLib's planned ones: the line a route's drive: section takes, and
+ * what an FBLib project's ChassisConfig does, to copy. */
 function DriveFit(props: { drive: FittedDrive; routes: WorkspaceItem[]; onWrite: (route: string, values: Record<string, number>) => void }) {
   const { drive } = props;
-  const [copied, setCopied] = useState(false);
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(drive.section);
-      setCopied(true);
-    } catch {
-      setCopied(false); // (no clipboard here: the line can be selected and copied by hand)
-    }
-  };
   return (
     <div className="drive-fit" data-testid="drive-fit">
       <h3>Drive model, for vexsim's arcs and smooth paths</h3>
@@ -479,15 +472,14 @@ function DriveFit(props: { drive: FittedDrive; routes: WorkspaceItem[]; onWrite:
         {drive.turned ? `, and kT ${drive.kT} V more on the outside of a turn` : " (the log doesn't turn the robot, so it says nothing of kT: vexsim's stays)"}; {drive.top_speed} in/s at 12 V. For a route to drive
         the real robot with it, add this line to the route:
       </p>
-      <div className="form-row">
-        <code className="snippet" data-testid="drive-section">
-          {drive.section}
-        </code>
-        <button type="button" className="small" onClick={copy} data-testid="copy-drive">
-          {copied ? "Copied" : "Copy"}
-        </button>
-      </div>
+      <Snippet text={drive.section} testid="drive-section" copyTestid="copy-drive" />
       <DriveToRoute section={drive.section} routes={props.routes} onWrite={props.onWrite} />
+      {drive.cpp && (
+        <>
+          <p className="muted small">For a project on FBLib, whose planned motions drive with it, put this in its ChassisConfig after any stallTimeoutMs, in place of its own{drive.turned ? "" : " (its kT is the one vexsim works out from the robot's config)"}:</p>
+          <Snippet text={drive.cpp} testid="drive-cpp" copyTestid="copy-drive-cpp" />
+        </>
+      )}
     </div>
   );
 }

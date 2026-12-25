@@ -308,14 +308,15 @@ def path_poses(
     points: Sequence[tuple[float, float]],
     end_heading: float | None = None,
     spacing: float = 0.5,
+    smooth: bool = False,
 ) -> list[tuple[float, float, float]]:
-    """The same path (``plan_path``'s, driven forwards) as poses a fixed way apart along it:
-    x, y and the way the path goes there (radians counter-clockwise from +x), about every
-    ``spacing`` inches, the first where it starts and the last where it ends. It is the path
-    FBLib's ``pathThrough`` makes for ``Chassis::moveThrough`` (its tests hold it to these
-    numbers), which is how a route's path there is the one the maker draws. (So it goes through
-    every point, near the last one or not.)"""
-    path = _path(x, y, heading, points, True, end_heading)
+    """The same path (``plan_path``'s, driven forwards; ``smooth``: its C² one) as poses a
+    fixed way apart along it: x, y and the way the path goes there (radians counter-clockwise
+    from +x), about every ``spacing`` inches, the first where it starts and the last where it
+    ends. It is the path FBLib's ``pathThrough`` makes for ``Chassis::moveThrough`` and its
+    other motions along a path (its tests hold it to these numbers), which is how a routine's
+    path is the one the maker draws. With nowhere to go it is the start alone."""
+    path = _path(x, y, heading, merged(x, y, points), True, end_heading, smooth)
     total = path[-1].s
     count = max(1, int(round(total / spacing))) if total > 1e-9 else 0
     poses = []

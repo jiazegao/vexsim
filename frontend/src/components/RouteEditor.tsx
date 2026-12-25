@@ -10,7 +10,7 @@ import { isActive, useJob } from "../jobs";
 import type { ConvertedRoute, FblibApiInfo, NotRouteFunctionInfo, RenamedInSweep, RenamedRun, RouteCheck, RouteDriveInfo, RouteEdit, RouteFile, RouteFunctionInfo, RouteParamInfo, RouteRun, RoutesExport, RouteStepData, RunConfiguration, Sweep, TextSpan, WorkspaceInfo } from "../protocol";
 import type { Dragged, LemPose, Library, Motion, Planned, Point, StepValue } from "../route";
 import { ahead, bearing, copiedSteps, copySteps, describe, dropEdit, enoughMs, infoOf, isOwn, LIBRARY_TITLE, motionInfo, newStep, optionDefault, plan, planAdvice, pointsOf, relativePath, settles, stepValue, tracker, withDrag } from "../route";
-import { callDropEdits, callTargets, drawnAs, drawnRoute, motionOf, motionsOf, motionTitle, newRoutineStep, projectOfFile, routineDropEdit, routineKey, routineStepOptions, routineStepValue, splitKey, withCallDrag } from "../routine";
+import { callDropEdits, callTargets, drawnAs, drawnRoute, motionOf, motionsOf, motionTitle, newRoutineStep, pathAdvice, projectOfFile, routineDropEdit, routineKey, routineStepOptions, routineStepValue, splitKey, withCallDrag } from "../routine";
 import { GAVE_UP, lastWord, planText, runFileName, runJson, runRows, runSummary } from "../routerun";
 import type { Noise, RoutineNames } from "../runform";
 import { NOISE, oldNamesText, runsToRename, sweepsToRename } from "../runform";
@@ -20,6 +20,7 @@ import { stepOptions } from "../stepsearch";
 import { ConvertDialog } from "./ConvertDialog";
 import { ExportDialog, exportedText } from "./ExportDialog";
 import { marksOf, RouteField } from "./RouteField";
+import { Snippet } from "./Snippet";
 import { StepPicker } from "./StepPicker";
 import type { YamlEditorHandle } from "./YamlEditor";
 import { YamlEditor } from "./YamlEditor";
@@ -34,7 +35,7 @@ const TEXTS_KEPT = 200; // texts of a routine's file whose name for it is rememb
 // (a routine's) FBLib's of these shapes
 const FIELD_TOOLS: Record<Library, readonly Motion[]> = {
   lemlib: ["move_to_point", "move_to_pose", "turn_to_point", "swing_to_point", "ramsete"],
-  fblib: ["move_to_point", "move_boomerang", "move_arc", "move_through", "turn_to_point"],
+  fblib: ["move_to_point", "move_boomerang", "move_arc", "move_through", "turn_to_point", "swing_to_point", "settle_at"],
 };
 
 interface Checked {
@@ -325,10 +326,10 @@ export function RouteEditor(props: {
   const marks = useMemo(() => marksOf(planned, shown?.preview ?? null), [planned, shown]);
   const options = useMemo(() => (isRoutine ? routineStepOptions(fblib, functions) : stepOptions(functions, shown?.more_functions ?? [])), [isRoutine, fblib, functions, shown, library]);
   // the field's tools: a routine's are FBLib's motions of these shapes, as its headers name them
-  const fieldTools: readonly { kind: string; title: string }[] = useMemo(() => {
-    if (!isRoutine) return FIELD_TOOLS[library].map((kind) => ({ kind, title: motionInfo(kind, library)?.title ?? kind }));
+  const fieldTools: readonly { kind: string; title: string; path: boolean }[] = useMemo(() => {
+    if (!isRoutine) return FIELD_TOOLS[library].map((kind) => ({ kind, title: motionInfo(kind, library)?.title ?? kind, path: motionInfo(kind, library)?.target === "path" }));
     const motions = motionsOf(fblib);
-    return FIELD_TOOLS.fblib.flatMap((shape) => motions.filter((m) => drawnAs(m) === shape).map((m) => ({ kind: m.name, title: motionTitle(m.name) })));
+    return FIELD_TOOLS.fblib.flatMap((shape) => motions.filter((m) => drawnAs(m) === shape).map((m) => ({ kind: m.name, title: motionTitle(m.name), path: m.shape === "path" })));
   }, [isRoutine, library, fblib]);
 
   useEffect(() => {
@@ -743,9 +744,9 @@ export function RouteEditor(props: {
    * knows where the robot is. (A project with a copy of the motion library that isn't this
    * vexsim's drives as that copy plans: only the check can say.) */
   const stepAdvice = (index: number) =>
-    !drawn || isRoutine || shown?.own_library
+    !route || !drawn || shown?.own_library
       ? []
-      : planAdvice(drawn, planned, index)
+      : (isRoutine ? pathAdvice(route, drawn, planned, index) : planAdvice(drawn, planned, index))
           .map((a) => ({ severity: "warning", location: `steps[${index}].${a.location}`, message: a.message }))
           .filter((a) => !issues.some((issue) => issue.location === a.location));
   /** The simulated run as `vexsim route run --json` prints it: copied, or saved as a file. */
@@ -1002,7 +1003,8 @@ export function RouteEditor(props: {
             run={simulated}
             stale={stale}
             tool={tool}
-            toolTitle={tool ? (fieldTools.find((t) => t.kind === tool)?.title ?? null) : null}
+            toolTitle={fieldTools.find((t) => t.kind === tool)?.title ?? null}
+            toolPath={fieldTools.find((t) => t.kind === tool)?.path ?? false}
             onSelect={setSelected}
             onDrag={(d) => d && setDragged(d)}
             onDrop={dropped}
@@ -1808,7 +1810,8 @@ function CallForm(props: {
 }
 
 /** An FBLib routine's own settings: its name (its registration's), its start (its setPose),
- * and where it's run: the run bar's robot and field. */
+ * and where it's run: the run bar's robot and field, with the drive model that robot's config
+ * makes for the project's code. */
 function RoutineHead(props: {
   check: RouteCheck;
   file: string;
@@ -1872,9 +1875,24 @@ function RoutineHead(props: {
           {`${props.check.robot_path ?? "no robot (pick one in the run bar)"} on ${props.check.field_path ?? "an empty field"}`}
         </span>
       </Row>
+      {props.check.drive_cpp && (
+        <details className="route-drive" data-testid="routine-drive">
+          <summary className="small">Drive model for FBLib's planned motions: vexsim's, from the robot</summary>
+          <p className="muted small">How hard the robot may go round a bend, which each motion that curves slows down for, and how its drive answers voltage, which movePlanned and the motions like it plan with. They go in the project's ChassisConfig after any stallTimeoutMs, in place of its own:</p>
+          <Snippet text={props.check.drive_cpp} testid="routine-drive-cpp" copyTestid="copy-routine-drive" />
+          <p className="muted small">vexsim works them out by driving the robot's config; for the real robot, fit them to its log on the Calibrate page.</p>
+        </details>
+      )}
     </section>
   );
 }
+
+/** A routine's pauses that have a value: how its form shows it. */
+const ROUTINE_PAUSES: Record<string, { label: string; unit: string; box: string }> = {
+  wait: { label: "Wait", unit: "ms", box: "Wait (ms)" },
+  wait_until: { label: "Until", unit: "in", box: "Distance (in)" },
+  wait_until_turned: { label: "Until turned", unit: "°", box: "Turned (degrees, either way)" },
+};
 
 /** A routine's step, opened: each value it's written with in a box of its kind (FBLib's
  * motions' from its headers, with their comments as help), what's code as text, and its
@@ -1902,6 +1920,7 @@ function RoutineStepForm(props: {
     <CodeBox key={key} value={code[key]} label={`${label} (code)`} onCommit={(v) => (v === null ? props.onTakeOut(key) : props.onSet(key, typed(v)))} testid={`step-code-${key}`} />
   );
   const fn = step.kind === "call" ? (props.functions.find((f) => f.name === step.function) ?? props.functions.find((f) => step.function?.endsWith(`::${f.name}`) || f.name.endsWith(`::${step.function}`))) : undefined;
+  const pause = ROUTINE_PAUSES[step.kind];
   const targets = motion ? motion.params.filter((p) => (p.kind === "number" || p.kind === "integer") && motion.params.indexOf(p) < motion.params.findIndex((q) => q.name === "timeout")) : [];
   return (
     <div className="design-item-body route-step-form" data-testid={`step-form-${props.index}`}>
@@ -1978,7 +1997,7 @@ function RoutineStepForm(props: {
           return (
             <Row key={f.key} label={f.name}>
               <span title={help} className="design-pair">
-                <NumberBox value={typeof value === "number" ? value : null} placeholder={f.default_text || "—"} label={help} whole={f.kind === "integer"} onCommit={(v) => (v === null ? props.onTakeOut(f.key) : props.onSet(f.key, v))} testid={`step-option-${f.key}`} />
+                <NumberBox value={typeof value === "number" ? value : null} placeholder={f.default_text.endsWith("quiet_NaN()") ? "—" : f.default_text || "—"} label={help} whole={f.kind === "integer"} onCommit={(v) => (v === null ? props.onTakeOut(f.key) : props.onSet(f.key, v))} testid={`step-option-${f.key}`} />
               </span>
             </Row>
           );
@@ -1990,9 +2009,9 @@ function RoutineStepForm(props: {
           </label>
         </Row>
       )}
-      {(step.kind === "wait" || step.kind === "wait_until") && (
-        <Row label={step.kind === "wait" ? "Wait" : "Until"} unit={step.kind === "wait" ? "ms" : "in"}>
-          {step.kind in code || `target[0]` in code ? codeBox(step.kind, "Value") : <NumberBox value={step.target[0]} label={step.kind === "wait" ? "Wait (ms)" : "Distance (in)"} onCommit={(v) => v !== null && props.onSet(step.kind, v)} testid="step-wait" />}
+      {pause && (
+        <Row label={pause.label} unit={pause.unit}>
+          {step.kind in code || `target[0]` in code ? codeBox(step.kind, "Value") : <NumberBox value={step.target[0]} label={pause.box} onCommit={(v) => v !== null && props.onSet(step.kind, v)} testid="step-wait" />}
         </Row>
       )}
       {step.kind === "call" &&
