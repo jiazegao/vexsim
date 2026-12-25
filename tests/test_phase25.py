@@ -167,6 +167,24 @@ def test_the_middle_wheels_carry_less_the_higher_they_are():
     assert carried == pytest.approx({0.0: 0.33, 0.01: 0.22, 0.02: 0.11, None: 0.0}, abs=0.01)
 
 
+def test_a_robot_fits_the_logs_by_how_near_its_opening_and_its_swings_are():
+    keys = [f"{name}_{ms}" for name in mcl_motion.OFF_BY for ms in (250, 500, 750, 1000)]
+    began = [dict.fromkeys(keys, at) for at in (9.0, 10.0, 12.0)]
+    swung = [
+        {"kind": kind, "outward": outward, "map_left_in": outward * slid}
+        for kind in ("fast", "tight")
+        for outward, slid in ((1, 2.0), (-1, 3.0), (1, 4.0))
+    ]
+    logs = mcl_motion.from_logs(began, swung, "map")
+    assert logs["deg_250"] == 10 and logs["fast"] == pytest.approx((3.0, 1 / math.sqrt(3)))
+    robot = {**dict.fromkeys(keys, 10.0), "fast": 3.0, "tight": 3.0}
+    assert mcl_motion.misfit(robot, logs) == (0, 0)
+    turned = {**robot, **{f"deg_{ms}": 16.0 for ms in (250, 500, 750)}, "deg_1000": 18.0}
+    assert mcl_motion.misfit(turned, logs) == pytest.approx((4 / 3, 0))  # as far off as may be
+    slid = {**robot, "tight": 3.0 + 2 / math.sqrt(3)}
+    assert mcl_motion.misfit(slid, logs) == pytest.approx((0, 4))
+
+
 # --- the sensors by the logs' own rules -------------------------------------------------------
 
 
