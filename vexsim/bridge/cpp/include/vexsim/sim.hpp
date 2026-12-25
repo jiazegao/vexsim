@@ -43,6 +43,7 @@ extern "C" void vexsim_at_stop(void (*run)(void));
 #define VEXSIM_ROUTES 1      // vexsim::run_route()
 #define VEXSIM_SETTINGS 1    // vexsim::setting()
 #define VEXSIM_SENSOR_USE 1  // vexsim::sensor_use()
+#define VEXSIM_PLAN 1        // vexsim::report_plan()
 #define VEXSIM_AT_STOP 1     // vexsim_at_stop(), for vexsim's logger
 
 namespace vexsim {
