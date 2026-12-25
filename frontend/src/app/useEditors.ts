@@ -13,8 +13,8 @@ import { routineKey } from "../tabkey";
 import type { RunForm } from "../runform";
 import type { Workspace } from "./useWorkspace";
 
-export function useEditors(deps: { ws: Workspace; setForm: Dispatch<SetStateAction<RunForm>>; setPage: Dispatch<SetStateAction<string>> }) {
-  const { ws, setForm, setPage } = deps;
+export function useEditors(deps: { ws: Workspace; setForm: Dispatch<SetStateAction<RunForm>>; setPage: Dispatch<SetStateAction<string>>; onOpen: () => void }) {
+  const { ws, setForm, setPage, onOpen } = deps;
   const { info, scan } = ws;
   const [openConfigs, setOpenConfigs] = useState<string[]>([]); // configs (and routes) open in editors
   const [openRoutes, setOpenRoutes] = useState<string[]>([]); // those that are routes, in the autonomous maker
@@ -45,12 +45,14 @@ export function useEditors(deps: { ws: Workspace; setForm: Dispatch<SetStateActi
     if (design) setDesigning((list) => (list.includes(path) ? list : [...list, path]));
     setOpenConfigs((open) => (open.includes(path) ? open : [...open, path]));
     setPage(path);
+    onOpen();
   };
   /** A route, open in the autonomous maker (in a tab, as a config is). */
   const openRoute = (path: string) => {
     setOpenRoutes((open) => (open.includes(path) ? open : [...open, path]));
     setOpenConfigs((open) => (open.includes(path) ? open : [...open, path]));
     setPage(path);
+    onOpen();
   };
   /** An item made in the app, listed now: the workspace list shows it, its group opened if it
    * was folded away. */

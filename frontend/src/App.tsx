@@ -124,7 +124,10 @@ export function App() {
   const settings = useSettings({ ready: !!info, program: form.program, robot: form.robot, field: form.field, rescans: ws.rescans, store });
   const log = useRealLog({ runs, playhead, form, setForm, workspace, configurations, routines: runForm.routines, setProblem, setPage, setCalibration });
   const { realLog, openRealLog } = log;
-  const editors = useEditors({ ws, setForm, setPage });
+  const showEditor = () => {
+    if (narrow) setSidebarOpen(false); // the list it was opened from was over the page
+  };
+  const editors = useEditors({ ws, setForm, setPage, onOpen: showEditor });
   const { openConfig, openRoute, openConfigs, unsaved } = editors;
   // routes with changes not saved, in the maker: an export reads their files as last saved
   const unsavedRoutes = useMemo(() => editors.openRoutes.filter((path) => unsaved[path]), [editors.openRoutes, unsaved]);

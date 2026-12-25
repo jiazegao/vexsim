@@ -41,7 +41,7 @@ def cpu(prefix: str, options: tuple[str, ...]) -> dict[str, str]:
 CONTROLS: dict[str, dict[str, str]] = {
     "validate-config": {
         "robot": "config-state",  # (checked as it's typed, with its errors in the text)
-        "--rules": "Motor rules",
+        "--rules": "rules",  # (the run bar's: the robot held to them, its file as it is)
         "--field": "config-state",
     },
     "mcl-stats": {
@@ -316,16 +316,19 @@ def commands() -> Iterator[tuple[str, argparse.ArgumentParser]]:
     yield "bench compare", compare_parser()  # (it's handed what follows the two words)
 
 
-def options(parser: argparse.ArgumentParser) -> list[str]:
+def options(parser: argparse.ArgumentParser) -> dict[str, argparse.Action]:
     """What a command takes: each option by its long name, each argument by its own. (Those it
     hides are the app's own, for the VS Code panel and its development.)"""
     skip = argparse._HelpAction | argparse._SubParsersAction
     taken = [a for a in parser._actions if not isinstance(a, skip) and a.help != argparse.SUPPRESS]
-    return [a.option_strings[-1] if a.option_strings else a.dest for a in taken]
+    return {a.option_strings[-1] if a.option_strings else a.dest: a for a in taken}
 
 
 def in_browser_tests() -> str:
-    return "\n".join(path.read_text(encoding="utf-8") for path in sorted(E2E.glob("*.ts")))
+    """The browser tests, without their comments and the lines that check something isn't there."""
+    tests = "\n".join(path.read_text(encoding="utf-8") for path in sorted(E2E.glob("*.ts")))
+    tests = re.sub(r"(?ms)^\s*/\*.*?\*/", "", tests)
+    return re.sub(r"(?m)(^|\s)//.*$|^.*toHaveCount\(0\).*$", "", tests)
 
 
 def used(name: str, tests: str) -> bool:
@@ -358,6 +361,20 @@ def test_every_option_of_every_command_has_a_way_in_the_app():
         if name not in asked or (option != "*" and option not in asked[name]):
             problems.append(f"vexsim {name} {option} is listed here, and the command hasn't got it")
     assert problems == []
+
+
+def test_every_word_an_option_takes_is_one_the_page_has():
+    """A new --noise, say: the page's lists are its own."""
+    page = [path for path in (E2E.parent / "src").rglob("*.ts*") if path.name != "protocol.ts"]
+    source = "\n".join(path.read_text(encoding="utf-8") for path in page)
+    words = {
+        (name, option, word)
+        for name, parser in commands()
+        for option, action in options(parser).items()
+        for word in action.choices or ()
+    }
+    assert len(words) > 50
+    assert [said for said in sorted(words) if f'"{said[2]}"' not in source] == []
 
 
 def test_what_the_app_leaves_out_is_said_with_why():
