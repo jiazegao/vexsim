@@ -22,11 +22,11 @@ import { WorkersField } from "./WorkersField";
 export function QuickFit(props: {
   workspace: WorkspaceInfo | null;
   robot: string;
-  onRobot: (path: string) => void;
+  onRobot: (path: string, byDefault?: boolean) => void;
   log: string;
-  onLog: (path: string) => void;
+  onLog: (path: string, byDefault?: boolean) => void;
   project: string;
-  onProject: (path: string) => void;
+  onProject: (path: string, byDefault?: boolean) => void;
   onApply: (robot: string, values: Record<string, number>) => Promise<void>;
   onRescan: () => void;
   runs: RunRecord[]; // the recorded runs, as the app lists them
@@ -42,9 +42,9 @@ export function QuickFit(props: {
   const { onRobot, onLog, onProject } = props;
   useEffect(() => {
     // what's picked by default, marked in the sidebar too
-    if (robot && !props.robot) onRobot(robot);
-    if (log && !props.log) onLog(log);
-    if (project && !props.project) onProject(project);
+    if (robot && !props.robot) onRobot(robot, true);
+    if (log && !props.log) onLog(log, true);
+    if (project && !props.project) onProject(project, true);
   }, [robot, log, project, props.robot, props.log, props.project, onRobot, onLog, onProject]);
 
   const [plan, setPlan] = useState<RoutinePlan | null>(null);

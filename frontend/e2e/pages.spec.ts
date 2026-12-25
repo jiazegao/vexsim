@@ -63,6 +63,28 @@ test("a sweep begun before the folder's sweeps arrive stays as it was begun", as
   await page.unroute("**/api/sweeps");
 });
 
+test("a pick made the instant a page's list shows stays: what the page starts with doesn't take its place", async ({ page }) => {
+  const picks = { "session-robot": ROBOT, "calibrate-project": "examples/pros_projects/minimal_pros4", "bench-scenario": "examples/scenarios/s_curve.yaml" };
+  await page.evaluate((wanted) => {
+    const left = new Map(Object.entries(wanted));
+    new MutationObserver(() => {
+      for (const [id, value] of left) {
+        const list = document.querySelector<HTMLSelectElement>(`select[data-testid="${id}"]`);
+        if (!list || ![...list.options].some((option) => option.value === value)) continue;
+        left.delete(id);
+        list.value = value;
+        list.dispatchEvent(new Event("change", { bubbles: true }));
+      }
+    }).observe(document, { childList: true, subtree: true });
+  }, picks);
+  await page.getByTestId("page-calibrate").click();
+  await expect(page.getByTestId("session-robot")).toHaveValue(picks["session-robot"]);
+  await page.getByTestId("calibrate-tab-quick").click();
+  await expect(page.getByTestId("calibrate-project")).toHaveValue(picks["calibrate-project"]);
+  await page.getByTestId("page-bench").click();
+  await expect(page.getByTestId("bench-scenario")).toHaveValue(picks["bench-scenario"]);
+});
+
 test("keeps the six-bar program's evaluation as a sweep, and runs a sweep to watch one of its trials", async ({ page }) => {
   test.setTimeout(JOB + 60_000);
   await page.getByTestId("page-sweeps").click();

@@ -283,9 +283,11 @@ export function App() {
     setPage("analyze");
   }, []);
 
-  const pickCalibrationRobot = useCallback((robot: string) => setCalibration((c) => ({ ...c, robot })), []);
-  const pickCalibrationLog = useCallback((log: string) => setCalibration((c) => ({ ...c, log })), []);
-  const pickCalibrationProject = useCallback((project: string) => setCalibration((c) => ({ ...c, project })), []);
+  // (byDefault: what the page starts with. It's said just after its list shows, and a pick made in
+  // between stays)
+  const pickCalibrationRobot = useCallback((robot: string, byDefault = false) => setCalibration((c) => ({ ...c, robot: (byDefault && c.robot) || robot })), []);
+  const pickCalibrationLog = useCallback((log: string, byDefault = false) => setCalibration((c) => ({ ...c, log: (byDefault && c.log) || log })), []);
+  const pickCalibrationProject = useCallback((project: string, byDefault = false) => setCalibration((c) => ({ ...c, project: (byDefault && c.project) || project })), []);
   const pickCalibrationSession = useCallback((session: string) => setCalibration((c) => ({ ...c, session })), []);
   const pickCalibrationTab = useCallback((tab: CalibrateTab) => setCalibration((c) => ({ ...c, tab })), []);
 

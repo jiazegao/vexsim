@@ -46,7 +46,7 @@ export function SessionPanel(props: {
   workspace: WorkspaceInfo | null;
   runs: RunRecord[]; // the recorded runs
   robot: string;
-  onRobot: (path: string) => void;
+  onRobot: (path: string, byDefault?: boolean) => void;
   session: string;
   onSession: (path: string) => void;
   onApplySession: (config: string, session: string, fit?: ApplyFit) => void;
@@ -66,7 +66,7 @@ export function SessionPanel(props: {
   const session = props.session || todaysSession();
   const { onRobot, onSession, onRescan } = props;
   useEffect(() => {
-    if (robot && !props.robot) onRobot(robot);
+    if (robot && !props.robot) onRobot(robot, true);
   }, [robot, props.robot, onRobot]);
 
   const [field, setField] = useState("");
