@@ -586,7 +586,8 @@ export function timeoutFor(step: RouteStepData, at: LemPose, track = 12, drive: 
   }
   const distance = infoOf(step)?.target === "arc" ? pathLength(made.path) : Math.hypot(end[0] - at[0], end[1] - at[1]);
   const turn = Math.abs(shortest(end[2] - at[2]));
-  const ms = 600 + 40 * distance + 4 * turn;
+  // (an inch or two to the side is a turn, a drive and a turn back: settling took the six-bar 1.9 s)
+  const ms = (step.kind === "settle_at" ? 2000 : 600) + 40 * distance + 4 * turn;
   return Math.min(5000, Math.max(800, Math.round(ms / 100) * 100));
 }
 

@@ -415,7 +415,8 @@ group("an FBLib routine's steps, as they're drawn", () => {
     expect(newStep("move_distance", [0, 0, 90], undefined, undefined, null, 12, "fblib").target).toEqual([24]);
     expect(newStep("move_arc", [0, 0, 0], undefined, undefined, null, 12, "fblib").target).toEqual([12, 24, -24]);
     expect(newStep("move_boomerang", [0, 0, 0], undefined, undefined, null, 12, "fblib").target).toEqual([0, 24, 0]);
-    expect(newStep("settle_at", [3, 4, 0], undefined, undefined, null, 12, "fblib").target).toEqual([3, 4]); // what the motion before it left
+    const settle = newStep("settle_at", [3, 4, 0], undefined, undefined, null, 12, "fblib");
+    expect([settle.target, settle.timeout]).toEqual([[3, 4], 2000]); // where it is, with time to turn, drive and turn back
     const arc = newStep("arc_from_here", [0, 0, 0], undefined, undefined, null, 12, "fblib");
     expect([arc.target, arc.timeout]).toEqual([[18, 90], 2100]); // by its length (28 in) and its turn
   });
