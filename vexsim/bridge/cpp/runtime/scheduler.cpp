@@ -247,7 +247,7 @@ void begin_slice(Tcb* t) {
 	t->slice = Slice{};
 	t->slice.at = t->ready_us;
 	t->working = true;
-	t->points = 0;
+	t->points = {};
 	if (S().replay) {
 		for (; S().matched < S().tasks.size(); ++S().matched) match(S().tasks[S().matched]);
 		t->charged = 0;
@@ -326,15 +326,24 @@ void spend_rest(Lock& lk) {
 // The calling task makes a PROS call: a measured slice may get a mark, and a replayed one takes the
 // time it had taken by then. The PROS functions that read or drive the robot, tell the time, or
 // have to do with other tasks begin with this.
-void point() {
+//
+// A replay may go another way than its recording: read a sensor once more, say. If that moved every
+// call after it by one, work done before a mutex was taken could come to be done while the task has
+// it, and keep out all that want it. So a mutex's calls are counted for themselves.
+void point(Call kind = Call::other) {
 	Tcb* self = t_current;
 	if (!self || !self->working) return;
-	++self->points;
+	const auto k = static_cast<std::uint32_t>(kind);
+	const std::uint32_t call = ++self->points[k] + k * CALL_KIND;
 	if (S().replay) {
 		if (!self->cost) return;
 		std::uint64_t by = 0;
 		const auto& marks = self->cost->marks;
-		while (self->mark < marks.size() && marks[self->mark].call <= self->points) by = marks[self->mark++].spent;
+		for (auto next = self->mark; next < marks.size(); ++next) {
+			if (marks[next].call / CALL_KIND != k || marks[next].call > call) continue;
+			by = marks[next].spent;
+			self->mark = next + 1;
+		}
 		if (by > self->charged) {
 			Lock lk(S().m);
 			spend(lk, by - self->charged);
@@ -347,7 +356,7 @@ void point() {
 	self->checked = now;
 	const auto spent = spent_ns(self);
 	self->overhead += S().mark_ns;
-	if (spent >= last_mark(self) + MARK_NS) self->marks.push_back({self->points, spent});
+	if (spent >= last_mark(self) + MARK_NS) self->marks.push_back({call, spent});
 }
 
 // What measuring takes, of a task that does nothing else, to leave out of what others do.
@@ -742,7 +751,7 @@ void competition_entry(void* p) {
 }  // namespace
 
 void cpu_init(bool charge) {
-	host_emit("CPU 2");  // which protocol this is: the simulator refuses a program with another
+	host_emit("CPU 3");  // which protocol this is: the simulator refuses a program with another
 	S().replay = charge;
 	S().measure = !charge;
 	if (charge) {  // a replay never looks at a real clock
@@ -1260,7 +1269,7 @@ bool mutex_take(mutex_t mutex, uint32_t timeout) {
 		return false;
 	}
 	Tcb* self = t_current ? t_current : &g_no_task;
-	point();
+	point(Call::take);
 	Lock lk(S().m);
 	if (m->recursive && m->owner == self) {
 		m->count++;
@@ -1281,7 +1290,7 @@ bool mutex_give(mutex_t mutex) {
 		return false;
 	}
 	Tcb* self = t_current ? t_current : &g_no_task;
-	point();
+	point(Call::give);
 	Lock lk(S().m);
 	if (m->owner != self && m->owner != &g_no_task) return false;
 	if (m->recursive && --m->count > 0) return true;

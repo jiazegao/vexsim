@@ -21,7 +21,7 @@ from pathlib import Path
 import numpy as np
 
 KEYS = ("trig", "rays", "branch", "stream64", "stream1024", "mat2", "mat3")
-PROTOCOL = "2"  # the robot host's accounting this reads (cpp/runtime/scheduler.cpp: cpu_init)
+PROTOCOL = "3"  # the robot host's accounting this reads (cpp/runtime/scheduler.cpp: cpu_init)
 FACTOR, BAND = 25.0, (15.0, 35.0)  # assumed: how many times slower than the PC a Brain is
 LOOP = 8  # the most waits a task's loop is looked for with
 ADVICE = (
@@ -172,11 +172,15 @@ def _is_task(task) -> bool:
 
 
 def _is_slice(cost) -> bool:
-    """[total, call, spent, call, spent...]: whole microseconds, the marks in order."""
+    """[total, call, spent, call, spent...]: whole microseconds, the marks in order. A call is the
+    nth of its kind: n, for a mutex taken 1,000,000 + n and for one given 2,000,000 + n."""
     if not isinstance(cost, list) or len(cost) % 2 == 0 or any(type(n) is not int for n in cost):
         return False
     total, calls, spent = cost[0], cost[1::2], cost[2::2]
-    in_order = calls == sorted(set(calls)) and spent == sorted(spent)
+    kinds = [
+        [c for c in calls if c // 1_000_000 == kind] for kind in {c // 1_000_000 for c in calls}
+    ]
+    in_order = all(of == sorted(set(of)) for of in kinds) and spent == sorted(spent)
     return (
         in_order
         and 0 <= total <= 60_000_000

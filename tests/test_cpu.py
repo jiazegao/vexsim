@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.kernel_model import FOREVER, Kernel
+from tests.kernel_model import FOREVER, GIVE, TAKE, Kernel
 from vexsim.bridge import cpu
 from vexsim.bridge.host import HostError, RobotHost
 from vexsim.cli import main
@@ -283,7 +283,7 @@ def random_program(seed):
         for call in range(1, r.randint(1, 8)):
             if r.random() < 0.7:
                 spent += r.choice([0, 500, 1000, r.randint(1, 900), r.randint(1000, 4000)])
-                marks += [call, spent]
+                marks += [call + r.choice([0, 0, TAKE, GIVE]), spent]
         return [spent + r.choice([0, 500, r.randint(1, 3000)]), *marks]
 
     scripts = [
@@ -433,12 +433,23 @@ def test_a_period_can_end_while_a_task_tells_those_that_join_it(host_exe, charge
 def test_a_task_with_a_mutex_runs_at_the_priority_of_the_one_that_waits_for_it(host_exe):
     """Without that, `middle` (8 ms of work) kept `low` from giving `high` its mutex."""
     request = recording(
-        (INIT, [0]), ("low", [[3000, 2, 3000]]), ("middle", [0, [8000, 1, 8000]]), ("high", [0])
+        (INIT, [0]), ("low", [[3000, 1, 3000]]), ("middle", [0, [8000, 1, 8000]]), ("high", [0])
     )
     said, _, _ = run(host_exe, "cpu_inherit", request, until=20)
     at = {" ".join(words[:-1]): int(words[-1]) for _, words in said}
     assert at["high has it"] == 3000  # as soon as low's 3 ms are done
     assert at["middle"] == 11_000 and at["low gave"] == 11_000  # low is itself again
+
+
+def test_a_call_that_wasnt_recorded_puts_no_work_inside_a_mutex(host_exe):
+    """Marks counted every call alike. So one more than was recorded moved the work that comes
+    before a mutex is taken to where the last one is given: the task held that all along."""
+    _, _, profile = run(host_exe, "cpu_more", {"mode": "measure"}, until=20)
+    request = cpu.charge({**profile, "made_from": {}})
+    for env in ({}, {"VEXSIM_TEST_MORE": "1"}):
+        said, _, charged = run(host_exe, "cpu_more", request, until=60, env=env)
+        assert task_of(charged, "works")["max_ms"] > 10  # (what 2 ms here come to)
+        assert len(said) > 15 and max(int(words[1]) for _, words in said) < 5000
 
 
 def test_the_competition_status_changes_when_the_clock_gets_there(host_exe):

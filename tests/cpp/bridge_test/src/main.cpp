@@ -441,6 +441,24 @@ static void cpu_scenarios() {
 			printf("high has it %llu\n", us());
 			mutex.give();
 		}, TASK_PRIORITY_DEFAULT + 1, TASK_STACK_DEPTH_DEFAULT, "high");
+	} else if (is("cpu_more")) {  // work between two short holds of a mutex that another task wants
+		pros::Task works([] {
+			if (std::getenv("VEXSIM_TEST_MORE")) us();  // (one call that wasn't in the recording)
+			mutex.take();
+			mutex.give();
+			busy_for(2);
+			mutex.take();
+			mutex.give();
+		}, "works");
+		pros::Task wants([] {
+			while (true) {
+				const auto from = us();
+				mutex.take();
+				printf("waited %llu\n", us() - from);
+				mutex.give();
+				pros::delay(1);
+			}
+		}, TASK_PRIORITY_DEFAULT + 1, TASK_STACK_DEPTH_DEFAULT, "wants");
 	} else if (is("cpu_status")) {
 		pros::Task watch([] {
 			while (true) {

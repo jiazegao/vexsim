@@ -11,10 +11,12 @@ programs whose tasks each go through a list of PROS calls, `(letter, arguments..
     j task          join                        p task, to       set_priority
     q task          get_state
 
-What they cost is as a recording has it: for each task its slices, `[total_us, call, us, ...]`.
+What they cost is as a recording has it: for each task its slices, `[total_us, call, us, ...]`. A
+call is the nth of its kind: n, TAKE + n for a mutex_take and GIVE + n for a mutex_give.
 """
 
 FOREVER = -1  # TIMEOUT_MAX
+TAKE, GIVE = 1_000_000, 2_000_000
 SWITCH = "switch"
 
 
@@ -83,7 +85,7 @@ class Task:
         self.begin()
 
     def begin(self):
-        self.calls = self.charged = 0
+        self.calls, self.charged = {}, 0
         self.cost = self.slices[min(self.slice, len(self.slices) - 1)] if self.slices else [0]
 
 
@@ -141,11 +143,11 @@ class Kernel:
     # A replay's costs: a call with a mark waits for the work up to there, and one that ends the
     # slice for the rest of it
 
-    def point(self):
+    def point(self, kind=0):
         t = self.current
-        t.calls += 1
+        t.calls[kind] = t.calls.get(kind, kind) + 1
         marks = zip(t.cost[1::2], t.cost[2::2], strict=True)
-        yield from self.spend(max((us for call, us in marks if call <= t.calls), default=0))
+        yield from self.spend(max((us for c, us in marks if kind < c <= t.calls[kind]), default=0))
 
     def rest(self):
         yield from self.spend(self.current.cost[0])
@@ -349,7 +351,7 @@ class Kernel:
         m = self.mutexes[number]
         if m.holder is me and not m.recursive:
             return -1  # (never asked: it would wait for itself)
-        yield from self.point()
+        yield from self.point(TAKE)
         if m.holder is me:
             m.count += 1
             return 1
@@ -380,7 +382,7 @@ class Kernel:
         m = self.mutexes[number]
         if m.holder is not me:
             return -1
-        yield from self.point()
+        yield from self.point(GIVE)
         m.count -= 1
         if not m.count:
             yield from self.give(m)

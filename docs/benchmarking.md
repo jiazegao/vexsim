@@ -64,6 +64,8 @@ It compares the settings seed by seed, as a seed puts all of them through the sa
 - **At the end, no two can be told apart.** From seed to seed the difference between two settings varies by 1.3 to 1.5 in there, so to see one of 0.1 in takes 2,000 seeds or more. Through the run it varies by 0.2, and 50 seeds do. By the 95th percentile of five seeds, 256 came first at the end and 512 last. With 160, 512 comes first.
 - **The budget doesn't choose between them.** All are far under 60%. Where one fails, all do: the limit of 2 ms for the control loop's response holds up to a Brain 19 to 21 times slower than the PC, and for none at 25. That estimate goes by ticks. A little more work, and it's over 3 ms where it was under 2, so costs that read 5% higher can turn the verdict. It's also the worst that can come together: in a replay at 25× the loop's work was done within 0.6 ms 95% of the time. A higher priority for the control task leaves it 0.2 ms at 35×, by the same estimate, whatever MCL costs.
 
+- **All of that is with compute free. On a slow Brain the lead is gone.** With each setting charged its own costs at 35× (40 seeds), 2,048 particles were off by 0.13 ± 0.07 in more through the run than uncharged, and no better than 256 (0.02 ± 0.07 in worse). An update takes 17 ms there, and what it finds is that much older.
+
 **Once a Brain is measured, nothing has to run again.** What the script needs of these runs is kept in [`docs/benchmarks/mcl_particles`](benchmarks/mcl_particles) (`--keep` writes it), and it judges the budget at any factor:
 
 ```sh

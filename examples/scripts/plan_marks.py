@@ -654,11 +654,23 @@ CHECKED: dict[str, list[tuple[str, str]]] = {
             "...and from a session's",
             "test_calibration_program.py::test_cpu_test_logs_seven_kernels_and_identifies_a_simulation",
         ),
+        (
+            "a hint of the factor, by a robot's logs",
+            "test_cpu.py::test_a_robots_log_says_how_much_slower_its_brain_is",
+        ),
     ],
     "20.3": [
         (
             "the front and its choices",
             "test_cpu.py::test_front_includes_near_best_and_budget_choice",
+        ),
+        (
+            "settings compared by seed, and judged at any factor",
+            "test_cpu.py::test_a_particle_sweep_is_judged_once_a_brain_is_measured",
+        ),
+        (
+            "...as measuring with that factor would have it",
+            "test_cpu.py::test_a_profile_can_be_judged_at_another_factor_with_nothing_run_again",
         ),
         ("the sweep of 256 to 2,048 particles", "mcl_particles.py, on its published trials"),
     ],
@@ -668,6 +680,18 @@ CHECKED: dict[str, list[tuple[str, str]]] = {
             "an update takes its cost and lets the others in",
             "test_port_1239e_six_bar_fblib.py"
             "::test_a_charged_mcl_update_takes_its_cost_and_lets_the_others_in",
+        ),
+        (
+            "...and an MCL log says so",
+            "test_fblib.py::test_a_charged_runs_log_has_what_its_updates_took",
+        ),
+        (
+            "tasks run when the kernel would run them",
+            "test_cpu.py::test_a_replay_runs_tasks_as_the_kernel_would",
+        ),
+        (
+            "a call that wasn't recorded puts no work inside a mutex",
+            "test_cpu.py::test_a_call_that_wasnt_recorded_puts_no_work_inside_a_mutex",
         ),
     ],
     "21.1": [
