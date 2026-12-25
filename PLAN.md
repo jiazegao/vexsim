@@ -2148,7 +2148,7 @@ All three still regress by the rules: each on energy, the first two on time, and
 - `autonomous()` of the six-bar port calls `runAuton()` again, so a run's routine is the one picked.
 - CI's first run found one that this machine couldn't. In the wider letters of a Linux browser, "Benchmark scenarios 15" (it was 4) left no room for the group's *New…*, which fell onto the list, under its first item, where a click can't reach it. The heading is a row now, and a long title wraps beside the button. A test spaces the letters out to see it on any system.
 - One browser test in 25 failed here, and CI's second try had hidden it. On the Calibrate page, the answer about the session picked before could come after the one about the session picked now, and stayed on show under its name. A session's, a program folder's and the quick fit's routine's answers are shown only if nothing was asked since, and logs collected into a session picked before don't replace the runs on show.
-- CI's Windows tests ended 3 s under their 25 minutes on a slow runner, and the browser job 6 s under its 30. They have 40 and 45. The physics step takes the time it did before these phases.
+- CI's Windows tests ended 3 s under their 25 minutes on a slow runner, and the browser job 6 s under its 30. They have 40 and 45 (60 each since section 36, whose tests ran past the 40 on a slow runner). The physics step takes the time it did before these phases.
 - Found on the way: on Windows, a LemLib download cut short (the maker cancels a simulation when the route changes again) left git's read-only files behind, and no later build could clear them. They're deleted now.
 
 ## 30. Motion control and comparisons finished
