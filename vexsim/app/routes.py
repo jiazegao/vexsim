@@ -1155,13 +1155,15 @@ def label(step: Step) -> str:
         return f"wait {_text(step.target[0])} ms"
     if step.kind == "wait_until":
         return f"wait_until {_text(step.target[0])}"
+    if step.kind == "wait_until_turned":  # (a routine's: FBLib's waitUntilTurned)
+        return f"wait_until_turned {_text(step.target[0])}°"
     if step.kind == "wait_until_done":
         return "wait_until_done"
     if step.kind == "code":
         return " ".join((step.text or "").split())
     shape = step.motion.shape if step.motion is not None else ""
     if shape == "arc":
-        words = [f"move_arc {_text(step.target[1])}°, radius {_text(step.target[0])} in"]
+        words = [f"{step.kind} {_text(step.target[1])}°, radius {_text(step.target[0])} in"]
     elif shape == "arc_to":
         x, y, radius = (_text(v) for v in step.target)
         words = [f"{step.kind} ({x}, {y}), radius {radius} in"]
@@ -1477,16 +1479,16 @@ def own_account(row: dict) -> str:
 
 def step_target(step: Step):
     """What a step aims for (runtime/motions.py's ``Target``): a motion's point, heading or
-    pose, a path's last point; nothing for a pause, one of the team's functions, an arc of
-    vexsim's or a distance (which are from wherever the robot is)."""
+    pose, a path's last point; nothing for a pause, one of the team's functions, an arc by
+    its radius and degrees or a distance (which are from wherever the robot is)."""
     from vexsim.runtime.motions import Target
 
     target = step.target
     shape = step.motion.shape if step.motion is not None else ""
     if not all(is_number(v) for v in target):
         return Target()  # (written as code: where it aims isn't known until it runs)
-    facing = step.kind in ("turn_to_point", "swing_to_point") or (
-        step.motion is not None and step.motion.turn and shape == "point"
+    facing = step.kind == "turn_to_point" or (
+        step.motion is not None and (step.motion.turn or step.motion.swing) and shape == "point"
     )
     if facing:
         # LemLib: its back to the point, going backwards; FBLib: so far clockwise of it
@@ -1496,7 +1498,10 @@ def step_target(step: Step):
         away = away if is_number(away) else 0.0
         return Target(x=target[0], y=target[1], theta=float(away), facing=True)
     if shape in ("point", "arc_to"):
-        return Target(x=target[0], y=target[1])
+        heading = step.option("heading")  # (FBLib's settleAt can end facing one)
+        return Target(
+            x=target[0], y=target[1], theta=float(heading) if is_number(heading) else None
+        )
     if shape == "pose":
         return Target(x=target[0], y=target[1], theta=target[2])
     if shape == "heading":
@@ -1707,7 +1712,7 @@ def mirror_changes(route: Route, functions, axis: str) -> tuple[list, list[str]]
             continue
         if shape == "arc":  # the other way round
             changes.append(
-                Change("set", f"{where}.move_arc", tidy([step.target[0], -step.target[1]]))
+                Change("set", f"{where}.{step.kind}", tidy([step.target[0], -step.target[1]]))
             )
         elif shape == "path":
             points = [tidy(point(x, y)) for x, y in step.points]
@@ -1736,6 +1741,9 @@ def mirror_changes(route: Route, functions, axis: str) -> tuple[list, list[str]]
             offset = step.option("offset")  # so far clockwise of a point: counter-clockwise
             if is_number(offset) and offset % 360 not in (0, 180):
                 changes.append(Change("set", f"{where}.offset", tidy([(-offset) % 360])[0]))
+            facing = step.option("heading")  # the way FBLib's settleAt ends facing
+            if is_number(facing):
+                changes.append(Change("set", f"{where}.heading", tidy([heading(facing)])[0]))
             if step.side in ("left", "right"):
                 other = "right" if step.side == "left" else "left"
                 changes.append(Change("set", f"{where}.{'side' if cpp else 'locked_side'}", other))

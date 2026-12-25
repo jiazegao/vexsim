@@ -5,8 +5,8 @@ A change addresses a routine's parts as the maker does a route's (app/cppread.py
 ``start``, ``start[0]``; ``steps[3]`` (``insert``, ``move``, ``remove``, ``add`` to
 ``steps``); ``steps[3].moveToPoint`` (its target, or ``[1]`` of it), ``steps[3].timeout``,
 ``steps[3].maxSpeed`` (a params struct's field), ``steps[3].async``, ``steps[3].side``,
-``steps[3].args.inches`` (a call's argument), ``steps[3].wait``, ``steps[3].code`` (the
-statement's text); and ``name``.
+``steps[3].args.inches`` (a call's argument), ``steps[3].wait`` (a pause's value, by its
+step's kind), ``steps[3].code`` (the statement's text); and ``name``.
 
 - Only the text a change is about changes: comments, indentation, line endings (CRLF kept)
   and the rest of the file stay as they were, byte for byte.
@@ -148,7 +148,7 @@ class _Edit:
             return self.motion(statement, key, rest, change)
         if statement.kind == "call":
             return self.call(statement, key, rest, change)
-        if statement.kind in ("wait", "wait_until") and key == statement.kind and not rest:
+        if statement.kind in _VALUED and key == statement.kind and not rest:
             if change.op != "set":
                 raise PatchError(f"a {statement.kind} step's value can only be set")
             piece = statement.call.args[0]
@@ -357,9 +357,10 @@ class _Edit:
             return f"{read.chassis}.waitUntilSettled();"
         if not isinstance(value, dict):
             raise PatchError("a step is a mapping, such as {wait: 100}")
-        kinds = [k for k in value if k in read.api.methods or k in _KINDS]
+        words = [k for k in _KINDS if k != "wait_until_turned" or read.api.wait_turned]
+        kinds = [k for k in value if k in read.api.methods or k in words]
         if len(kinds) != 1:
-            known = ", ".join([*read.api.methods, *_KINDS])
+            known = ", ".join([*read.api.methods, *words])
             raise PatchError(f"a step says what it does, one of: {known}")
         kind = kinds[0]
         if kind == "code":
@@ -368,6 +369,8 @@ class _Edit:
             return f"{self.pause()}({self.number(value['wait'], integer=True)});"
         if kind == "wait_until":
             return f"{read.chassis}.waitUntilDist({self.number(value['wait_until'])});"
+        if kind == "wait_until_turned":
+            return f"{read.chassis}.waitUntilTurned({self.number(value['wait_until_turned'])});"
         if kind == "wait_until_done":
             return f"{read.chassis}.waitUntilSettled();"
         if kind == "call":
@@ -807,7 +810,8 @@ class _Edit:
         return _edits(self.text, edits)
 
 
-_KINDS = ("wait", "wait_until", "wait_until_done", "call", "code")
+_VALUED = ("wait", "wait_until", "wait_until_turned")  # the pauses with a value to change
+_KINDS = (*_VALUED, "wait_until_done", "call", "code")
 
 
 def _style(read: CppRoutine) -> str:
@@ -952,11 +956,7 @@ def _check(project, name: str, text: str, file: str, before: CppRoutine, change:
             raise PatchError("after that change the step isn't there")
         if key == "code":
             return
-        if (
-            key == step.kind
-            and step.kind in ("wait", "wait_until")
-            and _same(step.target[0], change.value)
-        ):
+        if key == step.kind and step.kind in _VALUED and _same(step.target[0], change.value):
             return
         if step.motion is not None:
             if key == step.kind:

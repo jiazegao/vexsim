@@ -13,11 +13,13 @@ params struct appears with no change to vexsim. ``read_api`` reads:
   whose comment says it is deprecated or has no effect is ``hidden``;
 - the enums its motions take (``TurnDirection``, ``SwingSide``);
 - whether it has the pause a path preview skips (``FBLIB::wait``) and the registration a
-  routine's own file can make (``FBLIB_AUTON``), which FBLib has had since December 2026.
+  routine's own file can make (``FBLIB_AUTON``), which FBLib has had since December 2026; a
+  wait for a turn (``waitUntilTurned``); and a model of the drive in its ``ChassisConfig``
+  (``driveModel``, for its planned motions).
 
 What a motion's target is (``Method.shape``) comes from its parameters' names, and whether
-it is a move, a turn or a swing from its own name: that is how the maker draws it. A method
-that fits none of these is drawn from FBLib's own dry run alone.
+it is a move, a turn, a swing or a settling from its own name: that is how the maker draws
+it. A method that fits none of these is drawn from FBLib's own dry run alone.
 """
 
 from __future__ import annotations
@@ -47,6 +49,7 @@ SHAPES = {
     ("thetaDeg",): "heading",
     ("target",): "distance",
     ("x", "y", "radius"): "arc_to",
+    ("radius", "degrees"): "arc",  # from where the robot is, turning it clockwise
     ("points",): "path",  # the points a path goes through
     ("path",): "poses",  # a list of poses to follow
 }
@@ -123,12 +126,9 @@ class Method:
 
     @property
     def motion_kind(self) -> str:
-        """A ``turn``, a ``swing`` or a ``move``, by its name."""
-        if self.name.startswith("turn"):
-            return "turn"
-        if self.name.startswith("swing"):
-            return "swing"
-        return "move"
+        """A ``turn``, a ``swing``, a ``settle`` (it comes to rest on a point close by,
+        whichever way it faces) or a ``move``, by its name."""
+        return next((k for k in ("turn", "swing", "settle") if self.name.startswith(k)), "move")
 
     @property
     def structs(self) -> tuple[Param, ...]:
@@ -163,6 +163,8 @@ class Api:
     enums: dict[str, Enum] = field(default_factory=dict)
     pause: bool = False  # FBLIB::wait(ms): a pause a path preview skips
     registration: bool = False  # FBLIB_AUTON("Name", fn): a routine registers itself
+    wait_turned: bool = False  # Chassis::waitUntilTurned(degrees)
+    drive_model: bool = False  # ChassisConfig has a driveModel, and a maxLateralAccel
     missing: str | None = None  # why there's no API: the project has no FBLib
 
     def struct_of(self, method: str, field_name: str) -> tuple[Param, Field] | None:
@@ -218,6 +220,8 @@ class Api:
             "enums": {e.name: list(e.values) for e in self.enums.values()},
             "pause": self.pause,
             "registration": self.registration,
+            "wait_turned": self.wait_turned,
+            "drive_model": self.drive_model,
         }
 
 
@@ -254,6 +258,12 @@ def _read(project: str, stamps: tuple) -> Api:
     chassis = texts.get(CHASSIS_HEADER, "")
     for method in _methods(chassis, api):
         api.methods[method.name] = method
+    members = [[t.text for t in member] for member in _chassis_members(chassis)]
+    api.wait_turned = any(words[:3] == ["void", "waitUntilTurned", "("] for words in members)
+    config = next((s for s in _structs(chassis, CHASSIS_HEADER, api.enums, "ChassisConfig")), None)
+    api.drive_model = config is not None and all(
+        config.named(name) is not None for name in ("maxLateralAccel", "driveModel")
+    )
     for text in texts.values():
         if re.search(r"^\s*#\s*define\s+FBLIB_AUTON\s*\(", text, re.M):
             api.registration = True
@@ -305,14 +315,15 @@ def _enums(text: str) -> list[Enum]:
     return found
 
 
-def _structs(text: str, rel: str, enums: dict[str, Enum]) -> list[Struct]:
+def _structs(text: str, rel: str, enums: dict[str, Enum], suffix: str = "Params") -> list[Struct]:
+    """The structs of a header whose names end in ``suffix``, with their fields."""
     every = scan(text)
     tokens = _code(every)
     starts = _line_starts(text)
     found = []
     for head, start, end in _blocks(tokens, "struct"):
         names = [t.text for t in head[1:] if t.kind == "id"]
-        if not names or not names[0].endswith("Params"):
+        if not names or not names[0].endswith(suffix):
             continue
         body_from, body_to = tokens[start].end, tokens[end].start
         inside = [t for t in every if body_from <= t.start < body_to]
@@ -496,23 +507,29 @@ def _value(text: str, kind: str) -> Any:
     return None
 
 
-def _methods(text: str, api: Api) -> list[Method]:
-    """``FBLIB::Chassis``'s public methods that return ``MotionResult``."""
+def _chassis_members(text: str) -> list[list[_Token]]:
+    """``FBLIB::Chassis``'s public members' declarations, each its tokens."""
     tokens = _code(scan(text))
     found = []
     for head, start, end in _blocks(tokens, "class"):
         names = [t.text for t in head[1:] if t.kind == "id" and t.text != "final"]
-        if not names or names[0] != "Chassis":
+        if names and names[0] == "Chassis":
+            found += _public_members(tokens[start + 1 : end])
+    return found
+
+
+def _methods(text: str, api: Api) -> list[Method]:
+    """``FBLIB::Chassis``'s public methods that return ``MotionResult``."""
+    found = []
+    for member in _chassis_members(text):
+        words = [t.text for t in member]
+        if len(words) < 4 or words[0] != "MotionResult" or words[2] != "(":
             continue
-        for member in _public_members(tokens[start + 1 : end]):
-            words = [t.text for t in member]
-            if len(words) < 4 or words[0] != "MotionResult" or words[2] != "(":
-                continue
-            close = _matching(member, 2)
-            group = member[2 : close + 1]
-            params = tuple(_param(piece, api, text) for piece in _arguments(group))
-            if any(p.name == "timeout" for p in params):  # (a motion; not lastResult())
-                found.append(Method(words[1], params, member[1].line))
+        close = _matching(member, 2)
+        group = member[2 : close + 1]
+        params = tuple(_param(piece, api, text) for piece in _arguments(group))
+        if any(p.name == "timeout" for p in params):  # (a motion; not lastResult())
+            found.append(Method(words[1], params, member[1].line))
     return found
 
 

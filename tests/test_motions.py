@@ -138,12 +138,9 @@ def test_points_that_all_but_coincide_are_one_point():
     # the last fraction of an inch isn't worth a curve: it's settled, facing the way it was
     (still,) = plan_path(0, 0, 0.7, [(0.2, 0.1)], True, None, 61, Limits())
     assert (still.x, still.y, still.heading, still.v) == (0.2, 0.1, 0.7, 0.0)
-    # (the path FBLib follows is FBLib's own: it goes through every point it's given)
-    assert (
-        len(path_poses(0, 0, 0, [(0.3, 0.0), (24.0, 0.0)]))
-        > 49
-        == len(path_poses(0, 0, 0, [(24.0, 0.0)]))
-    )
+    # and FBLib's paths are these: the same points are one there, but it settles where it starts
+    assert path_poses(0, 0, 0, [(0.3, 0.0), (24.0, 0.0)]) == path_poses(0, 0, 0, [(24.0, 0.0)])
+    assert path_poses(0, 0, 0.7, [(0.2, 0.1)]) == [(0, 0, 0.7)]
 
 
 def test_a_plan_has_one_state_at_its_end():
