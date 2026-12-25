@@ -3,7 +3,7 @@
 
 import type { CpuForm } from "./cpu";
 import { cpuForm, cpuOf, NO_CPU } from "./cpu";
-import type { ProgramSetting, RenamedRun, RunConfiguration, RunSpec, WorkspaceItem } from "./protocol";
+import type { ProgramSetting, RenamedInSweep, RenamedRun, RunConfiguration, RunSpec, Sweep, WorkspaceItem } from "./protocol";
 import { isRunFile } from "./runfiles";
 import { formatStart } from "./startpose";
 
@@ -369,22 +369,50 @@ export function routineRenamed(form: RunForm, project: string, was: RoutineNames
   return routine === form.routine && env === form.env ? form : { ...form, routine, env };
 }
 
-/** The saved runs of `project` that start a routine by a name it had before (`was`, its latest
- * last), each with what to write in place of it. (A project's own path, however it's written.) */
-export function runsToRename(runs: readonly RunConfiguration[], project: string, was: readonly RoutineNames[], now: RoutineNames): RenamedRun[] {
+/** A name a routine had before (`was`, its latest last) as it's now, by the like of it: the one it's
+ * listed by, its function's, or that without its namespaces (a run finds it by any). Null for a
+ * name that isn't one of those, or that it has now. */
+function nameNow(name: string | null | undefined, was: readonly RoutineNames[], now: RoutineNames): string | null {
+  const base = (routine: string) => routine.split("::").at(-1)!;
+  if (!name || [now.name, now.routine, base(now.routine)].includes(name)) return null;
+  const had = [...was].reverse().find((old) => [old.name, old.routine, base(old.routine)].includes(name));
+  if (!had) return null;
+  return name === had.name ? now.name : name === had.routine ? now.routine : base(now.routine);
+}
+
+/** Whether a saved run is of `project`, however its path is written. */
+function runsProject(run: RunConfiguration, project: string): boolean {
   const plain = (path: string) => path.replaceAll("\\", "/").replace(/^\.\//, "").replace(/\/+$/, "") || ".";
-  const base = (name: string) => name.split("::").at(-1)!; // (a run finds a routine by its function's name alone too)
-  const renamed = (name: string | null | undefined): string | null => {
-    if (!name || [now.name, now.routine, base(now.routine)].includes(name)) return null;
-    const had = [...was].reverse().find((old) => [old.name, old.routine, base(old.routine)].includes(name));
-    if (!had) return null;
-    return name === had.name ? now.name : name === had.routine ? now.routine : base(now.routine);
-  };
+  return !!run.program && plain(run.program) === plain(project);
+}
+
+/** The saved runs of `project` that start a routine by a name it had before, each with what to
+ * write in place of it. */
+export function runsToRename(runs: readonly RunConfiguration[], project: string, was: readonly RoutineNames[], now: RoutineNames): RenamedRun[] {
   return runs.flatMap((run) => {
-    if (!run.program || plain(run.program) !== plain(project)) return [];
-    const [routine, auton] = [renamed(run.routine), renamed(run.env?.FBLIB_AUTON)];
+    if (!runsProject(run, project)) return [];
+    const [routine, auton] = [nameNow(run.routine, was, now), nameNow(run.env?.FBLIB_AUTON, was, now)];
     return routine || auton ? [{ name: run.name, routine, auton }] : [];
   });
+}
+
+/** The saved sweeps of `project`'s runs alone that vary FBLIB_AUTON over a name a routine of its
+ * had before, each with what to write in place of it. */
+export function sweepsToRename(sweeps: readonly Sweep[], runs: readonly RunConfiguration[], project: string, was: readonly RoutineNames[], now: RoutineNames): RenamedInSweep[] {
+  return sweeps.flatMap((sweep) => {
+    const its = runs.filter((run) => sweep.runs.includes(run.name));
+    if (!its.length || !its.every((run) => runsProject(run, project))) return [];
+    const values = (sweep.vary?.FBLIB_AUTON ?? []).flatMap((value) => [[value, nameNow(value, was, now)]].filter((pair): pair is [string, string] => pair[1] !== null));
+    return values.length ? [{ name: sweep.name, values: Object.fromEntries(values) }] : [];
+  });
+}
+
+/** What the maker says of the saved runs and sweeps that have a renamed routine's old name. */
+export function oldNamesText(runs: readonly { name: string }[], sweeps: readonly { name: string }[]): string {
+  const count = (list: readonly unknown[], what: string) => (list.length === 0 ? [] : [list.length === 1 ? `a saved ${what}` : `${list.length} saved ${what}s`]);
+  const which = [...count(runs, "run"), ...count(sweeps, "sweep")].join(" and ");
+  const names = [runs, sweeps].filter((list) => list.length).map((list) => list.map(({ name }) => name).join(", ")).join("; ");
+  return `${which[0].toUpperCase()}${which.slice(1)} still ${runs.length + sweeps.length === 1 ? "has" : "have"} its old name: ${names}.`;
 }
 
 /** A program's settings under their headings, in the order it said them (those with no

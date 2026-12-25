@@ -42,6 +42,7 @@ import math
 import os
 import shutil
 import time
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any
@@ -50,7 +51,7 @@ import numpy as np
 import yaml
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, ValidationError
 
-from vexsim.app.launch import Inline, dump_yaml, read_configurations
+from vexsim.app.launch import Inline, change_in_place, dump_yaml, read_configurations
 from vexsim.app.runspec import Cpu, RunSpec
 from vexsim.config.yaml_io import parse_yaml
 from vexsim.runtime.motions import AUTONOMOUS_S, LOST_IN, TOUCHING_IN
@@ -121,9 +122,13 @@ def read_sweeps(root: Path) -> list[Sweep]:
     if not path.is_file():
         return []
     try:
-        data = parse_yaml(path.read_text(encoding="utf-8"))
+        return _parsed(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
         raise SweepError(f"{SWEEPS_FILE}: {exc}") from None
+
+
+def _parsed(text: str) -> list[Sweep]:
+    data = parse_yaml(text)
     if data is None:
         return []
     if not isinstance(data, dict) or not isinstance(data.get("sweeps", []), list):
@@ -142,6 +147,27 @@ def read_sweeps(root: Path) -> list[Sweep]:
             ) from None
     _check_names(sweeps)
     return sweeps
+
+
+def change_routines(root: Path, changes: Sequence[tuple[str, Mapping[str, str]]]) -> None:
+    """Some sweeps' values of FBLIB_AUTON (each sweep by its name, each value by what it is)
+    changed where they're written, as ``launch.change_configurations`` changes saved runs."""
+    from vexsim.app.configs import PatchError
+    from vexsim.app.yamledit import Change
+
+    kept = {sweep.name: (i, sweep) for i, sweep in enumerate(read_sweeps(root))}
+    edits = []
+    for name, words in changes:
+        if name not in kept:
+            raise SweepError(f"{SWEEPS_FILE} has no sweep named {name!r}")
+        at, sweep = kept[name]
+        for i, value in enumerate(sweep.vary.get("FBLIB_AUTON", [])):
+            if value in words:
+                edits.append(Change("set", f"sweeps[{at}].vary.FBLIB_AUTON[{i}]", words[value]))
+    try:
+        change_in_place(Path(root) / SWEEPS_FILE, edits, _parsed)
+    except (PatchError, yaml.YAMLError) as exc:
+        raise SweepError(f"{SWEEPS_FILE}: {exc}") from None
 
 
 def write_sweeps(root: Path, sweeps: list[Sweep]) -> Path:

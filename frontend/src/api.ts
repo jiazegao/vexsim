@@ -65,6 +65,7 @@ import type {
   RoutesExport,
   RoutinePlan,
   RunConfiguration,
+  RenamedInSweep,
   RenamedRun,
   RunConfigurations,
   RunDetails,
@@ -279,6 +280,8 @@ export const api = {
   compareBench: (compare: BenchCompareRequest) => request<BenchComparison[]>("/api/bench/compare", post(compare)),
   sweeps: () => request<SweepsFile>("/api/sweeps"),
   saveSweeps: (sweeps: Sweep[]) => request<SweepsFile>("/api/sweeps", { method: "PUT", body: JSON.stringify({ sweeps }) }),
+  /** The same into the saved sweeps that vary FBLIB_AUTON over the old one (`renameInRuns`). */
+  renameInSweeps: (sweeps: RenamedInSweep[]) => request<SweepsFile>("/api/sweeps", { method: "PATCH", body: JSON.stringify({ sweeps }) }),
   calibrationSetup: (robot: string) => orProblem<CalibrationSetup>(`/api/calibrate/parameters?robot=${encodeURIComponent(robot)}`, { method: "GET" }),
   routine: (robot: string, project: string, write = false) => orProblem<RoutinePlan>("/api/calibrate/routine", post({ robot, project, write })),
   setOverrides: (text: string, values: Record<string, number>) => request<ConfigPatched>("/api/config/overrides", post({ text, values })),

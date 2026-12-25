@@ -5,7 +5,7 @@
 import type { Dispatch, SetStateAction } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api";
-import type { AppInfo, RenamedRun, RunConfiguration, WorkspaceInfo } from "../protocol";
+import type { AppInfo, RenamedInSweep, RenamedRun, RunConfiguration, Sweep, WorkspaceInfo } from "../protocol";
 import type { RunForm } from "../runform";
 import { loadForm, reconcile } from "../runform";
 
@@ -80,18 +80,33 @@ export function useWorkspace(setForm: Dispatch<SetStateAction<RunForm>>) {
     }
   };
 
-  /** A renamed routine's new name into the saved runs that have the old one (`runsToRename`);
-   * why it couldn't be written, or null. */
-  const renameInRuns = async (runs: RenamedRun[]): Promise<string | null> => {
+  // the folder's sweeps, for the maker to say which have a renamed routine's old name: read when
+  // one is saved, and kept as the Sweeps page saves them; `sweepsWritten` counts what's written
+  // to them from the maker, for that page to read them again
+  const [sweeps, setSweeps] = useState<Sweep[]>([]);
+  const [sweepsWritten, setSweepsWritten] = useState(0);
+  const readSweeps = () => {
+    api
+      .sweeps()
+      .then((found) => setSweeps(found.sweeps))
+      .catch(() => {});
+  };
+  /** A renamed routine's new name into the saved runs and sweeps that have the old one
+   * (`runsToRename`, `sweepsToRename`); why it couldn't be written, or null. */
+  const renameInSaved = async (runs: RenamedRun[], varied: RenamedInSweep[]): Promise<string | null> => {
     try {
-      setConfigurations((await api.renameInRuns(runs)).configurations);
+      if (runs.length) setConfigurations((await api.renameInRuns(runs)).configurations);
+      if (varied.length) {
+        setSweeps((await api.renameInSweeps(varied)).sweeps);
+        setSweepsWritten((count) => count + 1);
+      }
       return null;
     } catch (error) {
       return (error as Error).message;
     }
   };
 
-  return { info, setInfo, workspace, scanning, rescans, configurations, configFile, configError, scan, saveConfigurations, renameInRuns };
+  return { info, setInfo, workspace, scanning, rescans, configurations, configFile, configError, scan, saveConfigurations, sweeps, setSweeps, sweepsWritten, readSweeps, renameInSaved };
 }
 
 export type Workspace = ReturnType<typeof useWorkspace>;

@@ -625,9 +625,13 @@ export function App() {
                   onKeepOpen={() => editors.setClosing(null)}
                   onDirty={editors.markUnsaved}
                   onRenamed={editors.renameRoute}
-                  onRoutineSaved={runForm.routineSaved}
+                  onRoutineSaved={(file, was, now) => {
+                    runForm.routineSaved(file, was, now);
+                    ws.readSweeps();
+                  }}
                   savedRuns={configurations}
-                  onRenameInRuns={ws.renameInRuns}
+                  savedSweeps={ws.sweeps}
+                  onRenameInSaved={ws.renameInSaved}
                   onSaved={() => info && scan(info, false)}
                   onWatch={watchRoute}
                   onOpen={editors.routeCreated}
@@ -655,7 +659,7 @@ export function App() {
           <>
             {visited.includes("sweeps") && (
               <div className="pagebox" hidden={page !== "sweeps"}>
-                <SweepsPage workspace={workspace} configurations={configurations} onWatch={runs.watchTrial} runs={runs.runs} />
+                <SweepsPage workspace={workspace} configurations={configurations} written={ws.sweepsWritten} onSaved={ws.setSweeps} onWatch={runs.watchTrial} runs={runs.runs} />
               </div>
             )}
             {visited.includes("bench") && (

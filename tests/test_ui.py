@@ -176,6 +176,55 @@ def test_a_renamed_routines_name_is_written_where_saved_runs_have_the_old(tmp_pa
         change_configurations(tmp_path, [("b", {"env.FBLIB_AUTON": "y"})])
 
 
+SWEEPS = """\
+# what we compare before a match
+version: 1
+sweeps:
+  - name: Both sides  # each night
+    runs: [Block]
+    vary:
+      FBLIB_AUTON: [Right side, Left side]  # as the selector lists them
+      KP: [8, "9"]
+  - {name: By line, runs: [Block], vary: {FBLIB_AUTON: ['Right side']}, seeds: 2}
+  - name: In lines
+    runs: [Block]
+    vary:
+      FBLIB_AUTON:
+        # the far one
+        - Right side
+        - "Skills"
+"""
+
+
+@pytest.mark.parametrize("ends", ["\n", "\r\n"])
+def test_a_renamed_routines_name_is_written_into_sweeps_and_by_the_page(tmp_path, ends):
+    """As into the saved runs: only the words that change, the file's comments, order and line
+    endings kept."""
+    from tests.test_runfiles import serving
+    from vexsim.app.sweeps import SweepError, change_routines, read_sweeps
+
+    path = tmp_path / ".vexsim" / "sweeps.yaml"
+    path.parent.mkdir()
+    path.write_bytes(SWEEPS.replace("\n", ends).encode())
+    names = ["Both sides", "By line", "In lines"]
+    asked = [{"name": name, "values": {"Right side": "Right far, 5 pin"}} for name in names]
+    with serving(tmp_path) as client:
+        answer = client.patch("/api/sweeps", json={"sweeps": asked})
+        assert answer.status_code == 200, answer.text
+        gone = client.patch("/api/sweeps", json={"sweeps": [{"name": "Gone", "values": {}}]})
+        assert gone.status_code == 409 and "'Gone'" in gone.json()["detail"]
+    written = SWEEPS.replace("['Right side']", "['Right far, 5 pin']")
+    written = written.replace("Right side", '"Right far, 5 pin"')
+    assert path.read_bytes().decode() == written.replace("\n", ends)
+    kept = [sweep.vary["FBLIB_AUTON"] for sweep in read_sweeps(tmp_path)]
+    new = "Right far, 5 pin"
+    assert kept == [[new, "Left side"], [new], [new, "Skills"]]
+    assert [sweep["vary"]["FBLIB_AUTON"] for sweep in answer.json()["sweeps"]] == kept
+    with pytest.raises(SweepError, match="has no sweep named 'Gone'"):
+        change_routines(tmp_path, [("By line", {new: "x"}), ("Gone", {new: "x"})])
+    assert path.read_bytes().decode() == written.replace("\n", ends)
+
+
 def test_the_page_writes_a_renamed_routines_name_into_saved_runs(tmp_path):
     from tests.test_runfiles import serving
 

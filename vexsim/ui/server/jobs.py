@@ -15,10 +15,17 @@ from vexsim.app.benchmarks import ScenarioProblem, describe_scenario, replay_wor
 from vexsim.app.jsonsafe import dumps
 from vexsim.app.launch import LaunchFileError
 from vexsim.app.runspec import RunError
-from vexsim.app.sweeps import SWEEPS_FILE, SweepError, read_sweeps, write_sweeps
+from vexsim.app.sweeps import (
+    SWEEPS_FILE,
+    SweepError,
+    change_routines,
+    read_sweeps,
+    write_sweeps,
+)
 from vexsim.config.robot import Rules
 from vexsim.ui.protocol import (
     JobInfo,
+    RenameInSweeps,
     ResultAbout,
     ResultReplayRequest,
     ResultUpdate,
@@ -190,6 +197,17 @@ def add_jobs(app: FastAPI, server: UIServer) -> None:
             write_sweeps(root, request.sweeps)
         except SweepError as exc:
             return JSONResponse({"detail": str(exc)}, status_code=422)
+        except OSError as exc:
+            return JSONResponse({"detail": f"can't save {SWEEPS_FILE}: {exc}"}, status_code=500)
+        return SweepsFile(file=SWEEPS_FILE, sweeps=read_sweeps(root))
+
+    @app.patch("/api/sweeps", responses={409: {}})
+    def rename_in_sweeps(request: RenameInSweeps):
+        root = server.workspace.root
+        try:
+            change_routines(root, [(sweep.name, sweep.values) for sweep in request.sweeps])
+        except SweepError as exc:
+            return JSONResponse({"detail": str(exc)}, status_code=409)
         except OSError as exc:
             return JSONResponse({"detail": f"can't save {SWEEPS_FILE}: {exc}"}, status_code=500)
         return SweepsFile(file=SWEEPS_FILE, sweeps=read_sweeps(root))

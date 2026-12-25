@@ -2147,6 +2147,17 @@ export interface SaveSweeps {
   sweeps: Sweep[];
 }
 
+/** A saved sweep that varies FBLIB_AUTON over a name a routine no longer has: each such value, and what to write there. */
+export interface RenamedInSweep {
+  name: string;
+  values: Record<string, string>;
+}
+
+/** A renamed routine's new name into the saved sweeps that have the old one (`PATCH /api/sweeps`), as `RenameInRuns` has it for the saved runs. */
+export interface RenameInSweeps {
+  sweeps: RenamedInSweep[];
+}
+
 export interface SweepVariation {
   label: string;
   env: Record<string, string>;

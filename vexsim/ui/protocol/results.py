@@ -555,6 +555,21 @@ class SaveSweeps(_Message):
     sweeps: list[Sweep]
 
 
+class RenamedInSweep(_Message):
+    """A saved sweep that varies FBLIB_AUTON over a name a routine no longer has: each such value,
+    and what to write there."""
+
+    name: str  # the sweep's
+    values: dict[str, str]
+
+
+class RenameInSweeps(_Message):
+    """A renamed routine's new name into the saved sweeps that have the old one (``PATCH
+    /api/sweeps``), as ``RenameInRuns`` has it for the saved runs."""
+
+    sweeps: list[RenamedInSweep]
+
+
 class SweepVariation(_Message):
     label: str
     env: dict[str, str]

@@ -720,7 +720,7 @@ test("a routine renamed in the maker keeps its place in the run bar: by its new 
   }
 });
 
-test("a rename, saved, says which saved runs have the old name, and writes the new one there when asked", async ({ page }) => {
+test("a rename, saved, says which saved runs and sweeps have the old name, and writes the new one there when asked", async ({ page }) => {
   const project = "examples/pros_projects/e2e_routine_picked"; // made, then deleted
   for (const [file, content] of Object.entries(STAND_IN)) {
     mkdirSync(resolve(WORKSPACE, project, file, ".."), { recursive: true });
@@ -738,9 +738,20 @@ test("a rename, saved, says which saved runs have the old name, and writes the n
   - {name: 'E2E: another', robot: examples/robots/lemlib_example.yaml, program: examples/pros_projects/minimal_pros4, env: {FBLIB_AUTON: Right side}}
 `;
   writeFileSync(saved, before + mine);
+  const swept = resolve(WORKSPACE, ".vexsim", "sweeps.yaml");
+  const sweepsBefore = readFileSync(swept, "utf-8");
+  const sweeps = `
+  - name: 'E2E: sides'
+    runs: ['E2E: right']
+    vary:
+      FBLIB_AUTON: [Right side, Left side]  # ours, each night
+  - {name: 'E2E: theirs', runs: ['E2E: another'], vary: {FBLIB_AUTON: [Right side]}}
+`;
+  writeFileSync(swept, sweepsBefore + sweeps);
   const item = `${project}/src/robot/autons.cpp#routine=Right side`;
   const editor = page.locator('[data-testid="route-editor"]:not([hidden])');
-  const [ask, notice] = [editor.getByTestId("old-name-runs"), editor.getByTestId("route-notice")];
+  const [ask, notice] = [editor.getByTestId("old-name-saved"), editor.getByTestId("route-notice")];
+  const values = page.getByTestId("vary-values");
   const rename = async (name: string) => {
     await editor.getByTestId("route-name").fill(name);
     await editor.getByTestId("route-name").press("Enter");
@@ -751,28 +762,37 @@ test("a rename, saved, says which saved runs have the old name, and writes the n
   try {
     await page.reload();
     await expect(page.getByTestId(`item-${item}`)).toHaveCount(1, { timeout: 15_000 });
+    await page.getByTestId("page-sweeps").click(); // (open already, with the file as it was)
+    await page.getByTestId("sweep-pick").selectOption("E2E: sides");
+    await expect(values).toHaveValue("Right side, Left side");
     await page.getByTestId(`menu-${item}`).click();
     await page.getByTestId(`edit-${item}`).click();
     await expect(editor.getByTestId("route-name")).toHaveValue("Right side");
     await rename("Right far");
-    await expect(ask).toContainText("2 saved runs still have its old name: E2E: right, E2E: by function.");
-    expect(readFileSync(saved, "utf-8")).toBe(before + mine); // the team's file: nothing's written unasked
+    await expect(ask).toContainText("2 saved runs and a saved sweep still have its old name: E2E: right, E2E: by function; E2E: sides.");
+    expect([readFileSync(saved, "utf-8"), readFileSync(swept, "utf-8")]).toEqual([before + mine, sweepsBefore + sweeps]); // the team's files: nothing's written unasked
     await ask.getByRole("button", { name: "Change them to Right far" }).click();
-    await expect(notice).toHaveText("Wrote Right far into .vexsim/launch.yaml, in E2E: right, E2E: by function.");
+    await expect(notice).toHaveText("Wrote Right far into .vexsim/launch.yaml, in E2E: right, E2E: by function, and into .vexsim/sweeps.yaml, in E2E: sides.");
     await expect(notice).toBeFocused(); // (the button has gone: the keyboard hasn't)
     await expect(ask).toHaveCount(0);
     const written = mine.replace("{FBLIB_AUTON: Right side}  #", "{FBLIB_AUTON: Right far}  #").replace("robot::rightSide", "robot::rightFar");
     expect(readFileSync(saved, "utf-8")).toBe(before + written);
+    expect(readFileSync(swept, "utf-8")).toBe(sweepsBefore + sweeps.replace("[Right side, Left side]", "[Right far, Left side]"));
+    // the Sweeps page has it too, so a save there doesn't put the old one back
+    await page.getByTestId("page-sweeps").click();
+    await expect(values).toHaveValue("Right far, Left side");
+    await page.getByTestId(`page-${project}/src/robot/autons.cpp#routine=Right far`).click();
 
     // renamed again, and let be: the run bar has them as the file does
     await rename("Right further");
-    await expect(ask).toContainText("2 saved runs still have its old name");
+    await expect(ask).toContainText("2 saved runs and a saved sweep still have its old name");
     await page.getByTestId("page-simulate").click();
     await page.getByTestId("config").selectOption("E2E: right");
     await page.locator("details.more:not(.settings) summary").click();
     await expect(page.getByTestId("env")).toHaveValue("FBLIB_AUTON=Right far");
   } finally {
     writeFileSync(saved, before);
+    writeFileSync(swept, sweepsBefore);
     rmSync(resolve(WORKSPACE, project), { recursive: true, force: true });
   }
 });

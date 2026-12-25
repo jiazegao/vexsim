@@ -7,13 +7,13 @@ import { api } from "../api";
 import { spanRange } from "../configdoc";
 import { saveFile } from "../host";
 import { isActive, useJob } from "../jobs";
-import type { ConvertedRoute, FblibApiInfo, NotRouteFunctionInfo, RenamedRun, RouteCheck, RouteDriveInfo, RouteEdit, RouteFile, RouteFunctionInfo, RouteParamInfo, RouteRun, RoutesExport, RouteStepData, RunConfiguration, TextSpan, WorkspaceInfo } from "../protocol";
+import type { ConvertedRoute, FblibApiInfo, NotRouteFunctionInfo, RenamedInSweep, RenamedRun, RouteCheck, RouteDriveInfo, RouteEdit, RouteFile, RouteFunctionInfo, RouteParamInfo, RouteRun, RoutesExport, RouteStepData, RunConfiguration, Sweep, TextSpan, WorkspaceInfo } from "../protocol";
 import type { Dragged, LemPose, Library, Motion, Planned, Point, StepValue } from "../route";
 import { ahead, bearing, copiedSteps, copySteps, describe, dropEdit, enoughMs, infoOf, isOwn, LIBRARY_TITLE, motionInfo, newStep, optionDefault, plan, planAdvice, pointsOf, relativePath, settles, stepValue, tracker, withDrag } from "../route";
 import { callDropEdits, callTargets, drawnAs, drawnRoute, motionOf, motionsOf, motionTitle, newRoutineStep, projectOfFile, routineDropEdit, routineKey, routineStepOptions, routineStepValue, splitKey, withCallDrag } from "../routine";
 import { GAVE_UP, lastWord, planText, runFileName, runJson, runRows, runSummary } from "../routerun";
 import type { Noise, RoutineNames } from "../runform";
-import { NOISE, runsToRename } from "../runform";
+import { NOISE, oldNamesText, runsToRename, sweepsToRename } from "../runform";
 import { useScrollFocus } from "../scrollfocus";
 import type { StepOption } from "../stepsearch";
 import { stepOptions } from "../stepsearch";
@@ -70,7 +70,8 @@ export function RouteEditor(props: {
   onRenamed?: (from: string, to: string) => void; // an FBLib routine renamed here: its tab's key before and after
   onRoutineSaved?: (file: string, was: RoutineNames, now: RoutineNames) => void; // and saved: its names in the file before and after
   savedRuns: readonly RunConfiguration[]; // the folder's, some of which may start it by an old name
-  onRenameInRuns: (runs: RenamedRun[]) => Promise<string | null>; // the new one written into those; why it can't be, or null
+  savedSweeps: readonly Sweep[]; // and its sweeps, which may vary FBLIB_AUTON over one
+  onRenameInSaved: (runs: RenamedRun[], sweeps: RenamedInSweep[]) => Promise<string | null>; // the new one written into those; why it can't be, or null
   onSaved: (path: string) => void;
   onWatch: (path: string) => void; // run it on the Simulate page
   onOpen: (path: string) => void; // a route made from this one (a mirrored copy)
@@ -588,18 +589,22 @@ export function RouteEditor(props: {
       setSaving(false);
     }
   };
-  // the saved runs that start it by a name it had: the team's file, so it's changed only when asked
-  const { savedRuns } = props;
+  // the saved runs and sweeps that have a name it had: the team's files, changed only when asked
+  const { savedRuns, savedSweeps } = props;
   const oldNamed = useMemo(() => {
+    if (!renames) return { runs: [], sweeps: [], count: 0 };
     const projects = props.workspace?.items.filter((i) => i.kind === "project").map((i) => i.path) ?? [];
-    return renames ? runsToRename(savedRuns, projectOfFile(filePath, projects), renames.was, renames.now) : [];
-  }, [renames, savedRuns, filePath, props.workspace]);
-  const renameInRuns = async () => {
+    const project = projectOfFile(filePath, projects);
+    const [runs, sweeps] = [runsToRename(savedRuns, project, renames.was, renames.now), sweepsToRename(savedSweeps, savedRuns, project, renames.was, renames.now)];
+    return { runs, sweeps, count: runs.length + sweeps.length };
+  }, [renames, savedRuns, savedSweeps, filePath, props.workspace]);
+  const renameInSaved = async () => {
     setRenaming(true);
-    const names = oldNamed.map((run) => run.name).join(", ");
-    const why = await props.onRenameInRuns(oldNamed);
+    const { runs, sweeps } = oldNamed;
+    const into = (file: string, list: readonly { name: string }[]) => (list.length ? [`into .vexsim/${file}, in ${list.map(({ name }) => name).join(", ")}`] : []);
+    const why = await props.onRenameInSaved(runs, sweeps);
     setRenaming(false);
-    setNotice(why ? { bad: true, text: why } : { bad: false, text: `Wrote ${renames?.now.name} into .vexsim/launch.yaml, in ${names}.` });
+    setNotice(why ? { bad: true, text: why } : { bad: false, text: `Wrote ${renames?.now.name} ${[...into("launch.yaml", runs), ...into("sweeps.yaml", sweeps)].join(", and ")}.` });
     requestAnimationFrame(() => noticeRef.current?.focus()); // (the button has gone: the keyboard hasn't)
   };
   const reloadFromDisk = async () => {
@@ -829,11 +834,11 @@ export function RouteEditor(props: {
           {notice.text}
         </div>
       )}
-      {renames && oldNamed.length > 0 && (
-        <div className="editor-ask" role="status" data-testid="old-name-runs">
-          {oldNamed.length === 1 ? "A saved run still has" : `${oldNamed.length} saved runs still have`} its old name: {oldNamed.map((run) => run.name).join(", ")}.
-          <button type="button" className="small" onClick={renameInRuns} disabled={renaming} title="Write its new name into .vexsim/launch.yaml, where they have the old one: the rest of the file, its comments among it, stays as it is" data-testid="rename-in-runs">
-            Change {oldNamed.length === 1 ? "it" : "them"} to {renames.now.name}
+      {renames && oldNamed.count > 0 && (
+        <div className="editor-ask" role="status" data-testid="old-name-saved">
+          {oldNamesText(oldNamed.runs, oldNamed.sweeps)}
+          <button type="button" className="small" onClick={renameInSaved} disabled={renaming} title="Write its new name into .vexsim/launch.yaml and .vexsim/sweeps.yaml, where they have the old one: the rest of each file, its comments among it, stays as it is" data-testid="rename-in-saved">
+            Change {oldNamed.count === 1 ? "it" : "them"} to {renames.now.name}
           </button>
         </div>
       )}

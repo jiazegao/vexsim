@@ -48,6 +48,8 @@ interface Shown {
 export function SweepsPage(props: {
   workspace: WorkspaceInfo | null;
   configurations: RunConfiguration[];
+  written: number; // goes up when the maker has written into the file (a renamed routine's name)
+  onSaved: (sweeps: Sweep[]) => void; // the file's sweeps, as saved here
   onWatch: (trial: SweepTrial, name: string) => Promise<void>;
   runs: RunRecord[]; // the recorded runs: a log one's code wrote to its card replays too
 }) {
@@ -135,6 +137,24 @@ export function SweepsPage(props: {
     return { sweep, runs: sweep.runs, variations, trials, step, about, summary, ranking, files, cpu };
   }, [liveTrials, liveSweep, liveRuns, liveVariations, opened]);
 
+  // written into from the maker (a renamed routine's name): read again, or a save here would put
+  // the old name back; the one on show too, unless it's being changed
+  const { written } = props;
+  const shownHere = useRef({ written, picked, dirty });
+  shownHere.current = { ...shownHere.current, picked, dirty };
+  useEffect(() => {
+    if (shownHere.current.written === written) return;
+    shownHere.current.written = written;
+    api
+      .sweeps()
+      .then((found) => {
+        setFile(found);
+        const { picked, dirty } = shownHere.current;
+        if (picked !== NEW && !dirty) choose(picked, found.sweeps);
+      })
+      .catch(() => {});
+  }, [written, choose]);
+
   const save = async () => {
     if (!draft) return;
     const others = sweeps.filter((s) => s.name !== picked && s.name !== draft.name);
@@ -147,6 +167,7 @@ export function SweepsPage(props: {
     try {
       const result = await api.saveSweeps(next);
       setFile(result);
+      props.onSaved(result.sweeps);
       setPicked(draft.name);
       setForm(sweepToForm(result.sweeps.find((s) => s.name === draft.name) ?? draft));
       setMessage({ text: `Saved in ${result.file}.`, bad: false });
@@ -158,6 +179,7 @@ export function SweepsPage(props: {
     try {
       const result = await api.saveSweeps(sweeps.filter((s) => s.name !== picked));
       setFile(result);
+      props.onSaved(result.sweeps);
       choose(result.sweeps[0]?.name ?? NEW, result.sweeps);
       setMessage({ text: `Deleted from ${result.file}.`, bad: false });
     } catch (error) {

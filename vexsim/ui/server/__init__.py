@@ -19,8 +19,8 @@ app from ``static/`` and an API under ``/api``:
   benchmarks run at a terminal that the folder holds, and ``POST /api/bench/replay``
   (``BenchReplayRequest``): a worst case of one on the field; ``POST /api/bench/compare``
   (``BenchCompareRequest``): two benchmarks compared, as ``vexsim bench compare`` does
-- ``GET``/``PUT /api/configurations`` and ``/api/sweeps``: the saved runs and sweeps; ``PATCH
-  /api/configurations``: a renamed routine's new name into the saved runs that have the old one
+- ``GET``/``PUT /api/configurations`` and ``/api/sweeps``: the saved runs and sweeps; ``PATCH``
+  to either: a renamed routine's new name into those that have the old one
 - ``GET``/``PUT /api/config``, ``POST /api/config/{check,patch,overrides}``: the editors
 - ``GET /api/guide[/doc?id=|/file?path=]``: vexsim's own documents, for the Guide page;
   ``POST /api/programs/starter``: a first program, written into the folder

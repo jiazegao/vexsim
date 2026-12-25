@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import type { ProgramSetting, RunConfiguration, WorkspaceItem } from "../src/protocol";
+import type { ProgramSetting, RunConfiguration, Sweep, WorkspaceItem } from "../src/protocol";
 import { NO_CPU } from "../src/cpu";
-import { cpuAsked, emptyForm, envValue, flagWord, following as followingFrom, formToRun, formToSpec, logsToFollow, reconcile, routineRenamed, runLength, runsToRename, sameRun, settingGroups, settingsGiven, specToForm, withCpu, withEnv, withProgram } from "../src/runform";
+import { cpuAsked, emptyForm, envValue, flagWord, following as followingFrom, formToRun, formToSpec, logsToFollow, oldNamesText, reconcile, routineRenamed, runLength, runsToRename, sameRun, settingGroups, settingsGiven, specToForm, sweepsToRename, withCpu, withEnv, withProgram } from "../src/runform";
 
 function item(kind: WorkspaceItem["kind"], path: string, problem = ""): WorkspaceItem {
   return { kind, path, name: path, detail: "", problem };
@@ -276,6 +276,30 @@ describe("a renamed routine's saved runs", () => {
       { name: "by both", routine: "Right far", auton: "Right far" },
     ]);
     expect(runsToRename(runs, "pros/bot", [], NOW)).toEqual([]);
+  });
+
+  it("go with the sweeps of its project's runs alone that vary FBLIB_AUTON over a name it had", () => {
+    const runs = [run("Block", {}), run("Skills", { program: "./pros/bot" }), run("Theirs", { program: "pros/other" }), run("Tour", { program: "tour.py" })];
+    const sweep = (name: string, its: string[], values: string[]): Sweep => ({ name, runs: its, vary: { FBLIB_AUTON: values, KP: ["8"] } });
+    const sweeps = [
+      sweep("both", ["Block", "Skills"], ["Right side", "Left side", "robot::rightSide"]),
+      sweep("another project's", ["Theirs"], ["Right side"]),
+      sweep("a project's each", ["Block", "Theirs"], ["Right side"]),
+      sweep("not a project's", ["Tour"], ["Right side"]),
+      sweep("runs that aren't there", ["Gone"], ["Right side"]),
+      sweep("one that isn't there", ["Block", "Gone"], ["Right side"]),
+      sweep("other routines", ["Block"], ["Left side", "Right far"]),
+      { name: "something else", runs: ["Block"], vary: { KP: ["Right side"] } },
+      { name: "nothing", runs: ["Block"] },
+    ];
+    expect(sweepsToRename(sweeps, runs, "pros/bot", [OLD], NOW)).toEqual([
+      { name: "both", values: { "Right side": "Right far", "robot::rightSide": "robot::rightFar" } },
+      { name: "one that isn't there", values: { "Right side": "Right far" } },
+    ]);
+    const named = (...names: string[]) => names.map((name) => ({ name }));
+    expect(oldNamesText(named("A"), [])).toBe("A saved run still has its old name: A.");
+    expect(oldNamesText([], named("S", "T"))).toBe("2 saved sweeps still have its old name: S, T.");
+    expect(oldNamesText(named("A", "B"), named("S"))).toBe("2 saved runs and a saved sweep still have its old name: A, B; S.");
   });
 
   it("are told by every name it has had, but the one it has", () => {
