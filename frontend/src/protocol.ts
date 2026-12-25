@@ -2106,6 +2106,7 @@ export interface CpuTask {
   brain_p95_ms: number;
   brain_pct: number;
   work_ms?: number | null;
+  alive_s?: number[] | null;
   response_ms?: number | null;
   response_low_ms?: number | null;
   response_high_ms?: number | null;

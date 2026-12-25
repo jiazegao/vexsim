@@ -599,6 +599,7 @@ class CpuTask(_Message):
     brain_p95_ms: float
     brain_pct: float
     work_ms: float | None = None  # what it does each time round its loop (p95, on the Brain)
+    alive_s: list[float] | None = None  # from when to when it was there
     response_ms: float | None = None
     response_low_ms: float | None = None  # at the ends of the profile's band
     response_high_ms: float | None = None

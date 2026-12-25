@@ -903,6 +903,67 @@ def profiled(used, name="motion control", *, response=1.0, brain=1.0, band=(25, 
                 tasks=[dict(name=name, period_ms=10, **times)])  # fmt: skip
 
 
+def test_a_profile_can_be_judged_at_another_factor_with_nothing_run_again():
+    """Once a Brain is measured, what a sweep recorded is enough. It's what measuring with that
+    factor would have said, the tasks that came and went included."""
+    said = ["K trig 2.0", "T 1 8 0 motion", *(f"{10000 * k} {10000 * k} 30123 3 2:15001"
+            for k in range(40)), "T 2 8 0 MCL"]  # fmt: skip
+    said += [f"{25000 * k} {25000 * k} {200000 + 7001 * (k % 5)} 9" for k in range(16)]
+    said += ["T 3 9 0 early", *(f"{5000 * k} {5000 * k} 40000 1" for k in range(9))]
+
+    def measured(**request):
+        return cpu.summarize(said, 0.4, {"mode": "measure", **request})
+
+    assert cpu.at_factor(measured(), 25, (15, 35)) == measured()
+    again, straight = cpu.at_factor(measured(), 40), measured(factor=40)
+    assert again["band"] == straight["band"] == [40, 40]
+    assert again["total_pct"] == pytest.approx(straight["total_pct"])
+    for one, other in zip(again["tasks"], straight["tasks"], strict=True):
+        assert one.pop("alive_s") == other.pop("alive_s") and one == pytest.approx(other)
+    motion, mcl, early = again["tasks"]  # (MCL waits for both, and `early` for neither)
+    assert mcl["response_ms"] > mcl["work_ms"] + motion["work_ms"] + early["work_ms"] - 0.01
+    assert early["response_ms"] == pytest.approx(1.6)
+    CpuProfile.model_validate({**again, "tasks": []})
+
+
+def test_a_robots_log_says_how_much_slower_its_brain_is(monkeypatch, capsys):
+    """examples/scripts/brain_factor.py: 30 times, though a third of its updates had other tasks'
+    turns in them, and it used fewer sensors than the replay did."""
+    from types import SimpleNamespace
+
+    import numpy as np
+
+    from examples.scripts import brain_factor
+
+    r = random.Random(1)
+
+    def ms(used, resampled):
+        return (0.05 + 0.035 * used + 0.02 * resampled) * r.uniform(0.9, 1.1)
+
+    def updates(count, sensors, robot=False):
+        for _ in range(count):
+            did = r.choice(sensors), float(r.random() < 0.3)
+            took = 30 * ms(*did) + (r.random() < 0.33) if robot else math.nan
+            stats = {"resampled": did[1], "compute_ms": took}
+            readings = [(0,) * 7 + (0 if k < did[0] else 2,) for k in range(6)]
+            yield SimpleNamespace(readings=readings, stat=stats.get)
+
+    logs = {
+        "robot": SimpleNamespace(updates=[*updates(600, [1, 2, 2, 3], robot=True)]),
+        "silent": SimpleNamespace(updates=[*updates(9, [2])]),
+    }
+    monkeypatch.setattr(brain_factor.MclLog, "read", lambda path: logs[path.stem])
+    did = brain_factor.work(SimpleNamespace(updates=[*updates(600, [2, 3, 4])]))
+    here = did, np.array([ms(used, resampled) for _, used, resampled in did])
+    monkeypatch.setattr(brain_factor, "replay", lambda path, localize: here)
+    assert brain_factor.main(["robot.1239e", "silent.1239e"]) == 0
+    said = capsys.readouterr().out.splitlines()
+    assert said[0] == "silent.1239e doesn't say how long its updates took"
+    low, middle, high = (float(n) for n in said[2].split()[-3:])
+    assert 25 < low < middle < high < 40 and middle == pytest.approx(31, abs=1.5)
+    assert said[3].startswith(f"A Brain is about {middle:.0f} times slower than this PC")
+
+
 def test_front_includes_near_best_and_budget_choice(tmp_path):
     trials = []
     for setting, cost, error in [("a", 20, 1.08), ("b", 35, 1.04), ("c", 65, 1), ("d", 45, 1.1)]:

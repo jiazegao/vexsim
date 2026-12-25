@@ -190,17 +190,7 @@ def charge(table, factor=None):
     recorded, (low, high) = table["factor"], table["band"]
     costs = table["costs"]
     if factor is not None and factor != recorded:
-        by = factor / recorded
-        costs = [
-            {
-                **task,
-                "slices": [
-                    [n if k % 2 else round(n * by) for k, n in enumerate(cost)]
-                    for cost in task["slices"]
-                ],
-            }
-            for task in costs
-        ]
+        costs = _scaled(costs, factor / recorded)
     # A task that goes on after its last recorded slice costs what that did each time (the
     # scheduler's find_cost). It may be an odd one, so its median one comes after it
     costs = [
@@ -217,6 +207,20 @@ def charge(table, factor=None):
         "made_from": table["made_from"],
         "file": table.get("file", "the cost table"),
     }
+
+
+def _scaled(costs, by):
+    """Recorded costs ``by`` times as long: the times of their slices and marks."""
+    return [
+        {
+            **task,
+            "slices": [
+                [n if k % 2 else round(n * by) for k, n in enumerate(cost)]
+                for cost in task["slices"]
+            ],
+        }
+        for task in costs
+    ]
 
 
 @lru_cache(maxsize=64)
@@ -314,9 +318,9 @@ def response(task, others, times=1.0):
 
 def responses(tasks, band=(1.0, 1.0)):
     """Each periodic task's response, reading age and whether it overruns its period, from what
-    the tasks alive with it (their ``alive``) ask for at the worst moment of its life; and with
+    the tasks alive with it (their ``alive_s``) ask for at the worst moment of its life; and with
     costs at the ends of ``band``."""
-    lives = [(*t.get("alive", (0, 0)), t) for t in tasks if t["period_ms"]]
+    lives = [(*t.get("alive_s", (0, 0)), t) for t in tasks if t["period_ms"]]
     # The most of them are alive as one begins. (One that begins as another ends comes after it)
     together = {
         at: [t for began, ended, t in lives if began <= at < ended or at == began]
@@ -341,6 +345,50 @@ def responses(tasks, band=(1.0, 1.0)):
             reading_age_ms=None if found is None else task["period_ms"] + found,
             overrun=found is None or found > task["period_ms"],
         )
+
+
+def _on_brain(task, times, band):
+    """A task's times on a Brain ``times`` slower than the clock they were taken by, and at the
+    ends of ``band``."""
+    mean = task["mean_ms"] * times
+    return {
+        "brain_mean_ms": mean,
+        "brain_low_ms": mean * band[0],
+        "brain_high_ms": mean * band[1],
+        "brain_p95_ms": task["p95_ms"] * times,
+        "brain_pct": task["utilization_pct"] * times,
+    }
+
+
+def _total(tasks, band):
+    total = sum(t["brain_pct"] for t in tasks)
+    return {
+        "total_pct": total,
+        "total_low_pct": total * band[0],
+        "total_high_pct": total * band[1],
+    }
+
+
+def at_factor(profile, factor, band=None):
+    """A measured profile with a Brain taken to be ``factor`` times slower than the PC (and at
+    ``band``'s ends the least and the most): what ``--cpu-factor`` would have given, from what it
+    has of the PC's times. Nothing runs again."""
+    low, high = band or (factor, factor)
+    by, band = factor / profile["factor"], (low / factor, high / factor)
+    tasks = [
+        {**task, **_on_brain(task, factor, band), "work_ms": task["work_ms"] * by}
+        for task in profile["tasks"]
+    ]
+    responses(tasks, band)
+    costs = {"costs": _scaled(profile["costs"], by)} if "costs" in profile else {}
+    return {
+        **profile,
+        "factor": factor,
+        "band": [low, high],
+        "tasks": tasks,
+        **_total(tasks, band),
+        **costs,
+    }
 
 
 def loop(starts):
@@ -429,8 +477,6 @@ def summarize(lines, duration_s, request, made_from=None):
         gaps = np.diff(starts) / 1000
         periods = np.subtract(starts[waits:], starts[:-waits]) / 1000
         period = statistics.median(periods.tolist()) if len(periods) >= 2 else None
-        mean = statistics.mean(times)
-        util = sum(times) / (max(duration_s, 1e-6) * 10)
         if not replay:
             costs.append(
                 {
@@ -450,26 +496,20 @@ def summarize(lines, duration_s, request, made_from=None):
             period_ms=period,
             period_p95_ms=p95(periods if len(periods) >= 2 else gaps) if len(gaps) else None,
             calls_per_s=sum(calls for *_, calls in slices) / max(duration_s, 1e-6),
-            mean_ms=mean,
+            mean_ms=statistics.mean(times),
             p95_ms=p95(times),
             max_ms=max(times),
-            utilization_pct=util,
-            brain_mean_ms=mean * unit,
-            brain_low_ms=mean * unit * band[0],
-            brain_high_ms=mean * unit * band[1],
-            brain_p95_ms=p95(times) * unit,
-            brain_pct=util * unit,
+            utilization_pct=sum(times) / (max(duration_s, 1e-6) * 10),
             # what it does each time round its loop, which the others have to wait for
             work_ms=p95(summed(work, waits)) * unit,
+            alive_s=[slices[0][0] / 1e6, slices[-1][1] / 1e6],  # from when to when it was there
         )
-        rows.append((row, (slices[0][0], slices[-1][1]), p95(summed(done, waits))))
-    for row, alive, _ in rows:
-        row["alive"] = alive
-    tasks = [row for row, _, _ in rows]
+        row.update(_on_brain(row, unit, band))
+        rows.append((row, p95(summed(done, waits))))
+    tasks = [row for row, _ in rows]
     if not replay:
         responses(tasks, band)
-    for row, _, took in rows:
-        del row["alive"]
+    for row, took in rows:
         if replay and row["period_ms"]:  # what the processor took, not an estimate
             row.update(
                 response_ms=took,
@@ -478,7 +518,6 @@ def summarize(lines, duration_s, request, made_from=None):
                 reading_age_ms=row["period_ms"] + took,
                 overrun=took > row["period_ms"],
             )
-    total = sum(t["brain_pct"] for t in tasks)
     return dict(
         mode=request["mode"],
         source=source,
@@ -488,9 +527,7 @@ def summarize(lines, duration_s, request, made_from=None):
         host_kernels_us=host,
         duration_s=duration_s,
         tasks=tasks,
-        total_pct=total,
-        total_low_pct=total * band[0],
-        total_high_pct=total * band[1],
+        **_total(tasks, band),
         **({"made_from": made_from} if made_from else {}),
         **(
             {"changed": differences(request["made_from"], made_from)}
@@ -776,7 +813,7 @@ def write_trials(folder, trials, *, asked=(), seeds=None, budget=60, epsilon=0.1
                     run=trial["run"],
                     setting=trial["setting"],
                     seed=trial["seed"],
-                    **{"cpu_" + k: v for k, v in t.items()},
+                    **{"cpu_" + k: v for k, v in t.items() if k != "alive_s"},
                 )
             )
     with (Path(folder) / "cpu_trials.csv").open("w", newline="", encoding="utf-8") as stream:
