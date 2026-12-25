@@ -250,12 +250,15 @@ export function merged(x: number, y: number, points: readonly (readonly [number,
   return q.slice(1);
 }
 
-/** The same path (driven forwards) as the points it goes through, about a quarter inch
- * apart, each with the way the path goes there (radians counter-clockwise from +x): what a
- * path that's followed as it's drawn is, whatever speed it's driven at (the curve FBLib's
- * pathThrough makes for moveThrough, so it goes through every point, near the last one or not). */
-export function pathPoints(x: number, y: number, heading: number, points: readonly (readonly [number, number])[], endHeading: number | null): { x: number; y: number; heading: number; s: number }[] {
-  return pathSamples(x, y, heading, points, true, endHeading).map(({ x, y, heading, s }) => ({ x, y, heading, s }));
+/** A path that's followed as it's drawn, whatever speed it's driven at: the curve FBLib's
+ * curveThrough() makes for its motions along a path (Path.cpp; tests/test_fblib.py holds this to
+ * its numbers). It sets off from (x, y) the way `travel` points (radians counter-clockwise from
+ * +x) and ends the way `endTravel` does, or (null) its last stretch: the way it goes, a place
+ * about every quarter inch, not the way a robot that backs along it faces. `smooth`: its C² one.
+ * `merge`: false for an FBLib from before points that nearly coincide were one (`merged`), whose
+ * path goes through each. */
+export function pathPoints(x: number, y: number, travel: number, points: readonly (readonly [number, number])[], endTravel: number | null, smooth = false, merge = true): { x: number; y: number; heading: number; s: number; curvature: number }[] {
+  return pathSamples(x, y, travel, merge ? merged(x, y, points) : points, true, endTravel, smooth);
 }
 
 /** The path's samples, about STEP inches apart (see `planPath`). */

@@ -3,6 +3,7 @@ import { api } from "../../api";
 import { isSerialPort, workersOf } from "../../calibration";
 import { FileLink } from "../../components/FileLink";
 import { JobStatus, ProblemBox } from "../../components/JobPanel";
+import { Snippet } from "../../components/Snippet";
 import type { Step } from "../../components/Steps";
 import { Steps } from "../../components/Steps";
 import { isActive, latest, useJob } from "../../jobs";
@@ -815,7 +816,6 @@ function ReportView(props: {
   onDriveToRoute: (route: string, values: Record<string, number>) => void;
 }) {
   const { report } = props;
-  const [copied, setCopied] = useState(false);
   const held = report.held_out;
   const image = (file: string) => api.imageUrl(`${props.session}/report/${file}`, `${report.fitted}-${props.version}`);
   return (
@@ -876,24 +876,14 @@ function ReportView(props: {
         <div className="drive-fit">
           <h3>Drive model, for routes made in vexsim's autonomous maker</h3>
           <p className="muted small">{report.drive}. For a route to drive the real robot with it, add this line to the route:</p>
-          <div className="form-row">
-            <code className="snippet">{report.drive_section}</code>
-            <button
-              type="button"
-              className="small"
-              onClick={async () => {
-                try {
-                  await navigator.clipboard.writeText(report.drive_section ?? "");
-                  setCopied(true);
-                } catch {
-                  setCopied(false);
-                }
-              }}
-            >
-              {copied ? "Copied" : "Copy"}
-            </button>
-          </div>
+          <Snippet text={report.drive_section} testid="session-drive-section" copyTestid="session-copy-drive" />
           <DriveToRoute section={report.drive_section} routes={props.routes} onWrite={props.onDriveToRoute} />
+          {report.drive_cpp && (
+            <>
+              <p className="muted small">For a project on FBLib, whose planned motions drive with it, add this to its ChassisConfig, after any stallTimeoutMs:</p>
+              <Snippet text={report.drive_cpp} testid="session-drive-cpp" copyTestid="session-copy-drive-cpp" />
+            </>
+          )}
         </div>
       )}
       {report.steps.map((step, n) => (

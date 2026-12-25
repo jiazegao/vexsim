@@ -15,8 +15,8 @@ export type Point = readonly [number, number];
 export const MOTIONS = ["move_to_point", "move_to_pose", "turn_to_heading", "turn_to_point", "swing_to_heading", "swing_to_point", "move_arc", "ramsete"] as const;
 /** The shapes an FBLib routine's motions are drawn as (routine.ts's `drawnStep`), by what
  * their targets are and whether they move, turn or swing. */
-export const FBLIB_MOTIONS = ["move_to_point", "move_distance", "turn_to_heading", "turn_to_point", "swing_to_heading", "move_arc", "move_boomerang", "move_through"] as const;
-export const PAUSES = ["wait", "wait_until", "wait_until_done"] as const;
+export const FBLIB_MOTIONS = ["move_to_point", "settle_at", "move_distance", "turn_to_heading", "turn_to_point", "swing_to_heading", "swing_to_point", "move_arc", "arc_from_here", "move_boomerang", "move_through"] as const;
+export const PAUSES = ["wait", "wait_until", "wait_until_turned", "wait_until_done"] as const;
 export type Library = "lemlib" | "fblib";
 export type Motion = (typeof MOTIONS)[number] | (typeof FBLIB_MOTIONS)[number];
 
@@ -49,14 +49,17 @@ export const MOTION_INFO: Record<(typeof MOTIONS)[number], Omit<MotionInfo, "cal
 // with, which drawnStep writes in)
 const FBLIB_MOTION_INFO: Record<(typeof FBLIB_MOTIONS)[number], Omit<MotionInfo, "call">> = {
   move_to_point: { target: "point", options: [], title: "Move to a point" },
+  settle_at: { target: "point", options: [], title: "Settle on a point" },
   move_distance: { target: "distance", options: [], title: "Move a distance" },
   turn_to_heading: { target: "heading", options: [], title: "Turn to a heading" },
   turn_to_point: { target: "point", options: [], title: "Turn to face a point" },
   swing_to_heading: { target: "heading", options: [], swing: true, title: "Swing to a heading" },
+  swing_to_point: { target: "point", options: [], swing: true, title: "Swing to face a point" },
   move_arc: { target: "arc_to", options: [], title: "Arc to a point" },
+  arc_from_here: { target: "arc", options: [], title: "Arc" },
   move_boomerang: { target: "pose", options: [], title: "Boomerang to a pose" },
   // a smooth path through points, which FBLib makes from where the robot is when the motion
-  // starts, and follows with RAMSETE
+  // starts, and follows with RAMSETE, pure pursuit or a plan
   move_through: { target: "path", options: [], title: "Path through points" },
 };
 
@@ -175,6 +178,32 @@ function arc(from: Point, center: Point, clockwise: number): Point[] {
   return Array.from({ length: count + 1 }, (_, i) => rotateAbout(from, center, (clockwise * i) / count));
 }
 
+/** An arc of `radius` inches from `at`, turning the robot `clockwise` degrees as it goes (the
+ * other way round for a negative angle), ahead of it or behind: about a center to the right of
+ * the way it goes (or the left). */
+function arcFrom(at: LemPose, radius: number, clockwise: number, forwards = true): Omit<Planned, "ran"> {
+  const here: Point = [at[0], at[1]];
+  const [rx, ry] = rightOf(at[2] + (forwards ? 0 : 180));
+  const side = clockwise >= 0 ? 1 : -1;
+  const center: Point = [at[0] + side * rx * radius, at[1] + side * ry * radius];
+  const end = rotateAbout(here, center, clockwise);
+  return { pose: [end[0], end[1], wrap360(at[2] + clockwise)], path: arc(here, center, clockwise), known: true };
+}
+
+/** A swing from `at` about its locked `side`, half of `track` inches from the middle, the way
+ * `direction` says, to the heading `to` gives for where it stands. (Facing a point, that's
+ * the heading from where the swing ends: a few rounds settle it.) */
+function swing(at: LemPose, side: "left" | "right" | null, direction: string, track: number, to: (from: Point) => number): Omit<Planned, "ran"> {
+  const here: Point = [at[0], at[1]];
+  const [rx, ry] = rightOf(at[2]);
+  const reach = ((side === "right" ? 1 : -1) * track) / 2;
+  const pivot: Point = [at[0] + rx * reach, at[1] + ry * reach];
+  let turn = turnAmount(at[2], to(here), direction);
+  for (let i = 0; i < 6; i++) turn = turnAmount(at[2], to(rotateAbout(here, pivot, turn)), direction);
+  const end = rotateAbout(here, pivot, turn);
+  return { pose: [end[0], end[1], wrap360(at[2] + turn)], path: arc(here, pivot, turn), known: true };
+}
+
 function curve(from: Point, control: Point, to: Point): Point[] {
   return Array.from({ length: 25 }, (_, i) => {
     const t = i / 24;
@@ -251,18 +280,9 @@ export function planStep(at: LemPose, step: RouteStepData, fn: RouteFunctionInfo
     case "turn_to_point":
       return { pose: [at[0], at[1], facing([a, b])], path: [], known: true };
     case "swing_to_heading":
-    case "swing_to_point": {
-      const side = step.side === "right" ? 1 : -1;
-      const pivot: Point = [at[0] + (side * rightOf(at[2])[0] * track) / 2, at[1] + (side * rightOf(at[2])[1] * track) / 2];
-      const direction = String(option(step, "direction"));
-      let turn = step.kind === "swing_to_heading" ? turnAmount(at[2], a, direction) : turnAmount(at[2], facing([a, b]), direction);
-      if (step.kind === "swing_to_point") {
-        // facing the point from where the swing ends: a few rounds settle it
-        for (let i = 0; i < 6; i++) turn = turnAmount(at[2], facing([a, b], rotateAbout(here, pivot, turn)), direction);
-      }
-      const end = rotateAbout(here, pivot, turn);
-      return { pose: [end[0], end[1], wrap360(at[2] + turn)], path: arc(here, pivot, turn), known: true };
-    }
+      return swing(at, step.side, String(option(step, "direction")), track, () => a);
+    case "swing_to_point":
+      return swing(at, step.side, String(option(step, "direction")), track, (from) => facing([a, b], from));
     case "move_arc":
     case "ramsete":
       return planOwn(at, step, track, drive);
@@ -277,9 +297,10 @@ export function planStep(at: LemPose, step: RouteStepData, fn: RouteFunctionInfo
 
 /** One of FBLib's motions from `at`, where its target's geometry differs from LemLib's of the
  * same name (null: it doesn't). A distance is along the heading (back, if negative or told
- * to drive backwards); a turn to a point ends `offset` degrees clockwise of it; an arc goes to
- * its point round a circle of its radius through both (the shorter way; counter-clockwise for
- * a positive radius), ending along the circle; a boomerang is LemLib's move to a pose. */
+ * to drive backwards); a turn or a swing to a point ends `offset` degrees clockwise of it; an
+ * arc goes to its point round a circle of its radius through both (the shorter way;
+ * counter-clockwise for a positive radius), ending along the circle, or from here by its radius
+ * and the degrees it turns the robot (clockwise); a boomerang is LemLib's move to a pose. */
 function planFblib(at: LemPose, step: RouteStepData, track: number): Omit<Planned, "ran"> | null {
   const here: Point = [at[0], at[1]];
   const forwards = option(step, "forwards") !== false;
@@ -291,10 +312,22 @@ function planFblib(at: LemPose, step: RouteStepData, track: number): Omit<Planne
       const to: Point = [at[0] + dx * travel, at[1] + dy * travel];
       return { pose: [to[0], to[1], at[2]], path: [here, to], known: true };
     }
+    case "settle_at": {
+      // it backs onto a point behind it, and ends facing its `heading` or however it got there
+      const { heading } = step.options;
+      const far = Math.hypot(a - at[0], b - at[1]);
+      const off = shortest(bearing(here, [a, b]) - at[2]);
+      const turn = far < NEAR ? 0 : Math.abs(off) <= 90 ? off : shortest(off + 180);
+      return { pose: [a, b, wrap360(typeof heading === "number" ? heading : at[2] + turn)], path: [here, [a, b]], known: true };
+    }
     case "turn_to_point": {
       const away = Math.hypot(a - at[0], b - at[1]) < NEAR;
       return { pose: [at[0], at[1], away ? at[2] : wrap360(bearing(here, [a, b]) + Number(step.options.offset ?? 0))], path: [], known: true };
     }
+    case "swing_to_point":
+      return swing(at, step.side, String(option(step, "direction")), track, (from) => wrap360(bearing(from, [a, b]) + Number(step.options.offset ?? 0)));
+    case "arc_from_here":
+      return arcFrom(at, Math.abs(a), b, forwards);
     case "move_arc": {
       const chord = Math.hypot(a - at[0], b - at[1]);
       if (chord < NEAR) return { pose: at, path: [], known: true };
@@ -315,16 +348,24 @@ function planFblib(at: LemPose, step: RouteStepData, track: number): Omit<Planne
     case "move_boomerang":
       return { pose: [a, b, wrap360(c)], path: boomerang(here, [a, b, c], Number(option(step, "lead")), forwards), known: true };
     case "move_through": {
-      // a smooth path from here through its points, setting off the way the robot faces
-      // (FBLib's pathThrough, which makes it where the robot is when the motion starts)
+      // a smooth path from here through its points, setting off the way the robot faces, or
+      // backwards the way its back does (FBLib's curveThrough, which makes it where the robot is
+      // when the motion starts). Headings are the robot's
+      const round = forwards ? 0 : 180;
       const end = step.options.end_heading;
-      const way = pathPoints(at[0], at[1], (90 - at[2]) * DEG, pointsOf(step), typeof end === "number" ? (90 - end) * DEG : null);
+      const way = pathPoints(at[0], at[1], (90 - at[2] + round) * DEG, pointsOf(step), typeof end === "number" ? (90 - end + round) * DEG : null, step.options.smooth === true, mergesPoints(step));
       const last = way[way.length - 1];
-      return { pose: [last.x, last.y, wrap360(90 - last.heading / DEG)], path: way.map((p) => [p.x, p.y] as const), known: true };
+      return { pose: [last.x, last.y, wrap360(90 - last.heading / DEG + round)], path: way.map((p) => [p.x, p.y] as const), known: true };
     }
     default:
       return null;
   }
+}
+
+/** Whether FBLib takes a path's points that nearly coincide as one (`merged`), as its paths do
+ * since they have been `smooth` or not. (A drawn step has the option from its params struct.) */
+export function mergesPoints(step: RouteStepData): boolean {
+  return step.options.smooth !== undefined;
 }
 
 /** How long a planned path is (in). */
@@ -406,15 +447,8 @@ function hinted(at: LemPose, hint: MotionHintInfo, fn: RouteFunctionInfo, step: 
     }
     case "turn_by":
       return { pose: [at[0], at[1], wrap360(at[2] + a)], path: [], known: true };
-    case "arc": {
-      // a radius `a`, turning `b` degrees clockwise: about a center to the right (left, for
-      // a turn the other way)
-      const side = b >= 0 ? 1 : -1;
-      const [rx, ry] = rightOf(at[2]);
-      const center: Point = [at[0] + side * rx * a, at[1] + side * ry * a];
-      const end = rotateAbout(here, center, b);
-      return { pose: [end[0], end[1], wrap360(at[2] + b)], path: arc(here, center, b), known: true };
-    }
+    case "arc":
+      return arcFrom(at, a, b);
     case "point":
       return { pose: [a, b, Math.hypot(a - at[0], b - at[1]) < NEAR ? at[2] : bearing(here, [a, b])], path: [here, [a, b]], known: true };
     case "pose":
@@ -550,7 +584,7 @@ export function timeoutFor(step: RouteStepData, at: LemPose, track = 12, drive: 
     const ms = 1500 + 60 * pathLength(made.path);
     return Math.min(8000, Math.max(1500, Math.round(ms / 100) * 100));
   }
-  const distance = Math.hypot(end[0] - at[0], end[1] - at[1]);
+  const distance = infoOf(step)?.target === "arc" ? pathLength(made.path) : Math.hypot(end[0] - at[0], end[1] - at[1]);
   const turn = Math.abs(shortest(end[2] - at[2]));
   const ms = 600 + 40 * distance + 4 * turn;
   return Math.min(5000, Math.max(800, Math.round(ms / 100) * 100));
@@ -575,6 +609,10 @@ export function newStep(kind: string, at: LemPose, fn?: RouteFunctionInfo, targe
     switch (kind) {
       case "move_distance":
         return motion({ ...base, target: [24] });
+      case "settle_at": // where it is: what the motion before left is what there is to put right
+        return motion({ ...base, target: [round(at[0]), round(at[1])] });
+      case "arc_from_here":
+        return motion({ ...base, target: [18, 90] });
       case "move_arc": // to a point ahead and to the right, round a 24 in circle
         return motion({ ...base, target: [round(at[0] + dx * 24 + rx * 12), round(at[1] + dy * 24 + ry * 12), -24] });
       case "move_boomerang":
@@ -644,7 +682,9 @@ export function describe(step: RouteStepData): string {
   if (opt.start_velocity !== undefined) extras.push(`enters at ${opt.start_velocity} in/s`);
   if (opt.end_velocity !== undefined) extras.push(`exits at ${opt.end_velocity} in/s`);
   if (opt.c2 === true) extras.push("C²");
+  if (opt.smooth === true) extras.push("smooth");
   if (opt.end_heading !== undefined) extras.push(`ends facing ${opt.end_heading}°`);
+  if (opt.heading !== undefined) extras.push(`ends facing ${opt.heading}°`);
   if (opt.offset !== undefined && opt.offset !== 0) extras.push(opt.offset === 180 ? "its back to it" : `${opt.offset}° clockwise of it`);
   // a motion goes on at once (LemLib's way) or waits (FBLib's): said where it's the other
   if (infoOf(step)) {
@@ -679,7 +719,11 @@ export function describe(step: RouteStepData): string {
     case "swing_to_point":
       head = `Swing to face (${n(a)}, ${n(b)}) on the ${step.side} side`;
       break;
+    case "settle_at":
+      head = `Settle on (${n(a)}, ${n(b)})`;
+      break;
     case "move_arc":
+    case "arc_from_here":
       head = `Arc ${n(Math.abs(b))}° ${b < 0 ? "counter-clockwise" : "clockwise"}, radius ${n(a)} in`;
       break;
     case "ramsete":

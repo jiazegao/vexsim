@@ -7,8 +7,8 @@
 // target is drawn as, and whether it moves, turns or swings.
 
 import type { FblibApiInfo, FblibMotionInfo, RouteData, RouteDriveInfo, RouteFunctionInfo, RouteStepData } from "./protocol";
-import type { Dragged, LemPose, StepValue } from "./route";
-import { dropEdit, newStep, pointsOf } from "./route";
+import type { Dragged, LemPose, Planned, StepValue } from "./route";
+import { dropEdit, infoOf, mergedPoints, mergesPoints, newStep, pointsOf, startsFrom } from "./route";
 import type { StepOption } from "./stepsearch";
 
 export { projectOfFile, routineKey, ROUTINE_MARK, splitKey, tabTitle } from "./tabkey";
@@ -34,11 +34,14 @@ export function drawnAs(motion: FblibMotionInfo): string | null {
   const key = `${motion.shape}/${motion.kind}`;
   const table: Record<string, string> = {
     "point/move": "move_to_point",
+    "point/settle": "settle_at",
     "point/turn": "turn_to_point",
+    "point/swing": "swing_to_point",
     "heading/turn": "turn_to_heading",
     "heading/swing": "swing_to_heading",
     "distance/move": "move_distance",
     "arc_to/move": "move_arc",
+    "arc/move": "arc_from_here",
     "pose/move": "move_boomerang",
     "path/move": "move_through",
   };
@@ -46,7 +49,17 @@ export function drawnAs(motion: FblibMotionInfo): string | null {
 }
 
 /** The options the plan reads, by FBLib's field names and its YAML routes' names. */
-const DRAWN_OPTIONS: Record<string, string> = { forwards: "forwards", offset: "offset", direction: "direction", endHeading: "end_heading", lead: "lead" };
+const DRAWN_OPTIONS: Record<string, string> = {
+  forwards: "forwards",
+  offset: "offset",
+  direction: "direction",
+  heading: "heading",
+  endHeading: "end_heading",
+  smooth: "smooth",
+  lead: "lead",
+  minSpeed: "min_speed",
+  earlyExitRange: "early_exit",
+};
 
 /** A routine's step as the plan draws it: the shape of its motion, with the options the plan
  * reads (each as the step writes it, else its params struct's default); or (a motion only
@@ -85,10 +98,22 @@ export function routineDropEdit(route: RouteData, drawn: RouteData, dragged: Dra
   return edit.location.startsWith(prefix) ? { ...edit, location: `steps[${grip.index}].${to}${edit.location.slice(prefix.length)}` } : edit;
 }
 
+/** What to say of the points of step `index`'s path that FBLib leaves out, each at its place in
+ * the step (`movePlanned[1]`): they nearly coincide with the one before, or with where the robot
+ * is then (as the plan has it, or the run). */
+export function pathAdvice(route: RouteData, drawn: RouteData, planned: readonly Planned[], index: number): { location: string; message: string }[] {
+  const step = drawn.steps[index];
+  if (infoOf(step)?.target !== "path" || !mergesPoints(step)) return [];
+  const known = route.start_written !== false || route.start_from; // (else it's drawn from wherever)
+  const left = mergedPoints(pointsOf(step), known ? startsFrom(drawn, planned, index) : null);
+  return [...left].map(([k, message]) => ({ location: `${route.steps[index].kind}[${k}]`, message }));
+}
+
 // (each pause: its kind, its title, and the call FBLib's routine makes)
 const PAUSES = [
   ["wait", "Wait (ms)", "wait(ms)"],
   ["wait_until", "Wait until the motion is this far along", "chassis.waitUntilDist(distance)"],
+  ["wait_until_turned", "Wait until the motion has turned this far", "chassis.waitUntilTurned(degrees)"],
   ["wait_until_done", "Wait until the motion is done", "chassis.waitUntilSettled()"],
 ] as const;
 
@@ -101,6 +126,7 @@ export function routineStepOptions(api: FblibApiInfo | null | undefined, functio
     return { id: m.name, kind: m.name, title, detail: call, group: "FBLib", words: [title, m.name, call, "FBLib"] };
   });
   for (const [kind, title, call] of PAUSES) {
+    if (kind === "wait_until_turned" && !api?.wait_turned) continue; // (an FBLib from before it)
     const shown = kind === "wait" && api && !api.pause ? "pros::delay(ms)" : call;
     options.push({ id: kind, kind, title, detail: shown, group: "pause", words: [title, kind, shown] });
   }
@@ -117,6 +143,7 @@ export function routineStepOptions(api: FblibApiInfo | null | undefined, functio
 export function newRoutineStep(kind: string, at: LemPose, api: FblibApiInfo | null | undefined, fn?: RouteFunctionInfo, target?: number[], track = 12, drive: RouteDriveInfo | null = null): StepValue | null {
   if (kind === "wait") return { wait: 250 };
   if (kind === "wait_until") return { wait_until: 6 };
+  if (kind === "wait_until_turned") return { wait_until_turned: 45 };
   if (kind === "wait_until_done") return "wait_until_done";
   if (kind === "call") {
     if (!fn) return null;

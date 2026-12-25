@@ -129,8 +129,10 @@ describe("vexsim's own motions plan as the Python does", () => {
     expect(planPath(0, 0, 0, near, true, null, 60, LIMITS)).toEqual(planPath(0, 0, 0, [[24, 12], [48, 0]], true, null, 60, LIMITS));
     // the last fraction of an inch isn't worth a curve
     expect(planPath(0, 0, 0.5, [[0.1, -0.2], [0.3, 0.1]], true, null, 60, LIMITS)).toMatchObject([{ x: 0.3, y: 0.1, heading: 0.5, t: 0 }]);
-    // the path that's followed as it's drawn (FBLib's) goes through every point
-    expect(pathPoints(0, 0, 0, near, null).length).toBeGreaterThan(pathPoints(0, 0, 0, [[24, 12], [48, 0]], null).length);
+    // so does the path that's followed as it's drawn, FBLib's; an FBLib from before goes through each
+    const kept = pathPoints(0, 0, 0, [[24, 12], [48, 0]], null);
+    expect(pathPoints(0, 0, 0, near, null)).toEqual(kept);
+    expect(pathPoints(0, 0, 0, near, null, false, false).length).toBeGreaterThan(kept.length);
     // and however slow, a plan has no more states than a Brain can hold
     expect(planPath(0, 0, 0, [[48, 0]], true, null, 0.02, LIMITS).length).toBeLessThanOrEqual(6002);
   });

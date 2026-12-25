@@ -3781,17 +3781,6 @@ ol.steps {
   font-size: 13px;
 }
 
-.drive-fit .snippet {
-  font-family: var(--mono);
-  font-size: 12px;
-  padding: 4px 8px;
-  background: var(--surface-2);
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  user-select: all;
-  overflow-wrap: anywhere;
-}
-
 /* the Calibrate page: a session, step by step (phase 14.7) */
 .page-tabs {
   padding: 0;
@@ -3801,6 +3790,7 @@ ol.steps {
   color: var(--bad-text);
 }
 
+/* a line to paste somewhere else (components/Snippet.tsx) */
 .snippet {
   font-family: var(--mono);
   font-size: 12px;
