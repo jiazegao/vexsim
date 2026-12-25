@@ -489,7 +489,8 @@ def test_a_whole_session_runs_in_the_app(tmp_path, build):
         applied = client.post(
             "/api/calibration/apply", json={"session": "calibration/practice", "text": text}
         ).json()
-        assert applied["changes"] == len(changed) and applied["check"]["issues"] == []
+        assert applied["changes"] == len(changed)
+        assert [i["location"] for i in applied["check"]["issues"]] == ["mechanisms"]  # its 99 W
         assert applied["text"].count("# Calibrated from session practice on ") == 1
         straight = next(r["file"] for r in state["runs"] if r["test"] == "straight")
         tape = client.get(
