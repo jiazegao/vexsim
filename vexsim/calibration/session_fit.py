@@ -103,6 +103,9 @@ TOLERANCE_OF = {  # in the value's units
     "sensor.distance.glancing_mm": 250.0,
 }
 LANE_IN = 0.2  # how well the push lane's length is known: two lines taped, and an edge lined up
+# As plans before December 2026 had it, each line was taped from its own wall: on a field smaller
+# than its config says, that lane is as much shorter
+WALL_LANE_IN = 1.0
 FIELD_IN = 0.25  # and the field's size, measured between its walls
 UNEVEN = 0.003  # how unevenly coasting drive wheels creep along a push (a tracking wheel doesn't)
 ALONG_DEG = 10.0  # beams this close to the push's way tell a sensor's scale by it
@@ -700,6 +703,12 @@ def with_tracking(config: RobotConfig, tracking: dict[int, dict]) -> RobotConfig
     return config.model_copy(update={"sensors": tuple(sensors)})
 
 
+def _lane_in(log: RobotLog) -> float:
+    """How well the length of a push's lane is known (in). The program that logs which walls a
+    spot is measured from has the lane's end line taped from its start line."""
+    return LANE_IN if "spot_from" in log.info else WALL_LANE_IN
+
+
 def fit_push(
     config: RobotConfig,
     pushes: Sequence[tuple[Run, RobotLog]],
@@ -741,7 +750,13 @@ def fit_push(
         estimates = found
         diameters = {g: float(np.mean(v)) for g, v in found.items()}
     step = Step("Push: wheel diameters", runs=[r.file for r, _ in pushes])
-    lane = max(LANE_IN / min(length for _, length, _ in logs), doubt)  # (the same each way)
+    lane = max(*(_lane_in(log) / length for log, length, _ in logs), doubt)  # (the same each way)
+    if any(_lane_in(log) > LANE_IN for log, _, _ in logs):
+        step.notes.append(
+            "an older calibration program logged this push, and its lane was taped from both "
+            "walls: it's only as long as the program takes it to be if the field is the size its "
+            "config said. Make the program again, and push again"
+        )
     for g, values in estimates.items():
         spread = float(np.std(values, ddof=1)) / math.sqrt(len(values)) if len(values) > 1 else 0
         spread = math.hypot(spread, lane * diameters[g])
@@ -1213,6 +1228,7 @@ class Swept:
     field_wrong: str = ""
     by_lane: dict[int, tuple[float, float]] = field(default_factory=dict)
     lane_doubt: float = 0.0  # how far off the push lane's length may be (a fraction), if it's that
+    field_unchecked: str = ""  # what the scales go by, if nothing told the field's size
 
 
 def follow_sweeps(config, field, sweeps) -> Swept:
@@ -1267,7 +1283,7 @@ def _pushed(
             heading = way + np.radians(turned)
             break
     pose = x + ahead * math.cos(way), y + ahead * math.sin(way), heading
-    return pose, math.hypot(LANE_IN / length, uneven)
+    return pose, math.hypot(_lane_in(log) / length, uneven)
 
 
 def lane_scales(
@@ -1349,7 +1365,7 @@ def check_field(
     size = math.sqrt(field.size_in[0] * field.size_in[1])
     taped = FIELD_IN / size
     swept.field_off, swept.field_sd, swept.field_wrong = 0.0, taped, ""
-    swept.by_lane, swept.lane_doubt = {}, 0.0
+    swept.by_lane, swept.lane_doubt, swept.field_unchecked = {}, 0.0, ""
     beams = {
         port: beam
         for port, beam in swept.beams.items()
@@ -1388,6 +1404,10 @@ def check_field(
             "sensors' scales nor the wheels' sizes are certain"
         )
         return
+    swept.field_unchecked = (
+        f"the sensors' scales go by the field's size in its config ({size:g} in), which nothing "
+        "in this session could check: was it measured?"
+    )
     shared, _ = _mean([(b.scale, b.scale_sd) for b in beams.values()])
     # (a spot this far from where it was measured to be says so too: its walls aren't there)
     begun = max(math.hypot(*turn.put[:2]) for turn in swept.turns.values())
@@ -1739,6 +1759,8 @@ def say_where(step: Step, swept: Swept) -> None:
             )
     if swept.field_wrong:
         step.warnings.append(swept.field_wrong)
+    elif swept.field_unchecked:
+        step.notes.append(swept.field_unchecked)
     for port, beam in swept.beams.items():
         if off := _mount_off(beam):
             step.warnings.append(

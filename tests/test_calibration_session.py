@@ -934,7 +934,7 @@ def made_push(
     if lane[0] is None:  # by the config: its start line is measured from the -x wall
         info |= {"spot": f"-48.0 {lane[1]} 0.0", "spot_from": "-1 0", "field_in": "144.0 144.0"}
     else:
-        info["spot"] = " ".join(map(str, lane))
+        info |= {"spot": " ".join(map(str, lane)), "spot_from": "-1 -1"}
     return RobotLog(columns, info=info)
 
 
@@ -1229,6 +1229,29 @@ def test_the_push_lane_tells_the_scale_of_a_sensor_that_faces_along_it():
     # by the drive's own wheels, which creep unevenly, less well
     pushes = [(None, made_push(SIX_BAR, beams=HIDDEN, tracking=False))]
     assert fits.lane_scales(SIX_BAR, EMPTY, pushes, beams)[1] > 1.5 * lane
+
+
+def test_an_older_programs_push_doesnt_vouch_for_the_fields_size():
+    """Its lane's end line was taped from the far wall: on a field an inch smaller the lane was
+    an inch shorter, so the push seemed to say the field was right. Every scale came out 0.7%
+    off, and certain."""
+    real, made = on_a_field(143.0)
+    pushes = there_and_back(SIX_BAR, beams=HIDDEN, field=real, length=95.0)
+    for log in pushes:
+        del log.info["spot_from"]
+    step = swept(SIX_BAR, made, pushes=pushes)
+    assert not any(v.pinned for v, _ in scales_of(step).values())
+    *_, wheels = fits.fit_push(SIX_BAR, [(types.SimpleNamespace(file="push"), g) for g in pushes])
+    assert not any(v.pinned for v in wheels.values)
+    assert any("older calibration program" in note for note in wheels.notes)
+
+
+def test_the_report_says_when_nothing_checked_the_fields_size():
+    _, made = on_a_field(144.0)
+    checked = swept(SIX_BAR, made, pushes=there_and_back(SIX_BAR, beams=HIDDEN))
+    alone = swept(SIX_BAR, made)
+    said = [any("was it measured?" in note for note in step.notes) for step in (checked, alone)]
+    assert said == [False, True]
 
 
 def test_a_push_done_again_stands_for_the_ones_before():
