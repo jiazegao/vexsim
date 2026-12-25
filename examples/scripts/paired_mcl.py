@@ -1,4 +1,5 @@
-"""Compare stochastic occlusion on paired log windows with native FBLib localization."""
+"""Replay log windows through native FBLib localization as the logs' own code ran, each seed once
+without and once with the readings no map has (``mcl_inputs`` has what is corrected and why)."""
 
 from __future__ import annotations
 
@@ -19,8 +20,27 @@ from vexsim.bridge.program import CppProgram
 from vexsim.config import load_field, load_robot
 from vexsim.mcllog import MclLog
 from vexsim.mclstats import TeamMap, used_residuals
-from vexsim.runtime.follow import LoggedPath, PathFollower, drive_geometry
+from vexsim.runtime.follow import LoggedPath, drive_geometry
 from vexsim.runtime.simulation import Pose, Simulation
+
+if __package__:
+    from .mcl_inputs import (
+        LogFollower,
+        as_logged_field,
+        as_logged_robot,
+        blocked_readings,
+        replay_settings,
+        stack_face,
+    )
+else:
+    from mcl_inputs import (
+        LogFollower,
+        as_logged_field,
+        as_logged_robot,
+        blocked_readings,
+        replay_settings,
+        stack_face,
+    )
 
 ROUTES = {
     "left": (161, 163, 164, 165, 167, 1001, 1018),
@@ -28,9 +48,9 @@ ROUTES = {
 }
 
 
-@lru_cache(maxsize=1)
-def configs(robot, field):
-    bot = load_robot(robot)
+@lru_cache(maxsize=16)
+def configs(robot, field, number):
+    bot = as_logged_robot(load_robot(robot))
     plain = bot.model_copy(
         update={
             "sensors": tuple(
@@ -39,7 +59,7 @@ def configs(robot, field):
             )
         }
     )
-    return (plain, bot), load_field(field)
+    return (plain, bot), as_logged_field(load_field(field), number)
 
 
 @lru_cache(maxsize=16)
@@ -47,12 +67,22 @@ def source(root, n):
     return MclLog.read(root / f"mcl_log{n}.1239e")
 
 
-def replay(g, bot, field, seed, card, exe, side):
+def replay(g, bot, field, seed, card, exe, side, number):
+    """Drive ``bot`` along log ``number``'s path ``g``, localizing as the log's own code did: its
+    generation's filter, its pins, bases and disabled sensors, and what the robot put in front of
+    its own sensors. ``exe`` is ``mcl_inputs.replay_program``'s."""
     track, speed = drive_geometry(bot)
-    path = LoggedPath(*g.path())
-    f = PathFollower(path, track_in=track, top_speed_in_s=speed, curve=(15, 20, 1.05))
+    f = LogFollower(
+        LoggedPath(*g.path()),
+        g.times(),
+        blocked_readings(g, number),
+        track_in=track,
+        top_speed_in_s=speed,
+        curve=(15, 20, 1.05),
+    )
     card.mkdir(exist_ok=True)
     env = {"FBLIB_LOCALIZE": side, "FBLIB_BRAKE": "hold", "VEXSIM_SD_DIR": str(card)}
+    env.update(replay_settings(g, number))
     sim = Simulation(
         bot,
         program=CppProgram(exe, env=env),
@@ -98,14 +128,14 @@ def run(task):
     start = 0 if group == "left" else (0, 15, 30, 45)[(seed // len(cases)) % 4]
     g = source(args.logs, n)
     g = MclLog(g.name, [u for u in g.updates if start <= u.t - g.start_t <= start + 15])
-    robots, field = configs(args.robot, args.field)
+    robots, field = configs(args.robot, args.field, n)
     side = "left" if group == "left" else "on"
     result = dict(group=group, seed=seed, log=n, start=start)
-    real = used_residuals(g, TeamMap(68 if n <= 110 else 67.4))
+    real = used_residuals(g, TeamMap(stack_face(n)))
     result.update({"real_" + k: v for k, v in real.items() if v is not None})
     for label, bot in zip(("without", "with"), robots, strict=True):
         with scratch_card() as card:
-            sim, f = replay(g, bot, field, seed, card, args.exe, side)
+            sim, f = replay(g, bot, field, seed, card, args.exe, side, n)
             if not f.done:
                 raise RuntimeError(f"Follow failed on {n} seed {seed}")
             raw = MclLog.read(next(card.glob("mcl_log*")))
