@@ -79,13 +79,17 @@ def _counts(words) -> dict[str, int]:
     return dict(sorted(found.items(), key=lambda item: -item[1]))
 
 
-def _used(path: Path, config) -> dict:
-    """A robot or a field as bench.json names it: its file, and a digest of what it holds (but
-    its name, and the rules, which are said apart), which tells whether two benchmarks used the
-    same one."""
+def digest_of(config) -> str:
+    """A digest of what a robot or a field holds, but its name, and the rules, which are said
+    apart: whether two benchmarks used the same one, or its file has changed since."""
     held = config.model_dump(mode="json", exclude_defaults=True, exclude={"name", "rules"})
     text = json.dumps(held, sort_keys=True).encode()
-    return {"path": str(path), "digest": hashlib.blake2b(text, digest_size=6).hexdigest()}
+    return hashlib.blake2b(text, digest_size=6).hexdigest()
+
+
+def _used(path: Path, config) -> dict:
+    """A robot or a field as bench.json names it."""
+    return {"path": str(path), "digest": digest_of(config)}
 
 
 def _charged(request: dict | None) -> dict:

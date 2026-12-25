@@ -230,7 +230,7 @@ export function settingsFacts(result: BenchResult): [string, string][] {
 /** How a benchmark's controllers rank under each voltage cap (`cap_ranking`, a line of the
  * command's), whether that changes with the cap first, then a line for each cap. */
 export function capLines(ranking: string): string[] {
-  const found = /^(Ranking \w+ by success, mean final error and mean time\.) (.*)$/s.exec(ranking);
+  const found = /^(Ranking .*?\.) ((?:none|rated): .*)$/s.exec(ranking);
   return found ? [found[1], ...found[2].split(/ \| (?=none: |rated: )/)] : [ranking];
 }
 

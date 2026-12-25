@@ -460,6 +460,13 @@ controllers: [{name: Trapezoid, kind: profiled_trapezoid}, {name: S-curve, kind:
   await expect(page.getByTestId("timeline")).toContainText(`the worst of tracking wheels + IMU / Trapezoid [cap=none] (${trial})`, { timeout: 30_000 });
   await expect(page.getByTestId("problem")).toHaveCount(0);
   await expect(page.locator(".more-body label").filter({ hasText: "Motor rules" }).locator("select")).toHaveValue("pinnacle"); // the run bar has them too
+  await expect(page.getByTestId("console")).toHaveText("The program's output appears here.");
+  // its robot changed since: it's drawn as it is now, and that's said
+  const robot = resolve(WORKSPACE, SET, "robot.yaml");
+  writeFileSync(robot, readFileSync(robot, "utf-8").replace("mass_kg: 6.5", "mass_kg: 6"));
+  await page.getByTestId("page-bench").click();
+  await page.getByTestId("watch-worst").first().click();
+  await expect(page.getByTestId("console")).toHaveText("vexsim: the robot's file has changed since: it's drawn as it is now");
   problems = problems.filter((problem) => !problem.includes("status of 422")); // (the robot refused, as the browser notes it)
 });
 

@@ -141,6 +141,8 @@ describe("how a benchmark was run", () => {
   it("ranks its controllers under each voltage cap, a line each", () => {
     const said = "Ranking flips by success, mean final error and mean time. none: a / b > a / c | rated: a / c > a / b";
     expect(capLines(said)).toEqual(["Ranking flips by success, mean final error and mean time.", "none: a / b > a / c", "rated: a / c > a / b"]);
+    const which = "Ranking flips by success, mean final error and mean time: x v1.5 / b and x v1.5 / c change places. rated: x v1.5 / b > x v1.5 / c | none: x v1.5 / c > x v1.5 / b";
+    expect(capLines(which)).toEqual(["Ranking flips by success, mean final error and mean time: x v1.5 / b and x v1.5 / c change places.", "rated: x v1.5 / b > x v1.5 / c", "none: x v1.5 / c > x v1.5 / b"]);
     expect(capLines("Cap comparison incomplete")).toEqual(["Cap comparison incomplete"]);
   });
 });

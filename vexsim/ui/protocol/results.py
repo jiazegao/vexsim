@@ -375,8 +375,8 @@ class BenchResult(_Message):
     command: str  # the vexsim bench command that runs the same benchmark
     # How its trials ran, as bench.json says (results kept before it said have none of it): the
     # motor rules, and the robot's motors in watts; its sensors' noise; whether each was watched to
-    # 15 s and checked there; the grid they are, if they're one; each controller's options, the
-    # defaults it left out among them; and how it ranks its controllers under each voltage cap
+    # 15 s and checked there; the grid they are, if they're one; and each controller's options,
+    # the defaults it left out among them
     rules: str | None = None
     total_w: float | None = None
     drive_w: float | None = None
@@ -385,7 +385,6 @@ class BenchResult(_Message):
     robot_seeds: list[int] | None = None
     run_seeds: list[int] | None = None
     controller_settings: list[dict[str, Any]] = []
-    cap_ranking: str = ""
     # what they assumed of what nobody has measured on a robot (motor.zero_voltage,
     # motor.hold_target), and the motors' surroundings
     assumes: dict[str, str] = {}

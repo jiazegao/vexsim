@@ -611,6 +611,20 @@ def test_a_worst_case_is_drawn_on_the_field_its_trial_had(tmp_path, monkeypatch)
         check(client.post(f"{kept}/replay", json={"file": worst["file"]}), row)
         assert client.post(f"{kept}/replay", json={"file": "trials.csv"}).status_code == 404
 
+        # a robot or a field changed since is drawn as it is now, and that's said
+        replay = lambda: client.post(f"{kept}/replay", json={"file": worst["file"]}).json()  # noqa: E731
+        assert replay()["console"] == []
+        changes = {"robot": ("mass_kg: 6.5", "mass_kg: 6"), "field": ("#2b2b2b", "#2b2b2c")}
+        for what in changes:
+            path = tmp_path / f"{what}.yaml"
+            before = path.read_text(encoding="utf-8")
+            path.write_text(f"# only words\n{before}", encoding="utf-8")
+            assert replay()["console"] == []
+            path.write_text(before.replace(*changes[what]), encoding="utf-8")
+            said = f"vexsim: the {what}'s file has changed since: it's drawn as it is now"
+            assert replay()["console"] == [said]
+            path.write_text(before, encoding="utf-8")
+
         # from before a trial said where its field was laid out: as the field's file has it
         trials = tmp_path / "terminal" / "trials.csv"
         old = [

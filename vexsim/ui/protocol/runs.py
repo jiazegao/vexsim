@@ -90,6 +90,7 @@ class Replay(_Message):
     name: str
     tape: Tape
     telemetry: Telemetry
+    console: list[str] = []  # what vexsim has to say of it
 
 
 class MclLogSummary(_Message):

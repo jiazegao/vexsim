@@ -1071,6 +1071,7 @@ export interface Replay {
   name: string;
   tape: Tape;
   telemetry: Telemetry;
+  console?: string[];
 }
 
 /** How a robot's MCL ran, by its log. */
@@ -1999,7 +2000,6 @@ export interface BenchResult {
   robot_seeds?: number[] | null;
   run_seeds?: number[] | null;
   controller_settings?: Record<string, unknown>[];
-  cap_ranking?: string;
   assumes?: Record<string, string>;
   notes?: string[];
   cap_ranking?: string;
