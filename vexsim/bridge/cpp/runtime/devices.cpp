@@ -1177,9 +1177,10 @@ double gps_get_accel_z(uint8_t port) { return gps_get_accel(port).z; }
 
 // ---- controller ------------------------------------------------------------------------
 
+// As VEXos says it, which PROS passes on: 0 for not at all, 1 for its cable, 2 for the radio.
 int32_t controller_is_connected(controller_id_e_t id) {
 	if (!controller_ok(id)) return PROS_ERR;
-	return id == E_CONTROLLER_MASTER && D().controller.connected;
+	return id == E_CONTROLLER_MASTER && D().controller.connected ? 2 : 0;
 }
 
 int32_t controller_get_analog(controller_id_e_t id, controller_analog_e_t channel) {
@@ -1238,6 +1239,10 @@ int32_t controller_get_digital_new_release(controller_id_e_t id, controller_digi
 int32_t controller_set_text(controller_id_e_t id, uint8_t line, uint8_t col, const char* str) {
 	if (!controller_ok(id)) return PROS_ERR;
 	if (id != E_CONTROLLER_MASTER || line > 2 || col > 18) return PROS_SUCCESS;
+	if (!D().controller.connected) {  // it can't get there
+		errno = EAGAIN;
+		return PROS_ERR;
+	}
 	std::string& row = D().controller.screen[line];
 	std::string before = row;
 	for (std::size_t k = 0; str[k] && col + k < row.size(); k++) row[col + k] = str[k];

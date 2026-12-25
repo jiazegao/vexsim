@@ -288,13 +288,13 @@ On the brain, run *vexsim_calibration*. It calibrates the IMU first (keep the ro
 
 **The screens.** The brain's top two lines always show the robot's name, then the battery, the hottest drive motor, whether there's an SD card, and how many logs are saved. The controller's top line says the same in short. Below them, each step says what to do: on the brain in full, on the controller in short. The brain's bottom line says what the buttons do.
 
-**The menu** lists the tests in order: UP and DOWN choose, A starts. Do them in order, because each fit uses what the ones before it found. A finished test says *done*, and one with runs left says how many are done (*1/3*). After a test, the menu moves on to the next one. *Drive mode*, after the session's last test, drives the robot between spots: tank drive at half speed, the left stick for the left side and the right stick for the right. B goes back to the menu. **The items after *Drive mode* aren't part of the session:** they're optional, and each needs something of its own. Read [section 5.9](#59-the-optional-tests) before you start any of them.
+**The menu** lists the tests in order: UP and DOWN choose, A starts. Do them in order, because each fit uses what the ones before it found. A finished test says *done*, and one with runs left says how many are done (*1/3*). After a test, the menu moves on to the next one. To run a finished one again, choose it: it asks, and starts from its first run. *Drive mode*, after the session's last test, drives the robot between spots: tank drive at half speed, the left stick for the left side and the right stick for the right. B goes back to the menu. **The items after *Drive mode* aren't part of the session:** they're optional, and each needs something of its own. Read [section 5.9](#59-the-optional-tests) before you start any of them.
 
 **Safety.** A test that turns the wheels waits until the robot is still, then counts down from 3, with a rumble each second: stand clear.
 
 ![The countdown before a driving test: Starting in 3, stand clear](img/guide/screen_countdown.png)
 
-**Any button, or a stick pushed, stops every motor at once.** So does the controller losing its connection, and so does the robot going further than the plan expected. If a competition switch or field control disables the robot in the middle of a test, that test is over. A stopped run is saved, marked as stopped, and doesn't count: run it again. One test works the other way round: in the optional *Heat log*, the left stick is the throttle, and letting go of it stops the motor.
+**Any button, or a stick pushed, stops every motor at once.** So does the controller losing its connection, and so does the robot going further than the plan expected. If a competition switch or field control disables the robot in the middle of a test, or takes it to autonomous, that test is over. The screen says what stopped it. A stopped run is saved, marked as stopped, and doesn't count: run it again. One test works the other way round: in the optional *Heat log*, the left stick is the throttle, and letting go of it stops the motor.
 
 **Before each test** the program checks the robot, and stops to say so if something's wrong:
 
@@ -409,6 +409,7 @@ What a run can say:
 | `Stopped: the controller disconnected.` | Check the controller's battery and its link to the robot (the bars on its screen), then run it again. |
 | `Stopped: went further than planned.` | The robot went further than any of the plan's simulations. Check its spot, and run it again. If it happens again, the config is far from the robot: check its weight, gear ratio and wheel size, then make the program again (section 4). |
 | `Stopped: turned further than planned.` | The same. |
+| `Stopped: the IMU stopped answering.` | Check its cable and its port, then run the device check again. |
 | `It slowed suddenly: did it hit something?` | Check that nothing's in its path, and run it again. The fit leaves this run out. |
 | `Motor 10 is hot: let it cool.` | Wait a few minutes before the next run. |
 | `The battery sagged to 10.6 V: charge it.` | Swap in a charged battery. |

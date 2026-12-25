@@ -12,8 +12,9 @@
 // controller disconnecting, and a driving test or stop comparison going further than the plan's
 // simulations did (its envelope: by the IMU and the motor encoders). In the Heat log the left
 // stick is the throttle: letting it go stops the motor, as anything else touched does. A robot
-// disabled in the middle of a test stops there: nothing goes on when it's enabled again. A
-// stopped run's log is kept, marked as stopped.
+// disabled in the middle of a test stops there, as does one a competition switch takes to
+// autonomous: nothing goes on when the driver has it again. A stopped run's log is kept, marked
+// as stopped.
 //
 // At each step it also prints a "#vexsim-cal" line to the terminal, saying what it does or
 // waits for: for vexsim's simulated student (vexsim/calibration/student.py) and the laptop.
@@ -71,6 +72,13 @@ char g_pad[3][PAD_WIDTH + 1];        // what the controller should show
 char g_pad_shown[3][PAD_WIDTH + 1];  // and does
 std::uint32_t g_pad_next = 0;
 
+// Whether the controller reaches the robot. VEXos says how (0: it doesn't, 1: by its cable, 2: by
+// radio), and PROS passes that on, though its documents say 1.
+bool connected() {
+	int how = pros::c::controller_is_connected(MASTER);
+	return how != 0 && how != PROS_ERR;
+}
+
 // printf into one of 8 rotating buffers: for a page's lines.
 const char* f(const char* format, ...) {
 	static char buffers[8][128];
@@ -91,17 +99,25 @@ void pad(int line, const char* text) {
 	std::snprintf(g_pad[line], sizeof g_pad[line], "%-*.*s", PAD_WIDTH, PAD_WIDTH, text);
 }
 
-// The controller takes a line every 50 ms or so: one changed line at a time.
+// The controller takes a line every 50 ms or so: one changed line at a time. One that was gone
+// still shows what it last got, so it gets every line again.
 void pad_flush() {
+	static bool was_connected = false;
 	std::uint32_t now = pros::c::millis();
 	if (now < g_pad_next) return;
+	bool is_connected = connected();
+	if (is_connected && !was_connected) {
+		for (auto& line : g_pad_shown) line[0] = '\0';
+	}
+	was_connected = is_connected;
+	if (!is_connected) return;
 	for (int line = 0; line < 3; line++) {
-		if (std::strcmp(g_pad[line], g_pad_shown[line]) != 0) {
-			pros::c::controller_set_text(MASTER, line, 0, g_pad[line]);
+		if (std::strcmp(g_pad[line], g_pad_shown[line]) == 0) continue;
+		if (pros::c::controller_set_text(MASTER, line, 0, g_pad[line]) == 1) {
 			std::strcpy(g_pad_shown[line], g_pad[line]);
-			g_pad_next = now + 60;
-			return;
 		}
+		g_pad_next = now + 60;
+		return;
 	}
 }
 
@@ -252,7 +268,7 @@ bool any_input() {
 // What stops a run, if anything does: a button or stick; or the controller gone, as one that
 // isn't connected reads like one nobody touches, and none of its buttons could stop anything.
 const char* halted() {
-	if (pros::c::controller_is_connected(MASTER) != 1) return "the controller disconnected";
+	if (!connected()) return "the controller disconnected";
 	return any_input() ? "a button or stick" : nullptr;
 }
 
@@ -281,6 +297,13 @@ Button wait_for(std::initializer_list<Button> buttons) {
 		}
 		tick();
 	}
+}
+
+// What stopped it, on the screen until the student has read it.
+void show_stopped(const char* title, const char* why) {
+	page(title, {f("Stopped: %s.", why)}, "A: go on", "Stopped", "A:go on");
+	say("ask next");
+	wait_for({A, B});
 }
 
 // ---- logs --------------------------------------------------------------------------------------
@@ -395,7 +418,8 @@ void wait_still() {
 }
 
 // Hands off the controller, then 3, 2, 1 with a rumble each second. False if a button or
-// a stick moved during the countdown, or the controller disconnected.
+// a stick moved during the countdown, or the controller disconnected, once the student has
+// seen which.
 bool go() {
 	while (any_input()) {
 		brain(5, "Let go of the controller");
@@ -410,8 +434,8 @@ bool go() {
 		for (int t = 0; t < 1000; t += 10) {
 			if (const char* why = halted()) {
 				stop_motors(true);
-				brain(5, f("Cancelled: %s.", why));
 				say("cancelled");
+				show_stopped("It didn't start", why);
 				return false;
 			}
 			tick();
@@ -448,6 +472,7 @@ void calibrate_imu() {
 
 struct Outcome {
 	const char* stopped = nullptr;  // why it stopped early, if it did
+	const char* pressed = nullptr;  // what would have, while it settled after its end
 	double seconds = 0;
 	double top_in_s = 0;  // the wheels' fastest
 	double turn_deg = 0;
@@ -493,12 +518,16 @@ void apply(const cal::Step& step) {
 	}
 }
 
-// After a run: half a second more of the log, the robot settling.
-void settle(std::uint32_t* now) {
+// After a run: half a second more of the log, the robot settling. What would have stopped a run
+// meanwhile, if anything would.
+const char* settle(std::uint32_t* now) {
+	const char* pressed = nullptr;
 	for (int t = 0; t < 500; t += 10) {
 		vexsim_log::sample();
 		pros::c::task_delay_until(now, 10);
+		if (!pressed) pressed = halted();
 	}
+	return pressed;
 }
 
 // Runs open-loop steps, a log row every 10 ms; stops at once on a button or stick, or on
@@ -566,7 +595,7 @@ Outcome turn_in_place(double degrees, double deg_per_s, int way = 1) {
 	}
 	while (way * (r0 - rotation()) < degrees) {  // counter-clockwise: PROS's rotation goes down
 		history[k % 11] = rotation();
-		if (k >= 10) {
+		if (k >= 10 && std::isfinite(history[(k - 10) % 11] - history[k % 11])) {
 			double rate = way * (history[(k - 10) % 11] - history[k % 11]) / 0.1;
 			fraction += 0.00004 * (deg_per_s - rate);  // toward the rate, slowly
 			fraction = std::fmin(std::fmax(fraction, 0.03), 1.0);
@@ -577,6 +606,8 @@ Outcome turn_in_place(double degrees, double deg_per_s, int way = 1) {
 		pros::c::task_delay_until(&now, 10);
 		out.top_in_s = std::fmax(out.top_in_s, wheel_speed());
 		if ((out.stopped = halted())) {
+		} else if (!std::isfinite(rotation())) {
+			out.stopped = "the IMU stopped answering";
 		} else if ((pros::c::millis() - began) / 1000.0 > limit_s) {
 			out.stopped = "too slow: is it stuck?";
 		} else {
@@ -589,7 +620,7 @@ Outcome turn_in_place(double degrees, double deg_per_s, int way = 1) {
 	stop_motors(true);
 	vexsim_log::mark(out.stopped ? f("stopped: %s", out.stopped) : "brake");
 	if (out.stopped) say("stopped %s", out.stopped);
-	settle(&now);
+	out.pressed = settle(&now);
 	out.seconds = (pros::c::millis() - began) / 1000.0;
 	out.turn_deg = std::fabs(r0 - rotation());
 	return out;
@@ -623,6 +654,17 @@ struct Item {
 	int done;
 };
 
+// A test whose runs are all done, chosen again: from its first run, if the student wants to.
+bool again(Item& item) {
+	if (item.done < item.runs) return true;
+	page(f("%s: done already", item.title), {"Its logs are saved, and stay.", "Run it again, from the first run?"},
+	     "A: run it again  B: back", "Done: again?", "A:again B:back");
+	say("ask again");
+	if (wait_for({A, B}) == B) return false;
+	item.done = 0;
+	return true;
+}
+
 // The device check, on its side: spins a group's motors (or one of them: only >= 0) forward
 // at 3 V, as the config says, for 1.5 s; each motor's speed over the last half second.
 bool spin_check(int g, int only, double speeds[]) {
@@ -649,11 +691,11 @@ bool spin_check(int g, int only, double speeds[]) {
 	}
 	std::uint32_t now = pros::c::millis();
 	int n = 0;
-	bool stopped = false;
+	const char* stopped = nullptr;
 	for (int t = 0; t < 1500 && !stopped; t += 10) {
 		vexsim_log::sample();
 		pros::c::task_delay_until(&now, 10);
-		if (halted()) stopped = true;
+		stopped = halted();
 		if (t >= 1000) {
 			for (int i = 0; i < MOTOR_COUNT; i++) speeds[i] += speed(i);
 			n++;
@@ -665,6 +707,7 @@ bool spin_check(int g, int only, double speeds[]) {
 		pros::c::task_delay_until(&now, 10);
 	}
 	for (int i = 0; i < MOTOR_COUNT; i++) speeds[i] /= n > 0 ? n : 1;
+	if (stopped) show_stopped("The device check is off", stopped);
 	return !stopped;
 }
 
@@ -917,8 +960,9 @@ void free_spin(Item& item) {
 		pros::c::task_delay_until(&now, 10);
 	}
 	log_stop(stopped ? f("stopped: %s", stopped) : "finished");
-	page(stopped ? "Free spin: stopped" : "Free spin: saved", {"Stand the robot back on its wheels, then", "press A."},
-	     "A: done", "Stand it up", "A:done");
+	page(stopped ? "Free spin: stopped" : "Free spin: saved",
+	     {stopped ? f("Stopped: %s.", stopped) : "", "Stand the robot back on its wheels, then", "press A."}, "A: done",
+	     "Stand it up", "A:done");
 	say("ask flat");
 	wait_for({A});
 	if (!stopped) item.done = 1;
@@ -959,7 +1003,7 @@ void imu_still(Item& item) {
 }
 
 void imu_turns(Item& item) {
-	if (item.done >= 2) item.done = 0;  // allow a repeat at another temperature
+	if (!again(item)) return;  // (at another temperature, say)
 	while (item.done < 2) {
 		const char* way = item.done == 0 ? "left" : "right";
 		if (!ready()) return;
@@ -999,6 +1043,7 @@ void imu_turns(Item& item) {
 }
 
 void push(Item& item) {
+	if (!again(item)) return;
 	while (item.done < 2) {
 		bool back = item.done == 1;
 		if (!ready()) return;
@@ -1050,6 +1095,7 @@ void push(Item& item) {
 }
 
 void drive_test(Item& item, const cal::DriveTest& test) {
+	if (!again(item)) return;
 	while (item.done < item.runs) {
 		int run = item.done + 1;
 		if (!ready()) return;
@@ -1085,7 +1131,14 @@ void spin_test(Item& item, const cal::Spin& spin) {
 	log_spot(spin.spot);
 	vexsim_log::info("turns", f("%g", spin.turns));
 	Outcome out = turn_in_place(spin.turns * 360, spin.deg_per_s);
-	if (spin.back && !out.stopped) out = turn_in_place(spin.turns * 360, spin.deg_per_s, -1);
+	if (spin.back && !out.stopped) {
+		if ((out.stopped = out.pressed)) {  // between the two: it doesn't turn back
+			vexsim_log::mark(f("stopped: %s", out.stopped));
+			say("stopped %s", out.stopped);
+		} else {
+			out = turn_in_place(spin.turns * 360, spin.deg_per_s, -1);
+		}
+	}
 	log_stop(out.stopped ? f("stopped: %s", out.stopped) : "finished");
 	if (!out.stopped) item.done = 1;
 	show_outcome(f("%s: %s", spin.title, out.stopped ? "stopped" : "saved"), out);
@@ -1101,7 +1154,7 @@ void drive_mode() {
 	say("drive");
 	pros::c::controller_get_digital_new_press(MASTER, B);
 	while (pros::c::controller_get_digital_new_press(MASTER, B) != 1) {
-		if (pros::c::controller_is_connected(MASTER) != 1) {  // nobody's driving
+		if (!connected()) {  // nobody's driving
 			stop_motors(true);
 			tick();
 			continue;
@@ -1155,6 +1208,7 @@ void cpu_test(Item& item) {
 // its spot. Never chain physical runs.
 void stops_test(Item& item) {
 	const char* modes[] = {"coast", "brake", "hold"};
+	if (!again(item)) return;
 	while (item.done < item.runs) {
 		int trial = item.done, mode = trial / 2;
 		bool zero = trial % 2 == 0;
@@ -1255,8 +1309,9 @@ void latency_test(Item& item) {
 	}
 	stop_motors(true);
 	log_stop(stopped ? f("stopped: %s", stopped) : "finished");
-	page(stopped ? "Latency: stopped" : "Latency: saved", {"Stand the robot back on its wheels, then", "press A."},
-	     "A: done", "Stand it up", "A:done");
+	page(stopped ? "Latency: stopped" : "Latency: saved",
+	     {stopped ? f("Stopped: %s.", stopped) : "", "Stand the robot back on its wheels, then", "press A."}, "A: done",
+	     "Stand it up", "A:done");
 	say("ask flat");
 	wait_for({A});
 	if (!stopped) item.done = 1;
@@ -1314,7 +1369,7 @@ void heat_test(Item& item) {
 	auto now = pros::c::millis();
 	const auto began = now;
 	for (int k = 0; pros::c::millis() - began < 300000; ++k) {
-		bool cancel = pros::c::controller_is_connected(MASTER) != 1;
+		bool cancel = !connected();
 		for (auto b : BUTTONS) cancel |= pros::c::controller_get_digital(MASTER, b) != 0;
 		for (auto s : STICKS) {
 			if (s != pros::E_CONTROLLER_ANALOG_LEFT_Y)
@@ -1353,7 +1408,14 @@ void heat_test(Item& item) {
 	stop_motors(true);
 	log_stop(ended);
 	vexsim_log::set_limit_s(180);
-	if (!std::strcmp(ended, "finished")) ++item.done;
+	bool finished = !std::strcmp(ended, "finished");
+	if (finished) ++item.done;
+	page(finished ? "Heat log: saved" : "Heat log: stopped",
+	     {finished ? "The motor reads 55 C: its case is hot." : f("It %s.", ended),
+	      "Let it cool to 40 C before the next run."},
+	     "A: next", finished ? "Saved" : "Stopped", "A:next");
+	say("ask next");
+	wait_for({A, B});
 }
 
 Item g_items[MENU_COUNT];
@@ -1420,27 +1482,29 @@ void initialize() {
 	calibrate_imu();
 }
 
-// A robot disabled in the middle of a test ends it there: the task that ran it is gone, its
-// motors must not go on when the robot is enabled again, nor its log into the next test's.
-void end_interrupted() {
+// A test ends where another mode of the match begins: the task that ran it is gone, and its
+// motors must not go on, nor its log into the next test's. PROS calls disabled() for that, but
+// goes from driver control to autonomous without it if a switch does, and calls
+// competition_initialize() in its place when a switch is plugged in.
+void end_interrupted(const char* why) {
 	for (const auto& motor : MOTORS) {  // first of all, whatever the logger is up to
 		pros::c::motor_set_brake_mode(motor.port, pros::E_MOTOR_BRAKE_BRAKE);
 		pros::c::motor_brake(motor.port);
 	}
 	g_sample_ms = 0;
-	if (vexsim_log::running()) log_stop("stopped: the robot was disabled");
+	if (vexsim_log::running()) log_stop(f("stopped: %s", why));
 	vexsim_log::set_limit_s(180);
 }
 
-void disabled() { end_interrupted(); }
+void disabled() { end_interrupted("the robot was disabled"); }
 
-void competition_initialize() {}
+void competition_initialize() { end_interrupted("a competition switch was plugged in"); }
 
-// Nothing: the tests run from the menu (opcontrol), with no competition switch.
-void autonomous() {}
+// The tests run from the menu (opcontrol), with no competition switch: here nothing moves.
+void autonomous() { end_interrupted("autonomous began"); }
 
 void opcontrol() {
-	end_interrupted();
+	end_interrupted("driver control began again");
 	int cursor = 0;
 	while (true) {
 		show_menu(cursor);

@@ -505,15 +505,16 @@ def test_a_controller_that_disconnects_stops_every_test_that_moves(plan, program
             driven |= np.nan_to_num(log[f"m{port}_{what}"]) != 0
     assert driven[(t > -30) & (t < 0)].any()  # it was driving
     assert not driven[t >= 30].any()  # and was told to stop within 30 ms
+    # Why is on the brain's screen until the student has read it
+    screen = next(s for at, what, s in student.screens if what in ("next", "flat") and at > left)
+    assert "Stopped: the controller disconnected." in screen
 
 
-def test_a_robot_disabled_in_a_test_doesnt_go_on_nor_does_its_log(plan, program, tmp_path):
-    """Field control (or a competition switch) disables the robot half a second into a run, then
-    driver control starts again. The next test merged into the first one's log, as finished."""
-    student = Student(plan, CONFIG, ["straight", "tape"])
+def simulated(program, student, sd) -> Simulation:
+    """The program on the robot its config describes, with this student, about to begin."""
     sim = Simulation(
         CONFIG,
-        program=CppProgram(program.executable, env={"VEXSIM_SD_DIR": str(tmp_path)}),
+        program=CppProgram(program.executable, env={"VEXSIM_SD_DIR": str(sd)}),
         field=FIELD_CONFIG,
         input_source=student,
         start=student.start,
@@ -521,18 +522,98 @@ def test_a_robot_disabled_in_a_test_doesnt_go_on_nor_does_its_log(plan, program,
     )
     student.attach(sim)
     sim.start("driver")
+    return sim
+
+
+def test_a_controller_that_comes_back_shows_what_the_brain_does(plan, program, tmp_path):
+    """What's sent to one that's gone is lost: it went on saying "Starting in 1"."""
+    student = Student(plan, CONFIG, ["straight"], gone_during={"straight": (0.8, 1.0)})
+    sim = simulated(program, student, tmp_path)
+    shown = []
+    sim.world.every(10, lambda w: shown.append((w.time, sim.controller_screen.get(1, "").strip())))
+    try:
+        assert sim.world.run_until(lambda w: len(student.dropouts) == 2, timeout_s=60)
+        sim.run_for(0.25)
+    finally:
+        sim.close()
+    (left, _), (back, _) = student.dropouts
+    assert {text for t, text in shown if left < t < back} == {"Starting in 1"}
+    assert shown[-1][1] == "Stopped"
+
+
+def test_a_button_between_a_sweeps_two_turns_stops_it_there(plan, program, tmp_path):
+    student = Student(plan, CONFIG, ["sweep_1"])
+    sim = simulated(program, student, tmp_path)
+    motor = sim.robot.motors[14]
+    try:
+        assert sim.world.run_until(lambda w: bool(student.runs), timeout_s=60)
+        sim.run_for(3.0)
+        assert abs(motor.velocity) > 1  # on its first turn, and then it's over
+        assert sim.world.run_until(lambda w: abs(motor.velocity) < 0.02, timeout_s=10)
+        student._hold("B", sim.world.time)
+        sim.run_for(3.0)
+        assert abs(motor.velocity) < 0.1  # it didn't turn back
+    finally:
+        sim.close()
+    (log,) = logs(tmp_path)
+    assert log.info["ended"] == student.runs[0].how == "stopped: a button or stick"
+
+
+def test_a_turn_without_its_imu_stops(plan, program, tmp_path):
+    """It's the IMU that says when to stop, and how fast it turns."""
+    student = Student(plan, CONFIG, ["slow_spin"])
+    sim = simulated(program, student, tmp_path)
+    try:
+        assert sim.world.run_until(lambda w: bool(student.runs), timeout_s=60)
+        sim.run_for(3.0)
+        imu = next(d for d in sim.sensors.devices.values() if d.kind == "imu")
+        imu.calibrate(sim.world.clock.us)
+        imu._calibration_end_us = 10**12  # (no reading, as with its cable out)
+        sim.run_for(0.3)
+        assert all(abs(m.velocity) < 0.1 for m in sim.robot.motors.values())
+        sim.run_for(0.7)
+        assert student.runs[0].how == "stopped: the IMU stopped answering"
+    finally:
+        sim.close()
+
+
+def test_a_finished_test_can_be_run_again(plan, program, tmp_path):
+    student, _ = run_session(plan, program, ["push", "push"], tmp_path)
+    assert [log.info["run"] for log in logs(tmp_path)] == ["1", "2", "1", "2"]
+    assert [text for _, text in student.events if text == "ask again"] == ["ask again"]
+
+
+@pytest.mark.parametrize(
+    ("phase", "why"),
+    [
+        ("disabled", "the robot was disabled"),
+        ("autonomous", "autonomous began"),
+        ("competition_initialize", "a competition switch was plugged in"),
+    ],
+)
+def test_a_test_ends_as_another_mode_of_the_match_begins(plan, program, tmp_path, phase, why):
+    """Field control, or a competition switch, half a second into a run; then driver control
+    starts again. The next test merged into the first one's log, as finished. A switch that goes
+    straight to autonomous left the motors running, up to the wall."""
+    student = Student(plan, CONFIG, ["straight", "tape"])
+    sim = simulated(program, student, tmp_path)
     try:
         assert sim.world.run_until(lambda w: bool(student.runs), timeout_s=60)
         sim.run_for(0.9)
         motor = sim.robot.motors[14]
         assert abs(motor.velocity) > 10
-        sim._current.stop()  # the program's task is deleted, and disabled() starts
-        sim._disable()
+        # the program's task is deleted, and the mode's function called
+        if phase == "disabled":
+            sim._current.stop()
+            sim._disable()
         sim._current = None
+        if phase != "disabled":
+            sim._phases = [(phase, None, False)]
         sim.run_for(1.0)
+        assert abs(motor.velocity) < 0.1
         (cut,) = logs(tmp_path)
         assert cut.info["test"] == "straight"
-        assert cut.info["ended"] == "stopped: the robot was disabled"
+        assert cut.info["ended"] == f"stopped: {why}"
         student.todo, student._current = ["tape"], None  # back at the menu
         sim._phases = [("opcontrol", None, False)]
         assert sim.run_until_finished(120.0)
