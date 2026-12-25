@@ -463,6 +463,18 @@ def copy_of_fblib(folder: Path) -> Path:
     return project
 
 
+def on_a_tick(project: Path) -> None:
+    """Have a copy's autonomous() begin on a multiple of the 20 ms the robot's sensors take. The
+    selector's preview makes a run picked on it start a few ms from the run by name, and that
+    alone moves where a motion ends by up to half an inch."""
+    main = project / "src" / "main.cpp"
+    text = main.read_text(encoding="utf-8")
+    begins = "void autonomous() {"
+    assert text.count(begins) == 1
+    waits = f"{begins}\n    pros::delay(20 - pros::millis() % 20);"
+    main.write_text(text.replace(begins, waits), encoding="utf-8")
+
+
 def selector_run(project: Path, routine: str) -> Simulation:
     """``routine`` picked on FBLib's selector (FBLIB_AUTON), as a match runs it, with ideal
     sensors (the selector previews the routine it has selected, which makes a run by name and
@@ -497,6 +509,7 @@ def test_a_converted_route_is_a_routine_its_selector_runs(tmp_path, in_cache):
     route.parent.mkdir(exist_ok=True)
     route.write_text(EVERY)
     done = convert(route)
+    on_a_tick(project)
     assert done.name == "everyMotion" and done.file.path == AUTONS
     source = (project / AUTONS).read_bytes().decode("utf-8")
     assert "    chassis.moveArc(47.0f, 23.5f, 20.0f, 2000);" in source
@@ -518,7 +531,7 @@ def test_a_converted_route_is_a_routine_its_selector_runs(tmp_path, in_cache):
     for row, step in zip(rows, moved, strict=True):
         assert row["result"] == step["result"], (row["name"], row["result"], step["result"])
         x, y = row["pose"][:2]
-        assert math.hypot(x - step["pose"][0], y - step["pose"][1]) < 0.25, row["name"]
+        assert math.hypot(x - step["pose"][0], y - step["pose"][1]) < 0.01, row["name"]
         assert row["ended_s"] == pytest.approx(step["ended_s"], abs=0.05)
 
 
