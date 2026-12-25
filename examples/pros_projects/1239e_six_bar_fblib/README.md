@@ -54,7 +54,7 @@ The robot starts where the team puts it, a few inches nearer the wall than the r
 **In `vexsim ui`:**
 - **The saved runs** *1239E six-bar on FBLib: L_5P*, *R_5P*, *L_4P_E*, *Skills* and *driver* fill in the run bar; *replay an MCL log* follows a log picked under *Follow a robot's log* (a real robot's, say) through the program's driver control, with FBLib's MCL started where the log starts (`FBLIB_LOCALIZE=on`, `FBLIB_BRAKE=hold`). All are on the game's field and the CAD robot: *Skills* with both lift motors, the others on the match robot file, with lift motor 20 unplugged.
 - **The workspace** lists the ten routines by the selector's names. Each opens in the autonomous maker: its start where `leftGeneralStart()` or `rightGeneralStart()` puts it (read-only there, since the other routines call it too), each `moveToPoint()` call a target to drag, each `wait()` a pause; FBLib's dry run is its plan. A `turnToPoint()` or `turnToHeading()` call isn't drawn: no `// vexsim:` comment can say what it does.
-- **The Settings form** has FBLib's 43 and the program's three.
+- **The Settings form** has FBLib's 52 and the program's three.
 - **The sweep** *1239E six-bar on FBLib: RCL + MCL vs odometry* is below; any setting can be varied.
 
 ## The MCL log

@@ -45,6 +45,10 @@ kS 1.261 V, kV 0.1407 V per in/s, kA 0.0182 V per in/s^2, kT 0.747 V (fits 1561 
 
     drive: {kS: 1.261, kV: 0.1407, kA: 0.0182, kT: 0.747}
 
+Or, for a project on FBLib, in its `ChassisConfig` after any `stallTimeoutMs`, in place of its own:
+
+    .maxLateralAccel = 16.1f, .driveModel = {.kS = 1.261f, .kV = 0.1407f, .kA = 0.0182f, .kT = 0.747f, .maxVelocity = 50.9f, .maxAccel = 196.9f},
+
 ## 1. Free spin: the motors
 
 From `vexsim_0002_free_spin.csv`.
