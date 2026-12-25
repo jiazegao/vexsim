@@ -1,6 +1,6 @@
 # VEX V5 Mechanics Simulator — Plan
 
-**Status:** v1.3, updated 2026-12-24. The [calibration and selector follow-up](#28-calibration-sweep-and-selector-reliability) closes the six-bar test failures and the simulated sweep discrepancy. Phases 1–19 and 25–31 are done, with the exceptions listed under 25. The [motion-control backlog](#20-motion-control-the-way-the-research-measures-it-phases-1824) has software and simulation checks through Phase 24. [Section 29](#29-one-meaning-of-success-and-phases-1825-made-ready-to-commit) judges every controller's trials alike, and [section 30](#30-motion-control-and-comparisons-finished) finishes motion control and comparisons, with 24.1's saturation mark still unmet (2.5% of the S-curve's steps, for under 1%). [Section 31](#31-what-section-30-left-open) has the Python motions end facing the way they should, and [section 32](#32-cpu-time-that-can-be-trusted) makes measured and charged CPU time hold up. The Phase 22 results qualify the square’s directional error. Physical measurements remain open, including the V5 Brain reference (20.2 and T9) and the field survey (T10). Phase 24 passed its simulation checks. The LTV timing is an uncalibrated estimate. Phase 30 is the team's six-bar program in the tuning tools ([section 26](#26-the-teams-six-bar-program-in-the-tuning-tools-phase-30)). Phase 31, the game's field as it is and what FBLib's MCL does on it ([section 27](#27-the-games-field-as-it-is-and-what-mcl-does-on-it-phase-31)), is done: FBLib's pull requests #5 and #6 were merged on 12/10, and the examples were cut down to team 1239E's six-bar on FBLib (31.7).
+**Status:** v1.3, updated 2026-12-24. The [calibration and selector follow-up](#28-calibration-sweep-and-selector-reliability) closes the six-bar test failures and the simulated sweep discrepancy. Phases 1–19 and 25–31 are done, with the exceptions listed under 25. The [motion-control backlog](#20-motion-control-the-way-the-research-measures-it-phases-1824) has software and simulation checks through Phase 24. [Section 29](#29-one-meaning-of-success-and-phases-1825-made-ready-to-commit) judges every controller's trials alike, and [section 30](#30-motion-control-and-comparisons-finished) finishes motion control and comparisons, with 24.1's saturation mark still unmet (2.5% of the S-curve's steps, for under 1%). [Section 31](#31-what-section-30-left-open) has the Python motions end facing the way they should, and [section 32](#32-cpu-time-that-can-be-trusted) makes measured and charged CPU time hold up. [Section 33](#33-calibration-that-holds-on-a-real-robot) makes the calibration and the program on the robot ready for a real one, and [section 34](#34-motors-sensors-and-the-field) puts right what a review found in the motors, the sensors and the field. The Phase 22 results qualify the square’s directional error. Physical measurements remain open, including the V5 Brain reference (20.2 and T9) and the field survey (T10). Phase 24 passed its simulation checks. The LTV timing is an uncalibrated estimate. Phase 30 is the team's six-bar program in the tuning tools ([section 26](#26-the-teams-six-bar-program-in-the-tuning-tools-phase-30)). Phase 31, the game's field as it is and what FBLib's MCL does on it ([section 27](#27-the-games-field-as-it-is-and-what-mcl-does-on-it-phase-31)), is done: FBLib's pull requests #5 and #6 were merged on 12/10, and the examples were cut down to team 1239E's six-bar on FBLib (31.7).
 
 **v1.1:** Phase 7 runs robot code in a separate host process over pipes instead of a DLL loaded with `ctypes`, and compiles with g++ directly instead of CMake and Ninja. Sections 0, 2, 3 and 7 are updated.
 
@@ -2094,7 +2094,7 @@ The user asked (2026-12-10) for six things:
 
 ## 28. Calibration sweep and selector reliability
 
-**Completed in simulation on 2026-12-23** for the Phase 14.4 and 14.5 six-bar checks and T8. The physical T8 measurements and T10 field survey remain open.
+**Completed in simulation on 2026-12-23** for the Phase 14.4 and 14.5 six-bar checks and T8. The physical T8 measurements and T10 field survey remain open. ([Section 33](#33-calibration-that-holds-on-a-real-robot) replaces the sweep fit below: it replayed the drive, which wouldn't have held on a real robot.)
 
 **Selector tests.** Five port tests and the logged L_5P check failed with `left5pinAWP()` selected directly in the team's `main.cpp`. The port fixtures, logged session and [guide generator](examples/scripts/calibration_guide_pictures.py) now enable `runAuton()` in a temporary copy. They require one active selector call or a routine listed in the team's selector table. An ambiguous selection stops the build. Tests cover direct calls, an active selector, commented calls, CRLF and preservation of the original. Team source and launch settings stay unchanged.
 
@@ -2346,3 +2346,113 @@ What's left is real: beside a thread that never pauses, a core gives another as 
 **Smaller:** a loop of `delay(0)` that waits for a time to come gets there now, as a loop of any other PROS call does. Time stood still for it, charged or not, and the run never ended. `bench.json` says what CPU time its trials were charged, and `bench compare` says where two benchmarks differ in it.
 
 **Still open.** A real Brain's seven timings (20.2). Between two PROS calls the code runs at the moment of the first, so what it leaves in a plain variable can be read too soon. PROS's own tasks take no time, and a PROS call costs what vexsim's stand-in for it does.
+
+## 33. Calibration that holds on a real robot
+
+**2026-12-24.** The session's fits, `vexsim calibration hardware` and the program that runs on the robot. All of it is checked in simulation, on robots made unlike their configs. No real robot has run it yet.
+
+### The distance sweeps
+
+**The readings say where the robot was.** A robot turning in place doesn't turn about its middle: the six-bar turns about a point 3 in behind it, so its middle travels up to 6.7 in. Section 28 found that path by replaying the drive. Where the point is depends on the friction and the balance point far more finely than either is ever known, so on a real robot the replay would have been wrong. [`sweep_fit.py`](vexsim/calibration/sweep_fit.py) simulates no drive. Least squares over every new reading finds, together, each sweep's path, each sensor's scale, delay and place, and what's left of the IMU's scale error.
+
+| | Drive replayed (section 28) | Now |
+|---|---|---|
+| Sideways grip 5% off | no replay accepted: scales up to 0.013 and delays 24–70 ms off, all called certain | no difference |
+| Balance point 0.2 in off | the same | no difference |
+| Balance point 0.6 in off | a wrong replay accepted: 0.023 and 29 ms off, called certain | no difference |
+| Put down by hand (½ in, 1° off), 120 fits of a sensor | | scales within 0.0026, delays within 4.4 ms |
+| Glancing misses, for a hidden 0.90 | 0.85 | 0.89 |
+| Two sweeps' fit | 1.75 s | 0.4 s |
+
+**A sweep turns back again.** While the robot turns one way, a sensor mounted a degree off reads just as one that's 17 ms late does. On the way back it reads as one 17 ms early. A robot with one distance sensor knows its delay to 2 ms now, and to 20 with a turn one way.
+
+**The push checks the field's size.** Turning on the spot, sensors that all read 1% short see what they'd see on a field 1% smaller. 1239E's field is 140.4 in: with a config that says 144, every scale came out 2.5% off, and certain. The push lane is taped, so what a sensor that faces along it read, against what its beam met as the robot went, is its scale, whatever the field. Where the two disagree the report says how large the field looks to be (within 0.2 in, on fields of 140.4 to 144 in), and neither the scales nor the wheels' sizes are written. With the size put right the same logs fit, each of the six-bar's scales within 0.002. On a lane at an angle to the walls, as the plan has it on the game's field, a sensor that faces a degree aside reads as one with 1–2% more scale: such a lane tells little, and what the sensors read long or short between them stays in doubt.
+
+**The lane's end line is taped from its start line.** It was measured from the far wall, so on a smaller field the lane was shorter than the program took it to be, and the wheels' sizes came out wrong by as much.
+
+**What's called certain.** Readings from one part of a turn err together, so each 30° counts once. The range is known to where the last beam came back and the first didn't, and isn't where the sweeps don't reach its end, or it has none. A beam missed in several rows of the log is one miss. A sensor that isn't where the config says is named, and its values aren't written.
+
+### The slow spin
+
+It replayed the drive too, and placed the tracking wheels by it. With the balance point 0.4 in off the replayed six-bar turns about its other axle. A sideways tracking wheel came out 3.7 in from where it was, and the friction fitted next bent to match (0.32 for a true 0.25). Both were called certain. The drive's own wheels now say how far to the side the robot turned, and the sweeps how far ahead. The replay's balance point is tried an inch either way, and what that changes counts in the uncertainty. In 12 cases (two robots, the balance point up to 1 in off, the grip 20% off) every place called certain was within 0.07 in. A wheel that nothing places keeps the config's place, and the friction is fitted without it.
+
+### The hardware fits
+
+- They need a device check that passed, as `calibrate` does. `--apply` writes what was found into the robot's file, its comments kept.
+- The drive's and the IMU's values go in before the distance sensors are fitted, which need no calibrated drive any more. With the IMU 0.8% off, the delays came out at 30–54 ms for a true 18.
+- A distance sensor nothing measured is left out, where it was written as perfect.
+- **The heat test** fits where in its 5 °C step the motor's temperature began, and `--room-c` gives the room's. 21 made cases come back exact. Before, a true factor of 1 came back as anything from 0.87 to 1.20. A room 5 °C from what it's told is 20–28% off.
+- The IMU's scale is split by direction by one rule everywhere: the two differ by over twice their uncertainty.
+
+### The drive model
+
+- `drive:` has no `max_lateral_accel`. The arc test turned the robot at 62.5 in/s² sliding, which is no limit to plan a route with (30 is what has passed the plan's sweep). The report says what the arc reached, and why it isn't one.
+- Its standard errors allow for noise that's correlated from one reading to the next. At a correlation of 0.95 they were 5.4 times too small, and are within 20% now.
+
+### The program on the robot
+
+- **The controller.** Every moving test stops when it disconnects, as it does at any button or stick. Before, only the heat test looked, and that one would never have started: PROS says 2 for a controller on the radio, and it took anything but 1 as gone. The simulator says 2 now, as a robot does.
+- **The stop comparison** has a lane of its own on the plan's map and in the app, like the other driving tests, and stops the robot if it leaves it. The six-bar rolls 22–28 in, 34.6 in the worst of the plan's simulations, and is stopped at about 40.
+- **Another mode of the match** stops the motors and closes the log as interrupted: a disable, autonomous, a competition switch plugged in, or driver control starting again. Two tests' logs used to run into one, and a switch straight to autonomous left the robot driving to the wall.
+- **What stopped a test,** or kept it from starting, stays on the screen until it's read. A finished test can be run again.
+- **An IMU that isn't answering** as a turn begins, or in the middle of one, stops it. The turn was over at once, and saved as finished.
+- **The tests past the plan's** are marked optional on the menu and in the app. The guide has a section on each: what it's for, what moves, and that the left stick is the throttle in the heat log.
+- When it's time to push the robot by hand, the controller says so as well, and rumbles.
+
+An independent review found the radio, the field's size, the switch to autonomous and nine smaller things in the first version of this. Its second look, at the fixes, found the angled lane and seven more, and its third two: a push that an older program logged seemed to confirm a field of the wrong size, as its lane was taped from both walls. All are fixed, and tested.
+
+**Still open.** The balance point is the config's alone. With it 0.4 in off, the friction still comes out within its tolerance, but the held-out run doesn't match. The sweeps measure the point the robot turns about, which would tell it.
+
+## 34. Motors, sensors and the field
+
+**2026-12-24.** What a review of sections 21 to 23 found in the motors, the sensors and the field. Each was reproduced first and has a test that fails on the code before. What uses none of it runs as it did, to the last bit: 198 scripted runs of the example robots on five fields and none, two seeds of each of the 15 example scenarios (344 trials), and five runs of C++ programs, FBLib's and LemLib's among them.
+
+### The field
+
+**A robot stops at a Toggle.** A Toggle is 0.10 in thick, and a corner of the robot goes up to 0.15 in in a step. Past the middle, the nearest way out was the wall's side, and the run said the robot had touched the wall. By an obstacle under half an inch thick, a corner now goes back out by the side it came in by, and that's settled before the walls ([docs/models.md](docs/models.md#game-elements-vexsimphysicsarenapy)).
+
+| | Before | Now |
+|---|---|---|
+| Driven at a Toggle at 12 V, from 14 places 0.013 in apart | 6 through to the wall | 0 |
+| Four robots against Toggles and barriers 0.05–0.4 in thick, at 20–240 in/s and any heading, some shoved 4 in | 91 of 120 through or in them | 0 of 720 |
+| Set against the wall under a Toggle, then driven off | held there | 36.5 in away in 0.6 s |
+
+**Placement offsets work on the older Override fields.** Those didn't say what's on a wall, or what stands on what. 40 seeds:
+
+| | Before | Now |
+|---|---|---|
+| Trials that crashed: offsets up to 1 in; walls 138 in apart | 16; 40 | 0; 0 |
+| A pin off its goal, at most | 1.76 in | 0 |
+| A loader off its wall, at most: offsets up to 1 in; walls 144 in apart | 0.93; 1.80 in | 0; 0 |
+
+A field of your own says it with `wall` and `placement_group` ([docs/override.md](docs/override.md#benchmark-variation)). What shares a group moves as one, on the wall any of it names. A scenario that could put something outside the walls, on any seed, is refused before its first trial. One that would pull something off what it's on is warned of. A scripted robot's whole path moves with its start: it used to drift back to the path as it waited.
+
+**A GPS that can't work says so.** It needs the code strip, which only Skills has unless the field says `gps_strip: true`. A run's console, a benchmark and its report, the scenario editor, `vexsim odometry` and the *Analyze* page say when there's none. With `vexsim odometry --gps-strip` the line with a GPS ends 1.34 in off (the aggressive drive, seed 1). Without a strip it's the 2.39 in of the line without a GPS.
+
+**The Toggles don't hide the strip.** The manual (v2.2, p. 136) draws it on the wall at 9.16–11.40 in, under a Toggle's bar and between its brackets, and VEX says to mount the sensor level with it. So an obstacle hides it only if it stands at the strip's middle, 10.28 in up: the loaders do, and the pin in the center goal. From 4,000 random places the camera has the strip in view 90% of the time. While anything hid it, whatever its height, that was 49% on the older fields, and 35% with the Toggles.
+
+### The motors
+
+- **The voltage cap** is the 5.5 W motors' too, as the firmware's other settings are. A calibration writes `motor.voltage_cap` alone, and with that the six-bar's 5.5 W motors dragged on its 11 W ones at 1.24 A each in a free spin. All of them draw 0.13 A now.
+- **Brake modes and current limits** wait `command_latency_ms`, in turn with the other commands. A disable drops the moves still on their way, and not these.
+- **A robot log tells `brake()` from 0 V:** `cmd_rpm` is 0 for `brake()` and empty for 0 V. Older logs read as they did.
+- **More than 88 W in all** is a warning without `rules:`. Only the drive's motors were counted, so 1239E's six-bar, with 99 W, checked clean.
+
+### The sensors
+
+`set_data_rate` leaves each sensor on its own clock. It put them all in step, and held each reading back for the next 10 ms copy:
+
+| How old a reading is when the code uses it | Before | Now |
+|---|---|---|
+| No call | 5–14 ms | 5–14 ms |
+| 10 ms, the rate it has already | 10–19 ms (7–22 with random phases) | 5–14 ms |
+| 5 ms | 5–14 ms (7–16) | 5–14 ms |
+| 20 ms | 10–29 ms | 5–24 ms |
+
+PROS 4.2.3 copies the readings for the code every 10 ms, so a faster rate gives no newer ones. A GPS's rate is only its gyro's, and an IMU refuses one while it calibrates. Neither FBLib, LemLib nor the six-bar's program calls it.
+
+**Smaller:** a scenario draws a whole-number setting as a whole number (`motor.command_latency_ms: [5, 15]` passed the check, then crashed every trial). The app gives `thermal.initial_c`'s default as the room's temperature. `liftoff_over_elements` takes `on` and `off` without quotes.
+
+An independent review found that a group was checked part by part and moved as one, that a sensor given its old rate back could read 5 ms later for good, and four smaller things. Each is fixed.
+
+**Still open.** Motor 20: the six-bar's 99 W against rule R10's 88. Whether a real sensor's clock starts again at a new rate. Where the strip is on a metal perimeter, which the manual doesn't draw. A shove that takes the robot's corners past an obstacle half an inch thick or more isn't stopped by it.
