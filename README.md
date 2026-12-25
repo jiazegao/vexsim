@@ -574,7 +574,7 @@ The robot starts where the log's first estimate puts it, unless `--start` says o
 ### Telemetry, plots and replays
 - `--record run.csv` logs a row every 10 ms: `time_s, phase`; the true pose (`x_in, y_in, heading_deg`); the estimated pose (`est_x_in, est_y_in, est_heading_deg`); `speed_in_s, yaw_rate_deg_s, battery_v, battery_soc`; each motor's `motor<p>_current_a, motor<p>_temp_c, motor<p>_volts`; and each mechanism's `<name>_deg`.
 - `vexsim plot run.csv --out run.png [--title T]` plots the path, speed, motor currents and temperatures, and the battery. Motors geared together are drawn as one line.
-- `vexsim replay ROBOT.yaml run.csv [--speed X]` plays a log back in the viewer; `--headless --at 5.0 --screenshot frame.png` saves one frame.
+- `vexsim replay ROBOT.yaml run.csv [--speed X]` plays a log back in the viewer (`--rules` for a robot that its own motor rules refuse, as a benchmark with rules of its own runs it); `--headless --at 5.0 --screenshot frame.png` saves one frame.
 
 ![A recorded tour: telemetry](docs/img/telemetry_tour.png)
 

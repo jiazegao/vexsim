@@ -31,6 +31,15 @@ BAND_C = 5.0  # a motor's temperature sensor reads in steps this wide: the lower
 ROOM_SD_C = 1.0  # how well a room's temperature is known, read off a thermometer
 CROSSING_SD_C = 0.3  # and the housing's as its reading steps up, at best
 HEAT_KNOWN = 0.1  # the factor is told if it's known to this fraction of it
+# How close each of the motors' and the battery's is known at best, as a share of it (and the
+# latency in ms: the log has a row every 2). Within half of it of the config's is the same, and
+# isn't written
+MOTOR_TOLERANCE = {
+    "battery.internal_resistance_ohm": 0.05,
+    "motor_5_5w.natural_stall_current_a": 0.03,
+    "motor_5_5w.natural_free_rpm": 0.01,
+}
+LATENCY_MS = 2.0
 SENSOR_TOLERANCE = {  # how close each is known, at best: nearer the config's is the same
     **dict.fromkeys(("scale_error", "scale_error_cw", "scale_error_ccw"), 0.0005),
     "scale": 0.003,
@@ -604,7 +613,10 @@ def values(config, tests) -> list[Found]:
         for key, value in tests.get(test, {}).items():
             word = isinstance(value, str)  # (what 0 V does: the motors')
             before = getattr(params.motor, key.rpartition(".")[2]) if word else params.value(key)
-            within = HEAT_KNOWN * abs(value) if test == "T3" else 0.0
+            within = LATENCY_MS if test == "T4" else 0.0
+            if not word and test != "T4":
+                known = HEAT_KNOWN if test == "T3" else MOTOR_TOLERANCE.get(key, 0.0)
+                within = known * abs(value)
             tidy = float(f"{value:.6g}") if isinstance(value, float) else value
             same = not _differs(before, tidy, within)
             location, path = f'overrides["{key}"]', ("overrides", key)

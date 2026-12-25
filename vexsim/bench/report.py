@@ -311,9 +311,11 @@ def write_report(result: BenchResult, out_dir: str | Path, *, worst_cases: bool 
         if trials:
             charts.append(("Worst case of each combination", _worst_case_chart(result, trials)))
         robot = _display(result.loaded.path(s.robot))
+        rules = f" --rules {s.rules}" if s.rules else ""  # (what its robot's own may refuse)
         items = "".join(
             f"<li><b>{html.escape(loc)} / {html.escape(ctrl)}</b>: seed {seed}. "
-            f"<code>vexsim replay {html.escape(robot)} {html.escape(_display(out / name))}</code></li>"
+            f"<code>vexsim replay {html.escape(robot)} {html.escape(_display(out / name))}{rules}"
+            "</code></li>"
             for loc, ctrl, seed, name in replays
         )
         items += "".join(f"<li>{html.escape(note)}</li>" for note in rerun_notes(result))

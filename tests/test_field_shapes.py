@@ -11,10 +11,10 @@ import pytest
 from tests.conftest import EXAMPLE_ROBOT, ROOT
 from vexsim.algorithms.localization.base import Pose
 from vexsim.app.frames import field_scene, off_field
-from vexsim.app.runspec import start_blocked
 from vexsim.config import load_field, load_robot, validate_field
 from vexsim.config.yaml_io import load_yaml_file
 from vexsim.physics.arena import Arena, Shape, cast_rays
+from vexsim.physics.starts import start_blocked
 from vexsim.runtime.simulation import Simulation
 from vexsim.units import in_to_m, m_to_in
 

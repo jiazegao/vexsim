@@ -39,8 +39,8 @@ def _parse_start(text: str):
     return Pose(x, y, heading)
 
 
-def _load_config(path: str):
-    report = validate_robot(path)
+def _load_config(path: str, rules: str | None = None):
+    report = validate_robot(path, rules=rules)
     if not report.ok or report.config is None:
         _print_issues(report.issues)
         return None

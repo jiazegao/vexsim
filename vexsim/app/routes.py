@@ -810,7 +810,7 @@ def check_route(route: Route, path: str | os.PathLike[str]) -> CheckedRoute:
                 "the motion before it isn't async, so it has ended: wait_until goes on at once",
             )
     if checked.robot is not None:
-        from vexsim.app.runspec import WALLS, start_blocked
+        from vexsim.physics.starts import WALLS, start_blocked
 
         for where in start_blocked(checked.robot, checked.field, route.start_pose()):
             message = (

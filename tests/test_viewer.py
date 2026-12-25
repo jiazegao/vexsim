@@ -122,6 +122,23 @@ def test_replay_source(tmp_path):
     pygame.quit()
 
 
+def test_a_robot_its_own_rules_refuse_is_replayed_under_the_benchmarks(tmp_path, capsys):
+    """A benchmark's report prints the command that replays its worst case. Where only the
+    scenario's rules allow the robot, the command was refused."""
+    from tests.conftest import EXAMPLE_ROBOT
+    from vexsim.cli import main
+
+    sim = Simulation(CONFIG, noise="ideal", echo=None)
+    sim.start("driver")
+    sim.run_for(0.5)
+    log = sim.recorder.write_csv(tmp_path / "worst.csv")
+    robot = tmp_path / "robot.yaml"  # (its drive has 66 W, and Override allows 55)
+    robot.write_text("rules: override\n" + EXAMPLE_ROBOT.read_text(encoding="utf-8"), "utf-8")
+    command = ["replay", str(robot), str(log), "--headless"]
+    assert main(command) != 0 and "exceeds 55 W" in capsys.readouterr().out
+    assert main([*command, "--rules", "pinnacle"]) == 0
+
+
 def test_mecanum_strafes_on_the_arrow_keys_and_hits_walls(tmp_path):
     from tests.conftest import ROOT
     from vexsim.algorithms.localization.base import Pose

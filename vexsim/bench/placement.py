@@ -6,9 +6,10 @@ import math
 from dataclasses import dataclass
 from typing import Any
 
-from vexsim.bench.scenario import Randomize
+from vexsim.bench.scenario import Randomize, StartPose
 from vexsim.config.field import FieldConfig, _distance_to
 from vexsim.config.issues import ConfigIssue
+from vexsim.config.robot import RobotConfig
 from vexsim.core.rng import RngStreams
 
 AT_WALL_IN = 0.1  # an obstacle whose edge comes this near a wall is against it
@@ -208,6 +209,22 @@ def placement_problems(field: FieldConfig | None, r: Randomize) -> list[ConfigIs
             f"placement_group of that ({under!r}, for {above!r})",
         )
     return issues
+
+
+def start_problems(
+    config: RobotConfig, field: FieldConfig | None, start: StartPose
+) -> list[ConfigIssue]:
+    """A warning where a scenario starts its robot on top of something, or part outside the walls:
+    each trial moves it clear first, so it starts from somewhere else."""
+    from vexsim.physics.starts import WALLS as OUTSIDE
+    from vexsim.physics.starts import start_blocked
+
+    found = []
+    for on in start_blocked(config, field, (start.x, start.y, start.heading)):
+        where = "partly outside the walls" if on == OUTSIDE else f"on top of {on}"
+        message = f"the robot starts {where}, and each trial moves it clear first: move its start"
+        found.append(ConfigIssue("warning", "start", message))
+    return found
 
 
 def _upright(wall: str | None) -> bool:

@@ -19,7 +19,7 @@ from vexsim.bench.compare import compare
 from vexsim.bench.motions import KIND as MOTIONS_KIND
 from vexsim.bench.motions import PROJECT as MOTIONS_PROJECT
 from vexsim.bench.motions import robot_options, why_not
-from vexsim.bench.placement import placement_problems
+from vexsim.bench.placement import placement_problems, start_problems
 from vexsim.bench.scenario import CONTROLLER_KINDS, LoadedScenario, load_scenario
 from vexsim.bench.trial import (
     ROBOT_CODE,
@@ -533,6 +533,8 @@ def run_bench(
         if any(problem.severity == "error" for problem in problems):
             raise ConfigError(path, problems)
         notes = [problem.message for problem in problems]
+    moved = start_problems(config, field_config, loaded.scenario.start)
+    notes += [problem.message for problem in moved]
     all_locs = available_localizers(loaded, config)
     locs = list(localizers) if localizers else all_locs
     unknown = set(locs) - set(all_locs)

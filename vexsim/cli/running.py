@@ -194,7 +194,7 @@ def cmd_replay(args: argparse.Namespace) -> int:
     from vexsim.runtime.recorder import Log
     from vexsim.viz.viewer import ReplaySource, Viewer
 
-    config = _load_config(args.robot)
+    config = _load_config(args.robot, rules=args.rules)
     if config is None:
         return EXIT_INVALID
     try:
@@ -355,6 +355,7 @@ def add_logs(sub) -> None:
     p = sub.add_parser("replay", help="replay a telemetry log in the viewer")
     p.add_argument("robot", help="robot YAML file the log was recorded with")
     p.add_argument("log", help="telemetry CSV")
+    p.add_argument("--rules", choices=RULES, help="check the robot against this motor budget")
     p.add_argument("--speed", type=float, default=1.0)
     p.add_argument("--headless", action="store_true")
     p.add_argument("--at", type=float, help="headless: time to show (default: the end)")

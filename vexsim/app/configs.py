@@ -297,7 +297,7 @@ def _scenario_checked(
     a trial would fail on: a parameter to vary that no robot has, and (its robot and field
     loaded) a localizer or a sensor its robot hasn't, or a layout its field can't have. With what
     it says, and what its forms offer."""
-    from vexsim.bench.placement import placement_problems
+    from vexsim.bench.placement import placement_problems, start_problems
     from vexsim.bench.scenario import validate_scenario
 
     report = validate_scenario(data)
@@ -306,6 +306,8 @@ def _scenario_checked(
     found += files.issues
     if report.config is not None:
         found += placement_problems(files.field, report.config.randomize)
+        if files.robot is not None:
+            found += start_problems(files.robot, files.field, report.config.start)
         found += _blind_gps(report.config, files)
     issues = [
         _located(ConfigIssue(i.severity, _untagged(i.location), i.message), root, text)

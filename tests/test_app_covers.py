@@ -178,6 +178,7 @@ CONTROLS: dict[str, dict[str, str]] = {
     "replay": {
         "robot": "robot",
         "log": "item-tour.csv",
+        "--rules": "rules",
         "--speed": "playback-speed",
         "--at": "scrubber",
         "--screenshot": "save-picture",

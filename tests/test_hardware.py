@@ -23,6 +23,7 @@ from vexsim.config import load_field, load_robot
 from vexsim.devices.suite import SensorSuite
 from vexsim.physics import compiled
 from vexsim.physics.motor import BrakeMode, ControlMode, MotorSpec, V5Motor
+from vexsim.physics.params import resolve_params
 from vexsim.physics.robot import Robot
 from vexsim.physics.thermal import MotorThermal, ThermalSpec
 from vexsim.physics.world import World
@@ -613,6 +614,31 @@ def test_what_the_file_says_already_isnt_written_again():
     for write in writes:
         write.into(data)
     assert hardware.changes(load_robot(data), found) == []
+
+
+def test_what_is_as_near_the_configs_as_a_test_can_tell_isnt_written():
+    """A free speed of 200.2 rpm over the config's 200, and a resistance 1% off, went into the
+    file as if something had been found."""
+    config = load_robot(EXAMPLE_ROBOT)
+    params = resolve_params(config.overrides)
+    ohm, small = params.battery.internal_resistance_ohm, params.motor_5_5w
+    near = {
+        "T2": {"battery.internal_resistance_ohm": 1.02 * ohm},
+        "T4": {"motor.command_latency_ms": params.motor.command_latency_ms + 1},
+        "T6": {
+            "motor_5_5w.natural_free_rpm": 1.005 * small.natural_free_rpm,
+            "motor_5_5w.natural_stall_current_a": 0.99 * small.natural_stall_current_a,
+        },
+    }
+    assert hardware.changes(config, near) == []
+    assert [f.same for f in hardware.values(config, near)] == [True] * 4  # (the page shows them)
+    far = {
+        "T2": {"battery.internal_resistance_ohm": 1.2 * ohm},
+        "T4": {"motor.command_latency_ms": params.motor.command_latency_ms + 12},
+        "T5": {"motor.voltage_cap": 1.0},
+        "T6": {"motor_5_5w.natural_free_rpm": 1.03 * small.natural_free_rpm},
+    }
+    assert len(hardware.changes(config, far)) == 4
 
 
 def test_what_nobody_measured_stays_unsaid(tmp_path):
