@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../../api";
-import { isSerialPort, workersOf } from "../../calibration";
+import { isSerialPort, newSession, workersOf } from "../../calibration";
 import { FileLink } from "../../components/FileLink";
 import { JobStatus, ProblemBox } from "../../components/JobPanel";
 import { Snippet } from "../../components/Snippet";
@@ -240,6 +240,13 @@ export function SessionPanel(props: {
     } else setSessionProblem(found.problem);
   };
 
+  // a session of its own, and its folder's name in hand: the page looks the same until it has logs
+  const folderField = useRef<HTMLInputElement>(null);
+  const startNew = () => {
+    onSession(newSession(todaysSession(), sessions.map((s) => s.path)));
+    folderField.current?.focus();
+  };
+
   const plan = program?.plan ?? null;
   // the five steps, each done, next or to do, with a way to its card and to its section of the guide
   const states = sessionSteps(robot, fieldPath, plan, state, program?.written ?? false);
@@ -386,7 +393,7 @@ export function SessionPanel(props: {
           <div className="form-row">
             <label className="field grow">
               <span>The session's folder</span>
-              <input list="calibration-sessions" value={session} onChange={(e) => props.onSession(e.target.value)} spellCheck={false} data-testid="session-path" />
+              <input ref={folderField} list="calibration-sessions" value={session} onChange={(e) => props.onSession(e.target.value)} spellCheck={false} data-testid="session-path" />
               <datalist id="calibration-sessions">
                 {sessions.map((s) => (
                   <option key={s.path} value={s.path}>
@@ -580,7 +587,7 @@ export function SessionPanel(props: {
             ))}
           </ul>
         )}
-        <button type="button" className="small" onClick={() => props.onSession(todaysSession())} title="A new session, named by today's date">
+        <button type="button" className="small" onClick={startNew} title="A new session, named by today's date (and a number, where today has one)" data-testid="session-new">
           New session
         </button>
       </aside>

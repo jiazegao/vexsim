@@ -82,6 +82,14 @@ export function driveValues(section: string): Record<string, number> | null {
   return Object.keys(values).length ? values : null;
 }
 
+/** The folder a new session gets: `today`'s, or where there's a session in that already, the
+ * next number after it (calibration/2026-11-07-2). */
+export function newSession(today: string, taken: readonly string[]): string {
+  let path = today;
+  for (let n = 2; taken.includes(path); n++) path = `${today}-${n}`;
+  return path;
+}
+
 /** Whether `text` names a serial port as the PROS CLI takes one (`pros terminal PORT`), as the
  * server checks it: COM5 (Windows), /dev/ttyACM0 (Linux), /dev/cu.usbmodem1101 (macOS). */
 export function isSerialPort(text: string): boolean {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { defaultWorkers, driveValues, fitList, isSerialPort, parameterGroups, parameterValue, workersOf } from "../src/calibration";
+import { defaultWorkers, driveValues, fitList, isSerialPort, newSession, parameterGroups, parameterValue, workersOf } from "../src/calibration";
 import type { FitParameter } from "../src/protocol";
 
 const p = (name: string, value = 1, overridden = false): FitParameter => ({ name, value, overridden });
@@ -62,5 +62,16 @@ describe("the serial port Over USB listens on", () => {
   it("is a port's name, as the server takes it, and nothing else", () => {
     for (const port of ["COM5", "COM12", "/dev/ttyACM0", "/dev/ttyUSB1", "/dev/cu.usbmodem1101", "/dev/tty.usbmodem14101"]) expect(isSerialPort(port)).toBe(true);
     for (const port of ["COM", "COM5 && id", "--help", "/etc/passwd", "/dev/sda", "/dev/tty0/x", "pros terminal"]) expect(isSerialPort(port)).toBe(false);
+  });
+});
+
+describe("a new session's folder", () => {
+  const today = "calibration/2026-11-07";
+  it("is today's, or the next number after it where today has a session", () => {
+    expect(newSession(today, [])).toBe(today);
+    expect(newSession(today, ["calibration/2026-11-06", "calibration/practice"])).toBe(today);
+    expect(newSession(today, [today])).toBe(`${today}-2`);
+    expect(newSession(today, [`${today}-2`, today])).toBe(`${today}-3`);
+    expect(newSession(today, [today, `${today}-3`])).toBe(`${today}-2`);
   });
 });

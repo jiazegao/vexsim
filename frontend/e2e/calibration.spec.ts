@@ -309,6 +309,34 @@ test("fits a session with the workers asked for, and its report downloads", asyn
   await expect.poll(async () => (await newest(page, "calibration_fit"))?.params.workers).toBe(2);
 });
 
+test("New session names one of its own where today has a session, and puts its name in hand", async ({ page }) => {
+  const [y, m, d] = [new Date().getFullYear(), new Date().getMonth() + 1, new Date().getDate()].map((n) => String(n).padStart(2, "0"));
+  const today = `calibration/${y}-${m}-${d}`;
+  let there: string[] = []; // the sessions the folder has, as the page is told (nothing is written there)
+  await page.route("**/api/workspace*", async (route) => {
+    const response = await route.fetch();
+    const found = (await response.json()) as { items?: { kind: string; path: string }[] };
+    if (!found.items) return route.fulfill({ response });
+    const items = found.items.filter((item) => !item.path.startsWith(today));
+    const made = there.map((path) => ({ kind: "calsession", path, name: path, detail: "1 run", problem: "" }));
+    await route.fulfill({ response, json: { ...found, items: [...items, ...made] } });
+  });
+  const named = async (sessions: string[], name: string) => {
+    there = sessions;
+    await page.goto(`/?token=${TOKEN}`);
+    await page.getByTestId("page-calibrate").click();
+    const folder = page.getByTestId("session-path");
+    await expect(folder).toHaveValue(today); // the page begins on today's
+    if (sessions.length) await expect(page.getByTestId("session").filter({ hasText: today })).toHaveCount(sessions.length);
+    await page.getByRole("button", { name: "New session" }).click();
+    await expect(folder).toHaveValue(name);
+    await expect(folder).toBeFocused();
+  };
+  await named([], today);
+  await named([today], `${today}-2`); // it stayed on today's, and nothing happened
+  await named([today, `${today}-2`], `${today}-3`);
+});
+
 test("listens over USB on the serial port named, and says what isn't one", async ({ page }) => {
   await page.getByTestId("page-calibrate").click();
   await page.getByTestId("session-robot").selectOption(ROBOT);
