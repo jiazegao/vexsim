@@ -798,7 +798,7 @@ def write_session_report(
 
 def report_data(found, writes, when: str, robot_file: str, config_digest: str) -> dict:
     """A session's fit as the page shows it (``SessionReport``)."""
-    from vexsim.calibration.feedforward import drive_section
+    from vexsim.calibration.feedforward import cpp_note, drive_cpp, drive_section
     from vexsim.calibration.fit import UNITS
     from vexsim.calibration.report import why_not
 
@@ -863,6 +863,10 @@ def report_data(found, writes, when: str, robot_file: str, config_digest: str) -
         },
         "drive": None if found.drive is None else found.drive.describe(),
         "drive_section": None if found.drive is None else drive_section(found.drive),
+        "drive_cpp": None if found.drive is None else drive_cpp(found.config, found.drive),
+        "drive_cpp_note": None
+        if found.drive is None
+        else cpp_note(found.config, found.drive, found.told),
         "changes": [
             {
                 "location": w.location,

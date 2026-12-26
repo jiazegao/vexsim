@@ -17,7 +17,8 @@ statement of its body:
   options the params struct's fields by FBLib's names (``maxSpeed``), and ``async``;
 - a pause (``wait``): ``pros::delay(ms)``, FBLib's ``wait(ms)``, which a preview skips, or a
   function whose ``// vexsim: pause(ms)`` comment says it's one; ``waitUntilDist(d)``
-  (``wait_until``) and ``waitUntilSettled()`` (``wait_until_done``);
+  (``wait_until``), ``waitUntilTurned(degrees)`` (``wait_until_turned``) and
+  ``waitUntilSettled()`` (``wait_until_done``);
 - a ``call`` of a function the file declares or includes (a file-local helper in an
   anonymous namespace too), its arguments by its parameters' names;
 - ``code``: anything else (an ``if``, a loop, a declaration, a block), kept word for word.
@@ -65,6 +66,10 @@ def library(api: fblib_api.Api) -> Library:
             swing=method.motion_kind == "swing",
             params=method.structs[0].struct if method.structs else "",
             fields=tuple(fields), turn=method.motion_kind == "turn",
+            structs=tuple(
+                (p.name, tuple(k for k, (q, _) in api.method_fields(name).items() if q is p))
+                for p in method.structs
+            ),
         )  # fmt: skip
     sides = api.enums.get("SwingSide")
     turns = api.enums.get("TurnDirection")
@@ -150,7 +155,7 @@ class Statement:
     comments: list[_Token]  # the comment lines just above it
     trailing: _Token | None  # a comment after it, on its last line
     tokens: list[_Token]  # its code
-    kind: str  # motion, start, wait, wait_until, wait_until_done, call, code or directive
+    kind: str  # motion, start, a pause's (as its step's), call, code or directive
     call: Call | None = None
     method: fblib_api.Method | None = None  # a motion's
     function: Function | None = None  # a call's
@@ -396,7 +401,8 @@ def _call(statement: Statement, text: str) -> Call | None:
 
 
 def _pieces(group: list[_Token], text: str) -> list[Piece]:
-    """The comma-separated pieces inside a bracketed group, where each is."""
+    """The comma-separated pieces inside a bracketed group, where each is. (A list in braces
+    may end in a comma, as one with a line to each of its items often does.)"""
     pieces: list[list[_Token]] = [[]]
     depth = 0
     for t in group[1:-1]:
@@ -408,6 +414,8 @@ def _pieces(group: list[_Token], text: str) -> list[Piece]:
             pieces.append([])
         else:
             pieces[-1].append(t)
+    if group[0].text == "{" and not pieces[-1]:
+        pieces.pop()
     if pieces == [[]]:
         return []
     return [
@@ -481,10 +489,13 @@ def _classify(statement: Statement, read: CppRoutine, chassis: str, lib: Library
             ):
                 statement.kind, statement.step = "start", None
             return
-        if call.method == "waitUntilDist" and len(call.args) == 1:
-            statement.kind = "wait_until"
+        far = {"waitUntilDist": "wait_until"}
+        if read.api.wait_turned:
+            far["waitUntilTurned"] = "wait_until_turned"
+        if call.method in far and len(call.args) == 1:
+            statement.kind = far[call.method]
             statement.step = Step(
-                "wait_until", (literal(call.args[0]),), library=FBLIB.key, text=as_written,
+                statement.kind, (literal(call.args[0]),), library=FBLIB.key, text=as_written,
                 comment=comment, lib=lib,
             )  # fmt: skip
         elif call.method == "waitUntilSettled" and not call.args:
@@ -785,7 +796,9 @@ def check_routine(
 ):
     """A routine read and checked (a ``CheckedRoute``, its ``routine`` the read routine):
     what can't be read or run is an error; a target off the field (``field``: a
-    FieldConfig, else the standard field) a warning. The compiler checks the rest."""
+    FieldConfig, else the standard field) a warning, and so is a point of a path that nearly
+    coincides with the one before, which FBLib leaves out. The compiler checks the rest."""
+    from vexsim.app.routeplan import merged_points
     from vexsim.app.routes import CheckedRoute, _check_on_field
     from vexsim.bridge.runner import library_missing
     from vexsim.config.field import FieldConfig
@@ -820,6 +833,9 @@ def check_routine(
         if motion.shape == "path":
             for j, point in enumerate(step.points):
                 _check_on_field(checked, point, f"steps[{k}].{step.kind}[{j}]", warning)
+            if motion.field("smooth") is not None:  # (an FBLib since it left such points out)
+                for j, why in merged_points(step.points).items():
+                    warning(f"steps[{k}].{step.kind}[{j}]", why)
         elif motion.shape in ("point", "pose", "arc_to"):
             _check_on_field(checked, step.target[:2], f"steps[{k}].{step.kind}", warning)
     return checked

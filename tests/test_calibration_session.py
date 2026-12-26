@@ -13,7 +13,7 @@ import numpy as np
 import pytest
 import yaml
 
-from tests.conftest import EXAMPLE_ROBOT, ROOT
+from tests.conftest import EXAMPLE_ROBOT, ROOT, on_four_wheels
 from vexsim.app.configs import parse_location
 from vexsim.app.yamledit import Change, apply
 from vexsim.calibration import feedforward, sweep_fit
@@ -812,6 +812,15 @@ def test_the_report_says_what_was_found_and_why_some_isnt_written():
     assert "the left wheels look worn" in text
     assert 'overrides["motor.voltage_cap"]' in text
     assert "don't pin it down" in text and "the same as the config's" in text
+    assert "ChassisConfig" not in text
+    # the drive model it fitted, as a route takes it and as an FBLib project does
+    calibration.drive = feedforward.characterize(CONFIG)
+    text = report_text(CONFIG, calibration, writes, {}, when="2026-11-01")
+    assert f"    {feedforward.drive_section(calibration.drive)}\n" in text
+    cpp = feedforward.drive_cpp(CONFIG, calibration.drive)
+    said = "`ChassisConfig` after any `stallTimeoutMs`, in place of its own"
+    limit = "its maxLateralAccel is the config's, not measured on the robot"  # (it gives one)
+    assert f"{said} ({limit}):\n\n    {cpp}\n" in text
     assert [w for w in writes if isinstance(w, Write)]
 
 
@@ -832,7 +841,9 @@ def test_calibrate_finds_the_sessions_field_by_the_name_its_logs_give(tmp_path, 
 
 # --- the distance sweeps: where the robot was, and each sensor's scale and delay --------------
 
-SIX_BAR = load_robot(ROBOT_CAD)
+# The six-bar on its corner wheels alone. Nothing in its middle holds it there as it turns, so it
+# turns about a point several inches from it, which is what these sweeps have to find
+SIX_BAR = on_four_wheels(load_robot(ROBOT_CAD))
 EMPTY = load_field(ROOT / "examples" / "fields" / "v5rc_empty.yaml")
 SPOTS = ((-48.0, 24.0, 0.0), (6.0, 48.0, 0.0))
 IMU_AGE_MS = 10.0  # its latency and half its period, as the fit takes it

@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 
 from vexsim.bridge.build import BuildError, build_project, find_toolchain
+from vexsim.config import load_robot
 from vexsim.config.yaml_io import load_yaml_file
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -53,6 +54,19 @@ def practice_field(path: Path) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(PRACTICE_FIELD, encoding="utf-8", newline="\n")
     return path
+
+
+def on_four_wheels(config):
+    """A robot without its middle wheels: on its corner wheels alone. With omni ones nothing in
+    its middle holds it as it turns, so it turns about a point near its heavier axle, and slides."""
+    robot = config.model_dump(mode="json", exclude_unset=True)
+    drivetrain = robot["drivetrain"]
+    drivetrain["wheels"] = [w for w in drivetrain["wheels"] if abs(w["pos_in"][0]) > 1]
+    corners = {w["name"] for w in drivetrain["wheels"]}
+    assert len(corners) == 4 < len(config.drivetrain.wheels)
+    for group in drivetrain["gearing"].values():
+        group["wheels"] = [name for name in group["wheels"] if name in corners]
+    return load_robot(robot)
 
 
 @pytest.fixture

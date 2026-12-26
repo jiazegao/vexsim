@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { formatPlace, parsePlace } from "../src/address";
 import type { FblibApiInfo, FblibFieldInfo, FblibMotionInfo, RouteData, RouteFunctionInfo, RouteStepData } from "../src/protocol";
+import type { Dragged } from "../src/route";
 import { plan } from "../src/route";
 import {
   callDropEdits,
@@ -9,6 +10,7 @@ import {
   drawnStep,
   motionTitle,
   newRoutineStep,
+  pathAdvice,
   projectOfFile,
   routineDropEdit,
   routineKey,
@@ -54,6 +56,26 @@ const step = (kind: string, target: number[], more: Partial<RouteStepData> = {})
   label: kind,
   ...more,
 });
+
+// ...and what an FBLib has since it gained planned motions, pure pursuit and the rest (its
+// params structs' fields that the plan reads)
+const has = (name: string, fallback: number | boolean | string | null): FblibFieldInfo => ({ key: name, struct: "Params", name, type: "float", kind: "number", default: fallback, default_text: String(fallback), help: "", hidden: false, enum: null });
+const PATH = [has("forwards", true), has("endHeading", null), has("smooth", false)];
+const NEWER: FblibApiInfo = {
+  ...API,
+  motions: [
+    ...API.motions.filter((m) => m.name !== "moveThrough"),
+    { ...motion("moveThrough", "move", "path"), fields: PATH },
+    { ...motion("swingToPoint", "swing", "point"), fields: [has("direction", "SHORTEST"), has("offset", 0)] },
+    { ...motion("movePurePursuit", "move", "path"), fields: PATH },
+    { ...motion("movePlanned", "move", "path"), fields: PATH },
+    { ...motion("movePlannedArc", "move", "arc"), fields: [has("forwards", true)] },
+    { ...motion("movePlannedDistance", "move", "distance"), fields: [has("forwards", true)] },
+    { ...motion("settleAt", "settle", "point"), fields: [has("targetTolerance", 0.5), has("heading", null)] },
+  ],
+  wait_turned: true,
+  drive_model: true,
+};
 
 describe("an FBLib routine's editor", () => {
   it("is named by its file and its routine, and the address carries both", () => {
@@ -105,6 +127,80 @@ describe("an FBLib routine's editor", () => {
     ]);
   });
 
+  it("offers what FBLib gained, and an FBLib without it doesn't have it offered", () => {
+    const ids = (api: FblibApiInfo) => routineStepOptions(api, []).map((o) => o.id);
+    expect(ids(NEWER)).toEqual(expect.arrayContaining(["swingToPoint", "movePurePursuit", "movePlanned", "movePlannedArc", "movePlannedDistance", "settleAt", "wait_until_turned"]));
+    expect(routineStepOptions(NEWER, []).find((o) => o.id === "wait_until_turned")?.detail).toBe("chassis.waitUntilTurned(degrees)");
+    expect(ids(API)).not.toContain("wait_until_turned");
+    expect(ids(API)).not.toContain("movePlanned");
+    const at = [10, 0, 0] as const;
+    const made = (kind: string) => newRoutineStep(kind, at, NEWER);
+    expect(made("movePlannedArc")).toEqual({ movePlannedArc: [18, 90], timeout: 2600 });
+    expect(made("movePlannedDistance")).toMatchObject({ movePlannedDistance: 24 });
+    expect(made("swingToPoint")).toMatchObject({ swingToPoint: [10, 24], side: "left" });
+    expect(made("settleAt")).toMatchObject({ settleAt: [10, 0] }); // where it is: to put right what's left there
+    expect((made("movePlanned") as { movePlanned: number[][] }).movePlanned).toHaveLength(2);
+    expect((made("movePurePursuit") as { movePurePursuit: number[][] }).movePurePursuit).toHaveLength(2);
+    expect(made("wait_until_turned")).toEqual({ wait_until_turned: 45 });
+  });
+
+  // The same steps as tests/test_fblib.py's GAINED, which holds FBLib's dry run of them to these ends
+  it("draws each motion FBLib gained to where FBLib ends it", () => {
+    const steps = [
+      step("movePlannedArc", [18, 90]),
+      step("movePlannedArc", [18, 90], { options: { forwards: false } }),
+      step("movePlannedDistance", [-12]),
+      step("movePlannedDistance", [6], { options: { forwards: false } }),
+      step("movePlanned", [-30, 12, -24, 36], { options: { forwards: false, endHeading: 180, smooth: true } }),
+      step("settleAt", [-24, 35], { options: { heading: 180 } }),
+      step("movePurePursuit", [-12, 12, -12, -12]),
+      step("moveThrough", [-6, 12, 12, 24], { options: { forwards: false, endHeading: 270 } }),
+      step("wait_until_turned", [45]),
+    ];
+    const route: RouteData = { name: "Gained", library: "fblib", start: [-48, -48, 0], robot: null, field: null, functions: [], steps };
+    const planned = plan(drawnRoute(route, NEWER), [], 12);
+    expect(planned.map((p) => p.pose.map((v) => +v.toFixed(6) + 0))).toEqual([
+      [-30, -30, 90],
+      [-48, -12, 180],
+      [-48, 0, 180],
+      [-48, 6, 180],
+      [-24, 36, 180],
+      [-24, 35, 180],
+      [-12, -12, 180],
+      [12, 24, 270],
+      [12, 24, 270],
+    ]);
+    expect(planned.every((p) => p.known)).toBe(true);
+    // settling on a point nearer than its params' tolerance, it stays facing the way it was
+    const settled = (options: RouteStepData["options"]) => plan(drawnRoute({ ...route, steps: [step("settleAt", [-47.3, -48], { options })] }, NEWER), [], 12)[0].pose[2];
+    expect([settled({}), settled({ targetTolerance: 1 })]).toEqual([90, 0]);
+    // each point there is drags, and is written where the routine has it
+    const drawn = drawnRoute(route, NEWER);
+    const drop = (grip: Dragged["grip"]) => routineDropEdit(route, drawn, { grip, value: [1, 2] });
+    expect(drop({ kind: "waypoint", index: 4, point: 1 })).toEqual({ op: "set", location: "steps[4].movePlanned[1]", value: [1, 2] });
+    expect(drop({ kind: "waypoint", index: 6, point: 0 })).toEqual({ op: "set", location: "steps[6].movePurePursuit[0]", value: [1, 2] });
+    expect(drop({ kind: "target", index: 5 })).toEqual({ op: "set", location: "steps[5].settleAt", value: [1, 2] });
+  });
+
+  it("says which points of a path FBLib leaves out, where its paths leave any out", () => {
+    const route: RouteData = {
+      name: "Near", library: "fblib", start: [0, 0, 90], robot: null, field: null, functions: [],
+      steps: [step("movePlanned", [1, 0, 24, 12, 24.1, 12.1, 48, 0]), step("moveThrough", [48.5, 0, 60, 12])],
+    };
+    const said = (api: FblibApiInfo, of: RouteData = route) => {
+      const drawn = drawnRoute(of, api);
+      return [0, 1].flatMap((k) => pathAdvice(of, drawn, plan(drawn, [], 12), k));
+    };
+    expect(said(NEWER)).toEqual([
+      { location: "movePlanned[0]", message: "1.0 in from where the robot is then (less than 1.5), so it's left out" },
+      { location: "movePlanned[2]", message: "0.1 in from point 2 (less than 0.5), so point 2 stands for both" },
+      { location: "moveThrough[0]", message: "0.5 in from where the robot is then (less than 1.5), so it's left out" },
+    ]);
+    expect(said(API)).toEqual([]); // (its path goes through each)
+    // with no setPose of its own, where it starts isn't known here
+    expect(said(NEWER, { ...route, start_written: false }).map((a) => a.location)).toEqual(["movePlanned[2]"]);
+  });
+
   it("draws a step with its params struct's defaults where it writes none, as FBLib's headers give them", () => {
     const field = (name: string, value: number | boolean | string | null, hidden = false): FblibFieldInfo => ({ key: name, struct: "BoomerangParams", name, type: "float", kind: "number", default: value, default_text: String(value), help: "", hidden, enum: null });
     const boomerang = { ...motion("moveBoomerang", "move", "pose"), fields: [field("forwards", true), field("lead", 0.5), field("leadDecay", 0), field("maxSpeed", 127)] };
@@ -118,6 +214,33 @@ describe("an FBLib routine's editor", () => {
     const ours = plan(drawnRoute(route, api), [], 12)[0].path;
     const lemlibs = plan(drawnRoute(route, { ...api, motions: [{ ...boomerang, fields: [] }] }), [], 12)[0].path;
     expect(ours).not.toEqual(lemlibs);
+  });
+
+  it("draws a step dashed, as its target alone says, where its params are code: only a run knows how it goes", () => {
+    const fast = { name: "params", type: "const Params&", kind: "struct", enum: null, default: "{}", struct: "Params" } as const;
+    const api: FblibApiInfo = { ...NEWER, motions: NEWER.motions.map((m) => ({ ...m, params: [...m.params, fast] })) };
+    const coded = (kind: string, target: number[], code: Record<string, string>) => {
+      const steps = [step(kind, target, { code }), step("wait", [100])];
+      const route: RouteData = { name: "Coded", library: "fblib", start: [0, 0, 0], robot: null, field: null, functions: [], steps };
+      const drawn = drawnRoute(route, api);
+      return { drawn, first: plan(drawn, [], 12)[0], ran: plan(drawn, [], 12, [[1, 2, 3], null])[0] };
+    };
+    const NOWHERE = { pose: [0, 0, 0], path: [], known: false };
+    const params = { params: "FAST" };
+    // backwards or not, an arc or a distance goes the one way or the other
+    expect(coded("movePlannedArc", [18, 90], params).first).toMatchObject(NOWHERE);
+    expect(coded("movePlannedDistance", [24], { forwards: "BACK" }).first).toMatchObject(NOWHERE);
+    // a path, a settling or a swing ends by its target, which still drags; a run then says where
+    for (const [kind, target, code] of [["movePlanned", [0, 24], params], ["settleAt", [1, 1], { heading: "EAST" }], ["swingToPoint", [0, 24], params]] as const) {
+      const { drawn, first, ran } = coded(kind, [...target], code);
+      expect(first.known, kind).toBe(false);
+      expect(first.path.length, kind).toBeGreaterThan(1);
+      expect(ran, kind).toMatchObject({ pose: [1, 2, 3], path: [], ran: true });
+      expect(drawn.steps[0].kind, kind).not.toBe("invalid");
+    }
+    // speeds don't move where it goes, and a turn's way round isn't drawn
+    expect(coded("movePlanned", [0, 24], { maxVelocity: "SLOW", timeout: "LONG" }).first.known).toBe(true);
+    expect(coded("turnToHeading", [90], { direction: "WAY" }).first).toMatchObject({ pose: [0, 0, 90], known: true });
   });
 
   it("drops a drag where the routine writes its motion, by its own method name", () => {

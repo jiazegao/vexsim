@@ -2021,6 +2021,11 @@ class Calibration:
         return list(out.values())
 
     @property
+    def told(self) -> set[str]:
+        """The names of the values that the logs pin down."""
+        return {v.key for v in self.values() if v.pinned}
+
+    @property
     def warnings(self) -> list[str]:
         return [w for s in self.steps for w in s.warnings]
 

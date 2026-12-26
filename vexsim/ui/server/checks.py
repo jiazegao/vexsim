@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import functools
 from pathlib import Path
 
@@ -227,7 +228,8 @@ def project_of_file(path: Path) -> Path | None:
 
 
 def step_data(step) -> RouteStepData:
-    """A routine's step as the protocol has it: what's written as code in ``code``."""
+    """A routine's step as the protocol has it: what's written as code in ``code`` (a target's
+    other numbers too, where one of them is)."""
     from vexsim.app import routes
     from vexsim.app.routes import Code
 
@@ -244,6 +246,8 @@ def step_data(step) -> RouteStepData:
             target.append(value)
     if code:
         target = []
+        if not (step.motion and step.motion.shape in ("path", "poses")):
+            code = {f"target[{k}]": routes._text(v) for k, v in enumerate(step.target)}
     timeout = step.timeout
     if isinstance(timeout, Code):
         code["timeout"] = str(timeout)
@@ -283,6 +287,7 @@ def api_info(api) -> FblibApiInfo:
             for m in data["motions"]
         ],
         enums=data["enums"], pause=data["pause"], registration=data["registration"],
+        wait_turned=data["wait_turned"], drive_model=data["drive_model"],
     )  # fmt: skip
 
 
@@ -339,6 +344,7 @@ def _routine_checked(
     """An FBLib routine of ``file`` (its text ``text``) read and checked, as the editor takes
     it (``RouteCheck``): drawn with the run's ``robot`` and ``field`` (workspace paths)."""
     from vexsim.app.cppread import check_routine
+    from vexsim.calibration.feedforward import characterize, drive_cpp
     from vexsim.config.loader import validate_field, validate_robot
     from vexsim.runtime.follow import drive_geometry
 
@@ -408,13 +414,17 @@ def _routine_checked(
                 severity=issue.severity, location=issue.location, message=issue.message, span=at
             )
         )
-    preview = track = None
+    preview = track = cpp = None
     if robot_config is not None:
         preview = Preview.model_validate(preview_of(robot_config, field_config or FieldConfig()))
         track = drive_geometry(robot_config)[0]
+        sides = robot_config.drivetrain.type in ("differential", "hdrive")
+        if sides and api is not None and api.drive_model:
+            with contextlib.suppress(ValueError):  # (a drive too weak to move its robot has none)
+                cpp = drive_cpp(robot_config, characterize(robot_config))
     return RouteCheck(
         issues=issues, route=data, functions=functions, more_functions=[], others=[],
         headers=[], libraries=["fblib"], preview=preview, track=track, drive=None,
         places=places, project=ws.relative(project), robot_path=robot, field_path=field,
-        api=api,
+        api=api, drive_cpp=cpp,
     )  # fmt: skip

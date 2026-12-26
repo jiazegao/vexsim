@@ -70,6 +70,7 @@ export function RouteField(props: {
   stale: boolean; // the drawn route isn't the text's just now
   tool: string | null; // a motion's kind (an FBLib routine's: its method name)
   toolTitle: string | null; // the tool's step, as its button names it
+  toolPath: boolean; // it's a path to where the click is
   onSelect: (index: number | null) => void;
   onDrag: (dragged: Dragged | null) => void; // as it goes (null: over)
   onDrop: (dragged: Dragged) => void;
@@ -549,7 +550,7 @@ export function RouteField(props: {
     <div className="diagram route-field" ref={box} data-testid="route-field">
       <canvas ref={canvas} tabIndex={0} aria-label="The route on its field: drag the start, and the selected step's target, heading or points" data-testid="route-canvas" />
       <div className="readout-tip" ref={readout} hidden aria-live="polite" data-testid="route-drag-readout" />
-      {p.tool && <div className="hint">Click the field to add {p.tool === "ramsete" ? "a smooth path to" : p.tool === "move_through" || p.tool === "moveThrough" ? "a path to" : (p.toolTitle ?? p.tool).toLowerCase()} there (Esc: done)</div>}
+      {p.tool && <div className="hint">Click the field to add {p.tool === "ramsete" ? "a smooth path to" : p.toolPath ? "a path to" : (p.toolTitle ?? p.tool).toLowerCase()} there (Esc: done)</div>}
       {!p.preview && <div className="hint">{p.empty ?? "The robot or field doesn't read: fix the route's robot and field"}</div>}
     </div>
   );

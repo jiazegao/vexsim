@@ -1,3 +1,4 @@
+import type { Dispatch, SetStateAction } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
 import type { BenchForm } from "../bench";
@@ -46,7 +47,7 @@ export function BenchPage(props: {
   workspace: WorkspaceInfo | null;
   scenario: string;
   rescans: number; // the folder was read again: so is the scenario
-  onScenario: (path: string) => void;
+  onScenario: Dispatch<SetStateAction<string>>;
   onWorstCase: WatchWorstCase;
   runs: readonly RunRecord[]; // the recorded runs: some have CPU costs to charge
 }) {
@@ -54,7 +55,7 @@ export function BenchPage(props: {
   const path = props.scenario || scenarios[0]?.path || "";
   const { onScenario } = props;
   useEffect(() => {
-    if (path && !props.scenario) onScenario(path); // marked in the sidebar too
+    if (path && !props.scenario) onScenario((picked) => picked || path); // marked in the sidebar too
   }, [path, props.scenario, onScenario]);
   const [info, setInfo] = useState<ScenarioInfo | null>(null);
   const [scenarioProblem, setScenarioProblem] = useState<RunProblem | null>(null);

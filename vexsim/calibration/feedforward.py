@@ -16,6 +16,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import math
+from collections.abc import Collection
 from dataclasses import dataclass
 from functools import lru_cache
 
@@ -302,6 +303,56 @@ def drive_section(found: DriveModel) -> str:
     return "drive: {" + ", ".join(f"{k}: {getattr(found, k):g}" for k in keys) + "}"
 
 
+def drive_cpp(config: RobotConfig, found: DriveModel) -> str:
+    """The model as an FBLib project's ``ChassisConfig`` has it, in C++: two of its fields, in
+    the order FBLib declares them (which C++ holds them to): how hard the robot may go round a
+    bend, and the ``driveModel`` its planned motions drive with, which a robot's program can't
+    work out as a route's run does. ``config``: the robot ``found`` was fitted with, the values
+    its log told in it. kT is the one that gives where the log didn't turn the robot; kP is left
+    out, since FBLib takes the same four times kV for it."""
+    values = {
+        "kS": found.kS,
+        "kV": found.kV,
+        "kA": found.kA,
+        "kT": _scrub(config, found),
+        "maxVelocity": found.max_velocity,
+        "maxAccel": found.max_accel,
+    }
+
+    def literal(value: float) -> str:
+        text = f"{value:g}"
+        return text + ("f" if "." in text or "e" in text else ".0f")
+
+    given = {name: value for name, value in values.items() if value is not None}
+    model = ", ".join(f".{name} = {literal(value)}" for name, value in given.items())
+    limit = literal(found.max_lateral_accel)
+    return f".maxLateralAccel = {limit}, .driveModel = {{{model}}},"
+
+
+def _scrub(config: RobotConfig, found: DriveModel) -> float | None:
+    """A model's kT, or the config's where its log didn't turn the robot; None (FBLib's: 0) if
+    the drive that the config describes doesn't move its robot, so there's no telling."""
+    if found.turned:
+        return found.kT
+    try:
+        return characterize(config).kT
+    except ValueError:
+        return None
+
+
+def cpp_note(config: RobotConfig, found: DriveModel, told: Collection[str]) -> str:
+    """What of ``drive_cpp``'s is the config's and not the robot's, for its log says nothing of
+    it ("" if nothing is). ``told``: the names of the values that the log did tell."""
+    said = []
+    if not found.turned and _scrub(config, found) is not None:
+        said.append("its kT is the config's: the log doesn't turn the robot")
+    holding = {w.type for w in _middle_wheels(config) or config.drivetrain.wheels}
+    grip = all(any(f"wheel.{t}.{name}" in told for name in _SIDEWAYS) for t in holding)
+    if config.drivetrain.max_lateral_accel is not None or not grip:
+        said.append("its maxLateralAccel is the config's, not measured on the robot")
+    return "; ".join(said)
+
+
 def track_width(config: RobotConfig) -> float:
     """How far apart the left and right wheels are (in)."""
     from vexsim.algorithms.control.base import ChassisGeometry
@@ -349,6 +400,16 @@ def model(
 
 
 MIDDLE_IN = 1.5  # wheels this close to the robot's middle, front to back, don't scrub in a turn
+_SIDEWAYS = ("lateral_mu", "mu", "roller_mu")  # what each type of wheel's sideways grip is called
+
+
+def _middle_wheels(config: RobotConfig) -> list:
+    cg = config.body.cg_in[0]
+    return [
+        w
+        for w in config.drivetrain.wheels
+        if abs(w.pos_in[0] - cg) <= MIDDLE_IN and w.heading_deg % 180 == 0
+    ]
 
 
 def turning_grip(config: RobotConfig) -> float:
@@ -358,12 +419,7 @@ def turning_grip(config: RobotConfig) -> float:
     wheels in the middle, with their share of the weight, hold it on its curve. A robot with
     none there slides in any turn: a quarter of its wheels' grip, as a guess."""
     wheels = config.drivetrain.wheels
-    cg = config.body.cg_in[0]
-    grip = [
-        _lateral_mu(config, w.type)
-        for w in wheels
-        if abs(w.pos_in[0] - cg) <= MIDDLE_IN and w.heading_deg % 180 == 0
-    ]
+    grip = [_lateral_mu(config, w.type) for w in _middle_wheels(config)]
     if grip:
         return sum(grip) / len(wheels)
     every = [_lateral_mu(config, w.type) for w in wheels]
@@ -374,7 +430,7 @@ def _lateral_mu(config: RobotConfig, wheel_type: str) -> float:
     from vexsim.physics.params import resolve_params
 
     spec = resolve_params(config.overrides).wheel(wheel_type)
-    return float(getattr(spec, "lateral_mu", getattr(spec, "mu", getattr(spec, "roller_mu", 0.2))))
+    return float(next((getattr(spec, k) for k in _SIDEWAYS if hasattr(spec, k)), 0.2))
 
 
 # --- vexsim's own robot, driven open-loop -------------------------------------------------------

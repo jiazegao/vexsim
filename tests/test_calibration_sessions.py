@@ -11,12 +11,13 @@ vexsim, a simulated student working through its menu with the logs going to a st
 card; ``vexsim calibration collect`` takes them, ``calibrate`` fits them, and every changed
 value must come back within its tolerance, the held-out run must match within the sensors'
 noise, and ``--apply`` must write the robot config with its comments kept. The robot is team
-1239E's six-bar as its CAD has it (examples/robots/1239e_six_bar_cad.yaml: four omni wheels,
+1239E's six-bar as its CAD has it (examples/robots/1239e_six_bar_cad.yaml: six omni wheels,
 two of its six drive motors 5.5 W ones, a tracking wheel, six distance sensors), on the empty
-field (examples/fields/v5rc_empty.yaml), as the calibration guide's session is. In its sweeps
-it turns about a point near its front axle, where one that balanced as its config says would turn
-near its back one: the fit finds that from what the sensors read. Six-bars with other friction,
-another balance point or put down by hand turn about others. The same tests
+field (examples/fields/v5rc_empty.yaml), as the calibration guide's session is. The same goes for
+that robot on its four corner wheels alone, which nothing holds in its middle: in its sweeps it
+turns about a point near its front axle, where one that balanced as its config says would turn
+near its back one, and the fit finds that from what the sensors read. With other friction,
+another balance point or put down by hand it turns about others. The same tests
 cover ``full_omni_6m`` with its two tracking wheels, on a practice field with game elements. A
 robot wired other than its config says stops at the device check.
 
@@ -41,7 +42,7 @@ from typing import NamedTuple
 import numpy as np
 import pytest
 
-from tests.conftest import ROOT, practice_field
+from tests.conftest import ROOT, on_four_wheels, practice_field
 from vexsim.bridge.program import CppProgram
 from vexsim.calibration import hardware, session_fit
 from vexsim.calibration.fit import BODY, with_values
@@ -180,10 +181,7 @@ def record(
     return sd, truth
 
 
-def recorded(
-    program, folder, robot_file, field_path, diameter, imu_scale, tracking=None, body=None
-):
-    config = load_robot(ROBOTS / robot_file)
+def recorded(program, folder, config, field_path, diameter, imu_scale, tracking=None, body=None):
     field = without_pieces(load_field(field_path))
     real = real_robot(config, diameter, imu_scale, tracking, body)
     sd, truth = record(program, folder, config, real, field)
@@ -206,21 +204,33 @@ def six_bar_program(build, tmp_path_factory):
 
 @pytest.fixture(scope="module")
 def six_bar(six_bar_program, tmp_path_factory):
-    folder = tmp_path_factory.mktemp("six_bar")
+    folder, config = tmp_path_factory.mktemp("six_bar"), load_robot(ROBOTS / SIX_BAR)
     return recorded(
-        six_bar_program, folder, SIX_BAR, EMPTY, SIX_BAR_WHEELS, SIX_BAR_IMU, body=SIX_BAR_BODY
+        six_bar_program, folder, config, EMPTY, SIX_BAR_WHEELS, SIX_BAR_IMU, body=SIX_BAR_BODY
     )
+
+
+@pytest.fixture(scope="module")
+def four_wheels():
+    """The six-bar on its corner wheels alone: it turns about a point inches from its middle."""
+    return on_four_wheels(load_robot(ROBOTS / SIX_BAR))
+
+
+@pytest.fixture(scope="module")
+def four_wheel_program(build, four_wheels, tmp_path_factory):
+    folder = tmp_path_factory.mktemp("four_wheel_program")
+    return written(build, folder, four_wheels, load_field(EMPTY))
 
 
 @pytest.fixture(scope="module")
 def omni(build, tmp_path_factory):
     tracking = {11: {"diameter_in": 2.03, "pos_in": (0.0, -1.75)}, 12: {"pos_in": (-3.3, 0.0)}}
-    folder, robot_file = tmp_path_factory.mktemp("omni"), "full_omni_6m.yaml"
+    folder, config = tmp_path_factory.mktemp("omni"), load_robot(ROBOTS / "full_omni_6m.yaml")
     field_path = practice_field(tmp_path_factory.mktemp("fields"))
     field = without_pieces(load_field(field_path))
-    program = written(build, folder, load_robot(ROBOTS / robot_file), field)
+    program = written(build, folder, config, field)
     body = (0.4, -0.2, 0.9)
-    return recorded(program, folder, robot_file, field_path, 3.21, 0.004, tracking, body)
+    return recorded(program, folder, config, field_path, 3.21, 0.004, tracking, body)
 
 
 def fitted(robot: Recorded):
@@ -288,24 +298,44 @@ DISTANCE = {
 # --- 1239E's six-bar ---------------------------------------------------------------------------
 
 
+def hidden_in(robot: Recorded) -> dict:
+    """What a six-bar's session has to find."""
+    tracking = robot.truth[9]  # its one tracking wheel, forward: its size, and how far across
+    return {
+        **common(robot, SIX_BAR_WHEELS, SIX_BAR_IMU),
+        **DISTANCE,
+        "sensors.9.tracking_wheel.diameter_in": tracking["diameter_in"],
+        "sensors.9.tracking_wheel.pos_in": tracking["pos_in"][1],  # across its wheel: y
+    }
+
+
+def middle_moved(step) -> list[float]:
+    """How far the robot's middle moved in each sweep, by the report (in)."""
+    moved = [re.search(r"center moved up to ([\d.]+) in", note) for note in step.notes]
+    return [float(m[1]) for m in moved if m]
+
+
 def test_six_bar_session_recovers_each_hidden_value(fit_six_bar, six_bar):
-    tracking = six_bar.truth[9]  # its one tracking wheel, forward: its size, and how far across
-    check_values(
-        fit_six_bar,
-        {
-            **common(six_bar, SIX_BAR_WHEELS, SIX_BAR_IMU),
-            **DISTANCE,
-            "sensors.9.tracking_wheel.diameter_in": tracking["diameter_in"],
-            "sensors.9.tracking_wheel.pos_in": tracking["pos_in"][1],  # across its wheel: y
-        },
-    )
+    check_values(fit_six_bar, hidden_in(six_bar))
     assert not fit_six_bar.warnings
+
+
+def test_a_session_on_four_omni_wheels_recovers_them_too(four_wheel_program, four_wheels, tmp_path):
+    """Nothing holds its middle, so it turns about its front axle in its sweeps, 5.5 in from where
+    it began, and its config, which balances 0.4 in further back, would have it turn about the
+    other one."""
+    size = SIX_BAR_WHEELS, SIX_BAR_IMU
+    robot = recorded(four_wheel_program, tmp_path, four_wheels, EMPTY, *size, body=SIX_BAR_BODY)
+    calibrated = fitted(robot)
+    check_values(calibrated, hidden_in(robot))
+    step = next(s for s in calibrated.steps if s.readings)
+    assert middle_moved(step) == pytest.approx([5.5, 5.5], abs=1)
+    assert calibrated.held_out.matches and not calibrated.warnings
 
 
 def test_six_bar_sweeps_recover_the_glancing_misses_and_every_sensor_reads_true(fit_six_bar):
     step = next(s for s in fit_six_bar.steps if s.readings)
-    moved = [re.search(r"center moved up to ([\d.]+) in", note) for note in step.notes]
-    assert [float(m[1]) for m in moved if m] == pytest.approx([5.5, 5.5], abs=1)
+    assert middle_moved(step) == pytest.approx([0.4, 0.4], abs=0.3)  # (its middle wheels hold it)
     assert len(step.runs) == 2
     assert set(step.readings) == {2, 3, 4, 5, 11, 21}
     for port, beam in step.readings.items():
@@ -328,7 +358,7 @@ BEAMS = {
     4: (-0.024, 19),
     11: (0, 15),
 }
-WAYS = {  # real six-bars that turn about other points than the one the fitted drive would
+WAYS = {  # real robots that turn about other points than the one the fitted drive would
     "slides more": {"wheel.omni.lateral_mu": 0.225, "wheel.omni.rolling_resistance": 0.117},
     "grips more": {"wheel.omni.lateral_mu": 0.275, "wheel.omni.rolling_resistance": 0.143},
     "nose heavy": {"cg_in": (0.25, -0.07, 5.55)},
@@ -337,11 +367,13 @@ WAYS = {  # real six-bars that turn about other points than the one the fitted d
 
 
 @pytest.mark.parametrize("way", WAYS)
-def test_the_sweeps_need_no_drive_to_say_where_the_robot_was(way, six_bar_program, tmp_path):
-    """Each sensor's own scale and delay come back whatever the robot's friction and balance
-    point, which nothing here is told: a replay of the drive went wrong with friction 2% off, and
-    turned about the other axle with the balance point 0.2 in off."""
-    config, field = load_robot(ROBOTS / SIX_BAR), load_field(EMPTY)
+def test_the_sweeps_need_no_drive_to_say_where_the_robot_was(
+    way, four_wheel_program, four_wheels, tmp_path
+):
+    """Each sensor's own scale and delay come back whatever the friction and balance point of a
+    robot on four omni wheels, which nothing here is told: a replay of the drive went wrong with
+    friction 2% off, and turned about the other axle with the balance point 0.2 in off."""
+    config, field = four_wheels, load_field(EMPTY)
     change = dict(WAYS[way])
     put, cg = change.pop("put", None), change.pop("cg_in", config.body.cg_in)
     real = real_robot(config, SIX_BAR_WHEELS, SIX_BAR_IMU)
@@ -359,14 +391,15 @@ def test_the_sweeps_need_no_drive_to_say_where_the_robot_was(way, six_bar_progra
     )
     seed = list(WAYS).index(way)
     tests = ["push", "sweep_1", "sweep_2"]
-    sd, _ = record(six_bar_program, tmp_path, config, real, field, tests=tests, seed=seed, put=put)
+    program = four_wheel_program
+    sd, _ = record(program, tmp_path, config, real, field, tests=tests, seed=seed, put=put)
     folder = tmp_path / "session"
     assert main(["calibration", "collect", str(folder), "--from", str(sd)]) == 0
     session = Session.open(folder)
     sweeps = [run for test in tests[1:] for run in session.logs(test)]
     pushes = session.logs("push")  # (which says the field is the size its config says)
     found, step = session_fit.fit_distance(config, field, sweeps, pushes=pushes)
-    assert not step.warnings
+    assert not step.warnings and min(middle_moved(step)) > 4
     for port, (scale, late) in BEAMS.items():
         value, delay = step.value(f"sensors.{port}.scale"), step.value(f"sensors.{port}.latency_ms")
         assert value.pinned and abs(value.after - scale) <= 0.004, (port, value)
@@ -407,6 +440,9 @@ def test_six_bar_apply_writes_the_config_with_its_comments(
     assert main([*args, "--apply"]) == 0
     out = capsys.readouterr().out
     assert "matches within the sensors' noise" in out and "drive: {kS:" in out
+    assert (
+        "ChassisConfig after any stallTimeoutMs, in place of its own:\n  .maxLateralAccel = " in out
+    )
     after = robot.read_text(encoding="utf-8")
     for line in before.splitlines():
         if line.strip().startswith("#"):
@@ -547,12 +583,12 @@ def test_tolerances_are_finite_for_every_value(fit_six_bar):
 
 GAME_FIELD = FIELDS / "v5rc_override.yaml"  # the routine's: it scores on the goals
 ROUTINE = "L_5P"  # left5pin(), as the selector lists it
-# L_5P backs into its last goal and comes to rest against it at 84-87 degrees or at 88-90, by
-# how squarely it came in (37 and 11 of 48 seeds). Over the check's default three simulated runs
-# that alone can fail a 2 degree mark, and so can a real run or two. So the check simulates
-# seeds 0 to 11, and the team's heading mark is 4 degrees; the real robot's runs are seeds the
-# check doesn't simulate: four, as the averages of two runs and of twelve could be 4 degrees
-# apart by luck alone. The default config still fails, through the run.
+# L_5P backs into its last goal and comes to rest against it at 90 to 93.5 degrees, by how squarely
+# it came in (48 seeds): one run, taped to the quarter inch, can be more than 2 degrees from the
+# others' average, so the team's heading mark is 4. And about one run in eight takes a shorter way
+# to its second pin, up to 8 in from the others' for two seconds. One of those among the check's
+# default three simulated runs would shift their average. So the check simulates seeds 0 to 11;
+# the real robot's runs are four seeds it doesn't. The default config fails, through the run.
 CHECK_SEEDS = 12
 REAL_SEEDS = (12, 13, 14, 15)
 
@@ -560,15 +596,9 @@ REAL_SEEDS = (12, 13, 14, 15)
 def run_routine(real, project: Path, seed: int, card: Path, in_cache) -> tuple[float, float, float]:
     """The team's L_5P on the real robot, picked on its selector as at a match, logging to
     ``card``: where it came to rest."""
-    from vexsim.app.runspec import (
-        RunSpec,
-        build,
-        check,
-        program_factory,
-        routine_start,
-        simulation_factory,
-    )
+    from vexsim.app.runspec import RunSpec, build, check, program_factory, routine_start
     from vexsim.calibration.auton import _pose, settle
+    from vexsim.runtime.simulation import Pose
 
     spec = RunSpec(
         robot=str(ROBOTS / SIX_BAR),
@@ -581,11 +611,22 @@ def run_routine(real, project: Path, seed: int, card: Path, in_cache) -> tuple[f
         sd=str(card),
     )
     prepared = check(spec)
-    prepared.config = real  # the robot as it is, not as its config says
     with in_cache():
         executable = build(prepared, log=None)
     make, mode = program_factory(prepared, executable)
-    sim = simulation_factory(prepared, make, mode, echo=None)()
+    # The robot as it is, not as its config says, and the one that ran the session (its seed: 0).
+    # With its sensors' own errors drawn again each run, it ran on another tracking wheel than the
+    # one the session measured.
+    sim = Simulation(
+        real,
+        program=make(),
+        field=prepared.field,
+        seed=seed,
+        robot_seed=0,
+        start=Pose(*spec.start),
+        echo=None,
+    )
+    sim.start(mode)
     try:
         assert sim.run_until_finished(60.0)
         settle(sim)  # a person measures it once it has stopped
@@ -605,7 +646,7 @@ def test_six_bar_l_5p_passes_with_the_calibrated_config_and_fails_with_the_defau
     team = tmp_path / "team"  # the team's workspace, with its pass marks
     (team / ".vexsim").mkdir(parents=True)
     (team / ".vexsim" / "calibration.yaml").write_text(
-        "# L_5P ends against a goal, at 84-87 degrees or at 88-90 by how it came in:\n"
+        "# L_5P ends against a goal, at 90 to 93.5 degrees by how squarely it came in:\n"
         "# our heading mark is 4\n"
         "max_distance_in: 2\nmax_heading_deg: 4\n"
     )

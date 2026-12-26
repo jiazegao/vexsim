@@ -113,6 +113,9 @@ class FittedDrive(_Message):
     standard_errors: dict[str, float] = {}
     arc_accel: float | None = None  # in/s^2: how hard a session's arc turned it, sliding
     section: str  # the route's drive: line
+    # and an FBLib project's: what its ChassisConfig takes, in C++ (none in an older result)
+    cpp: str | None = None
+    cpp_note: str | None = None  # what of that is the config's: the log says nothing of it
 
 
 class CalibrationResult(_Message):
@@ -275,6 +278,8 @@ class SessionReport(_Message):
     held_out: HeldOutRun | None
     drive: str | None  # the drive model, in words
     drive_section: str | None  # the line a route's drive: section takes
+    drive_cpp: str | None = None  # and what an FBLib project's ChassisConfig does, in C++
+    drive_cpp_note: str | None = None  # what of that is the config's: the logs don't tell it
     changes: list[SessionChange]  # what Apply writes
     warnings: list[str]
     plots: list[SessionPlot]

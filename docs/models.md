@@ -201,7 +201,7 @@ F = mu * N * tanh(|c| / x_s) * c / |c|,   c = (grip slip, sideways slip)
 |---|---|---|
 | `longitudinal_mu`: main wheel traction on tiles | 0.9 | Estimate |
 | `slip_velocity_m_s`: traction smoothing | 0.03 | Estimate |
-| `lateral_mu`: roller friction when sliding sideways | 0.2 | Estimate; **controls drift**. Team 1239E's logs put their robot's at 0.35 to 0.5 ([mcl-replay.md](mcl-replay.md#how-far-the-robot-slides)): measure yours |
+| `lateral_mu`: roller friction when sliding sideways | 0.2 | Estimate; **controls drift**. Team 1239E's logs put their robot's at 0.35 to 0.55, by its weight and how much of it the middle wheels carry ([mcl-replay.md](mcl-replay.md#how-far-the-robot-slides)): measure yours |
 | `lateral_velocity_m_s`: roller smoothing | 0.02 | Estimate |
 | `rolling_resistance`: lumped coast-down loss (foam, bearings, chain) | 0.10 | Estimate, sized so coast mode glides about 5 ft from full speed |
 | `mass_kg`: per wheel, for spin inertia | 0.06 | Estimate |

@@ -1,6 +1,6 @@
 # VEX V5 Mechanics Simulator — Plan
 
-**Status:** v1.3, updated 2026-12-25. Phases 1–31 are done in software and simulation. Every mark they set that simulation can tell is met but two, and both wait for a measurement on the robot: which way uncalibrated odometry drifts (22.1), and how far the robot slid in log 128 (25.8). So do the V5 Brain reference (20.2 and T9), the other hardware tests and the field survey (T10). [Section 20](#20-motion-control-the-way-the-research-measures-it-phases-1824) has phases 18–24, and [section 21](#21-distance-sensors-the-field-and-timing-as-1239es-logs-show-them-phase-25) phase 25. What came after is in sections of its own: the calibration sweep and the routine selector ([28](#28-calibration-sweep-and-selector-reliability)), one meaning of success ([29](#29-one-meaning-of-success-and-phases-1825-made-ready-to-commit)), motion control and comparisons ([30](#30-motion-control-and-comparisons-finished) and [31](#31-what-section-30-left-open)), CPU time ([32](#32-cpu-time-that-can-be-trusted)), calibration on a real robot ([33](#33-calibration-that-holds-on-a-real-robot)), the motors, the sensors and the field ([34](#34-motors-sensors-and-the-field)), the marks that weren't met ([35](#35-the-marks-that-werent-met-and-what-was-found-on-the-way)), and everything in the app, again ([36](#36-everything-in-the-app-again)). Phase 30 is the team's six-bar program in the tuning tools ([section 26](#26-the-teams-six-bar-program-in-the-tuning-tools-phase-30)). Phase 31, the game's field as it is and what FBLib's MCL does on it ([section 27](#27-the-games-field-as-it-is-and-what-mcl-does-on-it-phase-31)), is done: FBLib's pull requests #5 and #6 were merged on 12/10, and the examples were cut down to team 1239E's six-bar on FBLib (31.7).
+**Status:** v1.3, updated 2026-12-25. Phases 1–31 are done in software and simulation. Every mark they set that simulation can tell is met but two, and both wait for a measurement on the robot: which way uncalibrated odometry drifts (22.1), and how far the robot slid in log 128 (25.8). So do the V5 Brain reference (20.2 and T9), the other hardware tests and the field survey (T10). [Section 20](#20-motion-control-the-way-the-research-measures-it-phases-1824) has phases 18–24, and [section 21](#21-distance-sensors-the-field-and-timing-as-1239es-logs-show-them-phase-25) phase 25. What came after is in sections of its own: the calibration sweep and the routine selector ([28](#28-calibration-sweep-and-selector-reliability)), one meaning of success ([29](#29-one-meaning-of-success-and-phases-1825-made-ready-to-commit)), motion control and comparisons ([30](#30-motion-control-and-comparisons-finished) and [31](#31-what-section-30-left-open)), CPU time ([32](#32-cpu-time-that-can-be-trusted)), calibration on a real robot ([33](#33-calibration-that-holds-on-a-real-robot)), the motors, the sensors and the field ([34](#34-motors-sensors-and-the-field)), the marks that weren't met ([35](#35-the-marks-that-werent-met-and-what-was-found-on-the-way)), everything in the app, again ([36](#36-everything-in-the-app-again)), and the six-bar's middle wheels with what FBLib's motions lacked ([37](#37-the-six-bars-middle-wheels-and-what-fblibs-motions-lacked)). Phase 30 is the team's six-bar program in the tuning tools ([section 26](#26-the-teams-six-bar-program-in-the-tuning-tools-phase-30)). Phase 31, the game's field as it is and what FBLib's MCL does on it ([section 27](#27-the-games-field-as-it-is-and-what-mcl-does-on-it-phase-31)), is done: FBLib's pull requests #5 and #6 were merged on 12/10, and the examples were cut down to team 1239E's six-bar on FBLib (31.7).
 
 **v1.1:** Phase 7 runs robot code in a separate host process over pipes instead of a DLL loaded with `ctypes`, and compiles with g++ directly instead of CMake and Ninja. Sections 0, 2, 3 and 7 are updated.
 
@@ -384,7 +384,7 @@ Python algorithms use the same device and port model as C++. A C++ algorithm run
 | 25.5 | **[done]** A centre-weighted cone that reports one dominant surface | The pin-off-the-axis table, a clean-wall bias of 0.2 in or less, the bench's wall-stack table |
 | 25.6 | **[done]** The field as the sensors see it: wall stacks, element state (picked pins, scored bases) | Stacks read as on the bench; a pin the code marks picked up leaves the field; a scored base appears |
 | 25.7 | **[done]** Object size by target, angle and distance; −1 on weak returns | The size tables within their 10th–90th percentiles; the lift's 10–12 |
-| 25.8 | **[one set of values fits the opening and the swings; log 128's own slide, the largest of ten, comes to 5.2 in](#35-the-marks-that-werent-met-and-what-was-found-on-the-way)** Odometry: the sideways slip of fast curves | Log 128's manoeuvre slides 8–10 in, once the robot is calibrated |
+| 25.8 | **[open again: with the robot's six wheels the logs leave open what its middle pair carries and what it weighs; log 128's own slide, the largest of ten, comes to 3.2 in](#37-the-six-bars-middle-wheels-and-what-fblibs-motions-lacked)** Odometry: the sideways slip of fast curves | Log 128's manoeuvre slides 8–10 in, once the robot is calibrated |
 | 25.9 | **[physical side fits and field width await T10](#phase-25-replay-results)** Each sensor's static scale and offset; white noise of 0.3% | The per-sensor wall fits recovered within their spread; parked between opposite walls, each pair of sensors reading what the real ones read |
 | 25.10 | **[done](#phase-25-replay-results)** Pushes, parked robots and scripted beam crossings | A parked robot captures beams within 10° as the reference world's; pushes as its |
 | 26.1 | **[done]** FBLib runs ([section 22](#22-fblib-a-library-with-its-own-motions-and-localization-phase-26)): the screen stand-in takes its path preview; the run picks its routine; its pose is the estimate; its MCL repeats with the seed | FBLib's template builds as it is; both routes run to the end with each of their 18 motions listed against the true position; a seed repeats a run exactly |
@@ -2353,7 +2353,7 @@ What's left is real: beside a thread that never pauses, a core gives another as 
 
 ### The distance sweeps
 
-**The readings say where the robot was.** A robot turning in place doesn't turn about its middle: the six-bar turns about a point 3 in behind it, so its middle travels up to 6.7 in. Section 28 found that path by replaying the drive. Where the point is depends on the friction and the balance point far more finely than either is ever known, so on a real robot the replay would have been wrong. [`sweep_fit.py`](vexsim/calibration/sweep_fit.py) simulates no drive. Least squares over every new reading finds, together, each sweep's path, each sensor's scale, delay and place, and what's left of the IMU's scale error.
+**The readings say where the robot was.** A robot turning in place doesn't turn about its middle: the six-bar, on the four wheels its file had then, turns about a point 3 in behind it, so its middle travels up to 6.7 in. (On its six it travels 0.4 in, [section 37](#37-the-six-bars-middle-wheels-and-what-fblibs-motions-lacked). Other robots do as it did.) Section 28 found that path by replaying the drive. Where the point is depends on the friction and the balance point far more finely than either is ever known, so on a real robot the replay would have been wrong. [`sweep_fit.py`](vexsim/calibration/sweep_fit.py) simulates no drive. Least squares over every new reading finds, together, each sweep's path, each sensor's scale, delay and place, and what's left of the IMU's scale error.
 
 | | Drive replayed (section 28) | Now |
 |---|---|---|
@@ -2374,7 +2374,7 @@ What's left is real: beside a thread that never pauses, a core gives another as 
 
 ### The slow spin
 
-It replayed the drive too, and placed the tracking wheels by it. With the balance point 0.4 in off the replayed six-bar turns about its other axle. A sideways tracking wheel came out 3.7 in from where it was, and the friction fitted next bent to match (0.32 for a true 0.25). Both were called certain. The drive's own wheels now say how far to the side the robot turned, and the sweeps how far ahead. The replay's balance point is tried an inch either way, and what that changes counts in the uncertainty. In 12 cases (two robots, the balance point up to 1 in off, the grip 20% off) every place called certain was within 0.07 in. A wheel that nothing places keeps the config's place, and the friction is fitted without it.
+It replayed the drive too, and placed the tracking wheels by it. With the balance point 0.4 in off the replayed six-bar, on four wheels, turns about its other axle. A sideways tracking wheel came out 3.7 in from where it was, and the friction fitted next bent to match (0.32 for a true 0.25). Both were called certain. The drive's own wheels now say how far to the side the robot turned, and the sweeps how far ahead. The replay's balance point is tried an inch either way, and what that changes counts in the uncertainty. In 12 cases (two robots, the balance point up to 1 in off, the grip 20% off) every place called certain was within 0.07 in. A wheel that nothing places keeps the config's place, and the friction is fitted without it.
 
 ### The hardware fits
 
@@ -2583,7 +2583,7 @@ Section 32 called 256 the most accurate. By seed, it's the least accurate throug
 
 What's missing on the mixed routes is mostly logs 110 and 119, parked beside something that isn't on the map; the other six average 23.5% real and 22.4% simulated. The ranges and occlusion shares were fitted on logs outside both groups.
 
-**Log 128's slide (25.8)** and the open-loop opening have one set of values that fits both, which no friction alone does: the CAD's four wheels and 6.2 kg (the historical file had six and 9), a solid alliance base in the game's shape, caught in the V at the robot's back, and roller friction 0.45.
+*(The robot has six wheels, and with those this no longer closes: [section 37](#37-the-six-bars-middle-wheels-and-what-fblibs-motions-lacked).)* **Log 128's slide (25.8)** and the open-loop opening have one set of values that fits both, which no friction alone does: the CAD's four wheels and 6.2 kg (the historical file had six and 9), a solid alliance base in the game's shape, caught in the V at the robot's back, and roller friction 0.45.
 
 | | Logs | Now | Before |
 |---|---|---|---|
@@ -2658,3 +2658,92 @@ The maker, the editors, the dialogs and the plots load when they're asked for. W
 **Still open.** No robot's log of the optional calibration tests exists, nor a Brain's timing, so those cards have only been tried on simulated and made-up ones.
 
 **Checked,** sections 35 and 36 together: pytest 1,878 passed with every endpoint answered, and again with both physics steps compared; the 34 `session` tests; Vitest 524; all 219 browser tests, FBLib's included; CI's command-line steps; and with NumPy 2.5 the tests that lean on it. Five C++ programs, FBLib's and LemLib's among them, run as they did to the last byte of their telemetry.
+
+## 37. The six-bar's middle wheels, and what FBLib's motions lacked
+
+**2026-12-25.** Measuring what traction wheels would do for arcs turned up a question: does the six-bar have a middle pair of wheels? Its CAD shows four, and vexsim's robot files had copied that. The team says it does, omni ones. They're in now, and everything that rested on four wheels was run again. And FBLib's motions, compared with vexsim's one by one, lacked a good deal, first of all a limit on how fast a bend is taken. They have all of it now.
+
+### 37.1 Six wheels
+
+The three robot files (`1239e_six_bar_cad.yaml`, `1239e_six_bar_cad_match.yaml` and `override_1239e_six_bar.yaml`) have `lm` and `rm`, 2.75 in omni wheels midway between the outer ones. Seven tests rested on four wheels; a test helper keeps a four-wheel robot for what they were there to show.
+
+| The simulated six-bar | Four wheels | Six |
+|---|---|---|
+| What it can hold in a bend | 9.7 in/s² | 12.9 in/s² |
+| How far its middle moves as it turns in place, in the slow spin and in a distance sweep | 7–10 in, 5.5 in | 1.5 in, 0.4 in |
+| vexsim's exported motions, left alone | 0.04 in off | 0.05 in off |
+
+A whole calibration session on the six-wheel robot finds what it was given, as one on four does. All 960 runs of the exported motions settle, alone and shoved, and the plan's marks stand as they did.
+
+The team's program localizes about as well as before: one run of each, FBLib's position is 0.77 in off on average on L_5P (0.96 on four wheels), 0.95 on R_5P (1.05), 0.68 on L_4P_E (0.73) and 0.89 on Skills (0.80). Its 90° turn changed sides: kP 240 for 171.9 is the better setting now (1.2° off, within 2° in 87% of trials, where the program has 1.75° and 57%), and a kD of 8, which was, is no better than what it has. 2,048 particles are still best through a run, by 0.07 to 0.09 in, and a Brain 35 times slower than the PC takes most of that.
+
+**Log 128 is open again (25.8).** On four wheels at 6.2 kg one roller friction, 0.45, fitted both the routines' opening and the ten swings ([section 35](#35-the-marks-that-werent-met-and-what-was-found-on-the-way)). On six level wheels none does: the opening asks for 0.45 to 0.6, the swings for 0.25 to 0.35. Two other robots fit better than four wheels did: one whose middle wheels carry 11 to 22% of the weight and not a third, which 0.01 to 0.02 in of height is enough for, and one of about 9 kg.
+
+| | Misfit, 0 being the logs | Roller friction |
+|---|---:|---:|
+| Four wheels, 6.2 kg | 6.0 | 0.40 |
+| Six, level, 6.2 kg (as the file has it) | 11.1 | 0.45 |
+| Six, level, 9 kg | 5.6 | 0.40 |
+| Six, the middle ones carrying 22%, 6.2 kg | 5.2 | 0.45 |
+| ... and 9 kg | 3.4 | 0.35 |
+
+The logs can't say which. Weighing the robot, and what its middle wheels carry, would. Every robot that fits takes 6 to 8 lbf to pull sideways. vexsim's default friction of 0.2 is still ruled out (the opening would slide 9.5 in, not 4.2 to 4.7), and so is an alliance base that the robot can drive over. The replays of the team's logs hardly change: 21.0% of the mixed routes' readings are off the map, for 21.5%.
+
+**A check that was harder on the calibration than it meant to be.** The guide's "real robot", which runs L_5P to test a finished calibration, drew new sensor errors on every run, so its tracking wheel wasn't the one its session had measured. It took a shorter way to its second pin on 14 runs of 24, and does on 3 now that it keeps its session's robot, as the calibrated one does.
+
+**Assumed:** the middle pair sits midway between the others, on the same line and level with them. Nobody has measured it. The mass is the CAD's, which lacks them too (under 0.2 kg).
+
+### 37.2 What a bend takes
+
+Going round one asks the wheels for a sideways push, speed² × curvature. Omni wheels give 10 to 30 in/s² before they slide, by how many there are and how their rollers grip; a pair of traction wheels in the middle about 70. FBLib took every bend as fast as its PID said. On odometry without a sideways wheel that can't be seen: an arc "settled" 0.4 in off by its own pose, and 10.6 in off in truth.
+
+`maxLateralAccel` is a number of the robot's (`ChassisConfig`), and every motion that curves takes one of its own. Not a speed built into each motion: the same arc is right at 13 on omni wheels and at 71 with traction ones, and wants other times.
+
+How far each motion really ends from its target, and its time, on odometry alone (the match robot; 5 to 8 targets, 3 seeds):
+
+| | Six omni, no limit | 20 in/s² | 13 in/s² | Traction in the middle, no limit | 71 in/s² |
+|---|---|---|---|---|---|
+| `moveArc` | 10.6 in, 1.0 s | 1.6 in, 1.5 s | 0.9 in, 1.8 s | 1.1 in, 0.9 s | 0.8 in, 1.0 s |
+| `moveBoomerang` | 7.2 in, 1.4 s | 0.9 in, 2.4 s | 0.4 in, 2.7 s | 0.6 in, 1.4 s | 0.4 in, 1.5 s |
+| `moveToPoint` | 2.3 in, 1.2 s | 1.0 in, 1.2 s | 0.7 in, 1.2 s | 1.0 in, 1.2 s | 0.9 in, 1.2 s |
+| `moveThrough` | 5.7 in, 2.2 s | 1.2 in, 2.8 s | 0.6 in, 3.3 s | 0.5 in, 2.1 s | 0.5 in, 1.9 s |
+
+With MCL on and the limit of 13, all 38 of the arcs, poses and points settle, 0.4 to 0.6 in off, where 7 did.
+
+### 37.3 What FBLib has now
+
+| It lacked | Now |
+|---|---|
+| A limit for bends | `maxLateralAccel`, the robot's and each motion's |
+| Motions on a plan | `movePlanned()`, `movePlannedArc()`, `movePlannedDistance()` and `settleAt()`: vexsim's planner and its regulator, held to vexsim's numbers by a test on FBLib's side |
+| Pure pursuit | `movePurePursuit()` |
+| Paths driven backwards, taken over at speed, or curved more smoothly | `.forwards = false`, the speed the robot has, `PathParams::smooth`. Points that nearly coincide are one, here and in the maker |
+| A way back to a target beside the robot | arcs and poses settle on it as a path did: turn to it, drive there, turn back |
+| Early exits, but on two motions, which then braked | on every motion, handing over at speed |
+| A swing to face a point; a swing's still side in coast | `swingToPoint()`; that side is held in every brake mode |
+| A limit on how fast the output rises | `slew`, the robot's and each motion's |
+| Waiting for a turn, or for the way driven round a bend | `waitUntilTurned()`; `waitUntilDist()` counts the way |
+| Any motion but one for each kind of benchmark | `motion`, a benchmark's option, runs any by its name, and a planned one's plan is scored |
+
+**The routes there are drive as before.** The team's L_5P, R_5P and L_4P_E give the same numbers on the new library as on the old to every digit shown, four seeds each, as long as no limit is set, which is the default. With one of 13 to 30 they get no better: LemLib's short timeouts leave no time for slowing down.
+
+### 37.4 Found on the way
+
+- **A robot that turns about one end never settled.** With traction wheels at the front or the back only, a robot turns about those. Each turn onto the target swung its middle off it again: of 32 arcs with MCL on none settled, 4 to 5 in off. FBLib's settle goes by the point the robot turns about now, which the chassis measures whenever it turns on the spot and a sideways wheel lets it see that: 30 of 32. Without such a wheel the program's tracking centre has to be between those wheels, which also makes it 30 of 32, and FBLib's guide says so now.
+- **Volts aren't a speed.** `moveRAMSETE` works in wheel speeds and told them to the drive as volts. The six-bar as its logs show it takes 2.4 V a side against its rollers' scrub to turn at all, turned half as fast as it was told in a slow bend, and ran up to 5 in wide. With a bend limit set the wheels are held to those speeds by what the motors measure, in pure pursuit always: an S-curve at 15 in/s² takes 5.4 s for 7.1, and strays 2.9 in for 5.0. The planned motions, whose model has the scrub in it, take 4.8 s and stray 1.5 in.
+- **A settle that ran out of time** left the robot facing some way between its target and its final heading. It only starts back if the timeout leaves it the time.
+- **A test that passed by luck.** A routine run by its name and the same one picked on the selector start autonomous a few milliseconds apart, and that alone moves where a motion ends by up to half an inch. The test allowed 0.25. Both start on the same tick now, and end in the same place to 0.001 in.
+- **The exported arcs were a little lucky.** Section 30's LemLib project doesn't correct its IMU's 1.57% scale error, and the extra turn hides part of the slide. With that error out of the robot's file the exported arcs end 0.54 in off on six omni wheels and 0.50 in with traction in the middle; FBLib's planned ones 0.55 and 0.45.
+- **A pick that was put back.** *Calibrate* and *Bench* say what they start with an instant after their lists show, and a robot, project or scenario picked in that instant went back to it. A test was quick enough to run into it, about once in 13 times. What a page starts with only fills an empty place now.
+- **How a robot's numbers get into its code.** FBLib's motions need the drive model and the bend limit in C++, and there was no way to them but by hand. `vexsim calibrate ROBOT.yaml` prints both from the config, and with a log after it, fitted to the robot. The maker and the Calibrate page show them too.
+
+**Review.** Two engineers who hadn't seen the reasoning read it, FBLib's part in three rounds. They found 11, 9 and 5 things in FBLib and 8 in vexsim. Each was confirmed and put right, the code's with a test that failed before, but for one: with its sides or its IMU the wrong way round and no timeout, a planned motion can take over half a minute to give up. The ones that gave a wrong result:
+
+- **A boomerang with a bend limit** stopped 8 to 10 in short on 20 to 36% of random poses: near its target the way to its carrot and its final heading pull opposite ways, and it stood between them. Once it didn't, a pose that faces back the way the robot came had it turn at speed and slide 5 in off, unseen. It drives to such a pose and turns there now. Without a limit that helps as much: of 600 random poses 229 used to end `Stopped` and 125 `Stalled`, and settle now.
+- **Walls.** A planned motion to a target in one swung to and fro for good, and a path pushed on for 13 s on average, for it counted creeping along the wall as getting nearer. Both give up within 3 to 4 s (paths took 9 before any of this). A slow path that begins with a turn on the spot isn't taken for one that is held.
+- **`vexsim calibrate`** printed the config's bend limit after fitting a log, not that of the grip it had just found: 12.9 in/s² where the log's rollers hold 28.9.
+- **A comma after a motion's last option** (`{.forwards = false,}`) had the maker draw it with FBLib's defaults: an arc driven backwards 51 in from where it goes. And *Mirror* left a heading that is written as code as it was without a word.
+
+**Still open.** Everything here is simulated. What the six-bar weighs, what its middle wheels carry and where they sit want measuring (items 75 and 77). So does the limit itself: an arc at 10, 15, 20 and 30 in/s², and a tape measure. Pushed against for most of a second with MCL on, an all-omni robot can lose its position altogether, and drives on by it.
+
+**Checked.** pytest 1,897 passed with FBLib's new library, the 35 `session` tests (and the 2 that 22.1's mark has fail), Vitest 534 and all 222 browser tests; FBLib's own 194, 96 times over, and its simulator check against this vexsim and the one before; both of FBLib's branches build for a Brain. The team's routines, Skills, the 48-trial sweep and the 90° turn give the same numbers on the new library to the last digit. FBLib's clang and thread-sanitizer runs can't be done here: its CI does them.

@@ -649,6 +649,299 @@ def test_a_routine_registered_elsewhere_is_renamed_there(project):
         edit(project, [Change("set", "name", "Left one")])
 
 
+# --- an FBLib that plans, pursues, settles and swings to a point -------------------------------
+
+
+GAINED = """\
+    MotionResult swingToPoint(float x, float y, SwingSide side, float timeout = 0,
+                              const TurnToPointParams& params = {}, bool async = false);
+    MotionResult movePlanned(const std::vector<Pose>& points, float timeout = 0,
+                             const PlanParams& params = {}, const PathParams& path = {},
+                             bool async = false);
+    MotionResult movePlannedArc(float radius, float degrees, float timeout = 0,
+                                const PlanParams& params = {}, bool async = false);
+    MotionResult movePlannedDistance(float target, float timeout = 0,
+                                     const PlanParams& params = {}, bool async = false);
+    MotionResult settleAt(float x, float y, float timeout = 0, const SettleParams& params = {},
+                          bool async = false);
+    void waitUntilTurned(float degrees);
+"""
+GAINED_STRUCTS = """\
+struct TurnToPointParams {
+    TurnDirection direction{TurnDirection::SHORTEST};
+    float offset{0.0f};            // clockwise offset in VEX degrees
+    float earlyExitRange{0.0f};    // VEX degrees: end as soon as within this range
+};
+
+struct PlanParams {
+    bool forwards{true};           // false drives it backwards
+    float maxVelocity{0.0f};       // in/s (0 = the drive model's)
+    float maxLateralAccel{0.0f};   // in/s\u00b2 sideways in a bend. 0 = the robot's
+    bool settle{true};             // come to rest on the target
+};
+
+struct SettleParams {
+    float targetTolerance{0.5f};   // inches
+    float heading{std::numeric_limits<float>::quiet_NaN()};  // VEX degrees to end facing
+};
+"""
+CHASSIS_CONFIG = """\
+struct DriveModel {
+    float kS{0.0f};
+};
+
+struct ChassisConfig {
+    float stallTimeoutMs{1000.0f};
+    // How hard the robot may go round a bend
+    float maxLateralAccel{0.0f};
+    DriveModel driveModel{};
+};
+
+class Chassis {
+"""
+GAINED_ROUTINE = """\
+void gained() {
+    chassis.setPose({-48.0f, -48.0f, vexToStdRad(0.0f)});
+    chassis.swingToPoint(0.0f, 24.0f, SwingSide::Left, 1000, {.offset = 90.0f});
+    chassis.movePlannedArc(18.0f, 90.0f, 2000, {.forwards = false});
+    chassis.waitUntilTurned(45.0f);
+    chassis.movePlanned({{-30.0f, 0.0f}, {-24.0f, 24.0f}, {-24.0f, 24.25f}}, 4000, {},
+                        {.endHeading = 90.0f, .smooth = true});
+    chassis.movePlannedDistance(-12.0f, 1500);
+    chassis.settleAt(-24.0f, 12.0f, 900, {.heading = 90.0f});
+}
+
+}  // namespace robot
+"""
+
+
+def newer(project: Path) -> Path:
+    """The project with an FBLib that has the motions it gained in December 2026, a wait for a
+    turn and a drive model, and a routine of them."""
+    chassis = CHASSIS.replace("    MotionResult lastResult", GAINED + "    MotionResult lastResult")
+    write(
+        project / "include" / "FBLib" / "Chassis.hpp",
+        chassis.replace("class Chassis {\n", CHASSIS_CONFIG),
+    )
+    write(
+        project / "include" / "FBLib" / "Movement_Control" / "Motions.hpp",
+        MOTIONS.replace("struct PathParams {", GAINED_STRUCTS + "\nstruct PathParams {").replace(
+            "between the path's poses\n",
+            "between the path's poses\n    bool smooth{false};      // a rounder path\n",
+        ),
+    )
+    write(project / AUTON_FILE, AUTONS.replace("}  // namespace robot\n", GAINED_ROUTINE))
+    return project
+
+
+def test_the_motions_fblib_gained_are_read_from_its_headers(project):
+    older = read_api(project)
+    assert not older.wait_turned and not older.drive_model and "settleAt" not in older.methods
+    api = read_api(newer(project))
+    drawn = {name: (m.shape, m.motion_kind) for name, m in api.methods.items()}
+    assert drawn["swingToPoint"] == ("point", "swing") and drawn["settleAt"] == ("point", "settle")
+    assert drawn["movePlannedArc"] == ("arc", "move") and drawn["movePlanned"] == ("path", "move")
+    assert drawn["movePlannedDistance"] == ("distance", "move")
+    assert api.wait_turned and api.drive_model
+    assert api.data()["wait_turned"] and api.data()["drive_model"]
+
+
+def test_a_routine_of_them_reads_and_changes_in_place(project):
+    newer(project)
+    read = read_routine(project, "robot::gained")
+    swing, arc, turned, path, back, settle = read.route.steps
+    assert (swing.kind, swing.target, swing.side) == ("swingToPoint", (0.0, 24.0), "left")
+    assert arc.target == (18.0, 90.0)
+    assert label(arc) == "movePlannedArc 90\u00b0, radius 18 in timeout 2000 forwards false"
+    assert (turned.kind, turned.target, label(turned)) == (
+        "wait_until_turned", (45.0,), "wait_until_turned 45\u00b0",
+    )  # fmt: skip
+    assert dict(path.options) == {"endHeading": 90.0, "smooth": True}
+    # what each aims for: a swing faces its point (so far clockwise of it), settling has a heading
+    aims = step_target(swing)
+    assert aims.facing and (aims.x, aims.y, aims.theta) == (0, 24, 90)
+    assert (step_target(settle).x, step_target(settle).theta) == (-24, 90)
+    assert step_target(arc).x is None and step_target(back).x is None  # (from wherever it is)
+
+    after = edit(
+        project,
+        [
+            Change("set", "steps[0].swingToPoint[1]", 30),
+            Change("set", "steps[0].side", "right"),
+            Change("set", "steps[0].earlyExitRange", 10),
+            Change("set", "steps[1].movePlannedArc", [24, -45]),
+            Change("set", "steps[1].maxVelocity", 40),
+            Change("set", "steps[2].wait_until_turned", 60),
+            Change("set", "steps[3].movePlanned[1]", [-20, 20]),
+            Change("set", "steps[3].settle", False),
+            Change("set", "steps[4].movePlannedDistance", 8),
+            Change("remove", "steps[5].heading"),
+            Change("add", "steps", {"settleAt": [-24, 12], "timeout": 800, "heading": 180}),
+            Change("add", "steps", {"movePlannedArc": [18, 90], "timeout": 2100}),
+            Change("add", "steps", {"wait_until_turned": 45}),
+        ],
+        routine="robot::gained",
+    )
+    body = after[after.index("void gained") :]
+    assert body.startswith(
+        "void gained() {\n"
+        "    chassis.setPose({-48.0f, -48.0f, vexToStdRad(0.0f)});\n"
+        "    chassis.swingToPoint(0.0f, 30.0f, SwingSide::Right, 1000, "
+        "{.offset = 90.0f, .earlyExitRange = 10.0f});\n"
+        "    chassis.movePlannedArc(24.0f, -45.0f, 2000, {.forwards = false, "
+        ".maxVelocity = 40.0f});\n"
+        "    chassis.waitUntilTurned(60.0f);\n"
+        "    chassis.movePlanned({{-30.0f, 0.0f}, {-20.0f, 20.0f}, {-24.0f, 24.25f}}, 4000, "
+        "{.settle = false},\n"
+        "                        {.endHeading = 90.0f, .smooth = true});\n"
+        "    chassis.movePlannedDistance(8.0f, 1500);\n"
+        "    chassis.settleAt(-24.0f, 12.0f, 900);\n"
+        "    chassis.settleAt(-24.0f, 12.0f, 800, {.heading = 180.0f});\n"
+        "    chassis.movePlannedArc(18.0f, 90.0f, 2100);\n"
+        "    chassis.waitUntilTurned(45.0f);\n}\n"
+    ), body
+
+
+def test_a_routine_of_them_is_mirrored(project):
+    newer(project)
+    made, notes = cppedit.mirror_routine(project, saved(project), "robot::gained", "x")
+    body = made.text[made.text.index("void robotGainedMirrored") :]
+    assert notes == []
+    for line in (
+        "chassis.swingToPoint(0.0f, 24.0f, SwingSide::Right, 1000, {.offset = 270.0f});",
+        "chassis.movePlannedArc(18.0f, -90.0f, 2000, {.forwards = false});",
+        "chassis.waitUntilTurned(45.0f);",  # (either way)
+        "chassis.movePlanned({{30.0f, 0.0f}, {24.0f, 24.0f}, {24.0f, 24.25f}}, 4000, {},",
+        "{.endHeading = 270.0f, .smooth = true});",
+        "chassis.movePlannedDistance(-12.0f, 1500);",
+        "chassis.settleAt(24.0f, 12.0f, 900, {.heading = 270.0f});",
+    ):
+        assert line in body, line
+
+
+LEFT_AS_CODE = """\
+void gained() {
+    chassis.setPose({-48.0f, -48.0f, vexToStdRad(0.0f)});
+    chassis.settleAt(-24.0f, 12.0f, 900, {.heading = EAST});
+    chassis.swingToPoint(FAR, 24.0f, SwingSide::Left, 1000,
+                         {.direction = TurnDirection::CW, .offset = AWAY});
+    chassis.movePlanned({{-30.0f, 0.0f}}, 4000, {.maxVelocity = SLOW}, SHAPE);
+    chassis.movePlannedArc(18.0f, 90.0f, 2000, FAST);
+    chassis.movePlannedDistance(FAR, 1500);
+    if (chassis.lastResult().distanceError > 1) chassis.settleAt(-24.0f, 12.0f);
+    if (scored) lift(Height::LOW);
+}
+
+}  // namespace robot
+"""
+
+
+def test_a_mirror_says_what_it_left_as_it_was(project):
+    """What it would change but that's written as code: a heading, an offset, a direction, a side
+    or a target, or a params struct with one of them in it. Not a distance, or speeds."""
+    newer(project)
+    text = saved(project).replace(GAINED_ROUTINE, LEFT_AS_CODE)
+    made, notes = cppedit.mirror_routine(project, text, "robot::gained", "x", file=AUTON_FILE)
+    assert notes == [
+        "step 1: its heading is written as code: change it by hand",
+        "step 2: its target and offset are written as code: change them by hand",
+        "step 3: its path is written as code: change it by hand",
+        "step 6: its code drives the chassis: change it by hand",
+    ]
+    body = made.text[made.text.index("void robotGainedMirrored") :]
+    for line in (
+        "chassis.settleAt(24.0f, 12.0f, 900, {.heading = EAST});",
+        "chassis.swingToPoint(FAR, 24.0f, SwingSide::Right, 1000,",  # (all it could)
+        "{.direction = TurnDirection::CCW, .offset = AWAY});",
+        "chassis.movePlanned({{30.0f, 0.0f}}, 4000, {.maxVelocity = SLOW}, SHAPE);",
+        "chassis.movePlannedArc(18.0f, -90.0f, 2000, FAST);",
+    ):
+        assert line in body, line
+
+
+COMMAS = """\
+void gained() {
+    chassis.movePlanned(
+        {
+            {-30.0f, 0.0f},  // past the goal
+            {-24.0f, 24.0f},
+        },
+        4000,
+        {
+            .forwards = false,
+            .maxVelocity = 40.0f,
+        },
+        {.endHeading = 90.0f,});
+}
+
+}  // namespace robot
+"""
+
+
+def test_a_list_that_ends_in_a_comma_reads_changes_and_mirrors(project):
+    """As one with a line to each of its fields often does. Its struct was code to the maker,
+    which drew the step by FBLib's defaults and mirrored it facing the way it was."""
+    newer(project)
+    text = saved(project).replace(GAINED_ROUTINE, COMMAS)
+    [step] = read_routine(project, "robot::gained", text, file=AUTON_FILE).route.steps
+    assert step.points == [(-30, 0), (-24, 24)]
+    assert dict(step.options) == {"forwards": False, "maxVelocity": 40.0, "endHeading": 90.0}
+    changes = [
+        Change("set", "steps[0].movePlanned[1][0]", -20),
+        Change("set", "steps[0].settle", False),
+        Change("remove", "steps[0].maxVelocity"),
+        Change("set", "steps[0].smooth", True),
+    ]
+    after = edit(project, changes, routine="robot::gained", text=text)
+    assert "            {-20.0f, 24.0f},\n        },\n        4000,\n" in after
+    assert "            .forwards = false,\n            .settle = false,\n        },\n" in after
+    assert "        {.endHeading = 90.0f, .smooth = true,});" in after
+    with pytest.raises(PatchError, match="goes through 2 points"):
+        edit(project, [Change("set", "steps[0].movePlanned[2]", [0, 0])], "robot::gained", text)
+    # mirrored, each number is changed where it is: the lines and the comments are as they were
+    made, notes = cppedit.mirror_routine(project, text, "robot::gained", "x", file=AUTON_FILE)
+    assert notes == ["its start is as it was: no setPose of numbers starts it"]
+    body = COMMAS[COMMAS.index("(\n") : COMMAS.index("}\n\n}")]
+    for number, mirrored in (("{-30.0f", "{30.0f"), ("{-24.0f", "{24.0f"), ("= 90.0f", "= 270.0f")):
+        body = body.replace(number, mirrored)
+    assert f"void robotGainedMirrored() {{\n    chassis.movePlanned{body}" in made.text
+
+
+def test_a_point_written_as_code_is_refused_with_why(project):
+    newer(project)
+    path = "chassis.movePlanned({Pose{-30.0f, 0.0f}, {-24.0f, 24.0f}}, 4000);"
+    text = saved(project).replace("chassis.movePlannedDistance(-12.0f, 1500);", path)
+    with pytest.raises(PatchError, match="that point is written as code: set them all"):
+        edit(project, [Change("set", "steps[4].movePlanned[0]", [0, 0])], "robot::gained", text)
+
+
+def test_the_points_of_a_path_that_fblib_leaves_out_are_said(project):
+    newer(project)
+    said = [(i.location, i.message) for i in check_routine(project, "robot::gained").issues]
+    assert said == [
+        (
+            "steps[3].movePlanned[1]",
+            "0.2 in from point 3 (less than 0.5), so point 3 stands for both",
+        )
+    ]
+
+
+def test_an_older_fblib_has_none_of_it_offered(project):
+    """Its headers don't have them, so a routine of its project can't be given them, and a
+    call of one that's typed is code, for the compiler to refuse."""
+    refused = {"wait_until_turned": 45}, {"movePlannedArc": [18, 90]}, {"settleAt": [0, 0]}
+    for value in refused:
+        with pytest.raises(PatchError, match="a step says what it does, one of") as said:
+            edit(project, [Change("add", "steps", value)])
+        assert "wait_until," in str(said.value) and "wait_until_turned" not in str(said.value)
+    typed = saved(project).replace("wait(300);", "chassis.waitUntilTurned(45.0f);")
+    read = read_routine(project, "Left side", typed, file=AUTON_FILE)
+    assert read.route.steps[3].kind == "code"
+    # its paths go through every point, so none is said to be left out
+    near = saved(project).replace("{40.0f, 29.0f}", "{38.0f, 38.25f}")
+    assert check_routine(project, "Left side", near, file=AUTON_FILE).issues == []
+
+
 # --- the commands --------------------------------------------------------------------------
 
 

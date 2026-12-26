@@ -5,6 +5,7 @@ sensor noise: the fit must recover the parameters, and the fitted model must
 reproduce a different run, which it never saw, within tolerance.
 """
 
+import json
 import math
 import re
 
@@ -15,6 +16,7 @@ from tests.conftest import EXAMPLE_ROBOT, ROOT
 from vexsim.algorithms.localization.base import Pose
 from vexsim.bridge.program import CppProgram
 from vexsim.calibration.cpp import generate
+from vexsim.calibration.feedforward import G_IN_S2, drive_cpp, fit_log
 from vexsim.calibration.fit import (
     BODY,
     MASS,
@@ -288,6 +290,67 @@ def test_calibration_commands(real_log, tmp_path, capsys):
     assert (tmp_path / "out" / "simulated.csv").exists()
 
     assert main(["calibrate", str(EXAMPLE_ROBOT), str(tmp_path / "missing.csv")]) == 1
+
+
+def test_the_drive_lines_are_the_robots_as_the_fit_found_it(real_log, tmp_path, capsys):
+    """How hard an FBLib robot may go round a bend follows from its wheels' sideways grip, which
+    the same fit finds: the lines come from the config with that in it, on the command line and in
+    the app. Where the fit doesn't find it, they say the limit isn't the robot's."""
+    from vexsim.app.calibrate import calibrate
+
+    text = EXAMPLE_ROBOT.read_text(encoding="utf-8")
+    robot = tmp_path / "robot.yaml"  # (a robot with no limit of its own)
+    robot.write_text(re.sub(r"\n  max_lateral_accel:.*", "", text), encoding="utf-8")
+    config = load_robot(robot)
+    log = real_log.write(tmp_path / "log.csv")
+    grip = "wheel.omni.lateral_mu"
+    theirs = "its maxLateralAccel is the config's, not measured on the robot"
+
+    def app(**params) -> dict:
+        given = {"robot": str(robot), "log": str(log), "results": str(tmp_path / "results")}
+        found = calibrate({**given, "workers": 1, **params}, lambda _: None)
+        folder = tmp_path / "results" / found["id"]
+        return json.loads((folder / "result.json").read_text(encoding="utf-8"))
+
+    args = ["calibrate", str(robot), str(log), "--workers", "1", "--fit"]
+    assert main([*args, grip, "--max-iterations", "3"]) == 0
+    out = capsys.readouterr().out
+    mu = float(re.search(rf"\n  {re.escape(grip)}: ([\d.]+)", out)[1])
+    assert mu == pytest.approx(TRUTH[grip], rel=0.2)  # (the friction it isn't given is off)
+    known = with_values(config, {grip: mu, "battery.internal_resistance_ohm": 0.15})
+    drive = fit_log(known, real_log)
+    assert drive.max_lateral_accel == round(0.5 * mu * 2 / 6 * G_IN_S2, 1)  # two in its middle
+    assert f"in place of its own:\n  {drive_cpp(known, drive)}\n" in out and theirs not in out
+    fitted = app(fit=[grip], max_iterations=3)["drive"]
+    assert fitted["cpp"] == drive_cpp(known, drive) and not fitted["cpp_note"]
+    assert fitted["section"] in out
+
+    plain = drive_cpp(config, fit_log(config, real_log))
+    assert plain.startswith(".maxLateralAccel = 12.9f,")
+    assert main([*args, "none"]) == 0
+    assert f"in place of its own:\n  {plain}\n  ({theirs})\n" in capsys.readouterr().out
+    compared = app(compare_only=True)["drive"]
+    assert (compared["cpp"], compared["cpp_note"]) == (plain, theirs)
+
+
+def test_a_drive_the_config_says_is_too_weak_doesnt_lose_a_finished_fit(tmp_path):
+    """The log doesn't turn the robot, so kT would be the config's, whose robot doesn't move:
+    it's left out, as FBLib takes it for 0."""
+    from vexsim.app.calibrate import calibrate
+
+    straight = [Step("settle", 0.3), Step("a", 0.8, forward=0.3), Step("b", 0.8, forward=0.7)]
+    log = run_routine(CONFIG, straight, noise="ideal").write(tmp_path / "log.csv")
+    text = EXAMPLE_ROBOT.read_text(encoding="utf-8")
+    robot = tmp_path / "robot.yaml"
+    dragged = "overrides:\n  wheel.omni.rolling_resistance: 3.0\n"
+    robot.write_text(re.sub(r"\noverrides:.*", "", text) + dragged, encoding="utf-8")
+    params = {"robot": str(robot), "log": str(log), "results": str(tmp_path), "compare_only": True}
+    found = calibrate(params, lambda _: None)
+    drive = json.loads((tmp_path / found["id"] / "result.json").read_text(encoding="utf-8"))[
+        "drive"
+    ]
+    assert not drive["turned"] and ".kA = " in drive["cpp"] and ".kT" not in drive["cpp"]
+    assert "kT" not in drive["cpp_note"]
 
 
 def test_run_writes_a_robot_log(tmp_path, capsys):

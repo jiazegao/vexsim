@@ -1,8 +1,9 @@
 import { describe as group, expect, it } from "vitest";
 import type { RouteData, RouteFunctionInfo, RouteStepData } from "../src/protocol";
 import type { RouteDriveInfo } from "../src/protocol";
-import { bearing, describe, dropEdit, infoOf, mergedPoints, MOTION_INFO, motionInfo, motionsOf, newRoutePath, newStep, numbersText, optionDefault, pathLength, plan, planAdvice, pointsOf, relativePath, rotateAbout, routeFileName, shortTimeout, stepValue, timeoutFor, turnAmount, withDrag, wrap360, tracker } from "../src/route";
-import { MERGE, MERGE_START } from "../src/trajectory";
+import { bearing, describe, dropEdit, infoOf, mergedPoints, MOTION_INFO, motionInfo, motionsOf, newRoutePath, newStep, numbersText, optionDefault, pathLength, plan, planAdvice, planStep, pointsOf, relativePath, rotateAbout, routeFileName, shortest, shortTimeout, stepValue, timeoutFor, turnAmount, withDrag, wrap360, tracker } from "../src/route";
+import { MERGE, MERGE_START, pathPoints } from "../src/trajectory";
+import FBLIB_PATHS from "./fixtures/fblib_paths.json";
 
 function step(kind: string, target: number[], extra: Partial<RouteStepData> = {}): RouteStepData {
   return { kind, target, timeout: 1000, side: null, options: {}, function: null, args: {}, label: kind, ...extra };
@@ -349,12 +350,87 @@ group("an FBLib routine's steps, as they're drawn", () => {
     expect(planned[1].own).toBeUndefined();
   });
 
+  it("draws a path as FBLib's own curve goes, to its numbers: its places, and the robot's heading at its end", () => {
+    // (tests/test_fblib.py holds the fixture to FBLib's curveThrough())
+    for (const c of FBLIB_PATHS) {
+      const options = { forwards: c.forwards, smooth: c.smooth, ...(c.end_heading === null ? {} : { end_heading: c.end_heading }) };
+      const drawn = planStep(c.start as [number, number, number], fb("move_through", c.points.flat(), { options }), undefined, 12);
+      const [x, y, theta] = c.start;
+      const back = c.forwards ? 0 : 180;
+      const way = pathPoints(x, y, ((90 - theta + back) * Math.PI) / 180, c.points as [number, number][], c.end_heading === null ? null : ((90 - c.end_heading + back) * Math.PI) / 180, c.smooth);
+      expect([drawn.path.length, way.length], c.name).toEqual([c.count, c.count]);
+      for (const [k, s, px, py, heading, curvature] of c.curve) {
+        close(drawn.path[k], [px, py]);
+        close([way[k].s, way[k].x, way[k].y, way[k].heading, way[k].curvature], [s, px, py, heading, curvature]);
+      }
+      const [, , px, py, heading] = c.curve.at(-1)!;
+      close(drawn.pose.slice(0, 2), [px, py]);
+      expect(Math.abs(shortest(drawn.pose[2] - (90 - (heading * 180) / Math.PI + back))), c.name).toBeLessThan(1e-6);
+      if (c.end_heading !== null) expect(drawn.pose[2]).toBeCloseTo(c.end_heading, 6); // the robot's, backwards too
+    }
+  });
+
+  it("turns to a path's end heading where there's nowhere to go but there", () => {
+    const [there] = plan(fbRoute([10, -10, 45], [fb("move_through", [10.25, -10], { options: { smooth: false, end_heading: 180 } })]), [], 12);
+    close(there.pose, [10, -10, 180]);
+  });
+
+  it("draws the path of an FBLib from before it took points that nearly coincide as one through each", () => {
+    const near = [24, 12, 24.125, 12.25, 48, 0];
+    const kept = (options: RouteStepData["options"]) => planStep([0, 0, 90], fb("move_through", near, { options }), undefined, 12).path;
+    expect(kept({ smooth: false })).toEqual(planStep([0, 0, 90], fb("move_through", [24, 12, 48, 0], { options: { smooth: false } }), undefined, 12).path);
+    expect(kept({}).some(([x, y]) => x === 24.125 && y === 12.25)).toBe(true);
+  });
+
+  it("plans an arc from here by its radius and the degrees it turns the robot, ahead of it and behind", () => {
+    const ends = (steps: RouteStepData[], start: [number, number, number] = [0, 0, 0]) => plan(fbRoute(start, steps), [], 12);
+    const [right, on] = ends([fb("arc_from_here", [18, 90]), fb("arc_from_here", [18, -90])]);
+    close(right.pose, [18, 18, 90]); // clockwise from facing +y, about (18, 0)
+    close(right.path[5], [18 - 18 * Math.cos(Math.PI / 6), 9]); // (a place every 6 degrees)
+    close(on.pose, [36, 36, 0]); // and counter-clockwise on from there
+    const [back] = ends([fb("arc_from_here", [18, 90], { options: { forwards: false } })]);
+    close(back.pose, [-18, -18, 90]); // backing, clockwise: about (-18, 0)
+    close(back.path[5], [18 * Math.cos(Math.PI / 6) - 18, -9]);
+    const [still] = ends([fb("arc_from_here", [18, 0])], [5, 6, 30]);
+    close(still.pose, [5, 6, 30]);
+  });
+
+  it("settles on a point whichever way turns it least, or facing its heading", () => {
+    const settled = (target: number[], options: RouteStepData["options"] = {}) => plan(fbRoute([0, 0, 0], [fb("settle_at", target, { options })]), [], 12)[0].pose;
+    close(settled([1, 1]), [1, 1, 45]);
+    close(settled([1, -1]), [1, -1, 315]); // backs onto it
+    close(settled([0, 0]), [0, 0, 0]);
+    close(settled([1, -1], { heading: 90 }), [1, -1, 90]);
+    close(settled([0.3, -0.3]), [0.3, -0.3, 0]); // within its tolerance (0.5 in) it stays as it is
+    close(settled([1, -1], { tolerance: 1.5 }), [1, -1, 0]);
+    close(settled([0.3, -0.3], { tolerance: 0.3 }), [0.3, -0.3, 315]);
+    close(settled([0.3, -0.3], { heading: 90 }), [0.3, -0.3, 90]); // (or turns to its heading)
+  });
+
+  it("swings to face a point, or so far clockwise of it, from where the swing ends", () => {
+    for (const [side, offset] of [["left", 0], ["right", 0], ["left", 180], ["right", 30]] as const) {
+      const [swung] = plan(fbRoute([0, 0, 0], [fb("swing_to_point", [30, 20], { side, options: { direction: "shortest", offset } })]), [], 12);
+      const [x, y, theta] = swung.pose;
+      expect(Math.abs(shortest(theta - bearing([x, y], [30, 20]) - offset)), `${side} ${offset}`).toBeLessThan(0.05);
+      // the side that stays is half the track from the robot's middle, before and after
+      const at = side === "right" ? 6 : -6;
+      close([x + at * Math.cos((theta * Math.PI) / 180), y - at * Math.sin((theta * Math.PI) / 180)], [at, 0]);
+    }
+  });
+
   it("makes a new motion's shape without async (an FBLib call waits as it is)", () => {
     const made = newStep("move_to_point", [0, 0, 90], undefined, undefined, null, 12, "fblib");
     expect([made.target, made.timeout, made.options]).toEqual([[24, 0], 1600, {}]);
     expect(newStep("move_distance", [0, 0, 90], undefined, undefined, null, 12, "fblib").target).toEqual([24]);
     expect(newStep("move_arc", [0, 0, 0], undefined, undefined, null, 12, "fblib").target).toEqual([12, 24, -24]);
     expect(newStep("move_boomerang", [0, 0, 0], undefined, undefined, null, 12, "fblib").target).toEqual([0, 24, 0]);
+    const settle = newStep("settle_at", [3, 4, 0], undefined, undefined, null, 12, "fblib");
+    expect([settle.target, settle.timeout]).toEqual([[3, 4], 2000]); // where it is, with time to turn, drive and turn back
+    const arc = newStep("arc_from_here", [0, 0, 0], undefined, undefined, null, 12, "fblib");
+    expect([arc.target, arc.timeout]).toEqual([[18, 90], 2600]); // by its length (28 in) and its turn
+    const to = newStep("move_arc", [0, 0, 0], undefined, undefined, null, 12, "fblib");
+    expect([to.target, to.timeout]).toEqual([[12, 24, -24], 2600]);
+    expect(timeoutFor(fb("arc_from_here", [40, 90]), [0, 0, 0], 12)).toBe(4000); // (63 in)
   });
 
   it("describes them, saying async only where a motion goes on at once", () => {
@@ -364,6 +440,10 @@ group("an FBLib routine's steps, as they're drawn", () => {
     expect(describe(fb("move_distance", [6], { options: { forwards: false } }))).toBe("Move 6 in back");
     expect(describe(fb("move_arc", [48, 24, 18]))).toBe("Arc to (48, 24), radius 18 in counter-clockwise");
     expect(describe(fb("turn_to_point", [0, 24], { options: { offset: 180 } }))).toBe("Turn to face (0, 24) · its back to it");
+    expect(describe(fb("swing_to_point", [0, 24], { side: "right" }))).toBe("Swing to face (0, 24) on the right side");
+    expect(describe(fb("arc_from_here", [18, -90], { options: { forwards: false } }))).toBe("Arc 90° counter-clockwise, radius 18 in · backwards");
+    expect(describe(fb("settle_at", [3, 4], { options: { heading: 90 } }))).toBe("Settle on (3, 4) · ends facing 90°");
+    expect(describe(fb("move_through", [24, 24], { options: { smooth: true } }))).toBe("Path through (24, 24) · smooth");
     expect(describe(fb("move_boomerang", [0, 48, 270], { options: { lead: 0.4 } }))).toBe("Boomerang to (0, 48) facing 270° · lead 0.4");
     expect(describe(step("move_to_point", [24, 0]))).toBe("Move to (24, 0) · async"); // LemLib's goes on at once
   });

@@ -19,10 +19,9 @@ from pathlib import Path
 
 REPO = "https://github.com/jiazegao/FBLib"
 BRANCH = "main"
-# on main since FBLib's pull request #5 was merged (as aa13f01, 2026-12-10), whose files are
-# this commit's: #3's support for the simulator (on main as da5e129, 2026-12-09) and MCL's use of
-# the distance sensors shown
-COMMIT = "997be721794a37caed6b3dc836176b416887385f"
+# main as FBLib's pull request #7 was merged (2026-12-25): a limit for bends, and every motion
+# vexsim's own can do, which the app's maker draws and edits
+COMMIT = "18023fb4f052ab72e1cc3832b0b5875bc52b1e44"
 
 
 def git(folder: Path, *args: str) -> None:

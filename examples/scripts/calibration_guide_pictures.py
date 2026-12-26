@@ -45,14 +45,16 @@ FIELD = ROOT / "examples" / "fields" / "v5rc_empty.yaml"  # the session's
 GAME_FIELD = ROOT / "examples" / "fields" / "v5rc_override.yaml"  # the autonomous check's
 PROGRAM = ROOT / "examples" / "pros_projects" / "1239e_six_bar_fblib"  # copied, never changed
 ROUTINE = "L_5P"  # left5pin(), as the selector lists it
-# L_5P backs into its last goal and comes to rest against it at 84-87 degrees or at 88-90, by
-# how squarely it came in (37 and 11 of 48 seeds). So the check simulates 12 runs, not the
-# default 3, and the team's heading mark is 4 degrees (docs/calibration.md); the real robot's
-# two runs are seeds the check doesn't simulate. As tests/test_calibration_sessions.py has them.
+# L_5P backs into its last goal and comes to rest against it at 90 to 93.5 degrees, by how squarely
+# it came in (48 seeds), and about one run in eight takes a shorter way to its second pin, up to
+# 8 in from the others'. So the check simulates 12 runs, not the default 3, and the team's heading
+# mark is 4 degrees (docs/calibration.md); the real robot's two runs are seeds the check doesn't
+# simulate. As tests/test_calibration_sessions.py has them.
 CHECK_SEEDS = 12
 REAL_SEEDS = (12, 13)
+SESSION_SEED = 0  # the real robot's session
 MARKS = (  # the team's .vexsim/calibration.yaml
-    "# L_5P ends against a goal, at 84-87 degrees or at 88-90 by how it came in:\n"
+    "# L_5P ends against a goal, at 90 to 93.5 degrees by how squarely it came in:\n"
     "# our heading mark is 4\n"
     "max_distance_in: 2\nmax_heading_deg: 4\n"
 )
@@ -217,6 +219,7 @@ def run_session(plan, executable, config, real, field, card: Path, tests):
         real,
         program=CppProgram(executable, env={"VEXSIM_SD_DIR": str(card)}),
         field=field,
+        seed=SESSION_SEED,
         input_source=student,
         start=student.start,
         echo=None,
@@ -348,15 +351,9 @@ def run_routine(
 ) -> tuple[Path, tuple[float, float, float]]:
     """L_5P on the real robot, picked on its selector as at a match, logging to ``card`` (the
     next numbered log, as on the brain's card): its log, and where it came to rest."""
-    from vexsim.app.runspec import (
-        RunSpec,
-        build,
-        check,
-        program_factory,
-        routine_start,
-        simulation_factory,
-    )
+    from vexsim.app.runspec import RunSpec, build, check, program_factory, routine_start
     from vexsim.calibration.auton import _pose, settle
+    from vexsim.runtime.simulation import Pose, Simulation
 
     spec = RunSpec(
         robot=str(ROBOT),
@@ -369,10 +366,19 @@ def run_routine(
         sd=str(card),
     )
     prepared = check(spec)
-    prepared.config = real
     make, mode = program_factory(prepared, build(prepared, log=None))
     before = set(card.glob("vexsim_*.csv"))
-    sim = simulation_factory(prepared, make, mode, echo=None)()
+    # (the robot that ran the session: its sensors' own errors are its seed's, not this run's)
+    sim = Simulation(
+        real,
+        program=make(),
+        field=prepared.field,
+        seed=seed,
+        robot_seed=SESSION_SEED,
+        start=Pose(*spec.start),
+        echo=None,
+    )
+    sim.start(mode)
     try:
         sim.run_until_finished(60.0)
         settle(sim)

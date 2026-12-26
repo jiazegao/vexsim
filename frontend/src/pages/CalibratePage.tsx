@@ -19,11 +19,11 @@ const TABS: [CalibrateTab, string, string][] = [
 export function CalibratePage(props: {
   workspace: WorkspaceInfo | null;
   robot: string;
-  onRobot: (path: string) => void;
+  onRobot: (path: string, byDefault?: boolean) => void; // byDefault: unless one's been picked
   log: string;
-  onLog: (path: string) => void;
+  onLog: (path: string, byDefault?: boolean) => void;
   project: string;
-  onProject: (path: string) => void;
+  onProject: (path: string, byDefault?: boolean) => void;
   session: string;
   onSession: (path: string) => void;
   tab: CalibrateTab;
