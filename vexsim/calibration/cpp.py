@@ -60,6 +60,11 @@ namespace {
 
 constexpr int MOTOR_COUNT = $motor_count;
 constexpr int MOTORS[MOTOR_COUNT] = {$motors};  // raw (positive) ports
+// Their cartridges (a 5.5 W motor is a green one). Until it's told, a brain takes a motor for a
+// green one, and reads a blue one's speed and travel at a third of what they are.
+constexpr pros::motor_gearset_e_t CARTRIDGES[MOTOR_COUNT] = {
+$cartridges
+};
 
 struct Step {
 \tconst char* name;
@@ -91,7 +96,9 @@ void apply(const Step& step) {
 
 void run() {
 \tvexsim_log::stop();  // a log that's running is saved first
-\tfor (int port : MOTORS) {
+\tfor (int i = 0; i < MOTOR_COUNT; i++) {
+\t\tint port = MOTORS[i];
+\t\tpros::c::motor_set_gearing(port, CARTRIDGES[i]);
 \t\tpros::c::motor_set_encoder_units(port, pros::E_MOTOR_ENCODER_DEGREES);
 \t\tpros::c::motor_set_brake_mode(port, pros::E_MOTOR_BRAKE_COAST);
 \t\tpros::c::motor_brake(port);
@@ -123,11 +130,25 @@ int save() { return vexsim_log::stop(); }
 """)
 
 
+# PROS's names for the cartridges, by the robot config's
+GEARSETS = {
+    "red": "pros::E_MOTOR_GEAR_RED",
+    "green": "pros::E_MOTOR_GEAR_GREEN",
+    "blue": "pros::E_MOTOR_GEAR_BLUE",
+    "5.5w": "pros::E_MOTOR_GEAR_GREEN",
+}
+
+
 def generate(config: RobotConfig, steps: list[Step] | None = None) -> tuple[str, str]:
     """(header, source) for a robot config."""
     steps = standard_routine(config) if steps is None else steps
     plan = schedule(config, steps)
-    motors = sorted({abs(p) for g in config.drivetrain.gearing.values() for p in g.motors})
+    cartridges = {
+        abs(p): GEARSETS[g.motor_cartridge(p)]
+        for g in config.drivetrain.gearing.values()
+        for p in g.motors
+    }
+    motors = sorted(cartridges)
     step_lines = []
     for (start, step, millivolts), (end, _, _) in zip(plan, plan[1:], strict=False):
         mv = ", ".join(str(millivolts[p]) for p in motors)
@@ -147,6 +168,7 @@ def generate(config: RobotConfig, steps: list[Step] | None = None) -> tuple[str,
         "seconds": f"{seconds:g}",
         "motor_count": len(motors),
         "motors": ", ".join(map(str, motors)),
+        "cartridges": "\n".join(f"\t{cartridges[p]}," for p in motors),
         "steps": "\n".join(step_lines),
         "setup": "\n".join(setup),
     }

@@ -505,13 +505,16 @@ def identify(
     config, session, *, field=None, profile=None, localization=None, tape=None, room_c=None
 ):
     """Return a report and a validated candidate robot. Never modify the input. Raises
-    SessionError where the session's device check failed, or it has none: its ports and
-    directions are what every test here takes for granted."""
+    SessionError where the session's device check failed, or it has none, or its push says the
+    brain counted by other cartridges: its ports, directions and speeds are what every test here
+    takes for granted."""
     from vexsim.config import load_robot
 
     sf.passed_device_check(session)
     grouped = defaultdict(list)
     runs = [(r, g) for r, g in session.logs() if r.ended == "finished"]
+    pushes = sf.last_pushes([(r, g) for r, g in runs if r.test == "push"])
+    sf.check_cartridges(config, pushes)
     survey, notes = {}, {}
     if tape is not None:
         unused = {r.file for r in session.runs if r.test == "tape" and not r.use}
@@ -548,7 +551,6 @@ def identify(
     sweeps = [(r, g) for r, g in runs if r.test.startswith("sweep")]
     report["T8"] = {}
     if field is not None and sweeps:
-        pushes = sf.last_pushes([(r, g) for r, g in runs if r.test == "push"])
         report["T8"], misplaced = distance(measured, field, sweeps, pushes, bool(survey))
         if misplaced:
             notes["T8"] = "; ".join(misplaced)

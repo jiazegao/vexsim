@@ -218,6 +218,8 @@ Each spot is given as distances from two walls, to the half inch (the plan's pos
 
 It writes only into an empty folder, a new PROS project (whose `main.cpp` is PROS's template) or its own; a project with code of its own is refused, and `--force` writes over a `main.cpp` that isn't the program's (in the app, *Write over its src/main.cpp*, offered when that file is all that's in the way, and asked once more). It uses only the PROS 4 C API and the logger, so it builds with PROS and runs unchanged in vexsim.
 
+As it starts, and again before each test, it tells the brain each drive motor's cartridge, from the robot config. Until it's told, a brain takes a motor for a green one: a blue one's speed and travel read a third of what they are, and a speed asked of it comes out three times as fast. The program didn't do that until December 26, 2026, and the logs of one from before can't be fitted: the fit stops at them ([Fitting](#fitting)).
+
 The brain's screen shows the robot, the battery, the hottest drive motor, whether there's a card and how many logs are saved, then the tests in order with how many runs each has done; the controller shows the same in short. UP and DOWN choose, A starts. Each test says what to do on both screens.
 
 | # | Test | The student | Logs |
@@ -316,6 +318,7 @@ Each run is checked: it must be the calibration program's (`program: vexsim cali
 | Step | From | Sets |
 |---|---|---|
 | Device check | the last device check | nothing: if it failed, the fit stops and lists what to fix |
+| Cartridges | the push | nothing: if a drive motor counted several times more or fewer turns than its wheels rolled, the brain counted by another cartridge than the config's, and the fit stops and says so |
 | Free spin | the free spin, replayed with the robot lifted | `motor.voltage_cap` (whether voltage commands are held to rated speed), `motor.natural_free_rpm`, `free_current_a`, `coulomb_fraction`, `velocity_kp`; `sensor.motor.velocity_noise` |
 | IMU | the 10 turns each way; the still log | the IMU's `scale_error` and resolved directional gains, `sensor.imu.heading_noise_deg`, `rate_noise_deg_s`, `bias_walk_deg_s` |
 | Push | the push each way, replayed | each drive group's wheels' `diameter_in` (not an H-drive's strafing wheel, which it doesn't turn); a tracking wheel's that rolls along |

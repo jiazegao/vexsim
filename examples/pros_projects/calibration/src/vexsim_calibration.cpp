@@ -12,6 +12,16 @@ namespace {
 
 constexpr int MOTOR_COUNT = 6;
 constexpr int MOTORS[MOTOR_COUNT] = {1, 2, 3, 4, 5, 6};  // raw (positive) ports
+// Their cartridges (a 5.5 W motor is a green one). Until it's told, a brain takes a motor for a
+// green one, and reads a blue one's speed and travel at a third of what they are.
+constexpr pros::motor_gearset_e_t CARTRIDGES[MOTOR_COUNT] = {
+	pros::E_MOTOR_GEAR_BLUE,
+	pros::E_MOTOR_GEAR_BLUE,
+	pros::E_MOTOR_GEAR_BLUE,
+	pros::E_MOTOR_GEAR_BLUE,
+	pros::E_MOTOR_GEAR_BLUE,
+	pros::E_MOTOR_GEAR_BLUE,
+};
 
 struct Step {
 	const char* name;
@@ -52,7 +62,9 @@ void apply(const Step& step) {
 
 void run() {
 	vexsim_log::stop();  // a log that's running is saved first
-	for (int port : MOTORS) {
+	for (int i = 0; i < MOTOR_COUNT; i++) {
+		int port = MOTORS[i];
+		pros::c::motor_set_gearing(port, CARTRIDGES[i]);
 		pros::c::motor_set_encoder_units(port, pros::E_MOTOR_ENCODER_DEGREES);
 		pros::c::motor_set_brake_mode(port, pros::E_MOTOR_BRAKE_COAST);
 		pros::c::motor_brake(port);

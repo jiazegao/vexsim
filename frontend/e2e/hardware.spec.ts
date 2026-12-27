@@ -49,7 +49,8 @@ test.beforeAll(() => {
   writeSession(REAL, [
     check,
     { test: "straight", info: { spot: "-20 0 0" }, columns: ["m7_deg", "m7_rpm", "imu6_deg"], rows: every(1000, 10, (t) => [t, 300, 0]) },
-    { test: "push", info: { spot: "-48 0 0", length_in: 96 }, columns: ["m7_deg", "m7_rpm"], rows: every(1000, 10, (t) => [t, 0]) },
+    // (a blue motor turns 5,400 degrees as its wheels roll 96 in)
+    { test: "push", info: { spot: "-48 0 0", length_in: 96 }, columns: ["m7_deg", "m7_rpm"], rows: every(1000, 10, (t) => [5.4 * t, 0]) },
     { test: "cpu", info: { cpu_source: "v5", ...Object.fromEntries(KERNELS.map((k, i) => [`cpu_${k}`, 50 + 10 * i])) }, columns: ["m7_deg"], rows: every(20, 10, () => [0]) },
     { test: "heat", info: { port: 14 }, columns: ["m14_ma", "m14_temp"], rows: every(240_000, 10_000, (t) => [2400, 25 + 5 * Math.floor(t / 40_000)]) },
     { test: "tape", columns: ["d2_mm", "d3_mm"], rows: every(3000, 100, () => [1000, 400]) },

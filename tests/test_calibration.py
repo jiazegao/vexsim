@@ -264,6 +264,36 @@ def test_cpp_routine_logs_what_the_python_routine_logs(build, tmp_path):
     assert rms["heading rate"] < 1.5
 
 
+def test_the_routine_tells_the_brain_each_motors_cartridge(build):
+    """Until the code says, a brain takes a motor for a green one: a blue one's speed and travel
+    read a third of what they are. vexsim goes by the robot config's cartridge there, so the robot
+    here has others than the code should say, and vexsim says so."""
+    gearing = {
+        name: gear.model_copy(update={"cartridge": "green"})
+        for name, gear in CONFIG.drivetrain.gearing.items()
+    }
+    drivetrain = CONFIG.drivetrain.model_copy(update={"gearing": gearing})
+    other, said = CONFIG.model_copy(update={"drivetrain": drivetrain}), []
+    sim = Simulation(other, program=CppProgram(build(PROJECT).executable), echo=said.append)
+    sim.start("autonomous")
+    try:
+        sim.run_until_finished(0.5)
+    finally:
+        sim.close()
+    blue = [line for line in said if "the code declares the blue (600 rpm)" in line]
+    motors = [p for g in CONFIG.drivetrain.gearing.values() for p in g.motors]
+    assert len(blue) == len(motors) == 6
+
+    # a 5.5 W motor among blue ones is a green one
+    _, source = generate(load_robot(ROBOTS / "1239e_six_bar_cad.yaml"))
+    ports = re.search(r"MOTORS\[MOTOR_COUNT\] = \{([^}]*)\}", source)[1].split(", ")
+    cartridges = re.search(r"CARTRIDGES\[MOTOR_COUNT\] = \{([^}]*)\}", source)[1]
+    colors = [c.rsplit("_", 1)[1] for c in re.split(r",\s*", cartridges.strip().strip(","))]
+    assert dict(zip(ports, colors, strict=True)) == {
+        "7": "BLUE", "8": "GREEN", "10": "BLUE", "13": "BLUE", "14": "BLUE", "15": "GREEN",
+    }  # fmt: skip
+
+
 # --- the command line -----------------------------------------------------------------------
 
 

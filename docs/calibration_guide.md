@@ -812,6 +812,7 @@ For a robot like 1239E's next one (about the same outline, with a second trackin
 | `collect --usb` (or *Over USB…*) says it couldn't run `pros terminal` | Run it in the PROS terminal ([section 2](#pros)), or name the PROS CLI: `VEXSIM_PROS` set to its full path, or the whole command with `--command`. In the app, *PROS CLI* under *Toolchain* on the *Build* page. |
 | `calibrate` says the session has no device check, free spin, push or driving runs | Run that test and collect its logs: the fit needs each of them. |
 | `calibrate` says the session is one robot's and the config another's | Give the config of the robot the session ran on. |
+| `calibrate` says motors counted 0.33 times (or 2, or 3) the turns the push takes | The brain counted by another cartridge than the config's. The program didn't tell it about blue and red ones until December 26, 2026: if yours may be from before, [write it again](#41-make-it), put it on the robot and run the session again. If it isn't, check those motors' cartridges in the robot's config ([section 3.3](#33-the-wheels-and-the-motors)). |
 | `calibrate` stops at the device check | Fix what it says ([section 5.1](#51-device-check)), run the device check again, and collect. |
 | `calibrate` can't find the field | Add `--field` and the field's config. |
 | The held-out run doesn't match | See [section 7](#7-read-the-report-and-apply-it). |

@@ -180,6 +180,18 @@ void stop_motors(bool brake) {
 	}
 }
 
+// Tells the brain each drive motor's cartridge, and to count in degrees. Until it's told, a brain
+// takes a motor for a green one: a blue one's speed and travel read a third of what they are, and
+// a speed asked of it comes out three times as fast. (A 5.5 W motor is a green one.)
+void set_up_motors() {
+	for (const auto& motor : MOTORS) {
+		pros::c::motor_set_gearing(motor.port, motor.rpm == 600   ? pros::E_MOTOR_GEAR_BLUE
+		                                       : motor.rpm == 100 ? pros::E_MOTOR_GEAR_RED
+		                                                          : pros::E_MOTOR_GEAR_GREEN);
+		pros::c::motor_set_encoder_units(motor.port, pros::E_MOTOR_ENCODER_DEGREES);
+	}
+}
+
 // The hottest drive motor's temperature (C), and its port.
 double hottest(int* port) {
 	double hot = 0;
@@ -361,7 +373,8 @@ const char* type_name(int type) {
 	}
 }
 
-// Every device the tests use answers on its port, as its type; if one doesn't, says which.
+// Every device the tests use answers on its port, as its type; if one doesn't, says which. Then
+// the motors are set up again: one plugged in since the last test hasn't been told.
 bool devices_answer() {
 	for (const auto& d : DEVICES) {
 		int found = static_cast<int>(pros::c::get_plugged_type(d.port));
@@ -374,6 +387,7 @@ bool devices_answer() {
 		wait_for({B});
 		return false;
 	}
+	set_up_motors();
 	return true;
 }
 
@@ -1491,8 +1505,8 @@ void initialize() {
 		std::memset(g_pad[line], ' ', PAD_WIDTH);
 		g_pad[line][PAD_WIDTH] = g_pad_shown[line][0] = '\0';
 	}
+	set_up_motors();
 	for (int i = 0; i < MOTOR_COUNT; i++) {
-		pros::c::motor_set_encoder_units(MOTORS[i].port, pros::E_MOTOR_ENCODER_DEGREES);
 		pros::c::motor_set_brake_mode(MOTORS[i].port, pros::E_MOTOR_BRAKE_COAST);
 		pros::c::motor_brake(MOTORS[i].port);
 	}

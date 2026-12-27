@@ -3,7 +3,8 @@
 ``calibrate(config, session, field)`` fits them in an order where each fit uses the values
 the ones before found (``vexsim calibrate ROBOT.yaml SESSION``):
 
-  device check    must have passed: a failed one stops it, saying what to fix
+  device check    must have passed: a failed one stops it, saying what to fix. So does a push
+                  whose motors the brain counted by other cartridges than the config's
   free spin       the motors: natural_free_rpm, free_current_a, coulomb_fraction and the
                   velocity loop's kp, with the robot lifted (on its side), so nothing but the
                   motors and gears load them; whether voltage commands are capped at rated
@@ -67,6 +68,7 @@ from vexsim.config.robot import RobotConfig
 from vexsim.devices.devices import DistanceDevice
 from vexsim.devices.specs import sensor_spec
 from vexsim.physics.arena import Arena
+from vexsim.physics.kinematics import DriveKinematics
 from vexsim.physics.motor import BrakeMode
 from vexsim.physics.params import resolve_params
 from vexsim.physics.robot import Robot
@@ -134,6 +136,9 @@ SIDE_IN = 1.0  # further to the side than this, it isn't only the balance point:
 FINE_IN = 0.03  # a tracking wheel's place must be known this well for the drive's fit to use it
 ELSEWHERE_IN = 1.5  # how far to either side of the config's a second look for the balance begins
 ROLLS = 0.2  # a wheel that turns less than this share of what the others do isn't pushed along
+# Cartridges are 2, 3 or 6 times apart: a motor whose turns are this far off (a factor) was counted
+# by another than its own. Neither its wheels' size nor a lane lined up by eye is off by as much
+OTHER_CARTRIDGE = 1.4
 TURN_LINEUP_DEG = 1.0  # how well a robot turned by hand lines up on its tape again
 SPLIT_SD = 2.0  # an IMU's two directions differ if they're this many standard deviations apart
 NOISE_MARGIN = 1.5  # a held-out run matches if each group is within this many times its noise
@@ -658,6 +663,39 @@ def _travel(log: RobotLog, ports: Sequence[int]) -> np.ndarray:
     columns = [log[f"m{p}_deg"] for p in ports if f"m{p}_deg" in log]
     moved = [np.abs(c - c[np.isfinite(c)][0]) for c in columns if np.isfinite(c).any()]
     return np.nanmean(moved, axis=0) if moved else np.zeros(len(log))
+
+
+def check_cartridges(config: RobotConfig, pushes: Sequence[tuple[Run | None, RobotLog]]) -> None:
+    """Raises SessionError, saying what to do, where a drive motor's turns in the push are several
+    times off what its wheels rolled: the brain counted them by another cartridge than the config
+    gives it. All that goes by its speed and travel would be as far off, the wheels' size first."""
+    rows = DriveKinematics.from_config(config).matrix
+    per_in = {  # how far a push turns each motor (deg an inch); an H-drive's strafing one, 0
+        abs(port): math.degrees(abs(forward)) * in_to_m(1.0) * gear.motor_gear(port)
+        for gear, (forward, *_) in zip(config.drivetrain.gearing.values(), rows, strict=True)
+        for port in gear.motors
+    }
+    off: dict[int, float] = {}
+    for _, log in pushes:
+        for port, degrees in per_in.items():
+            counted = np.nanmax(_travel(log, [port]), initial=0.0)
+            if counted > 0 and degrees > 1e-6:
+                share = float(counted / (degrees * float(log.info["length_in"])))
+                if max(share, 1 / share) > OTHER_CARTRIDGE:
+                    off[port] = share
+    if not off:
+        return
+    *others, last = (str(port) for port in sorted(off))
+    named = f"motors {', '.join(others)} and {last}" if others else f"motor {last}"
+    share = np.median(list(off.values()))
+    raise SessionError(
+        f"in the push, {named} counted {share:.2f} times the turns that the lane's length takes, "
+        "so the brain counted by another cartridge than the robot config's. "
+        "These logs may be from an older calibration program, which didn't tell the brain about "
+        "blue and red cartridges: write it again, put it on the robot, and run the session again. "
+        "If the program is a new one, check those motors' cartridges in the config, and that the "
+        "robot was pushed the whole lane"
+    )
 
 
 def push_replay(
@@ -2053,6 +2091,8 @@ def calibrate(
     free = session.logs("free_spin")
     if not free:
         raise SessionError("the session has no free spin (test 2): run it and collect its log")
+    pushes = last_pushes(session.logs("push"))
+    check_cartridges(config, pushes)
     run, log = free[-1]
     say("free spin")
     motors, step = fit_free_spin(config, log, run=run, workers=workers, say=say)
@@ -2069,7 +2109,6 @@ def calibrate(
         overrides.update(imu_noise_found)
         config = with_overrides(with_sensor_values(config, step), imu_noise_found)
 
-    pushes = last_pushes(session.logs("push"))
     if not pushes:
         raise SessionError("the session has no push (test 5): run it and collect its logs")
     runs = driving_runs(session)

@@ -125,6 +125,17 @@ def clearance(config, poses) -> float:
     return float(fmap.distances(points).min())
 
 
+def other_cartridges(config):
+    """The robot with cartridges in its drive's 11 W motors that its config doesn't say: green for
+    blue, blue for the others. (Its 5.5 W motors are as they are.)"""
+    gearing = {
+        name: gear.model_copy(update={"cartridge": "green" if gear.cartridge == "blue" else "blue"})
+        for name, gear in config.drivetrain.gearing.items()
+    }
+    drivetrain = config.drivetrain.model_copy(update={"gearing": gearing})
+    return config.model_copy(update={"drivetrain": drivetrain})
+
+
 def miswired():
     """The six-bar as the config says, but with motor 7 the other way round and the distance
     sensors on ports 3 and 5 (left and right) plugged into each other's ports."""
@@ -620,6 +631,32 @@ def test_an_imu_that_goes_between_a_sweeps_turns_ends_it(plan, program, tmp_path
         assert student.runs[0].how == "stopped: the IMU stopped answering"
     finally:
         sim.close()
+
+
+def test_the_brain_is_told_each_drive_motors_cartridge(program):
+    """A brain takes a motor for a green one until the code says otherwise. The program didn't, so
+    1239E's first session on the robot logged a third of what its four blue motors turned, and ran
+    them three times as fast as a test asked. vexsim goes by the robot config's cartridge where
+    the code says nothing, which hid it: so here the robot has others than the code should say."""
+    said = []
+    sim = Simulation(
+        other_cartridges(CONFIG),
+        program=CppProgram(program.executable),
+        field=FIELD_CONFIG,
+        echo=said.append,
+    )
+    sim.start("driver")
+    try:
+        sim.run_until_finished(0.5)
+    finally:
+        sim.close()
+    told = {
+        int(found[1])
+        for line in said
+        if (found := re.search(r"port (\d+): the code declares the blue \(600 rpm\)", line))
+    }
+    assert told == {14, 13, 7, 10}  # its 11 W motors; 15 and 8 are 5.5 W ones, green always
+    assert not [line for line in said if "5.5W motor" in line]  # (nor told they're blue)
 
 
 def test_a_finished_test_can_be_run_again(plan, program, tmp_path):
