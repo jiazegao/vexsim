@@ -31,7 +31,9 @@ keeps where it is in the text, with the comment lines just above it, for edits.
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass, field
+from functools import lru_cache
 from pathlib import Path
 
 from vexsim.app.routes import FBLIB, Code, Library, Motion, Option, Route, Step, Value
@@ -613,7 +615,7 @@ def _poses(piece: Piece, text: str, width: int) -> list[Value]:
         values = [literal(q) for q in _pieces(inner, text)]
         if len(values) not in (2, width) or any(isinstance(v, Code | bool) for v in values):
             return [Code(piece.text)]
-        numbers += values[:2] + ([values[2]] if width == 3 and len(values) == 3 else [])
+        numbers += [*values, 0.0][:width]  # (a pose without its theta: 0, as FBLib's Pose has it)
     return numbers
 
 
@@ -709,7 +711,7 @@ _INCLUDE = re.compile(r'^[ \t]*#[ \t]*include[ \t]*"([^"\n]+)"', re.M)
 def visible_functions(project: Path, rel: str, text: str) -> list[Function]:
     """The functions ``rel`` (its ``text``) declares, and those of the project's headers it
     includes (FBLib's among them), each once."""
-    from vexsim.bridge import functions as fns
+    from vexsim.bridge.functions import included, stamp_of
 
     path = (project / rel).resolve()
     includes = []
@@ -719,21 +721,37 @@ def visible_functions(project: Path, rel: str, text: str) -> list[Function]:
             if candidate.is_file() and candidate.is_relative_to(project.resolve()):
                 includes.append(candidate.relative_to(project.resolve()).as_posix())
                 break
-    headers = [p.relative_to(project.resolve()).as_posix() for p in fns.included(project, includes)]
-    enums = fns.find_enums(project, headers)
+    headers = tuple((str(p), stamp_of(p)) for p in included(project, includes))
+    enums, declared = _headers_say(str(project.resolve()), headers)
     found: dict[tuple[str, int], Function] = {}
-    sources = [(rel, text)] + [
-        (h, (project / h).read_text(encoding="utf-8", errors="replace")) for h in headers
-    ]
-    for where, source in sources:
-        lines = source.splitlines()
-        for statement in _statements(_tokens(source)):
-            for fn in _functions(statement):
-                if fn.deleted or fn.returns != ["void"] and fn.name != _WAIT:
-                    continue
-                made = _function(fn, where, lines, enums, source)
-                found.setdefault((made.name, len(made.params)), made)
+    for made in (*_declared(rel, text, enums), *declared):
+        found.setdefault((made.name, len(made.params)), made)
     return list(found.values())
+
+
+@lru_cache(maxsize=16)
+def _headers_say(project: str, headers: tuple[tuple[str, tuple | None], ...]) -> tuple[dict, tuple]:
+    """The enums and the functions ``headers`` declare (each its path and its time and size),
+    read again only when one of them changes: a routine is read after every edit."""
+    from vexsim.bridge.functions import find_enums
+
+    names = [Path(path).relative_to(project).as_posix() for path, _ in headers]
+    enums = find_enums(project, names)
+    declared: list[Function] = []
+    for (path, _), name in zip(headers, names, strict=True):
+        source = Path(path).read_text(encoding="utf-8", errors="replace")
+        declared += _declared(name, source, enums)
+    return enums, tuple(declared)
+
+
+def _declared(where: str, source: str, enums) -> Iterator[Function]:
+    """The functions a file declares that a routine could call."""
+    lines = source.splitlines()
+    for statement in _statements(_tokens(source)):
+        for fn in _functions(statement):
+            if fn.deleted or fn.returns != ["void"] and fn.name != _WAIT:
+                continue
+            yield _function(fn, where, lines, enums, source)
 
 
 def _function(fn, where: str, lines: list[str], enums, source: str) -> Function:
@@ -792,12 +810,19 @@ def resolve(
 
 
 def check_routine(
-    project: str | Path, name: str, text: str | None = None, *, file: str | None = None, field=None
+    project: str | Path,
+    name: str,
+    text: str | None = None,
+    *,
+    file: str | None = None,
+    field=None,
+    read: CppRoutine | None = None,
 ):
     """A routine read and checked (a ``CheckedRoute``, its ``routine`` the read routine):
     what can't be read or run is an error; a target off the field (``field``: a
     FieldConfig, else the standard field) a warning, and so is a point of a path that nearly
-    coincides with the one before, which FBLib leaves out. The compiler checks the rest."""
+    coincides with the one before, which FBLib leaves out. The compiler checks the rest.
+    ``read``: the routine, where it's been read from that text already (by an edit of it)."""
     from vexsim.app.routeplan import merged_points
     from vexsim.app.routes import CheckedRoute, _check_on_field
     from vexsim.bridge.runner import library_missing
@@ -805,7 +830,7 @@ def check_routine(
 
     project = Path(project)
     try:
-        read = read_routine(project, name, text, file=file)
+        read = read or read_routine(project, name, text, file=file)
     except RoutineError as exc:
         return CheckedRoute(None, [ConfigIssue("error", "", str(exc))], project=project)
     checked = CheckedRoute(read.route, list(read.issues), project=project, routine=read)

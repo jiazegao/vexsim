@@ -4,7 +4,7 @@ import { formatPlace, HOME, parsePlace } from "./address";
 import { api, onFolderMoved, reloadHome } from "./api";
 import { SimulatePage } from "./app/SimulatePage";
 import type { Calibration } from "./app/shared";
-import { BUSY, EDITOR_KEY, FIRST_RUN_KEY, loadEditor, loadRobotLog, loadRunOnSave, ON_SAVE_KEY, PAGE_IDS, PAGES, ROBOT_LOG_KEY, THEME_LABEL } from "./app/shared";
+import { AUTO_SIMULATE_KEY, BUSY, EDITOR_KEY, FIRST_RUN_KEY, loadAutoSimulate, loadEditor, loadRobotLog, loadRunOnSave, ON_SAVE_KEY, PAGE_IDS, PAGES, ROBOT_LOG_KEY, THEME_LABEL } from "./app/shared";
 import { useAddress } from "./app/useAddress";
 import { useEditors } from "./app/useEditors";
 import { useKeys } from "./app/useKeys";
@@ -104,6 +104,7 @@ export function App() {
   const [runbarOpen, setRunbarOpen] = useState<boolean | null>(null); // by hand; null: as the window asks
   const [runOnSave, setRunOnSave] = useState(loadRunOnSave); // a save of the run's code runs it again
   const [robotLog, setRobotLog] = useState(loadRobotLog); // each run logs its robot's sensors, as vexsim's logger does
+  const [autoSimulate, setAutoSimulate] = useState(loadAutoSimulate); // the maker simulates a route after each change
   // each of these is one stop for Tab, the arrow keys moving within it (roving.ts)
   const pageTabs = useRoving<HTMLDivElement>('[role="tab"]');
   const fileTabs = useRoving<HTMLDivElement>("button");
@@ -164,6 +165,13 @@ export function App() {
       // storage off: not remembered
     }
   }, [robotLog]);
+  useEffect(() => {
+    try {
+      localStorage.setItem(AUTO_SIMULATE_KEY, autoSimulate ? "on" : "off");
+    } catch {
+      // storage off: not remembered
+    }
+  }, [autoSimulate]);
 
   const { setInfo } = ws;
   useEffect(() => {
@@ -639,6 +647,8 @@ export function App() {
                   onOpen={editors.routeCreated}
                   onConverted={routeConverted}
                   unsavedRoutes={unsavedRoutes}
+                  autoSimulate={autoSimulate}
+                  onAutoSimulate={setAutoSimulate}
                   request={editors.driveRequests[path] ?? null}
                 />
               ) : (

@@ -15,16 +15,16 @@ export type Point = readonly [number, number];
 export const MOTIONS = ["move_to_point", "move_to_pose", "turn_to_heading", "turn_to_point", "swing_to_heading", "swing_to_point", "move_arc", "ramsete"] as const;
 /** The shapes an FBLib routine's motions are drawn as (routine.ts's `drawnStep`), by what
  * their targets are and whether they move, turn or swing. */
-export const FBLIB_MOTIONS = ["move_to_point", "settle_at", "move_distance", "turn_to_heading", "turn_to_point", "swing_to_heading", "swing_to_point", "move_arc", "arc_from_here", "move_boomerang", "move_through"] as const;
+export const FBLIB_MOTIONS = ["move_to_point", "settle_at", "move_distance", "turn_to_heading", "turn_to_point", "swing_to_heading", "swing_to_point", "move_arc", "arc_from_here", "move_boomerang", "move_through", "follow_poses"] as const;
 export const PAUSES = ["wait", "wait_until", "wait_until_turned", "wait_until_done"] as const;
 export type Library = "lemlib" | "fblib";
 export type Motion = (typeof MOTIONS)[number] | (typeof FBLIB_MOTIONS)[number];
 
 /** A motion's own key: what it's written with (a point, a pose, a heading, a distance, an
- * arc's radius and degrees, FBLib's arc to a point with a radius, or a path's points), and
+ * arc's radius and degrees, FBLib's arc to a point with a radius, a path's points or poses), and
  * its options in the order its params struct has them (the order they're written in). */
 export interface MotionInfo {
-  target: "point" | "pose" | "heading" | "distance" | "arc" | "arc_to" | "path";
+  target: "point" | "pose" | "heading" | "distance" | "arc" | "arc_to" | "path" | "poses";
   options: readonly string[];
   swing?: boolean;
   wholeSpeeds?: boolean;
@@ -61,6 +61,8 @@ const FBLIB_MOTION_INFO: Record<(typeof FBLIB_MOTIONS)[number], Omit<MotionInfo,
   // a smooth path through points, which FBLib makes from where the robot is when the motion
   // starts, and follows with RAMSETE, pure pursuit or a plan
   move_through: { target: "path", options: [], title: "Path through points" },
+  // a list of poses, each with the way it drives there, which FBLib follows as it is
+  follow_poses: { target: "poses", options: [], title: "Follow poses" },
 };
 
 /** A library's name, as people write it. */
@@ -126,6 +128,14 @@ export function pointsOf(step: RouteStepData): Point[] {
   const points: Point[] = [];
   for (let i = 0; i + 1 < step.target.length; i += 2) points.push([step.target[i], step.target[i + 1]]);
   return points;
+}
+
+/** The poses FBLib's moveRAMSETE follows: x and y (in) and the direction of travel, in radians
+ * counter-clockwise from +x. */
+export function posesOf(step: RouteStepData): [number, number, number][] {
+  const poses: [number, number, number][] = [];
+  for (let i = 0; i + 2 < step.target.length; i += 3) poses.push([step.target[i], step.target[i + 1], step.target[i + 2]]);
+  return poses;
 }
 
 const DEG = Math.PI / 180;
@@ -366,6 +376,14 @@ function planFblib(at: LemPose, step: RouteStepData, track: number): Omit<Planne
       const ends = way.length < 2 && typeof end === "number" ? end : 90 - last.heading / DEG + round; // (nowhere to go: it turns there)
       return { pose: [last.x, last.y, wrap360(ends)], path: way.map((p) => [p.x, p.y] as const), known: true };
     }
+    case "follow_poses": {
+      // along its poses, straight from each to the next, to the last: it ends facing the way that
+      // one says it drives, or its back does
+      const poses = posesOf(step);
+      const last = poses.at(-1);
+      if (!last) return { pose: at, path: [], known: false };
+      return { pose: [last[0], last[1], wrap360(90 - last[2] / DEG + (forwards ? 0 : 180))], path: [here, ...poses.map(([x, y]) => [x, y] as const)], known: true };
+    }
     default:
       return null;
   }
@@ -587,7 +605,7 @@ export function timeoutFor(step: RouteStepData, at: LemPose, track = 12, drive: 
   }
   const made = planStep(at, step, undefined, track);
   const end = made.pose;
-  if (infoOf(step)?.target === "path") {
+  if (infoOf(step)?.target === "path" || infoOf(step)?.target === "poses") {
     // FBLib's path: by its own length, with room to settle on its end (which takes it a
     // second or more on a real drive)
     const ms = 1500 + 60 * pathLength(made.path);
@@ -632,6 +650,13 @@ export function newStep(kind: string, at: LemPose, fn?: RouteFunctionInfo, targe
         return motion({ ...base, target: [round(at[0] + dx * 24), round(at[1] + dy * 24), round(at[2])] });
       case "move_through": // a path curving off to the right
         return motion({ ...base, target: [round(at[0] + dx * 24 + rx * 12), round(at[1] + dy * 24 + ry * 12), round(at[0] + dx * 48 + rx * 24), round(at[1] + dy * 48 + ry * 24)] });
+      case "follow_poses": {
+        // straight ahead: from where it is to 24 inches on, driving the same way at both
+        // (from the rounded place, so rounding the two ends apart doesn't bend the line)
+        const way = Math.round(shortest(90 - at[2]) * DEG * 1e4) / 1e4;
+        const [x, y] = [round(at[0]), round(at[1])];
+        return motion({ ...base, target: [x, y, way, round(x + dx * 24), round(y + dy * 24), way] });
+      }
     }
   }
   switch (kind) {

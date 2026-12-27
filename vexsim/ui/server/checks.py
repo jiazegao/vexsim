@@ -340,21 +340,23 @@ def _routine_checked(
     text: str,
     robot: str | None = None,
     field: str | None = None,
+    read=None,
 ) -> RouteCheck:
     """An FBLib routine of ``file`` (its text ``text``) read and checked, as the editor takes
-    it (``RouteCheck``): drawn with the run's ``robot`` and ``field`` (workspace paths)."""
+    it (``RouteCheck``): drawn with the run's ``robot`` and ``field`` (workspace paths).
+    ``read``: the routine, where it's been read from ``text`` already."""
     from vexsim.app.cppread import check_routine
     from vexsim.calibration.feedforward import characterize, drive_cpp
-    from vexsim.config.loader import validate_field, validate_robot
+    from vexsim.config.loader import validated_file
     from vexsim.runtime.follow import drive_geometry
 
     project = project_of_file(file)
     robot_config = field_config = None
     if robot:
-        report = validate_robot(ws.path(robot))
+        report = validated_file("robot", ws.path(robot))
         robot_config = report.config if report.ok else None
     if field:
-        report = validate_field(ws.path(field))
+        report = validated_file("field", ws.path(field))
         field_config = report.config if report.ok else None
     issues: list[PlacedIssue] = []
     if project is None:
@@ -365,7 +367,7 @@ def _routine_checked(
             track=None, places={}, project=None, robot_path=robot, field_path=field,
         )  # fmt: skip
     rel = file.relative_to(project).as_posix()
-    checked = check_routine(project, routine, text, file=rel, field=field_config)
+    checked = check_routine(project, routine, text, file=rel, field=field_config, read=read)
     read = checked.routine
     places: dict[str, TextSpan] = {}
     starts = [0, *(k + 1 for k, c in enumerate(text) if c == "\n")]

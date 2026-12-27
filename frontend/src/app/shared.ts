@@ -24,6 +24,7 @@ export const THEME_LABEL: Record<Theme, string> = { system: "Theme: system", lig
 export const EDITOR_KEY = "vexsim.editor";
 export const ON_SAVE_KEY = "vexsim.runOnSave";
 export const ROBOT_LOG_KEY = "vexsim.robotLog"; // each run logs its robot's sensors
+export const AUTO_SIMULATE_KEY = "vexsim.autoSimulate"; // the maker simulates a route after each change
 export const FIRST_RUN_KEY = "vexsim.firstRun:"; // and the folder: its "Start here" was put away
 export const STARTABLE: readonly string[] = ["running", "paused", "finished", "error", "stopped"]; // Restart can start it again
 export const EDITED: readonly string[] = ["robot", "field", "scenario", "invalid"]; // what opens in the config editor
@@ -53,6 +54,15 @@ export function loadRobotLog(): boolean {
     return localStorage.getItem(ROBOT_LOG_KEY) === "on";
   } catch {
     return false; // storage off: not remembered
+  }
+}
+
+/** Whether the maker simulates a route by itself after each change: unless it's been told not to. */
+export function loadAutoSimulate(): boolean {
+  try {
+    return localStorage.getItem(AUTO_SIMULATE_KEY) !== "off";
+  } catch {
+    return true; // storage off: not remembered
   }
 }
 

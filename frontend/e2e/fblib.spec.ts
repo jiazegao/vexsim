@@ -171,8 +171,10 @@ test("draws, drags and edits FBLib's planned motions, its paths and its swings t
 
     // an arc by its radius and degrees, from where the robot is: the other way round, driven backwards
     const add = async (typed: string, kind: string) => {
+      const count = await steps.count();
       await editor.getByTestId("add-step").fill(typed);
       await editor.getByTestId(`add-step-option-${kind}`).click();
+      await expect(steps).toHaveCount(count + 1); // (the notice that says so moves the field: a click on it waits)
     };
     await add("planned arc", "movePlannedArc");
     await expect(steps.nth(0)).toHaveAttribute("data-planned", "-30.00,-30.00,90.00");

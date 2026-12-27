@@ -13,6 +13,8 @@ parameter can take are the ones the headers declare, or the project headers they
 from __future__ import annotations
 
 import re
+import stat
+import threading
 from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
@@ -338,14 +340,51 @@ def _enum(statement: _Statement) -> Enum | None:
 
 def included(project: str | Path, headers: Iterable[str]) -> list[Path]:
     """``headers`` and the project's own headers they include, again and again (not the
-    PROS, LemLib or other templates' headers a project holds)."""
+    PROS, LemLib or other templates' headers a project holds). They're looked for again only
+    when one of the files looked at changes, comes or goes (a route is checked often)."""
     project = Path(project).resolve()
+    asked = (str(project), tuple(headers))
+    with _INCLUDED_LOCK:
+        kept = _INCLUDED.get(asked)
+    if kept is not None and all(stamp_of(path) == stamp for path, stamp in kept[1].items()):
+        return list(kept[0])
+    looked: dict[Path, tuple[int, int] | None] = {}
+    found = _included(project, asked[1], looked)
+    with _INCLUDED_LOCK:
+        _INCLUDED.pop(asked, None)
+        while len(_INCLUDED) >= 32:  # (the oldest goes)
+            del _INCLUDED[next(iter(_INCLUDED))]
+        _INCLUDED[asked] = (found, looked)
+    return list(found)
+
+
+# what a project and its headers included last, and every file looked at for it, there or not,
+# as it was then (the app asks from several threads)
+_INCLUDED: dict[tuple, tuple[list[Path], dict[Path, tuple[int, int] | None]]] = {}
+_INCLUDED_LOCK = threading.Lock()
+
+
+def stamp_of(path: Path) -> tuple[int, int] | None:
+    """A file's time and size, which say whether it's the one read before; None: it isn't one."""
+    try:
+        found = path.stat()
+    except OSError:
+        return None
+    return (found.st_mtime_ns, found.st_size) if stat.S_ISREG(found.st_mode) else None
+
+
+def _included(project: Path, headers: tuple[str, ...], looked: dict) -> list[Path]:
+    def there(path: Path) -> bool:
+        if path not in looked:
+            looked[path] = stamp_of(path)
+        return looked[path] is not None
+
     include = project / "include"
     queue = [(project / h).resolve() for h in headers]
     found: list[Path] = []
     while queue:
         path = queue.pop(0)
-        if path in found or not path.is_file() or _template_header(path, include):
+        if path in found or not there(path) or _template_header(path, include):
             continue
         found.append(path)
         try:
@@ -355,7 +394,7 @@ def included(project: str | Path, headers: Iterable[str]) -> list[Path]:
         for name in _INCLUDE.findall(text):
             for base in (path.parent, include):
                 candidate = (base / name).resolve()
-                if candidate.is_file() and candidate.is_relative_to(project):
+                if there(candidate) and candidate.is_relative_to(project):
                     queue.append(candidate)
                     break
     return found
@@ -370,11 +409,8 @@ def _read_statements(path: Path) -> list[_Statement]:
 
 
 def _read_header(path: Path) -> tuple[list[_Statement], list[str]]:
-    try:
-        stat = path.stat()
-    except OSError:
-        return [], []
-    return _header_of(str(path), stat.st_mtime_ns, stat.st_size)
+    stamp = stamp_of(path)
+    return ([], []) if stamp is None else _header_of(str(path), *stamp)
 
 
 @lru_cache(maxsize=256)

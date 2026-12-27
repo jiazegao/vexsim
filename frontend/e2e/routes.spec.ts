@@ -1543,9 +1543,89 @@ test("simulates a route with another seed and noise, and again on demand; shows 
   expect(await asked).toMatchObject({ kind: "route", route, seed: 3, noise: "ideal" });
   await expect(sim).toContainText("Simulated: done", { timeout: 60_000 });
 
+  // told not to simulate by itself, it runs only when asked, as the route is then
+  const started: unknown[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "POST" && new URL(request.url()).pathname === "/api/jobs") started.push(request.postDataJSON());
+  });
+  await editor.getByTestId("auto-simulate").uncheck();
+  await expect(sim).toContainText("Simulated: done"); // (nothing has changed: its run still stands)
+  await editor.getByTestId("route-seed").fill("4");
+  await editor.getByTestId("route-seed").press("Enter");
+  await expect(sim).toHaveText("Changed since it was simulated.");
+  await expect(rows).toHaveCount(0);
+  await page.waitForTimeout(1500); // (longer than a change waits before its run starts)
+  expect(started).toEqual([]);
+  await expect(editor.getByTestId("simulate-again")).toHaveText("Simulate");
+  await editor.getByTestId("simulate-again").click();
+  await expect(sim).toContainText("Simulated: done", { timeout: 60_000 });
+  await expect(rows).toHaveCount(6);
+  expect(started).toMatchObject([{ kind: "route", route, seed: 4, noise: "ideal" }]);
+  await expect(editor.getByTestId("simulate-again")).toHaveText("Simulate again");
+  // ticked again, what isn't simulated yet is
+  await editor.getByTestId("route-seed").fill("5");
+  await editor.getByTestId("route-seed").press("Enter");
+  await expect(sim).toHaveText("Changed since it was simulated.");
+  await editor.getByTestId("auto-simulate").check();
+  await expect(sim).toContainText("Simulated: done", { timeout: 60_000 });
+  expect(started).toHaveLength(2);
+  // asked for, then changed before it's done, then changed back: that isn't asking again
+  await editor.getByTestId("auto-simulate").uncheck();
+  await editor.getByTestId("simulate-again").click();
+  await expect.poll(() => started.length).toBe(3);
+  for (const seed of ["6", "5"]) {
+    await editor.getByTestId("route-seed").fill(seed);
+    await editor.getByTestId("route-seed").press("Enter");
+    await page.waitForTimeout(1000);
+  }
+  expect(started).toHaveLength(3);
+
   // what the route's headers declare that a step can't call, and why
   await editor.locator("details.route-headers > summary").click();
   await expect(editor.getByTestId("route-others")).toContainText("setEffector() is overloaded (util_funcs.hpp, line 17)");
+});
+
+test("adds a moveRAMSETE to an FBLib routine, its poses to set, and takes it out again, simulating nothing by itself", async ({ page }) => {
+  const auton = "examples/pros_projects/1239e_six_bar_fblib/src/auton.cpp";
+  const before = readFileSync(resolve(WORKSPACE, auton), "utf-8");
+  await page.getByTestId("robot").selectOption("examples/robots/1239e_six_bar_cad_match.yaml");
+  const jobs: string[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "POST" && new URL(request.url()).pathname === "/api/jobs") jobs.push(request.url());
+  });
+  await page.evaluate(() => localStorage.setItem("vexsim.autoSimulate", "off"));
+  await page.reload();
+  await page.getByTestId(`menu-${auton}#routine=L_5P`).click();
+  await page.getByTestId(`edit-${auton}#routine=L_5P`).click();
+  const editor = page.locator('[data-testid="route-editor"]:not([hidden])');
+  await expect(editor).toHaveAttribute("data-path", `${auton}#routine=L_5P`);
+  await expect(editor.getByTestId("auto-simulate")).not.toBeChecked(); // (remembered)
+  await expect(editor.getByTestId("route-sim")).toHaveText("Not simulated yet.");
+  const steps = editor.locator("[data-testid^='step-'][data-planned]");
+  await expect(steps).toHaveCount(33);
+
+  await addStep(editor, "ramsete", "moveRAMSETE");
+  await expect(steps).toHaveCount(34);
+  await expect(editor.getByTestId("route-notice")).toHaveText("Added step 34: move ramsete.");
+  await expect(steps.nth(33).locator(".step-label")).toHaveText(/^moveRAMSETE 2 poses, to \(/);
+  const form = editor.getByTestId("step-form-33");
+  await form.getByTestId("step-pose-1-x").fill("30");
+  await form.getByTestId("step-pose-1-x").press("Enter");
+  await form.getByTestId("step-pose-1-y").fill("12.5");
+  await form.getByTestId("step-pose-1-y").press("Enter");
+  await form.getByTestId("step-pose-1-theta").fill("3.1416");
+  await form.getByTestId("step-pose-1-theta").press("Enter");
+  await expect(steps.nth(33).locator(".step-label")).toHaveText(/^moveRAMSETE 2 poses, to \(30, 12\.5\)/);
+  await expect(steps.nth(33)).toHaveAttribute("data-planned", /^30\.00,12\.50,270\.00$/); // (its end: the last pose, facing its way)
+  await expect(form.getByTestId("step-text")).toHaveValue(/^chassis\.moveRAMSETE\(\{\{.*\}, \{30, 12\.5, 3\.1416\}\}, \d+\);$/); // (numbers as this file writes them)
+
+  await form.getByTestId("step-remove").click();
+  await expect(steps).toHaveCount(33);
+  await editor.getByTestId("undo").click();
+  await expect(steps).toHaveCount(34);
+  await page.waitForTimeout(1500); // (longer than a change waits before its run starts)
+  expect(jobs).toEqual([]);
+  expect(readFileSync(resolve(WORKSPACE, auton), "utf-8")).toBe(before); // nothing was saved
 });
 
 test("lists a project's routines on the Build page: where each is defined and starts, what isn't one, and a project with none", async ({ page }) => {

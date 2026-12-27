@@ -5,7 +5,9 @@ from __future__ import annotations
 import difflib
 import os
 from collections.abc import Callable, Mapping
-from typing import Any, TypeVar
+from functools import lru_cache
+from pathlib import Path
+from typing import Any, Literal, TypeVar
 
 from pydantic import BaseModel, ValidationError
 
@@ -41,6 +43,25 @@ def load_field(source: Source | None = None) -> FieldConfig:
     if source is None:
         return FieldConfig()
     return validate_field(source).raise_for_errors()
+
+
+def validated_file(
+    kind: Literal["robot", "field"], path: str | os.PathLike[str]
+) -> ValidationReport:
+    """``validate_robot`` or ``validate_field`` of a file, read again only when it changes (its
+    time or size): for what asks again and again, such as a route's check after each edit in the
+    app. The report is shared, so it's only to be read."""
+    path = Path(path)
+    try:
+        stat = path.stat()
+    except OSError:  # (the report says why it can't be read)
+        return validate_robot(path) if kind == "robot" else validate_field(path)
+    return _validated(kind, str(path), stat.st_mtime_ns, stat.st_size)
+
+
+@lru_cache(maxsize=32)
+def _validated(kind: str, path: str, mtime_ns: int, size: int) -> ValidationReport:
+    return validate_robot(path) if kind == "robot" else validate_field(path)
 
 
 def _validate(

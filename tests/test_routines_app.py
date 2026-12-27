@@ -6,6 +6,7 @@ test_cpproutines.py's stand-in for FBLib, so no compiler is needed."""
 from __future__ import annotations
 
 import re
+from pathlib import Path
 
 import pytest
 
@@ -355,3 +356,37 @@ def test_an_fblib_route_from_before_is_listed_saying_to_convert_it(client, proje
     assert [(r["path"], r["problem"]) for r in listed["routes"]] == [
         ("proj/routes/old.yaml", f"library: {CONVERT}")
     ]
+
+
+def test_an_edit_reads_a_config_again_only_once_it_changes(
+    client,
+    project,  # noqa: F811
+    monkeypatch,
+):
+    """The maker checks every edit against the run's robot and field, and a field takes most of a
+    second to read: they're read once, and again when they change on disk."""
+    from vexsim.config import loader
+
+    field = project.parent / "field.yaml"
+    field.write_text("version: 1\nname: Small\nsize_in: [96, 96]\nelements: []\n", encoding="utf-8")
+    text = saved(project)
+    body = {"path": PATH, "routine": "Left side", "robot": "robot.yaml", "field": "field.yaml"}
+
+    def take_out(text: str) -> dict:
+        edits = [{"op": "remove", "location": "steps[0]"}]
+        answer = client.post("/api/route/patch", json={**body, "text": text, "edits": edits})
+        assert answer.status_code == 200, answer.text
+        return answer.json()
+
+    first = take_out(text)
+    read = []
+    load = loader.load_yaml_file
+    monkeypatch.setattr(loader, "load_yaml_file", lambda path: read.append(path) or load(path))
+    second = take_out(first["text"])
+    assert read == []
+    assert len(second["check"]["route"]["steps"]) == len(first["check"]["route"]["steps"]) - 1
+    assert second["check"]["preview"]["field"]["size"] == [96, 96]
+    field.write_text(field.read_text(encoding="utf-8").replace("[96, 96]", "[120, 120]"), "utf-8")
+    third = take_out(second["text"])
+    assert [Path(p).name for p in read] == ["field.yaml"]
+    assert third["check"]["preview"]["field"]["size"] == [120, 120]

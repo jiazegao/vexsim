@@ -8,7 +8,7 @@
 
 import type { FblibApiInfo, FblibMotionInfo, RouteData, RouteDriveInfo, RouteFunctionInfo, RouteStepData } from "./protocol";
 import type { Dragged, DrawnStep, LemPose, Planned, StepValue } from "./route";
-import { dropEdit, infoOf, mergedPoints, mergesPoints, newStep, pointsOf, startsFrom } from "./route";
+import { dropEdit, infoOf, mergedPoints, mergesPoints, newStep, pointsOf, posesOf, startsFrom } from "./route";
 import type { StepOption } from "./stepsearch";
 
 export { projectOfFile, routineKey, ROUTINE_MARK, splitKey, tabTitle } from "./tabkey";
@@ -44,6 +44,7 @@ export function drawnAs(motion: FblibMotionInfo): string | null {
     "arc/move": "arc_from_here",
     "pose/move": "move_boomerang",
     "path/move": "move_through",
+    "poses/move": "follow_poses",
   };
   return table[key] ?? null;
 }
@@ -173,6 +174,7 @@ export function newRoutineStep(kind: string, at: LemPose, api: FblibApiInfo | nu
   const made = newStep(drawn, at, fn, target, drive, track, "fblib");
   const value: Record<string, unknown> = {};
   if (motion.shape === "path") value[kind] = pointsOf(made).map((p) => [...p]);
+  else if (motion.shape === "poses") value[kind] = posesOf(made);
   else if (motion.shape === "heading" || motion.shape === "distance") value[kind] = made.target[0];
   else value[kind] = [...made.target];
   if (motion.kind === "swing") value.side = "left";

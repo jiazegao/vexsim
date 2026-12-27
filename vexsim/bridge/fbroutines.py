@@ -17,8 +17,10 @@ from __future__ import annotations
 import re
 from collections import Counter
 from dataclasses import dataclass, field
+from functools import lru_cache
 from pathlib import Path
 
+from vexsim.bridge.functions import stamp_of
 from vexsim.bridge.routines import _arguments, _functions, _matching, _statements, _tokens
 
 NEW_FILE = "src/auton.cpp"  # where a project's first routine goes
@@ -105,17 +107,17 @@ def find_fblib_routines(project: str | Path, texts: dict[str, str] | None = None
     for rel in texts:
         paths.setdefault(rel, project / rel)
     for rel, path in sorted(paths.items()):
-        if path.suffix not in SOURCE_SUFFIXES or (rel not in texts and not path.is_file()):
-            continue
-        if rel.startswith("src/FBLib/"):
-            continue  # the library's own
-        text = texts.get(rel)
-        if text is None:
-            text = path.read_text(encoding="utf-8", errors="replace")
-        if "void" not in text and not any(word in text for word in REGISTRATIONS):
-            continue  # (a picture as a C array, say)
-        definitions += file_definitions(text, rel)
-        registrations += file_registrations(text, rel)
+        if path.suffix not in SOURCE_SUFFIXES or rel.startswith("src/FBLib/"):
+            continue  # (src/FBLib: the library's own)
+        if rel in texts:
+            defined, registered = _read(texts[rel], rel)
+        else:
+            stamp = stamp_of(path)
+            if stamp is None:
+                continue
+            defined, registered = _saved(str(path), *stamp, rel)
+        definitions += defined
+        registrations += registered
     found = FbRoutines(project, NEW_FILE, registrations=registrations)
     by_name: dict[str, FbRoutine] = {}
     for reg in registrations:
@@ -143,6 +145,19 @@ def find_fblib_routines(project: str | Path, texts: dict[str, str] | None = None
         by_name.values(), key=lambda r: (not r.registered, r.file != found.auton_file, r.line)
     )
     return found
+
+
+def _read(text: str, rel: str) -> tuple[list[Definition], list[Registration]]:
+    if "void" not in text and not any(word in text for word in REGISTRATIONS):
+        return [], []  # (a picture as a C array, say)
+    return file_definitions(text, rel), file_registrations(text, rel)
+
+
+@lru_cache(maxsize=256)
+def _saved(path: str, mtime_ns: int, size: int, rel: str) -> tuple[tuple, tuple]:
+    """What a saved file defines and registers, read again only when it changes."""
+    defined, registered = _read(Path(path).read_text(encoding="utf-8", errors="replace"), rel)
+    return tuple(defined), tuple(registered)
 
 
 def file_definitions(text: str, rel: str) -> list[Definition]:

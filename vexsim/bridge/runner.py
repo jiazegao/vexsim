@@ -30,11 +30,14 @@ which the record keeps as the routine's ``plan``.
 
 from __future__ import annotations
 
+import os
 import re
+from collections.abc import Collection
 from dataclasses import dataclass, field
+from functools import lru_cache
 from pathlib import Path
 
-from vexsim.bridge.functions import TEMPLATE_DIRS, Function, Functions
+from vexsim.bridge.functions import TEMPLATE_DIRS, Function, Functions, stamp_of
 from vexsim.bridge.routines import _statements, _tokens
 
 ENV = "VEXSIM_ROUTE"
@@ -153,27 +156,17 @@ def find_chassis(project: str | Path, library: str = "lemlib") -> Chassis | str:
     kind = f"{space}::Chassis"
     found: list[Chassis] = []
     hidden: list[str] = []
+    own = ("FBLib",) if library == "fblib" else ()  # the library's own files aren't the team's
     for top, suffixes in (("include", HEADER_SUFFIXES), ("src", SOURCE_SUFFIXES)):
-        folder = project / top
-        for path in sorted(folder.rglob("*")) if folder.is_dir() else []:
+        for path in _files(project / top, (*TEMPLATE_DIRS, *own) if top == "include" else own):
+            stamp = stamp_of(path) if path.suffix in suffixes else None
+            if stamp is None:
+                continue
             rel = path.relative_to(project)
-            if path.suffix not in suffixes or not path.is_file():
-                continue
-            if top == "include" and len(rel.parts) > 2 and rel.parts[1] in TEMPLATE_DIRS:
-                continue
-            if library == "fblib" and len(rel.parts) > 2 and rel.parts[1] == "FBLib":
-                continue  # the library's own files
-            text = path.read_text(encoding="utf-8", errors="replace")
-            if "Chassis" not in text:
-                continue
-            for statement in _statements(_tokens(text)):
-                declared = _declared(statement, space)
-                if declared is None:
-                    continue
-                name, specifiers, line = declared
-                qualified = "::".join([*[s for s in statement.scope if s], name])
+            for name, scope, specifiers, line in _chassis_in(str(path), *stamp, space):
+                qualified = "::".join([*[s for s in scope if s], name])
                 header = top == "include"
-                if "static" in specifiers or "" in statement.scope:
+                if "static" in specifiers or "" in scope:
                     if not header:
                         hidden.append(f"{qualified} in {rel.as_posix()}")
                     continue
@@ -197,6 +190,33 @@ def find_chassis(project: str | Path, library: str = "lemlib") -> Chassis | str:
         f"vexsim can't find the project's {kind} (a declaration such as "
         f"{kind} chassis(...); in a header or a source file)"
     )
+
+
+def _files(folder: Path, leave_out: Collection[str]) -> list[Path]:
+    """Every file under ``folder``, in order, but for its own folders of those names (a template's
+    hold hundreds of headers)."""
+    found: list[Path] = []
+    for at, folders, names in os.walk(folder):
+        if Path(at) == folder:
+            folders[:] = [name for name in folders if name not in leave_out]
+        found += [Path(at, name) for name in names]
+    return sorted(found)
+
+
+@lru_cache(maxsize=256)
+def _chassis_in(path: str, mtime_ns: int, size: int, space: str) -> tuple[tuple, ...]:
+    """The chassis a file declares: each one's name, namespaces, specifiers and line. (A file is
+    read again only when it changes: a route is checked often.)"""
+    text = Path(path).read_text(encoding="utf-8", errors="replace")
+    if "Chassis" not in text:
+        return ()
+    found = []
+    for statement in _statements(_tokens(text)):
+        declared = _declared(statement, space)
+        if declared is not None:
+            name, specifiers, line = declared
+            found.append((name, tuple(statement.scope), frozenset(specifiers), line))
+    return tuple(found)
 
 
 def _declared(statement, space: str = "lemlib") -> tuple[str, set[str], int] | None:
