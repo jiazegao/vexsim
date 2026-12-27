@@ -89,6 +89,7 @@ def calibrate(params: dict, report: Report) -> dict:
     ``max_iterations`` and ``workers``."""
     from vexsim.app import results
     from vexsim.app.analyze import robot_config
+    from vexsim.calibration.cartridges import why_not_log
     from vexsim.calibration.feedforward import cpp_note, drive_cpp, drive_section, fit_log
     from vexsim.calibration.fit import UNITS, compare, fit, with_values, worker_count
     from vexsim.calibration.log import RobotLog
@@ -101,6 +102,8 @@ def calibrate(params: dict, report: Report) -> dict:
         raise ValueError(f"{log_name}: {exc}") from None
     facts = _facts(config, log)
     report(f"Robot log: {facts['rows']} rows ({facts['seconds']:.1f} s): {facts['found']}")
+    if why := why_not_log(config, log):
+        raise ValueError(f"{log_name}: {why}")
     store = Path(params["results"])
     result_id, folder = results.new_result(store)
     try:

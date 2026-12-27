@@ -16,6 +16,7 @@ from typing import Any
 import numpy as np
 
 from vexsim.bridge import cpu
+from vexsim.calibration import cartridges
 from vexsim.calibration import session_fit as sf
 from vexsim.calibration.fit import battery_resistance
 from vexsim.calibration.report import Write, apply_changes, why_not
@@ -505,16 +506,14 @@ def identify(
     config, session, *, field=None, profile=None, localization=None, tape=None, room_c=None
 ):
     """Return a report and a validated candidate robot. Never modify the input. Raises
-    SessionError where the session's device check failed, or it has none, or its push says the
-    brain counted by other cartridges: its ports, directions and speeds are what every test here
-    takes for granted."""
+    SessionError where the session's device check failed, or it has none: its ports and
+    directions are what every test here takes for granted. (Only T5 goes by how fast an 11 W
+    motor ran, so that alone is left out where the brain counted by other cartridges.)"""
     from vexsim.config import load_robot
 
     sf.passed_device_check(session)
     grouped = defaultdict(list)
     runs = [(r, g) for r, g in session.logs() if r.ended == "finished"]
-    pushes = sf.last_pushes([(r, g) for r, g in runs if r.test == "push"])
-    sf.check_cartridges(config, pushes)
     survey, notes = {}, {}
     if tape is not None:
         unused = {r.file for r in session.runs if r.test == "tape" and not r.use}
@@ -532,7 +531,10 @@ def identify(
     report = {"T5": {}}
     if free:
         cap, _ = sf.voltage_cap(config, free[-1])
-        if cap is not None:
+        why = cartridges.why_not_log(config, free[-1])
+        if why:
+            notes["T5"] = f"the free spin can't tell it: {why}"
+        elif cap is not None:
             report["T5"] = {"motor.voltage_cap": cap}
     report["T1"], unclear = stops(grouped["stops"])
     if unclear:
@@ -551,6 +553,7 @@ def identify(
     sweeps = [(r, g) for r, g in runs if r.test.startswith("sweep")]
     report["T8"] = {}
     if field is not None and sweeps:
+        pushes = sf.last_pushes([(r, g) for r, g in runs if r.test == "push"])
         report["T8"], misplaced = distance(measured, field, sweeps, pushes, bool(survey))
         if misplaced:
             notes["T8"] = "; ".join(misplaced)

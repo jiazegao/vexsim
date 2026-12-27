@@ -25,6 +25,7 @@ import sys
 import threading
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import asdict, dataclass, field
+from datetime import datetime
 from pathlib import Path
 
 import numpy as np
@@ -35,6 +36,7 @@ from vexsim.calibration.log import BEGIN, END, RobotLog
 PROS_ENV = "VEXSIM_PROS"  # the PROS CLI collecting over USB runs (default: pros, on PATH)
 
 PROGRAM = "vexsim calibration"  # the program's logs say so (info "program")
+NUMBERED = re.compile(r"(?:vexsim|usb)_(\d+)_")  # a log's file, by the number it was given
 TURN_SLACK = 0.05  # an IMU turns run more than 5% from 10 turns wasn't 10 turns
 HEADER = (
     "# A calibration session (vexsim calibration collect adds its runs; vexsim calibrate fits\n"
@@ -50,17 +52,22 @@ class Run:
     test: str  # the program's test (device_check, free_spin, ..., straight, sweep_1)
     run: int
     name: str  # the log's own name
-    started_ms: int  # by the brain's clock: the order the runs were made in
+    started_ms: int  # by the brain's clock, which begins again with the program
     ended: str  # "finished", or why it stopped
     quality: str  # "good", or what's wrong with it
     use: bool  # whether the fit uses it
     warnings: list[str] = field(default_factory=list)
+    collected: str = ""  # when it came into the session ("": not known)
 
     def to_dict(self) -> dict:
-        out = asdict(self)
-        if not self.warnings:
-            del out["warnings"]
-        return out
+        return {k: v for k, v in asdict(self).items() if v or k not in ("warnings", "collected")}
+
+    def made(self) -> tuple:
+        """What puts the session's runs in the order they were made in. The brain's clock begins
+        again each time the program does, but the logger goes on numbering its files, and a card
+        that has been emptied, whose numbers may begin again, is collected later."""
+        number = NUMBERED.match(self.file)
+        return self.collected, int(number[1]) if number else 0, self.started_ms, self.file
 
 
 @dataclass
@@ -98,7 +105,7 @@ class Session:
     def save(self) -> Path:
         """Write session.yaml, whole or not at all (a new file, then moved over the old)."""
         self.folder.mkdir(parents=True, exist_ok=True)
-        runs = sorted(self.runs, key=lambda r: (r.started_ms, r.file))
+        runs = self.in_order()
         data: dict = {"robot": self.robot, "field": self.field_name}
         if self.practice:
             data["practice"] = True
@@ -108,6 +115,10 @@ class Session:
         partial.write_text(HEADER + text, encoding="utf-8", newline="\n")
         os.replace(partial, self.file)
         return self.file
+
+    def in_order(self) -> list[Run]:
+        """The runs, oldest first."""
+        return sorted(self.runs, key=Run.made)
 
     def check_logs(self, test: str | None = None) -> None:
         """Raises OSError, saying what to do, where the log of a run the fit uses (of one test, if
@@ -127,7 +138,7 @@ class Session:
         where one the fit uses is gone."""
         self.check_logs(test)
         out = []
-        for run in sorted(self.runs, key=lambda r: (r.started_ms, r.file)):
+        for run in self.in_order():
             path = self.runs_dir / run.file
             if test in (None, run.test) and (run.use or (not used and path.is_file())):
                 out.append((run, RobotLog.read(path)))
@@ -183,6 +194,7 @@ def collect(
         if (session.runs_dir / r.file).is_file()
     }
     added = []
+    now = _now()  # (one for all of them: their numbers say which came first)
     for path in sorted(Path(p) for p in paths):
         data = path.read_bytes()
         digest = _digest(data)
@@ -193,7 +205,7 @@ def collect(
         except ValueError as exc:
             say(f"{path.name}: not a robot log ({exc})")
             continue
-        run = add(session, log, data, path.name, say=say)
+        run = add(session, log, data, path.name, say=say, now=now)
         if run is not None:
             have.add(digest)
             added.append(run)
@@ -208,10 +220,11 @@ def add(
     name: str,
     *,
     say: Callable[[str], None] | None = None,
+    now: str | None = None,
 ) -> Run | None:
     """Add one log to the session (its bytes as they'll be saved, under ``name``, or a name
     like it if that's taken), or put it back where its run's is gone; None if it isn't one of
-    the session's."""
+    the session's. ``now``: when it's collected, unless that's now."""
     say = say or (lambda text: None)
     info = log.info
     if info.get("program") != PROGRAM:
@@ -236,6 +249,7 @@ def add(
         quality=quality,
         use=use,
         warnings=warnings,
+        collected=now or _now(),
     )
     session.runs_dir.mkdir(parents=True, exist_ok=True)
     for had in session.runs:
@@ -254,6 +268,10 @@ def add(
     session.runs.append(run)
     say(f"{run.file}: {run.test}, run {run.run}: {quality}")
     return run
+
+
+def _now() -> str:
+    return datetime.now().isoformat(" ", "seconds")
 
 
 def _digest(data: bytes) -> str:

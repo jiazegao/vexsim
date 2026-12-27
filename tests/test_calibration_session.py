@@ -35,7 +35,6 @@ from vexsim.calibration.report import (
 from vexsim.calibration.routine import Step as Drive
 from vexsim.calibration.routine import (
     drive_tests,
-    inches_per_rev,
     run_routine,
     standard_routine,
 )
@@ -716,44 +715,6 @@ def test_a_session_without_a_device_check_or_a_test_it_needs_says_so(tmp_path):
     passed = program_log("device_check", check="passed")
     with pytest.raises(SessionError, match="no free spin"):
         calibrate(CONFIG, session_of(tmp_path / "b", [passed]))
-
-
-def pushed(config, back=False, **counted) -> RobotLog:
-    """A 96 in push, each drive motor turned as its gearing has it; ``counted``: by port (m14),
-    what share of that the brain counted."""
-    along = np.linspace(0.0, 96.0, 200)
-    columns = {"time_ms": np.arange(200) * 10.0}
-    for port, per_turn in inches_per_rev(config).items():
-        share = counted.get(f"m{port}", 1.0)
-        columns[f"m{port}_deg"] = (-1 if back else 1) * along / per_turn * 360 * share
-    info = program_log("push").info | {"length_in": "96.0"}
-    return RobotLog(columns, info=info | {"direction": "back" if back else "forward"})
-
-
-def test_a_push_the_brain_counted_by_other_cartridges_stops_the_fit(tmp_path):
-    """1239E's first session on the robot: its blue motors, which the program hadn't told the brain
-    of, counted a third of their turns. The fit went on, and had its 2.75 in wheels 6.2 in."""
-    third = dict.fromkeys(("m14", "m13", "m7", "m10"), 1 / 3)
-    pushes = [(types.SimpleNamespace(file="push.csv"), pushed(SIX_BAR, **third))]
-    with pytest.raises(SessionError) as caught:
-        fits.check_cartridges(SIX_BAR, pushes)
-    said = str(caught.value)
-    assert "motors 7, 10, 13 and 14 counted 0.33 times" in said and "write it again" in said
-
-    # as they are, or by wheels a tenth off and a lane lined up by eye: nothing to say
-    fits.check_cartridges(SIX_BAR, [(None, pushed(SIX_BAR)), (None, pushed(SIX_BAR, back=True))])
-    near = {f"m{port}": 1.15 for port in inches_per_rev(SIX_BAR)}
-    fits.check_cartridges(SIX_BAR, [(None, pushed(SIX_BAR, **near))])
-    # an H-drive's strafing wheel, which a push doesn't turn, isn't one
-    hdrive = load_robot(ROOT / "examples" / "robots" / "hdrive_5m.yaml")
-    (strafing,) = (abs(p) for p in hdrive.drivetrain.gearing["strafe"].motors)
-    fits.check_cartridges(hdrive, [(None, pushed(hdrive, **{f"m{strafing}": 0.01}))])
-
-    # the whole session's fit stops there, before it has fitted anything
-    logs = [program_log("device_check", check="passed"), program_log("free_spin", started=10)]
-    session = session_of(tmp_path, [*logs, pushed(CONFIG, m1=1 / 3)])
-    with pytest.raises(SessionError, match="motor 1 counted 0.33 times"):
-        calibrate(CONFIG, session)
 
 
 def test_a_session_of_another_robot_isnt_fitted_to_this_one(tmp_path):

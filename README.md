@@ -1892,6 +1892,7 @@ vexsim/
 | `replay.py` | Replays a log's commands in the simulator, with ideal sensors and the logged battery voltage, at the log's reading age. |
 | `fit.py` | A Levenberg-Marquardt fit of any parameters to a log, each kept where the config stays valid (`search_range`); the battery's resistance from voltage against current; `compare`. `check_parameters` refuses a name it can't fit, and `fittable_parameters` lists those a replay of a robot's log uses (`replayed_groups`), for the quick fit's *Fit another parameter too*. |
 | `session.py`, `session_fit.py`, `report.py` | A session's folder and its collected logs; the fit, test by test; its report, and the changes `--apply` writes into the robot's file. |
+| `cartridges.py` | Whether the brain counted a log's motors by the config's cartridges, by their voltage and current; and whether a push agrees with the gear ratio and wheels. |
 | `sweep_fit.py` | Where the robot was as it turned in the distance sweeps, and each distance sensor's scale and delay, together, from what the sensors read (`locate`). |
 | `hardware.py` | `vexsim calibration hardware`: the T1–T10 fits, and what they write. |
 | `feedforward.py` | The drive model vexsim's own motions drive with (`DriveModel`: kS, kV, kA, kT, kP and the limits plans keep within): `fit` to a robot log by least squares, or `characterize` a robot config by driving it in the simulator and fitting that. |

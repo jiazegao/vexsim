@@ -241,6 +241,7 @@ def _calibrate_session(args: argparse.Namespace, config) -> int:
 def cmd_calibrate(args: argparse.Namespace) -> int:
     from pathlib import Path
 
+    from vexsim.calibration.cartridges import why_not_log
     from vexsim.calibration.fit import UNITS, UNSURE, compare, fit, with_values, worker_count
     from vexsim.calibration.log import RobotLog
 
@@ -272,6 +273,9 @@ def cmd_calibrate(args: argparse.Namespace) -> int:
     )
     if unknown:
         print(f"  ignoring motors not in the drivetrain: {', '.join(map(str, unknown))}")
+    if why := why_not_log(config, log):
+        print(f"error: {why}")
+        return EXIT_INVALID
 
     before = after = None
     if args.fit == "none":
