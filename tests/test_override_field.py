@@ -19,6 +19,8 @@ from vexsim.units import in_to_m, m_to_in
 FIELDS = ROOT / "examples" / "fields"
 OVERRIDE = FIELDS / "v5rc_override.yaml"
 SKILLS = FIELDS / "v5rc_override_skills.yaml"
+COMPETITION = FIELDS / "override_2026-27.yaml"
+NO_PIECES = FIELDS / "override_2026-27_no_pieces.yaml"
 SCRIPT = ROOT / "examples" / "scripts" / "make_override_field.py"
 FBLIB_PORT = ROOT / "examples" / "pros_projects" / "1239e_six_bar_fblib"
 GOALS = {
@@ -77,6 +79,23 @@ def test_the_fields_have_what_the_game_starts_with():
                                           and "blue" not in n}  # fmt: skip
     assert [o for o in field.obstacles if o not in on_goals] == list(skills.obstacles)
     assert not any(o.name.startswith("pin on") for o in skills.obstacles)
+
+
+def test_the_field_to_calibrate_on_is_the_match_field_without_its_pieces():
+    """Its goals, loaders, toggles and tape are the competition field's, each as it is there."""
+    assert NO_PIECES in script().fields()
+    report = validate_field(NO_PIECES)
+    assert report.ok and report.issues == []
+    full, cleared = load_field(COMPETITION), load_field(NO_PIECES)
+    pieces = [e for e in full.elements if re.search(r"\bpin\b|scored|wall stack", e.name)]
+    assert len({e.name for e in pieces}) == 5 + 12 + 8 + 4
+    kept = tuple(e for e in full.elements if e not in pieces)
+    named = {"name": "Override 2026-27 without pins and cups", "elements": kept}
+    assert cleared == full.model_copy(update=named)
+    kinds = {re.sub(r" [1-4]$", "", o.name) for o in cleared.obstacles}
+    assert kinds == {"red goal", "blue goal", "neutral goal", "center goal", "red loader",
+                     "blue loader", "left toggle", "right toggle", "bottom toggle",
+                     "top toggle"}  # fmt: skip
 
 
 def outline(side: float, corner: float, n: int = 4000) -> np.ndarray:
