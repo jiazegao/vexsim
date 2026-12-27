@@ -16,7 +16,7 @@ import yaml
 from tests.conftest import EXAMPLE_ROBOT, ROOT, on_four_wheels
 from vexsim.app.configs import parse_location
 from vexsim.app.yamledit import Change, apply
-from vexsim.calibration import feedforward, sweep_fit
+from vexsim.calibration import feedforward, hardware, sweep_fit
 from vexsim.calibration import fit as fit_module
 from vexsim.calibration import session as sessions
 from vexsim.calibration import session_fit as fits
@@ -807,6 +807,29 @@ def test_apply_keeps_every_comment_and_names_the_session(tmp_path):
     } == {3.21}
     twice = apply_changes(once, writes, "second", "2026-11-02")
     assert twice.count(STAMP) == 1 and "second on 2026-11-02" in twice
+
+
+@pytest.mark.parametrize(
+    ("stamp", "by"),
+    [
+        (STAMP, "vexsim calibrate --apply"),
+        (hardware.STAMP, "vexsim calibration hardware --apply"),
+    ],
+)
+def test_apply_takes_out_only_the_comment_it_wrote_itself(stamp, by):
+    """Its own is replaced, whatever the session's called; one somebody wrote stays whole, though
+    it begins the same."""
+    own = [
+        f"{stamp}2026-12-26, then corrected by hand. The tracking wheel's diameter",
+        "# is as it was.",
+        f"{stamp}first on 2026-11-01, by hand",
+    ]
+    text = "\n".join([*own, "version: 1", "name: robot", ""])
+    writes = [Write('overrides["motor.voltage_cap"]', 1.0)]
+    for session in ("first", "a session on field 2 (again)", "last"):
+        text = apply_changes(text, writes, session, "2026-11-01", stamp, by)
+        said = f"{stamp}{session} on 2026-11-01 ({by})"
+        assert text.splitlines()[:5] == [*own, said, "version: 1"]
 
 
 def test_the_report_says_what_was_found_and_why_some_isnt_written():
