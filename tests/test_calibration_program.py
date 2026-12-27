@@ -12,7 +12,7 @@ from typing import NamedTuple
 import numpy as np
 import pytest
 
-from tests.conftest import ROOT, on_four_wheels
+from tests.conftest import ROOT, as_drawn, on_four_wheels
 from vexsim.bridge.program import CppProgram
 from vexsim.calibration import plan as planning
 from vexsim.calibration.log import RobotLog
@@ -34,7 +34,7 @@ from vexsim.runtime.simulation import Simulation
 # Six drive motors, -15 and 8 of them 5.5 W ones; a tracking wheel; six distance sensors
 ROBOT = ROOT / "examples" / "robots" / "1239e_six_bar_cad.yaml"
 FIELD = ROOT / "examples" / "fields" / "v5rc_empty.yaml"
-CONFIG = load_robot(ROBOT)
+CONFIG = as_drawn(load_robot(ROBOT))
 FIELD_CONFIG = load_field(FIELD)
 DRIVE = (15, 14, 13, 8, 7, 10)  # its drive motors' ports, as the program lists them
 SESSION = [

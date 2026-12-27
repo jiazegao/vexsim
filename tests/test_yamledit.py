@@ -316,10 +316,11 @@ def test_the_1239e_robot_keeps_its_comments_through_a_redesign():
         '    left:  {motors: [-15, -14, -13], cartridge: %s, ratio: "36:48", wheels: [lf, lm, lb],'
     )
     front = "  - {type: distance, port: 2,  pos_in: [ 2.754921,  6.500079], heading_deg: 0,    "
+    mass = next(line for line in text.splitlines() if line.startswith("  mass_kg:"))
     assert diff(text, changed) == [
         "-name: 1239E six-bar (CAD)",
         '+name: "1239E, redesigned"',
-        "-  mass_kg: 6.2",
+        f"-{mass}",
         "+  mass_kg: 7.25",
         "-" + left % "blue",
         "+" + left % "green",

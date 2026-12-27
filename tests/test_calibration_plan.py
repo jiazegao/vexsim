@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 import yaml
 
-from tests.conftest import EXAMPLE_ROBOT, ROOT, practice_field
+from tests.conftest import EXAMPLE_ROBOT, ROOT, as_drawn, practice_field
 from vexsim.calibration import plan as planning
 from vexsim.calibration.plan import (
     MARGIN_IN,
@@ -39,7 +39,7 @@ from vexsim.units import in_to_m
 # sessions are: on the game's field as it starts, its pins and cups leave no room.
 ROBOT_CAD = ROOT / "examples" / "robots" / "1239e_six_bar_cad.yaml"
 XDRIVE = ROOT / "examples" / "robots" / "xdrive_4m.yaml"
-CONFIG = load_robot(ROBOT_CAD)
+CONFIG = as_drawn(load_robot(ROBOT_CAD))
 FIELD = load_field(ROOT / "examples" / "fields" / "v5rc_empty.yaml")
 # The game's field, for the field's own tests (each object a few bands between two heights)
 GAME = load_field(ROOT / "examples" / "fields" / "v5rc_override.yaml")

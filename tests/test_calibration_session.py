@@ -412,7 +412,8 @@ def test_the_drive_model_reads_each_motors_speed_by_its_own_gearing():
     fast at its 200 rpm as they do at their 600. A side's wheel speed is the wheels', whichever
     motor's rpm it's read from."""
     config = load_robot(ROBOT_CAD)
-    per_rpm = 0.75 * math.pi * 2.75 / 60  # in/s for a blue motor's rpm: 36:48, 2.75 in wheels
+    wheel_in = config.drivetrain.wheels[0].diameter_in
+    per_rpm = 0.75 * math.pi * wheel_in / 60  # in/s for a blue motor's rpm, at 36:48
     ports = (-15, -14, -13, 8, 7, 10)
     names = ["time_ms", *(f"m{abs(p)}_{k}" for p in ports for k in ("mv", "rpm"))]
     rows = []

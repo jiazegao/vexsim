@@ -140,9 +140,10 @@ def test_drive_encoders_count_each_motor_by_its_own_gearing():
     # a turn of the blue motors' forward: 360 degrees each, 120 for the 5.5 W one (left reversed)
     left, right = drive_trackers(six_bar)
     assert left.ports == (-15, -14, -13) and right.ports == (8, 7, 10)
+    around = math.pi * six_bar.drivetrain.wheels[0].diameter_in
     frame = motor_frame({15: -120.0, 14: -360.0, 13: -360.0, 8: 120.0, 7: 360.0, 10: 360.0})
     for side in (left, right):
-        assert side.distance_in(frame) == pytest.approx(0.75 * math.pi * 2.75)
+        assert side.distance_in(frame) == pytest.approx(0.75 * around)
         assert side.gears == pytest.approx((1 / 3, 1, 1))
     # one kind of motor: every gear 1, and the same reading as a tracker without gears
     for side in drive_trackers(EXAMPLE):

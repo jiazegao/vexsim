@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.conftest import ROOT
+from tests.conftest import ROOT, drawn_six_bar
 from vexsim.app import calsession
 from vexsim.app.jobs import JobManager
 from vexsim.app.logtape import LogTapeError, robot_log_tape
@@ -27,6 +27,7 @@ from vexsim.config import load_field, load_robot
 ROBOT = "examples/robots/1239e_six_bar_cad.yaml"
 FIELD = "examples/fields/v5rc_empty.yaml"
 CONFIG, FIELD_CONFIG = load_robot(ROOT / ROBOT), load_field(ROOT / FIELD)
+WHEEL_IN = CONFIG.drivetrain.wheels[0].diameter_in
 TOKEN = "test-token"
 
 
@@ -122,14 +123,14 @@ def test_another_poses_path_starts_at_its_first_reading_and_waits_through_gaps(t
 
 def test_a_calibration_log_plays_from_its_spot_by_odometry(tmp_path):
     # both sides' blue motors forward 1000 degrees (their 5.5 W ones, geared 3:1 up, 333): the
-    # wheels roll pi * 2.75 * 0.75 * 1000/360 in
+    # wheels roll pi * their diameter * 0.75 * 1000/360 in
     log = calibration_log(
         tmp_path / "straight.csv", "straight", spot="-20.00 10.00 90.0", turn=1000
     )
     tape = robot_log_tape(log, "straight.csv", CONFIG)
     assert tape["summary"]["pose"] == "odometry" and tape["summary"]["routine"] is None
     assert tape["estimate"][0] == [-20.0, 10.0, 90.0]
-    rolled = math.pi * 2.75 * 0.75 * 1000 / 360
+    rolled = math.pi * WHEEL_IN * 0.75 * 1000 / 360
     x, y, heading = tape["estimate"][-1]
     assert (x, y) == pytest.approx((-20.0, 10.0 + rolled), abs=0.05)  # facing +y, straight on
     assert heading == pytest.approx(90.0)
@@ -184,11 +185,11 @@ def test_each_run_says_what_it_measured(tmp_path):
     assert collected["added"] == 3 and collected["card"] == str(card)
     state = calsession.session_state(tmp_path, session.folder, CONFIG)
     results = {r["test"]: r["result"] for r in state["runs"]}
-    wheels = 4500 / 360 * math.pi * 2.75 * 0.75
+    wheels = 4500 / 360 * math.pi * WHEEL_IN * 0.75
     assert results["push"] == (
         f"the wheels say {wheels:.1f} in for 96 in: {abs(wheels / 96 - 1) * 100:.1f}% less"
     )
-    speed = 600 * math.pi * 2.75 * 0.75 / 60
+    speed = 600 * math.pi * WHEEL_IN * 0.75 / 60
     assert results["straight"] == f"1.0 s, wheels up to {speed:.0f} in/s, turned 0 deg"
     assert results["free_spin"] == (
         "at 12 V the drive motors ran at 100% of their rated speeds (600 and 200 rpm), free"
@@ -434,9 +435,8 @@ def test_a_whole_session_runs_in_the_app(tmp_path, build):
 
     from vexsim.ui.server import create_app
 
-    (tmp_path / "robots").mkdir()
     (tmp_path / "fields").mkdir()
-    shutil.copy(ROOT / ROBOT, tmp_path / "robots")
+    drawn_six_bar(tmp_path / "robots")  # (nobody has calibrated it)
     shutil.copy(ROOT / FIELD, tmp_path / "fields")
     robot, field = f"robots/{Path(ROBOT).name}", f"fields/{Path(FIELD).name}"
     app = create_app(

@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+from vexsim.app.yamledit import Change, apply
 from vexsim.bridge.build import BuildError, build_project, find_toolchain
 from vexsim.config import load_robot
 from vexsim.config.yaml_io import load_yaml_file
@@ -54,6 +55,43 @@ def practice_field(path: Path) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(PRACTICE_FIELD, encoding="utf-8", newline="\n")
     return path
+
+
+def drawn_six_bar(folder: Path) -> Path:
+    """1239E's six-bar as its CAD and its code's notes have it, written to ``folder`` with its
+    file's comments: that file holds what has been measured on the robot since. For the tests
+    whose numbers rest on that robot, and the calibrations that start from one nobody has done.
+    Its side sensors are where the file has them, as they are in its program."""
+    file = ROOT / "examples" / "robots" / "1239e_six_bar_cad.yaml"
+    drawn = {
+        "body.mass_kg": 6.2,
+        **{f"drivetrain.wheels[{k}].diameter_in": 2.75 for k in range(6)},
+        "sensors[0].scale_error": -0.015714,  # its IMU
+        "overrides": {"sensor.distance.beam": "cone"},
+    }
+    text = apply(
+        file.read_text(encoding="utf-8"), [Change("set", at, value) for at, value in drawn.items()]
+    )
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / file.name
+    path.write_text(text, encoding="utf-8", newline="\n")
+    return path
+
+
+def as_drawn(config):
+    """A six-bar robot (the skills one, or the match one) as ``drawn_six_bar`` has it, and with
+    its side sensors where the notes had them: 0.29 in ahead of its middle, not 4.5 behind it."""
+    robot = config.model_dump(mode="json", exclude_unset=True)
+    robot["body"]["mass_kg"] = 6.2
+    for wheel in robot["drivetrain"]["wheels"]:
+        wheel["diameter_in"] = 2.75
+    for sensor in robot["sensors"]:
+        if sensor["type"] == "imu":
+            sensor["scale_error"] = -0.015714
+        if sensor["port"] in (3, 5):
+            sensor["pos_in"] = [0.289449, sensor["pos_in"][1]]
+    robot["overrides"] = {"sensor.distance.beam": "cone"}
+    return load_robot(robot)
 
 
 def on_four_wheels(config):

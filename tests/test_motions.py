@@ -16,7 +16,7 @@ import sys
 import numpy as np
 import pytest
 
-from tests.conftest import ROOT, on_four_wheels
+from tests.conftest import ROOT, as_drawn, on_four_wheels
 from tests.test_autons import where_it_drove
 from tests.test_routes import HEAD, route_file, team_project
 from vexsim.algorithms.control.trajectory import Limits, path_poses, plan_arc, plan_path
@@ -343,7 +343,7 @@ def test_a_robot_with_cone_beam_sensors_is_characterized_too():
     drive runs it open-loop with no walls, so it leaves the field, and its sensors then have the
     walls behind them: that raised, and with it a route of that robot wouldn't open in the
     maker."""
-    robot = load_robot(ROBOTS / "1239e_six_bar_cad.yaml")
+    robot = as_drawn(load_robot(ROBOTS / "1239e_six_bar_cad.yaml"))
     model = characterize(robot)
     assert 0.1 < model.kV < 0.3 and model.max_velocity > 30
     # two of its six wheels are in its middle, and hold it in a turn: half their sideways grip

@@ -66,7 +66,8 @@ def test_the_chassis_velocity_mode_gives_each_motor_its_own_rpm():
     sim = Simulation(six_bar, noise="ideal", echo=None, walls=False)
     sim.bot.chassis.apply(DriveCommand(30.0, 30.0, mode="velocity"))
     told = {p: rad_s_to_rpm(m._velocity_cmd) for p, m in sim.robot.motors.items()}
-    blue = 30.0 * 60 / (math.pi * 2.75 * 0.75)  # 277.8 rpm: 30 in/s at the wheels
+    wheel_in = six_bar.drivetrain.wheels[0].diameter_in
+    blue = 30.0 * 60 / (math.pi * wheel_in * 0.75)  # about 280 rpm: 30 in/s at the wheels
     assert [told[p] for p in (14, 13, 7, 10)] == pytest.approx([-blue, -blue, blue, blue])
     assert told[15] == pytest.approx(-blue / 3) and told[8] == pytest.approx(blue / 3)
     sim.run_for(1.5)

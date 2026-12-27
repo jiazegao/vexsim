@@ -252,7 +252,8 @@ def test_the_readings_count_each_motors_turns_by_its_own_gearing():
         turned = [(1 if p > 0 else -1) * blue / (3 if abs(p) in (15, 8) else 1) for p in ports]
         rows.append([k * 10.0, 0.0 if k < 20 else 10.0 + 0.1 * (k - 20), 0.0, 90.0, *turned])
     log = RobotLog.from_rows(names, rows, {"name": "L_5P"})
-    per_deg = 0.75 * math.pi * 2.75 / 360  # in a blue motor's degree: 36:48, 2.75 in wheels
+    wheel_in = six_bar.drivetrain.wheels[0].diameter_in
+    per_deg = 0.75 * math.pi * wheel_in / 360  # in a blue motor's degree, at 36:48
     rolled = 10.0 * np.maximum(np.arange(100) - 20, 0) * per_deg
     for side in ("left", "right"):
         assert wheel_travel(six_bar, side, log) == pytest.approx(rolled)

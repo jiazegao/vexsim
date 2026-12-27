@@ -108,7 +108,8 @@ def test_the_optional_tests_runs_say_what_they_are_and_measured(tmp_path):
     pulses = [[t, 6000 if t % 400 in range(40, 150) else 0, 0] for t in range(0, 2000, 2)]
     for row in pulses:  # the current comes 24 ms after each command
         row[2] = 900 if (row[0] - 24) % 400 in range(40, 150) else 0
-    per_in = 360 / (np.pi * 2.75 * 0.75)  # the wheels go 2.75 pi in a turn, at 36:48
+    wheel_in = CONFIG.drivetrain.wheels[0].diameter_in
+    per_in = 360 / (np.pi * wheel_in * 0.75)  # a turn of the wheels is 48/36 of the motor's
     rolled = [[t, min(t, 500) / 500 * 6 * per_in] for t in range(0, 1500, 10)]
     pushed = [[t, (6 + min(t - 1500, 500) / 500 * 2) * per_in] for t in range(1500, 2500, 10)]
     stop = log_of(

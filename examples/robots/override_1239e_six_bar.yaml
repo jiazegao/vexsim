@@ -24,6 +24,13 @@
 #
 # Units: inches, degrees, kg, rpm. Robot frame: +x forward, +y left, angles
 # counter-clockwise from +x (docs/conventions.md).
+# Calibrated by the match robot's session of 2026-12-26 (1239e_six_bar_cad_match.yaml), then
+# corrected by hand. The session's program never set the blue motors' cartridge, so they logged a
+# third of their speed and travel, and its push and turns were lined up by eye. With the motors
+# put right, and the field's walls (by the distance sensors) in place of the tape: the tracking
+# wheel is 2.74 in, give or take 0.02, so it keeps its 2.75; the drive wheels are 2.72, by the
+# tracking wheel; the IMU's scale is one for both ways it turns. The IMU's noise stays vexsim's:
+# what the session measured standing still isn't what it is driving.
 
 version: 1
 name: 1239E six-bar without motor 20
@@ -34,7 +41,7 @@ body:
   # 114 g each (docs/models.md), 5.34 kg. Not in the CAD at all: the battery, the IMU, the
   # six distance sensors, the wedge's pneumatics and the wiring; and its custom and
   # polycarbonate parts have no material. About 0.9 kg for those is assumed. Weigh it.
-  mass_kg: 6.2
+  mass_kg: 7.82
   # The drivetrain as the CAD has it from the floor to the top of the wheels (2.75 in): every
   # part but the screws, nuts, spacers, collars and bearings, cut at that height and seen from
   # above. Two rails a side. The inner ones run from x 8.00 to -5.50 (y +/-4.25 to 4.80), the
@@ -70,12 +77,12 @@ drivetrain:
   # others, on the same line, level with them and turning as fast. Measure where they sit. The
   # track, 11.4134 in, is the code's 11.4135 (its drivetrain's track width).
   wheels:
-    - {name: lf, pos_in: [ 4.75,  5.7067], type: omni, diameter_in: 2.75}
-    - {name: lm, pos_in: [ 0.00,  5.7067], type: omni, diameter_in: 2.75}
-    - {name: lb, pos_in: [-4.75,  5.7067], type: omni, diameter_in: 2.75}
-    - {name: rf, pos_in: [ 4.75, -5.7067], type: omni, diameter_in: 2.75}
-    - {name: rm, pos_in: [ 0.00, -5.7067], type: omni, diameter_in: 2.75}
-    - {name: rb, pos_in: [-4.75, -5.7067], type: omni, diameter_in: 2.75}
+    - {name: lf, pos_in: [ 4.75,  5.7067], type: omni, diameter_in: 2.72}
+    - {name: lm, pos_in: [ 0.00,  5.7067], type: omni, diameter_in: 2.72}
+    - {name: lb, pos_in: [-4.75,  5.7067], type: omni, diameter_in: 2.72}
+    - {name: rf, pos_in: [ 4.75, -5.7067], type: omni, diameter_in: 2.72}
+    - {name: rm, pos_in: [ 0.00, -5.7067], type: omni, diameter_in: 2.72}
+    - {name: rb, pos_in: [-4.75, -5.7067], type: omni, diameter_in: 2.72}
   gearing:
     # Each side's wheels have 48T gears, joined by a row of five 36T idlers. Two blue motors
     # drive the second and fourth idlers (36:48, 450 rpm at the wheels). A 5.5 W motor turns
@@ -120,7 +127,7 @@ mechanisms:
 sensors:
   # Not in the CAD. ScaledIMU imu(6, 360.0, 354.343): this IMU reads 354.343 degrees for a
   # turn, a scale error of -1.5714%. Its place is assumed.
-  - {type: imu, port: 6, pos_in: [0, 0], scale_error: -0.015714}
+  - {type: imu, port: 6, pos_in: [0, 0], scale_error: -0.0168}
   # The CAD's tracking wheel: a 2.75 in omni on a Rotation Sensor, on the center line,
   # 0.14 in ahead of the origin. pros::Rotation vertRotation(-9): the code reverses it.
   - type: rotation
@@ -129,10 +136,12 @@ sensors:
     tracking_wheel: {pos_in: [0.14, 0], heading_deg: 0, diameter_in: 2.75}
   # Distance sensors, not in the CAD: configs.hpp's notes ("forward, left, high" from the
   # tracking center, which RclSensor's and MCL's mounts agree with), and DISTANCE_COLLECTION's ports.
+  # The left and right ones were measured on the robot on 2026-12-26: 4.5 in behind the middle,
+  # where the notes had them 0.29 ahead of it.
   - {type: distance, port: 2,  pos_in: [ 2.754921,  6.500079], heading_deg: 0,    height_in: 3.327301}  # front
   - {type: distance, port: 21, pos_in: [-5.374094, -4.756890], heading_deg: 180,  height_in: 3.025004}  # back
-  - {type: distance, port: 3,  pos_in: [ 0.289449,  6.759719], heading_deg: 90,   height_in: 2.077872}  # left
-  - {type: distance, port: 5,  pos_in: [ 0.289449, -6.759720], heading_deg: -90,  height_in: 2.077872}  # right
+  - {type: distance, port: 3,  pos_in: [-4.5,       6.759719], heading_deg: 90,   height_in: 2.077872}  # left
+  - {type: distance, port: 5,  pos_in: [-4.5,      -6.759720], heading_deg: -90,  height_in: 2.077872}  # right
   - {type: distance, port: 4,  pos_in: [-5.833577,  6.104867], heading_deg: 135,  height_in: 5.525}     # back left
   - {type: distance, port: 11, pos_in: [-5.833577, -6.104868], heading_deg: -135, height_in: 5.525}     # back right
-overrides: {sensor.distance.beam: cone}
+overrides: {sensor.distance.beam: cone, battery.internal_resistance_ohm: 0.13, sensor.distance.long_noise_fraction: 0.0023, wheel.omni.lateral_mu: 0.26}

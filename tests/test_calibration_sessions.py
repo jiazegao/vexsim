@@ -42,7 +42,7 @@ from typing import NamedTuple
 import numpy as np
 import pytest
 
-from tests.conftest import ROOT, on_four_wheels, practice_field
+from tests.conftest import ROOT, drawn_six_bar, on_four_wheels, practice_field
 from vexsim.bridge.program import CppProgram
 from vexsim.calibration import hardware, session_fit
 from vexsim.calibration.fit import BODY, with_values
@@ -190,30 +190,35 @@ def recorded(program, folder, config, field_path, diameter, imu_scale, tracking=
     return Recorded(config, real, field, field_path, session, truth)
 
 
-SIX_BAR = "1239e_six_bar_cad.yaml"
 SIX_BAR_WHEELS = 2.70  # its wheels' real size: sold as 2.75 in
 SIX_BAR_IMU = -0.0182  # its IMU's real scale error: its config says -0.015714 (the code's 354.343)
 SIX_BAR_BODY = (0.4, 0.15, 1.15)
 
 
 @pytest.fixture(scope="module")
-def six_bar_program(build, tmp_path_factory):
-    config = load_robot(ROBOTS / SIX_BAR)
+def six_bar_file(tmp_path_factory) -> Path:
+    """Its robot config before anyone has calibrated it."""
+    return drawn_six_bar(tmp_path_factory.mktemp("robots"))
+
+
+@pytest.fixture(scope="module")
+def six_bar_program(build, six_bar_file, tmp_path_factory):
+    config = load_robot(six_bar_file)
     return written(build, tmp_path_factory.mktemp("six_bar_program"), config, load_field(EMPTY))
 
 
 @pytest.fixture(scope="module")
-def six_bar(six_bar_program, tmp_path_factory):
-    folder, config = tmp_path_factory.mktemp("six_bar"), load_robot(ROBOTS / SIX_BAR)
+def six_bar(six_bar_program, six_bar_file, tmp_path_factory):
+    folder, config = tmp_path_factory.mktemp("six_bar"), load_robot(six_bar_file)
     return recorded(
         six_bar_program, folder, config, EMPTY, SIX_BAR_WHEELS, SIX_BAR_IMU, body=SIX_BAR_BODY
     )
 
 
 @pytest.fixture(scope="module")
-def four_wheels():
+def four_wheels(six_bar_file):
     """The six-bar on its corner wheels alone: it turns about a point inches from its middle."""
-    return on_four_wheels(load_robot(ROBOTS / SIX_BAR))
+    return on_four_wheels(load_robot(six_bar_file))
 
 
 @pytest.fixture(scope="module")
@@ -430,10 +435,10 @@ def test_six_bar_held_out_run_matches_within_the_sensors_noise(fit_six_bar):
 
 
 def test_six_bar_apply_writes_the_config_with_its_comments(
-    fit_six_bar, six_bar, tmp_path, monkeypatch, capsys
+    fit_six_bar, six_bar, six_bar_file, tmp_path, monkeypatch, capsys
 ):
-    robot = tmp_path / SIX_BAR
-    shutil.copy(ROBOTS / SIX_BAR, robot)
+    robot = tmp_path / six_bar_file.name
+    shutil.copy(six_bar_file, robot)
     before = robot.read_text(encoding="utf-8")
     monkeypatch.setattr(session_fit, "calibrate", lambda *args, **kwargs: fit_six_bar)
     args = ["calibrate", str(robot), str(six_bar.session), "--field", str(six_bar.field_path)]
@@ -520,13 +525,13 @@ def test_omni_held_out_run_matches_within_the_sensors_noise(fit_omni):
 # --- a robot wired other than its config says ---------------------------------------------------
 
 
-def test_a_free_spin_with_5_5w_motors_fits_the_11w_ones(six_bar_program, tmp_path):
+def test_a_free_spin_with_5_5w_motors_fits_the_11w_ones(six_bar_program, six_bar_file, tmp_path):
     """Phase 17.3: 1239E's six-bar robot, two of whose six drive motors are 5.5 W ones, on its
     side for the free spin. The fit takes the 11 W motors' readings alone (a 5.5 W motor's
     numbers are another group's): it finds the cap the real robot's firmware puts on their
     voltage commands, keeps vexsim's own motor values, which the real robot shares, and says
     it left the 5.5 W motors out. Their 8 V drive would otherwise read as a cap."""
-    config = load_robot(ROBOTS / SIX_BAR)
+    config = load_robot(six_bar_file)
     field = load_field(EMPTY)
     real = config.model_copy(update={"overrides": {**config.overrides, "motor.voltage_cap": 1.0}})
     tests = ["device_check", "free_spin"]
@@ -546,8 +551,8 @@ def test_a_free_spin_with_5_5w_motors_fits_the_11w_ones(six_bar_program, tmp_pat
     assert any("5.5W motors are left out" in note for note in step.notes)
 
 
-def test_a_miswired_robot_stops_at_the_device_check(six_bar_program, tmp_path):
-    config = load_robot(ROBOTS / SIX_BAR)
+def test_a_miswired_robot_stops_at_the_device_check(six_bar_program, six_bar_file, tmp_path):
+    config = load_robot(six_bar_file)
     field = load_field(EMPTY)
     gearing = dict(config.drivetrain.gearing)
     gearing["right"] = gearing["right"].model_copy(update={"motors": (8, -7, 10)})  # 7 reversed
@@ -593,15 +598,17 @@ CHECK_SEEDS = 12
 REAL_SEEDS = (12, 13, 14, 15)
 
 
-def run_routine(real, project: Path, seed: int, card: Path, in_cache) -> tuple[float, float, float]:
-    """The team's L_5P on the real robot, picked on its selector as at a match, logging to
-    ``card``: where it came to rest."""
+def run_routine(
+    real, file: Path, project: Path, seed: int, card: Path, in_cache
+) -> tuple[float, float, float]:
+    """The team's L_5P on the real robot (its config's ``file``), picked on its selector as at a
+    match, logging to ``card``: where it came to rest."""
     from vexsim.app.runspec import RunSpec, build, check, program_factory, routine_start
     from vexsim.calibration.auton import _pose, settle
     from vexsim.runtime.simulation import Pose
 
     spec = RunSpec(
-        robot=str(ROBOTS / SIX_BAR),
+        robot=str(file),
         program=str(project),
         field=str(GAME_FIELD),
         mode="autonomous",
@@ -636,7 +643,7 @@ def run_routine(real, project: Path, seed: int, card: Path, in_cache) -> tuple[f
 
 
 def test_six_bar_l_5p_passes_with_the_calibrated_config_and_fails_with_the_default(
-    fit_six_bar, six_bar, in_cache, tmp_path, monkeypatch, capsys
+    fit_six_bar, six_bar, six_bar_file, in_cache, tmp_path, monkeypatch, capsys
 ):
     from examples.scripts.calibration_guide_pictures import logged_program
     from vexsim.bridge.logger import starts_a_log
@@ -653,7 +660,7 @@ def test_six_bar_l_5p_passes_with_the_calibrated_config_and_fails_with_the_defau
     monkeypatch.chdir(team)
     project = logged_program(team)
     assert starts_a_log(project)
-    default = ROBOTS / SIX_BAR
+    default = six_bar_file
     calibrated = team / "1239e_six_bar_calibrated.yaml"
     writes = changes(six_bar.config, fit_six_bar)
     text = apply_changes(default.read_text(encoding="utf-8"), writes, "session", "2026-11-01")
@@ -662,7 +669,7 @@ def test_six_bar_l_5p_passes_with_the_calibrated_config_and_fails_with_the_defau
     logs, ends = [], []
     for seed in REAL_SEEDS:  # the real robot's runs
         card = team / f"card_{seed}"
-        end = run_routine(six_bar.real, project, seed, card, in_cache)
+        end = run_routine(six_bar.real, default, project, seed, card, in_cache)
         (log,) = card.glob("vexsim_*_l_5p.csv")
         logs.append(str(log))
         ends += ["--end", tape_marks(six_bar.config, field, end)]  # to the quarter inch

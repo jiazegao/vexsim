@@ -14,6 +14,7 @@ from examples.scripts.mcl_motion import (
     slide,
     where,
 )
+from tests.conftest import as_drawn
 from vexsim.config import load_robot
 from vexsim.config.field import FieldConfig
 from vexsim.mcllog import STATS, MclLog, Update
@@ -152,7 +153,7 @@ def test_the_simulated_robot_does_as_the_wheel_and_imu_say_and_slides_by_its_gri
 def test_the_middle_wheels_carry_less_the_higher_they_are():
     """A hundredth of an inch is a third of what they carry: the logs' slides are looked for with
     them level, a little up, and gone."""
-    robot = load_robot(mcl_inputs.CAD_ROBOT)
+    robot = as_drawn(load_robot(mcl_inputs.CAD_ROBOT))
     carried = {}
     for up in (0.0, 0.01, 0.02, None):
         config = mcl_motion.with_middle(robot, up)

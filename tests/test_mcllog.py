@@ -195,10 +195,11 @@ def test_lemlibs_drive_curve_inverts():
 
 
 def test_drive_geometry_comes_from_the_robot():
-    track, top_speed = drive_geometry(load_robot(ROOT / "examples/robots/1239e_six_bar_cad.yaml"))
+    six_bar = load_robot(ROOT / "examples/robots/1239e_six_bar_cad.yaml")
+    track, top_speed = drive_geometry(six_bar)
     assert track == pytest.approx(11.4134)
-    # 450 rpm at its 2.75 in wheels (blue motors at 36:48, its 5.5 W ones geared to match)
-    assert top_speed == pytest.approx(450 / 60 * math.pi * 2.75)
+    # 450 rpm at its wheels (blue motors at 36:48, its 5.5 W ones geared to match)
+    assert top_speed == pytest.approx(450 / 60 * math.pi * six_bar.drivetrain.wheels[0].diameter_in)
 
 
 def robot_log_text(poses, *, before: int = 3) -> str:
