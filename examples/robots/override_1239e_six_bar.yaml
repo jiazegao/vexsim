@@ -136,12 +136,12 @@ sensors:
     tracking_wheel: {pos_in: [0.14, 0], heading_deg: 0, diameter_in: 2.75}
   # Distance sensors, not in the CAD: configs.hpp's notes ("forward, left, high" from the
   # tracking center, which RclSensor's and MCL's mounts agree with), and DISTANCE_COLLECTION's ports.
-  # The left and right ones were measured on the robot on 2026-12-26: 4.5 in behind the middle,
-  # where the notes had them 0.29 ahead of it.
-  - {type: distance, port: 2,  pos_in: [ 2.754921,  6.500079], heading_deg: 0,    height_in: 3.327301}  # front
-  - {type: distance, port: 21, pos_in: [-5.374094, -4.756890], heading_deg: 180,  height_in: 3.025004}  # back
-  - {type: distance, port: 3,  pos_in: [-4.5,       6.759719], heading_deg: 90,   height_in: 2.077872}  # left
-  - {type: distance, port: 5,  pos_in: [-4.5,      -6.759720], heading_deg: -90,  height_in: 2.077872}  # right
+  # The team corrected them on 2026-12-26. Before, the notes had the left and right ones 4.5 in
+  # further forward, the back one 0.5 in further right, and those and the front one 2 to 3.4 in lower.
+  - {type: distance, port: 2,  pos_in: [ 2.754921,  6.510890], heading_deg: 0,    height_in: 5.327048}  # front
+  - {type: distance, port: 21, pos_in: [-5.374094, -4.243109], heading_deg: 180,  height_in: 5.525003}  # back
+  - {type: distance, port: 3,  pos_in: [-4.256890,  6.757952], heading_deg: 90,   height_in: 5.525}     # left
+  - {type: distance, port: 5,  pos_in: [-4.256890, -6.757952], heading_deg: -90,  height_in: 5.525}     # right
   - {type: distance, port: 4,  pos_in: [-5.833577,  6.104867], heading_deg: 135,  height_in: 5.525}     # back left
   - {type: distance, port: 11, pos_in: [-5.833577, -6.104868], heading_deg: -135, height_in: 5.525}     # back right
 overrides: {sensor.distance.beam: cone, battery.internal_resistance_ohm: 0.13, sensor.distance.long_noise_fraction: 0.0023, wheel.omni.lateral_mu: 0.26}

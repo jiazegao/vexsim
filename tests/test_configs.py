@@ -165,13 +165,13 @@ def test_what_can_t_be_changed_in_place_says_why():
 
 def test_the_1239e_robot_keeps_its_comments_when_a_sensor_moves():
     text = ROBOT_1239E.read_text(encoding="utf-8")
-    moved = patch_text(text, [Edit("sensors[2].pos_in", [3.25, 6.500079])])  # its front sensor
+    moved = patch_text(text, [Edit("sensors[2].pos_in", [3.25, 6.51089])])  # its front sensor
     [(before, after)] = changed_lines(text, moved)
     assert before.endswith("# front") and after.endswith("# front")
-    assert "pos_in: [ 3.25,  6.500079]" in after
+    assert "pos_in: [ 3.25,  6.510890]" in after
     checked = check_text(moved, "robot")
     assert [i.location for i in checked.issues] == ["mechanisms"]  # (its 99 W of motors, as before)
-    assert checked.config.sensors[2].pos_in == (3.25, 6.500079)
+    assert checked.config.sensors[2].pos_in == (3.25, 6.51089)
 
 
 def test_robots_fields_and_scenarios_are_told_apart_even_when_broken():

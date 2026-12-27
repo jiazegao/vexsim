@@ -92,11 +92,11 @@ def test_a_routines_log_plays_its_codes_pose_with_rays_and_other_poses(tmp_path)
     assert tape["times"][0] == 0 and tape["times"][-1] == pytest.approx(1.99)
     layers = tape["drawings"][0][1]
     assert sorted(layers) == ["poses", "rays"]
-    # the front sensor (port 2) at (2.75, 6.50) on the robot, facing forward, read 500 mm
+    # the front sensor (port 2) at (2.75, 6.51) on the robot, facing forward, read 500 mm
     seen = [s for s in layers["rays"] if s[0] == "line" and s[5] == "yellow"]
     assert len(seen) == 1
     _, x1, y1, x2, y2, _ = seen[0]
-    assert (x1, y1) == pytest.approx((10 + 2.755, 6.500), abs=0.01)
+    assert (x1, y1) == pytest.approx((10 + 2.755, 6.511), abs=0.01)
     assert (x2 - x1, y2 - y1) == pytest.approx((500 / 25.4, 0.0), abs=0.01)
     # only the sensors it logged are drawn; one that read nothing, as a short muted ray
     assert len(layers["rays"]) == 2  # its ray, and the point it read
