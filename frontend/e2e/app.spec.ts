@@ -525,12 +525,12 @@ test("drags a sensor of the 1239E robot: its number changes and the comments sta
     await page.getByTestId(`edit-${path}`).click();
     await expect(page.getByTestId("config-state")).toHaveText("0 errors, 1 warning"); // its 99 W of motors
     // front, the distance sensor on port 2: about an inch further forward, along x only
-    const from = await onPage(page, 2.754921, 6.500079, "diagram");
-    const to = await onPage(page, 3.75, 6.500079, "diagram");
+    const from = await onPage(page, 2.754921, 6.51089, "diagram");
+    const to = await onPage(page, 3.75, 6.51089, "diagram");
     await page.mouse.move(...from);
     await page.mouse.down();
     await page.mouse.move(...to, { steps: 8 });
-    await expect(page.getByTestId("drag-readout")).toHaveText(/^D2: x 3\.75\s+y 6\.500079 in$/);
+    await expect(page.getByTestId("drag-readout")).toHaveText(/^D2: x 3\.75\s+y 6\.51089 in$/);
     await page.mouse.up();
     await expect(page.getByTestId("config-state")).toHaveText("0 errors, 1 warning · unsaved changes");
     await expect(page.getByTestId(`page-${path}`)).toContainText("●");
@@ -544,8 +544,8 @@ test("drags a sensor of the 1239E robot: its number changes and the comments sta
     const changed = before.map((line, i) => [line, after[i]]).filter(([a, b]) => a !== b);
     expect(changed).toEqual([
       [
-        "  - {type: distance, port: 2,  pos_in: [ 2.754921,  6.500079], heading_deg: 0,    height_in: 3.327301}  # front",
-        "  - {type: distance, port: 2,  pos_in: [ 3.75,  6.500079], heading_deg: 0,    height_in: 3.327301}  # front",
+        "  - {type: distance, port: 2,  pos_in: [ 2.754921,  6.510890], heading_deg: 0,    height_in: 5.327048}  # front",
+        "  - {type: distance, port: 2,  pos_in: [ 3.75,  6.510890], heading_deg: 0,    height_in: 5.327048}  # front",
       ],
     ]);
   } finally {

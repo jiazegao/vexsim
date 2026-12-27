@@ -126,9 +126,9 @@ def test_each_goal_band_is_within_0_15_in_of_the_real_goal_at_every_height():
 
 
 def test_a_beam_sees_each_goal_up_to_its_top():
-    """The six-bar's beams are 2.08 to 5.53 in up: the front one (3.33) passes over an alliance
-    goal (3.25 tall), which the back one (3.03) sees; the high ones (5.53) see the short neutral
-    goals (5.77) but not over them, and every beam sees the center goal (8.77)."""
+    """A beam 3.03 in up sees an alliance goal (3.25 tall), and one 3.33 in up passes over it, as
+    all of the six-bar's do (5.33 to 5.53 in up); those see the short neutral goals (5.77) but not
+    over them, and every beam sees the center goal (8.77)."""
     arena = Arena.of(load_field(OVERRIDE))
 
     def reads(height: float, start, angle: float) -> float:

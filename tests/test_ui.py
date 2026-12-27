@@ -1333,7 +1333,7 @@ def test_the_server_edits_configs_in_place(tmp_path):
         assert opened["check"]["places"]["sensors[2]"]["line"] == at
 
         # a drag on the diagram: one number changes, in place
-        drag = {"location": "sensors[2].pos_in", "value": [3.25, 6.500079]}
+        drag = {"location": "sensors[2].pos_in", "value": [3.25, 6.51089]}
         request = {"kind": "robot", "text": opened["text"], "edits": [drag]}
         patched = client.post("/api/config/patch", json=request).json()
         changed = [
@@ -1341,16 +1341,16 @@ def test_the_server_edits_configs_in_place(tmp_path):
             for a, b in zip(opened["text"].splitlines(), patched["text"].splitlines(), strict=True)
             if a != b
         ]
-        assert len(changed) == 1 and changed[0][1].endswith("height_in: 3.327301}  # front")
-        assert "pos_in: [ 3.25,  6.500079]" in changed[0][1]
-        assert patched["check"]["robot"]["sensors"][2]["pos_in"] == [3.25, 6.500079]
+        assert len(changed) == 1 and changed[0][1].endswith("height_in: 5.327048}  # front")
+        assert "pos_in: [ 3.25,  6.510890]" in changed[0][1]
+        assert patched["check"]["robot"]["sensors"][2]["pos_in"] == [3.25, 6.51089]
         nowhere = {**request, "edits": [{"location": "sensors[9].pos_in", "value": [1, 2]}]}
         refused = client.post("/api/config/patch", json=nowhere)
         assert refused.status_code == 422 and "isn't in the file" in refused.json()["detail"]
 
         # typing: checked as it goes, the issue at its line
-        front = "height_in: 3.327301}  # front"
-        typo = patched["text"].replace(front, "hight_in: 3.327301}  # front")
+        front = "height_in: 5.327048}  # front"
+        typo = patched["text"].replace(front, "hight_in: 5.327048}  # front")
         check = client.post("/api/config/check", json={"kind": "robot", "text": typo}).json()
         assert check["robot"] is None
         assert check["issues"][0]["span"]["line"] == at

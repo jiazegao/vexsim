@@ -12,9 +12,9 @@ const MADE = "examples/robots/designed_bot.yaml"; // beside the other robots; ta
 const HERE = "design-e2e";
 const OCCLUDED = `${HERE}/occluded_six_bar.yaml`;
 const ONLY_ITS_WATTS = "0 errors, 1 warning · unsaved changes"; // (99 W of motors, with no `rules:`)
-const FRONT = "  - {type: distance, port: 2,  pos_in: [ 2.754921,  6.500079], heading_deg: 0,    height_in: 3.327301}  # front\n";
+const FRONT = "  - {type: distance, port: 2,  pos_in: [ 2.754921,  6.510890], heading_deg: 0,    height_in: 5.327048}  # front\n";
 const FRONT_AS_LOGGED = [
-  "  - {type: distance, port: 2,  pos_in: [ 2.754921,  6.500079], heading_deg: 0,    height_in: 3.327301,  # front",
+  "  - {type: distance, port: 2,  pos_in: [ 2.754921,  6.510890], heading_deg: 0,    height_in: 5.327048,  # front",
   "     occlusion: {share: 0.12}, glancing_short: [0.00, 0.23], size_gain: 1.15, scale: 0.026, offset_in: -0.65,",
   "     occluders: [{when: {lift: [30, 119]}, mm: 140, size: [10, 12], confidence: 11}]}",
   "",

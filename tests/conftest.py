@@ -57,11 +57,21 @@ def practice_field(path: Path) -> Path:
     return path
 
 
+# 1239E's distance sensors where its code's notes had them until 2026-12-26: by port, the place
+# and the height (in). (The back corners' two haven't changed.)
+NOTED_SENSORS = {
+    2: ([2.754921, 6.500079], 3.327301),
+    21: ([-5.374094, -4.756890], 3.025004),
+    3: ([0.289449, 6.759719], 2.077872),
+    5: ([0.289449, -6.759720], 2.077872),
+}
+
+
 def drawn_six_bar(folder: Path) -> Path:
     """1239E's six-bar as its CAD and its code's notes have it, written to ``folder`` with its
     file's comments: that file holds what has been measured on the robot since. For the tests
     whose numbers rest on that robot, and the calibrations that start from one nobody has done.
-    Its side sensors are where the file has them, as they are in its program."""
+    Its distance sensors are where the file has them, as they are in its program."""
     file = ROOT / "examples" / "robots" / "1239e_six_bar_cad.yaml"
     drawn = {
         "body.mass_kg": 6.2,
@@ -80,7 +90,7 @@ def drawn_six_bar(folder: Path) -> Path:
 
 def as_drawn(config):
     """A six-bar robot (the skills one, or the match one) as ``drawn_six_bar`` has it, and with
-    its side sensors where the notes had them: 0.29 in ahead of its middle, not 4.5 behind it."""
+    its distance sensors where the notes had them (NOTED_SENSORS)."""
     robot = config.model_dump(mode="json", exclude_unset=True)
     robot["body"]["mass_kg"] = 6.2
     for wheel in robot["drivetrain"]["wheels"]:
@@ -88,8 +98,8 @@ def as_drawn(config):
     for sensor in robot["sensors"]:
         if sensor["type"] == "imu":
             sensor["scale_error"] = -0.015714
-        if sensor["port"] in (3, 5):
-            sensor["pos_in"] = [0.289449, sensor["pos_in"][1]]
+        if sensor["port"] in NOTED_SENSORS:
+            sensor["pos_in"], sensor["height_in"] = NOTED_SENSORS[sensor["port"]]
     robot["overrides"] = {"sensor.distance.beam": "cone"}
     return load_robot(robot)
 
