@@ -255,11 +255,14 @@ def test_the_loaders_go_unread_on_the_day_the_logs_say():
 
 
 def test_the_robot_as_logged_keeps_its_sensors_places_and_takes_the_cads_wheels():
+    """The CAD's wheels and body, at the size and mass that the friction was fitted at: that file
+    holds what has been measured on the robot since."""
     robot = load_robot(mcl_inputs.ROOT / "examples" / "robots" / "full_omni_6m.yaml")
     cad = load_robot(mcl_inputs.CAD_ROBOT)
     historical = robot.model_copy(update={"sensors": cad.sensors, "overrides": {}})
     logged = mcl_inputs.as_logged_robot(historical)
-    assert logged.drivetrain == cad.drivetrain and logged.body == cad.body
+    drawn = as_drawn(cad)
+    assert logged.drivetrain == drawn.drivetrain and logged.body == drawn.body
     assert logged.overrides["wheel.omni.lateral_mu"] == mcl_inputs.ROLLER_MU
     for before, after in zip(cad.sensors, logged.sensors, strict=True):
         if before.type == "distance":
@@ -267,6 +270,19 @@ def test_the_robot_as_logged_keeps_its_sensors_places_and_takes_the_cads_wheels(
             assert after.scale == mcl_inputs.SENSOR_GAIN and after.offset_in == 0
         else:
             assert after == before
+
+
+def test_the_robot_as_logged_opens_as_the_document_says():
+    """docs/mcl-replay.md's row "As logged". (The historical robot and field, which aren't here,
+    have only sensors and what the robot drives over besides.)"""
+    robot = mcl_inputs.as_logged_robot(as_drawn(load_robot(mcl_inputs.CAD_ROBOT)))
+    robot = robot.model_copy(
+        update={"sensors": tuple(s for s in robot.sensors if s.type != "distance")}
+    )
+    found = mcl_motion.opening(robot, mcl_inputs.solid_bases(_field()))
+    turned, slid = ([found[f"{k}_{ms}"] for ms in (250, 500, 750, 1000)] for k in ("deg", "x_in"))
+    assert turned == pytest.approx([12, 59, 94, 94], abs=1.5)
+    assert slid == pytest.approx([0, -0.6, -3.8, -3.8], abs=0.3)
 
 
 # --- a replay as the log's own code ran -------------------------------------------------------
@@ -306,7 +322,8 @@ def test_a_replay_is_given_what_its_log_had():
 def test_the_replays_program_takes_the_logs_pins_away(build, tmp_path):
     """The program's copy for replays, run along a made-up log: its filter and the field lose the
     pin when the log's code said so, the back sensor's claw reads as it did and is used, as the
-    logs' code did, and the program it's copied from stays as it is."""
+    logs' code did, and the program it's copied from stays as it is. The filter has its sensors
+    where the robot has them, which is where the logs' code had them."""
     from examples.scripts.paired_mcl import replay
 
     source = (mcl_inputs.PROGRAM / "src" / "main.cpp").read_text(encoding="utf-8")
@@ -317,9 +334,8 @@ def test_the_replays_program_takes_the_logs_pins_away(build, tmp_path):
     )  # fmt: skip
     card = tmp_path / "card"
     field = _field(("pin or cup 3", (30.0, 30.0)))
-    sim, follower = replay(
-        log, load_robot(mcl_inputs.CAD_ROBOT), field, 1, card, str(exe), "on", 128
-    )
+    robot = as_drawn(load_robot(mcl_inputs.CAD_ROBOT))
+    sim, follower = replay(log, robot, field, 1, card, str(exe), "on", 128)
     assert follower.done
     written = MclLog.read(next(card.glob("mcl_log*")))
     pins = [(u.t, int(u.stat("pins_off"))) for u in written.updates]
@@ -328,3 +344,26 @@ def test_the_replays_program_takes_the_logs_pins_away(build, tmp_path):
     claw = [u.readings[1] for u in written.updates if 0.75 < u.t < 1.0]
     assert claw and all(r[0] == pytest.approx(90, abs=30) and r[7] == 0 for r in claw)
     assert written.updates[-1].stat("valid_particles") <= 1024
+    x, y, heading = written.updates[-1].estimate
+    places = {s.port: (*s.pos_in, s.heading_deg) for s in robot.sensors if s.type == "distance"}
+    for port, mount, ray in zip(
+        mcl_sensors.PORTS, MOUNTS, written.updates[-1].readings, strict=True
+    ):
+        dx, dy, points = ray[1] - x, ray[2] - y, ray[3] - heading
+        c, s = math.cos(heading), math.sin(heading)
+        assert (c * dx + s * dy, c * dy - s * dx) == pytest.approx(mount[:2], abs=0.02), port
+        assert math.cos(points - mount[2]) == pytest.approx(1, abs=1e-4), port
+        assert places[port][:2] == pytest.approx(mount[:2], abs=0.001), port
+        assert math.cos(math.radians(places[port][2]) - mount[2]) == pytest.approx(1), port
+
+
+@pytest.mark.parametrize("gone", [".sensorMounts", ".nearCuts"])
+def test_a_program_a_replay_cant_correct_is_refused(gone, tmp_path, monkeypatch):
+    team = tmp_path / "team"
+    for file in ("src/main.cpp", "include/custom/configs.hpp"):
+        (team / file).parent.mkdir(parents=True)
+        text = (mcl_inputs.PROGRAM / file).read_text(encoding="utf-8")
+        (team / file).write_text(text.replace(gone, ".renamed"), encoding="utf-8")
+    monkeypatch.setattr(mcl_inputs, "PROGRAM", team)
+    with pytest.raises(AssertionError, match=f"0 {gone}"):
+        mcl_inputs.replay_program(tmp_path / "copy")
