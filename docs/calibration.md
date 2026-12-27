@@ -407,8 +407,8 @@ The tests (`tests/test_calibration_sessions.py`, `pytest -m session`; CI runs th
 | yaw inertia | 0.1428 kg·m² | 0.1416 kg·m² | 0.1428, 0.1415 kg·m² |
 | tracking wheels | 2.7404 in; y −0.112 in | 2.0444 in; y −1.758 in; x −3.276 ± 0.06 in | as built: 2.7404; −0.112; and 2.0444; −1.759; −3.321 |
 | distance noise, range | 0.32%, 2300 mm | 0.39% ± 0.04% (one sensor has few readings to tell it by), 2300 mm | 0.3%, 2300 mm |
-| glancing misses | 84% ± 4% past 45° and 1500 mm | 92% ± 8% past 45° and 1500 mm | 90%, 45°, 1500 mm |
-| confidence per m, per degree | 8.012, 0.249 | 7.989, 0.247 | 8, 0.25 |
+| glancing misses | 85% ± 4% past 45° and 1500 mm | 92% ± 8% past 45° and 1500 mm | 90%, 45°, 1500 mm |
+| confidence per m, per degree | 8.023, 0.249 | 7.989, 0.247 | 8, 0.25 |
 | each distance sensor's scale, delay | within 0.0004; 10 to 11 ms | 0.0002 (by the push lane); 3 ± 4 ms | 0; 10 ms |
 | held-out run (motor speed; tracking wheels; IMU rate) | 2.41 rpm (noise 2.58); 1.70 deg/s (1.55); 0.44 deg/s (0.51) | 3.00 rpm (3.05); 2.11 deg/s (2.01); 0.53 deg/s (0.45) | |
 

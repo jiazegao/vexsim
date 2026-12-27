@@ -1,6 +1,6 @@
 """Make the calibration guide's pictures (docs/calibration_guide.md) with vexsim's own tools,
-on team 1239E's six-bar as its CAD has it (examples/robots/1239e_six_bar_cad.yaml), its
-session on vexsim's empty field:
+on team 1239E's six-bar as it was drawn (``drawn_robot``: examples/robots/1239e_six_bar_cad.yaml
+before it was calibrated and its sensors measured), its session on vexsim's empty field:
 
 - the plan's maps (``vexsim calibration plan``): the push lane, a driving test's spot, a
   distance sweep's and the stop comparison's lane;
@@ -15,18 +15,18 @@ session on vexsim's empty field:
 - the autonomous check of L_5P against the calibrated config (``vexsim calibration
   check-auton``), on the game's field: the team's program
   (examples/pros_projects/1239e_six_bar_fblib) with vexsim's logger added as the guide's
-  section 8.1 adds it, to a copy (the example stays as the team's branch has it), runs L_5P
-  twice on the real robot, picked on its selector; the check (as the guide's section 8.3 runs
-  it, with the team's marks of 2 in and 4 degrees and 12 simulated runs, as
-  tests/test_calibration_sessions.py checks it) prints what the guide quotes; the paths, and
-  how far apart they come.
+  section 8.1 adds it, and its distance sensors where the drawn robot has them, to a copy
+  (the example stays as the team's branch has it), runs L_5P twice on the real robot, picked
+  on its selector; the check (as the guide's section 8.3 runs it, with the team's marks of
+  2 in and 4 degrees and 12 simulated runs, as tests/test_calibration_sessions.py checks it)
+  prints what the guide quotes; the paths, and how far apart they come.
 
     python examples/scripts/calibration_guide_pictures.py            # into docs/img/guide/
     python examples/scripts/calibration_guide_pictures.py --out pics --keep work
 
 It takes a few minutes, and needs g++ and matplotlib. With --keep, the work folder has the
-program, the cards, the session, the calibrated config and the logged copy of the team's
-program, to try the guide's commands on.
+program, the cards, the session, the robot as drawn, the calibrated config and the logged copy
+of the team's program, to try the guide's commands on.
 """
 
 from __future__ import annotations
@@ -58,6 +58,20 @@ MARKS = (  # the team's .vexsim/calibration.yaml
     "# our heading mark is 4\n"
     "max_distance_in: 2\nmax_heading_deg: 4\n"
 )
+DRAWN = {  # the robot's file before anything was measured on it (as_drawn in tests/conftest.py)
+    "body.mass_kg": 6.2,
+    **{f"drivetrain.wheels[{k}].diameter_in": 2.75 for k in range(6)},
+    "sensors[0].scale_error": -0.015714,  # its IMU
+    "sensors[2].pos_in": [2.754921, 6.500079],  # its distance sensors: the front one,
+    "sensors[2].height_in": 3.327301,
+    "sensors[3].pos_in": [-5.374094, -4.756890],  # the back,
+    "sensors[3].height_in": 3.025004,
+    "sensors[4].pos_in": [0.289449, 6.759719],  # the left
+    "sensors[4].height_in": 2.077872,
+    "sensors[5].pos_in": [0.289449, -6.759720],  # and the right
+    "sensors[5].height_in": 2.077872,
+    "overrides": {"sensor.distance.beam": "cone"},
+}
 DAY = "2026-11-07"  # the session's, so the pictures come out the same any day
 WHEELS = 2.70  # the real wheels' size: sold as 2.75 in
 IMU = -0.0182  # the real IMU's scale error: the config says -0.015714
@@ -129,6 +143,19 @@ HARDWARE_SCREENS = [  # and the optional tests', from a run of their own
 
 
 # --- the robots -------------------------------------------------------------------------------
+
+
+def drawn_robot(folder: Path) -> Path:
+    """The six-bar as a robot nobody has calibrated, written to ``folder``: its file with DRAWN's
+    numbers."""
+    from vexsim.app.yamledit import Change, apply
+
+    changes = [Change("set", at, value) for at, value in DRAWN.items()]
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / ROBOT.name
+    text = apply(ROBOT.read_text(encoding="utf-8"), changes)
+    path.write_text(text, encoding="utf-8", newline="\n")
+    return path
 
 
 def real_robot(config):
@@ -346,8 +373,29 @@ def logged_program(folder: Path) -> Path:
     return project
 
 
+def place_sensors(project: Path, config) -> None:
+    """Put the distance sensors of a copy of the team's program where ``config`` has them, in the
+    same order: the program itself has them where they were measured, and a program that has its
+    sensors elsewhere than the robot does would lose its place."""
+    mounts = ", ".join(
+        f"{{{s.pos_in[0]}f, {s.pos_in[1]}f, {math.radians(s.heading_deg % 360)}}}"
+        for s in config.sensors
+        if s.type == "distance"
+    )
+    configs = project / "include" / "custom" / "configs.hpp"
+    text, found = re.subn(
+        r"\.sensorMounts = \{\{.*?\}\},\n",
+        ".sensorMounts = {{" + mounts + "}},\n",
+        configs.read_text(encoding="utf-8"),
+        flags=re.S,
+    )
+    if found != 1:
+        raise SystemExit(f"{configs} has changed: no one .sensorMounts")
+    configs.write_text(text, encoding="utf-8", newline="\n")
+
+
 def run_routine(
-    real, project: Path, seed: int, card: Path
+    robot: Path, real, project: Path, seed: int, card: Path
 ) -> tuple[Path, tuple[float, float, float]]:
     """L_5P on the real robot, picked on its selector as at a match, logging to ``card`` (the
     next numbered log, as on the brain's card): its log, and where it came to rest."""
@@ -356,7 +404,7 @@ def run_routine(
     from vexsim.runtime.simulation import Pose, Simulation
 
     spec = RunSpec(
-        robot=str(ROBOT),
+        robot=str(robot),
         program=str(project),
         field=str(GAME_FIELD),
         mode="autonomous",
@@ -409,16 +457,17 @@ def main() -> None:
     args = parser.parse_args()
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
-    config = load_robot(ROBOT)
     session_field = without_pieces(load_field(FIELD))  # the plan says to clear them off
     game_field = load_field(GAME_FIELD)
-    real = real_robot(config)
     with contextlib.ExitStack() as stack:
         if args.keep:
             work = Path(args.keep).resolve()
             work.mkdir(parents=True, exist_ok=True)
         else:
             work = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="vexsim-guide-")))
+        robot = drawn_robot(work / "drawn")
+        config = load_robot(robot)
+        real = real_robot(config)
         print("the plan")
         plan = make_plan(config, session_field, workers=args.workers)
         maps = [p for p in write_plan(plan, work / "plan") if p.suffix == ".png"]
@@ -452,15 +501,16 @@ def main() -> None:
             text = text.replace(f"]({name}.png)", f"](report_{name}.png)")
         (out / "report_example.md").write_text(text, encoding="utf-8", newline="\n")
         calibrated = work / "1239e_six_bar_cad.yaml"
-        text = apply_changes(ROBOT.read_text(encoding="utf-8"), writes, DAY, DAY)
+        text = apply_changes(robot.read_text(encoding="utf-8"), writes, DAY, DAY)
         calibrated.write_text(text, encoding="utf-8", newline="\n")
         print(f"the autonomous check: {ROUTINE}, twice on the real robot")
         project = logged_program(work)
+        place_sensors(project, config)
         (work / ".vexsim").mkdir(exist_ok=True)
         (work / ".vexsim" / "calibration.yaml").write_text(MARKS, encoding="utf-8", newline="\n")
         logs, ends = [], []
         for seed in REAL_SEEDS:
-            log, end = run_routine(real, project, seed, work / "auton_card")
+            log, end = run_routine(robot, real, project, seed, work / "auton_card")
             logs.append(log)
             ends.append(tape_marks(config, game_field, end))
             print(f"  {log.name} ended at {end[0]:.2f}, {end[1]:.2f}, {end[2]:.1f} deg: {ends[-1]}")

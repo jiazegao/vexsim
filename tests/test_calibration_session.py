@@ -832,6 +832,15 @@ def test_apply_takes_out_only_the_comment_it_wrote_itself(stamp, by):
         assert text.splitlines()[:5] == [*own, said, "version: 1"]
 
 
+@pytest.mark.parametrize("name", sorted(f.name for f in EXAMPLE_ROBOT.parent.glob("*.yaml")))
+def test_apply_keeps_the_notes_in_the_examples(name):
+    """A note of someone's own that begins as vexsim's stamp does would lose that line."""
+    text = (EXAMPLE_ROBOT.parent / name).read_text(encoding="utf-8")
+    applied = apply_changes(text, [Write("body.mass_kg", 9.5)], "next", "2027-01-02")
+    kept = applied.splitlines()
+    assert [line for line in text.splitlines() if line.startswith("#") and line not in kept] == []
+
+
 def test_the_report_says_what_was_found_and_why_some_isnt_written():
     calibration = a_calibration(CONFIG)
     writes = changes(CONFIG, calibration)

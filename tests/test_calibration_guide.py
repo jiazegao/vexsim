@@ -2,13 +2,15 @@
 pictures and links are there, its vexsim commands parse as written, and the screens it quotes
 are the calibration program's."""
 
+import math
 import re
 import shlex
 
 import pytest
 
-from tests.conftest import ROOT
+from tests.conftest import ROOT, as_drawn
 from vexsim.cli import build_parser
+from vexsim.config import load_robot
 
 DOCS = ROOT / "docs"
 GUIDE = DOCS / "calibration_guide.md"
@@ -100,6 +102,29 @@ def test_the_guide_writes_out_each_step():
         "calibration check-auton",
     ):
         assert any(u.startswith(step) for u in used), step
+
+
+def test_its_example_starts_from_the_robot_as_it_was_drawn(tmp_path):
+    """The pictures and the example report are of a robot nobody has calibrated, and its file has
+    been calibrated since. What the guide quotes as the values before the fit are that robot's,
+    and the program it runs has its distance sensors where that robot does."""
+    from examples.scripts import calibration_guide_pictures as pictures
+
+    robot = load_robot(pictures.drawn_robot(tmp_path))
+    assert robot == as_drawn(load_robot(pictures.ROBOT))
+    (imu,) = (s for s in robot.sensors if s.type == "imu")
+    assert f"sensors.6.scale_error: {imu.scale_error:.4g} -> " in TEXT
+    assert f"wheels.left.diameter_in: {robot.drivetrain.wheels[0].diameter_in:.4g} -> " in TEXT
+    assert f"body.inertia_kgm2: {robot.body.yaw_inertia_kgm2():.4g} -> " in TEXT
+    project = pictures.selector_program(tmp_path)
+    pictures.place_sensors(project, robot)
+    code = (project / "include" / "custom" / "configs.hpp").read_text(encoding="utf-8")
+    placed = re.findall(r"\{(-?[\d.]+)f, (-?[\d.]+)f, ([\d.]+)\}", code.split(".sensorMounts")[1])
+    assert [tuple(map(float, mount)) for mount in placed] == [
+        (*s.pos_in, pytest.approx(math.radians(s.heading_deg % 360)))
+        for s in robot.sensors
+        if s.type == "distance"
+    ]
 
 
 def code(line: str) -> str:
