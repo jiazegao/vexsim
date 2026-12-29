@@ -196,7 +196,7 @@ def test_1239es_own_functions_are_steps():
 
 def test_the_chassis_is_found_where_the_project_declares_it(tmp_path):
     # 1239E's, defined (inline) in its configs header: in its six-bar program, FBLib's chassis
-    six_bar = Chassis("chassis", "include/custom/configs.hpp", 202, True)
+    six_bar = Chassis("chassis", "include/custom/configs.hpp", 203, True)
     assert find_chassis(SIX_BAR, "fblib") == six_bar
     assert find_chassis(TEMPLATE) == Chassis("chassis", "src/main.cpp", 83, False)
     project = team_project(tmp_path)  # declared extern in a header, defined in a source
