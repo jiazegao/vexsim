@@ -4,6 +4,7 @@ import { fixed, lemlibTheta, poseError } from "../pose";
 import type { RunRecord } from "../protocol";
 import { runFacts } from "../recording";
 import { leftOut, sensorUse, useText } from "../sensoruse";
+import { useStore } from "../useStore";
 import { ControllerPad } from "./ControllerPad";
 import type { FieldSource } from "./FieldView";
 
@@ -40,6 +41,7 @@ export function Readout(props: {
   const { source } = props;
   const facts = source.kind === "recording" && props.run ? runFacts(props.run) : [];
   usePlayhead(source.kind === "recording" ? source.playhead : null);
+  useStore(source.kind === "live" ? source.store : null);
   const frame =
     source.kind === "live" ? source.store.frame : source.kind === "recording" ? source.playback.frameAt(source.playhead.t) : null;
   const scene = source.kind === "live" ? source.store.scene : source.kind === "recording" ? source.playback.tape.scene : null;

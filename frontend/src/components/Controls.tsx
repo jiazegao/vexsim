@@ -3,6 +3,7 @@ import { formatTime } from "../pose";
 import type { SessionState } from "../protocol";
 import type { SessionStore } from "../session";
 import { isLive } from "../session";
+import { useStore } from "../useStore";
 import type { MenuAction } from "./ItemMenu";
 import { ItemMenu } from "./ItemMenu";
 
@@ -41,6 +42,7 @@ export function Controls(props: {
   command: string | null;
 }) {
   const { store } = props;
+  useStore(store);
   const state = store?.state ?? null;
   const live = state !== null && isLive(state);
   const paused = state === "paused";
