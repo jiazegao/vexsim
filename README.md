@@ -496,28 +496,29 @@ For each run and variation it prints, over the seeds:
 vexsim sweep "1239E six-bar on FBLib: RCL + MCL vs odometry"
 ```
 ```
-1239E six-bar on FBLib: RCL + MCL vs odometry: 4 runs x 2 variations x 6 seeds: 48 trials in 68 s
+1239E six-bar on FBLib: RCL + MCL vs odometry: 4 runs x 2 variations x 6 seeds: 48 trials in 50 s
 1239E six-bar on FBLib: L_5P, rcl+mcl: 6 trials
-  autonomous: 14.87 / 14.87 / 14.87 s (mean / p95 / max), all within its 15 s
-  at its end: clear of the perimeter in 6 of 6 (the nearest wall 14.90 in away at the closest)
+  autonomous: 15.46 / 15.46 / 15.46 s (mean / p95 / max), 6 of 6 past its 15 s
+  at its end: clear of the perimeter in 6 of 6 (the nearest wall 12.84 in away at the closest)
   clear of the walls at 15 s in 6 of 6
-  the code's position: off by 0.84 in on average, 0.39 / 0.47 / 0.49 in at the end (mean / p95 / max); lost (over 6 in off at some point) in 0 of 6
+  the code's position: off by 0.76 in on average, 1.19 / 2.12 / 2.17 in at the end (mean / p95 / max); lost (over 6 in off at some point) in 1 of 6
     #  step                                         ended (s)  really off: mean / p95 / max    it thought    how it ended
-    1  moveToPoint (35, 17)                              3.29  3.14 / 4.29 / 4.30 in           3.36 in       timeout 4, settled 2 (outside its tolerance 2; not the same step in every trial)
-    2  turnToPoint to face (23.5, 23.5), 180° off        3.80  2.1 / 3.1 / 3.1°                3.63°         timeout 6
-    3  moveToPoint (23.5, 23.5)                          4.40  2.51 / 5.16 / 5.67 in           2.42 in       timeout 6
-    4  turnToHeading 240°                                4.76  2.0 / 4.4 / 5.3°                1.59°         timeout 6
-    5  moveToPoint (47, 23)                              5.36  8.25 / 8.46 / 8.49 in           8.56 in       timeout 6
+    1  moveToPoint (35, 17)                              3.35  3.73 / 4.06 / 4.06 in           4.18 in       timeout 6
+    2  turnToPoint to face (23.5, 23.5), 180° off        3.80  3.9 / 5.4 / 5.6°                2.51°         timeout 6
+    3  moveToPoint (23.5, 23.5)                          4.40  3.54 / 4.53 / 4.56 in           3.24 in       timeout 6
+    4  turnToHeading 240°                                4.81  1.9 / 3.2 / 3.4°                1.70°         timeout 6
+    5  moveToPoint (47, 24.5)                            5.31  9.09 / 10.16 / 10.21 in         9.28 in       timeout 6
+    6  moveToPoint (47, 23.5)                            5.91  8.22 / 8.27 / 8.27 in           8.13 in       timeout 6
    ...
-   18  moveToPoint (47.5, -23.5)                        15.96  7.84 / 7.87 / 7.87 in           7.95 in       stalled 4, timeout 2
+   18  moveToPoint (47.5, -23.5)                        16.52  7.87 / 7.94 / 7.94 in           7.50 in       stalled 4, timeout 2
 1239E six-bar on FBLib: L_5P, odom: 6 trials
   ...
 ranked by how far the code's position was from the truth, each over 24 trials (4 runs):
    #  FBLIB_TRACKING  on average  at the end   at worst  lost (over 6 in off)
-   1  rcl+mcl            1.00 in     1.21 in    9.49 in  4 of 24
-   2  odom               7.07 in     7.75 in   14.43 in  24 of 24
+   1  rcl+mcl            0.88 in     1.09 in    6.46 in  1 of 24
+   2  odom               5.45 in     6.50 in   11.30 in  20 of 24
 ```
-Here the six-bar program's moves into a goal (step 5, to (47, 23)) time out some 8.3 in from the goal's center every time: the goal is solid, and the robot stops against it, as it would on the real field. With odometry alone, FBLib's position is lost in every trial; with its MCL and wall resets, it is within an inch on average.
+Here the six-bar program's moves into a goal (step 6, to (47, 23.5)) time out some 8.2 in from the goal's center every time: the goal is solid, and the robot stops against it, as it would on the real field. With odometry alone, FBLib's position is lost in 20 trials of 24; with its MCL and wall resets, it is within an inch on average.
 
 `result.json` has everything, `trials.csv` a row per trial and `steps.csv` a row per step of every trial. `--vary FBLIB_ANGULAR_KP=120,171.9,240` (repeatable; every combination runs) tries values without a rebuild, for code that reads its settings from the environment. `--cpu measure` times what a PROS program's code costs a Brain, for each variation beside its error, and `--cpu charge` makes it take that long ([CPU budgets](docs/benchmarking.md#cpu-budgets-for-pros-programs)).
 

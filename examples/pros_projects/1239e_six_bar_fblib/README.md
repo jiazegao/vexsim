@@ -1,6 +1,6 @@
 # 1239E six-bar on FBLib, in vexsim
 
-Team 1239E's program for its six-bar robot on [FBLib](https://github.com/jiazegao/FBLib), from FBLib's `six-bar` branch: FBLib's pull request [#8](https://github.com/jiazegao/FBLib/pull/8) was merged into `six-bar` as [`b5e57bc`](https://github.com/jiazegao/FBLib/tree/b5e57bc) on 12/25, and the copy is `six-bar`'s files at that commit, but for where the front, back, left and right distance sensors sit: as the team corrected them in its own program on 12/26 (its `six-bar` at `a145d46`), in FBLib as [`03d2d9b`](https://github.com/jiazegao/FBLib/commit/03d2d9b). #8 brings the motions FBLib gained ([#7](https://github.com/jiazegao/FBLib/pull/7), merged into `main` the same day) and changes only FBLib's own files. The program sets no bend limit, so its routines drive as they did, to the last digit. [#6](https://github.com/jiazegao/FBLib/pull/6) before it (merged as `1eec945` on 12/10) has FBLib's MCL show the simulator what it does with the distance sensors. That is the team's own program (FBLib's `six-bar` at `678bcd4`: their `six-bar` branch at `6e8f735` of 12/7, with LemLib's chassis and motions, the team's own MCL and RCL and their selector replaced by FBLib's) with FBLib's support for the simulator merged in ([docs/fblib.md](../../../docs/fblib.md)) and the few lines the program needs to use it. Two of FBLib's pull requests brought them there, both merged on 12/9: [#3](https://github.com/jiazegao/FBLib/pull/3) (the support, into FBLib's `main`) and [#4](https://github.com/jiazegao/FBLib/pull/4) (this, into `six-bar`). The team's files, names, numbers and routes are kept; the section "Six-bar branch" of [FBLib's README there](https://github.com/jiazegao/FBLib/blob/b5e57bc/README.md#six-bar-branch) lists every change made for FBLib and for the simulator. The program hasn't run on the robot yet.
+Team 1239E's program for its six-bar robot on [FBLib](https://github.com/jiazegao/FBLib): FBLib's `six-bar` branch, as it is at [`7d75020`](https://github.com/jiazegao/FBLib/tree/7d75020) (28 December). It's the team's own program, with LemLib's chassis and motions, the team's own MCL and RCL and their selector replaced by FBLib's: their `six-bar` branch at `6e8f735` (7 December), with their routes of 8 December (`686fe20`) and their distance sensors where they corrected them to on 26 December (`a145d46`). FBLib's support for the simulator is in it ([docs/fblib.md](../../../docs/fblib.md)), and the few lines the program needs to use that. The team's files, names, numbers and routes are kept; the section "Six-bar branch" of [FBLib's README there](https://github.com/jiazegao/FBLib/blob/7d75020/README.md#six-bar-branch) lists every change made for FBLib and for the simulator. The program sets no bend limit. It hasn't run on the robot yet.
 
 The robot is the six-bar as its CAD has it, [`examples/robots/1239e_six_bar_cad.yaml`](../../robots/1239e_six_bar_cad.yaml): its wheels' places, gearing, outline (with the back V a goal sits in) and the lift's cartridge from the CAD, the middle pair of its six omni wheels, which the CAD leaves out, from the team (midway between the others, as assumed), and its ports, tracking wheel and distance sensors from the program's `include/custom/configs.hpp`. Its weight is the team's, and its drive wheels' size and sideways grip and its IMU's scale are what a calibration session on the robot found on 12/26 (`tests/test_port_1239e_six_bar_fblib.py` checks the robot file against the code). That file has both lift motors, as the CAD has them and the team plays skills; [`1239e_six_bar_cad_match.yaml`](../../robots/1239e_six_bar_cad_match.yaml) is the same robot as it plays a match, lift motor 20 unplugged (the test keeps the two the same but for that). The field is the game's, [`examples/fields/v5rc_override.yaml`](../../fields/v5rc_override.yaml) (and [its Skills setup](../../fields/v5rc_override_skills.yaml)): every goal, loader, cup and pin in its real shape and height, from the game manual's drawings and the field's CAD, with the goals solid. Its pins and cups leave the field when the program says it took them, and a pin stands on an alliance goal once it says it scored there, under the names the program gives them (`setPinAndCupDisability()`, `setAllianceBaseScored()`). FBLib's MCL still has the team's map of squares and circles (`include/custom/configs.hpp`): the field only decides what the sensors read.
 
@@ -17,6 +17,8 @@ FBLib's own support:
 - **Its settings** are FBLib's gains, exit conditions and MCL constants (`FBLIB_<NAME>`), each told to vexsim with the value the code has: the app's Settings form and a sweep's *Vary*.
 - **MCL says which sensors it used**: after each update, for each distance sensor, `used` or in a word why it left the reading out (`obstacle`, `out_of_range`, `wall_angle`, ...: `vexsim::sensor_use`). The field draws the beams of the ones it left out faint, and the *Readings* say why under each reading.
 - **MCL's disabling obstacles are drawn**: what a routine sets with `setMclObstacles()` (`leftAutonObstacles`, `rightAutonObstacles`, `soloAWPObstacles`; FBLib's `MclTracking::setObstacles()`) is drawn in red on the field, in the drawing layer `mcl_obstacles`. A beam that crosses one is left out as `obstacle`.
+- **MCL's particles are drawn**, and its estimate, in the layer `mcl_particles`: 128 of the 2,048, 20 times a second, in a run that's watched or recorded.
+- **Its tasks have names** (`FBLib odometry`, `FBLib motion`, `FBLib MCL`, `FBLib RCL`, ...), which `--cpu measure` lists them by.
 
 The program's lines for it:
 - `include/custom/Tracking_Util.hpp`: `Timer` reads `pros::micros()` instead of `std::chrono`'s clock: the brain's clock, and so the simulated one.
@@ -45,7 +47,7 @@ vexsim bench examples/scenarios/1239e_six_bar_fblib_turn_90.yaml --seeds 30
 
 The robot starts where the team puts it, a few inches nearer the wall than the routines' 57 (RCL's front reset finds it at x ≈ 62 in the team's logs). With `--sd card` the run leaves the team's MCL log, `mcl_log1.1239e`, in `card/`, and `DATA.1239e`, its count.
 
-**Picked or run by its name.** Picked on the selector (`FBLIB_AUTON`), a routine runs as on a field: FBLib reports each of its motions, and `autonomous()` returns as the routine does (L_5P at 14.87 s). Run by its name (`--routine`, the run bar's *Routine*, the maker), each top-level statement of its function is a step, reported as it ends, with FBLib's own dry run of the routine as its plan; the run waits for the routine's last motion to end before `autonomous()` returns, to say how it ended, so L_5P's takes about a second longer (15.88 s: its last move stalls against a goal). The saved runs pick the match routines on the selector.
+**Picked or run by its name.** Picked on the selector (`FBLIB_AUTON`), a routine runs as on a field: FBLib reports each of its motions, and `autonomous()` returns as the routine does (L_5P at 15.46 s). Run by its name (`--routine`, the run bar's *Routine*, the maker), each top-level statement of its function is a step, reported as it ends, with FBLib's own dry run of the routine as its plan; the run waits for the routine's last motion to end before `autonomous()` returns, to say how it ended, so L_5P's takes about a second longer (16.65 s: its last move runs out its 2 s against a goal). The saved runs pick the match routines on the selector.
 
 **Skills.** It isn't a name on the selector: its Match/Skills button picks it. The saved run runs `skills()` by its name, with the button off, on the Skills setup of the field (no pins in the goals). `FBLIB_SKILLS=on` presses the button instead, and the selector runs it as the robot does.
 
@@ -54,7 +56,7 @@ The robot starts where the team puts it, a few inches nearer the wall than the r
 **In `vexsim ui`:**
 - **The saved runs** *1239E six-bar on FBLib: L_5P*, *R_5P*, *L_4P_E*, *Skills* and *driver* fill in the run bar; *replay an MCL log* follows a log picked under *Follow a robot's log* (a real robot's, say) through the program's driver control, with FBLib's MCL started where the log starts (`FBLIB_LOCALIZE=on`, `FBLIB_BRAKE=hold`). All are on the game's field and the CAD robot: *Skills* with both lift motors, the others on the match robot file, with lift motor 20 unplugged.
 - **The workspace** lists the ten routines by the selector's names. Each opens in the autonomous maker: its start where `leftGeneralStart()` or `rightGeneralStart()` puts it (read-only there, since the other routines call it too), each `moveToPoint()` call a target to drag, each `turnToPoint()` the point it faces, each `turnToHeading()` its heading, each `wait()` a pause; FBLib's dry run is its plan.
-- **The Settings form** has FBLib's 52 and the program's three.
+- **The Settings form** has FBLib's 53 and the program's three.
 - **The sweep** *1239E six-bar on FBLib: RCL + MCL vs odometry* is below; any setting can be varied.
 
 ## The MCL log
@@ -63,7 +65,7 @@ The team's log, as on the robot: `initLog()` opens `mcl_log<N>.1239e` on the car
 
 vexsim reads such a log as it reads the team's (`vexsim mcl-stats`, the app's log view, `--follow`, a sweep's replays): a particle line of NaNs is no particle; an update keeps its own time, which vexsim tells by the chassis's pose logged with it (by its rays, the log would look like the team's logs from before 11/28, which logged the estimate from the update before); and a last line the run cut off, as a robot switched off would, is left out. What needs the odometry step, `mcl-stats` can't say of these logs: the estimate's jitter and lag behind odometry, and the sensors' delay behind the tracking wheel. The rest scores as the team's logs do.
 
-The program doesn't draw MCL on the field as it runs (only FBLib's disabling obstacles, above), and it has no vexsim logger (the team's code has none). A run's MCL log plays on the field after it, beside the run, in the app.
+As the program runs, the field shows FBLib's particles and disabling obstacles (above). A run's MCL log plays on the field after it, beside the run, in the app. The program has no vexsim logger (the team's code has none).
 
 ## What the simulation found
 
@@ -73,22 +75,22 @@ Simulation, not the robot: the robot file has the numbers of one calibration ses
 
 | Routine | Autonomous (s) | RCL + MCL |
 |---|---:|---:|
-| L_5P | 14.92 | 0.63 / 3.29 / 0.32 |
-| R_5P | 15.19 | 0.73 / 3.21 / 0.00 |
-| L_4P_E | 14.95 | 0.72 / 4.62 / 0.08 |
-| Skills | 52.54 | 0.68 / 3.37 / 1.58 |
+| L_5P | 15.46 | 0.66 / 3.58 / 0.17 |
+| R_5P | 15.19 | 0.82 / 3.21 / 0.05 |
+| L_4P_E | 14.95 | 0.72 / 4.21 / 0.22 |
+| Skills | 52.54 | 0.75 / 3.23 / 2.14 |
 
-**Over 6 seeds**, from a hand's placement error (0.5 in, 1°), averaged: the sweep *1239E six-bar on FBLib: RCL + MCL vs odometry* (48 trials, on 6 workers):
+**Over 6 seeds**, from a hand's placement error (0.5 in, 1°), averaged: the sweep *1239E six-bar on FBLib: RCL + MCL vs odometry* (48 trials):
 
 | Routine | Autonomous (s) | RCL + MCL | Odometry only |
 |---|---:|---:|---:|
-| L_5P | 14.92 | 0.8 / 3.8 / 0.7 | 5.7 / 9.5 / 7.3 |
-| R_5P | 15.19 | 1.1 / 3.9 / 1.0 | 4.2 / 7.2 / 4.0 |
-| L_4P_E | 14.95 | 0.8 / 3.6 / 0.4 | 4.3 / 6.0 / 5.0 |
-| Skills | 52.54 | 0.9 / 3.6 / 1.4 | 7.3 / 10.8 / 8.1 |
+| L_5P | 15.46 | 0.8 / 4.2 / 1.2 | 6.1 / 10.0 / 9.3 |
+| R_5P | 15.19 | 1.0 / 3.8 / 0.7 | 4.2 / 7.2 / 3.9 |
+| L_4P_E | 14.95 | 0.7 / 3.3 / 0.5 | 4.3 / 6.0 / 5.0 |
+| Skills | 52.54 | 1.0 / 3.6 / 2.0 | 7.3 / 10.6 / 7.8 |
 
-- **With RCL and MCL** FBLib is never over 5 in off in any trial (4.8 at worst). It ends a match routine within 1.5 in of the truth in 17 of the 18 trials (3.4 in off in the other, an R_5P), and Skills 1.4 in off on average and 2.4 at most. **With odometry alone** it goes over 6 in off in 20 of the 24 trials: the routines' open-loop opening pivot (`drive(-25, -127)` in L_5P, `-16` in L_4P_E, `-15` in skills, mirrored on the right) slides the robot sideways, which the one tracking wheel can't see.
-- **R_5P takes 15.19 s**, past the 15 s of autonomous, on every seed; the others end within it.
+- **With RCL and MCL** FBLib is over 5 in off at some moment in 2 of the 24 trials (6.5 at worst, both L_5P's). It ends a match routine 0.8 in off on average and 2.2 at most, and Skills 2.0 in off and 2.5 at most. **With odometry alone** it goes over 6 in off in 20 of the 24 trials: the routines' open-loop opening pivot (`drive(-25, -127)` in L_5P, `-16` in L_4P_E, `-15` in skills, mirrored on the right) slides the robot sideways, which the one tracking wheel can't see.
+- **Seven of the selector's ten routines run past the 15 s of autonomous,** the same on every seed: L_5P (15.46 s), L_5P_E (15.10), L_5P_A (16.31), L_4P (18.27), R_5P (15.19), R_5P_A (15.29) and R_4P_E (15.32). A match cuts what's left. L_4P_E (14.95 s), R_5P_E (13.99) and R_4P (12.60) end within it.
 - **The goals are solid**, so a move the routines aim at a goal's center (`moveToPoint(47, 23.5)`, ...) ends where the goal meets the robot, about 8 in from the center (7.8 to 8.3 in) on the CAD's outline, whose back V the goal sits in, and times out or stalls there, as it would on the real field. Skills' last move, to the center goal, times out 8.3 in from its center.
 - **A 90° turn** (`vexsim bench examples/scenarios/1239e_six_bar_fblib_turn_90.yaml --seeds 30`): the program's turning gains (kP 171.9, kD 11.17) stop 2.56° off on average, within FBLib's 2° in 33% of the trials, in 0.69 s. kP 240 ends nearer, 1.65° off (63% within 2°), and slower (0.90 s). kD 8 does best: 0.89°, 90%, 0.61 s. vexsim's own turn: 1.02°, 90%, 0.61 s.
 
