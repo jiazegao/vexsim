@@ -437,7 +437,9 @@ function CheckView(props: { result: AutonCheckResult; onPlayLog: (path: string) 
             <th className="num">From the simulated end</th>
             <th className="num">Through the run (RMS)</th>
             <th className="num">First over the mark</th>
-            <th />
+            <th>
+              <span className="visually-hidden">Play</span>
+            </th>
           </tr>
         </thead>
         <tbody>

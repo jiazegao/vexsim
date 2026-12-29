@@ -115,12 +115,15 @@ export function Controls(props: {
         </label>
       </div>
       {props.command && <CopyCommand command={props.command} />}
-      <div className="status" aria-live="polite">
-        {state && (
-          <span className={`chip state-${state}`} data-testid="status" title={store?.message ?? undefined}>
-            {STATE_LABEL[state]}
-          </span>
-        )}
+      <div className="status">
+        {/* the state is said as it changes; the clock beside it isn't, ten times a second */}
+        <span role="status" aria-label="The run's state">
+          {state && (
+            <span className={`chip state-${state}`} data-testid="status" title={store?.message ?? undefined}>
+              {STATE_LABEL[state]}
+            </span>
+          )}
+        </span>
         {frame && (
           <>
             <span className="time" data-testid="sim-time" data-t={frame.t}>

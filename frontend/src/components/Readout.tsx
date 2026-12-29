@@ -48,6 +48,7 @@ export function Readout(props: {
   if (!frame || !scene) {
     return (
       <aside className="readout" aria-label="Readings" tabIndex={0}>
+        <h2 className="visually-hidden">Readings</h2>
         <p className="muted">Readings appear here once a run starts.</p>
       </aside>
     );
@@ -75,6 +76,7 @@ export function Readout(props: {
   );
   return (
     <aside className="readout" aria-label="Readings" tabIndex={0} data-testid="readout">
+      <h2 className="visually-hidden">Readings</h2>
       <section>
         <h3>{scene.robot.name}</h3>
         <dl data-testid="true-pose" data-x={frame.pose[0]} data-y={frame.pose[1]} data-heading={frame.pose[2]}>

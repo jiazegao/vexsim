@@ -679,7 +679,9 @@ function SweepView(props: { shown: Shown; live: boolean; onWatch: (trial: SweepT
                 <th className="num">Max (in)</th>
                 <th className="num">Final (in)</th>
                 <th className="num">Max heading (°)</th>
-                <th />
+                <th>
+                  <span className="visually-hidden">Watch</span>
+                </th>
               </tr>
             </thead>
             <tbody>

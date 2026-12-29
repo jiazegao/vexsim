@@ -631,6 +631,9 @@ export function App() {
             runFiles={runFiles}
           />
           <>
+            {/* the maker's page has its headings here: its bar is its file's name, its parts are h3s */}
+            {editors.openRoutes.includes(page) && <h1 className="visually-hidden">{tabTitle(page)}</h1>}
+            {editors.openRoutes.includes(page) && <h2 className="visually-hidden">The autonomous maker</h2>}
             {openConfigs.map((path) =>
               editors.openRoutes.includes(path) ? (
                 <RouteEditor

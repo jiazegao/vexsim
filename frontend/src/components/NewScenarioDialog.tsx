@@ -57,9 +57,9 @@ export function NewScenarioDialog(props: {
         }}
         data-testid="new-scenario-dialog"
       >
-        <header>
+        <div className="dialog-head">
           <h2 id="new-scenario-title">New scenario</h2>
-        </header>
+        </div>
         <p className="muted small">
           A task for a robot to do many times over on the Bench page, each localizer with each controller. It opens in its editor, with the task's built-in controllers and
           what else a scenario can hold (disturbances, what each seed varies, a controller's options) written in it as comments.

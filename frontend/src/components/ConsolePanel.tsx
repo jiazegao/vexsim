@@ -73,6 +73,7 @@ export function ConsolePanel(props: {
 
   return (
     <section className={`console${open ? "" : " folded"}`} aria-label="Output" data-testid="bottom-panel">
+      <h2 className="visually-hidden">Output</h2>
       {problem && (
         <div className="problem" role="alert" data-testid="problem">
           <strong>

@@ -8,11 +8,15 @@ import { dropResults, keepResult, troubledResult } from "./sweepresult";
 
 // Phase 15.5: an accessibility audit of every page (axe-core), in the light theme and the dark
 // one: nothing serious or critical (text that's hard to read, a control with no name, a role
-// used wrongly). And the keyboard's way to Run: two presses with the skip link, a dozen without.
+// used wrongly), and the outline a screen reader goes by as it should be (one heading for the
+// page, none skipped after it, each landmark once). And the keyboard's way to Run: two presses with
+// the skip link, a dozen without. And the field in words, for who can't see it.
 
 const ROBOT = "examples/robots/full_omni_6m.yaml";
 const FIELD = "examples/fields/v5rc_override.yaml"; // the game's field: goals, loaders, pins and cups
 const SCENARIO = "examples/scenarios/s_curve.yaml";
+// what axe calls moderate of the page's outline: its headings, in order, and its landmarks
+const OUTLINE = new Set(["page-has-heading-one", "heading-order", "empty-heading", "landmark-one-main", "landmark-unique", "landmark-no-duplicate-banner", "landmark-no-duplicate-main"]);
 const AXE = readFileSync(createRequire(import.meta.url).resolve("axe-core/axe.min.js"), "utf-8");
 
 interface Violation {
@@ -22,7 +26,8 @@ interface Violation {
   nodes: { html: string; target: string[]; any: { message: string }[]; all: { message: string }[]; none: { message: string }[] }[];
 }
 
-/** What's seriously wrong with the page as it is now, a line each (none, if all is well). */
+/** What's seriously wrong with the page as it is now, or with its outline, a line each (none, if
+ * all is well). */
 async function findings(page: Page): Promise<string[]> {
   await page.evaluate(AXE); // defines window.axe (again, after a reload)
   const violations = (await page.evaluate(async () => {
@@ -30,7 +35,7 @@ async function findings(page: Page): Promise<string[]> {
     return (await axe.run(document, { resultTypes: ["violations"] })).violations;
   })) as Violation[];
   return violations
-    .filter((v) => v.impact === "serious" || v.impact === "critical")
+    .filter((v) => v.impact === "serious" || v.impact === "critical" || OUTLINE.has(v.id))
     .map((v) => {
       const node = v.nodes[0];
       const why = (node.any[0] ?? node.all[0] ?? node.none[0])?.message ?? "";
@@ -294,6 +299,88 @@ test.describe("the editors", () => {
     await expect(page.getByTestId("convert-routine")).toBeVisible();
     await audit(page, "Convert a route");
   });
+});
+
+/** The page's headings as a screen reader lists them: each one's level and words, in order. */
+const headings = (page: Page) =>
+  page.locator(".main :is(h1, h2, h3)").evaluateAll((all) => all.filter((h) => h.checkVisibility()).map((h) => `${h.tagName.slice(1)} ${(h.textContent ?? "").trim().replace(/\s+/g, " ")}`));
+
+test("the Simulate page is read from setting a run up to the field, its readings and its output", async ({ page }) => {
+  expect(await headings(page)).toEqual(["1 Simulate", "2 Set up a run", "2 The field", "2 Readings", "2 Output"]);
+  await page.getByTestId("config").selectOption("Tour (Python)");
+  await page.locator(".controls .speed select").selectOption("0");
+  await page.getByTestId("run").click();
+  await expect(page.getByTestId("timeline")).toBeVisible({ timeout: 60_000 });
+  const read = await headings(page);
+  expect(read.slice(0, 6)).toEqual(["1 Simulate", "2 Set up a run", "2 The field", "2 Readings", "3 Example 6-motor full omni", "3 Where its code thinks it is"]);
+  expect(read.at(-1)).toBe("2 Output");
+  // each part a landmark too, by its name; the run's state is said as it changes, not its clock
+  for (const [role, name] of [["form", "Set up a run"], ["region", "The field"], ["complementary", "Readings"], ["region", "Output"], ["region", "Recorded run"]] as const) {
+    await expect(page.getByRole(role, { name, exact: true })).toHaveCount(1);
+  }
+  await expect(page.getByRole("status", { name: "The run's state" })).toHaveText("Finished");
+  expect(await page.locator("[aria-live], [role=status], [role=log]").evaluateAll((all) => all.filter((el) => el.querySelector('[data-testid="sim-time"], [data-testid="playhead-time"]')).length)).toBe(0);
+  // each tool under its tab
+  await page.getByTestId("page-calibrate").click();
+  await expect(page.getByRole("tabpanel", { name: "Session" }).getByRole("heading").first()).toHaveText("1. The robot and the field");
+  await page.getByTestId("page-analyze").click();
+  await expect(page.getByRole("tabpanel", { name: "Motor curves" })).toBeVisible();
+});
+
+test("the field in words: read as it's come to, said when asked for, and again once it has settled", async ({ page }) => {
+  const field = page.getByTestId("field");
+  const said = page.getByRole("status", { name: "The field in words" });
+  // before a run: the robot where it starts, once the preview is there
+  await page.getByTestId("config").selectOption("Drive: full omni");
+  await expect(field).toHaveAccessibleDescription(/^Before a run: the robot where it will start\. The robot starts at x -48\.0, y 0\.0 in, on the field's left side, facing right \(0°\)\. Near it: /);
+  await expect(said).toHaveText("");
+
+  // going: nothing is said by itself, and the description says how to ask
+  await page.evaluate(() => {
+    const box = document.querySelector('[data-testid="field-words"] [role="status"]')!;
+    const seen = { changes: 0 };
+    new MutationObserver((changes) => (seen.changes += changes.length)).observe(box, { childList: true, subtree: true, characterData: true });
+    Object.assign(window, { seen });
+  });
+  const changes = () => page.evaluate(() => (window as unknown as { seen: { changes: number } }).seen.changes);
+  await page.locator(".controls .speed select").selectOption("1");
+  await page.getByTestId("run").click();
+  await expect(page.getByTestId("phase")).toHaveText("opcontrol", { timeout: 60_000 });
+  await field.focus();
+  await page.keyboard.down("ArrowUp"); // (both sticks: on toward the center goal)
+  await page.keyboard.down("KeyW");
+  await expect(field).toHaveAccessibleDescription(/^What it shows is changing\. The V key, or the In words button, /);
+  await page.waitForTimeout(1200);
+  expect(await changes()).toBe(0);
+  await page.keyboard.press("v");
+  await expect(said).toContainText(/^The run is going, at \d\.\d\d s, in driver control\.The robot is at x -?\d+\.\d, y -?\d+\.\d in, /);
+  await expect(field).toHaveAccessibleDescription(/^The run is going, at /);
+  const once = await said.textContent();
+  await page.waitForTimeout(800);
+  expect(await said.textContent()).toBe(once); // still driving: not said again
+  await audit(page, "Simulate, the field in words");
+
+  // paused: said again, as it is now; a step and a layer hidden too
+  await page.getByTestId("pause").click();
+  await page.keyboard.up("ArrowUp");
+  await page.keyboard.up("KeyW");
+  await expect(said).toContainText(/^The run is paused, at /);
+  await field.focus();
+  await page.keyboard.press("3");
+  await expect(said).toContainText("Not drawn now, by the key's switches: the distance beams.");
+  await page.keyboard.press("3");
+  await page.getByTestId("field-words-close").click();
+  await expect(said).toHaveText("");
+  await expect(page.getByTestId("field-in-words")).toBeFocused();
+  await expect(field).toHaveAccessibleDescription(/^The run is paused, at /); // still there to read
+
+  // a recorded run, at the moment it's taken to, by the button
+  await page.getByTestId("stop").click();
+  await expect(page.getByTestId("timeline")).toBeVisible();
+  await page.getByTestId("scrubber").fill("0");
+  await page.keyboard.press("Enter"); // (nothing: the slider has the keyboard)
+  await page.getByTestId("field-in-words").press("Enter");
+  await expect(said).toContainText(/^The recorded run at 0\.00 s of \d+\.\d\d s.*The robot is at x -48\.0, y 0\.0 in, on the field's left side, facing right \(0°\), standing still\./);
 });
 
 /** What has the keyboard: its test id, or else what it is. */

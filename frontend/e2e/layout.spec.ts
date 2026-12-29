@@ -172,7 +172,7 @@ test.describe("on a laptop (1366 x 768)", () => {
     await page.getByTestId("config").selectOption(RUN);
     await page.locator(".controls .speed select").selectOption("0.5");
     await page.getByTestId("run").click();
-    await expect(page.getByTestId("status")).toHaveText("Running");
+    await expect(page.getByTestId("phase")).toHaveText("autonomous");
     await page.waitForTimeout(500);
     const [before, was] = [await drawn(), await readings()];
     expect(before.app).toBeGreaterThan(0); // (it's counted)

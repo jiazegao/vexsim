@@ -399,9 +399,9 @@ export function ConfigEditor(props: {
   return (
     <section className="config-editor" hidden={!props.active} aria-label={`Editing ${path}`} data-testid="config-editor" data-path={path}>
       <div className="editor-bar">
-        <span className="editor-path" title={path}>
+        <h1 className="editor-path" title={path}>
           {path}
-        </span>
+        </h1>
         <span className="muted small">{file ? kindName : "opening…"}</span>
         {file && (
           <span className="view-switch" role="group" aria-label="Show">
@@ -478,6 +478,7 @@ export function ConfigEditor(props: {
           {notice.text}
         </div>
       )}
+      {(designView || scenarioDesign) && <h2 className="visually-hidden">Design</h2>}
       <div className={`editor-split${designView ? " designing" : ""}${textOnly ? " text-only" : ""}${scenarioDesign ? " scenario-design" : ""}`}>
         {scenarioDesign &&
           (shown.written ? (

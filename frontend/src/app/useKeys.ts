@@ -1,11 +1,12 @@
 // The app's keys (App.tsx), as in the pygame viewer: Space pause, . step (Shift+.: one 1 ms tick),
-// R restart, +/- speed; 1-5 what the field shows; ? the list of keys. Driving keys are
+// R restart, +/- speed; 1-5 what the field shows, V the same in words; ? the list of keys. Driving keys are
 // useController's. A recorded run: Space play, arrows (Shift: farther), Home/End and , . move
 // through it.
 
 import type { Dispatch, SetStateAction } from "react";
 import { useEffect } from "react";
 import { SPEEDS, stepOf } from "../components/Controls";
+import { WORDS_EVENT } from "../components/FieldView";
 import type { Layers } from "../draw";
 import type { Playhead } from "../playhead";
 import type { SessionState } from "../protocol";
@@ -110,6 +111,13 @@ export function useKeys(deps: {
         case "5":
           toggle("drawings");
           break;
+        case "v":
+        case "V": {
+          // the field the keyboard is on, or else the simulator's (not the log's beside it)
+          const field = (target?.closest(".fieldview") ? target : document.getElementById("field-canvas"))?.closest(".fieldview");
+          field?.dispatchEvent(new Event(WORDS_EVENT));
+          break;
+        }
         case "?":
           setHelp((open) => !open);
           break;
