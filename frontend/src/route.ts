@@ -455,6 +455,23 @@ function boomerang(from: Point, target: LemPose, lead: number, forwards: boolean
   return curve(from, carrot, [target[0], target[1]]);
 }
 
+/** How far from the way to its point a call ends facing (degrees, clockwise), as FBLib's params
+ * written in it say: its back first (`{.forwards = false}`), or turned from it
+ * (`{.offset = 180}`). Null: by an offset that isn't a number. */
+export function callAway(step: RouteStepData): number | null {
+  let away = 0;
+  for (const [key, written] of Object.entries(step.code ?? {})) {
+    if (!key.startsWith("args.")) continue;
+    if (/\.\s*forwards\s*=\s*false\b/.test(written)) away += 180;
+    const offset = /\.\s*offset\s*=\s*([^,}]+)/.exec(written);
+    if (!offset) continue;
+    const number = /^([-+]?(?:\d+\.?\d*|\.\d+))[fF]?$/.exec(offset[1].trim());
+    if (!number) return null;
+    away += Number(number[1]);
+  }
+  return away;
+}
+
 /** A call's motion, as its function's `// vexsim:` comment says (unknown if an argument it
  * names has no value). */
 function hinted(at: LemPose, hint: MotionHintInfo, fn: RouteFunctionInfo, step: RouteStepData): Omit<Planned, "ran"> {
@@ -466,6 +483,8 @@ function hinted(at: LemPose, hint: MotionHintInfo, fn: RouteFunctionInfo, step: 
   if (values.some((v) => v === null)) return { pose: at, path: [], known: false };
   const [a, b, c] = values as number[];
   const here: Point = [at[0], at[1]];
+  const away = callAway(step);
+  const facing = () => (Math.hypot(a - at[0], b - at[1]) < NEAR ? at[2] : wrap360(bearing(here, [a, b]) + (away ?? 0)));
   switch (hint.motion) {
     case "drive": {
       const [dx, dy] = ahead(at[2]);
@@ -474,10 +493,14 @@ function hinted(at: LemPose, hint: MotionHintInfo, fn: RouteFunctionInfo, step: 
     }
     case "turn_by":
       return { pose: [at[0], at[1], wrap360(at[2] + a)], path: [], known: true };
+    case "turn_to_heading":
+      return { pose: [at[0], at[1], wrap360(a)], path: [], known: true };
+    case "turn_to_point":
+      return { pose: [at[0], at[1], facing()], path: [], known: away !== null };
     case "arc":
       return arcFrom(at, a, b);
     case "point":
-      return { pose: [a, b, Math.hypot(a - at[0], b - at[1]) < NEAR ? at[2] : bearing(here, [a, b])], path: [here, [a, b]], known: true };
+      return { pose: [a, b, facing()], path: [here, [a, b]], known: away !== null };
     case "pose":
       return { pose: [a, b, wrap360(c)], path: boomerang(here, [a, b, c], 0.6, true), known: true };
     default: // none: it doesn't move the robot

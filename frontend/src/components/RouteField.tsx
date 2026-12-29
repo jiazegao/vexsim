@@ -6,6 +6,7 @@ import { mix, readPalette, withAlpha } from "../palette";
 import type { Preview, RouteRun, RouteStepData } from "../protocol";
 import type { Dragged, Grip, LemPose, Planned, Point } from "../route";
 import { bearing, infoOf, numbersText, pointsOf, shortest, toVexsim } from "../route";
+import type { CallHandles } from "../routine";
 import { blockedBy } from "../startpose";
 import { onThemeChange } from "../theme";
 import type { View } from "../view";
@@ -60,8 +61,8 @@ export function RouteField(props: {
   start: LemPose | null;
   startFixed?: boolean; // drawn, not dragged (no handle): a function the routine calls first sets it
   steps: readonly RouteStepData[];
-  // where a call of one of the team's functions goes, by its // vexsim: comment (point or pose): its handle drags its arguments
-  callTargets?: readonly (Point | null)[];
+  // where a call of one of the team's functions goes or turns, by its // vexsim: comment: its handles drag its arguments
+  calls?: readonly (CallHandles | null)[];
   planned: readonly Planned[];
   topSpeed: number | null; // in/s: the fastest a trajectory's shade says (null: the fastest planned)
   marks: readonly string[][];
@@ -272,11 +273,12 @@ export function RouteField(props: {
       // the selected step's target (a point it goes to or faces) and heading handle
       const index = p.selected;
       const step = index === null ? undefined : p.steps[index];
-      const target = p.callTargets?.[p.selected!] ?? targetOf(step);
+      const call = p.calls?.[p.selected!];
+      const target = call?.point ?? targetOf(step);
       const planned = index === null ? undefined : p.planned[index];
       if (target && planned) {
         const [tx, ty] = toScreen(v, target[0], target[1]);
-        if (step!.kind === "turn_to_point" || step!.kind === "swing_to_point") {
+        if (step!.kind === "turn_to_point" || step!.kind === "swing_to_point" || call?.faces) {
           line([[planned.pose[0], planned.pose[1]], target], colors.focus, 1.5, [4, 4]);
         }
         ctx.beginPath();
@@ -287,7 +289,7 @@ export function RouteField(props: {
         ctx.lineWidth = 2;
         ctx.stroke();
       }
-      if (turnsTo(step) && planned) drawHandle(planned.pose, drag?.grip.kind === "heading");
+      if ((turnsTo(step) || call?.turns) && planned) drawHandle(planned.pose, drag?.grip.kind === "heading");
       if (step && infoOf(step)?.target === "path" && index !== null) {
         // its points, joined from where it sets off (where its planned path starts), to drag
         const points = pointsOf(step);
@@ -409,12 +411,13 @@ export function RouteField(props: {
       if (index !== null) {
         const step = p.steps[index];
         const planned = p.planned[index];
-        if (planned && turnsTo(step) && near(px, py, handleAt(planned.pose), HANDLE_PX + 4)) return { kind: "heading", index };
+        const call = p.calls?.[index];
+        if (planned && (turnsTo(step) || call?.turns) && near(px, py, handleAt(planned.pose), HANDLE_PX + 4)) return { kind: "heading", index };
         if (step && infoOf(step)?.target === "path") {
           const points = pointsOf(step);
           for (let k = points.length - 1; k >= 0; k--) if (near(px, py, points[k], HANDLE_PX + 4)) return { kind: "waypoint", index, point: k };
         }
-        const target = p.callTargets?.[index] ?? targetOf(step);
+        const target = call?.point ?? targetOf(step);
         if (target && near(px, py, target, HANDLE_PX + 4)) return { kind: "target", index };
       }
       if (!p.start || p.startFixed) return null;

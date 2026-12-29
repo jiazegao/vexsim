@@ -14,7 +14,7 @@ import pytest
 from vexsim.app import cppedit
 from vexsim.app.configs import PatchError
 from vexsim.app.cppedit import Change
-from vexsim.app.cppread import check_routine, read_routine
+from vexsim.app.cppread import check_routine, functions_of, read_routine
 from vexsim.app.routes import Code, label, step_target
 from vexsim.bridge.fblib_api import read_api
 from vexsim.bridge.fbroutines import find_fblib_routines
@@ -834,6 +834,41 @@ void gained() {
 
 }  // namespace robot
 """
+
+
+def test_a_call_of_the_teams_turn_is_planned_and_mirrored_as_its_comment_says(project):
+    """What one of FBLib's params structs, passed on in the call, says of it counts: its back to
+    the point (``.offset``, or ``.forwards = false``); and which way round, a mirror leaves."""
+    from vexsim.app.routeplan import poses_before
+
+    text = saved(project)
+    helpers = (
+        "// vexsim: turn_to_point(x, y)\n"
+        "void look(float x, float y, FBLIB::TurnToPointParams params = {}) {}\n"
+        "// vexsim: turn_to_heading(theta)\nvoid face(float theta) {}\n"
+        "// vexsim: point(x, y)\n"
+        "void go(float x, float y, FBLIB::MoveToPointParams params = {}) {}\n"
+        "void turned() {\n"
+        "    chassis.setPose({0.0f, 0.0f, FBLIB::vexToStdRad(0.0f)});\n"
+        "    look(10, 0);\n"
+        "    look(10, 0, {.offset = 180.0f});\n"
+        "    go(0, -10, {.forwards = false, .maxSpeed = 60});\n"
+        "    face(45);\n"
+        "    look(10, -10, {.direction = FBLIB::TurnDirection::CW, .offset = 30});\n"
+        "    look(10, -10, {.offset = AWAY});\n"
+        '}\nFBLIB_AUTON("Turned", turned);\n'
+    )
+    made = text + helpers
+    read = read_routine(project, "Turned", made, file=AUTON_FILE)
+    ends = poses_before(read.route, functions_of(read))[1:]
+    assert ends[0] == pytest.approx((0, 0, 90)) and ends[1] == pytest.approx((0, 0, 270))
+    assert ends[2] == pytest.approx((0, -10, 0)) and ends[3] == pytest.approx((0, -10, 45))
+    assert ends[4] == pytest.approx((0, -10, 120))
+    mirrored, notes = cppedit.mirror_routine(project, made, "Turned", "x", file=AUTON_FILE)
+    assert "look(-10, 0, {.offset = 180.0f});" in mirrored.text and "face(315);" in mirrored.text
+    assert "step 5: its direction and offset are written as code: change them by hand" in notes
+    assert "step 6: its offset is written as code: change it by hand" in notes
+    assert not any(note.startswith(("step 2", "step 3")) for note in notes)
 
 
 def test_a_mirror_says_what_it_left_as_it_was(project):

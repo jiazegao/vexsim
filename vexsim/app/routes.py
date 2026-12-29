@@ -1815,6 +1815,25 @@ def _drives(step: Step, route: Route, functions) -> bool:
     return False
 
 
+def call_away(step: Step) -> float | None:
+    """How far from the way to its point a call of one of the team's functions ends facing
+    (degrees, clockwise), as FBLib's params written in the call say: its back first
+    (``{.forwards = false}``), or turned from it (``{.offset = 180}``). None: by an offset that
+    isn't a number."""
+    away = 0.0
+    for _, arg in step.args:
+        if not isinstance(arg, Code):
+            continue
+        if re.search(r"\.\s*forwards\s*=\s*false\b", arg):
+            away += 180.0
+        if offset := re.search(r"\.\s*offset\s*=\s*([^,}]+)", arg):
+            number = re.fullmatch(r"([-+]?(?:\d+\.?\d*|\.\d+))[fF]?", offset[1].strip())
+            if number is None:
+                return None
+            away += float(number[1])
+    return away
+
+
 def _mirror_call(step: Step, where: str, functions, axis: str, notes: list[str], point, heading):
     from vexsim.app.yamledit import Change
 
@@ -1845,18 +1864,31 @@ def _mirror_call(step: Step, where: str, functions, axis: str, notes: list[str],
     def put(arg, mirrored: float) -> None:
         changes.append(Change("set", f"{where}.args.{arg}", round(mirrored, 6) + 0.0))
 
-    angles = {"turn_by": [0], "arc": [1], "pose": [2]}.get(hint.motion, [])
-    for index in angles:
+    # what its FBLib params say of a side, written in the call (half a turn is as far either way)
+    written = " ".join(arg for arg in given.values() if isinstance(arg, Code))
+    sided = [name for name in _SIDED if re.search(rf"\.\s*{name}\s*=", written)]
+    if "offset" in sided and (away := call_away(step)) is not None and away % 180 == 0:
+        sided.remove("offset")
+    if sided:
+        many = len(sided) > 1
+        notes.append(
+            f"step {number}: its {_listed(sided)} {'are' if many else 'is'} written as code: "
+            f"change {'them' if many else 'it'} by hand"
+        )
+
+    angles = {"turn_by": [0], "turn_to_heading": [0], "arc": [1], "pose": [2]}
+    to_a_heading = hint.motion in ("turn_to_heading", "pose")
+    for index in angles.get(hint.motion, []):
         arg = hint.args[index]
         current = value(arg)
         if current is None:
             notes.append(
-                f"step {number}: {step.function}() turns by a fixed angle, so its mirror image "
-                "is another function: change that step by hand"
+                f"step {number}: {step.function}() turns {'to' if to_a_heading else 'by'} a fixed "
+                "angle, so its mirror image is another function: change that step by hand"
             )  # (its own step stays as it was)
             return []
-        put(arg, -current if hint.motion != "pose" else heading(current))
-    if hint.motion in ("point", "pose"):
+        put(arg, heading(current) if to_a_heading else -current)
+    if hint.motion in ("point", "pose", "turn_to_point"):
         xs, ys = hint.args[0], hint.args[1]
         px, py = value(xs), value(ys)
         if px is None or py is None:

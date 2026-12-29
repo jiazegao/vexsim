@@ -24,7 +24,7 @@ The program's lines for it:
 - `setPinAndCupDisability()` and `setAllianceBaseScored()` tell the simulated field what the routine took and scored (`simulator::setElement`, by the names the game's field gives them: `pin or cup <i>` and `scored alliance base <i>`, in MCL's order), as they tell MCL's map.
 - `autonomous()` runs a benchmark's task first (`simulator::runBenchmark`), so `vexsim bench` runs FBLib's motions on this robot.
 - `src/auton.cpp`: each routine `AutonCollection` lists is registered beside its function too, with the same name (`FBLIB_AUTON("L_5P", left5pin);`), so vexsim can tell which function each selector name runs: it reads registrations, not the table's loop. FBLib's selector lists a name once, so this adds nothing on the robot. Keep the two in step.
-- `include/custom/util_funcs.hpp`: a `// vexsim:` comment on `moveToPoint()` (a move to its point), `moveForward()` (a drive along the heading) and `wait()` (a pause), for the autonomous maker to draw and drag their calls. And `src/custom/util_funcs.cpp`: `moveToPoint()`'s own motion says what it aims for (`Motion::goal()`), as FBLib's motions do.
+- `include/custom/util_funcs.hpp`: a `// vexsim:` comment on `moveToPoint()` (a move to its point), `turnToPoint()` and `turnToHeading()` (a turn to face a point, or to a heading), `moveForward()` (a drive along the heading) and `wait()` (a pause), for the autonomous maker to draw and drag their calls. And `src/custom/util_funcs.cpp`: `moveToPoint()`'s own motion says what it aims for (`Motion::goal()`), as FBLib's motions do.
 
 vexsim reads the program as it is: its FBLib runs a routine by its name, so the routines vexsim lists are FBLib's, by the selector's names, over `include/custom/auton.hpp`'s; its routine list takes FBLib's poses (`setPose({57, 6.75, FBLIB::vexToStdRad(90)})`, in `leftGeneralStart()` for most), and the maker starts each routine there; and it reads this program's MCL log, below.
 
@@ -53,7 +53,7 @@ The robot starts where the team puts it, a few inches nearer the wall than the r
 
 **In `vexsim ui`:**
 - **The saved runs** *1239E six-bar on FBLib: L_5P*, *R_5P*, *L_4P_E*, *Skills* and *driver* fill in the run bar; *replay an MCL log* follows a log picked under *Follow a robot's log* (a real robot's, say) through the program's driver control, with FBLib's MCL started where the log starts (`FBLIB_LOCALIZE=on`, `FBLIB_BRAKE=hold`). All are on the game's field and the CAD robot: *Skills* with both lift motors, the others on the match robot file, with lift motor 20 unplugged.
-- **The workspace** lists the ten routines by the selector's names. Each opens in the autonomous maker: its start where `leftGeneralStart()` or `rightGeneralStart()` puts it (read-only there, since the other routines call it too), each `moveToPoint()` call a target to drag, each `wait()` a pause; FBLib's dry run is its plan. A `turnToPoint()` or `turnToHeading()` call isn't drawn: no `// vexsim:` comment can say what it does.
+- **The workspace** lists the ten routines by the selector's names. Each opens in the autonomous maker: its start where `leftGeneralStart()` or `rightGeneralStart()` puts it (read-only there, since the other routines call it too), each `moveToPoint()` call a target to drag, each `turnToPoint()` the point it faces, each `turnToHeading()` its heading, each `wait()` a pause; FBLib's dry run is its plan.
 - **The Settings form** has FBLib's 52 and the program's three.
 - **The sweep** *1239E six-bar on FBLib: RCL + MCL vs odometry* is below; any setting can be varied.
 
@@ -97,7 +97,7 @@ Simulation, not the robot: the robot file has the numbers of one calibration ses
 - **The robot is the six-bar's CAD**, with the code's ports, IMU and sensors: assumed where neither says (where its middle wheels sit, which the CAD doesn't have; what the CAD doesn't weigh: the battery, the IMU, the sensors, the pneumatics and the wiring; the mechanisms' loads), and one calibration session for its drive. The code declares the lift's motors blue and the CAD has red; the CAD has motor 20, which the team plugs in for skills only, so the match robot file leaves it unplugged (above).
 - **The mechanisms pick nothing up**, so the field's pins and cups are fixed and driven through, and leave the field when the code says it took them.
 - **The screen draws nothing.** FBLib's selector and its preview build and run against vexsim's stand-in; the preview's dry run is over before autonomous starts, as on a field.
-- **The maker draws what it's told of.** The team's helpers say how they move with `// vexsim:` comments; there's none for a turn to a point or to a heading, nor for `drive()`'s open-loop command, so those calls are listed and not drawn until a run brings FBLib's plan.
+- **The maker draws what it's told of.** The team's helpers say how they move with `// vexsim:` comments. None can say what `drive()`'s open-loop command does, so its calls are listed and not drawn until a run brings FBLib's plan.
 
 ## Keeping it up to date
 

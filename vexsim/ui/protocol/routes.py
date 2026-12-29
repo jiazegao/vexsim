@@ -131,7 +131,9 @@ class RouteParamInfo(_Message):
 class MotionHintInfo(_Message):
     """How a function moves the robot, as the ``// vexsim:`` comment above it says."""
 
-    motion: Literal["drive", "turn_by", "arc", "point", "pose", "none"]
+    motion: Literal[
+        "drive", "turn_by", "turn_to_heading", "turn_to_point", "arc", "point", "pose", "none"
+    ]
     args: list[str | float]  # each a parameter's name, or a number
 
 

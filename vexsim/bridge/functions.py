@@ -43,6 +43,8 @@ _INCLUDE = re.compile(r'^[ \t]*#[ \t]*include[ \t]*[<"]([^>"\n]+)[>"]', re.M)
 HINTS = {
     "drive": ("inches",),  # straight along the heading (back, if negative)
     "turn_by": ("degrees",),  # in place, clockwise (LemLib's sense)
+    "turn_to_heading": ("theta",),  # in place, to a heading
+    "turn_to_point": ("x", "y"),  # in place, to face a point
     "arc": ("radius", "degrees"),  # along an arc, turning clockwise through the angle
     "point": ("x", "y"),  # as move_to_point
     "pose": ("x", "y", "theta"),  # as move_to_pose

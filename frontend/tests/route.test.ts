@@ -448,6 +448,18 @@ group("an FBLib routine's steps, as they're drawn", () => {
     expect(describe(step("move_to_point", [24, 0]))).toBe("Move to (24, 0) · async"); // LemLib's goes on at once
   });
 
+  it("plans a call's turn as its function's comment says, by what FBLib's params in it say", () => {
+    const params = ["x", "y"].map((name) => ({ name, type: "float", kind: "number", default: null, value: null, values: [] })) as RouteFunctionInfo["params"];
+    const fn = (name: string, motion: "turn_to_point" | "turn_to_heading" | "point", args: (string | number)[]): RouteFunctionInfo => ({ name, header: "h.hpp", line: 1, declaration: "", params, required: 2, hint: { motion, args }, hint_problem: null });
+    const functions = [fn("look", "turn_to_point", ["x", "y"]), fn("face", "turn_to_heading", ["x"]), fn("go", "point", ["x", "y"])];
+    const call = (name: string, x: number, y: number, written = "") => fb("call", [], { function: name, args: { x, y }, ...(written ? { code: { "args.params": written } } : {}) });
+    const steps = [call("look", 10, 0), call("look", 10, 0, "{.offset = 180.0f}"), call("go", 0, -10, "{.forwards = false, .maxSpeed = 60}"), call("face", 45, 0), call("look", 10, -10, "{.offset = AWAY}")];
+    const route: RouteData = { name: "r", library: "fblib", start: [0, 0, 0], robot: null, field: null, functions: [], steps };
+    const planned = plan(route, functions, 12);
+    expect(planned.map((p) => p.pose.map((v) => Math.round(v)))).toEqual([[0, 0, 90], [0, 0, 270], [0, -10, 0], [0, -10, 45], [0, -10, 90]]);
+    expect(planned.map((p) => p.known)).toEqual([true, true, true, true, false]); // (how far it faces away isn't a number)
+  });
+
   // The targets' geometry: where each of FBLib's steps ends, before a run brings FBLib's own
   // plan of them. A path sets off from where the step before it ends, the way the robot faces
   it("plans where each of an FBLib routine's steps ends, a path from the step before it", () => {

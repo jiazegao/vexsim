@@ -356,6 +356,50 @@ test("a route's drive model is offered before its first arc, and a drive: writte
   }
 });
 
+test("draws a turn of the team's own as its comment says, and drags the point it faces and its heading", async ({ page }) => {
+  const route = `${PROJECT}/routes/e2e_turns.yaml`; // made, then deleted, and the header its calls' functions are in
+  const header = resolve(WORKSPACE, PROJECT, "include/custom/turns.hpp");
+  writeFileSync(header, "#pragma once\n// vexsim: turn_to_point(x, y)\nvoid lookAt(float x, float y, int timeout = 800);\n// vexsim: turn_to_heading(theta)\nvoid face(float theta, int timeout = 800);\n");
+  const steps = ["  - {call: lookAt, args: {x: -48, y: 24}}   # up", "  - {call: face, args: {theta: 90}}"];
+  writeFileSync(resolve(WORKSPACE, route), ["version: 1", "name: E2E turns", "robot: ../../../robots/lemlib_example.yaml", "start: [-48, -24, 90]", "functions: [include/custom/turns.hpp]", "steps:", ...steps, ""].join("\n"));
+  try {
+    await expect(page.getByTestId(`item-${route}`)).toHaveCount(1, { timeout: 15_000 });
+    await page.getByTestId(`item-${route}`).click({ button: "right" });
+    await page.getByTestId(`edit-${route}`).click();
+    const editor = page.locator('[data-testid="route-editor"]:not([hidden])');
+    await expect(editor).toHaveAttribute("data-path", route);
+    await editor.getByTestId("auto-simulate").uncheck(); // (nothing here is run: the functions are only declared)
+    const rows = editor.locator("[data-testid^='step-'][data-planned]");
+    await expect(rows.nth(0)).toHaveAttribute("data-planned", "-48.00,-24.00,0.00"); // it faces the point, where it is
+    await expect(rows.nth(1)).toHaveAttribute("data-planned", "-48.00,-24.00,90.00");
+    const canvas = editor.getByTestId("route-canvas");
+    const readout = editor.getByTestId("route-drag-readout");
+    const drag = async (from: [number, number], to: [number, number], says: string) => {
+      await page.mouse.move(...from);
+      await page.mouse.down();
+      await page.mouse.move(...to, { steps: 6 });
+      await expect(readout).toHaveText(says);
+      await page.mouse.up();
+      await expect(readout).toBeHidden();
+    };
+    await rows.nth(0).click();
+    await drag(await onField(canvas, -48, 24), await onField(canvas, -24, -24), "step 1: (-24, -24)");
+    await expect(rows.nth(0)).toHaveAttribute("data-planned", "-48.00,-24.00,90.00");
+    // the heading's handle is past the robot's front: turned to face up the field
+    await rows.nth(1).click();
+    const [cx, cy] = await onField(canvas, -48, -24);
+    const [scale] = ((await canvas.getAttribute("data-view")) ?? "1").split(",").map(Number);
+    await drag([cx + 7.5 * scale + 18, cy], [cx, cy - 60], "step 2: θ 0°");
+    await expect(rows.nth(1)).toHaveAttribute("data-planned", "-48.00,-24.00,0.00");
+    await editor.getByTestId("save-route").click();
+    await expect(editor.getByTestId("route-notice")).toContainText("Saved");
+    expect(readFileSync(resolve(WORKSPACE, route), "utf-8")).toContain("  - {call: lookAt, args: {x: -24, y: -24}}   # up\n  - {call: face, args: {theta: 0}}\n");
+  } finally {
+    rmSync(resolve(WORKSPACE, route), { force: true });
+    rmSync(header, { force: true });
+  }
+});
+
 /** What e2e/keys/route.json says of each thing a route's file can say (a key each: `route.name`,
  * `drive.kS`, `step.move_arc` and `step.move_arc.max_volts`): the control that sets it, by its
  * accessible name, what's done to it, and what its YAML has after. In order: a step's rows

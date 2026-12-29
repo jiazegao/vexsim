@@ -403,7 +403,7 @@ export interface RouteParamInfo {
 
 /** How a function moves the robot, as the `// vexsim:` comment above it says. */
 export interface MotionHintInfo {
-  motion: "drive" | "turn_by" | "arc" | "point" | "pose" | "none";
+  motion: "drive" | "turn_by" | "turn_to_heading" | "turn_to_point" | "arc" | "point" | "pose" | "none";
   args: (string | number)[];
 }
 

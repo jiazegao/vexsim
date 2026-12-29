@@ -90,6 +90,8 @@ def test_it_is_fblibs_branch_with_no_edits_of_its_own():
     header = team["include/custom/util_funcs.hpp"].splitlines()
     for hint, declaration in (
         ("// vexsim: point(x, y)", "void moveToPoint("),
+        ("// vexsim: turn_to_point(x, y)", "void turnToPoint("),
+        ("// vexsim: turn_to_heading(theta)", "void turnToHeading("),
         ("// vexsim: pause(ms)", "void wait("),
         ("// vexsim: drive(inches)", "void moveForward("),
     ):
@@ -247,7 +249,8 @@ def test_the_maker_reads_its_routines_moves_and_pauses():
     leftGeneralStart() puts it (read-only there, as the other left routines call it too), each
     of the team's moveToPoint() calls a move to its point (its // vexsim: point(x, y) comment)
     whose numbers a drag rewrites, and each wait() a pause."""
-    from vexsim.app.cppread import read_routine
+    from vexsim.app.cppread import functions_of, read_routine
+    from vexsim.app.routeplan import _after
 
     read = read_routine(PROJECT, "L_5P")
     assert read.file == "src/auton.cpp" and read.routine.name == "left5pin"
@@ -264,6 +267,14 @@ def test_the_maker_reads_its_routines_moves_and_pauses():
     assert targets == [(47.5, 23.5), (47.5, 38), (47, 0), (47.5, -23.5)]
     pauses = [s for s in steps if s.kind == "wait"]
     assert len(pauses) == 9 and pauses[0].target == (700,)
+    # its turns are drawn too: to the heading, or to face the point, its back to it where the
+    # call says so
+    assert functions["turnToPoint"].hint.motion == "turn_to_point"
+    assert functions["turnToHeading"].hint.motion == "turn_to_heading"
+    turns = [s for s in steps if (s.function or "").startswith("turnTo")]
+    ends = [_after(step, (47.5, 38.0, 90.0), functions_of(read)) for step in turns]
+    assert [round(theta, 1) for _, _, theta in ends] == [0.0, 308.1, 10, 250, 0.0]
+    assert {(x, y) for x, y, _ in ends} == {(47.5, 38.0)}
 
 
 # --- runs ------------------------------------------------------------------------------------
