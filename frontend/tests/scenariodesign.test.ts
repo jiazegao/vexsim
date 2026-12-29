@@ -10,8 +10,11 @@ import {
   capEdits,
   cleared,
   controllerNameProblem,
+  disturbanceTypeEdits,
+  endOf,
   factoryProblem,
   gridText,
+  keyProblem,
   kindChoice,
   kindEdits,
   listed,
@@ -20,12 +23,17 @@ import {
   newController,
   newDisturbance,
   newRange,
+  nextItem,
   nextPoint,
   optionNameProblem,
   optionValue,
   place,
+  placedOf,
+  placeEdits,
   placementProblem,
+  placesOf,
   pointsOf,
+  putAt,
   removeControllerEdits,
   removeLocalizerEdits,
   removeOptionEdits,
@@ -35,6 +43,7 @@ import {
   startEdits,
   startOf,
   taskTypeEdits,
+  turnedTo,
   typedNumber,
   typedRange,
   valueText,
@@ -191,6 +200,20 @@ describe("disturbances, what each seed varies, localizers", () => {
     expect(() => newDisturbance("tracking_wheel_liftoff", { ...CHOICES, robot: { ...CHOICES.robot!, rotation_ports: [] } })).toThrow("no rotation sensor");
   });
 
+  it("makes a disturbance another type in place, keeping what both have", () => {
+    const at = (key: string) => `disturbances[2].${key}`;
+    const set = (key: string, value: unknown) => ({ location: at(key), op: "set", value });
+    const push = { type: "push", at_s: 1.2, duration_s: 0.4, force_n: [0, 25] };
+    // when, and how long; its force goes, and the sensor's port comes from the robot
+    expect(disturbanceTypeEdits(2, push, "tracking_wheel_liftoff", CHOICES)).toEqual([set("type", "tracking_wheel_liftoff"), { location: at("force_n"), op: "remove" }, set("port", 11)]);
+    expect(disturbanceTypeEdits(2, push, "imu_bias_step", null)).toEqual([set("type", "imu_bias_step"), { location: at("duration_s"), op: "remove" }, { location: at("force_n"), op: "remove" }, set("deg_per_s", 0.5)]);
+    // a port is one type's sensor or the other's: it isn't kept
+    expect(disturbanceTypeEdits(2, { type: "imu_bias_step", at_s: 3, deg_per_s: 1, port: 10 }, "tracking_wheel_liftoff", CHOICES)).toEqual([set("type", "tracking_wheel_liftoff"), { location: at("deg_per_s"), op: "remove" }, set("duration_s", 0.2), set("port", 11)]);
+    expect(disturbanceTypeEdits(2, { type: "tracking_wheel_liftoff", at_s: 3, duration_s: 1, port: 11 }, "imu_bias_step", CHOICES)).toEqual([set("type", "imu_bias_step"), { location: at("duration_s"), op: "remove" }, { location: at("port"), op: "remove" }, set("deg_per_s", 0.5)]);
+    expect(disturbanceTypeEdits(2, push, "push", CHOICES)).toEqual([]);
+    expect(() => disturbanceTypeEdits(2, push, "tracking_wheel_liftoff", { ...CHOICES, robot: null })).toThrow("doesn't load");
+  });
+
   it("varies a parameter around the model's own value, and stops", () => {
     expect(newRange(0.2)).toEqual([0.18, 0.22]);
     expect(newRange(-4)).toEqual([-4.4, -3.6]);
@@ -326,5 +349,48 @@ describe("the 15 s check, the voltage cap and the seeds", () => {
     expect(placementProblem(offsets, "field_xy_in", 0)).toBeNull();
     expect(placementProblem(offsets, "piece_offset_in", 2)).toBeNull();
     expect(placementProblem({ randomize: { field_xy_in: 0.5 } }, "element_offset_in", 1)).toBe("Places vary by Spread as it is: clear that first, to give an offset.");
+  });
+});
+
+describe("a scenario on its field", () => {
+  it("moves the start and what its task has, and writes the numbers that changed", () => {
+    const at = placesOf(POSE);
+    expect(at).toEqual({ start: { x: 0, y: 0, heading: 0 }, target: [30, 30], heading: 90, distance: null, waypoints: [] });
+    expect(placedOf(at)).toEqual(["start", "target"]);
+    expect(endOf(at)).toEqual({ x: 30, y: 30, heading: 90 });
+    expect(placeEdits(at, putAt(at, "target", 24.5, 30, 0.5))).toEqual([{ location: "task.x", op: "set", value: 24.5 }]);
+    expect(placeEdits(at, turnedTo(at, "target", -45))).toEqual([{ location: "task.heading", op: "set", value: -45 }]);
+    expect(placeEdits(at, turnedTo(putAt(at, "start", 0, -48, 0.5), "start", 180))).toEqual([{ location: "start.y", op: "set", value: -48 }, { location: "start.heading", op: "set", value: 180 }]);
+    expect(placeEdits(at, at)).toEqual([]);
+  });
+
+  it("moves a path's points, and has nowhere to end but its last", () => {
+    const at = placesOf(S_CURVE);
+    expect(placedOf(at)).toEqual(["start", 0, 1, 2, 3]);
+    expect(endOf(at)).toBeNull();
+    expect(placeEdits(at, putAt(at, 2, 12, 9, 0.5))).toEqual([{ location: "task.waypoints[2][0]", op: "set", value: 12 }, { location: "task.waypoints[2][1]", op: "set", value: 9 }]);
+    expect(turnedTo(at, 2, 90)).toBe(at);
+  });
+
+  it("drives along its line, and turns where it stands", () => {
+    const drive = placesOf({ start: { x: 10, y: 0, heading: 90 }, task: { type: "drive", distance_in: 24 } });
+    expect(endOf(drive)!.y).toBeCloseTo(24);
+    // as far along the line as the point is, whichever side of it that's on; or back
+    expect(placeEdits(drive, putAt(drive, "target", 30, 36.2, 0.5))).toEqual([{ location: "task.distance_in", op: "set", value: 36 }]);
+    expect(putAt(drive, "target", 10, -12, 0.5).distance).toBe(-12);
+    const turn = placesOf({ start: { x: 10, y: 0 }, task: { type: "turn_to_heading", heading: 45, x: 3 } }); // (x isn't a turn's)
+    expect(turn).toMatchObject({ target: null, heading: 45 });
+    expect(endOf(turn)).toEqual({ x: 10, y: 0, heading: 45 });
+    expect(putAt(turn, "target", 20, 20, 0.5)).toBe(turn);
+    expect(placedOf(placesOf({ task: "drive 24 in" }))).toEqual(["start"]); // (a task that doesn't read)
+  });
+
+  it("names an option's parts by a key of their own, and adds an item like the last", () => {
+    expect(keyProblem("kP", ["kD"])).toBeNull();
+    expect(keyProblem("kD", ["kD"])).toBe("There's a kD already.");
+    expect(keyProblem('a["b"]', [])).toContain("no brackets or quotes");
+    expect(nextItem([1, 2.5])).toBe(2.5);
+    expect(nextItem([[0, 0], [24, 12]])).toEqual([24, 12]);
+    expect(nextItem([])).toBe(0);
   });
 });

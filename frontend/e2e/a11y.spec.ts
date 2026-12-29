@@ -3,7 +3,7 @@ import { createRequire } from "node:module";
 import type { Page } from "@playwright/test";
 import { expect, test } from "@playwright/test";
 import { NEW_URL, TOKEN } from "../playwright.config";
-import { makeHardwareSession, makeOldFblibRoute, makeTeam, removeFolder, stopJobs, type Team } from "./fixtures";
+import { makeHardwareSession, makeOldFblibRoute, makeTeam, removeFolder, stopJobs, type Team, writeWorkspaceFile } from "./fixtures";
 import { dropResults, keepResult, troubledResult } from "./sweepresult";
 
 // Phase 15.5: an accessibility audit of every page (axe-core), in the light theme and the dark
@@ -243,11 +243,13 @@ test.describe("the hardware tests", () => {
 test.describe("the editors", () => {
   // a small team's project on LemLib with a route (e2e/fixtures.ts), for the maker
   const FOLDER = "a11y-team-e2e";
+  const GAINS = `${FOLDER}/gains.yaml`;
   let team: Team;
   let old: { route: string };
   test.beforeAll(() => {
     team = makeTeam(FOLDER);
     old = makeOldFblibRoute(`${FOLDER}/pros_projects/old`);
+    writeWorkspaceFile(GAINS, "version: 1\nname: Gains\nrobot: ../examples/robots/full_omni_6m.yaml\ntask: {type: drive, distance_in: 48}\ncontrollers:\n  - {name: mine, kind: \"algos.py:make\", options: {speeds: [60, 40], gains: {kP: 10, limits: [-10, 10]}}}\n");
   });
   test.afterAll(async ({ playwright }) => {
     await stopJobs(playwright); // (the route's run, building its project)
@@ -288,7 +290,14 @@ test.describe("the editors", () => {
     await scenario.getByTestId("view-design").click();
     await expect(scenario.getByTestId("scenario-panel")).toBeVisible();
     await page.waitForTimeout(300);
+    await expect(scenario.getByTestId("scenario-diagram")).toBeVisible();
+    await scenario.getByTestId("pick-waypoint-1").click();
     await audit(page, "a scenario's Design view");
+    await edit(page, GAINS);
+    const gains = page.getByLabel(`Editing ${GAINS}`);
+    await gains.getByTestId("view-design").click();
+    await gains.getByTestId("controller-0-option-gains-limits-0-value").scrollIntoViewIfNeeded();
+    await audit(page, "a controller's options, a list and a mapping, in a scenario's Design view");
     await edit(page, team.route);
     await expect(page.getByTestId("route-state")).toBeVisible();
     await page.getByTestId("step-2").click();

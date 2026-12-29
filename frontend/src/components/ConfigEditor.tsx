@@ -561,6 +561,8 @@ export function ConfigEditor(props: {
               workspace={props.workspace ?? null}
               onEdits={(edits, done) => edit(edits, true, done)}
               onProblem={(message) => setNotice({ bad: true, text: message })}
+              onUndo={() => editor.current?.undo()}
+              onRedo={() => editor.current?.redo()}
             />
           ) : (
             <div className="design-panel">

@@ -46,7 +46,7 @@ export const GROUPS: { title: string; keys: [string, string][] }[] = [
     ],
   },
   {
-    title: "Robot and field editors",
+    title: "Robot, field and scenario editors",
     keys: [
       ["Drag a part", "move it (to 1/8 in on a robot, 1/2 in on a field)"],
       ["Drag its handle", "turn it, to 15°"],
