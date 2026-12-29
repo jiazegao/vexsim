@@ -207,6 +207,16 @@ static void device_scenarios() {
 		right_drive.move_velocity(100);
 		pros::delay(1000);
 		printf("reported %.1f rpm\n", m.get_actual_velocity());
+	} else if (is("untold")) {
+		// Motors on mechanisms of the test's robot, their cartridges never said: port 9's is
+		// blue, 17's red, 18's green. Driven by voltage they need none; then they're read.
+		for (int port : {9, 17, 18}) pros::Motor(port).move_voltage(6000);
+		pros::delay(100);
+		printf("driven\n");
+		for (int k = 0; k < 2; k++) {
+			for (int port : {9, 17, 18}) printf("port %d: %.0f rpm\n", port, pros::Motor(port).get_actual_velocity());
+			pros::delay(20);
+		}
 	} else if (is("small_motor")) {
 		// The test's robot has a 5.5W motor on port 9, on a mechanism of its own: its type, its
 		// gearing (green, whatever the code declares), and its drive (8 V: 12 V gives the same)
