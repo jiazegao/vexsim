@@ -303,6 +303,22 @@ test.describe("the editors", () => {
     await page.getByTestId("step-2").click();
     await page.waitForTimeout(500);
     await audit(page, "the autonomous maker");
+    // tried over two seeds (answered here: a build would take a while), one of which went wrong
+    await page.route("**/api/jobs", async (route) => {
+      if (route.request().method() !== "POST" || route.request().postDataJSON().kind !== "route_seeds") return route.fallback();
+      const steps = (result: string, end: string) => [{ number: 1, name: "move_to_point", label: "move_to_point (36, 0)", started_s: 0, ended_s: 1.2, result, end, missed: false, pose: [35, 0, 90], error_in: 1 }];
+      const spread = { n: 2, mean: 1, p95: 1, min: 1, max: 1 };
+      const result = {
+        seeds: [{ seed: 0, error: null, finished: true, ended_s: 1.2, steps: steps("done", "settled") }, { seed: 1, error: null, finished: true, ended_s: 1.2, steps: steps("timeout", "gave up") }],
+        steps: [{ number: 1, label: "move_to_point (36, 0)", results: { done: 1, timeout: 1 }, error_in: spread, ended_s: spread }],
+        ended_s: spread, period_s: 15,
+      };
+      await route.fulfill({ json: { id: "tried", kind: "route_seeds", title: "", params: {}, state: "succeeded", log: [], log_size: 0, progress: [2, 2], items: [], items_size: 0, result, error: null, created: 0, started: 0, finished: 0 } });
+    });
+    await page.getByTestId("route-seeds").locator("summary").click();
+    await page.getByTestId("seeds-try").click();
+    await expect(page.getByTestId("seeds-seed-1")).toContainText("step 1: timeout");
+    await audit(page, "the autonomous maker, a route over several seeds");
     // a route from before FBLib's routines were C++, and what converting it writes
     await edit(page, old.route);
     await page.getByTestId("convert").click();

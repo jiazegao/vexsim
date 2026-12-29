@@ -43,6 +43,7 @@ JOB_KINDS: dict[str, str] = {
     "calibrate": "vexsim.app.calibrate:calibrate",
     "sweep": "vexsim.app.sweeps:run_sweep",
     "route": "vexsim.app.routes:route_job",
+    "route_seeds": "vexsim.app.sweeps:try_seeds",
     "settings": "vexsim.app.settings:settings_job",
     "calibration_program": "vexsim.app.calsession:program_job",
     "calibration_plan": "vexsim.app.calsession:plan_job",

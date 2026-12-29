@@ -3751,6 +3751,19 @@ ol.steps {
   margin-top: 6px;
 }
 
+/* the same over several seeds: how the steps went, then each seed */
+.route-seeds .route-sim-bar {
+  margin-top: 6px;
+}
+
+.route-seeds table + table {
+  margin-top: 10px;
+}
+
+.route-seeds td.num {
+  white-space: nowrap;
+}
+
 .route-run-actions {
   display: flex;
   gap: 6px;

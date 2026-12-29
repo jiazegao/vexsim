@@ -55,9 +55,12 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from vexsim.config.issues import ConfigIssue
+
+if TYPE_CHECKING:
+    from vexsim.app.runspec import RunSpec
 
 VERSION = 1
 FOLDER = "routes"  # a project's routes are in <project>/routes/*.yaml
@@ -1209,7 +1212,23 @@ def run_route(
     ``plan``.)
     ``path`` is relative to ``root``; ``text``: the route as the editor has it, not saved
     yet."""
-    from vexsim.app.runspec import RunSpec, check, route_defaults
+    from vexsim.app.runspec import check
+
+    spec, texts = route_spec(path, root, seed=seed, noise=noise, text=text)
+    return _run_prepared(check(spec, root, **texts), log, max_seconds)
+
+
+def route_spec(
+    path: str | os.PathLike[str],
+    root: str | os.PathLike[str] | None = None,
+    *,
+    seed: int = 0,
+    noise: str | None = None,
+    text: str | None = None,
+) -> tuple[RunSpec, dict[str, str | None]]:
+    """The run ``run_route`` makes of a route, and the texts it's checked with
+    (``runspec.check``'s, by name)."""
+    from vexsim.app.runspec import RunSpec, route_defaults
 
     given = route_defaults(str(path), root, text)
     spec = RunSpec(
@@ -1217,8 +1236,7 @@ def run_route(
         field=given.get("field"), start=given.get("start", (0.0, 0.0, 0.0)), seed=seed,
         noise=noise,
     )  # fmt: skip
-    prepared = check(spec, root, route_text=text)
-    return _run_prepared(prepared, log, max_seconds)
+    return spec, {"route_text": text}
 
 
 def run_routine(
@@ -1243,7 +1261,34 @@ def run_routine(
     (``file``, relative to the project), as the editor has it. Raises RunError where the
     project's FBLib can't run a routine by its name (one from before it could, whose
     routines a run picks from its auton.hpp and runs through the switch, with no steps)."""
-    from vexsim.app.runspec import RunError, RunSpec, check
+    from vexsim.app.runspec import RunError, check
+
+    spec, texts = routine_spec(
+        project, routine, root, robot=robot, field=field, start=start, seed=seed, noise=noise,
+        text=text, file=file,
+    )  # fmt: skip
+    prepared = check(spec, root, **texts)
+    if prepared.steps is None:  # (a routine of its auton.hpp, which the switch runs)
+        raise RunError(f"{routine} has no steps vexsim can run by its name")
+    return _run_prepared(prepared, log, max_seconds)
+
+
+def routine_spec(
+    project: str | os.PathLike[str],
+    routine: str,
+    root: str | os.PathLike[str] | None = None,
+    *,
+    robot: str | None = None,
+    field: str | None = None,
+    start: tuple[float, float, float] | None = None,
+    seed: int = 0,
+    noise: str | None = None,
+    text: str | None = None,
+    file: str | None = None,
+) -> tuple[RunSpec, dict[str, str | None]]:
+    """The run ``run_routine`` makes of a routine, and the texts it's checked with
+    (``runspec.check``'s, by name)."""
+    from vexsim.app.runspec import RunError, RunSpec
     from vexsim.bridge.runner import library_missing
 
     missing = library_missing(Path(root or ".") / project, "fblib")
@@ -1260,10 +1305,7 @@ def run_routine(
         robot=robot, program=str(project), routine=routine, field=field or given.get("field"),
         start=start or given.get("start") or (0.0, 0.0, 0.0), seed=seed, noise=noise,
     )  # fmt: skip
-    prepared = check(spec, root, routine_text=text, routine_file=file)
-    if prepared.steps is None:  # (a routine of its auton.hpp, which the switch runs)
-        raise RunError(f"{routine} has no steps vexsim can run by its name")
-    return _run_prepared(prepared, log, max_seconds)
+    return spec, {"routine_text": text, "routine_file": file}
 
 
 def routine_defaults(
@@ -1594,6 +1636,20 @@ def run_json(result: dict) -> str:
     """A route's run (``run_route``'s) as ``vexsim route run --json`` prints it: Python's JSON
     of it (15.0, not 15), which the maker copies or saves as it is."""
     return json.dumps(result, indent=2) + "\n"
+
+
+def job_spec(params: dict) -> tuple[RunSpec, dict[str, str | None]]:
+    """The run a ``route_seeds`` job's params ask for (each seed's, but for its seed), and the
+    texts it's checked with: a route's, or an FBLib routine's."""
+    root, noise, text = params.get("root"), params.get("noise"), params.get("text")
+    if params.get("routine") is None:
+        return route_spec(params["route"], root, noise=noise, text=text)
+    start = params.get("start")
+    return routine_spec(
+        params["project"], params["routine"], root, robot=params.get("robot"),
+        field=params.get("field"), start=tuple(start) if start else None, noise=noise,
+        text=text, file=params.get("file"),
+    )  # fmt: skip
 
 
 def route_job(params: dict, report) -> dict:

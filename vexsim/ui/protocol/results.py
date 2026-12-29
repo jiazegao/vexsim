@@ -762,6 +762,27 @@ class StepSummary(_Message):
     exit_yaw_deg_s: Spread | None
 
 
+class RouteSeed(_Message):
+    """How a route went with one seed (``RouteSeeds``)."""
+
+    seed: int
+    error: str | None  # why it couldn't run, or stopped
+    finished: bool  # every step ended
+    ended_s: float | None  # when the last step that ended did, into the autonomous period
+    steps: list[MotionRow]
+
+
+class RouteSeeds(_Message):
+    """A route tried over several seeds (``vexsim.app.sweeps.try_seeds``): how each went, what
+    its steps came to over them, and when the seeds that finished ended, against the autonomous
+    period."""
+
+    seeds: list[RouteSeed]
+    steps: list[StepSummary]
+    ended_s: Spread | None
+    period_s: float
+
+
 class SweepSummary(_Message):
     """A run and variation of a sweep, over its seeds (``vexsim.app.sweeps.summarize``)."""
 

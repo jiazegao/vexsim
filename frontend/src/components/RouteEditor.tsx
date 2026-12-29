@@ -9,7 +9,7 @@ import { saveFile } from "../host";
 import { isActive, useJob } from "../jobs";
 import type { ConvertedRoute, FblibApiInfo, NotRouteFunctionInfo, RenamedInSweep, RenamedRun, RouteCheck, RouteDriveInfo, RouteEdit, RouteFile, RouteFunctionInfo, RouteParamInfo, RouteRun, RoutesExport, RouteStepData, RunConfiguration, Sweep, TextSpan, WorkspaceInfo } from "../protocol";
 import type { Dragged, DrawnStep, LemPose, Library, Motion, Planned, Point, StepValue } from "../route";
-import { ahead, bearing, copiedSteps, copySteps, describe, dropEdit, enoughMs, infoOf, isOwn, LIBRARY_TITLE, motionInfo, newStep, optionDefault, plan, planAdvice, pointsOf, posesOf, relativePath, settles, stepValue, tracker, travelHeading, withDrag } from "../route";
+import { ahead, bearing, copiedSteps, copySteps, describe, dropEdit, enoughMs, infoOf, isOwn, LIBRARY_TITLE, motionInfo, newStep, optionDefault, PAUSES, plan, planAdvice, pointsOf, posesOf, relativePath, settles, stepValue, tracker, travelHeading, withDrag } from "../route";
 import { callDropEdits, callTargets, drawnAs, drawnRoute, motionOf, motionsOf, motionTitle, newRoutineStep, pathAdvice, projectOfFile, routineDropEdit, routineKey, routineStepOptions, routineStepValue, splitKey, withCallDrag } from "../routine";
 import { GAVE_UP, lastWord, planText, runFileName, runJson, runRows, runSummary } from "../routerun";
 import type { Noise, RoutineNames } from "../runform";
@@ -20,6 +20,7 @@ import { stepOptions } from "../stepsearch";
 import { ConvertDialog } from "./ConvertDialog";
 import { ExportDialog, exportedText } from "./ExportDialog";
 import { marksOf, RouteField } from "./RouteField";
+import { RouteSeeds } from "./RouteSeeds";
 import { Snippet } from "./Snippet";
 import { StepPicker } from "./StepPicker";
 import type { YamlEditorHandle } from "./YamlEditor";
@@ -290,12 +291,19 @@ export function RouteEditor(props: {
   const runnable = current && !!result?.route && errors === 0 && props.active;
   const { start: startJob, cancel: cancelJob } = job;
   const { autoSimulate } = props;
-  const wantOf = (nth: number) => JSON.stringify([text, seed, noise, nth, ...(isRoutine ? [routineName, runRobot, runField, runStart] : [])]);
+  const placedBy = isRoutine ? [routineName, runRobot, runField, runStart] : [];
+  const wantOf = (nth: number, withSeed = seed) => JSON.stringify([text, withSeed, noise, nth, ...placedBy]);
   const want = wantOf(round); // the run of the route as it is
   const simulate = () => {
     setRound(round + 1);
     setAsked(wantOf(round + 1));
   };
+  /** The run with another seed, shown (it's asked for, where none starts by itself). */
+  const showSeed = (other: number) => {
+    setSeed(other);
+    if (!autoSimulate) setAsked(wantOf(round, other));
+  };
+  const runAs = isRoutine ? { routine: routineName, robot: runRobot || null, field: runField || null, start: runStart } : {};
   const ranText = useRef<string | null>(null); // the text of the last run started
   useEffect(() => {
     if (!autoSimulate && asked !== want) {
@@ -1095,6 +1103,17 @@ export function RouteEditor(props: {
           waiting={running ? "Simulating…" : "It shows here once the route has been simulated."}
           onCopy={() => simulated && copyRun(simulated)}
           onSave={() => simulated && saveRun(simulated)}
+        />
+      )}
+      {route && (
+        <RouteSeeds
+          wanted={JSON.stringify([text, noise, ...placedBy])}
+          request={(seeds) => ({ kind: "route_seeds", route: filePath, text, seeds, noise: noise || null, ...runAs })}
+          runnable={runnable}
+          active={props.active}
+          ends={planned.map((p, i) => (p.known && !(PAUSES as readonly string[]).includes(steps[i]?.kind) ? p.pose : null))}
+          seed={seed}
+          onSeed={showSeed}
         />
       )}
       {exporting && shown?.project && (

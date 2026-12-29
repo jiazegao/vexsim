@@ -72,6 +72,14 @@ test("opens a routine of FBLib's template from the workspace: each statement a s
   const sim = editor.getByTestId("route-sim");
   await expect(sim).toContainText("Simulated: done", { timeout: BUILD });
   await expect(sim).toContainText("FBLib's own plan (dotted)");
+  // and over a few seeds, by its name too: each of its steps, in FBLib's words
+  const seeds = editor.getByTestId("route-seeds");
+  await seeds.locator("summary").click();
+  await seeds.getByTestId("seeds-count").fill("2");
+  await seeds.getByTestId("seeds-try").click();
+  await expect(seeds.getByTestId("seeds-summary")).toContainText(/^2 seeds: .*into the 15 s autonomous period on average/, { timeout: 180_000 });
+  await expect(seeds.getByTestId("seeds-steps").locator("tbody tr")).toHaveCount(33);
+  await expect(seeds.getByTestId("seeds-each").locator("tbody tr")).toHaveCount(2);
   // its C++ view is the file; nothing was written
   await editor.getByTestId("view-yaml").click();
   await expect(editor.getByTestId("cpp-editor")).toContainText('#include "robot/autons.hpp"');

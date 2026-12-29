@@ -73,6 +73,7 @@ HEADER = """\
 PLACEMENT_STREAM = 1239  # the random stream of placement errors (1239E's evaluation script's)
 TRACE_STEP_MS = 100  # the error over time, every this often
 MAX_TRIALS = 5000
+TRY_SECONDS = 120.0  # how long a seed of the maker's has, as its one simulated run
 NO_OUTCOME: dict[str, Any] = {"steps": [], "autonomous": None}
 
 
@@ -434,11 +435,18 @@ def outcome(sim, prepared) -> dict[str, Any]:
 
 
 def run_trial(
-    index: int, spec_data: dict, root: str, executable: str | None, max_seconds: float, cpu=None
+    index: int,
+    spec_data: dict,
+    root: str,
+    executable: str | None,
+    max_seconds: float,
+    cpu=None,
+    texts: Mapping[str, str | None] | None = None,
 ) -> dict:
     """One trial (in a pool's worker): run the spec headless until its program finishes
-    (and a motion it left going ends) or ``max_seconds`` pass, and measure it. Never raises:
-    a failure is the row's error."""
+    (and a motion it left going ends) or ``max_seconds`` pass, and measure it. ``texts``: the
+    route's or the routine's file as the maker has it, not saved (``runspec.check``'s, by name).
+    Never raises: a failure is the row's error."""
     from vexsim.app.runspec import check, program_factory, simulation_factory
     from vexsim.runtime.motions import run_to_the_end
 
@@ -446,18 +454,20 @@ def run_trial(
     spec = RunSpec.model_validate(spec_data)
     environment = dict(os.environ)
     try:
-        prepared = check(spec, root)
+        prepared = check(spec, root, **(texts or {}))
         make_program, mode = program_factory(prepared, executable, cpu=cpu)
         sim = simulation_factory(prepared, make_program, mode, echo=None, drawings=False)()
         try:
             finished = run_to_the_end(sim, max_seconds)
             stats = measure(sim.recorder.rows)
-            if finished and sim.mode == "autonomous":
+            if finished and sim.mode == "autonomous" and texts is None:  # (the maker's: not asked)
                 sim.motions.observe_awp(max_seconds)
         finally:
             sim.close()
+        # (why the maker's route didn't run, where the program ran all the same)
+        record = getattr(sim.program, "route_record", None) if texts is not None else None
         result = {
-            "finished": finished, "error": None, **stats,
+            "finished": finished, "error": record.error if record is not None else None, **stats,
             **outcome(sim, prepared),
             **({"cpu": sim.program.cpu_report} if getattr(sim.program, "cpu_report", None) else {}),
         }  # fmt: skip
@@ -651,6 +661,52 @@ def run_sweep(params: dict, report: Report) -> dict:
         raise
     results.prune(store)
     return {"id": about["id"]}
+
+
+def try_seeds(params: dict, report: Report) -> dict:
+    """A ``route_seeds`` job: a route or an FBLib routine as the maker has it (``routes.job_spec``'s
+    params), run once for each of ``seeds`` seeds from 0, side by side as a sweep's trials are.
+    Its result (a ``RouteSeeds``) says how each seed went, step by step, and what the steps and
+    the whole came to over them; nothing's kept in the workspace."""
+    from vexsim.app.routes import job_spec
+    from vexsim.app.runspec import RunError, build, check
+    from vexsim.workers import WorkerDied, default_workers, run_jobs
+
+    spec, texts = job_spec(params)
+    prepared = check(spec, params["root"], **texts)
+    if prepared.steps is None:
+        raise RunError("the run has no steps: a route, or an FBLib routine read from its C++")
+    executable = str(build(prepared, log=report))
+    seeds = range(params["seeds"])
+    workers = min(params.get("workers") or default_workers(), len(seeds))
+    report(f"Running {_count(len(seeds), 'seed')} on {_count(workers, 'worker')}")
+    report.progress(0, len(seeds))
+    rows: list[dict | None] = [None] * len(seeds)
+
+    def done(index: int, outcome: dict | WorkerDied) -> None:
+        if isinstance(outcome, WorkerDied):
+            outcome = _failed(str(outcome))
+        steps = outcome["steps"]
+        ended = [step["ended_s"] for step in steps]
+        finished = outcome["finished"] and bool(steps) and None not in ended
+        rows[index] = {
+            "seed": seeds[index], "error": outcome["error"], "finished": finished,
+            "ended_s": max((s for s in ended if s is not None), default=None), "steps": steps,
+        }  # fmt: skip
+        report.progress(sum(row is not None for row in rows), len(seeds))
+
+    jobs = [
+        (seed, spec.model_copy(update={"seed": seed}).model_dump(), params["root"], executable,
+         TRY_SECONDS, None, texts)
+        for seed in seeds
+    ]  # fmt: skip
+    run_jobs(_run_trial, jobs, workers, done)
+    return {
+        "seeds": rows,
+        "steps": summarize_steps([row["steps"] for row in rows]),
+        "ended_s": _spread(row["ended_s"] for row in rows if row["finished"]),
+        "period_s": AUTONOMOUS_S,
+    }
 
 
 CSV_COLUMNS = [
