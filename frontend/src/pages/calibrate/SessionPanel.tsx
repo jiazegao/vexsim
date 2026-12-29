@@ -780,7 +780,9 @@ function RunsTable(props: {
           <th>Log</th>
           <th>What it measured</th>
           <th title="Whether the fit uses it">Use</th>
-          <th />
+          <th>
+            <span className="visually-hidden">What to do with it</span>
+          </th>
         </tr>
       </thead>
       <tbody>
@@ -956,7 +958,9 @@ function ReportView(props: {
                   <th className="num">Before</th>
                   <th className="num">After</th>
                   <th className="num">Known to</th>
-                  <th />
+                  <th>
+                    <span className="visually-hidden">Whether it's written, and what it rests on</span>
+                  </th>
                 </tr>
               </thead>
               <tbody>

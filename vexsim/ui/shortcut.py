@@ -65,7 +65,7 @@ class Shortcut:
 
     @property
     def name(self) -> str:
-        return f"vexsim ({self.folder.name or self.folder})"  # a drive's root has no name
+        return f"vexsim ({self.folder.name or _root(self.folder)})"
 
     def names(self) -> Iterator[str]:
         """What it can be called where the name before is another folder's: its own name, then
@@ -73,9 +73,8 @@ class Shortcut:
         yield self.name
         text = self.folder.name
         for parent in self.folder.parents:
-            word = parent.name or re.sub(r"[\\/:]+", " ", parent.drive).strip()  # (a drive's: D)
-            if word:
-                text = f"{text} in {word}"
+            if parent.name or parent.drive:
+                text = f"{text} in {parent.name or _root(parent)}"
                 yield f"vexsim ({text})"
         yield self.slug
 
@@ -90,6 +89,12 @@ class Shortcut:
     def command(self) -> list[str]:
         """What it runs: ``python -m vexsim ui FOLDER --window``."""
         return [python(), "-m", "vexsim", "ui", str(self.folder), "--window"]
+
+
+def _root(folder: Path) -> str:
+    """What a drive's root, which has no name, is called: a file's name can't have its colon or
+    its slashes (``D:\\`` is ``D``)."""
+    return re.sub(r"[\\/:]+", " ", folder.drive).strip() or "root folder"
 
 
 def python() -> str:

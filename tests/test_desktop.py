@@ -342,6 +342,9 @@ def test_a_shortcuts_names_go_on_until_one_is_its_own():
         "vexsim (robot)", "vexsim (robot in 2027)", "vexsim (robot in 2027 in teams)", one.slug,
     ]  # fmt: skip
     # a drive's root is said by its letter: no name has a character a file's can't
+    # a drive's own: its colon and slashes can't be in a file's name
+    assert shortcut.Shortcut(PureWindowsPath("D:/")).name == "vexsim (D)"
+    assert shortcut.Shortcut(PureWindowsPath("//nas/robots/")).name == "vexsim (nas robots)"
     drive = list(shortcut.Shortcut(PureWindowsPath("D:/robot")).names())
     assert drive[:2] == ["vexsim (robot)", "vexsim (robot in D)"]
 

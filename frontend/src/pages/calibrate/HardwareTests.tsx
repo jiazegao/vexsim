@@ -349,7 +349,9 @@ function SurveyForm(props: {
                   <th title="The robot's middle, from the field's center">y (in)</th>
                   <th title="Which way it faced: degrees counterclockwise from +x">Heading (°)</th>
                   <th title="The fit doesn't use the place: it's checked against it">Hold out</th>
-                  <th />
+                  <th>
+                    <span className="visually-hidden">What to do with it</span>
+                  </th>
                 </tr>
               </thead>
               <tbody>
@@ -462,8 +464,7 @@ function Found(props: { report: HardwareReport; session: string; onApply: (confi
           <thead>
             <tr>
               <th>Test</th>
-              <th>What it found</th>
-              <th />
+              <th colSpan={2}>What it found</th>
               <th>The config has</th>
               <th>Apply writes it</th>
             </tr>
