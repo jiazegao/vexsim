@@ -3752,7 +3752,8 @@ ol.steps {
 /* the simulated run's line, with whether it runs by itself, its seed, its noise and "Simulate
    again". Unless there's room for all of it beside them, the line has a row of its own: it gets
    longer and shorter with each run, and the field above would change size with it. */
-.route-sim-bar {
+.route-sim-bar,
+.route-seeds-bar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -3763,14 +3764,16 @@ ol.steps {
   flex: 1 1 640px;
 }
 
-.route-sim-bar label {
+.route-sim-bar label,
+.route-seeds-bar label {
   display: inline-flex;
   align-items: center;
   gap: 4px;
   color: var(--text-secondary);
 }
 
-.route-sim-bar input.num {
+.route-sim-bar input.num,
+.route-seeds-bar input.num {
   width: 5em;
 }
 
@@ -3799,7 +3802,7 @@ ol.steps {
 }
 
 /* the same over several seeds: how the steps went, then each seed */
-.route-seeds .route-sim-bar {
+.route-seeds-bar {
   margin-top: 6px;
 }
 

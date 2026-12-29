@@ -75,7 +75,7 @@ export function RouteSeeds(props: {
   return (
     <details className="route-run route-seeds" open={open} onToggle={(e) => setOpen(e.currentTarget.open)} data-testid="route-seeds">
       <summary className="small">The same over several seeds</summary>
-      <div className="route-sim-bar">
+      <div className="route-seeds-bar">
         <label className="small" title={`How many: seeds 0, 1, 2 and so on, each with sensor noise of its own (1 to ${MAX_SEEDS})`}>
           Seeds
           <input className="num" inputMode="numeric" value={typed} onChange={(e) => setTyped(e.target.value)} aria-label="How many seeds to try" aria-invalid={count === null} data-testid="seeds-count" />
