@@ -10,7 +10,7 @@ import { isActive, useJob } from "../jobs";
 import type { ConvertedRoute, FblibApiInfo, NotRouteFunctionInfo, RenamedInSweep, RenamedRun, RouteCheck, RouteDriveInfo, RouteEdit, RouteFile, RouteFunctionInfo, RouteParamInfo, RouteRun, RoutesExport, RouteStepData, RunConfiguration, Sweep, TextSpan, WorkspaceInfo } from "../protocol";
 import type { Dragged, DrawnStep, LemPose, Library, Motion, Planned, Point, StepValue } from "../route";
 import { ahead, bearing, copiedSteps, copySteps, describe, dropEdit, enoughMs, infoOf, isOwn, LIBRARY_TITLE, motionInfo, newStep, optionDefault, plan, planAdvice, pointsOf, posesOf, relativePath, settles, stepValue, tracker, withDrag, wrap360 } from "../route";
-import { callDropEdits, callTargets, drawnAs, drawnRoute, motionOf, motionsOf, motionTitle, newRoutineStep, pathAdvice, projectOfFile, routineDropEdit, routineKey, routineStepOptions, routineStepValue, splitKey, withCallDrag } from "../routine";
+import { callDropEdits, callHandles, drawnAs, drawnRoute, motionOf, motionsOf, motionTitle, newRoutineStep, pathAdvice, projectOfFile, routineDropEdit, routineKey, routineStepOptions, routineStepValue, splitKey, withCallDrag } from "../routine";
 import { GAVE_UP, lastWord, planText, runFileName, runJson, runRows, runSummary } from "../routerun";
 import type { Noise, RoutineNames } from "../runform";
 import { NOISE, oldNamesText, runsToRename, sweepsToRename } from "../runform";
@@ -334,9 +334,9 @@ export function RouteEditor(props: {
   // a routine's steps are drawn as the FBLib motions of their shapes (routine.ts)
   const fblib = shown?.api ?? null;
   const base = useMemo(() => (route && isRoutine ? drawnRoute(route, fblib) : route), [route, isRoutine, fblib]);
-  // (a drag of a call's point, where its function's comment says where it goes, moves its arguments)
+  // (a drag of a call's point or heading, where its function's comment says which that is, changes its arguments)
   const drawn = useMemo(() => (base ? (withCallDrag(base, functions, dragged) ?? withDrag(base, dragged)) : null), [base, dragged, functions]);
-  const pointsOfCalls = useMemo(() => (drawn ? callTargets(drawn.steps, functions) : []), [drawn, functions]);
+  const calls = useMemo(() => (drawn ? callHandles(drawn.steps, functions) : []), [drawn, functions]);
   const track = shown?.track ?? 12;
   const drive = shown?.drive ?? null;
   const library: Library = route?.library ?? "lemlib";
@@ -1020,7 +1020,7 @@ export function RouteEditor(props: {
             start={drawn?.start ?? null}
             startFixed={!!route?.start_from}
             steps={drawn?.steps ?? []}
-            callTargets={pointsOfCalls}
+            calls={calls}
             planned={planned}
             topSpeed={drive?.max_velocity ?? null}
             marks={marks}

@@ -593,6 +593,12 @@ void sweep(float degrees);
 void ahead(float inches);
 // vexsim: turn_by(90)
 void quarter();
+// vexsim: turn_to_heading(theta)
+void faceTo(float theta, int timeout = 800);
+// vexsim: turn_to_point(x, y)
+void lookAt(float x, float y);
+// vexsim: turn_to_heading(0)
+void faceNorth();
 // vexsim: none
 void clamp(bool closed = true);
 // vexsim: drive(timeout2)
@@ -618,6 +624,9 @@ def test_a_comment_above_a_function_says_how_it_moves_the_robot(tmp_path):
         "sweep": Hint("arc", (18.0, "degrees")),  # a number, or a number parameter
         "ahead": Hint("drive", ("inches",)),
         "quarter": Hint("turn_by", (90.0,)),
+        "faceTo": Hint("turn_to_heading", ("theta",)),
+        "lookAt": Hint("turn_to_point", ("x", "y")),
+        "faceNorth": Hint("turn_to_heading", (0.0,)),
         "clamp": Hint("none"),
     }
     numbers = "isn't a number, or one of {}()'s number parameters"
@@ -625,7 +634,8 @@ def test_a_comment_above_a_function_says_how_it_moves_the_robot(tmp_path):
         "notAParameter": "vexsim: timeout2 " + numbers.format("notAParameter"),
         "notANumber": "vexsim: closed " + numbers.format("notANumber"),
         "notAMotion": "vexsim: fly(up) isn't one of drive(inches), turn_by(degrees), "
-        "arc(radius, degrees), point(x, y), pose(x, y, theta), none, pause(ms)",
+        "turn_to_heading(theta), turn_to_point(x, y), arc(radius, degrees), point(x, y), "
+        "pose(x, y, theta), none, pause(ms)",
         "tooMany": "vexsim: turn_by takes 1 argument(s): degrees",
     }
     assert found["unsaid"].hint is None and found["unsaid"].hint_problem is None
@@ -650,6 +660,9 @@ def test_a_route_is_mirrored_for_the_other_side_of_the_field(tmp_path):
         "  - {call: ahead, args: {inches: 12}}\n"
         "  - {call: startIntake}\n"
         "  - {call: quarter}\n"
+        "  - {call: faceTo, args: {theta: 30}}\n"
+        "  - {call: lookAt, args: {x: -5, y: 7}}\n"
+        "  - {call: faceNorth}\n"
     )
     route = route_file(project, text)
     across_x, notes = mirror_text(text, route, "x")  # x becomes -x
@@ -669,17 +682,23 @@ def test_a_route_is_mirrored_for_the_other_side_of_the_field(tmp_path):
         "  - {call: ahead, args: {inches: 12}}\n"
         "  - {call: startIntake}\n"
         "  - {call: quarter}\n"
+        "  - {call: faceTo, args: {theta: 330}}\n"
+        "  - {call: lookAt, args: {x: 5, y: 7}}\n"
+        "  - {call: faceNorth}\n"
     )
     assert notes == [
         "step 9: startIntake() is as it was: nothing says how it moves the robot (a // vexsim: "
         "comment above it would)",
         "step 10: quarter() turns by a fixed angle, so its mirror image is another function: "
         "change that step by hand",
+        "step 13: faceNorth() turns to a fixed angle, so its mirror image is another function: "
+        "change that step by hand",
     ]
     across_y, _ = mirror_text(text, route, "y")  # y becomes -y
     assert "start: [-48, 24, 150]   # setPose" in across_y
     assert "  - {move_to_pose: [-10, -20, 135], timeout: 2000}\n" in across_y
     assert "  - {call: goPoint, args: {x: -5, y: -7}}\n" in across_y
+    assert "  - {call: faceTo, args: {theta: 150}}\n" in across_y
     with pytest.raises(ValueError, match="the route doesn't read"):
         mirror_text("steps: [", route, "x")
 
@@ -831,8 +850,8 @@ def test_the_server_offers_the_functions_of_the_headers_a_route_doesnt_list(tmp_
         assert "startIntake" in [f["name"] for f in checked["functions"]]
         more = {f["name"]: f for f in checked["more_functions"]}
         assert list(more) == [
-            "turnBy", "goPoint", "sweep", "ahead", "quarter", "clamp", "notAParameter",
-            "notANumber", "notAMotion", "tooMany", "unsaid", "hold",
+            "turnBy", "goPoint", "sweep", "ahead", "quarter", "faceTo", "lookAt", "faceNorth",
+            "clamp", "notAParameter", "notANumber", "notAMotion", "tooMany", "unsaid", "hold",
         ]  # fmt: skip
         assert more["hold"]["hint"] == {"motion": "none", "args": []}
         assert {f["header"] for f in more.values()} == {"include/moves.hpp"}

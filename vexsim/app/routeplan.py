@@ -21,7 +21,7 @@ from vexsim.algorithms.control.trajectory import (
     plan_arc,
     plan_path,
 )
-from vexsim.app.routes import LEMLIB, CheckedRoute, Route, Step, is_number
+from vexsim.app.routes import LEMLIB, CheckedRoute, Route, Step, call_away, is_number
 
 SETTLE_S = 0.75  # how long a motion may settle once it's there (vexsim::SettleParams)
 LONGEST = 2000.0  # in: further than a route can drive, so a typing slip isn't planned
@@ -267,8 +267,12 @@ def _after_call(step: Step, at: Place, functions) -> Place:
         return (x + math.sin(way) * values[0], y + math.cos(way) * values[0], theta)
     if hint.motion == "turn_by" and theta is not None:
         return (x, y, theta + values[0])
+    if hint.motion == "turn_to_heading":
+        return (x, y, values[0])
     if hint.motion == "arc":
         return _arc(at, *values[:2])
-    if hint.motion == "point":
-        return (*values[:2], _bearing(at, values))
+    if hint.motion in ("point", "turn_to_point"):
+        away = call_away(step)
+        facing = None if away is None else _bearing(at, values, away)
+        return (*(values[:2] if hint.motion == "point" else (x, y)), facing)
     return tuple(values[:3]) if hint.motion == "pose" else unknown
