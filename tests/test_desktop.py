@@ -10,7 +10,7 @@ import subprocess
 import sys
 import threading
 import time
-from pathlib import Path, PurePosixPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from types import SimpleNamespace
 
 import pytest
@@ -279,6 +279,91 @@ def test_a_macos_shortcut_is_an_app(tmp_path, monkeypatch):
     if sys.platform != "win32":
         assert launcher.stat().st_mode & 0o111
     assert (app / "Contents" / "Resources" / "vexsim.icns").read_bytes()[:4] == b"icns"
+
+
+def two_of_one_name(tmp_path: Path) -> tuple[Path, Path, Path]:
+    """Where shortcuts go, and two folders of one name."""
+    folders = [(tmp_path / year / "team").resolve() for year in ("2026", "2027")]
+    for folder in folders:
+        folder.mkdir(parents=True)
+    return tmp_path / "menu", *folders
+
+
+def check_two_of_one_name(menu: Path, first: Path, second: Path, suffix: str) -> None:
+    """Each gets a shortcut of its own, named for where it is only while the other has the name;
+    each is found, made again in its place, and removed, alone."""
+    where = {"menu": menu}
+    plain, told = menu / f"vexsim (team){suffix}", menu / f"vexsim (team in 2027){suffix}"
+    assert shortcut.make(first, where) == {"menu": plain}
+    assert shortcut.make(second, where) == {"menu": told}
+    assert (shortcut.opens(plain), shortcut.opens(told)) == (first, second)
+    assert shortcut.make(first, where) == {"menu": plain}  # again: where it was
+    assert shortcut.make(second, where) == {"menu": told}
+    assert sorted(path.name for path in menu.iterdir()) == sorted([plain.name, told.name])
+    # the first's taken away: the second's stays, and is still the one that's made again
+    assert shortcut.remove(first, where) == {"menu": plain}
+    assert told.exists() and shortcut.opens(told) == second
+    assert shortcut.path_in(menu, shortcut.Shortcut(second)) == told
+    assert shortcut.remove(first, where) == {}  # it has none: not the other's
+    assert shortcut.remove(second, where) == {"menu": told} and not list(menu.iterdir())
+    # one that's there for a folder that's gone gives its name up (the folder was moved)
+    shortcut.make(first, where)
+    first.rmdir()
+    assert shortcut.make(second, where) == {"menu": plain}
+    assert shortcut.opens(plain) == second
+    # what isn't vexsim's is left alone
+    shortcut.remove(second, where)
+    plain.write_bytes(b"something else")
+    assert shortcut.opens(plain) is None and shortcut.remove(second, where) == {}
+    assert shortcut.make(second, where) == {"menu": told}
+    assert plain.read_bytes() == b"something else"
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="the Windows shell makes a .lnk")
+def test_two_folders_of_one_name_have_a_windows_shortcut_each(tmp_path):
+    check_two_of_one_name(*two_of_one_name(tmp_path), ".lnk")
+
+
+def test_two_folders_of_one_name_have_a_macos_app_each(tmp_path, monkeypatch):
+    monkeypatch.setattr(shortcut.sys, "platform", "darwin")  # (an app is files: made anywhere)
+    menu, first, second = two_of_one_name(tmp_path)
+    check_two_of_one_name(menu, first, second, ".app")
+    import plistlib
+
+    told = shortcut.make(first.parent.parent / "2027" / "team", {"menu": menu})["menu"]
+    info = plistlib.loads((told / "Contents" / "Info.plist").read_bytes())
+    assert info["CFBundleName"] == info["CFBundleDisplayName"] == "vexsim (team in 2027)"
+
+
+def test_a_shortcuts_names_go_on_until_one_is_its_own():
+    one = shortcut.Shortcut(PurePosixPath("/teams/2027/robot"))
+    names = list(one.names())
+    assert names == [
+        "vexsim (robot)", "vexsim (robot in 2027)", "vexsim (robot in 2027 in teams)", one.slug,
+    ]  # fmt: skip
+    # a drive's root is said by its letter: no name has a character a file's can't
+    drive = list(shortcut.Shortcut(PureWindowsPath("D:/robot")).names())
+    assert drive[:2] == ["vexsim (robot)", "vexsim (robot in D)"]
+
+
+def test_the_folder_of_a_windows_shortcut_is_read_from_its_file():
+    """As the shell writes one: the header, the target's item ids and its path, the strings."""
+    import struct
+
+    def lnk(flags: int, *strings: str) -> bytes:
+        header = b"L\0\0\0" + bytes(16) + struct.pack("<I", flags) + bytes(52)
+        ids = struct.pack("<H", 5) + b"12345" if flags & 0x1 else b""
+        info = struct.pack("<I", 12) + b"12345678" if flags & 0x2 else b""
+        texts = b"".join(struct.pack("<H", len(s)) + s.encode("utf-16-le") for s in strings)
+        return header + ids + info + texts
+
+    folder = "D:\\équipe\\robot"
+    said = lnk(0x80 | 0x1 | 0x2 | 0x4 | 0x10 | 0x20, "Open it in vexsim", folder, "-m vexsim ui")
+    assert shortcut.lnk_folder(said) == folder
+    assert shortcut.lnk_folder(lnk(0x80 | 0x8 | 0x10, "..\\python.exe", folder)) == folder
+    assert shortcut.lnk_folder(lnk(0x80 | 0x4, "no folder")) is None
+    assert shortcut.lnk_folder(said[:90]) is None  # cut short
+    assert shortcut.lnk_folder(b"[InternetShortcut]") is None
 
 
 def test_vexsim_shortcut_makes_and_removes_them(tmp_path, monkeypatch, capsys):
