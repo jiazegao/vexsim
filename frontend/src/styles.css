@@ -2693,6 +2693,23 @@ button.pagetab,
   white-space: nowrap;
 }
 
+/* (under the name, which has little enough room beside its number) */
+.port:has(.port-watts) {
+  flex-wrap: wrap;
+}
+
+.port:has(.port-watts) .port-users {
+  flex: 1 1 0;
+}
+
+.port-watts {
+  flex: 0 0 100%;
+  margin-left: 22px;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
 .port.free {
   color: var(--text-muted);
   border-style: dashed;

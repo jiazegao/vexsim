@@ -179,6 +179,11 @@ test("gives a robot 5.5 W motors from its Design view: one a side among the driv
       await ports.press("Enter");
       await expect(ports).toHaveValue(new RegExp(`^-?${port}$`));
     }
+    // told from the 11 W ones by the wheels they turn, and in the port list, in words
+    await expect(page.getByTestId("diagram")).toHaveAttribute("data-motors", "left: 2 × 11 W and 1 × 5.5 W; right: 2 × 11 W and 1 × 5.5 W");
+    await expect(page.getByTestId("port-3")).toHaveText("3left drive5.5 W motor");
+    await expect(page.getByTestId("port-2")).toHaveText("2left drive");
+    await expect(page.getByTestId("port-6")).toHaveAttribute("title", "right drive motor, 5.5 W, reversed");
     await page.getByTestId("add-mechanism").click();
     const mechanism = page.locator('[data-testid^="mechanism-"]').first();
     const cartridge = mechanism.getByRole("combobox", { name: /cartridge/ });

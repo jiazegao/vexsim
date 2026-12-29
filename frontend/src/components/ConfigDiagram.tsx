@@ -19,7 +19,7 @@ import { linesText } from "../draw";
 import type { Palette } from "../palette";
 import { readPalette } from "../palette";
 import type { PlanPicture, ShapePicture } from "../plan";
-import { awayAtStart, drawPlan, fieldKey, hitPart, robotExtent, SHAPE_HANDLE_PX } from "../plan";
+import { awayAtStart, drawPlan, fieldKey, groupLabels, hitPart, robotExtent, SHAPE_HANDLE_PX } from "../plan";
 import type { ConfigEdit, FieldConfig, PlacedIssue, RobotConfig } from "../protocol";
 import { onThemeChange } from "../theme";
 import type { View } from "../view";
@@ -195,6 +195,7 @@ export function ConfigDiagram(props: {
       };
       drawPlan(ctx, view!, colors, picture);
       element.dataset.view = `${view!.scale.toFixed(4)},${view!.cx.toFixed(3)},${view!.cy.toFixed(3)}`;
+      element.dataset.motors = picture.robot && picture.design ? groupLabels(picture.robot, shown).map(({ text }) => text).join("; ") : "";
       element.dataset.away = picture.field ? current.filter((part) => awayAtStart(picture.field!.elements![Number(/\d+/.exec(part.path)![0])])).map((part) => part.label).join(",") : "";
       element.dataset.lines = picture.field ? linesText(shown.flatMap((part) => lineAt(picture.field!, part) ?? [])) : "";
     };

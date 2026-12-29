@@ -261,6 +261,9 @@ test.describe("the editors", () => {
     await page.getByTestId("view-design").click();
     await page.getByTestId("add-unplugged").click();
     await expect(page.getByLabel("Unplugged motor 1 power")).toBeVisible();
+    await page.getByTestId("drivetrain.gearing.left.motors_5_5w").fill("1");
+    await page.getByTestId("drivetrain.gearing.left.motors_5_5w").press("Enter");
+    await expect(page.getByTestId("port-1")).toContainText("5.5 W motor");
     await page.waitForTimeout(300);
     await audit(page, "a robot's Design view");
     await edit(page, FIELD);

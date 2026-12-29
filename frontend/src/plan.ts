@@ -6,7 +6,7 @@ import { configPoints, partPoints } from "./body";
 import type { Part } from "./configdoc";
 import { lineAt } from "./configdoc";
 import type { ShapePart } from "./design";
-import { handlesOf } from "./design";
+import { handlesOf, motorWatts } from "./design";
 import { drawField, elementStyle, fromAbove, MIN_TAPE_PX } from "./draw";
 import type { Palette } from "./palette";
 import { withAlpha } from "./palette";
@@ -106,7 +106,27 @@ function drawRobotPlan(ctx: CanvasRenderingContext2D, view: View, colors: Palett
     else if (part.kind === "imu" || part.kind === "gps") drawBox(ctx, view, colors, part, state);
     else if (part.kind === "cg") drawCg(ctx, view, colors, part, state);
   }
+  if (picture.design) {
+    // (over the names of the sensors at the left side's edge, and under the right side's)
+    for (const { x, y, above, text } of groupLabels(robot, picture.parts)) label(ctx, view, colors, x, y, text, "center", 0, above ? -24 : 16);
+  }
   drawSelection(ctx, view, colors, picture);
+}
+
+/** What the diagram says of the motor groups with 5.5 W motors among them, whose motors aren't
+ * drawn: "left: 2 × 11 W and 1 × 5.5 W", beside the wheels it turns: past the robot's edge on
+ * their side (`above` it, or below), or for wheels in the middle, just under them. */
+export function groupLabels(robot: RobotConfig, parts: readonly Part[]): { x: number; y: number; above: boolean; text: string }[] {
+  const edge = Math.max(...configPoints(robot.body).map(([, y]) => Math.abs(y)), ...parts.map((part) => Math.abs(part.y) + part.size / 2));
+  return Object.entries(robot.drivetrain.gearing).flatMap(([name, group]) => {
+    const watts = motorWatts(group);
+    const wheels = parts.filter((part) => part.kind === "wheel" && group.wheels.includes(part.label));
+    if (!watts || !wheels.length) return [];
+    const middle = (at: (part: Part) => number) => wheels.reduce((sum, part) => sum + at(part), 0) / wheels.length;
+    const [x, y] = [middle((part) => part.x), middle((part) => part.y)];
+    const under = Math.abs(y) < edge / 4 ? y - Math.max(...wheels.map((part) => part.size / 2)) : -edge;
+    return [{ x, y: y >= edge / 4 ? edge : under, above: y >= edge / 4, text: `${name}: ${watts}` }];
+  });
 }
 
 /** A robot's shape: each of its parts (overlaps show darker), and an arrow along its +x axis
