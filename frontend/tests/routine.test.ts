@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { formatPlace, parsePlace } from "../src/address";
 import type { FblibApiInfo, FblibFieldInfo, FblibMotionInfo, RouteData, RouteFunctionInfo, RouteStepData } from "../src/protocol";
 import type { Dragged } from "../src/route";
-import { plan } from "../src/route";
+import { plan, travelHeading, travelRadians, withDrag } from "../src/route";
 import {
   callDropEdits,
   callTargets,
@@ -147,6 +147,19 @@ describe("an FBLib routine's editor", () => {
     expect(ends({}).pose.map((v) => Math.round(v))).toEqual([24, 24, 0]);
     expect(ends({ forwards: false }).pose.map((v) => Math.round(v))).toEqual([24, 24, 180]); // its back leads
     expect(ends({}).known).toBe(true);
+  });
+
+  it("follows a pose of moveRAMSETE's list as it's dragged, and the way it drives there, and writes each by itself", () => {
+    const route: RouteData = { name: "Left", library: "fblib", start: [0, 0, 90], robot: null, field: null, functions: [], steps: [step("moveRAMSETE", [0, 0, 0, 24, 0, 0, 24, 24, 1.5708])] };
+    const drawn = drawnRoute(route, API);
+    const moved: Dragged = { grip: { kind: "waypoint", index: 0, point: 1 }, value: [30, 6] };
+    expect(withDrag(drawn, moved).steps[0].target).toEqual([0, 0, 0, 30, 6, 0, 24, 24, 1.5708]);
+    expect(routineDropEdit(route, drawn, moved)).toEqual({ op: "set", location: "steps[0].moveRAMSETE[1]", value: [30, 6] });
+    // turned to a heading of 45 (clockwise from +y): 45 degrees counter-clockwise from +x too
+    const turned: Dragged = { grip: { kind: "pose-heading", index: 0, point: 1 }, value: [45] };
+    expect(withDrag(drawn, turned).steps[0].target).toEqual([0, 0, 0, 24, 0, 0.7854, 24, 24, 1.5708]);
+    expect(routineDropEdit(route, drawn, turned)).toEqual({ op: "set", location: "steps[0].moveRAMSETE[1][2]", value: 0.7854 });
+    for (const heading of [0, 45, 90, 180, 270, 345]) expect(Math.round(travelHeading(travelRadians(heading))) % 360).toBe(heading);
   });
 
   it("offers what FBLib gained, and an FBLib without it doesn't have it offered", () => {
