@@ -533,7 +533,7 @@ def test_a_match_is_charged_what_it_was_measured_to_cost(port_exe):
     assert measured == rows
     names = {task["name"] for task in profile["tasks"]}
     assert {"User Autonomous (PROS)", "User Operator Control (PROS)"} <= names
-    assert any("MclTracking" in name for name in names)
+    assert {"FBLib odometry", "FBLib motion", "FBLib MCL"} <= names  # (FBLib names its own)
     request = brain.charge(profile)
     (charged, report), again = match(request), match(request)
     assert (charged, report) == again and charged != rows
@@ -562,7 +562,7 @@ def test_a_charged_mcl_update_takes_its_cost_and_lets_the_others_in(port_exe, mo
 
     # A recording made up for the tasks it has: 4 to 12 ms for MCL's updates, 0.6 for the rest
     measured = slices_of({"mode": "measure"})
-    (mcl,) = (name for name in measured if "MclTracking" in name)
+    mcl = "FBLib MCL"
     updates = [4000 + 2000 * (k % 5) for k in range(len(measured[mcl]))]
 
     def table(times=1):
@@ -588,9 +588,10 @@ def test_a_charged_mcl_update_takes_its_cost_and_lets_the_others_in(port_exe, mo
         found = slices_of(brain.charge(table(), factor))
         assert len(found[mcl]) > 70 and max(map(abs, off(found, factor))) <= 1
         longest = max(end - at for at, end in found[mcl])
-        assert all(
-            end - at < longest / 2 for name, of in found.items() if name != mcl for at, end in of
-        )
+        # (but the one that draws the particles for whoever watches, which comes after them all)
+        others = [of for name, of in found.items() if name not in (mcl, "FBLib drawing")]
+        assert len(others) == len(found) - 2
+        assert all(end - at < longest / 2 for of in others for at, end in of)
     # Not so for a run that isn't charged, one charged twice, or one at another factor
     assert statistics.median(off(measured, 25)) == -8
     assert statistics.median(off(slices_of(brain.charge(table(times=2))), 25)) > 8
@@ -653,8 +654,8 @@ def test_a_routine_runs_by_its_name_step_by_step(by_name):
     steps = by_name["steps"]
     assert len(steps) == 33 and steps[0]["label"] == "leftGeneralStart()"
     assert all(step["ended_s"] is not None for step in steps)
-    # the routine keeps LemLib's timeline: its last motion, from 14.1 s, ends by its 2 s timeout
-    assert 14 < by_name["ended_s"] < 16.5
+    # the routine keeps LemLib's timeline: its last motion, from 14.65 s, ends by its 2 s timeout
+    assert 14.65 < by_name["ended_s"] < 16.7
     moved = [step for step in steps if step["result"] is not None]
     words = {"settled", "stopped", "timeout", "stalled", "passed", "early exit"}
     assert moved and {step["result"] for step in moved} <= words

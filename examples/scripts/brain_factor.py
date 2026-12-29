@@ -62,7 +62,7 @@ def replay(path, localize):
             raise SystemExit(f"the replay of {path.name} failed:\n{said.getvalue()}")
         profile = json.loads(out.read_text(encoding="utf-8"))
         did = work(MclLog.read(next(card.glob("mcl_log*"))))
-    (costs,) = (t["slices"] for t in profile["costs"] if "MclTracking" in t["name"])
+    (costs,) = (t["slices"] for t in profile["costs"] if t["name"] == "FBLib MCL")
     took = np.array([cost[0] for cost in costs]) / profile["factor"] / 1000
     each = min(len(did), len(took))
     return did[:each], took[:each]

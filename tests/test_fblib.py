@@ -288,7 +288,9 @@ def test_a_charged_runs_log_has_what_its_updates_took(executable, logged, tmp_pa
     measured = run(executable, env, seed=3, cpu={"mode": "measure"}).program.cpu_report
     # (all of it by an update's third PROS call that isn't a mutex's: the first after it has looked
     # at the clock)
-    cost = {t["name"]: [5000, 3, 5000] if "Mcl" in t["name"] else [300] for t in measured["costs"]}
+    cost = {
+        t["name"]: [5000, 3, 5000] if t["name"] == "FBLib MCL" else [300] for t in measured["costs"]
+    }
     assert sum(len(of) == 3 for of in cost.values()) == 1
     costs = [t | {"slices": [cost[t["name"]]] * len(t["slices"])} for t in measured["costs"]]
     env["VEXSIM_SD_DIR"] = str(tmp_path)
