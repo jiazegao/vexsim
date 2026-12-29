@@ -7,7 +7,7 @@ import { Snippet } from "../../components/Snippet";
 import type { Step } from "../../components/Steps";
 import { Steps } from "../../components/Steps";
 import { isActive, latest, useJob } from "../../jobs";
-import type { CalibrationProgram, CalibrationSessionState, MissingTest, ProgramPlan, RunProblem, RunRecord, SessionReport, SessionRun, WorkspaceInfo, WorkspaceItem } from "../../protocol";
+import type { CalibrationProgram, CalibrationSessionState, HeldLogs, MissingTest, ProgramPlan, RunProblem, RunRecord, SessionReport, SessionRun, WorkspaceInfo, WorkspaceItem } from "../../protocol";
 import { DriveToRoute } from "./DriveToRoute";
 import type { ApplyFit } from "./HardwareTests";
 import { HardwareTests } from "./HardwareTests";
@@ -82,6 +82,7 @@ export function SessionPanel(props: {
   const [collectFrom, setCollectFrom] = useState("");
   const [port, setPort] = useState(""); // Over USB's: "" the one PROS finds
   const [collected, setCollected] = useState<string[] | null>(null);
+  const [elsewhere, setElsewhere] = useState<{ from: string | null; held: HeldLogs[] } | null>(null); // logs an earlier session has
   const [practiceTests, setPracticeTests] = useState<string[] | null>(null); // null: every one
   const [unlike, setUnlike] = useState(true);
   const [practicePath, setPracticePath] = useState(PRACTICE);
@@ -104,11 +105,11 @@ export function SessionPanel(props: {
     setForce(false);
     setConfirming(false);
     if (!folder.trim()) return setProgram(null);
-    const found = await api.calibrationProgram(folder.trim()).catch((error) => ({ problem: problemOf(error) }));
+    const found = await api.calibrationProgram(folder.trim(), robot).catch((error) => ({ problem: problemOf(error) }));
     if (mine !== asked.current.program) return;
     if ("ok" in found) setProgram(found.ok);
     else setProgram(null);
-  }, [folder]);
+  }, [folder, robot]);
   useEffect(() => {
     loadProgram();
   }, [loadProgram]);
@@ -127,8 +128,14 @@ export function SessionPanel(props: {
   }, [session, robot]);
   useEffect(() => {
     setCollected(null);
+    setElsewhere(null);
     loadSession();
   }, [loadSession]);
+  // a session joins the list with its first logs, though more are still coming (over USB)
+  const unlisted = state?.exists ? (sessions.some((s) => s.path === state.path) ? "" : state.path) : "";
+  useEffect(() => {
+    if (unlisted) onRescan();
+  }, [unlisted]); // eslint-disable-line react-hooks/exhaustive-deps -- once for each: the list may leave it out
 
   const programJob = useJob((ended) => {
     loadProgram();
@@ -200,12 +207,13 @@ export function SessionPanel(props: {
       await practiceJob.start({ kind: "calibration_practice", robot, field: fieldPath, program: folder.trim(), session: practicePath.trim(), tests, unlike }),
     );
   };
-  const collect = async (from: string | null) => {
+  const collect = async (from: string | null, again = false) => {
     const about = picked.current;
     setBusy(true);
     setCollected(null);
+    setElsewhere(null);
     try {
-      const found = await api.collectSession(session, from, robot);
+      const found = await api.collectSession(session, from, robot, again);
       if ("ok" in found) onRescan();
       if (about !== picked.current) return;
       if ("problem" in found) setSessionProblem(found.problem);
@@ -215,6 +223,7 @@ export function SessionPanel(props: {
         setSessionProblem(null);
         const head = `${found.ok.added} new run${found.ok.added === 1 ? "" : "s"} from ${found.ok.card}`;
         setCollected([head, ...found.ok.messages]);
+        if (found.ok.elsewhere.length) setElsewhere({ from, held: found.ok.elsewhere });
         if (!props.session) onSession(session);
       }
     } catch (error) {
@@ -243,13 +252,14 @@ export function SessionPanel(props: {
   // a session of its own, and its folder's name in hand: the page looks the same until it has logs
   const folderField = useRef<HTMLInputElement>(null);
   const startNew = () => {
-    onSession(newSession(todaysSession(), sessions.map((s) => s.path)));
+    const filling = isActive(usbJob.job?.state) ? String(usbJob.job?.params.session ?? "") : "";
+    onSession(newSession(todaysSession(), sessions.map((s) => s.path), filling));
     folderField.current?.focus();
   };
 
   const plan = program?.plan ?? null;
   // the five steps, each done, next or to do, with a way to its card and to its section of the guide
-  const states = sessionSteps(robot, fieldPath, plan, state, program?.written ?? false);
+  const states = sessionSteps(robot, fieldPath, plan, state, program?.written ?? false, !!program?.again);
   const steps: Step[] = SESSION_STEPS.map((step, i) => ({
     key: step.key,
     title: step.title,
@@ -380,6 +390,11 @@ export function SessionPanel(props: {
               </ul>
             </details>
           )}
+          {program?.again && !writing && (
+            <div className="problem" role="alert" data-testid="program-again">
+              <strong>Write this program again before you run a session.</strong> {program.again} Then build it and put it on the robot again.
+            </div>
+          )}
           {program?.written && <ProgramSteps program={program} />}
           {plan && program && <PlanView plan={plan} files={program.plan_files} version={version} />}
         </section>
@@ -388,7 +403,8 @@ export function SessionPanel(props: {
           <h2>3. Run the session, and collect its logs</h2>
           <p className="muted small">
             Run each test from the program's menu on the robot, in order (the guide's section 5): each saves a log to the brain's SD card. Then put the
-            card in this computer and collect them into the session's folder. Same as <code>vexsim calibration collect</code>.
+            card in this computer and collect them into the session's folder: every calibration log on the card, but those that another session
+            in the same folder has already. Same as <code>vexsim calibration collect</code>.
           </p>
           <div className="form-row">
             <label className="field grow">
@@ -454,6 +470,17 @@ export function SessionPanel(props: {
                 </li>
               ))}
             </ul>
+          )}
+          {elsewhere && (
+            <div className="form-row small" role="status" data-testid="collect-elsewhere">
+              <span>
+                Left out, as {elsewhere.held.length === 1 ? "an earlier session has" : "earlier sessions have"} them already:{" "}
+                {elsewhere.held.map((held) => `${held.logs} log${held.logs === 1 ? "" : "s"} in ${held.session}`).join(", ")}.
+              </span>
+              <button type="button" className="small" disabled={busy || listening} onClick={() => collect(elsewhere.from, true)} data-testid="collect-again">
+                Collect them here too
+              </button>
+            </div>
           )}
           {usbJob.job && <JobStatus job={usbJob.job} onCancel={usbJob.cancel} />}
           <details className="practice" data-testid="practice">
@@ -523,6 +550,11 @@ export function SessionPanel(props: {
               </span>
             )}
           </h2>
+          {state?.refused && (
+            <div className="problem" role="alert" data-testid="session-refused">
+              <strong>These logs can't be fitted.</strong> {sentence(state.refused)}
+            </div>
+          )}
           <RunsTable state={state} plan={plan} onUse={setUse} onPlay={props.onPlayLog} onQuickFit={props.onQuickFit} />
         </section>
 
@@ -622,9 +654,22 @@ function ProgramSteps(props: { program: CalibrationProgram }) {
   );
 }
 
-/** Tests with no room on the field, each with what's in its way. */
-function leftOut(tests: MissingTest[]): string {
-  return tests.map((m) => `${m.title}${m.blocked_by.length ? ` (in the way: ${m.blocked_by.join(", ")})` : ""}`).join("; ");
+/** What the server says in the middle of its own sentence, as one of the page's. */
+function sentence(text: string): string {
+  return `${text.charAt(0).toUpperCase()}${text.slice(1)}${/[.!?]$/.test(text) ? "" : "."}`;
+}
+
+/** Tests with no spot on the field: why each has none, what's in its way, what's lost without it. */
+function LeftOut(props: { tests: MissingTest[] }) {
+  return (
+    <ul className="files">
+      {props.tests.map((m) => (
+        <li key={m.key}>
+          {m.title}: {[m.why || "No room for it on this field.", m.blocked_by.length ? `In the way: ${m.blocked_by.join(", ")}.` : "", m.without].filter(Boolean).join(" ")}
+        </li>
+      ))}
+    </ul>
+  );
 }
 
 /** The session's tests as the program's menu has them: what each takes, where it goes, its map. */
@@ -694,15 +739,17 @@ function PlanView(props: { plan: ProgramPlan; files: string[]; version: number }
       </table>
       {[...plan.tests, ...optional].some((t) => t.place.length > 0 && !t.map) && <NeedsMatplotlib what="The maps" then="plan and write the program again" />}
       {plan.missing.length > 0 && (
-        <div className="problem" role="alert">
-          <strong>Left out, with no room on this field:</strong> {leftOut(plan.missing)}. Check the field's config: an element in the wrong place takes up
-          room it doesn't have.
+        <div className="problem" role="alert" data-testid="plan-missing">
+          <strong>Left out of the session on this field:</strong>
+          <LeftOut tests={plan.missing} />
+          Check the field's config: an element in the wrong place takes up room it doesn't have.
         </div>
       )}
       {(plan.optional_missing ?? []).length > 0 && (
-        <p className="muted small" data-testid="plan-optional-missing">
-          An optional test left out, with no room on this field: {leftOut(plan.optional_missing ?? [])}.
-        </p>
+        <div className="muted small" data-testid="plan-optional-missing">
+          An optional test left out on this field:
+          <LeftOut tests={plan.optional_missing ?? []} />
+        </div>
       )}
     </div>
   );

@@ -51,7 +51,7 @@ Each section below gives the command, then what the app calls that step.
 - The robot, built as it competes, with every device plugged in.
 - Two charged batteries. The tests want 80% or more.
 - The controller, paired with the robot.
-- A microSD card in the brain, formatted FAT32 (cards of 32 GB or less usually come that way). Before a session, move any old `vexsim_...csv` logs off it: collecting takes every calibration log it finds on the card, an old session's too.
+- A microSD card in the brain, formatted FAT32 (cards of 32 GB or less usually come that way). Old logs that you've collected can stay on it: collecting leaves out those that another session in the same folder has. It takes every other calibration log on the card, so move off old ones that you never collected.
 - The laptop, set up as in section 2, with a USB cable for the robot and a way to read the card (a microSD reader, or an adapter). Without a card reader, the logs can come over the USB cable instead ([section 6](#6-collect-the-logs-and-fit-them)).
 - The field, with this season's elements where they belong and **every game piece taken off**: the tests drive between the elements, and a piece in the way spoils a run. Or an empty field, as 1239E's session in this guide is ([section 3.7](#37-check-the-fields-config-against-your-field)).
 - A tape measure in inches with ⅛ in marks, painter's tape and a marker.
@@ -242,9 +242,11 @@ It ends by listing the tests and where each one goes:
    Room to spare: 32.6 in.
 ...
 ```
-If a test doesn't fit anywhere on your field, it says so (*Left out, with no room on this field*) and names what's in the way. Check the field's config ([section 3.7](#37-check-the-fields-config-against-your-field)): an element in the wrong place takes up room it doesn't really have.
+If a test doesn't fit anywhere on your field, it says so (*Left out*), names what's in the way, and says what the session lacks without it: with no spot for a distance sweep, the distance sensors aren't calibrated. Check the field's config ([section 3.7](#37-check-the-fields-config-against-your-field)): an element in the wrong place takes up room it doesn't really have.
 
 *In the app:* on the *Session* tab, pick the robot and the field in step 1. In step 2, type the program's folder (`calibration/vexsim_calibration`) and click *Plan and write the program*; *What it wrote* lists each file it wrote. The plan's table lists each test, where it goes, its room to spare, and its map. *Plan only* writes the plan and its maps alone, into the folder's `plan/` (as `vexsim calibration plan ... --out calibration/vexsim_calibration/plan` would), to check the field's config before the program is written. *Workers*, in the same row, is how many simulations run at once (`--workers`; empty: the laptop's cores, up to 8).
+
+**A program from before.** Write it again, and put it on the robot again, after vexsim has been updated, or after a motor or a sensor has changed ports. The *Session* tab says when that's needed (*Write this program again before you run a session*). It matters most for one from before December 26, 2026: that one doesn't tell the brain which cartridges the motors have, and no fit can use its logs.
 
 ### 4.2 The plan's maps
 The plan's maps are in `calibration/vexsim_calibration/plan/`, one for each test that needs a spot, numbered as the program's menu numbers the tests. Print them, or have them on a phone at the field.

@@ -71,15 +71,20 @@ def add_session(app: FastAPI, server: UIServer) -> None:
         )
 
     @app.get("/api/calibration/program", responses={422: {"model": RunProblem}})
-    def calibration_program(folder: str):
-        """A calibration program's folder: the program, the PROS project, the plan."""
+    def calibration_program(folder: str, robot: str | None = None):
+        """A calibration program's folder: the program, whether it's right for ``robot`` as its
+        config is now, the PROS project, the plan."""
         from vexsim.app.calsession import program_info
 
         try:
             path = _session_folder(folder)
         except ValueError as exc:
             return _detail(exc)
-        return CalibrationProgram.model_validate(program_info(server.workspace.root, path))
+        try:
+            config = robot_config(server, robot) if robot else None
+        except RunError:  # (a config with a problem: the robot's own card says which)
+            config = None
+        return CalibrationProgram.model_validate(program_info(server.workspace.root, path, config))
 
     @app.get("/api/calibration/file", responses={404: {}})
     def calibration_file(path: str) -> Response:
@@ -115,7 +120,9 @@ def add_session(app: FastAPI, server: UIServer) -> None:
         try:
             folder = _session_folder(request.session)
             source = Path(request.folder).expanduser() if request.folder else None
-            found = collect_logs(folder, source)
+            found = collect_logs(folder, source, again=request.again)
+            for held in found["elsewhere"]:
+                held["session"] = server.workspace.relative(held["session"])
             state = _session_state(request.session, robot)
         except RunError as exc:
             return run_problem(exc)

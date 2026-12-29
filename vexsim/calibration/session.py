@@ -188,11 +188,7 @@ def collect(
     runs/, check each, and list them in session.yaml; the runs added."""
     say = say or (lambda text: None)
     session.runs_dir.mkdir(parents=True, exist_ok=True)
-    have = {
-        _digest((session.runs_dir / r.file).read_bytes())
-        for r in session.runs
-        if (session.runs_dir / r.file).is_file()
-    }
+    have = _digests(session)
     added = []
     now = _now()  # (one for all of them: their numbers say which came first)
     for path in sorted(Path(p) for p in paths):
@@ -211,6 +207,33 @@ def collect(
             added.append(run)
     session.save()
     return added
+
+
+def held_beside(session: Session, paths: Iterable[Path]) -> dict[Path, Session]:
+    """The logs among ``paths`` that another session in the same folder has (calibration/2026-12-26
+    beside 2026-12-28), each with that session: a card holds an earlier session's logs until
+    they're moved off it."""
+    others = []
+    for folder in _children(session.folder.parent):
+        if folder.name != session.folder.name and (folder / "session.yaml").is_file():
+            try:
+                others.append(Session.open(folder))
+            except (OSError, AttributeError, TypeError, ValueError, yaml.YAMLError):
+                continue  # one that doesn't read has no logs to go by
+    theirs = [(other, _digests(other)) for other in others if not other.practice]
+    own = _digests(session) if theirs else set()
+    held = {}
+    for path in paths:
+        digest = _digest(path.read_bytes())
+        other = next((other for other, logs in theirs if digest in logs), None)
+        if other is not None and digest not in own:
+            held[path] = other
+    return held
+
+
+def _digests(session: Session) -> set[str]:
+    files = [session.runs_dir / run.file for run in session.runs]
+    return {_digest(file.read_bytes()) for file in files if file.is_file()}
 
 
 def add(

@@ -61,9 +61,10 @@ test.beforeAll(() => {
   write(`${HERE}/drive_session/report/report.json`, JSON.stringify({ ...report, session: "drive_session", steps: [step], ...drive, changes: [], warnings: [], plots: [] }));
   // its driving run's log, for a quick fit to take
   write(`${HERE}/drive_session/runs/vexsim_0002_straight.csv`, "# vexsim-log: 2\n# program: vexsim calibration\n# test: straight\n# ended: finished\ntime_ms,m7_rpm\n0,0\n10,0\n");
-  // a plan with no room for the stop comparison's lane
-  const missing = [{ key: "stops", title: "Stop comparison (6 runs)", blocked_by: ["center_goal"] }];
-  write(`${HERE}/no-lane/plan/plan.json`, JSON.stringify({ robot: "1239E", field: "V5RC field", margin_in: 6, session: [{ number: 1, key: "device_check", title: "Device check", kind: "on_hand" }], optional: [], missing: [], optional_missing: missing }));
+  // a plan with no room for the stop comparison's lane, nor for a distance sweep
+  const missing = [{ key: "stops", title: "Stop comparison (6 runs)", blocked_by: ["center_goal"] }]; // (as plans were written before they said why)
+  const sweeps = { key: "sweep_1", title: "Distance sweeps, a slow turn each way", why: "No room to turn in place.", blocked_by: ["center_goal"], without: "Without one the session can't calibrate the distance sensors." };
+  write(`${HERE}/no-lane/plan/plan.json`, JSON.stringify({ robot: "1239E", field: "V5RC field", margin_in: 6, session: [{ number: 1, key: "device_check", title: "Device check", kind: "on_hand" }], optional: [], missing: [sweeps], optional_missing: missing }));
   write(`${HERE}/drive_session/report/report.md`, "# Calibration of 1239E\n");
   write(`${HERE}/drive_session/report/changes.yaml`, "changes: {}\n");
 });
@@ -337,6 +338,70 @@ test("New session names one of its own where today has a session, and puts its n
   await named([today, `${today}-2`], `${today}-3`);
 });
 
+test("New session isn't the one that logs are coming into over USB", async ({ page }) => {
+  const now = new Date();
+  const today = `calibration/${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  const job = { id: "usb-e2e", kind: "calibration_usb", title: "Collect over USB", params: { session: `C:\\robot\\${today.replaceAll("/", "\\")}` }, state: "running", log: ["listening"], items: [], created: 1, started: 1 };
+  await page.route("**/api/jobs", (route) => (route.request().method() === "GET" ? route.fulfill({ json: [job] }) : route.fallback()));
+  await page.route("**/api/jobs/usb-e2e*", (route) => route.fulfill({ json: job }));
+  await page.goto(`/?token=${TOKEN}`);
+  await page.getByTestId("page-calibrate").click();
+  await expect(page.getByTestId("usb-stop")).toBeVisible(); // picked up: it was listening before the page was loaded
+  await expect(page.getByTestId("session-path")).toHaveValue(today);
+  await page.getByTestId("session-new").click(); // (no log has come yet, so the list hasn't got today's)
+  await expect(page.getByTestId("session-path")).toHaveValue(`${today}-2`);
+  await page.unroute("**/api/jobs");
+  await page.unroute("**/api/jobs/usb-e2e*");
+});
+
+test("leaves out the logs an earlier session has, until they're asked for", async ({ page }) => {
+  const log = (test: string, n: number) => ["# vexsim-log: 2", "# program: vexsim calibration", `# test: ${test}`, "# run: 1", `# started_ms: ${n}`, "# ended: finished", "time_ms,battery_mv,m1_rpm", "0,12800,0", "10,12800,0"].join("\n") + "\n";
+  const card = `${HERE}/old-card`;
+  write(`${card}/vexsim_0001_push.csv`, log("push", 1));
+  await page.getByTestId("page-calibrate").click();
+  await page.getByTestId("session-robot").selectOption(ROBOT);
+  const [folder, runs, elsewhere] = [page.getByTestId("session-path"), page.getByTestId("session-run"), page.getByTestId("collect-elsewhere")];
+  const collect = async (session: string) => {
+    await folder.fill(`${HERE}/visits/${session}`);
+    await page.getByTestId("collect-from").fill(resolve("..", card));
+    await page.getByTestId("collect-folder").click();
+    await expect(page.getByTestId("collected")).toBeVisible();
+  };
+  await collect("first");
+  await expect(runs).toHaveCount(1);
+  await expect(elsewhere).toHaveCount(0);
+  await expect(page.getByTestId("session").filter({ hasText: "visits/first" })).toHaveCount(1); // in the list with its first log
+  write(`${card}/vexsim_0002_straight.csv`, log("straight", 2));
+  await collect("second");
+  await expect(runs).toHaveCount(1);
+  await expect(elsewhere).toContainText(`Left out, as an earlier session has them already: 1 log in ${HERE}/visits/first.`);
+  await page.getByTestId("collect-again").click();
+  await expect(runs).toHaveCount(2);
+  await expect(elsewhere).toHaveCount(0);
+});
+
+test("says when the program is an old one, and when a fit would refuse a session's logs", async ({ page }) => {
+  await page.getByTestId("page-calibrate").click();
+  await page.getByTestId("session-robot").selectOption(ROBOT);
+  const [folder, again] = [page.getByTestId("program-folder"), page.getByTestId("program-again")];
+  await folder.fill(`${HERE}/written`); // (a main.cpp that never tells the brain a cartridge)
+  await expect(again).toContainText("Write this program again before you run a session.");
+  await expect(again).toContainText("reads blue motors at a third of their speed");
+  await expect(page.getByTestId("program-write")).toHaveText("Plan and write it again");
+  await folder.fill(AUTON);
+  await expect(again).toHaveCount(0);
+
+  const why = "the session's logs are from an older calibration program: motors 7 and 14 read 0.33 times the speed they had. Write the program again, put it on the robot, and run the session again";
+  await page.route("**/api/calibration/session?*", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...(await response.json()), refused: why } });
+  });
+  await page.getByTestId("session-path").fill(`${HERE}/drive_session`);
+  await expect(page.getByTestId("session-refused")).toHaveText(`These logs can't be fitted. ${why.replace("the session's", "The session's")}.`);
+  await expect(page.getByTestId("session-steps")).toContainText("The fit would refuse these logs");
+  await page.unroute("**/api/calibration/session?*");
+});
+
 test("listens over USB on the serial port named, and says what isn't one", async ({ page }) => {
   await page.getByTestId("page-calibrate").click();
   await page.getByTestId("session-robot").selectOption(ROBOT);
@@ -545,7 +610,9 @@ test("says how well a fitted drive model is known, under a quick fit's and a ses
   await expect(report.locator("details.step tbody tr")).toHaveText("battery.internal_resistance_ohm0.10.16±0.008written; voltage vs current");
   // a plan without the stop comparison's lane says it's left out, as its plan.txt does
   await page.getByTestId("program-folder").fill(`${HERE}/no-lane`);
-  await expect(page.getByTestId("plan-optional-missing")).toHaveText("An optional test left out, with no room on this field: Stop comparison (6 runs) (in the way: center_goal).");
+  await expect(page.getByTestId("plan-optional-missing")).toHaveText("An optional test left out on this field:Stop comparison (6 runs): No room for it on this field. In the way: center_goal.");
+  // and one without a distance sweep, what the session lacks for it
+  await expect(page.getByTestId("plan-missing")).toContainText("Distance sweeps, a slow turn each way: No room to turn in place. In the way: center_goal. Without one the session can't calibrate the distance sensors.");
 });
 
 test("quick-fits a session's driving run, its log picked on the Quick fit tab", async ({ page }) => {
@@ -686,7 +753,7 @@ test("fits a recorded run's robot log, and looks for the brain's card", async ({
   }
   // and a session's logs from it: the card the server finds, no folder named (none is written here)
   await page.route("**/api/calibration/collect*", async (route) => {
-    expect(route.request().postDataJSON()).toEqual({ session: `${HERE}/from-the-card`, folder: null });
+    expect(route.request().postDataJSON()).toEqual({ session: `${HERE}/from-the-card`, folder: null, again: false });
     await route.fulfill({ status: 422, json: { error: "no card here", issues: [] } });
   });
   await page.getByTestId("calibrate-tab-session").click();

@@ -2032,6 +2032,24 @@ class Calibration:
         return [w for s in self.steps for w in s.warnings]
 
 
+def counted_otherwise(config: RobotConfig, session: Session) -> str | None:
+    """Why a fit would refuse the logs the session has by now, or None: the brain didn't count its
+    motors by the config's cartridges, or their gear ratio isn't the config's."""
+    return _counted_otherwise(
+        config,
+        session.logs("free_spin"),
+        last_pushes(session.logs("push")),
+        driving_runs(session),
+        session.logs("slow_spin"),
+    )
+
+
+def _counted_otherwise(config: RobotConfig, free, pushes, runs, spins) -> str | None:
+    goes_by = [*free[-1:], *pushes, *runs, *spins[-1:]]  # the logs the fit takes
+    goes_by.sort(key=lambda item: item[0].made())
+    return cartridges.why_not_session(config, goes_by, pushes)
+
+
 def calibrate(
     config: RobotConfig,
     session: Session,
@@ -2057,9 +2075,7 @@ def calibrate(
         raise SessionError("the session has no free spin (test 2): run it and collect its log")
     pushes, runs = last_pushes(session.logs("push")), driving_runs(session)
     spins = session.logs("slow_spin")
-    goes_by = sorted([free[-1], *pushes, *runs, *spins[-1:]], key=lambda item: item[0].made())
-    why = cartridges.why_not_session(config, goes_by, pushes)
-    if why:
+    if why := _counted_otherwise(config, free, pushes, runs, spins):
         raise SessionError(why)
     run, log = free[-1]
     say("free spin")
@@ -2170,6 +2186,10 @@ def calibrate(
             steps.append(step)
             overrides.update(found)
             config = with_overrides(with_sensor_values(config, step), found)
+    elif any(s.type == "distance" for s in config.sensors):
+        step = Step("Distance sweeps: the distance sensors")
+        step.skipped = "the session has none, so the distance sensors stay as the config has them"
+        steps.append(step)
 
     model = drive_model(config, runs)
     changed = {

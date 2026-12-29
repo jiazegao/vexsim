@@ -54,6 +54,13 @@ describe("a calibration session's steps", () => {
     expect(sessionSteps("robot.yaml", "field.yaml", plan, session(some, false, true))[2].detail).toBe("3 runs collected (practice)");
   });
 
+  it("go back to the program when it's an old one, and don't pass logs a fit would refuse", () => {
+    const found = sessionSteps("robot.yaml", "field.yaml", plan, session([]), true, true);
+    expect(found[1]).toMatchObject({ key: "program", state: "next", detail: "2 tests planned, the program to be written again" });
+    const refused = { ...session([run("free_spin"), run("drive")]), refused: "the session's logs are from an older calibration program" };
+    expect(sessionSteps("robot.yaml", "field.yaml", plan, refused)[3]).toMatchObject({ key: "runs", state: "next" });
+  });
+
   it("leave the program to do when only its plan is written (Plan only)", () => {
     const found = sessionSteps("robot.yaml", "field.yaml", plan, session([]), false);
     expect(found[1]).toMatchObject({ key: "program", state: "next", detail: "2 tests planned, the program not written yet" });

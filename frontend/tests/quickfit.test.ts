@@ -74,4 +74,10 @@ describe("a new session's folder", () => {
     expect(newSession(today, [`${today}-2`, today])).toBe(`${today}-3`);
     expect(newSession(today, [today, `${today}-3`])).toBe(`${today}-2`);
   });
+
+  it("isn't the one that logs are coming into over USB, though the list hasn't got it yet", () => {
+    expect(newSession(today, [], "D:\\robot\\calibration\\2026-11-07")).toBe(`${today}-2`);
+    expect(newSession(today, [today], "/home/a/robot/calibration/2026-11-07-2")).toBe(`${today}-3`);
+    expect(newSession(today, [], "/home/a/robot/calibration/2026-11-06")).toBe(today);
+  });
 });

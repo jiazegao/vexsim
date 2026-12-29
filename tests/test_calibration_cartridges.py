@@ -4,6 +4,7 @@ didn't. The logs are the simulator's; an old calibration program's are made of t
 motors' speed and travel a third of what they were, as a brain that takes them for green logs them.
 """
 
+import re
 from types import SimpleNamespace
 
 import numpy as np
@@ -12,13 +13,15 @@ import pytest
 from tests.conftest import ROOT
 from vexsim.app.calhardware import hardware_state
 from vexsim.app.calibrate import calibrate as quick_fit_in_app
+from vexsim.app.calsession import run_result, session_state
 from vexsim.calibration import cartridges, hardware
 from vexsim.calibration.log import RobotLog
 from vexsim.calibration.routine import Step, drive_tests, inches_per_rev, run_routine
-from vexsim.calibration.session import PROGRAM, Session, collect
+from vexsim.calibration.session import PROGRAM, Session, add, collect
 from vexsim.calibration.session_fit import SessionError, calibrate, last_pushes
 from vexsim.cli import main
 from vexsim.config import load_robot
+from vexsim.physics.kinematics import DriveKinematics
 
 ROBOTS = ROOT / "examples" / "robots"
 SIX_BAR = load_robot(ROBOTS / "1239e_six_bar_cad.yaml")
@@ -160,6 +163,26 @@ def test_a_session_of_an_old_program_isnt_fitted(driven, tmp_path):
     assert "motors 7, 10, 13 and 14 read 0.3" in said
 
 
+def test_the_app_says_so_as_the_first_logs_come_in(driven, tmp_path):
+    """After the free spin, not once the whole session is run; and by the robot that's picked."""
+    session = Session.open(tmp_path / "s")
+    logs = card(tmp_path / "card", visit(driven, OLD))
+    collect(session, logs[:1])  # the device check, which drives nothing long enough to tell
+    assert session_state(tmp_path, session.folder, SIX_BAR)["refused"] is None
+    collect(session, logs[:2])
+    state = session_state(tmp_path, session.folder, SIX_BAR)
+    assert "older calibration program" in state["refused"]
+    assert [run["quality"] for run in state["runs"]] == ["good", "good"]
+    assert session_state(tmp_path, session.folder, None)["refused"] is None  # no robot picked
+    collect(session, logs)
+    with pytest.raises(SessionError) as fit:
+        calibrate(SIX_BAR, session)
+    assert session_state(tmp_path, session.folder, SIX_BAR)["refused"] == str(fit.value)
+    good = Session.open(tmp_path / "good")
+    collect(good, card(tmp_path / "card2", visit(driven)))
+    assert session_state(tmp_path, good.folder, SIX_BAR)["refused"] is None
+
+
 def test_the_logs_of_two_programs_arent_fitted_together(driven, tmp_path):
     """The old program's session run again with a new one, into the same folder: the new logs are
     good, and the old driving runs would be fitted with them."""
@@ -201,6 +224,26 @@ def test_only_the_other_programs_logs_are_named(driven):
     runs = [(SimpleNamespace(file=name, test=name.split("_")[0]), log) for name, log in logs]
     said = cartridges.why_not_session(SIX_BAR, runs, runs[1:3])
     assert "In push_old, spin, arc, motors" in said
+
+
+@pytest.mark.parametrize("name", ["1239e_six_bar_cad", "xdrive_4m", "hdrive_5m", "mecanum_4m"])
+def test_a_pushs_line_counts_the_robots_travel_not_its_wheels(name, tmp_path):
+    """An X-drive goes 1.41 times as far as its wheels roll, and a push doesn't turn an H-drive's
+    strafing motor: a good push of either isn't 29% or 20% short, as the brain's screen knows."""
+    config = load_robot(ROBOTS / f"{name}.yaml")
+    along, columns = np.linspace(0.0, 96.0, 200), {"time_ms": np.arange(200) * 10.0}
+    matrix = DriveKinematics.from_config(config).matrix
+    for gear, row in zip(config.drivetrain.gearing.values(), matrix, strict=True):
+        for port in map(abs, gear.motors):
+            per_in = np.degrees(row[0]) * 0.0254 * gear.motor_gear(port)
+            columns[f"m{port}_deg"] = along * per_in
+    log = as_test(RobotLog(columns), "push", length_in=96.0, direction="forward")
+    path = tmp_path / "push.csv"
+    path.write_text(log.to_csv(), encoding="utf-8")
+    session = Session.open(tmp_path / "s")
+    run = add(session, log, path.read_bytes(), path.name)
+    said = run_result(path, run, config)
+    assert re.fullmatch(r"the wheels say 96\.0 in for 96 in: 0\.0% (more|less)", said), said
 
 
 def test_a_wrong_gear_ratio_isnt_blamed_on_the_program(driven, tmp_path):

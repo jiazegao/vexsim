@@ -2536,11 +2536,13 @@ export interface ProgramTest {
   scale: number | null;
 }
 
-/** A test with no room on the field, left out. */
+/** A test with no spot on the field, left out. */
 export interface MissingTest {
   key: string;
   title: string;
+  why?: string;
   blocked_by: string[];
+  without?: string;
 }
 
 export interface ProgramPlan {
@@ -2559,6 +2561,7 @@ export interface CalibrationProgram {
   exists: boolean;
   pros_project: boolean;
   written: boolean;
+  again: string | null;
   other_main: boolean;
   other_code: string[];
   plan: ProgramPlan | null;
@@ -2671,6 +2674,7 @@ export interface CalibrationSessionState {
   field: string | null;
   practice: boolean;
   runs: SessionRun[];
+  refused: string | null;
   tests: SessionTest[];
   report: SessionReport | null;
 }
@@ -2678,12 +2682,20 @@ export interface CalibrationSessionState {
 export interface SessionCollectRequest {
   session: string;
   folder?: string | null;
+  again?: boolean;
+}
+
+/** Logs that another session has already, left out of the one they were collected for. */
+export interface HeldLogs {
+  session: string;
+  logs: number;
 }
 
 export interface SessionCollected {
   card: string;
   added: number;
   messages: string[];
+  elsewhere: HeldLogs[];
   state: CalibrationSessionState;
 }
 
