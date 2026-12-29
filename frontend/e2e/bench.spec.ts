@@ -470,6 +470,39 @@ controllers: [{name: Trapezoid, kind: profiled_trapezoid}, {name: S-curve, kind:
   problems = problems.filter((problem) => !problem.includes("status of 422")); // (the robot refused, as the browser notes it)
 });
 
+test("says what would stop a trial before the first: what no trial could have at once, a localizer its robot hasn't if it's to run", async ({ page }) => {
+  test.setTimeout(JOB);
+  removeFolder(SET);
+  writeWorkspaceFile(`${SET}/robot.yaml`, readFileSync(resolve(WORKSPACE, "examples/robots/full_omni_6m.yaml"), "utf-8"));
+  const scenario = (lifted: number) => `name: "Asking, made by a test"
+robot: robot.yaml
+time_limit_s: 1
+task: {type: drive, distance_in: 6}
+disturbances: [{type: tracking_wheel_liftoff, at_s: 0.1, duration_s: 0.2, port: ${lifted}}]
+localizers: [tracking wheels + IMU, tracking wheels + IMU + GPS]
+`;
+  writeWorkspaceFile(`${SET}/asking.yaml`, scenario(13));
+  await page.getByRole("button", { name: "Refresh" }).click();
+  await page.getByTestId("page-bench").click();
+  await page.getByTestId("bench-scenario").selectOption(`${SET}/asking.yaml`);
+  const bench = page.getByTestId("bench-page");
+  await expect(bench).toContainText("port 13 isn't one of the robot's rotation sensors (11, 12)");
+  await expect(page.getByTestId("bench-run")).toHaveCount(0);
+
+  // put right: a localizer the robot can't have stops it only if it's to run
+  writeWorkspaceFile(`${SET}/asking.yaml`, scenario(11));
+  await page.getByRole("button", { name: "Refresh" }).click();
+  await page.getByTestId("bench-seeds").fill("1");
+  await page.getByTestId("bench-run").click();
+  await expect(bench).toContainText("the robot has no 'tracking wheels + IMU + GPS' localizer (its baselines: ");
+  await expect(bench).not.toContainText("Running Asking");
+  await page.getByTestId("bench-localizers").getByLabel("tracking wheels + IMU + GPS", { exact: true }).uncheck();
+  await page.getByTestId("bench-run").click();
+  await expect(page.getByTestId("bench-result")).toBeVisible({ timeout: JOB });
+  await expect(bench).not.toContainText("localizer (its baselines");
+  problems = problems.filter((problem) => !problem.includes("status of 422")); // (refused, as the browser notes it)
+});
+
 test("measures its robot code's CPU time, or charges it, and holds each setting to its limits", async ({ page }) => {
   test.setTimeout(3 * JOB);
   const PROGRAM = "1239e_six_bar_fblib";

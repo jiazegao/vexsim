@@ -18,7 +18,7 @@ import math
 import os
 import re
 import shutil
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -40,11 +40,20 @@ class ScenarioProblem(ValueError):
         self.issues = issues
 
 
-def describe_scenario(path: Path, root: Path, rules: Rules | None = None) -> dict:
+def describe_scenario(
+    path: Path,
+    root: Path,
+    rules: Rules | None = None,
+    *,
+    localizers: Sequence[str] | None = (),
+    controllers: Sequence[str] | None = None,
+) -> dict:
     """What the page shows about a scenario before it runs, its robot held to ``rules`` (None:
     the scenario's own, or else the robot's). Raises ScenarioProblem when it, its robot or its
-    field doesn't load, or it can't vary the field as it asks."""
-    from vexsim.bench.placement import placement_problems
+    field doesn't load, or it asks for what would stop a trial on them (``trial_problems``): a
+    localizer the robot can't have only if it's one of the ``localizers`` to run with the
+    ``controllers`` (None: all it has), since the page can untick it."""
+    from vexsim.bench.check import trial_problems
     from vexsim.bench.report import describe_disturbance, describe_task
     from vexsim.bench.scenario import (
         CONTROLLER_KINDS,
@@ -78,7 +87,15 @@ def describe_scenario(path: Path, root: Path, rules: Rules | None = None) -> dic
     if field is not None and not field.ok:  # each trial loads it: none would run
         message = f"{named(loaded.path(s.field))}: invalid field config"
         raise ScenarioProblem(message, field.issues)
-    problems = placement_problems(field.config if field else None, s.randomize)
+    every = available_localizers(loaded, robot.config)
+    names = [c.name for c in loaded.controllers]
+    problems = trial_problems(
+        loaded,
+        robot.config,
+        field.config if field else None,
+        every if localizers is None else localizers,
+        names if controllers is None else controllers,
+    )
     if any(problem.severity == "error" for problem in problems):
         raise ScenarioProblem(f"{workspace.relative(path)}: invalid scenario", problems)
     default_kind = CONTROLLER_KINDS[s.task.type][0]
@@ -104,7 +121,7 @@ def describe_scenario(path: Path, root: Path, rules: Rules | None = None) -> dic
         ),
         "robot_seeds": s.robot_seeds,
         "run_seeds": s.run_seeds,
-        "localizers": available_localizers(loaded, robot.config),
+        "localizers": every,
         "controllers": [
             {
                 "name": c.name,

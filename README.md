@@ -1872,6 +1872,7 @@ vexsim/
 | `scenario.py` | The scenario YAML schema: tasks, disturbances, randomization and controllers; `load_scenario`. |
 | `trial.py` | One trial: builds the robot with the seed's randomization, runs the localizer and controller (or the PROS project), applies disturbances, and records. |
 | `placement.py` | Where a seed puts a field's things (`place_field`), what a scenario can't ask of a field (`placement_problems`), what its robot would start on top of (`start_problems`), and a field laid out as a trial's row says it was (`lay_out`), for the app to draw its worst case on. |
+| `check.py` | What a scenario asks for that its robot hasn't, each at its key: a parameter to vary (`unknown_params`), a localizer (`localizer_problems`), a disturbance's port (`disturbance_problems`). `trial_problems` is all of it with the layout's and the start's, which a benchmark asks for before its first trial; the app's editor asks as a scenario is typed. |
 | `metrics.py` | `score`: the metrics, from a trial's true and estimated poses. |
 | `runner.py` | `run_bench`: every seed × localizer × controller in parallel processes (a trial that crashes is a row with its error); the trials summed up; what they ran under and assumed. |
 | `motions.py` | `kind: vexsim_motions`: what vexsim's bench project (`bridge/cpp/bench_motions`) is told of the robot, from its config (`robot_options`), and which robots it can drive. |
