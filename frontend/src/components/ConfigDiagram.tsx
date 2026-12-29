@@ -19,7 +19,7 @@ import { linesText } from "../draw";
 import type { Palette } from "../palette";
 import { readPalette } from "../palette";
 import type { PlanPicture, ShapePicture } from "../plan";
-import { drawPlan, hitPart, robotExtent, SHAPE_HANDLE_PX } from "../plan";
+import { awayAtStart, drawPlan, fieldKey, hitPart, robotExtent, SHAPE_HANDLE_PX } from "../plan";
 import type { ConfigEdit, FieldConfig, PlacedIssue, RobotConfig } from "../protocol";
 import { onThemeChange } from "../theme";
 import type { View } from "../view";
@@ -95,8 +95,10 @@ export function ConfigDiagram(props: {
   onUndo: () => void;
   onRedo: () => void;
   design?: DesignTools | null;
-  onCopy?: () => void; // Ctrl+C: the selected part (a robot's)
-  onPaste?: () => void; // Ctrl+V: a copy of what was copied
+  onCopy: () => void; // Ctrl+C: the selected part
+  onPaste: () => void; // Ctrl+V: a copy of what was copied
+  onDuplicate: () => void; // Ctrl+D: a copy of a field's selected element, beside it
+  onOrder: (by: number) => void; // Alt+↑ (-1) and Alt+↓ (1): it's moved in the field's list
 }) {
   const box = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -193,6 +195,7 @@ export function ConfigDiagram(props: {
       };
       drawPlan(ctx, view!, colors, picture);
       element.dataset.view = `${view!.scale.toFixed(4)},${view!.cx.toFixed(3)},${view!.cy.toFixed(3)}`;
+      element.dataset.away = picture.field ? current.filter((part) => awayAtStart(picture.field!.elements![Number(/\d+/.exec(part.path)![0])])).map((part) => part.label).join(",") : "";
       element.dataset.lines = picture.field ? linesText(shown.flatMap((part) => lineAt(picture.field!, part) ?? [])) : "";
     };
     const schedule = () => {
@@ -507,10 +510,15 @@ export function ConfigDiagram(props: {
         p.onRedo();
         return;
       }
-      const clip = { c: p.onCopy, v: p.onPaste }[event.key.toLowerCase()];
-      if (mod && clip && p.robot && !event.shiftKey && !event.altKey) {
+      const clip = { c: p.onCopy, v: p.onPaste, d: p.robot ? undefined : p.onDuplicate }[event.key.toLowerCase()];
+      if (mod && clip && !event.shiftKey && !event.altKey) {
         event.preventDefault();
         clip();
+        return;
+      }
+      if (!p.robot && event.altKey && !mod && !event.shiftKey && (event.key === "ArrowUp" || event.key === "ArrowDown")) {
+        event.preventDefault();
+        p.onOrder(event.key === "ArrowUp" ? -1 : 1);
         return;
       }
       if (sketch && tools) {
@@ -618,56 +626,68 @@ export function ConfigDiagram(props: {
 
   const kind = props.robot ? "robot" : "field";
   const design = props.design && props.robot ? props.design : null;
+  const key = props.field && !props.robot ? fieldKey(props.field) : [];
   return (
-    <div className="diagram" ref={box}>
-      <canvas
-        ref={canvas}
-        tabIndex={0}
-        data-testid="diagram"
-        role="img"
-        aria-label={
-          design
-            ? "The robot, drawn from its config. Draw its shape with the tools; drag a part to move it, its corners to reshape it; Delete takes the selected part away; Ctrl+C and Ctrl+V copy and paste it."
-            : `The ${kind}, drawn from its config. Drag a part to move it; arrow keys move the selected part, [ and ] turn it${props.robot ? "; Ctrl+C and Ctrl+V copy and paste it" : ""}.`
-        }
-      />
-      <div className="readout-tip" ref={readout} hidden aria-live="polite" data-testid="drag-readout" />
-      {design && (
-        <div className="design-tools" role="toolbar" aria-label="Drawing tools" data-testid="design-tools">
-          {TOOLS.map(([tool, label, hint]) => (
-            <button
-              key={tool}
-              type="button"
-              className={`small${design.tool === tool ? " on" : ""}`}
-              aria-pressed={design.tool === tool}
-              onClick={() => design.onTool(tool)}
-              title={hint}
-              data-testid={`tool-${tool}`}
-            >
-              {label}
-            </button>
-          ))}
-          <label className="small" title="What drawing and dragging snap to">
-            Snap{" "}
-            <select value={design.step} onChange={(e) => design.onStep(Number(e.target.value))} data-testid="snap">
-              {SNAP_STEPS.map(([step, label]) => (
-                <option key={step} value={step}>
-                  {label}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="small" title="Draw each new part with its mirror image across the robot's center line (left and right alike)">
-            <input type="checkbox" checked={design.mirror} onChange={(e) => design.onMirror(e.target.checked)} data-testid="mirror" /> Mirror
-          </label>
+    <div className="diagram-cell">
+      <div className="diagram" ref={box}>
+        <canvas
+          ref={canvas}
+          tabIndex={0}
+          data-testid="diagram"
+          role="img"
+          aria-label={
+            design
+              ? "The robot, drawn from its config. Draw its shape with the tools; drag a part to move it, its corners to reshape it; Delete takes the selected part away; Ctrl+C and Ctrl+V copy and paste it."
+              : `The ${kind}, drawn from its config. Drag a part to move it; arrow keys move the selected part, [ and ] turn it; Ctrl+C and Ctrl+V copy and paste it${props.robot ? "" : ", Ctrl+D duplicates it, Alt and an up or down arrow key move it in the list"}.`
+          }
+        />
+        <div className="readout-tip" ref={readout} hidden aria-live="polite" data-testid="drag-readout" />
+        {design && (
+          <div className="design-tools" role="toolbar" aria-label="Drawing tools" data-testid="design-tools">
+            {TOOLS.map(([tool, label, hint]) => (
+              <button
+                key={tool}
+                type="button"
+                className={`small${design.tool === tool ? " on" : ""}`}
+                aria-pressed={design.tool === tool}
+                onClick={() => design.onTool(tool)}
+                title={hint}
+                data-testid={`tool-${tool}`}
+              >
+                {label}
+              </button>
+            ))}
+            <label className="small" title="What drawing and dragging snap to">
+              Snap{" "}
+              <select value={design.step} onChange={(e) => design.onStep(Number(e.target.value))} data-testid="snap">
+                {SNAP_STEPS.map(([step, label]) => (
+                  <option key={step} value={step}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="small" title="Draw each new part with its mirror image across the robot's center line (left and right alike)">
+              <input type="checkbox" checked={design.mirror} onChange={(e) => design.onMirror(e.target.checked)} data-testid="mirror" /> Mirror
+            </label>
+          </div>
+        )}
+        <div className="diagram-tools">
+          <button type="button" className="ghost small" onClick={() => box.current?.dispatchEvent(new Event("vexsim:refit"))} title="Show it all (or double-click)">
+            Fit
+          </button>
         </div>
-      )}
-      <div className="diagram-tools">
-        <button type="button" className="ghost small" onClick={() => box.current?.dispatchEvent(new Event("vexsim:refit"))} title="Show it all (or double-click)">
-          Fit
-        </button>
+        {props.stale && <div className="hint">The YAML doesn't read just now: this is how it last did. Fix the text to drag again.</div>}
       </div>
-      {props.stale && <div className="hint">The YAML doesn't read just now: this is how it last did. Fix the text to drag again.</div>}
+      {key.length > 0 && (
+        <ul className="diagram-key small" aria-label="What the marks on the diagram mean" data-testid="diagram-key">
+          {key.map(([swatch, text]) => (
+            <li key={swatch}>
+              <i className={`swatch ${swatch}`} /> {text}
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }

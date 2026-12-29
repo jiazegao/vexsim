@@ -272,6 +272,9 @@ test.describe("the editors", () => {
     await page.getByTestId("element-1-pick").click(); // a goal's band, its form open
     await expect(page.getByTestId("element-1-form")).toBeVisible();
     for (const part of ["path", "placement"]) await page.getByTestId(`element-1-${part}`).locator("summary").click();
+    await expect(page.getByTestId("diagram-key")).toContainText("Away at the start"); // (its pins in the goals)
+    await page.getByTestId("element-copy").click();
+    await expect(page.getByTestId("element-duplicate")).toBeVisible();
     await audit(page, "a field's Design view");
     await field.getByTestId("add-autonomous_line").click();
     await expect(field.getByLabel("line 0 role")).toBeVisible();

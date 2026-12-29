@@ -973,6 +973,29 @@ label.keyrow {
   background: linear-gradient(90deg, #000000 60%, #ffffff 60%) 0 50% / 7px 1.5px repeat-x #ffffff;
 }
 
+/* a field's obstacles in its editor (plan.ts): there at the start, solid or driven through, or away */
+.swatch.there,
+.swatch.low,
+.swatch.away {
+  height: 12px;
+  border: 1.5px solid var(--text-secondary);
+  border-radius: 2px;
+}
+
+.swatch.there {
+  background: var(--obstacle);
+}
+
+.swatch.low {
+  border-style: dashed;
+  background: color-mix(in srgb, var(--obstacle) 30%, var(--surface-1));
+}
+
+.swatch.away {
+  border-style: dotted;
+  background: repeating-linear-gradient(-45deg, var(--obstacle) 0 1px, transparent 1px 4px);
+}
+
 /* what the robot code draws: its own colors, so the key shows a few of its dots */
 .swatch.drawn {
   background: radial-gradient(circle, var(--series-7) 2px, transparent 2.5px) 0 50% / 6px 6px repeat-x;
@@ -1970,6 +1993,31 @@ button.pagetab,
   border-radius: 8px;
   overflow: hidden;
   background: var(--page);
+}
+
+/* the diagram, and under it the key to its marks, where it needs one */
+.diagram-cell {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  gap: 6px;
+  min-width: 0;
+  min-height: 0;
+}
+
+.diagram-key {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 16px;
+  margin: 0;
+  padding: 0 4px;
+  color: var(--text-secondary);
+  list-style: none;
+}
+
+.diagram-key li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
 
 .diagram canvas {

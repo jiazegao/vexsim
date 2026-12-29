@@ -1587,11 +1587,11 @@ export interface ConfigCheckRequest {
   path?: string | null;
 }
 
-/** Write `value` where `location` is: one number, or a list of them (`pos_in`), as a drag on the diagram does. With an `op` (the Design view's forms and tools): `set` any value there (a word, a number, a list, a mapping; a missing key is added), `add` it to the end of the list there, `remove` the item or key there, or `rename` the key there to `value`. */
+/** Write `value` where `location` is: one number, or a list of them (`pos_in`), as a drag on the diagram does. With an `op` (the Design view's forms and tools): `set` any value there (a word, a number, a list, a mapping; a missing key is added), `add` it to the end of the list there, `insert` it before the list item there (`elements[2]`), `move` the list item there to the index `value`, `remove` the item or key there, or `rename` the key there to `value`. */
 export interface ConfigEdit {
   location: string;
   value?: unknown;
-  op?: "set" | "add" | "remove" | "rename" | null;
+  op?: "set" | "add" | "insert" | "move" | "remove" | "rename" | null;
 }
 
 /** Make `edits` in a config's text. `path`: the file's, as for a check (a scenario's robot and field are looked for from its folder). */

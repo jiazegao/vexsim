@@ -6,6 +6,7 @@ import {
   colorEdits,
   colorHex,
   convexProblem,
+  copySpot,
   cornerEdits,
   defaultedEdits,
   describeElement,
@@ -15,15 +16,18 @@ import {
   fieldNameEdits,
   fieldSizeEdits,
   freeSpot,
+  moveElementEdits,
   nameEdits,
   NEW_POLYGON,
   newElement,
   nextWayPoint,
   numberEdits,
   obstacleNames,
+  pasteElementEdits,
   presentEdits,
   pushesEdits,
   removeCornerEdits,
+  removeEdits,
   removeWayPointEdits,
   RULES,
   SPOT_GAP,
@@ -32,7 +36,8 @@ import {
   wayPointEdits,
   wordEdits,
 } from "../src/fielddesign";
-import type { FieldConfig, ObstacleConfig } from "../src/protocol";
+import { fieldKey } from "../src/plan";
+import type { AutonomousLine, FieldConfig, ObstacleConfig } from "../src/protocol";
 
 // A practice field: a barrier across the middle, a goal, a pin the robot code takes away, a
 // scored stack it puts there, an obstacle with no name, and two balls.
@@ -205,6 +210,83 @@ describe("a new element", () => {
     const at = freeSpot(crowded, 2);
     expect(at).toEqual([6, 6]); // a corner of the grid, as far from the ball as it gets
     expect(freeSpot({ size_in: [4, 4] }, 3)).toEqual([0, 0]); // no room at all: the middle
+  });
+});
+
+// Obstacles with no names (obstacle 0, 2 and 3 to vexsim::set_element) about one the robot code
+// changes, whose own name is "obstacle 1"
+const NUMBERED: FieldConfig = {
+  size_in: [144, 144],
+  elements: [
+    { type: "obstacle", shape: "rect", pos_in: [0, 0], size_in: [48, 3] },
+    { type: "obstacle", name: "obstacle 1", shape: "circle", pos_in: [24, 24], diameter_in: 4, changes: true },
+    { type: "obstacle", shape: "circle", pos_in: [48, 48], diameter_in: 4 },
+    { type: "piece", name: "ball 1", pos_in: [-24, 24], diameter_in: 7, mass_kg: 0.25 },
+    { type: "obstacle", shape: "circle", pos_in: [-48, 48], diameter_in: 4 },
+  ],
+};
+
+describe("the list of elements", () => {
+  it("keeps an obstacle from getting the name of one the robot code changes as the one before it goes", () => {
+    // the one after it would be "obstacle 1": it keeps the name it had. The last, whose number
+    // changes too, needs none
+    const gone = removeEdits(NUMBERED, 0);
+    expect(gone.edits).toEqual([set("elements[2].name", "obstacle 2"), remove("elements[0]")]);
+    expect(gone.done).toBe('Took obstacle 0 away (Undo brings it back). The one at 48, 48 is named "obstacle 2", as it was called (with no name it would be "obstacle 1", which the robot code changes).');
+    // where no name the code changes is met, nothing's named
+    expect(removeEdits(NUMBERED, 2).edits).toEqual([remove("elements[2]")]);
+    expect(removeEdits(NUMBERED, 1).edits).toEqual([remove("elements[1]")]); // (nor once it's the one that goes)
+    expect(removeEdits(NUMBERED, 3)).toMatchObject({ edits: [remove("elements[3]")], done: "Took ball 1 away (Undo brings it back)." });
+    expect(removeEdits(FIELD, 0).edits).toEqual([remove("elements[0]")]);
+  });
+
+  it("is put in another order, the names the robot code changes kept theirs alone", () => {
+    expect(moveElementEdits(FIELD, 1, 2)).toEqual({ edits: [{ location: "elements[1]", op: "move", value: 2 }], select: 2, done: "Moved red goal to place 3 of 7." });
+    expect(moveElementEdits(FIELD, 0, -1)).toBeNull();
+    expect(moveElementEdits(FIELD, 6, 7)).toBeNull();
+    expect(moveElementEdits(FIELD, 3, 3)).toBeNull();
+    // the obstacle 1 it changes, moved up: the first is second now
+    expect(moveElementEdits(NUMBERED, 1, 0)!.edits).toEqual([set("elements[0].name", "obstacle 0"), { location: "elements[1]", op: "move", value: 0 }]);
+    expect(moveElementEdits(NUMBERED, 1, 2)!.edits).toEqual([set("elements[2].name", "obstacle 2"), { location: "elements[1]", op: "move", value: 2 }]);
+    expect(moveElementEdits(NUMBERED, 4, 2)!.edits).toEqual([{ location: "elements[4]", op: "move", value: 2 }]);
+  });
+
+  it("takes a copy beside its original where there's room, named the next number after it, nothing at its default written", () => {
+    const copy = (field: FieldConfig, index: number, after: number | null = index) => pasteElementEdits(field, field.elements![index], after, (label) => `Made ${label}.`);
+    const goal = copy(FIELD, 1);
+    expect(goal).toMatchObject({ select: 2, done: "Made red goal 2." });
+    expect(goal.edits).toEqual([{ location: "elements[2]", op: "insert", value: { type: "obstacle", name: "red goal 2", shape: "circle", pos_in: [-36, 48], diameter_in: 10, color: "#d33f49" } }]);
+    // at the end, with no element to go after; ball 1's copy is ball 3, ball 2 being there
+    expect(copy(FIELD, 5, null).edits).toMatchObject([{ location: "elements[7]", value: { name: "ball 3", pos_in: [-18, 30] } }]);
+    // one the code changes keeps saying so; the server's defaults aren't written
+    const full = { ...(FIELD.elements![3] as ObstacleConfig), heading_deg: 0, solid: true, reflectivity: 1, trajectory: [], wall: null } as ObstacleConfig;
+    expect(pasteElementEdits(FIELD, full, 3, String).edits[0].value).toEqual({ type: "obstacle", name: "scored 2", shape: "circle", pos_in: [-24, 6], diameter_in: 1.5, present: false, changes: true });
+    // with no name, none is given, but where its number is the name of one the code changes
+    expect(copy(NUMBERED, 4)).toMatchObject({ done: "Made obstacle 4.", edits: [{ value: { type: "obstacle", shape: "circle", diameter_in: 4 } }] });
+    expect(Object.keys(copy(NUMBERED, 4).edits[0].value as object)).not.toContain("name");
+    const first = copy(NUMBERED, 0);
+    expect(first.edits).toMatchObject([{ location: "elements[1]", op: "insert", value: { name: "obstacle 2" } }]);
+    expect(first.done).toBe("Made obstacle 2.");
+    // into a field that has none of it: its own name, in its own place
+    expect(pasteElementEdits(EMPTY, FIELD.elements![1], null, String).edits).toMatchObject([{ location: "elements[0]", value: { name: "red goal", pos_in: [-48, 48] } }]);
+  });
+
+  it("takes a copy's path along, inside the walls, and puts a line's copy beside it", () => {
+    const robot: ObstacleConfig = { type: "obstacle", name: "blue robot", shape: "rect", pos_in: [60, -36], size_in: [10, 10], solid: false, trajectory: [[2, 60, 0], [4, 0, 0]] };
+    const field: FieldConfig = { size_in: [144, 144], elements: [robot] };
+    const value = pasteElementEdits(field, robot, 0, String).edits[0].value as ObstacleConfig;
+    expect(value.pos_in).toEqual([48, -24]);
+    expect(value.trajectory).toEqual([[2, 48, 12], [4, -12, 12]]);
+    const line: AutonomousLine = { type: "autonomous_line", pos_in: [0, 0] };
+    expect(copySpot({ size_in: [144, 144], elements: [line] }, line)).toEqual([6, 0]);
+    const level: AutonomousLine = { ...line, heading_deg: 0 };
+    expect(copySpot({ size_in: [144, 144], elements: [level] }, level)).toEqual([0, 6]);
+  });
+
+  it("has a key where an obstacle is away at the start", () => {
+    expect(fieldKey(NUMBERED)).toEqual([]);
+    expect(fieldKey(FIELD).map(([swatch]) => swatch)).toEqual(["there", "away"]);
+    expect(fieldKey({ elements: [...FIELD.elements!, { type: "obstacle", shape: "circle", pos_in: [0, 30], diameter_in: 4, solid: false }] }).map(([, text]) => text)).toEqual(["On the field at the start", "On it, and driven through", "Away at the start"]);
   });
 });
 

@@ -74,8 +74,9 @@ def add_configs(app: FastAPI, server: UIServer) -> None:
     @app.post("/api/config/patch", responses={400: {}, 422: {}})
     def patch_config(request: ConfigPatchRequest):
         """A config's text changed in place: numbers a drag on the editor's diagram moved,
-        and the Design view's changes (a value set, a list item added or removed, a key
-        renamed), everything else in it as it was; checked as a check with its ``path`` is."""
+        and the Design view's changes (a value set, a list item added, moved or removed, a
+        key renamed), everything else in it as it was; checked as a check with its ``path``
+        is."""
         try:
             folder = _folder(request.path)
         except ValueError as exc:
