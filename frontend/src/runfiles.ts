@@ -1,9 +1,11 @@
 // A recorded run's files (GET /api/runs/{id}/files): what its code wrote to its SD card, and what
 // the run was asked to keep. Each is offered to download; a log with a path also to play on the
 // field beside the simulator and to follow (the run form's Follow), a robot log to fit
-// (Calibrate's Quick fit), and the time its code took to charge (the run form's Brain CPU).
+// (Calibrate's Quick fit) or, a routine's, to check (its Autonomous check), and the time its code
+// took to charge (the run form's Brain CPU).
 
 import { api } from "./api";
+import { canCheck } from "./autoncheck";
 import type { MenuAction, MenuSection } from "./components/ItemMenu";
 import { saveServerFile } from "./host";
 import type { RunFile, RunRecord } from "./protocol";
@@ -18,6 +20,7 @@ export interface RunFileActions {
   play: (file: RunFile, run: RunRecord) => unknown; // on the field, beside the simulator, its rays from the run's robot
   follow: (file: RunFile, run: RunRecord) => Promise<void>; // the run form follows it, from where it starts
   fit: (file: RunFile, run: RunRecord) => unknown; // Calibrate's Quick fit, with it and the run's robot picked
+  check: (file: RunFile, run: RunRecord) => unknown; // Calibrate's Autonomous check, with it and what the run ran picked
   charge: (file: RunFile, run: RunRecord) => unknown; // the run set up again, its code taking the time it took
 }
 
@@ -59,7 +62,8 @@ export function fileAbout(file: RunFile): string {
 }
 
 /** What can be done with one of a run's files: a log with a path plays and is followed (not the
- * robot's own sensors' log: it has no pose of its code's), a robot log is fitted, any downloads. */
+ * robot's own sensors' log: it has no pose of its code's), a robot log is fitted, a routine's
+ * checked against the simulator, any downloads. */
 export function fileActions(run: RunRecord, file: RunFile, act: RunFileActions): MenuAction[] {
   const id = (what: string) => `${what}-${file.name}`;
   const actions: MenuAction[] = [];
@@ -71,6 +75,9 @@ export function fileActions(run: RunRecord, file: RunFile, act: RunFileActions):
   }
   if (file.kind === "robotlog") {
     actions.push({ label: "Quick fit", testid: id("fit"), title: "Fit the simulator's wheels to it on the Calibrate page, as a real robot's log is fitted", run: () => act.fit(file, run) });
+  }
+  if (canCheck(run, file)) {
+    actions.push({ label: "Autonomous check", testid: id("check"), title: "Check the routine it's of against the simulator on the Calibrate page, as a real robot's run is checked: with this run's robot, field, program and routine", run: () => act.check(file, run) });
   }
   if (file.kind === "cpucosts") {
     actions.push({ label: "Charge a run with it", testid: id("charge"), title: "Set the run up again with its code taking the time it was measured at here, as vexsim run --cpu charge does", run: () => act.charge(file, run) });

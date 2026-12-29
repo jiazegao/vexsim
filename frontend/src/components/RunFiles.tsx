@@ -7,7 +7,7 @@ import { ItemMenu } from "./ItemMenu";
 
 /** A recorded run's files, in a menu under the button that asked for them (a run's Files, in
  * the Runs list and under the timeline): what its code wrote to its SD card, each to download,
- * and a log to play on the field, follow or fit. One menu at a time, wherever it's opened. */
+ * and a log to play on the field, follow, fit or check. One menu at a time, wherever it's opened. */
 export function useRunFiles(act: RunFileActions) {
   const [menu, setMenu] = useState<{ run: RunRecord; files: RunFile[]; error: string | null; at: { x: number; y: number }; from: string; id: number } | null>(null);
   const [asking, setAsking] = useState<string | null>(null); // the button whose run's files are being fetched
@@ -68,7 +68,7 @@ export function FilesButton(props: { run: RunRecord; files: RunFiles; from: stri
       aria-haspopup="menu"
       aria-expanded={files.shown === mine}
       aria-busy={files.asking === mine || undefined}
-      title="What the run's code wrote to its SD card: each file to download, and a log to play on the field, follow or fit"
+      title="What the run's code wrote to its SD card: each file to download, and a log to play on the field, follow, fit or check"
       data-menu-trigger=""
       data-testid={props.testid}
     >

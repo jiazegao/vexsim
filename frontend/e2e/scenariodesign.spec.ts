@@ -24,9 +24,31 @@ function withoutTrackingWheel(): string {
   return text.replace(rotation, "\n").replace("\nname: 1239E six-bar (CAD)\n", "\nname: 1239E six-bar (CAD), no tracking wheel\n");
 }
 
+// A scenario whose controller is a team's own, its options a list and a mapping with a list in it
+const GAINS = `${HERE}/gains.yaml`;
+const GAINS_SCENARIO = `version: 1
+name: Gains
+robot: ../examples/robots/full_omni_6m.yaml
+task: {type: drive, distance_in: 48}
+disturbances:
+  - {type: push, at_s: 2.5, duration_s: 0.4, force_n: [0, 25]}  # the shove
+controllers:
+  - name: mine
+    kind: "my_algos.py:make_drive"
+    options:
+      speeds: [60, 40]   # in/s
+      gains:
+        kP: 10
+        kD: 0.5  # more shakes the arm
+        limits: [-10, 10]
+`;
+
 let problems: string[] = []; // the page's errors, which fail the test
 
-test.beforeAll(() => writeWorkspaceFile(NO_WHEELS, withoutTrackingWheel()));
+test.beforeAll(() => {
+  writeWorkspaceFile(NO_WHEELS, withoutTrackingWheel());
+  writeWorkspaceFile(GAINS, GAINS_SCENARIO);
+});
 test.afterAll(() => removeFolder(HERE));
 
 test.beforeEach(async ({ page }) => {
@@ -367,6 +389,108 @@ test("adds and takes away a disturbance, a localizer, a controller and an option
   await expect(line(editor, "- {type: imu_bias_step, at_s: 1, deg_per_s: 0.5, port: 10}")).toHaveCount(1);
   await put(imu, "");
   await expect(line(editor, "- {type: imu_bias_step, at_s: 1, deg_per_s: 0.5}")).toHaveCount(1);
+
+  await undoAll(editor);
+  expect(readFileSync(resolve(WORKSPACE, POSE), "utf-8")).toBe(original); // never saved
+});
+
+test("a disturbance becomes another type in place, and an option that's a list or a mapping is changed part by part", async ({ page }) => {
+  const editor = await design(page, GAINS);
+  const state = editor.getByTestId("config-state");
+
+  // the push becomes a liftoff at its own time, as long; then a bias step; each one Undo
+  const type = editor.getByTestId("disturbance-0-type");
+  await expect(type).toHaveValue("push");
+  await type.selectOption("tracking_wheel_liftoff");
+  await expect(line(editor, /^ {2}- \{type: tracking_wheel_liftoff, at_s: 2\.5, duration_s: 0\.4, port: 11\} {2}# the shove$/)).toHaveCount(1);
+  await expect(editor.getByTestId("disturbance-0-at_s")).toHaveValue("2.5");
+  await expect(state).toHaveText("no problems · unsaved changes");
+  await type.selectOption("imu_bias_step");
+  await expect(line(editor, /^ {2}- \{type: imu_bias_step, at_s: 2\.5, deg_per_s: 0\.5\} {2}# the shove$/)).toHaveCount(1);
+  await editor.getByTestId("undo").click();
+  await expect(type).toHaveValue("tracking_wheel_liftoff");
+  await editor.getByTestId("undo").click();
+  await expect(state).toHaveText("no problems");
+
+  // an option's list, each item in a box: one changed, one added like the last, one taken away
+  const controller = editor.getByTestId("controller-0");
+  await put(controller.getByLabel("mine option speeds item 2", { exact: true }), "45");
+  await expect(line(editor, /^ {6}speeds: \[60, 45\] {3}# in\/s$/)).toHaveCount(1);
+  await controller.getByRole("button", { name: "Add an item to mine option speeds" }).click();
+  await expect(line(editor, /^ {6}speeds: \[60, 45, 45\] {3}# in\/s$/)).toHaveCount(1);
+  await controller.getByRole("button", { name: "Remove mine option speeds item 1" }).click();
+  await expect(line(editor, /^ {6}speeds: \[45, 45\] {3}# in\/s$/)).toHaveCount(1);
+  // a mapping's: a value, a name, a new one; and a list in it
+  await put(controller.getByLabel("mine option gains kP", { exact: true }), "12");
+  await put(controller.getByLabel("mine option gains kD: its name"), "damping");
+  await controller.getByLabel("mine option gains: a new value's name").fill("kI");
+  await controller.getByLabel("mine option gains: the new value").fill("0.1");
+  await controller.getByLabel("mine option gains: the new value").press("Enter");
+  await put(controller.getByLabel("mine option gains limits item 1", { exact: true }), "-9");
+  await expect(line(editor, /^ {8}kP: 12$/)).toHaveCount(1);
+  await expect(line(editor, /^ {8}damping: 0\.5 {2}# more shakes the arm$/)).toHaveCount(1);
+  await expect(line(editor, /^ {8}limits: \[-9, 10\]$/)).toHaveCount(1);
+  await expect(line(editor, /^ {8}kI: 0\.1$/)).toHaveCount(1);
+  await put(controller.getByLabel("mine option gains kI: its name"), "kP");
+  await expect(editor.getByTestId("config-notice")).toHaveText("There's a kP already.");
+  await expect(state).toHaveText("no problems · unsaved changes");
+  await undoAll(editor);
+});
+
+test("the start and the task's target are dragged on the field, or moved by keys", async ({ page }) => {
+  const original = readFileSync(resolve(WORKSPACE, POSE), "utf-8");
+  const editor = await design(page, POSE);
+  const diagram = editor.getByTestId("scenario-diagram");
+  await expect(diagram).toHaveAttribute("data-view", /,/);
+  await diagram.scrollIntoViewIfNeeded();
+  const at = async (x: number, y: number): Promise<[number, number]> => {
+    const box = (await diagram.boundingBox())!;
+    const [scale, cx, cy] = (await diagram.getAttribute("data-view"))!.split(",").map(Number);
+    return [box.x + box.width / 2 + (x - cx) * scale, box.y + box.height / 2 - (y - cy) * scale];
+  };
+  const drag = async (from: [number, number], to: [number, number], said: string) => {
+    await page.mouse.move(...from);
+    await page.mouse.down();
+    await page.mouse.move(...to, { steps: 5 });
+    await expect(editor.getByTestId("scenario-readout")).toHaveText(said);
+    await page.mouse.up();
+  };
+
+  // the target, to half an inch: its two numbers, where they're written
+  await drag(await at(30, 30), await at(36, 24), "Target: (36, 24), 90°");
+  await expect(line(editor, /^task: \{type: move_to_pose, x: 36, y: 24, heading: 90\}$/)).toHaveCount(1);
+  await expect(editor.getByTestId("task-x")).toHaveValue("36");
+  await expect(editor.getByTestId("pick-target")).toHaveAttribute("aria-pressed", "true");
+  // then by the arrow keys, two presses at once being two steps, finer with Shift; [ and ] turn it
+  await diagram.focus();
+  await page.keyboard.press("ArrowLeft");
+  await page.keyboard.press("ArrowLeft");
+  await page.keyboard.press("Shift+ArrowUp");
+  await page.keyboard.press("]");
+  await expect(line(editor, /^task: \{type: move_to_pose, x: 35, y: 24\.1, heading: 105\}$/)).toHaveCount(1);
+  await expect(editor.getByTestId("scenario-picked")).toHaveText("Target: (35, 24.1), 105°");
+  // the start, which wasn't written: dragged by the robot, inside the walls
+  await drag(await at(0, 0), await at(-100, -24), "Start: (-64.5, -24), 0°");
+  await expect(line(editor, /^start:/)).toHaveCount(1);
+  await expect(editor.getByTestId("start-x")).toHaveValue("-64.5");
+  await expect(editor.getByTestId("start-y")).toHaveValue("-24");
+  // picked by its button, its keys work from there; and one Undo a change
+  await editor.getByTestId("pick-start").press("ArrowRight");
+  await expect(editor.getByTestId("start-x")).toHaveValue("-64");
+  await page.keyboard.press("Control+z");
+  await expect(editor.getByTestId("start-x")).toHaveValue("-64.5");
+  await expect(editor.getByTestId("config-state")).toHaveText("no problems · unsaved changes");
+
+  // a path's points are each picked; a drive's end stays on the line it drives
+  await editor.getByTestId("task-type").selectOption("follow");
+  await expect(editor.getByRole("group", { name: "What the arrow keys move" }).getByRole("button")).toHaveText(["Start", "1", "2"]);
+  await editor.getByRole("button", { name: "Waypoint 2", exact: true }).press("ArrowUp");
+  await expect(editor.getByLabel("Waypoint 2 y (in)")).toHaveValue("24.5"); // (from 24.1, onto the half inch)
+  await editor.getByTestId("task-type").selectOption("drive");
+  await editor.getByTestId("pick-target").click();
+  const before = Number(await editor.getByTestId("task-distance_in").inputValue());
+  await editor.getByTestId("pick-target").press("ArrowUp");
+  await expect(editor.getByTestId("task-distance_in")).toHaveValue(String(Math.round((before + 0.5) * 2) / 2));
 
   await undoAll(editor);
   expect(readFileSync(resolve(WORKSPACE, POSE), "utf-8")).toBe(original); // never saved

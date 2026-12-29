@@ -107,21 +107,21 @@ export function AnalyzePage(props: {
       </header>
       <div className="tabs subtabs" role="tablist" aria-label="Tools" {...tabs.props}>
         {TOOLS.map(([id, label]) => (
-          <button key={id} role="tab" aria-selected={tool === id} className={tool === id ? "on" : ""} onClick={() => onTool(id)} data-testid={`tool-${id}`}>
+          <button key={id} role="tab" id={`tool-tab-${id}`} aria-controls={`tool-${id}`} aria-selected={tool === id} className={tool === id ? "on" : ""} onClick={() => onTool(id)} data-testid={`tool-${id}`}>
             {label}
           </button>
         ))}
       </div>
-      <div hidden={tool !== "motors"}>
+      <div hidden={tool !== "motors"} role="tabpanel" id="tool-motors" aria-labelledby="tool-tab-motors">
         <MotorTool active={props.active && tool === "motors"} jobs={jobs} />
       </div>
-      <div hidden={tool !== "drift"} data-testid="drift-pane">
+      <div hidden={tool !== "drift"} role="tabpanel" id="tool-drift" aria-labelledby="tool-tab-drift" data-testid="drift-pane">
         <DriftTool robots={robots} robot={robot} onRobot={props.onRobot} jobs={jobs} />
       </div>
-      <div hidden={tool !== "odometry"} data-testid="odometry-pane">
+      <div hidden={tool !== "odometry"} role="tabpanel" id="tool-odometry" aria-labelledby="tool-tab-odometry" data-testid="odometry-pane">
         <OdometryTool robots={robots} robot={robot} onRobot={props.onRobot} jobs={jobs} />
       </div>
-      <div hidden={tool !== "mcl"} data-testid="mcl-pane">
+      <div hidden={tool !== "mcl"} role="tabpanel" id="tool-mcl" aria-labelledby="tool-tab-mcl" data-testid="mcl-pane">
         <MclTool active={props.active && tool === "mcl"} workspace={props.workspace} runs={props.runs} logs={props.mclLogs} onLogs={props.onMclLogs} score={props.score} jobs={jobs} />
       </div>
     </div>

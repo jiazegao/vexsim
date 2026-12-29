@@ -212,6 +212,7 @@ CONTROLS: dict[str, dict[str, str]] = {
         "session": "session-path",
         "--from-card": "collect-card",
         "--from": "collect-folder",
+        "--again": "collect-again",
         "--usb": "usb-start",
     },
     "calibration check-auton": {

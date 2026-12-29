@@ -103,9 +103,9 @@ export function ExportDialog(props: { project: string; unsaved: readonly string[
         }}
         data-testid="export-dialog"
       >
-        <header>
+        <div className="dialog-head">
           <h2 id="export-title">Export the routes to {props.project}</h2>
-        </header>
+        </div>
         <p className="muted small">
           Each of the project's routes becomes a routine, for the robot: in <code>src/vexsim_autons.cpp</code>, which vexsim writes whole, declared in <code>include/custom/auton.hpp</code>, where vexsim's routine list and the team's
           selector can call it. Each step is the call the route made, so the routine drives as the route did.

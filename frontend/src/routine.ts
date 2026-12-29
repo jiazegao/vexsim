@@ -203,16 +203,23 @@ export function calledBy(step: RouteStepData, functions: readonly RouteFunctionI
   return functions.find((f) => f.name === name) ?? functions.find((f) => name.endsWith(`::${f.name}`) || f.name.endsWith(`::${name}`));
 }
 
-/** The parameters a call's `// vexsim: point(x, y)` (or pose) comment says its point is, when
- * both are parameters the call gives (or defaults) numbers for. */
+/** The parameters a call's `// vexsim: point(x, y)` (or pose, or turn_to_point) comment says its
+ * point is, when both are parameters the call gives (or defaults) numbers for. */
 function pointParams(step: RouteStepData, fn: RouteFunctionInfo | undefined): [string, string] | null {
   const hint = fn?.hint;
-  if (!hint || (hint.motion !== "point" && hint.motion !== "pose")) return null;
+  if (!hint || !["point", "pose", "turn_to_point"].includes(hint.motion)) return null;
   const [xs, ys] = hint.args;
   if (typeof xs !== "string" || typeof ys !== "string") return null;
   const code = step.code ?? {};
   if (`args.${xs}` in code || `args.${ys}` in code) return null;
   return [xs, ys];
+}
+
+/** The parameter its comment says is the heading it ends at, likewise. */
+function headingParam(step: RouteStepData, fn: RouteFunctionInfo | undefined): string | null {
+  const hint = fn?.hint;
+  const theta = hint?.motion === "turn_to_heading" ? hint.args[0] : hint?.motion === "pose" ? hint.args[2] : null;
+  return typeof theta === "string" && !(`args.${theta}` in (step.code ?? {})) ? theta : null;
 }
 
 function argNumber(step: RouteStepData, fn: RouteFunctionInfo, name: string): number | null {
@@ -222,39 +229,55 @@ function argNumber(step: RouteStepData, fn: RouteFunctionInfo, name: string): nu
   return typeof value === "number" ? value : null;
 }
 
-/** Where each step that calls a function with a point comment goes: its handle on the field. */
-export function callTargets(steps: readonly RouteStepData[], functions: readonly RouteFunctionInfo[]): ([number, number] | null)[] {
+/** What a call is dragged by on the field, as its function's comment says. */
+export interface CallHandles {
+  point: [number, number] | null; // it goes there...
+  faces: boolean; // ...or only turns to it, where it is
+  turns: boolean; // it ends at a heading
+}
+
+/** Each step's handles, where it calls a function whose comment gives it any. */
+export function callHandles(steps: readonly RouteStepData[], functions: readonly RouteFunctionInfo[]): (CallHandles | null)[] {
   return steps.map((step) => {
     const fn = calledBy(step, functions);
-    const params = pointParams(step, fn);
-    if (!fn || !params) return null;
-    const x = argNumber(step, fn, params[0]);
-    const y = argNumber(step, fn, params[1]);
-    return x === null || y === null ? null : [x, y];
+    if (!fn) return null;
+    const [params, theta] = [pointParams(step, fn), headingParam(step, fn)];
+    const x = params && argNumber(step, fn, params[0]);
+    const y = params && argNumber(step, fn, params[1]);
+    const point: [number, number] | null = x === null || y === null ? null : [x, y];
+    const turns = theta !== null && argNumber(step, fn, theta) !== null;
+    return point || turns ? { point, faces: fn.hint?.motion === "turn_to_point", turns } : null;
   });
 }
 
-/** `route` with a dragged call's point moved, for the plan to follow the drag (null: the drag
- * isn't of a call's point). */
-export function withCallDrag(route: RouteData, functions: readonly RouteFunctionInfo[], dragged: Dragged | null): RouteData | null {
-  if (!dragged || dragged.grip.kind !== "target") return null;
-  const index = dragged.grip.index;
-  const step = route.steps[index];
-  const params = pointParams(step, calledBy(step, functions));
-  if (!params) return null;
-  const args = { ...step.args, [params[0]]: dragged.value[0], [params[1]]: dragged.value[1] };
-  return { ...route, steps: route.steps.map((s, k) => (k === index ? { ...s, args } : s)) };
+/** The arguments a drag of a call's point or heading changes, and their values (null: the drag
+ * isn't of a call's). */
+function draggedArgs(route: RouteData, functions: readonly RouteFunctionInfo[], dragged: Dragged): [string, number][] | null {
+  const { grip, value } = dragged;
+  if (grip.kind !== "target" && grip.kind !== "heading") return null;
+  const step = route.steps[grip.index];
+  const fn = calledBy(step, functions);
+  if (grip.kind === "heading") {
+    const theta = headingParam(step, fn);
+    return theta === null ? null : [[theta, value[0]]];
+  }
+  const params = pointParams(step, fn);
+  return params && [[params[0], value[0]], [params[1], value[1]]];
 }
 
-/** The edits a dropped drag of a call's point makes: its two arguments, written in place. */
+/** `route` with a dragged call's point or heading moved, for the plan to follow the drag (null:
+ * the drag isn't of a call's). */
+export function withCallDrag(route: RouteData, functions: readonly RouteFunctionInfo[], dragged: Dragged | null): RouteData | null {
+  const changed = dragged && draggedArgs(route, functions, dragged);
+  if (!dragged || !changed || !("index" in dragged.grip)) return null;
+  const { index } = dragged.grip;
+  return { ...route, steps: route.steps.map((s, k) => (k === index ? { ...s, args: { ...s.args, ...Object.fromEntries(changed) } } : s)) };
+}
+
+/** The edits a dropped drag of a call's point or heading makes: its arguments, written in place. */
 export function callDropEdits(route: RouteData, functions: readonly RouteFunctionInfo[], dragged: Dragged): { op: "set"; location: string; value: unknown }[] | null {
-  if (dragged.grip.kind !== "target") return null;
-  const index = dragged.grip.index;
-  const params = pointParams(route.steps[index], calledBy(route.steps[index], functions));
-  if (!params) return null;
-  const round = (v: number) => Math.round(v * 10) / 10;
-  return [
-    { op: "set", location: `steps[${index}].args.${params[0]}`, value: round(dragged.value[0]) },
-    { op: "set", location: `steps[${index}].args.${params[1]}`, value: round(dragged.value[1]) },
-  ];
+  const changed = draggedArgs(route, functions, dragged);
+  if (!changed || !("index" in dragged.grip)) return null;
+  const { index } = dragged.grip;
+  return changed.map(([name, value]) => ({ op: "set", location: `steps[${index}].args.${name}`, value: Math.round(value * 10) / 10 }));
 }

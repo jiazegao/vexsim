@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { checkLines, fileBadge, isRoutineLog, loggerSays, notRoutineLogs, outsideWorkspace, poseText, wroteSays } from "../src/autoncheck";
-import type { AutonCheckResult, ProjectLogger, RoutineFile, WorkspaceItem } from "../src/protocol";
+import { checkLines, checkRequest, fileBadge, isRoutineLog, loggerSays, notRoutineLogs, outsideWorkspace, poseText, wroteSays } from "../src/autoncheck";
+import type { AutonCheckResult, ProjectLogger, RoutineFile, RunFile, RunRecord, WorkspaceItem } from "../src/protocol";
 import { parseEnv } from "../src/runform";
 
 function logger(states: RoutineFile["state"][], starts: boolean, project = "examples/pros_projects/auton"): ProjectLogger {
@@ -38,6 +38,29 @@ describe("vexsim's logger in the competition code", () => {
       ]),
     ).toBe("Added: src/vexsim_log.cpp (updated).");
     expect(wroteSays([{ path: "a/include/vexsim_log.hpp", state: "same" }])).toBe("It was there already: nothing to write.");
+  });
+});
+
+describe("a run's log to check", () => {
+  const file = { path: ".vexsim/runs/20261207-101500-ab12/sd/vexsim_0001_left_40.csv", detail: "robot log: Left 40" } as RunFile;
+  const asked = (spec: Partial<RunRecord["spec"]>) => checkRequest({ spec: { robot: "robot.yaml", ...spec } } as RunRecord, file, 3);
+
+  it("asks for what the run ran: its project, routine, field and environment", () => {
+    expect(asked({ program: "projects/left", routine: "left40", field: "field.yaml", env: { TRACKING: "odom", SIDE: "a=b" } })).toEqual({
+      id: 3,
+      log: file.path,
+      detail: "robot log: Left 40",
+      project: "projects/left",
+      routine: "left40",
+      field: "field.yaml",
+      env: "TRACKING=odom\nSIDE=a=b",
+    });
+  });
+
+  it("leaves what the run didn't say to the page, and names a project by its folder", () => {
+    expect(asked({ program: "projects/left/project.pros" })).toMatchObject({ project: "projects/left", routine: "", field: "", env: "" });
+    expect(asked({ program: "project.pros" }).project).toBe("."); // the workspace itself
+    expect(asked({ program: "." }).project).toBe(".");
   });
 });
 

@@ -321,7 +321,7 @@ export function SweepsPage(props: {
                 </legend>
                 <p className="muted small">
                   Each chosen run replays each log: a virtual driver drives the path the log records, through the program's driver control, from where the log starts until it
-                  ends. A time limit shorter than the longest log is raised to cover it.
+                  ends. Logs of one file name are told apart by their folders. A time limit shorter than the longest log is raised to cover it.
                 </p>
                 {logOrder.length === 0 ? (
                   <p className="muted small">This workspace has no logs to replay: an MCL log, or a robot log whose code logged its pose (vexsim_log::pose).</p>
@@ -679,7 +679,9 @@ function SweepView(props: { shown: Shown; live: boolean; onWatch: (trial: SweepT
                 <th className="num">Max (in)</th>
                 <th className="num">Final (in)</th>
                 <th className="num">Max heading (°)</th>
-                <th />
+                <th>
+                  <span className="visually-hidden">Watch</span>
+                </th>
               </tr>
             </thead>
             <tbody>

@@ -141,6 +141,16 @@ export function posesOf(step: RouteStepData): [number, number, number][] {
 const DEG = Math.PI / 180;
 const NEAR = 1e-6;
 
+/** A pose's direction of travel, as posesOf has it, as a heading (degrees clockwise from +y)... */
+export function travelHeading(radians: number): number {
+  return wrap360(90 - radians / DEG);
+}
+
+/** ...and a heading as one, in (-π, π], as a new step's are written. */
+export function travelRadians(heading: number): number {
+  return Math.round(shortest(90 - heading) * DEG * 1e4) / 1e4;
+}
+
 /** The direction from `from` to `to` as LemLib's theta: degrees clockwise from +y, [0, 360). */
 export function bearing(from: Point, to: Point): number {
   return wrap360(Math.atan2(to[0] - from[0], to[1] - from[1]) / DEG);
@@ -455,6 +465,23 @@ function boomerang(from: Point, target: LemPose, lead: number, forwards: boolean
   return curve(from, carrot, [target[0], target[1]]);
 }
 
+/** How far from the way to its point a call ends facing (degrees, clockwise), as FBLib's params
+ * written in it say: its back first (`{.forwards = false}`), or turned from it
+ * (`{.offset = 180}`). Null: by an offset that isn't a number. */
+export function callAway(step: RouteStepData): number | null {
+  let away = 0;
+  for (const [key, written] of Object.entries(step.code ?? {})) {
+    if (!key.startsWith("args.")) continue;
+    if (/\.\s*forwards\s*=\s*false\b/.test(written)) away += 180;
+    const offset = /\.\s*offset\s*=\s*([^,}]+)/.exec(written);
+    if (!offset) continue;
+    const number = /^([-+]?(?:\d+\.?\d*|\.\d+))[fF]?$/.exec(offset[1].trim());
+    if (!number) return null;
+    away += Number(number[1]);
+  }
+  return away;
+}
+
 /** A call's motion, as its function's `// vexsim:` comment says (unknown if an argument it
  * names has no value). */
 function hinted(at: LemPose, hint: MotionHintInfo, fn: RouteFunctionInfo, step: RouteStepData): Omit<Planned, "ran"> {
@@ -466,6 +493,8 @@ function hinted(at: LemPose, hint: MotionHintInfo, fn: RouteFunctionInfo, step: 
   if (values.some((v) => v === null)) return { pose: at, path: [], known: false };
   const [a, b, c] = values as number[];
   const here: Point = [at[0], at[1]];
+  const away = callAway(step);
+  const facing = () => (Math.hypot(a - at[0], b - at[1]) < NEAR ? at[2] : wrap360(bearing(here, [a, b]) + (away ?? 0)));
   switch (hint.motion) {
     case "drive": {
       const [dx, dy] = ahead(at[2]);
@@ -474,10 +503,14 @@ function hinted(at: LemPose, hint: MotionHintInfo, fn: RouteFunctionInfo, step: 
     }
     case "turn_by":
       return { pose: [at[0], at[1], wrap360(at[2] + a)], path: [], known: true };
+    case "turn_to_heading":
+      return { pose: [at[0], at[1], wrap360(a)], path: [], known: true };
+    case "turn_to_point":
+      return { pose: [at[0], at[1], facing()], path: [], known: away !== null };
     case "arc":
       return arcFrom(at, a, b);
     case "point":
-      return { pose: [a, b, Math.hypot(a - at[0], b - at[1]) < NEAR ? at[2] : bearing(here, [a, b])], path: [here, [a, b]], known: true };
+      return { pose: [a, b, facing()], path: [here, [a, b]], known: away !== null };
     case "pose":
       return { pose: [a, b, wrap360(c)], path: boomerang(here, [a, b, c], 0.6, true), known: true };
     default: // none: it doesn't move the robot
@@ -653,7 +686,7 @@ export function newStep(kind: string, at: LemPose, fn?: RouteFunctionInfo, targe
       case "follow_poses": {
         // straight ahead: from where it is to 24 inches on, driving the same way at both
         // (from the rounded place, so rounding the two ends apart doesn't bend the line)
-        const way = Math.round(shortest(90 - at[2]) * DEG * 1e4) / 1e4;
+        const way = travelRadians(at[2]);
         const [x, y] = [round(at[0]), round(at[1])];
         return motion({ ...base, target: [x, y, way, round(x + dx * 24), round(y + dy * 24), way] });
       }
@@ -805,10 +838,17 @@ export function copiedSteps(): StepValue[] | null {
 // --- dragging on the field ----------------------------------------------------------------------
 
 /** What a drag on the field holds: the start (or its heading), a step's target, its heading,
- * or one of a smooth path's points. */
-export type Grip = { kind: "start" } | { kind: "start-heading" } | { kind: "target"; index: number } | { kind: "heading"; index: number } | { kind: "waypoint"; index: number; point: number };
+ * one of a path's points or of a list's poses, or the way one of those poses drives. */
+export type Grip =
+  | { kind: "start" }
+  | { kind: "start-heading" }
+  | { kind: "target"; index: number }
+  | { kind: "heading"; index: number }
+  | { kind: "waypoint"; index: number; point: number }
+  | { kind: "pose-heading"; index: number; point: number };
 
-/** A drag's value: the start's pose, a target's x and y, or a heading. */
+/** A drag's value: the start's pose, a target's x and y, or a heading (a pose's too, as a
+ * heading: posesOf has it in radians, counter-clockwise from +x). */
 export interface Dragged {
   grip: Grip;
   value: number[];
@@ -822,7 +862,11 @@ export function withDrag(route: RouteData, dragged: Dragged | null): RouteData {
   if (grip.kind === "start" || grip.kind === "start-heading") return { ...route, start: [a, b, c] };
   const steps = route.steps.map((step, i) => {
     if (i !== grip.index) return step;
-    if (grip.kind === "waypoint") return { ...step, target: step.target.map((v, k) => (k === 2 * grip.point ? a : k === 2 * grip.point + 1 ? b : v)) };
+    if (grip.kind === "pose-heading") return { ...step, target: step.target.map((v, k) => (k === 3 * grip.point + 2 ? travelRadians(a) : v)) };
+    if (grip.kind === "waypoint") {
+      const first = grip.point * (infoOf(step)?.target === "poses" ? 3 : 2);
+      return { ...step, target: step.target.map((v, k) => (k === first ? a : k === first + 1 ? b : v)) };
+    }
     // (a pose keeps its heading as its point moves, and FBLib's arc its radius)
     const three = step.target.length === 3;
     if (grip.kind === "target") return { ...step, target: three ? [a, b, step.target[2]] : [a, b] };
@@ -837,7 +881,11 @@ export function dropEdit(route: RouteData, dragged: Dragged): { op: "set"; locat
   const { grip } = dragged;
   if (grip.kind === "start" || grip.kind === "start-heading") return { op: "set", location: "start", value: [...moved.start] };
   const step = moved.steps[grip.index];
-  if (grip.kind === "waypoint") return { op: "set", location: `steps[${grip.index}].${step.kind}[${grip.point}]`, value: [...pointsOf(step)[grip.point]] };
+  if (grip.kind === "pose-heading") return { op: "set", location: `steps[${grip.index}].${step.kind}[${grip.point}][2]`, value: posesOf(step)[grip.point][2] };
+  if (grip.kind === "waypoint") {
+    const [x, y] = infoOf(step)?.target === "poses" ? posesOf(step)[grip.point] : pointsOf(step)[grip.point];
+    return { op: "set", location: `steps[${grip.index}].${step.kind}[${grip.point}]`, value: [x, y] };
+  }
   const value = infoOf(step)?.target === "heading" ? step.target[0] : [...step.target];
   return { op: "set", location: `steps[${grip.index}].${step.kind}`, value };
 }

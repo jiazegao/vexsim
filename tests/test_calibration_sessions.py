@@ -588,10 +588,10 @@ def test_tolerances_are_finite_for_every_value(fit_six_bar):
 
 GAME_FIELD = FIELDS / "v5rc_override.yaml"  # the routine's: it scores on the goals
 ROUTINE = "L_5P"  # left5pin(), as the selector lists it
-# L_5P backs into its last goal and comes to rest against it at 90 to 93.5 degrees, by how squarely
+# L_5P backs into its last goal and comes to rest against it at 90 to 95 degrees, by how squarely
 # it came in (48 seeds): one run, taped to the quarter inch, can be more than 2 degrees from the
-# others' average, so the team's heading mark is 4. And about one run in eight takes a shorter way
-# to its second pin, up to 8 in from the others' for two seconds. One of those among the check's
+# others' average, so the team's heading mark is 4. And about one run in six takes a shorter way
+# to its second pin, up to 6 in from the others' for two seconds. One of those among the check's
 # default three simulated runs would shift their average. So the check simulates seeds 0 to 11;
 # the real robot's runs are four seeds it doesn't. The default config fails, through the run.
 CHECK_SEEDS = 12
@@ -653,7 +653,7 @@ def test_six_bar_l_5p_passes_with_the_calibrated_config_and_fails_with_the_defau
     team = tmp_path / "team"  # the team's workspace, with its pass marks
     (team / ".vexsim").mkdir(parents=True)
     (team / ".vexsim" / "calibration.yaml").write_text(
-        "# L_5P ends against a goal, at 90 to 93.5 degrees by how squarely it came in:\n"
+        "# L_5P ends against a goal, at 90 to 95 degrees by how squarely it came in:\n"
         "# our heading mark is 4\n"
         "max_distance_in: 2\nmax_heading_deg: 4\n"
     )

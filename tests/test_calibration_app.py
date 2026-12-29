@@ -19,6 +19,7 @@ from vexsim.app.logtape import LogTapeError, robot_log_tape
 from vexsim.app.workspace import Workspace
 from vexsim.calibration.log import RobotLog
 from vexsim.calibration.session import Session
+from vexsim.cli import main
 from vexsim.config import load_field, load_robot
 
 # Team 1239E's six-bar as its CAD has it (its drive's 5.5 W motors beside 11 W ones, a tracking
@@ -200,6 +201,37 @@ def test_each_run_says_what_it_measured(tmp_path):
         calsession.set_use(session.folder, "nothing.csv", True)
 
 
+def test_a_card_that_still_holds_an_earlier_sessions_logs(tmp_path, capsys):
+    """They stay out of the next session, until they're asked for: beside it, in calibration/, is
+    the session that has them."""
+    card, sessions = tmp_path / "card", tmp_path / "calibration"
+    card.mkdir()
+    calibration_log(card / "vexsim_0001_free_spin.csv", "free_spin", marks=[(0.0, "12 V")])
+    calibration_log(card / "vexsim_0002_straight.csv", "straight", spot="0 0 0", turn=1000)
+    first = calsession.collect_logs(sessions / "2026-12-26", card)
+    assert first["added"] == 2 and first["elsewhere"] == []
+    again = calsession.collect_logs(sessions / "2026-12-26", card)  # its own, as before
+    assert again["added"] == 0 and again["elsewhere"] == []
+    only_old = calsession.collect_logs(sessions / "2026-12-28", card)
+    earlier = {"session": str(sessions / "2026-12-26"), "logs": 2}
+    assert only_old["added"] == 0 and only_old["elsewhere"] == [earlier]
+    assert not (sessions / "2026-12-28").exists()  # nothing came of it
+    calibration_log(card / "vexsim_0003_straight.csv", "straight", spot="0 0 0", turn=900)
+    found = calsession.collect_logs(sessions / "2026-12-28", card)
+    assert found["added"] == 1 and found["elsewhere"] == [earlier]
+    files = [run.file for run in Session.open(sessions / "2026-12-28").runs]
+    assert files == ["vexsim_0003_straight.csv"]
+    both = calsession.collect_logs(sessions / "2026-12-28", card, again=True)
+    assert both["added"] == 2 and both["elsewhere"] == []
+    # the command does the same
+    command = ["calibration", "collect", str(sessions / "2026-12-29"), "--from", str(card)]
+    assert main(command) == 0
+    out = capsys.readouterr().out
+    assert "0 new run(s)" in out and "2 log(s) left out" in out and "--again" in out
+    assert main([*command, "--again"]) == 0
+    assert "3 new run(s)" in capsys.readouterr().out
+
+
 def test_practice_and_real_runs_dont_mix(tmp_path):
     card = tmp_path / "card"
     card.mkdir()
@@ -346,6 +378,7 @@ def test_the_server_plays_robot_logs_and_reads_tape_marks(client):
         "exists": False,
         "pros_project": False,
         "written": False,
+        "again": None,
         "other_main": False,
         "other_code": [],
         "plan": None,

@@ -151,11 +151,13 @@ class ProgramTest(_Message):
 
 
 class MissingTest(_Message):
-    """A test with no room on the field, left out."""
+    """A test with no spot on the field, left out."""
 
     key: str
     title: str
+    why: str = ""  # why it has none, in a sentence ("": a plan from before it said)
     blocked_by: list[str]
+    without: str = ""  # what the session lacks without it, in a sentence ("": nothing it needs)
 
 
 class ProgramPlan(_Message):
@@ -176,6 +178,7 @@ class CalibrationProgram(_Message):
     exists: bool
     pros_project: bool  # pros c n made it a project: it builds and uploads to the robot
     written: bool  # its src/main.cpp is the calibration program
+    again: str | None  # why to write it again before a session: an older vexsim's, say
     other_main: bool  # its src/main.cpp is another program's (written over only when asked)
     other_code: list[str]  # another program's code beside it (src/autons.cpp): never written over
     plan: ProgramPlan | None
@@ -295,6 +298,7 @@ class CalibrationSessionState(_Message):
     field: str | None
     practice: bool  # its runs are the simulated student's
     runs: list[SessionRun]
+    refused: str | None  # why a fit would refuse its logs, by the robot picked: an old program's
     tests: list[SessionTest]  # those its runs are of, the optional ones last
     report: SessionReport | None
 
@@ -302,12 +306,21 @@ class CalibrationSessionState(_Message):
 class SessionCollectRequest(_Message):
     session: str
     folder: str | None = None  # a folder of logs (anywhere on this computer); None: the card
+    again: bool = False  # the logs that a session beside it has too
+
+
+class HeldLogs(_Message):
+    """Logs that another session has already, left out of the one they were collected for."""
+
+    session: str
+    logs: int
 
 
 class SessionCollected(_Message):
     card: str  # where the logs came from
     added: int  # new runs
     messages: list[str]  # what collecting said of each log
+    elsewhere: list[HeldLogs]  # an earlier session's, still on the card
     state: CalibrationSessionState
 
 

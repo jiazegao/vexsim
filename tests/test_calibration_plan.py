@@ -408,3 +408,40 @@ def test_without_room_the_plan_says_whats_in_the_way(monkeypatch, tmp_path, caps
     assert "No room for it, even at the slowest." in text
     assert "In the way: the +x wall (right on the map)" in text
     assert (out / "plan.txt").is_file() and not list(out.glob("map_*.png"))
+    # the distance sweeps too, which used to be left out without a word, and what that means
+    left = text.split("Left out: ")
+    sweeps = next(part for part in left if part.startswith("Distance sweeps, a slow turn"))
+    assert "No room to turn in place." in sweeps and "the +y wall (top of the map)" in sweeps
+    assert "Without one the session can't calibrate the distance sensors." in sweeps
+    missing = json.loads((out / "plan.json").read_text())["missing"]
+    assert [m["key"] for m in missing] == [
+        "push",
+        "straight",
+        "spin",
+        "arc",
+        "slow_spin",
+        "sweep_1",
+    ]
+    assert missing[0]["without"].startswith("Without it the session can't be fitted")
+    assert missing[-1]["why"] == "No room to turn in place." and missing[-1]["blocked_by"]
+
+
+def test_a_sweep_fits_where_the_only_room_is_between_the_spots_first_looked_at():
+    """Candidates 6 in apart miss a room smaller than that: here one of 5 in or so."""
+    config = load_robot(ROBOT_CAD)
+    points = planning.disc(config.body.outline.reach() + planning.SPIN_DRIFT_IN)
+    size = 2 * (np.hypot(*points.T).max() + planning.SPIN_MARGIN_IN + planning.SLACK_IN) + 5
+    for width in (size, size + 1, size + 2):
+        fmap = planning.FieldMap(FieldConfig(version=1, name="tight", size_in=(width, width)))
+        sweeps = planning._plan_sweeps(config, fmap, MARGIN_IN)
+        assert [s.key for s in sweeps] == ["sweep_1"], width
+        assert sweeps[0].spot is not None and sweeps[0].spot.clearance_in > 2
+
+
+def test_a_sweep_that_would_see_nothing_says_so(monkeypatch):
+    """Room for one, and nothing in the distance sensors' range from any spot."""
+    monkeypatch.setattr(planning, "RANGE_MM", (20.0, 60.0))
+    fmap = planning.FieldMap(FieldConfig(version=1, name="wide", size_in=(144, 144)))
+    sweeps = planning._plan_sweeps(load_robot(ROBOT_CAD), fmap, MARGIN_IN)
+    assert [s.spot for s in sweeps] == [None]
+    assert sweeps[0].why == planning.NOTHING_SEEN and not sweeps[0].blocked_by

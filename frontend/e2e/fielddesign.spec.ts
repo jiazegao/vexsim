@@ -59,11 +59,23 @@ elements:
   - {type: autonomous_line, pos_in: [0, 0]}
 `;
 
+// obstacles with no names of their own beside one the robot code puts there, named "obstacle 1"
+const NUMBERED = `${HERE}/numbered.yaml`;
+const NUMBERED_FIELD = `version: 1
+name: Numbered
+size_in: [144, 144]
+elements:
+  - {type: obstacle, name: barrier, shape: rect, pos_in: [0, 0], size_in: [48, 3]}
+  - {type: obstacle, name: obstacle 1, shape: circle, pos_in: [24, 24], diameter_in: 10, changes: true, present: false}  # the stack
+  - {type: obstacle, shape: circle, pos_in: [48, 48], diameter_in: 4}
+`;
+
 let problems: string[] = []; // the page's errors, which fail the test
 
 test.beforeAll(() => {
   writeWorkspaceFile(PRACTICE, PRACTICE_FIELD);
   writeWorkspaceFile(MOVING, MOVING_FIELD);
+  writeWorkspaceFile(NUMBERED, NUMBERED_FIELD);
 });
 test.afterAll(() => removeFolder(HERE));
 
@@ -217,6 +229,90 @@ test("a pick stays through an Undo that moves the lines, and a double click on x
   await expect(page.locator('[data-testid$="-pick"][data-testid^="element-"]')).toHaveCount(8);
   await expect(page.getByTestId("element-3-pick")).toContainText("ball 2"); // the next one, still there
   expect(readFileSync(resolve(WORKSPACE, PRACTICE), "utf-8")).toBe(original); // never saved
+});
+
+test("elements are copied, pasted, duplicated and put in another order, by their buttons and by keys, one Undo each", async ({ page }) => {
+  await design(page, PRACTICE);
+  const picks = page.locator('[data-testid$="-pick"][data-testid^="element-"] strong');
+  const names = ["barrier", "red goal", "blue goal", "ball 1", "ball 2", "ball 3", "ball 4", "ball 5", "ball 6"];
+  const notice = page.getByTestId("config-notice");
+  await expect(picks).toHaveText(names);
+
+  // by the buttons under the open form: the keyboard stays on the button, with the element
+  await page.getByTestId("element-1-pick").click();
+  await page.getByTestId("element-down").click();
+  await expect(notice).toHaveText("Moved red goal to place 3 of 9.");
+  await expect(picks).toHaveText(["barrier", "blue goal", "red goal", ...names.slice(3)]);
+  await expect(page.getByTestId("element-2-form")).toBeVisible();
+  await expect(page.getByTestId("element-down")).toBeFocused();
+  await page.getByTestId("element-duplicate").click();
+  await expect(notice).toHaveText("red goal 2 is a copy of red goal.");
+  await expect(page.getByTestId("element-3-pick")).toHaveText("red goal 2 circle ⌀ 10 in at -36, 48");
+  await expect(page.getByTestId("element-3-form")).toBeVisible();
+  await page.getByTestId("undo").click();
+  await page.getByTestId("undo").click();
+  await expect(picks).toHaveText(names);
+  await expect(page.getByTestId("config-state")).toHaveText("no problems");
+
+  // by keys in the list, two presses at once moving it two places; and at its end it stays
+  await page.getByTestId("element-7-pick").focus();
+  await page.keyboard.press("Alt+ArrowDown");
+  await expect(notice).toHaveText("Moved ball 5 to place 9 of 9.");
+  await expect(page.getByTestId("element-8-pick")).toBeFocused();
+  await expect(page.getByTestId("element-down")).toBeDisabled();
+  await page.keyboard.press("Alt+ArrowDown");
+  await page.keyboard.press("Alt+ArrowUp");
+  await page.keyboard.press("Alt+ArrowUp");
+  await expect(picks).toHaveText([...names.slice(0, 6), "ball 5", "ball 4", "ball 6"]);
+  await expect(page.getByTestId("element-6-pick")).toBeFocused();
+  await page.keyboard.press("Control+c");
+  await expect(notice).toHaveText("Copied ball 5: Ctrl+V pastes a copy, into this field or another.");
+  await page.keyboard.press("Control+v");
+  await expect(notice).toHaveText("Pasted a copy of ball 5: ball 7.");
+  await expect(page.getByTestId("element-7-pick")).toBeFocused();
+  await expect(page.getByTestId("element-7-pick")).toHaveAttribute("aria-pressed", "true");
+
+  // on the diagram, the same keys; a line of the list dragged to another's place
+  await page.getByTestId("element-0-pick").click();
+  await page.getByTestId("diagram").focus();
+  await page.keyboard.press("Control+d");
+  await expect(notice).toHaveText("barrier 2 is a copy of barrier.");
+  await page.keyboard.press("Alt+ArrowDown");
+  await expect(picks).toHaveText(["barrier", "red goal", "barrier 2", ...names.slice(2, 6), "ball 5", "ball 7", "ball 4", "ball 6"]);
+  await page.getByTestId("element-2-pick").dragTo(page.getByTestId("element-0-pick"));
+  await expect(notice).toHaveText("Moved barrier 2 to place 1 of 11.");
+  await expect(picks.first()).toHaveText("barrier 2");
+
+  // pasted into another field open beside it, in its place there
+  await page.getByTestId(`item-${MOVING}`).click({ button: "right" });
+  await page.getByTestId(`edit-${MOVING}`).click();
+  const other = page.getByLabel(`Editing ${MOVING}`);
+  await other.getByTestId("view-design").click();
+  await other.getByTestId("element-paste").click();
+  await expect(other.getByTestId("config-notice")).toHaveText("Pasted a copy of ball 5: ball 5.");
+  await expect(other.getByTestId("element-3-pick")).toHaveText("ball 5 piece ⌀ 7 in, 0.25 kg at 0, 36");
+  await expect(other.getByTestId("config-state")).toHaveText("no problems · unsaved changes");
+});
+
+test("an obstacle keeps from getting the name of one the robot code changes, and one that's away at the start is drawn apart", async ({ page }) => {
+  await design(page, NUMBERED);
+  const diagram = page.getByTestId("diagram");
+  await expect(diagram).toHaveAttribute("data-away", "obstacle 1");
+  const key = page.getByTestId("diagram-key");
+  await expect(key.locator("li")).toHaveText(["On the field at the start", "Away at the start"]);
+  await expect(page.getByTestId("element-2-pick")).toHaveText("obstacle 2 circle ⌀ 4 in at 48, 48");
+  // with the barrier gone it would be obstacle 1, which the robot code puts there: it keeps its name
+  await page.getByRole("button", { name: "Remove barrier" }).click();
+  await expect(page.getByTestId("config-notice")).toHaveText('Took barrier away (Undo brings it back). The one at 48, 48 is named "obstacle 2", as it was called (with no name it would be "obstacle 1", which the robot code changes).');
+  await expect(page.getByTestId("config-state")).toHaveText("no problems · unsaved changes");
+  await expect(page.getByTestId("element-1-pick")).toHaveText("obstacle 2 circle ⌀ 4 in at 48, 48");
+  // one Undo for it all; and with none away, no key
+  await page.getByTestId("undo").click();
+  await expect(page.getByTestId("config-state")).toHaveText("no problems");
+  await page.getByTestId("element-1-pick").click();
+  await page.getByLabel("obstacle 1 there at the start").click();
+  await expect(diagram).toHaveAttribute("data-away", "");
+  await expect(key).toHaveCount(0);
 });
 
 test("New field opens in the Design view: elements and pushes added and taken away", async ({ page }) => {

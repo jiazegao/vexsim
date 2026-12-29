@@ -70,6 +70,7 @@ STOPS_LAUNCH_MS, STOPS_PUSH_MS = 750, 2250  # when it's stopped, and when it's p
 STOPS_RUNS = 6  # each brake mode's 0 V and brake()
 SWEEPS = 3  # distance sweep spots, at most
 SWEEP_STEP_DEG = 5.0
+RANGE_MM = (20.0, 2600.0)  # what a distance sensor may read, and just past it: to see where it ends
 # Each test's title on the program's menu, by its key in the logs (``title_of``)
 TITLES = {
     "device_check": "Device check",
@@ -86,9 +87,19 @@ TITLES = {
     "tape": "Tape survey (stationary)",
     "heat": "Heat log (by hand, fixed load)",
 }
+SWEEPS_TITLE = "Distance sweeps, a slow turn each way"  # all of them, where none has a spot
+NO_TURN = "No room to turn in place."
+NOTHING_SEEN = (
+    "Where there's room for one, the distance sensors see too little: nothing within "
+    f"{RANGE_MM[1] / 1000:g} m, or all of it as far away."
+)
+WITHOUT = {  # what the session lacks without a test, where no other makes up for it
+    "push": "Without it the session can't be fitted: it measures the wheels' size.",
+    "slow_spin": "Without it the session can't check where the tracking wheels are.",
+    "sweep": "Without one the session can't calibrate the distance sensors.",
+}
 # The menu's last tests: vexsim calibration hardware fits them, and the session's fit doesn't
 OPTIONAL = ("cpu", "latency", "stops", "tape", "heat")
-RANGE_MM = (20.0, 2600.0)  # what a distance sensor may read, and just past it: to see where it ends
 BIN_MM = 100.0  # the sweep spots are picked to cover readings in bins this wide
 ENVELOPE = (1.15, 20.0, 15.0)  # the paths' most motor travel and turn x 1.15, + 20, + 15 deg
 WALLS = {
@@ -801,8 +812,14 @@ class TestPlan:
     max_turn_deg: float | None = None
     length_in: float | None = None  # the push lane
     turns: float | None = None  # a spin in place
-    blocked_by: list[str] = field(default_factory=list)  # no spot: what's in the way
+    why: str = "No room for it, even at the slowest."  # no spot: why not...
+    blocked_by: list[str] = field(default_factory=list)  # ...and what's in the way
     notes: list[str] = field(default_factory=list)
+
+    @property
+    def without(self) -> str:
+        """What a session without it lacks ("": other tests make up for it)."""
+        return WITHOUT.get(self.key.removesuffix("_1"), "")
 
     def to_dict(self) -> dict:
         out: dict = {"key": self.key, "title": self.title}
@@ -827,6 +844,8 @@ class TestPlan:
             out["length_in"] = self.length_in
         if self.turns is not None:
             out["turns"] = self.turns
+        if self.spot is None:
+            out["why"] = self.why
         if self.blocked_by:
             out["blocked_by"] = list(self.blocked_by)
         if self.notes:
@@ -922,9 +941,11 @@ class Plan:
                 what += f" (at {test.scale:.0%} speed: there's less room)"
             if test.spot is None:  # not in the session
                 lines.append(f"Left out: {what}")
-                lines.append("   No room for it, even at the slowest.")
+                lines.append(f"   {test.why}")
                 if test.blocked_by:
                     lines.append(f"   In the way: {', '.join(test.blocked_by)}.")
+                if test.without:
+                    lines.append(f"   {test.without}")
             else:
                 lines.append(f"{self.number(test)}. {what}")
                 lines += [f"   {line}" for line in test.spot.place]
@@ -969,6 +990,8 @@ def make_plan(
             None if best is None else spot_for(config, fmap, points, best),
             points,
             turns=SLOW_SPIN_TURNS,
+            why=NO_TURN,
+            blocked_by=[] if best is not None else _in_a_turns_way(search, margin),
         )
     sweeps = []
     if imu and any(s.type == "distance" for s in config.sensors):
@@ -1134,14 +1157,16 @@ def _plan_sweeps(
 ) -> list[TestPlan]:
     """Spots where one slow turn shows the distance sensors the walls and elements at the
     distances the other spots' turns don't: picked one at a time, each for the most readings
-    in new 100 mm bins."""
+    in new 100 mm bins. Where there's no such spot, a sweep without one, that says why."""
     points = disc(config.body.outline.reach() + drift)
     search = Search(fmap, points)
     fits = search.fits(0, margin)
     if not fits.any():
         fits = search.fits(0, min(margin, SPIN_MARGIN_IN))
-    step = round(6 / fmap.cell)  # candidates 6 in apart
-    cells = [(i, j) for i, j in np.argwhere(fits) if i % step == 0 and j % step == 0]
+    step, room = round(6 / fmap.cell), np.argwhere(fits)  # candidates 6 in apart...
+    while step > 1 and not (room % step == 0).all(axis=1).any():
+        step //= 2  # ...or nearer each other, where all the room there is lies between those
+    cells = room[(room % step == 0).all(axis=1)]
     sensors = [s for s in config.sensors if s.type == "distance"]
     angles = np.radians(np.arange(0.0, 360.0, SWEEP_STEP_DEG))
     seen = set()
@@ -1181,7 +1206,21 @@ def _plan_sweeps(
             )
         )
         candidates = [c for c in candidates if math.dist(c[0][:2], pose[:2]) > 12]
+    if not plans:
+        none = TestPlan("sweep_1", SWEEPS_TITLE, None, points, turns=1, why=NO_TURN)
+        if len(cells):
+            none.why = NOTHING_SEEN
+        else:
+            none.blocked_by = _in_a_turns_way(search, margin)
+        return [none]
     return plans
+
+
+def _in_a_turns_way(search: Search, margin: float) -> list[str]:
+    """What's in the way of a turn in place where there's the most room for one."""
+    margin = min(margin, SPIN_MARGIN_IN)
+    where = _moved(search.points, search.closest(margin, headings=(0,)))
+    return search.fmap.near(where, margin + SLACK_IN)
 
 
 # --- writing it out ------------------------------------------------------------------------
@@ -1210,7 +1249,16 @@ def session_order(plan: Plan) -> dict:
         return entry
 
     def left_out(tests: list[TestPlan]) -> list[dict]:
-        return [{"key": t.key, "title": t.title, "blocked_by": list(t.blocked_by)} for t in tests]
+        return [
+            {
+                "key": t.key,
+                "title": t.title,
+                "why": t.why,
+                "blocked_by": list(t.blocked_by),
+                "without": t.without,
+            }
+            for t in tests
+        ]
 
     no_lane = [t for t in (plan.stops,) if t is not None and t.spot is None]
     session = [entry_of(n, *item) for n, item in enumerate(plan.session(), 1)]

@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { Drawings, Ghost, Layers, Picture, Shape, StartMarker } from "../draw";
+import { fieldWords } from "../fieldwords";
 import { draw, elementsOn, faintBeams, HANDLE_GAP_PX, HANDLE_RADIUS_PX, linesText, shapeCount } from "../draw";
 import type { Palette } from "../palette";
 import { saveFile } from "../host";
@@ -11,6 +12,7 @@ import type { Playback } from "../playback";
 import type { Playhead } from "../playhead";
 import type { FieldLine, FrameMessage, Preview } from "../protocol";
 import type { SessionStore } from "../session";
+import { useScrollFocus } from "../scrollfocus";
 import type { Pose } from "../startpose";
 import { blockedBy, FINE, hitStart, moved, SNAP, turned } from "../startpose";
 import { onThemeChange } from "../theme";
@@ -20,6 +22,10 @@ import { fitView, pan, resize, toField, zoomAt } from "../view";
 
 const NO_TRAIL = new Trail();
 const HIT_SLOP_PX = 4; // the handle is easier to grab than it looks
+const SETTLED_MS = 500; // what the field shows has been as it is for this long: it's said in words
+const GOING = "What it shows is changing. The V key, or the In words button, says where the robot is at that moment.";
+/** Sent to a field's box by the V key (app/useKeys.ts): say what it shows now, in words. */
+export const WORDS_EVENT = "vexsim:words";
 
 export interface StartEdit {
   pose: Pose; // the run form's start
@@ -75,7 +81,11 @@ export function shownDrawings(drawings: Drawings, hidden: readonly string[]): Dr
 
 /** The field and the run on it, drawn whenever what it shows has changed (looked at every
  * animation frame; `data-draws` counts the draws). Wheel: zoom; drag: pan, or move the robot
- * to its start (and turn it by its round handle); double-click: the whole field again. */
+ * to its start (and turn it by its round handle); double-click: the whole field again.
+ * The same in words (fieldwords.ts) describes the canvas to a screen reader: read as it's come
+ * to, and written again only once what it shows has settled (a run paused, a step, a moment of a
+ * recorded one). *In words* (V) puts them on show as they are now, and says them; while they're on
+ * show they're said again as it settles, never as a robot drives. */
 export function FieldView(props: FieldViewProps) {
   const box = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -85,6 +95,12 @@ export function FieldView(props: FieldViewProps) {
   const [grabbed, setGrabbed] = useState<StartMarker["grabbed"]>(null);
   const grabbedRef = useRef(grabbed);
   grabbedRef.current = grabbed;
+  const id = useId();
+  const [words, setWords] = useState<string[] | null>(null); // the field in words as it settled; null: it's changing
+  const [asked, setAsked] = useState<{ words: string[]; time: number } | null>(null); // those on show, asked for the time'th time; null: not asked for
+  const wordsBox = useScrollFocus<HTMLDivElement>();
+  const wordsButton = useRef<HTMLButtonElement>(null);
+  const wordsNow = useRef<() => string[]>(() => []);
 
   useEffect(() => {
     const element = canvas.current!;
@@ -98,6 +114,9 @@ export function FieldView(props: FieldViewProps) {
     let frameId = 0;
     let shown: unknown[] | null = null; // what the last draw was made from (see render)
     let draws = 0;
+    let told: unknown[] | null = null; // what the words were last looked at for (see settle)
+    let since = 0; // when that began to be so
+    let settled = false;
     let drag: { kind: "pan" | "move" | "rotate"; x: number; y: number; id: number; offset: [number, number] } | null = null;
 
     const shape = () => shownShape(live.current.source, live.current.preview);
@@ -147,6 +166,81 @@ export function FieldView(props: FieldViewProps) {
       return { pose: start.pose, robot: preview.robot, outline, grabbed: grabbedRef.current, blocked };
     };
 
+    /** Everything on the field at `t`, to draw or to say. */
+    const pictureOf = (frame: FrameMessage | null, t: number | null): Picture => {
+      const { source, preview, compared, hiddenDrawings } = live.current;
+      const ghosts: Ghost[] = [];
+      if (t !== null) {
+        for (const other of compared) {
+          const at = other.playback.frameAt(t);
+          if (at) ghosts.push({ label: other.label, dash: other.dash, robot: other.playback.tape.scene.robot, pose: at.pose, path: other.playback.trail("truth", t) });
+        }
+      }
+      if (source.kind === "live" && source.store.scene) {
+        const store = source.store;
+        const drawings = shownDrawings(store.drawings, hiddenDrawings);
+        return { scene: store.scene, frame, overlay: store.overlay, truth: store.truth, estimate: store.estimate, start: marker(), ghosts, drawings };
+      }
+      if (source.kind === "recording") {
+        const { playback } = source;
+        return {
+          scene: playback.tape.scene,
+          frame,
+          overlay: playback.overlayAt(t ?? 0),
+          truth: playback.trail("truth", t ?? 0),
+          estimate: playback.trail("estimate", t ?? 0),
+          start: marker(),
+          ghosts,
+          drawings: shownDrawings(playback.drawingsAt(t ?? 0), hiddenDrawings),
+        };
+      }
+      if (source.kind === "log") {
+        const at = t ?? -1;
+        return {
+          scene: source.shape,
+          frame: null,
+          overlay: null,
+          truth: NO_TRAIL,
+          estimate: source.log.trail(at),
+          paths: source.log.paths(at),
+          pieces: [], // where the real robot left the pieces isn't known
+          drawings: shownDrawings(source.log.drawingsAt(at), hiddenDrawings),
+          logged: t === null ? null : source.log.estimateAt(t),
+        };
+      }
+      return { scene: shape(), frame: null, overlay: null, truth: NO_TRAIL, estimate: NO_TRAIL, pieces: preview?.pieces ?? [], start: marker() };
+    };
+    /** What it shows now, in words. */
+    wordsNow.current = () => {
+      const { source, layers } = live.current;
+      const { frame, t } = now();
+      return fieldWords(pictureOf(frame, t), layers, {
+        kind: source.kind,
+        state: source.kind === "live" ? source.store.state : null,
+        t,
+        end: source.kind === "recording" ? source.playhead.end : null,
+      });
+    };
+    /** The words follow what's on the field (`from`, all but how it's looked at): gone as it
+     * begins to change, written again once it hasn't for SETTLED_MS. */
+    const settle = (from: unknown[]) => {
+      const clock = performance.now();
+      const { source } = live.current;
+      const going = (source.kind === "live" && source.store.state === "running") || (source.kind === "recording" && source.playhead.playing);
+      if (going || !told || told.length !== from.length || from.some((value, i) => !Object.is(value, told![i]))) {
+        told = from;
+        since = clock;
+        if (settled) setWords(null);
+        settled = false;
+      } else if (!settled && clock - since >= SETTLED_MS) {
+        settled = true;
+        const said = wordsNow.current();
+        setWords(said);
+        // on show: as they are now (said again only if that's something else)
+        setAsked((shown) => (shown && shown.words.join() !== said.join() ? { words: said, time: shown.time + 1 } : shown));
+      }
+    };
+
     const render = () => {
       frameId = requestAnimationFrame(render);
       const { source, preview, layers, follow, compared, stamp, hiddenDrawings } = live.current;
@@ -164,7 +258,7 @@ export function FieldView(props: FieldViewProps) {
       // right as it is: an idle page draws nothing.
       const store = source.kind === "live" ? source.store : null;
       const startEdit = live.current.start;
-      const from: unknown[] = [
+      const content: unknown[] = [
         source.kind,
         store ?? (source.kind === "recording" ? source.playback : source.kind === "log" ? source.log : null),
         source.kind === "log" ? source.shape : null,
@@ -179,12 +273,16 @@ export function FieldView(props: FieldViewProps) {
         startEdit?.pose[1],
         startEdit?.pose[2],
         startEdit?.editable,
-        grabbedRef.current,
         layers,
         hiddenDrawings,
-        stamp,
         compared.length,
         ...compared.flatMap((other) => [other.playback, other.label, other.dash]),
+      ];
+      settle([...content, store?.state]);
+      const from: unknown[] = [
+        ...content,
+        grabbedRef.current,
+        stamp,
         view!.scale,
         view!.cx,
         view!.cy,
@@ -194,46 +292,7 @@ export function FieldView(props: FieldViewProps) {
       ];
       if (shown && shown.length === from.length && from.every((value, i) => Object.is(value, shown![i]))) return;
       shown = from;
-      const ghosts: Ghost[] = [];
-      if (t !== null) {
-        for (const other of compared) {
-          const at = other.playback.frameAt(t);
-          if (at) ghosts.push({ label: other.label, dash: other.dash, robot: other.playback.tape.scene.robot, pose: at.pose, path: other.playback.trail("truth", t) });
-        }
-      }
-      let picture: Picture;
-      if (source.kind === "live" && source.store.scene) {
-        const store = source.store;
-        const drawings = shownDrawings(store.drawings, hiddenDrawings);
-        picture = { scene: store.scene, frame, overlay: store.overlay, truth: store.truth, estimate: store.estimate, start: marker(), ghosts, drawings };
-      } else if (source.kind === "recording") {
-        const { playback } = source;
-        picture = {
-          scene: playback.tape.scene,
-          frame,
-          overlay: playback.overlayAt(t ?? 0),
-          truth: playback.trail("truth", t ?? 0),
-          estimate: playback.trail("estimate", t ?? 0),
-          start: marker(),
-          ghosts,
-          drawings: shownDrawings(playback.drawingsAt(t ?? 0), hiddenDrawings),
-        };
-      } else if (source.kind === "log") {
-        const at = t ?? -1;
-        picture = {
-          scene: source.shape,
-          frame: null,
-          overlay: null,
-          truth: NO_TRAIL,
-          estimate: source.log.trail(at),
-          paths: source.log.paths(at),
-          pieces: [], // where the real robot left the pieces isn't known
-          drawings: shownDrawings(source.log.drawingsAt(at), hiddenDrawings),
-          logged,
-        };
-      } else {
-        picture = { scene: shape(), frame: null, overlay: null, truth: NO_TRAIL, estimate: NO_TRAIL, pieces: preview?.pieces ?? [], start: marker() };
-      }
+      const picture = pictureOf(frame, t);
       if (stamp && t !== null) picture.stamp = `${stamp} · ${t.toFixed(2)} s`;
       draw(ctx, view!, colors, picture, layers);
       // for tests and the curious: frames received, the time shown, the view (px per inch,
@@ -246,7 +305,7 @@ export function FieldView(props: FieldViewProps) {
       element.dataset.faintBeams = picture.scene && picture.frame && layers.beams ? faintBeams(picture.scene.robot, picture.frame).join("|") : "";
       element.dataset.time = t === null ? "" : t.toFixed(3);
       element.dataset.view = `${view!.scale.toFixed(4)},${view!.cx.toFixed(3)},${view!.cy.toFixed(3)}`;
-      element.dataset.ghosts = String(ghosts.length);
+      element.dataset.ghosts = String(picture.ghosts?.length ?? 0);
       element.dataset.drawn = String(layers.drawings && picture.drawings ? shapeCount(picture.drawings) : 0);
       element.dataset.draws = String(++draws);
     };
@@ -327,6 +386,11 @@ export function FieldView(props: FieldViewProps) {
     element.addEventListener("pointerleave", onLeave);
     element.addEventListener("dblclick", refit);
     container.addEventListener("vexsim:fit", refit);
+    const say = () => {
+      const said = wordsNow.current();
+      setAsked((shown) => ({ words: said, time: (shown?.time ?? 0) + 1 }));
+    };
+    container.addEventListener(WORDS_EVENT, say);
     return () => {
       cancelAnimationFrame(frameId);
       observer.disconnect();
@@ -339,6 +403,7 @@ export function FieldView(props: FieldViewProps) {
       element.removeEventListener("pointerleave", onLeave);
       element.removeEventListener("dblclick", refit);
       container.removeEventListener("vexsim:fit", refit);
+      container.removeEventListener(WORDS_EVENT, say);
     };
   }, []);
 
@@ -378,8 +443,14 @@ export function FieldView(props: FieldViewProps) {
             ? `The field, with what ${source.log.name} says the real robot thought and saw.`
             : "The field, seen from above. Keys drive the robot while a run is live."
         }
+        aria-describedby={`${id}${asked ? "words" : "about"}`}
         role="img"
       />
+      {!asked && (
+        <p className="visually-hidden" id={`${id}about`} data-testid="field-about">
+          {(words ?? [GOING]).join(" ")}
+        </p>
+      )}
       <div className="fieldtools">
         <button
           type="button"
@@ -394,10 +465,45 @@ export function FieldView(props: FieldViewProps) {
         <button type="button" className="ghost small" onClick={() => box.current?.dispatchEvent(new Event("vexsim:fit"))} title="The whole field (or double-click it)">
           Fit
         </button>
+        <button
+          ref={wordsButton}
+          type="button"
+          className="ghost small"
+          onClick={() => box.current?.dispatchEvent(new Event(WORDS_EVENT))}
+          title="What the field shows at this moment, in words: where the robot is, where its code thinks it is, what's near it (V)"
+          data-testid="field-in-words"
+        >
+          In words
+        </button>
         <button type="button" className="ghost small" onClick={savePicture} title="Save the field as it is now, as a PNG picture" data-testid="save-picture">
           Save picture
         </button>
         {props.tools}
+      </div>
+      <div className={`fieldwords${asked ? " on" : ""}${props.notice ? " raised" : ""}`} data-testid="field-words">
+        {/* there before it has anything to say, so a screen reader says what's put in it */}
+        <div role="status" aria-label={source.kind === "log" ? "The log's field in words" : "The field in words"} ref={wordsBox}>
+          <div id={`${id}words`}>
+            {asked?.words.map((sentence, i) => (
+              <p key={`${asked.time} ${i}`}>{sentence}</p> // (new each time they're asked for: said again, if they're the same)
+            ))}
+          </div>
+        </div>
+        {asked && (
+          <button
+            type="button"
+            className="ghost small"
+            onClick={() => {
+              setAsked(null);
+              wordsButton.current?.focus();
+            }}
+            aria-label="Put the words away"
+            title="Put the words away"
+            data-testid="field-words-close"
+          >
+            ×
+          </button>
+        )}
       </div>
       <div className="cursor" ref={cursor} aria-hidden="true" />
       {props.notice && <div className="fieldnotice">{props.notice}</div>}

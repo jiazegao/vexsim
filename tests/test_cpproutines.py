@@ -14,7 +14,7 @@ import pytest
 from vexsim.app import cppedit
 from vexsim.app.configs import PatchError
 from vexsim.app.cppedit import Change
-from vexsim.app.cppread import check_routine, read_routine
+from vexsim.app.cppread import check_routine, functions_of, read_routine
 from vexsim.app.routes import Code, label, step_target
 from vexsim.bridge.fblib_api import read_api
 from vexsim.bridge.fbroutines import find_fblib_routines
@@ -836,6 +836,41 @@ void gained() {
 """
 
 
+def test_a_call_of_the_teams_turn_is_planned_and_mirrored_as_its_comment_says(project):
+    """What one of FBLib's params structs, passed on in the call, says of it counts: its back to
+    the point (``.offset``, or ``.forwards = false``); and which way round, a mirror leaves."""
+    from vexsim.app.routeplan import poses_before
+
+    text = saved(project)
+    helpers = (
+        "// vexsim: turn_to_point(x, y)\n"
+        "void look(float x, float y, FBLIB::TurnToPointParams params = {}) {}\n"
+        "// vexsim: turn_to_heading(theta)\nvoid face(float theta) {}\n"
+        "// vexsim: point(x, y)\n"
+        "void go(float x, float y, FBLIB::MoveToPointParams params = {}) {}\n"
+        "void turned() {\n"
+        "    chassis.setPose({0.0f, 0.0f, FBLIB::vexToStdRad(0.0f)});\n"
+        "    look(10, 0);\n"
+        "    look(10, 0, {.offset = 180.0f});\n"
+        "    go(0, -10, {.forwards = false, .maxSpeed = 60});\n"
+        "    face(45);\n"
+        "    look(10, -10, {.direction = FBLIB::TurnDirection::CW, .offset = 30});\n"
+        "    look(10, -10, {.offset = AWAY});\n"
+        '}\nFBLIB_AUTON("Turned", turned);\n'
+    )
+    made = text + helpers
+    read = read_routine(project, "Turned", made, file=AUTON_FILE)
+    ends = poses_before(read.route, functions_of(read))[1:]
+    assert ends[0] == pytest.approx((0, 0, 90)) and ends[1] == pytest.approx((0, 0, 270))
+    assert ends[2] == pytest.approx((0, -10, 0)) and ends[3] == pytest.approx((0, -10, 45))
+    assert ends[4] == pytest.approx((0, -10, 120))
+    mirrored, notes = cppedit.mirror_routine(project, made, "Turned", "x", file=AUTON_FILE)
+    assert "look(-10, 0, {.offset = 180.0f});" in mirrored.text and "face(315);" in mirrored.text
+    assert "step 5: its direction and offset are written as code: change them by hand" in notes
+    assert "step 6: its offset is written as code: change it by hand" in notes
+    assert not any(note.startswith(("step 2", "step 3")) for note in notes)
+
+
 def test_a_mirror_says_what_it_left_as_it_was(project):
     """What it would change but that's written as code: a heading, an offset, a direction, a side
     or a target, or a params struct with one of them in it. Not a distance, or speeds."""
@@ -1070,6 +1105,60 @@ def test_a_list_of_poses_is_added_and_each_of_its_numbers_set(project):
     assert step.target == (57, 6.8, 0, 57, 30.8, 1.5708)
     set_ = edit(project, [Change("set", "steps[0].moveRAMSETE[0][2]", 1.5708)], text=short)
     assert set_ == text
+
+
+def test_a_point_of_a_path_moves_with_the_comments_about_it(project):
+    path = """\
+    chassis.moveThrough({{40.0f, 29.0f},     // past the ladder
+                         /* the turn */ {38.0f, 38.0f},
+                         // and home
+                         {24.0f, 48.0f}}, 2500, {.bBar = 4.0f},
+"""
+    one = "    chassis.moveThrough({{40.0f, 29.0f}, {38.0f, 38.0f}}, 2500, {.bBar = 4.0f},\n"
+    text = saved(project).replace(one, path)
+    assert text != saved(project)
+    at = "steps[6].moveThrough"
+    down = edit(project, [Change("move", f"{at}[0]", 1)], text=text)
+    assert down == text.replace(
+        path,
+        """\
+    chassis.moveThrough({/* the turn */ {38.0f, 38.0f},
+                         {40.0f, 29.0f},     // past the ladder
+                         // and home
+                         {24.0f, 48.0f}}, 2500, {.bBar = 4.0f},
+""",
+    )
+    assert edit(project, [Change("move", f"{at}[1]", 0)], text=down) == text  # and back
+    last = edit(project, [Change("move", f"{at}[0]", 2)], text=text)
+    assert last == text.replace(
+        path,
+        """\
+    chassis.moveThrough({/* the turn */ {38.0f, 38.0f},
+                         // and home
+                         {24.0f, 48.0f},
+                         {40.0f, 29.0f}     // past the ladder
+                         }, 2500, {.bBar = 4.0f},
+""",
+    )
+    # on one line, as any list of the page's own is
+    swapped = edit(project, [Change("move", f"{at}[1]", 0)])
+    assert swapped == saved(project).replace(
+        "{{40.0f, 29.0f}, {38.0f, 38.0f}}", "{{38.0f, 38.0f}, {40.0f, 29.0f}}"
+    )
+    with pytest.raises(PatchError, match=r"can only move to a place in its path \(0 to 1\)"):
+        edit(project, [Change("move", f"{at}[1]", 2)])
+    code = saved(project).replace("{{40.0f, 29.0f}, {38.0f, 38.0f}}", "wayHome")
+    with pytest.raises(PatchError, match="written as code"):
+        edit(project, [Change("move", f"{at}[1]", 0)], text=code)
+
+
+def test_a_pose_of_a_list_moves(project):
+    with_ramsete(project)
+    line = {"moveRAMSETE": [[57, 6.8, 1.5708], [57, 30.8, 1.5708], [40, 30, 3]], "timeout": 2900}
+    text = edit(project, [Change("insert", "steps[0]", line)])
+    moved = edit(project, [Change("move", "steps[0].moveRAMSETE[2]", 1)], text=text)
+    step = read_routine(project, "Left side", moved, file=AUTON_FILE).route.steps[0]
+    assert step.target == (57, 6.8, 1.5708, 40, 30, 3, 57, 30.8, 1.5708)
 
 
 def test_a_routine_is_read_again_only_where_a_file_changed(project, monkeypatch):

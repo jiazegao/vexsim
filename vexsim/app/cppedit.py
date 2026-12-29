@@ -3,14 +3,16 @@ does for a route's YAML).
 
 A change addresses a routine's parts as the maker does a route's (app/cppread.py reads them):
 ``start``, ``start[0]``; ``steps[3]`` (``insert``, ``move``, ``remove``, ``add`` to
-``steps``); ``steps[3].moveToPoint`` (its target, or ``[1]`` of it), ``steps[3].timeout``,
+``steps``); ``steps[3].moveToPoint`` (its target, or ``[1]`` of it),
+``steps[3].moveThrough[1]`` (a path's point: ``move`` too), ``steps[3].timeout``,
 ``steps[3].maxSpeed`` (a params struct's field), ``steps[3].async``, ``steps[3].side``,
 ``steps[3].args.inches`` (a call's argument), ``steps[3].wait`` (a pause's value, by its
 step's kind), ``steps[3].code`` (the statement's text); and ``name``.
 
 - Only the text a change is about changes: comments, indentation, line endings (CRLF kept)
   and the rest of the file stay as they were, byte for byte.
-- A statement moves, or goes, with the comment lines just above it.
+- A statement moves, or goes, with the comment lines just above it; a path's point moves with the
+  comments about it (app/flowlist.py).
 - Designated initializers are written in the order their struct declares its fields, as
   C++ requires; a field set to its default is taken out, and an empty ``{}`` with nothing
   written after it goes too.
@@ -43,6 +45,7 @@ from vexsim.app.cppread import (
     read_routine,
     theta_piece,
 )
+from vexsim.app.flowlist import CPP_COMMENT, move_item
 from vexsim.app.routes import Code, is_number
 from vexsim.bridge import fblib_api
 
@@ -54,7 +57,7 @@ INDENT = "    "  # for a body with no statement to copy
 class Change:
     """As yamledit's: ``set`` a value at ``location``, ``add`` a step at the end of
     ``steps``, ``remove`` what's there, ``insert`` a step before ``steps[k]``, or ``move``
-    ``steps[k]`` to the index ``value`` says."""
+    ``steps[k]``, or a path's point, to the index ``value`` says."""
 
     op: Op
     location: str
@@ -568,6 +571,9 @@ class _Edit:
 
     def target(self, statement: Statement, rest: list, change: Change) -> str:
         method, call = statement.method, statement.call
+        if change.op == "move" and method.shape in ("path", "poses") and len(rest) == 1:
+            piece = call.args[method.params.index(method.param(method.target_names[0]))]
+            return self.move_point(piece, rest[0], change.value, change.location)
         if change.op != "set":
             raise PatchError("a motion's target can only be set")
         if method.shape in ("path", "poses"):
@@ -629,6 +635,26 @@ class _Edit:
             self.text,
             [(p.start, p.end, self.number(v, p.text)) for p, v in zip(pieces, values, strict=True)],
         )
+
+    def move_point(self, piece: Piece, index: Any, to: Any, location: str) -> str:
+        """A path's point (or a pose) moved to another place in the path, the comments about it
+        with it."""
+        points = _inner_pieces(piece, self.text)
+        if points is None:
+            raise PatchError("its points are written as code: move them in the text")
+        count = len(points)
+        if not isinstance(index, int) or not 0 <= index < count:
+            raise PatchError(f"it goes through {count} points")
+        if isinstance(to, bool) or not isinstance(to, int) or not 0 <= to < count:
+            raise PatchError(f"{location} can only move to a place in its path (0 to {count - 1})")
+        if to == index:
+            return self.text
+        inside = (piece.start + 1, piece.end - 1)
+        items = [(p.start, p.end) for p in points]
+        try:
+            return move_item(self.text, inside, items, index, to, CPP_COMMENT, self.newline)
+        except ValueError as exc:
+            raise PatchError(f"{location} can't be moved ({exc}): move it in the text") from None
 
     def set_field(self, statement: Statement, param, f, value) -> str:
         """``.field = value`` in its struct's braces, in the struct's order."""
@@ -971,6 +997,15 @@ def _check(before: CppRoutine, after: CppRoutine, change: Change) -> None:
         moved = before.route.steps[path[1]].text
         if after.route.steps[change.value].text != moved:
             raise PatchError("that step didn't move where it was meant to")
+        return
+    if len(path) == 4 and change.op == "move":  # (a path's point)
+        step = before.route.steps[path[1]]
+        width = 3 if step.motion.shape == "poses" else 2
+        points = [step.target[k : k + width] for k in range(0, len(step.target), width)]
+        points.insert(change.value, points.pop(path[3]))
+        now = after.route.steps[path[1]].target if len(after.route.steps) == count else None
+        if now != tuple(v for point in points for v in point):
+            raise PatchError("that point didn't move where it was meant to")
         return
     if len(path) >= 2 and path[0] == "steps" and change.op in ("set", "remove"):
         if len(after.route.steps) != count:

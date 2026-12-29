@@ -110,7 +110,7 @@ The grid command above runs each of two robots three times. The robot seed fixes
 
 **Options:** `--seeds N` and `--first-seed S` pick the seeds (but a grid's are its own). `--workers` defaults to CPU cores - 1, or half of them with `--cpu measure`. `--localizers` and `--controllers` take comma-separated subsets of the scenario's lists. `--no-worst` skips the worst-case re-runs.
 
-**The scenario's robot and field** are loaded before any trial runs: one that doesn't load is named, with why, and `vexsim bench` exits with 1.
+**The scenario's robot and field** are loaded before any trial runs: one that doesn't load is named, with why, and `vexsim bench` exits with 1. So is what the scenario asks for that they haven't, each at its key, as the app's editor shows it at its line: a `randomize.params` key that isn't one of the [physics parameters](models.md), a localizer the robot's sensors don't allow (if it's to run), a wheel liftoff on a port with no rotation sensor. What would only change nothing (an IMU bias step on a port with no IMU) is a note, and the trials run.
 
 **Speed:** about 0.15 s of CPU per trial for the example, with the compiled physics step ([models.md](models.md)). Its 700 trials take about 35 s on 4 cores.
 

@@ -672,6 +672,83 @@ def test_a_benchmark_is_held_to_the_motor_rules_asked_for(client):
     assert client.get(f"/api/bench/scenario?path={path}&rules=mine").status_code == 422
 
 
+ASKING = """\
+name: asking
+robot: robots/full_omni_6m.yaml
+time_limit_s: 1
+task: {type: drive, distance_in: 6}
+localizers: [tracking wheels + IMU]
+"""  # (its robot: an IMU on port 10, rotation sensors on 11 and 12, no GPS)
+GPS = "tracking wheels + IMU + GPS"
+
+
+@pytest.mark.parametrize(
+    ("asks", "where", "line", "said"),
+    [
+        ("randomize: {params: {wheel.omni.grip: [1, 2]}}\n",
+         "randomize.params.wheel.omni.grip", 6, "wheel.omni has no 'grip' (it has "),
+        ("disturbances: [{type: tracking_wheel_liftoff, at_s: 1, duration_s: 0.2, port: 13}]\n",
+         "disturbances[0].port", 6, "port 13 isn't one of the robot's rotation sensors (11, 12)"),
+        (GPS, "localizers[1]", 5, f"the robot has no {GPS!r} localizer (its baselines: "),
+    ],
+    ids=["a parameter", "a liftoff", "a localizer"],
+)  # fmt: skip
+def test_what_would_stop_a_trial_is_said_before_the_first(
+    tmp_path, monkeypatch, capsys, asks, where, line, said
+):
+    """By ``vexsim bench``, by the page as Run is pressed, and at its line in the editor, in the
+    same words."""
+    from vexsim.app.configs import check_text
+    from vexsim.bench import runner
+
+    monkeypatch.setattr(runner, "run_trial", None)  # none is asked for
+    shutil.copytree(ROOT / "examples" / "robots", tmp_path / "robots")
+    text = ASKING.replace("IMU]", f"IMU, {GPS}]") if asks == GPS else ASKING + asks
+    path = tmp_path / "asking.yaml"
+    path.write_text(text, encoding="utf-8")
+    checked = check_text(text, "scenario", tmp_path, tmp_path)
+    (issue,) = [i for i in checked.issues if i.severity == "error"]
+    assert (issue.location, issue.span.line) == (where, line)
+    assert issue.message.startswith(said)
+    assert main(["bench", str(path), "--seeds", "2", "--out", str(tmp_path / "out")]) == 1
+    out = capsys.readouterr().out.splitlines()
+    assert out == [f"Scenario  {path}", f"  error    {where}: {issue.message}"]
+    assert not (tmp_path / "out").exists()
+    with serve(tmp_path) as client:
+        refused = client.post("/api/jobs", json={"kind": "bench", "scenario": "asking.yaml"})
+        assert refused.status_code == 422
+        assert refused.json()["error"] == "asking.yaml: invalid scenario"
+        found = [(i["location"], i["message"]) for i in refused.json()["issues"]]
+        assert found == [(where, issue.message)]
+        assert client.get("/api/jobs").json() == []
+
+
+def test_a_benchmark_runs_without_the_localizer_its_robot_hasnt_and_with_what_changes_nothing(
+    tmp_path, capsys
+):
+    """One that isn't run (left out with --localizers, or unticked on the page) stops nothing, nor
+    does a warning: it's a note."""
+    shutil.copytree(ROOT / "examples" / "robots", tmp_path / "robots")
+    path = tmp_path / "asking.yaml"
+    text = ASKING.replace("IMU]", f"IMU, {GPS}]")
+    path.write_text(
+        text + "disturbances: [{type: imu_bias_step, at_s: 0.1, deg_per_s: 1, port: 3}]\n",
+        encoding="utf-8",
+    )
+    args = ["bench", str(path), "--seeds", "1", "--workers", "1", "--no-worst"]
+    args += ["--out", str(tmp_path / "out"), "--localizers", "tracking wheels + IMU"]
+    assert main(args) == 0
+    said = capsys.readouterr().out
+    assert "note: the robot has no IMU on port 3, so nothing changes (its IMUs: 10)" in said
+    with serve(tmp_path) as client:
+        shown = client.get("/api/bench/scenario?path=asking.yaml")  # both are there to tick
+        assert shown.json()["localizers"] == ["tracking wheels + IMU", GPS]
+        asked = {"kind": "bench", "scenario": "asking.yaml", "seeds": 1, "workers": 1}
+        started = client.post("/api/jobs", json={**asked, "localizers": ["tracking wheels + IMU"]})
+        assert started.status_code == 200, started.text
+        client.delete(f"/api/jobs/{started.json()['id']}")
+
+
 def test_a_benchmarks_seeds_or_grid_are_checked_before_it_starts(client, tmp_path):
     """The page ran 1,000 trials of a combination at most, a scenario's own grid included."""
     path = "examples/scenarios/robot_consistency.yaml"

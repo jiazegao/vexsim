@@ -10,6 +10,7 @@ export const GROUPS: { title: string; keys: [string, string][] }[] = [
       ["R", "restart from the start, same seed, with the code as it is now"],
       ["+ / −", "faster / slower (0.1× to 8×, then max)"],
       ["1 2 3 4 5", "show or hide the paths, the estimate, the beams, the wheel forces, what the robot code draws"],
+      ["V", "what the field shows, in words: where the robot is, where its code thinks it is, what's near it"],
       ["?", "this list"],
     ],
   },
@@ -46,13 +47,14 @@ export const GROUPS: { title: string; keys: [string, string][] }[] = [
     ],
   },
   {
-    title: "Robot and field editors",
+    title: "Robot, field and scenario editors",
     keys: [
       ["Drag a part", "move it (to 1/8 in on a robot, 1/2 in on a field)"],
       ["Drag its handle", "turn it, to 15°"],
       ["Shift while dragging", "finer: 0.01 in (0.1 in), 1°"],
       ["Arrows, [ ]", "move, turn the selected part"],
-      ["Ctrl+C / Ctrl+V", "copy the selected wheel, sensor or part of a robot's shape / paste a copy, into this robot or another"],
+      ["Ctrl+C / Ctrl+V", "copy the selected wheel, sensor or part of a robot's shape, or a field's element / paste a copy, into this one or another"],
+      ["Ctrl+D, Alt+↑ / ↓", "duplicate a field's selected element, move it up / down the list"],
       ["Ctrl+Z / Ctrl+Shift+Z", "undo / redo, in the text or the diagram"],
       ["Ctrl+S", "save"],
     ],
@@ -86,12 +88,12 @@ export function KeysHelp(props: { onClose: () => void }) {
   return (
     <div className="overlay" role="presentation" onClick={props.onClose}>
       <div className="dialog" role="dialog" aria-modal="true" aria-labelledby="keys-title" onClick={(e) => e.stopPropagation()} data-testid="keys-help">
-        <header>
+        <div className="dialog-head">
           <h2 id="keys-title">Keys</h2>
           <button ref={close} type="button" className="ghost small" onClick={props.onClose}>
             Close
           </button>
-        </header>
+        </div>
         <div className="keygroups">
           {GROUPS.map((group) => (
             <section key={group.title}>

@@ -62,9 +62,9 @@ export function NewFieldDialog(props: {
         }}
         data-testid="new-field-dialog"
       >
-        <header>
+        <div className="dialog-head">
           <h2 id="new-field-title">New field</h2>
-        </header>
+        </div>
         <p className="muted small">
           It opens in its editor's Design view, beside the field: add its obstacles and pieces there, then drag them where they go (README, section 5).
         </p>

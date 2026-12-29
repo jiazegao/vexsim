@@ -1,3 +1,4 @@
+import type { CheckRequest } from "../autoncheck";
 import type { RunRecord, WorkspaceInfo } from "../protocol";
 import { useRoving } from "../roving";
 import { AutonCheck } from "./calibrate/AutonCheck";
@@ -28,6 +29,7 @@ export function CalibratePage(props: {
   onSession: (path: string) => void;
   tab: CalibrateTab;
   onTab: (tab: CalibrateTab) => void;
+  check: CheckRequest | null; // a recorded run's log to check, with what the run ran
   onApply: (robot: string, values: Record<string, number>) => Promise<void>;
   onApplySession: (config: string, session: string, fit?: ApplyFit) => void;
   onDriveToRoute: (route: string, values: Record<string, number>) => void; // a fitted drive model, into a route in the maker
@@ -54,12 +56,12 @@ export function CalibratePage(props: {
       </header>
       <div className="tabs page-tabs" role="tablist" aria-label="Ways to calibrate" {...tabs.props}>
         {TABS.map(([id, label, hint]) => (
-          <button key={id} type="button" role="tab" aria-selected={tab === id} className={tab === id ? "on" : ""} title={hint} onClick={() => props.onTab(id)} data-testid={`calibrate-tab-${id}`}>
+          <button key={id} type="button" role="tab" id={`calibrate-tab-${id}`} aria-controls={`calibrate-${id}`} aria-selected={tab === id} className={tab === id ? "on" : ""} title={hint} onClick={() => props.onTab(id)} data-testid={`calibrate-tab-${id}`}>
             {label}
           </button>
         ))}
       </div>
-      <div hidden={tab !== "session"}>
+      <div hidden={tab !== "session"} role="tabpanel" id="calibrate-session" aria-labelledby="calibrate-tab-session">
         <SessionPanel
           workspace={props.workspace}
           runs={props.runs}
@@ -79,10 +81,10 @@ export function CalibratePage(props: {
           guide={props.guide}
         />
       </div>
-      <div hidden={tab !== "check"}>
-        <AutonCheck workspace={props.workspace} robot={props.robot} onRobot={props.onRobot} onPlayLog={props.onPlayLog} onRescan={props.onRescan} />
+      <div hidden={tab !== "check"} role="tabpanel" id="calibrate-check" aria-labelledby="calibrate-tab-check">
+        <AutonCheck workspace={props.workspace} robot={props.robot} onRobot={props.onRobot} onPlayLog={props.onPlayLog} onRescan={props.onRescan} request={props.check} />
       </div>
-      <div hidden={tab !== "quick"}>
+      <div hidden={tab !== "quick"} role="tabpanel" id="calibrate-quick" aria-labelledby="calibrate-tab-quick">
         <QuickFit
           workspace={props.workspace}
           robot={props.robot}

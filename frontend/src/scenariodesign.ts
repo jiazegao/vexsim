@@ -320,6 +320,121 @@ export function newDisturbance(type: DisturbanceType, choices: ScenarioChoices |
   return { type, at_s: 1, duration_s: 0.2, port: robot.rotation_ports[0] };
 }
 
+/** What each type of disturbance has (vexsim/bench/scenario.py). */
+export const DISTURBANCE_FIELDS = {
+  push: ["at_s", "duration_s", "force_n"],
+  imu_bias_step: ["at_s", "deg_per_s", "port"],
+  tracking_wheel_liftoff: ["at_s", "duration_s", "port"],
+} as const satisfies { [T in DisturbanceType]: readonly (keyof Extract<Disturbance, { type: T }>)[] };
+
+/** The edits that make disturbance `index` a `type` one, where it's written: the new type, what
+ * it doesn't have taken out, and what it needs that isn't there put in, as a new one starts
+ * (`newDisturbance`, whose reasons it throws too). What both have stays: when it happens, and how
+ * long it lasts. (A port doesn't: it's an IMU's, or a rotation sensor's.) */
+export function disturbanceTypeEdits(index: number, value: unknown, type: DisturbanceType, choices: ScenarioChoices | null): ConfigEdit[] {
+  const written = mapOf(value) ?? {};
+  if (written.type === type) return [];
+  const at = (key: string) => place("disturbances", index, key);
+  const fields: readonly string[] = DISTURBANCE_FIELDS[type];
+  const fresh = newDisturbance(type, choices);
+  const edits = [set(at("type"), type)];
+  for (const key of Object.keys(written)) if (key !== "type" && (key === "port" ? !("port" in fresh) : !fields.includes(key))) edits.push(remove(at(key)));
+  for (const [key, start] of Object.entries(fresh)) if (key !== "type" && (key === "port" || !(key in written))) edits.push(set(at(key), start));
+  return edits;
+}
+
+// --- the start and the task on the field -------------------------------------------------------
+
+/** Where a scenario's things are on its field, as far as it says: the start, and what its task
+ * has: a point to go to, a heading to end at, how far to drive, a path's points. */
+export interface Places {
+  start: StartAt;
+  target: [number, number] | null;
+  heading: number | null;
+  distance: number | null;
+  waypoints: [number, number][];
+}
+
+export function placesOf(written: Written): Places {
+  const task = mapOf(written.task) ?? {};
+  const has: readonly string[] = (TASK_FIELDS as Record<string, readonly string[]>)[typeof task.type === "string" ? task.type : ""] ?? [];
+  const number = (key: string) => (has.includes(key) ? numberOf(task[key]) : null);
+  const [x, y] = [number("x"), number("y")];
+  return {
+    start: startOf(written),
+    target: x !== null && y !== null ? [x, y] : null,
+    heading: number("heading"),
+    distance: number("distance_in"),
+    waypoints: has.includes("waypoints") ? (pointsOf(task.waypoints) ?? []) : [],
+  };
+}
+
+/** Where the robot is once the task is done, as its target says: the point (facing the heading,
+ * or null: the task doesn't say), where it turned or how far it drove; null for a path. */
+export function endOf(places: Places): { x: number; y: number; heading: number | null } | null {
+  const { start, target, heading, distance } = places;
+  if (target) return { x: target[0], y: target[1], heading };
+  if (heading !== null) return { x: start.x, y: start.y, heading };
+  if (distance === null) return null;
+  const turn = (start.heading * Math.PI) / 180;
+  return { x: start.x + distance * Math.cos(turn), y: start.y + distance * Math.sin(turn), heading: start.heading };
+}
+
+/** What moves on the field: the start, the task's target, or a path's point (from 0). */
+export type Placed = "start" | "target" | number;
+
+/** What there is to move, in order. */
+export function placedOf(places: Places): Placed[] {
+  return ["start", ...(places.target || places.heading !== null || places.distance !== null ? ["target" as const] : []), ...places.waypoints.map((_, k) => k)];
+}
+
+/** How a thing on the field is called: "Start", "Target", "Waypoint 2". */
+export function placedName(placed: Placed): string {
+  return placed === "start" ? "Start" : placed === "target" ? "Target" : `Waypoint ${placed + 1}`;
+}
+
+/** Whether a thing on the field has a heading of its own to turn. */
+export function turns(places: Places, placed: Placed): boolean {
+  return placed === "start" || (placed === "target" && places.heading !== null);
+}
+
+/** Two decimals at most, as a pose is written (never -0). */
+const tidied = (value: number) => Number(value.toFixed(2)) + 0;
+
+/** `places` with one thing put at (x, y). A drive's end stays on the line the robot drives: it
+ * goes as far along it as the point is, on `step`. One that only turns stays where it is. */
+export function putAt(places: Places, placed: Placed, x: number, y: number, step: number): Places {
+  const to: [number, number] = [tidied(x), tidied(y)];
+  if (placed === "start") return { ...places, start: { ...places.start, x: to[0], y: to[1] } };
+  if (typeof placed === "number") return { ...places, waypoints: places.waypoints.map((p, k) => (k === placed ? to : p)) };
+  if (places.target) return { ...places, target: to };
+  if (places.distance === null) return places;
+  const turn = (places.start.heading * Math.PI) / 180;
+  const along = (x - places.start.x) * Math.cos(turn) + (y - places.start.y) * Math.sin(turn);
+  return { ...places, distance: tidied(Math.round(along / step) * step) };
+}
+
+/** `places` with one thing turned to `heading`, where it has one. */
+export function turnedTo(places: Places, placed: Placed, heading: number): Places {
+  if (!turns(places, placed)) return places;
+  return placed === "start" ? { ...places, start: { ...places.start, heading: tidied(heading) } } : { ...places, heading: tidied(heading) };
+}
+
+/** The edits that take what's written from `before` to `after`: each number that's another now. */
+export function placeEdits(before: Places, after: Places): ConfigEdit[] {
+  const edits: ConfigEdit[] = [];
+  const number = (location: string, was: number | null | undefined, now: number | null | undefined) => {
+    if (now !== null && now !== undefined && now !== was) edits.push(set(location, now));
+  };
+  for (const key of ["x", "y", "heading"] as const) number(`start.${key}`, before.start[key], after.start[key]);
+  number("task.x", before.target?.[0], after.target?.[0]);
+  number("task.y", before.target?.[1], after.target?.[1]);
+  number("task.heading", before.heading, after.heading);
+  number("task.distance_in", before.distance, after.distance);
+  after.waypoints.forEach((point, k) => point.forEach((v, axis) => number(`task.waypoints[${k}][${axis}]`, before.waypoints[k]?.[axis], v)));
+  return edits;
+}
+
 // --- what each seed varies -------------------------------------------------------------------
 
 /** A range to start a parameter's from: the model's own value, give or take a tenth. */
@@ -448,6 +563,19 @@ export function optionValue(text: string): string | number | boolean {
 export function optionNameProblem(name: string, taken: readonly string[]): string | null {
   if (!PLAIN_KEY.test(name)) return `An option's name is a word (letters, digits and _, not first a digit): "${name}" isn't.`;
   if (taken.includes(name)) return `There's an option ${name} already.`;
+  return null;
+}
+
+/** An item to add at the end of a list in an option: like its last (the same again, to change),
+ * or 0 in an empty one. */
+export function nextItem(list: readonly unknown[]): unknown {
+  return list.length ? structuredClone(list[list.length - 1]) : 0;
+}
+
+/** Why a key of a mapping in an option can't be `name` (null: it can): it needs one, its own. */
+export function keyProblem(name: string, taken: readonly string[]): string | null {
+  if (!name.trim() || /["[\]]/.test(name)) return `A key is a word or a few, with no brackets or quotes: "${name}" isn't.`;
+  if (taken.includes(name)) return `There's a ${name} already.`;
   return null;
 }
 

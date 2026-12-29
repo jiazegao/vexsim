@@ -1,6 +1,6 @@
 # VEX V5 Mechanics Simulator — Plan
 
-**Status:** v1.3, updated 2026-12-25. Phases 1–31 are done in software and simulation. Every mark they set that simulation can tell is met but two, and both wait for a measurement on the robot: which way uncalibrated odometry drifts (22.1), and how far the robot slid in log 128 (25.8). So do the V5 Brain reference (20.2 and T9), the other hardware tests and the field survey (T10). [Section 20](#20-motion-control-the-way-the-research-measures-it-phases-1824) has phases 18–24, and [section 21](#21-distance-sensors-the-field-and-timing-as-1239es-logs-show-them-phase-25) phase 25. What came after is in sections of its own: the calibration sweep and the routine selector ([28](#28-calibration-sweep-and-selector-reliability)), one meaning of success ([29](#29-one-meaning-of-success-and-phases-1825-made-ready-to-commit)), motion control and comparisons ([30](#30-motion-control-and-comparisons-finished) and [31](#31-what-section-30-left-open)), CPU time ([32](#32-cpu-time-that-can-be-trusted)), calibration on a real robot ([33](#33-calibration-that-holds-on-a-real-robot)), the motors, the sensors and the field ([34](#34-motors-sensors-and-the-field)), the marks that weren't met ([35](#35-the-marks-that-werent-met-and-what-was-found-on-the-way)), everything in the app, again ([36](#36-everything-in-the-app-again)), and the six-bar's middle wheels with what FBLib's motions lacked ([37](#37-the-six-bars-middle-wheels-and-what-fblibs-motions-lacked)). Phase 30 is the team's six-bar program in the tuning tools ([section 26](#26-the-teams-six-bar-program-in-the-tuning-tools-phase-30)). Phase 31, the game's field as it is and what FBLib's MCL does on it ([section 27](#27-the-games-field-as-it-is-and-what-mcl-does-on-it-phase-31)), is done: FBLib's pull requests #5 and #6 were merged on 12/10, and the examples were cut down to team 1239E's six-bar on FBLib (31.7).
+**Status:** v1.3, updated 2026-12-28. Phases 1–31 are done in software and simulation. Every mark they set that simulation can tell is met but two, and both wait for a measurement on the robot: which way uncalibrated odometry drifts (22.1), and how far the robot slid in log 128 (25.8). So do the V5 Brain reference (20.2 and T9), the other hardware tests and the field survey (T10). [Section 20](#20-motion-control-the-way-the-research-measures-it-phases-1824) has phases 18–24, and [section 21](#21-distance-sensors-the-field-and-timing-as-1239es-logs-show-them-phase-25) phase 25. What came after is in sections of its own: the calibration sweep and the routine selector ([28](#28-calibration-sweep-and-selector-reliability)), one meaning of success ([29](#29-one-meaning-of-success-and-phases-1825-made-ready-to-commit)), motion control and comparisons ([30](#30-motion-control-and-comparisons-finished) and [31](#31-what-section-30-left-open)), CPU time ([32](#32-cpu-time-that-can-be-trusted)), calibration on a real robot ([33](#33-calibration-that-holds-on-a-real-robot)), the motors, the sensors and the field ([34](#34-motors-sensors-and-the-field)), the marks that weren't met ([35](#35-the-marks-that-werent-met-and-what-was-found-on-the-way)), everything in the app, again ([36](#36-everything-in-the-app-again)), the six-bar's middle wheels with what FBLib's motions lacked ([37](#37-the-six-bars-middle-wheels-and-what-fblibs-motions-lacked)), and what was left of FBLib, the app and the review ([38](#38-what-was-left-of-fblib-the-app-and-the-review)). Phase 30 is the team's six-bar program in the tuning tools ([section 26](#26-the-teams-six-bar-program-in-the-tuning-tools-phase-30)). Phase 31, the game's field as it is and what FBLib's MCL does on it ([section 27](#27-the-games-field-as-it-is-and-what-mcl-does-on-it-phase-31)), is done: FBLib's pull requests #5 and #6 were merged on 12/10, and the examples were cut down to team 1239E's six-bar on FBLib (31.7).
 
 **v1.1:** Phase 7 runs robot code in a separate host process over pipes instead of a DLL loaded with `ctypes`, and compiles with g++ directly instead of CMake and Ninja. Sections 0, 2, 3 and 7 are updated.
 
@@ -2747,3 +2747,75 @@ With MCL on and the limit of 13, all 38 of the arcs, poses and points settle, 0.
 **Still open.** Everything here is simulated. What the six-bar weighs, what its middle wheels carry and where they sit want measuring (items 75 and 77). So does the limit itself: an arc at 10, 15, 20 and 30 in/s², and a tape measure. Pushed against for most of a second with MCL on, an all-omni robot can lose its position altogether, and drives on by it.
 
 **Checked.** pytest 1,897 passed with FBLib's new library, the 35 `session` tests (and the 2 that 22.1's mark has fail), Vitest 534 and all 222 browser tests; FBLib's own 194, 96 times over, and its simulator check against this vexsim and the one before; both of FBLib's branches build for a Brain. The team's routines, Skills, the 48-trial sweep and the 90° turn give the same numbers on the new library to the last digit. FBLib's clang and thread-sanitizer runs can't be done here: its CI does them.
+
+## 38. What was left of FBLib, the app and the review
+
+**2026-12-28.** The list of what's open had some thirty items that wait for no measurement: gaps in the app that sections 14 to 28 left, what the review of 26 December had put off, and what FBLib lacked. All are done but one, which shouldn't be (38.2).
+
+### 38.1 A calibration session that says what's wrong while it can still be put right
+
+The team's first session on the robot (26 December) was run with a program that didn't tell the brain the motors' cartridges, and only the fit, after two hours on the field, said so. ([Section 33](#33-calibration-that-holds-on-a-real-robot) has the session; its fault was fixed on the 26th.) What the app says now, and when:
+
+| When | What it says |
+|---|---|
+| Before the session | *Write this program again*, where the program in its folder is an older vexsim's, another robot's, or this one's as it was wired before. A calibration changes sizes and places, and those don't count |
+| As the plan is made | A test with no spot, by name: why, what's in the way, and what the session lacks without it. Distance sweeps were left out without a word, so nobody learned that the sensors wouldn't be calibrated |
+| From the first log that drives the motors | *These logs can't be fitted*, and why: the fit's own check, on what's there so far |
+| As logs are collected | Which are an earlier session's, still on the card. They're left out, unless they're asked for |
+
+- **A sweep's spots were 6 in apart,** so a room for one that lay between them wasn't found: on a 40 in field the slow spin had a spot and the sweep, which takes the same room, none.
+- **A push's line** counted the wheels' travel, not the robot's: 29% short on an X-drive, 20% on an H-drive. The brain's own screen was right.
+- **Code that goes by a motor whose cartridge it never told the brain** gets a word on the console. vexsim counts by the robot config, where a real brain takes the motor for a green one, so the calibration program's fault didn't show in it.
+
+### 38.2 The app's older gaps
+
+Sections 14 to 28 each left something out of the app. All of it is there now but one (below).
+
+**The autonomous maker:**
+- *Try N seeds*: the route as it stands in the editor, run over several seeds side by side. For each step how far off it ended, on average and at worst, and how it ended; how long the whole takes against the 15 s; which seeds went wrong, each to look at by itself.
+- A turn of the team's own is drawn, as a `// vexsim: turn_to_point(x, y)` or `turn_to_heading(theta)` comment says, and the point it faces or its heading drags. Of a call that passes on FBLib's params, `.forwards = false` and `.offset` count, so a move or a turn made back first isn't drawn the wrong way round until a run says better.
+- The poses of a `moveRAMSETE` drag on the field, each with the way it drives there.
+- A path's points move up and down, in a YAML list written over several lines too, with the comments about them; and in C++, where they couldn't move at all.
+
+**The design views:**
+- A field's elements are copied, duplicated and put in another order, and an obstacle that's away at the start is drawn apart. An obstacle without a name goes by its number, so taking one away could give another the name of one that the robot code changes: that one gets the name it had.
+- A scenario is drawn on its field, its start and its task's target to drag. A disturbance changes its type where it's written, and an option that is a list or a mapping is changed part by part.
+- A robot's 5.5 W motors are told from its 11 W ones, in words.
+
+**The rest:**
+- *A screen reader* has the field in words: where the robot is and faces, where its code thinks it is and how far off, what's near it, what's gone. *In words* (V) says it at any moment; it's never said by itself while a robot drives. Each page's headings and landmarks are in order, and a test keeps them so. The run's clock was in a part of the page that's read out as it changes: ten times a second.
+- *A live run* redraws what shows it, and not the whole page. Scripts take 27 ms of each second with every page opened and two editors, for 127, and 20 for 24 with the run alone.
+- *A run's Files* offer the autonomous check for a routine's log, with what the run ran picked.
+- *A sweep* replays two logs of one file name, each named with as much of its folders as it takes.
+- *Two folders of one name* have a shortcut each on Windows and macOS.
+- *`vexsim bench`* says what would stop a trial before the first one: the app's check of a scenario against its robot, which the command now asks too.
+
+**Not to be done: LemLib's version written into `project.pros`.** PROS's own tool takes such an entry for a template that's installed. With one as its templates have it, `pros c upgrade` stops, and `pros c apply LemLib` says it's there already and installs nothing. *Toolchain* names the version for a project that doesn't.
+
+### 38.3 FBLib: slow motions, its localization, and the team's routes
+
+**Its motions:**
+- *Slow ones turn.* `maxSpeed` caps what a side is told, the turn with the drive, and the six-bar as its logs show it takes 3.2 V a side to turn at all. At 40, one boomerang of five settled in 12 s, four arcs of eight and two paths of eight. Now a turn that goes at less than half the speed it's told, by what the drive's motors measure, gets more than the cap. All of them settle, in 6.0, 2.9 and 5.9 s on average. There's nothing to set. At 127 nothing changes: 4,400 runs came out the same bit for bit. `moveToPoint` does it only for a target over 30° to the side, since routines have their timeouts tuned to how it drives.
+- *A point behind the robot.* The path to one begins with a loop, on which RAMSETE's law stands still: 450 of 882 such paths stalled at their start in FBLib's dry run. When it gets no further there, the angular PID steers at the path ahead, and all 882 settle.
+- *The template's two routes* end inside autonomous: at 14.6 s on average and 14.9 at the latest, where they took 15.4. Only the drive's times from the fourth pin on are shorter, by 0.7 and 0.8 s.
+
+**Its localization:**
+- *An update was compared with odometry as it ended,* so what the robot drove meanwhile counted as an error, and part of it was taken back out each time. In a run charged for its computing (35 times this PC's), the estimate trailed the robot by 0.55 in while it moved, and trails by 0.41 now. A run that isn't charged is the same as before.
+- *A fast shove to the side* left all the particles behind, and then none explains the readings better than another. A reading longer than the wall it should have met gives that away, for a beam can't pass through a wall, and while there's one the particles spread. Of 144 shoves at 20 to 60 in/s, 17 left the position over 4 in off seconds later. Now 4 do. It's on unless `mclConfig.missedSlideNoise` is 0. Pushing against a wall or a goal, which the item suspected, never lost the robot for good, in 912 runs.
+- *RCL's timers* only ran out while its tracking task did, which the team's program never starts. They go by the clock.
+
+**With vexsim:**
+- *MCL's particles* are on the field as it runs: 128 of them, 20 times a second, drawn by a task below all the program's own, which only a run that's watched or recorded has.
+- *Its tasks have names,* so the CPU report says which is which, and in a project with vexsim's logger a log from the robot says by itself how long each update took.
+- *The template's robot and field* (`sim/`) are FBLib's own files: what they were copies of is gone. Its distance sensors are where the robot has them. With the places the code had, its position was 1.27 and 1.60 in off on the two routes. With the right ones it's 0.95 and 1.12.
+- *The team's routes of 8 December* are in FBLib's `six-bar` and here, to the letter. Three got slower: L_5P takes 15.46 s for 14.92, R_4P_E 15.32 for 13.80, L_5P_A 16.31 for 15.8. Seven of the selector's ten go past the 15 s now, whatever the seed, so a match cuts their end.
+
+### 38.4 Found on the way
+
+- **L_5P has two ways to its second pin.** The calibration guide checks that routine against the real robot's runs, so its check was run again on the new routes, and its text and two pictures are from that. The routine takes the shorter way in about one run in six, up to 6 in from the others' for two seconds, and ends turned 90 to 95°, by how squarely it backs into its last goal. The team's marks, 2 in and 4 degrees, still tell the calibrated robot from the uncalibrated one.
+- **By a task's name.** `brain_factor.py` and three tests found MCL's task by the C++ function it ran in. It has a name of its own now, and they go by that.
+- **A template test rested on a wrong sensor place.** The wall reset past the centre base was tried from a spot where the back sensor, put right, sees past it.
+
+**Still open.** All of this is simulated. On the robot as its logs show it a boomerang at 80 takes 4.6 s, longer than at 60 (3.2). The template's right route ends its last drive an inch or more to the side in 13 runs of 40. A 50 N block still throws an all-omni robot 40 in aside, and MCL loses it. In the maker, an FBLib path's points can be moved and put in order in its form, but not added there or taken away. In a scenario's form a list option can be changed and not begun. With an unusually wide font the wheels' table of a robot's form scrolls sideways.
+
+**Checked.** pytest 1,972 passed with FBLib's new library, the 35 `session` tests (and the 2 that 22.1's mark has fail), Vitest 567 and all 240 browser tests; FBLib's own 206, the library's two hundred times over, and its simulator check on both of its branches, which build for a Brain. Eight of the selector's ten routines, three seeds each, take as long with the new library as with the old. The first repeats, forty at a time, found one of the new tests failing once in 130 runs: it read the pose at the instant of odometry's own update. FBLib's clang and sanitizer runs can't be done here: its CI does them.

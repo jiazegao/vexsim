@@ -290,20 +290,42 @@ export interface PortUser {
   name: string; // the motor group's or mechanism's name, or the sensor's kind
   kind: "drive" | "mechanism" | "sensor";
   reversed: boolean;
+  small?: boolean; // a 5.5 W motor (left out: an 11 W one, or no motor)
 }
 
-/** A port's user in words: "left drive motor, reversed". */
+/** A port's user in words: "left drive motor, reversed", "claw motor, 5.5 W". */
 export function describeUser(user: PortUser): string {
   const what = user.kind === "drive" ? `${user.name} drive motor` : user.kind === "mechanism" ? `${user.name} motor` : user.name;
-  return user.reversed ? `${what}, reversed` : what;
+  return `${what}${user.small ? ", 5.5 W" : ""}${user.reversed ? ", reversed" : ""}`;
+}
+
+/** The motors of a motor group or a mechanism, as its config has them. */
+interface MotorSet {
+  motors: number[];
+  cartridge: string;
+  motors_5_5w?: number[];
+}
+
+/** Whether a set's motor on `port` is a 5.5 W one (config/robot.py's `motor_cartridge`). */
+export function isSmall(set: MotorSet, port: number): boolean {
+  return set.cartridge === "5.5w" || (set.motors_5_5w ?? []).some((small) => Math.abs(small) === Math.abs(port));
+}
+
+/** What a motor group's motors are, where any is a 5.5 W one: "2 × 11 W and 1 × 5.5 W" (null:
+ * they're all 11 W ones, as most are). */
+export function motorWatts(set: MotorSet): string | null {
+  const small = set.motors.filter((port) => isSmall(set, port)).length;
+  if (!small) return null;
+  const large = set.motors.length - small;
+  return `${large ? `${large} × 11 W and ` : ""}${small} × 5.5 W`;
 }
 
 /** What's on each port: drive motors (by motor group), mechanism motors, sensors. */
 export function portMap(robot: RobotConfig): Map<number, PortUser[]> {
   const map = new Map<number, PortUser[]>();
   const put = (port: number, user: PortUser) => map.set(Math.abs(port), [...(map.get(Math.abs(port)) ?? []), user]);
-  for (const [name, group] of Object.entries(robot.drivetrain.gearing)) for (const port of group.motors) put(port, { name, kind: "drive", reversed: port < 0 });
-  for (const [name, mechanism] of Object.entries(robot.mechanisms ?? {})) for (const port of mechanism.motors) put(port, { name, kind: "mechanism", reversed: port < 0 });
+  for (const [name, group] of Object.entries(robot.drivetrain.gearing)) for (const port of group.motors) put(port, { name, kind: "drive", reversed: port < 0, ...(isSmall(group, port) ? { small: true } : {}) });
+  for (const [name, mechanism] of Object.entries(robot.mechanisms ?? {})) for (const port of mechanism.motors) put(port, { name, kind: "mechanism", reversed: port < 0, ...(isSmall(mechanism, port) ? { small: true } : {}) });
   for (const sensor of robot.sensors ?? []) put(sensor.port, { name: sensorName(sensor.type), kind: "sensor", reversed: false });
   return map;
 }
@@ -514,8 +536,7 @@ export type UnpluggedMotor = NonNullable<RobotConfig["unplugged_motors"]>[number
 /** The motors' power together, and the drive's share of it, as the motor rules count them: each
  * by its rating, the unplugged ones too (config/robot.py's `total_w` and `drive_w`). */
 export function motorPower(robot: RobotConfig): { total: number; drive: number } {
-  const watts = (set: { motors: number[]; cartridge: string; motors_5_5w?: number[] }) =>
-    set.motors.reduce((sum, port) => sum + (set.cartridge === "5.5w" || (set.motors_5_5w ?? []).some((small) => Math.abs(small) === Math.abs(port)) ? 5.5 : 11), 0);
+  const watts = (set: MotorSet) => set.motors.reduce((sum, port) => sum + (isSmall(set, port) ? 5.5 : 11), 0);
   const all = (list: number[]) => list.reduce((sum, w) => sum + w, 0);
   const unplugged = robot.unplugged_motors ?? [];
   const drive = all(Object.values(robot.drivetrain.gearing).map(watts)) + all(unplugged.filter((m) => m.drive).map((m) => m.power_w));

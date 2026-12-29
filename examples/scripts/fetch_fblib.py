@@ -19,9 +19,9 @@ from pathlib import Path
 
 REPO = "https://github.com/jiazegao/FBLib"
 BRANCH = "main"
-# main as FBLib's pull request #7 was merged (2026-12-25): a limit for bends, and every motion
-# vexsim's own can do, which the app's maker draws and edits
-COMMIT = "18023fb4f052ab72e1cc3832b0b5875bc52b1e44"
+# main on 2026-12-28: slow motions that turn, routes that end inside autonomous, MCL's fixes,
+# its particles on the field and its tasks' names
+COMMIT = "78da1d99f2da40caec232768488604eaf2b2db90"
 
 
 def git(folder: Path, *args: str) -> None:

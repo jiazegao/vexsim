@@ -6,7 +6,7 @@ import { configPoints, partPoints } from "./body";
 import type { Part } from "./configdoc";
 import { lineAt } from "./configdoc";
 import type { ShapePart } from "./design";
-import { handlesOf } from "./design";
+import { handlesOf, motorWatts } from "./design";
 import { drawField, elementStyle, fromAbove, MIN_TAPE_PX } from "./draw";
 import type { Palette } from "./palette";
 import { withAlpha } from "./palette";
@@ -22,7 +22,10 @@ const DEG = Math.PI / 180;
 const WHEEL_WIDTH_IN = 1.1;
 const TRACKING_WIDTH_IN = 0.6;
 const BEAM_IN = 5; // how long a distance sensor's beam is drawn
+const HATCH_PX = 6; // between the lines of an obstacle that's away at the start
 const FONT = "11px system-ui, -apple-system, 'Segoe UI', sans-serif";
+
+type FieldElement = NonNullable<FieldConfig["elements"]>[number];
 
 export interface PlanPicture {
   robot: RobotConfig | null;
@@ -103,7 +106,27 @@ function drawRobotPlan(ctx: CanvasRenderingContext2D, view: View, colors: Palett
     else if (part.kind === "imu" || part.kind === "gps") drawBox(ctx, view, colors, part, state);
     else if (part.kind === "cg") drawCg(ctx, view, colors, part, state);
   }
+  if (picture.design) {
+    // (over the names of the sensors at the left side's edge, and under the right side's)
+    for (const { x, y, above, text } of groupLabels(robot, picture.parts)) label(ctx, view, colors, x, y, text, "center", 0, above ? -24 : 16);
+  }
   drawSelection(ctx, view, colors, picture);
+}
+
+/** What the diagram says of the motor groups with 5.5 W motors among them, whose motors aren't
+ * drawn: "left: 2 × 11 W and 1 × 5.5 W", beside the wheels it turns: past the robot's edge on
+ * their side (`above` it, or below), or for wheels in the middle, just under them. */
+export function groupLabels(robot: RobotConfig, parts: readonly Part[]): { x: number; y: number; above: boolean; text: string }[] {
+  const edge = Math.max(...configPoints(robot.body).map(([, y]) => Math.abs(y)), ...parts.map((part) => Math.abs(part.y) + part.size / 2));
+  return Object.entries(robot.drivetrain.gearing).flatMap(([name, group]) => {
+    const watts = motorWatts(group);
+    const wheels = parts.filter((part) => part.kind === "wheel" && group.wheels.includes(part.label));
+    if (!watts || !wheels.length) return [];
+    const middle = (at: (part: Part) => number) => wheels.reduce((sum, part) => sum + at(part), 0) / wheels.length;
+    const [x, y] = [middle((part) => part.x), middle((part) => part.y)];
+    const under = Math.abs(y) < edge / 4 ? y - Math.max(...wheels.map((part) => part.size / 2)) : -edge;
+    return [{ x, y: y >= edge / 4 ? edge : under, above: y >= edge / 4, text: `${name}: ${watts}` }];
+  });
 }
 
 /** A robot's shape: each of its parts (overlaps show darker), and an arrow along its +x axis
@@ -350,15 +373,42 @@ function drawFieldPlan(ctx: CanvasRenderingContext2D, view: View, colors: Palett
     if (element.type === "autonomous_line") continue; // (on the floor already)
     if (element.type === "obstacle" && state.selected && element.trajectory?.length) drawWay(ctx, view, colors, part, element.trajectory);
     const color = element.color ?? (element.type === "piece" ? colors.piece : colors.obstacle);
-    if (element.type === "obstacle" && element.shape === "rect") {
-      const [length, width] = element.size_in ?? [1, 1];
-      polygon(ctx, view, rotated(part, [[length / 2, width / 2], [length / 2, -width / 2], [-length / 2, -width / 2], [-length / 2, width / 2]]));
-    } else if (element.type === "obstacle" && element.shape === "polygon") {
-      polygon(ctx, view, rotated(part, element.points_in ?? []));
-    } else {
+    const trace = () => {
+      if (element.type === "obstacle" && element.shape === "rect") {
+        const [length, width] = element.size_in ?? [1, 1];
+        polygon(ctx, view, rotated(part, [[length / 2, width / 2], [length / 2, -width / 2], [-length / 2, -width / 2], [-length / 2, width / 2]]));
+      } else if (element.type === "obstacle" && element.shape === "polygon") {
+        polygon(ctx, view, rotated(part, element.points_in ?? []));
+      } else {
+        const [sx, sy] = toScreen(view, part.x, part.y);
+        ctx.beginPath();
+        ctx.arc(sx, sy, Math.max(1.5, (part.size / 2) * view.scale), 0, 2 * Math.PI);
+      }
+    };
+    trace();
+    if (awayAtStart(element)) {
+      // not there yet: what's under it shows, through a hatching of its color inside a dotted edge
+      ctx.save();
+      ctx.clip();
       const [sx, sy] = toScreen(view, part.x, part.y);
+      const reach = (part.size / 2) * view.scale + HATCH_PX;
       ctx.beginPath();
-      ctx.arc(sx, sy, Math.max(1.5, (part.size / 2) * view.scale), 0, 2 * Math.PI);
+      for (let d = -2 * reach; d <= 2 * reach; d += HATCH_PX) {
+        ctx.moveTo(sx + d - reach, sy + reach);
+        ctx.lineTo(sx + d + reach, sy - reach);
+      }
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.restore();
+      trace();
+      ctx.setLineDash([1.5, 3]);
+      ctx.strokeStyle = outline(colors, state, state.selected || state.hovered ? colors.ink : colors.ink2);
+      ctx.lineWidth = state.error || state.warning || state.hovered ? 2.5 : 1.75;
+      ctx.stroke();
+      ctx.setLineDash([]);
+      if (state.hovered || state.selected) label(ctx, view, colors, part.x, part.y, `${part.label}, away at the start`, "center", 0, -((part.size / 2) * view.scale + 6));
+      continue;
     }
     const solid = element.type === "piece" || element.solid !== false;
     const style = elementStyle(color, solid, colors);
@@ -375,6 +425,27 @@ function drawFieldPlan(ctx: CanvasRenderingContext2D, view: View, colors: Palett
     if (element.type === "autonomous_line" && (part.path === picture.hovered || part.path === picture.selected)) label(ctx, view, colors, part.x, part.y, part.label, "center", 0, -(grabRadius(part, view) + 6));
   }
   drawSelection(ctx, view, colors, picture);
+}
+
+/** Whether an element isn't on the field when a run starts: the robot code puts it there. */
+export function awayAtStart(element: FieldElement): boolean {
+  return element.type === "obstacle" && element.present === false;
+}
+
+/** A mark of the diagram's key: how it's drawn (a swatch's class in styles.css), and what it says. */
+export type KeyMark = readonly [swatch: string, text: string];
+
+/** What a field's diagram needs a key for: how the obstacles away at the start are told from
+ * those that are there (nothing, for a field with none away). */
+export function fieldKey(field: FieldConfig): KeyMark[] {
+  const obstacles = (field.elements ?? []).filter((e) => e.type === "obstacle");
+  if (!obstacles.some(awayAtStart)) return [];
+  const there = obstacles.filter((e) => !awayAtStart(e));
+  return [
+    ...(there.some((e) => e.solid !== false) ? [["there", "On the field at the start"] as const] : []),
+    ...(there.some((e) => e.solid === false) ? [["low", "On it, and driven through"] as const] : []),
+    ["away", "Away at the start"],
+  ];
 }
 
 /** The way a scripted obstacle goes, from where it starts to each point of its path in turn. */

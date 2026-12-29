@@ -19,6 +19,7 @@ says what each test does.
 from __future__ import annotations
 
 import math
+import re
 from pathlib import Path
 
 from vexsim.bridge.logger import file_state, logger_files
@@ -42,6 +43,7 @@ PROGRAM = Path(__file__).resolve().parent.parent / "bridge" / "cpp" / "calibrati
 MAIN_H = Path(__file__).resolve().parent.parent / "bridge" / "cpp" / "calibration" / "main.h"
 HEADER = "include/vexsim_calibration_tests.hpp"
 MARK = "vexsim's calibration program"  # in its main.cpp: a file it may write over
+TELLS = "motor_set_gearing("  # and since December 26, 2026: it tells the brain the cartridges
 PROS_TEMPLATE = "Hello PROS User!"  # in the main.cpp `pros c n` makes
 RUNS = {
     "device_check": 1,
@@ -475,6 +477,61 @@ def check_folder(
                 "program's, nor a new PROS project's: the program goes in a project of its own "
                 f"(pros c n vexsim_calibration), or {force_it}"
             )
+
+
+def why_again(project: str | Path, config: RobotConfig | None = None) -> str | None:
+    """Why the program in a project should be written again before a session, or None: it's an
+    older vexsim's, or it's for another robot than ``config``, or for its motors and sensors as
+    they were wired before. (Not where only a size or a place in the config has changed, as a
+    fit changes them: the tests run as they did.)"""
+    project = Path(project)
+    main = project / "src" / "main.cpp"
+    if TELLS not in _read(main):
+        return (
+            "It's from before December 26, 2026, and doesn't tell the brain which cartridges the "
+            "motors have. The brain then reads blue motors at a third of their speed, and red "
+            "ones at twice, and no fit can use those logs."
+        )
+    ours = [(main, PROGRAM.read_text(encoding="utf-8")), *logger_files(project)]
+    others = [path for path, text in ours if file_state(path, text) != "same"]
+    if others:
+        names = " and ".join(path.relative_to(project).as_posix() for path in others)
+        return f"Another version of vexsim wrote it: this one's {names} differ from what's there."
+    if config is None:
+        return None
+    header = _read(project / HEADER)
+    robot = re.search(r"^constexpr const char\* ROBOT = (\".*\");$", header, re.M)
+    name = _c(config.name or "robot")
+    if robot is None or robot[1] != name:
+        whose = f"for {robot[1][1:-1]}" if robot else "without a robot"
+        return f"It was written {whose}, and the robot picked here is {name[1:-1]}."
+    gearing = list(config.drivetrain.gearing.values())
+    motors = [
+        [str(port), str(way), str(g), str(round(gearing[g].motor_free_rpm * own))]
+        for port, way, g, _ in drive_motors(config)
+        for own in (gearing[g].motor_gear(port),)
+    ]
+    devices = "\n".join(_devices(config))
+    wired_so = _rows(header, "MOTORS", 4) == motors
+    for table, columns in (("DEVICES", 2), ("TRACKING", 3)):
+        wired_so &= _rows(header, table, columns) == _rows(devices, table, columns)
+    if not wired_so:
+        return (
+            "The robot's motors or sensors have other ports, directions or cartridges in its "
+            "config now than when it was written."
+        )
+    return None
+
+
+def _read(path: Path) -> str:
+    return path.read_text(encoding="utf-8", errors="replace") if path.is_file() else ""
+
+
+def _rows(header: str, table: str, columns: int) -> list[list[str]]:
+    """The first columns of each row of one of the tests' tables."""
+    body = re.search(rf"^constexpr \w+ {table}\[.*?\] = \{{\n(.*?)^\}};", header, re.S | re.M)
+    rows = re.findall(r"^\t\{(.*?)\},", body[1], re.M) if body else []
+    return [row.split(", ")[:columns] for row in rows]
 
 
 def write_program(

@@ -18,11 +18,13 @@ from vexsim.calibration import plan as planning
 from vexsim.calibration.log import RobotLog
 from vexsim.calibration.plan import MARGIN_IN, PUSH_MARGIN_IN, make_plan, shape_samples
 from vexsim.calibration.program import (
+    HEADER,
     PROGRAM,
     ProgramError,
     _devices,
     check_folder,
     header_text,
+    why_again,
     write_program,
 )
 from vexsim.calibration.routine import schedule
@@ -275,6 +277,49 @@ def test_the_program_goes_in_a_project_of_its_own(plan, tmp_path):
     (folder / "src" / "autons.cpp").write_text("")
     with pytest.raises(ProgramError, match=r"code of its own \(src/autons.cpp\)"):
         check_folder(folder, force=True)
+
+
+def test_an_old_program_or_another_robots_is_to_be_written_again(plan, tmp_path):
+    """Before a session, not after it: the fit refuses what an old one logs."""
+    folder = tmp_path / "calibration"
+    write_program(CONFIG, plan, folder)
+    main_cpp, header = folder / "src" / "main.cpp", folder / HEADER
+    assert why_again(folder, CONFIG) is None and why_again(folder) is None
+    # what a fit changes in the config leaves the program as good as it was
+    drivetrain = CONFIG.drivetrain
+    wheels = tuple(w.model_copy(update={"diameter_in": 2.7}) for w in drivetrain.wheels)
+    fitted = drivetrain.model_copy(update={"wheels": wheels})
+    assert why_again(folder, CONFIG.model_copy(update={"drivetrain": fitted})) is None
+    main_cpp.write_text(
+        main_cpp.read_text().replace("\n", "\r\n"), newline=""
+    )  # as git may have it
+    assert why_again(folder, CONFIG) is None
+    # another robot, or this one wired otherwise: a cartridge, a port, a sensor turned round
+    other = CONFIG.model_copy(update={"name": "15 in bot"})
+    assert why_again(folder, other) == (
+        "It was written for 1239E six-bar (CAD), and the robot picked here is 15 in bot."
+    )
+    wired = "other ports, directions or cartridges"
+    assert wired in why_again(folder, other_cartridges(CONFIG))
+    for change in (lambda s: {"port": 21}, lambda s: {"reversed": not s.reversed}):
+        sensors = tuple(
+            s.model_copy(update=change(s)) if s.type == "rotation" else s for s in CONFIG.sensors
+        )
+        assert wired in why_again(folder, CONFIG.model_copy(update={"sensors": sensors}))
+    # another version's: any of its files, but not the header, which is this robot's
+    log_cpp = folder / "src" / "vexsim_log.cpp"
+    log_cpp.write_text(log_cpp.read_text() + "// a line this version hasn't\n")
+    assert "Another version of vexsim wrote it: this one's src/vexsim_log.cpp" in why_again(folder)
+    write_program(CONFIG, plan, folder)
+    assert why_again(folder, CONFIG) is None
+    header.unlink()
+    assert "It was written without a robot" in why_again(folder, CONFIG)
+    # and one from before it told the brain the cartridges
+    old = "\n".join(
+        line for line in PROGRAM.read_text().splitlines() if "motor_set_gearing" not in line
+    )
+    main_cpp.write_text(old)
+    assert "reads blue motors at a third of their speed" in why_again(folder, CONFIG)
 
 
 # --- the session, in vexsim ---------------------------------------------------------------------

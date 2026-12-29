@@ -180,6 +180,20 @@ void warn_gearing(int p, const MotorPort& m) {
 	}
 }
 
+// The code goes by a motor's speed or position without having said which cartridge it has. A real
+// brain takes it for a green one then; vexsim, which knows better from the robot config, counts it
+// right, and says what the robot would do. (Driven by voltage alone, a motor needs no gearing.)
+void warn_untold(int port, const MotorPort& m) {
+	if (!D().ready || m.gearset >= 0 || m.exp || m.cartridge == 18) return;
+	const std::string p = std::to_string(std::abs(port));
+	const bool blue = m.cartridge == 6;
+	host_warn_once("untold" + p, "port " + p + ": the code goes by this motor's speed or position, and hasn't said which "
+	                                 "cartridge it has. A real brain then takes it for a green one (200 rpm), and counts " +
+	                                 (blue ? "a third of" : "twice") + " what it turns; vexsim counts it as the robot config's " +
+	                                 cartridge_name(m.cartridge) + ". Say it in the code: pros::Motor(" + p +
+	                                 ", pros::MotorGears::" + (blue ? "blue" : "red") + ")");
+}
+
 // Declared-gearing output per physical output (the firmware only knows the declared ratio).
 double scale(const MotorPort& m) {
 	int cartridge = m.cartridge ? m.cartridge : declared_ratio(m);
@@ -580,6 +594,7 @@ int32_t motor_brake(int8_t port) { return motor_move_velocity(port, 0); }
 int32_t motor_move_absolute(int8_t port, double position, const int32_t velocity) {
 	MotorPort* m = motor(port);
 	if (!m) return PROS_ERR;
+	warn_untold(port, *m);
 	command_position(*m, sign(port) * position, velocity);
 	return PROS_SUCCESS;
 }
@@ -587,6 +602,7 @@ int32_t motor_move_absolute(int8_t port, double position, const int32_t velocity
 int32_t motor_move_relative(int8_t port, double position, const int32_t velocity) {
 	MotorPort* m = motor(port);
 	if (!m) return PROS_ERR;
+	warn_untold(port, *m);
 	command_position(*m, device_position(*m) + sign(port) * position, velocity);
 	return PROS_SUCCESS;
 }
@@ -594,6 +610,7 @@ int32_t motor_move_relative(int8_t port, double position, const int32_t velocity
 int32_t motor_move_velocity(int8_t port, const int32_t velocity) {
 	MotorPort* m = motor(port);
 	if (!m) return PROS_ERR;
+	if (velocity != 0) warn_untold(port, *m);  // (0 is motor_brake())
 	int32_t limit = 3600 / declared_ratio(*m);
 	int32_t v = std::clamp(sign(port) * velocity, -limit, limit);
 	m->mode = Mode::velocity;
@@ -632,7 +649,9 @@ int32_t motor_get_target_velocity(int8_t port) {
 
 double motor_get_actual_velocity(int8_t port) {
 	MotorPort* m = motor(port);
-	return m ? sign(port) * reported_rpm(*m) : PROS_ERR_F;
+	if (!m) return PROS_ERR_F;
+	warn_untold(port, *m);
+	return sign(port) * reported_rpm(*m);
 }
 
 int32_t motor_get_current_draw(int8_t port) {
@@ -680,6 +699,7 @@ uint32_t motor_get_flags(int8_t port) {
 int32_t motor_get_raw_position(int8_t port, uint32_t* const timestamp) {
 	MotorPort* m = motor(port);
 	if (!m) return PROS_ERR;
+	warn_untold(port, *m);
 	if (timestamp) *timestamp = static_cast<uint32_t>(m->read_us / 1000);
 	double counts = reported_deg(*m) * 50.0 * declared_ratio(*m) / 360.0;
 	return static_cast<int32_t>(sign(port) * std::lround(counts));
@@ -687,7 +707,9 @@ int32_t motor_get_raw_position(int8_t port, uint32_t* const timestamp) {
 
 double motor_get_position(int8_t port) {
 	MotorPort* m = motor(port);
-	return m ? sign(port) * device_position(*m) : PROS_ERR_F;
+	if (!m) return PROS_ERR_F;
+	warn_untold(port, *m);
+	return sign(port) * device_position(*m);
 }
 
 double motor_get_power(int8_t port) {

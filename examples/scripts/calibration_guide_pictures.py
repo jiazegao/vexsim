@@ -45,16 +45,16 @@ FIELD = ROOT / "examples" / "fields" / "v5rc_empty.yaml"  # the session's
 GAME_FIELD = ROOT / "examples" / "fields" / "v5rc_override.yaml"  # the autonomous check's
 PROGRAM = ROOT / "examples" / "pros_projects" / "1239e_six_bar_fblib"  # copied, never changed
 ROUTINE = "L_5P"  # left5pin(), as the selector lists it
-# L_5P backs into its last goal and comes to rest against it at 90 to 93.5 degrees, by how squarely
-# it came in (48 seeds), and about one run in eight takes a shorter way to its second pin, up to
-# 8 in from the others'. So the check simulates 12 runs, not the default 3, and the team's heading
+# L_5P backs into its last goal and comes to rest against it at 90 to 95 degrees, by how squarely
+# it came in (48 seeds), and about one run in six takes a shorter way to its second pin, up to
+# 6 in from the others'. So the check simulates 12 runs, not the default 3, and the team's heading
 # mark is 4 degrees (docs/calibration.md); the real robot's two runs are seeds the check doesn't
 # simulate. As tests/test_calibration_sessions.py has them.
 CHECK_SEEDS = 12
 REAL_SEEDS = (12, 13)
 SESSION_SEED = 0  # the real robot's session
 MARKS = (  # the team's .vexsim/calibration.yaml
-    "# L_5P ends against a goal, at 90 to 93.5 degrees by how squarely it came in:\n"
+    "# L_5P ends against a goal, at 90 to 95 degrees by how squarely it came in:\n"
     "# our heading mark is 4\n"
     "max_distance_in: 2\nmax_heading_deg: 4\n"
 )

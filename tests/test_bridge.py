@@ -395,6 +395,30 @@ def test_declared_gearing_scales_like_the_real_motor(test_exe):
     assert rad_s_to_rpm(sim.robot.motors[1].velocity) == pytest.approx(3 * reported, rel=0.05)
 
 
+def test_a_motor_whose_cartridge_is_never_said_warns_once_its_speed_is_read(test_exe):
+    """A real brain takes such a motor for a green one, which the simulator doesn't show: it counts
+    by the robot config's cartridge. Driven by voltage alone, it makes no difference."""
+    data = load_robot(ROBOT).model_dump(exclude_none=True)
+    data["mechanisms"] = {
+        color: {"motors": [port], "cartridge": color, "inertia_kgm2": 2e-4}
+        for port, color in ((9, "blue"), (17, "red"), (18, "green"))
+    }
+    program = CppProgram(test_exe, env={"VEXSIM_TEST": "untold"})
+    sim = Simulation(RobotConfig.model_validate(data), program=program, seed=0, echo=None)
+    sim.start("driver")
+    try:
+        sim.run_for(0.3)
+    finally:
+        sim.close()
+    out = console(sim)
+    said = [k for k, line in enumerate(out) if "hasn't said which cartridge it has" in line]
+    assert len(said) == 2 and min(said) > out.index("driven")
+    blue, red = (out[k] for k in said)
+    assert "port 9: " in blue and "counts a third of what it turns" in blue
+    assert "pros::Motor(9, pros::MotorGears::blue)" in blue
+    assert "port 17: " in red and "counts twice what it turns" in red
+
+
 def test_a_5_5w_motor_says_so_keeps_green_gearing_and_its_8_volts(test_exe):
     """Phase 17.2: motor_get_type() gives EXP for a 5.5 W motor and V5 for an 11 W one; its
     gearing is green whatever the code declares (and vexsim says so once); and its drive is

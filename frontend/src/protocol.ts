@@ -8,7 +8,7 @@ export type ConfigKind = "robot" | "field" | "scenario";
 export type ResultKind = "bench" | "sweeps" | "calibrations" | "checks";
 export type DrawColor = "violet" | "blue" | "orange" | "aqua" | "yellow" | "magenta" | "green" | "red" | "ink" | "muted";
 export type Shape = ["point", number, number, DrawColor, number] | ["points", DrawColor, number, number[]] | ["line", number, number, number, number, DrawColor] | ["circle", number, number, number, DrawColor] | ["ellipse", number, number, number, number, number, DrawColor] | ["pose", number, number, number, DrawColor] | ["text", number, number, string, DrawColor];
-export type StartJob = BuildJob | DoctorJob | MotorCurvesJob | DriftJob | OdometryJob | MclStatsJob | BenchJob | CalibrateJob | SweepJob | RouteJob | CalibrationProgramJob | CalibrationPracticeJob | CalibrationUsbJob | CalibrationFitJob | CalibrationCheckJob | CalibrationPlanJob | CalibrationHardwareJob | VscodeJob;
+export type StartJob = BuildJob | DoctorJob | MotorCurvesJob | DriftJob | OdometryJob | MclStatsJob | BenchJob | CalibrateJob | SweepJob | RouteJob | RouteSeedsJob | CalibrationProgramJob | CalibrationPracticeJob | CalibrationUsbJob | CalibrationFitJob | CalibrationCheckJob | CalibrationPlanJob | CalibrationHardwareJob | VscodeJob;
 export type ServerMessage = SessionMessage | StatusMessage | SceneMessage | FrameMessage | OverlayMessage | DrawingsMessage | FollowingMessage | MotionsMessage | SettingsMessage | ConsoleMessage | BuildMessage | ErrorMessage | RecordedMessage | ChangedMessage;
 export type ClientCommand = SimpleCommand | StepCommand | SpeedCommand | InputCommand;
 
@@ -256,6 +256,20 @@ export interface RouteJob {
   start?: [number, number, number] | null;
 }
 
+/** A route (or an FBLib routine: the rest as a `RouteJob` has it) run headless over the first `seeds` seeds, from 0, side by side; its result is a `RouteSeeds`. */
+export interface RouteSeedsJob {
+  kind: "route_seeds";
+  route: string;
+  seeds?: number;
+  noise?: "ideal" | "default" | "legacy" | "uncalibrated" | "calibrated" | "harsh" | "measured" | "spec" | null;
+  text?: string | null;
+  routine?: string | null;
+  robot?: string | null;
+  field?: string | null;
+  start?: [number, number, number] | null;
+  workers?: number | null;
+}
+
 /** Plan a calibration session on the field and write its program into a PROS project (`vexsim calibration program`); its result is the project's folder. */
 export interface CalibrationProgramJob {
   kind: "calibration_program";
@@ -403,7 +417,7 @@ export interface RouteParamInfo {
 
 /** How a function moves the robot, as the `// vexsim:` comment above it says. */
 export interface MotionHintInfo {
-  motion: "drive" | "turn_by" | "arc" | "point" | "pose" | "none";
+  motion: "drive" | "turn_by" | "turn_to_heading" | "turn_to_point" | "arc" | "point" | "pose" | "none";
   args: (string | number)[];
 }
 
@@ -1587,11 +1601,11 @@ export interface ConfigCheckRequest {
   path?: string | null;
 }
 
-/** Write `value` where `location` is: one number, or a list of them (`pos_in`), as a drag on the diagram does. With an `op` (the Design view's forms and tools): `set` any value there (a word, a number, a list, a mapping; a missing key is added), `add` it to the end of the list there, `remove` the item or key there, or `rename` the key there to `value`. */
+/** Write `value` where `location` is: one number, or a list of them (`pos_in`), as a drag on the diagram does. With an `op` (the Design view's forms and tools): `set` any value there (a word, a number, a list, a mapping; a missing key is added), `add` it to the end of the list there, `insert` it before the list item there (`elements[2]`), `move` the list item there to the index `value`, `remove` the item or key there, or `rename` the key there to `value`. */
 export interface ConfigEdit {
   location: string;
   value?: unknown;
-  op?: "set" | "add" | "remove" | "rename" | null;
+  op?: "set" | "add" | "insert" | "move" | "remove" | "rename" | null;
 }
 
 /** Make `edits` in a config's text. `path`: the file's, as for a check (a scenario's robot and field are looked for from its folder). */
@@ -2324,6 +2338,23 @@ export interface StepSummary {
   exit_yaw_deg_s: Spread | null;
 }
 
+/** How a route went with one seed (`RouteSeeds`). */
+export interface RouteSeed {
+  seed: number;
+  error: string | null;
+  finished: boolean;
+  ended_s: number | null;
+  steps: MotionRow[];
+}
+
+/** A route tried over several seeds (`vexsim.app.sweeps.try_seeds`): how each went, what its steps came to over them, and when the seeds that finished ended, against the autonomous period. */
+export interface RouteSeeds {
+  seeds: RouteSeed[];
+  steps: StepSummary[];
+  ended_s: Spread | null;
+  period_s: number;
+}
+
 /** A variation of a sweep over all its trials, as `vexsim.app.sweeps.rank` orders them: best first by how far the code's pose was from the truth, then those that aren't ranked. */
 export interface SweepRank {
   variation: string;
@@ -2536,11 +2567,13 @@ export interface ProgramTest {
   scale: number | null;
 }
 
-/** A test with no room on the field, left out. */
+/** A test with no spot on the field, left out. */
 export interface MissingTest {
   key: string;
   title: string;
+  why?: string;
   blocked_by: string[];
+  without?: string;
 }
 
 export interface ProgramPlan {
@@ -2559,6 +2592,7 @@ export interface CalibrationProgram {
   exists: boolean;
   pros_project: boolean;
   written: boolean;
+  again: string | null;
   other_main: boolean;
   other_code: string[];
   plan: ProgramPlan | null;
@@ -2671,6 +2705,7 @@ export interface CalibrationSessionState {
   field: string | null;
   practice: boolean;
   runs: SessionRun[];
+  refused: string | null;
   tests: SessionTest[];
   report: SessionReport | null;
 }
@@ -2678,12 +2713,20 @@ export interface CalibrationSessionState {
 export interface SessionCollectRequest {
   session: string;
   folder?: string | null;
+  again?: boolean;
+}
+
+/** Logs that another session has already, left out of the one they were collected for. */
+export interface HeldLogs {
+  session: string;
+  logs: number;
 }
 
 export interface SessionCollected {
   card: string;
   added: number;
   messages: string[];
+  elsewhere: HeldLogs[];
   state: CalibrationSessionState;
 }
 

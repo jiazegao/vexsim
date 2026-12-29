@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 
 from vexsim.cli.common import EXIT_INVALID, EXIT_OK, _load_config, _print_issues
 from vexsim.config.loader import validate_field
@@ -126,6 +127,12 @@ def add_calibration(sub) -> None:
         "--command",
         help="what prints the brain's terminal, for --usb (default: pros terminal, with "
         "$VEXSIM_PROS for pros where it's set)",
+    )
+    collect.add_argument(
+        "--again",
+        action="store_true",
+        help="take the logs too that another session in the same folder has already (a card "
+        "holds an earlier session's until they're moved off it); they're left out otherwise",
     )
     collect.set_defaults(func=cmd_calibration_collect)
     auton = actions.add_parser(
@@ -319,6 +326,7 @@ def cmd_calibration_collect(args: argparse.Namespace) -> int:
         collect,
         find_card,
         from_usb,
+        held_beside,
     )
 
     session = Session.open(args.session)
@@ -350,7 +358,10 @@ def cmd_calibration_collect(args: argparse.Namespace) -> int:
         if not logs:
             print(f"error: no logs in {folder} (vexsim_0001_device_check.csv and so on)")
             return EXIT_INVALID
-        added = collect(session, logs, say=print)
+        held = {} if args.again else held_beside(session, logs)
+        added = collect(session, [log for log in logs if log not in held], say=print)
+        for other, n in Counter(str(other.folder) for other in held.values()).items():
+            print(f"{n} log(s) left out: {other} has them already (--again takes them too)")
     print(
         f"\n{len(added)} new run(s); {before + len(added)} in {session.file} for "
         f"{session.robot or 'the robot'}."

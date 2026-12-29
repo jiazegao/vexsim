@@ -424,8 +424,13 @@ class UIServer:
             grid = request.robot_seeds, request.run_seeds
             if grid != (None, None):
                 check_grid(*grid)
-            # fails early on a broken one, or a robot its motor rules don't allow
-            info = describe_scenario(scenario, ws.root, request.rules)
+            # fails early on a broken one, one that asks for what its robot hasn't, or a robot its
+            # motor rules don't allow
+            chosen = {
+                "localizers": request.localizers or None,
+                "controllers": request.controllers or None,
+            }
+            info = describe_scenario(scenario, ws.root, request.rules, **chosen)
             check_seeds(request.seeds, *grid, info)
             store = results.results_root(ws.root, "bench")
             params.update(scenario=str(scenario), root=root, results=str(store))
@@ -462,14 +467,15 @@ class UIServer:
             store = results.results_root(ws.root, "sweeps")
             params.update(sweep=sweep.model_dump(), runs=runs.runs, root=root, results=str(store))
             return self.jobs.submit(kind, params, title=f"Sweep: {sweep.name}")
-        if kind == "route":
+        if kind in ("route", "route_seeds"):
             route = ws.path(request.route)
             if not route.is_file():
                 raise ValueError(f"{request.route} doesn't exist")
             params.update(route=ws.relative(route), root=root)
             title = f"Route: {route.name}"
             text = hashlib.blake2b((request.text or "").encode(), digest_size=8).hexdigest()
-            key = f"route:{route}:{request.seed}:{request.noise}:{text}"  # the same run, joined
+            seeds = f"0-{request.seeds - 1}" if kind == "route_seeds" else request.seed
+            key = f"route:{route}:{seeds}:{request.noise}:{text}"  # the same run, joined
             if request.routine is not None:  # an FBLib routine, with the run bar's robot...
                 from vexsim.ui.server.checks import project_of_file
 
@@ -484,6 +490,8 @@ class UIServer:
                 title = f"Routine: {request.routine}"
                 where = f"{request.robot}:{request.field}:{request.start}"
                 key += f":routine:{request.routine}:{where}"
+            if kind == "route_seeds":
+                title += f", {request.seeds} seed{'' if request.seeds == 1 else 's'}"
             return self.jobs.submit(kind, params, title=title, key=key)
         if kind.startswith("calibration_"):
             return self.submit_calibration(request, params)
@@ -574,7 +582,7 @@ class UIServer:
         if kind == "calibration_check":
             if len(request.ends) != len(request.logs):
                 raise ValueError("give where each run ended: two corners' tape marks per log")
-            logs = [self.robot_file(log) for log in request.logs]
+            logs = [self.log_file(log) for log in request.logs]
             program = folder(request.program)
             if request.routine:  # one of the project's, or the check would build it for nothing
                 _check_routine(program, request.program, request.routine)

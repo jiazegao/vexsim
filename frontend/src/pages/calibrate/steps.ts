@@ -24,8 +24,9 @@ export interface SessionStepState {
 }
 
 /** Each step's state, and what it has to say for itself. ``written``: the folder's src/main.cpp
- * is the calibration program (*Plan only* writes the plan alone). */
-export function sessionSteps(robot: string, field: string, plan: ProgramPlan | null, session: CalibrationSessionState | null, written = true): SessionStepState[] {
+ * is the calibration program (*Plan only* writes the plan alone); ``again``: it's to be written
+ * again before a session. */
+export function sessionSteps(robot: string, field: string, plan: ProgramPlan | null, session: CalibrationSessionState | null, written = true, again = false): SessionStepState[] {
   const runs = session?.runs ?? [];
   const good = runs.filter((run) => run.use && run.quality === "good");
   // (without its plan, the tests it has runs of, but the optional ones: the fit doesn't need them)
@@ -36,16 +37,16 @@ export function sessionSteps(robot: string, field: string, plan: ProgramPlan | n
     ["setup", !!robot && !!field, robot && field ? "Picked. Its config is what the tests build on: measure it in first" : "Pick the robot, and the field it's on"],
     [
       "program",
-      plan !== null && written,
+      plan !== null && written && !again,
       plan
-        ? `${count(plan.tests.length, "test")} planned, ${written ? "the program written" : "the program not written yet"}`
+        ? `${count(plan.tests.length, "test")} planned, ${!written ? "the program not written yet" : again ? "the program to be written again" : "the program written"}`
         : "Where each test goes on your field, and the program that runs them",
     ],
     ["collect", runs.length > 0, runs.length ? `${count(runs.length, "run")} collected${session?.practice ? " (practice)" : ""}` : "Run each test on the robot, then bring its logs in"],
     [
       "runs",
-      tests.length > 0 && covered.length === tests.length,
-      runs.length ? `${covered.length} of ${count(tests.length, "test")} ${covered.length === 1 ? "has" : "have"} a good run` : "Which runs are good enough to fit",
+      tests.length > 0 && covered.length === tests.length && !session?.refused,
+      session?.refused ? "The fit would refuse these logs: the card says why" : runs.length ? `${covered.length} of ${count(tests.length, "test")} ${covered.length === 1 ? "has" : "have"} a good run` : "Which runs are good enough to fit",
     ],
     ["fit", !!session?.report, session?.report ? `Fitted ${session.report.fitted}: read the report, then Apply` : "A few minutes: what each test measured, into the robot's config"],
   ];

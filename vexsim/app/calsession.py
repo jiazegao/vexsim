@@ -35,6 +35,7 @@ import hashlib
 import json
 import math
 import tempfile
+from collections import Counter
 from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
@@ -42,11 +43,13 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from vexsim.app.jsonsafe import finite
+from vexsim.physics.kinematics import DriveKinematics
+from vexsim.units import in_to_m
 
 if TYPE_CHECKING:
     from vexsim.app.jobs import Report
     from vexsim.calibration.log import RobotLog
-    from vexsim.calibration.session import Run
+    from vexsim.calibration.session import Run, Session
     from vexsim.config.robot import RobotConfig
 
 PRACTICE_LIMIT_S = 1200.0  # simulated seconds a practice session may take, at most
@@ -60,6 +63,8 @@ REPORT_PLOTS = {  # the fit's plots (calibration/report.py), as the page names t
 }
 # each run's result line and whether it plays, by its log's file, its state and the config
 _RESULTS: dict[tuple, tuple[str, bool]] = {}
+# why a fit would refuse a session's logs, by those it uses, their state and the config
+_REFUSED: dict[tuple, str | None] = {}
 
 
 def _relative(root: Path, path: Path) -> str:
@@ -151,11 +156,19 @@ def _plan(params: dict, report: Report):
     return config, make_plan(config, field, margin=margin, workers=workers, progress=report)
 
 
-def program_info(root: Path, folder: Path) -> dict:
+def program_info(root: Path, folder: Path, config: RobotConfig | None = None) -> dict:
     """``CalibrationProgram``: what's in a program's folder: whether the program and a PROS
-    project are there, and the plan it was written with (its tests, in the menu's order, each
-    with how many runs it takes, where it goes and its map)."""
-    from vexsim.calibration.program import DRIVE_RUNS, MARK, PROS_TEMPLATE, RUNS, other_code
+    project are there, why it should be written again before a session (an older vexsim's, or for
+    a robot other than ``config``'s), and the plan it was written with (its tests, in the menu's
+    order, each with how many runs it takes, where it goes and its map)."""
+    from vexsim.calibration.program import (
+        DRIVE_RUNS,
+        MARK,
+        PROS_TEMPLATE,
+        RUNS,
+        other_code,
+        why_again,
+    )
 
     main = folder / "src" / "main.cpp"
     text = main.read_text(encoding="utf-8", errors="replace") if main.is_file() else None
@@ -165,6 +178,7 @@ def program_info(root: Path, folder: Path) -> dict:
         "exists": folder.is_dir(),
         "pros_project": (folder / "project.pros").is_file(),
         "written": written,
+        "again": why_again(folder, config) if written else None,
         # another program's main.cpp, which the program is written over only when asked
         "other_main": text is not None and not written and PROS_TEMPLATE not in text,
         # code of another program's beside it, which it's never written over
@@ -307,11 +321,12 @@ def practice_job(params: dict, report: Report) -> dict:
 # --- collecting -------------------------------------------------------------------------------
 
 
-def collect_logs(folder: Path, source: Path | None) -> dict:
+def collect_logs(folder: Path, source: Path | None, *, again: bool = False) -> dict:
     """The calibration logs on the brain's card (found, with ``source`` None) or in a folder,
     copied into the session (``vexsim calibration collect``): where they came from, how many
-    are new, and what collecting said of each."""
-    from vexsim.calibration.session import Session, card_logs, collect, find_card
+    are new, what collecting said of each, and how many were left out because a session beside
+    this one has them (``elsewhere``; ``again`` takes those too)."""
+    from vexsim.calibration.session import Session, card_logs, collect, find_card, held_beside
 
     session = Session.open(folder)
     if session.practice:
@@ -333,9 +348,12 @@ def collect_logs(folder: Path, source: Path | None) -> dict:
     logs = card_logs(card)
     if not logs:
         raise ValueError(f"no logs in {card} (vexsim_0001_device_check.csv and so on)")
-    said: list[str] = []
-    added = collect(session, logs, say=said.append)
-    return {"card": str(card), "added": len(added), "messages": said}
+    held = {} if again else held_beside(session, logs)
+    new, said = [log for log in logs if log not in held], []
+    added = collect(session, new, say=said.append) if new else []
+    has = Counter(str(other.folder) for other in held.values())
+    elsewhere = [{"session": other, "logs": n} for other, n in has.items()]
+    return {"card": str(card), "added": len(added), "messages": said, "elsewhere": elsewhere}
 
 
 def card_state() -> dict:
@@ -479,9 +497,32 @@ def session_state(root: Path, folder: Path, config: RobotConfig | None) -> dict:
         "field": session.field_name,
         "practice": session.practice,
         "runs": runs,
+        "refused": None if config is None else _refused(session, config, key),
         "tests": tests,
         "report": report,
     }
+
+
+def _refused(session: Session, config: RobotConfig, key: str | None) -> str | None:
+    """Why a fit would refuse the session's logs, as far as they say by now: a program that
+    didn't tell the brain the motors' cartridges, say. As its first logs come in, and not only
+    once the whole session is run."""
+    from vexsim.calibration.session_fit import counted_otherwise
+
+    state: list = [str(session.folder), key]
+    try:
+        for run in session.in_order():
+            if run.use:
+                stat = (session.runs_dir / run.file).stat()
+                state.append((run.file, stat.st_mtime_ns, stat.st_size))
+        cached = tuple(state)
+        if cached not in _REFUSED:
+            if len(_REFUSED) > 200:
+                _REFUSED.clear()
+            _REFUSED[cached] = counted_otherwise(config, session)
+    except (OSError, KeyError, ValueError):  # a log that's gone or doesn't read: its run says so
+        return None
+    return _REFUSED[cached]
 
 
 def _run_dict(run: Run) -> dict:
@@ -593,6 +634,22 @@ def _drive_motors(config: RobotConfig | None, log: RobotLog) -> list[tuple[int, 
     return out
 
 
+def _forward(config: RobotConfig | None, log: RobotLog) -> dict[int, float]:
+    """How far the robot goes forward (in) per degree of each of the drive's motors the log has,
+    by its port, as the calibration program has it: an X-drive goes 1.41 times as far as its
+    wheels roll, and an H-drive's strafing motor, which doesn't take it forward, isn't here."""
+    if config is None:
+        return {}
+    kin = DriveKinematics.from_config(config)
+    out = {}
+    for gear, (forward, *_) in zip(config.drivetrain.gearing.values(), kin.matrix, strict=True):
+        per_in = math.degrees(abs(forward)) * in_to_m(1.0)
+        for port in map(abs, gear.motors):
+            if per_in > 1e-6 and port in log.ports("m"):
+                out[port] = 1 / (per_in * gear.motor_gear(port))
+    return out
+
+
 def _free_spin(log: RobotLog, config: RobotConfig | None) -> str:
     marks = sorted(log.marks)
     begin = next(t for t, text in marks if text == "12 V")
@@ -610,21 +667,18 @@ def _free_spin(log: RobotLog, config: RobotConfig | None) -> str:
     return f"at 12 V the drive motors ran {np.mean(speeds):.0f} rpm, free"
 
 
+def _turned(log: RobotLog, port: int) -> np.ndarray:
+    """A motor's position (deg), where it was read."""
+    at = log[f"m{port}_deg"]
+    return at[np.isfinite(at)]
+
+
 def _push(log: RobotLog, config: RobotConfig | None) -> str:
     length = float(log.info["length_in"])
-    motors = [
-        (p, per_rev) for p, per_rev, _ in _drive_motors(config, log) if math.isfinite(per_rev)
-    ]
-    if not motors:
+    per_deg = _forward(config, log)
+    if not per_deg:
         return f"pushed {length:.0f} in"
-    inches = float(
-        np.mean(
-            [
-                abs(np.nanmax(log[f"m{p}_deg"]) - np.nanmin(log[f"m{p}_deg"])) / 360 * per_rev
-                for p, per_rev in motors
-            ]
-        )
-    )
+    inches = float(np.mean([np.ptp(_turned(log, p)) * goes for p, goes in per_deg.items()]))
     off = (inches / length - 1) * 100
     return (
         f"the wheels say {inches:.1f} in for {length:.0f} in: "
@@ -690,12 +744,10 @@ def _stops(log: RobotLog, config: RobotConfig | None) -> str:
     how = f"{log.info['stop_mode']}, stopped with {told}"
     rolling = (log.time_ms >= marks["stop"]) & (log.time_ms < marks["push"])
     pushed = log.time_ms >= marks["push"]
-    motors = [
-        (p, per_rev / 360) for p, per_rev, _ in _drive_motors(config, log) if math.isfinite(per_rev)
-    ]
-    unit = "in" if motors else "deg of the motors"
+    per_deg = _forward(config, log)
+    unit = "in" if per_deg else "deg of the motors"
     rolled, moved = [], []
-    for port, scale in motors or [(p, 1.0) for p in log.ports("m")]:
+    for port, scale in per_deg.items() or [(p, 1.0) for p in log.ports("m")]:
         turned = log[f"m{port}_deg"] * scale
         rolled.append(np.nanmax(np.abs(turned[rolling] - turned[rolling][0])))
         moved.append(np.nanmax(np.abs(turned[pushed] - turned[rolling][-1])))

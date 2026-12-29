@@ -356,6 +356,50 @@ test("a route's drive model is offered before its first arc, and a drive: writte
   }
 });
 
+test("draws a turn of the team's own as its comment says, and drags the point it faces and its heading", async ({ page }) => {
+  const route = `${PROJECT}/routes/e2e_turns.yaml`; // made, then deleted, and the header its calls' functions are in
+  const header = resolve(WORKSPACE, PROJECT, "include/custom/turns.hpp");
+  writeFileSync(header, "#pragma once\n// vexsim: turn_to_point(x, y)\nvoid lookAt(float x, float y, int timeout = 800);\n// vexsim: turn_to_heading(theta)\nvoid face(float theta, int timeout = 800);\n");
+  const steps = ["  - {call: lookAt, args: {x: -48, y: 24}}   # up", "  - {call: face, args: {theta: 90}}"];
+  writeFileSync(resolve(WORKSPACE, route), ["version: 1", "name: E2E turns", "robot: ../../../robots/lemlib_example.yaml", "start: [-48, -24, 90]", "functions: [include/custom/turns.hpp]", "steps:", ...steps, ""].join("\n"));
+  try {
+    await expect(page.getByTestId(`item-${route}`)).toHaveCount(1, { timeout: 15_000 });
+    await page.getByTestId(`item-${route}`).click({ button: "right" });
+    await page.getByTestId(`edit-${route}`).click();
+    const editor = page.locator('[data-testid="route-editor"]:not([hidden])');
+    await expect(editor).toHaveAttribute("data-path", route);
+    await editor.getByTestId("auto-simulate").uncheck(); // (nothing here is run: the functions are only declared)
+    const rows = editor.locator("[data-testid^='step-'][data-planned]");
+    await expect(rows.nth(0)).toHaveAttribute("data-planned", "-48.00,-24.00,0.00"); // it faces the point, where it is
+    await expect(rows.nth(1)).toHaveAttribute("data-planned", "-48.00,-24.00,90.00");
+    const canvas = editor.getByTestId("route-canvas");
+    const readout = editor.getByTestId("route-drag-readout");
+    const drag = async (from: [number, number], to: [number, number], says: string) => {
+      await page.mouse.move(...from);
+      await page.mouse.down();
+      await page.mouse.move(...to, { steps: 6 });
+      await expect(readout).toHaveText(says);
+      await page.mouse.up();
+      await expect(readout).toBeHidden();
+    };
+    await rows.nth(0).click();
+    await drag(await onField(canvas, -48, 24), await onField(canvas, -24, -24), "step 1: (-24, -24)");
+    await expect(rows.nth(0)).toHaveAttribute("data-planned", "-48.00,-24.00,90.00");
+    // the heading's handle is past the robot's front: turned to face up the field
+    await rows.nth(1).click();
+    const [cx, cy] = await onField(canvas, -48, -24);
+    const [scale] = ((await canvas.getAttribute("data-view")) ?? "1").split(",").map(Number);
+    await drag([cx + 7.5 * scale + 18, cy], [cx, cy - 60], "step 2: θ 0°");
+    await expect(rows.nth(1)).toHaveAttribute("data-planned", "-48.00,-24.00,0.00");
+    await editor.getByTestId("save-route").click();
+    await expect(editor.getByTestId("route-notice")).toContainText("Saved");
+    expect(readFileSync(resolve(WORKSPACE, route), "utf-8")).toContain("  - {call: lookAt, args: {x: -24, y: -24}}   # up\n  - {call: face, args: {theta: 0}}\n");
+  } finally {
+    rmSync(resolve(WORKSPACE, route), { force: true });
+    rmSync(header, { force: true });
+  }
+});
+
 /** What e2e/keys/route.json says of each thing a route's file can say (a key each: `route.name`,
  * `drive.kS`, `step.move_arc` and `step.move_arc.max_volts`): the control that sets it, by its
  * accessible name, what's done to it, and what its YAML has after. In order: a step's rows
@@ -1583,6 +1627,69 @@ test("simulates a route with another seed and noise, and again on demand; shows 
   // what the route's headers declare that a step can't call, and why
   await editor.locator("details.route-headers > summary").click();
   await expect(editor.getByTestId("route-others")).toContainText("setEffector() is overloaded (util_funcs.hpp, line 17)");
+});
+
+test("tries a route over several seeds side by side: each step over them, each seed to look at, stopped by an edit or by leaving", async ({ page }) => {
+  test.setTimeout(BUILD + 180_000);
+  const route = `${PROJECT}/routes/left_start.yaml`;
+  await page.getByTestId(`item-${route}`).click({ button: "right" });
+  await page.getByTestId(`edit-${route}`).click();
+  const editor = page.locator('[data-testid="route-editor"]:not([hidden])');
+  await expect(editor).toHaveAttribute("data-path", route);
+  const sim = editor.getByTestId("route-sim");
+  await expect(sim).toContainText("Simulated: done", { timeout: BUILD });
+  const seeds = editor.getByTestId("route-seeds");
+  const state = seeds.getByTestId("seeds-state");
+  await seeds.locator("summary").press("Enter");
+  await expect(seeds.getByTestId("seeds-try")).toHaveText("Try 5 seeds");
+  await seeds.getByTestId("seeds-count").fill("0");
+  await expect(seeds.getByTestId("seeds-try")).toBeDisabled();
+  await expect(state).toHaveText("1 to 100 seeds");
+  await seeds.getByTestId("seeds-count").fill("3");
+  let asked = nextJob(page);
+  await seeds.getByTestId("seeds-try").click();
+  expect(await asked).toMatchObject({ kind: "route_seeds", route, seeds: 3, noise: null });
+  await expect(seeds.getByTestId("seeds-summary")).toHaveText(/^3 seeds: .*Done \d+\.\d\d s into the 15 s autonomous period on average, \d+\.\d\d s at the latest\.$/, { timeout: 120_000 });
+
+  // each step over the seeds, from its own target, or where a function's comment says it ends
+  const steps = seeds.getByTestId("seeds-steps").locator("tbody tr");
+  await expect(steps).toHaveCount(6);
+  await expect(steps.last().locator("td").nth(1)).toContainText("move_to_point (36, 0)");
+  const [mean, worst] = await Promise.all([2, 3].map(async (k) => Number.parseFloat((await steps.last().locator("td").nth(k).textContent())!)));
+  expect(mean).toBeGreaterThan(0);
+  expect(worst).toBeGreaterThanOrEqual(mean);
+
+  // one seed looked at by itself: it goes into Seed, and its run ends when the table says it did
+  const each = seeds.getByTestId("seeds-each").locator("tbody tr");
+  await expect(each).toHaveCount(3);
+  await expect(seeds.getByTestId("seeds-show-0")).toHaveAttribute("aria-pressed", "true"); // (the one that's shown)
+  const done = await seeds.getByTestId("seeds-seed-2").locator("td").nth(1).textContent();
+  asked = nextJob(page);
+  await seeds.getByRole("button", { name: "Show seed 2" }).click();
+  expect(await asked).toMatchObject({ kind: "route", route, seed: 2 });
+  await expect(editor.getByTestId("route-seed")).toHaveValue("2");
+  await expect(sim).toContainText(`Simulated: done ${done} s into the 15`, { timeout: 60_000 });
+  await expect(seeds.getByTestId("seeds-show-2")).toHaveAttribute("aria-pressed", "true");
+  await expect(each).toHaveCount(3); // (still of the route as it is)
+
+  // a change to the route stops one that's going, and the last one's numbers aren't the route's now
+  const states = async () => ((await (await page.request.get("/api/jobs")).json()) as { kind: string; state: string }[]).filter((job) => job.kind === "route_seeds").map((job) => job.state);
+  await seeds.getByTestId("seeds-count").fill("100");
+  await seeds.getByTestId("seeds-try").click();
+  await expect(seeds.getByTestId("seeds-stop")).toBeVisible();
+  await editor.getByTestId("route-start-x").fill("59");
+  await editor.getByTestId("route-start-x").press("Enter");
+  await expect(state).toHaveText("Stopped: something changed.");
+  await expect(seeds.getByTestId("seeds-steps")).toHaveCount(0);
+  await expect.poll(states).toEqual(["succeeded", "cancelled"]);
+  // and so does leaving its tab
+  await expect(seeds.getByTestId("seeds-try")).toBeEnabled();
+  await seeds.getByTestId("seeds-try").click();
+  await expect(seeds.getByTestId("seeds-stop")).toBeVisible();
+  await page.getByTestId("page-sweeps").click();
+  await expect.poll(states).toEqual(["succeeded", "cancelled", "cancelled"]);
+  await page.goBack();
+  await expect(state).toHaveText("Stopped as this tab was left.");
 });
 
 test("adds a moveRAMSETE to an FBLib routine, its poses to set, and takes it out again, simulating nothing by itself", async ({ page }) => {

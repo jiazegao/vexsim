@@ -196,7 +196,7 @@ def test_1239es_own_functions_are_steps():
 
 def test_the_chassis_is_found_where_the_project_declares_it(tmp_path):
     # 1239E's, defined (inline) in its configs header: in its six-bar program, FBLib's chassis
-    six_bar = Chassis("chassis", "include/custom/configs.hpp", 202, True)
+    six_bar = Chassis("chassis", "include/custom/configs.hpp", 203, True)
     assert find_chassis(SIX_BAR, "fblib") == six_bar
     assert find_chassis(TEMPLATE) == Chassis("chassis", "src/main.cpp", 83, False)
     project = team_project(tmp_path)  # declared extern in a header, defined in a source
@@ -593,6 +593,12 @@ void sweep(float degrees);
 void ahead(float inches);
 // vexsim: turn_by(90)
 void quarter();
+// vexsim: turn_to_heading(theta)
+void faceTo(float theta, int timeout = 800);
+// vexsim: turn_to_point(x, y)
+void lookAt(float x, float y);
+// vexsim: turn_to_heading(0)
+void faceNorth();
 // vexsim: none
 void clamp(bool closed = true);
 // vexsim: drive(timeout2)
@@ -618,6 +624,9 @@ def test_a_comment_above_a_function_says_how_it_moves_the_robot(tmp_path):
         "sweep": Hint("arc", (18.0, "degrees")),  # a number, or a number parameter
         "ahead": Hint("drive", ("inches",)),
         "quarter": Hint("turn_by", (90.0,)),
+        "faceTo": Hint("turn_to_heading", ("theta",)),
+        "lookAt": Hint("turn_to_point", ("x", "y")),
+        "faceNorth": Hint("turn_to_heading", (0.0,)),
         "clamp": Hint("none"),
     }
     numbers = "isn't a number, or one of {}()'s number parameters"
@@ -625,7 +634,8 @@ def test_a_comment_above_a_function_says_how_it_moves_the_robot(tmp_path):
         "notAParameter": "vexsim: timeout2 " + numbers.format("notAParameter"),
         "notANumber": "vexsim: closed " + numbers.format("notANumber"),
         "notAMotion": "vexsim: fly(up) isn't one of drive(inches), turn_by(degrees), "
-        "arc(radius, degrees), point(x, y), pose(x, y, theta), none, pause(ms)",
+        "turn_to_heading(theta), turn_to_point(x, y), arc(radius, degrees), point(x, y), "
+        "pose(x, y, theta), none, pause(ms)",
         "tooMany": "vexsim: turn_by takes 1 argument(s): degrees",
     }
     assert found["unsaid"].hint is None and found["unsaid"].hint_problem is None
@@ -650,6 +660,9 @@ def test_a_route_is_mirrored_for_the_other_side_of_the_field(tmp_path):
         "  - {call: ahead, args: {inches: 12}}\n"
         "  - {call: startIntake}\n"
         "  - {call: quarter}\n"
+        "  - {call: faceTo, args: {theta: 30}}\n"
+        "  - {call: lookAt, args: {x: -5, y: 7}}\n"
+        "  - {call: faceNorth}\n"
     )
     route = route_file(project, text)
     across_x, notes = mirror_text(text, route, "x")  # x becomes -x
@@ -669,17 +682,23 @@ def test_a_route_is_mirrored_for_the_other_side_of_the_field(tmp_path):
         "  - {call: ahead, args: {inches: 12}}\n"
         "  - {call: startIntake}\n"
         "  - {call: quarter}\n"
+        "  - {call: faceTo, args: {theta: 330}}\n"
+        "  - {call: lookAt, args: {x: 5, y: 7}}\n"
+        "  - {call: faceNorth}\n"
     )
     assert notes == [
         "step 9: startIntake() is as it was: nothing says how it moves the robot (a // vexsim: "
         "comment above it would)",
         "step 10: quarter() turns by a fixed angle, so its mirror image is another function: "
         "change that step by hand",
+        "step 13: faceNorth() turns to a fixed angle, so its mirror image is another function: "
+        "change that step by hand",
     ]
     across_y, _ = mirror_text(text, route, "y")  # y becomes -y
     assert "start: [-48, 24, 150]   # setPose" in across_y
     assert "  - {move_to_pose: [-10, -20, 135], timeout: 2000}\n" in across_y
     assert "  - {call: goPoint, args: {x: -5, y: -7}}\n" in across_y
+    assert "  - {call: faceTo, args: {theta: 150}}\n" in across_y
     with pytest.raises(ValueError, match="the route doesn't read"):
         mirror_text("steps: [", route, "x")
 
@@ -831,8 +850,8 @@ def test_the_server_offers_the_functions_of_the_headers_a_route_doesnt_list(tmp_
         assert "startIntake" in [f["name"] for f in checked["functions"]]
         more = {f["name"]: f for f in checked["more_functions"]}
         assert list(more) == [
-            "turnBy", "goPoint", "sweep", "ahead", "quarter", "clamp", "notAParameter",
-            "notANumber", "notAMotion", "tooMany", "unsaid", "hold",
+            "turnBy", "goPoint", "sweep", "ahead", "quarter", "faceTo", "lookAt", "faceNorth",
+            "clamp", "notAParameter", "notANumber", "notAMotion", "tooMany", "unsaid", "hold",
         ]  # fmt: skip
         assert more["hold"]["hint"] == {"motion": "none", "args": []}
         assert {f["header"] for f in more.values()} == {"include/moves.hpp"}
@@ -1205,6 +1224,70 @@ def test_the_server_lists_a_projects_routes_and_runs_one(team, left_start, route
         assert edited.steps[0].pose[0] == pytest.approx(40, abs=1)  # 20 in back this time
         missing = client.post("/api/jobs", json={"kind": "route", "route": "nowhere.yaml"})
         assert missing.status_code == 422
+
+
+def test_a_route_is_tried_over_several_seeds(team, left_start, route_build, in_cache):
+    """The maker's *Try N seeds*: each seed goes just as the maker's one run with it does, and
+    the steps are summed up over them, as a sweep's are."""
+    pytest.importorskip("fastapi")
+    from fastapi.testclient import TestClient
+
+    from tests.test_pages import TOKEN, finished
+    from vexsim.ui.protocol import RouteRun, RouteSeeds
+    from vexsim.ui.server import create_app
+
+    route_build()
+    # the editor's text, not saved: its last motion hasn't the time it takes
+    text = left_start.read_text().replace("[36, 0], timeout: 1000", "[36, 0], timeout: 200")
+    assert text != left_start.read_text()
+    asked = {"route": "pros_projects/team/routes/left_start.yaml", "text": text}
+    app = create_app(
+        team.parents[1], token=TOKEN, port=8642, hosts={"testserver"}, origins={"http://testserver"}
+    )
+    with in_cache(), TestClient(app) as client:
+        client.headers["authorization"] = f"Bearer {TOKEN}"
+        job = finished(client, {"kind": "route_seeds", "seeds": 3, "workers": 2, **asked})
+        assert job["state"] == "succeeded", job
+        assert job["progress"] == [3, 3] and job["title"] == "Route: left_start.yaml, 3 seeds"
+        tried = RouteSeeds.model_validate(job["result"])
+        one = finished(client, {"kind": "route", "seed": 2, **asked})
+        none = client.post("/api/jobs", json={"kind": "route_seeds", "seeds": 0, **asked})
+        assert none.status_code == 422
+        # nothing's kept among the workspace's sweeps
+        assert client.get("/api/results/sweeps").json() == []
+    alone = RouteRun.model_validate(one["result"])
+    assert [s.seed for s in tried.seeds] == [0, 1, 2] and tried.period_s == 15
+    third = tried.seeds[2]
+    assert third.finished and third.error is None and third.ended_s == alone.ended_s
+    for step, same in zip(third.steps, alone.steps, strict=True):
+        assert (step.label, step.started_s, step.ended_s) == (
+            same.label, same.started_s, same.ended_s,
+        )  # fmt: skip
+        assert step.pose == pytest.approx(same.pose, abs=1e-3)
+    last = tried.steps[-1]
+    assert last.label.startswith("move_to_point (36, 0)") and last.results == {"timeout": 3}
+    off = [s.steps[-1].error_in for s in tried.seeds]
+    assert len(set(off)) == 3  # (the sensors' noise is each seed's own)
+    assert last.error_in.max == max(off) and last.error_in.mean == pytest.approx(sum(off) / 3)
+    assert last.error_in.min > 1  # it was stopped on its way there
+    ends = [s.ended_s for s in tried.seeds]
+    assert tried.ended_s.max == max(ends) and tried.ended_s.mean == pytest.approx(sum(ends) / 3)
+
+
+def test_a_seed_whose_route_didnt_run_says_why(left_start, route_build, in_cache, monkeypatch):
+    from vexsim.app.routes import route_spec
+    from vexsim.app.sweeps import run_trial
+    from vexsim.bridge.runner import RouteRecord
+
+    executable = str(route_build().executable)
+    monkeypatch.setattr(
+        RouteRecord, "read", lambda self, *_: setattr(self, "error", "no routine to switch") or True
+    )
+    spec, texts = route_spec(left_start)
+    with in_cache():
+        row = run_trial(0, spec.model_dump(), str(left_start.parent), executable, 10, None, texts)
+    assert row["error"] == "no routine to switch"
+    assert [step["started_s"] for step in row["steps"]] == [None] * 6  # and its steps with it
 
 
 # --- FBLib projects: routes from before their routines were C++ -----------------------------------

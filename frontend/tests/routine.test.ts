@@ -2,10 +2,10 @@ import { describe, expect, it } from "vitest";
 import { formatPlace, parsePlace } from "../src/address";
 import type { FblibApiInfo, FblibFieldInfo, FblibMotionInfo, RouteData, RouteFunctionInfo, RouteStepData } from "../src/protocol";
 import type { Dragged } from "../src/route";
-import { plan } from "../src/route";
+import { plan, travelHeading, travelRadians, withDrag } from "../src/route";
 import {
   callDropEdits,
-  callTargets,
+  callHandles,
   drawnRoute,
   drawnStep,
   motionsOf,
@@ -149,6 +149,19 @@ describe("an FBLib routine's editor", () => {
     expect(ends({}).known).toBe(true);
   });
 
+  it("follows a pose of moveRAMSETE's list as it's dragged, and the way it drives there, and writes each by itself", () => {
+    const route: RouteData = { name: "Left", library: "fblib", start: [0, 0, 90], robot: null, field: null, functions: [], steps: [step("moveRAMSETE", [0, 0, 0, 24, 0, 0, 24, 24, 1.5708])] };
+    const drawn = drawnRoute(route, API);
+    const moved: Dragged = { grip: { kind: "waypoint", index: 0, point: 1 }, value: [30, 6] };
+    expect(withDrag(drawn, moved).steps[0].target).toEqual([0, 0, 0, 30, 6, 0, 24, 24, 1.5708]);
+    expect(routineDropEdit(route, drawn, moved)).toEqual({ op: "set", location: "steps[0].moveRAMSETE[1]", value: [30, 6] });
+    // turned to a heading of 45 (clockwise from +y): 45 degrees counter-clockwise from +x too
+    const turned: Dragged = { grip: { kind: "pose-heading", index: 0, point: 1 }, value: [45] };
+    expect(withDrag(drawn, turned).steps[0].target).toEqual([0, 0, 0, 24, 0, 0.7854, 24, 24, 1.5708]);
+    expect(routineDropEdit(route, drawn, turned)).toEqual({ op: "set", location: "steps[0].moveRAMSETE[1][2]", value: 0.7854 });
+    for (const heading of [0, 45, 90, 180, 270, 345]) expect(Math.round(travelHeading(travelRadians(heading))) % 360).toBe(heading);
+  });
+
   it("offers what FBLib gained, and an FBLib without it doesn't have it offered", () => {
     const ids = (api: FblibApiInfo) => routineStepOptions(api, []).map((o) => o.id);
     expect(ids(NEWER)).toEqual(expect.arrayContaining(["swingToPoint", "movePurePursuit", "movePlanned", "movePlannedArc", "movePlannedDistance", "settleAt", "wait_until_turned"]));
@@ -289,7 +302,7 @@ describe("an FBLib routine's editor", () => {
     };
     const call = step("call", [], { function: "moveTo", args: { x: 35, y: 14, ms: 500 } });
     const route: RouteData = { name: "Left", library: "fblib", start: [0, 0, 90], robot: null, field: null, functions: [], steps: [call, step("wait", [100])] };
-    expect(callTargets(route.steps, [moveTo])).toEqual([[35, 14], null]);
+    expect(callHandles(route.steps, [moveTo])).toEqual([{ point: [35, 14], faces: false, turns: false }, null]);
     const dragged = { grip: { kind: "target" as const, index: 0 }, value: [40.04, 12] };
     expect(withCallDrag(route, [moveTo], dragged)?.steps[0].args).toEqual({ x: 40.04, y: 12, ms: 500 });
     expect(callDropEdits(route, [moveTo], dragged)).toEqual([
@@ -297,5 +310,18 @@ describe("an FBLib routine's editor", () => {
       { op: "set", location: "steps[0].args.y", value: 12 },
     ]);
     expect(callDropEdits(route, [{ ...moveTo, hint: null }], dragged)).toBeNull();
+  });
+
+  it("drags the point a call's turn faces, and the heading another turns to", () => {
+    const number = (name: string) => ({ name, type: "float", kind: "number", default: null, value: null }) as RouteFunctionInfo["params"][number];
+    const fn = (name: string, params: string[], hint: RouteFunctionInfo["hint"]): RouteFunctionInfo => ({ name, header: "a.hpp", line: 1, declaration: "", params: params.map(number), required: params.length, hint, hint_problem: null });
+    const functions = [fn("turnToPoint", ["x", "y"], { motion: "turn_to_point", args: ["x", "y"] }), fn("turnToHeading", ["theta"], { motion: "turn_to_heading", args: ["theta"] }), fn("faceNorth", [], { motion: "turn_to_heading", args: [0] })];
+    const steps = [step("call", [], { function: "turnToPoint", args: { x: 47.5, y: 23.5 } }), step("call", [], { function: "turnToHeading", args: { theta: 250 } }), step("call", [], { function: "faceNorth" }), step("call", [], { function: "turnToHeading", args: {}, code: { "args.theta": "HOME" } })];
+    const route: RouteData = { name: "Left", library: "fblib", start: [0, 0, 90], robot: null, field: null, functions: [], steps };
+    expect(callHandles(steps, functions)).toEqual([{ point: [47.5, 23.5], faces: true, turns: false }, { point: null, faces: false, turns: true }, null, null]);
+    const turned = { grip: { kind: "heading" as const, index: 1 }, value: [265] };
+    expect(withCallDrag(route, functions, turned)?.steps[1].args).toEqual({ theta: 265 });
+    expect(callDropEdits(route, functions, turned)).toEqual([{ op: "set", location: "steps[1].args.theta", value: 265 }]);
+    expect(callDropEdits(route, functions, { ...turned, grip: { kind: "heading", index: 2 } })).toBeNull();
   });
 });

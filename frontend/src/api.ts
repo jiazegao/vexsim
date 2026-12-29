@@ -322,13 +322,15 @@ export const api = {
   robotLog: (log: string, robot: string) =>
     orProblem<RobotLogTape | NothingToPlay>(`/api/robotlog?path=${encodeURIComponent(log)}${robot ? `&robot=${encodeURIComponent(robot)}` : ""}`, { method: "GET" }),
   /** A calibration program's folder: the program, the PROS project, the plan it was written with. */
-  calibrationProgram: (folder: string) => orProblem<CalibrationProgram>(`/api/calibration/program?folder=${encodeURIComponent(folder)}`, { method: "GET" }),
+  calibrationProgram: (folder: string, robot: string) =>
+    orProblem<CalibrationProgram>(`/api/calibration/program?folder=${encodeURIComponent(folder)}${robot ? `&robot=${encodeURIComponent(robot)}` : ""}`, { method: "GET" }),
   /** A calibration session: its runs (what each measured, by the robot's config) and its latest fit. */
   calibrationSession: (session: string, robot: string) =>
     orProblem<CalibrationSessionState>(`/api/calibration/session?path=${encodeURIComponent(session)}${robot ? `&robot=${encodeURIComponent(robot)}` : ""}`, { method: "GET" }),
-  /** The calibration logs on the brain's card (folder null) or in a folder, into the session. */
-  collectSession: (session: string, folder: string | null, robot: string) =>
-    orProblem<SessionCollected>(`/api/calibration/collect${robot ? `?robot=${encodeURIComponent(robot)}` : ""}`, post({ session, folder })),
+  /** The calibration logs on the brain's card (folder null) or in a folder, into the session
+   * (`again`: those too that a session beside it has already). */
+  collectSession: (session: string, folder: string | null, robot: string, again = false) =>
+    orProblem<SessionCollected>(`/api/calibration/collect${robot ? `?robot=${encodeURIComponent(robot)}` : ""}`, post({ session, folder, again })),
   /** The brain's SD card in this computer, and vexsim's logs on it. */
   card: () => request<CardLogs>("/api/calibration/card"),
   /** Copy the card's logs named into a folder of the workspace. */

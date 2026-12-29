@@ -83,10 +83,12 @@ export function driveValues(section: string): Record<string, number> | null {
 }
 
 /** The folder a new session gets: `today`'s, or where there's a session in that already, the
- * next number after it (calibration/2026-11-07-2). */
-export function newSession(today: string, taken: readonly string[]): string {
+ * next number after it (calibration/2026-11-07-2). `filling`: the folder that logs are coming
+ * into over USB now, as the server has it (its whole path): it's taken before its first log. */
+export function newSession(today: string, taken: readonly string[], filling = ""): string {
+  const at = filling.replaceAll("\\", "/");
   let path = today;
-  for (let n = 2; taken.includes(path); n++) path = `${today}-${n}`;
+  for (let n = 2; taken.includes(path) || at === path || at.endsWith(`/${path}`); n++) path = `${today}-${n}`;
   return path;
 }
 

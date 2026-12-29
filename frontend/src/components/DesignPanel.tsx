@@ -588,6 +588,7 @@ export function DesignPanel(props: {
                 <li key={port} className={`port ${state}`} title={users.length ? users.map(describeUser).join("\n") : "Free"} data-testid={`port-${port}`} data-state={state}>
                   <span className="port-number">{port}</span>
                   <span className="port-users">{users.length ? users.map(shortUser).join(" + ") : "free"}</span>
+                  {users.some((user) => user.small) && <span className="port-watts">5.5 W motor</span>}
                 </li>
               );
             })}

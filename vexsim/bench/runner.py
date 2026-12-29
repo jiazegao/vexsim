@@ -15,11 +15,11 @@ from pathlib import Path
 
 import numpy as np
 
+from vexsim.bench.check import trial_problems
 from vexsim.bench.compare import compare
 from vexsim.bench.motions import KIND as MOTIONS_KIND
 from vexsim.bench.motions import PROJECT as MOTIONS_PROJECT
 from vexsim.bench.motions import robot_options, why_not
-from vexsim.bench.placement import placement_problems, start_problems
 from vexsim.bench.scenario import CONTROLLER_KINDS, LoadedScenario, load_scenario
 from vexsim.bench.trial import (
     ROBOT_CODE,
@@ -504,9 +504,9 @@ def run_bench(
     scenario's own, runs in place of ``seeds``. ``workers=1`` runs in this process, unless told
     to ``isolate`` it: a trial can then crash hard without ending this one. A trial that stops
     with an error is a row with that ``error`` and no numbers, and the others go on: ``log``
-    hears each error as a combination first meets it. Raises ConfigError when the robot or the
-    field doesn't load, or the scenario can't vary the field as it asks (before any trial runs),
-    and BenchError when there's nothing to show."""
+    hears each error as a combination first meets it. Raises ConfigError, before any trial runs,
+    when the robot or the field doesn't load, or the scenario asks for what would stop a trial on
+    them (``trial_problems``), and BenchError when there's nothing to show."""
     path = str(Path(scenario_path).resolve())
     # Give every worker the same validated scenario, including a CLI profile override.
     loaded = load_scenario(path)
@@ -524,17 +524,10 @@ def run_bench(
         cases = [(None, seed) for seed in seeds]
     config = load_robot(loaded.path(loaded.scenario.robot), rules=loaded.scenario.rules)
     tolerance, field_used, field_config = 0.0, None, FieldConfig()
-    notes = []
     if loaded.scenario.field:  # each trial loads it: its errors here, not in a worker
         where = loaded.path(loaded.scenario.field)
         field_config = load_field(where)
         tolerance, field_used = field_config.placement_tolerance_in, _used(where, field_config)
-        problems = placement_problems(field_config, loaded.scenario.randomize)
-        if any(problem.severity == "error" for problem in problems):
-            raise ConfigError(path, problems)
-        notes = [problem.message for problem in problems]
-    moved = start_problems(config, field_config, loaded.scenario.start)
-    notes += [problem.message for problem in moved]
     all_locs = available_localizers(loaded, config)
     locs = list(localizers) if localizers else all_locs
     unknown = set(locs) - set(all_locs)
@@ -545,6 +538,10 @@ def run_bench(
     unknown = set(ctrls) - set(names)
     if unknown:
         raise ValueError(f"unknown controllers {sorted(unknown)} (scenario has {names})")
+    problems = trial_problems(loaded, config, field_config, locs, ctrls)
+    if any(problem.severity == "error" for problem in problems):
+        raise ConfigError(path, problems)
+    notes = [problem.message for problem in problems]
     asked = [c for c in loaded.controllers if c.name in ctrls]
     if note := blind_gps(config, field_config, locs, asked):
         notes.append(note)

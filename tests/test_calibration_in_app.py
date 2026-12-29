@@ -201,6 +201,29 @@ def test_the_check_takes_only_a_routine_the_project_has(team, client, workspace)
     client.delete(f"/api/jobs/{job['id']}")
 
 
+def test_the_check_takes_a_recorded_runs_log(team, client, tmp_path):
+    """By the name the app gives it, wherever the runs are kept; and no other file by one."""
+    from tests.test_runfiles import POSED, RUN, recorded
+
+    card = recorded(tmp_path / "recorded-runs") / "sd"
+    (card / "vexsim_0001_left_40.csv").write_text(POSED, encoding="utf-8")
+    log = f".vexsim/runs/{RUN}/sd/vexsim_0001_left_40.csv"
+    check = {
+        "kind": "calibration_check",
+        "robot": TEAM_ROBOT,
+        "field": TEAM_FIELD,
+        "program": TEAM_PROJECT,
+        "routine": "left40",
+        "ends": [LEFT_40_END],
+    }
+    started = client.post("/api/jobs", json={**check, "logs": [log]})
+    assert started.status_code == 200, started.text
+    assert started.json()["title"] == "Autonomous check: vexsim_0001_left_40.csv"
+    client.delete(f"/api/jobs/{started.json()['id']}")
+    outside = client.post("/api/jobs", json={**check, "logs": [f".vexsim/runs/{RUN}/../../x.csv"]})
+    assert outside.status_code == 422, outside.text
+
+
 # --- the quick fit: any parameter -------------------------------------------------------------
 
 

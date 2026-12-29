@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import { fieldParts, partAtLine, robotParts, spanRange, textChange, unreadable } from "../configdoc";
 import { copiedPart, copyOf, copyPart, DRIVE_PRESETS, pasteEdits, shapeOf } from "../design";
+import type { Arranged } from "../fielddesign";
+import { copiedElement, copyElement, elementLabel, moveElementEdits, pasteElementEdits, removeEdits } from "../fielddesign";
 import type { ConfigCheck, ConfigEdit, ConfigFile, ConfigPatched, FieldConfig, PlacedIssue, RobotConfig, ScenarioChoices, SessionApplyRequest, TextSpan, WorkspaceInfo } from "../protocol";
 import type { Written } from "../scenariodesign";
 import type { DesignTools, Tool } from "./ConfigDiagram";
@@ -80,6 +82,8 @@ export function ConfigEditor(props: {
   // the latest check: for what's picked after a change, and a queued change's strict check
   const latest = useRef<Checked | null>(null);
   const quiet = useRef(false); // the text's cursor is being moved by the app: it picks nothing
+  const picked = useRef<string | null>(null); // what's selected, as a queued change finds it
+  picked.current = selected;
 
   const take = useCallback((forText: string, result: ConfigCheck) => {
     latest.current = { text: forText, result };
@@ -173,6 +177,7 @@ export function ConfigEditor(props: {
    * selected (in the YAML view, hidden), as a click on the diagram does, so an Undo, which puts
    * the cursor back where it was, keeps it picked. Made after a change too: by the latest check. */
   const pickElement = (path: string | null) => {
+    picked.current = path;
     setSelected(path);
     const now = latest.current;
     const span = path && now?.text === textRef.current ? now.result.places?.[path] : undefined;
@@ -226,14 +231,17 @@ export function ConfigEditor(props: {
     queue.current = made.catch(() => {});
     return made;
   };
+  // taking a list's item away names its place (elements[2]) in the text the forms were read
+  // from: one made before the change ahead of it is written (a second click on x at once) would
+  // take away whatever has moved into that place, so it isn't made
+  const asSeen = (base: string, seen: string | null) => {
+    if (seen !== null && base !== seen) throw new Error("That was to take something away from the config as it was before the last change, so nothing was taken away: do it again if you still mean to.");
+  };
   const edit = (edits: ConfigEdit[], strict = false, done: string | null = null) => {
-    // taking a list's item away names its place (elements[2]) in the text the forms were read
-    // from: one made before the change ahead of it is written (a second click on x at once)
-    // would take away whatever has moved into that place, so it isn't made
     const seen = edits.some((e) => e.op === "remove" && /\[\d+\]$/.test(e.location)) ? (latest.current?.text ?? null) : null;
     return change(
       (base) => {
-        if (seen !== null && base !== seen) throw new Error("That was to take something away from the config as it was before the last change, so nothing was taken away: do it again if you still mean to.");
+        asSeen(base, seen);
         return api.patchConfig(file!.kind, base, edits, file!.path);
       },
       strict,
@@ -372,6 +380,69 @@ export function ConfigEditor(props: {
       .catch(() => {});
   };
 
+  /** A change to which elements a field has, or their order, worked out in its turn: from the
+   * field and the element picked as the changes before it left them (so two presses of a key move
+   * an element two places). `make` gives null where there's nothing to change. The element it's
+   * about is picked after it. */
+  const arrange = (make: (field: FieldConfig, picked: number | null) => Arranged | null): Promise<void> => {
+    let made: Arranged | null = null;
+    const write = async (base: string): Promise<ConfigPatched> => {
+      let now = latest.current;
+      if (now?.text !== base) {
+        now = { text: base, result: await api.checkConfig("field", base, file!.path) };
+        take(base, now.result);
+      }
+      const field = now.result.field;
+      if (!field) throw new Error("The YAML doesn't read just now: fix it before changing its elements.");
+      const at = Number(/^elements\[(\d+)\]$/.exec(picked.current ?? "")?.[1] ?? -1);
+      made = make(field, at >= 0 && at < (field.elements ?? []).length ? at : null);
+      if (!made) return { text: base, check: now.result };
+      return api.patchConfig("field", base, made.edits, file!.path);
+    };
+    const over = () => {
+      if (made) pickElement(made.select === null ? null : `elements[${made.select}]`);
+      return made?.done ?? "";
+    };
+    return change(write, designView, over).catch(() => {});
+  };
+  const say = async (text: string) => setNotice({ bad: false, text });
+  const pickFirst = "Select an element first: click it on the field or in the list.";
+  const elements = {
+    copy: () => {
+      const at = Number(/^elements\[(\d+)\]$/.exec(selected ?? "")?.[1] ?? -1);
+      const element = drawn.field?.elements?.[at];
+      if (!drawn.field || !element) return void say(pickFirst);
+      copyElement({ element, label: elementLabel(drawn.field, at) });
+      say(`Copied ${elementLabel(drawn.field, at)}: Ctrl+V pastes a copy, into this field or another.`);
+    },
+    paste: () => {
+      const copy = copiedElement();
+      if (!copy) return say("Nothing's copied yet: select an element and press Ctrl+C.");
+      return arrange((field, at) => pasteElementEdits(field, copy.element, at, (label) => `Pasted a copy of ${copy.label}: ${label}.`));
+    },
+    duplicate: () => {
+      if (!selected) return say(pickFirst);
+      return arrange((field, at) => (at === null ? null : pasteElementEdits(field, field.elements![at], at, (label) => `${label} is a copy of ${elementLabel(field, at)}.`)));
+    },
+    /** One place up the list (-1) or down it (1). */
+    move: (by: number) => {
+      if (!selected) return say(pickFirst);
+      return arrange((field, at) => (at === null ? null : moveElementEdits(field, at, at + by)));
+    },
+    /** Element `from` dragged to where `to` is, in the list as it's shown. */
+    moveTo: (from: number, to: number) => {
+      const seen = latest.current?.text ?? null;
+      return arrange((field) => (latest.current?.text === seen ? moveElementEdits(field, from, to) : null));
+    },
+    remove: (index: number) => {
+      const seen = latest.current?.text ?? null;
+      return arrange((field) => {
+        asSeen(latest.current!.text, seen);
+        return removeEdits(field, index);
+      });
+    },
+  };
+
   /** Where something is written, shown in the text (the YAML view, if it's not on show). */
   const showText = (span: TextSpan) => {
     const select = () => {
@@ -399,9 +470,9 @@ export function ConfigEditor(props: {
   return (
     <section className="config-editor" hidden={!props.active} aria-label={`Editing ${path}`} data-testid="config-editor" data-path={path}>
       <div className="editor-bar">
-        <span className="editor-path" title={path}>
+        <h1 className="editor-path" title={path}>
           {path}
-        </span>
+        </h1>
         <span className="muted small">{file ? kindName : "opening…"}</span>
         {file && (
           <span className="view-switch" role="group" aria-label="Show">
@@ -478,6 +549,7 @@ export function ConfigEditor(props: {
           {notice.text}
         </div>
       )}
+      {(designView || scenarioDesign) && <h2 className="visually-hidden">Design</h2>}
       <div className={`editor-split${designView ? " designing" : ""}${textOnly ? " text-only" : ""}${scenarioDesign ? " scenario-design" : ""}`}>
         {scenarioDesign &&
           (shown.written ? (
@@ -490,6 +562,8 @@ export function ConfigEditor(props: {
               workspace={props.workspace ?? null}
               onEdits={(edits, done) => edit(edits, true, done)}
               onProblem={(message) => setNotice({ bad: true, text: message })}
+              onUndo={() => editor.current?.undo()}
+              onRedo={() => editor.current?.redo()}
             />
           ) : (
             <div className="design-panel">
@@ -531,6 +605,7 @@ export function ConfigEditor(props: {
               selected={selected}
               onSelect={pickElement}
               onEdits={(edits) => edit(edits, true)}
+              elements={elements}
               onProblem={(message) => setNotice({ bad: true, text: message })}
             />
           ) : file?.kind === "robot" && drawn.robot ? (
@@ -583,8 +658,10 @@ export function ConfigEditor(props: {
             onUndo={() => editor.current?.undo()}
             onRedo={() => editor.current?.redo()}
             design={design}
-            onCopy={copySelected}
-            onPaste={pasteCopied}
+            onCopy={drawn.robot ? copySelected : elements.copy}
+            onPaste={drawn.robot ? pasteCopied : elements.paste}
+            onDuplicate={elements.duplicate}
+            onOrder={elements.move}
           />
         )}
       </div>

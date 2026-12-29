@@ -9,8 +9,8 @@ import { saveFile } from "../host";
 import { isActive, useJob } from "../jobs";
 import type { ConvertedRoute, FblibApiInfo, NotRouteFunctionInfo, RenamedInSweep, RenamedRun, RouteCheck, RouteDriveInfo, RouteEdit, RouteFile, RouteFunctionInfo, RouteParamInfo, RouteRun, RoutesExport, RouteStepData, RunConfiguration, Sweep, TextSpan, WorkspaceInfo } from "../protocol";
 import type { Dragged, DrawnStep, LemPose, Library, Motion, Planned, Point, StepValue } from "../route";
-import { ahead, bearing, copiedSteps, copySteps, describe, dropEdit, enoughMs, infoOf, isOwn, LIBRARY_TITLE, motionInfo, newStep, optionDefault, plan, planAdvice, pointsOf, posesOf, relativePath, settles, stepValue, tracker, withDrag, wrap360 } from "../route";
-import { callDropEdits, callTargets, drawnAs, drawnRoute, motionOf, motionsOf, motionTitle, newRoutineStep, pathAdvice, projectOfFile, routineDropEdit, routineKey, routineStepOptions, routineStepValue, splitKey, withCallDrag } from "../routine";
+import { ahead, bearing, copiedSteps, copySteps, describe, dropEdit, enoughMs, infoOf, isOwn, LIBRARY_TITLE, motionInfo, newStep, optionDefault, PAUSES, plan, planAdvice, pointsOf, posesOf, relativePath, settles, stepValue, tracker, travelHeading, withDrag } from "../route";
+import { callDropEdits, callHandles, drawnAs, drawnRoute, motionOf, motionsOf, motionTitle, newRoutineStep, pathAdvice, projectOfFile, routineDropEdit, routineKey, routineStepOptions, routineStepValue, splitKey, withCallDrag } from "../routine";
 import { GAVE_UP, lastWord, planText, runFileName, runJson, runRows, runSummary } from "../routerun";
 import type { Noise, RoutineNames } from "../runform";
 import { NOISE, oldNamesText, runsToRename, sweepsToRename } from "../runform";
@@ -20,6 +20,7 @@ import { stepOptions } from "../stepsearch";
 import { ConvertDialog } from "./ConvertDialog";
 import { ExportDialog, exportedText } from "./ExportDialog";
 import { marksOf, RouteField } from "./RouteField";
+import { RouteSeeds } from "./RouteSeeds";
 import { Snippet } from "./Snippet";
 import { StepPicker } from "./StepPicker";
 import type { YamlEditorHandle } from "./YamlEditor";
@@ -290,12 +291,19 @@ export function RouteEditor(props: {
   const runnable = current && !!result?.route && errors === 0 && props.active;
   const { start: startJob, cancel: cancelJob } = job;
   const { autoSimulate } = props;
-  const wantOf = (nth: number) => JSON.stringify([text, seed, noise, nth, ...(isRoutine ? [routineName, runRobot, runField, runStart] : [])]);
+  const placedBy = isRoutine ? [routineName, runRobot, runField, runStart] : [];
+  const wantOf = (nth: number, withSeed = seed) => JSON.stringify([text, withSeed, noise, nth, ...placedBy]);
   const want = wantOf(round); // the run of the route as it is
   const simulate = () => {
     setRound(round + 1);
     setAsked(wantOf(round + 1));
   };
+  /** The run with another seed, shown (it's asked for, where none starts by itself). */
+  const showSeed = (other: number) => {
+    setSeed(other);
+    if (!autoSimulate) setAsked(wantOf(round, other));
+  };
+  const runAs = isRoutine ? { routine: routineName, robot: runRobot || null, field: runField || null, start: runStart } : {};
   const ranText = useRef<string | null>(null); // the text of the last run started
   useEffect(() => {
     if (!autoSimulate && asked !== want) {
@@ -334,9 +342,9 @@ export function RouteEditor(props: {
   // a routine's steps are drawn as the FBLib motions of their shapes (routine.ts)
   const fblib = shown?.api ?? null;
   const base = useMemo(() => (route && isRoutine ? drawnRoute(route, fblib) : route), [route, isRoutine, fblib]);
-  // (a drag of a call's point, where its function's comment says where it goes, moves its arguments)
+  // (a drag of a call's point or heading, where its function's comment says which that is, changes its arguments)
   const drawn = useMemo(() => (base ? (withCallDrag(base, functions, dragged) ?? withDrag(base, dragged)) : null), [base, dragged, functions]);
-  const pointsOfCalls = useMemo(() => (drawn ? callTargets(drawn.steps, functions) : []), [drawn, functions]);
+  const calls = useMemo(() => (drawn ? callHandles(drawn.steps, functions) : []), [drawn, functions]);
   const track = shown?.track ?? 12;
   const drive = shown?.drive ?? null;
   const library: Library = route?.library ?? "lemlib";
@@ -959,6 +967,7 @@ export function RouteEditor(props: {
                               issues={found.map((x) => x.message)}
                               onSet={(key, value) => set(`steps[${i}].${key}`, value)}
                               onTakeOut={(key) => change([{ op: "remove", location: `steps[${i}].${key}` }]).catch(() => {})}
+                              onMove={(key, to) => change([{ op: "move", location: `steps[${i}].${key}`, value: to }]).catch(() => {})}
                               onDuplicate={() => duplicate(i)}
                               onRemove={() => remove(i)}
                             />
@@ -1020,7 +1029,7 @@ export function RouteEditor(props: {
             start={drawn?.start ?? null}
             startFixed={!!route?.start_from}
             steps={drawn?.steps ?? []}
-            callTargets={pointsOfCalls}
+            calls={calls}
             planned={planned}
             topSpeed={drive?.max_velocity ?? null}
             marks={marks}
@@ -1094,6 +1103,17 @@ export function RouteEditor(props: {
           waiting={running ? "Simulating…" : "It shows here once the route has been simulated."}
           onCopy={() => simulated && copyRun(simulated)}
           onSave={() => simulated && saveRun(simulated)}
+        />
+      )}
+      {route && (
+        <RouteSeeds
+          wanted={JSON.stringify([text, noise, ...placedBy])}
+          request={(seeds) => ({ kind: "route_seeds", route: filePath, text, seeds, noise: noise || null, ...runAs })}
+          runnable={runnable}
+          active={props.active}
+          ends={planned.map((p, i) => (p.known && !(PAUSES as readonly string[]).includes(steps[i]?.kind) ? p.pose : null))}
+          seed={seed}
+          onSeed={showSeed}
         />
       )}
       {exporting && shown?.project && (
@@ -1938,6 +1958,7 @@ function RoutineStepForm(props: {
   issues: string[];
   onSet: (key: string, value: unknown) => void;
   onTakeOut: (key: string) => void;
+  onMove: (key: string, to: number) => void; // a path's point, to another place in it
   onDuplicate: () => void;
   onRemove: () => void;
 }) {
@@ -1958,6 +1979,18 @@ function RoutineStepForm(props: {
   );
   const fn = step.kind === "call" ? (props.functions.find((f) => f.name === step.function) ?? props.functions.find((f) => step.function?.endsWith(`::${f.name}`) || f.name.endsWith(`::${step.function}`))) : undefined;
   const pause = ROUTINE_PAUSES[step.kind];
+  /** A path's point's (or a pose's) buttons: one place sooner, one later. */
+  const places = (what: "point" | "pose", p: number, count: number) =>
+    count > 1 && (
+      <span className="design-pair">
+        <button type="button" className="ghost small" disabled={p === 0} onClick={() => props.onMove(`${step.kind}[${p}]`, p - 1)} title={`Go through this ${what} one sooner`} aria-label={`Move ${what} ${p + 1} up`} data-testid={`step-${what}-${p}-up`}>
+          ↑
+        </button>
+        <button type="button" className="ghost small" disabled={p === count - 1} onClick={() => props.onMove(`${step.kind}[${p}]`, p + 1)} title={`Go through this ${what} one later`} aria-label={`Move ${what} ${p + 1} down`} data-testid={`step-${what}-${p}-down`}>
+          ↓
+        </button>
+      </span>
+    );
   const targets = motion ? motion.params.filter((p) => (p.kind === "number" || p.kind === "integer") && motion.params.indexOf(p) < motion.params.findIndex((q) => q.name === "timeout")) : [];
   return (
     <div className="design-item-body route-step-form" data-testid={`step-form-${props.index}`}>
@@ -1966,38 +1999,38 @@ function RoutineStepForm(props: {
           {issue}
         </p>
       ))}
-      {motion && motion.shape === "path" && (
-        <Row label="Points" unit="in">
-          {"target" in code
-            ? targetBox(step.kind, "Points", "target")
-            : Array.from({ length: Math.floor(step.target.length / 2) }, (_, p) => (
-                <span key={p} className="design-pair">
-                  {/* each number on its own, so one changed just after the other doesn't put the other back */}
-                  <NumberBox value={step.target[2 * p]} label={`Point ${p + 1} x (in)`} onCommit={(v) => v !== null && props.onSet(`${step.kind}[${p}][0]`, v)} />
-                  <NumberBox value={step.target[2 * p + 1]} label={`Point ${p + 1} y (in)`} onCommit={(v) => v !== null && props.onSet(`${step.kind}[${p}][1]`, v)} />
-                </span>
-              ))}
+      {motion && (motion.shape === "path" || motion.shape === "poses") && "target" in code && (
+        <Row label={motion.shape === "path" ? "Points" : "Poses"} unit={motion.shape === "path" ? "in" : "in, in, rad"}>
+          {targetBox(step.kind, motion.shape === "path" ? "Points" : "Poses", "target")}
         </Row>
       )}
-      {motion && motion.shape === "poses" && (
-        <Row label="Poses" unit="in, in, rad">
-          {"target" in code
-            ? targetBox(step.kind, "Poses", "target")
-            : posesOf(step).map((pose, p) => (
-                <span key={p} className="design-pair">
-                  {pose.map((value, k) => (
-                    <NumberBox
-                      key={k}
-                      value={value}
-                      label={k < 2 ? `Pose ${p + 1} ${"xy"[k]} (in)` : `Pose ${p + 1} θ: the way it drives there, in radians counter-clockwise from +x (here ${Math.round(wrap360(90 - (value * 180) / Math.PI))}° as a heading)`}
-                      onCommit={(v) => v !== null && props.onSet(`${step.kind}[${p}][${k}]`, v)}
-                      testid={`step-pose-${p}-${["x", "y", "theta"][k]}`}
-                    />
-                  ))}
-                </span>
-              ))}
-        </Row>
-      )}
+      {/* each number on its own, so one changed just after the other doesn't put the other back */}
+      {motion?.shape === "path" &&
+        !("target" in code) &&
+        pointsOf(step).map((point, p, all) => (
+          <Row key={p} label={`Point ${p + 1}`} unit="in">
+            {point.map((value, k) => (
+              <NumberBox key={k} value={value} label={`Point ${p + 1} ${"xy"[k]} (in)`} onCommit={(v) => v !== null && props.onSet(`${step.kind}[${p}][${k}]`, v)} testid={`step-point-${p}-${"xy"[k]}`} />
+            ))}
+            {places("point", p, all.length)}
+          </Row>
+        ))}
+      {motion?.shape === "poses" &&
+        !("target" in code) &&
+        posesOf(step).map((pose, p, all) => (
+          <Row key={p} label={`Pose ${p + 1}`} unit="in, rad">
+            {pose.map((value, k) => (
+              <NumberBox
+                key={k}
+                value={value}
+                label={k < 2 ? `Pose ${p + 1} ${"xy"[k]} (in)` : `Pose ${p + 1} θ: the way it drives there, in radians counter-clockwise from +x (here ${Math.round(travelHeading(value)) % 360}° as a heading)`}
+                onCommit={(v) => v !== null && props.onSet(`${step.kind}[${p}][${k}]`, v)}
+                testid={`step-pose-${p}-${["x", "y", "theta"][k]}`}
+              />
+            ))}
+            {places("pose", p, all.length)}
+          </Row>
+        ))}
       {motion && motion.shape !== "path" && targets.length > 0 && (
         <Row label="Target" unit={targets.map((p) => p.name).join(", ")}>
           {targets.map((p, k) =>

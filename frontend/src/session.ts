@@ -1,8 +1,11 @@
 // One run, as the browser sees it: the messages of its WebSocket folded into state.
 //
 // `apply` does the folding (and is what the tests drive); `connect` feeds it from the
-// server. React views subscribe and re-read the store; they hear about frames at most
-// NOTIFY_MS apart, while the field view reads the latest frame on every animation frame.
+// server. React views subscribe and re-read the store; they hear about frames (and what comes
+// with them) at most NOTIFY_MS apart, while the field view reads the latest frame on every
+// animation frame. Three counts say what changed, so a view draws again for what it shows alone
+// (useStore.ts): `version` anything, `told` all but the frames, `outline` neither them nor the
+// lines the run prints, which is what the page around the field goes by.
 
 import { sessionSocketUrl } from "./api";
 import type {
@@ -57,7 +60,9 @@ export class SessionStore {
   buildProblems: Problem[] = []; // the compiler's errors and warnings
   runProblems: Problem[] = []; // where the program failed
   connected = false;
-  version = 0; // bumped whenever views should re-read
+  version = 0; // bumped whenever views should re-read: the readings, the clock
+  told = 0; // ...but not for a frame: the console, the build, the problems, the motions
+  outline = 0; // ...nor for a line of output: the run's state, its scene, what's known of it by now
 
   private socket: WebSocket | null = null;
   private pending: ClientCommand[] = []; // sent once the socket opens
@@ -106,6 +111,7 @@ export class SessionStore {
         break;
       case "frame": {
         const previous = this.frame;
+        const began = this.programStart !== null;
         if (previous && message.t < previous.t) {
           this.truth.clear();
           this.estimate.clear();
@@ -115,15 +121,22 @@ export class SessionStore {
         if (this.programStart === null && message.phase !== "initialize" && message.phase !== "disabled") this.programStart = message.t;
         this.truth.add(message.pose[0], message.pose[1]);
         if (message.estimate) this.estimate.add(message.estimate[0], message.estimate[1]);
+        // (the field has a robot to follow; its program has begun: a log beside it starts)
+        if (!previous || began !== (this.programStart !== null)) this.outline += 1;
         this.notifySoon();
         return;
       }
-      case "overlay":
+      case "overlay": // (only the field shows it)
         this.overlay = message;
-        break;
-      case "drawings":
+        this.notifySoon();
+        return;
+      case "drawings": {
+        const layers = Object.keys(this.drawings).join("\n");
         this.drawings = message.layers;
-        break;
+        if (Object.keys(message.layers).join("\n") !== layers) this.outline += 1; // (the field's key lists them)
+        this.notifySoon();
+        return;
+      }
       case "following":
         this.following = message.start;
         break;
@@ -135,7 +148,9 @@ export class SessionStore {
         break;
       case "console":
         this.addLines("console", message.lines);
-        break;
+        this.told += 1;
+        this.notify();
+        return;
       case "recorded":
         this.recorded = message.run;
         break;
@@ -146,7 +161,9 @@ export class SessionStore {
       case "build":
         this.addLines("build", message.lines);
         this.buildProblems = merge(this.buildProblems, compilerProblems(message.lines.join("\n")));
-        break;
+        this.told += 1;
+        this.notify();
+        return;
       case "error":
         this.error = message;
         this.addLines("error", [message.message]);
@@ -161,6 +178,13 @@ export class SessionStore {
         }
         break;
     }
+    this.changedAll();
+  }
+
+  /** What happened is every view's to know. */
+  private changedAll(): void {
+    this.told += 1;
+    this.outline += 1;
     this.notify();
   }
 
@@ -177,6 +201,8 @@ export class SessionStore {
   };
 
   getVersion = (): number => this.version;
+  getTold = (): number => this.told;
+  getOutline = (): number => this.outline;
 
   private notify(): void {
     if (this.notifyTimer !== null) {
@@ -205,7 +231,7 @@ export class SessionStore {
     socket.onopen = () => {
       this.connected = true;
       for (const command of this.pending.splice(0)) socket.send(JSON.stringify(command));
-      this.notify();
+      this.changedAll();
     };
     socket.onmessage = (event) => {
       try {
@@ -220,7 +246,7 @@ export class SessionStore {
       if (!this.closed && this.state !== "stopped") {
         this.addLines("info", ["Lost the connection to vexsim; is `vexsim ui` still running?"]);
       }
-      this.notify();
+      this.changedAll();
     };
   }
 
