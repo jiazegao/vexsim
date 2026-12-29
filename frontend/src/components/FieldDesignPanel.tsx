@@ -46,6 +46,18 @@ const ADD: readonly (readonly [NewKind, string, string])[] = [
   ["piece", "Piece", "A game piece the robot pushes about, like the field's last one: a ball, a ring"],
 ];
 
+/** What the list does with the element selected (the editor says what was done, or why it wasn't). */
+export interface ElementTools {
+  copy: () => void;
+  paste: () => Promise<void>; // after the one selected (at the end, with none)
+  duplicate: () => Promise<void>;
+  move: (by: number) => Promise<void>; // up the list (-1) or down it (1)
+  moveTo: (from: number, to: number) => Promise<void>;
+  remove: (index: number) => Promise<void>;
+}
+
+const DRAGGED = "text/x-vexsim-element"; // a row of the list, dragged to another place in it
+
 /** A field config's Design view: its name and size, its elements (the one selected open, with
  * its form) and the other robots' pushes. Each change is a few edits the server writes into the
  * YAML in place, as a robot's Design view does; the forms show what it says. */
@@ -57,9 +69,10 @@ export function FieldDesignPanel(props: {
   selected: string | null; // the element selected on the diagram: "elements[3]"
   onSelect: (path: string | null) => void;
   onEdits: (edits: ConfigEdit[]) => Promise<void>; // rejects, having said why, if they can't be made
+  elements: ElementTools;
   onProblem: (message: string) => void;
 }) {
-  const { field, selected } = props;
+  const { field, selected, elements: tools } = props;
   const box = useScrollFocus<HTMLDivElement>();
   const list = useRoving<HTMLOListElement>("button.element-pick", { down: true, row: "li", beside: "button.element-remove" });
 
@@ -80,10 +93,37 @@ export function FieldDesignPanel(props: {
   };
 
   // what's selected on the diagram, in view here (its form open)
+  const rowOf = (path: string | null) => (path ? (box.current?.querySelector(`[data-path="${CSS.escape(path)}"]`) ?? null) : null);
   useEffect(() => {
-    if (!selected) return;
-    box.current?.querySelector(`[data-path="${CSS.escape(selected)}"]`)?.scrollIntoView({ block: "nearest" });
+    rowOf(selected)?.scrollIntoView({ block: "nearest" });
   }, [selected, box]);
+
+  // the keyboard goes with the element it's on: a change made from the list leaves another element
+  // in that row, and takes the open form's buttons away with it
+  const [made, setMade] = useState<{ with: string } | null>(null); // the button it was made with ("": a key)
+  useEffect(() => {
+    if (!made) return;
+    const row = rowOf(selected);
+    const again = made.with ? row?.querySelector<HTMLButtonElement>(`button[data-tool="${made.with}"]:not(:disabled)`) : null;
+    (again ?? row?.querySelector<HTMLButtonElement>("button.element-pick"))?.focus();
+  }, [made]);
+  const arrange = (tool: string, make: () => Promise<void>) => {
+    make().then(() => setMade({ with: tool }));
+  };
+  /** The list's keys: on a row, or a button of the open one's form. */
+  const onListKey = (event: React.KeyboardEvent) => {
+    if ((event.target as HTMLElement).closest("input, select, textarea")) return;
+    const command = (event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey;
+    const key = event.key.toLowerCase();
+    if (command && key === "c") {
+      if (!window.getSelection()?.isCollapsed) return; // (text picked on the page is what it copies)
+      tools.copy();
+    } else if (command && key === "v") arrange("", tools.paste);
+    else if (command && key === "d") arrange("", tools.duplicate);
+    else if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && (key === "arrowup" || key === "arrowdown")) arrange("", () => tools.move(key === "arrowup" ? -1 : 1));
+    else return;
+    event.preventDefault();
+  };
 
   const flag = (path: string): string => {
     const found = issuesAt(props.issues, path);
@@ -140,14 +180,31 @@ export function FieldDesignPanel(props: {
         <section data-testid="elements">
           <h3>Elements</h3>
           {elements.length === 0 && <p className="muted small">None yet. Obstacles stay put (goals, barriers, bases); pieces are discs the robot pushes about (balls, rings).</p>}
-          <ol className="field-elements" {...list.props} aria-label="The field's elements">
+          <ol
+            className="field-elements"
+            {...list.props}
+            onKeyDown={(event) => {
+              onListKey(event);
+              list.props.onKeyDown(event);
+            }}
+            aria-label="The field's elements"
+          >
             {elements.map((element, i) => {
               const path = `elements[${i}]`;
               const open = selected === path;
               const label = elementLabel(field, i);
               return (
                 <li key={i} className={`${flag(path)}${open ? " on" : ""}`.trim() || undefined} data-path={path} onFocus={() => pick(path)} data-testid={`element-${i}`}>
-                  <div className="design-item-head">
+                  <div
+                    className="design-item-head"
+                    draggable
+                    onDragStart={(e) => e.dataTransfer.setData(DRAGGED, String(i))}
+                    onDragOver={(e) => e.dataTransfer.types.includes(DRAGGED) && e.preventDefault()}
+                    onDrop={(e) => {
+                      const dragged = e.dataTransfer.getData(DRAGGED);
+                      if (dragged) tools.moveTo(Number(dragged), i);
+                    }}
+                  >
                     <button type="button" className="ghost small element-pick" aria-pressed={open} onClick={() => pick(path)} title={open ? "Its form is open below" : "Open its form (or click it on the diagram)"} data-testid={`element-${i}-pick`}>
                       <strong>{label}</strong> <span className="muted">{describeElement(element)}</span>
                     </button>
@@ -156,7 +213,7 @@ export function FieldDesignPanel(props: {
                       className="ghost small element-remove"
                       aria-label={`Remove ${label}`}
                       title="Take it off the field"
-                      onClick={() => run(() => [{ location: path, op: "remove" }], () => props.onSelect(null))}
+                      onClick={() => tools.remove(i)}
                     >
                       ×
                     </button>
@@ -170,6 +227,22 @@ export function FieldDesignPanel(props: {
                       <PieceForm field={field} index={i} element={element} act={act} run={run} />
                     ))}
                   {open && <Issues issues={issuesAt(props.issues, path)} testid={`element-${i}-issues`} />}
+                  {open && (
+                    <div className="design-add" role="group" aria-label={`${label} in the list`}>
+                      <button type="button" className="small" onClick={tools.copy} title="Copy it, to paste into this field or another (Ctrl+C)" data-tool="copy" data-testid="element-copy">
+                        Copy
+                      </button>
+                      <button type="button" className="small" onClick={() => arrange("duplicate", tools.duplicate)} title="A copy beside it, where there's room (Ctrl+D)" data-tool="duplicate" data-testid="element-duplicate">
+                        Duplicate
+                      </button>
+                      <button type="button" className="small" disabled={i === 0} onClick={() => arrange("up", () => tools.move(-1))} title="One place sooner in the list, which is the file's (Alt+↑, or drag its line)" data-tool="up" data-testid="element-up">
+                        ↑ Move up
+                      </button>
+                      <button type="button" className="small" disabled={i === elements.length - 1} onClick={() => arrange("down", () => tools.move(1))} title="One place later in the list, which is the file's (Alt+↓, or drag its line)" data-tool="down" data-testid="element-down">
+                        ↓ Move down
+                      </button>
+                    </div>
+                  )}
                 </li>
               );
             })}
@@ -191,6 +264,9 @@ export function FieldDesignPanel(props: {
                 {label}
               </button>
             ))}
+            <button type="button" className="small" title="A copy of the element last copied (Copy, or Ctrl+C), here or in another field: after the one selected, where there's room (Ctrl+V)" onClick={tools.paste} data-testid="element-paste">
+              Paste
+            </button>
           </div>
         </section>
 

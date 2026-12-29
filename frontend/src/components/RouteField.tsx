@@ -5,7 +5,7 @@ import type { Palette } from "../palette";
 import { mix, readPalette, withAlpha } from "../palette";
 import type { Preview, RouteRun, RouteStepData } from "../protocol";
 import type { Dragged, Grip, LemPose, Planned, Point } from "../route";
-import { bearing, infoOf, numbersText, pointsOf, shortest, toVexsim } from "../route";
+import { bearing, infoOf, numbersText, pointsOf, posesOf, shortest, toVexsim } from "../route";
 import type { CallHandles } from "../routine";
 import { blockedBy } from "../startpose";
 import { onThemeChange } from "../theme";
@@ -14,6 +14,7 @@ import { fitView, pan, resize, toField, toScreen, zoomAt } from "../view";
 
 const HANDLE_GAP_PX = 18; // from the robot's front to a heading handle
 const HANDLE_PX = 7;
+const POSE_HANDLE_PX = 26; // from one of a list's poses to its heading handle
 const MARKER_PX = 9;
 const TURN_STEP = 15; // degrees a heading snaps to (1 with Shift)
 const POINT_STEP = 0.1; // inches a dragged or clicked point is written to: it follows the pointer
@@ -52,9 +53,9 @@ export function marksOf(planned: readonly Planned[], preview: Preview | null): s
 /** A route on its field: where the robot starts (drag it, and its round handle, to move and
  * turn it), each step's planned end (its outline, numbered, joined to the one before by the
  * way there: vexsim's own motions' trajectories shaded by their planned speed), the selected
- * step's target, heading or a smooth path's points to drag, and the last run's path and
- * ends beside the plan. With a motion tool, a click adds that step there. Wheel: zoom; drag
- * the background: pan; double-click: the whole field. */
+ * step's target, heading, a path's points or a list's poses (each with the way it drives there)
+ * to drag, and the last run's path and ends beside the plan. With a motion tool, a click adds
+ * that step there. Wheel: zoom; drag the background: pan; double-click: the whole field. */
 export function RouteField(props: {
   preview: Preview | null;
   empty?: string; // said where there's no preview (left out: that its robot or field doesn't read)
@@ -144,6 +145,26 @@ export function RouteField(props: {
       ctx.fill();
       ctx.lineWidth = 2;
       ctx.strokeStyle = on ? colors.focus : colors.ink2;
+      ctx.stroke();
+    };
+    /** Where the handle of a pose's heading is: the way it drives, out from its place. */
+    const poseHandle = ([x, y, way]: readonly number[]): Point => {
+      const reach = POSE_HANDLE_PX / view!.scale;
+      return [x + reach * Math.cos(way), y + reach * Math.sin(way)];
+    };
+    /** One of a path's points, or of a list's poses: the diamond that drags it. */
+    const diamond = (point: Point, held: boolean) => {
+      const [wx, wy] = toScreen(view!, point[0], point[1]);
+      ctx.beginPath();
+      ctx.moveTo(wx, wy - HANDLE_PX - 1);
+      ctx.lineTo(wx + HANDLE_PX + 1, wy);
+      ctx.lineTo(wx, wy + HANDLE_PX + 1);
+      ctx.lineTo(wx - HANDLE_PX - 1, wy);
+      ctx.closePath();
+      ctx.fillStyle = held ? colors.focus : colors.surface;
+      ctx.fill();
+      ctx.strokeStyle = colors.focus;
+      ctx.lineWidth = 2;
       ctx.stroke();
     };
     const line = (points: readonly Point[], color: string, width: number, dash: number[] = []) => {
@@ -295,20 +316,22 @@ export function RouteField(props: {
         const points = pointsOf(step);
         const setOff = planned?.path[0] ?? (index === 0 ? p.start : p.planned[index - 1]?.pose);
         if (setOff) line([[setOff[0], setOff[1]], ...points], withAlpha(colors.focus, 0.6), 1, [3, 3]);
-        points.forEach((point, k) => {
-          const [wx, wy] = toScreen(v, point[0], point[1]);
-          const held = drag?.grip.kind === "waypoint" && drag.grip.point === k;
+        points.forEach((point, k) => diamond(point, drag?.grip.kind === "waypoint" && drag.grip.point === k));
+      }
+      if (step && infoOf(step)?.target === "poses") {
+        // its poses to drag, each with the way it drives there: a line to the handle that turns it
+        posesOf(step).forEach((pose, k) => {
+          const [hx, hy] = toScreen(v, ...poseHandle(pose));
+          const turning = drag?.grip.kind === "pose-heading" && drag.grip.point === k;
+          line([[pose[0], pose[1]], poseHandle(pose)], colors.focus, 2);
           ctx.beginPath();
-          ctx.moveTo(wx, wy - HANDLE_PX - 1);
-          ctx.lineTo(wx + HANDLE_PX + 1, wy);
-          ctx.lineTo(wx, wy + HANDLE_PX + 1);
-          ctx.lineTo(wx - HANDLE_PX - 1, wy);
-          ctx.closePath();
-          ctx.fillStyle = held ? colors.focus : colors.surface;
+          ctx.arc(hx, hy, HANDLE_PX - 2, 0, 2 * Math.PI);
+          ctx.fillStyle = turning ? colors.focus : colors.surface;
           ctx.fill();
           ctx.strokeStyle = colors.focus;
           ctx.lineWidth = 2;
           ctx.stroke();
+          diamond([pose[0], pose[1]], drag?.grip.kind === "waypoint" && drag.grip.point === k);
         });
       }
       // the start: the robot itself, its heading handle
@@ -417,6 +440,11 @@ export function RouteField(props: {
           const points = pointsOf(step);
           for (let k = points.length - 1; k >= 0; k--) if (near(px, py, points[k], HANDLE_PX + 4)) return { kind: "waypoint", index, point: k };
         }
+        if (step && infoOf(step)?.target === "poses") {
+          const poses = posesOf(step);
+          for (let k = poses.length - 1; k >= 0; k--) if (near(px, py, [poses[k][0], poses[k][1]], HANDLE_PX + 4)) return { kind: "waypoint", index, point: k };
+          for (let k = poses.length - 1; k >= 0; k--) if (near(px, py, poseHandle(poses[k]), HANDLE_PX + 2)) return { kind: "pose-heading", index, point: k };
+        }
         const target = call?.point ?? targetOf(step);
         if (target && near(px, py, target, HANDLE_PX + 4)) return { kind: "target", index };
       }
@@ -445,6 +473,10 @@ export function RouteField(props: {
       if (grip.kind === "start") return [...placed(point), p.start![2]];
       if (grip.kind === "start-heading") return [p.start![0], p.start![1], turn([p.start![0], p.start![1]])];
       if (grip.kind === "target" || grip.kind === "waypoint") return placed(point);
+      if (grip.kind === "pose-heading") {
+        const [x, y] = posesOf(p.steps[grip.index])[grip.point];
+        return [turn([x, y])];
+      }
       const pose = p.planned[grip.index].pose;
       return [turn([pose[0], pose[1]])];
     };
@@ -453,7 +485,9 @@ export function RouteField(props: {
       if (dragged.grip.kind === "start") return `start: (${a}, ${b})`;
       if (dragged.grip.kind === "start-heading") return `start: θ ${c}°`;
       if (dragged.grip.kind === "target") return `step ${dragged.grip.index + 1}: (${a}, ${b})`;
-      if (dragged.grip.kind === "waypoint") return `step ${dragged.grip.index + 1}, point ${dragged.grip.point + 1}: (${a}, ${b})`;
+      const posed = dragged.grip.kind === "waypoint" && infoOf(live.current.steps[dragged.grip.index])?.target === "poses";
+      if (dragged.grip.kind === "waypoint") return `step ${dragged.grip.index + 1}, ${posed ? "pose" : "point"} ${dragged.grip.point + 1}: (${a}, ${b})`;
+      if (dragged.grip.kind === "pose-heading") return `step ${dragged.grip.index + 1}, pose ${dragged.grip.point + 1}: θ ${a}°`;
       return `step ${dragged.grip.index + 1}: θ ${a}°`;
     };
 
@@ -551,7 +585,7 @@ export function RouteField(props: {
   const p = props;
   return (
     <div className="diagram route-field" ref={box} data-testid="route-field">
-      <canvas ref={canvas} tabIndex={0} aria-label="The route on its field: drag the start, and the selected step's target, heading or points" data-testid="route-canvas" />
+      <canvas ref={canvas} tabIndex={0} aria-label="The route on its field: drag the start, and the selected step's target, heading, points or poses" data-testid="route-canvas" />
       <div className="readout-tip" ref={readout} hidden aria-live="polite" data-testid="route-drag-readout" />
       {p.tool && <div className="hint">Click the field to add {p.tool === "ramsete" ? "a smooth path to" : p.toolPath ? "a path to" : (p.toolTitle ?? p.tool).toLowerCase()} there (Esc: done)</div>}
       {!p.preview && <div className="hint">{p.empty ?? "The robot or field doesn't read: fix the route's robot and field"}</div>}

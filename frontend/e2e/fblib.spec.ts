@@ -72,6 +72,14 @@ test("opens a routine of FBLib's template from the workspace: each statement a s
   const sim = editor.getByTestId("route-sim");
   await expect(sim).toContainText("Simulated: done", { timeout: BUILD });
   await expect(sim).toContainText("FBLib's own plan (dotted)");
+  // and over a few seeds, by its name too: each of its steps, in FBLib's words
+  const seeds = editor.getByTestId("route-seeds");
+  await seeds.locator("summary").click();
+  await seeds.getByTestId("seeds-count").fill("2");
+  await seeds.getByTestId("seeds-try").click();
+  await expect(seeds.getByTestId("seeds-summary")).toContainText(/^2 seeds: .*into the 15 s autonomous period on average/, { timeout: 180_000 });
+  await expect(seeds.getByTestId("seeds-steps").locator("tbody tr")).toHaveCount(33);
+  await expect(seeds.getByTestId("seeds-each").locator("tbody tr")).toHaveCount(2);
   // its C++ view is the file; nothing was written
   await editor.getByTestId("view-yaml").click();
   await expect(editor.getByTestId("cpp-editor")).toContainText('#include "robot/autons.hpp"');
@@ -267,6 +275,70 @@ test("draws, drags and edits FBLib's planned motions, its paths and its swings t
       expect.stringMatching(/^ {4}chassis\.settleAt\(6\.0f, -11\.0f, \d+\);$/),
       expect.stringMatching(/^ {4}chassis\.swingToPoint\(40\.0f, 10\.0f, SwingSide::Right, \d+\);$/),
     ]);
+  } finally {
+    writeFileSync(resolve(FBLIB, AUTONS), original);
+  }
+});
+
+test("draws a list of poses before anything has run, drags each and the way it drives there, and moves a path's points", async ({ page }) => {
+  const original = readFileSync(resolve(FBLIB, AUTONS));
+  try {
+    await page.getByTestId("program").selectOption(".");
+    await page.getByTestId("robot").selectOption("sim/robot.yaml");
+    await page.getByTestId("field-select").selectOption("");
+    await page.getByTestId("new-route").click();
+    const dialog = page.getByTestId("new-route-dialog");
+    await dialog.getByTestId("new-route-name").fill("E2E poses");
+    await dialog.getByTestId("new-route-project").selectOption(".");
+    await dialog.getByTestId("new-route-create").click();
+    const editor = page.locator('[data-testid="route-editor"]:not([hidden])');
+    await editor.getByTestId("auto-simulate").uncheck(); // (nothing runs in this test: what's drawn is the page's own)
+    const steps = editor.locator("[data-testid^='step-'][data-planned]");
+    const canvas = editor.getByTestId("route-canvas");
+    const readout = editor.getByTestId("route-drag-readout");
+    for (const [box, value] of [["x", "-48"], ["y", "-24"], ["theta", "90"]]) await setBox(editor, `route-start-${box}`, value);
+    await expect(editor.getByTestId("route-start-y")).toHaveValue("-24");
+    await editor.getByTestId("add-step").fill("moveRAMSETE");
+    await editor.getByTestId("add-step-option-moveRAMSETE").click();
+    await expect(steps).toHaveCount(1);
+    await expect(steps.nth(0)).toHaveAttribute("data-planned", "-24.00,-24.00,90.00");
+    await expect(editor.getByTestId("route-sim")).toHaveText("Not simulated yet.");
+
+    // its last pose dragged, then turned by the handle on the line the way it drives there: the plan follows
+    const drag = async (from: [number, number], to: [number, number], said: string) => {
+      await page.mouse.move(...from);
+      await page.mouse.down();
+      await page.mouse.move(...to, { steps: 5 });
+      await expect(readout).toHaveText(said);
+      await page.mouse.up();
+    };
+    await drag(await onField(canvas, -24, -24), await onField(canvas, 0, 0), "step 1, pose 2: (0, 0)");
+    await expect(steps.nth(0)).toHaveAttribute("data-planned", "0.00,0.00,90.00");
+    const [x, y] = await onField(canvas, 0, 0);
+    await drag([x + 26, y], [x, y + 40], "step 1, pose 2: θ 180°"); // (it drove along +x: now down the page)
+    await expect(steps.nth(0)).toHaveAttribute("data-planned", "0.00,0.00,180.00");
+    await expect(editor.getByTestId("step-pose-1-theta")).toHaveValue("-1.5708");
+    // its poses change places by the keyboard too, and each has a name for a screen reader
+    await editor.getByRole("button", { name: "Move pose 2 up" }).press("Enter");
+    await expect(steps.nth(0)).toHaveAttribute("data-planned", "-48.00,-24.00,90.00");
+    await expect(editor.getByRole("button", { name: "Move pose 1 up" })).toBeDisabled();
+    await editor.getByTestId("undo").click();
+    await expect(steps.nth(0)).toHaveAttribute("data-planned", "0.00,0.00,180.00");
+    await editor.getByTestId("save-route").click();
+    await expect(editor.getByTestId("route-notice")).toHaveText("Saved.");
+    let text = readFileSync(resolve(FBLIB, AUTONS), "utf-8");
+    expect(text).toMatch(/\n {4}chassis\.moveRAMSETE\(\{\{-48\.0f, -24\.0f, 0\.0f\}, \{0\.0f, 0\.0f, -1\.5708f\}\}, \d+\);\n/);
+
+    // a path written over several lines: a point goes with the comment on its line
+    await editor.getByTestId("step-text").fill("chassis.moveThrough({{-24.0f, -12.0f},  // past the ladder\n                         {0.0f, 0.0f}}, 3000);");
+    await editor.getByTestId("route-name").focus();
+    await expect(steps.nth(0)).toHaveAttribute("data-planned", /^0\.00,0\.00,/);
+    await editor.getByRole("button", { name: "Move point 1 down" }).click();
+    await expect(steps.nth(0)).toHaveAttribute("data-planned", /^-24\.00,-12\.00,/);
+    await editor.getByTestId("save-route").click();
+    await expect(editor.getByTestId("route-notice")).toHaveText("Saved.");
+    text = readFileSync(resolve(FBLIB, AUTONS), "utf-8");
+    expect(text).toContain("    chassis.moveThrough({{0.0f, 0.0f},\n                         {-24.0f, -12.0f}  // past the ladder\n                         }, 3000);\n");
   } finally {
     writeFileSync(resolve(FBLIB, AUTONS), original);
   }

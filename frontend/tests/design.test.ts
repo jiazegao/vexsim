@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { robotParts } from "../src/configdoc";
 import type { Copied, ShapePart } from "../src/design";
 import {
   cartridgeLabel,
@@ -13,6 +14,7 @@ import {
   frontOf,
   mirroredPart,
   motorPower,
+  motorWatts,
   movedPart,
   nameProblem,
   newFieldPath,
@@ -55,6 +57,7 @@ import {
   wheelTypeEdits,
   written,
 } from "../src/design";
+import { groupLabels } from "../src/plan";
 import type { RobotConfig } from "../src/protocol";
 
 // A tank drive on an 18 x 14 in footprint, an intake on port 5, an IMU and a tracking wheel.
@@ -191,6 +194,16 @@ describe("motors and sensors", () => {
     expect(ports.get(8)?.map(describeUser)).toEqual(["rotation sensor"]);
     expect(describeUser({ name: "intake", kind: "mechanism", reversed: true })).toBe("intake motor, reversed");
     expect(freePorts(TANK).slice(0, 3)).toEqual([7, 9, 10]);
+    // a 5.5 W motor says so: one of a group of 11 W ones, or a set of its own
+    const { left, right } = TANK.drivetrain.gearing;
+    const small = { ...TANK, drivetrain: { ...TANK.drivetrain, gearing: { left: { ...left, motors: [1, -2], motors_5_5w: [2] }, right } }, mechanisms: { claw: { motors: [12], cartridge: "5.5w" as const } } };
+    expect([1, 2, 12].map((port) => portMap(small).get(port)!.map(describeUser))).toEqual([["left drive motor"], ["left drive motor, 5.5 W, reversed"], ["claw motor, 5.5 W"]]);
+    expect(motorWatts(small.drivetrain.gearing.left)).toBe("1 × 11 W and 1 × 5.5 W");
+    expect(motorWatts(small.mechanisms.claw)).toBe("1 × 5.5 W");
+    expect(motorWatts(right)).toBeNull();
+    // on the diagram, at the middle of the wheels that group turns
+    expect(groupLabels(small, robotParts(small))).toEqual([{ x: 0, y: expect.any(Number), above: true, text: "left: 1 × 11 W and 1 × 5.5 W" }]);
+    expect(groupLabels(TANK, robotParts(TANK))).toEqual([]);
     const clash = portMap({ ...TANK, sensors: [{ type: "imu", port: 5 }] });
     expect(clash.get(5)?.map((u) => u.kind)).toEqual(["mechanism", "sensor"]);
     expect(newGroup(TANK)).toEqual(["group", { motors: [7], cartridge: "blue", wheels: ["lf"] }]);

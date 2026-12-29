@@ -1226,6 +1226,70 @@ def test_the_server_lists_a_projects_routes_and_runs_one(team, left_start, route
         assert missing.status_code == 422
 
 
+def test_a_route_is_tried_over_several_seeds(team, left_start, route_build, in_cache):
+    """The maker's *Try N seeds*: each seed goes just as the maker's one run with it does, and
+    the steps are summed up over them, as a sweep's are."""
+    pytest.importorskip("fastapi")
+    from fastapi.testclient import TestClient
+
+    from tests.test_pages import TOKEN, finished
+    from vexsim.ui.protocol import RouteRun, RouteSeeds
+    from vexsim.ui.server import create_app
+
+    route_build()
+    # the editor's text, not saved: its last motion hasn't the time it takes
+    text = left_start.read_text().replace("[36, 0], timeout: 1000", "[36, 0], timeout: 200")
+    assert text != left_start.read_text()
+    asked = {"route": "pros_projects/team/routes/left_start.yaml", "text": text}
+    app = create_app(
+        team.parents[1], token=TOKEN, port=8642, hosts={"testserver"}, origins={"http://testserver"}
+    )
+    with in_cache(), TestClient(app) as client:
+        client.headers["authorization"] = f"Bearer {TOKEN}"
+        job = finished(client, {"kind": "route_seeds", "seeds": 3, "workers": 2, **asked})
+        assert job["state"] == "succeeded", job
+        assert job["progress"] == [3, 3] and job["title"] == "Route: left_start.yaml, 3 seeds"
+        tried = RouteSeeds.model_validate(job["result"])
+        one = finished(client, {"kind": "route", "seed": 2, **asked})
+        none = client.post("/api/jobs", json={"kind": "route_seeds", "seeds": 0, **asked})
+        assert none.status_code == 422
+        # nothing's kept among the workspace's sweeps
+        assert client.get("/api/results/sweeps").json() == []
+    alone = RouteRun.model_validate(one["result"])
+    assert [s.seed for s in tried.seeds] == [0, 1, 2] and tried.period_s == 15
+    third = tried.seeds[2]
+    assert third.finished and third.error is None and third.ended_s == alone.ended_s
+    for step, same in zip(third.steps, alone.steps, strict=True):
+        assert (step.label, step.started_s, step.ended_s) == (
+            same.label, same.started_s, same.ended_s,
+        )  # fmt: skip
+        assert step.pose == pytest.approx(same.pose, abs=1e-3)
+    last = tried.steps[-1]
+    assert last.label.startswith("move_to_point (36, 0)") and last.results == {"timeout": 3}
+    off = [s.steps[-1].error_in for s in tried.seeds]
+    assert len(set(off)) == 3  # (the sensors' noise is each seed's own)
+    assert last.error_in.max == max(off) and last.error_in.mean == pytest.approx(sum(off) / 3)
+    assert last.error_in.min > 1  # it was stopped on its way there
+    ends = [s.ended_s for s in tried.seeds]
+    assert tried.ended_s.max == max(ends) and tried.ended_s.mean == pytest.approx(sum(ends) / 3)
+
+
+def test_a_seed_whose_route_didnt_run_says_why(left_start, route_build, in_cache, monkeypatch):
+    from vexsim.app.routes import route_spec
+    from vexsim.app.sweeps import run_trial
+    from vexsim.bridge.runner import RouteRecord
+
+    executable = str(route_build().executable)
+    monkeypatch.setattr(
+        RouteRecord, "read", lambda self, *_: setattr(self, "error", "no routine to switch") or True
+    )
+    spec, texts = route_spec(left_start)
+    with in_cache():
+        row = run_trial(0, spec.model_dump(), str(left_start.parent), executable, 10, None, texts)
+    assert row["error"] == "no routine to switch"
+    assert [step["started_s"] for step in row["steps"]] == [None] * 6  # and its steps with it
+
+
 # --- FBLib projects: routes from before their routines were C++ -----------------------------------
 # (a project that holds FBLib as far as a check looks; tests/test_cpproutines.py reads its
 # routines, and tests/test_fblib.py runs them in FBLib itself)

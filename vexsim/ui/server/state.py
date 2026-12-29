@@ -467,14 +467,15 @@ class UIServer:
             store = results.results_root(ws.root, "sweeps")
             params.update(sweep=sweep.model_dump(), runs=runs.runs, root=root, results=str(store))
             return self.jobs.submit(kind, params, title=f"Sweep: {sweep.name}")
-        if kind == "route":
+        if kind in ("route", "route_seeds"):
             route = ws.path(request.route)
             if not route.is_file():
                 raise ValueError(f"{request.route} doesn't exist")
             params.update(route=ws.relative(route), root=root)
             title = f"Route: {route.name}"
             text = hashlib.blake2b((request.text or "").encode(), digest_size=8).hexdigest()
-            key = f"route:{route}:{request.seed}:{request.noise}:{text}"  # the same run, joined
+            seeds = f"0-{request.seeds - 1}" if kind == "route_seeds" else request.seed
+            key = f"route:{route}:{seeds}:{request.noise}:{text}"  # the same run, joined
             if request.routine is not None:  # an FBLib routine, with the run bar's robot...
                 from vexsim.ui.server.checks import project_of_file
 
@@ -489,6 +490,8 @@ class UIServer:
                 title = f"Routine: {request.routine}"
                 where = f"{request.robot}:{request.field}:{request.start}"
                 key += f":routine:{request.routine}:{where}"
+            if kind == "route_seeds":
+                title += f", {request.seeds} seed{'' if request.seeds == 1 else 's'}"
             return self.jobs.submit(kind, params, title=title, key=key)
         if kind.startswith("calibration_"):
             return self.submit_calibration(request, params)

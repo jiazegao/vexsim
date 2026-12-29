@@ -99,11 +99,13 @@ class ConfigEdit(_Message):
     """Write `value` where `location` is: one number, or a list of them (`pos_in`), as a drag
     on the diagram does. With an `op` (the Design view's forms and tools): `set` any value
     there (a word, a number, a list, a mapping; a missing key is added), `add` it to the end
-    of the list there, `remove` the item or key there, or `rename` the key there to `value`."""
+    of the list there, `insert` it before the list item there (`elements[2]`), `move` the list
+    item there to the index `value`, `remove` the item or key there, or `rename` the key there
+    to `value`."""
 
     location: str
     value: Any = None
-    op: Literal["set", "add", "remove", "rename"] | None = None
+    op: Literal["set", "add", "insert", "move", "remove", "rename"] | None = None
 
     @model_validator(mode="after")
     def _numbers(self) -> ConfigEdit:

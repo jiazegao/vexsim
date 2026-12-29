@@ -1369,6 +1369,34 @@ def test_the_server_edits_configs_in_place(tmp_path):
         assert client.get("/api/config", params={"path": "gone.yaml"}).status_code == 404
 
 
+def test_the_server_puts_a_fields_elements_in_another_order_and_a_copy_between_them(tmp_path):
+    pytest.importorskip("fastapi")
+    from fastapi.testclient import TestClient
+
+    from vexsim.ui.server import create_app
+
+    goal = "  # ours\n  - {type: obstacle, shape: rect, pos_in: [9, 9], size_in: [5, 5]}\n"
+    ball = "  - {type: piece, name: ball, pos_in: [0, 0], diameter_in: 7, mass_kg: 0.2}  # loose\n"
+    text = f"version: 1\nelements:\n{goal}{ball}"
+    app = create_app(
+        tmp_path, token=TOKEN, port=8642, hosts={"testserver"}, origins={"http://testserver"}
+    )
+    with TestClient(app) as client:
+        authorized(client)
+
+        def patched(edit: dict) -> dict:
+            request = {"kind": "field", "text": text, "edits": [edit]}
+            return client.post("/api/config/patch", json=request).json()
+
+        moved = patched({"op": "move", "location": "elements[0]", "value": 1})
+        assert moved["text"] == f"version: 1\nelements:\n{ball}{goal}"  # its comment with it
+        assert [e["name"] for e in moved["check"]["field"]["elements"]] == ["ball", None]
+        value = {"type": "piece", "pos_in": [6, 0], "diameter_in": 7, "mass_kg": 0.25}
+        copied = patched({"op": "insert", "location": "elements[1]", "value": value})
+        copy = "  - {type: piece, pos_in: [6, 0], diameter_in: 7, mass_kg: 0.25}\n"
+        assert copied["text"] == f"version: 1\nelements:\n{goal}{copy}{ball}"
+
+
 def test_vexsim_ui_needs_a_folder(capsys):
     assert main(["ui", "no/such/folder"]) == 1
     assert "is not a folder" in capsys.readouterr().out

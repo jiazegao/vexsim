@@ -1629,6 +1629,69 @@ test("simulates a route with another seed and noise, and again on demand; shows 
   await expect(editor.getByTestId("route-others")).toContainText("setEffector() is overloaded (util_funcs.hpp, line 17)");
 });
 
+test("tries a route over several seeds side by side: each step over them, each seed to look at, stopped by an edit or by leaving", async ({ page }) => {
+  test.setTimeout(BUILD + 180_000);
+  const route = `${PROJECT}/routes/left_start.yaml`;
+  await page.getByTestId(`item-${route}`).click({ button: "right" });
+  await page.getByTestId(`edit-${route}`).click();
+  const editor = page.locator('[data-testid="route-editor"]:not([hidden])');
+  await expect(editor).toHaveAttribute("data-path", route);
+  const sim = editor.getByTestId("route-sim");
+  await expect(sim).toContainText("Simulated: done", { timeout: BUILD });
+  const seeds = editor.getByTestId("route-seeds");
+  const state = seeds.getByTestId("seeds-state");
+  await seeds.locator("summary").press("Enter");
+  await expect(seeds.getByTestId("seeds-try")).toHaveText("Try 5 seeds");
+  await seeds.getByTestId("seeds-count").fill("0");
+  await expect(seeds.getByTestId("seeds-try")).toBeDisabled();
+  await expect(state).toHaveText("1 to 100 seeds");
+  await seeds.getByTestId("seeds-count").fill("3");
+  let asked = nextJob(page);
+  await seeds.getByTestId("seeds-try").click();
+  expect(await asked).toMatchObject({ kind: "route_seeds", route, seeds: 3, noise: null });
+  await expect(seeds.getByTestId("seeds-summary")).toHaveText(/^3 seeds: .*Done \d+\.\d\d s into the 15 s autonomous period on average, \d+\.\d\d s at the latest\.$/, { timeout: 120_000 });
+
+  // each step over the seeds, from its own target, or where a function's comment says it ends
+  const steps = seeds.getByTestId("seeds-steps").locator("tbody tr");
+  await expect(steps).toHaveCount(6);
+  await expect(steps.last().locator("td").nth(1)).toContainText("move_to_point (36, 0)");
+  const [mean, worst] = await Promise.all([2, 3].map(async (k) => Number.parseFloat((await steps.last().locator("td").nth(k).textContent())!)));
+  expect(mean).toBeGreaterThan(0);
+  expect(worst).toBeGreaterThanOrEqual(mean);
+
+  // one seed looked at by itself: it goes into Seed, and its run ends when the table says it did
+  const each = seeds.getByTestId("seeds-each").locator("tbody tr");
+  await expect(each).toHaveCount(3);
+  await expect(seeds.getByTestId("seeds-show-0")).toHaveAttribute("aria-pressed", "true"); // (the one that's shown)
+  const done = await seeds.getByTestId("seeds-seed-2").locator("td").nth(1).textContent();
+  asked = nextJob(page);
+  await seeds.getByRole("button", { name: "Show seed 2" }).click();
+  expect(await asked).toMatchObject({ kind: "route", route, seed: 2 });
+  await expect(editor.getByTestId("route-seed")).toHaveValue("2");
+  await expect(sim).toContainText(`Simulated: done ${done} s into the 15`, { timeout: 60_000 });
+  await expect(seeds.getByTestId("seeds-show-2")).toHaveAttribute("aria-pressed", "true");
+  await expect(each).toHaveCount(3); // (still of the route as it is)
+
+  // a change to the route stops one that's going, and the last one's numbers aren't the route's now
+  const states = async () => ((await (await page.request.get("/api/jobs")).json()) as { kind: string; state: string }[]).filter((job) => job.kind === "route_seeds").map((job) => job.state);
+  await seeds.getByTestId("seeds-count").fill("100");
+  await seeds.getByTestId("seeds-try").click();
+  await expect(seeds.getByTestId("seeds-stop")).toBeVisible();
+  await editor.getByTestId("route-start-x").fill("59");
+  await editor.getByTestId("route-start-x").press("Enter");
+  await expect(state).toHaveText("Stopped: something changed.");
+  await expect(seeds.getByTestId("seeds-steps")).toHaveCount(0);
+  await expect.poll(states).toEqual(["succeeded", "cancelled"]);
+  // and so does leaving its tab
+  await expect(seeds.getByTestId("seeds-try")).toBeEnabled();
+  await seeds.getByTestId("seeds-try").click();
+  await expect(seeds.getByTestId("seeds-stop")).toBeVisible();
+  await page.getByTestId("page-sweeps").click();
+  await expect.poll(states).toEqual(["succeeded", "cancelled", "cancelled"]);
+  await page.goBack();
+  await expect(state).toHaveText("Stopped as this tab was left.");
+});
+
 test("adds a moveRAMSETE to an FBLib routine, its poses to set, and takes it out again, simulating nothing by itself", async ({ page }) => {
   const auton = "examples/pros_projects/1239e_six_bar_fblib/src/auton.cpp";
   const before = readFileSync(resolve(WORKSPACE, auton), "utf-8");

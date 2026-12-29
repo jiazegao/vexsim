@@ -4,7 +4,7 @@ import { useRef, useState } from "react";
 import { shown } from "../design";
 import type { ConfigEdit, PlacedIssue, ScenarioChoices, WorkspaceInfo } from "../protocol";
 import { relativePath } from "../route";
-import type { CapChoice, NumberRule, TaskType, Written } from "../scenariodesign";
+import type { CapChoice, DisturbanceType, NumberRule, TaskType, Written } from "../scenariodesign";
 import {
   add,
   addLocalizerEdits,
@@ -16,8 +16,10 @@ import {
   cleared,
   controllerNameProblem,
   DISTURBANCES,
+  disturbanceTypeEdits,
   factoryProblem,
   gridText,
+  keyProblem,
   kindChoice,
   kindEdits,
   listed,
@@ -27,6 +29,7 @@ import {
   misfits,
   newController,
   newDisturbance,
+  nextItem,
   nextPoint,
   numberOf,
   optionNameProblem,
@@ -55,6 +58,7 @@ import {
 } from "../scenariodesign";
 import { useScrollFocus } from "../scrollfocus";
 import { Entry, Row } from "./DesignPanel";
+import { ScenarioField } from "./ScenarioField";
 
 /** Makes a change: the edits `make` returns (then `done`, said in the editor), or the reason
  * it throws, said there instead. */
@@ -80,6 +84,8 @@ export function ScenarioPanel(props: {
   workspace: WorkspaceInfo | null;
   onEdits: (edits: ConfigEdit[], done: string | null) => Promise<void>; // rejects, having said why, if they can't be made
   onProblem: (message: string) => void;
+  onUndo: () => void;
+  onRedo: () => void;
 }) {
   const w = props.written;
   const { choices } = props;
@@ -125,6 +131,7 @@ export function ScenarioPanel(props: {
   const robotListed = robots.some((r) => r.path === robotPath);
   const fieldWritten = typeof w.field === "string" ? w.field : null;
   const fieldListed = fields.some((f) => f.path === choices?.field_path);
+  const fieldLoads = !props.issues.some((i) => i.location === "field" && i.severity === "error");
   const noise = typeof w.noise === "string" ? w.noise : "";
   const awp = awpChoice(w, choices?.defaults?.time_limit_s);
   const cap = capChoice(w);
@@ -188,6 +195,21 @@ export function ScenarioPanel(props: {
             </select>
           </Row>
           <Problems issues={about("name", "description", "robot", "field")} />
+        </section>
+
+        <section data-testid="scenario-on-field">
+          <h3>On its field</h3>
+          <ScenarioField
+            written={w}
+            robot={choices?.robot ? robotPath : null}
+            field={fieldLoads ? (choices?.field_path ?? null) : null}
+            walls={fieldWritten !== null && !(fieldLoads && choices?.field_path) ? "Its field isn't one that loads here, so an empty one is drawn." : null}
+            refresh={props.workspace}
+            stale={props.stale}
+            onEdits={(edits) => act(() => edits)}
+            onUndo={props.onUndo}
+            onRedo={props.onRedo}
+          />
         </section>
 
         <section className={flag(...TRIAL)} data-testid="scenario-trial">
@@ -687,6 +709,16 @@ function DisturbanceItem(props: { index: number; value: unknown; choices: Scenar
           ×
         </button>
       </div>
+      <Row label="Type" title="Another type keeps when it happens (and how long it lasts, where it lasts), and starts with that type's own numbers">
+        <select className="wide" value={type} onChange={(e) => props.run(() => disturbanceTypeEdits(index, d, e.target.value as DisturbanceType, props.choices))} aria-label={`${what} type`} data-testid={`disturbance-${index}-type`}>
+          {!(type in DISTURBANCE_TITLES) && <option value={type}>{type || "Pick one…"}</option>}
+          {Object.entries(DISTURBANCE_TITLES).map(([value, name]) => (
+            <option key={value} value={value}>
+              {name}
+            </option>
+          ))}
+        </select>
+      </Row>
       <Row label="At" unit="s" title="When it happens, in seconds from the trial's start">
         <NumberBox label={`${what} at (s)`} value={d.at_s} rule="nonnegative" act={act} onSet={(v) => [set(at("at_s"), v)]} testid={`disturbance-${index}-at_s`} />
       </Row>
@@ -962,9 +994,16 @@ function ControllerItem(props: {
             </tr>
           </thead>
           <tbody>
-            {Object.entries(options!).map(([key, value]) => {
-              const scalar = value === null || typeof value !== "object";
-              return (
+            {Object.entries(options!).flatMap(([key, value]) => {
+              const scalar = isScalar(value);
+              const parts = !scalar && (
+                <tr key={`${key}: parts`}>
+                  <td colSpan={3}>
+                    <Parts value={value} at={["controllers", i, "options", key]} what={`${what} option ${key}`} act={act} run={run} testid={`controller-${i}-option-${key}`} />
+                  </td>
+                </tr>
+              );
+              const row = (
                 <tr key={key} data-testid={`controller-${i}-option-${key}`}>
                   <td>
                     <Entry
@@ -978,9 +1017,7 @@ function ControllerItem(props: {
                     {scalar ? (
                       <Entry value={valueText(value)} label={`${what} option ${key}`} wide onCommit={(text) => act(() => [set(place("controllers", i, "options", key), optionValue(text))])} testid={`controller-${i}-option-${key}-value`} />
                     ) : (
-                      <span className="muted" title="A list or a mapping: change it in the YAML">
-                        {valueText(value)}
-                      </span>
+                      <span className="muted">{sizeText(value)}</span>
                     )}
                   </td>
                   <td>
@@ -990,18 +1027,108 @@ function ControllerItem(props: {
                   </td>
                 </tr>
               );
+              return parts ? [row, parts] : [row];
             })}
           </tbody>
         </table>
       )}
-      <AddOption what={what} index={i} taken={keys} act={act} />
+      <AddNamed
+        name={`${what}: a new option's name`}
+        value={`${what}: the new option's value`}
+        noun="option"
+        button="Add an option"
+        problem={(key) => optionNameProblem(key, keys)}
+        at={["controllers", i, "options"]}
+        act={act}
+        testid={`controller-${i}-new-option`}
+        buttonTestid={`controller-${i}-add-option`}
+      />
       <Problems issues={props.issues} />
     </div>
   );
 }
 
-/** A new option: its name and value typed, added with the button (or Enter). */
-function AddOption(props: { what: string; index: number; taken: string[]; act: Act }) {
+const isScalar = (value: unknown) => value === null || typeof value !== "object";
+
+/** A list or a mapping, by how much is in it: its parts are below. */
+function sizeText(value: unknown): string {
+  const list = listOf(value);
+  const count = list ? list.length : Object.keys(mapOf(value) ?? {}).length;
+  return list ? `a list of ${count}` : `${count} named value${count === 1 ? "" : "s"}`;
+}
+
+/** The parts of an option that's a list or a mapping (`at`: where it's written), each a box of
+ * its own, or a list of its own parts again: changed, taken away and added where they're
+ * written, a mapping's renamed. */
+function Parts(props: { value: unknown; at: (string | number)[]; what: string; act: Act; run: Run; testid: string }) {
+  const { at, act, run, what, testid } = props;
+  const list = listOf(props.value);
+  const entries: [string | number, unknown][] = list ? list.map((v, k) => [k, v]) : Object.entries(mapOf(props.value) ?? {});
+  const names = list ? [] : entries.map(([key]) => String(key));
+  return (
+    <ul className="option-parts" aria-label={what}>
+      {entries.map(([key, value]) => {
+        const where = place(...at, key);
+        const part = typeof key === "number" ? `${what} item ${key + 1}` : `${what} ${key}`;
+        const id = `${testid}-${key}`;
+        return (
+          <li key={key}>
+            <div className="option-part">
+              {typeof key === "number" ? (
+                <span className="muted option-place">{key + 1}</span>
+              ) : (
+                <Entry
+                  value={key}
+                  label={`${part}: its name`}
+                  className="option-name"
+                  onCommit={(text) =>
+                    act(() => {
+                      const problem = keyProblem(text, names.filter((name) => name !== key));
+                      return problem ? fail(problem) : [rename(where, text)];
+                    })
+                  }
+                  testid={`${id}-name`}
+                />
+              )}
+              {isScalar(value) ? (
+                <Entry value={valueText(value)} label={part} className="option-value" onCommit={(text) => act(() => [set(where, optionValue(text))])} testid={`${id}-value`} />
+              ) : (
+                <span className="muted option-value">{sizeText(value)}</span>
+              )}
+              <button type="button" className="ghost small" aria-label={`Remove ${part}`} title="Take it away" onClick={() => run(() => [remove(where)])} data-testid={`remove-${id}`}>
+                ×
+              </button>
+            </div>
+            {!isScalar(value) && <Parts value={value} at={[...at, key]} what={part} act={act} run={run} testid={id} />}
+          </li>
+        );
+      })}
+      <li>
+        {list ? (
+          <button type="button" className="small" title={list.length ? "Another at the end, the same as the last, to change" : "Its first, 0 to start with"} aria-label={`Add an item to ${what}`} onClick={() => run(() => [add(place(...at), nextItem(list))])} data-testid={`${testid}-add`}>
+            Add an item
+          </button>
+        ) : (
+          <AddNamed name={`${what}: a new value's name`} value={`${what}: the new value`} noun="name" button="Add" problem={(key) => keyProblem(key, names)} at={at} act={act} testid={`${testid}-new`} buttonTestid={`${testid}-add`} />
+        )}
+      </li>
+    </ul>
+  );
+}
+
+/** A new option (or a value of one that's a mapping): its name and value typed, added with the
+ * button (or Enter). */
+function AddNamed(props: {
+  name: string; // each box's label
+  value: string;
+  noun: string; // what the name's box shows, empty
+  button: string;
+  problem: (name: string) => string | null;
+  at: (string | number)[]; // the mapping it goes in
+  act: Act;
+  testid: string;
+  buttonTestid: string;
+}) {
   const [name, setName] = useState("");
   const [value, setValue] = useState("");
   const submit = () => {
@@ -1009,9 +1136,9 @@ function AddOption(props: { what: string; index: number; taken: string[]; act: A
     if (!key) return;
     props
       .act(() => {
-        const problem = optionNameProblem(key, props.taken);
+        const problem = props.problem(key);
         if (problem) throw new Error(problem);
-        return [set(place("controllers", props.index, "options", key), optionValue(value))];
+        return [set(place(...props.at, key), optionValue(value))];
       })
       .then(
         () => {
@@ -1029,10 +1156,10 @@ function AddOption(props: { what: string; index: number; taken: string[]; act: A
   };
   return (
     <div className="design-add">
-      <input className="option-name" value={name} onChange={(e) => setName(e.target.value)} onKeyDown={enter} aria-label={`${props.what}: a new option's name`} title="A new option's name" placeholder="option" spellCheck={false} autoComplete="off" data-testid={`controller-${props.index}-new-option`} />
-      <input value={value} onChange={(e) => setValue(e.target.value)} onKeyDown={enter} aria-label={`${props.what}: the new option's value`} title="Its value: a number, true or false, or a word" placeholder="value" spellCheck={false} autoComplete="off" data-testid={`controller-${props.index}-new-option-value`} />
-      <button type="button" className="small" onClick={submit} disabled={!name.trim()} data-testid={`controller-${props.index}-add-option`}>
-        Add an option
+      <input className="option-name" value={name} onChange={(e) => setName(e.target.value)} onKeyDown={enter} aria-label={props.name} title={`The new ${props.noun === "option" ? "option's name" : "value's name"}`} placeholder={props.noun} spellCheck={false} autoComplete="off" data-testid={props.testid} />
+      <input value={value} onChange={(e) => setValue(e.target.value)} onKeyDown={enter} aria-label={props.value} title="Its value: a number, true or false, or a word" placeholder="value" spellCheck={false} autoComplete="off" data-testid={`${props.testid}-value`} />
+      <button type="button" className="small" onClick={submit} disabled={!name.trim()} data-testid={props.buttonTestid}>
+        {props.button}
       </button>
     </div>
   );

@@ -973,6 +973,29 @@ label.keyrow {
   background: linear-gradient(90deg, #000000 60%, #ffffff 60%) 0 50% / 7px 1.5px repeat-x #ffffff;
 }
 
+/* a field's obstacles in its editor (plan.ts): there at the start, solid or driven through, or away */
+.swatch.there,
+.swatch.low,
+.swatch.away {
+  height: 12px;
+  border: 1.5px solid var(--text-secondary);
+  border-radius: 2px;
+}
+
+.swatch.there {
+  background: var(--obstacle);
+}
+
+.swatch.low {
+  border-style: dashed;
+  background: color-mix(in srgb, var(--obstacle) 30%, var(--surface-1));
+}
+
+.swatch.away {
+  border-style: dotted;
+  background: repeating-linear-gradient(-45deg, var(--obstacle) 0 1px, transparent 1px 4px);
+}
+
 /* what the robot code draws: its own colors, so the key shows a few of its dots */
 .swatch.drawn {
   background: radial-gradient(circle, var(--series-7) 2px, transparent 2.5px) 0 50% / 6px 6px repeat-x;
@@ -2019,6 +2042,31 @@ button.pagetab,
   background: var(--page);
 }
 
+/* the diagram, and under it the key to its marks, where it needs one */
+.diagram-cell {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  gap: 6px;
+  min-width: 0;
+  min-height: 0;
+}
+
+.diagram-key {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 16px;
+  margin: 0;
+  padding: 0 4px;
+  color: var(--text-secondary);
+  list-style: none;
+}
+
+.diagram-key li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .diagram canvas {
   display: block;
   touch-action: none;
@@ -2401,6 +2449,47 @@ button.pagetab,
   font-weight: 600;
 }
 
+/* an option that's a list or a mapping: its parts, each in a box of its own */
+.option-parts {
+  margin: 0 0 4px 4px;
+  padding: 0 0 0 10px;
+  border-left: 2px solid var(--border);
+  list-style: none;
+}
+
+.option-part {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 2px 0;
+}
+
+.option-place {
+  min-width: 16px;
+  text-align: right;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.design-panel .option-part .option-value {
+  flex: 1 1 60px;
+  min-width: 0;
+}
+
+/* a scenario on its field: as wide as its panel, and square as a field is */
+.scenario-field .diagram {
+  aspect-ratio: 1;
+  max-height: 360px;
+  min-height: 0;
+}
+
+.scenario-field .design-add button.on {
+  background: var(--accent-wash);
+  border-color: var(--series-1);
+  color: var(--link);
+  font-weight: 600;
+}
+
 .design-panel textarea {
   flex: 1 1 120px;
   min-width: 0;
@@ -2689,6 +2778,23 @@ button.pagetab,
 .port-users {
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* (under the name, which has little enough room beside its number) */
+.port:has(.port-watts) {
+  flex-wrap: wrap;
+}
+
+.port:has(.port-watts) .port-users {
+  flex: 1 1 0;
+}
+
+.port-watts {
+  flex: 0 0 100%;
+  margin-left: 22px;
+  color: var(--text-secondary);
+  font-size: 11.5px;
   white-space: nowrap;
 }
 
@@ -3690,6 +3796,19 @@ ol.steps {
 
 .route-run .table-scroll {
   margin-top: 6px;
+}
+
+/* the same over several seeds: how the steps went, then each seed */
+.route-seeds .route-sim-bar {
+  margin-top: 6px;
+}
+
+.route-seeds table + table {
+  margin-top: 10px;
+}
+
+.route-seeds td.num {
+  white-space: nowrap;
 }
 
 .route-run-actions {

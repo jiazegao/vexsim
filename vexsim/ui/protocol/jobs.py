@@ -174,6 +174,22 @@ class RouteJob(_Message):
     start: tuple[float, float, float] | None = None
 
 
+class RouteSeedsJob(_Message):
+    """A route (or an FBLib routine: the rest as a ``RouteJob`` has it) run headless over the
+    first `seeds` seeds, from 0, side by side; its result is a ``RouteSeeds``."""
+
+    kind: Literal["route_seeds"]
+    route: str
+    seeds: Annotated[int, Field(ge=1, le=100)] = 5
+    noise: NoisePreset | None = None
+    text: str | None = None
+    routine: str | None = None
+    robot: str | None = None
+    field: str | None = None
+    start: tuple[float, float, float] | None = None
+    workers: Workers | None = None
+
+
 class CalibrationProgramJob(_Message):
     """Plan a calibration session on the field and write its program into a PROS project
     (``vexsim calibration program``); its result is the project's folder."""
@@ -280,9 +296,9 @@ class VscodeJob(_Message):
 StartJob = Annotated[
     Union[  # noqa: UP007 - a named union, for the TypeScript generator
         BuildJob, DoctorJob, MotorCurvesJob, DriftJob, OdometryJob, MclStatsJob, BenchJob,
-        CalibrateJob, SweepJob, RouteJob, CalibrationProgramJob, CalibrationPracticeJob,
-        CalibrationUsbJob, CalibrationFitJob, CalibrationCheckJob, CalibrationPlanJob,
-        CalibrationHardwareJob, VscodeJob,
+        CalibrateJob, SweepJob, RouteJob, RouteSeedsJob, CalibrationProgramJob,
+        CalibrationPracticeJob, CalibrationUsbJob, CalibrationFitJob, CalibrationCheckJob,
+        CalibrationPlanJob, CalibrationHardwareJob, VscodeJob,
     ],
     Field(discriminator="kind"),
 ]  # fmt: skip

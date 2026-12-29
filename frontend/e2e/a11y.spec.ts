@@ -3,7 +3,7 @@ import { createRequire } from "node:module";
 import type { Page } from "@playwright/test";
 import { expect, test } from "@playwright/test";
 import { NEW_URL, TOKEN } from "../playwright.config";
-import { makeHardwareSession, makeOldFblibRoute, makeTeam, removeFolder, stopJobs, type Team } from "./fixtures";
+import { makeHardwareSession, makeOldFblibRoute, makeTeam, removeFolder, stopJobs, type Team, writeWorkspaceFile } from "./fixtures";
 import { dropResults, keepResult, troubledResult } from "./sweepresult";
 
 // Phase 15.5: an accessibility audit of every page (axe-core), in the light theme and the dark
@@ -248,11 +248,13 @@ test.describe("the hardware tests", () => {
 test.describe("the editors", () => {
   // a small team's project on LemLib with a route (e2e/fixtures.ts), for the maker
   const FOLDER = "a11y-team-e2e";
+  const GAINS = `${FOLDER}/gains.yaml`;
   let team: Team;
   let old: { route: string };
   test.beforeAll(() => {
     team = makeTeam(FOLDER);
     old = makeOldFblibRoute(`${FOLDER}/pros_projects/old`);
+    writeWorkspaceFile(GAINS, "version: 1\nname: Gains\nrobot: ../examples/robots/full_omni_6m.yaml\ntask: {type: drive, distance_in: 48}\ncontrollers:\n  - {name: mine, kind: \"algos.py:make\", options: {speeds: [60, 40], gains: {kP: 10, limits: [-10, 10]}}}\n");
   });
   test.afterAll(async ({ playwright }) => {
     await stopJobs(playwright); // (the route's run, building its project)
@@ -266,6 +268,9 @@ test.describe("the editors", () => {
     await page.getByTestId("view-design").click();
     await page.getByTestId("add-unplugged").click();
     await expect(page.getByLabel("Unplugged motor 1 power")).toBeVisible();
+    await page.getByTestId("drivetrain.gearing.left.motors_5_5w").fill("1");
+    await page.getByTestId("drivetrain.gearing.left.motors_5_5w").press("Enter");
+    await expect(page.getByTestId("port-1")).toContainText("5.5 W motor");
     await page.waitForTimeout(300);
     await audit(page, "a robot's Design view");
     await edit(page, FIELD);
@@ -277,6 +282,9 @@ test.describe("the editors", () => {
     await page.getByTestId("element-1-pick").click(); // a goal's band, its form open
     await expect(page.getByTestId("element-1-form")).toBeVisible();
     for (const part of ["path", "placement"]) await page.getByTestId(`element-1-${part}`).locator("summary").click();
+    await expect(page.getByTestId("diagram-key")).toContainText("Away at the start"); // (its pins in the goals)
+    await page.getByTestId("element-copy").click();
+    await expect(page.getByTestId("element-duplicate")).toBeVisible();
     await audit(page, "a field's Design view");
     await field.getByTestId("add-autonomous_line").click();
     await expect(field.getByLabel("line 0 role")).toBeVisible();
@@ -287,12 +295,35 @@ test.describe("the editors", () => {
     await scenario.getByTestId("view-design").click();
     await expect(scenario.getByTestId("scenario-panel")).toBeVisible();
     await page.waitForTimeout(300);
+    await expect(scenario.getByTestId("scenario-diagram")).toBeVisible();
+    await scenario.getByTestId("pick-waypoint-1").click();
     await audit(page, "a scenario's Design view");
+    await edit(page, GAINS);
+    const gains = page.getByLabel(`Editing ${GAINS}`);
+    await gains.getByTestId("view-design").click();
+    await gains.getByTestId("controller-0-option-gains-limits-0-value").scrollIntoViewIfNeeded();
+    await audit(page, "a controller's options, a list and a mapping, in a scenario's Design view");
     await edit(page, team.route);
     await expect(page.getByTestId("route-state")).toBeVisible();
     await page.getByTestId("step-2").click();
     await page.waitForTimeout(500);
     await audit(page, "the autonomous maker");
+    // tried over two seeds (answered here: a build would take a while), one of which went wrong
+    await page.route("**/api/jobs", async (route) => {
+      if (route.request().method() !== "POST" || route.request().postDataJSON().kind !== "route_seeds") return route.fallback();
+      const steps = (result: string, end: string) => [{ number: 1, name: "move_to_point", label: "move_to_point (36, 0)", started_s: 0, ended_s: 1.2, result, end, missed: false, pose: [35, 0, 90], error_in: 1 }];
+      const spread = { n: 2, mean: 1, p95: 1, min: 1, max: 1 };
+      const result = {
+        seeds: [{ seed: 0, error: null, finished: true, ended_s: 1.2, steps: steps("done", "settled") }, { seed: 1, error: null, finished: true, ended_s: 1.2, steps: steps("timeout", "gave up") }],
+        steps: [{ number: 1, label: "move_to_point (36, 0)", results: { done: 1, timeout: 1 }, error_in: spread, ended_s: spread }],
+        ended_s: spread, period_s: 15,
+      };
+      await route.fulfill({ json: { id: "tried", kind: "route_seeds", title: "", params: {}, state: "succeeded", log: [], log_size: 0, progress: [2, 2], items: [], items_size: 0, result, error: null, created: 0, started: 0, finished: 0 } });
+    });
+    await page.getByTestId("route-seeds").locator("summary").click();
+    await page.getByTestId("seeds-try").click();
+    await expect(page.getByTestId("seeds-seed-1")).toContainText("step 1: timeout");
+    await audit(page, "the autonomous maker, a route over several seeds");
     // a route from before FBLib's routines were C++, and what converting it writes
     await edit(page, old.route);
     await page.getByTestId("convert").click();

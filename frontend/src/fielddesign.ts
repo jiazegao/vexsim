@@ -286,6 +286,188 @@ export function newElement(field: FieldConfig, kind: NewKind): Record<string, un
   return { type: "obstacle", name, shape: "rect", pos_in: freeSpot(field, Math.hypot(6, 6) / 2), size_in: [6, 6] };
 }
 
+// --- the list's order, and copies ---------------------------------------------------------------
+
+/** A change to a field's list of elements: its edits, which of them is selected after it (null:
+ * none), and what to say was done. */
+export interface Arranged {
+  edits: ConfigEdit[];
+  select: number | null;
+  done: string;
+}
+
+/** The names that keep a change to the list from giving an obstacle with none of its own the name
+ * of one the robot code changes. An obstacle with none is "obstacle <n>", its place among them
+ * (`obstacleNames`), so one taken away, moved or put in renumbers those after it: the code's
+ * `vexsim::set_element("obstacle 3", ...)` would then find that one too. It's given the name it
+ * went by until now (or, where another has that, the next free one); one whose new number is no
+ * such name is left as it is. `after`: the list after the change, each element with its place
+ * before it (`from`; null: a new one). */
+export function keptNames(before: readonly Element[], after: readonly { element: Element; from: number | null }[]): { at: number; name: string }[] {
+  const changing = new Set(after.flatMap(({ element }) => (element.type === "obstacle" && element.changes && element.name ? [element.name] : [])));
+  const was = obstacleNames(before);
+  const now = obstacleNames(after.map(({ element }) => element));
+  const taken = new Set([...after.map(({ element }) => element.name ?? ""), ...now.values()]);
+  const own = new Set(after.map(({ element }) => element.name ?? ""));
+  const kept: { at: number; name: string }[] = [];
+  after.forEach(({ element, from }, at) => {
+    const name = now.get(at);
+    if (element.type !== "obstacle" || element.name || !name || !changing.has(name)) return;
+    const had = from === null ? null : was.get(from)!;
+    if (had === name) return; // (it was so already: the field's check says it)
+    const given = had !== null && !own.has(had) ? had : nextName("obstacle", taken);
+    own.add(given);
+    taken.add(given);
+    kept.push({ at, name: given });
+  });
+  return kept;
+}
+
+/** What to say of the names given: which obstacle has which now, and why. */
+function keptText(elements: readonly Element[], kept: readonly { at: number; name: string }[], after: readonly { element: Element; from: number | null }[]): string {
+  if (!kept.length) return "";
+  const now = obstacleNames(after.map(({ element }) => element));
+  const named = kept.map(({ at, name }) => {
+    const { element, from } = after[at];
+    const where = `the one at ${shown(element.pos_in[0])}, ${shown(element.pos_in[1])}`;
+    return `${where} is named "${name}"${from !== null && obstacleNames(elements).get(from) === name ? ", as it was called" : ""} (with no name it would be "${now.get(at)}", which the robot code changes)`;
+  });
+  return ` ${named.join("; ").replace(/^t/, "T")}.`;
+}
+
+type Listed = { element: Element; from: number | null };
+const listed = (elements: readonly Element[]): Listed[] => elements.map((element, from) => ({ element, from }));
+
+/** The edits that give `kept` their names, on the list as it was before the change. */
+const nameKept = (kept: readonly { at: number; name: string }[], after: readonly Listed[]): ConfigEdit[] =>
+  kept.flatMap(({ at, name }) => (after[at].from === null ? [] : [set(`elements[${after[at].from}].name`, name)]));
+
+/** An element taken off the field. */
+export function removeEdits(field: FieldConfig, index: number): Arranged {
+  const elements = field.elements ?? [];
+  const after = listed(elements).filter(({ from }) => from !== index);
+  const kept = keptNames(elements, after);
+  return { edits: [...nameKept(kept, after), remove(`elements[${index}]`)], select: null, done: `Took ${elementLabel(field, index)} away (Undo brings it back).${keptText(elements, kept, after)}` };
+}
+
+/** An element moved to the place `to` in the list (null: it's there already, or it's no place). */
+export function moveElementEdits(field: FieldConfig, index: number, to: number): Arranged | null {
+  const elements = field.elements ?? [];
+  if (to === index || !elements[index] || to < 0 || to >= elements.length) return null;
+  const after = listed(elements);
+  after.splice(to, 0, ...after.splice(index, 1));
+  const kept = keptNames(elements, after);
+  const label = elementLabel(field, index);
+  return { edits: [...nameKept(kept, after), { location: `elements[${index}]`, op: "move", value: to }], select: to, done: `Moved ${label} to place ${to + 1} of ${elements.length}.${keptText(elements, kept, after)}` };
+}
+
+/** An element copied, to paste into this field or another one open beside it. */
+export interface CopiedElement {
+  element: Element;
+  label: string;
+}
+
+let copiedOne: CopiedElement | null = null; // one for the page, as a robot's part is
+
+export function copyElement(copy: CopiedElement): void {
+  copiedOne = copy;
+}
+
+export function copiedElement(): CopiedElement | null {
+  return copiedOne;
+}
+
+const PLAIN: Record<Element["type"], Record<string, unknown>> = {
+  obstacle: { heading_deg: DEFAULTS.heading_deg, bottom_in: DEFAULTS.bottom_in, solid: DEFAULTS.solid, present: DEFAULTS.present, changes: DEFAULTS.changes, reflectivity: DEFAULTS.reflectivity, placement: DEFAULTS.placement, trajectory: [] },
+  piece: { friction: DEFAULTS.friction, restitution: DEFAULTS.restitution },
+  autonomous_line: { heading_deg: DEFAULTS.line_heading_deg, role: DEFAULTS.role },
+};
+const FIRST = ["type", "name", "shape", "pos_in"]; // as a new element is written
+
+/** An element as it's written: its kind, name, shape and place first, nothing at its default. */
+function plainElement(element: Element): Record<string, unknown> {
+  const entries = Object.entries(element).filter(([key, v]) => v !== null && v !== undefined && JSON.stringify(v) !== JSON.stringify(PLAIN[element.type][key]));
+  const place = (key: string) => (FIRST.includes(key) ? FIRST.indexOf(key) : FIRST.length);
+  return Object.fromEntries(entries.sort(([a], [b]) => place(a) - place(b)));
+}
+
+/** A copy's name: the original's with the next number nothing has ("ball 7" after "ball 6",
+ * "red goal 2" after "red goal"). */
+function copyName(name: string, taken: Set<string>): string {
+  const [, base, number] = /^(.*?)\s*(\d*)$/.exec(name)!;
+  for (let n = Number(number || 1) + 1; ; n++) if (!taken.has(`${base} ${n}`.trim())) return `${base} ${n}`.trim();
+}
+
+/** How far across an element is from its center. */
+function reachOf(element: Element): number {
+  if (element.type === "autonomous_line") return 0;
+  if (element.type === "piece" || element.shape === "circle") return (element.diameter_in ?? 0) / 2;
+  if (element.shape === "polygon") return Math.max(0, ...(element.points_in ?? []).map(([x, y]) => Math.hypot(x, y)));
+  return Math.hypot(...(element.size_in ?? [0, 0])) / 2;
+}
+
+/** Where a copy of `element` goes: as near to where the element is as there's room for it, inside
+ * the walls and an inch clear of every other, in steps of 6 in from there; with no such place, the
+ * one with the most room. (A line, which nothing touches, goes beside itself.) */
+export function copySpot(field: FieldConfig, element: Element): [number, number] {
+  const [x, y] = element.pos_in;
+  const half = (field.size_in ?? DEFAULTS.size_in).map((v) => v / 2);
+  const reach = reachOf(element);
+  const steps = (from: number, side: number): number[] => {
+    const found: number[] = [];
+    for (let k = Math.ceil((-side + reach + SPOT_GAP - from) / SPOT_STEP); from + k * SPOT_STEP <= side - reach - SPOT_GAP; k++) found.push(tidy(from + k * SPOT_STEP));
+    return found;
+  };
+  const turn = (to: readonly number[]) => (Math.atan2(to[1] - y, to[0] - x) + 2 * Math.PI) % (2 * Math.PI);
+  const away = (to: readonly number[]) => Math.hypot(to[0] - x, to[1] - y);
+  const spots = steps(x, half[0])
+    .flatMap((sx) => steps(y, half[1]).map((sy): [number, number] => [sx, sy]))
+    .sort((a, b) => away(a) - away(b) || turn(a) - turn(b));
+  const others = field.elements ?? [];
+  if (element.type === "autonomous_line") {
+    const h = ((element.heading_deg ?? DEFAULTS.line_heading_deg) * Math.PI) / 180;
+    const beside = ([sx, sy]: readonly number[], line: AutonomousLine) => Math.abs(-(sx - line.pos_in[0]) * Math.sin(h) + (sy - line.pos_in[1]) * Math.cos(h));
+    const lines = others.filter((e): e is AutonomousLine => e.type === "autonomous_line" && Math.abs(Math.sin((((e.heading_deg ?? DEFAULTS.line_heading_deg) * Math.PI) / 180) - h)) < 0.01);
+    return spots.find((spot) => lines.every((line) => beside(spot, line) > SPOT_STEP / 2)) ?? [x, y];
+  }
+  let best: [number, number] = [x, y];
+  let most = -Infinity;
+  for (const spot of spots) {
+    const room = Math.min(Infinity, ...others.map((e) => distanceTo(e, spot) - reach));
+    if (room >= SPOT_GAP) return spot;
+    if (room > most) [best, most] = [spot, room];
+  }
+  return best;
+}
+
+/** `element` copied into the field after element `after` (null: at the end): beside where it is
+ * (`copySpot`), its path moved with it, and with a name of its own, the next number after the
+ * original's. (One with no name has none, unless its number would be the name of one the robot
+ * code changes.) `what`: what to say was done, from its name. */
+export function pasteElementEdits(field: FieldConfig, element: Element, after: number | null, what: (label: string) => string): Arranged {
+  const elements = field.elements ?? [];
+  const index = after === null ? elements.length : after + 1;
+  const taken = new Set([...elements.map((e) => e.name ?? ""), ...obstacleNames(elements).values()]);
+  const pos_in = copySpot(field, element);
+  const copy: Element = { ...element, pos_in, ...(element.name ? { name: taken.has(element.name) ? copyName(element.name, taken) : element.name } : {}) };
+  if (copy.type === "obstacle" && copy.trajectory?.length) {
+    const half = (field.size_in ?? DEFAULTS.size_in).map((v) => v / 2);
+    const inside = (v: number, side: number) => tidy(Math.min(Math.max(v, 1 - side), side - 1));
+    copy.trajectory = copy.trajectory.map(([t, px, py]) => [t, inside(px + pos_in[0] - element.pos_in[0], half[0]), inside(py + pos_in[1] - element.pos_in[1], half[1])]);
+  }
+  const list = listed(elements);
+  list.splice(index, 0, { element: copy, from: null });
+  const kept = keptNames(elements, list);
+  const mine = kept.find(({ at }) => at === index);
+  if (mine) copy.name = mine.name;
+  const label = elementLabel({ ...field, elements: list.map((e) => e.element) }, index);
+  return {
+    edits: [...nameKept(kept, list), { location: `elements[${index}]`, op: "insert", value: plainElement(copy) }],
+    select: index,
+    done: `${what(label)}${keptText(elements, kept.filter(({ at }) => at !== index), list)}`,
+  };
+}
+
 const SIZE_KEYS = { rect: "size_in", circle: "diameter_in", polygon: "points_in" } as const;
 
 /** What an obstacle becoming `shape` is sized by: a circle as wide as the rectangle's narrower

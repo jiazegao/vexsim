@@ -1107,6 +1107,60 @@ def test_a_list_of_poses_is_added_and_each_of_its_numbers_set(project):
     assert set_ == text
 
 
+def test_a_point_of_a_path_moves_with_the_comments_about_it(project):
+    path = """\
+    chassis.moveThrough({{40.0f, 29.0f},     // past the ladder
+                         /* the turn */ {38.0f, 38.0f},
+                         // and home
+                         {24.0f, 48.0f}}, 2500, {.bBar = 4.0f},
+"""
+    one = "    chassis.moveThrough({{40.0f, 29.0f}, {38.0f, 38.0f}}, 2500, {.bBar = 4.0f},\n"
+    text = saved(project).replace(one, path)
+    assert text != saved(project)
+    at = "steps[6].moveThrough"
+    down = edit(project, [Change("move", f"{at}[0]", 1)], text=text)
+    assert down == text.replace(
+        path,
+        """\
+    chassis.moveThrough({/* the turn */ {38.0f, 38.0f},
+                         {40.0f, 29.0f},     // past the ladder
+                         // and home
+                         {24.0f, 48.0f}}, 2500, {.bBar = 4.0f},
+""",
+    )
+    assert edit(project, [Change("move", f"{at}[1]", 0)], text=down) == text  # and back
+    last = edit(project, [Change("move", f"{at}[0]", 2)], text=text)
+    assert last == text.replace(
+        path,
+        """\
+    chassis.moveThrough({/* the turn */ {38.0f, 38.0f},
+                         // and home
+                         {24.0f, 48.0f},
+                         {40.0f, 29.0f}     // past the ladder
+                         }, 2500, {.bBar = 4.0f},
+""",
+    )
+    # on one line, as any list of the page's own is
+    swapped = edit(project, [Change("move", f"{at}[1]", 0)])
+    assert swapped == saved(project).replace(
+        "{{40.0f, 29.0f}, {38.0f, 38.0f}}", "{{38.0f, 38.0f}, {40.0f, 29.0f}}"
+    )
+    with pytest.raises(PatchError, match=r"can only move to a place in its path \(0 to 1\)"):
+        edit(project, [Change("move", f"{at}[1]", 2)])
+    code = saved(project).replace("{{40.0f, 29.0f}, {38.0f, 38.0f}}", "wayHome")
+    with pytest.raises(PatchError, match="written as code"):
+        edit(project, [Change("move", f"{at}[1]", 0)], text=code)
+
+
+def test_a_pose_of_a_list_moves(project):
+    with_ramsete(project)
+    line = {"moveRAMSETE": [[57, 6.8, 1.5708], [57, 30.8, 1.5708], [40, 30, 3]], "timeout": 2900}
+    text = edit(project, [Change("insert", "steps[0]", line)])
+    moved = edit(project, [Change("move", "steps[0].moveRAMSETE[2]", 1)], text=text)
+    step = read_routine(project, "Left side", moved, file=AUTON_FILE).route.steps[0]
+    assert step.target == (57, 6.8, 1.5708, 40, 30, 3, 57, 30.8, 1.5708)
+
+
 def test_a_routine_is_read_again_only_where_a_file_changed(project, monkeypatch):
     """The maker reads a routine after every edit of it: the project's other files are read
     once, and again as soon as one changes, comes or goes."""
