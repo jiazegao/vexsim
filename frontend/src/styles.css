@@ -3384,7 +3384,14 @@ ol.steps {
 
 .route-editor .editor-split {
   grid-template-columns: minmax(340px, 440px) minmax(0, 1fr);
-  grid-template-rows: minmax(0, 1fr);
+  /* as tall as the field with its tools and its bar need, however many rows those take: the table
+     under them would cover the bar's last one */
+  grid-template-rows: minmax(min-content, 1fr);
+  flex-basis: auto;
+}
+
+.route-editor .editor-text {
+  contain: size; /* it scrolls, as the steps do: the field beside it sets the height */
 }
 
 .route-steps {
