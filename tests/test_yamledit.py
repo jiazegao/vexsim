@@ -221,6 +221,105 @@ def test_a_list_item_moves_with_its_comments():
         apply(STEPS, [Change("move", "steps[0]", 4)])
 
 
+PATH = """\
+steps:
+  - ramsete: [  # round the goal
+      [24, 0],    # past the ladder
+      # the corner, well
+      # clear of the wall
+      [48.0, 24],
+
+      # (the old way: [40, 40])
+
+      [48, 48]  # the goal
+    ]   # the path's end
+    timeout: 4000
+"""
+
+
+def points(text: str) -> list:
+    return yaml.safe_load(text)["steps"][0]["ramsete"]
+
+
+def test_a_point_moves_in_a_list_written_over_several_lines():
+    """The comments about a point go with it (those just above it, the one after it on its line);
+    the brackets, commas, line breaks and any other comment stay where they are."""
+    down = apply(PATH, [Change("move", "steps[0].ramsete[0]", 1)])
+    assert down == PATH.replace(
+        "      [24, 0],    # past the ladder\n"
+        "      # the corner, well\n      # clear of the wall\n      [48.0, 24],\n",
+        "      # the corner, well\n      # clear of the wall\n      [48.0, 24],\n"
+        "      [24, 0],    # past the ladder\n",
+    )
+    assert apply(down, [Change("move", "steps[0].ramsete[1]", 0)]) == PATH  # and back
+    last = apply(PATH, [Change("move", "steps[0].ramsete[2]", 0)])
+    assert (
+        last
+        == """\
+steps:
+  - ramsete: [  # round the goal
+      [48, 48],  # the goal
+      [24, 0],    # past the ladder
+
+      # (the old way: [40, 40])
+
+      # the corner, well
+      # clear of the wall
+      [48.0, 24]
+    ]   # the path's end
+    timeout: 4000
+"""
+    )
+    assert points(last) == [[48, 48], [24, 0], [48.0, 24]]
+    windows = PATH.replace("\n", "\r\n")
+    assert apply(windows, [Change("move", "steps[0].ramsete[0]", 1)]) == down.replace("\n", "\r\n")
+
+
+def test_a_point_moves_where_several_share_a_line():
+    text = """\
+steps:
+  - ramsete: [[24, 0], [36, 12],  # the first two
+              [48, 24],  # the turn
+              [48, 48]]  # over
+    timeout: 4000
+"""
+    # a line's comment, after several, isn't one's: it stays on the line
+    swapped = apply(text, [Change("move", "steps[0].ramsete[0]", 1)])
+    assert swapped == text.replace("[24, 0], [36, 12]", "[36, 12], [24, 0]")
+    # one that comes to stand before something on its line is the last on it
+    first = apply(text, [Change("move", "steps[0].ramsete[2]", 0)])
+    assert (
+        first
+        == """\
+steps:
+  - ramsete: [[48, 24],  # the turn
+              [24, 0],  # the first two
+              [36, 12],
+              [48, 48]]  # over
+    timeout: 4000
+"""
+    )
+    end = apply(text, [Change("move", "steps[0].ramsete[2]", 3)])
+    assert (
+        end
+        == """\
+steps:
+  - ramsete: [[24, 0], [36, 12],  # the first two
+              [48, 48],
+              [48, 24]  # the turn
+              ]  # over
+    timeout: 4000
+"""
+    )
+    assert points(end) == [[24, 0], [36, 12], [48, 48], [48, 24]]
+
+
+def test_an_item_written_somewhere_else_isnt_moved():
+    text = "a: &p [1, 2]\nsteps:\n  - ramsete: [[0, 0],\n      *p]\n"
+    with pytest.raises(PatchError, match="move it in the text"):
+        apply(text, [Change("move", "steps[0].ramsete[1]", 0)])
+
+
 def test_a_key_is_renamed_where_it_is_written():
     renamed = apply(ROBOT, [Change("rename", "drivetrain.gearing.left", "port_side")])
     assert diff(ROBOT, renamed) == [

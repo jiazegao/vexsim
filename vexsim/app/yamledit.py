@@ -34,6 +34,7 @@ from vexsim.app.configs import (
     parse_location,
     patch_text,
 )
+from vexsim.app.flowlist import YAML_COMMENT, move_item
 from vexsim.config.yaml_io import parse_yaml
 
 Op = Literal["set", "add", "remove", "rename", "insert", "move"]
@@ -320,12 +321,15 @@ class _Doc:
         if to == index:
             return self.text
         if sequence.flow_style:
-            start, end = sequence.value[0].start_mark.index, _text_end(sequence.value[-1])
-            if "\n" in self.text[start:end]:
-                raise PatchError(f"{location} is in a list written over lines: move it in the text")
-            items = [self.text[i.start_mark.index : _text_end(i)] for i in sequence.value]
-            items.insert(to, items.pop(index))
-            return self._replace(start, end, ", ".join(items))
+            open_at = self.text.index("[", sequence.start_mark.index)  # (past any anchor)
+            inside = (open_at + 1, sequence.end_mark.index - 1)
+            items = [(item.start_mark.index, _text_end(item)) for item in sequence.value]
+            try:
+                return move_item(self.text, inside, items, index, to, YAML_COMMENT, self.newline)
+            except ValueError as exc:
+                raise PatchError(
+                    f"{location} can't be moved ({exc}): move it in the text"
+                ) from None
         spans = []  # each item's lines, the comments just above it with it: (first, end)
         for item in sequence.value:
             dash = _dash(self.text, item)
