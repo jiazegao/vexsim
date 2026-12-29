@@ -37,6 +37,7 @@ function actions(): RunFileActions & { calls: string[] } {
     play: vi.fn((f: RunFile, run: RunRecord) => calls.push(`play ${f.path} on ${run.spec.robot}`)),
     follow: vi.fn(async (f: RunFile, run: RunRecord) => void calls.push(`follow ${f.path} on ${run.spec.robot}`)),
     fit: vi.fn((f: RunFile, run: RunRecord) => calls.push(`fit ${f.path} on ${run.spec.robot}`)),
+    check: vi.fn((f: RunFile, run: RunRecord) => calls.push(`check ${f.path} on ${run.spec.robot}`)),
     charge: vi.fn((f: RunFile, run: RunRecord) => calls.push(`charge ${f.path} on ${run.spec.robot}`)),
   };
 }
@@ -58,6 +59,25 @@ describe("a run's files", () => {
     expect(fileSize(1234)).toBe("1.2 KB");
     expect(fileSize(45_678)).toBe("46 KB");
     expect(fileSize(2_500_000)).toBe("2.5 MB");
+  });
+
+  it("offers a routine's log to the autonomous check: with a pose its code logged, of a project's own autonomous", () => {
+    const run = { ...record(), spec: { robot: "robot.yaml", program: "projects/left", routine: "left40" } };
+    const log = file("sd/vexsim_0001_left_40.csv", "robotlog", "robot log: Left 40");
+    const act = actions();
+    const offered = (r: RunRecord, f: RunFile) => fileActions(r, f, act).find((a) => a.testid === `check-${f.name}`);
+    expect(offered(run, log)?.label).toBe("Autonomous check");
+    offered(run, log)?.run?.();
+    expect(act.calls).toEqual([`check ${log.path} on robot.yaml`]);
+    // (as fileActions orders them: after the quick fit, before the download)
+    expect(fileActions(run, log, act).map((a) => a.label)).toEqual(["Play on the field", "Follow it", "Quick fit", "Autonomous check", "Download"]);
+    const push = file("sd/vexsim_0002_push.csv", "robotlog", "calibration log: push, run 2");
+    const sensors = file("robot_log.csv", "robotlog", "robot log: left in vexsim", 1234, { plays: false, followable: false });
+    for (const other of [push, sensors, file("sd/mcl_log1.1239e", "mcllog")]) expect(offered(run, other)).toBeUndefined();
+    for (const spec of [{ program: "tour.py" }, { program: null }, { route: "projects/left/routes/a.yaml" }]) {
+      expect(offered({ ...run, spec: { ...run.spec, ...spec } }, log)).toBeUndefined();
+    }
+    expect(offered({ ...run, mode: "driver" }, log)).toBeUndefined();
   });
 
   it("offers a log to play, follow and download, a robot log to fit too, any other file to download", () => {

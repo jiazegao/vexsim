@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "../../api";
+import type { CheckRequest } from "../../autoncheck";
 import { checkLines, isRoutineLog, notRoutineLogs, outsideWorkspace, poseText } from "../../autoncheck";
 import { workersOf } from "../../calibration";
 import { FileLink } from "../../components/FileLink";
@@ -9,6 +10,7 @@ import { useOpened } from "../../opened";
 import type { AutonCheckResult, EndFound, PassMarks, ProjectRoutines, ResultAbout, RunProblem, WorkspaceInfo } from "../../protocol";
 import { when } from "../../recording";
 import { parseEnv } from "../../runform";
+import { isRunFile, runFileLabel } from "../../runfiles";
 import { CardImport } from "./CardImport";
 import { LoggerBox } from "./LoggerBox";
 import { figure, NeedsMatplotlib } from "./SessionPanel";
@@ -71,14 +73,22 @@ function EndInput(props: { robot: string; field: string; log: string; value: str
 
 /** The autonomous check (`vexsim calibration check-auton`): a routine's real runs, their ends
  * measured with tape, against the same routine in the calibrated simulator, at the team's pass marks. */
-export function AutonCheck(props: { workspace: WorkspaceInfo | null; robot: string; onRobot: (path: string) => void; onPlayLog: (path: string) => void; onRescan: () => void }) {
+export function AutonCheck(props: {
+  workspace: WorkspaceInfo | null;
+  robot: string;
+  onRobot: (path: string) => void;
+  onPlayLog: (path: string) => void;
+  onRescan: () => void;
+  request: CheckRequest | null; // a recorded run's log to check, with what the run ran (its robot is `robot`)
+}) {
   const { workspace } = props; // (a new one each time the folder is read again)
   const items = workspace?.items ?? [];
   const robots = useMemo(() => items.filter((i) => i.kind === "robot" && !i.problem), [items]);
   const fields = useMemo(() => items.filter((i) => i.kind === "field" && !i.problem), [items]);
   const projects = useMemo(() => items.filter((i) => i.kind === "project"), [items]);
+  const [runLogs, setRunLogs] = useState<{ path: string; detail: string }[]>([]); // recorded runs' logs, asked for from their Files
   // a routine's logs (the competition code's), not the calibration program's
-  const logs = useMemo(() => items.filter(isRoutineLog), [items]);
+  const logs = useMemo(() => [...runLogs, ...items.filter(isRoutineLog)], [items, runLogs]);
   const robot = props.robot || robots[0]?.path || "";
   const [field, setField] = useState("");
   const [project, setProject] = useState("");
@@ -100,6 +110,18 @@ export function AutonCheck(props: { workspace: WorkspaceInfo | null; robot: stri
   const [marksProblem, setMarksProblem] = useState<RunProblem | null>(null);
   const [problem, setProblem] = useState<RunProblem | null>(null);
   const [saved, setSaved] = useState<ResultAbout[]>([]);
+  const { request } = props;
+  useEffect(() => {
+    // a run's log, asked for from its Files: it, and what the run ran, picked
+    if (!request) return;
+    const { log, detail } = request;
+    setRunLogs((now) => [{ path: log, detail }, ...now.filter((l) => l.path !== log)]);
+    setChosen([log]);
+    setProject(request.project);
+    setRoutine(request.routine);
+    if (request.field) setField(request.field);
+    setEnv(request.env);
+  }, [request]);
   const { shown, open, close, gone } = useOpened<AutonCheckResult>("checks", (why) => setProblem({ error: `Couldn't open that check: ${why}`, issues: [] }));
 
   const loadMarks = useCallback(async () => {
@@ -135,7 +157,6 @@ export function AutonCheck(props: { workspace: WorkspaceInfo | null; robot: stri
       .catch(() => {});
   }, [loadMarks, loadSaved, follow]);
 
-  useEffect(() => setRoutine(""), [projectPath]); // another project's: as the logs name it
   useEffect(() => {
     // the project's routines, to say which one the logs are of: read again with the folder (its
     // include/custom/auton.hpp changed meanwhile), keeping the one picked while it's there
@@ -236,7 +257,14 @@ export function AutonCheck(props: { workspace: WorkspaceInfo | null; robot: stri
           <div className="form-row">
             <label className="field grow">
               <span>The PROS project the robot ran</span>
-              <select value={projectPath} onChange={(e) => setProject(e.target.value)} data-testid="check-program">
+              <select
+                value={projectPath}
+                onChange={(e) => {
+                  setProject(e.target.value);
+                  setRoutine(""); // another project's: as the logs name it
+                }}
+                data-testid="check-program"
+              >
                 {projects.length === 0 && <option value="">No PROS projects in this workspace</option>}
                 {projects.map((p) => (
                   <option key={p.path} value={p.path}>
@@ -303,7 +331,7 @@ export function AutonCheck(props: { workspace: WorkspaceInfo | null; robot: stri
                   <div key={log.path} className="check-log">
                     <label>
                       <input type="checkbox" checked={on} onChange={() => setChosen(on ? chosen.filter((p) => p !== log.path) : [...chosen, log.path])} data-testid="check-log" />{" "}
-                      <code>{log.path}</code> <span className="muted small">{log.detail}</span>
+                      <code>{isRunFile(log.path) ? runFileLabel(log.path) : log.path}</code> <span className="muted small">{log.detail}</span>
                     </label>
                     {on && <EndInput robot={robot} field={fieldPath} log={log.path} value={ends[log.path] ?? ""} onChange={(text) => setEnds({ ...ends, [log.path]: text })} />}
                   </div>

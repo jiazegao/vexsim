@@ -2,12 +2,46 @@
 // vexsim's logger in the competition code, and of what adding it wrote; which logs are a
 // routine's; and a check's lines, as its report.md says them.
 
-import type { AutonCheckResult, ProjectLogger, RoutineFile, WorkspaceItem, WrittenFile } from "./protocol";
+import type { AutonCheckResult, ProjectLogger, RoutineFile, RunFile, RunRecord, WorkspaceItem, WrittenFile } from "./protocol";
 
-/** Whether a file of the workspace is a routine's log, for the check: a robot log the
- * competition code saved, not one of the calibration program's tests. */
-export function isRoutineLog(item: WorkspaceItem): boolean {
+/** Whether a file of the workspace (or of a recorded run's) is a routine's log, for the check: a
+ * robot log the competition code saved, not one of the calibration program's tests. */
+export function isRoutineLog(item: { kind: string; detail: string }): boolean {
   return item.kind === "robotlog" && !item.detail.startsWith("calibration log");
+}
+
+/** Whether the check can use a recorded run's log: a routine's, with the pose its code logged
+ * (the check starts the routine where that does), of an autonomous of a PROS project's own. (The
+ * check runs that project's routine again: not a Python program, nor a route.) */
+export function canCheck(run: RunRecord, file: RunFile): boolean {
+  const { program, route } = run.spec;
+  return isRoutineLog(file) && file.followable && !!program && !program.endsWith(".py") && !route && run.mode !== "driver";
+}
+
+/** A recorded run's log to check (a run's Files), with what the run ran: the page picks them. */
+export interface CheckRequest {
+  id: number; // each request its own: the same log can be asked for again
+  log: string;
+  detail: string; // what the log is
+  project: string;
+  routine: string; // "": as the log names it
+  field: string; // "": it ran with none
+  env: string; // KEY=VALUE, a line each
+}
+
+export function checkRequest(run: RunRecord, file: RunFile, id: number): CheckRequest {
+  const { program, routine, field, env } = run.spec;
+  return {
+    id,
+    log: file.path,
+    detail: file.detail,
+    project: (program ?? "").replace(/(^|\/)project\.pros$/, "") || ".", // (a project can be named by its file)
+    routine: routine ?? "",
+    field: field ?? "",
+    env: Object.entries(env ?? {})
+      .map(([key, value]) => `${key}=${value}`)
+      .join("\n"),
+  };
 }
 
 /** Of the files copied in from the card, those the check can't use, each with what the

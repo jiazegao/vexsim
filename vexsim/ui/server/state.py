@@ -574,7 +574,7 @@ class UIServer:
         if kind == "calibration_check":
             if len(request.ends) != len(request.logs):
                 raise ValueError("give where each run ended: two corners' tape marks per log")
-            logs = [self.robot_file(log) for log in request.logs]
+            logs = [self.log_file(log) for log in request.logs]
             program = folder(request.program)
             if request.routine:  # one of the project's, or the check would build it for nothing
                 _check_routine(program, request.program, request.routine)

@@ -108,7 +108,7 @@ vexsim run ROBOT.yaml --program MY_PROS_PROJECT --headless --sd sim_card
 ```
 or have the simulator record what the robot's sensors read, whatever the program does: `--robot-log sim_run.csv`.
 
-In the app (`vexsim ui`), every run has an SD card of its own, so its logger writes there as on the robot, and *Log the robot's sensors*, under the run bar's *More*, is `--robot-log`. The run's *Files* list both: each to download, a log with a pose of its code's to play on the field or follow, and a robot log to fit with *Quick fit*. *SD card folder*, under *More* too, is `--sd`: a folder of the workspace's that the runs share as their card ([README, section 7](../README.md#7-the-browser-app-vexsim-ui)).
+In the app (`vexsim ui`), every run has an SD card of its own, so its logger writes there as on the robot, and *Log the robot's sensors*, under the run bar's *More*, is `--robot-log`. The run's *Files* list both: each to download, a log with a pose of its code's to play on the field or follow, a robot log to fit with *Quick fit*, and a routine's log to check with *Autonomous check*. *SD card folder*, under *More* too, is `--sd`: a folder of the workspace's that the runs share as their card ([README, section 7](../README.md#7-the-browser-app-vexsim-ui)).
 
 ## Trying it in the simulator
 `examples/pros_projects/calibration` is the routine for `examples/robots/full_omni_6m.yaml`:

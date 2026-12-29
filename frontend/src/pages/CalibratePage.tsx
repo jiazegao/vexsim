@@ -1,3 +1,4 @@
+import type { CheckRequest } from "../autoncheck";
 import type { RunRecord, WorkspaceInfo } from "../protocol";
 import { useRoving } from "../roving";
 import { AutonCheck } from "./calibrate/AutonCheck";
@@ -28,6 +29,7 @@ export function CalibratePage(props: {
   onSession: (path: string) => void;
   tab: CalibrateTab;
   onTab: (tab: CalibrateTab) => void;
+  check: CheckRequest | null; // a recorded run's log to check, with what the run ran
   onApply: (robot: string, values: Record<string, number>) => Promise<void>;
   onApplySession: (config: string, session: string, fit?: ApplyFit) => void;
   onDriveToRoute: (route: string, values: Record<string, number>) => void; // a fitted drive model, into a route in the maker
@@ -80,7 +82,7 @@ export function CalibratePage(props: {
         />
       </div>
       <div hidden={tab !== "check"}>
-        <AutonCheck workspace={props.workspace} robot={props.robot} onRobot={props.onRobot} onPlayLog={props.onPlayLog} onRescan={props.onRescan} />
+        <AutonCheck workspace={props.workspace} robot={props.robot} onRobot={props.onRobot} onPlayLog={props.onPlayLog} onRescan={props.onRescan} request={props.check} />
       </div>
       <div hidden={tab !== "quick"}>
         <QuickFit
