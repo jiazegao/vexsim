@@ -50,9 +50,9 @@ export function NewRobotDialog(props: {
         }}
         data-testid="new-robot-dialog"
       >
-        <header>
+        <div className="dialog-head">
           <h2 id="new-robot-title">New robot</h2>
-        </header>
+        </div>
         <p className="muted small">It opens in its editor's Design view: draw its shape, pick its drive, add its mechanisms and sensors. Everything you change is written into its YAML, which you can open beside it any time.</p>
         <label className="field">
           <span>Name</span>

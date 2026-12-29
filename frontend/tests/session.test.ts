@@ -195,6 +195,51 @@ describe("a session store", () => {
     }
   });
 
+  it("counts what changed by who shows it: a frame for the readings, a line for the console, the rest for the page", () => {
+    vi.useFakeTimers();
+    try {
+      const store = new SessionStore("s1");
+      const counts = () => {
+        vi.advanceTimersByTime(100);
+        return [store.getVersion(), store.getTold(), store.getOutline()];
+      };
+      const step = (message: Parameters<SessionStore["apply"]>[0]) => {
+        const before = counts();
+        store.apply(message);
+        return counts().map((count, i) => count - before[i]);
+      };
+      const nowhere = { ...frame(0, 0), phase: "initialize" as const };
+      expect(step(SCENE)).toEqual([1, 1, 1]);
+      expect(step(nowhere)).toEqual([1, 0, 1]); // the first frame: there's a robot to follow
+      expect(step({ ...nowhere, t: 0.1 })).toEqual([1, 0, 0]);
+      expect(step(frame(0.2, 1))).toEqual([1, 0, 1]); // its program begins: a log beside it starts here
+      expect(store.programStart).toBe(0.2);
+      expect(step(frame(0.3, 2))).toEqual([1, 0, 0]);
+      expect(step({ type: "overlay", path: null, target: [1, 2, null] })).toEqual([1, 0, 0]);
+      const drawn = (names: string[]) => ({ type: "drawings" as const, layers: Object.fromEntries(names.map((name) => [name, []])) });
+      expect(step(drawn(["mcl"]))).toEqual([1, 0, 1]); // another layer: the field's key lists it
+      expect(step(drawn(["mcl"]))).toEqual([1, 0, 0]);
+      expect(step(drawn(["mcl", "path"]))).toEqual([1, 0, 1]);
+      expect(step({ type: "console", lines: ["hi"] })).toEqual([1, 1, 0]);
+      expect(step({ type: "build", lines: ["compiling"] })).toEqual([1, 1, 0]);
+      expect(step({ type: "status", state: "paused", message: null, mode: "autonomous" })).toEqual([1, 1, 1]);
+      expect(step({ type: "changed", files: ["tour.py"] })).toEqual([1, 1, 1]);
+      expect(step({ type: "motions", steps: [], periods: [], route: false })).toEqual([1, 1, 1]);
+      // frames and what comes with them are heard of together
+      const heard = vi.fn();
+      store.subscribe(heard);
+      for (let i = 0; i < 5; i++) {
+        store.apply(frame(1 + i / 60, i));
+        store.apply(drawn(["mcl", "path"]));
+      }
+      expect(heard).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(100);
+      expect(heard).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("holds commands until it's connected, and drops them once closed", () => {
     const store = new SessionStore("s1");
     store.send({ cmd: "pause" });

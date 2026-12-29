@@ -152,6 +152,54 @@ test.describe("on a laptop (1366 x 768)", () => {
     await page.waitForTimeout(700);
     expect(await draws(page)).toBe(away);
   });
+
+  test("a run's frames redraw what shows them, not the whole page: the readings and the clock follow it, live and played", async ({ page }) => {
+    // React tells its developer tools of each commit: whether the page itself (App) was drawn again in it
+    await page.addInitScript(() => {
+      type Fiber = { type: unknown; flags: number; child: Fiber | null };
+      const seen = { commits: 0, app: 0 };
+      const onCommitFiberRoot = (_id: number, root: { current: Fiber }) => {
+        let app = root.current.child;
+        while (app && typeof app.type !== "function") app = app.child;
+        seen.commits += 1;
+        if (app && app.flags & 1) seen.app += 1; // (React's PerformedWork: it was called)
+      };
+      Object.assign(window, { seen, __REACT_DEVTOOLS_GLOBAL_HOOK__: { supportsFiber: true, inject: () => 1, onCommitFiberRoot, onCommitFiberUnmount: () => {} } });
+    });
+    const drawn = () => page.evaluate(() => ({ ...(window as unknown as { seen: { commits: number; app: number } }).seen }));
+    const readings = async () => [await page.getByTestId("sim-time").textContent(), await page.getByTestId("true-pose").getAttribute("data-x")];
+    await page.goto(`/?token=${TOKEN}`);
+    await page.getByTestId("config").selectOption(RUN);
+    await page.locator(".controls .speed select").selectOption("0.5");
+    await page.getByTestId("run").click();
+    await expect(page.getByTestId("phase")).toHaveText("autonomous");
+    await page.waitForTimeout(500);
+    const [before, was] = [await drawn(), await readings()];
+    expect(before.app).toBeGreaterThan(0); // (it's counted)
+    await page.waitForTimeout(2000);
+    const [after, is] = [await drawn(), await readings()];
+    expect(after.commits - before.commits).toBeGreaterThan(8); // ten a second, on a computer with time for it
+    expect(after.app - before.app).toBeLessThan(4); // a motion ended, say
+    expect(is[0]).not.toBe(was[0]);
+    expect(is[1]).not.toBe(was[1]);
+
+    // paused, a step shows; ended and played again, the timeline and the readings follow
+    await page.getByTestId("pause").click();
+    await expect(page.getByTestId("status")).toHaveText("Paused");
+    const paused = Number(await page.getByTestId("sim-time").getAttribute("data-t"));
+    await page.getByTestId("step").click();
+    await expect.poll(async () => Number(await page.getByTestId("sim-time").getAttribute("data-t"))).toBeCloseTo(paused + 0.01, 3);
+    await page.locator(".controls .speed select").selectOption("0");
+    await page.getByTestId("pause").click();
+    await expect(page.getByTestId("timeline")).toBeVisible();
+    await page.getByTestId("scrubber").fill("1");
+    await page.getByTestId("play").click();
+    const start = await drawn();
+    await page.waitForTimeout(1000);
+    const end = await drawn();
+    expect(end.commits - start.commits).toBeGreaterThan(5);
+    expect(end.app - start.app).toBeLessThan(2);
+  });
 });
 
 test.describe("in a narrow window (1024 x 700)", () => {

@@ -46,12 +46,12 @@ function Frame(props: { title: string; testid: string; className: string; onClos
         }}
         data-testid={props.testid}
       >
-        <header>
+        <div className="dialog-head">
           <h2 id={id}>{props.title}</h2>
           <button type="button" className="ghost small" onClick={props.onClose} data-testid={`${props.testid}-close`}>
             Close
           </button>
-        </header>
+        </div>
         {props.children}
       </div>
     </div>

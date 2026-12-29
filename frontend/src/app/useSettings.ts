@@ -8,7 +8,7 @@ import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import type { ProgramSetting } from "../protocol";
 import type { SessionStore } from "../session";
-import { useStore } from "../useStore";
+import { useStoreOutline } from "../useStore";
 
 export interface Settings {
   settings: ProgramSetting[];
@@ -24,7 +24,7 @@ export function useSettings(deps: { ready: boolean; program: string; robot: stri
   const [kept, setKept] = useState(NOTHING);
   // a program that couldn't be asked isn't asked again until the folder has changed
   const refused = useRef({ program: "", rescans: -1, problem: "" });
-  useStore(store);
+  useStoreOutline(store);
   // the live run's, if it's a run of this program and has said them
   const running = store?.scene?.spec.program ?? store?.info?.spec.program ?? null;
   const said = store && running === program ? store.settings : null;

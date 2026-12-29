@@ -69,9 +69,6 @@ export function formToSweep(form: SweepForm): { sweep: Sweep } | { error: string
   if (!name) return { error: "Give the sweep a name." };
   if (name.length > 80) return { error: "The name is too long (80 characters at most)." };
   if (form.runs.length === 0) return { error: "Pick at least one saved run." };
-  const files = form.follow.map(logName);
-  const twice = files.find((file, i) => files.indexOf(file) !== i);
-  if (twice !== undefined) return { error: `Two logs to replay are called ${twice}: each replay is named for its log's file, so pick one of them.` };
   const vary: Record<string, string[]> = {};
   for (const row of form.vary) {
     const key = row.key.trim();
@@ -147,11 +144,6 @@ export function countText(sweep: Sweep): string {
 export function missingRuns(sweep: Sweep, configurations: RunConfiguration[]): string[] {
   const names = new Set(configurations.map((c) => c.name));
   return sweep.runs.filter((run) => !names.has(run));
-}
-
-/** A log's file name, which each replay of it is named for (`Replay: mcl_log1.1239e`). */
-export function logName(path: string): string {
-  return path.split("/").at(-1) ?? path;
 }
 
 /** A log a sweep replays that the list of logs to replay doesn't offer, as the list shows it: a

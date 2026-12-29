@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { CPU_LIMITS, NO_CPU } from "../src/cpu";
 import type { CpuFront, RunConfiguration, Spread, StepSummary, Sweep, SweepSummary, SweepTrial, WorkspaceItem } from "../src/protocol";
 import { runFileLabel } from "../src/runfiles";
-import { countText, cpuAsked, cpuNote, emptyForm, endedWell, endRows, failures, followers, formToSweep, logName, lostText, missingRuns, otherLog, pickedCpu, programRuns, rankColumn, valuesHint, valuesOf, valuesText, resultsText, runsWithSteps, seedsOf, spreadText, stepBelieved, stepNotes, stepOff, stepRows, sweepTable, sweepToForm, traceCharts, trialCount, trialName, variationLabel, variationsOf, waitingForLogs, waitingText, watchText } from "../src/sweeps";
+import { countText, cpuAsked, cpuNote, emptyForm, endedWell, endRows, failures, followers, formToSweep, lostText, missingRuns, otherLog, pickedCpu, programRuns, rankColumn, valuesHint, valuesOf, valuesText, resultsText, runsWithSteps, seedsOf, spreadText, stepBelieved, stepNotes, stepOff, stepRows, sweepTable, sweepToForm, traceCharts, trialCount, trialName, variationLabel, variationsOf, waitingForLogs, waitingText, watchText } from "../src/sweeps";
 
 const SWEEP: Sweep = {
   name: "1239E six-bar on FBLib: RCL + MCL vs odometry",
@@ -171,10 +171,9 @@ describe("a sweep that replays logs", () => {
     expect(formToSweep({ ...form, seeds: "1000", follow: [...LOGS, "logs/c.csv"] })).toEqual({ error: "That's 6000 trials; a sweep runs at most 5000." });
   });
 
-  it("names each replay for its log's file, so two logs of one name can't both be replayed", () => {
-    expect(LOGS.map(logName)).toEqual(["mcl_log1.1239e", "mcl_log2.1239e"]);
-    const twice = formToSweep({ ...sweepToForm(SWEEP), follow: ["logs/a/mcl_log1.1239e", "logs/b/mcl_log1.1239e"] });
-    expect(twice).toEqual({ error: "Two logs to replay are called mcl_log1.1239e: each replay is named for its log's file, so pick one of them." });
+  it("replays two logs of one file name, which vexsim tells apart by their folders", () => {
+    const follow = ["logs/a/mcl_log1.1239e", "logs/b/mcl_log1.1239e"];
+    expect(formToSweep({ ...sweepToForm(SWEEP), follow })).toEqual({ sweep: { ...SWEEP, follow } });
   });
 
   it("offers logs for the runs that follow one, and says when one is waiting for them", () => {

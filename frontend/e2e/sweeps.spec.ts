@@ -135,6 +135,33 @@ test("replays logs, each chosen run once per log and named for both, and links e
   await page.unroute("**/api/results/sweeps/*");
 });
 
+test("replays two logs of one file name, told apart by their folders in the list and the result", async ({ page }) => {
+  test.setTimeout(JOB + 60_000);
+  const match = (n: number) => join("..", HERE, "logs", `match${n}`);
+  for (const [n, log] of [[1, "first"], [2, "second"]] as const) {
+    mkdirSync(match(n), { recursive: true });
+    copyFileSync(join("..", HERE, "logs", `${log}.1239e`), join(match(n), "mcl_log1.1239e"));
+  }
+  try {
+    await page.reload(); // listed again, with them
+    await newSweep(page);
+    const sweeps = page.getByTestId("sweeps-page");
+    await sweeps.getByTestId("sweep-name").fill("E2E: one name");
+    await sweeps.getByTestId("sweep-editor").getByLabel(REPLAY).check();
+    const logs = sweeps.getByTestId("sweep-logs");
+    await logs.getByLabel(`mcl_log1.1239e in ${HERE}/logs/match1`).check();
+    await logs.getByLabel(`mcl_log1.1239e in ${HERE}/logs/match2`).check();
+    await sweeps.getByTestId("sweep-seeds").fill("1");
+    await expect(sweeps.getByTestId("sweep-count")).toHaveText("1 run × 2 logs × 1 variation × 1 seed = 2 trials");
+    await sweeps.getByTestId("sweep-run").click();
+    const result = sweeps.getByTestId("sweep-result");
+    await expect(result.getByRole("link", { name: "result.json" })).toBeVisible({ timeout: JOB });
+    await expect(sweeps.getByTestId("sweep-table").locator("tbody tr td:first-child")).toHaveText([`${REPLAY}: match1/mcl_log1.1239e`, `${REPLAY}: match2/mcl_log1.1239e`]);
+  } finally {
+    for (const n of [1, 2]) rmSync(match(n), { recursive: true, force: true });
+  }
+});
+
 test("names a replay's trials for their run and log as they come", async ({ page }) => {
   test.setTimeout(JOB + 60_000);
   await newSweep(page);

@@ -93,7 +93,9 @@ export function BuildPage(props: {
               <tr>
                 <th>Project</th>
                 <th>Folder</th>
-                <th />
+                <th>
+                  <span className="visually-hidden">What to do with it</span>
+                </th>
               </tr>
             </thead>
             <tbody>

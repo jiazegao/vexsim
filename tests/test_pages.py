@@ -22,6 +22,7 @@ from vexsim.app.sweeps import (
     as_run,
     expand,
     label,
+    log_names,
     measure,
     rank,
     ranking_lines,
@@ -419,6 +420,56 @@ def test_a_variation_that_failed_on_the_hard_trials_isnt_ranked():
     assert lines[-1].endswith("(2 failed; not ranked: no estimate in 1 trial others have)")
 
 
+@pytest.mark.parametrize(
+    ("logs", "names"),
+    [
+        (["logs/a.1239e", "logs/b.1239e"], ["a.1239e", "b.1239e"]),  # as before
+        (["m1/log1", "m2/log1", "m2/log2"], ["m1/log1", "m2/log1", "log2"]),
+        (["log1", "m1/log1"], ["log1", "m1/log1"]),  # one at the top
+        (["x/a/log1", "y/a/log1", "x/b/log1"], ["x/a/log1", "y/a/log1", "b/log1"]),
+        # recorded runs' cards: each by its run
+        ([f".vexsim/runs/{run}/sd/log1" for run in ("r1", "r2")], ["r1/sd/log1", "r2/sd/log1"]),
+    ],
+)  # fmt: skip
+def test_logs_of_one_name_are_told_apart_by_as_much_of_their_folders_as_it_takes(logs, names):
+    assert log_names(logs) == names
+
+
+def test_a_sweep_replays_two_logs_of_one_name(tmp_path):
+    from tests.test_mcllog import follow_workspace, log_text, straight
+
+    folder = follow_workspace(tmp_path, straight())
+    logs = []
+    for match, speed in (("match1", 20.0), ("match2", 12.0)):
+        log = folder / "logs" / match / "mcl_log1.1239e"
+        log.parent.mkdir()
+        log.write_text(log_text(straight(speed_in_s=speed)))
+        logs.append(log.relative_to(folder).as_posix())
+    long = "A run's name that goes on for as long as a saved run's name may, 80 characters, "
+    (folder / ".vexsim").mkdir()
+    (folder / ".vexsim" / "launch.yaml").write_text(
+        "version: 1\nconfigurations:\n"
+        + "".join(
+            f"  - {{name: {name!r}, robot: robot.yaml, program: tank.py, follow: {{}}}}\n"
+            for name in ("Replay", long[:79] + "A", long[:79] + "B")
+        ),
+        encoding="utf-8",
+    )
+    runs = read_configurations(folder)
+    sweep = Sweep(name="replays", runs=["Replay"], seeds=1)
+    replayed, derived = replays(sweep, runs, logs, folder)
+    assert replayed.runs == ["Replay: match1/mcl_log1.1239e", "Replay: match2/mcl_log1.1239e"]
+    assert [c.follow.log for c in derived] == logs
+    assert [t.run for t in expand(replayed, derived)] == replayed.runs
+    # names cut to 80 characters are still each run's and log's own
+    long_runs = sweep.model_copy(update={"runs": [long[:79] + "A", long[:79] + "B"]})
+    replayed, derived = replays(long_runs, runs, logs, folder)
+    assert len(set(replayed.runs)) == 4 and all(len(name) <= 80 for name in replayed.runs)
+    assert replayed.runs[0].endswith("…: match1/mcl_log1.1239e")
+    assert replayed.runs[2] == replayed.runs[0][:76] + " (2)"
+    assert len(expand(replayed, derived)) == 4
+
+
 def test_a_sweep_replays_logs_through_its_runs(tmp_path, in_cache, capsys):
     """`vexsim sweep --follow LOGS`: each run once per log, following it from where it starts
     through the program's driver control, per variation and seed; then the ranking."""
@@ -443,7 +494,7 @@ def test_a_sweep_replays_logs_through_its_runs(tmp_path, in_cache, capsys):
     assert derived[0].mode == "driver" and len(expand(replayed, derived)) == 4
     with pytest.raises(SweepError, match="no saved run named 'Other'"):
         replays(sweep.model_copy(update={"runs": ["Other"]}), runs, logs, folder)
-    with pytest.raises(SweepError, match="same file name"):
+    with pytest.raises(SweepError, match=r"mcl_log1\.1239e is given twice"):
         replays(sweep, runs, [logs[0], logs[0]], folder)
     with pytest.raises(SweepError, match="robot.yaml"):
         replays(sweep, runs, [str(folder / "robot.yaml")], folder)  # not a log
@@ -603,7 +654,7 @@ def test_the_app_replays_logs_as_the_command_does(tmp_path, capsys):
         assert "outside the workspace" in refused(follow=["../elsewhere.1239e"])
         assert refused(follow=["logs/gone.1239e"]) == "logs/gone.1239e doesn't exist"
         assert "robot.yaml" in refused(follow=["robot.yaml"])  # not a log
-        assert "same file name" in refused(follow=[logs[0], f"./{logs[0]}"])
+        assert f"./{logs[0]} is given twice" in refused(follow=[logs[0], f"./{logs[0]}"])
         assert "replays whichever log it's given" in refused(follow=[])
 
         # the page keeps a sweep's logs with it

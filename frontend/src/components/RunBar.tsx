@@ -111,12 +111,14 @@ export function RunBar(props: {
     return (
       <form
         className="runbar folded"
+        aria-label="Set up a run"
         onSubmit={(event) => {
           event.preventDefault();
           props.onRun();
         }}
         data-testid="runbar-folded"
       >
+        <h2 className="visually-hidden">Set up a run</h2>
         <div className="row">
           <span className="run-summary" title="The run as it's set up: Edit to change it">
             <b>{chosen && !changed ? chosen.name : form.robot ? named(form.robot) : "No robot picked"}</b>
@@ -138,11 +140,13 @@ export function RunBar(props: {
   return (
     <form
       className="runbar"
+      aria-label="Set up a run"
       onSubmit={(event) => {
         event.preventDefault();
         props.onRun();
       }}
     >
+      <h2 className="visually-hidden">Set up a run</h2>
       <div className="row">
         <label className="field config" title={`Saved runs, kept in ${props.configFile}`}>
           <span>

@@ -424,8 +424,13 @@ class UIServer:
             grid = request.robot_seeds, request.run_seeds
             if grid != (None, None):
                 check_grid(*grid)
-            # fails early on a broken one, or a robot its motor rules don't allow
-            info = describe_scenario(scenario, ws.root, request.rules)
+            # fails early on a broken one, one that asks for what its robot hasn't, or a robot its
+            # motor rules don't allow
+            chosen = {
+                "localizers": request.localizers or None,
+                "controllers": request.controllers or None,
+            }
+            info = describe_scenario(scenario, ws.root, request.rules, **chosen)
             check_seeds(request.seeds, *grid, info)
             store = results.results_root(ws.root, "bench")
             params.update(scenario=str(scenario), root=root, results=str(store))
@@ -574,7 +579,7 @@ class UIServer:
         if kind == "calibration_check":
             if len(request.ends) != len(request.logs):
                 raise ValueError("give where each run ended: two corners' tape marks per log")
-            logs = [self.robot_file(log) for log in request.logs]
+            logs = [self.log_file(log) for log in request.logs]
             program = folder(request.program)
             if request.routine:  # one of the project's, or the check would build it for nothing
                 _check_routine(program, request.program, request.routine)

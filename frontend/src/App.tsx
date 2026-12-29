@@ -13,6 +13,8 @@ import { useRunForm } from "./app/useRunForm";
 import { useSettings } from "./app/useSettings";
 import { useRuns } from "./app/useRuns";
 import { useWorkspace } from "./app/useWorkspace";
+import type { CheckRequest } from "./autoncheck";
+import { checkRequest } from "./autoncheck";
 import { Stopped, useAppMenu } from "./components/AppMenu";
 import { FirstRun, firstSteps } from "./components/FirstRun";
 import { later } from "./components/later";
@@ -87,6 +89,7 @@ export function App() {
     session: arrival.session ?? "",
     tab: arrival.tab ?? "session",
   });
+  const [checkAsked, setCheckAsked] = useState<CheckRequest | null>(null); // a run's log, for the autonomous check
   const [buildProject, setBuildProject] = useState<string | null>(null);
   const [exportingProject, setExportingProject] = useState<string | null>(null); // its routes, in the Export dialog
   const [guide, setGuide] = useState<{ doc: string; at: string | null }>({ doc: arrival.doc ?? "", at: arrival.at ?? null }); // the Guide page's document and heading
@@ -252,8 +255,8 @@ export function App() {
   };
 
   /** What a recorded run's files' menu does with a log its code wrote to its SD card: plays it
-   * on the field, sets the run up to follow it (from where it starts), fits to it; its rays and
-   * its fit are the run's robot's, whichever the form has now. */
+   * on the field, sets the run up to follow it (from where it starts), fits to it, checks its
+   * routine; its rays, its fit and its check are the run's robot's, whichever the form has now. */
   const fileActions: RunFileActions = {
     play: (file, run) => {
       if (narrow) setSidebarOpen(false);
@@ -271,6 +274,12 @@ export function App() {
     },
     fit: (file, run) => {
       setCalibration((c) => ({ ...c, robot: run.spec.robot, log: file.path, tab: "quick" }));
+      if (narrow) setSidebarOpen(false);
+      setPage("calibrate");
+    },
+    check: (file, run) => {
+      setCalibration((c) => ({ ...c, robot: run.spec.robot, tab: "check" }));
+      setCheckAsked((asked) => checkRequest(run, file, (asked?.id ?? 0) + 1));
       if (narrow) setSidebarOpen(false);
       setPage("calibrate");
     },
@@ -622,6 +631,9 @@ export function App() {
             runFiles={runFiles}
           />
           <>
+            {/* the maker's page has its headings here: its bar is its file's name, its parts are h3s */}
+            {editors.openRoutes.includes(page) && <h1 className="visually-hidden">{tabTitle(page)}</h1>}
+            {editors.openRoutes.includes(page) && <h2 className="visually-hidden">The autonomous maker</h2>}
             {openConfigs.map((path) =>
               editors.openRoutes.includes(path) ? (
                 <RouteEditor
@@ -693,6 +705,7 @@ export function App() {
                   onSession={pickCalibrationSession}
                   tab={calibration.tab}
                   onTab={pickCalibrationTab}
+                  check={checkAsked}
                   onApply={editors.applyOverrides}
                   onApplySession={editors.applySession}
                   onDriveToRoute={editors.applyDrive}

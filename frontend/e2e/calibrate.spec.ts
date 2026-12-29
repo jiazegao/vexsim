@@ -151,3 +151,48 @@ test("plays a routine's robot log beside its routine, and checks the routine aga
   await expect(page.getByTestId("check-table").locator("tbody tr")).toHaveCount(1);
   await expect(page.getByTestId("check-result").locator(".report-plots img")).toHaveCount(3);
 });
+
+test("checks a recorded run's routine from its Files, with what the run ran picked", async ({ page }) => {
+  test.setTimeout(15 * MINUTE);
+  const spec = { robot: team.robot, program: team.project, routine: "left40", field: team.field, mode: "autonomous", start: [60, 0, 0], env: { SIDE: "left" } };
+  const started = await page.request.post("/api/sessions", { data: { spec } });
+  expect(started.ok()).toBe(true);
+  const { id } = await started.json();
+  await expect.poll(async () => (await (await page.request.get(`/api/sessions/${id}`)).json()).state, { timeout: 8 * MINUTE }).toBe("finished");
+  await page.request.delete(`/api/sessions/${id}`);
+  await page.reload();
+  // other picks on the page first: the run's replace them
+  await page.getByTestId("page-calibrate").click();
+  await page.getByTestId("calibrate-tab-check").click();
+  await page.getByTestId("check-robot").selectOption("examples/robots/full_omni_6m.yaml");
+  await page.getByTestId("check-program").selectOption("examples/pros_projects/minimal_pros4");
+  await page.getByTestId("page-simulate").click();
+
+  const run = (await (await page.request.get("/api/runs")).json())[0].id as string;
+  await page.getByTestId("tab-runs").click();
+  await page.locator(`[data-testid="recorded-run"][data-run="${run}"]`).getByTestId("list-run-files").click();
+  const log = page.getByTestId("item-menu").getByRole("group", { name: /^vexsim_0001_left_40\.csv/ });
+  await expect(log.getByRole("menuitem")).toHaveText(["Play on the field", "Follow it", "Quick fit", "Autonomous check", "Download"]);
+  await log.getByRole("menuitem", { name: "Autonomous check" }).press("Enter");
+  await expect(page.getByTestId("calibrate-tab-check")).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByTestId("check-robot")).toHaveValue(team.robot);
+  await expect(page.getByTestId("check-field")).toHaveValue(team.field);
+  await expect(page.getByTestId("check-program")).toHaveValue(team.project);
+  await expect(page.getByTestId("check-routine")).toHaveValue("left40");
+  await expect(page.getByTestId("check-env")).toHaveValue("SIDE=left");
+  const picked = page.locator(".check-log", { hasText: /^\s*vexsim_0001_left_40\.csv \(the run at / });
+  await expect(picked.getByTestId("check-log")).toBeChecked();
+  await expect(page.locator(".check-log input:checked")).toHaveCount(1);
+
+  // and it checks, as a real robot's log does
+  await picked.getByTestId("check-end").fill("front-left: 44.75 from +x, 75.75 from +y; back-right: 29.25 from +x, 62.5 from +y");
+  await page.getByTestId("check-seeds").fill("1");
+  await page.getByTestId("check-run").click();
+  await expect(page.getByTestId("check-verdict")).toContainText(/(Passed|Failed): the simulated left40/, { timeout: 5 * MINUTE });
+  await expect(page.getByTestId("check-result")).toContainText("SIDE=left");
+  await expect(page.getByTestId("check-table").locator("tbody tr")).toContainText("vexsim_0001_left_40.csv");
+
+  // another project picked: its routines aren't this one's
+  await page.getByTestId("check-program").selectOption({ index: 0 });
+  await expect(page.getByTestId("check-routine")).toHaveValue("");
+});

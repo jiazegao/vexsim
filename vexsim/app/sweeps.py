@@ -26,7 +26,7 @@ error over time in result.json, with the summary; and trials.csv and steps.csv.
 
 A sweep can replay logs (``follow``: a real robot's MCL logs, or vexsim's robot logs, by their
 paths in the workspace): then each of its runs runs once per log, following it (``replays``),
-named for both::
+named for both (two logs of one file name with as much of their folders as tells them apart)::
 
       - name: "Sensor lag on the left logs"
         runs: ["Replay an MCL log"]
@@ -277,6 +277,41 @@ def replay_seconds(logs: list[str], at_least: float = 60.0, root: Path | None = 
     return float(min(max(at_least, math.ceil(longest + 10.0)), 3600))
 
 
+def log_names(logs: Sequence[str]) -> list[str]:
+    """What each log to replay is called, in its replays' names: its file, or, for logs whose
+    files have the same name, as much of its folders with it as tells it from the others
+    (``a/mcl_log1.1239e`` and ``b/mcl_log1.1239e``)."""
+    paths = [Path(log).parts for log in logs]
+    names = []
+    for i, parts in enumerate(paths):
+        others = [other for j, other in enumerate(paths) if j != i]
+        n = 1
+        while n < len(parts) and any(other[-n:] == parts[-n:] for other in others):
+            n += 1
+        names.append("/".join(parts[-n:]))
+    return names
+
+
+def _titles(runs: Sequence[str], logs: Sequence[str]) -> list[list[str]]:
+    """Each run's replay of each log, named for both in 80 characters at most (as a saved run's
+    name is): a long run's name is cut short, then a long log's. A name cut to one that's
+    taken is numbered."""
+    taken: set[str] = set()
+
+    def title(run: str, log: str) -> str:
+        text = f"{run}: {log}"
+        if len(text) > 80:
+            text = f"{run[: max(1, 77 - len(log))]}…: {log}"[:80]
+        number, cut = 1, text
+        while text in taken:
+            number += 1
+            text = f"{cut[: 80 - len(f' ({number})')]} ({number})"
+        taken.add(text)
+        return text
+
+    return [[title(run, log) for log in logs] for run in runs]
+
+
 def replays(
     sweep: Sweep, configurations: list[RunConfiguration], logs: list[str], root: Path
 ) -> tuple[Sweep, list[RunConfiguration]]:
@@ -292,9 +327,10 @@ def replays(
     if missing:
         names = ", ".join(repr(name) for name in missing)
         raise SweepError(f"no saved run named {names} (they're in .vexsim/launch.yaml)")
-    shown = [Path(log).name for log in logs]
-    if len(set(shown)) != len(shown):
-        raise SweepError("two logs to follow have the same file name")
+    files = [log_file(log, root).resolve() for log in logs]
+    for i, log in enumerate(logs):
+        if files[i] in files[:i]:
+            raise SweepError(f"{log} is given twice: each log to follow is replayed once")
     starts = []  # each log's, read once
     for log in logs:
         try:
@@ -302,12 +338,9 @@ def replays(
         except RunError as exc:
             raise SweepError(exc.message) from None
     derived, names = [], []
-    for name in sweep.runs:
+    for name, titles in zip(sweep.runs, _titles(sweep.runs, log_names(logs)), strict=True):
         base = saved[name]
-        for log, file, start in zip(logs, shown, starts, strict=True):
-            title = f"{name}: {file}"
-            if len(title) > 80:  # a saved run's name is 80 characters at most
-                title = f"{name[: max(1, 77 - len(file))]}…: {file}"[:80]
+        for log, title, start in zip(logs, titles, starts, strict=True):
             follow = (base.follow or Follow()).model_copy(update={"log": str(log)})
             derived.append(
                 base.model_copy(update={"name": title, "follow": follow, "start": start})

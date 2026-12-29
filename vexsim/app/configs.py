@@ -295,13 +295,15 @@ def _scenario_checked(
     """A scenario checked as ``vexsim bench`` loads it (``bench.scenario.validate_scenario``,
     and its robot and field, found from ``folder``), each issue where it's written, with what
     a trial would fail on: a parameter to vary that no robot has, and (its robot and field
-    loaded) a localizer or a sensor its robot hasn't, or a layout its field can't have. With what
-    it says, and what its forms offer."""
+    loaded) a localizer or a sensor its robot hasn't, or a layout its field can't have
+    (vexsim/bench/check.py, which ``vexsim bench`` asks too). With what it says, and what its
+    forms offer."""
+    from vexsim.bench.check import unknown_params
     from vexsim.bench.placement import placement_problems, start_problems
     from vexsim.bench.scenario import validate_scenario
 
     report = validate_scenario(data)
-    found = list(report.issues) + _unknown_params(data)
+    found = list(report.issues) + unknown_params(data)
     files = _ScenarioFiles() if folder is None else _scenario_files(data, folder, workspace)
     found += files.issues
     if report.config is not None:
@@ -335,6 +337,7 @@ def _scenario_files(data: Mapping, folder: Path, workspace: Path | None) -> _Sce
     (``LoadedScenario.path``): an error for one that isn't there, or doesn't load as what it's
     named for. One outside ``workspace`` isn't looked at (a warning says so). A robot that
     loads is checked against what the scenario asks of it."""
+    from vexsim.bench.check import disturbance_problems, localizer_problems, robot_code_alone
     from vexsim.config.loader import validate_field, validate_robot
 
     rules = data.get("rules")
@@ -370,60 +373,10 @@ def _scenario_files(data: Mapping, folder: Path, workspace: Path | None) -> _Sce
         else:
             setattr(found, key, report.config)
     if found.robot is not None:
-        issues += _robot_problems(data, found.robot)
+        if not robot_code_alone(data):
+            issues += localizer_problems(data, found.robot)
+        issues += disturbance_problems(data, found.robot)
     return found
-
-
-def _robot_problems(data: Mapping, robot: RobotConfig) -> list[ConfigIssue]:
-    """What a scenario asks of its robot that the robot hasn't: a baseline localizer its
-    sensors don't allow, a tracking wheel liftoff on a port with no rotation sensor (a trial
-    fails on either), an IMU bias step on a port with no IMU (it changes nothing)."""
-    from vexsim.algorithms.localization.baselines import baseline_localizers
-    from vexsim.bench.scenario import CONTROLLER_KINDS, NATIVE_KINDS
-
-    issues = []
-    names = [loc.name for loc in baseline_localizers(robot)]
-    localizers = data.get("localizers")
-    # a benchmark builds its localizers only for a controller that isn't robot code (pros,
-    # vexsim_motions: they localize themselves); none listed is the task's first built-in
-    task = data.get("task")
-    first = (
-        CONTROLLER_KINDS.get(task.get("type"), ("",))[0]
-        if isinstance(task, Mapping) and isinstance(task.get("type"), str)
-        else ""
-    )
-    controllers = data.get("controllers") if isinstance(data.get("controllers"), list) else []
-    kinds = [c.get("kind") or first if isinstance(c, Mapping) else first for c in controllers] or [
-        first
-    ]
-    if all(kind in NATIVE_KINDS for kind in kinds):
-        localizers = None
-    for i, ref in enumerate(localizers if isinstance(localizers, list) else []):
-        if isinstance(ref, str) and ref != "all" and ":" not in ref and ref not in names:
-            has = f"its baselines: {', '.join(names)}" if names else "it has none"
-            message = f"the robot has no {ref!r} localizer ({has})"
-            issues.append(ConfigIssue("error", f"localizers[{i}]", message))
-    ports = {kind: _ports(robot, kind) for kind in ("imu", "rotation")}
-    disturbances = data.get("disturbances")
-    for i, d in enumerate(disturbances if isinstance(disturbances, list) else []):
-        port = d.get("port") if isinstance(d, Mapping) else None
-        if (
-            not isinstance(port, int)
-            or isinstance(port, bool)
-            or not isinstance(d.get("type"), str)
-        ):
-            continue  # every IMU, or the scenario's own check says what's wrong
-        kind = {"tracking_wheel_liftoff": "rotation", "imu_bias_step": "imu"}.get(d["type"])
-        if kind is None or port in ports[kind]:
-            continue
-        has = ", ".join(str(p) for p in ports[kind]) or "none"
-        if kind == "rotation":
-            message = f"port {port} isn't one of the robot's rotation sensors ({has})"
-            issues.append(ConfigIssue("error", f"disturbances[{i}].port", message))
-        else:
-            message = f"the robot has no IMU on port {port}, so nothing changes (its IMUs: {has})"
-            issues.append(ConfigIssue("warning", f"disturbances[{i}].port", message))
-    return issues
 
 
 def _blind_gps(scenario: Scenario, files: _ScenarioFiles) -> list[ConfigIssue]:
@@ -441,34 +394,6 @@ def _blind_gps(scenario: Scenario, files: _ScenarioFiles) -> list[ConfigIssue]:
 
 def _ports(robot: RobotConfig, kind: str) -> list[int]:
     return sorted(s.port for s in robot.sensors if s.type == kind)
-
-
-_OVERRIDE_KEY = re.compile(r"^[a-z][a-z0-9_]*(\.[a-z0-9_]+)+$")  # as config.robot.OverrideKey
-
-
-def _unknown_params(data: Mapping) -> list[ConfigIssue]:
-    """``randomize.params`` keys that aren't numbers a robot's ``overrides`` can set: a trial
-    with one fails."""
-    from vexsim.physics.params import PARAM_GROUPS, choice_fields, scalar_fields
-
-    randomize = data.get("randomize")
-    params = randomize.get("params") if isinstance(randomize, Mapping) else None
-    issues = []
-    for key in params if isinstance(params, Mapping) else ():
-        if not isinstance(key, str) or not _OVERRIDE_KEY.match(key):
-            continue  # the scenario's own check says so
-        group, _, name = key.rpartition(".")
-        if group not in PARAM_GROUPS:
-            message = f"there's no {group!r} to vary (groups: {', '.join(PARAM_GROUPS)})"
-        elif name in choice_fields(group):
-            words = ", ".join(choice_fields(group)[name])
-            message = f"{key} is a word ({words}), not a number to vary"
-        elif name not in scalar_fields(group):
-            message = f"{group} has no {name!r} (it has {', '.join(scalar_fields(group))})"
-        else:
-            continue
-        issues.append(ConfigIssue("error", f"randomize.params.{key}", message))
-    return issues
 
 
 def scenario_choices(files: _ScenarioFiles) -> dict[str, Any]:

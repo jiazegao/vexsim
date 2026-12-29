@@ -1184,7 +1184,10 @@ section.console {
   top: 8px;
   right: 8px;
   display: flex;
+  flex-wrap: wrap; /* (a field beside a log is narrow) */
+  justify-content: flex-end;
   gap: 2px;
+  max-width: calc(100% - 16px);
   padding: 2px;
   border: 1px solid var(--border);
   border-radius: 8px;
@@ -1214,6 +1217,47 @@ button.ghost.on {
 .fieldview > .hint.bad {
   border-color: var(--critical);
   color: var(--bad-text);
+}
+
+/* the field in words (its In words button, V): over its foot, above a notice that's there */
+.fieldwords {
+  position: absolute;
+  z-index: 4;
+  left: 8px;
+  right: 8px;
+  bottom: 8px;
+  display: flex;
+  gap: 8px;
+  max-height: min(60%, 260px);
+  pointer-events: none;
+}
+
+.fieldwords.raised {
+  bottom: 44px;
+}
+
+.fieldwords.on {
+  padding: 6px 6px 6px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-1);
+  font-size: 13px;
+  line-height: 1.45;
+  pointer-events: auto;
+}
+
+.fieldwords [role="status"] {
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+}
+
+.fieldwords button {
+  align-self: flex-start;
+}
+
+.fieldwords p {
+  margin: 0 0 2px;
 }
 
 .swatch.force {
@@ -1337,7 +1381,8 @@ button.ghost.on {
   box-shadow: 0 12px 40px rgba(0, 0, 0, 0.25);
 }
 
-.dialog header {
+/* (not a header, which would be a second one of the page's to a screen reader) */
+.dialog-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1892,6 +1937,8 @@ button.pagetab,
 }
 
 .editor-path {
+  margin: 0;
+  font-size: inherit;
   font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;

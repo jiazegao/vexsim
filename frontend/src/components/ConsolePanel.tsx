@@ -8,6 +8,7 @@ import type { RunMotions, RunProblem } from "../protocol";
 import { useRoving } from "../roving";
 import { useScrollFocus } from "../scrollfocus";
 import type { Line, SessionStore } from "../session";
+import { useStoreTold } from "../useStore";
 import { FileLink } from "./FileLink";
 import { MotionsTable } from "./MotionsTable";
 
@@ -29,6 +30,7 @@ export function ConsolePanel(props: {
   motionsFile?: string | null; // its motions, to save as `vexsim run --motions` writes them
 }) {
   const { store, history, problem, root, editor } = props;
+  useStoreTold(store);
   const [tab, setTab] = useState<Tab>("console");
   const [peek, setPeek] = useState(false); // opened by a run that failed, for as long as it shows
   const lines: Line[] = history ? history.map((text) => ({ kind: "console", text })) : (store?.lines ?? []);
@@ -71,6 +73,7 @@ export function ConsolePanel(props: {
 
   return (
     <section className={`console${open ? "" : " folded"}`} aria-label="Output" data-testid="bottom-panel">
+      <h2 className="visually-hidden">Output</h2>
       {problem && (
         <div className="problem" role="alert" data-testid="problem">
           <strong>

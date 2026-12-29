@@ -53,9 +53,9 @@ export function ConvertDialog(props: { route: string; unsaved: readonly string[]
         }}
         data-testid="convert-dialog"
       >
-        <header>
+        <div className="dialog-head">
           <h2 id="convert-title">Convert {props.route.split("/").at(-1)} into a routine</h2>
-        </header>
+        </div>
         <p className="muted small">
           FBLib's routines are C++, in their project's auton file. This writes the route there as one, each step as FBLib's own call, and registers it with FBLib's selector under the route's name. Then it opens in the maker, with the route's robot, field and start in the run bar, to run as the route did.
         </p>

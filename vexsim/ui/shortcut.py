@@ -11,6 +11,11 @@ this Python has vexsim installed:
   shell's profile sets, VEXSIM_CXX say)
 
 ``vexsim shortcut --remove`` takes a folder's shortcuts away again.
+
+On Windows and macOS a shortcut's file name is what the menu shows: *vexsim (team)* for a folder
+``team``. While another folder of that name has it, the next one's says where it is too: *vexsim
+(team in 2027)*. Which folder a shortcut opens is read from the shortcut itself (``opens``), so
+one made before they said so is found, and removed, as well.
 """
 
 from __future__ import annotations
@@ -21,9 +26,10 @@ import plistlib
 import re
 import shlex
 import shutil
+import struct
 import subprocess
 import sys
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -60,6 +66,18 @@ class Shortcut:
     @property
     def name(self) -> str:
         return f"vexsim ({self.folder.name or self.folder})"  # a drive's root has no name
+
+    def names(self) -> Iterator[str]:
+        """What it can be called where the name before is another folder's: its own name, then
+        with the folder it's in, and the folder that's in, and so on."""
+        yield self.name
+        text = self.folder.name
+        for parent in self.folder.parents:
+            word = parent.name or re.sub(r"[\\/:]+", " ", parent.drive).strip()  # (a drive's: D)
+            if word:
+                text = f"{text} in {word}"
+                yield f"vexsim ({text})"
+        yield self.slug
 
     @property
     def slug(self) -> str:
@@ -103,13 +121,52 @@ def _windows_folder(csidl: int) -> Path:
     return Path(buffer.value)
 
 
+def _paths(place: Path, shortcut: Shortcut) -> list[Path]:
+    """The files (or apps) in ``place`` it can be, the first the one it is if it can."""
+    if sys.platform not in ("win32", "darwin"):
+        return [place / f"{shortcut.slug}.desktop"]  # (its own: the menu shows the name inside)
+    suffix = ".lnk" if sys.platform == "win32" else ".app"
+    return [place / f"{name}{suffix}" for name in shortcut.names()]
+
+
+def opens(path: Path) -> Path | None:
+    """The folder that a shortcut's file (Windows) or app (macOS) opens; None if it isn't one of
+    vexsim's, or doesn't read."""
+    try:
+        folder = lnk_folder(path.read_bytes()) if sys.platform == "win32" else app_folder(path)
+    except (OSError, ValueError):
+        return None
+    return Path(folder) if folder else None
+
+
+def find(place: Path, shortcut: Shortcut) -> Path | None:
+    """The folder's shortcut in ``place``, whichever of its names it has; None if it has none."""
+    for path in _paths(place, shortcut):
+        if not path.exists():
+            continue
+        if path.suffix == ".desktop":
+            return path
+        folder = opens(path)
+        if folder is not None and os.path.normcase(folder) == os.path.normcase(shortcut.folder):
+            return path
+    return None
+
+
 def path_in(place: Path, shortcut: Shortcut) -> Path:
-    """The shortcut's file (or app) in the folder ``place``."""
-    if sys.platform == "win32":
-        return place / f"{shortcut.name}.lnk"
-    if sys.platform == "darwin":
-        return place / f"{shortcut.name}.app"
-    return place / f"{shortcut.slug}.desktop"
+    """The shortcut's file (or app) in the folder ``place``: the one there is, or where it would
+    be made, under the first of its names that no other folder's has. (One whose folder is gone
+    has none: a folder that was moved gets its name back.)"""
+    found = find(place, shortcut)
+    if found is not None:
+        return found
+    paths = _paths(place, shortcut)
+    for path in paths:
+        if not path.exists():
+            return path
+        folder = opens(path)
+        if folder is not None and not folder.exists():
+            return path
+    return paths[-1]
 
 
 def make(
@@ -141,13 +198,13 @@ def remove(folder: Path, where: dict[str, Path] | None = None) -> dict[str, Path
     shortcut = Shortcut(Path(folder).resolve())
     removed = {}
     for label, place in (where or places()).items():
-        path = path_in(place, shortcut)
+        path = find(place, shortcut)
+        if path is None:
+            continue
         if path.is_dir():
             shutil.rmtree(path)
-        elif path.exists():
-            path.unlink()
         else:
-            continue
+            path.unlink()
         removed[label] = path
     return removed
 
@@ -177,6 +234,31 @@ def write_lnk(path: Path, shortcut: Shortcut, icon: Path) -> None:
         "VEXSIM_DESCRIPTION": f"Open {shortcut.folder} in vexsim",
     }
     powershell(_LNK, env)
+
+
+def lnk_folder(data: bytes) -> str | None:
+    """The folder a .lnk file (``data``) starts in, which is the one a shortcut of vexsim's opens
+    (``write_lnk``); None if it has none, or isn't one. Read here rather than by the shell, which
+    takes most of a second. ([MS-SHLLINK]: the header, the target twice over, then the strings:
+    each its length in characters, then its text.)"""
+    if data[:4] != b"L\0\0\0" or len(data) < 76:
+        return None
+    (flags,), at = struct.unpack_from("<I", data, 20), 76
+    try:
+        if flags & 0x1:  # the target, as the shell's item ids
+            at += 2 + struct.unpack_from("<H", data, at)[0]
+        if flags & 0x2:  # the target, as a path on a volume (its size counts itself)
+            at += struct.unpack_from("<I", data, at)[0]
+        for string in (0x4, 0x8, 0x10):  # the description, the relative path, the folder
+            if not flags & string:
+                continue
+            size = struct.unpack_from("<H", data, at)[0] * (2 if flags & 0x80 else 1)
+            text, at = data[at + 2 : at + 2 + size], at + 2 + size
+            if string == 0x10:
+                return text.decode("utf-16-le" if flags & 0x80 else "mbcs", "replace")
+    except struct.error:  # cut short
+        pass
+    return None
 
 
 def powershell(script: str, env: dict[str, str] | None = None) -> str:
@@ -264,11 +346,22 @@ def write_app(
         "CFBundleExecutable": "vexsim",
         "CFBundleIconFile": "vexsim.icns",
         "CFBundleIdentifier": f"local.vexsim.{shortcut.slug}",
-        "CFBundleName": shortcut.name,
-        "CFBundleDisplayName": shortcut.name,
+        "CFBundleName": path.stem,
+        "CFBundleDisplayName": path.stem,
         "CFBundlePackageType": "APPL",
         "CFBundleShortVersionString": __version__,
         "LSUIElement": True,  # the launcher has no Dock icon of its own: the window has one
     }
     with open(contents / "Info.plist", "wb") as file:
         plistlib.dump(info, file)
+
+
+def app_folder(path: Path) -> str | None:
+    """The folder an app that ``write_app`` made opens, from the command its launcher runs; None
+    for any other app."""
+    launcher = path / "Contents" / "MacOS" / "vexsim"
+    for line in launcher.read_text(encoding="utf-8").splitlines():
+        words = shlex.split(line) if line.startswith("exec ") else []
+        if words[2:5] == ["-m", "vexsim", "ui"] and len(words) > 5:
+            return words[5]
+    return None

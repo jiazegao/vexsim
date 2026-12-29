@@ -17,7 +17,7 @@ import type { MotorRules, RunForm } from "../runform";
 import { sameRun, specToForm } from "../runform";
 import { isLive, SessionStore } from "../session";
 import { useController } from "../useController";
-import { useStore } from "../useStore";
+import { useStoreOutline } from "../useStore";
 import { VideoExport } from "../video";
 import { BUSY, STARTABLE } from "./shared";
 
@@ -46,7 +46,8 @@ export function useRuns(deps: {
   const [opening, setOpening] = useState<string | null>(null); // the run (or log) being fetched
   const [closedRun, setClosedRun] = useState(false); // the ended live run was put away
   const [video, setVideo] = useState<VideoExport | null>(null);
-  useStore(store);
+  // (not for its frames: this is the whole page's state, and what shows them reads them itself)
+  useStoreOutline(store);
 
   const rootRef = useRef(root);
   rootRef.current = root;

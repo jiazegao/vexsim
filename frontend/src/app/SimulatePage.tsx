@@ -115,7 +115,10 @@ export function SimulatePage(props: {
       <LogBar log={props.log} starting={starting} onStatistics={props.onStatistics} />
       {props.firstRun}
       <div className={`stage${realLog ? " paired" : ""}${readoutOpen ? "" : " no-readout"}`}>
-        <div className={`fieldcol${realLog ? " paired" : ""}${recording || (realLog && logAlone) ? " timed" : ""}`}>
+        <div className={`fieldcol${realLog ? " paired" : ""}${recording || (realLog && logAlone) ? " timed" : ""}`} role="region" aria-labelledby="field-heading">
+          <h2 className="visually-hidden" id="field-heading">
+            The field
+          </h2>
           <div className={realLog ? "fieldpair" : "fieldsingle"}>
             {realLog && (
               <div className="fieldhalf">
