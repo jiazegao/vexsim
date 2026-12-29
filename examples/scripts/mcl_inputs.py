@@ -7,6 +7,7 @@ those. They describe one robot and its practice field. Nothing here is a default
 
 from __future__ import annotations
 
+import math
 import re
 import shutil
 import sys
@@ -24,6 +25,13 @@ PROGRAM = ROOT / "examples" / "pros_projects" / "1239e_six_bar_fblib"
 CAD_ROBOT = ROOT / "examples" / "robots" / "1239e_six_bar_cad_match.yaml"
 GAME_FIELD = ROOT / "examples" / "fields" / "v5rc_override.yaml"
 
+# Where the logs' code had the six distance sensors, in the order of a log's sensor lines: forward,
+# left (in) and where they point. The program itself has the first four elsewhere now.
+MOUNTS = (
+    (2.754921, 6.500079, 0.0), (-5.374094, -4.756890, math.pi),
+    (0.289449, 6.759719, 0.5 * math.pi), (0.289449, -6.759720, 1.5 * math.pi),
+    (-5.833577, 6.104867, 0.75 * math.pi), (-5.833577, -6.104868, 1.25 * math.pi),
+)  # fmt: skip
 # How near a distance sensor has to be to read an element of the field (in): where the readings
 # along a beam's axis fall to half of what they are close up. The logs' map expects them at any
 # range, and past these the sensors read nothing there, or with a confidence no code uses.
@@ -45,6 +53,10 @@ OCCLUDED = {2: 0.0, 21: 0.10, 3: 0.27, 5: 0.13, 4: 0.0, 11: 0.0}
 # What two sensors facing opposite walls read across the field, 143.7 in, over the map's 140.4.
 # A field that much wider would do as well: the logs can't tell (PLAN.md section 21, T10).
 SENSOR_GAIN = 0.0235
+# The robot's mass as worked out from the CAD's parts, and its wheels as sold: ROLLER_MU was fitted
+# at these. The CAD's file has the team's own figure for the mass, and the wheels as calibrated.
+MASS_KG = 6.2
+WHEEL_IN = 2.75
 # The omni wheels' sideways friction, the best single one for the logs' slides (mcl_motion.py). The
 # opening alone gives 0.45 to 0.6, the swings 0.25 to 0.35: docs/mcl-replay.md has why
 ROLLER_MU = 0.45
@@ -54,11 +66,12 @@ MAP_CLEAR_IN = 12.0
 
 
 def as_logged_robot(robot):
-    """The historical robot with the body and wheels of the CAD's file (6.2 kg, a V at the back that
-    a goal sits in, and six wheels, the middle ones level with the others: assumed), the rollers'
-    friction the logs' slides give, and its distance sensors' gain and unmapped readings as the
-    logs show them."""
+    """The historical robot with the body and wheels of the CAD's file (a V at the back that a goal
+    sits in, and six wheels, the middle ones level with the others: assumed) at MASS_KG and
+    WHEEL_IN, the rollers' friction the logs' slides give, and its distance sensors' gain and
+    unmapped readings as the logs show them."""
     cad = load_robot(CAD_ROBOT)
+    wheels = tuple(w.model_copy(update={"diameter_in": WHEEL_IN}) for w in cad.drivetrain.wheels)
 
     def corrected(sensor):
         if sensor.type != "distance":
@@ -71,8 +84,8 @@ def as_logged_robot(robot):
 
     return robot.model_copy(
         update={
-            "body": cad.body,
-            "drivetrain": cad.drivetrain,
+            "body": cad.body.model_copy(update={"mass_kg": MASS_KG}),
+            "drivetrain": cad.drivetrain.model_copy(update={"wheels": wheels}),
             "sensors": tuple(map(corrected, robot.sensors)),
             "overrides": {**robot.overrides, "wheel.omni.lateral_mu": ROLLER_MU},
         }
@@ -224,8 +237,9 @@ OPCONTROL = """void opcontrol() {
 
 def replay_program(folder: Path) -> Path:
     """A copy of the six-bar's program in ``folder`` that a log can be replayed through as its own
-    code ran: without the near cuts, which came after the last log, and with pins, bases and
-    disabled sensors as the log says (``replay_settings``). The program itself stays as it is."""
+    code ran: with the distance sensors where that had them (MOUNTS), without the near cuts, which
+    came after the last log, and with pins, bases and disabled sensors as the log says
+    (``replay_settings``). The program itself stays as it is."""
     project = folder / "1239e_six_bar_replay"
     shutil.copytree(PROGRAM, project, dirs_exist_ok=True)
     main = project / "src" / "main.cpp"
@@ -234,10 +248,12 @@ def replay_program(folder: Path) -> Path:
     text = text.replace("void opcontrol() {\n", OPCONTROL)
     main.write_text("#include <sstream>\n" + text, encoding="utf-8", newline="\n")
     configs = project / "include" / "custom" / "configs.hpp"
-    text, cuts = re.subn(
-        r"\.nearCuts = \{\{.*?\}\},\n", "", configs.read_text(encoding="utf-8"), flags=re.S
-    )
-    assert cuts == 1
+    text = configs.read_text(encoding="utf-8")
+    mounts = ", ".join(f"{{{x}f, {y}f, {angle}}}" for x, y, angle in MOUNTS)
+    mounts = ".sensorMounts = {{" + mounts + "}},\n"
+    for name, logged in (("sensorMounts", mounts), ("nearCuts", "")):
+        text, found = re.subn(rf"\.{name} = \{{\{{.*?\}}\}},\n", logged, text, flags=re.S)
+        assert found == 1, f"{configs} has {found} .{name} to replace, not one"
     configs.write_text(text, encoding="utf-8", newline="\n")
     return project
 

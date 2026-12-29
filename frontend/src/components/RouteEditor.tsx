@@ -9,7 +9,7 @@ import { saveFile } from "../host";
 import { isActive, useJob } from "../jobs";
 import type { ConvertedRoute, FblibApiInfo, NotRouteFunctionInfo, RenamedInSweep, RenamedRun, RouteCheck, RouteDriveInfo, RouteEdit, RouteFile, RouteFunctionInfo, RouteParamInfo, RouteRun, RoutesExport, RouteStepData, RunConfiguration, Sweep, TextSpan, WorkspaceInfo } from "../protocol";
 import type { Dragged, DrawnStep, LemPose, Library, Motion, Planned, Point, StepValue } from "../route";
-import { ahead, bearing, copiedSteps, copySteps, describe, dropEdit, enoughMs, infoOf, isOwn, LIBRARY_TITLE, motionInfo, newStep, optionDefault, plan, planAdvice, pointsOf, relativePath, settles, stepValue, tracker, withDrag } from "../route";
+import { ahead, bearing, copiedSteps, copySteps, describe, dropEdit, enoughMs, infoOf, isOwn, LIBRARY_TITLE, motionInfo, newStep, optionDefault, plan, planAdvice, pointsOf, posesOf, relativePath, settles, stepValue, tracker, withDrag, wrap360 } from "../route";
 import { callDropEdits, callTargets, drawnAs, drawnRoute, motionOf, motionsOf, motionTitle, newRoutineStep, pathAdvice, projectOfFile, routineDropEdit, routineKey, routineStepOptions, routineStepValue, splitKey, withCallDrag } from "../routine";
 import { GAVE_UP, lastWord, planText, runFileName, runJson, runRows, runSummary } from "../routerun";
 import type { Noise, RoutineNames } from "../runform";
@@ -78,6 +78,8 @@ export function RouteEditor(props: {
   onOpen: (path: string) => void; // a route made from this one (a mirrored copy)
   onConverted: (made: ConvertedRoute) => void; // the routine an FBLib route became
   unsavedRoutes: readonly string[]; // routes with changes not saved, in their tabs (an export reads the files)
+  autoSimulate: boolean; // each change is simulated by itself, in every route's tab
+  onAutoSimulate: (on: boolean) => void;
   request?: RouteRequest | null; // a fitted drive model to write in
 }) {
   const { path } = props;
@@ -112,6 +114,7 @@ export function RouteEditor(props: {
   const [seed, setSeed] = useState(0);
   const [noise, setNoise] = useState<"" | Noise>("");
   const [round, setRound] = useState(0);
+  const [asked, setAsked] = useState<string | null>(null); // the run the button asked for, where none starts by itself
   const [runOpen, setRunOpen] = useState(false); // its table, step by step
   const [run, setRun] = useState<{ key: string; result: RouteRun } | null>(null);
   const [exporting, setExporting] = useState(false);
@@ -277,6 +280,7 @@ export function RouteEditor(props: {
   // the simulated run: a moment after each change, the route as it is runs headless (a newer
   // change cancels it), and each step's end in it is drawn beside the plan. A new seed or noise
   // runs it at once, and so does "Simulate again" (after a change to the project's code, say).
+  // With "Simulate automatically" off, only the button runs it.
   const job = useJob((ended) => {
     const forKey = runFor.current;
     if (forKey === null) return;
@@ -285,9 +289,24 @@ export function RouteEditor(props: {
   });
   const runnable = current && !!result?.route && errors === 0 && props.active;
   const { start: startJob, cancel: cancelJob } = job;
-  const want = JSON.stringify([text, seed, noise, round, ...(isRoutine ? [routineName, runRobot, runField, runStart] : [])]); // the run that's wanted
+  const { autoSimulate } = props;
+  const wantOf = (nth: number) => JSON.stringify([text, seed, noise, nth, ...(isRoutine ? [routineName, runRobot, runField, runStart] : [])]);
+  const want = wantOf(round); // the run of the route as it is
+  const simulate = () => {
+    setRound(round + 1);
+    setAsked(wantOf(round + 1));
+  };
   const ranText = useRef<string | null>(null); // the text of the last run started
   useEffect(() => {
+    if (!autoSimulate && asked !== want) {
+      // nothing runs by itself: a run of the route as it was is of no more use
+      if (runFor.current !== want) {
+        cancelJob();
+        runFor.current = null;
+      }
+      setAsked(null); // (and an undo back to what was asked for doesn't ask again)
+      return;
+    }
     if (!runnable || run?.key === want || runFor.current === want) return;
     const timer = setTimeout(
       () => {
@@ -300,10 +319,10 @@ export function RouteEditor(props: {
           if (problem) setRunError({ key: want, message: problem.error });
         });
       },
-      ranText.current === text ? 0 : RUN_DELAY_MS,
+      asked === want || ranText.current === text ? 0 : RUN_DELAY_MS,
     );
     return () => clearTimeout(timer);
-  }, [runnable, want, text, seed, noise, run, filePath, startJob, cancelJob, isRoutine, routineName, runRobot, runField, runStart]);
+  }, [autoSimulate, asked, runnable, want, text, seed, noise, run, filePath, startJob, cancelJob, isRoutine, routineName, runRobot, runField, runStart]);
   useEffect(() => cancelJob, [cancelJob]); // the tab closed: its run is of no more use
   const simulated = run?.key === want ? run.result : null;
   const running = isActive(job.job?.state) && runFor.current === want;
@@ -453,6 +472,7 @@ export function RouteEditor(props: {
       const value = newRoutineStep(kind, beforeAdded(after), fblib, fn, undefined, track);
       const title = kind === "call" && fn ? `${fn.name}()` : (motionOf(fblib, kind) ? motionTitle(kind) : kind).toLowerCase();
       if (value) insert(value, after, (n) => `Added step ${n}: ${title}.`).catch(() => {});
+      else setNotice({ bad: true, text: `This page can't make a ${title} step: write it in the C++ view.` });
       return;
     }
     const step = newStep(kind, beforeAdded(after), fn, undefined, drive, track, library);
@@ -830,9 +850,14 @@ export function RouteEditor(props: {
           </button>
         </div>
       )}
-      {notice && (
+      {notice ? (
         <div className={`editor-notice small${notice.bad ? " bad" : ""}`} role="status" ref={noticeRef} tabIndex={-1} data-testid="route-notice">
           {notice.text}
+        </div>
+      ) : (
+        // (its place is kept: the field below would jump under the pointer as it comes and goes)
+        <div className="editor-notice small none" aria-hidden="true">
+          &nbsp;
         </div>
       )}
       {renames && oldNamed.count > 0 && (
@@ -1022,8 +1047,16 @@ export function RouteEditor(props: {
                       ? convertible
                         ? "It runs once it's converted into a routine."
                         : "It runs once its errors are fixed."
-                      : "It runs a moment after each change."}
+                      : autoSimulate
+                        ? "It runs a moment after each change."
+                        : run
+                          ? "Changed since it was simulated."
+                          : "Not simulated yet."}
             </p>
+            <label className="small" title="Simulate a route by itself, a moment after each change. Off, it's simulated only when you press Simulate, and editing is lighter on the computer. For every route, and remembered">
+              <input type="checkbox" checked={autoSimulate} onChange={(e) => props.onAutoSimulate(e.target.checked)} data-testid="auto-simulate" />
+              Simulate automatically
+            </label>
             <label className="small" title="The seed of the simulated run's random numbers (its sensor noise): another seed, another run">
               Seed
               <NumberBox value={seed} label="Seed of the simulated run" placeholder="0" whole onCommit={(v) => setSeed(v === null || v < 0 ? 0 : v)} testid="route-seed" />
@@ -1042,12 +1075,12 @@ export function RouteEditor(props: {
             <button
               type="button"
               className="small"
-              onClick={() => setRound((n) => n + 1)}
+              onClick={simulate}
               disabled={!runnable || running}
-              title="Simulate it again as it is: after a change to the project's code, say (what changed is built again first)"
+              title={simulated || autoSimulate ? "Simulate it again as it is: after a change to the project's code, say (what changed is built again first)" : "Simulate the route as it is"}
               data-testid="simulate-again"
             >
-              Simulate again
+              {simulated || autoSimulate ? "Simulate again" : "Simulate"}
             </button>
           </div>
         </div>
@@ -1942,6 +1975,25 @@ function RoutineStepForm(props: {
                   {/* each number on its own, so one changed just after the other doesn't put the other back */}
                   <NumberBox value={step.target[2 * p]} label={`Point ${p + 1} x (in)`} onCommit={(v) => v !== null && props.onSet(`${step.kind}[${p}][0]`, v)} />
                   <NumberBox value={step.target[2 * p + 1]} label={`Point ${p + 1} y (in)`} onCommit={(v) => v !== null && props.onSet(`${step.kind}[${p}][1]`, v)} />
+                </span>
+              ))}
+        </Row>
+      )}
+      {motion && motion.shape === "poses" && (
+        <Row label="Poses" unit="in, in, rad">
+          {"target" in code
+            ? targetBox(step.kind, "Poses", "target")
+            : posesOf(step).map((pose, p) => (
+                <span key={p} className="design-pair">
+                  {pose.map((value, k) => (
+                    <NumberBox
+                      key={k}
+                      value={value}
+                      label={k < 2 ? `Pose ${p + 1} ${"xy"[k]} (in)` : `Pose ${p + 1} θ: the way it drives there, in radians counter-clockwise from +x (here ${Math.round(wrap360(90 - (value * 180) / Math.PI))}° as a heading)`}
+                      onCommit={(v) => v !== null && props.onSet(`${step.kind}[${p}][${k}]`, v)}
+                      testid={`step-pose-${p}-${["x", "y", "theta"][k]}`}
+                    />
+                  ))}
                 </span>
               ))}
         </Row>

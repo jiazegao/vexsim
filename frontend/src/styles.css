@@ -1933,6 +1933,11 @@ button.pagetab,
   color: var(--text-primary);
 }
 
+/* the maker's, with nothing to say */
+.editor-notice.none {
+  visibility: hidden;
+}
+
 .editor-split {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
@@ -3379,7 +3384,14 @@ ol.steps {
 
 .route-editor .editor-split {
   grid-template-columns: minmax(340px, 440px) minmax(0, 1fr);
-  grid-template-rows: minmax(0, 1fr);
+  /* as tall as the field with its tools and its bar need, however many rows those take: the table
+     under them would cover the bar's last one */
+  grid-template-rows: minmax(min-content, 1fr);
+  flex-basis: auto;
+}
+
+.route-editor .editor-text {
+  contain: size; /* it scrolls, as the steps do: the field beside it sets the height */
 }
 
 .route-steps {
@@ -3584,7 +3596,9 @@ ol.steps {
   color: var(--text-secondary);
 }
 
-/* the simulated run's line, with its seed, its noise and "Simulate again" */
+/* the simulated run's line, with whether it runs by itself, its seed, its noise and "Simulate
+   again". Unless there's room for all of it beside them, the line has a row of its own: it gets
+   longer and shorter with each run, and the field above would change size with it. */
 .route-sim-bar {
   display: flex;
   flex-wrap: wrap;
@@ -3593,7 +3607,7 @@ ol.steps {
 }
 
 .route-sim-bar .route-sim {
-  flex: 1 1 240px;
+  flex: 1 1 640px;
 }
 
 .route-sim-bar label {

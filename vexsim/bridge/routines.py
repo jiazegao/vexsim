@@ -27,6 +27,7 @@ import math
 import re
 from collections.abc import Iterator
 from dataclasses import dataclass, field, replace
+from functools import lru_cache
 from pathlib import Path
 
 AUTON_HEADER = "include/custom/auton.hpp"
@@ -161,13 +162,20 @@ _TYPES = {
 def _tokens(text: str) -> list[_Token]:
     """C++ tokens, without comments and preprocessor lines (rough, but enough for
     declarations)."""
-    return [t for t in scan(text) if t.kind not in ("comment", "pp")]
+    return [t for t in _scanned(text) if t.kind not in ("comment", "pp")]
 
 
 def scan(text: str) -> list[_Token]:
     """C++ tokens with where each is in the text, comments and preprocessor lines among them
     (kinds ``comment`` and ``pp``): ``_tokens``' without leaving anything out, for code that
     edits the text in place."""
+    return list(_scanned(text))
+
+
+@lru_cache(maxsize=8)
+def _scanned(text: str) -> tuple[_Token, ...]:
+    # (a file is read for its routines, its functions and its statements one after another: the
+    # last few texts are kept, not more, since each edit makes a new one)
     tokens: list[_Token] = []
     i, n, line, line_start = 0, len(text), 1, True
     while i < n:
@@ -235,7 +243,7 @@ def scan(text: str) -> list[_Token]:
             width = 2 if text.startswith("::", i) else 1
             tokens.append(_Token("punct", text[i : i + width], line, i, i + width))
             i += width
-    return tokens
+    return tuple(tokens)
 
 
 @dataclass

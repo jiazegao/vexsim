@@ -8,6 +8,7 @@ import {
   callTargets,
   drawnRoute,
   drawnStep,
+  motionsOf,
   motionTitle,
   newRoutineStep,
   pathAdvice,
@@ -110,13 +111,22 @@ describe("an FBLib routine's editor", () => {
     expect(path.timeout).toBeGreaterThanOrEqual(1500);
     expect(newRoutineStep("wait", at, API)).toEqual({ wait: 250 });
     expect(newRoutineStep("wait_until_done", at, API)).toBe("wait_until_done");
-    expect(newRoutineStep("moveRAMSETE", at, API)).toBeNull(); // (drawn from FBLib's plan alone)
+    // moveRAMSETE's poses: a line ahead, each with the way it drives there (radians from +x)
+    expect(newRoutineStep("moveRAMSETE", at, API)).toEqual({ moveRAMSETE: [[0, 0, 1.5708], [0, 24, 1.5708]], timeout: 2900 });
+    expect(newRoutineStep("moveRAMSETE", [57, 6.75, 270], API)).toMatchObject({ moveRAMSETE: [[57, 6.8, 3.1416], [33, 6.8, 3.1416]] });
+  });
+
+  it("can make a step of every motion it offers", () => {
+    const offered = routineStepOptions(NEWER, []).map((o) => o.kind);
+    expect(offered).toEqual(expect.arrayContaining(motionsOf(NEWER).map((m) => m.name)));
+    for (const kind of offered) expect(newRoutineStep(kind, [0, 0, 0], NEWER), kind).not.toBeNull();
+    expect(newRoutineStep("runMotion", [0, 0, 0], NEWER)).toBeNull(); // (only code can call it: not offered)
   });
 
   it("draws each step as the FBLib motion of its shape; code, and a target that's code, only a run places", () => {
     expect(drawnStep(step("moveToPoint", [24, 0], { options: { forwards: false, maxSpeed: 60 } }), API)).toMatchObject({ kind: "move_to_point", options: { forwards: false } });
     expect(drawnStep(step("turnToPoint", [24, 24], { options: { offset: 180, direction: "CW" } }), API).options).toEqual({ offset: 180, direction: "cw" });
-    expect(drawnStep(step("moveRAMSETE", [1, 2, 0]), API).kind).toBe("invalid");
+    expect(drawnStep(step("moveRAMSETE", [], { code: { target: "path" } }), API).kind).toBe("invalid");
     expect(drawnStep(step("moveToPoint", [], { code: { "target[0]": "BACK_X" } }), API).kind).toBe("invalid");
     expect(drawnStep(step("code", [], { text: "if (x) {}" }), API).kind).toBe("invalid");
     const route: RouteData = { name: "Left", library: "fblib", start: [0, 0, 90], robot: null, field: null, functions: [], steps: [step("moveToPoint", [24, 0]), step("turnToHeading", [180])] };
@@ -125,6 +135,18 @@ describe("an FBLib routine's editor", () => {
       [24, 0, 90],
       [24, 0, 180],
     ]);
+  });
+
+  it("draws moveRAMSETE along its poses, ending at the last, facing the way it drives there", () => {
+    const poses = [0, 0, 0, 24, 0, 0, 24, 24, Math.PI / 2];
+    const ends = (options: RouteStepData["options"]) => {
+      const route: RouteData = { name: "Left", library: "fblib", start: [-2, 0, 90], robot: null, field: null, functions: [], steps: [step("moveRAMSETE", poses, { options })] };
+      return plan(drawnRoute(route, API), [], 12)[0];
+    };
+    expect(ends({}).path).toEqual([[-2, 0], [0, 0], [24, 0], [24, 24]]);
+    expect(ends({}).pose.map((v) => Math.round(v))).toEqual([24, 24, 0]);
+    expect(ends({ forwards: false }).pose.map((v) => Math.round(v))).toEqual([24, 24, 180]); // its back leads
+    expect(ends({}).known).toBe(true);
   });
 
   it("offers what FBLib gained, and an FBLib without it doesn't have it offered", () => {

@@ -1,12 +1,13 @@
 # The V5RC Override (2026-27) field with its pins, cups and wall stacks taken off: for calibrating
 # a robot on (vexsim calibration program). The real field has to match: take every pin and cup off
 # it, those on the goals and along the walls too, and leave the goals, loaders and toggles.
+# Written by examples/scripts/make_override_field.py: change that and run it, not this file.
 #
-# On the field as a match starts (override_2026-27.yaml) the pieces are obstacles to the plan, and
-# it finds no room for the push, the arc or the distance sweeps.
+# On the field as a match starts (override_2026-27.yaml) the pieces are obstacles to the plan. For
+# 1239E's six-bar it finds no spot there for the push or the distance sweeps, and one for the
+# straight and the arc only at 55% of their speed. Here every test fits, at full speed.
 #
-# Everything here is as in override_2026-27.yaml, whose notes say where its numbers come from: if
-# that file changes, change this one.
+# Everything here is as in override_2026-27.yaml, whose notes say where its numbers come from.
 version: 1
 name: Override 2026-27 without pins and cups
 size_in: [140.4, 140.4]

@@ -1,8 +1,10 @@
 """The V5RC Override (2026-27) field as the game's drawings and its field CAD have it:
-examples/fields/v5rc_override.yaml, the head-to-head starting setup, and
-v5rc_override_skills.yaml, the same with no pins in the goals, as a Skills run starts.
+examples/fields/v5rc_override.yaml, the head-to-head starting setup; v5rc_override_skills.yaml,
+the same with no pins in the goals, as a Skills run starts; override_2026-27.yaml, head to head
+with the toggles and the tape; and override_2026-27_no_pieces.yaml, that one with its pins, cups
+and wall stacks off, to calibrate a robot on.
 
-    python examples/scripts/make_override_field.py           writes both
+    python examples/scripts/make_override_field.py           writes them
     python examples/scripts/make_override_field.py --check   says whether they're as it writes them
 
 Its numbers are the research's, docs/research/v5rc_override_field.md, each beside the section
@@ -28,6 +30,7 @@ from pathlib import Path
 FIELDS = Path(__file__).resolve().parents[1] / "fields"
 HEAD_TO_HEAD = FIELDS / "v5rc_override.yaml"
 COMPETITION = FIELDS / "override_2026-27.yaml"
+NO_PIECES = FIELDS / "override_2026-27_no_pieces.yaml"
 SKILLS = FIELDS / "v5rc_override_skills.yaml"
 
 TOLERANCE = 0.15  # in: a band's outline from the real one, at any height in it, at most
@@ -492,6 +495,23 @@ elements:
 """
 
 
+NO_PIECES_HEADER = """\
+# The V5RC Override (2026-27) field with its pins, cups and wall stacks taken off: for calibrating
+# a robot on (vexsim calibration program). The real field has to match: take every pin and cup off
+# it, those on the goals and along the walls too, and leave the goals, loaders and toggles.
+# Written by examples/scripts/make_override_field.py: change that and run it, not this file.
+#
+# On the field as a match starts (override_2026-27.yaml) the pieces are obstacles to the plan. For
+# 1239E's six-bar it finds no spot there for the push or the distance sweeps, and one for the
+# straight and the arc only at 55% of their speed. Here every test fits, at full speed.
+#
+# Everything here is as in override_2026-27.yaml, whose notes say where its numbers come from.
+version: 1
+name: Override 2026-27 without pins and cups
+size_in: [{size}, {size}]
+"""
+
+
 def field_text(skills: bool) -> str:
     pins = (
         "# - No pin stands in a goal: a Skills run starts with none there."
@@ -534,12 +554,25 @@ def competition_text() -> str:
     text = text.replace(
         "name: V5RC Override (2026-27)", "name: Override 2026-27 with tape and toggles"
     )
-    text += (
+    return text + competition_elements()
+
+
+def no_pieces_text() -> str:
+    """The competition field without its pins, cups and wall stacks, for a calibration session."""
+    return NO_PIECES_HEADER.format(size=number(SIZE)) + competition_elements(pieces=False)
+
+
+def competition_elements(pieces: bool = True) -> str:
+    """The competition field from its placement tolerance down, with or without its pieces."""
+    text = (
         "# GPS strip follows Skills mode unless gps_strip is set explicitly.\n"
         "placement_tolerance_in: 1.0\n"
         "elements:\n"
     )
     for comment, parts in elements(False):
+        # The goals and loaders are solid; the pieces, which the robot drives through, aren't.
+        if not pieces and not any(part.get("solid", True) for part in parts):
+            continue
         text += f"  # {comment}\n"
         text += "".join(line(part) + "\n" for part in parts)
 
@@ -613,6 +646,7 @@ def fields() -> dict[Path, str]:
         HEAD_TO_HEAD: field_text(False),
         SKILLS: field_text(True),
         COMPETITION: competition_text(),
+        NO_PIECES: no_pieces_text(),
     }
 
 

@@ -89,11 +89,14 @@ The historical files and today's program differ from the robot, field and code t
 | Match loaders, on 11/29 only | read | unread | of the readings straight at one that fit it or the wall behind, three in four are the wall's (three in five on the logs it was checked on); on 11/30 most are the loader's |
 | Readings of nothing on any map (`occlusion`), front, back, left, right, back left, back right | 0.12, 0.06, 0.40, 0.05, 0.12, 0.15 | 0, 0.10, 0.27, 0.13, 0, 0 | each sensor's short readings, once the field is right |
 | Sensors' scale and offset | a fit each | 1.0235 and none | opposite sensors read 143.7 in across a 140.4 in map. A field that much wider would do as well |
-| Body and wheels | six wheels, 9 kg, a rectangle | the CAD robot's: 6.2 kg, a V at the back, and six wheels, the middle ones level with the others (assumed) | [below](#how-far-the-robot-slides) |
+| Body and wheels | six wheels, 9 kg, a rectangle | the CAD robot's: 6.2 kg, a V at the back, and six 2.75 in wheels, the middle ones level with the others (assumed) | [below](#how-far-the-robot-slides) |
 | Rollers' sideways friction | 0.5 | 0.45 | [below](#how-far-the-robot-slides) |
 
-The program is a copy of the six-bar's with three changes, which `mcl_inputs.py` makes and builds. The original has none of them.
+The 6.2 kg were worked out from the CAD's parts. By the team's later figure the robot's mass is 7.82 kg, but fitting the rollers' friction again at that needs the logs, so the replays keep 6.2 kg, and the wheels as sold (2.72 in by a later calibration).
 
+The program is a copy of the six-bar's with four changes, which `mcl_inputs.py` makes and builds. The original has none of them.
+
+- Its distance sensors are where the code that wrote the logs had them, as the historical robot's are. The team has corrected four of the six in its program since.
 - It has no near cuts. They came after the last log.
 - Pins, cups and bases leave its map and the field, or join them, when the log's masks say.
 - A sensor that the log's code had disabled is disabled.

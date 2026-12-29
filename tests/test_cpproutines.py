@@ -1037,3 +1037,79 @@ def test_the_app_lists_an_fblib_projects_routines(project, monkeypatch, tmp_path
     assert data["found"] and data["header"] == AUTON_FILE
     assert [r["name"] for r in data["routines"]] == ["robot::leftSide", "robot::spare"]
     assert data["routines"][0]["start"] == [57.0, 6.75, 0.0]
+
+
+# --- moveRAMSETE's list of poses, and what's read again ----------------------------------------
+
+
+def with_ramsete(project: Path) -> None:
+    """The stand-in with FBLib's moveRAMSETE, which follows a list of poses (x, y and theta)."""
+    header = project / "include" / "FBLib" / "Chassis.hpp"
+    write(header, CHASSIS.replace(
+        "    MotionResult lastResult() const;\n",
+        "    MotionResult moveRAMSETE(const std::vector<Pose>& path, float timeout = 0,\n"
+        "                             const RAMSETEParams& params = {}, bool async = false);\n"
+        "    MotionResult lastResult() const;\n",
+    ))  # fmt: skip
+
+
+def test_a_list_of_poses_is_added_and_each_of_its_numbers_set(project):
+    with_ramsete(project)
+    line = {"moveRAMSETE": [[57, 6.8, 1.5708], [57, 30.8, 1.5708]], "timeout": 2900}
+    text = edit(project, [Change("insert", "steps[0]", line)])
+    poses = "chassis.moveRAMSETE({{57.0f, 6.8f, 1.5708f}, {57.0f, 30.8f, 1.5708f}}, 2900);"
+    assert poses in text
+    step = read_routine(project, "Left side", text, file=AUTON_FILE).route.steps[0]
+    assert step.target == (57, 6.8, 1.5708, 57, 30.8, 1.5708)
+    assert label(step) == "moveRAMSETE 2 poses, to (57, 30.8) timeout 2900"
+    turned = edit(project, [Change("set", "steps[0].moveRAMSETE[1][2]", 0.5)], text=text)
+    assert only_changed(text, turned) == "0.5"
+    # a pose without its theta has the 0 that FBLib's Pose gives it, so the others stay in step
+    short = text.replace("{57.0f, 6.8f, 1.5708f}", "{57.0f, 6.8f}")
+    step = read_routine(project, "Left side", short, file=AUTON_FILE).route.steps[0]
+    assert step.target == (57, 6.8, 0, 57, 30.8, 1.5708)
+    set_ = edit(project, [Change("set", "steps[0].moveRAMSETE[0][2]", 1.5708)], text=short)
+    assert set_ == text
+
+
+def test_a_routine_is_read_again_only_where_a_file_changed(project, monkeypatch):
+    """The maker reads a routine after every edit of it: the project's other files are read
+    once, and again as soon as one changes, comes or goes."""
+    text = saved(project)
+    read_routine(project, "Left side", text, file=AUTON_FILE)
+    asked = []
+    read_text = Path.read_text
+
+    def noted(path: Path, *args, **kwargs) -> str:
+        asked.append(path)
+        return read_text(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", noted)
+    assert edit(project, [Change("remove", "steps[0]")]) != text
+    assert asked == []
+
+    def named(text: str) -> set[str]:
+        return {f.name for f in read_routine(project, "Left side", text, file=AUTON_FILE).functions}
+
+    # a header with another function; then one that isn't there yet, once it is; then gone again
+    mechanisms = project / "include" / "robot" / "mechanisms.hpp"
+    write(mechanisms, MECHANISMS.replace("void hold(int ms);", "void hold(int ms);\nvoid spin();"))
+    assert "robot::spin" in named(text)
+    config = '#include "robot/config.hpp"\n'
+    more = text.replace(config, config + '#include "robot/extra.hpp"\n')
+    assert more != text and "robot::later" not in named(more)
+    extra = project / "include" / "robot" / "extra.hpp"
+    write(extra, "namespace robot { void later(int ms); }\n")
+    assert "robot::later" in named(more)
+    extra.unlink()
+    assert "robot::later" not in named(more)
+
+    # the chassis by another name, and a routine in a new file
+    write(project / "include" / "robot" / "config.hpp", CONFIG.replace(" chassis;", " drive;"))
+    write(project / "src" / "robot" / "more.cpp", 'void extra() {}\nFBLIB_AUTON("Extra", extra);\n')
+    drive = text.replace("chassis.", "drive.")
+    read = read_routine(project, "Left side", drive, file=AUTON_FILE)
+    assert read.chassis == "drive" and read.route.steps[0].kind == "moveToPoint"
+    assert find_fblib_routines(project).named("Extra").file == "src/robot/more.cpp"
+    (project / "src" / "robot" / "more.cpp").unlink()
+    assert find_fblib_routines(project).named("Extra") is None

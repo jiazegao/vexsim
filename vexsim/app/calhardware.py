@@ -313,7 +313,7 @@ def tape_logs(session: Session) -> list[Run]:
     from vexsim.calibration.log import RobotLog
 
     found = []
-    for run in sorted(session.runs, key=lambda r: (r.started_ms, r.file)):
+    for run in session.in_order():
         if run.test == "tape" and run.use and run.ended == "finished":
             try:
                 RobotLog.read(session.runs_dir / run.file)

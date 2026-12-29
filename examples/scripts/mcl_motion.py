@@ -30,11 +30,11 @@ from vexsim.units import in_to_m, m_to_in
 
 if __package__:
     from .mcl_field_logs import GROUPS
-    from .mcl_inputs import as_logged_robot, generation, solid_bases
+    from .mcl_inputs import MOUNTS, as_logged_robot, generation, solid_bases
     from .paired_mcl import source
 else:
     from mcl_field_logs import GROUPS
-    from mcl_inputs import as_logged_robot, generation, solid_bases
+    from mcl_inputs import MOUNTS, as_logged_robot, generation, solid_bases
     from paired_mcl import source
 
 # --- where the robot was ----------------------------------------------------------------------
@@ -42,11 +42,6 @@ else:
 STEP_IN, REACH_IN = 0.75, 15.0  # the grid of corrections to dead reckoning
 SHIFTS_IN = np.array([0, 0.2, -0.2, 0.45, -0.45, 0.9, -0.9, 1.6, -1.6, 2.6, -2.6])
 SENSOR_LAG_S = 0.022
-MOUNTS = (  # the log's sensor lines: forward, left (in) and where they point
-    (2.754921, 6.500079, 0.0), (-5.374094, -4.756890, math.pi),
-    (0.289449, 6.759719, 0.5 * math.pi), (0.289449, -6.759720, 1.5 * math.pi),
-    (-5.833577, 6.104867, 0.75 * math.pi), (-5.833577, -6.104868, 1.25 * math.pi),
-)  # fmt: skip
 # What the logs leave open: the field as the map has it, as wide as opposite sensors read it, or
 # the sensors reading long by as much, and the wheel with them
 WORLDS = {"map": {}, "wide": {"half": 71.85}, "long": {"gain": 1.03, "wheel": 0.97}}

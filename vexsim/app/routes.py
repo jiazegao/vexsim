@@ -926,10 +926,10 @@ def route_drive(route: Route, robot) -> Any:
 
 
 def _check_configs(checked: CheckedRoute, path: Path, error) -> None:
-    from vexsim.config.loader import validate_field, validate_robot
+    from vexsim.config.loader import validated_file
 
     route = checked.route
-    for key, validate in (("robot", validate_robot), ("field", validate_field)):
+    for key in ("robot", "field"):
         written = getattr(route, key)
         if written is None:
             continue
@@ -937,7 +937,7 @@ def _check_configs(checked: CheckedRoute, path: Path, error) -> None:
         if not target.is_file():
             error(key, f"there's no {written} (the path is relative to this route's file)")
             continue
-        report = validate(target)
+        report = validated_file(key, target)
         if not report.ok or report.config is None:
             first = report.errors[0] if report.errors else None
             why = f": {first}" if first else ""
@@ -1173,6 +1173,9 @@ def label(step: Step) -> str:
         words = [f"{step.kind} {_text(step.target[0])} in"]
     elif shape == "path" and all(is_number(v) for v in step.target):
         words = [step.kind, " ".join(f"({_text(x)}, {_text(y)})" for x, y in step.points)]
+    elif shape == "poses" and len(step.target) >= 3:  # (it can be a long list)
+        x, y = step.target[-3:-1]
+        words = [f"{step.kind} {len(step.target) // 3} poses, to ({_text(x)}, {_text(y)})"]
     elif shape in ("path", "poses"):
         words = [step.kind, ", ".join(_text(v) for v in step.target)]
     else:

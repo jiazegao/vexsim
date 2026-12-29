@@ -77,7 +77,7 @@ overrides:
   wheel.omni.longitudinal_mu: 0.7527
   ...
 ```
-(That log came from the simulator itself with known parameters: 0.75, 0.28, 0.14 and 0.15 Ω.) Paste the `overrides:` block into your robot YAML; `--out` also saves it as `overrides.yaml`, with the plot (`calibration.png`) and the fitted replay (`simulated.csv`). A fit takes about half a minute; `--workers` sets how many replays run in parallel.
+(That log came from the simulator itself with known parameters: 0.75, 0.28, 0.14 and 0.15 Ω.) A log whose motors the brain counted by another cartridge than the config's is refused, as a routine from before December 26, 2026 logs a robot with blue or red motors: write the routine again, and drive it again. Paste the `overrides:` block into your robot YAML; `--out` also saves it as `overrides.yaml`, with the plot (`calibration.png`) and the fitted replay (`simulated.csv`). A fit takes about half a minute; `--workers` sets how many replays run in parallel.
 
 **What it fits.** By default, the wheel parameters for every wheel type on the robot:
 
@@ -218,7 +218,7 @@ Each spot is given as distances from two walls, to the half inch (the plan's pos
 
 It writes only into an empty folder, a new PROS project (whose `main.cpp` is PROS's template) or its own; a project with code of its own is refused, and `--force` writes over a `main.cpp` that isn't the program's (in the app, *Write over its src/main.cpp*, offered when that file is all that's in the way, and asked once more). It uses only the PROS 4 C API and the logger, so it builds with PROS and runs unchanged in vexsim.
 
-As it starts, and again before each test, it tells the brain each drive motor's cartridge, from the robot config. Until it's told, a brain takes a motor for a green one: a blue one's speed and travel read a third of what they are, and a speed asked of it comes out three times as fast. The program didn't do that until December 26, 2026, and the logs of one from before can't be fitted: the fit stops at them ([Fitting](#fitting)).
+As it starts, and again before each test, it tells the brain each drive motor's cartridge, from the robot config. Until it's told, a brain takes a motor for a green one: a blue one's speed and travel read a third of what they are, and a speed asked of it comes out three times as fast. The program didn't do that until December 26, 2026, and the logs of one from before can't be fitted: the fit stops, and names them ([Fitting](#fitting)).
 
 The brain's screen shows the robot, the battery, the hottest drive motor, whether there's a card and how many logs are saved, then the tests in order with how many runs each has done; the controller shows the same in short. UP and DOWN choose, A starts. Each test says what to do on both screens.
 
@@ -305,7 +305,7 @@ vexsim calibrate ROBOT.yaml SESSION --field FIELD.yaml --apply
 ```
 
 ### Collecting
-`collect` copies the program's logs that the session doesn't have yet into `SESSION/runs/` (the same log twice is copied once; two different logs with one name are both kept, the second as `vexsim_0007_spin.2.csv`), and lists each run in `SESSION/session.yaml`: its file, test, run, when it started, how it ended, its quality, whether the fit uses it (`use`), and its warnings. Where the logs come from:
+`collect` copies the program's logs that the session doesn't have yet into `SESSION/runs/` (the same log twice is copied once; two different logs with one name are both kept, the second as `vexsim_0007_spin.2.csv`), and lists each run in `SESSION/session.yaml`: its file, test, run, when it started, how it ended, its quality, whether the fit uses it (`use`), its warnings, and when it was collected. They're in the order they were made in, which the numbers in their names tell: the brain's clock begins again each time the program does. (A card emptied since, whose numbers may begin again, is collected later.) Where the fit takes the last of a test's runs, it's the last by that order. Where the logs come from:
 - `--from-card` finds the brain's card in this computer: the drive (`D:` to `Z:`) on Windows, under `/Volumes` on macOS, `/media` or `/run/media` on Linux, with `vexsim_NNNN_*.csv` logs at its root; with several, the one written last.
 - `--from FOLDER` takes them from a folder (a copy of the card).
 - `--usb` runs `pros terminal` (`$VEXSIM_PROS terminal` where `VEXSIM_PROS` names the PROS CLI; `--command` for another command) and saves each log the program prints with no card in the brain, between `#vexsim-log begin` and `#vexsim-log end`, as it arrives, until Ctrl+C. If it can't run the PROS CLI, it says how to name it (`VEXSIM_PROS`, or `--command`). The app's *Over USB…* takes the PROS CLI from *PROS CLI*, under *Toolchain* on the *Build* page.
@@ -318,7 +318,8 @@ Each run is checked: it must be the calibration program's (`program: vexsim cali
 | Step | From | Sets |
 |---|---|---|
 | Device check | the last device check | nothing: if it failed, the fit stops and lists what to fix |
-| Cartridges | the push | nothing: if a drive motor counted several times more or fewer turns than its wheels rolled, the brain counted by another cartridge than the config's, and the fit stops and says so |
+| Cartridges | the logs the fit goes by: each 11 W motor's speed against what its voltage and current give | nothing: where a motor read a third, or twice, of its speed, the brain counted by another cartridge than the config's, and the fit stops. With an old program's logs and a new one's in one session, it names the old ones, to leave out |
+| Gear ratio | the push: each motor's turns against the lane's length | nothing: where they're far off though the brain counted right, the fit stops and says what to check in the config: the gear ratio and wheel size, or the cartridges. With the ratio put right, the same logs can be fitted |
 | Free spin | the free spin, replayed with the robot lifted | `motor.voltage_cap` (whether voltage commands are held to rated speed), `motor.natural_free_rpm`, `free_current_a`, `coulomb_fraction`, `velocity_kp`; `sensor.motor.velocity_noise` |
 | IMU | the 10 turns each way; the still log | the IMU's `scale_error` and resolved directional gains, `sensor.imu.heading_noise_deg`, `rate_noise_deg_s`, `bias_walk_deg_s` |
 | Push | the push each way, replayed | each drive group's wheels' `diameter_in` (not an H-drive's strafing wheel, which it doesn't turn); a tracking wheel's that rolls along |
@@ -406,8 +407,8 @@ The tests (`tests/test_calibration_sessions.py`, `pytest -m session`; CI runs th
 | yaw inertia | 0.1428 kg·m² | 0.1416 kg·m² | 0.1428, 0.1415 kg·m² |
 | tracking wheels | 2.7404 in; y −0.112 in | 2.0444 in; y −1.758 in; x −3.276 ± 0.06 in | as built: 2.7404; −0.112; and 2.0444; −1.759; −3.321 |
 | distance noise, range | 0.32%, 2300 mm | 0.39% ± 0.04% (one sensor has few readings to tell it by), 2300 mm | 0.3%, 2300 mm |
-| glancing misses | 84% ± 4% past 45° and 1500 mm | 92% ± 8% past 45° and 1500 mm | 90%, 45°, 1500 mm |
-| confidence per m, per degree | 8.012, 0.249 | 7.989, 0.247 | 8, 0.25 |
+| glancing misses | 85% ± 4% past 45° and 1500 mm | 92% ± 8% past 45° and 1500 mm | 90%, 45°, 1500 mm |
+| confidence per m, per degree | 8.023, 0.249 | 7.989, 0.247 | 8, 0.25 |
 | each distance sensor's scale, delay | within 0.0004; 10 to 11 ms | 0.0002 (by the push lane); 3 ± 4 ms | 0; 10 ms |
 | held-out run (motor speed; tracking wheels; IMU rate) | 2.41 rpm (noise 2.58); 1.70 deg/s (1.55); 0.44 deg/s (0.51) | 3.00 rpm (3.05); 2.11 deg/s (2.01); 0.53 deg/s (0.45) | |
 

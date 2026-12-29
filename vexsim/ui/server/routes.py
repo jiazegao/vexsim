@@ -119,14 +119,14 @@ def add_routes(app: FastAPI, server: UIServer) -> None:
                 if change.location == "name" and change.op == "set":
                     name = str(change.value).strip()
             try:
-                text = cppedit.apply(
+                text, read = cppedit.applied(
                     request.text, changes, project=project, routine=request.routine,
                     file=file.relative_to(project).as_posix(),
                 )  # fmt: skip
             except configs.PatchError as exc:
                 return JSONResponse({"detail": str(exc)}, status_code=422)
             check = _routine_checked(
-                server.workspace, file, name, text, request.robot, request.field
+                server.workspace, file, name, text, request.robot, request.field, read=read
             )
             return RoutePatched(text=text, check=check)
         changes = [yamledit.Change(e.op, e.location, e.value) for e in request.edits]

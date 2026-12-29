@@ -71,14 +71,28 @@ def apply(
 ) -> str:
     """``text`` (the file that defines ``routine``, or ``file``) with ``changes`` made in
     order, each on the text the ones before it left. Raises PatchError."""
+    return applied(text, changes, project=project, routine=routine, file=file)[0]
+
+
+def applied(
+    text: str,
+    changes: Sequence[Change],
+    *,
+    project: str | Path,
+    routine: str,
+    file: str | None = None,
+) -> tuple[str, CppRoutine | None]:
+    """``apply``'s text, and the routine as it was read back from it (None: no changes)."""
     name = routine
+    read = None
     for change in changes:
-        read = _read(project, name, text, file)
-        text = _Edit(read).make(change)
+        before = read or _read(project, name, text, file)
+        text = _Edit(before).make(change)
         if change.location == "name" and change.op == "set":
             name = str(change.value)
-        _check(project, name, text, file or read.file, read, change)
-    return text
+        read = _read_back(project, name, text, file or before.file)
+        _check(before, read, change)
+    return text, read
 
 
 def _read(project, name: str, text: str, file: str | None) -> CppRoutine:
@@ -593,6 +607,9 @@ class _Edit:
                 ]
                 return _edits(self.text, edits)
             j = rest[1]
+            if j == 2 and len(numbers) == 2 and method.shape == "poses":  # (its theta, left out)
+                last = numbers[1]
+                return self.replace(last.end, last.end, f", {self.number(change.value, last.text)}")
             if not isinstance(j, int) or not 0 <= j < len(numbers):
                 raise PatchError("a point is [x, y]")
             p = numbers[j]
@@ -922,12 +939,15 @@ def _quoted_body(text: str) -> str:
 # --- reading the result back ------------------------------------------------------------------
 
 
-def _check(project, name: str, text: str, file: str, before: CppRoutine, change: Change) -> None:
-    """Refuse a change whose result doesn't read back as the routine it was meant to make."""
+def _read_back(project, name: str, text: str, file: str) -> CppRoutine:
     try:
-        after = read_routine(project, name, text, file=file)
+        return read_routine(project, name, text, file=file)
     except RoutineError as exc:
         raise PatchError(f"after that change the routine doesn't read: {exc}") from None
+
+
+def _check(before: CppRoutine, after: CppRoutine, change: Change) -> None:
+    """Refuse a change whose result doesn't read back as the routine it was meant to make."""
     path = parse_location(change.location)
     count = len(before.route.steps)
     if path == ["steps"] or (len(path) == 2 and change.op == "insert"):

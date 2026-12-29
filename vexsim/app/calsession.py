@@ -444,7 +444,7 @@ def session_state(root: Path, folder: Path, config: RobotConfig | None) -> dict:
     session = Session.open(folder)
     key = None if config is None else digest(config.model_dump_json())
     runs = []
-    for run in sorted(session.runs, key=lambda r: (r.started_ms, r.file)):
+    for run in session.in_order():
         path = session.runs_dir / run.file
         result, plays = _cached_result(path, run, config, key)
         # (a quick fit replays what the code told the motors: a robot pushed by hand, or lying

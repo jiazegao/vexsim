@@ -118,7 +118,9 @@ def apply_changes(
         block = ["overrides:"] + [f"  {_key(w.location)}: {_scalar(w.value)}" for w in section]
         text = text.rstrip("\r\n") + newline + newline + newline.join(block) + newline
     lines = text.split(newline)
-    lines = [line for line in lines if not line.startswith(stamp)]
+    # an earlier one, the whole line as it's written below: somebody's own may begin as it does
+    ours = re.compile(rf"{re.escape(stamp)}.* on \d{{4}}-\d\d-\d\d {re.escape(f'({by})')}")
+    lines = [line for line in lines if not ours.fullmatch(line)]
     at = 0
     while at < len(lines) and lines[at].startswith("#"):
         at += 1  # after the file's opening comments
